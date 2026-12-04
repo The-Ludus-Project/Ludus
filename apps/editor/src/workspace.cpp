@@ -39,6 +39,8 @@ const char* ResultCodeName(ResultCode code) noexcept
             return "ArtifactInvalid";
         case ResultCode::SpawnFailed:
             return "SpawnFailed";
+        case ResultCode::GameWindowMissing:
+            return "GameWindowMissing";
         case ResultCode::RuntimeFailed:
             return "RuntimeFailed";
         case ResultCode::RuntimeSignaled:

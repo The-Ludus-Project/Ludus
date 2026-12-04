@@ -377,7 +377,7 @@ ToolingPaths MakeGameSessionTooling(const QTemporaryDir& directory)
     const QString adapter = directory.filePath(QStringLiteral("game_session_adapter.py"));
     QFile file(adapter);
     REQUIRE(file.open(QIODevice::WriteOnly));
-    file.write(QByteArrayLiteral(R"py(import json, os, sys
+    file.write(QByteArrayLiteral(R"py(import json, os, sys, time
 from pathlib import Path
 def send(kind, **fields):
     fields.update(protocol=1, type=kind)
@@ -397,6 +397,12 @@ if request['operation'] == 'build_run':
     send('phase', stage='building')
     send('phase', stage='launching')
     send('runtime_started', pid=os.getpid(), executable='/fixture/headless-game', cwd=os.getcwd(), args=[])
+    if request.get('wait_for_game_window'):
+        deadline = time.monotonic() + 5
+        window = Path(request['project']).with_name('show_window')
+        while not window.exists() and time.monotonic() < deadline:
+            time.sleep(.02)
+        if window.exists(): send('runtime_ready')
     for line in sys.stdin:
         if json.loads(line).get('type') == 'cancel': break
     send('result', outcome='cancelled', stage='stopping', code='Cancelled',
@@ -456,7 +462,7 @@ void StopDebugSession(EditorController& controller)
 }
 } // namespace
 
-TEST_CASE("Launch reports a running process without assuming a game window exists", "[editor][controller][launch]")
+TEST_CASE("A windowless run reports the process and can be stopped", "[editor][controller][launch]")
 {
     QTemporaryDir directory;
     const QString project = WriteDescriptor(directory, MakePlayDescriptor());
@@ -464,7 +470,11 @@ TEST_CASE("Launch reports a running process without assuming a game window exist
                                 nullptr,
                                 directory.filePath(QStringLiteral("recent.json")));
     MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+#if defined(Q_OS_MACOS)
+    QAction* launchOrNull = window.findChild<QAction*>(QStringLiteral("buildRunWithoutWindowAction"));
+#else
     QAction* launchOrNull = window.findChild<QAction*>(QStringLiteral("buildLaunchAction"));
+#endif
     QLabel* runtimeOrNull = window.findChild<QLabel*>(QStringLiteral("runtimeStatus"));
     QLabel* statusOrNull = window.findChild<QLabel*>(QStringLiteral("workspaceStatus"));
     REQUIRE(launchOrNull != nullptr);
@@ -493,6 +503,42 @@ TEST_CASE("Launch reports a running process without assuming a game window exist
     CHECK(controller.State().Result.Kind == Outcome::Cancelled);
     CHECK(runtimeOrNull->text() == QStringLiteral("No runtime."));
 }
+
+#if defined(Q_OS_MACOS)
+TEST_CASE("Launch waits for the game window and reports when it opens", "[editor][controller][launch]")
+{
+    QTemporaryDir directory;
+    const QString project = WriteDescriptor(directory, MakePlayDescriptor());
+    EditorController controller(MakeGameSessionTooling(directory),
+                                nullptr,
+                                directory.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    QAction* launchOrNull = window.findChild<QAction*>(QStringLiteral("buildLaunchAction"));
+    QLabel* statusOrNull = window.findChild<QLabel*>(QStringLiteral("workspaceStatus"));
+    REQUIRE(launchOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    controller.OpenProject(project);
+    REQUIRE(QTest::qWaitFor(
+        [&] {
+            return controller.State().SetupStatus.startsWith(QStringLiteral("CMake setup ready")) &&
+                   launchOrNull->isEnabled() == true;
+        },
+        ADAPTER_WAIT_MILLISECONDS));
+    launchOrNull->trigger();
+    REQUIRE(QTest::qWaitFor([&] { return statusOrNull->text().startsWith(QStringLiteral("Waiting for game window")); },
+                            ADAPTER_WAIT_MILLISECONDS));
+    CHECK(controller.IsRuntimeReady() == false);
+    QFile showWindow(directory.filePath(QStringLiteral("show_window")));
+    REQUIRE(showWindow.open(QIODevice::WriteOnly));
+    showWindow.close();
+    REQUIRE(QTest::qWaitFor([&] { return statusOrNull->text().startsWith(QStringLiteral("Game window opened")); },
+                            ADAPTER_WAIT_MILLISECONDS));
+    CHECK(controller.IsRuntimeReady() == true);
+    controller.Stop();
+    REQUIRE(QTest::qWaitFor([&] { return controller.Caps().CanCloseImmediately; }, ADAPTER_WAIT_MILLISECONDS));
+    CHECK(controller.State().Result.Kind == Outcome::Cancelled);
+}
+#endif
 
 TEST_CASE("Debug is visible and optional setup is offered only after a Debug request", "[editor][debug]")
 {

@@ -64,6 +64,7 @@ constexpr int32 IDENTIFIER_CAPITALS = 2;
         case ResultCode::BuildFailed:
         case ResultCode::ArtifactInvalid:
         case ResultCode::SpawnFailed:
+        case ResultCode::GameWindowMissing:
         case ResultCode::RuntimeFailed:
         case ResultCode::RuntimeSignaled:
         case ResultCode::ProtocolError:
@@ -146,6 +147,8 @@ QString DescribeResultCode(ResultCode code)
             return QStringLiteral("The build produced something that can't be used");
         case ResultCode::SpawnFailed:
             return QStringLiteral("The program couldn't be started");
+        case ResultCode::GameWindowMissing:
+            return QStringLiteral("No game window opened");
         case ResultCode::RuntimeFailed:
             return QStringLiteral("The program stopped with an error");
         case ResultCode::RuntimeSignaled:

@@ -67,6 +67,8 @@ METAL_CAPTURE_VARIABLE = "MTL_CAPTURE_ENABLED"
 # (apps/first_person_player/main.cpp; apps/first_person_player/tests/native_fixture.py checks the real player).
 # Play reports it to the editor as runtime_ready, the first controllable frame.
 BUILTIN_PLAYER_READY_MARKER = "World ready."
+GAME_WINDOW_STARTUP_SECONDS = 30.0
+GAME_WINDOW_POLL_SECONDS = 0.25
 
 # Bounded resource limits (design section 10), conservative initial values.
 OUTPUT_CREDIT_WINDOW = 256 * 1024       # encoded output bytes in flight
@@ -737,6 +739,31 @@ class Cancelled(Exception):
         self.report = report
 
 
+class GameWindowStartup:
+    """Bound window discovery while the supervisor keeps servicing Stop and output."""
+
+    def __init__(self, probe: Callable[[int], bool]) -> None:
+        self._probe = probe
+        self._next_probe = time.monotonic()
+        self._deadline = self._next_probe + GAME_WINDOW_STARTUP_SECONDS
+        self.ready = False
+        self.timed_out = False
+
+    def poll(self, pid: int) -> bool:
+        now = time.monotonic()
+        if now >= self._next_probe:
+            self._next_probe = now + GAME_WINDOW_POLL_SECONDS
+            self.ready = self._probe(pid)
+        self.timed_out = not self.ready and now >= self._deadline
+        return self.ready
+
+
+def _make_game_window_probe() -> Callable[[int], bool]:
+    from editor_game_window_macos import GameWindowProbe
+
+    return GameWindowProbe()
+
+
 class Supervisor:
     """Event loop around one OwnedProcess plus the control (stdin) pipe.
 
@@ -825,7 +852,8 @@ class Supervisor:
                 continue
             raise ProtocolError(f"unknown control type {mtype!r}")
 
-    def run_command(self, stage: str, child: OwnedProcess, *, timeout: Optional[float] = None) -> CleanupReport:
+    def run_command(self, stage: str, child: OwnedProcess, *, timeout: Optional[float] = None,
+                    window_startup: GameWindowStartup | None = None) -> CleanupReport:
         """Drain the child's streams while servicing control, until it exits.
 
         Returns the finalized CleanupReport. On cancellation or a protocol error
@@ -833,7 +861,7 @@ class Supervisor:
         propagates, so a long-running configure/build child is never leaked.
         """
         try:
-            return self._run_command_loop(stage, child, timeout=timeout)
+            return self._run_command_loop(stage, child, timeout=timeout, window_startup=window_startup)
         except Cancelled:
             # Clean up the owned group with deadlines, then re-raise carrying the
             # cleanup report so the caller can report confirmation accurately.
@@ -850,7 +878,8 @@ class Supervisor:
                 raise _CleanupUnknown(stage, report) from exc
             raise ProtocolError(f"child I/O failed: {exc}") from exc
 
-    def _run_command_loop(self, stage: str, child: OwnedProcess, *, timeout: Optional[float] = None) -> CleanupReport:
+    def _run_command_loop(self, stage: str, child: OwnedProcess, *, timeout: Optional[float] = None,
+                          window_startup: GameWindowStartup | None = None) -> CleanupReport:
         deadline = time.monotonic() + timeout if timeout is not None else None
         sel = pipe_selector()
         set_nonblocking(self._control_fd)
@@ -905,6 +934,11 @@ class Supervisor:
                     observed = child.wait_exit_nowait()
                     if observed is not None and (observed[0] is not None or observed[1] is not None):
                         leader_exited = True
+                if not leader_exited and window_startup is not None and not window_startup.ready:
+                    if window_startup.poll(child.pid):
+                        self._writer.runtime_ready()
+                    elif window_startup.timed_out:
+                        return child.cleanup(cancelled=False)
                 if leader_exited:
                     # Both pipes already at EOF: nothing more will arrive. Done.
                     if not open_streams:
@@ -1433,6 +1467,14 @@ class Operation:
                                message=f"run working directory does not exist: {cwd}")
         self._check_cancel()
         runtime_env = env
+        window_probe = None
+        if self._options.get("wait_for_game_window"):
+            try:
+                window_probe = _make_game_window_probe()
+            except (OSError, AttributeError, ValueError) as exc:
+                raise _StageFailed("launching", "SpawnFailed", None,
+                                   "Game window detection is unavailable. Reopen the Editor in a macOS desktop "
+                                   "session and try Launch again.") from exc
         hosted_window = self._options.get("hosted_window")
         if hosted_window:
             # Play in the editor viewport: the game's window is the editor's viewport, and it
@@ -1456,8 +1498,9 @@ class Operation:
         self._writer.runtime_started(child.pid, str(artifact), str(cwd), arguments)
         if is_builtin:
             self._supervisor.watch_ready(BUILTIN_PLAYER_READY_MARKER)
+        window_startup = GameWindowStartup(window_probe) if window_probe is not None else None
         try:
-            report = self._supervisor.run_command("running", child)
+            report = self._supervisor.run_command("running", child, window_startup=window_startup)
         except Cancelled as exc:
             # run_command already cleaned up the owned group with deadlines.
             report = exc.report if exc.report is not None else child.cleanup(cancelled=True)
@@ -1472,6 +1515,14 @@ class Operation:
         if not report.confirmed:
             return OperationResult("failed", "running", "CleanupUnknown",
                                    "cleanup could not be confirmed", cleanup_confirmed=False,
+                                   exit_code=report.exit_code, signal=report.signal)
+        if window_startup is not None and (window_startup.timed_out or
+                (not window_startup.ready and report.exit_code == 0 and report.signal is None)):
+            detail = (f"was stopped after {GAME_WINDOW_STARTUP_SECONDS:g} seconds without opening a window"
+                      if window_startup.timed_out else "exited before opening a window")
+            return OperationResult("failed", "running", "GameWindowMissing",
+                                   f"{artifact.name} {detail}. Choose the playable executable in Project Settings. "
+                                   "For a windowless target, choose Build → Build and Run Without a Window.",
                                    exit_code=report.exit_code, signal=report.signal)
         if report.signal is not None:
             return OperationResult("failed", "running", "RuntimeSignaled",
@@ -1596,6 +1647,10 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     if "hosted_capture_layer" in message:
         if "hosted_window" not in message or not isinstance(message.get("hosted_capture_layer"), bool):
             raise ProtocolError("hosted_capture_layer must be a boolean beside hosted_window")
+    if "wait_for_game_window" in message:
+        if (operation != "build_run" or "hosted_window" in message
+                or not isinstance(message["wait_for_game_window"], bool)):
+            raise ProtocolError("wait_for_game_window must be a boolean for standalone build_run")
     return job, operation, Path(project), expected
 
 

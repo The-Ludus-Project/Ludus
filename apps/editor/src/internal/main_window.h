@@ -134,6 +134,7 @@ private:
     enum class LaunchAction : foundation::uint8
     {
         Run,
+        RunWithoutWindow,
         Play,
         Debug,
         BuiltInWorld,
@@ -520,6 +521,9 @@ private:
     QAction* ConfigureAction_ = nullptr;
     QAction* BuildAction_ = nullptr;
     QAction* BuildRunAction_ = nullptr;
+#if defined(Q_OS_MACOS)
+    QAction* mBuildRunWithoutWindowActionOrNull = nullptr;
+#endif
     QAction* BuildDebugAction_ = nullptr;
     QAction* SetupReleaseAction_ = nullptr;
     QAction* PackageReleaseAction_ = nullptr;

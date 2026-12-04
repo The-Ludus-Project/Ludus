@@ -191,6 +191,10 @@ void ToolProcess::SendRequest()
         request.insert(QStringLiteral("world"), Launch_.WorldPath);
         request.insert(QStringLiteral("spawn"), Launch_.SpawnEntity);
     }
+    if (Launch_.ShouldWaitForGameWindow == true)
+    {
+        request.insert(QStringLiteral("wait_for_game_window"), true);
+    }
     if ((Launch_.Operation == ToolOperation::BuildRun || Launch_.Operation == ToolOperation::PlayWorld) &&
         Launch_.HostedWindowAddress.isEmpty() == false)
     {

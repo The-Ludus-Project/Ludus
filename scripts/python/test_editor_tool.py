@@ -617,6 +617,57 @@ class RealProcessTests(unittest.TestCase):
         started = next(e for e in events if e.get("type") == "runtime_started")
         self.assertEqual(started["args"], args)
 
+    def test_window_launch_stops_a_target_that_keeps_running_without_a_window(self) -> None:
+        digest = self.write_project()
+        runtime = self.make_runtime("import time; print('ambience started', flush=True); time.sleep(120)\n")
+        probe = Mock(return_value=False)
+        with (patch.object(editor_tool, "_make_game_window_probe", return_value=probe),
+              patch.object(editor_tool, "GAME_WINDOW_STARTUP_SECONDS", 2.0)):
+            client = self.client(self.context(runtime))
+            client.send({**self.request("build_run", digest), "wait_for_game_window": True})
+            events = client.events()
+        started = next(event for event in events if event["type"] == "runtime_started")
+        probe.assert_called_with(started["pid"])
+        self.assertNotIn("runtime_ready", [event["type"] for event in events])
+        self.assertIn("ambience started", "".join(e["text"] for e in events if e["type"] == "output"))
+        self.assertEqual(events[-1]["code"], "GameWindowMissing")
+        self.assertIn("Project Settings", events[-1]["message"])
+        self.assertTrue(events[-1]["cleanup_confirmed"])
+        self._assert_dead_within(started["pid"], 5.0)
+
+    def test_window_launch_reports_a_clean_exit_before_the_window_as_failure(self) -> None:
+        digest = self.write_project()
+        runtime = self.make_runtime("raise SystemExit(0)\n")
+        with patch.object(editor_tool, "_make_game_window_probe", return_value=Mock(return_value=False)):
+            client = self.client(self.context(runtime))
+            client.send({**self.request("build_run", digest), "wait_for_game_window": True})
+            events = client.events()
+        self.assertEqual(events[-1]["code"], "GameWindowMissing")
+        self.assertIn("exited before opening a window", events[-1]["message"])
+        self.assertEqual(events[-1]["exit_code"], 0)
+
+    def test_window_launch_reports_readiness_and_accepts_stop(self) -> None:
+        digest = self.write_project()
+        runtime = self.make_runtime("import time; time.sleep(120)\n")
+        request = {**self.request("build_run", digest), "wait_for_game_window": True}
+        probe_called = threading.Event()
+
+        def observe_window(_pid: int) -> bool:
+            probe_called.set()
+            return True
+
+        with patch.object(editor_tool, "_make_game_window_probe", return_value=observe_window):
+            client = self.client(self.context(runtime))
+            client.send(request)
+            self.assertTrue(probe_called.wait(10))
+            client.send({"protocol": 1, "job": request["job"], "type": "cancel"})
+            events = client.events()
+        types = [event["type"] for event in events]
+        self.assertEqual(types.count("runtime_ready"), 1)
+        self.assertLess(types.index("runtime_started"), types.index("runtime_ready"))
+        self.assertEqual(events[-1]["outcome"], "cancelled")
+        self.assertTrue(events[-1]["cleanup_confirmed"])
+
     # --- Play in the editor viewport: hosted-window address ---------------- #
     def test_build_run_gives_only_the_game_its_hosted_window(self) -> None:
         observed = self.root / "hosted.json"
@@ -1098,7 +1149,7 @@ class RealProcessTests(unittest.TestCase):
 
 
 class HostedWindowRequestTests(unittest.TestCase):
-    """Only build_run carries a well-formed hosted-window channel address."""
+    """Validate hosted and standalone window modes at the adapter boundary."""
 
     def base(self, operation: str = "build_run") -> dict:
         return {"protocol": 1, "job": "0123456789abcdef", "operation": operation,
@@ -1107,6 +1158,17 @@ class HostedWindowRequestTests(unittest.TestCase):
     def test_accepts_a_channel_address(self) -> None:
         address = "1:" + "0f" * 32 + ":/tmp/ludus-hosted-x/window"
         editor_tool._validate_request({**self.base(), "hosted_window": address})
+
+    def test_game_window_check_is_only_available_for_standalone_launch(self) -> None:
+        editor_tool._validate_request({**self.base(), "wait_for_game_window": True})
+        for message in (
+            {**self.base("build"), "wait_for_game_window": True},
+            {**self.base(), "wait_for_game_window": "yes"},
+            {**self.base(), "wait_for_game_window": True,
+             "hosted_window": "1:" + "0f" * 32 + ":/tmp/ludus-hosted-x/window"},
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(editor_tool.ProtocolError, "standalone"):
+                editor_tool._validate_request(message)
 
     def test_capture_layer_needs_a_hosted_window_and_a_boolean(self) -> None:
         address = "1:" + "0f" * 32 + ":/tmp/ludus-hosted-x/window"
