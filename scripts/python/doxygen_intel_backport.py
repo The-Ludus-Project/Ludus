@@ -42,11 +42,11 @@ def build_intel_backport(staging, doxygen_archive, bison_archive, minimum_macos)
     bison_source, = staging.glob("bison-*")
     patch_comment_scanner(doxygen_source / "src/commentscan.l")
     subprocess.run(
-        [str(bison_source / "configure"), "--disable-nls", "CFLAGS=-O0"],
+        [str(bison_source / "configure"), "--disable-nls", "CC=/usr/bin/clang", "CFLAGS=-O0"],
         cwd=bison_source, check=True,
     )
-    # Only the parser generator is consumed. Run it against its verified source data.
-    subprocess.run([tools["make"], "-j", jobs, "src/bison"], cwd=bison_source, check=True)
+    # Generate Bison's portability headers before building the parser generator. It can run in place.
+    subprocess.run([tools["make"], "-j", jobs], cwd=bison_source, check=True)
     build_environment = os.environ | {"BISON_PKGDATADIR": str(bison_source / "data")}
 
     build = staging / "build"
