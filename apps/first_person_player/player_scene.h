@@ -14,6 +14,14 @@ struct PlayerScene final
     foundation::Array<graphics::renderer::DirectLight> Lights;
     foundation::Array<foundation::uint32> MaterialBindings;
     graphics::renderer::SceneShaderInputs Inputs;
+    struct LightFlickerBinding final
+    {
+        foundation::usize LightIndex = 0;
+        gameplay::world::LightFlicker Settings;
+    };
+    foundation::Array<LightFlickerBinding> LightFlickers;
+    /// Sample the World clock at presentation. Returns true if a raster intensity changed.
+    [[nodiscard]] bool SampleLightFlicker(foundation::float64 simulationSeconds) noexcept;
     // Geometry and texture bytes borrow the immutable decoded snapshot.
     [[nodiscard]] bool Build(const PlayableSnapshot& snapshot) noexcept;
 };

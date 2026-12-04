@@ -43,7 +43,7 @@ public:
          const foundation::math::Matrix4* worldToClipOrNull = nullptr) noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus PollCopy() noexcept;
     /// Commit only after validating the requesting output revision; superseded copies stay private.
-    void PublishCopy() noexcept;
+    void PublishCopy(const WorldLightingFrame& lighting = {}) noexcept;
     void DiscardCopy() noexcept;
     [[nodiscard]] bool IsCopying() const noexcept;
     /// Whether the GPU can draw the selection outline: the shaders were accepted and no outline draw has failed since
@@ -147,6 +147,8 @@ private:
     foundation::int32 mCompleted = -1;
     /// Publication serial of the shown image, including a clean snapshot shown again after outline removal.
     foundation::uint64 mSerial = 0;
+    /// Provenance of the latest clean image, also valid for any outline composed over it.
+    WorldLightingFrame mLighting;
     bool mHasDevice = false;
     bool mIsPrepared = false;
     bool mHasPreparationFailed = false;

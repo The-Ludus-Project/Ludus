@@ -24,6 +24,7 @@ QT_BEGIN_NAMESPACE
 class QAction;
 class QMenu;
 class QPoint;
+class QCheckBox;
 class QComboBox;
 class QFormLayout;
 class QLabel;
@@ -57,6 +58,7 @@ class LevelWorkspace;
 class InspectorLabelColumn;
 class InspectorSection;
 class WorldLightsPanel;
+class WorldLightFlickerEditor;
 class WorldMaterialDocument;
 class WorldMaterialsPanel;
 class WorldEnvironmentPanel;
@@ -488,6 +490,9 @@ private:
     void configureAbsorbingMediumFields(QWidget& inoutGroup, QFormLayout& inoutRows, const QString& cid);
     /// Show the GI Probe Volume's layout-dependent rows: counts for the counts layout, the derived grid and a
     /// spacing repair for the volume layout.
+    void addProbeBakeStatus(QFormLayout& inoutRows, const QCheckBox& enabled);
+    [[nodiscard]] bool isPresentingAppliedWorld() const;
+    [[nodiscard]] QString describeProbeViewportUse();
     void configureProbeVolumeFields(QWidget& inoutGroup,
                                     QFormLayout& inoutRows,
                                     const QString& cid,
@@ -627,6 +632,7 @@ private:
     QString Root_;
     QString Path_;
     WorldPropertyEditor* mPropertyEditorOrNull = nullptr;
+    WorldLightFlickerEditor* mLightFlickerEditorOrNull = nullptr;
     QString Selected_;
     QStringList mSelectedEntities;
     QByteArray Disk_;

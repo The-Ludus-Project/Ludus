@@ -7,6 +7,7 @@
 #include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/world/light_flicker.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/runtime/resources/scene.h>
 
@@ -37,6 +38,13 @@ struct PlayerBehaviorBinding final
     foundation::uint64 Revision = 0;
 };
 
+/// Enabled flicker for an enabled authored light, addressed by the cooked scene's stable source ID.
+struct PlayerLightFlicker final
+{
+    foundation::uint64 SourceId = 0;
+    gameplay::world::LightFlicker Settings;
+};
+
 /// CPU-owned runtime content, independent of the editor, source files and asset cooker.
 /// Object records in Manifest are indexed in Scene.Objects order. Collider indices select that table.
 struct PlayableSnapshot final
@@ -50,6 +58,7 @@ struct PlayableSnapshot final
     foundation::Array<foundation::usize> ColliderObjects;
     /// Analytic sources whose authored light component disables raster shadow casting.
     foundation::Array<foundation::uint64> RasterUnshadowedLightIds;
+    foundation::Array<PlayerLightFlicker> LightFlickers;
     /// The World's validated cooked climate; empty when the World authors no climate.
     gameplay::weather::Climate Climate;
 };

@@ -17,6 +17,7 @@
 #include "internal/world_earth_time_field.h"
 #include "internal/world_earth_time_zone.h"
 #include "internal/world_entity_search.h"
+#include "internal/world_light_flicker.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_property_editor.h"
 
@@ -4137,6 +4138,7 @@ void WorldWorkspace::RenderInspector()
     Fields_.clear();
     Name_ = nullptr;
     mPropertyEditorOrNull = nullptr;
+    mLightFlickerEditorOrNull = nullptr;
     while (auto* item = Inspector_->takeAt(0))
     {
         // The Add Component row lives as long as the workspace; only the rows built for this entity go.
@@ -4727,26 +4729,48 @@ void WorldWorkspace::RenderInspector()
                 suggestion->setObjectName(QStringLiteral("worldLightBakeSuggestion"));
                 suggestion->setWordWrap(true);
                 rows->addRow(suggestion);
-                const auto refresh =
-                    [staticTransformOrNull, bakeOrNull, enabledOrNull, kindOrNull, roleOrNull, suggestion, rows]() {
-                        const bool isStatic = staticTransformOrNull->isChecked();
-                        const bool isDynamicCelestial =
-                            kindOrNull != nullptr &&
-                            kindOrNull->currentData().toString() == QStringLiteral("directional") &&
-                            roleOrNull != nullptr && roleOrNull->currentData().toString() == WORLD_CELESTIAL_DYNAMIC;
-                        if (isStatic == false)
-                        {
-                            bakeOrNull->setChecked(false);
-                        }
-                        const bool hasOptedIn = bakeOrNull->isChecked();
-                        rows->setRowVisible(bakeOrNull,
-                                            isStatic == true && (isDynamicCelestial == false || hasOptedIn == true));
-                        bakeOrNull->setEnabled(enabledOrNull->isChecked());
-                        enabledOrNull->setEnabled(hasOptedIn == false);
-                        suggestion->setVisible(isStatic == true && isDynamicCelestial == false && hasOptedIn == false);
-                    };
+                mLightFlickerEditorOrNull = new WorldLightFlickerEditor(values.value(WORLD_LIGHT_FLICKER),
+                                                                        ComputeEntitySourceId(Selected_),
+                                                                        *bakeOrNull,
+                                                                        group);
+                rows->addRow(mLightFlickerEditorOrNull);
+                QCheckBox& flickerEnabled = mLightFlickerEditorOrNull->GetEnabledToggle();
+                const QString bakeTooltip = bakeOrNull->toolTip();
+                connect(mLightFlickerEditorOrNull, &WorldLightFlickerEditor::DraftChanged, this, [this]() {
+                    markInspectorPending(false);
+                });
+                const auto refresh = [staticTransformOrNull,
+                                      bakeOrNull,
+                                      enabledOrNull,
+                                      kindOrNull,
+                                      roleOrNull,
+                                      suggestion,
+                                      rows,
+                                      bakeTooltip,
+                                      &flickerEnabled]() {
+                    const bool isStatic = staticTransformOrNull->isChecked();
+                    const bool isDynamicCelestial =
+                        kindOrNull != nullptr &&
+                        kindOrNull->currentData().toString() == QStringLiteral("directional") &&
+                        roleOrNull != nullptr && roleOrNull->currentData().toString() == WORLD_CELESTIAL_DYNAMIC;
+                    if (isStatic == false)
+                    {
+                        bakeOrNull->setChecked(false);
+                    }
+                    const bool hasOptedIn = bakeOrNull->isChecked();
+                    rows->setRowVisible(bakeOrNull,
+                                        isStatic == true && (isDynamicCelestial == false || hasOptedIn == true));
+                    const bool hasFlicker = flickerEnabled.isChecked();
+                    bakeOrNull->setEnabled(enabledOrNull->isChecked() == true && hasFlicker == false);
+                    bakeOrNull->setToolTip(hasFlicker == true ? QStringLiteral("Turn off Flicker to bake this light.")
+                                                              : bakeTooltip);
+                    enabledOrNull->setEnabled(hasOptedIn == false);
+                    suggestion->setVisible(isStatic == true && isDynamicCelestial == false && hasOptedIn == false &&
+                                           hasFlicker == false);
+                };
                 connect(staticTransformOrNull, &QCheckBox::toggled, group, refresh);
                 connect(bakeOrNull, &QCheckBox::toggled, group, refresh);
+                connect(&flickerEnabled, &QCheckBox::toggled, group, refresh);
                 connect(enabledOrNull, &QCheckBox::toggled, group, refresh);
                 if (kindOrNull != nullptr)
                 {
@@ -4769,17 +4793,7 @@ void WorldWorkspace::RenderInspector()
                 qobject_cast<QCheckBox*>(Fields_.value(FieldKey(cid, QStringLiteral("enabled"))));
             if (enabledOrNull != nullptr)
             {
-                QPushButton* bake = new QPushButton(QStringLiteral("Bake GI"), group);
-                bake->setObjectName(QStringLiteral("worldBakeGi"));
-                bake->setEnabled(enabledOrNull->isChecked() == false);
-                connect(enabledOrNull, &QCheckBox::toggled, bake, [bake](bool isEnabled) {
-                    bake->setEnabled(isEnabled == false);
-                });
-                connect(bake, &QPushButton::clicked, group, [this, enabledOrNull]() {
-                    enabledOrNull->setChecked(true);
-                    static_cast<void>(Apply());
-                });
-                rows->addRow(bake);
+                addProbeBakeStatus(*rows, *enabledOrNull);
             }
             configureProbeVolumeFields(*group, *rows, cid, attached);
         }
@@ -5255,6 +5269,151 @@ bool WorldWorkspace::readCoatingFields(QJsonObject& inoutScene, QString& outErro
     return true;
 }
 
+bool WorldWorkspace::isPresentingAppliedWorld() const
+{
+    return Document_.Draft().contains(QStringLiteral("scene")) == true ? Scene_->IsPresentingWorld(Document_)
+                                                                       : Render_->IsPresentingWorld();
+}
+
+void WorldWorkspace::addProbeBakeStatus(QFormLayout& inoutRows, const QCheckBox& enabled)
+{
+    QLabel* status = new QLabel(inoutRows.parentWidget());
+    status->setObjectName(QStringLiteral("worldProbeBakeStatus"));
+    status->setTextFormat(Qt::PlainText);
+    status->setWordWrap(true);
+    AddInspectorRow(inoutRows, QStringLiteral("Bake status"), *status);
+    QLabel* usage = new QLabel(inoutRows.parentWidget());
+    usage->setObjectName(QStringLiteral("worldProbeViewportUsage"));
+    usage->setWordWrap(true);
+    AddInspectorRow(inoutRows, QStringLiteral("Viewport use"), *usage);
+    QPushButton* retry = new QPushButton(QStringLiteral("Retry bake"), inoutRows.parentWidget());
+    retry->setObjectName(QStringLiteral("worldRetryProbeBake"));
+    inoutRows.addRow(retry);
+    inoutRows.setRowVisible(retry, false);
+
+    const auto refresh = [this, status, usage, retry, &inoutRows, &enabled, entity = Selected_]() {
+        const QJsonObject components = Document_.Entity(entity).value(QStringLiteral("components")).toObject();
+        const bool isAppliedEnabled =
+            components.value(GetGiProbeVolumeComponentId()).toObject().value(QStringLiteral("enabled")).toBool();
+        const RenderPreview& preview = GetRenderPreview();
+        QString message;
+        QString viewportUse;
+        bool canRetry = false;
+        if (isAppliedEnabled == false)
+        {
+            message = QStringLiteral("Disabled.");
+        }
+        else if (isPresentingAppliedWorld() == false)
+        {
+            const bool hasScene = Document_.Draft().contains(QStringLiteral("scene"));
+            const QString problem = hasScene == true ? SceneError_ : Render_->GetLoadError();
+            if (problem.isEmpty() == false && SceneBusy() == false)
+            {
+                message = QStringLiteral("Waiting for the current World preview. %1").arg(problem);
+            }
+            else if (hasScene == false && RenderScene::GetSource(Root_, Document_) == RenderSceneSource::None)
+            {
+                message = QStringLiteral("Waiting for a scene. Add renderable geometry or import a scene.");
+            }
+            else
+            {
+                message = QStringLiteral("Waiting for the current World preview to finish loading.");
+            }
+        }
+        else
+        {
+            switch (preview.GetProbeBakeStatus())
+            {
+                case WorldProbeBakeStatus::Disabled:
+                case WorldProbeBakeStatus::WaitingForScene:
+                    message = QStringLiteral("Waiting for a lit scene. Add renderable geometry or import a scene.");
+                    break;
+                case WorldProbeBakeStatus::WaitingForGeometry:
+                    message = QStringLiteral("Waiting for geometry. Add a static mesh to the World.");
+                    break;
+                case WorldProbeBakeStatus::WaitingForLight:
+                    message = QStringLiteral("Waiting for an always-on light. Turn on Bake always-on lighting in a "
+                                             "static light’s Properties and "
+                                             "apply the change.");
+                    break;
+                case WorldProbeBakeStatus::NeedsNativeViewport:
+                    message = QStringLiteral("Waiting for a native Lit viewport. Open this World in the native Editor "
+                                             "with render preview enabled.");
+                    break;
+                case WorldProbeBakeStatus::WaitingForViewport:
+                    message = QStringLiteral("Waiting for the Lit viewport. Resume the viewport or switch to Lit.");
+                    break;
+                case WorldProbeBakeStatus::Queued:
+                    message = QStringLiteral("Queued for the current World.");
+                    break;
+                case WorldProbeBakeStatus::Baking:
+                    message = QStringLiteral("Baking the current World…");
+                    break;
+                case WorldProbeBakeStatus::Ready:
+                    message = QStringLiteral("Ready for the current World.");
+                    viewportUse = describeProbeViewportUse();
+                    break;
+                case WorldProbeBakeStatus::Failed:
+                    message = preview.GetSurfaceBakeFailure();
+                    canRetry = true;
+                    break;
+            }
+        }
+        if (enabled.isChecked() != isAppliedEnabled)
+        {
+            message += enabled.isChecked() == true ? QStringLiteral(" Choose Apply Changes to enable baked GI.")
+                                                   : QStringLiteral(" Choose Apply Changes to disable baked GI.");
+        }
+        status->setText(message);
+        usage->setText(viewportUse);
+        inoutRows.setRowVisible(usage, viewportUse.isEmpty() == false);
+        inoutRows.setRowVisible(retry, canRetry);
+    };
+    connect(&enabled, &QCheckBox::toggled, status, refresh);
+    connect(this, &WorldWorkspace::DocumentChanged, status, refresh);
+    connect(this, &WorldWorkspace::RenderPreviewChanged, status, refresh);
+    connect(Render_, &RenderPanel::Loaded, status, refresh);
+    connect(&Render_->Preview(), &RenderPreview::ProbeBakeChanged, status, refresh, Qt::QueuedConnection);
+    connect(&Scene_->GetRenderPreview(), &RenderPreview::ProbeBakeChanged, status, refresh, Qt::QueuedConnection);
+    connect(&Render_->GetViewport(), &PreviewViewport::ProbePresentationChanged, status, refresh, Qt::QueuedConnection);
+    connect(&Scene_->GetViewport(), &PreviewViewport::ProbePresentationChanged, status, refresh, Qt::QueuedConnection);
+    connect(retry, &QPushButton::clicked, status, [this]() {
+        if (isPresentingAppliedWorld() == true)
+        {
+            GetRenderPreview().RetryProbeBake();
+        }
+    });
+    refresh();
+}
+
+QString WorldWorkspace::describeProbeViewportUse()
+{
+    const bool hasScene = Document_.Draft().contains(QStringLiteral("scene"));
+    const PreviewViewport& viewport = hasScene == true ? Scene_->GetViewport() : Render_->GetViewport();
+    const RenderPreview& preview = GetRenderPreview();
+    const WorldLightingFrame shown = viewport.GetPresentedWorldLightingFrame();
+    const QSharedPointer<const WorldSurfaceBake> bake = preview.GetSurfaceBake();
+    if (bake.isNull() == true || shown.BakeKey != bake->LightingKey || shown.BakeMode != bake->Mode)
+    {
+        return QStringLiteral("Waiting for the viewport to show the current bake. Resume the viewport if paused.");
+    }
+    if (shown.HasProbeLightingOutput == false)
+    {
+        return QStringLiteral(
+            "Choose Final output in the renderer or Lit in the built-in viewport to check probe use.");
+    }
+    if (shown.ProbeReceiverDraws == 0)
+    {
+        return preview.Scene().GiProbeReceiverIds.isEmpty() == true
+                   ? QStringLiteral("0 receiver draws. Add GI Probe Receiver to a renderable mesh and apply the edit.")
+                   : QStringLiteral("0 receiver draws. Check that the active renderer supports baked probe GI and that "
+                                    "the receiver meshes are renderable.");
+    }
+    return shown.ProbeReceiverDraws == 1
+               ? QStringLiteral("Probe GI in use on 1 receiver draw.")
+               : QStringLiteral("Probe GI in use on %1 receiver draws.").arg(shown.ProbeReceiverDraws);
+}
+
 void WorldWorkspace::configureProbeVolumeFields(QWidget& inoutGroup,
                                                 QFormLayout& inoutRows,
                                                 const QString& cid,
@@ -5671,6 +5830,14 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
                 {
                     values.insert(property, value);
                 }
+            }
+        }
+        if (mLightFlickerEditorOrNull != nullptr && c.key() == QStringLiteral("light"))
+        {
+            const QJsonValue flicker = mLightFlickerEditorOrNull->Encode();
+            if (flicker.isUndefined() == false)
+            {
+                values.insert(WORLD_LIGHT_FLICKER, flicker);
             }
         }
         if (IsBuiltInWorld(Document_) == true && c.key() == RENDERABLE_COMPONENT &&

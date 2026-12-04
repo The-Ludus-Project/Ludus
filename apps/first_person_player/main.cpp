@@ -2,6 +2,8 @@
 #include "player_prompt.h"
 #include "player_route.h"
 #include "player_world.h"
+
+#include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
@@ -210,6 +212,7 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
                         destination.World);
         return {};
     }
+    static_cast<void>(candidate->Scene.SampleLightFlicker(0));
     if (candidate->Renderer.Update(candidate->Scene, view) != rhi::RasterStatus::Ready)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
@@ -252,13 +255,15 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     uint32 frames = 0;
     bool hasPresented = false;
     uint64 previous = time::NowTicks();
+    uint64 worldStarted = previous;
+    uint32 firstWorldFrame = 0;
     const WorldDoorway* promptedDoorwayOrNull = nullptr;
     const bool shouldVerifyRoute = shouldVerifyFixture == true && routeOrNull != nullptr;
     while (gShouldStop == 0 && inoutWindow.HandleEvent({}) == true)
     {
         const platform::NativeWindowInfo native = inoutWindow.GetNativeWindowInfo();
         const uint64 now = time::NowTicks();
-        constexpr float64 FIXTURE_TICK_SECONDS = 1.0 / 60;
+        constexpr float64 FIXTURE_TICK_SECONDS = 1.0 / content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
         const float64 elapsed = shouldVerifyFixture == true ? FIXTURE_TICK_SECONDS
                                                             : static_cast<float64>(now - previous) /
                                                                   static_cast<float64>(time::NANOSECONDS_PER_SECOND);
@@ -309,11 +314,13 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         constexpr uint32 FIRST_INTERACT_RELEASE_FRAME = 4;
         constexpr uint32 SECOND_INTERACT_FRAME = 6;
         const bool shouldVerifyBehavior = shouldVerifyFixture == true && world.Snapshot.Behaviors.IsEmpty() == false;
+        const bool shouldVerifyFlicker = shouldVerifyFixture == true && shouldVerifyRoute == false &&
+                                         world.Scene.LightFlickers.IsEmpty() == false && shouldVerifyBehavior == false;
         if (shouldVerifyRoute == true)
         {
             DriveRouteFixture(controls, frames);
         }
-        else if (shouldVerifyFixture == true)
+        else if (shouldVerifyFixture == true && shouldVerifyFlicker == false)
         {
             controls.IsDown[static_cast<usize>(input::Key::KeyW)] = frames > 0 && frames < FIXTURE_WALK_FRAMES;
             controls.IsDown[static_cast<usize>(input::Key::KeyD)] = frames >= FIXTURE_WALK_FRAMES;
@@ -402,6 +409,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 // The replacement has presented on the same surface. Only now retire the previous World.
                 inoutActive = Move(candidate);
+                worldStarted = previous;
+                firstWorldFrame = frames;
                 controls.IsDown = {};
                 controls.ShouldJump = false;
                 promptedDoorwayOrNull = nullptr;
@@ -424,7 +433,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         const bool hasBehaviorChange = hasPresented == true && interact.Pressed == true && doorwayOrNull == nullptr &&
                                        world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
-        if (hasBehaviorChange == true || isResized == true || hasPresented == false ||
+        const float64 worldSeconds =
+            hasPresented == true ? static_cast<float64>(now - worldStarted) / time::NANOSECONDS_PER_SECOND : 0;
+        const float64 simulationSeconds =
+            shouldVerifyFixture == true ? (frames - firstWorldFrame) * FIXTURE_TICK_SECONDS : worldSeconds;
+        const bool hasFlickerChange = world.Scene.SampleLightFlicker(simulationSeconds);
+        if (hasBehaviorChange == true || hasFlickerChange == true || isResized == true || hasPresented == false ||
             world.EyeWorld != priorEyeWorld || motion.Horizontal != 0 || motion.Vertical != 0 ||
             world.HasAnimatedAtmosphere() == true)
         {
@@ -433,12 +447,14 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 return false;
             }
-            rhi::RasterStatus updated = world.Renderer.Update(world.Scene, view, hasBehaviorChange);
+            rhi::RasterStatus updated =
+                world.Renderer.Update(world.Scene, view, hasBehaviorChange == true || hasFlickerChange == true);
             if (hasBehaviorChange == true)
             {
                 world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
                 if (updated != rhi::RasterStatus::Ready)
                 {
+                    static_cast<void>(world.Scene.SampleLightFlicker(simulationSeconds));
                     updated = world.Renderer.Update(world.Scene, view, true);
                 }
             }
@@ -473,6 +489,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         if (hasPresented == false)
         {
+            worldStarted = time::NowTicks();
             hasPresented = true;
             if (shouldVerifyFixture == true)
             {
@@ -497,6 +514,36 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 return false;
             }
             if (frames == ROUTE_FIXTURE_END)
+            {
+                return true;
+            }
+        }
+        else if (shouldVerifyFlicker == true)
+        {
+            constexpr uint32 FIXTURE_DIP_FRAME = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND / 2;
+            constexpr uint32 FIXTURE_RECOVERED_FRAME = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
+            if (frames == 0 || frames == FIXTURE_DIP_FRAME || frames == FIXTURE_RECOVERED_FRAME)
+            {
+                constexpr uint32 PROBE_COLUMN_COUNT = 3;
+                uint32 flickeringRgb = 0;
+                uint32 steadyRgb = 0;
+                if (world.Renderer.ReadFixturePixel(width / PROBE_COLUMN_COUNT, height / 2, flickeringRgb) == false ||
+                    world.Renderer.ReadFixturePixel(width - width / PROBE_COLUMN_COUNT, height / 2, steadyRgb) == false)
+                {
+                    return false;
+                }
+                const rr::RenderGraphReport report = world.Renderer.GetReport();
+                const rr::SkyVisibilityReport shadows = world.Renderer.GetSkyVisibility();
+                LUDUS_LOG_INFO(LOG_PLAYER,
+                               "Flicker sample {} rgb {} steady {} meshes {} shadow revision {} maps {}",
+                               frames,
+                               flickeringRgb,
+                               steadyRgb,
+                               report.Resources.CreatedMeshes,
+                               shadows.Revision,
+                               shadows.WholeWorldMaps);
+            }
+            if (frames == FIXTURE_RECOVERED_FRAME)
             {
                 return true;
             }

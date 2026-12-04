@@ -3149,6 +3149,27 @@ Save and Undo work through the normal World commands. A World can have one
 Atmosphere.
 [Renderer contract](../architecture/renderer-systems.md#clear-sky-atmosphere-design)
 
+### Realtime light flicker
+
+Select an authored **Point Light**, **Spot Light**, or **Directional Light** and
+open **Properties → Light → Flicker**. Turn on **Intermittent dips** and use
+**Apply Faulty Fixture Preset** to return the controls to their starting values.
+Set minimum intensity as a percentage of the light's intensity, choose dips per
+minute, then set fade-down, hold and recovery in milliseconds. Irregularity
+moves the dip within each window without letting envelopes overlap. At 0% the
+dip is centred in each window. Change **Seed** to choose a different pattern for
+the same light. **Play curve preview** moves a marker over the calculated
+intensity without advancing the World.
+
+Use **Apply**, **Undo** and **Save World** as with other Light edits. A light with
+**Bake always-on lighting** enabled asks for confirmation before converting to
+realtime. **Convert and enable** clears the bake flag and enables flicker in one
+undoable edit. A disabled light stays off.
+
+The built-in native Raster player applies the effect during Play and in native
+exports. Restarting Play restarts the pattern. A World saved before Flicker was
+added keeps its steady lights.
+
 ### Baking always-on lights
 
 In the default World, select an authored **Point Light**, **Spot Light**, or
@@ -3630,12 +3651,23 @@ The box follows the World axes. The native Lit viewport supports one volume,
 with 2 to 12 points on each axis and spacing from 0.1 to 100 metres.
 
 Opt one or more static lights into [always-on baking](#baking-always-on-lights),
-then select the volume and click **Bake GI**. Attach **GI Probe Receiver** to
+then select the volume, check **Enable baked GI**, and choose **Apply Changes**.
+**Bake status** shows whether the applied setting is disabled, waiting for a
+prerequisite, queued, baking, ready for the current World, or failed. If the
+bake fails, read the cause in Properties and choose **Retry bake** to rerun it
+with the same applied inputs.
+
+Attach **GI Probe Receiver** to
 each moving mesh that should use the volume. Imported meshes use their existing
 **Scene instance** and authored meshes use their **Renderable** component.
 Receiver geometry is excluded from the bake. Receivers keep realtime direct
 lighting and sample bounced diffuse at their current position. Static surfaces
-use their own charts.
+use their own charts. After the bake is ready, **Viewport use** shows how many
+receiver draws in the shown **Final output** or built-in **Lit** view bind the
+current atlas. Zero can mean the World has no assigned receivers or the active
+renderer has no eligible draws using the atlas. A bound draw can still receive
+only realtime lighting where the probes have no usable coverage. The count
+is available with **Stats** closed.
 
 Moving or resizing a standalone probe volume updates its placement immediately.
 Edits in Properties update the volume when you apply them. When baked GI is
@@ -3669,8 +3701,8 @@ divided by the 20 cm opening.
 In the open control, move both divider planes from X = 0.5 m to X = 2 m. Turn
 off the switchable blue light, keep the baked directional light, and keep the
 existing **GI Probe Receiver** assignment. Start with a disabled default
-volume. Time placement and **Bake GI**, then record each subsequent applied
-change and wait for its bake. Record time spent choosing and entering values
+volume. Time placement and applying **Enable baked GI**, then record each
+subsequent applied change and wait for its bake. Record time spent choosing and entering values
 separately from bake wait. Use a fresh World copy for each trial to avoid
 reusing a saved atlas.
 [Lighting Room fixture](#qualifying-baked-lighting-in-lighting-room)
@@ -3686,8 +3718,8 @@ Room. For the doorway, require at least half of the reference bounce at
 (0.55, 1) and at most 0.01 excess irradiance behind the closed divider. Log
 atlas bytes and derived counts for each accepted edit.
 
-The macOS Editor test replays the existing Properties fields, **Apply
-Changes** and **Bake GI** and reads the matching World bake. Run it from a
+The macOS Editor test replays the Properties fields and applies placement
+and **Enable baked GI** as two edits, then reads the matching World bake. Run it from a
 native build with the following filter.
 
 ```sh
@@ -3696,8 +3728,8 @@ QT_QPA_PLATFORM=offscreen out/build/macos-clang-development/apps/editor/ludus_ed
 
 The replay starts at the 3 m default and enters a minimum corner of
 (−1, 0.5, −0.5) m and a size of (2, 1, 1) m at the default 1 m spacing.
-**Apply Changes** records placement as one history entry. **Bake GI** records
-a second. Three replays per variant on an Apple M5 with the macOS Clang
+Applying placement records one history entry. Applying **Enable baked GI**
+records a second. Three replays per variant on an Apple M5 with the macOS Clang
 Development build gave the following results. Times are medians with ranges
 in milliseconds. The machine was also running builds. Edit time covers
 entering and committing the known values. Bake wait starts from the extracted

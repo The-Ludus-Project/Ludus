@@ -107,7 +107,8 @@ public:
     [[nodiscard]] bool SetProbeGrid(const graphics::renderer::GiProbeGrid& grid) noexcept;
     /// The preview supplies bake data only from the current extraction and grid.
     void SetSurfaceBake(const QSharedPointer<const WorldSurfaceBake>& bake, const QString& failure);
-    [[nodiscard]] QByteArray GetPublishedBakeKey() const;
+    [[nodiscard]] const WorldSurfaceBake* GetPublishedBakeOrNull() const noexcept;
+    [[nodiscard]] foundation::usize GetPublishedProbeReceiverDraws() const noexcept;
     [[nodiscard]] LUDUS_INLINE foundation::uint64 GetBakePublication() const noexcept
     {
         return mBakePublication;
@@ -207,6 +208,7 @@ private:
     struct BakeResources final
     {
         QSharedPointer<const WorldSurfaceBake> Source;
+        foundation::usize ProbeReceiverDraws = 0;
         graphics::renderer::Snapshot Snapshot;
         foundation::Array<graphics::renderer::BakedLighting> Charts;
         graphics::renderer::BakedGiProbeVolume ProbeVolume{};

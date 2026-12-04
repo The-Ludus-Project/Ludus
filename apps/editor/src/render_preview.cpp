@@ -199,6 +199,8 @@ struct RenderPreview::RayPathOverlayResources final
 RenderPreview::RenderPreview(QObject* parent) : ViewportFrameSource(parent)
 {
     connect(&mFramePump, &ViewportFramePump::WorkRequested, this, &RenderPreview::Tick);
+    connect(this, &RenderPreview::Changed, this, &RenderPreview::notifyProbeBakeChanged);
+    connect(this, &RenderPreview::Stopped, this, &RenderPreview::notifyProbeBakeChanged);
 }
 RenderPreview::~RenderPreview()
 {
@@ -427,17 +429,20 @@ void RenderPreview::SetProbeGrid(const rr::GiProbeGrid& grid) noexcept
         ++mWorldRevision;
         Scene_.ProbeGrid = grid;
         mSurfaceBake.SetProbeGrid(grid);
+        notifyProbeBakeChanged();
         mFramePump.Wake();
     }
 }
 void RenderPreview::SetSurfaceBakeWorldPath(const QString& path)
 {
     mSurfaceBake.SetWorldPath(path);
+    notifyProbeBakeChanged();
 }
 
 void RenderPreview::SetSurfaceBakeMode(WorldSurfaceBakeMode mode)
 {
     mSurfaceBake.SetMode(mode);
+    notifyProbeBakeChanged();
     mFramePump.Wake();
 }
 
@@ -454,6 +459,43 @@ QSharedPointer<const WorldSurfaceBake> RenderPreview::GetSurfaceBake() const
 QString RenderPreview::GetSurfaceBakeFailure() const
 {
     return mSurfaceBake.GetFailure();
+}
+
+WorldProbeBakeStatus RenderPreview::GetProbeBakeStatus() const
+{
+    const WorldProbeBakeStatus status = mSurfaceBake.GetProbeStatus(Scene_);
+    if (status == WorldProbeBakeStatus::Queued || status == WorldProbeBakeStatus::Baking)
+    {
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        if (OwnsDevice_ == false || mFramePump.IsActive() == false ||
+            (mIsProjectGraphEnabled == false && IsPreviewRasterComparison(mShading) == false))
+        {
+            return WorldProbeBakeStatus::WaitingForViewport;
+        }
+#else
+        return WorldProbeBakeStatus::NeedsNativeViewport;
+#endif
+    }
+    return status;
+}
+
+void RenderPreview::RetryProbeBake()
+{
+    if (mSurfaceBake.RetryProbeBake(Scene_) == true)
+    {
+        notifyProbeBakeChanged();
+        mFramePump.Wake();
+    }
+}
+
+void RenderPreview::notifyProbeBakeChanged()
+{
+    const WorldProbeBakeStatus status = GetProbeBakeStatus();
+    if (status != mReportedProbeBakeStatus)
+    {
+        mReportedProbeBakeStatus = status;
+        Q_EMIT ProbeBakeChanged();
+    }
 }
 
 const WorldSurfaceBakeState& RenderPreview::GetSurfaceBakeState() const noexcept
@@ -512,6 +554,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
         ++mWorldRevision;
         Scene_ = {};
         mSurfaceBake.SetScene(Scene_);
+        notifyProbeBakeChanged();
         mHasSceneBounds = false;
         Residency_.Reset();
         OrbitCenter_ = {};
@@ -2240,11 +2283,15 @@ bool RenderPreview::prepare()
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         mBrowserPreparedSceneIdentity = Scene_.Identity;
 #    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        const WorldSurfaceBake* bakeOrNull = mResources->GetPublishedBakeOrNull();
         mPreparedWorldLighting =
         {
             .WorldRevision = mWorldRevision,
             .CameraRevision = mCameraRevision,
-            .BakeKey = mResources->GetPublishedBakeKey(),
+            .BakeKey = bakeOrNull != nullptr ? bakeOrNull->LightingKey : QByteArray{},
+            .BakeMode = bakeOrNull != nullptr ? bakeOrNull->Mode : WorldSurfaceBakeMode{},
+            .ProbeReceiverDraws = mResources->GetPublishedProbeReceiverDraws(),
+            .HasProbeLightingOutput = IsPreviewRasterComparison(mShading),
         };
 #    endif
         ViewDirty_ = false;
@@ -2304,6 +2351,7 @@ void RenderPreview::Tick()
     if (IsPreviewRasterComparison(mShading) == true || mIsProjectGraphEnabled == true)
     {
         mSurfaceBake.Poll(Scene_, mWorldRevision);
+        notifyProbeBakeChanged();
     }
 #    endif
     // A failed built-in view leaves the device to the project graph, which still retires its resources.

@@ -4929,6 +4929,95 @@ TEST_CASE("The World inspector saves raster shadow eligibility separately from l
     CHECK(reference.Lights.Lights[0].Intensity == unshadowed.Lights.Lights[0].Intensity);
 }
 
+TEST_CASE("Flicker bake conversion is cancellable, undoable and survives reopening", "[editor][world][light-flicker]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString path = QDir(root).filePath(QStringLiteral("flicker.world.json"));
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument document;
+    REQUIRE(document.LoadSchema(schema, error) == true);
+    REQUIRE(document.New(error) == true);
+    const ludus::foundation::identity::EntropySource entropy = ludus::platform::GetSystemEntropySource();
+    QString ceiling;
+    QString doorway;
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Spot Light"), ceiling, error) == true);
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Point Light"), doorway, error) == true);
+    const auto readLight = [](const WorldDocument& source, const QString& key) {
+        return source.Entity(key)
+            .value(QStringLiteral("components"))
+            .toObject()
+            .value(QStringLiteral("light"))
+            .toObject();
+    };
+    const QJsonObject entity = document.Entity(ceiling);
+    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    QJsonObject baked = readLight(document, ceiling);
+    baked.insert(QStringLiteral("staticTransform"), true);
+    baked.insert(QStringLiteral("bakeAlwaysOn"), true);
+    components.insert(QStringLiteral("light"), baked);
+    REQUIRE(document.Edit(ceiling, components, entity.value(QStringLiteral("name")).toString(), error) == true);
+    Write(path, document.Encode());
+
+    WorldWorkspace workspace;
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Open(path) == true);
+    REQUIRE(workspace.SelectEntity(ceiling) == true);
+    QCheckBox* enabledOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldLightFlicker/enabled"));
+    REQUIRE(enabledOrNull != nullptr);
+    CHECK(enabledOrNull->isChecked() == false);
+    QTimer::singleShot(0, []() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        REQUIRE(dialogOrNull != nullptr);
+        REQUIRE(dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel));
+        dialogOrNull->defaultButton()->click();
+    });
+    enabledOrNull->setChecked(true);
+    CHECK(enabledOrNull->isChecked() == false);
+    CHECK(readLight(workspace.Document(), ceiling) == baked);
+    CHECK(workspace.CanUndo() == false);
+
+    QTimer::singleShot(0, []() {
+        QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        REQUIRE(dialogOrNull != nullptr);
+        for (QAbstractButton* button : dialogOrNull->buttons())
+        {
+            if (dialogOrNull->buttonRole(button) == QMessageBox::AcceptRole)
+            {
+                button->click();
+                return;
+            }
+        }
+        dialogOrNull->reject();
+    });
+    enabledOrNull->setChecked(true);
+    REQUIRE(enabledOrNull->isChecked() == true);
+    QCheckBox* previewOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldLightFlicker/preview"));
+    REQUIRE(previewOrNull != nullptr);
+    previewOrNull->setChecked(true);
+    REQUIRE(workspace.Apply() == true);
+    const QJsonObject realtime = readLight(workspace.Document(), ceiling);
+    CHECK(realtime.value(QStringLiteral("bakeAlwaysOn")).toBool() == false);
+    CHECK(realtime.value(QStringLiteral("flicker")).toObject().value(QStringLiteral("enabled")).toBool() == true);
+    CHECK(realtime.value(QStringLiteral("intensity")) == baked.value(QStringLiteral("intensity")));
+    CHECK(readLight(workspace.Document(), doorway) == readLight(document, doorway));
+    REQUIRE(workspace.Save() == true);
+
+    WorldWorkspace reopened;
+    reopened.SetProject(root, 1);
+    REQUIRE(reopened.Open(path) == true);
+    REQUIRE(reopened.SelectEntity(ceiling) == true);
+    CHECK(readLight(reopened.Document(), ceiling) == realtime);
+    CHECK(readLight(reopened.Document(), doorway) == readLight(document, doorway));
+
+    REQUIRE(workspace.CanUndo() == true);
+    workspace.Undo();
+    CHECK(readLight(workspace.Document(), ceiling) == baked);
+}
+
 TEST_CASE("The World inspector offers an explicit always-on bake for a static light", "[editor][world][lighting]")
 {
     QTemporaryDir directory;
@@ -5030,7 +5119,11 @@ TEST_CASE("The World inspector offers an explicit always-on bake for a static li
     RenderScene probes = baked;
     probes.ProbeGrid.Counts = {2, 2, 2};
     reader.SetScene(probes);
+    CHECK(reader.GetProbeStatus(probes) == WorldProbeBakeStatus::Queued);
     reader.Poll(probes);
+    REQUIRE(QTest::qWaitFor([&reader, &probes]() {
+                return reader.GetProbeStatus(probes) == WorldProbeBakeStatus::Baking;
+            }) == true);
     probes.ProbeGrid.OriginWorld.X = 1;
     reader.SetProbeGrid(probes.ProbeGrid);
     reader.Poll(probes);
@@ -5080,6 +5173,27 @@ TEST_CASE("The World inspector offers an explicit always-on bake for a static li
     REQUIRE(truncated.GetReady().isNull() == false);
     CHECK(truncated.GetReady()->ProbeAtlas.Pixels == restored->ProbeAtlas.Pixels);
 
+    // An invalid extraction cannot be authored through Properties. Exercise worker failure and retry at its boundary.
+    RenderScene invalidGrid = probes;
+    invalidGrid.ProbeGrid.Spacing = 0;
+    reopened.SetScene(invalidGrid);
+    CHECK(reopened.GetProbeStatus(invalidGrid) == WorldProbeBakeStatus::Queued);
+    const auto waitForFailure = [&reopened, &invalidGrid]() {
+        return QTest::qWaitFor([&reopened, &invalidGrid]() {
+            reopened.Poll(invalidGrid);
+            return reopened.GetProbeStatus(invalidGrid) == WorldProbeBakeStatus::Failed;
+        });
+    };
+    REQUIRE(waitForFailure() == true);
+    CHECK(reopened.GetFailure().contains(QStringLiteral("static lighting solver")) == true);
+    REQUIRE(reopened.RetryProbeBake(invalidGrid) == true);
+    CHECK(reopened.GetFailure().isEmpty() == true);
+    CHECK(reopened.GetProbeStatus(invalidGrid) == WorldProbeBakeStatus::Queued);
+    CHECK(reopened.RetryProbeBake(invalidGrid) == false);
+    REQUIRE(waitForFailure() == true);
+    reopened.SetScene(probes);
+    CHECK(reopened.GetProbeStatus(probes) == WorldProbeBakeStatus::Ready);
+
     REQUIRE(findStatic() != nullptr);
     findStatic()->setChecked(false);
     REQUIRE(workspace.Apply() == true);
@@ -5119,14 +5233,28 @@ TEST_CASE("The World inspector bakes one authored GI volume for marked receivers
     workspace.SetProject(root, 1);
     REQUIRE(workspace.Open(path) == true);
     REQUIRE(workspace.SelectEntity(volume) == true);
+    const auto getBakeStatus = [&workspace]() {
+        const QLabel* statusOrNull = workspace.findChild<QLabel*>(QStringLiteral("worldProbeBakeStatus"));
+        REQUIRE(statusOrNull != nullptr);
+        return statusOrNull->text();
+    };
+    CHECK(getBakeStatus() == QStringLiteral("Disabled."));
     RenderScene before;
     REQUIRE(RenderScene::Load(root, workspace.Document(), before, error) == true);
     CHECK(before.ProbeGrid.Counts[0] == 0);
     CHECK(before.GiProbeReceiverIds == QVector<ludus::foundation::uint64>{ComputeEntitySourceId(receiver)});
-    QPushButton* bakeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldBakeGi"));
-    REQUIRE(bakeOrNull != nullptr);
-    REQUIRE(bakeOrNull->isEnabled() == true);
-    bakeOrNull->click();
+    QCheckBox* enableOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:giProbeVolume/enabled"));
+    REQUIRE(enableOrNull != nullptr);
+    REQUIRE(enableOrNull->isEnabled() == true);
+    enableOrNull->setChecked(true);
+    CHECK(getBakeStatus().contains(QStringLiteral("Apply Changes to enable")) == true);
+    REQUIRE(workspace.Apply() == true);
+    const bool isWaitingForLight = QTest::qWaitFor(
+        [&getBakeStatus]() { return getBakeStatus().contains(QStringLiteral("Waiting for an always-on light.")); });
+    INFO(getBakeStatus().toStdString());
+    INFO(workspace.GetRenderPreview().Status().toStdString());
+    REQUIRE(isWaitingForLight == true);
+    CHECK(getBakeStatus().contains(QStringLiteral("Bake always-on lighting")) == true);
 
     RenderScene after;
     REQUIRE(RenderScene::Load(root, workspace.Document(), after, error) == true);
@@ -5135,6 +5263,7 @@ TEST_CASE("The World inspector bakes one authored GI volume for marked receivers
     CHECK(after.GiProbeReceiverIds == before.GiProbeReceiverIds);
     CHECK(preview_lighting::MakeKey(after) != preview_lighting::MakeKey(before));
     workspace.Undo();
+    CHECK(getBakeStatus() == QStringLiteral("Disabled."));
     RenderScene undone;
     REQUIRE(RenderScene::Load(root, workspace.Document(), undone, error) == true);
     CHECK(undone.ProbeGrid.Counts[0] == 0);
@@ -8542,9 +8671,11 @@ TEST_CASE("An imported World publishes probe moves without assembling its scene"
     CHECK(ReadWorldGiProbeOrigin(workspace.Document().Entity(volume).value(QStringLiteral("components")).toObject())[0]
               .toDouble() == 1);
 
-    QPushButton* bakeOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldBakeGi"));
-    REQUIRE(bakeOrNull != nullptr);
-    bakeOrNull->click();
+    QCheckBox* enableOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:giProbeVolume/enabled"));
+    REQUIRE(enableOrNull != nullptr);
+    REQUIRE(enableOrNull->isEnabled() == true);
+    enableOrNull->setChecked(true);
+    REQUIRE(workspace.Apply() == true);
     REQUIRE(scene.CanStartOperation() == true);
     REQUIRE(scene.PreviewScene().ProbeGrid.Counts[0] != 0);
     CHECK(scene.PreviewScene().ProbeGrid.OriginWorld.X == 1);

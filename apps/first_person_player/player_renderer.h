@@ -13,12 +13,13 @@ public:
     /// World does not fit the device's admission budgets (MakePlayerDeviceDescription); another status otherwise.
     [[nodiscard]] graphics::rhi::RasterStatus Update(const PlayerScene& scene,
                                                      const graphics::renderer::ViewDescription& view,
-                                                     bool hasChangedScene = false) noexcept;
+                                                     bool hasChangedLights = false) noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus Present(graphics::rhi::SurfaceHandle surface) noexcept;
 
     [[nodiscard]] bool
     ReadFixturePixel(foundation::uint32 x, foundation::uint32 y, foundation::uint32& outRgb) noexcept;
     [[nodiscard]] graphics::renderer::RenderGraphReport GetReport() const noexcept;
+    [[nodiscard]] graphics::renderer::SkyVisibilityReport GetSkyVisibility() const noexcept;
 
 private:
     [[nodiscard]] bool preparePresentation() noexcept;
@@ -28,7 +29,7 @@ private:
     graphics::renderer::Presentation mPresentation;
     foundation::uint32 mColorResource = 0;
     foundation::uint64 mViewRevision = 0;
-    foundation::uint64 mSceneRevision = 1;
+    foundation::uint64 mLightRevision = 1;
     foundation::uint32 mWidth = 0;
     foundation::uint32 mHeight = 0;
     bool mShouldPreparePresentation = false;
