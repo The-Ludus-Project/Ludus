@@ -47,6 +47,20 @@ enum class WorldSurfaceBakeMode : foundation::uint8
     BounceOnlyCorners
 };
 
+enum class WorldProbeBakeStatus : foundation::uint8
+{
+    Disabled,
+    WaitingForScene,
+    WaitingForGeometry,
+    WaitingForLight,
+    NeedsNativeViewport,
+    WaitingForViewport,
+    Queued,
+    Baking,
+    Ready,
+    Failed,
+};
+
 /// Immutable CPU lighting data. Charts follow the exact order of the retained World extraction.
 struct WorldSurfaceBake final
 {
@@ -87,6 +101,10 @@ public:
     [[nodiscard]] bool Save();
     [[nodiscard]] QSharedPointer<const WorldSurfaceBake> GetReady() const;
     [[nodiscard]] QString GetFailure() const;
+    /// Status of the probe atlas for the current scene and bake mode, independent of any retained presentation.
+    [[nodiscard]] WorldProbeBakeStatus GetProbeStatus(const RenderScene& scene) const;
+    /// Unblock the current failed probe bake so the normal poll can reschedule it.
+    [[nodiscard]] bool RetryProbeBake(const RenderScene& scene);
 
 private:
     void invalidateBake() noexcept;

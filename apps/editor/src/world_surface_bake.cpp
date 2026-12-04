@@ -42,10 +42,26 @@ constexpr qsizetype MAX_BAKE_FILE_MEBIBYTES = 128;
 constexpr qsizetype MAX_BAKE_FILE_BYTES = MAX_BAKE_FILE_MEBIBYTES * BYTES_PER_KIBIBYTE * BYTES_PER_KIBIBYTE;
 constexpr float32 MAX_IRRADIANCE_SCALE = 10000;
 
+WorldProbeBakeStatus GetBakeInputStatus(const RenderScene& scene) noexcept
+{
+    if (scene.Objects.isEmpty() == true)
+    {
+        return WorldProbeBakeStatus::WaitingForGeometry;
+    }
+    if (scene.AlwaysOnLightIds.isEmpty() == true)
+    {
+        return WorldProbeBakeStatus::WaitingForLight;
+    }
+    if (scene.Lit == false || scene.Definition == nullptr)
+    {
+        return WorldProbeBakeStatus::WaitingForScene;
+    }
+    return WorldProbeBakeStatus::Queued;
+}
+
 bool HasBakeInputs(const RenderScene& scene) noexcept
 {
-    return scene.Lit == true && scene.Definition != nullptr && scene.Objects.isEmpty() == false &&
-           scene.AlwaysOnLightIds.isEmpty() == false;
+    return GetBakeInputStatus(scene) == WorldProbeBakeStatus::Queued;
 }
 
 void ConfigureStream(QDataStream& inoutStream)
@@ -279,6 +295,46 @@ QString WorldSurfaceBakeState::GetFailure() const
     return mFailure;
 }
 
+WorldProbeBakeStatus WorldSurfaceBakeState::GetProbeStatus(const RenderScene& scene) const
+{
+    if (scene.ProbeGrid.Counts[0] == 0)
+    {
+        return WorldProbeBakeStatus::Disabled;
+    }
+    const WorldProbeBakeStatus inputs = GetBakeInputStatus(scene);
+    if (inputs != WorldProbeBakeStatus::Queued)
+    {
+        return inputs;
+    }
+    if (mFailure.isEmpty() == false)
+    {
+        return WorldProbeBakeStatus::Failed;
+    }
+    const QSharedPointer<const WorldSurfaceBake> ready = GetReady();
+    if (ready.isNull() == false && ready->Mode == mMode && ready->LightingKey == mLightingKey &&
+        HasMatchingProbeAtlas(*ready, scene.ProbeGrid) == true)
+    {
+        return WorldProbeBakeStatus::Ready;
+    }
+#if !defined(Q_OS_WASM)
+    if (mBakeJobState == BakeJobState::Current && GetActiveTiming().StartedTicks != 0)
+    {
+        return WorldProbeBakeStatus::Baking;
+    }
+#endif
+    return WorldProbeBakeStatus::Queued;
+}
+
+bool WorldSurfaceBakeState::RetryProbeBake(const RenderScene& scene)
+{
+    if (GetProbeStatus(scene) != WorldProbeBakeStatus::Failed)
+    {
+        return false;
+    }
+    mFailure.clear();
+    return true;
+}
+
 WorldBakeTiming WorldSurfaceBakeState::GetActiveTiming() const noexcept
 {
 #if !defined(Q_OS_WASM)
@@ -410,14 +466,19 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
     {
         return {key, {}, {}};
     }
-    const auto makeFailure = [&key, mode](rhi::RasterStatus status) -> BakeResult {
+    const auto makeFailure = [&key, mode](const QString& reason, rhi::RasterStatus status) -> BakeResult {
         const QString action =
             mode == WorldSurfaceBakeMode::BounceOnlyCorners
                 ? QStringLiteral("Restart the Editor with LUDUS_EXPERIMENTAL_BOUNCE_ONLY_BAKE unset.")
             : mode == WorldSurfaceBakeMode::Corners
                 ? QStringLiteral("Restart the Editor with LUDUS_EXPERIMENTAL_CORNER_BAKE unset to use centroid charts.")
                 : QStringLiteral("Simplify the World geometry or clear the bake option in Properties.");
-        return {key, {}, QStringLiteral("Always-on bake failed (%1). %2").arg(static_cast<uint32>(status)).arg(action)};
+        return {key,
+                {},
+                QStringLiteral("Always-on bake failed. %1 (status %2). %3")
+                    .arg(reason)
+                    .arg(static_cast<uint32>(status))
+                    .arg(action)};
     };
     QElapsedTimer timer;
     timer.start();
@@ -426,12 +487,13 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
         preview_lighting::BuildInputs(scene, key, inputs, preview_lighting::InputsTarget::Surfaces);
     if (prepared != rhi::RasterStatus::Ready)
     {
-        return makeFailure(prepared);
+        return makeFailure(QStringLiteral("The bake could not read the current World geometry"), prepared);
     }
     threading::JobSystem jobs;
     if (jobs.Initialize({ .WorkerCount = STATIC_LIGHTING_WORKER_COUNT }) != threading::JobStatus::Ok)
     {
-        return makeFailure(rhi::RasterStatus::Failed);
+        return makeFailure(QStringLiteral("The bake could not start its background workers"),
+                           rhi::RasterStatus::Failed);
     }
     renderer::StaticLightingBakeDescription description;
     description.SceneRevision = inputs.SceneRevision;
@@ -456,7 +518,7 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
     }
     if (status != rhi::RasterStatus::Ready)
     {
-        return makeFailure(status);
+        return makeFailure(QStringLiteral("The static lighting solver could not bake this World"), status);
     }
     if (promise.isCanceled() == true)
     {
@@ -472,7 +534,7 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
         const rhi::RasterStatus atlasStatus = completed->GetProbeAtlas(source);
         if (atlasStatus != rhi::RasterStatus::Ready)
         {
-            return makeFailure(atlasStatus);
+            return makeFailure(QStringLiteral("The bake could not produce a probe atlas"), atlasStatus);
         }
         bake->ProbeAtlas.Pixels = QByteArray(reinterpret_cast<const char*>(source.Pixels.GetDataOrNull()),
                                              static_cast<qsizetype>(source.Pixels.GetSize()));
@@ -486,7 +548,7 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
         renderer::StaticLightingChart source;
         if (completed->GetChart(static_cast<usize>(index), source) != rhi::RasterStatus::Ready)
         {
-            return makeFailure(rhi::RasterStatus::Failed);
+            return makeFailure(QStringLiteral("The bake could not read a surface chart"), rhi::RasterStatus::Failed);
         }
         WorldSurfaceChart chart;
         chart.Width = source.Width;
@@ -495,7 +557,8 @@ WorldSurfaceBakeState::BakeResult WorldSurfaceBakeState::bakeScene(const RenderS
         chart.Format = source.Format;
         if (IsChartValid(chart) == false)
         {
-            return makeFailure(rhi::RasterStatus::InvalidDescription);
+            return makeFailure(QStringLiteral("The bake returned an invalid surface chart"),
+                               rhi::RasterStatus::InvalidDescription);
         }
         chart.Pixels = QByteArray(reinterpret_cast<const char*>(source.Pixels.GetDataOrNull()),
                                   static_cast<qsizetype>(source.Pixels.GetSize()));

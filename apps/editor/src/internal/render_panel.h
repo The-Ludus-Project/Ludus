@@ -49,6 +49,8 @@ public:
     void PreviewTerrainDraft(const WorldDocument& draft);
     void CancelTerrainDraft() noexcept;
     [[nodiscard]] QString GetLoadError() const;
+    /// Whether the preview has accepted the applied World, including standalone probe edits.
+    [[nodiscard]] bool IsPresentingWorld() const;
     [[nodiscard]] QWidget* TakeViewport(QWidget* parent);
     void SetSelection(const QString& id, bool pending);
     [[nodiscard]] RenderPreview& Preview() noexcept
@@ -149,6 +151,7 @@ private:
     bool mIsPlayingElsewhere = false;
     QString mPlayUnavailableReason;
     WorldDocument PreviewWorld_;
+    QJsonObject mPresentedWorldDraft;
     QLabel* Status_;
     QLabel* Trace_;
     QPushButton* Open_;

@@ -256,6 +256,8 @@ public:
     /// True when the last published frame is a GPU snapshot; false for depth/readback display.
     [[nodiscard]] bool HasGpuFrame() const noexcept;
     [[nodiscard]] GraphDisplayFrames& GetDisplayFrames() noexcept;
+    /// Lighting provenance of the last published graph image, including the readback route.
+    [[nodiscard]] const WorldLightingFrame& GetPublishedLighting() const noexcept;
 
     /// Last complete CPU fallback frame; direct presentation publishes through GetDisplayFrames.
     [[nodiscard]] const QImage& GetImage() const noexcept
