@@ -332,7 +332,7 @@ int main()
 /CMakeUserPresets.json
 /.vscode/settings.json
 /.ludus/
-# Scene-asset writer lock (flock target, recreated on demand).
+# Scene writers recreate this lock. Keep the scene catalog and required objects available to a fresh checkout.
 /assets/.scene-writer.lock
 # macOS Finder metadata.
 .DS_Store

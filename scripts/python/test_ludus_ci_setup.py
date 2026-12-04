@@ -13,7 +13,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from ludus_tools import ci_setup, cli, create, workflow_steps
+from ludus_tools import ci_setup, cli, create, workflow_steps, world_assets
 from ludus_tools.errors import ToolingError
 from ludus_tools.release_setup import setup_release
 from ludus_tools.release_setup import workflow_text as release_workflow_text
@@ -45,6 +45,8 @@ class WorkflowTextTests(unittest.TestCase):
         self.assertLess(text.index("./scripts/shader-probe bootstrap"),
                         text.index('./scripts/install-sdk "$LUDUS_CI_PROFILE"'))
         self.assertIn('ludus project repair . --profile "$LUDUS_CI_PROFILE"', text)
+        self.assertLess(text.index('ludus project ci check-world-assets .'),
+                        text.index('./scripts/install-sdk "$LUDUS_CI_PROFILE"'))
         self.assertIn('--tools "$GITHUB_WORKSPACE/out/ludus-ci-engine" --sdk "$LUDUS_CI_SDK_PREFIX"', text)
         self.assertIn(workflow_steps.CHECKOUT_STEP, text)
         # Only the digest-checked archive download gets the built-in read-only job token.
@@ -96,6 +98,101 @@ class WorkflowTextTests(unittest.TestCase):
         text = ci_setup.workflow_text("linux-x64", preset="linux-clang-development")
         self.assertIn("stdout=subprocess.PIPE", text)
         self.assertNotIn("capture_output", text)
+
+
+class WorldAssetTests(unittest.TestCase):
+    MESH = "mesh/test-wall"
+    MATERIAL = "material/test-wall"
+    TEXTURE = "texture/test-wall"
+    WORLD = "design/levels/room.world.json"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = make_project(Path(temp.name) / "game")
+        self.records = {}
+
+    def write_json(self, relative, value):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value), encoding="utf-8")
+
+    def write_world(self, relative=WORLD):
+        self.write_json(relative, {"version": 1, "scene": {"imports": []}, "entities": [
+            {"id": "wall", "scene": {"mesh": self.MESH, "material": self.MATERIAL}},
+        ]})
+
+    def add_artifact(self, identity, data, dependencies=()):
+        digest = hashlib.sha256(data).hexdigest()
+        relative = f"assets/objects/{digest}.bin"
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        self.records[identity] = {"path": relative, "bytes": len(data), "sha256": digest, "key": digest,
+                                  "dependencies": list(dependencies),
+                                  "dependency_keys": {child: self.records[child]["key"] for child in dependencies}}
+        return path
+
+    def add_assets(self):
+        texture = self.add_artifact(self.TEXTURE, b"test texture")
+        self.add_artifact(self.MATERIAL, b"test material", (self.TEXTURE,))
+        self.add_artifact(self.MESH, b"test mesh")
+        self.write_json("assets/catalog.json", {"version": 1, "resources": self.records})
+        return texture
+
+    def test_new_projects_keep_scene_assets_eligible_for_source_control(self):
+        subprocess.run(["git", "init", "--quiet"], cwd=self.root, check=True)
+        excludes = self.root / ".git/info/exclude"
+        excludes.write_text("", encoding="utf-8")
+        result = subprocess.run(["git", "-c", f"core.excludesFile={excludes}", "check-ignore",
+                                 "assets/.scene-writer.lock", "assets/catalog.json", "assets/objects/wall.bin"],
+                                cwd=self.root, capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.splitlines(), ["assets/.scene-writer.lock"])
+
+    def test_no_catalog_needed_for_builtin_worlds_or_empty_projects(self):
+        self.assertEqual(world_assets.check_world_assets(self.root), [])
+        self.write_json("authoring/built-in.world.json", {"version": 1, "entities": [
+            {"components": {"renderable": {"mesh": "mesh.cube"}}},
+        ]})
+        self.write_world("out/ludus-ci-engine/tests/fixture.world.json")
+        self.assertEqual(world_assets.check_world_assets(self.root), ["authoring/built-in.world.json"])
+
+    def test_ci_command_rejects_worlds_committed_without_the_catalog(self):
+        self.write_world()
+        self.write_world("other.world.json")
+        result = subprocess.run([sys.executable, "-m", "ludus_tools.cli", "project", "ci",
+                                 "check-world-assets", str(self.root)], capture_output=True, text=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(self.WORLD, result.stderr)
+        self.assertIn("other.world.json", result.stderr)
+        self.assertIn("assets/catalog.json", result.stderr)
+        self.assertIn("run the project's asset cook", result.stderr)
+
+    def test_accepts_a_complete_world_and_rejects_a_missing_transitive_object(self):
+        self.write_world()
+        texture = self.add_assets()
+        self.assertEqual(world_assets.check_world_assets(self.root), [self.WORLD])
+        texture.unlink()
+        with self.assertRaisesRegex(ToolingError, f"{self.WORLD}: Missing or external cooked artifact for {self.TEXTURE}"):
+            world_assets.check_world_assets(self.root)
+
+    def test_checks_an_import_without_placements(self):
+        self.write_json(self.WORLD, {"version": 1, "scene": {"imports": ["scene/retained"]}, "entities": []})
+        self.add_assets()
+        with self.assertRaisesRegex(ToolingError, "Missing cooked resource scene/retained"):
+            world_assets.check_world_assets(self.root)
+
+    def test_rejects_stale_dependency_revision_and_wrong_object_bytes(self):
+        self.write_world()
+        texture = self.add_assets()
+        self.records[self.TEXTURE]["key"] = "2" * 64
+        self.write_json("assets/catalog.json", {"version": 1, "resources": self.records})
+        with self.assertRaisesRegex(ToolingError, f"revision mismatch for {self.TEXTURE}"):
+            world_assets.check_world_assets(self.root)
+        self.add_assets()
+        texture.write_bytes(b"fake texture")
+        with self.assertRaisesRegex(ToolingError, f"digest or size mismatch for {self.TEXTURE}"):
+            world_assets.check_world_assets(self.root)
 
 
 @unittest.skipIf(os.name == "nt", "runs POSIX stand-ins for gh and ludus")

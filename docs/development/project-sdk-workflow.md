@@ -214,6 +214,26 @@ command to configure, build, and test the game against the installed SDK. For a
 project that requires an exact SDK source revision, use that commit as the tools
 pin. The SDK and game are built with the same prepared compiler.
 
+Before building the SDK or game, generated CI checks the cooked scene assets for
+saved `.world.json` files in the checkout. The check follows each World's imported
+scene, mesh and material references through `assets/catalog.json`. It reports
+missing catalog entries, missing cooked files, and mismatched artifact contents or
+dependency revisions. Editor-only Worlds are checked alongside playable Worlds.
+Projects that use only built-in primitives need no scene catalog for this check.
+
+Version the catalog and referenced files under `assets/objects/` when they ship
+with the project. The project template ignores the writer lock under `assets/`.
+If the project intentionally generates these assets, run its cook before the
+check in its workflow. Use the same asset preparation for local Editor users.
+
+For an existing workflow, select a tooling pin that includes this command and
+add the check after **Prepare pinned Ludus tooling**. CI setup preserves existing
+workflow files. From the project directory, the same command checks local assets.
+
+```bash
+ludus project ci check-world-assets .
+```
+
 To reuse a prebuilt SDK, set both repository variables for the selected flavor.
 The URL must be HTTPS and the SHA-256 must be lowercase hexadecimal.
 

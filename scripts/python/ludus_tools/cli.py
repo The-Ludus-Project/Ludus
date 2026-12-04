@@ -425,6 +425,15 @@ def cmd_ci_init(args) -> int:
     return EXIT_OK
 
 
+def cmd_check_world_assets(args) -> int:
+    from .world_assets import check_world_assets
+    worlds = check_world_assets(Path(args.project))
+    _emit(args, {"worlds": worlds})
+    if not args.json:
+        print(f"Checked cooked scene assets for {len(worlds)} saved World(s).")
+    return EXIT_OK
+
+
 def cmd_publish_upload(args) -> int:
     from .itch import upload
     result = upload(Path(args.project), Path(args.package), destination=args.destination,
@@ -1029,6 +1038,10 @@ def build_parser() -> argparse.ArgumentParser:
                               "preset family and this host's macOS architecture)")
     ci_init.add_argument("--tools-ref", required=True, help="Ludus commit the workflow installs host tools from")
     ci_init.set_defaults(func=cmd_ci_init)
+
+    ci_worlds = ci.add_parser("check-world-assets", help="verify cooked scene assets for all saved Worlds")
+    ci_worlds.add_argument("project")
+    ci_worlds.set_defaults(func=cmd_check_world_assets)
 
     publish = proj.add_parser("publish", help="inspect an offline upload plan").add_subparsers(dest="action", required=True)
     plan = publish.add_parser("plan")
