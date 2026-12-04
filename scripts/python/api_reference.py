@@ -14,7 +14,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 import zipfile
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -246,58 +245,12 @@ def bootstrap(root, pin):
     return str(binary)
 
 
-def emit_crash_report(pid, started):
-    locations = [Path.home() / "Library/Logs/DiagnosticReports", Path("/Library/Logs/DiagnosticReports")]
-    for _ in range(10):
-        for location in locations:
-            for candidate in location.glob("doxygen*.ips"):
-                try:
-                    if candidate.stat().st_mtime < started or candidate.stat().st_size > 2 * 1024 * 1024:
-                        continue
-                    report = json.loads(candidate.read_text().split("\n", 1)[1])
-                    if report.get("pid") != pid:
-                        continue
-                    print("Doxygen crash:", json.dumps(report.get("exception")), flush=True)
-                    frames = report["threads"][report["faultingThread"]]["frames"]
-                    print("Doxygen faulting thread:", json.dumps(frames[:40]), flush=True)
-                    return True
-                except (OSError, ValueError, IndexError, KeyError):
-                    continue
-        time.sleep(2)
-    return False
-
-
 def diagnose_xml(root, executable, config):
-    invocation = [executable, str(config)]
-    import resource
-
-    stack = resource.getrlimit(resource.RLIMIT_STACK)
-    print(f"Intel runner stack limits: {stack}", flush=True)
-    subprocess.run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string", "hw.memsize"],
-                   cwd=root, check=False)
-    for attempt in range(1, 9):
-        xml = config.parent / "xml"
-        if xml.exists():
-            shutil.rmtree(xml)
-        started = time.time()
-        with subprocess.Popen(invocation, cwd=root) as doxygen:
-            status = doxygen.wait(timeout=90)
-        print(f"Doxygen native attempt {attempt}: {status}", flush=True)
-        if status != 0:
-            if status == -signal.SIGSEGV:
-                if not emit_crash_report(doxygen.pid, started):
-                    for trial in range(1, 5):
-                        print(f"Doxygen debugger run {trial}", flush=True)
-                        debugger = subprocess.run(
-                            ["/usr/bin/lldb", "--no-lldbinit", "--batch", "-o", "settings set target.disable-aslr false",
-                             "-o", "run", "-k", "thread backtrace -c 36", "-k", "quit 19", "--", *invocation],
-                            cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            errors="replace", check=False, timeout=110,
-                        )
-                        print("\n".join(debugger.stdout.splitlines()[-65:]), flush=True)
-                        if debugger.returncode == 19:
-                            break
-            raise subprocess.CalledProcessError(status, invocation)
+    print("Building the upstream Doxygen comment scanner backport", flush=True)
+    subprocess.run(["/bin/sh", str(root / "scripts/ci/doxygen-intel-backport-probe.sh")],
+                   cwd=root, check=True)
+    backported = root / "out/doxygen-build/bin/doxygen"
+    subprocess.run([str(backported), str(config)], cwd=root, check=True)
 
 
 def generate_xml(root, executable, config, *, is_bootstrapped):
