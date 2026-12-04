@@ -6621,7 +6621,7 @@ TEST_CASE("World validates and undoes material slot emission mode", "[editor][wo
                              "Edit Emission Mode");
     };
     CHECK(edit(QStringLiteral("invalid")) == false);
-    CHECK(document.Entity(id).value(QStringLiteral("scene")).toObject() == entity.value(QStringLiteral("scene")));
+    CHECK(document.Entity(id).value(QStringLiteral("scene")) == entity.value(QStringLiteral("scene")));
     REQUIRE(edit(QStringLiteral("display_only")) == true);
     CHECK(document.Entity(id).value(QStringLiteral("scene")).toObject().value(key) == QStringLiteral("display_only"));
     bool isWritten = false;
