@@ -216,6 +216,7 @@ public:
                                                const content::render_graph_format::Pass& operation,
                                                const DeferredResolveLights& lights) noexcept;
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
+    [[nodiscard]] bool ShouldDrawScreenSpaceGi() const noexcept;
     [[nodiscard]] rhi::RasterStatus
     Draw(Renderer& inoutRenderer, PreparedView view, const rhi::RasterPassDescription& description) noexcept;
 

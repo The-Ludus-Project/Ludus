@@ -450,11 +450,16 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
     screenSpaceGiAction->setObjectName(QStringLiteral("viewportScreenSpaceGiAction"));
     screenSpaceGiAction->setCheckable(true);
     screenSpaceGiAction->setToolTip(
-        QStringLiteral("Approximate one diffuse bounce at half resolution in the default raster graph’s Final output. "
+        QStringLiteral("Approximate one diffuse bounce at half resolution in the default raster graph. "
+                       "Choose Lighting: Screen-space diffuse GI to see the bounce by itself. "
                        "Views with baked lighting, Atmosphere, skin diffusion or clear glass use ordinary lighting."));
     const auto refreshScreenSpaceGi = [this, screenSpaceGiAction]() {
         screenSpaceGiAction->setChecked(mPreview.IsScreenSpaceGiEnabled());
-        screenSpaceGiAction->setEnabled(mPreview.CanShowWorkLight() == true && mTargets->currentIndex() == 0);
+        const QVariant view = mTargets->currentData(LIGHTING_VIEW_ROLE);
+        const bool isIndirectDiffuse = view.isValid() == true && static_cast<DeferredLightingView>(view.toInt()) ==
+                                                                     DeferredLightingView::IndirectDiffuse;
+        screenSpaceGiAction->setEnabled(mPreview.CanShowWorkLight() == true &&
+                                        (mTargets->currentIndex() == 0 || isIndirectDiffuse == true));
     };
     connect(screenSpaceGiAction, &QAction::triggered, &mPreview, &RenderGraphPreview::SetScreenSpaceGiEnabled);
     connect(&mPreview, &RenderGraphPreview::Changed, screenSpaceGiAction, refreshScreenSpaceGi);
@@ -611,6 +616,17 @@ void WorldGraphView::refreshTargets()
             mTargets->setItemData(item, QVariant::fromValue<qulonglong>(target.SourceId), LIGHTING_LIGHT_ROLE);
             mTargets->setItemData(item, target.Help, Qt::ToolTipRole);
         };
+        if (mPreview.CanShowDefaultRasterLighting() == true)
+        {
+            addLightingView(
+            {
+                .Name = QStringLiteral("Lighting: Screen-space diffuse GI"),
+                .Help = QStringLiteral("Show only the bounced light from Screen-space GI (trial). Black surfaces "
+                                       "receive no screen-space bounce. The viewport reports when the trial is off "
+                                       "or unavailable."),
+                .View = DeferredLightingView::IndirectDiffuse,
+            });
+        }
         for (const LightingViewEntry& entry : LIGHTING_VIEW_ENTRIES)
         {
             addLightingView(

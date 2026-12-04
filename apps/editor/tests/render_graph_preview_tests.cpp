@@ -4151,6 +4151,27 @@ TEST_CASE("Graph output menu offers the deferred resolve's lighting views", "[ed
     CHECK(preview.GetLightingView() == renderer::DeferredLightingView::Final);
     CHECK(preview.GetLightingViewSourceId() == 0);
     CHECK(legend->isHidden() == true);
+
+    const int32 diffuse = targets->findText(QStringLiteral("Lighting: Screen-space diffuse GI"));
+    REQUIRE(diffuse >= 0);
+    QAction* trialOrNull = world.findChild<QAction*>(QStringLiteral("viewportScreenSpaceGiAction"));
+    REQUIRE(trialOrNull != nullptr);
+    targets->setCurrentIndex(diffuse);
+    CHECK(preview.GetLightingView() == renderer::DeferredLightingView::IndirectDiffuse);
+    CHECK(graphView->TryGetDebugView(chosen) == false);
+    CHECK(trialOrNull->isEnabled() == true);
+    const QLabel* statusOrNull = graphView->findChild<QLabel*>(QStringLiteral("worldGraphStatus"));
+    REQUIRE(statusOrNull != nullptr);
+    REQUIRE(waitFor([&]() { return statusOrNull->text().contains(QStringLiteral("Screen-space GI is off")); }) == true);
+    trialOrNull->trigger();
+    REQUIRE(waitFor([&]() {
+                const QString status = statusOrNull->text();
+                return status.contains(QStringLiteral("Screen-space diffuse GI is active")) ||
+                       status.contains(QStringLiteral("Screen-space GI is unavailable"));
+            }) == true);
+    targets->setCurrentIndex(0);
+    CHECK(trialOrNull->isChecked() == true);
+    CHECK(preview.GetLightingView() == renderer::DeferredLightingView::Final);
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();

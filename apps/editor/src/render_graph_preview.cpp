@@ -794,7 +794,7 @@ struct RenderGraphPreview::State final
         /// Curve of that ToneMap.
         renderer::ToneCurve RasterToneCurve = renderer::ToneCurve::Reinhard;
         bool HasLightingViews = false;
-        bool HasWorkLight = false;
+        bool HasDefaultRasterLighting = false;
         /// Every texture of the generation, for the texture viewer.
         RenderGraphTargetCatalogue Catalogue;
         QString RendererStatus;
@@ -935,6 +935,7 @@ struct RenderGraphPreview::State final
     /// Camera the submitted frame was prepared with; HasRenderedView is false when its revision was not retained.
     renderer::ViewDescription RenderedView{};
     bool HasRenderedView = false;
+    bool HasRenderedScreenSpaceDiffuse = false;
     WorldLightingFrame RenderedLighting;
     WorldLightingFrame PublishedLighting;
     [[nodiscard]] WorldLightingFrame DescribeOutputLighting() const
@@ -1416,7 +1417,7 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
     {
         target.CaptureProblems[resource] = renderer::FindRenderGraphCaptureProblem(plan, resource);
     }
-    target.HasWorkLight = target.HasLightingViews == true && selectedPath == GetDefaultRenderGraphRuntime();
+    target.HasDefaultRasterLighting = target.HasLightingViews == true && selectedPath == GetDefaultRenderGraphRuntime();
     target.Cameras = static_cast<uint32>(plan.Description.CameraCount);
     for (uint32 pass = 0; pass < plan.Passes.GetSize() && target.RayPassCount < target.RayPasses.GetSize(); ++pass)
     {
@@ -1620,6 +1621,10 @@ bool RenderGraphPreview::CanShowLightingViews() const noexcept
 {
     return mState->Active.HasLightingViews == true && mState->IsFrozen == false;
 }
+bool RenderGraphPreview::CanShowDefaultRasterLighting() const noexcept
+{
+    return mState->Active.HasDefaultRasterLighting == true && mState->IsFrozen == false;
+}
 void RenderGraphPreview::SetWorkLightEnabled(bool isEnabled)
 {
     if (mState->IsWorkLightEnabled != isEnabled)
@@ -1659,7 +1664,7 @@ bool RenderGraphPreview::IsWorkLightEnabled() const noexcept
 bool RenderGraphPreview::CanShowWorkLight() const noexcept
 {
     const State& state = *mState;
-    return state.Active.HasWorkLight == true && state.OutputName.isEmpty() == true && state.IsFrozen == false;
+    return CanShowDefaultRasterLighting() == true && state.OutputName.isEmpty() == true;
 }
 bool RenderGraphPreview::ShouldShowWorkLight() const noexcept
 {
@@ -2097,7 +2102,30 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
     mPresentedView = state.RenderedView;
     mHasPresentedView = state.HasRenderedView;
     mPresentedSession = state.Session;
-    setStatus(mPresentedRevision == state.MaterialStatusRevision ? state.MaterialStatus : QString{});
+    QString status = mPresentedRevision == state.MaterialStatusRevision ? state.MaterialStatus : QString{};
+    if (state.OutputName.isEmpty() == true && state.HasRenderedView == true &&
+        state.RenderedView.LightingView == renderer::DeferredLightingView::IndirectDiffuse)
+    {
+        if (status.isEmpty() == false)
+        {
+            status += QLatin1Char('\n');
+        }
+        if (state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::Off)
+        {
+            status += QStringLiteral("Screen-space GI is off. Enable Screen-space GI (trial) in the display controls.");
+        }
+        else if (state.HasRenderedScreenSpaceDiffuse == false)
+        {
+            status += QStringLiteral("Screen-space GI is unavailable in this view. Use Metal or Vulkan with visible "
+                                     "opaque geometry, and turn off baked GI, Atmosphere, skin diffusion, and trial "
+                                     "glass refraction.");
+        }
+        else
+        {
+            status += QStringLiteral("Screen-space diffuse GI is active. Black shows zero bounce.");
+        }
+    }
+    setStatus(status);
     state.IsInspectionRequested = state.IsInspectionEnabled == true && state.InspectedName.isEmpty() == false;
     state.HasCompletedStatisticsFrame = true;
     if (state.FrameTimer.isValid() == true)
@@ -2465,6 +2493,9 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
     }
     state.RenderedLighting.ProbeReceiverDraws =
         state.RenderedLighting.BakeKey.isEmpty() == false ? inoutGraph.GetReport().Resources.ProbeReceiverDraws : 0;
+    state.HasRenderedScreenSpaceDiffuse =
+        state.RenderedView.LightingView == renderer::DeferredLightingView::IndirectDiffuse &&
+        inoutGraph.HasDrawableScreenSpaceDiffuse() == true;
     state.RenderedRevision = drawableRevision;
     state.Trace.SetStage("Await producer completion (observed)");
     state.IsAwaitingProducer = true;

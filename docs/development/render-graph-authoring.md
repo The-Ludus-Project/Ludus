@@ -7438,12 +7438,22 @@ lighting integral without sampling lights.
 
 ### Try screen-space diffuse GI
 
-In the native World viewport, choose **Force raster**, select **Final**, and turn
-on **Screen-space GI (trial)** in the display controls. SDK callers request the
-same pass with `ViewDescription::DiffuseBounce = ScreenSpaceDiffuse::Half`.
-The off setting uses the ordinary resolve. The trial uses Metal or Vulkan with
-HDR attachments and falls back to ordinary lighting for views with admitted
-baked charts or probes, Atmosphere, skin diffusion, or clear glass.
+In the native World viewport, select the **Default** render graph and turn on
+**Screen-space GI (trial)** in the display controls. Open the **Final output**
+menu and choose **Lighting: Screen-space diffuse GI** to see the bounced light
+by itself. Aim a spotlight at a nearby wall or floor with another surface in
+view next to it. Change the light's intensity and watch the bounced light
+change on the neighboring surface. Black means zero contribution when the
+viewport says the trial is active. If the trial is off or unavailable, the
+viewport explains that state. Choose **Final output** to see the bounce combined
+with the rest of the lighting.
+
+SDK callers request the same pass with
+`ViewDescription::DiffuseBounce = ScreenSpaceDiffuse::Half` and can isolate
+its contribution with `DeferredLightingView::IndirectDiffuse`. The trial uses
+Metal or Vulkan with HDR attachments. Final output uses ordinary lighting when
+the trial is off or the view has admitted baked charts or probes, Atmosphere,
+skin diffusion, or clear glass.
 
 The resolve writes scene-linear color and a separate direct diffuse sender
 buffer. Work-light radiance and display-only emission stay out of the sender

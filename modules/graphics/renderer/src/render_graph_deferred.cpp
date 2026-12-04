@@ -791,7 +791,8 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
         return status;
     }
     mHasClearGlass = camera.RasterClearGlassThicknessMetres > 0 && mMaterial.HasClearGlass == true;
-    if (mHasClearGlass == true && mMaterial.HasSkin == true)
+    const bool shouldIsolateBounce = camera.LightingView == DeferredLightingView::IndirectDiffuse;
+    if (shouldIsolateBounce == false && mHasClearGlass == true && mMaterial.HasSkin == true)
     {
         return Status::Unsupported;
     }
@@ -832,10 +833,15 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
     mCamera = camera;
     mShouldDrawScreenSpaceGi =
         (camera.DiffuseBounce == ScreenSpaceDiffuse::Half || camera.DiffuseBounce == ScreenSpaceDiffuse::Full) &&
-        camera.Reference == false && camera.LightingView == DeferredLightingView::Final &&
+        camera.Reference == false &&
+        (camera.LightingView == DeferredLightingView::Final || shouldIsolateBounce == true) &&
         mMaterial.HasMaterial == true && mMaterial.HasBakedIrradiance == false && mMaterial.HasSkin == false &&
         mHasClearGlass == false && atmosphere.IsEnabled == false &&
         operation.ColorLoad == content::render_graph_format::Load::Clear;
+    if (shouldIsolateBounce == true && mShouldDrawScreenSpaceGi == false)
+    {
+        return mStatus = Status::Ready;
+    }
     // A zero multiplier marks a disabled ToneMap, whose raw linear output physical exposure must not change.
     const float32 baseExposure = camera.Exposure == ExposureMode::Physical && operation.ToneMappingExposure > 0
                                      ? ComputeExposureMultiplier(camera.ExposureValue100)
@@ -852,7 +858,10 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
     };
     const bool shouldShowWorkLight = camera.ShouldShowWorkLight == true && camera.Reference == false &&
                                      camera.LightingView == DeferredLightingView::Final;
-    parameters.LightingView = {static_cast<float32>(camera.LightingView),
+    // Resolve the same lit sender input for the trial and its diagnostic. The composite isolates the bounce.
+    const DeferredLightingView resolveView =
+        shouldIsolateBounce == true ? DeferredLightingView::Final : camera.LightingView;
+    parameters.LightingView = {static_cast<float32>(resolveView),
                                static_cast<float32>(lights.LightingViewLightIndex),
                                shouldShowWorkLight == true ? 1.0F : 0.0F,
                                static_cast<float32>(lights.NearTableWord)};
@@ -925,6 +934,10 @@ Status RenderGraphDeferredPass::Poll() noexcept
     if (mTargetsOrNull == nullptr || IsAccepted(mStatus) == false)
     {
         return mStatus;
+    }
+    if (mCamera.LightingView == DeferredLightingView::IndirectDiffuse && mShouldDrawScreenSpaceGi == false)
+    {
+        return mStatus = Status::Ready;
     }
     RenderGraphDeferredProgram& program = *mTargetsOrNull->mProgramOrNull;
     const Status ready = rhi::GetStatus(program.mDevice, mParameters);
@@ -1364,6 +1377,11 @@ Status RenderGraphDeferredPass::drawSkyVisibility() noexcept
     const Status status = rhi::BeginRasterPass(program.mDevice, pass);
     return status == Status::Ready ? program.draw(mSkyVisibilityPipeline, mSkyVisibilityBindings) : status;
 }
+bool RenderGraphDeferredPass::ShouldDrawScreenSpaceGi() const noexcept
+{
+    return mStatus == Status::Ready && mShouldDrawScreenSpaceGi == true;
+}
+
 Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
                                      PreparedView view,
                                      const rhi::RasterPassDescription& description) noexcept
@@ -1375,6 +1393,23 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     RenderGraphDeferredTargets& targets = *mTargetsOrNull;
     RenderGraphDeferredProgram& program = *targets.mProgramOrNull;
     const rhi::RasterVertexSlice fullscreenVertices{program.mVertices, 0, QUAD_VERTEX_BYTES};
+    const bool shouldIsolateBounce = mCamera.LightingView == DeferredLightingView::IndirectDiffuse;
+    rhi::RasterPassDescription lighting = description;
+    lighting.ClearDepth = mClearDepth;
+    if (shouldIsolateBounce == true)
+    {
+        for (usize channel = 0; channel < ALPHA_CHANNEL; ++channel)
+        {
+            lighting.Clear[channel] = 0;
+        }
+        lighting.Clear[ALPHA_CHANNEL] = 1;
+        if (mShouldDrawScreenSpaceGi == false)
+        {
+            lighting.ColorLoad = rhi::RasterLoad::Clear;
+            lighting.DepthLoad = rhi::RasterLoad::Clear;
+            return rhi::BeginRasterPass(program.mDevice, lighting);
+        }
+    }
     const Status tables = mAtmosphere.RecordTables(fullscreenVertices, program.mIndices);
     if (tables != Status::Ready)
     {
@@ -1421,8 +1456,6 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     {
         status = drawSkyVisibility();
     }
-    rhi::RasterPassDescription lighting = description;
-    lighting.ClearDepth = mClearDepth;
     if (mHasClearGlass == true)
     {
         lighting.Color = targets.mClearGlass.GetColor();
@@ -1432,6 +1465,10 @@ Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,
     if (status == Status::Ready && mShouldDrawScreenSpaceGi == true)
     {
         status = mScreenSpaceGi.Draw(fullscreenVertices, program.mIndices, lighting);
+        if (shouldIsolateBounce == true)
+        {
+            return status;
+        }
     }
     else if (status == Status::Ready && mHasSkin == true)
     {

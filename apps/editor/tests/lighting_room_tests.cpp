@@ -959,7 +959,10 @@ TEST_CASE("Lighting Room compares ordinary deferred, full and half-resolution sc
     namespace defaultGraph = ludus::render_graph_packages::editor_default_graph;
     namespace composite = ludus::shaders::renderer_composite;
     using Status = rhi::RasterStatus;
-    constexpr usize MODE_COUNT = 3;
+    constexpr usize BEAUTY_MODE_COUNT = 3;
+    constexpr usize ISOLATED_OFF = BEAUTY_MODE_COUNT;
+    constexpr usize ISOLATED_HALF = ISOLATED_OFF + 1;
+    constexpr usize MODE_COUNT = ISOLATED_HALF + 1;
     constexpr usize WARMUP_FRAMES = 6;
     constexpr usize TIMED_FRAMES = 60;
     constexpr usize P95_INDEX = 56;
@@ -993,9 +996,12 @@ TEST_CASE("Lighting Room compares ordinary deferred, full and half-resolution sc
         return status;
     };
 
-    const StaticArray<rr::ScreenSpaceDiffuse, MODE_COUNT> modes{
-        {rr::ScreenSpaceDiffuse::Off, rr::ScreenSpaceDiffuse::Full, rr::ScreenSpaceDiffuse::Half}};
-    const StaticArray<const char*, MODE_COUNT> names{{"off", "full", "half"}};
+    const StaticArray<rr::ScreenSpaceDiffuse, MODE_COUNT> modes{{rr::ScreenSpaceDiffuse::Off,
+                                                                 rr::ScreenSpaceDiffuse::Full,
+                                                                 rr::ScreenSpaceDiffuse::Half,
+                                                                 rr::ScreenSpaceDiffuse::Off,
+                                                                 rr::ScreenSpaceDiffuse::Half}};
+    const StaticArray<const char*, MODE_COUNT> names{{"off", "full", "half", "isolated-off", "isolated-half"}};
     constexpr usize POSE_COUNT = 3;
     constexpr usize OFFSCREEN_POSE = POSE_COUNT - 1;
     const StaticArray<Observation, POSE_COUNT> poses{{
@@ -1062,6 +1068,10 @@ TEST_CASE("Lighting Room compares ordinary deferred, full and half-resolution sc
                 QString error;
                 REQUIRE(preview.DescribeGraphView(width, height, view, error) == true);
                 view.DiffuseBounce = modes[mode];
+                if (mode >= BEAUTY_MODE_COUNT)
+                {
+                    view.LightingView = rr::DeferredLightingView::IndirectDiffuse;
+                }
                 RenderGraphExtraction extraction;
                 const uint64 revision = uint64{pose} + 1;
                 REQUIRE(MakeRenderGraphExtraction(scene, view, revision, extraction, error) == true);
@@ -1081,8 +1091,10 @@ TEST_CASE("Lighting Room compares ordinary deferred, full and half-resolution sc
                                                ? uint64{(width + 1) / 2} * ((height + 1) / 2)
                                                : fullPixels;
                 const uint64 attachmentBytes = graph.GetAllocationReport().ScreenSpaceGiAttachmentBytes;
-                CHECK(attachmentBytes == (mode == 0 ? 0 : GI_BYTES_PER_TEXEL * (2 * fullPixels + tracePixels)));
-                const usize timedFrames = pose == 0 ? TIMED_FRAMES : 0;
+                const bool hasBounce = modes[mode] != rr::ScreenSpaceDiffuse::Off;
+                CHECK(graph.HasDrawableScreenSpaceDiffuse() == hasBounce);
+                CHECK(attachmentBytes == (hasBounce == true ? GI_BYTES_PER_TEXEL * (2 * fullPixels + tracePixels) : 0));
+                const usize timedFrames = pose == 0 && mode < BEAUTY_MODE_COUNT ? TIMED_FRAMES : 0;
                 StaticArray<float64, TIMED_FRAMES> timings{};
                 for (usize frame = 0; frame < WARMUP_FRAMES + timedFrames; ++frame)
                 {
@@ -1136,8 +1148,11 @@ TEST_CASE("Lighting Room compares ordinary deferred, full and half-resolution sc
                 REQUIRE(frames[mode][pose].size() == extent);
             }
         }
+        QImage black(extent, QImage::Format_RGB32);
+        black.fill(Qt::black);
         for (usize pose = 0; pose < poses.GetSize(); ++pose)
         {
+            CHECK(compare(frames[ISOLATED_OFF][pose], black) == 0);
             const float64 full = compare(frames[0][pose], frames[1][pose]);
             const float64 half = compare(frames[0][pose], frames[2][pose]);
             const float64 reconstruction = compare(frames[1][pose], frames[2][pose]);
@@ -1152,6 +1167,8 @@ TEST_CASE("Lighting Room compares ordinary deferred, full and half-resolution sc
             {
                 CHECK(full > MINIMUM_OVERVIEW_SIGNAL);
                 CHECK(half > MINIMUM_OVERVIEW_SIGNAL);
+                CHECK(compare(frames[ISOLATED_HALF][pose], black) > MINIMUM_OVERVIEW_SIGNAL);
+                CHECK(compare(frames[ISOLATED_HALF][pose], frames[2][pose]) > MINIMUM_OVERVIEW_SIGNAL);
             }
         }
         const auto centerRed = [&](usize mode) {

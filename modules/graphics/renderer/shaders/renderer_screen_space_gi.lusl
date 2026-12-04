@@ -26,7 +26,7 @@ struct ScreenSpaceGiView
     float32x4 WorldToClipRows[DEFERRED_VIEW_ROWS];
     // XY: full-size pixels. Z: half/full divisor. W: clear depth.
     float32x4 ExtentPixel;
-    // X: linear exposure (zero disables mapping). Y: curve.
+    // X: linear exposure (zero disables mapping). Y: curve. Z: isolate indirect diffuse.
     float32x4 Display;
 };
 
@@ -200,7 +200,7 @@ ScreenSpaceGiOutput CompositeScreenSpaceDiffuseMain(in DeferredVarying value)
     // The cosine-weighted estimator already cancels the Lambert cosine and reciprocal pi.
     float32x3 diffuse = ReconstructDiffuseBounce(positionPixel, depth) * baseMetallic.rgb *
         (1 - saturate(baseMetallic.w)) * GI_DIELECTRIC_DIFFUSE_WEIGHT;
-    float32x3 radiance = resolved.rgb + diffuse;
+    float32x3 radiance = giView.Display.z > 0 ? diffuse : resolved.rgb + diffuse;
     if (giView.Display.x > 0)
         radiance = MapSceneToDisplay(radiance, giView.Display.x, uint32(giView.Display.y));
     ScreenSpaceGiOutput output = { .Color = float32x4(radiance, 1), .Depth = depth };
