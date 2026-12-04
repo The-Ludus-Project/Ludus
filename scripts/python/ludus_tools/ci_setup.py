@@ -73,6 +73,8 @@ CHECKOUT_TOKEN      - name: Read pinned Ludus revision
           ./init.sh --cli --preset "$LUDUS_CI_PROFILE" --preset-only --locked --no-tests --no-smoke-app
           echo "$PWD/out/host-tools/venv/bin" >> "$GITHUB_PATH"
           echo "$PWD/scripts" >> "$GITHUB_PATH"
+      - name: Verify cooked World assets
+        run: ludus project ci check-world-assets .
 SDK_STEP_TOKEN      - name: Build and install the pinned Ludus SDK
         if: UNSET_TOKEN
         working-directory: ENGINE_PATH_TOKEN
