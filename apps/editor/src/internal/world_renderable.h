@@ -1,11 +1,13 @@
 #pragma once
 
+#include <ludus/foundation/base/types.h>
+
 #include <QJsonObject>
 #include <QString>
 
 namespace ludus::editor
 {
-enum class WorldRenderableSource
+enum class WorldRenderableSource : foundation::uint8
 {
     None,
     WorldAsset,
