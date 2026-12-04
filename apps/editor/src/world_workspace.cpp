@@ -778,6 +778,44 @@ QString NameProjectMaterials(const QString& message, const QJsonObject& presente
     }
     return named;
 }
+/// The one "Convert to" control the material presets of a slot share. The first preset a slot offers creates the row:
+/// a button that opens a menu naming the slot's current model above the presets, so six presets take one row of the
+/// Material group instead of six full-width buttons.
+QMenu& GetMaterialPresetMenu(QFormLayout& inoutRows, const resources::SceneMaterial& material)
+{
+    QWidget* group = inoutRows.parentWidget();
+    QPushButton* existingOrNull = group->findChild<QPushButton*>(QStringLiteral("worldMaterialPresets"));
+    if (existingOrNull != nullptr)
+    {
+        return *existingOrNull->menu();
+    }
+    QPushButton* button = new QPushButton(QStringLiteral("Choose preset"), group);
+    button->setObjectName(QStringLiteral("worldMaterialPresets"));
+    button->setToolTip(QStringLiteral("Convert this slot to a material preset."));
+    QMenu* menu = new QMenu(button);
+    menu->setObjectName(QStringLiteral("worldMaterialPresetMenu"));
+    menu->setToolTipsVisible(true);
+    QAction* current =
+        menu->addAction(QStringLiteral("Current model: %1").arg(DescribeMaterialModel(material.Scattering.Model)));
+    current->setEnabled(false);
+    menu->addSeparator();
+    button->setMenu(menu);
+    AddInspectorRow(inoutRows, QStringLiteral("Convert to"), *button);
+    return *menu;
+}
+/// Add one preset to the slot's "Convert to" menu. The action keeps the id and the words the button it replaces had.
+QAction& AddMaterialPreset(QFormLayout& inoutRows,
+                           const resources::SceneMaterial& material,
+                           const QString& objectName,
+                           const QString& text,
+                           const QString& toolTip)
+{
+    QMenu& menu = GetMaterialPresetMenu(inoutRows, material);
+    QAction* action = menu.addAction(text);
+    action->setObjectName(objectName);
+    action->setToolTip(toolTip);
+    return *action;
+}
 } // namespace
 WorldWorkspace::WorldWorkspace(QWidget* parent) : WorldWorkspace(ToolingPaths{}, parent) {}
 WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
@@ -2971,7 +3009,6 @@ void WorldWorkspace::addMaterialModelControls(QFormLayout& inoutRows,
                                               const QJsonObject& placement)
 {
     using content::scene_format::MaterialModel;
-    QWidget* group = inoutRows.parentWidget();
     // Offer material conversions only on an ordinary resolved reflection slot that is not already coated and
     // carries no override that would lose data. A project BRDF, hair card or skin slot returns to its material first;
     // an unresolved slot uses Create material from import instead.
@@ -2993,31 +3030,35 @@ void WorldWorkspace::addMaterialModelControls(QFormLayout& inoutRows,
         materialOrNull->IsAlphaMasked == false && materialOrNull->SurfaceTexture == content::scene_format::NO_TEXTURE &&
         materialOrNull->EmissionTexture == content::scene_format::NO_TEXTURE)
     {
-        QPushButton* makeDiffuse = new QPushButton(QStringLiteral("Make Diffuse…"), group);
-        makeDiffuse->setObjectName(QStringLiteral("worldMakeDiffuse"));
-        makeDiffuse->setEnabled(Pending_ == false && SceneBusy() == false);
-        connect(makeDiffuse, &QPushButton::clicked, this, [this, source]() {
+        QAction& makeDiffuse = AddMaterialPreset(inoutRows,
+                                                 *materialOrNull,
+                                                 QStringLiteral("worldMakeDiffuse"),
+                                                 QStringLiteral("Make Diffuse…"),
+                                                 QStringLiteral("Convert this slot to a plain diffuse material."));
+        makeDiffuse.setEnabled(Pending_ == false && SceneBusy() == false);
+        connect(&makeDiffuse, &QAction::triggered, this, [this, source]() {
             createImportedMaterial(source, QString::fromLatin1(CREATED_MATERIAL_DIFFUSE));
         });
-        inoutRows.addRow(makeDiffuse);
     }
-    QPushButton* assign = new QPushButton(QStringLiteral("Make Coated Diffuse…"), group);
-    assign->setObjectName(QStringLiteral("worldMakeCoatedDiffuse"));
-    assign->setEnabled(Pending_ == false && SceneBusy() == false);
-    assign->setToolTip(QStringLiteral("Add a clear coat over this slot's base colour."));
-    connect(assign, &QPushButton::clicked, this, [this, source]() {
+    QAction& assign = AddMaterialPreset(inoutRows,
+                                        *materialOrNull,
+                                        QStringLiteral("worldMakeCoatedDiffuse"),
+                                        QStringLiteral("Make Coated Diffuse…"),
+                                        QStringLiteral("Add a clear coat over this slot's base colour."));
+    assign.setEnabled(Pending_ == false && SceneBusy() == false);
+    connect(&assign, &QAction::triggered, this, [this, source]() {
         createImportedMaterial(source, QString::fromLatin1(CREATED_MATERIAL_COATED_DIFFUSE));
     });
-    inoutRows.addRow(assign);
-    QPushButton* paint = new QPushButton(QStringLiteral("Make Coated Conductor…"), group);
-    paint->setObjectName(QStringLiteral("worldMakeCoatedConductor"));
-    paint->setEnabled(Pending_ == false && SceneBusy() == false);
-    paint->setToolTip(
+    QAction& paint = AddMaterialPreset(
+        inoutRows,
+        *materialOrNull,
+        QStringLiteral("worldMakeCoatedConductor"),
+        QStringLiteral("Make Coated Conductor…"),
         QStringLiteral("Make this slot metallic paint: a clear coat over a conductor of its base colour."));
-    connect(paint, &QPushButton::clicked, this, [this, source]() {
+    paint.setEnabled(Pending_ == false && SceneBusy() == false);
+    connect(&paint, &QAction::triggered, this, [this, source]() {
         createImportedMaterial(source, QString::fromLatin1(CREATED_MATERIAL_COATED_CONDUCTOR));
     });
-    inoutRows.addRow(paint);
 }
 
 void WorldWorkspace::addHairCardControls(QFormLayout& inoutRows,
@@ -3037,11 +3078,13 @@ void WorldWorkspace::addHairCardControls(QFormLayout& inoutRows,
         {
             return;
         }
-        QPushButton* assign = new QPushButton(QStringLiteral("Make Hair Card"), group);
-        assign->setObjectName(QStringLiteral("worldAssignHairCard"));
-        assign->setToolTip(QStringLiteral("Shade this slot as a two-sided hair card with strand-aligned highlights."));
-        connect(assign, &QPushButton::clicked, this, [this]() { assignHairCard(true); });
-        inoutRows.addRow(assign);
+        QAction& assign = AddMaterialPreset(
+            inoutRows,
+            *materialOrNull,
+            QStringLiteral("worldAssignHairCard"),
+            QStringLiteral("Make Hair Card"),
+            QStringLiteral("Shade this slot as a two-sided hair card with strand-aligned highlights."));
+        connect(&assign, &QAction::triggered, this, [this]() { assignHairCard(true); });
         return;
     }
     const QJsonObject hair = placement.value(QStringLiteral("hair_card")).toObject();
@@ -3222,11 +3265,13 @@ void WorldWorkspace::addEyeControls(QFormLayout& inoutRows,
         {
             return;
         }
-        QPushButton* assign = new QPushButton(QStringLiteral("Make Eye"), group);
-        assign->setObjectName(QStringLiteral("worldAssignEye"));
-        assign->setToolTip(QStringLiteral("Use a refracting cornea on a spherical eyeball with front-projected UVs."));
-        connect(assign, &QPushButton::clicked, this, [this]() { assignEye(true); });
-        inoutRows.addRow(assign);
+        QAction& assign = AddMaterialPreset(
+            inoutRows,
+            *materialOrNull,
+            QStringLiteral("worldAssignEye"),
+            QStringLiteral("Make Eye"),
+            QStringLiteral("Use a refracting cornea on a spherical eyeball with front-projected UVs."));
+        connect(&assign, &QAction::triggered, this, [this]() { assignEye(true); });
         return;
     }
     const QJsonObject eye = authored.toObject();
@@ -3361,11 +3406,13 @@ void WorldWorkspace::addSkinControls(QFormLayout& inoutRows,
         {
             return;
         }
-        QPushButton* assign = new QPushButton(QStringLiteral("Make Skin"), group);
-        assign->setObjectName(QStringLiteral("worldAssignSkin"));
-        assign->setToolTip(QStringLiteral("Shade this slot as skin: light spreads under the surface."));
-        connect(assign, &QPushButton::clicked, this, [this]() { assignSkin(true); });
-        inoutRows.addRow(assign);
+        QAction& assign =
+            AddMaterialPreset(inoutRows,
+                              *materialOrNull,
+                              QStringLiteral("worldAssignSkin"),
+                              QStringLiteral("Make Skin"),
+                              QStringLiteral("Shade this slot as skin: light spreads under the surface."));
+        connect(&assign, &QAction::triggered, this, [this]() { assignSkin(true); });
         return;
     }
     const QJsonObject skin = placement.value(QStringLiteral("skin")).toObject();
@@ -4312,19 +4359,27 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
     }
     AddInspectorRow(inoutRows, QStringLiteral("Mesh"), *new IdentifierRow(meshSlot.GetMesh(), group));
     const QString material = Document_.GetMaterialResourceId(scene);
-    AddInspectorRow(inoutRows, QStringLiteral("Material resource"), *new IdentifierRow(material, group));
+    // The shortcut to the Materials list sits beside the identifier it opens, not on a row of its own.
+    QWidget* materialRow = new QWidget(group);
+    QHBoxLayout* materialRowLayout = new QHBoxLayout(materialRow);
+    materialRowLayout->setContentsMargins(0, 0, 0, 0);
+    materialRowLayout->setSpacing(design::SPACING_SMALL);
+    materialRowLayout->addWidget(new IdentifierRow(material, materialRow), 1);
+    QPushButton* showMaterial = new QPushButton(QStringLiteral("Show"), materialRow);
+    showMaterial->setObjectName(QStringLiteral("worldRevealMaterial"));
+    showMaterial->setToolTip(QStringLiteral("Show in Materials"));
+    showMaterial->setAccessibleName(QStringLiteral("Show in Materials"));
+    connect(showMaterial, &QPushButton::clicked, this, [this, material]() {
+        mWorldLists->setCurrentWidget(mMaterialsPanel);
+        mMaterialsPanel->RevealResource(material);
+    });
+    materialRowLayout->addWidget(showMaterial);
+    AddInspectorRow(inoutRows, QStringLiteral("Material resource"), *materialRow);
     const QString sourceMaterial = scene.value(QStringLiteral("material")).toString();
     if (material != sourceMaterial)
     {
         AddInspectorRow(inoutRows, QStringLiteral("Source material"), *new IdentifierRow(sourceMaterial, group));
     }
-    QPushButton* showMaterial = new QPushButton(QStringLiteral("Show in Materials"), group);
-    showMaterial->setObjectName(QStringLiteral("worldRevealMaterial"));
-    connect(showMaterial, &QPushButton::clicked, this, [this, material]() {
-        mWorldLists->setCurrentWidget(mMaterialsPanel);
-        mMaterialsPanel->RevealResource(material);
-    });
-    inoutRows.addRow(showMaterial);
 }
 void WorldWorkspace::RenderInspector()
 {
