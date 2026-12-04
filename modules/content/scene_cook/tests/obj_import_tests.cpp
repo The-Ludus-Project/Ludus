@@ -229,6 +229,46 @@ TEST_CASE("OBJ import cooks a deterministic, runtime-decodable bundle", "[scene_
     CHECK(ReadFileText(scratch.GetPath("out/LICENSE.txt")) == ReadFileText(GetFixture("obj/room/LICENSE.txt")));
 }
 
+TEST_CASE("OBJ display-only emission retains RGB and map without an area light", "[scene_cook][obj]")
+{
+    ScratchDirectory scratch;
+    WriteFile(scratch.GetPath("lens.obj"), "mtllib lens.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Lens\nf 1 2 3\n");
+    WriteFile(scratch.GetPath("checker.png"), ReadFileText(GetFixture("obj/room/textures/checker.png")));
+    const auto cook = [&](bool isDisplayOnly) {
+        std::string material = "newmtl Lens\nKd 0 0 0\nKe 6 5 4\nmap_Ke checker.png\n";
+        if (isDisplayOnly == true)
+        {
+            material += "# ludus_emission_mode display_only\n";
+        }
+        WriteFile(scratch.GetPath("lens.mtl"), material);
+        BestEffortResult result;
+        CookError error;
+        REQUIRE(ImportObjBestEffort(scratch.GetPath("lens.obj"), {}, result, error) == true);
+        CHECK(result.Summary.SourceAreaLights == (isDisplayOnly == true ? 0 : 1));
+        ludus::resources::SceneDefinition scene;
+        REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), scene) ==
+                ludus::resources::Status::Ok);
+        REQUIRE(scene.Materials.GetSize() == 1);
+        const ludus::resources::SceneMaterial& lens = scene.Materials[0];
+        CHECK(lens.IsEmissionDisplayOnly == isDisplayOnly);
+        CHECK((lens.AreaSourceId == 0) == isDisplayOnly);
+        CHECK(lens.HasEmissionPower == false);
+        CHECK(lens.Emission == ludus::foundation::math::Vector3{6, 5, 4});
+        REQUIRE(lens.EmissionTexture < scene.Textures.GetSize());
+        CHECK(scene.Textures[lens.EmissionTexture].IsLinear == false);
+        return scene;
+    };
+    const ludus::resources::SceneDefinition physical = cook(false);
+    const ludus::resources::SceneDefinition display = cook(true);
+    const ludus::resources::SceneTexture& physicalMap = physical.Textures[physical.Materials[0].EmissionTexture];
+    const ludus::resources::SceneTexture& displayMap = display.Textures[display.Materials[0].EmissionTexture];
+    REQUIRE(physicalMap.Pixels.GetSize() == displayMap.Pixels.GetSize());
+    for (usize byte = 0; byte < physicalMap.Pixels.GetSize(); ++byte)
+    {
+        CHECK(physicalMap.Pixels[byte] == displayMap.Pixels[byte]);
+    }
+}
+
 TEST_CASE("OBJ faces: fan triangulation, smoothing groups and degenerate corners", "[scene_cook][obj]")
 {
     SECTION("a pentagon becomes three triangles")

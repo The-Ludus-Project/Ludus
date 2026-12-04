@@ -338,8 +338,8 @@ inline rhi::RasterStatus BuildInputs(const RenderScene& scene,
             overrideSurface.Alpha = rr::MaterialAlpha::Masked;
             overrideSurface.AlphaCutoff = surface.AlphaCutoff;
         }
-        if (target == InputsTarget::Surfaces ||
-            (surface.Emission.X == 0 && surface.Emission.Y == 0 && surface.Emission.Z == 0))
+        if (target == InputsTarget::Surfaces || material.IsEmissionDisplayOnly == true ||
+            surface.Emission == math::Vector3{})
         {
             continue;
         }

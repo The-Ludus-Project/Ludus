@@ -1061,6 +1061,24 @@ Status WavefrontReader::readLibrary(std::span<const uint8> bytes, std::string_vi
         std::string_view keyword;
         if (words.Next(keyword) == false)
         {
+            if (mOpenMaterial != IR_NONE && comment != std::string_view::npos)
+            {
+                WordCursor annotation(line.substr(comment + 1));
+                std::string_view name;
+                if (annotation.Next(name) == true && name == "ludus_emission_mode")
+                {
+                    std::string_view mode;
+                    if (annotation.Next(mode) == true && annotation.GetRest().empty() == true &&
+                        (mode == "physical" || mode == "display_only"))
+                    {
+                        mScene.Materials[mOpenMaterial].IsEmissionDisplayOnly = mode == "display_only";
+                    }
+                    else
+                    {
+                        warn(codes::MALFORMED_INPUT, lineNumber, "use # ludus_emission_mode physical or display_only");
+                    }
+                }
+            }
             continue;
         }
         if (keyword == "newmtl")
@@ -1529,7 +1547,7 @@ Status WavefrontReader::Finish() noexcept
     }
     for (const IrShape& shape : mScene.Shapes)
     {
-        if (shape.Material != IR_NONE && isUsed[shape.Material] == 0 &&
+        if (shape.Material != IR_NONE && isUsed[shape.Material] == 0 && shape.IsEmissionDisplayOnly == false &&
             ComputeRec709Luminance(mScene.Materials[shape.Material].Emission) > 0.0)
         {
             isUsed[shape.Material] = 1;

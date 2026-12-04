@@ -155,6 +155,14 @@ PlacedSceneStatus DerivePlacedScene(const RenderScene& presented,
             return PlacedSceneStatus::RequiresAssembly;
         }
     }
+    // A moved fixture must publish its mesh and the newly resolved light pose together.
+    for (const QString& fixtureMesh : presented.LightFixtures)
+    {
+        if (moved.contains(fixtureMesh) == true)
+        {
+            return PlacedSceneStatus::RequiresAssembly;
+        }
+    }
     SharedPtr<resources::SceneDefinition> definition;
     if (TryMakeShared<resources::SceneDefinition>(GetSystemAllocationDomain(), definition) != OwnershipStatus::Ok ||
         presented.Definition->TryCopyTo(*definition) != resources::Status::Ok)

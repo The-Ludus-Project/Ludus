@@ -396,7 +396,7 @@ Status StaticLightingBake::State::Prepare(const resources::SceneDefinition& scen
                         material.Roughness,
                         content::scene_format::GetSurfaceReflectionScattering(material.Scattering)};
         surface.Program = material.Program;
-        surface.Emission = material.Emission;
+        surface.Emission = material.IsEmissionDisplayOnly == true ? math::Vector3{} : material.Emission;
         surface.IsEmissionTwoSided = material.IsEmissionTwoSided;
         surface.Sampler.Filter = rhi::RasterFilter::Linear;
         surface.Sampler.U = surface.Sampler.V =
@@ -428,7 +428,7 @@ Status StaticLightingBake::State::Prepare(const resources::SceneDefinition& scen
             surface.Program = override.Program;
             surface.Tint = override.Tint;
             surface.UvTransform = override.UvTransform;
-            surface.Emission = override.Emission;
+            surface.Emission = material.IsEmissionDisplayOnly == true ? math::Vector3{} : override.Emission;
             surface.IsEmissionTwoSided = override.IsEmissionTwoSided;
             surface.Alpha = override.Alpha;
             surface.AlphaCutoff = override.AlphaCutoff;
@@ -540,7 +540,7 @@ Status StaticLightingBake::State::Prepare(const resources::SceneDefinition& scen
             }
             ++triangleIndex;
         }
-        if (hasOverride == false && material.HasEmissionPower == true)
+        if (hasOverride == false && material.IsEmissionDisplayOnly == false && material.HasEmissionPower == true)
         {
             if (math::IsFinite(objectArea.GetResult()) == false)
             {

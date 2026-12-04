@@ -275,6 +275,10 @@ QString BuildPowerTriangles(const RenderScene& scene, WorldPowerGeometry& outGeo
             }
             continue;
         }
+        if (surface.IsEmissionDisplayOnly == true)
+        {
+            continue;
+        }
         math::Vector3 radiance = surface.Emission;
         if (surface.HasEmissionPower == true && surface.EmissionPower == 0)
         {

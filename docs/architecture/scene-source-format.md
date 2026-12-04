@@ -303,9 +303,10 @@ against the Kirchhoff area integral of the connection's Gaussian beam.
 | `weight` | for Mix | Conductor fraction in [0, 1]. The Lambertian lobe uses the complementary weight and `base_color`. |
 | `conductor` | for Mix and coated conductor | Contains `alpha` (isotropic GGX width in [0.0001, 1]), `eta` (three positive real IOR channels), and `k` (three nonnegative extinction channels). Optical constants are at most 10000. |
 | `coat` | for coated conductor | The [coated conductor](#coated-conductor)'s dielectric coat: `alpha`, `eta` and `thickness`. |
-| `emission` | no | Makes every polygon of the material an area light. |
+| `emission` | no | Supplies the material’s linear RGB emission. |
 | `emission.radiance` | yes | Constant emitted linear Rec. 709 radiance in W/(sr·m²) per channel; finite and nonnegative. |
-| `emission.two_sided` | no | `true` emits from both faces; default `false`, the front face only. |
+| `emission.two_sided` | no | `true` enables emission on both faces. The default enables it on the front face only. |
+| `emission.mode` | no | `physical` (default) makes emitting polygons area lights. `display_only` shows the glow in direct Raster views with zero transport emission. |
 
 ### Project BRDF program
 

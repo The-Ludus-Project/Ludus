@@ -195,6 +195,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.TransformBinding = authored.TransformBinding;
     // Disabled authored lights stay listed, and switchable, beside the imported ones.
     inoutScene.LightBinding = authored.LightBinding;
+    inoutScene.LightFixtures = authored.LightFixtures;
     inoutScene.LightNames = authored.LightNames;
     inoutScene.RasterUnshadowedLightIds = authored.RasterUnshadowedLightIds;
     inoutScene.AlwaysOnLightIds = authored.AlwaysOnLightIds;
@@ -1418,6 +1419,16 @@ bool RenderScene::Load(const QString& root,
                 light.InnerCos = math::Cos(math::DegreesToRadians(innerDegrees));
                 light.OuterCos = math::Cos(math::DegreesToRadians(outerDegrees));
                 light.SourceId = ComputeSourceId(id);
+                const bool isBuiltInLight =
+                    IsBuiltInWorld(world) == true &&
+                    lightBinding.value(QStringLiteral("component")) == QJsonValue(QStringLiteral("light"));
+                const QString fixtureMesh = lightProperties.value(WORLD_LIGHT_FIXTURE_MESH).toString();
+                if (world.HasBuiltInSchema() == true && isBuiltInLight == true && fixtureMesh.isEmpty() == false)
+                {
+                    candidate.LightFixtures.insert(light.SourceId, fixtureMesh);
+                    assetsIdentity += QJsonDocument(QJsonObject{{WORLD_LIGHT_FIXTURE_MESH, fixtureMesh}})
+                                          .toJson(QJsonDocument::Compact);
+                }
                 if (world.HasBuiltInSchema() == true && light.Kind == rr::LightKind::Directional)
                 {
                     if (IsWorldEarthLight(lightProperties) == true)
@@ -1438,9 +1449,6 @@ bool RenderScene::Load(const QString& root,
                 }
                 candidate.AuthoredLights.Lights[candidate.AuthoredLights.Count++] = light;
                 candidate.LightNames.insert(light.SourceId, name.isEmpty() == true ? id : name);
-                const bool isBuiltInLight =
-                    IsBuiltInWorld(world) == true &&
-                    lightBinding.value(QStringLiteral("component")) == QJsonValue(QStringLiteral("light"));
                 if (isBuiltInLight == true && lightProperties.value(WORLD_RASTER_SHADOWS).toBool(true) == false)
                 {
                     candidate.RasterUnshadowedLightIds.append(light.SourceId);
@@ -2406,6 +2414,10 @@ bool ComposeWorldScene(const RenderScene& authored,
     for (const resources::SceneMaterial& material : imported.Materials)
     {
         version = math::Max(version, format::GetMaterialModelBundleVersion(material.Scattering.Model));
+        if (material.IsEmissionDisplayOnly == true)
+        {
+            version = format::VERSION_18;
+        }
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
            << static_cast<uint32>(textureCount) << static_cast<uint32>(objectCount);
@@ -2465,7 +2477,8 @@ bool ComposeWorldScene(const RenderScene& authored,
         stream << material.Texture << uint32{material.Repeat ? 1U : 0U} << material.Metallic << material.Roughness
                << material.Emission.X << material.Emission.Y << material.Emission.Z;
         const uint32 flags = (material.IsEmissionTwoSided == true ? format::EMISSION_TWO_SIDED : 0U) |
-                             (material.HasEmissionPower == true ? format::EMISSION_HAS_POWER : 0U);
+                             (material.HasEmissionPower == true ? format::EMISSION_HAS_POWER : 0U) |
+                             (material.IsEmissionDisplayOnly == true ? format::EMISSION_DISPLAY_ONLY : 0U);
         stream << flags;
         WriteLittleEndianUint64(stream, material.AreaSourceId);
         stream << material.EmissionPower
@@ -2542,6 +2555,19 @@ bool ComposeWorldScene(const RenderScene& authored,
     }
     QJsonObject mergedLevel = level;
     QJsonArray objects = level.value(QStringLiteral("objects")).toArray();
+    QHash<QString, math::Affine3> fixtureTransforms;
+    if (authored.LightFixtures.isEmpty() == false)
+    {
+        if (objects.size() != static_cast<qsizetype>(imported.Objects.GetSize()))
+        {
+            return Fail(error, QStringLiteral("Assemble the imported mesh placements to resolve the fixture lights."));
+        }
+        for (qsizetype index = 0; index < objects.size(); ++index)
+        {
+            fixtureTransforms.insert(objects[index].toObject().value(QStringLiteral("id")).toString(),
+                                     imported.Objects[static_cast<usize>(index)].Transform);
+        }
+    }
     for (int32 i = 0; i < authored.Objects.size(); ++i)
     {
         const PreviewObject& object = authored.Objects[i];
@@ -2577,7 +2603,26 @@ bool ComposeWorldScene(const RenderScene& authored,
     }
     for (usize i = 0; i < authored.AuthoredLights.Count; ++i)
     {
-        const rr::DirectLight& light = authored.AuthoredLights.Lights[i];
+        rr::DirectLight light = authored.AuthoredLights.Lights[i];
+        const QString fixtureMesh = authored.LightFixtures.value(light.SourceId);
+        if (fixtureMesh.isEmpty() == false)
+        {
+            const QHash<QString, math::Affine3>::const_iterator fixture = fixtureTransforms.constFind(fixtureMesh);
+            if (fixture == fixtureTransforms.constEnd())
+            {
+                return Fail(error,
+                            QStringLiteral("Restore the imported fixture mesh for “%1” or clear its assignment.")
+                                .arg(authored.LightNames.value(light.SourceId)));
+            }
+            light.Position = math::TransformPoint(fixture.value(), light.Position);
+            const math::Vector3 directionWorld = math::TransformVector(fixture.value(), light.Direction);
+            if (math::TryNormalize(directionWorld, light.Direction) != math::MathStatus::Success)
+            {
+                return Fail(error,
+                            QStringLiteral("Use a nondegenerate fixture transform for “%1”.")
+                                .arg(authored.LightNames.value(light.SourceId)));
+            }
+        }
         const math::Vector3 rgb = light.Color * light.Intensity;
         WriteLittleEndianUint64(stream, light.SourceId);
         stream << static_cast<uint32>(light.Kind) << format::LIGHT_ENABLED << rgb.X << rgb.Y << rgb.Z
@@ -2744,6 +2789,7 @@ bool RenderScene::LoadCooked(const QByteArray& bytes,
         surface.Program = source.Program;
         surface.Emission = source.Emission;
         surface.IsEmissionTwoSided = source.IsEmissionTwoSided;
+        surface.IsEmissionDisplayOnly = source.IsEmissionDisplayOnly;
         surface.HasEmissionPower = source.HasEmissionPower;
         surface.EmissionPower = source.EmissionPower;
         surface.IsAlphaMasked = source.IsAlphaMasked;

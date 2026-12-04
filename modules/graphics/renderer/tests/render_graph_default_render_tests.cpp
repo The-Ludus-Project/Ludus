@@ -1342,6 +1342,54 @@ TEST_CASE("default deferred mesh area lights illuminate a receiver with CPU chec
         {
             ordinary = fixture.Pixels;
         }
+        // Keep the camera, exposure and geometry fixed. The lens is directly visible off to the right.
+        const usize lens = GetPixel(WIDTH * 9 / 10, HEIGHT / 2);
+        const math::Vector3 glow = materials[1].Emission;
+        materials[1].IsEmissionTwoSided = true;
+        REQUIRE(update() == rhi::RasterStatus::Ready);
+        render();
+        const uint8 physicalLensRed = fixture.Pixels[lens];
+        const uint8 physicalReceiverRed = fixture.Pixels[center];
+        REQUIRE(physicalLensRed > 32);
+
+        materials[1].IsEmissionDisplayOnly = true;
+        materials[1].Emission = {};
+        REQUIRE(update() == rhi::RasterStatus::Ready);
+        render();
+        const uint8 darkLensRed = fixture.Pixels[lens];
+        const uint8 darkReceiverRed = fixture.Pixels[center];
+
+        materials[1].Emission = glow;
+        REQUIRE(update() == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Pixels[lens] == physicalLensRed);
+        CHECK(fixture.Pixels[lens] > darkLensRed);
+        CHECK(fixture.Pixels[center] == darkReceiverRed);
+        CHECK(physicalReceiverRed > darkReceiverRed);
+        CHECK(fixture.Graph.GetReport().Resources.MeshLightPolygons == 0);
+        CHECK(fixture.Graph.GetReport().Resources.MeshLightShadowCasters == 0);
+        CHECK(fixture.Graph.GetReport().PendingMeshLightShadowFaces == 0);
+
+        renderer::DirectLight spot;
+        spot.Kind = renderer::LightKind::Spot;
+        spot.SourceId = 1;
+        spot.Position = {0, 0, 1.5F};
+        spot.Direction = {0, 0, -1};
+        spot.Intensity = 2;
+        spot.Range = 4;
+        spot.InnerCos = .95F;
+        spot.OuterCos = .8F;
+        spot.ShouldCastRasterShadows = false;
+        inputs.Lights = {&spot, 1};
+        REQUIRE(update() == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Pixels[lens] == physicalLensRed);
+        CHECK(fixture.Pixels[center] > darkReceiverRed);
+        CHECK(fixture.Graph.GetReport().Resources.MeshLightPolygons == 0);
+
+        inputs.Lights = {};
+        materials[1].IsEmissionDisplayOnly = false;
+        materials[1].IsEmissionTwoSided = false;
         // Exercise the specular table on rough and smooth metals, then change only the camera.
         for (const float32 roughness : {.2F, .8F})
         {

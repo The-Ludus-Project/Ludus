@@ -61,6 +61,8 @@ struct SceneMaterial final
     /// Version 11 closure program, valid when Scattering.Model is Program and zero-initialized otherwise.
     /// No renderer evaluates programs yet; installing such a material reports an invalid description.
     content::scene_format::MaterialProgram Program{};
+    /// Version 18 keeps emission for direct Raster views and omits it from lights, bakes and ray transport.
+    bool IsEmissionDisplayOnly = false;
 };
 /// Owned immutable CPU mesh arrays. Renderer installation copies these attributes.
 struct SceneMesh final

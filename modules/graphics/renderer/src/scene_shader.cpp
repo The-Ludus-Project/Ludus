@@ -462,7 +462,11 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
                 // A hair card's strand highlight is a raster technique; ray evaluators shade its surface lobes.
                 content::scene_format::GetSurfaceReflectionScattering(material.Scattering)};
             surface.Program = material.Program;
-            surface.Emission = material.Emission;
+            if (material.IsEmissionDisplayOnly == false)
+            {
+                surface.Emission = material.Emission;
+                surface.HasEmissionMap = material.EmissionTexture.Bytes != nullptr;
+            }
             surface.IsEmissionTwoSided = material.IsEmissionTwoSided;
             surface.UvTransform = material.UvTransform;
             surface.NormalScale = material.NormalScale;
@@ -471,16 +475,18 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
             surface.Sampler = material.Sampler;
             surface.HasTexture = material.ColorTexture.Bytes != nullptr;
             surface.HasSurfaceMap = material.SurfaceTexture.Bytes != nullptr;
-            surface.HasEmissionMap = material.EmissionTexture.Bytes != nullptr;
             ReferenceInstance& instance = candidate->Scene.Instances[surfaceIndex];
             instance.Surface = &surface;
             instance.Texture = material.ColorTexture;
             instance.SurfaceMap = material.SurfaceTexture;
-            instance.EmissionMap = material.EmissionTexture;
+            if (surface.HasEmissionMap == true)
+            {
+                instance.EmissionMap = material.EmissionTexture;
+            }
             instance.SourceId = item.SourceId;
             instance.FirstTriangle = candidate->Scene.Triangles.GetSize();
             const bool isEmitter =
-                hasLights == true && (material.Emission.X > 0 || material.Emission.Y > 0 || material.Emission.Z > 0);
+                hasLights == true && (surface.Emission.X > 0 || surface.Emission.Y > 0 || surface.Emission.Z > 0);
             const usize firstEmitter = candidate->Scene.Emitters.GetSize();
             float32 totalArea = 0;
             for (usize primitive = 0; primitive < geometry.IndexCount / CORNERS; ++primitive)

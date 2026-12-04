@@ -37,6 +37,7 @@
 /// vertices (VertexRecordV6 adds a tangent frame), within the same import profile.
 /// Version 7 appends MaterialExtensionV7 after each MaterialRecordV6 to preserve
 /// source names, reflectance and typed optical parameters; other v6 records remain unchanged.
+/// Version 18 admits display-only material emission in the same layout.
 /// Versions 8 to 10 and 12 to 17 admit further material models in the same layout. Version 11 appends a
 /// MaterialProgram record (material_program.h) after the extension of every material whose
 /// model is MaterialModel::Program, and only there.
@@ -91,6 +92,8 @@ inline constexpr uint32 VERSION_15 = 15;
 inline constexpr uint32 VERSION_16 = 16;
 /// Version 17 admits AnisotropicMetal using the version-7 record layout.
 inline constexpr uint32 VERSION_17 = 17;
+/// Version 18 admits display-only emission with no emitter identity or power.
+inline constexpr uint32 VERSION_18 = 18;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
@@ -135,12 +138,31 @@ inline constexpr uint32 MAX_LIGHTS = 128;
 inline constexpr uint32 MAX_ENVIRONMENT_DIMENSION = 4096;
 /// Three tightly packed float32 channels per environment texel.
 inline constexpr uint32 ENVIRONMENT_TEXEL_BYTES = 3 * sizeof(float32);
-/// Material emission is visible and transports light on both geometric sides.
+/// Material emission is visible on both geometric sides and, in physical mode, transports light on both sides.
 inline constexpr uint32 EMISSION_TWO_SIDED = 1;
 /// EmissionPower is an unresolved per-instance total luminous flux in lumens.
 inline constexpr uint32 EMISSION_HAS_POWER = 2;
-/// All admitted material emission flags.
-inline constexpr uint32 EMISSION_FLAGS = EMISSION_TWO_SIDED | EMISSION_HAS_POWER;
+/// RGB emission appears in direct raster views and is excluded from light transport.
+inline constexpr uint32 EMISSION_DISPLAY_ONLY = 1U << 2;
+/// All admitted material emission flags, including the version-18 mode.
+inline constexpr uint32 EMISSION_FLAGS = EMISSION_TWO_SIDED | EMISSION_HAS_POWER | EMISSION_DISPLAY_ONLY;
+
+/// Validate emission flags and source identity for a material record of the given version.
+/// Nonzero physical emission requires an emitter identity. Display-only records require
+/// zero identity and cannot carry the power flag. Callers separately validate the power value.
+[[nodiscard]] constexpr bool
+AreMaterialEmissionFlagsValid(uint32 version, uint32 flags, uint64 sourceId, bool hasEmission) noexcept
+{
+    if ((flags & ~EMISSION_FLAGS) != 0)
+    {
+        return false;
+    }
+    if ((flags & EMISSION_DISPLAY_ONLY) != 0)
+    {
+        return version >= VERSION_18 && sourceId == 0 && (flags & EMISSION_HAS_POWER) == 0;
+    }
+    return hasEmission == false || sourceId != 0;
+}
 /// Analytic directional illuminance in RGB lux.
 inline constexpr uint32 LIGHT_DIRECTIONAL = 0;
 /// Analytic point intensity in RGB candela.
@@ -175,7 +197,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_17.
+    uint32 Version;       ///< VERSION_1 through VERSION_18.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -260,8 +282,8 @@ struct MaterialRecordV6 final
     float32 Metallic;               ///< [0, 1].
     float32 Roughness;              ///< [MIN_ROUGHNESS, 1].
     float32 Emission[RGB_CHANNELS]; ///< Nonnegative linear Rec.709 RGB, at most MAX_EMISSION.
-    uint32 EmissionFlags;           ///< EMISSION_TWO_SIDED and/or EMISSION_HAS_POWER.
-    uint64 AreaSourceId;            ///< Nonzero for emissive surfaces; zero for nonemitters.
+    uint32 EmissionFlags;           ///< Sidedness, power and version-18 display-only mode.
+    uint64 AreaSourceId;            ///< Nonzero for physical emitters; zero for display-only emission and nonemitters.
     float32 EmissionPower;          ///< Lumens after authoring scale; zero without HAS_POWER.
     uint32 AlphaMode;               ///< ALPHA_OPAQUE or ALPHA_MASKED.
     float32 AlphaCutoff;            ///< Masked threshold in [0, 1]; zero for ALPHA_OPAQUE.
@@ -470,7 +492,7 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_17;
+    return version >= VERSION_1 && version <= VERSION_18;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).

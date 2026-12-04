@@ -60,6 +60,9 @@ struct SceneShaderMaterial final
     foundation::float32 AlphaCutoff = 0.5F; ///< Inclusive coverage threshold in [0,1], used only for masks.
     /// Set false to display Emission on the surface without registering it as a raster mesh light.
     bool ShouldRegisterRasterMeshLight = true;
+    /// Keep emission in the direct Raster surface while omitting it from mesh lights and all ray-scene queries.
+    /// Reflection of other lights, occlusion and alpha coverage still use the material normally.
+    bool IsEmissionDisplayOnly = false;
 };
 /// One ready irradiance chart for the triangle order of a render-graph placement.
 struct SceneSurfaceChart final

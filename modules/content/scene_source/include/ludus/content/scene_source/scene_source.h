@@ -195,7 +195,7 @@ struct SourceProjectBrdf final
     bool HasFixedDimensionReflection = false; ///< Declares the fixed three-random-value reflection contract.
 };
 
-/// @brief A named material. Emission makes every polygon that uses it a light.
+/// @brief A named material with optional physical or display-only emission.
 struct SourceMaterial final
 {
     /// Unique, nonempty name that objects refer to.
@@ -226,6 +226,8 @@ struct SourceMaterial final
     foundation::math::Vector3d EmittedRadiance{};
     /// True when polygons emit from both faces; false emits from the front face only.
     bool IsEmissionTwoSided = false;
+    /// Show emission in direct Raster views while excluding its polygons from light transport.
+    bool IsEmissionDisplayOnly = false;
     /// MediumInterface only: linear Rec. 709 absorption coefficient of the enclosed medium per metre, each
     /// channel in [0, scene_format::MAX_MEDIUM_ABSORPTION_PER_WORLD]; zero for other models.
     foundation::math::Vector3d MediumAbsorptionPerWorld{};

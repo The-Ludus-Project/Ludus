@@ -572,6 +572,20 @@ Roughness follows pbrt: alpha is `sqrt(r)` when `remaproughness` is true and
 Spectra are mapped to RGB through a small table, and blackbody emitters use a
 cited curve fit. Every approximation adds a diagnostic code.
 
+### Import a display-only emissive material
+
+In a Wavefront MTL material, add `# ludus_emission_mode display_only` on its
+own line inside that material's `newmtl` block. Keep `Ke` and any `map_Ke` as
+authored. Other MTL readers see an ordinary comment. In a native Ludus scene
+source, set `"mode": "display_only"` in the material's `emission` object.
+Leaving the mode absent, or selecting `physical`, uses physical emission.
+A World slot can override either import choice in its
+[Material inspector](editor-workspace.md#display-only-emission).
+
+LUSCN v18 keeps the RGB factors, map and sidedness of display-only materials.
+Their area source identity and luminous power are zero. Worlds without
+display-only emission continue to cook to the version their other features use.
+
 ## Authored lighting profile
 
 The shared scene profile is [LUSCN01 version 5](../architecture/content-resources.md#import-profile-and-alpha-masks-luscn-v5):
