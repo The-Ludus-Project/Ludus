@@ -5625,6 +5625,12 @@ Status Renderer::createLitMaterial(MaterialProgram program,
         constexpr usize LIGHT_PARAMETER_WORD = FORWARD_LIGHT_WORDS - 1;
         parameters.Lights[i * FORWARD_LIGHT_WORDS + LIGHT_PARAMETER_WORD].Z =
             math::Sin(light.AngularRadiusRadians) / math::Cos(light.AngularRadiusRadians);
+        if (deferredAtlasOrNull != nullptr)
+        {
+            // Clustered lights and the caster lookup both follow normalized source-ID order.
+            parameters.Lights[i * FORWARD_LIGHT_WORDS + LIGHT_PARAMETER_WORD].W =
+                static_cast<float32>(deferredAtlasOrNull->PunctualWords[i]);
+        }
     }
     const auto packShadowRegion =
         [&](usize regionIndex, const ShadowRegion& region, float32 width, float32 height) noexcept {

@@ -477,6 +477,76 @@ uint32 GetReservedShadowAtlasTexels(uint32 reservedSquareCount) noexcept
     static_assert(MAX_RESERVED_SHADOW_SQUARES <= SLOTS_IN_DOUBLED_SQUARE);
     return reservedSquareCount <= 1 ? DIRECTIONAL_SHADOW_TEXELS : 2 * DIRECTIONAL_SHADOW_TEXELS;
 }
+bool IsRasterPunctualShadowCandidate(const DirectLight& light) noexcept
+{
+    return (light.Kind == LightKind::Point || light.Kind == LightKind::Spot) && light.ShouldCastRasterShadows == true &&
+           light.Intensity > 0 && light.Color != math::Vector3{};
+}
+
+Status AppendRasterPunctualShadowCasters(BorrowedView<const DirectLight> lights,
+                                         uint32 reservedSquareCount,
+                                         Array<MeshLightShadowCaster>& inoutCasters,
+                                         StaticArray<uint32, MAX_DIRECT_LIGHTS>& outCasterKeys,
+                                         uint32& outUnshadowed) noexcept
+{
+    constexpr uint32 ATLAS_CELLS_PER_SIDE = MESH_LIGHT_SHADOW_ATLAS_TEXELS / MIN_MESH_LIGHT_SHADOW_FACE_TEXELS;
+    constexpr uint32 RESERVED_CELLS_PER_SIDE = DIRECTIONAL_SHADOW_TEXELS / MIN_MESH_LIGHT_SHADOW_FACE_TEXELS;
+    constexpr float32 NEAR_LIMIT_METRES = 0.01F;
+    constexpr float32 SHORT_RANGE_NEAR_FRACTION = 0.25F;
+    // The corner of any 90-degree cube face makes acos(1/sqrt(3)) with its axis.
+    constexpr float32 FACE_CORNER_COSINE = 0.577350269F;
+    constexpr float32 FACE_CORNER_SINE = 0.816496581F;
+    outCasterKeys = {};
+    outUnshadowed = 0;
+    uint32 occupiedCells = reservedSquareCount * RESERVED_CELLS_PER_SIDE * RESERVED_CELLS_PER_SIDE;
+    for (const MeshLightShadowCaster& caster : inoutCasters)
+    {
+        occupiedCells += GetBitCount(caster.FaceMask);
+    }
+    for (usize index = 0; index < lights.GetSize(); ++index)
+    {
+        const DirectLight& light = lights[index];
+        if (IsRasterPunctualShadowCandidate(light) == false)
+        {
+            continue;
+        }
+
+        uint32 faceMask = ALL_FACES;
+        if (light.Kind == LightKind::Spot && light.OuterCos > 0)
+        {
+            const float32 outerSine = math::Sqrt(1 - light.OuterCos * light.OuterCos);
+            const float32 minimumCosine = light.OuterCos * FACE_CORNER_COSINE - outerSine * FACE_CORNER_SINE;
+            for (uint32 face = 0; face < MESH_LIGHT_SHADOW_FACE_COUNT; ++face)
+            {
+                if (math::Dot(light.Direction, FACE_BASES[face].ForwardWorld) < minimumCosine)
+                {
+                    faceMask &= ~(1U << face);
+                }
+            }
+        }
+        const uint32 faces = GetBitCount(faceMask);
+        if (occupiedCells + faces > ATLAS_CELLS_PER_SIDE * ATLAS_CELLS_PER_SIDE)
+        {
+            ++outUnshadowed;
+            continue;
+        }
+        // The light's finite range is also the far plane of each face.
+        MeshLightShadowCaster caster;
+        caster.PositionWorld = light.Position;
+        caster.NearMeters = math::Min(NEAR_LIMIT_METRES, light.Range * SHORT_RANGE_NEAR_FRACTION);
+        caster.RangeMeters = light.Range;
+        caster.Flux = light.Intensity * math::Max(light.Color.X, math::Max(light.Color.Y, light.Color.Z));
+        caster.FaceMask = faceMask;
+        if (inoutCasters.TryAdd(caster) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        occupiedCells += faces;
+        outCasterKeys[index] = static_cast<uint32>(inoutCasters.GetSize());
+    }
+    return Status::Ready;
+}
+
 bool AllocateRasterMeshLightShadowFaces(Array<MeshLightShadowCaster>& inoutCasters,
                                         uint32 atlasTexels,
                                         uint32 reservedSquareCount) noexcept

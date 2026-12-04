@@ -698,6 +698,8 @@ struct ForwardSceneGeneration::State final
     uint64 OccupiedMeshLightTexels = 0;
     /// Eligible directional lights beyond MAX_DIRECTIONAL_SHADOW_REGIONS, which illuminate unshadowed.
     uint32 UnshadowedDirectionalLights = 0;
+    uint32 PunctualShadowLights = 0;
+    uint32 UnshadowedPunctualLights = 0;
     LightClusterDescription Clusters;
     math::Aabb3 BoundsWorld = math::EmptyAabb3();
     uint64 SkyAnchorSourceId = 0;
@@ -905,6 +907,7 @@ Status ForwardSceneGeneration::PrepareCameraShadows(const DirectionalNearFootpri
     candidate->Device = mState->OwnerOrNull->Device;
     DeferredShadowAtlas& atlas = candidate->Atlas;
     atlas.DirectionalCount = old.DirectionalCount;
+    atlas.PunctualWords = old.PunctualWords;
     atlas.HasNearSpace = old.HasNearSpace;
     atlas.WidthTexels = old.WidthTexels;
     atlas.HeightTexels = old.HeightTexels;
@@ -1269,6 +1272,10 @@ Status ForwardSceneResources::prepareIntensityUpdate(ForwardSceneGeneration& ino
     candidate.ShadowResources = source.ShadowResources;
     candidate.OccupiedMeshLightTexels = source.OccupiedMeshLightTexels;
     candidate.UnshadowedDirectionalLights = source.UnshadowedDirectionalLights;
+    candidate.PunctualShadowLights = source.PunctualShadowLights;
+    candidate.UnshadowedPunctualLights = source.UnshadowedPunctualLights;
+    owner.Report.PunctualShadowLights = candidate.PunctualShadowLights;
+    owner.Report.UnshadowedPunctualLights = candidate.UnshadowedPunctualLights;
     candidate.Clusters = source.Clusters;
     candidate.BoundsWorld = source.BoundsWorld;
     candidate.Environment = source.Environment;
@@ -1741,12 +1748,17 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             }
             const math::Vector3 sizeWorld = candidate.BoundsWorld.Max - candidate.BoundsWorld.Min;
             constexpr float32 LOCAL_DIAMETER_METRES = 2 * SKY_VISIBILITY_LOCAL_RADIUS_METRES;
-            // Require a useful gain and preserve the last square for mesh-light casters.
+            // Require a useful gain and preserve the last square for cube casters.
             const bool shouldRefineSky =
                 candidate.HasSkyAnchor == true &&
                 math::Max(sizeWorld.X, math::Max(sizeWorld.Y, sizeWorld.Z)) > 2 * LOCAL_DIAMETER_METRES;
-            const bool canRefineSky = shouldRefineSky == true && (reservedSquares + 1 < MAX_RESERVED_SHADOW_SQUARES ||
-                                                                  candidate.MeshLightShadowCasters.IsEmpty() == true);
+            bool hasCubeShadows = candidate.MeshLightShadowCasters.IsEmpty() == false;
+            for (const DirectLight& light : candidate.Lights)
+            {
+                hasCubeShadows = hasCubeShadows == true || IsRasterPunctualShadowCandidate(light) == true;
+            }
+            const bool canRefineSky = shouldRefineSky == true &&
+                                      (reservedSquares + 1 < MAX_RESERVED_SHADOW_SQUARES || hasCubeShadows == false);
             if (canRefineSky == true)
             {
                 ++reservedSquares;
@@ -1767,7 +1779,19 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 shadows = { .UnshadowedRecords = shadows.ShadowedRecords + shadows.UnshadowedRecords };
                 candidate.MeshLightShadowCasters.Clear();
             }
-            else if (candidate.MeshLightShadowCasters.IsEmpty() == false)
+            const usize meshCasterCount = candidate.MeshLightShadowCasters.GetSize();
+            const Status punctual = AppendRasterPunctualShadowCasters(candidate.Lights.AsView(),
+                                                                      reservedSquares,
+                                                                      candidate.MeshLightShadowCasters,
+                                                                      atlas.PunctualWords,
+                                                                      candidate.UnshadowedPunctualLights);
+            if (punctual != Status::Ready)
+            {
+                return punctual;
+            }
+            candidate.PunctualShadowLights =
+                static_cast<uint32>(candidate.MeshLightShadowCasters.GetSize() - meshCasterCount);
+            if (candidate.MeshLightShadowCasters.IsEmpty() == false)
             {
                 if (AllocateRasterMeshLightShadowFaces(candidate.MeshLightShadowCasters,
                                                        MESH_LIGHT_SHADOW_ATLAS_TEXELS,
@@ -1775,8 +1799,9 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 {
                     return Status::OutOfMemory;
                 }
-                for (const MeshLightShadowCaster& caster : candidate.MeshLightShadowCasters)
+                for (usize index = 0; index < meshCasterCount; ++index)
                 {
+                    const MeshLightShadowCaster& caster = candidate.MeshLightShadowCasters[index];
                     for (uint32 face = 0; face < MESH_LIGHT_SHADOW_FACE_COUNT; ++face)
                     {
                         candidate.OccupiedMeshLightTexels +=
@@ -1793,8 +1818,18 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 {
                     return table;
                 }
-                candidate.MeshLightWords[candidate.MeshLightGridWord + MESH_LIGHT_GRID_CULL_WORD].Y =
-                    static_cast<float32>(tableWord);
+                if (candidate.MeshLightGridWord != 0)
+                {
+                    candidate.MeshLightWords[candidate.MeshLightGridWord + MESH_LIGHT_GRID_CULL_WORD].Y =
+                        static_cast<float32>(tableWord);
+                }
+                for (uint32& word : atlas.PunctualWords)
+                {
+                    if (word != 0)
+                    {
+                        word = tableWord + MESH_LIGHT_SHADOW_HEADER_WORDS + (word - 1) * MESH_LIGHT_SHADOW_CASTER_WORDS;
+                    }
+                }
             }
             // Each snapshot item can require one packet per source in both cascades. Leave room for
             // the ordinary frame and both whole-scene maps before admitting camera-dependent work.
@@ -1869,7 +1904,10 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
     {
         owner.Report.MeshLightPolygons = candidate.MeshLightCount;
         owner.Report.MeshLightBytes = uint64{candidate.MeshLightWords.GetSize()} * sizeof(math::Vector4);
-        owner.Report.MeshLightShadowCasters = static_cast<uint32>(candidate.MeshLightShadowCasters.GetSize());
+        owner.Report.MeshLightShadowCasters =
+            static_cast<uint32>(candidate.MeshLightShadowCasters.GetSize()) - candidate.PunctualShadowLights;
+        owner.Report.PunctualShadowLights = candidate.PunctualShadowLights;
+        owner.Report.UnshadowedPunctualLights = candidate.UnshadowedPunctualLights;
         owner.Report.UnshadowedMeshLights = shadows.UnshadowedRecords;
         owner.Report.MeshLightShadowFaces = shadows.Faces;
         owner.Report.DirectionalShadowLightSourceId =

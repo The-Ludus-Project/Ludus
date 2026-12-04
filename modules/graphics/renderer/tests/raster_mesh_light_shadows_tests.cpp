@@ -90,6 +90,45 @@ uint32 GetCasterKey(const Array<math::Vector4>& words, usize record)
 }
 } // namespace
 
+TEST_CASE("punctual shadow admission preserves mesh tiles and skips lights that cannot fit",
+          "[mesh-light-shadows][punctual-shadows]")
+{
+    constexpr uint32 RESERVED_SQUARES = internal::MAX_RESERVED_SHADOW_SQUARES - 1;
+    constexpr uint32 CELLS_PER_SIDE = internal::DIRECTIONAL_SHADOW_TEXELS / renderer::MIN_MESH_LIGHT_SHADOW_FACE_TEXELS;
+    constexpr uint32 CUBE_FACES = renderer::MESH_LIGHT_SHADOW_FACE_COUNT;
+    constexpr uint32 MESH_CASTERS = CELLS_PER_SIDE * CELLS_PER_SIDE / CUBE_FACES;
+    constexpr uint32 NEGATIVE_Z_FACE = CUBE_FACES - 1;
+    Array<internal::MeshLightShadowCaster> casters;
+    REQUIRE(casters.TryResize(MESH_CASTERS) == true);
+    for (internal::MeshLightShadowCaster& caster : casters)
+    {
+        caster.FaceMask = (1U << CUBE_FACES) - 1;
+    }
+
+    StaticArray<renderer::DirectLight, 2> lights{};
+    lights[0].Kind = renderer::LightKind::Point;
+    lights[1].Kind = renderer::LightKind::Spot;
+    lights[1].Direction = {0, 0, -1};
+    lights[1].InnerCos = 1;
+    lights[1].OuterCos = 0.99F;
+
+    StaticArray<uint32, renderer::MAX_DIRECT_LIGHTS> casterKeys{};
+    uint32 unshadowed = 0;
+    REQUIRE(internal::AppendRasterPunctualShadowCasters(lights.AsView(),
+                                                        RESERVED_SQUARES,
+                                                        casters,
+                                                        casterKeys,
+                                                        unshadowed) == rhi::RasterStatus::Ready);
+    CHECK(unshadowed == 1);
+    CHECK(casterKeys[0] == 0);
+    CHECK(casterKeys[1] == MESH_CASTERS + 1);
+    REQUIRE(casters.GetSize() == MESH_CASTERS + 1);
+    CHECK(casters[MESH_CASTERS].FaceMask == (1U << NEGATIVE_Z_FACE));
+    CHECK(internal::AllocateRasterMeshLightShadowFaces(casters,
+                                                       renderer::MESH_LIGHT_SHADOW_ATLAS_TEXELS,
+                                                       RESERVED_SQUARES) == true);
+}
+
 TEST_CASE("mesh-light shadow casters merge nearby emitters and separate distant ones",
           "[mesh-area][mesh-light-shadows]")
 {

@@ -7750,10 +7750,10 @@ The material pass clips shading normals to the camera-facing hemisphere on
 geometrically front-facing surfaces. This keeps smooth terrain ridges lit
 where an interpolated normal turns past the camera.
 The resolve applies each map's visibility to its light's direct diffuse and
-specular contribution. Point and spot lights and directional lights past the two
-maps are evaluated without analytic shadows in this profile. The forward
-clustered profile shades with the same comparison, without the reconstruction
-allowance because it interpolates exact receiver positions.
+specular contribution. Directional lights past the two maps are evaluated without
+analytic shadows. The forward clustered profile shades with the same directional
+comparison, without the reconstruction allowance because it interpolates exact
+receiver positions.
 
 The default clustered deferred graph also fits a camera-centred near map for
 each admitted directional light when its whole-scene texels exceed the near
@@ -7792,6 +7792,23 @@ whole-scene fallback for that light.
 
 The [large-world visibility design](../architecture/renderer-systems.md#large-world-raster-visibility)
 describes the doorway and terrain qualification route.
+
+### Point and spot shadows
+
+The default clustered deferred Raster graph allocates cubemap faces for point and
+spot lights with **Raster Shadows** enabled, positive intensity and a nonblack
+color. Spot maps omit cube faces that cannot intersect the light cone. The maps
+share the mesh-light atlas and its depth encoding. Each local light compares a
+single ray against the depth map and applies the result to its own diffuse and
+specular terms. Opaque and alpha-masked geometry cast shadows.
+
+When the atlas is crowded, face resolution decreases to its existing minimum.
+Local lights are admitted in source-ID order after the mesh-light faces. The
+resource report counts admitted and capacity-limited lights in
+`PunctualShadowLights` and `UnshadowedPunctualLights`. A light that cannot fit
+still illuminates and shows cyan in the shadow coverage view. Directional shadow
+maps and coarse sky visibility keep their atlas reservations. Recook existing
+Raster packages with the updated renderer shaders to enable these shadows.
 
 #### Doorway replay on Metal
 
