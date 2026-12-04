@@ -1,19 +1,23 @@
 """Exercise the installed macOS Raster player with two project-owned snapshots."""
+import argparse
+from decimal import Decimal
+import hashlib
 import json
 import math
 from pathlib import Path
+import platform
 import re
 import shutil
+from statistics import median
 import subprocess
-import sys
 import tempfile
 
 from native_fixture import make_fixture
 
 
-def run(player, route, cwd):
+def run(player, route, cwd, options=("--verify-fixture",)):
     run = subprocess.run(
-        [player, "--world-route", route, "--verify-fixture"],
+        [player, "--world-route", route, *options],
         cwd=cwd, text=True, capture_output=True, timeout=90,
     )
     output = run.stdout + run.stderr
@@ -32,8 +36,8 @@ def run(player, route, cwd):
     return output, samples
 
 
-def verify_round_trip(player, route, cwd):
-    output, samples = run(player, route, cwd)
+def verify_round_trip(player, route, cwd, options=("--verify-fixture",)):
+    output, samples = run(player, route, cwd, options)
     activations = re.findall(r"Entered World (\S+) at spawn (\S+)\.", output)
     if activations != [("green", "from-blue"), ("blue", "from-green")]:
         raise RuntimeError(f"Expected exactly two accepted fresh presses: {activations}\n{output[-5000:]}")
@@ -60,6 +64,7 @@ def verify_round_trip(player, route, cwd):
         raise RuntimeError(f"Expected overlapping preparation followed by retirement: {samples[16]}, {samples[22]}")
     print("Metal presented both destinations at the authored poses in the original window.")
     print(f"Held and distant presses did not activate a door. Resources returned from peak {overlapping_bytes} to {active_bytes} bytes.")
+    return output, samples
 
 
 def verify_rejected(player, route, cwd, diagnostic):
@@ -71,7 +76,102 @@ def verify_rejected(player, route, cwd, diagnostic):
     print(f"Retained the outgoing World and input after two attempts reporting {diagnostic!r}.")
 
 
-def verify_routes(installed_player):
+HITCH_BUDGET_NS = 100_000_000
+INJECTED_HITCH_NS = 200_000_000
+HITCH_FRAMES = {"idle": 3, "doorway": 17}
+STEADY_EXCLUDED_FRAMES = (*HITCH_FRAMES.values(), 21)
+
+
+def read_hitch_trace(path, site):
+    with path.open(encoding="utf-8") as source:
+        document = json.load(source, parse_float=Decimal)
+    rows = document["traceEvents"]
+    coverage = document["ludusHitchCapture"]
+    if (coverage["frameBudgetNanoseconds"] != HITCH_BUDGET_NS or coverage["eventsDropped"]
+            or coverage["eventsEvicted"] or coverage["firstCompleteBoundaryFrameId"] != 1
+            or coverage["lastCompleteBoundaryFrameId"] != 31):
+        raise RuntimeError(f"{site}: route trace lost coverage or recorded an unexpected budget")
+
+    def ns(row):
+        return int(rows[row]["ts"] * 1000)
+
+    boundaries = {row["args"]["frameId"] - 1: index for index, row in enumerate(rows)
+                  if row["name"] == "FrameMark" and "frameId" in row.get("args", {})}
+    if set(boundaries) != set(range(31)):
+        raise RuntimeError(f"{site}: expected every presented frame boundary in the trace")
+    intervals = {frame: ns(boundaries[frame]) - ns(boundaries[frame - 1])
+                 for frame in range(1, len(boundaries))}
+    markers = {}
+    for label, frame in HITCH_FRAMES.items():
+        marker = "HitchNativeRouteIdle" if label == "idle" else "HitchNativeRouteDoorwayInput"
+        found = [index for index, row in enumerate(rows) if row["name"] == marker and row["ph"] == "i"]
+        if (len(found) != 1 or not boundaries[frame - 1] < found[0] < boundaries[frame]
+                or not ns(boundaries[frame - 1]) <= ns(found[0]) <= ns(boundaries[frame])):
+            raise RuntimeError(f"{site}: {marker} did not identify the scripted frame {frame}")
+        markers[label] = found[0]
+    delay = [index for index, row in enumerate(rows) if row["name"] == "HitchNativeRouteDelay"]
+    if site == "control":
+        if delay:
+            raise RuntimeError("control unexpectedly recorded an injected delay")
+        injection = None
+    else:
+        target = HITCH_FRAMES[site]
+        if (len(delay) != 2 or [rows[row]["ph"] for row in delay] != ["B", "E"]
+                or not markers[site] < delay[0] < delay[1] < boundaries[target]
+                or not ns(markers[site]) <= ns(delay[0]) <= ns(delay[1]) <= ns(boundaries[target])
+                or ns(delay[1]) - ns(delay[0]) < INJECTED_HITCH_NS
+                or intervals[target] <= HITCH_BUDGET_NS):
+            raise RuntimeError(f"{site}: exported trace does not establish the injected hitch on frame {target}")
+        injection = {"frame": target, "scope_rows": delay, "observed_delay_ns": ns(delay[1]) - ns(delay[0]),
+                     "frame_duration_ns": intervals[target], "probe_to_delay_ns": ns(delay[0]) - ns(markers[site])}
+    steady = sorted(value for frame, value in intervals.items() if frame not in STEADY_EXCLUDED_FRAMES)
+    peak_frame = max(intervals, key=intervals.get)
+    above = [frame for frame, duration in intervals.items() if duration > HITCH_BUDGET_NS]
+    return {"complete_frames": len(intervals), "intervals_ns": intervals,
+            "steady_frame_count": len(steady), "steady_median_ns": median(steady),
+            "steady_p95_ns": steady[math.ceil(.95 * len(steady)) - 1],
+            "peak_frame": peak_frame, "peak_ns": intervals[peak_frame],
+            "over_budget_count": len(above), "over_budget_frames": above,
+            "marker_rows": markers, "boundary_rows": boundaries, "injection": injection,
+            "trace_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def verify_route_hitch(player, route, cwd, output):
+    output.mkdir(parents=True)
+    for fixture in (route, route.parent / "blue.luplay", route.parent / "green.luplay"):
+        shutil.copyfile(fixture, output / fixture.name)
+    results = {}
+    reference = None
+    for site in ("control", "doorway", "idle"):
+        capture = output / f"{site}.perfetto.json"
+        log, samples = verify_round_trip(player, route, cwd, ("--verify-route-hitch", site, capture))
+        (output / f"{site}.log").write_text(log, encoding="utf-8")
+        authored_result = {frame: sample[:4] for frame, sample in samples.items()}
+        if reference is None:
+            reference = authored_result
+        elif authored_result != reference:
+            raise RuntimeError(f"{site}: injected route changed the presented World, spawn, pose, or fixture pixel")
+        results[site] = read_hitch_trace(capture, site)
+    for site, target in HITCH_FRAMES.items():
+        results[site]["injection"]["delta_from_control_ns"] = (
+            results[site]["intervals_ns"][target] - results["control"]["intervals_ns"][target]
+        )
+    report = {
+        "host": platform.platform(), "player_sha256": hashlib.sha256(player.read_bytes()).hexdigest(),
+        "route_sha256": hashlib.sha256(route.read_bytes()).hexdigest(),
+        "cooked_world_sha256": {
+            name: hashlib.sha256((route.parent / name).read_bytes()).hexdigest()
+            for name in ("blue.luplay", "green.luplay")
+        },
+        "timestamp_boundary": "CPU after successful Present return, before fixture pixel readback",
+        "steady_excluded_frames": STEADY_EXCLUDED_FRAMES,
+        "frame_budget_ns": HITCH_BUDGET_NS, "requested_delay_ns": INJECTED_HITCH_NS, "captures": results,
+    }
+    (output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"Validated matched native route hitch captures in {output / 'report.json'}")
+
+
+def verify_routes(installed_player, hitch_output=None):
     with tempfile.TemporaryDirectory(prefix="ludus-world-route-") as temporary:
         root = Path(temporary)
         app = root / "Relocated Fixture.app" / "Contents"
@@ -113,6 +213,9 @@ def verify_routes(installed_player):
             route.write_text(json.dumps(manifest), encoding="utf-8")
 
         publish()
+        if hitch_output is not None:
+            verify_route_hitch(player, route, unrelated, hitch_output)
+            return
         verify_round_trip(player, route, unrelated)
         green.unlink()
         verify_rejected(player, route, unrelated, "Cannot read the cooked World")
@@ -132,4 +235,8 @@ def verify_routes(installed_player):
 
 
 if __name__ == "__main__":
-    verify_routes(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("player", type=Path)
+    parser.add_argument("--hitch-output", type=Path, help="record and compare native doorway and idle hitches")
+    args = parser.parse_args()
+    verify_routes(args.player.resolve(), args.hitch_output.resolve() if args.hitch_output is not None else None)

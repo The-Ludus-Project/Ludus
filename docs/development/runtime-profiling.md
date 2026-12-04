@@ -212,9 +212,37 @@ The driver also checks the following comparisons against their scheduled work:
   three frames on either side of the hitch and reports signed offsets. Incomplete
   continuity leaves lag and ordering unavailable.
 - The action-aligned test replays the same headless input turn twice, applying
-  the delay at the turn and during the preceding idle stretch. The authored
-  first-person route and presentation measurements are tracked in
-  [#1838](https://github.com/The-Ludus-Project/Ludus/issues/1838).
+  the delay at the turn and during the preceding idle stretch. The
+  [native route fixture](#compare-a-hitch-at-the-native-doorway-and-during-idle)
+  compares the doorway and idle cases in the Metal player.
+
+### Compare a hitch at the native doorway and during idle
+
+Use the existing scripted two-World Metal route in a profiling-enabled native
+player. It presents the same route in three runs with no injection, a doorway
+injection at route frame 17, and an idle injection at frame 3. The two injection
+runs wait 200 ms on the CPU immediately after the scripted input stage. Use a
+100 ms budget for this route fixture. The fixture verifies that all three runs
+present the same World, spawn, pose, and sampled pixel on each frame.
+
+```bash
+cmake --preset macos-clang-profile -DLUDUS_BUILD_SHADER_WORKER=ON
+cmake --build --preset macos-clang-profile --target ludus_first_person_player
+python3 apps/first_person_player/tests/route_fixture.py \
+  out/build/macos-clang-profile/apps/first_person_player/ludus_first_person_player \
+  --hitch-output out/native-route-hitch
+```
+
+The output includes the cooked inputs, raw Perfetto exports, and report.
+Compare the interval ending at each injection, the largest interval, and the
+chronological frames over budget. The report also gives steady-frame median
+and p95 excluding the idle probe and both doorway transitions. The boundary timestamps
+are taken on the CPU after a successful presentation return and before the
+fixture's pixel readback. The named probe precedes the injected wait and the
+consuming simulation step. Perfetto boundary IDs are one greater than the
+zero-based route frame numbers. This fixture measures CPU frame timing. The
+participant and display-response work is tracked in
+[#1838](https://github.com/The-Ludus-Project/Ludus/issues/1838).
 
 ### Recheck the exact frame and worker schedules
 
