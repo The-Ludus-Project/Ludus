@@ -10,7 +10,8 @@ P3 remains planned. G3 adds the Linux/Vulkan RenderDoc adapter and a default-gra
 replay fixture, with opaque and masked Default/ZPrepass pairs verified in a headless build.
 G4 adds editor capture controls for the editor scene viewport, the editor
 compositor and a game playing in the World viewport, which captures its own frame
-over the hosted-window channel. Standalone launch and the handoff check remain open.
+over the hosted-window channel, with a standalone launch of the World as the
+fallback. The handoff check remains open.
 G6 extends the RenderDoc adapter to [Windows/D3D12](#renderdoc-on-windows-and-direct3d-12),
 with Windows replay qualification pending.
 
@@ -1041,9 +1042,27 @@ adapter; `ludus_rhi_metal_capture_tests` captures a Metal command buffer submitt
 outside the RHI on the session's queue; and the editor's hidden
 `[.graphics-capture]` case captures a bracketed frame from the editor's controls.
 
+The fifth slice is the standalone fallback, for a game in the viewport that cannot
+be captured or replayed there. **Capture in Standalone Window** in the Frame
+capture group creates a request directory under `out/captures/` and plays the
+project's starting World in its own window, never in the viewport. The Play
+launch adds `--capture-next-frame <directory>` after the first-person player's
+own arguments and starts it with `MTL_CAPTURE_ENABLED=1` (`capture_next_frame`
+in the tool request, accepted only for `play_world` without a hosted window).
+This is the request contract of capture-aware SDK applications. The player
+arms the capture once the World first presents, so the captured frame is the
+frame after the first playable one, and names the target Standalone with its
+process identifier and "First-person player". It exits once the capture
+finishes, successfully only when the manifest is published. The editor reads
+the manifest, or, when the Play job ends without one, reports the failure and
+points to the player's log in Output. Cancel stops the Play job. A launch Play
+refuses, such as one without a Play start, ends the capture with Play's reason.
+`test_editor_tool.py` checks the player's arguments and environment and the
+request validation; the editor's `[standalone]` case drives the request, a
+published manifest, a launch without a capture, a refusal and cancellation.
+
 Remaining G4 work:
 
-- Launch the standalone fallback with capture support from the editor.
 - Verify that bundles moved to another directory can be reopened from a handoff
   note.
 
@@ -1298,7 +1317,7 @@ adapters. It does not wait for G2/G3 or for a full pass-timing implementation.
 | G1 Capture contract | Implemented: session/request ownership, bounded state machine, capabilities, destinations and manifest publication, with private adapter hooks; G2/G3 register their native adapters. Depends on G0 identities. | Production-path tests cover admission, skipped frames, deadlines, cancellation, stale replies, shutdown and output preservation. |
 | G2 Metal capture | Implemented: programmatic device `.gputrace`, `MTL_CAPTURE_ENABLED` startup enablement, verified artifact and `shaderSource` manifest field, and the `tests/sdk_consumer/metal_capture` fixture. Qualified in Xcode 27.2 on macOS 26.6 (Apple M5), 2026-11-27. Depends on G1; first local platform adapter. | A real Mac capture opens in Xcode, contains the intended frame and exposes named resources/passes and recorded shader-source capability. |
 | G3 RenderDoc capture | Implemented: Linux/Vulkan launch detection, application API 1.4.0 negotiation, explicit frame capture/discard and verified `.rdc` bundles; headless opaque and masked Default/ZPrepass replay pairs are verified. See [the delivered contract](#delivered-g3-renderdoc-contract-and-replay). Depends on G1. | A real `.rdc` replays in the tested RenderDoc version with named resources/passes, correct offscreen boundaries and explicit feature limits. |
-| G4 Editor and hosted target control | Editor scene viewport controls, target selection with stale-selection refusal and manifest target identity implemented ([delivered slice](#delivered-g4-editor-capture-controls)). Hosted-game capture from the editor's controls and editor compositor capture are implemented ([hosted capture](editor-gui-systems.md#hosted-capture), [delivered slices](#delivered-g4-editor-capture-controls)). Standalone launch remains. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
+| G4 Editor and hosted target control | Editor scene viewport controls, target selection with stale-selection refusal and manifest target identity implemented ([delivered slice](#delivered-g4-editor-capture-controls)). Hosted-game capture from the editor's controls, editor compositor capture and the standalone launch fallback are implemented ([hosted capture](editor-gui-systems.md#hosted-capture), [delivered slices](#delivered-g4-editor-capture-controls)). The handoff check remains. Depends on qualified G2/G3 adapters. | Selected-world viewport and hosted-game captures target the correct process through edits/navigation/resize; failed capture retains the last drawable view. |
 | G5 Shader investigation and automation | Debug/performance shader artifacts, source mapping evidence, CLI/SDK controls and reproducible capture bundles. | Installed-SDK reproduction opens without the developer's original build tree; source-display/stepping claims and overhead have recorded evidence. |
 | G6 Additional platform and vendor adapters | [RenderDoc on Windows/D3D12](#renderdoc-on-windows-and-direct3d-12), PIX/D3D12, Android, browser tooling, vendor profiling and crash diagnostics. Depends on each platform and feature qualification. | Each adapter has its own tested capability matrix, lifecycle tests, artifact/viewer acceptance and documented limitations. |
 

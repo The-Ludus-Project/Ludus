@@ -1052,6 +1052,11 @@ void MainWindow::launchAfterPreview(LaunchAction action,
                     {
                         showPlayStage(PlayProgressStage::Hidden);
                     }
+                    if (worldLaunch.CaptureNextFrameDirectory.isEmpty() == false)
+                    {
+                        endStandaloneCapture(QStringLiteral("Play stopped before the World started, so nothing was "
+                                                            "captured. Capture again."));
+                    }
                     if (isCancelled == true && ResumeViewport_ == true && CloseConfirmed_ == false &&
                         ResumeViewportEpoch_ == Controller_->State().ProjectEpoch)
                     {
@@ -1075,6 +1080,21 @@ void MainWindow::launchAfterPreview(LaunchAction action,
                         Controller_->PlayWorld(worldLaunch);
                         // A refused job leaves nothing to follow; a started one reports its first stage.
                         renderPlayProgress();
+                        if (worldLaunch.CaptureNextFrameDirectory.isEmpty() == false)
+                        {
+                            if (Controller_->State().ActiveJob != 0 &&
+                                Controller_->State().ActiveAction == ActionKind::PlayWorld)
+                            {
+                                mStandaloneCaptureDirectory.clear();
+                                mStandaloneCaptureJob = Controller_->State().ActiveJob;
+                                mProfilingPanel->GetCapturePanel().GetController().BeginStandaloneLaunch();
+                            }
+                            else
+                            {
+                                endStandaloneCapture(
+                                    QStringLiteral("Play did not start the World: %1").arg(StatusLabel_->text()));
+                            }
+                        }
                         break;
                     case LaunchAction::Play:
                         Controller_->Play();

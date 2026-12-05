@@ -223,11 +223,52 @@ def verify_editor_preparation(editor, player, behavior_bundle, fixture_world):
         print("Editor preparation retained the binding and preserved the accepted snapshot after an invalid target.")
 
 
+def verify_standalone_capture(player):
+    """The editor's standalone fallback: one capture of the frame after the first playable one, then exit."""
+    import os
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "room.luplay"
+        make_fixture(path)
+        captures = Path(directory) / "capture"
+        captures.mkdir()
+        environment = {**os.environ, "MTL_CAPTURE_ENABLED": "1"}
+        run = subprocess.run([player, path, "start", "--capture-next-frame", captures], capture_output=True, text=True,
+                             timeout=180, env=environment)
+        output = run.stdout + run.stderr
+        if run.returncode != 0:
+            raise SystemExit(f"The standalone capture failed ({run.returncode}):\n{output}")
+        manifests = sorted(captures.glob("*.manifest.json"))
+        if len(manifests) != 1:
+            raise SystemExit(f"Expected one capture manifest, found {[m.name for m in manifests]}:\n{output}")
+        manifest = json.loads(manifests[0].read_text())
+        if (manifest.get("targetRole") != "Standalone" or manifest.get("targetName") != "First-person player"
+                or not isinstance(manifest.get("producerIdentity"), int) or manifest["producerIdentity"] <= 0):
+            raise SystemExit(f"The manifest does not name the standalone player: {manifest}")
+        if manifest.get("capturedFrame", 0) <= manifest.get("requestedFrame", 0):
+            raise SystemExit(f"The capture must follow its request: {manifest}")
+        if not (captures / manifest["artifact"]).exists():
+            raise SystemExit(f"The artifact {manifest['artifact']} is missing")
+        if "Captured frame" not in output:
+            raise SystemExit(f"The player did not report the capture:\n{output}")
+        # Without the capture layer the player names the repair and exits with an error.
+        refused = Path(directory) / "refused"
+        refused.mkdir()
+        environment.pop("MTL_CAPTURE_ENABLED")
+        failed = subprocess.run([player, path, "start", "--capture-next-frame", refused], capture_output=True,
+                                text=True, timeout=180, env=environment)
+        if failed.returncode == 0 or "MTL_CAPTURE_ENABLED=1" not in failed.stdout + failed.stderr:
+            raise SystemExit(f"A player without Metal capture must refuse:\n{failed.stdout}{failed.stderr}")
+        if any(refused.iterdir()):
+            raise SystemExit("A refused capture must write nothing")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--write":
         make_fixture(Path(sys.argv[2]))
     elif sys.argv[1] == "--flicker":
         verify_flicker(sys.argv[2])
+    elif sys.argv[1] == "--standalone-capture":
+        verify_standalone_capture(sys.argv[2])
     else:
         package = None
         if len(sys.argv) > 2:

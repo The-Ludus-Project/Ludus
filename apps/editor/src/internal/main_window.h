@@ -164,6 +164,10 @@ private:
     /// @param shouldWaitForViewport True when Play just opened the World: a game in the viewport starts once the
     /// viewport runs. Otherwise a viewport that is not running refuses at once with its separate-window offer.
     void launchBuiltInWorld(PlayMode mode, const QString& spawn, bool shouldWaitForViewport);
+    /// Play the starting World in its own window with a standalone capture request into `directory`.
+    void captureStandalone(const QString& directory);
+    /// End a pending standalone capture launch with `refusal`, or as finished when it is empty.
+    void endStandaloneCapture(const QString& refusal);
     /// Check off the GUI thread that the player can stand at the launch's spawn, then prepare Play when the spawn
     /// is clear, the check cannot run, or the browser build has no worker. A newer Play request, a World switch or
     /// an edit while the check runs drops its result.
@@ -545,6 +549,10 @@ private:
     /// Identifies the newest project Play waiting before its job starts (World save, World viewport, spawn check,
     /// audio shutdown); a newer request, Stop or Cancel retires older ones.
     uint64 mPlayWaitGeneration = 0;
+    /// A standalone capture's request directory, carried by the next built-in Play launch.
+    QString mStandaloneCaptureDirectory;
+    /// The PlayWorld job that carries a standalone capture; zero without one.
+    uint64 mStandaloneCaptureJob = 0;
     /// The Play notice: the stage built-in World Play has reached, Cancel, then the game's controls.
     PlayProgressNotice* mPlayProgressOrNull = nullptr;
     /// The World and spawn display names, and where the game plays, of the Play the notice follows.

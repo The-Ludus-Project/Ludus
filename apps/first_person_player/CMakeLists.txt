@@ -50,9 +50,10 @@ endif()
 
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
-        main.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp player_route.cpp player_prompt.mm
-        route_hitch.cpp)
-    target_sources(ludus_first_person_player PRIVATE player_prompt.h player_route.h player_world.h route_hitch.h)
+        main.cpp player_capture.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp
+        player_route.cpp player_prompt.mm route_hitch.cpp)
+    target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_route.h player_world.h
+        route_hitch.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
         ludus_player_cloud_weather
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
@@ -111,6 +112,12 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
                 --flicker "$<TARGET_FILE:ludus_first_person_player>")
         set_tests_properties(ludus_first_person_world_flicker PROPERTIES TIMEOUT 180 LABELS "native;renderer")
+        # G4 standalone fallback: one capture with Metal's capture layer, then exit.
+        add_test(NAME ludus_first_person_standalone_capture
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
+                --standalone-capture "$<TARGET_FILE:ludus_first_person_player>")
+        set_tests_properties(ludus_first_person_standalone_capture PROPERTIES TIMEOUT 300
+            LABELS "native;renderer;graphics-capture")
     endif()
     ludus_compile_renderer_shaders(TARGET ludus_first_person_player SHADERS renderer_flat renderer_composite)
     get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)

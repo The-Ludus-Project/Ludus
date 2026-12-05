@@ -63,6 +63,10 @@ HOSTED_WINDOW_ADDRESS = re.compile(r"1:[0-9a-f]{64}:/[^\x00-\x1f]+")
 HOSTED_CAPTURE_VARIABLE = "LUDUS_HOSTED_CAPTURE_DIRECTORY"
 # Apple's capture layer must be enabled before Metal starts; the editor asks for it per Play.
 METAL_CAPTURE_VARIABLE = "MTL_CAPTURE_ENABLED"
+# Standalone capture fallback: the player captures one frame into this existing directory and
+# exits (apps/first_person_player/player_capture.h), as capture-aware SDK applications do.
+CAPTURE_NEXT_FRAME_OPTION = "--capture-next-frame"
+MAX_CAPTURE_DIRECTORY_BYTES = 1024
 # The built-in first-person player logs this on stdout once its first frame is presented and it takes input
 # (apps/first_person_player/main.cpp; apps/first_person_player/tests/native_fixture.py checks the real player).
 # Play reports it to the editor as runtime_ready, the first controllable frame.
@@ -1439,6 +1443,11 @@ class Operation:
                     player_arguments.append("--project-behavior")
                 except (ValueError, OSError) as error:
                     raise _StageFailed("configuring", "InvalidProject", None, str(error)) from error
+            capture = self._options.get("capture_next_frame")
+            if capture:
+                # The request follows the player's own arguments; Metal's capture layer must be on at launch.
+                player_arguments += [CAPTURE_NEXT_FRAME_OPTION, capture]
+                env[METAL_CAPTURE_VARIABLE] = "1"
             self._writer.command(self._stage, prepare, str(root))
             self._check_cancel()
             report = self._supervisor.run_command(self._stage, OwnedProcess(prepare, str(root), env))
@@ -1644,6 +1653,13 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
         if (operation not in ("build_run", "play_world") or not isinstance(hosted, str) or len(hosted.encode()) > MAX_HOSTED_WINDOW_BYTES
                 or HOSTED_WINDOW_ADDRESS.fullmatch(hosted) is None):
             raise ProtocolError("hosted_window must be a game launch channel address")
+    if "capture_next_frame" in message:
+        capture = message.get("capture_next_frame")
+        if (operation != "play_world" or "hosted_window" in message or not isinstance(capture, str)
+                or not Path(capture).is_absolute() or len(capture.encode()) > MAX_CAPTURE_DIRECTORY_BYTES
+                or any(ord(c) < 32 for c in capture)):
+            raise ProtocolError("capture_next_frame must be an absolute capture directory for play_world in its own "
+                                "window")
     if "hosted_capture_layer" in message:
         if "hosted_window" not in message or not isinstance(message.get("hosted_capture_layer"), bool):
             raise ProtocolError("hosted_capture_layer must be a boolean beside hosted_window")

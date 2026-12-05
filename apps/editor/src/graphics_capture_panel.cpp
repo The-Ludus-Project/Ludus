@@ -44,7 +44,8 @@ GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* pare
       mCancel(new QPushButton(QStringLiteral("Cancel"), this)),
       mReveal(new QPushButton(QStringLiteral("Reveal Capture"), this)),
       mOpen(new QPushButton(QStringLiteral("Open in Viewer"), this)),
-      mPlayCaptureLayer(new QCheckBox(QStringLiteral("Enable GPU capture in Play"), this))
+      mPlayCaptureLayer(new QCheckBox(QStringLiteral("Enable GPU capture in Play"), this)),
+      mStandalone(new QPushButton(QStringLiteral("Capture in Standalone Window"), this))
 {
     setObjectName(QStringLiteral("graphicsCapturePanel"));
     mTarget->setObjectName(QStringLiteral("graphicsCaptureTarget"));
@@ -56,6 +57,7 @@ GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* pare
     mReveal->setObjectName(QStringLiteral("graphicsCaptureReveal"));
     mOpen->setObjectName(QStringLiteral("graphicsCaptureOpen"));
     mPlayCaptureLayer->setObjectName(QStringLiteral("graphicsCapturePlayLayer"));
+    mStandalone->setObjectName(QStringLiteral("graphicsCaptureStandalone"));
     mPlayCaptureLayer->setToolTip(
         QStringLiteral("Start games played in the World viewport with Metal's capture layer "
                        "(MTL_CAPTURE_ENABLED=1), so the game playing in the viewport can be captured. "
@@ -81,6 +83,8 @@ GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* pare
     explanation->setProperty("visualRole", QStringLiteral("secondary"));
     layout->addWidget(explanation);
     layout->addWidget(mPlayCaptureLayer);
+    // The fallback when the game in the viewport cannot be captured: the same World in its own window.
+    layout->addWidget(mStandalone);
     layout->addWidget(mStatus);
     // The buttons keep their own widths in one row while they fit, and wrap into rows when they do not.
     FlowLayout* buttons = new FlowLayout(nullptr, design::SPACING_SMALL);
@@ -102,6 +106,11 @@ GraphicsCapturePanel::GraphicsCapturePanel(RenderPreview* preview, QWidget* pare
         static_cast<void>(QDesktopServices::openUrl(QUrl::fromLocalFile(mController.GetLastResult().Directory)));
     });
     connect(mOpen, &QPushButton::clicked, this, [this]() { static_cast<void>(OpenLastCapture()); });
+    connect(mStandalone, &QPushButton::clicked, this, [this]() {
+        mOpenStatus.clear();
+        static_cast<void>(mController.CaptureStandalone());
+        refresh();
+    });
     connect(mPlayCaptureLayer,
             &QCheckBox::toggled,
             &mController,
@@ -191,6 +200,13 @@ void GraphicsCapturePanel::refresh()
     mCancel->setEnabled(isBusy);
     mReveal->setEnabled(mController.GetLastResult().Directory.isEmpty() == false);
     mOpen->setEnabled(mController.GetLastResult().Artifact.isEmpty() == false);
+    const QString standaloneProblem = mController.GetStandaloneProblem();
+    mStandalone->setEnabled(standaloneProblem.isEmpty() == true);
+    mStandalone->setToolTip(standaloneProblem.isEmpty() == true
+                                ? QStringLiteral("Play the starting World in its own window with GPU capture, capture "
+                                                 "its first playable frame, then close it. Use this when the game in "
+                                                 "the viewport cannot be captured.")
+                                : standaloneProblem);
     {
         const QSignalBlocker blocker(mPlayCaptureLayer);
         mPlayCaptureLayer->setChecked(GraphicsCaptureController::IsHostedCaptureLayerEnabled());

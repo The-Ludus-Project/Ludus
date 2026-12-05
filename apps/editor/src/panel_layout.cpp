@@ -6,10 +6,13 @@
 
 namespace ludus::editor
 {
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): spacing in pixels, then the minimum and preferred column widths in
+// characters.
 SectionColumns::SectionColumns(QWidget* parentOrNull,
                                int spacingPixels,
                                int minimumColumnCharacters,
                                int preferredColumnCharacters)
+    // NOLINTEND(bugprone-easily-swappable-parameters)
     : QLayout(parentOrNull), mMinimumColumnCharacters(minimumColumnCharacters),
       mPreferredColumnCharacters(preferredColumnCharacters)
 {

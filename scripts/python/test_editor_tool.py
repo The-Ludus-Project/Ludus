@@ -567,6 +567,35 @@ class RealProcessTests(unittest.TestCase):
         self.assertIn("runtime_ready", [event["type"] for event in events])
         self.assertEqual(events[-1]["code"], "Ok", events[-1])
 
+    @unittest.skipUnless(sys.platform == "darwin", "Built-in World Play uses Metal")
+    def test_builtin_world_standalone_capture_gives_the_player_its_request(self) -> None:
+        digest = self.write_project()
+        editor = self.make_runtime(
+            "import sys\nfrom pathlib import Path\nPath(sys.argv[5]).write_bytes(b'prepared World')\n")
+        editor = editor.rename(self.root / "prepare.py")
+        captures = self.root / "captures" / "request"
+        captures.mkdir(parents=True)
+        observed = self.root / "standalone.json"
+        player = self.make_runtime(
+            "import json, os, sys\n"
+            f"open({str(observed)!r}, 'w').write(json.dumps([sys.argv[3:], os.environ.get('MTL_CAPTURE_ENABLED'), "
+            "os.environ.get('LUDUS_HOSTED_WINDOW')]))\n"
+            "print('World ready.', flush=True)\n")
+        context = self.context(player)
+        context.editor_executable = editor
+        context.builtin_player = player
+        client = self.client(context)
+        with patch.dict(os.environ, {"LUDUS_HOSTED_WINDOW": "1:" + "cd" * 32 + ":/tmp/stale"}):
+            client.send({**self.request("play_world", digest), "world": "room.world.json", "spawn": "start",
+                         "capture_next_frame": str(captures)})
+            events = client.events()
+        self.assertEqual(events[-1]["code"], "Ok", events[-1])
+        arguments, layer, hosted = json.loads(observed.read_text())
+        # The request follows the player's own arguments, in its own window with Metal's capture layer.
+        self.assertEqual(arguments, ["--capture-next-frame", str(captures)])
+        self.assertEqual(layer, "1")
+        self.assertIsNone(hosted)
+
     # --- configure --------------------------------------------------------- #
     def test_configure_discovers_targets_and_succeeds(self) -> None:
         digest = self.write_project()
@@ -1168,6 +1197,20 @@ class HostedWindowRequestTests(unittest.TestCase):
              "hosted_window": "1:" + "0f" * 32 + ":/tmp/ludus-hosted-x/window"},
         ):
             with self.subTest(message=message), self.assertRaisesRegex(editor_tool.ProtocolError, "standalone"):
+                editor_tool._validate_request(message)
+
+    def test_standalone_capture_needs_play_world_in_its_own_window(self) -> None:
+        play = {**self.base("play_world"), "world": "room.world.json", "spawn": "start"}
+        editor_tool._validate_request({**play, "capture_next_frame": "/tmp/project/out/captures/a"})
+        address = "1:" + "0f" * 32 + ":/tmp/ludus-hosted-x/window"
+        for message in (
+            {**self.base(), "capture_next_frame": "/tmp/project/out/captures/a"},
+            {**play, "capture_next_frame": "relative/captures"},
+            {**play, "capture_next_frame": "/tmp/a\nb"},
+            {**play, "capture_next_frame": "/" + "a" * 1100},
+            {**play, "capture_next_frame": "/tmp/a", "hosted_window": address},
+        ):
+            with self.assertRaises(editor_tool.ProtocolError):
                 editor_tool._validate_request(message)
 
     def test_capture_layer_needs_a_hosted_window_and_a_boolean(self) -> None:

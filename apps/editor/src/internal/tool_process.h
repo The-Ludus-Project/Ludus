@@ -140,6 +140,9 @@ struct ToolLaunch
     /// With HostedWindowAddress: start the game with Metal's capture layer, so the editor can
     /// capture its frames (docs/architecture/editor-gui-systems.md, "Hosted capture").
     bool ShouldEnableHostedCaptureLayer = false;
+    /// PlayWorld in its own window only: an existing directory the player captures its next playable
+    /// frame into before it exits (the standalone capture fallback). Empty plays normally.
+    QString CaptureNextFrameDirectory;
     uint64 Job = 0; // 16-hex-encoded on the wire
 };
 
