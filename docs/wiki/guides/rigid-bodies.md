@@ -23,25 +23,51 @@ target_link_libraries(my_simulation PRIVATE Ludus::PhysicsRigid)
 target_compile_options(my_simulation PRIVATE -fno-exceptions)
 ```
 
-For the browser, configure the same project with Emscripten's toolchain file
-and the installed web SDK as `CMAKE_PREFIX_PATH`. A headless program links
-with `-sENVIRONMENT=node -sEXIT_RUNTIME=1` and runs in Node;
-`tests/sdk_consumer/rigid_web/CMakeLists.txt` is a complete example.
+Configure with a `CMAKE_BUILD_TYPE` (for example `Debug` or `Release`) that
+matches the installed SDK; the SDK's bundled dependency configurations require
+it.
+
+For the browser, build and install the web SDK from the
+`web-emscripten-development` preset (`cmake --install
+out/build/web-emscripten-development --prefix <web-sdk>`), then configure the
+same project with Emscripten's toolchain file and `<web-sdk>` as
+`CMAKE_PREFIX_PATH`. The physics calls, settings, units and status results are
+the same as natively. Link flags:
+
+| Flag | Needed |
+| --- | --- |
+| `-fno-exceptions` | Always, when compiling and linking, as natively |
+| `-sENVIRONMENT=node` or `-sENVIRONMENT=web` | Where it runs: Node for headless programs, `web` for a page |
+| `-sEXIT_RUNTIME=1` | For a headless program whose exit status reports success |
+| `-sALLOW_MEMORY_GROWTH=1` | Unless `-sINITIAL_MEMORY` is large enough for every table you reserve: `TryInitialize` allocates them all at once |
+| `-sASSERTIONS=1` | Optional; Emscripten's own runtime checks while debugging |
+
+`tests/sdk_consumer/rigid_web/CMakeLists.txt` is a complete headless example.
+On wasm32, `usize` (counts in `StepResult` and the export results) is 32 bits
+wide: write counts to logs or files with an explicit width.
 
 ## Create a world and its bodies
 
 A world owns one collision world. Shapes live in a `GeometryStore` that you
-create first and keep alive for the world's lifetime. Size every table when
+create first and keep alive for the world's lifetime: declare the store
+before the world (and before any checkpoint) so that it is destroyed last.
+Each collider takes its own lease on its shape, so you may release your own
+lease with `store.TryRelease` once the bodies exist. Size every table when
 you initialize; nothing grows later.
 
 | Setting | Set it to |
 | --- | --- |
 | `MaxBodies`, `MaxColliders` | The most bodies and colliders alive at once |
 | `MaxPendingCommands` | The most forces, impulses and targets admitted before one step |
-| `MaxContactPairs`, `MaxContactPoints` | Touching collider pairs and their points; zero disables contacts |
+| `MaxContactPairs`, `MaxContactPoints` | Touching collider pairs and their points; zero disables contacts. A pair of convex shapes makes at most `collision::MAX_CONTACT_PATCH_POINTS` (4) points, a pair with a mesh at most `collision::MAX_CONTACT_PAIR_POINTS` (32) |
 | `MaxSolverRows` | `MaxContactPoints * CONTACT_POINT_ROW_COUNT` |
 | `MaxIslands` | Groups of dynamic bodies that touch; `MaxBodies` is always enough |
 | `MaxSurfaceMaterials`, `MaxContinuousBodies` | Only if you use materials or continuous collision |
+
+To size the contact tables from a real scene, run it with generous maxima and
+read the high-water marks: `GetContactDiagnostics().PairHighWater` and
+`PointHighWater`, and `GetSolverDiagnostics().RowHighWater` and
+`IslandHighWater`, which include ticks that failed.
 
 ```cpp
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -102,7 +128,12 @@ bodies and continuous collision are described in the
 ## Step and read the state
 
 Each `Step` simulates one tick of `TickSeconds` (1/60 s by default) in
-`SubstepCount` substeps. Read the result after the step.
+`SubstepCount` substeps (4 by default), under `GravityWorld`, which defaults
+to `(0, -9.80665, 0)` m/s². Read the result after the step. Ticks are numbered
+from 0: `world.GetNextTick()` is the tick the next `Step` simulates, so it is
+0 before the first step and `n` after `n` steps, and the `StepResult::Tick` of
+that `n`-th step is `n - 1`. This guide labels a state by the number of steps
+taken before you read it, which is also `GetNextTick()` at that moment.
 
 ```cpp
 rigid::BodyState state;
@@ -124,44 +155,52 @@ for (int tick = 0; tick < 60; ++tick)
 `TryExportBodyStates` and `TryExportContacts` copy every body or contact point
 into a buffer you provide, and say whether the buffer was large enough.
 `PreviousPose` and `TryGetInterpolatedPose` serve rendering between ticks.
+Positions and velocities are `float64`; the published orientation is a
+`float32` quaternion, so compare orientations with a `float32` tolerance.
 
 ## Time a command
 
 Forces, impulses and kinematic targets are commands for a tick. A command for
-tick `k` is applied at the start of the step that simulates tick `k`, so the
-state you read after that step is the first that shows it.
-`world.GetNextTick()` is the tick the next `Step` simulates: before the first
-step it is 0, and after `n` steps it is `n`.
+tick `k` is applied at the start of the step that simulates tick `k`, the
+`k + 1`-th step, so the state you read after that step, when `GetNextTick()`
+returns `k + 1`, is the first that shows it.
 
 ```cpp
-const uint64 target = world.GetNextTick() + 5; // five steps from now
-world.TryEnqueueImpulse({ .Key = { .TargetTick = target },
-                          .Body = ball,
-                          .LinearImpulseInFrame = {10.0, 0.0, 0.0} });
+// Applied during the sixth Step from now; the state read after it is the first to show it.
+const ludus::foundation::uint64 target = world.GetNextTick() + 5;
+if (world.TryEnqueueImpulse({ .Key = { .TargetTick = target },
+                              .Body = ball,
+                              .LinearImpulseInFrame = {10.0, 0.0, 0.0} }) != rigid::Status::Success)
+{
+    return false; // PastTick, DuplicateCommand, a full queue or an invalid body; see below.
+}
 ```
 
 For the 65.45 kg ball above (a 0.25 m sphere of water):
 
 | Impulse target | First state after a step with sideways velocity | Its `vx` | Vertical velocity |
 | --- | --- | --- | --- |
-| Tick 0 | After the first `Step` | 0.1528 m/s (10 N s / 65.45 kg) | Unchanged: `-g t`, with `t` the ticks stepped |
-| Tick 5 | After the sixth `Step` | 0.1528 m/s | Unchanged |
+| Tick 0 | After `Step` 1 (`GetNextTick()` = 1) | 0.1528 m/s (10 N s / 65.45 kg) | Unchanged: `-g n TickSeconds` after `n` steps |
+| Tick 5 | After `Step` 6 (`GetNextTick()` = 6) | 0.1528 m/s | Unchanged |
 
-A command for a tick that has already been simulated returns `PastTick`. Two
+A command for a tick that has already been simulated returns `PastTick` and
+admits nothing: drop it, or resubmit it for `world.GetNextTick()` if it must
+still act. Two
 commands for the same tick apply in the order of their `Key` (producer, then
 sequence), not their arrival order. A force acts for one tick; an impulse
-changes velocity once. The installed replay sample
-(`tests/sdk_consumer/rigid_replay.cpp`) checks both rows of this table in every
+changes velocity once. The replay sample
+(`tests/sdk_consumer/rigid_replay.cpp`, built against the installed SDK) checks both rows of this table in every
 native and Wasm run.
 
 ## Check a prediction with the runnable example
 
-The installed SDK samples include a runnable version of the falling sphere,
+The SDK consumer samples in the source tree (`tests/sdk_consumer`, built
+against the installed SDK) include a runnable version of the falling sphere,
 built natively and as Wasm from the same code
 (`tests/sdk_consumer/rigid_example.cpp`). Its frozen fixture,
 `tests/sdk_consumer/rigid_example.json`, drops two 0.25 m spheres from rest
-at 1.5 m (`low`) and 2.0 m (`high`) above a floor, at 60 ticks per second
-with four substeps.
+at 1.5 m (`low`, at x = 0) and 2.0 m (`high`, at x = 2) above a floor, at 60
+ticks per second with four substeps and `g = 9.80665` m/s².
 
 **Predict first.** Which sphere's center first reaches 1.0 m, and at which
 tick? Does the higher sphere fall faster once it has fallen as far?
@@ -170,14 +209,16 @@ tick? Does the higher sphere fall faster once it has fallen as far?
 engine, using the world's integration rule: each substep of
 `h = (1/60) / 4` seconds first adds `-g h` to the velocity, then adds
 `velocity * h` to the position. After `N` substeps from rest that gives
-`v = -g h N` and `y = y0 - g h² N (N + 1) / 2`. Tick `t` is the state you read
-after `t` calls to `Step` (tick 0 is the start):
+`v = -g h N` and `y = y0 - g h² N (N + 1) / 2`. Row `t` is the state you read
+after `t` calls to `Step`, when `GetNextTick()` returns `t` (row 0 is the
+start); the samples' `tick=` field counts the same way:
 
 <!-- rigid-example-expected:begin (generated by scripts/python/generate_rigid_example.py) -->
 
 | Tick | `low` height (m) | `low` velocity (m/s) | `high` height (m) | `high` velocity (m/s) |
 | --- | --- | --- | --- | --- |
 | 0 | 1.500000 | 0.000000 | 2.000000 | 0.000000 |
+| 1 | 1.498297 | -0.163444 | 1.998297 | -0.163444 |
 | 5 | 1.464247 | -0.817221 | 1.964247 | -0.817221 |
 | 10 | 1.360391 | -1.634442 | 1.860391 | -1.634442 |
 | 15 | 1.188435 | -2.451662 | 1.688435 | -2.451662 |
@@ -214,9 +255,15 @@ in a browser page) print the same lines; on macOS arm64 the native, Node 22.16 a
 runs print byte-identical samples. `scripts/python/rigid_replay_compare.py`
 compares two runs tick by tick.
 
-When the output does not match, the check names the first tick, the sphere
-and both values, and recognizes a whole-run offset of one tick. This control releases the
-spheres one tick late, so tick 1 still shows the start:
+When the output does not match, the check names the first mismatched row
+(`tick=`) and sphere (`body=`, the first in fixture order, `low` then `high`,
+when both fail there), the measured and expected center height in meters
+(`measured-y`, `expected-y`) and vertical velocity in meters per second
+(`measured-vy`, `expected-vy`). `one-tick-offset` judges the named sphere over
+all its rows: `late` when every row equals the expected row one tick earlier,
+`early` when every row equals the expected row one tick later, and `none`
+otherwise. This control releases the spheres one tick late,
+so row 1 still shows the start:
 
 ```text
 rigid-example check control=released-one-tick-late fixture-version=1 result=mismatch tick=1 body=low measured-y=1.5 expected-y=1.4982974565972222 measured-vy=0 expected-vy=-0.16344416666666667 one-tick-offset=late
@@ -241,11 +288,21 @@ part.
 | `StepResult::Result` | What happened | What to do |
 | --- | --- | --- |
 | `InvalidPhase` | The world is uninitialized, or a collision read view is still alive | Destroy the view; step again |
-| `CapacityExceeded` | A contact, row or island table is full; `ExhaustedTable` names it and `RequiredCount` gives what the tick needed | Remove load, or create the world with that maximum raised. The tick, poses and pending commands are unchanged |
+| `CapacityExceeded` | A contact, row or island table is full; `ExhaustedTable` names the first full table found and `RequiredCount` what that table needed | Remove load, or rebuild with that maximum raised (below). The tick, poses and pending commands are unchanged |
 | `Faulted` | A body's state became nonfinite or left the coordinate range; `Fault` and `FaultBody` say which | Restore a checkpoint taken earlier, or destroy and rebuild the world |
 
 Admission calls fail the same way: a full body table or command queue
 returns `CapacityExceeded` and creates or admits nothing.
+
+A world cannot be resized or initialized twice. To raise a maximum, export
+every body's state with `TryExportBodyStates`, create a new `RigidWorld` with
+the larger settings over the same store, and create each body again from its
+description with the exported pose and velocities; then destroy the old world.
+The new world issues new handles, starts at tick 0 and has no pending
+commands, so map your handles and enqueue the commands again.
+Raise the related tables together (`MaxSolverRows` with `MaxContactPoints`),
+because a larger table can let the next one fill: `RequiredCount` reports only
+the first full table.
 
 ## Checkpoint and replay a run
 
@@ -255,15 +312,25 @@ retry or be compared from any tick in the same build.
 ```cpp
 #include <ludus/physics/rigid/checkpoint.h>
 
-rigid::RigidWorldCheckpoint checkpoint;
-checkpoint.TryReserve(world);  // allocates once
-checkpoint.TryCapture(world);  // between steps, no allocation
+rigid::RigidWorldCheckpoint checkpoint;      // declared after the store: destroyed before it
+if (checkpoint.TryReserve(world) != rigid::Status::Success || // allocates once
+    checkpoint.TryCapture(world) != rigid::Status::Success)   // between steps, no allocation
+{
+    return false;
+}
 // ... step, or fault ...
-checkpoint.TryRestore(world);  // back to checkpoint.GetTick(), Idle
+if (checkpoint.TryRestore(world) != rigid::Status::Success)   // back to checkpoint.GetTick(), Idle
+{
+    return false;
+}
 ```
 
 `world.ComputeStateHash()` gives one number per tick to compare two runs. A
-checkpoint is not a save file: it holds this process's handles. See
+checkpoint is not a save file: it holds this process's handles. Equal inputs
+give equal hashes in the same build. Across builds this is not promised: Wasm
+runs on different hosts have matched exactly, but native and Wasm builds can
+differ by rounding (native code may fuse multiply-adds), which a resting stack
+can amplify (#2687). See
 [checkpoints and replay](../../architecture/physics-rigid.md#checkpoints-and-replay).
 
 ## Run the samples
@@ -289,5 +356,10 @@ The optional behavioral comparison with Box3D builds separately; see
 
 There are no joints, sleeping, or continuous collision against moving bodies
 yet, and the solver is serial. Tall stacks and large mass ratios need more
-substeps or iterations. See
+substeps or iterations. Contacts are found from each tick's starting poses and
+solved softly, so a fast body can sink a few centimeters into a surface on
+impact. The overlap is then removed over the following ticks at up to
+`MaxCorrectionSpeedMetersPerSecond`, and that push-out does not appear in the
+reported velocity. Opt fast bodies in to continuous collision where this
+matters. See
 [limits of this slice](../../architecture/physics-rigid.md#limits-of-this-slice).
