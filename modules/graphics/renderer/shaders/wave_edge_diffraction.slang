@@ -2,6 +2,7 @@
 // GPU UTD connection operator; included by wave_connection.slang. See wave_edge_diffraction.cpp for the declared
 // field, attribution (Steinberg and Pharr 2026, Section 5.2.2; Kouyoumjian and Pathak 1974) and limits. Edge
 // enumeration, coverage, visibility and coherent accumulation execute here on the GPU, mirroring the CPU oracle.
+#include "wave_sampling.slang"
 #include "wave_utd_edge.slang"
 /// Inputs an edge operator shares across the regions of one connection; mirrors WaveEdgeConnection in C++.
 struct WaveEdgeConnection
@@ -358,6 +359,8 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
                                  WaveInteractionRegion region,
                                  bool isCollecting,
                                  inout UtdChainCandidates inoutCandidates,
+                                 bool isRecordingTerms,
+                                 inout WaveSamplingTerms inoutTerms,
                                  inout float2 inoutField)
 {
     for (uint slot = 0; slot < region.TriangleCount; ++slot)
@@ -523,7 +526,11 @@ WaveQuery AddUtdRegionEdgeFields(SceneContext scene,
             if (status != WaveQuery::Ready)
                 return status;
             if (isDiffractedClear == true)
+            {
                 inoutField += diffracted.Field;
+                if (isRecordingTerms == true)
+                    AddWaveSamplingTerm(inoutTerms, diffracted.Field, diffracted.PointWorld);
+            }
         }
     }
     return WaveQuery::Ready;

@@ -96,6 +96,21 @@ enum class ReferenceOpticalPathSampling : ludus::foundation::uint8
     /// with next-event estimation at the same vertex.
     Bidirectional,
 };
+/// Light-point proposal of an optical reference capture's next-event estimation (positive OpticalWavelengthWorld).
+/// Both choices estimate the same declared integral; render-graph-authoring.md declares the wave-aware proposal in
+/// "Wave-aware light sampling", and the CPU oracle and GPU compute traversals implement both.
+enum class ReferenceOpticalLightSampling : ludus::foundation::uint8
+{
+    /// The default: the area-uniform point on the selected emitter triangle.
+    Classical,
+    /// Steinberg and Pharr's rejection sampling of a scattered direction from the interference of an interaction's
+    /// terms ("Wave Tracing", Section 5.2.1), applied to the light segment's free-space diffraction: the point on the
+    /// selected emitter triangle is drawn by at most LUDUS_WAVE_SAMPLING_TRIALS area-uniform trials, each accepted with
+    /// the normalized interfering power of the segment's single-edge UTD terms. The estimate divides by the point's
+    /// exact density. Only emitter triangles are sampled this way, and only where no light-vertex connection competes
+    /// (the camera vertex before the receiver is not rough, or the path sampling is CameraSubpaths).
+    WaveTerms,
+};
 /// RT1 RGB reflection input. Scattering selects legacy metallic/roughness,
 /// Lambertian diffuse, a tangent-frame rough conductor with complex-IOR Fresnel, or an imported anisotropic
 /// metal with base-color Schlick Fresnel. Unequal widths use TangentWorld and single scattering.
@@ -407,6 +422,11 @@ struct ReferenceCaptureDescription final
     /// accumulation. Bidirectional with a zero wavelength, and values outside the enumeration, are rejected as
     /// InvalidDescription.
     ReferenceOpticalPathSampling OpticalPathSampling = ReferenceOpticalPathSampling::CameraSubpaths;
+    /// Next-event light-point proposal of the optical transport that a positive OpticalWavelengthWorld enables. The
+    /// declared integral does not depend on it, but it is recorded in the integral key: changing it replaces the job
+    /// and resets accumulation. WaveTerms with a zero wavelength, and values outside the enumeration, are rejected as
+    /// InvalidDescription.
+    ReferenceOpticalLightSampling OpticalLightSampling = ReferenceOpticalLightSampling::Classical;
     /// Zero retains geometric reference transport. Positive metres enable scalar paraxial Gaussian-mode
     /// coupling on light connections, including coherent diffraction by successive scene regions. Directional lights
     /// and the environment connect as one spatially coherent beam per direction from a plane beyond the scene's

@@ -332,6 +332,12 @@ extern slang
     float32 EvaluateIncidentLightPdfSolidAngle(in SceneContext scene,
                                                in float32x3 receiverPositionWorld,
                                                in SurfaceHit endpoint);
+    /// Re-evaluate a mesh light's incident proposal at a chosen point of its sampled triangle.
+    IncidentLightSample EvaluateMeshIncidentLight(in SceneContext scene,
+                                                  in uint32 lightIndex,
+                                                  in uint32 triangleIndex,
+                                                  in float32x2 barycentric,
+                                                  in float32x3 positionWorld);
     float32 GetDistantCoherenceWidth(in SceneContext scene, in uint32 lightIndex);
     float32 EvaluateIncidentEnvironmentPdfSolidAngle(in SceneContext scene);
     float32 SampleUniformFloat01(in RayLaunch launch, in uint32 dimension);

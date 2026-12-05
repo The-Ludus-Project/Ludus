@@ -16,11 +16,16 @@ enum WaveConnectionOperator : uint
 /// The shared edge-connection driver relayed through a chain: each leg is the virtual straight connection a paraxial
 /// observer in its medium sees (apparent-depth endpoints, wavelength in the medium) over the leg's own regions, and
 /// the legs combine by single diffraction. UtdMultipleEdgeDiffraction also chains each leg's candidate edges. A one-leg
-/// chain is the straight edge connection. Failure preserves the output.
+/// chain is the straight edge connection. With isRecordingTerms, a one-leg UTD chain also records its single-edge
+/// terms in inoutTerms for wave-aware light sampling (CollectWaveSamplingTerms in wave_edge_diffraction.cpp): its
+/// ballistic field at the receiver and each clear diffracted edge field at its diffraction point. Failure preserves
+/// the output.
 [noinline] WaveQuery EvaluateWaveEdgeChain(SceneContext scene,
                                            WaveConnectionChain chain,
                                            float wavelengthWorld,
                                            WaveConnectionOperator connectionOperator,
+                                           bool isRecordingTerms,
+                                           inout WaveSamplingTerms inoutTerms,
                                            inout float2 inoutField)
 {
     float distanceWorld;
@@ -83,6 +88,9 @@ enum WaveConnectionOperator : uint
         float legBallistic = isBlocked == true ? 0 : 1;
         // A one-leg connection adds its edge fields to its ballistic field directly.
         float2 legField = float2(chain.LegCount == 1 ? legBallistic : 0, 0);
+        bool isRecordingLeg = isRecordingTerms == true && chain.LegCount == 1;
+        if (isRecordingLeg == true)
+            AddWaveSamplingTerm(inoutTerms, legField, chain.EndWorld[leg]);
         // Apparent depth: the leg's medium sees the source and receiver at its index times their reduced distances.
         float legOffsetWorld = refractiveIndex * legStartReducedWorld;
         float remainingWorld = refractiveIndex * max(0.0, distanceWorld - legStartWorld);
@@ -150,7 +158,8 @@ enum WaveConnectionOperator : uint
             cone.FarWorld = max(cone.NearWorld, legLengthWorld - receiverEscapeWorld);
             bool isLegComplete = false;
             // Each leg chains only its own candidates; regions are counted from the leg's first.
-            bool isMultipleEdge = connectionOperator == WaveConnectionOperator::UtdMultipleEdgeDiffraction;
+            bool isMultipleEdge =
+                connectionOperator == WaveConnectionOperator::UtdMultipleEdgeDiffraction && isRecordingLeg == false;
             UtdChainCandidates candidates;
             candidates.Count = 0;
             candidates.CurrentRegion = 0;
@@ -179,11 +188,17 @@ enum WaveConnectionOperator : uint
                 virtualRegion.Frustum.AxisXWorld = axisXWorld;
                 virtualRegion.Frustum.NearWorld = region.Frustum.NearWorld + legOffsetWorld;
                 virtualRegion.Frustum.FarWorld = region.Frustum.FarWorld + legOffsetWorld;
-                if (connectionOperator == WaveConnectionOperator::FraunhoferEdgeDiffraction)
+                if (connectionOperator == WaveConnectionOperator::FraunhoferEdgeDiffraction && isRecordingLeg == false)
                     status = AddFraunhoferRegionFields(scene, connection, virtualRegion, legField);
                 else
-                    status =
-                        AddUtdRegionEdgeFields(scene, connection, virtualRegion, isMultipleEdge, candidates, legField);
+                    status = AddUtdRegionEdgeFields(scene,
+                                                    connection,
+                                                    virtualRegion,
+                                                    isMultipleEdge,
+                                                    candidates,
+                                                    isRecordingLeg,
+                                                    inoutTerms,
+                                                    legField);
                 if (status != WaveQuery::Ready)
                     return status;
                 ++candidates.CurrentRegion;
@@ -242,10 +257,13 @@ WaveQuery EvaluateUtdConnectionToReceiver(SceneContext scene,
                                           float wavelengthWorld,
                                           inout float2 inoutField)
 {
+    WaveSamplingTerms ignoredTerms = BeginWaveSamplingTerms();
     return EvaluateWaveEdgeChain(scene,
                                  MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
                                  wavelengthWorld,
                                  WaveConnectionOperator::UtdEdgeDiffraction,
+                                 false,
+                                 ignoredTerms,
                                  inoutField);
 }
 /// The multiple-edge UTD connection: the single-edge fields plus the chains of two to LUDUS_WAVE_UTD_MAX_CHAIN_EDGES
@@ -259,10 +277,13 @@ WaveQuery EvaluateUtdMultipleEdgeConnectionToReceiver(SceneContext scene,
                                                       float wavelengthWorld,
                                                       inout float2 inoutField)
 {
+    WaveSamplingTerms ignoredTerms = BeginWaveSamplingTerms();
     return EvaluateWaveEdgeChain(scene,
                                  MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
                                  wavelengthWorld,
                                  WaveConnectionOperator::UtdMultipleEdgeDiffraction,
+                                 false,
+                                 ignoredTerms,
                                  inoutField);
 }
 /// Ballistic field plus the coherent Fraunhofer boundary-diffraction waves of each region's projected obstacle,
@@ -276,11 +297,65 @@ WaveQuery EvaluateFraunhoferConnectionToReceiver(SceneContext scene,
                                                  float wavelengthWorld,
                                                  inout float2 inoutField)
 {
+    WaveSamplingTerms ignoredTerms = BeginWaveSamplingTerms();
     return EvaluateWaveEdgeChain(scene,
                                  MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
                                  wavelengthWorld,
                                  WaveConnectionOperator::FraunhoferEdgeDiffraction,
+                                 false,
+                                 ignoredTerms,
                                  inoutField);
+}
+/// The single-edge UTD terms of the straight connection from sourceWorld to receiverWorld (CollectWaveSamplingTerms in
+/// wave_edge_diffraction.cpp). Fails as EvaluateUtdConnectionToReceiver does and then preserves inoutTerms.
+WaveQuery CollectWaveSamplingTerms(SceneContext scene,
+                                   float3 sourceWorld,
+                                   float3 receiverWorld,
+                                   float3 directionWorld,
+                                   float distanceWorld,
+                                   float wavelengthWorld,
+                                   inout WaveSamplingTerms inoutTerms)
+{
+    WaveSamplingTerms terms = BeginWaveSamplingTerms();
+    float2 field = float2(0);
+    WaveQuery status =
+        EvaluateWaveEdgeChain(scene,
+                              MakeStraightWaveConnection(sourceWorld, receiverWorld, directionWorld, distanceWorld),
+                              wavelengthWorld,
+                              WaveConnectionOperator::UtdEdgeDiffraction,
+                              true,
+                              terms,
+                              field);
+    if (status == WaveQuery::Ready)
+        inoutTerms = terms;
+    return status;
+}
+/// Wave-aware light sampling's model of the emitter triangle with corners corner0World, corner1World and corner2World
+/// seen from receiverWorld (SampleWaveLightPoint in reference_path.cpp): the single-edge UTD terms of the straight
+/// connection from the triangle's centroid to the receiver. A connection whose terms cannot be collected, or with
+/// fewer than two of them, gives the classical model.
+WaveSamplingModel MakeWaveLightSamplingModel(SceneContext scene,
+                                             float3 corner0World,
+                                             float3 corner1World,
+                                             float3 corner2World,
+                                             float3 receiverWorld,
+                                             float wavelengthWorld)
+{
+    float3 centroidWorld = (corner0World + corner1World + corner2World) * WAVE_SAMPLING_CENTROID_WEIGHT;
+    float3 offsetWorld = receiverWorld - centroidWorld;
+    float distanceWorld = length(offsetWorld);
+    if ((distanceWorld > 0) == false || isfinite(distanceWorld) == false)
+        return MakeClassicalWaveSamplingModel();
+    WaveSamplingTerms terms = BeginWaveSamplingTerms();
+    if (CollectWaveSamplingTerms(scene,
+                                 centroidWorld,
+                                 receiverWorld,
+                                 offsetWorld / distanceWorld,
+                                 distanceWorld,
+                                 wavelengthWorld,
+                                 terms) != WaveQuery::Ready)
+        return MakeClassicalWaveSamplingModel();
+    return MakeWaveSamplingModel(terms, corner0World, corner1World, corner2World, wavelengthWorld);
 }
 /// The connection of `connectionOperator` through the chain's interface events. Failure preserves the output.
 WaveQuery EvaluateWaveChain(SceneContext scene,
@@ -291,7 +366,8 @@ WaveQuery EvaluateWaveChain(SceneContext scene,
 {
     if (connectionOperator == WaveConnectionOperator::AngularSpectrum)
         return EvaluateWaveChainConnection(scene, chain, wavelengthWorld, inoutField);
-    return EvaluateWaveEdgeChain(scene, chain, wavelengthWorld, connectionOperator, inoutField);
+    WaveSamplingTerms ignoredTerms = BeginWaveSamplingTerms();
+    return EvaluateWaveEdgeChain(scene, chain, wavelengthWorld, connectionOperator, false, ignoredTerms, inoutField);
 }
 
 /// Camera segments of a specular chain since the last non-specular vertex (or the camera); see

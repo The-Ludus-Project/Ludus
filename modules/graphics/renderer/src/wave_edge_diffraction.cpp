@@ -375,6 +375,7 @@ rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& sce
                                                    const WaveEdgeConnection& connection,
                                                    const WaveInteractionRegion& region,
                                                    UtdChainCandidates* candidatesOrNull,
+                                                   WaveSamplingTerms* termsOrNull,
                                                    WaveField& inoutField) noexcept
 {
     for (uint32 slot = 0; slot < region.TriangleCount; ++slot)
@@ -561,6 +562,10 @@ rhi::RasterStatus AddRegionEdgeFieldsAndCandidates(const ReferenceSceneData& sce
             if (isDiffractedClear == true)
             {
                 inoutField = AddFields(inoutField, diffracted.Field);
+                if (termsOrNull != nullptr)
+                {
+                    AddWaveSamplingTerm(*termsOrNull, diffracted.Field, diffracted.PointWorld);
+                }
             }
         }
     }
@@ -571,7 +576,7 @@ rhi::RasterStatus AddRegionEdgeFields(const ReferenceSceneData& scene,
                                       const WaveInteractionRegion& region,
                                       WaveField& inoutField) noexcept
 {
-    return AddRegionEdgeFieldsAndCandidates(scene, connection, region, nullptr, inoutField);
+    return AddRegionEdgeFieldsAndCandidates(scene, connection, region, nullptr, nullptr, inoutField);
 }
 } // namespace
 
@@ -1777,6 +1782,7 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
                                                 float64 wavelengthWorld,
                                                 AddWaveEdgeRegionFields addRegionFields,
                                                 bool isMultipleEdge,
+                                                WaveSamplingTerms* termsOrNull,
                                                 WaveField& outField) noexcept;
 } // namespace
 
@@ -1816,17 +1822,19 @@ rhi::RasterStatus EvaluateWaveEdgeChain(const ReferenceSceneData& scene,
                                         AddWaveEdgeRegionFields addRegionFields,
                                         WaveField& outField) noexcept
 {
-    return EvaluateWaveEdgeChainOperator(scene, chain, wavelengthWorld, addRegionFields, false, outField);
+    return EvaluateWaveEdgeChainOperator(scene, chain, wavelengthWorld, addRegionFields, false, nullptr, outField);
 }
 namespace
 {
 /// EvaluateWaveEdgeChain; isMultipleEdge also chains the candidate edges of each leg (multiple-edge UTD, whose region
-/// operator is AddRegionEdgeFields).
+/// operator is AddRegionEdgeFields). A one-leg chain with termsOrNull records its single-edge UTD terms there, its
+/// ballistic term at the receiver and each diffracted edge at its diffraction point, and then uses the UTD operator.
 rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
                                                 const WaveConnectionChain& chain,
                                                 float64 wavelengthWorld,
                                                 AddWaveEdgeRegionFields addRegionFields,
                                                 bool isMultipleEdge,
+                                                WaveSamplingTerms* termsOrNull,
                                                 WaveField& outField) noexcept
 {
     if (chain.LegCount == 0 || chain.LegCount > WAVE_MAX_CONNECTION_LEGS || math::IsFinite(wavelengthWorld) == false ||
@@ -1932,6 +1940,10 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
         const float64 legBallistic = isBlocked == true ? 0.0 : 1.0;
         // A one-leg connection adds its edge fields to its ballistic field directly, as it always has.
         WaveField legField{chain.LegCount == 1 ? legBallistic : 0.0, 0};
+        if (termsOrNull != nullptr && chain.LegCount == 1)
+        {
+            AddWaveSamplingTerm(*termsOrNull, legField, leg.EndWorld);
+        }
         // Paraxially, a leg in a medium of index n sees the chain's source and receiver at n times their reduced
         // distances (apparent depth), with wavenumber n k: a virtual straight connection with the same Gaussian
         // kernel as the reduced chain. Edge operators evaluate that connection over this leg's span alone.
@@ -2021,9 +2033,25 @@ rhi::RasterStatus EvaluateWaveEdgeChainOperator(const ReferenceSceneData& scene,
                 virtualRegion.Frustum.AxisXWorld = frames.AxisXWorld[index];
                 virtualRegion.Frustum.NearWorld = region.Frustum.NearWorld + legOffsetWorld;
                 virtualRegion.Frustum.FarWorld = region.Frustum.FarWorld + legOffsetWorld;
-                status = isMultipleEdge == true
-                             ? AddRegionEdgeFieldsAndCandidates(scene, connection, virtualRegion, &candidates, legField)
-                             : addRegionFields(scene, connection, virtualRegion, legField);
+                if (termsOrNull != nullptr && chain.LegCount == 1)
+                {
+                    status = AddRegionEdgeFieldsAndCandidates(scene,
+                                                              connection,
+                                                              virtualRegion,
+                                                              nullptr,
+                                                              termsOrNull,
+                                                              legField);
+                }
+                else
+                {
+                    status = isMultipleEdge == true ? AddRegionEdgeFieldsAndCandidates(scene,
+                                                                                       connection,
+                                                                                       virtualRegion,
+                                                                                       &candidates,
+                                                                                       nullptr,
+                                                                                       legField)
+                                                    : addRegionFields(scene, connection, virtualRegion, legField);
+                }
                 if (status != rhi::RasterStatus::Ready)
                 {
                     return status;
@@ -2121,7 +2149,7 @@ rhi::RasterStatus EvaluateUtdMultipleEdgeChainConnection(const ReferenceSceneDat
                                                          float64 wavelengthWorld,
                                                          WaveField& outField) noexcept
 {
-    return EvaluateWaveEdgeChainOperator(scene, chain, wavelengthWorld, AddRegionEdgeFields, true, outField);
+    return EvaluateWaveEdgeChainOperator(scene, chain, wavelengthWorld, AddRegionEdgeFields, true, nullptr, outField);
 }
 rhi::RasterStatus EvaluateUtdMultipleEdgeConnectionToReceiver(const ReferenceSceneData& scene,
                                                               math::Vector3d sourceWorld,
@@ -2136,5 +2164,29 @@ rhi::RasterStatus EvaluateUtdMultipleEdgeConnectionToReceiver(const ReferenceSce
         MakeStraightWaveConnectionChain(sourceWorld, receiverWorld, directionWorld, distanceWorld),
         wavelengthWorld,
         outField);
+}
+rhi::RasterStatus CollectWaveSamplingTerms(const ReferenceSceneData& scene,
+                                           math::Vector3d sourceWorld,
+                                           math::Vector3d receiverWorld,
+                                           math::Vector3d directionWorld,
+                                           float64 distanceWorld,
+                                           float64 wavelengthWorld,
+                                           WaveSamplingTerms& outTerms) noexcept
+{
+    WaveSamplingTerms terms;
+    WaveField field;
+    const rhi::RasterStatus status = EvaluateWaveEdgeChainOperator(
+        scene,
+        MakeStraightWaveConnectionChain(sourceWorld, receiverWorld, directionWorld, distanceWorld),
+        wavelengthWorld,
+        AddRegionEdgeFields,
+        false,
+        &terms,
+        field);
+    if (status == rhi::RasterStatus::Ready)
+    {
+        outTerms = terms;
+    }
+    return status;
 }
 } // namespace ludus::graphics::renderer::internal

@@ -61,6 +61,8 @@
 @declare SampleLight SCENE_INCIDENT_LIGHT_DIMENSION_COUNT
 @declare EvaluateLightPdfSolidAngle EvaluateEnvironmentPdfSolidAngle EvaluateLightSelectionPmf
 @declare GetSurfaceLightIndex GetEnvironmentLightIndex EvaluateIncidentLightPdfSolidAngle
+/// Re-evaluate a mesh light's incident proposal at a chosen point of its sampled triangle.
+@declare EvaluateMeshIncidentLight
 @declare GetDistantCoherenceWidth
 @declare EvaluateIncidentEnvironmentPdfSolidAngle SampleUniformFloat01 SampleUniformUInt PixelRandomAddress
 /// Spectral camera (spectral_sensor.slang): a uniform wavelength draw in nanometres, the spectral value at

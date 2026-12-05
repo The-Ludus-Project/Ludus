@@ -153,6 +153,8 @@ constexpr uint32 HDR_BIDIRECTIONAL_FLAG = 16384;
 /// LUHDR01 flags bit identifying ReferenceOpticalConnection::UtdMultipleEdgeDiffraction; always set with
 /// HDR_OPTICAL_FLAG.
 constexpr uint32 HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG = 32768;
+/// LUHDR01 flags bit identifying ReferenceOpticalLightSampling::WaveTerms; always set with HDR_OPTICAL_FLAG.
+constexpr uint32 HDR_WAVE_LIGHT_SAMPLING_FLAG = 65536;
 constexpr usize HDR_SCENE_FINGERPRINT_OFFSET = 64;
 constexpr usize HDR_OPTICAL_WAVELENGTH_OFFSET = 92;
 
@@ -203,6 +205,10 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     if (inoutJob.Description.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional)
     {
         uniform.Sampling[2] |= LUDUS_REFERENCE_BIDIRECTIONAL_FLAG;
+    }
+    if (inoutJob.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms)
+    {
+        uniform.Sampling[2] |= LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG;
     }
     uniform.Options.Y = inoutJob.Description.OpticalWavelengthWorld;
     uniform.Tile[0] = inoutJob.DirectionalLightCount;
@@ -372,7 +378,7 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.Seed != b.Seed || d.CenterRays != b.CenterRays || d.LightSampling != b.LightSampling ||
         d.MaterialProfile != b.MaterialProfile || d.OpticalWavelengthWorld != b.OpticalWavelengthWorld ||
         d.OpticalConnection != b.OpticalConnection || d.OpticalSpectrum != b.OpticalSpectrum ||
-        d.OpticalPathSampling != b.OpticalPathSampling ||
+        d.OpticalPathSampling != b.OpticalPathSampling || d.OpticalLightSampling != b.OpticalLightSampling ||
         d.EnvironmentCoherenceWidthMeters != b.EnvironmentCoherenceWidthMeters || a.Sky.Words != sky.Words ||
         d.LightCount != lights.Count || internal::IsSameReferenceMedium(a.Medium, b.MediumOrNull) == false)
     {
@@ -468,6 +474,12 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
     if ((d.OpticalPathSampling != ReferenceOpticalPathSampling::CameraSubpaths &&
          d.OpticalPathSampling != ReferenceOpticalPathSampling::Bidirectional) ||
         (d.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional && d.OpticalWavelengthWorld == 0))
+    {
+        return Status::InvalidDescription;
+    }
+    if ((d.OpticalLightSampling != ReferenceOpticalLightSampling::Classical &&
+         d.OpticalLightSampling != ReferenceOpticalLightSampling::WaveTerms) ||
+        (d.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms && d.OpticalWavelengthWorld == 0))
     {
         return Status::InvalidDescription;
     }
@@ -2379,7 +2391,9 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
              : 0U) |
         (job.Description.OpticalSpectrum == ReferenceOpticalSpectrum::Visible ? HDR_VISIBLE_SPECTRUM_FLAG : 0U) |
         (job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional ? HDR_BIDIRECTIONAL_FLAG
-                                                                                            : 0U);
+                                                                                            : 0U) |
+        (job.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms ? HDR_WAVE_LIGHT_SAMPLING_FLAG
+                                                                                          : 0U);
     Put32(output + 44, flags);
     Put64(output + 48, job.Description.Seed);
     Put64(output + 56, job.Info.Revision);

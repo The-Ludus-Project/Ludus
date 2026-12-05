@@ -4,7 +4,7 @@
 // renderer_reference.slang. The packed scene and Parameters block reuse the GPU
 // preview layout (renderer_gpu_preview_layout.h); strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 17
+#define LUDUS_REFERENCE_KERNEL_VERSION 18
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -45,6 +45,8 @@
 #define LUDUS_REFERENCE_BIDIRECTIONAL_FLAG 4096
 // Parameters Sampling.z flag selecting ReferenceOpticalConnection::UtdMultipleEdgeDiffraction for optical connections.
 #define LUDUS_REFERENCE_UTD_MULTIPLE_EDGE_CONNECTION_FLAG 8192
+// Parameters Sampling.z flag selecting ReferenceOpticalLightSampling::WaveTerms for optical captures.
+#define LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG 16384
 
 // Sampler 4 keeps the version-1 addresses and reserves a separate dimension per
 // depth after all version-2/3 bounce dimensions. Tile.x carries the directional
@@ -105,6 +107,12 @@
 #define LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT 0
 #define LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT 2
 #define LUDUS_REFERENCE_COHERENCE_RELAY_SLOT 4
+// Wave-aware light sampling (ReferenceOpticalLightSampling::WaveTerms; render-graph-authoring.md, "Wave-aware light
+// sampling"): next-event estimation at the vertex of `depth` draws its rejection trials from the
+// LUDUS_WAVE_SAMPLING_DIMENSIONS (wave_sampling_layout.h) dimensions at WAVE_SAMPLING_FIRST + that count * depth, after
+// every coherence dimension. Trial 0 reuses the classical light point's own dimensions.
+#define LUDUS_REFERENCE_WAVE_SAMPLING_FIRST_DIMENSION                                                                  \
+    (LUDUS_REFERENCE_COHERENCE_FIRST_DIMENSION + LUDUS_REFERENCE_COHERENCE_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH)
 // Probability that a skin vertex scatters below its surface; the remainder takes the surface lobes.
 #define LUDUS_REFERENCE_SUBSURFACE_EVENT_PROBABILITY 0.5
 // Probabilities of probing along the entry frame's normal and along each of its two tangents.

@@ -48,6 +48,7 @@ QString ReadShaderApi(bool isScene)
                                             QStringLiteral(":/shader-api/spectral_sensor.slang"),
                                             QStringLiteral(":/shader-api/wave_field.slang"),
                                             QStringLiteral(":/shader-api/wave_utd_edge.slang"),
+                                            QStringLiteral(":/shader-api/wave_sampling.slang"),
                                             QStringLiteral(":/shader-api/ray_triangle.slang")};
         for (const QString& resource : samplingResources)
         {

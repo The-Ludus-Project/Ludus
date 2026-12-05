@@ -10,6 +10,9 @@ extern slang "renderer_reference_optical_bindings.slang"
 {
     /// A relay chain, which the kernel passes to the wave queries unopened; its array fields have no named LUSL size.
     struct WaveRelay;
+    /// Wave-aware light sampling's model of one emitter triangle, which the kernel passes to the sampling queries
+    /// unopened; its array fields have no named LUSL size.
+    struct WaveSamplingModel;
     enum class WaveQuery : uint32
     {
         Ready = 0,
@@ -90,4 +93,13 @@ extern slang "renderer_reference_optical_bindings.slang"
     float32x3 SampleDistantCoherenceDirection(in float32x3 towardLightWorld,
                                               in float32 deviationRadians,
                                               in float32x2 sample);
+    WaveSamplingModel MakeWaveLightSamplingModel(in SceneContext scene,
+                                                 in float32x3 corner0World,
+                                                 in float32x3 corner1World,
+                                                 in float32x3 corner2World,
+                                                 in float32x3 receiverWorld,
+                                                 in float32 wavelengthWorld);
+    bool IsWaveSamplingRejecting(in WaveSamplingModel model);
+    float32 EvaluateWaveSamplingAcceptance(in WaveSamplingModel model, in float32x2 barycentric);
+    float32 EvaluateWaveSamplingDensityRatio(in WaveSamplingModel model, in float32x2 barycentric);
 };

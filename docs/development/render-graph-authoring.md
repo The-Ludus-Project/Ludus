@@ -12473,6 +12473,8 @@ connections to every light at each path's wavelength
 the environment connect from a [virtual source plane](#distant-and-environment-emission). Glass reflection and refraction carry a connection on instead of ending
 it ([relayed connections](#relayed-connections-through-glass)). `WT_BIDIRECTIONAL` `1` adds light subpaths
 that connect to the camera subpaths ([bidirectional connections](#bidirectional-optical-connections)).
+`WT_WAVE_SAMPLING` `1` draws next-event estimation's point on an emissive triangle from
+the interference of the connection's coherent terms ([wave-aware light sampling](#wave-aware-light-sampling)).
 `WT_OPTICAL_CONNECTION` selects the connection
 operator: `0` (the default) propagates a Gaussian mode through an angular-spectrum
 lattice, `1` adds [UTD edge diffraction](#utd-edge-diffraction-connections) to the
@@ -12642,8 +12644,10 @@ sampling. The mode changes only what each path carries and how contributions com
 
 Scene shaders reach these helpers through `scene_shader.slang`, which generated
 wrappers include. LUSL programs include `scene_shader.luslh`. They are defined in
-`wave_field.slang`, `wave_utd_edge.slang` and `spectral_sensor.slang`, which the
-Editor's Shader API panel lists.
+`wave_field.slang`, `wave_utd_edge.slang`, `wave_sampling.slang` and
+`spectral_sensor.slang`, which the Editor's Shader API panel lists.
+[Wave-aware light sampling](#wave-aware-light-sampling) lists the light-point proposal's
+helpers.
 
 | Operation | Meaning |
 | --- | --- |
@@ -14267,6 +14271,174 @@ Evidence for bidirectional connections, on an Apple M5 with Metal:
   have zero mean within four standard errors: 0.0020 ± 0.0032 of a mean of 1.33 over
   16 by 16 pixels at 64 samples. With next-event estimation's weight taken as one, the
   difference is 0.118, 49 standard errors.
+
+### Wave-aware light sampling
+
+Next-event estimation classically draws its point on an emissive triangle uniformly
+by area. Through a slit, a grating or past an edge, most of a small light's
+contribution comes from the interference of a few coherent terms, and the uniform
+point ignores it. Steinberg and Pharr's Section 5.2.1 importance-samples an
+interaction's direction from its interfering terms by rejection. With
+`WT_WAVE_SAMPLING` `1`, or `ReferenceCaptureDescription::OpticalLightSampling`
+`WaveTerms` in reference captures, next-event estimation redraws its light point
+the same way. The selected operator still evaluates the connection, so the
+proposal changes the estimator, not the declared integral.
+
+**Which interactions are sampled.** Section 5.2.1 samples an interaction's outgoing
+direction. In this profile's [declared integral](#bidirectional-optical-connections) only
+the light segment carries a coherent field: segments between rough vertices carry binary
+visibility, glass reflection and refraction are delta events with no direction to choose,
+and a relay through glass ends on an emitter or the environment that the BSDF direction
+found. The light segment's free variable is next-event estimation's point on the light,
+which fixes the direction of the segment's interactions with the edges between them, so
+that point is what this proposal redraws. Continuation directions keep the material's
+BSDF proposal, and relayed emission keeps its full weight.
+
+**Terms.** At a receiver `x`, next-event estimation selects a light and a triangle as
+before. The straight connection from the triangle's centroid `c` to `x` then records the
+UTD single-edge decomposition of the light segment
+([UTD edge diffraction](#utd-edge-diffraction-connections)): the ballistic term, whose
+point is `x`, and each clear diffracting edge, whose point is its diffraction point.
+Every operator uses this model, including the lattice, Fraunhofer and multiple-edge
+operators, because their fields have no decomposition into a few terms. At most
+`LUDUS_WAVE_SAMPLING_TERMS` (8) terms are kept, the strongest when more edges diffract.
+Each term `l` has its field `A_l` at `x` and the unit direction `t_l` from `c` to its
+point.
+
+**Proposal and acceptance.** Linearizing each term's path length about `c`, a source at
+the triangle's barycentric point `b = (b_1, b_2)` (the weights of its second and third
+corners `v_1`, `v_2`) gives the terms
+
+```text
+a_l(b) = A_l * exp(i k t_l . (v_0 - c)) * exp(i (alpha_l b_1 + beta_l b_2))
+alpha_l = k t_l . (v_1 - v_0),  beta_l = k t_l . (v_2 - v_0),  k = 2 pi / lambda
+```
+
+The proposal is the classical area-uniform point. A trial at `b` is accepted with
+probability
+
+```text
+a(b) = |sum_l a_l(b)|^2 / B,  B = (sum_l |A_l|)^2 <= N sum_l |A_l|^2
+```
+
+`B` bounds `|sum_l a_l|^2` everywhere by the triangle inequality, so the rule never
+exceeds one. It is at most Section 5.2.1's bound `N sum |A_l|^2` (Eq. 16) for `N` terms,
+which keeps the acceptance rate at least as high.
+
+**Trial cap and density.** The first trial tests the classical point. Trials continue
+with fresh area-uniform points; after `LUDUS_WAVE_SAMPLING_TRIALS` (`K` = 8) trials the
+last point is taken without a test, so the cost stays bounded when the acceptance rate
+is low. The drawn point's density, relative to the uniform one, is then exactly
+
+```text
+rho(b) = a(b) (1 - (1 - P)^(K - 1)) / P + (1 - P)^(K - 1),  P = mean over the triangle of a(b)
+```
+
+`P` is closed-form: each pair of terms contributes
+`2 Re(A'_l conj(A'_m) F(alpha_l - alpha_m, beta_l - beta_m))`, where
+`F(alpha, beta)` is the triangle's characteristic function, twice the second divided
+difference of `exp` at `i {0, alpha, beta}`, evaluated by a power series when its three
+phases span less than two radians and by divided differences otherwise. The estimator
+divides by the classical density times `rho(b)`. The density is exact for any `K`,
+including the trials that reach the cap, so the estimator stays unbiased whether or not
+the model describes the true field well; a poor model only raises variance.
+
+**Fallbacks.** The classical point, with `rho = 1`, is used when the connection records
+fewer than two terms, when `B` or `P` is zero or not finite, or when recording the terms
+fails. Only emissive triangles redraw their point; point, spot, directional and
+environment lights keep their proposals.
+
+**Bidirectional sampling.** The [light-vertex strategy](#bidirectional-optical-connections)
+reaches `y_1` with the classical light point, and its weight against next-event
+estimation compares their densities. Wave-aware points are therefore drawn only where no
+light vertex competes: at the first rough vertex, after a glass event, and everywhere
+without `WT_BIDIRECTIONAL` `1` or `OpticalPathSampling` `Bidirectional`. The MIS weights
+stay exact.
+
+**Random dimensions.** One light point draws `LUDUS_WAVE_SAMPLING_DIMENSIONS` (22)
+dimensions per vertex: `d_0` tests the classical point, and trial `k` takes its point from
+`d_(3k-2)` and `d_(3k-1)` and its test from `d_(3k)`. The reference capture places the
+block at `LUDUS_REFERENCE_WAVE_SAMPLING_FIRST_DIMENSION` after every vertex's coherence
+dimensions; the template places it after its own coherence dimensions. Other dimensions
+are unchanged, so classical and wave-aware captures share their paths and differ only in
+the redrawn points.
+
+**Cost.** Recording the terms runs the UTD edge walk of the selected operator once per
+redrawn point, before next-event estimation, through the template's single solver call
+site; it charges no visibility query. The lattice operator adds the UTD edge walk to its
+kernel for these terms. Raw `LUHDR01` exports set flag 65536 for `WaveTerms`, which
+requires an optical wavelength.
+
+Engine helpers, in `wave_sampling.slang` and the scene interface, let other graphs use
+the same proposal:
+
+| Operation | Meaning |
+| --- | --- |
+| `TryMakeWaveSamplingConnection(scene, receiver, light, out chain)` | The straight connection from the centroid of `light`'s mesh triangle to `receiver`. Evaluate it with `EvaluateWaveEdgeChain(..., isRecordingTerms = true, terms, field)` |
+| `MakeWaveTriangleSamplingModel(scene, triangle, terms, wavelengthWorld)` | The triangle's model for the recorded terms; `IsWaveSamplingRejecting` is false for a fallback |
+| `SampleWaveSamplingBarycentric(model, classical, draws)` | The rejection procedure over `LUDUS_WAVE_SAMPLING_DIMENSIONS` draws, starting from the classical point |
+| `EvaluateWaveSamplingDensityRatio(model, barycentric)` | `rho(b)`: multiply the classical density by it |
+| `EvaluateMeshIncidentLight(scene, light, triangle, barycentric, receiver)` | The classical incident proposal of a mesh light at a chosen point of its triangle |
+
+The implementation is original; no code of the authors' noncommercial `wave_tracer`
+is incorporated. It adapts the rejection sampling of Shlomi Steinberg and Matt Pharr,
+[Wave Tracing: Generalizing The Path Integral To Wave Optics](https://doi.org/10.1111/cgf.70322),
+Computer Graphics Forum 45(2), e70322 (2026), Section 5.2.1 (Eqs. 15 and 16), from an
+interaction's outgoing direction to next-event estimation's light point, with a
+tighter bound, a capped trial count with its exact density, and UTD single-edge terms
+for every operator. Thank you to the authors.
+
+Evidence, on an Apple M5 with Metal:
+
+- `wave_sampling_tests.cpp` (`[wave-sampling]`) checks the model on the CPU: the
+  characteristic function against Simpson quadrature over the triangle within 1e-10,
+  the closed-form `P` against the grid mean of `a(b)` within 2e-4, the density's
+  normalization, a 4 by 4 histogram of 400,000 drawn points against `rho`, an unbiased
+  estimate through the density, and the classical fallback.
+- `reference_compute_tests.cpp` (`[wave-sampling]`) renders the double slit of the
+  [diffraction scenes](https://github.com/The-Ludus-Project/Ludus/issues/1611) at their
+  5 mm design wavelength: a 4 cm two-sided light shines through two 4 cm slits 20 cm
+  apart onto a white wall, with the UTD operator. Classical and wave-aware captures share
+  their paths, so the per-pixel differences of their Direct outputs carry only the
+  redrawn points; their means are zero within four standard errors in every column and
+  over the image. Over the image the difference is -0.00046 ± 0.0012 of a mean of 0.305 on
+  the CPU oracle (16 by 8 pixels, 256 samples) and 0.000015 ± 0.00045 of 0.304 on the GPU
+  (16 by 64 pixels). The GPU follows the oracle's wave-aware samples within 2.6e-7
+  (root mean square 6.5e-8). Over eight seeds at 32 samples, the wave-aware points lower
+  the pixel variance by a factor of 1.73 on the CPU oracle and 1.59 on the GPU. They cost
+  more per sample: the GPU's efficiency, variance times time, improves by a factor of
+  1.39 (0.29 s against 0.25 s per capture), and the CPU oracle's falls to 0.89 (0.47 s
+  against 0.24 s).
+- The raw-AOV scene (`[wave-sampling]`) runs wave-aware captures with the lattice and
+  Fraunhofer operators, and a bidirectional capture with multiple-edge UTD; CPU oracle
+  and GPU compute meet the bounds of the classical cases.
+- `wave_scene_graph_tests.cpp` (`[wave-sampling]`) cooks the template with the UTD
+  operator at a 1 mm optical wavelength, with `WT_WAVE_SAMPLING` `0` and `1`, and renders
+  the same double slit at a fifth of its size. Every pixel sees one wall point, so the
+  pixels are independent samples. The paired differences have zero mean within four
+  standard errors: 0.00017 ± 0.00021 of 0.0128 between the slits' images, which only
+  diffraction lights, and -0.0004 ± 0.0046 of 1.03 inside one image, over 32 by 32 pixels
+  at 4 samples. The pixel variance falls by a factor of 1.67 between the images and 1.07
+  inside one.
+- The template's repeated-export check passes 64 runs in a row on Metal.
+
+**Kernel size.** The per-program `ShadeWave` SPIR-V artifact, in bytes, for each operator
+(`kernel_linking` `PerProgram`; the runtime package admits at most 2,097,152 bytes per
+artifact). Without `WT_WAVE_SAMPLING` the model stage folds away, and every kernel stays
+within 6.2 KB of the template before this change. With it, the other optical ray kernel
+grows by up to 0.11 MB, to at most 0.73 MB, and the Geometric kernel is unchanged. No
+out-of-line helper was added.
+
+| `WT_OPTICAL_CONNECTION` | `WT_BIDIRECTIONAL` | Before | `WT_WAVE_SAMPLING` `0` | `WT_WAVE_SAMPLING` `1` |
+| --- | --- | ---: | ---: | ---: |
+| `0` (lattice) | `0` | 827,084 | 827,788 | 1,040,668 |
+| `1` (UTD) | `0` | 865,216 | 859,040 | 970,592 |
+| `2` (Fraunhofer) | `0` | 855,792 | 856,512 | 1,032,712 |
+| `3` (multiple-edge UTD) | `0` | 932,520 | 933,224 | 1,044,916 |
+| `0` (lattice) | `1` | 1,427,024 | 1,429,308 | 1,582,400 |
+| `1` (UTD) | `1` | 1,465,156 | 1,460,560 | 1,512,324 |
+| `2` (Fraunhofer) | `1` | 1,455,732 | 1,458,032 | 1,574,444 |
+| `3` (multiple-edge UTD) | `1` | 1,532,460 | 1,534,744 | 1,586,648 |
 
 ### Spectral optical connections
 
