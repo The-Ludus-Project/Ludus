@@ -416,6 +416,14 @@ Its output rate is the positive rational `P / Q` frames per second; support
 rates such as `30000 / 1001` without rounding them to an integer. Reduce rational
 values and check multiplication, addition and conversion ranges before use.
 
+Choose the timebase so authored keys land on the grids the sequence uses. A
+timebase of 24 or 48000 ticks per second serves one native rate, but 48000 cannot
+key a 90 Hz frame (`533 1/3` ticks). `FLICKS_PER_SECOND` (705,600,000) puts every
+frame of 24 to 144 Hz, the NTSC `/ 1001` rates and the common 8 to 192 kHz audio
+sample rates on whole ticks; **Create sequence** in SQ2 should default to it. The
+uint32 timebase field holds it, and `MAX_SEQUENCE_SPAN_TICKS` still allows a
+147-day span. Output frames that fall between ticks remain exact rationals either way.
+
 Capture uses an explicit sequence start tick `A` and output-frame ordinal `n`:
 
 ```text
@@ -942,6 +950,12 @@ Thanks to Charles Csuri for [*Computer Animation*, SIGGRAPH '75, pp. 95–96](ht
 ANIMA's explicit mapping from action time to film frame number informs
 `TryGetSequenceCaptureFrame`. Ludus derives each frame from its absolute ordinal
 with exact rational arithmetic rather than stepping frame by frame.
+
+Thanks to Christopher Horvath and the Facebook contributors for
+[Flicks](https://github.com/facebookarchive/Flicks) (README, "Details"): the
+705,600,000 ticks-per-second unit that divides common frame and audio sample
+rates becomes `FLICKS_PER_SECOND`. Ludus keeps its integer-tick and exact rational
+rate model instead of a `std::chrono` duration, and adopts no code.
 
 Thanks to Sascha Willems for [*Headless Vulkan examples*, Headless rendering](https://www.saschawillems.de/blog/2017/09/16/headless-vulkan-examples/#headless-rendering):
 its bounded submit, wait and readback sequence informs `RasterSequenceFrameRenderer`,

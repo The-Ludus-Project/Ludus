@@ -69,6 +69,58 @@ TEST_CASE("Sequence frame times preserve fractional rates and the 96-frame trave
     REQUIRE(time.Denominator == 3);
 }
 
+TEST_CASE("The flick timebase puts every listed frame and sample rate on whole ticks", "[sequencer][time]")
+{
+    struct RateCase final
+    {
+        SequenceFrameRate Rate{};
+        uint64 TicksPerFrame = 0;
+    };
+    // Per-frame and per-sample counts from the Flicks README, "Details", including
+    // 1/1000 divisions of the frame rates (24000, 25000, 90000 and 120000 Hz).
+    constexpr usize RATE_COUNT = 27;
+    const foundation::StaticArray<RateCase, RATE_COUNT> rates = {{
+        { .Rate = {24, 1}, .TicksPerFrame = 29'400'000 },       { .Rate = {25, 1}, .TicksPerFrame = 28'224'000 },
+        { .Rate = {30, 1}, .TicksPerFrame = 23'520'000 },       { .Rate = {48, 1}, .TicksPerFrame = 14'700'000 },
+        { .Rate = {50, 1}, .TicksPerFrame = 14'112'000 },       { .Rate = {60, 1}, .TicksPerFrame = 11'760'000 },
+        { .Rate = {90, 1}, .TicksPerFrame = 7'840'000 },        { .Rate = {100, 1}, .TicksPerFrame = 7'056'000 },
+        { .Rate = {120, 1}, .TicksPerFrame = 5'880'000 },       { .Rate = {144, 1}, .TicksPerFrame = 4'900'000 },
+        { .Rate = {24000, 1001}, .TicksPerFrame = 29'429'400 }, { .Rate = {30000, 1001}, .TicksPerFrame = 23'543'520 },
+        { .Rate = {60000, 1001}, .TicksPerFrame = 11'771'760 }, { .Rate = {120000, 1001}, .TicksPerFrame = 5'885'880 },
+        { .Rate = {25000, 1}, .TicksPerFrame = 28'224 },        { .Rate = {90000, 1}, .TicksPerFrame = 7'840 },
+        { .Rate = {120000, 1}, .TicksPerFrame = 5'880 },        { .Rate = {8000, 1}, .TicksPerFrame = 88'200 },
+        { .Rate = {16000, 1}, .TicksPerFrame = 44'100 },        { .Rate = {22050, 1}, .TicksPerFrame = 32'000 },
+        { .Rate = {24000, 1}, .TicksPerFrame = 29'400 },        { .Rate = {32000, 1}, .TicksPerFrame = 22'050 },
+        { .Rate = {44100, 1}, .TicksPerFrame = 16'000 },        { .Rate = {48000, 1}, .TicksPerFrame = 14'700 },
+        { .Rate = {88200, 1}, .TicksPerFrame = 8'000 },         { .Rate = {96000, 1}, .TicksPerFrame = 7'350 },
+        { .Rate = {192000, 1}, .TicksPerFrame = 3'675 },
+    }};
+    // A day of 192 kHz samples; at 24 Hz the same ordinal is about 22 years and still fits uint64.
+    constexpr uint64 LONG_ORDINAL = uint64{3'600} * 192'000 * 24;
+    constexpr usize ORDINAL_COUNT = 4;
+    constexpr foundation::StaticArray<uint64, ORDINAL_COUNT> ORDINALS = {{1, 2, 1001, LONG_ORDINAL}};
+    for (const RateCase& rateCase : rates)
+    {
+        for (const uint64 ordinal : ORDINALS)
+        {
+            SequenceTime time;
+            REQUIRE(TryGetSequenceFrameTime({ .Rate = rateCase.Rate, .TicksPerSecond = FLICKS_PER_SECOND },
+                                            ordinal,
+                                            time) == SequenceStatus::Success);
+            REQUIRE(time.Tick == ordinal * rateCase.TicksPerFrame);
+            REQUIRE(time.Numerator == 0);
+            REQUIRE(time.Denominator == 1);
+        }
+    }
+
+    // The 48000-tick timebase used by the SQ0 fixture cannot key a 90 Hz frame exactly.
+    SequenceTime time;
+    REQUIRE(TryGetSequenceFrameTime({ .Rate = {90, 1}, .TicksPerSecond = 48'000 }, 1, time) == SequenceStatus::Success);
+    REQUIRE(time.Tick == 533);
+    REQUIRE(time.Numerator == 1);
+    REQUIRE(time.Denominator == 3);
+}
+
 TEST_CASE("Sequence timing agrees with an independent bounded integer product", "[sequencer][time]")
 {
     // This bounded reference can multiply directly; the production path must
