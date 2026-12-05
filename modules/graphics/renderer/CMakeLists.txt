@@ -853,6 +853,11 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     add_test(NAME ludus_renderer_skin_parity COMMAND ludus_renderer_render_tests "[skin-parity]" --durations yes)
     set_tests_properties(ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_skin_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_raster_timeout_seconds})
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN))
+        # Batch 47478164690 reached 180 s in this group after passing the atmosphere parity and several skin cases.
+        # Give the combined cold lavapipe graph cases their own bounded deadline under sanitizers.
+        set_property(TEST ludus_renderer_graph_pixels PROPERTY TIMEOUT 300)
+    endif()
     set_tests_properties(ludus_renderer_physical_optics_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT 60)
     set_tests_properties(ludus_renderer_polygon_sampling_parity
