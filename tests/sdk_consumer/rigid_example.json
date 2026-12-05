@@ -1,5 +1,5 @@
 {
-  "comment": "Frozen fixture of the runnable rigid-body example in docs/wiki/guides/rigid-bodies.md. Change it only with a new version; scripts/python/generate_rigid_example.py regenerates the expected samples from it.",
+  "comment": "Frozen fixture of the runnable rigid-body example in docs/wiki/guides/rigid-bodies.md. Change its physical inputs only with a new version (documentedTicks only selects the guide's table rows); scripts/python/generate_rigid_example.py regenerates the expected samples from it.",
   "version": 1,
   "gravityMetersPerSecondSquared": 9.80665,
   "ticksPerSecond": 60,
@@ -11,5 +11,5 @@
   ],
   "selectedCenterHeightMeters": 1.0,
   "lastSampleTick": 28,
-  "documentedTicks": [0, 5, 10, 15, 18, 19, 20, 25, 26, 27, 28]
+  "documentedTicks": [0, 1, 5, 10, 15, 18, 19, 20, 25, 26, 27, 28]
 }
