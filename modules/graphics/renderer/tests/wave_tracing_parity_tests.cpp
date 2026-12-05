@@ -947,131 +947,167 @@ void AddParityTriangle(ludus::graphics::renderer::internal::ReferenceSceneData& 
     triangle.GeometricNormal = {0, 0, 1};
     REQUIRE(inoutScene.Triangles.TryAdd(triangle) == true);
 }
+
+constexpr float64 RELAY_FIXTURE_EXTENT_WORLD = 2;
+constexpr float64 RELAY_PLATE_INDEX = 1.5;
+constexpr float64 RELAY_PLATE_THICKNESS_WORLD = 1;
+
+void CheckRelayedWaveOperators(const ludus::graphics::renderer::internal::ReferenceSceneData& scene,
+                               const ChainSweep& sweep)
+{
+    constexpr float64 EDGE_WAVELENGTH_WORLD = 0.005;
+    constexpr float64 LATTICE_WAVELENGTH_WORLD = 0.01;
+    CheckChainParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+    CheckChainParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+    CheckChainParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
+    // Each leg holds one edge, so the multiple-edge operator relays the single-edge field.
+    CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
+}
+
+struct TiltedParityPlate final
+{
+    math::Vector3d EntryWorld;
+    math::Vector3d ExitWorld;
+    math::Vector3d GlassDirectionWorld;
+    float64 RefractedCosine;
+};
+
+TiltedParityPlate MakeTiltedParityPlate()
+{
+    // Oblique refraction in the tilted plate magnifies the beam in the plane of incidence.
+    constexpr float64 TILT_RADIANS = 1;
+    constexpr float64 ENTRY_DISTANCE_WORLD = 0.4;
+    const float64 refractedSine = math::Sin(TILT_RADIANS) / RELAY_PLATE_INDEX;
+    const float64 refractedCosine = math::Sqrt(1 - refractedSine * refractedSine);
+    const float64 turn = TILT_RADIANS - math::Atan2(refractedSine, refractedCosine);
+    const math::Vector3d glassDirectionWorld{math::Sin(turn), 0, math::Cos(turn)};
+    const math::Vector3d entryWorld{0, 0, ENTRY_DISTANCE_WORLD};
+    return
+    {
+        .EntryWorld = entryWorld,
+        .ExitWorld = entryWorld + glassDirectionWorld * (RELAY_PLATE_THICKNESS_WORLD / refractedCosine),
+        .GlassDirectionWorld = glassDirectionWorld,
+        .RefractedCosine = refractedCosine,
+    };
+}
+
+struct ParityRectangle final
+{
+    math::Vector3d NearWorld;
+    math::Vector3d NormalWorld;
+    math::Vector3d TangentWorld;
+};
+
+void AddParityRectangle(ludus::graphics::renderer::internal::ReferenceSceneData& inoutScene,
+                        const ParityRectangle& rectangle)
+{
+    const math::Vector3d extentWorld = rectangle.TangentWorld * RELAY_FIXTURE_EXTENT_WORLD;
+    const math::Vector3d farWorld = rectangle.NearWorld + rectangle.NormalWorld * RELAY_FIXTURE_EXTENT_WORLD;
+    AddParityTriangle(inoutScene, rectangle.NearWorld - extentWorld, farWorld - extentWorld, farWorld + extentWorld);
+    AddParityTriangle(inoutScene,
+                      rectangle.NearWorld - extentWorld,
+                      farWorld + extentWorld,
+                      rectangle.NearWorld + extentWorld);
+}
+
+ChainSweep MakeTiltedPlateSweep(const TiltedParityPlate& plate, math::Vector3d edgeNormalWorld)
+{
+    constexpr float64 RECEIVER_DISTANCE_WORLD = 0.8;
+    constexpr float64 FIRST_EDGE_SHIFT_WORLD = -0.04;
+    constexpr float64 EDGE_SHIFT_STEP_WORLD = 0.006;
+    ChainSweep sweep;
+    sweep.VerticesWorld = {{{0, 0, 0},
+                            plate.EntryWorld,
+                            plate.ExitWorld,
+                            plate.ExitWorld + math::Vector3d{0, 0, RECEIVER_DISTANCE_WORLD}}};
+    sweep.RefractiveIndices = {{1, RELAY_PLATE_INDEX, 1}};
+    sweep.LegCount = 3;
+    sweep.FirstShiftWorld = edgeNormalWorld * FIRST_EDGE_SHIFT_WORLD;
+    sweep.StepWorld = edgeNormalWorld * EDGE_SHIFT_STEP_WORLD;
+    return sweep;
+}
 } // namespace
 
-TEST_CASE("Relayed wave connections match the CPU oracle on GPU",
+TEST_CASE("Relayed wave connections through a mirrored slit match the CPU oracle on GPU",
           "[renderer][gpu][reference-compute][wave-relay][parity]")
 {
     namespace internal = ludus::graphics::renderer::internal;
-    constexpr float64 EDGE_WAVELENGTH_WORLD = 0.005;
-    constexpr float64 LATTICE_WAVELENGTH_WORLD = 0.01;
-    constexpr float64 FAR_WORLD = 2;
+    constexpr float64 FAR_WORLD = RELAY_FIXTURE_EXTENT_WORLD;
     internal::ReferenceSceneData scene;
+    // The light shines along +z onto a mirror at z = 2 that turns it to +x (wave_relay_tests.cpp). A screen at
+    // z = 1 covers x >= 0.05; one at x = 1 covers world z <= 1.95, x <= -0.05 once unfolded.
+    AddParityTriangle(scene, {0.05, -FAR_WORLD, 1}, {FAR_WORLD, -FAR_WORLD, 1}, {FAR_WORLD, FAR_WORLD, 1});
+    AddParityTriangle(scene, {0.05, -FAR_WORLD, 1}, {FAR_WORLD, FAR_WORLD, 1}, {0.05, FAR_WORLD, 1});
+    AddParityTriangle(scene, {1, -FAR_WORLD, 0}, {1, FAR_WORLD, 0}, {1, FAR_WORLD, 1.95});
+    AddParityTriangle(scene, {1, -FAR_WORLD, 0}, {1, FAR_WORLD, 1.95}, {1, -FAR_WORLD, 1.95});
+    REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
     ChainSweep sweep;
-    SECTION("A mirror relays a slit whose edges lie on both legs")
-    {
-        // The light shines along +z onto a mirror at z = 2 that turns it to +x (wave_relay_tests.cpp). A screen at
-        // z = 1 covers x >= 0.05; one at x = 1 covers world z <= 1.95, x <= -0.05 once unfolded.
-        AddParityTriangle(scene, {0.05, -FAR_WORLD, 1}, {FAR_WORLD, -FAR_WORLD, 1}, {FAR_WORLD, FAR_WORLD, 1});
-        AddParityTriangle(scene, {0.05, -FAR_WORLD, 1}, {FAR_WORLD, FAR_WORLD, 1}, {0.05, FAR_WORLD, 1});
-        AddParityTriangle(scene, {1, -FAR_WORLD, 0}, {1, FAR_WORLD, 0}, {1, FAR_WORLD, 1.95});
-        AddParityTriangle(scene, {1, -FAR_WORLD, 0}, {1, FAR_WORLD, 1.95}, {1, -FAR_WORLD, 1.95});
-        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
-        sweep.VerticesWorld = {{{0, 0, 0}, {0, 0, 2}, {2, 0, 2}}};
-        sweep.LegCount = 2;
-        sweep.ReflectionMask = 2;
-        // Shifts along x move the first edge across the first leg; shifts along z move the second edge across the
-        // reflected leg. Shifts along y slide along both edges.
-        sweep.FirstShiftWorld = {-0.03, 0.1, -0.03};
-        sweep.StepWorld = {0.004, -0.01, 0.004};
-        CheckChainParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-        CheckChainParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-        CheckChainParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
-        // Each leg holds one edge, so the multiple-edge operator relays the single-edge field.
-        CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-    }
-    SECTION("A knife edge inside a glass slab")
-    {
-        AddParityTriangle(scene, {0.02, -FAR_WORLD, 1.5}, {FAR_WORLD, -FAR_WORLD, 1.5}, {FAR_WORLD, FAR_WORLD, 1.5});
-        AddParityTriangle(scene, {0.02, -FAR_WORLD, 1.5}, {FAR_WORLD, FAR_WORLD, 1.5}, {0.02, FAR_WORLD, 1.5});
-        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
-        sweep.VerticesWorld = {{{0, 0, 0}, {0, 0, 0.5}, {0, 0, 2.5}, {0, 0, 3}}};
-        sweep.RefractiveIndices = {{1, 1.5, 1}};
-        sweep.LegCount = 3;
-        sweep.FirstShiftWorld = {-0.03, 0, 0};
-        sweep.StepWorld = {0.008, 0, 0};
-        CheckChainParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-        CheckChainParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-        CheckChainParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
-        // Each leg holds one edge, so the multiple-edge operator relays the single-edge field.
-        CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-    }
-    // Astigmatic relays (wave_astigmatism_tests.cpp): a plate of index 1.5 tilted by one radian in the x-z plane, 0.4 m
-    // from the light and 1 m thick along its normal, with the receiver 0.8 m behind it. Oblique refraction magnifies
-    // the beam in the plane of incidence, so these chains take the astigmatic mode.
-    constexpr float64 TILT_RADIANS = 1.0;
-    constexpr float64 PLATE_INDEX = 1.5;
-    constexpr float64 PLATE_THICKNESS_WORLD = 1;
-    const float64 refractedSine = math::Sin(TILT_RADIANS) / PLATE_INDEX;
-    const float64 refractedCosine = math::Sqrt(1 - refractedSine * refractedSine);
-    const float64 turn = TILT_RADIANS - math::Atan2(refractedSine, refractedCosine);
-    const math::Vector3d glassWorld{math::Sin(turn), 0, math::Cos(turn)};
-    const math::Vector3d entryWorld{0, 0, 0.4};
-    const math::Vector3d exitWorld = entryWorld + glassWorld * (PLATE_THICKNESS_WORLD / refractedCosine);
-    // A rectangle from nearWorld along normalWorld (Normal) and both ways along tangentWorld (Tangent).
-    struct PlateRectangle final
-    {
-        math::Vector3d NearWorld{};
-        math::Vector3d NormalWorld{};
-        math::Vector3d TangentWorld{};
-    };
-    const auto addRectangle = [&](const PlateRectangle& rectangle) {
-        const math::Vector3d nearWorld = rectangle.NearWorld;
-        const math::Vector3d tangentWorld = rectangle.TangentWorld;
-        const math::Vector3d farWorld = nearWorld + rectangle.NormalWorld * FAR_WORLD;
-        AddParityTriangle(scene,
-                          nearWorld - tangentWorld * FAR_WORLD,
-                          farWorld - tangentWorld * FAR_WORLD,
-                          farWorld + tangentWorld * FAR_WORLD);
-        AddParityTriangle(scene,
-                          nearWorld - tangentWorld * FAR_WORLD,
-                          farWorld + tangentWorld * FAR_WORLD,
-                          nearWorld + tangentWorld * FAR_WORLD);
-    };
-    SECTION("An oblique knife edge behind a tilted glass plate")
-    {
-        // The edge's normal lies 30 degrees from the plane of incidence, so the sheared distance parameter and the
-        // shifted stationary point both apply.
-        const math::Vector3d normalWorld{math::Cos(math::kPi / 6), math::Sin(math::kPi / 6), 0};
-        const math::Vector3d tangentWorld{-normalWorld.Y, normalWorld.X, 0};
-        addRectangle(
+    sweep.VerticesWorld = {{{0, 0, 0}, {0, 0, 2}, {2, 0, 2}}};
+    sweep.LegCount = 2;
+    sweep.ReflectionMask = 2;
+    // Shifts along x move the first edge across the first leg; shifts along z move the second edge across the
+    // reflected leg. Shifts along y slide along both edges.
+    sweep.FirstShiftWorld = {-0.03, 0.1, -0.03};
+    sweep.StepWorld = {0.004, -0.01, 0.004};
+    CheckRelayedWaveOperators(scene, sweep);
+}
+
+TEST_CASE("Relayed wave connections through a knife edge inside glass match the CPU oracle on GPU",
+          "[renderer][gpu][reference-compute][wave-relay][parity]")
+{
+    namespace internal = ludus::graphics::renderer::internal;
+    constexpr float64 FAR_WORLD = RELAY_FIXTURE_EXTENT_WORLD;
+    internal::ReferenceSceneData scene;
+    AddParityTriangle(scene, {0.02, -FAR_WORLD, 1.5}, {FAR_WORLD, -FAR_WORLD, 1.5}, {FAR_WORLD, FAR_WORLD, 1.5});
+    AddParityTriangle(scene, {0.02, -FAR_WORLD, 1.5}, {FAR_WORLD, FAR_WORLD, 1.5}, {0.02, FAR_WORLD, 1.5});
+    REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+    ChainSweep sweep;
+    sweep.VerticesWorld = {{{0, 0, 0}, {0, 0, 0.5}, {0, 0, 2.5}, {0, 0, 3}}};
+    sweep.RefractiveIndices = {{1, RELAY_PLATE_INDEX, 1}};
+    sweep.LegCount = 3;
+    sweep.FirstShiftWorld = {-0.03, 0, 0};
+    sweep.StepWorld = {0.008, 0, 0};
+    CheckRelayedWaveOperators(scene, sweep);
+}
+
+TEST_CASE("Relayed wave connections behind a tilted glass plate match the CPU oracle on GPU",
+          "[renderer][gpu][reference-compute][wave-relay][parity]")
+{
+    namespace internal = ludus::graphics::renderer::internal;
+    constexpr float64 EDGE_TILT_RADIANS = math::kPi / 6;
+    constexpr float64 EDGE_DISTANCE_WORLD = 0.2;
+    const TiltedParityPlate plate = MakeTiltedParityPlate();
+    // An oblique edge exercises the sheared distance parameter and the shifted stationary point.
+    const math::Vector3d normalWorld{math::Cos(EDGE_TILT_RADIANS), math::Sin(EDGE_TILT_RADIANS), 0};
+    internal::ReferenceSceneData scene;
+    AddParityRectangle(scene,
+                       {
+                           .NearWorld = plate.ExitWorld + math::Vector3d{0, 0, EDGE_DISTANCE_WORLD},
+                           .NormalWorld = normalWorld,
+                           .TangentWorld = {-normalWorld.Y, normalWorld.X, 0},
+                       });
+    REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+    CheckRelayedWaveOperators(scene, MakeTiltedPlateSweep(plate, normalWorld));
+}
+
+TEST_CASE("Relayed wave connections inside a tilted glass plate match the CPU oracle on GPU",
+          "[renderer][gpu][reference-compute][wave-relay][parity]")
+{
+    namespace internal = ludus::graphics::renderer::internal;
+    const TiltedParityPlate plate = MakeTiltedParityPlate();
+    // Halfway through the glass, across the plane of incidence: the leg's frame is magnified by m there.
+    const math::Vector3d normalWorld{plate.GlassDirectionWorld.Z, 0, -plate.GlassDirectionWorld.X};
+    internal::ReferenceSceneData scene;
+    AddParityRectangle(
+        scene,
         {
-            .NearWorld = exitWorld + math::Vector3d{0, 0, 0.2},
-            .NormalWorld = normalWorld,
-            .TangentWorld = tangentWorld,
-        });
-        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
-        sweep.VerticesWorld = {{{0, 0, 0}, entryWorld, exitWorld, exitWorld + math::Vector3d{0, 0, 0.8}}};
-        sweep.RefractiveIndices = {{1, PLATE_INDEX, 1}};
-        sweep.LegCount = 3;
-        sweep.FirstShiftWorld = normalWorld * -0.04;
-        sweep.StepWorld = normalWorld * 0.006;
-        CheckChainParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-        CheckChainParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-        CheckChainParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
-        CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-    }
-    SECTION("A knife edge inside a tilted glass plate")
-    {
-        // Halfway through the glass, across the plane of incidence: the leg's frame is magnified by m there.
-        const math::Vector3d normalWorld{glassWorld.Z, 0, -glassWorld.X};
-        addRectangle(
-        {
-            .NearWorld = entryWorld + glassWorld * (0.5 * PLATE_THICKNESS_WORLD / refractedCosine),
+            .NearWorld = plate.EntryWorld +
+                         plate.GlassDirectionWorld * (0.5 * RELAY_PLATE_THICKNESS_WORLD / plate.RefractedCosine),
             .NormalWorld = normalWorld,
             .TangentWorld = {0, 1, 0},
         });
-        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
-        sweep.VerticesWorld = {{{0, 0, 0}, entryWorld, exitWorld, exitWorld + math::Vector3d{0, 0, 0.8}}};
-        sweep.RefractiveIndices = {{1, PLATE_INDEX, 1}};
-        sweep.LegCount = 3;
-        sweep.FirstShiftWorld = normalWorld * -0.04;
-        sweep.StepWorld = normalWorld * 0.006;
-        CheckChainParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-        CheckChainParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-        CheckChainParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
-        CheckChainParity(scene, sweep, ChainOperator::UtdMultipleEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
-    }
+    REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+    CheckRelayedWaveOperators(scene, MakeTiltedPlateSweep(plate, normalWorld));
 }
 
 TEST_CASE("Multiple-edge UTD connections match the CPU oracle on GPU",
