@@ -45,6 +45,7 @@
 #include <ludus/foundation/time/timers.hpp>
 
 #include <cmath>
+#include <new>
 
 using namespace ludus::foundation;
 using namespace ludus::graphics::renderer::testing;
@@ -1784,26 +1785,31 @@ TEST_CASE("The LUSL atmosphere recipes render their Slang original's pixels", "[
     static_assert(display_slots::ATMOSPHERE_VIEW == 0 && display_slots::ATMOSPHERE_TRANSMITTANCE == 1 &&
                   display_slots::ATMOSPHERE_SKY == 2 && display_slots::ATMOSPHERE_MULTIPLE == 3);
     const renderer::internal::AtmosphereTableShaders slangShaders = GetSlangAtmosphereShaders();
-    AtmosphereImages lusl{};
-    RenderAtmosphereScenes(lusl);
-    AtmosphereImages slang{};
+    // Keep both sets of readbacks alive without consuming the rendering calls' stack budget under MSVC ASan.
+    AtmosphereImages* luslAllocationOrNull = new (std::nothrow) AtmosphereImages{};
+    const core::UniquePtr<AtmosphereImages> luslImages(luslAllocationOrNull);
+    AtmosphereImages* slangAllocationOrNull = new (std::nothrow) AtmosphereImages{};
+    const core::UniquePtr<AtmosphereImages> slangImages(slangAllocationOrNull);
+    REQUIRE(luslImages.Get() != nullptr);
+    REQUIRE(slangImages.Get() != nullptr);
+    RenderAtmosphereScenes(*luslImages);
     {
         const AtmosphereShaderOverride slangOverride(slangShaders);
-        RenderAtmosphereScenes(slang);
+        RenderAtmosphereScenes(*slangImages);
     }
     for (usize scene = 0; scene < ATMOSPHERE_PARITY_SCENES; ++scene)
     {
         INFO("scene " << scene);
-        CHECK(CountDifferingBytes(lusl[scene], slang[scene]) == 0);
+        CHECK(CountDifferingBytes((*luslImages)[scene], (*slangImages)[scene]) == 0);
         // Equality is not vacuous: every scene but the dark aurora control draws radiance.
         if (static_cast<AtmosphereParityScene>(scene) != AtmosphereParityScene::AuroraOff)
         {
-            CHECK(CountLitBytes(lusl[scene]) > 0);
+            CHECK(CountLitBytes((*luslImages)[scene]) > 0);
         }
     }
     // Each feature reaches the display: multiple scattering, the cloud slab and the aurora change their views.
     const auto image = [&](AtmosphereParityScene scene) -> const StaticArray<uint8, PIXEL_BYTES>& {
-        return lusl[static_cast<usize>(scene)];
+        return (*luslImages)[static_cast<usize>(scene)];
     };
     CHECK(CountDifferingBytes(image(AtmosphereParityScene::DaySky), image(AtmosphereParityScene::LitDaySky)) > 0);
     CHECK(CountDifferingBytes(image(AtmosphereParityScene::Clouds), image(AtmosphereParityScene::CloudlessSky)) > 0);
