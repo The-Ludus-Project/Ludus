@@ -685,6 +685,34 @@ def cmd_capture(args) -> int:
     return EXIT_OK
 
 
+def cmd_capture_handoff(args) -> int:
+    from . import capture_handoff as handoff
+
+    if args.capture_action == "note":
+        note = handoff.write_note(Path(args.bundle), Path(args.note), args.finding, event=args.event,
+                                  pass_name=args.pass_name)
+        _emit(args, {"note": note})
+        if not args.json:
+            print(f"Handoff note for capture {note['capture']['id']}: {args.note}")
+        return EXIT_OK
+    result = handoff.resolve(Path(args.note), Path(args.directory))
+    _emit(args, {"handoff": result})
+    if not args.json:
+        evidence = result["evidence"]
+        cited = f"event {evidence['event']}" if "event" in evidence else f"pass {evidence['pass']}"
+        if result["status"] == "resolved":
+            print(f"Finding: {result['finding']}")
+            print(f"Capture {result['cited']['id']}: {Path(args.directory) / result['viewerArtifact']} ({cited})")
+        elif result["status"] == "unverifiable":
+            print(f"The cited capture {result['bundle']} changed after the note was written: {result['reason']}")
+        else:
+            print(f"The cited capture {result['cited']['id']} is not under {args.directory}.")
+            for lookalike in result["lookalikes"]:
+                print(f"  Not the cited capture: {lookalike['bundle']} (process {lookalike['producerIdentity']}, "
+                      f"session {lookalike['session']}, request {lookalike['request']})")
+    return EXIT_OK if result["status"] == "resolved" else EXIT_FAILED
+
+
 def cmd_capture_evidence(args) -> int:
     from . import capture_evidence as evidence
 
@@ -735,6 +763,18 @@ def build_parser() -> argparse.ArgumentParser:
     verify_capture = capture_actions.add_parser("verify", help="check identities and locate the native viewer artifact")
     verify_capture.add_argument("bundle")
     verify_capture.set_defaults(func=cmd_capture)
+    note_capture = capture_actions.add_parser("note", help="write a handoff note citing one verified capture bundle")
+    note_capture.add_argument("bundle")
+    note_capture.add_argument("note", help="new note path")
+    note_capture.add_argument("--finding", required=True, help="what the capture shows")
+    cited = note_capture.add_mutually_exclusive_group(required=True)
+    cited.add_argument("--event", type=int, help="viewer event number the finding refers to")
+    cited.add_argument("--pass", dest="pass_name", help="labeled pass the finding refers to")
+    note_capture.set_defaults(func=cmd_capture_handoff)
+    resolve_capture = capture_actions.add_parser("resolve", help="find the capture bundle a handoff note cites")
+    resolve_capture.add_argument("note")
+    resolve_capture.add_argument("directory", help="directory holding the moved bundles")
+    resolve_capture.set_defaults(func=cmd_capture_handoff)
     still_export = capture_actions.add_parser('still-export', help='write a portable RGB still with capture provenance')
     still_export.add_argument('root', type=Path)
     still_export.add_argument('bundle', help='bundle directory relative to the evidence root')
