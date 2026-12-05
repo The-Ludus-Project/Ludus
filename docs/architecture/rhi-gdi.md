@@ -158,7 +158,9 @@ selection boundary. Dispatch at meaningful encoder/resource operations, not
 through an interface object attached to every draw/resource. Native encoders
 record their actual command buffers; WebGPU records its encoders; WebGL executes
 on the context owner. Worker-produced draw packets contain engine data, not a
-second universal native-command bytecode or serialization framework.
+second universal native-command bytecode or serialization framework. Each
+device wraps one adapter; see
+[Linked adapters and multi-GPU work](#linked-adapters-and-multi-gpu-work).
 
 ## Capability negotiation and portable behavior
 
@@ -1217,6 +1219,50 @@ relocation, per-draw uniform observers, or always-on async queues. Each introduc
 an ownership or portability cost without a current Ludus consumer proving its
 benefit. The architecture leaves measured extension points for them without
 making them prerequisites for a correct portable frame.
+
+### Linked adapters and multi-GPU work
+
+R14 treats each GPU as a separate device owner. An owner wraps exactly one
+catalog adapter and keeps its own registry, completion and loss. Owners share
+no resources or synchronization, and the RHI rejects a handle from another
+owner. Linked-adapter APIs instead present several GPUs as one logical device
+and address each resource, update and command with a per-GPU mask: Vulkan
+device groups, Direct3D 12 node masks, and Metal peer groups with remote buffer
+and texture views. WebGPU has no equivalent. Ludus does not expose them. No
+current consumer needs more than one GPU for a frame or view, and the three
+native APIs differ in what a mask addresses and which copies stay on the GPUs.
+
+Tobias Persson's *Explicit Multi-GPU Programming* (Our Machinery blog,
+22 January 2018, sections "Render Backends & Devices" through "Scheduling,
+Execution and Synchronization";
+[archived post](https://ruby0x1.github.io/machinery_blog_archive/post/explicit-multi-gpu-programming/index.html))
+describes such a design for The Machinery. Every resource creation and update,
+and every bound pass or queue, carries a device affinity mask. Contents may
+differ per GPU, but sizes may not. Queue fences synchronize GPUs only within
+one linked device, and data moves between separate devices by readback and
+upload. The post informs these Ludus decisions:
+
+- **Separate adapters.** R14c owners already cover separate devices. Data that
+  must cross owners moves through an explicitly scheduled readback and upload,
+  with its cost visible, as for unsupported interop above. Play in the viewport
+  is where two adapters currently meet: a Vulkan or Direct3D 12 game prefers the
+  editor's adapter, and when the editor cannot import its images it refuses them
+  and offers Play in a separate window rather than copying frames through the
+  host.
+- **Queues.** Queue families, semaphores and fences within one device belong to
+  R15b and its [schedule comparison](#schedule-comparison-for-r15), not to a
+  device mask.
+- **Alternate frames.** The post notes that alternate-frame rendering conflicts
+  with history needed late in the frame. Progressive accumulation and denoiser
+  reprojection history would cross GPUs every frame, so a multi-GPU schedule
+  would start from view or job distribution, not alternate frames.
+- **When to revisit.** Reconsider linked adapters when a qualified consumer
+  needs more than one GPU for one frame or view. Hypothetical examples are one
+  XR eye per GPU and offline sequence capture on a multi-GPU host; neither is
+  planned. Compare distribution across R14c owners with a linked-adapter
+  lowering on a named two-GPU host against a single-GPU control. Match the
+  output and measure throughput, frame latency, cross-GPU copy time and peak
+  memory.
 
 
 ## Historical first implementation slice: capability negotiation
