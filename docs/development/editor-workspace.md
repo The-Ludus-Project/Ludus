@@ -1331,6 +1331,23 @@ setup. When the viewport is drawn without the GPU (readback), the compositor is
 listed as unavailable with the reason. The manifest names it as
 `EditorCompositor` with the scope `external frame on the device`.
 
+### Capture the World in its own window
+
+When the game in the viewport cannot be captured, select **Capture in
+Standalone Window** in the **Frame capture** group. The editor plays the
+project's starting World in its own window with GPU capture on (on macOS,
+Metal's capture layer), captures the frame after the first playable one into a
+new folder under `out/captures/`, and closes the window. The status then names
+the captured frame and the player's process ID, and **Open in Viewer** and
+**Reveal Capture** work as for the other targets. The manifest names the target
+`Standalone`.
+
+Play first saves the World if it has unsaved changes, as it does for an
+ordinary Play, and uses the World and spawn chosen in **Play Settings**. If
+Play cannot start, or the player closes without a capture, the status says why;
+the player's log is in the **Output** panel. **Cancel** stops the standalone
+window. The built-in first-person player runs on macOS.
+
 ### Capture the game playing in the viewport
 
 The editor's own capture shows only the composited image, not the game's draws,
@@ -1358,9 +1375,8 @@ with that reason and the last image stays; nothing is sent to the new game.
 Select the new game, then capture again.
 
 A game that does not answer capture requests, or one on Linux that was not
-launched from RenderDoc, is listed as unavailable with the reason. Stop Play and
-run the game standalone with capture enabled instead, for example the
-[World-demo game](../examples/world-demo.md) with `MTL_CAPTURE_ENABLED=1`. See
+launched from RenderDoc, is listed as unavailable with the reason. Use the
+standalone fallback below instead. See
 [Hosted capture](../architecture/editor-gui-systems.md#hosted-capture) for the
 contract and
 [Editor, hosted game and SDK workflow](../architecture/graphics-debugging.md#editor-hosted-game-and-sdk-workflow)

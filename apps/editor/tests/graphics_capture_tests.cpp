@@ -790,3 +790,78 @@ TEST_CASE("editor compositor capture covers one Qt frame on the viewport's devic
     preview.SetCompositorAttached(false);
     CHECK(controller.GetTargets()[1].IsAvailable == false);
 }
+
+TEST_CASE("the standalone fallback captures the World in its own window and reads the player's manifest",
+          "[graphics-capture][editor][standalone]")
+{
+    QTemporaryDir project;
+    RenderPreview preview;
+    GraphicsCaptureController controller(&preview);
+    controller.SetProjectRoot(project.path());
+    // Without a playable World the fallback names what to do first, and writes nothing.
+    CHECK(controller.GetStandaloneProblem().isEmpty() == false);
+    CHECK(controller.CaptureStandalone() == false);
+    CHECK(ListCaptures(project.path()).isEmpty() == true);
+
+    controller.SetStandaloneAvailability(true, {});
+    QString requested;
+    QObject::connect(&controller,
+                     &GraphicsCaptureController::StandaloneCaptureRequested,
+                     [&](const QString& directory) { requested = directory; });
+    REQUIRE(controller.CaptureStandalone() == true);
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Arming);
+    REQUIRE(requested.isEmpty() == false);
+    CHECK(QFileInfo(requested).isDir() == true);
+    CHECK(QFileInfo(requested).absolutePath() == QDir(project.path()).filePath(QStringLiteral("out/captures")));
+    CHECK(controller.GetStandaloneProblem().contains(QStringLiteral("already in progress")) == true);
+    controller.BeginStandaloneLaunch();
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Active);
+
+    // The player publishes its artifact and manifest, then its Play job ends.
+    QFile artifact(QDir(requested).filePath(QStringLiteral("ludus-capture-1-1.gputrace")));
+    REQUIRE(artifact.open(QIODevice::WriteOnly) == true);
+    artifact.close();
+    QFile manifest(QDir(requested).filePath(QStringLiteral("ludus-capture-1-1.manifest.json")));
+    REQUIRE(manifest.open(QIODevice::WriteOnly) == true);
+    manifest.write(R"({"format": "ludus-graphics-capture", "version": 4, "artifact": "ludus-capture-1-1.gputrace",
+        "targetRole": "Standalone", "targetName": "First-person player", "producerIdentity": 5151,
+        "requestedFrame": 1, "capturedFrame": 2})");
+    manifest.close();
+    REQUIRE(QTest::qWaitFor([&controller]() { return controller.IsBusy() == false; }, 5000) == true);
+    REQUIRE(controller.GetState() == GraphicsCaptureControlState::Complete);
+    CHECK(controller.GetReport().Target.Role == rhi::GraphicsCaptureTargetRole::Standalone);
+    CHECK(controller.GetReport().Target.ProducerIdentity == 5151);
+    CHECK(controller.GetLastResult().TargetLabel == QStringLiteral("First-person player"));
+    CHECK(controller.GetLastResult().CapturedFrame == 2);
+    CHECK(controller.GetStatus().contains(QStringLiteral("standalone First-person player (process 5151)")) == true);
+    // The job's end after completion changes nothing.
+    controller.EndStandaloneLaunch({});
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Complete);
+
+    // A player that exits without a capture fails it; the empty directory goes and the result stays.
+    REQUIRE(controller.CaptureStandalone() == true);
+    const QString failed = requested;
+    controller.BeginStandaloneLaunch();
+    controller.EndStandaloneLaunch({});
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Failed);
+    CHECK(controller.GetStatus().contains(QStringLiteral("closed without a capture")) == true);
+    CHECK(QFileInfo::exists(failed) == false);
+    CHECK(controller.GetLastResult().CapturedFrame == 2);
+
+    // A launch Play refuses ends with Play's reason.
+    REQUIRE(controller.CaptureStandalone() == true);
+    controller.EndStandaloneLaunch(QStringLiteral("Choose the World and spawn Play starts from."));
+    CHECK(controller.GetStatus() == QStringLiteral("Choose the World and spawn Play starts from."));
+
+    // Cancel stops the standalone Play job, and its end is a cancellation.
+    bool isStopRequested = false;
+    QObject::connect(&controller, &GraphicsCaptureController::StandaloneCaptureCancelRequested, [&]() {
+        isStopRequested = true;
+    });
+    REQUIRE(controller.CaptureStandalone() == true);
+    controller.BeginStandaloneLaunch();
+    controller.Cancel();
+    CHECK(isStopRequested == true);
+    controller.EndStandaloneLaunch({});
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Cancelled);
+}

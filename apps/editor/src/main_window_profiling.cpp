@@ -54,6 +54,23 @@ void MainWindow::setupProfiling()
     const auto updateCaptureHosted = [this, &capture]() { capture.SetHostedTarget(World_->GetPlaySourceOrNull(), {}); };
     connect(World_, &WorldWorkspace::PlayInViewportChanged, mProfilingPanel, updateCaptureHosted);
 #endif
+    // The standalone fallback plays the starting World in its own window with a capture request; the
+    // Play job's end tells the capture to read the player's manifest.
+    connect(&capture, &GraphicsCaptureController::StandaloneCaptureRequested, this, [this](const QString& directory) {
+        captureStandalone(directory);
+    });
+    connect(&capture, &GraphicsCaptureController::StandaloneCaptureCancelRequested, this, [this]() { stopRun(); });
+    const auto updateStandalone = [this, &capture]() {
+        capture.SetStandaloneAvailability(canPlayBuiltInWorld(),
+                                          QStringLiteral("Open a project, finish the active job and save Project "
+                                                         "settings. The built-in first-person player runs on macOS."));
+        if (mStandaloneCaptureJob != 0 && Controller_->State().ActiveJob != mStandaloneCaptureJob)
+        {
+            endStandaloneCapture({});
+        }
+    };
+    connect(Controller_, &EditorController::StateChanged, this, updateStandalone);
+    updateStandalone();
     // Play starts games with Metal's capture layer when the Frame capture group asks for it.
     Controller_->SetHostedCaptureLayer(GraphicsCaptureController::IsHostedCaptureLayerEnabled());
     connect(&capture, &GraphicsCaptureController::HostedCaptureLayerChanged, Controller_, [this](bool isEnabled) {

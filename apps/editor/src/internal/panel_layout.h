@@ -113,7 +113,7 @@ public:
 
 private:
     /// Places the sections in area (when shouldPlace) and returns the height they need.
-    int arrange(const QRect& area, bool shouldPlace) const;
+    [[nodiscard]] int arrange(const QRect& area, bool shouldPlace) const;
     [[nodiscard]] int sectionHeight(const QLayoutItem& item, int width) const;
     [[nodiscard]] int columnWidthFor(int characters) const;
 

@@ -41,6 +41,7 @@ private:
     QPushButton* mReveal;
     QPushButton* mOpen;
     QCheckBox* mPlayCaptureLayer;
+    QPushButton* mStandalone;
     QList<GraphicsCaptureTargetOption> mTargets;
     QString mOpenStatus;
     bool mIsUserSelection = false;

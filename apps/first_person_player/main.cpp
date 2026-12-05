@@ -1,3 +1,4 @@
+#include "player_capture.h"
 #include "player_device.h"
 #include "player_prompt.h"
 #include "player_route.h"
@@ -36,6 +37,8 @@ namespace camera = gameplay::camera;
 LUDUS_DEFINE_LOG_CATEGORY(LOG_PLAYER, "FirstPersonPlayer");
 
 volatile sig_atomic_t gShouldStop = 0;
+/// A standalone capture launch (--capture-next-frame); unrequested otherwise.
+PlayerCapture gCapture;
 
 // The supervisor requests a normal main-thread shutdown. The handler only latches it.
 void RequestStop(int) noexcept
@@ -518,6 +521,16 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 LUDUS_LOG_INFO(LOG_PLAYER, "Press Enter for mouse look and Escape to release the pointer.");
             }
         }
+        // A standalone capture covers the frame after the first playable one, then ends the session.
+        const PlayerCaptureProgress capture = gCapture.Advance(device);
+        if (capture == PlayerCaptureProgress::Complete)
+        {
+            return true;
+        }
+        if (capture == PlayerCaptureProgress::Failed)
+        {
+            return false;
+        }
         if (shouldVerifyRoute == true)
         {
             if (ReportRouteFrame(world, native, device, frames, hitchTrialOrNull) == false)
@@ -688,6 +701,8 @@ bool RunRoute(std::string_view manifest,
            RunSession(world, &route, shouldVerifyFixture, shouldRunProjectBehavior, hitchTrialOrNull);
 }
 
+// Manifest, site and trace path, in the order of the --world-route ... --verify-route-hitch arguments.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool RunRouteHitch(std::string_view manifest, std::string_view siteName, std::string_view tracePath) noexcept
 {
     RouteHitchSite site = RouteHitchSite::Control;
@@ -765,6 +780,22 @@ int main(int argc, char** argv)
     config.EnableConsole = true;
     config.EnableFile = false;
     logging::LogSystem::Initialize(config);
+    // A capture request follows the player's own arguments, as for capture-aware SDK applications.
+    constexpr int CAPTURE_OPTION_ARGUMENTS = 2;
+    if (argc > CAPTURE_OPTION_ARGUMENTS &&
+        std::string_view(argv[argc - CAPTURE_OPTION_ARGUMENTS]) == CAPTURE_NEXT_FRAME_OPTION)
+    {
+        if (gCapture.Configure(argv[argc - 1]) == false)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER,
+                            "{} needs an existing capture directory of at most {} bytes.",
+                            CAPTURE_NEXT_FRAME_OPTION,
+                            MAX_CAPTURE_DIRECTORY_BYTES);
+            logging::LogSystem::Shutdown();
+            return 1;
+        }
+        argc -= CAPTURE_OPTION_ARGUMENTS;
+    }
     constexpr int REQUIRED_ARGUMENTS = 3;
     const std::string_view option = argc == REQUIRED_ARGUMENTS + 1 ? argv[REQUIRED_ARGUMENTS] : "";
     const bool shouldVerifyFixture = option == "--verify-fixture";
@@ -794,7 +825,8 @@ int main(int argc, char** argv)
         LUDUS_LOG_ERROR(LOG_PLAYER,
                         "Usage: ludus_first_person_player <world.luplay> <spawn-entity> or --world-route <route.json> "
                         "[--project-behavior]. For a route trace use --world-route <route.json> "
-                        "--verify-route-hitch <control|idle|doorway> <trace.json>.");
+                        "--verify-route-hitch <control|idle|doorway> <trace.json>. Add --capture-next-frame "
+                        "<directory> to capture one frame and exit.");
     }
     logging::LogSystem::Shutdown();
     return isSuccessful == true ? 0 : 1;

@@ -7,12 +7,14 @@
 #include "internal/builtin_world.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
+#include "internal/graphics_capture_panel.h"
 #include "internal/main_window.h"
 #include "internal/play_progress.h"
 #include "internal/play_setup_dialog.h"
 #include "internal/play_spawn_footing.h"
 #include "internal/play_start.h"
 #include "internal/playable_world.h"
+#include "internal/profiling_panel.h"
 #include "internal/render_scene.h"
 #include "internal/tool_process.h"
 #include "internal/world_document.h"
@@ -521,8 +523,49 @@ bool MainWindow::confirmPlaySpawnFooting(const QString& spawn, const SpawnFootin
     return false;
 }
 
+void MainWindow::captureStandalone(const QString& directory)
+{
+    GraphicsCaptureController& capture = mProfilingPanel->GetCapturePanel().GetController();
+    if (canPlayBuiltInWorld() == false)
+    {
+        capture.EndStandaloneLaunch(QStringLiteral("Finish the active job and save Project settings before capturing. "
+                                                   "The built-in first-person player runs on macOS."));
+        return;
+    }
+    PlayStartSettings settings;
+    QString problem;
+    if (ReadPlayStartSettings(GetProjectRoot(*Controller_), settings, problem) != PlayStartReadStatus::Ok)
+    {
+        capture.EndStandaloneLaunch(QStringLiteral("Choose the World and spawn Play starts from (Play Settings), then "
+                                                   "capture again."));
+        return;
+    }
+    mStandaloneCaptureDirectory = directory;
+    if (playFromStart(settings, problem) == false)
+    {
+        endStandaloneCapture(problem);
+    }
+}
+
+void MainWindow::endStandaloneCapture(const QString& refusal)
+{
+    if (mStandaloneCaptureDirectory.isEmpty() == true && mStandaloneCaptureJob == 0)
+    {
+        return;
+    }
+    mStandaloneCaptureDirectory.clear();
+    mStandaloneCaptureJob = 0;
+    mProfilingPanel->GetCapturePanel().GetController().EndStandaloneLaunch(refusal);
+}
+
 void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool shouldWaitForViewport)
 {
+    // A standalone capture plays the World in its own window, never in the viewport.
+    const QString captureDirectory = mStandaloneCaptureDirectory;
+    if (captureDirectory.isEmpty() == false)
+    {
+        mode = PlayMode::SeparateWindow;
+    }
     // A refusal ends the Play a World save may have started on the notice; a running session keeps its notice.
     const auto refuse = [this](const QString& reason) {
         if (IsPlayWaitStage(mPlayProgressOrNull->GetStage()) == true)
@@ -530,6 +573,7 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
             showPlayStage(PlayProgressStage::Hidden);
         }
         StatusLabel_->setText(reason);
+        endStandaloneCapture(reason);
     };
     ToolLaunch launch;
     QString error;
@@ -571,6 +615,7 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     {
         launch.SpawnEntity = spawn;
     }
+    launch.CaptureNextFrameDirectory = captureDirectory;
     const foundation::uint64 generation = ++mPlayWaitGeneration;
     mPlayWorldName = GetWorldName(launch.WorldPath);
     mPlaySpawnName = GetEntityName(World_->Document(), launch.SpawnEntity);

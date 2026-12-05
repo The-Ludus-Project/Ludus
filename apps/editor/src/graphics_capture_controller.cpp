@@ -26,6 +26,10 @@ constexpr int32 POLL_MILLISECONDS = 16;
 constexpr uint32 MAX_ARMING_POLLS = 125;
 /// Time a hosted game has beyond its capture deadline to report a terminal state, in milliseconds.
 constexpr uint64 HOSTED_REPORT_GRACE_MILLISECONDS = 5000;
+/// Interval at which a standalone capture looks for its manifest, in milliseconds.
+constexpr int STANDALONE_WATCH_MILLISECONDS = 250;
+/// Time Play has to start a standalone capture's job, in milliseconds; a World save may come first.
+constexpr int STANDALONE_START_MILLISECONDS = 300'000;
 /// Editor preference: start Play with Metal's capture layer.
 constexpr const char* HOSTED_CAPTURE_LAYER_SETTING = "graphicsCapture/playCaptureLayer";
 
@@ -147,6 +151,21 @@ GraphicsCaptureController::GraphicsCaptureController(RenderPreview* preview, QOb
             // Ask the game to stop, and stop waiting; finishHosted() reports the timeout.
             static_cast<void>(mHosted.Cancel());
             mHosted.Abandon();
+        }
+    });
+    mStandaloneWatch.setInterval(STANDALONE_WATCH_MILLISECONDS);
+    connect(&mStandaloneWatch, &QTimer::timeout, this, [this]() {
+        if (mIsStandaloneRequest == true && IsBusy() == true)
+        {
+            static_cast<void>(finishStandaloneFromManifest());
+        }
+    });
+    mStandaloneStart.setSingleShot(true);
+    connect(&mStandaloneStart, &QTimer::timeout, this, [this]() {
+        if (mIsStandaloneRequest == true && IsBusy() == true && mIsStandaloneLaunched == false)
+        {
+            EndStandaloneLaunch(QStringLiteral("Play did not start the World in its own window. Check the status "
+                                               "bar, then capture again."));
         }
     });
     connectPreview();
@@ -452,9 +471,9 @@ GraphicsCaptureTargetOption GraphicsCaptureController::describeHosted() const
     {
         // The editor's capture of the shared image cannot show the game's draws.
         hosted.Capability = QStringLiteral("Game process · no capture support");
-        hosted.Reason = QStringLiteral("This game does not answer capture requests. Stop Play and run the game "
-                                       "standalone with capture enabled. Set MTL_CAPTURE_ENABLED=1 for Metal or launch "
-                                       "from RenderDoc on Linux or Windows.");
+        hosted.Reason = QStringLiteral("This game does not answer capture requests. Select Capture in Standalone "
+                                       "Window to capture the World standalone, or on Linux and Windows launch the "
+                                       "game from RenderDoc.");
         return hosted;
     }
     const rhi::GraphicsCaptureTool tool = rhi::GetGraphicsCaptureTool(capability.Tool);
@@ -530,6 +549,7 @@ bool GraphicsCaptureController::Capture()
         return captureHosted();
     }
     mIsHostedRequest = false;
+    mIsStandaloneRequest = false;
     rhi::GraphicsCaptureTarget target;
     target.Role = mSelected.Role;
     target.ProducerIdentity = mSelected.ProducerIdentity;
@@ -620,6 +640,147 @@ bool GraphicsCaptureController::tryArm()
     return true;
 }
 
+void GraphicsCaptureController::SetStandaloneAvailability(bool isAvailable, const QString& reason)
+{
+    if (mIsStandaloneAvailable == isAvailable && mStandaloneReason == reason)
+    {
+        return;
+    }
+    mIsStandaloneAvailable = isAvailable;
+    mStandaloneReason = reason;
+    Q_EMIT Changed();
+}
+
+QString GraphicsCaptureController::GetStandaloneProblem() const
+{
+    if (IsBusy() == true)
+    {
+        return QStringLiteral("A capture is already in progress. Cancel it or wait for it to finish.");
+    }
+    if (mBusyReason.isEmpty() == false)
+    {
+        return mBusyReason;
+    }
+    if (mIsStandaloneAvailable == false)
+    {
+        return mStandaloneReason.isEmpty() == true
+                   ? QStringLiteral("Open a saved built-in World with a First Person Player to capture it standalone.")
+                   : mStandaloneReason;
+    }
+    return {};
+}
+
+bool GraphicsCaptureController::CaptureStandalone()
+{
+    const QString problem = GetStandaloneProblem();
+    if (problem.isEmpty() == false)
+    {
+        refuse(problem);
+        return false;
+    }
+    const QString root = mProjectRoot.isEmpty() == true ? QDir::currentPath() : mProjectRoot;
+    const QString directory =
+        QDir(root).filePath(QStringLiteral("out/captures/%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
+    if (QFileInfo::exists(directory) == true || QDir().mkpath(directory) == false)
+    {
+        refuse(DescribeError(rhi::GraphicsCaptureError::InvalidDestination, rhi::GraphicsCaptureTool::None));
+        return false;
+    }
+    mIsHostedRequest = false;
+    mIsStandaloneRequest = true;
+    mIsStandaloneLaunched = false;
+    mIsStandaloneCancelRequested = false;
+    mDirectory = QDir(directory).absolutePath();
+    mArmingLabel = DescribeRole(rhi::GraphicsCaptureTargetRole::Standalone);
+    mReport = {};
+    mIdentity = {};
+    mState = GraphicsCaptureControlState::Arming;
+    mStatus = QStringLiteral("Starting the World in its own window to capture its first playable frame...");
+    mStandaloneStart.start(STANDALONE_START_MILLISECONDS);
+    Q_EMIT Changed();
+    Q_EMIT StandaloneCaptureRequested(mDirectory);
+    return true;
+}
+
+void GraphicsCaptureController::BeginStandaloneLaunch()
+{
+    if (mIsStandaloneRequest == false || IsBusy() == false)
+    {
+        return;
+    }
+    mStandaloneStart.stop();
+    mIsStandaloneLaunched = true;
+    mState = GraphicsCaptureControlState::Active;
+    mStatus = QStringLiteral("The World plays in its own window and captures its next playable frame, then closes.");
+    mStandaloneWatch.start();
+    Q_EMIT Changed();
+}
+
+void GraphicsCaptureController::EndStandaloneLaunch(const QString& refusal)
+{
+    if (mIsStandaloneRequest == false || IsBusy() == false)
+    {
+        return;
+    }
+    mIsStandaloneLaunched = false;
+    mStandaloneWatch.stop();
+    mStandaloneStart.stop();
+    // The player publishes its manifest before it exits, so a finished job has written it by now.
+    if (finishStandaloneFromManifest() == true)
+    {
+        return;
+    }
+    if (mIsStandaloneCancelRequested == true)
+    {
+        mIsStandaloneCancelRequested = false;
+        finish(GraphicsCaptureControlState::Cancelled, QStringLiteral("Capture cancelled; nothing was saved."));
+        return;
+    }
+    finish(GraphicsCaptureControlState::Failed,
+           refusal.isEmpty() == false
+               ? refusal
+               : QStringLiteral("The standalone World closed without a capture. Its log in Output says why; on "
+                                "macOS the player needs Metal capture, which Play turns on for this launch."));
+}
+
+bool GraphicsCaptureController::finishStandaloneFromManifest()
+{
+    QString manifest;
+    const QString artifact = GetManifestArtifact(mDirectory, manifest);
+    if (artifact.isEmpty() == true)
+    {
+        return false;
+    }
+    QFile file(manifest);
+    const QJsonObject fields =
+        file.open(QIODevice::ReadOnly) == true ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+    mReport = {};
+    mReport.State = rhi::GraphicsCaptureState::Complete;
+    mReport.Target.Role = rhi::GraphicsCaptureTargetRole::Standalone;
+    mReport.Target.ProducerIdentity = static_cast<uint64>(fields.value(QStringLiteral("producerIdentity")).toInteger());
+    mReport.RequestedFrame = static_cast<uint64>(fields.value(QStringLiteral("requestedFrame")).toInteger());
+    mReport.CapturedFrame = static_cast<uint64>(fields.value(QStringLiteral("capturedFrame")).toInteger());
+    mReport.IsArtifactPreserved = true;
+    mReport.IsManifestPublished = true;
+    const QString producer = fields.value(QStringLiteral("targetName")).toString();
+    mLastResult =
+    {
+        .Directory = mDirectory,
+        .Artifact = artifact,
+        .Manifest = manifest,
+        .TargetLabel = producer.isEmpty() == true ? mArmingLabel : producer,
+        .CapturedFrame = mReport.CapturedFrame,
+        .HostedSequence = 0,
+    };
+    finish(GraphicsCaptureControlState::Complete,
+           QStringLiteral("Captured frame %1 of the standalone %2 (process %3): %4")
+               .arg(mReport.CapturedFrame)
+               .arg(mLastResult.TargetLabel)
+               .arg(mReport.Target.ProducerIdentity)
+               .arg(QDir::toNativeSeparators(artifact)));
+    return true;
+}
+
 bool GraphicsCaptureController::captureHosted()
 {
     // The game writes under the out/captures/ that Play gave it; the editor names the directory.
@@ -649,6 +810,7 @@ bool GraphicsCaptureController::captureHosted()
         return false;
     }
     mIsHostedRequest = true;
+    mIsStandaloneRequest = false;
     mDirectory = QDir(directory).absolutePath();
     mArmingLabel = mSelected.Label;
     mReport = {};
@@ -739,8 +901,8 @@ void GraphicsCaptureController::finishHosted()
     if (hosted.Result == platform::HostedCaptureResult::Unattached)
     {
         finish(GraphicsCaptureControlState::Failed,
-               QStringLiteral("This game does not answer capture requests. Stop Play and run the game standalone "
-                              "with capture enabled."));
+               QStringLiteral("This game does not answer capture requests. Select Capture in Standalone Window "
+                              "to capture the World standalone."));
         return;
     }
     if (hosted.Result == platform::HostedCaptureResult::UnknownCapture)
@@ -799,7 +961,7 @@ void GraphicsCaptureController::finishHosted()
 
 void GraphicsCaptureController::Poll()
 {
-    if (mIsHostedRequest == true)
+    if (mIsHostedRequest == true || mIsStandaloneRequest == true)
     {
         // A hosted request advances with the game's reports (updateHosted).
         mTimer.stop();
@@ -892,6 +1054,20 @@ void GraphicsCaptureController::Poll()
 
 void GraphicsCaptureController::Cancel()
 {
+    if (mIsStandaloneRequest == true && IsBusy() == true)
+    {
+        // Stopping the standalone Play job ends the launch; EndStandaloneLaunch() then reports it.
+        if (mIsStandaloneLaunched == true)
+        {
+            mIsStandaloneCancelRequested = true;
+            mStatus = QStringLiteral("Stopping the standalone World...");
+            Q_EMIT Changed();
+            Q_EMIT StandaloneCaptureCancelRequested();
+            return;
+        }
+        finish(GraphicsCaptureControlState::Cancelled, QStringLiteral("Capture cancelled; nothing was saved."));
+        return;
+    }
     if (mIsHostedRequest == true && IsBusy() == true)
     {
         if (mHosted.Cancel() == true)
@@ -922,6 +1098,8 @@ void GraphicsCaptureController::finish(GraphicsCaptureControlState state, const 
 {
     mTimer.stop();
     mHostedDeadline.stop();
+    mStandaloneWatch.stop();
+    mStandaloneStart.stop();
     mState = state;
     mStatus = status;
     // Remove a request directory that holds nothing, so cancelled and refused captures leave no clutter.

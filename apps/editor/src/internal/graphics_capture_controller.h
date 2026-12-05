@@ -159,6 +159,24 @@ public:
     /// Display name of a target role.
     [[nodiscard]] static QString DescribeRole(graphics::rhi::GraphicsCaptureTargetRole role);
 
+    /// @brief Whether the World can be played in its own window for a standalone capture.
+    /// @param reason Why not, with the repair; ignored when available.
+    void SetStandaloneAvailability(bool isAvailable, const QString& reason);
+    /// Why a standalone capture cannot start now; empty when CaptureStandalone() would launch it.
+    [[nodiscard]] QString GetStandaloneProblem() const;
+    /// @brief Capture the World's next playable frame in a standalone window (the fallback).
+    ///
+    /// Creates a request directory under out/captures/ and emits StandaloneCaptureRequested() so
+    /// the window launches Play in its own window with that request. The player captures the
+    /// frame after its first playable one as a Standalone producer and exits; the result is read
+    /// from its manifest. Ends with BeginStandaloneLaunch() and EndStandaloneLaunch().
+    /// @return false, with the reason in GetStatus(), when a request is active or none can start.
+    [[nodiscard]] bool CaptureStandalone();
+    /// The standalone Play job started; the capture now waits for the player's manifest.
+    void BeginStandaloneLaunch();
+    /// @brief The standalone Play job ended, or its launch was refused.
+    /// @param refusal Why Play did not start; empty when the job ran and ended.
+    void EndStandaloneLaunch(const QString& refusal);
     /// The hosted capture client; for tests and diagnostics.
     [[nodiscard]] const HostedCaptureClient& GetHostedClient() const noexcept;
 
@@ -167,6 +185,10 @@ Q_SIGNALS:
     void Changed();
     /// Whether Play starts games with Metal's capture layer changed.
     void HostedCaptureLayerChanged(bool isEnabled);
+    /// Play the World in its own window with a capture request into `directory`.
+    void StandaloneCaptureRequested(const QString& directory);
+    /// Stop the standalone Play job of an active standalone capture.
+    void StandaloneCaptureCancelRequested();
 
 private:
     [[nodiscard]] GraphicsCaptureTargetOption describeViewport() const;
@@ -174,6 +196,8 @@ private:
     [[nodiscard]] GraphicsCaptureTargetOption describeDeviceTarget(graphics::rhi::GraphicsCaptureTargetRole role) const;
     [[nodiscard]] GraphicsCaptureTargetOption describeHosted() const;
     [[nodiscard]] bool captureHosted();
+    /// Finish a standalone capture from its manifest; false while none is published.
+    [[nodiscard]] bool finishStandaloneFromManifest();
     void updateHosted();
     void finishHosted();
     [[nodiscard]] static QString describeHostedError(graphics::rhi::GraphicsCaptureError error,
@@ -193,6 +217,18 @@ private:
     bool mIsHostedRequest = false;
     /// Ends a hosted request whose game never reports a terminal state.
     QTimer mHostedDeadline;
+    /// The active or last request is a standalone launch.
+    bool mIsStandaloneRequest = false;
+    /// The standalone Play job started and has not ended.
+    bool mIsStandaloneLaunched = false;
+    /// Cancel stopped the standalone Play job; its end is a cancellation.
+    bool mIsStandaloneCancelRequested = false;
+    bool mIsStandaloneAvailable = false;
+    QString mStandaloneReason;
+    /// Looks for the standalone player's manifest while its Play job runs.
+    QTimer mStandaloneWatch;
+    /// Ends a standalone request whose Play job never starts.
+    QTimer mStandaloneStart;
     QString mWorld;
     QString mProjectRoot;
     QString mBusyReason;
