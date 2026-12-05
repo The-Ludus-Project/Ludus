@@ -79,6 +79,7 @@ static const uint FRAUNHOFER_CONNECTION_FLAG = LUDUS_REFERENCE_FRAUNHOFER_CONNEC
 static const uint UTD_MULTIPLE_EDGE_CONNECTION_FLAG = LUDUS_REFERENCE_UTD_MULTIPLE_EDGE_CONNECTION_FLAG;
 static const uint VISIBLE_SPECTRUM_FLAG = LUDUS_REFERENCE_VISIBLE_SPECTRUM_FLAG;
 static const uint BIDIRECTIONAL_FLAG = LUDUS_REFERENCE_BIDIRECTIONAL_FLAG;
+static const uint WAVE_LIGHT_SAMPLING_FLAG = LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG;
 static const uint LINEAR_FILTER_FLAG = 1;
 static const uint REPEAT_U_FLAG = 2;
 static const uint REPEAT_V_FLAG = 4;
@@ -1531,12 +1532,87 @@ MakeLightProposal(ReferenceLightChoice choice, ReferenceIncidentLight incident, 
         choice.Kind == ReferenceLightChoiceKind::Triangle ? GetEmitterTriangle(choice.Index) : NO_TRIANGLE;
     return result;
 }
-[noinline] LightProposal SampleLight(uint pixel, uint sample, uint depth, float3 positionWorld)
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+// ReferenceOpticalLightSampling::WaveTerms (SampleWaveLightPoint in reference_path.cpp, which owns the attribution and
+// declared proposal): redraw emitter `emitter`'s classical point `classical` by wave-aware rejection over the
+// single-edge UTD terms of the straight connection from the triangle's centroid to positionWorld. outDensityRatio is
+// the drawn point's density relative to the classical one; a model without rejection keeps the classical point and
+// ratio one.
+ReferenceIncidentLight SampleWaveLightPoint(uint pixel,
+                                            uint sample,
+                                            uint depth,
+                                            uint emitter,
+                                            float3 positionWorld,
+                                            float wavelengthWorld,
+                                            ReferenceIncidentLight classical,
+                                            out float outDensityRatio)
+{
+    outDensityRatio = 1;
+    uint triangle = GetEmitterTriangle(emitter);
+    WaveSamplingModel model = MakeWaveLightSamplingModel((SceneContext)0,
+                                                         TriangleValue(triangle, 0).xyz,
+                                                         TriangleValue(triangle, 1).xyz,
+                                                         TriangleValue(triangle, 2).xyz,
+                                                         positionWorld,
+                                                         wavelengthWorld);
+    if (IsWaveSamplingRejecting(model) == false)
+        return classical;
+    uint first = LUDUS_REFERENCE_WAVE_SAMPLING_FIRST_DIMENSION + LUDUS_WAVE_SAMPLING_DIMENSIONS * depth;
+    float2 barycentric = SampleTriangleBarycentric(
+        RandomValue(pixel, sample, GetBounceDimension(depth, LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT)),
+        RandomValue(pixel, sample, GetBounceDimension(depth, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT)));
+    // Trial 0 tests the classical point; trial k draws its point from first + 3k - 2 and first + 3k - 1 and tests it
+    // with first + 3k (LUDUS_WAVE_SAMPLING_TRIAL_DIMENSIONS). The last trial is taken without a test.
+    bool isAccepted = false;
+    for (uint trial = 0; trial < LUDUS_WAVE_SAMPLING_TRIALS; ++trial)
+    {
+        if (isAccepted == false)
+        {
+            uint test = first + LUDUS_WAVE_SAMPLING_TRIAL_DIMENSIONS * trial;
+            if (trial > 0)
+                barycentric = SampleTriangleBarycentric(RandomValue(pixel, sample, test - 2),
+                                                        RandomValue(pixel, sample, test - 1));
+            isAccepted = trial + 1 == LUDUS_WAVE_SAMPLING_TRIALS ||
+                         RandomValue(pixel, sample, test) < EvaluateWaveSamplingAcceptance(model, barycentric);
+        }
+    }
+    outDensityRatio = EvaluateWaveSamplingDensityRatio(model, barycentric);
+    return EvaluateTriangleIncidentLight(emitter, barycentric, positionWorld);
+}
+#endif
+// The wavelength of next-event estimation's wave-aware light point at `depth`, or zero for the classical point: only
+// ReferenceOpticalLightSampling::WaveTerms samples it, and only where no light-vertex connection competes.
+float GetWaveLightSamplingWavelengthWorld(PathSample path, uint depth, bool isPreviousSpecular)
+{
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+    if (HasOpticalConnections() == true && (Sampling.z & WAVE_LIGHT_SAMPLING_FLAG) != 0 &&
+        ((Sampling.z & BIDIRECTIONAL_FLAG) == 0 || depth == 0 || isPreviousSpecular == true))
+        return GetOpticalWavelengthWorld(path);
+#endif
+    return 0;
+}
+[noinline] LightProposal
+SampleLight(uint pixel, uint sample, uint depth, float3 positionWorld, float waveWavelengthWorld)
 {
     uint lightCount = GetLightCount();
     ReferenceLightChoice choice = SelectReferenceLight(pixel, sample, depth, lightCount);
     ReferenceIncidentLight incident = SampleReferenceIncidentLight(pixel, sample, depth, choice, positionWorld);
-    return MakeLightProposal(choice, incident, positionWorld, lightCount);
+    float densityRatio = 1;
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+    if (waveWavelengthWorld > 0 && choice.Kind == ReferenceLightChoiceKind::Triangle &&
+        EvaluateSampledLightProbability(choice, incident, positionWorld, lightCount) > 0)
+        incident = SampleWaveLightPoint(pixel,
+                                        sample,
+                                        depth,
+                                        choice.Index,
+                                        positionWorld,
+                                        waveWavelengthWorld,
+                                        incident,
+                                        densityRatio);
+#endif
+    LightProposal proposal = MakeLightProposal(choice, incident, positionWorld, lightCount);
+    proposal.Pdf *= densityRatio;
+    return proposal;
 }
 // First coherence dimension of `slot` at `depth` (LUDUS_REFERENCE_COHERENCE_* in renderer_reference_layout.h).
 uint GetCoherenceDimension(uint depth, uint slot)
@@ -3074,7 +3150,11 @@ PathSample TracePath(uint pixel, uint sample)
         // A delta lobe is zero in every light proposal's direction, so specular vertices skip next-event estimation.
         LightProposal proposal = (LightProposal)0;
         if (isSpecular == false)
-            proposal = SampleLight(pixel, sample, depth, positionWorld);
+            proposal = SampleLight(pixel,
+                                   sample,
+                                   depth,
+                                   positionWorld,
+                                   GetWaveLightSamplingWavelengthWorld(path, depth, isPreviousSpecular));
         // The shadow segment is traced after the continuation advances depth.
         uint proposalCoherenceDimension = GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT);
         if (isfinite(proposal.Pdf) == false || proposal.Pdf < 0 || IsValidContribution(proposal.Radiance) == false)

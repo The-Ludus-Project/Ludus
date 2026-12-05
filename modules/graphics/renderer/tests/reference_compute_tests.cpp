@@ -668,6 +668,7 @@ struct ReferenceRawAovCase final
     rr::ReferenceOpticalConnection OpticalConnection = rr::ReferenceOpticalConnection::AngularSpectrum;
     rr::ReferenceOpticalSpectrum OpticalSpectrum = rr::ReferenceOpticalSpectrum::Monochromatic;
     rr::ReferenceOpticalPathSampling OpticalPathSampling = rr::ReferenceOpticalPathSampling::CameraSubpaths;
+    rr::ReferenceOpticalLightSampling OpticalLightSampling = rr::ReferenceOpticalLightSampling::Classical;
     bool IsFarConventional = false;
     rr::ReferenceLightSampling LightSampling = rr::ReferenceLightSampling::UniformArea;
     bool HasSecondDirectionalLight = false;
@@ -876,6 +877,7 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
     capture.OpticalConnection = test.OpticalConnection;
     capture.OpticalSpectrum = test.OpticalSpectrum;
     capture.OpticalPathSampling = test.OpticalPathSampling;
+    capture.OpticalLightSampling = test.OpticalLightSampling;
     capture.RouletteDepth = test.RouletteDepth;
     capture.Seed = test.Seed;
     capture.LightSampling = test.LightSampling;
@@ -1235,6 +1237,70 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: Fraunhofer edge diffractio
         .HasEnvironmentMap = false,
         .OpticalWavelengthWorld = 0.001F,
         .OpticalConnection = rr::ReferenceOpticalConnection::FraunhoferEdgeDiffraction,
+        .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: wave-aware light sampling with angular-spectrum connections",
+          "[renderer][gpu][reference-compute][wave-sampling]")
+{
+    // ReferenceOpticalLightSampling::WaveTerms draws the emissive triangle's light points from the single-edge UTD
+    // terms of each receiver's light segment; the angular-spectrum lattice evaluates the connection.
+    CheckReferenceRawAovs(
+    {
+        .Name = "wave-aware light sampling with angular-spectrum connections",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2280,
+        .LightCount = 4,
+        .HasEnvironmentMap = false,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalLightSampling = rr::ReferenceOpticalLightSampling::WaveTerms,
+        .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: wave-aware light sampling with Fraunhofer connections",
+          "[renderer][gpu][reference-compute][wave-sampling][wave-fraunhofer]")
+{
+    CheckReferenceRawAovs(
+    {
+        .Name = "wave-aware light sampling with Fraunhofer connections",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2281,
+        .LightCount = 4,
+        .HasEnvironmentMap = false,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalConnection = rr::ReferenceOpticalConnection::FraunhoferEdgeDiffraction,
+        .OpticalLightSampling = rr::ReferenceOpticalLightSampling::WaveTerms,
+        .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: bidirectional wave-aware light sampling with multiple-edge UTD",
+          "[renderer][gpu][reference-compute][wave-sampling][wave-bidirectional][wave-utd-multiple]")
+{
+    // Next-event estimation after the camera or glass draws wave-aware light points; after a rough vertex it keeps the
+    // classical point that the light-vertex weights expect.
+    CheckReferenceRawAovs(
+    {
+        .Name = "bidirectional wave-aware light sampling with multiple-edge UTD",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2282,
+        .LightCount = 4,
+        .HasEnvironmentMap = false,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalConnection = rr::ReferenceOpticalConnection::UtdMultipleEdgeDiffraction,
+        .OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional,
+        .OpticalLightSampling = rr::ReferenceOpticalLightSampling::WaveTerms,
         .IsFarConventional = false,
         .HasBoundaryOutlier = true,
     });
@@ -3962,16 +4028,23 @@ struct CaptureExtent final
     uint32 Columns = 0;
     uint32 Rows = 0;
 };
+/// The AOV that a paired comparison reads.
+enum class PairedAov : uint8
+{
+    Direct,
+    Indirect,
+};
 PairedStatistics ComputePairedIndirectStatistics(const Array<rr::ReferencePixel>& reference,
                                                  const Array<rr::ReferencePixel>& candidate,
-                                                 CaptureExtent extent)
+                                                 CaptureExtent extent,
+                                                 PairedAov aov = PairedAov::Indirect)
 {
     const uint32 columns = extent.Columns;
     const uint32 rows = extent.Rows;
     // The channel sum: a white scene's channels follow one path, and the sum keeps every channel's bias visible.
-    const auto getIndirect = [](const rr::ReferencePixel& pixel) {
-        return static_cast<float64>(pixel.Indirect.X) + static_cast<float64>(pixel.Indirect.Y) +
-               static_cast<float64>(pixel.Indirect.Z);
+    const auto getIndirect = [aov](const rr::ReferencePixel& pixel) {
+        const math::Vector3 value = aov == PairedAov::Direct ? pixel.Direct : pixel.Indirect;
+        return static_cast<float64>(value.X) + static_cast<float64>(value.Y) + static_cast<float64>(value.Z);
     };
     PairedStatistics result;
     SampleSums image;
@@ -4161,6 +4234,241 @@ TEST_CASE("Bidirectional light-vertex connections estimate the camera-only integ
     CHECK(comparison.MaximumRadiance <= 2e-3F);
     CHECK(math::Sqrt(comparison.SquaredRadiance) <= 1e-3F);
     static_cast<void>(checkAgreement(gpu, GPU_ROWS, "GPU compute"));
+}
+
+TEST_CASE("Wave-aware light sampling estimates the classical integral through a double slit",
+          "[renderer][gpu][reference-compute][wave-sampling][wave-utd]")
+{
+    // The integral of render-graph-authoring.md, "Wave-aware light sampling": a 4 cm two-sided area light shines
+    // through two 4 cm slits 20 cm apart (tests/scenes/diffraction/double-slit.luscene.json at the same design
+    // wavelength) onto a white wall seen by an orthographic camera. Every wall pixel's direct light is next-event
+    // estimation's UTD connection through the slits, whose single-edge terms interfere across the extended light.
+    // Classical and wave-aware light points estimate one declared integral: the paired differences of their direct
+    // light have zero mean, within four standard errors in every column and over the image, on the CPU oracle and on
+    // the GPU, and the GPU follows the oracle's wave-aware samples. Repeated captures with independent seeds then
+    // report the variance of each estimator's pixels and the time it took.
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session gpu;
+    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    if (enabled == S::Unsupported)
+    {
+        SKIP("Compute storage is unavailable on this device");
+    }
+    REQUIRE(enabled == S::Ready);
+    Session cpu;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
+    namespace format = ludus::content::scene_format;
+    constexpr float32 HALF_EXTENT_WORLD = 2;
+    constexpr float32 SLIT_CENTRE_WORLD = 0.1F;
+    constexpr float32 SLIT_HALF_WIDTH_WORLD = 0.02F;
+    constexpr float32 WALL_DEPTH_WORLD = 1;
+    constexpr float32 WHITE_ALBEDO = 0.8F;
+    constexpr float32 LIGHT_DEPTH_WORLD = -0.2F;
+    constexpr float32 LIGHT_HALF_EXTENT_WORLD = 0.02F;
+    constexpr float32 LIGHT_RADIANCE = 2000;
+    constexpr usize SCREEN_QUADS = 3;
+    constexpr usize QUAD_COUNT = SCREEN_QUADS + 2;
+    StaticArray<QuadItem, QUAD_COUNT> quads{};
+    quads[0].CornersWorld = {{{-HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {-HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD}}};
+    quads[0].Model = format::MaterialModel::Diffuse;
+    quads[0].BaseColor = {WHITE_ALBEDO, WHITE_ALBEDO, WHITE_ALBEDO};
+    // A black screen at z = 0 with vertical slits at x = +-SLIT_CENTRE_WORLD: the two outer parts and the bar between.
+    constexpr StaticArray<float32, SCREEN_QUADS> SCREEN_LEFT_WORLD{
+        -HALF_EXTENT_WORLD,
+        -SLIT_CENTRE_WORLD + SLIT_HALF_WIDTH_WORLD,
+        SLIT_CENTRE_WORLD + SLIT_HALF_WIDTH_WORLD,
+    };
+    constexpr StaticArray<float32, SCREEN_QUADS> SCREEN_RIGHT_WORLD{
+        -SLIT_CENTRE_WORLD - SLIT_HALF_WIDTH_WORLD,
+        SLIT_CENTRE_WORLD - SLIT_HALF_WIDTH_WORLD,
+        HALF_EXTENT_WORLD,
+    };
+    for (usize part = 0; part < SCREEN_QUADS; ++part)
+    {
+        QuadItem& screen = quads[1 + part];
+        screen.CornersWorld = {{{SCREEN_LEFT_WORLD[part], -HALF_EXTENT_WORLD, 0},
+                                {SCREEN_LEFT_WORLD[part], HALF_EXTENT_WORLD, 0},
+                                {SCREEN_RIGHT_WORLD[part], HALF_EXTENT_WORLD, 0},
+                                {SCREEN_RIGHT_WORLD[part], -HALF_EXTENT_WORLD, 0}}};
+        screen.Model = format::MaterialModel::Diffuse;
+        screen.BaseColor = {};
+    }
+    QuadItem& light = quads[QUAD_COUNT - 1];
+    light.CornersWorld = {{{-LIGHT_HALF_EXTENT_WORLD, -LIGHT_HALF_EXTENT_WORLD, LIGHT_DEPTH_WORLD},
+                           {-LIGHT_HALF_EXTENT_WORLD, LIGHT_HALF_EXTENT_WORLD, LIGHT_DEPTH_WORLD},
+                           {LIGHT_HALF_EXTENT_WORLD, LIGHT_HALF_EXTENT_WORLD, LIGHT_DEPTH_WORLD},
+                           {LIGHT_HALF_EXTENT_WORLD, -LIGHT_HALF_EXTENT_WORLD, LIGHT_DEPTH_WORLD}}};
+    light.Model = format::MaterialModel::Diffuse;
+    light.BaseColor = {};
+    light.Emission = {LIGHT_RADIANCE, LIGHT_RADIANCE, LIGHT_RADIANCE};
+    REQUIRE(cpu.Renderer.Release(cpu.Snapshot) == S::Ready);
+    REQUIRE(gpu.Renderer.Release(gpu.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(cpu.Renderer, cpu.Program, quads.GetData(), QUAD_COUNT, cpu.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(gpu.Renderer, gpu.Program, quads.GetData(), QUAD_COUNT, gpu.Snapshot) == S::Ready);
+    rr::ReferenceCaptureDescription capture;
+    constexpr uint32 COLUMNS = 16;
+    constexpr uint32 CPU_ROWS = 8;
+    constexpr uint32 GPU_ROWS = 64;
+    constexpr uint32 SAMPLES = 256;
+    capture.Width = COLUMNS;
+    capture.Height = CPU_ROWS;
+    capture.TargetSamples = SAMPLES;
+    // One rough vertex, the wall: its direct light is the whole estimate.
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 1;
+    capture.Seed = 2280;
+    capture.Environment = {};
+    constexpr float32 CAMERA_DEPTH_WORLD = 0.3F;
+    // The wall across both slits' images and the first diffracted fringes beyond them.
+    constexpr float32 HALF_WIDTH_WORLD = 0.8F;
+    constexpr float32 HALF_HEIGHT_WORLD = 0.0625F;
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[0].X = 1 / HALF_WIDTH_WORLD;
+    capture.WorldToClip.Columns[1].Y = 1 / HALF_HEIGHT_WORLD;
+    capture.WorldToClip.Columns[3].Z = -CAMERA_DEPTH_WORLD;
+    capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
+    // The double slit's design wavelength, as in tests/scenes/diffraction.
+    constexpr float32 OPTICAL_WAVELENGTH_WORLD = 0.005F;
+    capture.OpticalWavelengthWorld = OPTICAL_WAVELENGTH_WORLD;
+    capture.OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction;
+    rr::ReferenceCaptureDescription wave = capture;
+    wave.OpticalLightSampling = rr::ReferenceOpticalLightSampling::WaveTerms;
+    constexpr float64 STANDARD_ERRORS = 4;
+    const auto checkAgreement = [&](Session& inoutSession, uint32 rows, const char* name) {
+        CAPTURE(name, rows);
+        rr::ReferenceCaptureDescription classicalDescription = capture;
+        rr::ReferenceCaptureDescription waveDescription = wave;
+        classicalDescription.Height = rows;
+        waveDescription.Height = rows;
+        Array<rr::ReferencePixel> classicalPixels;
+        Array<rr::ReferencePixel> wavePixels;
+        rr::ReferenceCaptureInfo classicalInfo;
+        rr::ReferenceCaptureInfo waveInfo;
+        Capture(inoutSession, classicalDescription, surface, classicalPixels, classicalInfo);
+        Capture(inoutSession, waveDescription, surface, wavePixels, waveInfo);
+        CHECK(classicalInfo.InvalidContributions == 0);
+        CHECK(waveInfo.InvalidContributions == 0);
+        usize differingDirect = 0;
+        for (usize pixel = 0; pixel < classicalPixels.GetSize(); ++pixel)
+        {
+            differingDirect += AreBitsEqual(classicalPixels[pixel].Direct, wavePixels[pixel].Direct) == true ? 0 : 1;
+        }
+        // The wave-aware proposal moved light points.
+        CHECK(differingDirect > 0);
+        const PairedStatistics statistics = ComputePairedIndirectStatistics(classicalPixels,
+                                                                            wavePixels,
+                                                                            { .Columns = COLUMNS, .Rows = rows },
+                                                                            PairedAov::Direct);
+        for (uint32 column = 0; column < COLUMNS; ++column)
+        {
+            INFO("column " << column << " difference " << statistics.ColumnDifferences[column] << " +- "
+                           << statistics.ColumnStandardErrors[column]);
+            CHECK(math::Abs(statistics.ColumnDifferences[column]) <=
+                  STANDARD_ERRORS * statistics.ColumnStandardErrors[column]);
+        }
+        INFO("image direct " << statistics.ImageMean << " difference " << statistics.ImageDifference << " +- "
+                             << statistics.ImageStandardError);
+        UNSCOPED_INFO(name << " wave-aware light sampling: image direct " << statistics.ImageMean << ", difference "
+                           << statistics.ImageDifference << " +- " << statistics.ImageStandardError);
+        CHECK(statistics.ImageMean > 0);
+        CHECK(math::Abs(statistics.ImageDifference) <= STANDARD_ERRORS * statistics.ImageStandardError);
+        return wavePixels;
+    };
+    const Array<rr::ReferencePixel> oracle = checkAgreement(cpu, CPU_ROWS, "CPU oracle");
+    // The GPU follows the CPU oracle's wave-aware samples and paths on the short capture.
+    Array<rr::ReferencePixel> compute;
+    rr::ReferenceCaptureInfo computeInfo;
+    rr::ReferenceCaptureDescription parity = wave;
+    parity.Height = CPU_ROWS;
+    Capture(gpu, parity, surface, compute, computeInfo);
+    const Comparison comparison = Compare(oracle, compute, parity.TargetSamples);
+    UNSCOPED_INFO("wave-aware light sampling parity: maximum " << comparison.MaximumRadiance << " root mean square "
+                                                               << math::Sqrt(comparison.SquaredRadiance));
+    CAPTURE(comparison.MaximumRadiance, math::Sqrt(comparison.SquaredRadiance));
+    CHECK(computeInfo.InvalidContributions == 0);
+    // The bidirectional slit's parity bounds, for an image of similar brightness.
+    constexpr float32 PARITY_MAXIMUM = 2e-3F;
+    constexpr float32 PARITY_ROOT_MEAN_SQUARE = 1e-3F;
+    CHECK(comparison.MaximumRadiance <= PARITY_MAXIMUM);
+    CHECK(math::Sqrt(comparison.SquaredRadiance) <= PARITY_ROOT_MEAN_SQUARE);
+    static_cast<void>(checkAgreement(gpu, GPU_ROWS, "GPU compute"));
+    // Variance and efficiency: the per-pixel variance of the direct light over independent seeds, averaged
+    // over the image, and the time per capture.
+    constexpr uint32 REPETITIONS = 8;
+    constexpr uint32 REPETITION_SAMPLES = 32;
+    const auto measure = [&](Session& inoutSession,
+                             uint32 rows,
+                             const rr::ReferenceCaptureDescription& description,
+                             float64& outVariance,
+                             float64& outSeconds) {
+        rr::ReferenceCaptureDescription repeated = description;
+        repeated.Height = rows;
+        repeated.TargetSamples = REPETITION_SAMPLES;
+        const usize pixels = usize{COLUMNS} * rows;
+        Array<float64> sums;
+        Array<float64> squares;
+        REQUIRE(sums.TryResize(pixels) == true);
+        REQUIRE(squares.TryResize(pixels) == true);
+        uint64 elapsedTicks = 0;
+        for (uint32 repetition = 0; repetition < REPETITIONS; ++repetition)
+        {
+            repeated.Seed = description.Seed + 1 + repetition;
+            Array<rr::ReferencePixel> repeatedPixels;
+            rr::ReferenceCaptureInfo info;
+            const uint64 startedTicks = time::NowTicks();
+            Capture(inoutSession, repeated, surface, repeatedPixels, info);
+            elapsedTicks += time::NowTicks() - startedTicks;
+            for (usize pixel = 0; pixel < pixels; ++pixel)
+            {
+                const math::Vector3 direct = repeatedPixels[pixel].Direct;
+                const float64 value =
+                    static_cast<float64>(direct.X) + static_cast<float64>(direct.Y) + static_cast<float64>(direct.Z);
+                sums[pixel] += value;
+                squares[pixel] += value * value;
+            }
+        }
+        float64 variance = 0;
+        for (usize pixel = 0; pixel < pixels; ++pixel)
+        {
+            const float64 mean = sums[pixel] / REPETITIONS;
+            variance += (squares[pixel] / REPETITIONS - mean * mean) * REPETITIONS / (REPETITIONS - 1);
+        }
+        outVariance = variance / static_cast<float64>(pixels);
+        outSeconds =
+            static_cast<float64>(elapsedTicks) / static_cast<float64>(time::NANOSECONDS_PER_SECOND) / REPETITIONS;
+    };
+    const auto report = [&](Session& inoutSession, uint32 rows, const char* name) {
+        float64 classicalVariance = 0;
+        float64 classicalSeconds = 0;
+        float64 waveVariance = 0;
+        float64 waveSeconds = 0;
+        measure(inoutSession, rows, capture, classicalVariance, classicalSeconds);
+        measure(inoutSession, rows, wave, waveVariance, waveSeconds);
+        UNSCOPED_INFO(name << ", double slit, " << REPETITION_SAMPLES << " samples per pixel: classical variance "
+                           << classicalVariance << " in " << classicalSeconds << " s, wave-aware variance "
+                           << waveVariance << " in " << waveSeconds << " s; variance ratio "
+                           << classicalVariance / waveVariance << ", efficiency ratio "
+                           << classicalVariance * classicalSeconds / (waveVariance * waveSeconds));
+        CHECK(waveVariance < classicalVariance);
+    };
+    report(cpu, CPU_ROWS, "CPU oracle");
+    report(gpu, GPU_ROWS, "GPU compute");
 }
 
 TEST_CASE("Distant light subpaths estimate the camera-only integral through a diffracting slit",

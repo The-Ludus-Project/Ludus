@@ -3,6 +3,7 @@
 
 #include "../../shaders/wave_connection_layout.h"
 #include "wave_connection.h"
+#include "wave_sampling.h"
 
 // Edge-diffraction connections of the wave-tracing profile: the shared connection driver and the Uniform Theory
 // of Diffraction (UTD) operator. See wave_edge_diffraction.cpp for the UTD field, attribution and limits, and
@@ -247,6 +248,17 @@ EvaluateWaveFreeSpaceField(math::Vector3d sourceWorld, math::Vector3d receiverWo
                                                                 float64 distanceWorld,
                                                                 float64 wavelengthWorld,
                                                                 WaveField& outField) noexcept;
+/// The single-edge UTD terms of the straight connection of EvaluateUtdConnectionToReceiver, for wave-aware light
+/// sampling (wave_sampling.h): its ballistic field at the receiver when the connection is clear, and each clear
+/// diffracted edge field at its diffraction point, the strongest WAVE_SAMPLING_TERMS of them. Fails as
+/// EvaluateUtdConnectionToReceiver does and then preserves outTerms.
+[[nodiscard]] rhi::RasterStatus CollectWaveSamplingTerms(const ReferenceSceneData& scene,
+                                                         math::Vector3d sourceWorld,
+                                                         math::Vector3d receiverWorld,
+                                                         math::Vector3d directionWorld,
+                                                         float64 distanceWorld,
+                                                         float64 wavelengthWorld,
+                                                         WaveSamplingTerms& outTerms) noexcept;
 /// UTD connection relayed through the chain's interface events: EvaluateWaveEdgeChain with the UTD edge operator.
 [[nodiscard]] rhi::RasterStatus EvaluateUtdChainConnection(const ReferenceSceneData& scene,
                                                            const WaveConnectionChain& chain,

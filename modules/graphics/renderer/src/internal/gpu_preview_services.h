@@ -106,7 +106,8 @@ bool AreCapturesEqual(const ReferenceCaptureDescription& left, const ReferenceCa
            left.MaterialProfile == right.MaterialProfile &&
            left.OpticalWavelengthWorld == right.OpticalWavelengthWorld &&
            left.OpticalConnection == right.OpticalConnection && left.OpticalSpectrum == right.OpticalSpectrum &&
-           left.OpticalPathSampling == right.OpticalPathSampling && left.MediumOrNull == right.MediumOrNull &&
+           left.OpticalPathSampling == right.OpticalPathSampling &&
+           left.OpticalLightSampling == right.OpticalLightSampling && left.MediumOrNull == right.MediumOrNull &&
            left.AtmosphereBackgroundOrNull == right.AtmosphereBackgroundOrNull &&
            left.ProbeRays.GetDataOrNull() == right.ProbeRays.GetDataOrNull() &&
            left.ProbeRays.GetSize() == right.ProbeRays.GetSize();

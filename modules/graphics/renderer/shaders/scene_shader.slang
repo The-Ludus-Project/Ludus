@@ -1007,6 +1007,35 @@ static const uint SCENE_INCIDENT_LIGHT_DIMENSION_COUNT = 3;
 static const uint INCIDENT_LIGHT_SECOND_DIMENSION_OFFSET = 1;
 static const uint INCIDENT_LIGHT_LAST_DIMENSION_OFFSET = SCENE_INCIDENT_LIGHT_DIMENSION_COUNT - 1;
 
+/// The mesh emitter `emitter`'s area proposal at the point `barycentric` of its triangle `triangle`, seen from
+/// positionWorld. No sample at a zero distance or a grazing direction.
+static IncidentLightSample
+EvaluateEmitterTriangleIncidentLight(float4 emitter, uint triangle, float2 barycentric, float3 positionWorld)
+{
+    IncidentLightSample result = (IncidentLightSample)0;
+    result.Measure = IncidentLightMeasure::SolidAngle;
+    result.ConditionalProbability = 1;
+    result.Barycentric = barycentric;
+    result.TriangleIndex = triangle;
+    result.PositionWorld = PositionWorld(triangle, result.Barycentric);
+    float3 offsetWorld = result.PositionWorld - positionWorld;
+    result.DistanceWorld = length(offsetWorld);
+    if (result.DistanceWorld <= 0)
+        return result;
+    result.DirectionWorld = offsetWorld / result.DistanceWorld;
+    float3 normalWorld = SceneValue(triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 8).xyz;
+    float cosine = abs(dot(normalWorld, -result.DirectionWorld));
+    if (cosine <= 0)
+        return result;
+    result.ConditionalProbability = ComputeMeshIncidentPdfSolidAngle(dot(offsetWorld, offsetWorld), emitter.z, cosine);
+    result.IncidentCoefficient =
+        Surface(triangle, 4).xyz * Texture(triangle, TexcoordUv(triangle, result.Barycentric), 2).xyz;
+    if (asuint(Surface(triangle, 5).w) == 0 && dot(normalWorld, -result.DirectionWorld) <= 0)
+        result.IncidentCoefficient = 0;
+    result.HasFiniteEndpoint = true;
+    result.HasSample = true;
+    return result;
+}
 static IncidentLightSample
 SampleIncidentLightAtCoordinates(SceneContext scene, LightInfo light, float3 positionWorld, float3 shapeSample)
 {
@@ -1029,25 +1058,10 @@ SampleIncidentLightAtCoordinates(SceneContext scene, LightInfo light, float3 pos
         if (triangle == SCENE_INVALID_INDEX)
             return result;
         float root = sqrt(shapeSample.y);
-        result.Barycentric = float2(root * (1 - shapeSample.z), root * shapeSample.z);
-        result.TriangleIndex = triangle;
-        result.PositionWorld = PositionWorld(triangle, result.Barycentric);
-        float3 offsetWorld = result.PositionWorld - positionWorld;
-        result.DistanceWorld = length(offsetWorld);
-        if (result.DistanceWorld <= 0)
-            return result;
-        result.DirectionWorld = offsetWorld / result.DistanceWorld;
-        float3 normalWorld = SceneValue(triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + 8).xyz;
-        float cosine = abs(dot(normalWorld, -result.DirectionWorld));
-        if (cosine <= 0)
-            return result;
-        result.ConditionalProbability =
-            ComputeMeshIncidentPdfSolidAngle(dot(offsetWorld, offsetWorld), emitter.z, cosine);
-        result.IncidentCoefficient =
-            Surface(triangle, 4).xyz * Texture(triangle, TexcoordUv(triangle, result.Barycentric), 2).xyz;
-        if (asuint(Surface(triangle, 5).w) == 0 && dot(normalWorld, -result.DirectionWorld) <= 0)
-            result.IncidentCoefficient = 0;
-        result.HasFiniteEndpoint = true;
+        return EvaluateEmitterTriangleIncidentLight(emitter,
+                                                    triangle,
+                                                    float2(root * (1 - shapeSample.z), root * shapeSample.z),
+                                                    positionWorld);
     }
     else if (light.Kind == SceneLightKind::Environment)
     {
@@ -1548,6 +1562,29 @@ IncidentLightSample SampleIncidentLight(SceneContext scene,
                                launch.Seed,
                                PixelRandomAddress(pixel, launch.SampleIndex, firstDimension),
                                inoutQueries);
+}
+/// The incident proposal that SampleIncidentLight returns for mesh light lightIndex when its shape draws land on the
+/// point `barycentric` (the weights of the second and third corners) of its triangle triangleIndex, seen from
+/// positionWorld in world metres: the direction, endpoint, emission and the area proposal's density per steradian,
+/// excluding the source PMF. An integrator that redraws the point within the triangle, such as wave-aware light
+/// sampling (wave_sampling.slang), multiplies ConditionalProbability by the redrawn point's density relative to the
+/// area-uniform one. No sample for a light that is not a mesh light, at a zero distance or a grazing direction.
+/// @pre triangleIndex is one of the light's triangles, as SampleIncidentLight's TriangleIndex is.
+IncidentLightSample EvaluateMeshIncidentLight(SceneContext scene,
+                                              uint lightIndex,
+                                              uint triangleIndex,
+                                              float2 barycentric,
+                                              float3 positionWorld)
+{
+    IncidentLightSample empty = (IncidentLightSample)0;
+    empty.TriangleIndex = SCENE_INVALID_INDEX;
+    LightInfo light = GetLightInfo(scene, lightIndex);
+    if (light.IsValid == false || light.Kind != SceneLightKind::Mesh || triangleIndex == SCENE_INVALID_INDEX)
+        return empty;
+    return EvaluateEmitterTriangleIncidentLight(GetEmitter(scene, light.EmitterIndex),
+                                                triangleIndex,
+                                                barycentric,
+                                                positionWorld);
 }
 static SceneLightSample SampleLightAtAddresses(SceneContext scene,
                                                float3 positionWorld,
@@ -2308,3 +2345,46 @@ bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 baryce
     return IsSurfaceCovered(scene, GetSurfaceHit(scene, triangleIndex, barycentric));
 }
 #include "wave_connection.slang"
+// Wave-aware light sampling (wave_sampling.slang; render-graph-authoring.md, "Wave-aware light sampling"): a graph
+// records a mesh light triangle's single-edge UTD terms through its own solver call on this connection, then builds the
+// triangle's model from them.
+/// The straight connection from the centroid of the mesh light triangle of `light` to `receiver`, whose recorded
+/// single-edge UTD terms model wave-aware light sampling's acceptance (CollectWaveSamplingTerms in
+/// wave_edge_diffraction.cpp). It charges no visibility query: it only records terms. Returns false, leaving outChain
+/// cleared, for a light without a mesh triangle or without a finite connection.
+bool TryMakeWaveSamplingConnection(SceneContext scene,
+                                   SurfaceHit receiver,
+                                   IncidentLightSample light,
+                                   out WaveConnectionChain outChain)
+{
+    outChain = (WaveConnectionChain)0;
+    if (light.HasSample == false || light.TriangleIndex == SCENE_INVALID_INDEX || light.ConditionalProbability <= 0)
+        return false;
+    float3 centroidWorld =
+        (PositionWorld(light.TriangleIndex, float2(0, 0)) + PositionWorld(light.TriangleIndex, float2(1, 0)) +
+         PositionWorld(light.TriangleIndex, float2(0, 1))) *
+        WAVE_SAMPLING_CENTROID_WEIGHT;
+    float3 towardWorld = NormalizeOrZero(centroidWorld - receiver.PositionWorld);
+    Ray shadow = SpawnSurfaceRay(receiver, towardWorld, 0);
+    float3 sourceWorld = OffsetPositionWorld(centroidWorld, light.TriangleIndex, -towardWorld);
+    float3 deltaWorld = shadow.OriginWorld - sourceWorld;
+    float distanceWorld = length(deltaWorld);
+    if (distanceWorld <= 0 || isfinite(distanceWorld) == false)
+        return false;
+    outChain = MakeStraightWaveConnection(sourceWorld, shadow.OriginWorld, deltaWorld / distanceWorld, distanceWorld);
+    return true;
+}
+/// The wave-aware light-sampling model (MakeWaveSamplingModel) of mesh triangle triangleIndex, with `terms` recorded on
+/// TryMakeWaveSamplingConnection's connection at the vacuum wavelength wavelengthWorld in metres. Its barycentric
+/// coordinates are those of IncidentLightSample.Barycentric.
+WaveSamplingModel
+MakeWaveTriangleSamplingModel(SceneContext scene, uint triangleIndex, WaveSamplingTerms terms, float wavelengthWorld)
+{
+    if (triangleIndex == SCENE_INVALID_INDEX)
+        return MakeClassicalWaveSamplingModel();
+    return MakeWaveSamplingModel(terms,
+                                 PositionWorld(triangleIndex, float2(0, 0)),
+                                 PositionWorld(triangleIndex, float2(1, 0)),
+                                 PositionWorld(triangleIndex, float2(0, 1)),
+                                 wavelengthWorld);
+}

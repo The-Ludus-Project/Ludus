@@ -27,6 +27,10 @@
 // optical connection that next-event estimation at that surface evaluates, so both strategies estimate the declared
 // integral, and the power heuristic combines them (render-graph-authoring.md, "Bidirectional optical connections" and
 // "Distant and environment emission").
+// WT_WAVE_SAMPLING 1 redraws next-event estimation's point on a mesh light by Steinberg and Pharr's wave-aware
+// rejection (Section 5.2.1; SampleWaveLightPoint in reference_path.cpp owns the attribution): before next-event
+// estimation, the connection from the light triangle's centroid records its single-edge UTD terms, whose interfering
+// sum is the acceptance rule (render-graph-authoring.md, "Wave-aware light sampling").
 static const float WAVE_METRES_PER_NANOMETRE = 0.000000001;
 static const float WAVE_MAXIMUM_TRACE_DISTANCE_WORLD = 2000000;
 static const uint WAVE_VERTEX_LIMIT = 8;
@@ -61,6 +65,10 @@ static const uint WAVE_COHERENCE_VERTEX_STRIDE = 6;
 static const uint WAVE_COHERENCE_NEXT_EVENT = 0;
 static const uint WAVE_COHERENCE_LIGHT_VERTEX = 2;
 static const uint WAVE_COHERENCE_RELAY = 4;
+/// WT_WAVE_SAMPLING 1: each vertex's wave-aware light point draws one block after every coherence dimension.
+static const uint WAVE_SAMPLING = 1;
+static const uint WAVE_SAMPLING_DIMENSION_FIRST =
+    WAVE_COHERENCE_DIMENSION_FIRST + WAVE_VERTEX_LIMIT * WAVE_COHERENCE_VERTEX_STRIDE;
 /// Shadow queries of a rough vertex with WT_BIDIRECTIONAL 1: next-event estimation, the light vertex's connection and
 /// its optical light segment. The last vertex draws no light vertex.
 static const uint WAVE_BIDIRECTIONAL_VISIBILITY_QUERIES_PER_VERTEX = 3;
@@ -122,21 +130,35 @@ void FailWaveConnection(inout RayQueryContext queries, WaveQuery status)
 /// The connection of WT_OPTICAL_CONNECTION's operator along `chain`. It calls the out-of-line operators directly with a
 /// constant operator: the shared EvaluateWaveChain dispatch, which takes the operator as an argument, adds about
 /// 0.17 MB of SPIR-V for each call site to the merged ray kernel (measured by cooking a spirv profile).
-WaveQuery
-EvaluateTemplateWaveChain(SceneContext scene, WaveConnectionChain chain, float wavelengthWorld, inout float2 inoutField)
+WaveQuery EvaluateTemplateWaveChain(SceneContext scene,
+                                    WaveConnectionChain chain,
+                                    float wavelengthWorld,
+                                    bool isRecordingTerms,
+                                    inout WaveSamplingTerms inoutTerms,
+                                    inout float2 inoutField)
 {
     WaveConnectionOperator connection = WaveConnectionOperator(WT_OPTICAL_CONNECTION);
-    if (connection == WaveConnectionOperator::UtdEdgeDiffraction)
+    // WT_WAVE_SAMPLING 1 records a light segment's single-edge UTD terms through the edge walk of every operator but
+    // the angular-spectrum lattice, which keeps its own solver and adds the edge walk only for the terms. Test the
+    // setting first: without it, the flag must be a constant, or the kernels keep the walk's recording paths (the
+    // lattice's edge walk, the Fraunhofer walk's UTD region).
+    bool isRecording = WT_WAVE_SAMPLING == WAVE_SAMPLING && isRecordingTerms == true;
+    if (connection == WaveConnectionOperator::UtdEdgeDiffraction ||
+        (connection == WaveConnectionOperator::AngularSpectrum && isRecording == true))
         return EvaluateWaveEdgeChain(scene,
                                      chain,
                                      wavelengthWorld,
                                      WaveConnectionOperator::UtdEdgeDiffraction,
+                                     isRecording,
+                                     inoutTerms,
                                      inoutField);
     if (connection == WaveConnectionOperator::FraunhoferEdgeDiffraction)
         return EvaluateWaveEdgeChain(scene,
                                      chain,
                                      wavelengthWorld,
                                      WaveConnectionOperator::FraunhoferEdgeDiffraction,
+                                     isRecording,
+                                     inoutTerms,
                                      inoutField);
     // Multiple-edge UTD with WT_BIDIRECTIONAL 1 fits because the manifest links one ray kernel per program
     // (scene_interface.kernel_linking PerProgram): merged, it exceeded the runtime package's 2 MiB artifact limit.
@@ -145,6 +167,8 @@ EvaluateTemplateWaveChain(SceneContext scene, WaveConnectionChain chain, float w
                                      chain,
                                      wavelengthWorld,
                                      WaveConnectionOperator::UtdMultipleEdgeDiffraction,
+                                     isRecording,
+                                     inoutTerms,
                                      inoutField);
     return EvaluateWaveChainConnection(scene, chain, wavelengthWorld, inoutField);
 }
@@ -610,6 +634,8 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
     // traces light vertices: the Geometric output estimates its integral by camera subpaths, which also keeps the
     // light-vertex code out of the ShadeGeometric kernel.
     bool isBidirectional = WT_BIDIRECTIONAL == WAVE_BIDIRECTIONAL && output == WaveSurfaceOutput::Optical;
+    // Only the optical output redraws its light point; the others keep the classical proposal.
+    bool isWaveSampling = WT_WAVE_SAMPLING == WAVE_SAMPLING && output == WaveSurfaceOutput::Optical;
     if (isBidirectional == true &&
         WAVE_BIDIRECTIONAL_VISIBILITY_QUERIES_PER_VERTEX * WT_PATH_VERTICES - WAVE_LIGHT_VERTEX_QUERIES >
             queries.MaximumVisibilityQueries)
@@ -630,6 +656,8 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
     float previousPdf = 0;
     uint connectionStageCount =
         isBidirectional == true ? WAVE_BIDIRECTIONAL_CONNECTION_STAGES : WAVE_CAMERA_CONNECTION_STAGES;
+    // WT_WAVE_SAMPLING 1 records the wave-aware model's terms in a stage before next-event estimation.
+    uint modelStageCount = isWaveSampling == true ? 1 : 0;
     for (uint depth = 0; depth < WT_PATH_VERTICES; ++depth)
     {
         float3 viewWorld = -ray.DirectionWorld;
@@ -648,11 +676,20 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
             dot(hit.GeometricNormalWorld, viewWorld) < 0 ? -hit.GeometricNormalWorld : hit.GeometricNormalWorld;
         uint dimension = SHADE_RANDOM_DIMENSION_FIRST + depth * WAVE_RANDOM_VERTEX_STRIDE;
         bool shouldEndPath = false;
+        // The model stage's light sample, which next-event estimation then uses, and its wave-aware model. The model
+        // samples only where no light-vertex strategy competes with next-event estimation, so its weights stay exact.
+        SceneLightSample waveLight = (SceneLightSample)0;
+        WaveSamplingModel waveModel = MakeClassicalWaveSamplingModel();
+        bool shouldSampleWaveLight =
+            isWaveSampling == true && isDielectric == false && (isBidirectional == false || hasRoughPrevious == false);
         // Keep one solver call site: separate branches can duplicate the complete solver and its live workspace
         // in native kernels. Preserve next-event, light-vertex and continuation order, including sample addresses
         // and query charging. Do not unroll these stages back into separate solver calls.
-        [loop] for (uint phase = 0; phase < connectionStageCount; ++phase)
+        [loop] for (uint stage = 0; stage < modelStageCount + connectionStageCount; ++stage)
         {
+            // Test isWaveSampling first, so that the stage folds away without WT_WAVE_SAMPLING 1.
+            bool isModelStage = isWaveSampling == true && stage == 0;
+            uint phase = isModelStage == true ? 0 : stage - modelStageCount;
             bool shouldAccumulate = false;
             bool shouldEvaluateConnection = false;
             WaveConnectionChain chain = (WaveConnectionChain)0;
@@ -661,19 +698,50 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
             float probability = 1;
             float cosine = 0;
             float transmission = 0;
-            if (phase == 0)
+            if (isModelStage == true)
             {
-                SceneLightSample sample = SampleLight(scene,
-                                                      hit,
-                                                      launch,
-                                                      dimension,
-                                                      dimension + WAVE_LIGHT_SHAPE_FIRST,
-                                                      LightSelectionPolicy::Uniform,
-                                                      queries);
+                waveLight = SampleLight(scene,
+                                        hit,
+                                        launch,
+                                        dimension,
+                                        dimension + WAVE_LIGHT_SHAPE_FIRST,
+                                        LightSelectionPolicy::Uniform,
+                                        queries);
+                if (shouldSampleWaveLight == true && waveLight.Selection.HasSample == true)
+                    shouldEvaluateConnection = TryMakeWaveSamplingConnection(scene, hit, waveLight.Incident, chain);
+            }
+            else if (phase == 0)
+            {
+                SceneLightSample sample = waveLight;
+                if (isWaveSampling == false)
+                    sample = SampleLight(scene,
+                                         hit,
+                                         launch,
+                                         dimension,
+                                         dimension + WAVE_LIGHT_SHAPE_FIRST,
+                                         LightSelectionPolicy::Uniform,
+                                         queries);
+                float densityRatio = 1;
+                if (isWaveSampling == true && IsWaveSamplingRejecting(waveModel) == true)
+                {
+                    // Redraw the point within the selected triangle (wave_sampling.slang); its density is the
+                    // classical one times the ratio.
+                    float draws[WAVE_SAMPLING_DIMENSIONS];
+                    uint first = WAVE_SAMPLING_DIMENSION_FIRST + depth * WAVE_SAMPLING_DIMENSIONS;
+                    for (uint index = 0; index < WAVE_SAMPLING_DIMENSIONS; ++index)
+                        draws[index] = SampleUniformFloat01(launch, first + index);
+                    float2 barycentric = SampleWaveSamplingBarycentric(waveModel, sample.Incident.Barycentric, draws);
+                    densityRatio = EvaluateWaveSamplingDensityRatio(waveModel, barycentric);
+                    sample.Incident = EvaluateMeshIncidentLight(scene,
+                                                                sample.Selection.LightIndex,
+                                                                sample.Incident.TriangleIndex,
+                                                                barycentric,
+                                                                hit.PositionWorld);
+                }
                 if (sample.Selection.HasSample == true)
                 {
                     light = sample.Incident;
-                    probability = sample.Selection.SelectionPmf * light.ConditionalProbability;
+                    probability = sample.Selection.SelectionPmf * light.ConditionalProbability * densityRatio;
                     cosine = dot(shadingNormalWorld, light.DirectionWorld);
                     if (isDielectric == false && light.HasSample == true && probability > 0 && cosine > 0 &&
                         dot(geometricNormalWorld, light.DirectionWorld) > 0 &&
@@ -808,8 +876,19 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
             if (shouldEvaluateConnection == true)
             {
                 float2 field = float2(0);
-                WaveQuery status = EvaluateTemplateWaveChain(scene, chain, wavelengthWorld, field);
-                if (status != WaveQuery::Ready)
+                WaveSamplingTerms terms = BeginWaveSamplingTerms();
+                WaveQuery status = EvaluateTemplateWaveChain(scene, chain, wavelengthWorld, isModelStage, terms, field);
+                // The model stage keeps the classical proposal when its terms fail; next-event estimation then
+                // reports its own connection.
+                if (isModelStage == true)
+                {
+                    if (status == WaveQuery::Ready)
+                        waveModel = MakeWaveTriangleSamplingModel(scene,
+                                                                  waveLight.Incident.TriangleIndex,
+                                                                  terms,
+                                                                  wavelengthWorld);
+                }
+                else if (status != WaveQuery::Ready)
                     FailWaveConnection(queries, status);
                 else
                     transmission = dot(field, field);

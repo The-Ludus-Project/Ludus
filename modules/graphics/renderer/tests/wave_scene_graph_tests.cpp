@@ -74,6 +74,10 @@ enum class WaveConnection : uint8
     GeometricRgbComparison,
     /// The fixed-wavelength optical control of the Wave Tracing template.
     SingleWavelengthComparison,
+    /// The same template cooked with WT_OPTICAL_CONNECTION 1 at a 1 mm optical wavelength.
+    UtdSlit,
+    /// UtdSlit with WT_WAVE_SAMPLING 1.
+    UtdSlitWaveSampling,
 };
 void LoadPackage(WaveConnection connection, renderer::RenderGraphPackage& outPackage)
 {
@@ -104,6 +108,16 @@ void LoadPackage(WaveConnection connection, renderer::RenderGraphPackage& outPac
     {
         directoryPath = LUDUS_WAVE_SCENE_BIDIRECTIONAL_TEMPLATE_DIRECTORY;
         packageName = "wave_scene_bidirectional_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::UtdSlit)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_UTD_SLIT_TEMPLATE_DIRECTORY;
+        packageName = "wave_scene_utd_slit_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::UtdSlitWaveSampling)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_UTD_SLIT_WAVE_SAMPLING_TEMPLATE_DIRECTORY;
+        packageName = "wave_scene_utd_slit_wave_sampling_graph.lurgrt";
     }
     else if (connection == WaveConnection::GeometricRgbComparison)
     {
@@ -1358,6 +1372,209 @@ TEST_CASE("Scene wave graph's distant light subpaths estimate the camera-subpath
     const CornerLight light = GENERATE(CornerLight::Directional, CornerLight::Environment);
     CAPTURE(static_cast<uint32>(light));
     CheckCornerAgreement(light);
+}
+
+namespace
+{
+/// Capture the optical export at `extent` x `extent` pixels of one point of a white wall that a small two-sided lamp
+/// lights through a double slit in a black screen: the reference capture's double slit (reference_compute_tests.cpp,
+/// "Wave-aware light sampling estimates the classical integral through a double slit") at a fifth of its size, for the
+/// slit variants' 1 mm optical wavelength. Every pixel sees the wall at x = wallPointWorld, so pixels are independent
+/// samples of one integral. The lamp is nearer the screen than the reference's, at its required clearance.
+void CaptureDoubleSlit(const WaveDevice& device,
+                       float32 wallPointWorld,
+                       uint32 extent,
+                       uint32 samples,
+                       Array<math::Vector3>& outPixels)
+{
+    // The camera looks down from its near plane at z = 1.15 onto the wall at z = 1, between it and the screen at
+    // z = 1.2; the lamp hangs behind the screen at z = 1.26, more than 32 of the longest path wavelength (1.42 mm at
+    // 780 nm) from it, as optical connections require.
+    constexpr usize SCREEN_QUADS = 3;
+    constexpr usize SLIT_TABLE_COUNT = SCREEN_QUADS + 2;
+    constexpr float32 HALF_EXTENT_WORLD = 0.4F;
+    constexpr float32 WALL_DEPTH_WORLD = 1;
+    constexpr float32 SCREEN_DEPTH_WORLD = 1.2F;
+    constexpr float32 SLIT_CENTRE_WORLD = 0.02F;
+    constexpr float32 SLIT_HALF_WIDTH_WORLD = 0.004F;
+    constexpr float32 LAMP_DEPTH_WORLD = 1.26F;
+    constexpr float32 LAMP_HALF_EXTENT_WORLD = 0.004F;
+    constexpr float32 LAMP_RADIANCE = 2000;
+    constexpr float32 WHITE_ALBEDO = 0.8F;
+    constexpr float32 NEAR_PLANE_Z_WORLD = 1.15F;
+    constexpr float32 FAR_PLANE_Z_WORLD = 0.95F;
+    constexpr float32 WORLD_TO_CLIP_DEPTH_SCALE = 1 / (FAR_PLANE_Z_WORLD - NEAR_PLANE_Z_WORLD);
+    constexpr float32 WORLD_TO_CLIP_SCALE = 10000;
+    const StaticArray<math::Vector3, QUAD_VERTICES> wallWorld{
+        {{-HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+         {HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+         {-HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+         {HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD}}};
+    // The two outer parts of the screen and the bar between the slits at x = +-SLIT_CENTRE_WORLD.
+    constexpr StaticArray<float32, SCREEN_QUADS> SCREEN_LEFT_WORLD{
+        -HALF_EXTENT_WORLD,
+        -SLIT_CENTRE_WORLD + SLIT_HALF_WIDTH_WORLD,
+        SLIT_CENTRE_WORLD + SLIT_HALF_WIDTH_WORLD,
+    };
+    constexpr StaticArray<float32, SCREEN_QUADS> SCREEN_RIGHT_WORLD{
+        -SLIT_CENTRE_WORLD - SLIT_HALF_WIDTH_WORLD,
+        SLIT_CENTRE_WORLD - SLIT_HALF_WIDTH_WORLD,
+        HALF_EXTENT_WORLD,
+    };
+    StaticArray<StaticArray<math::Vector3, QUAD_VERTICES>, SCREEN_QUADS> screenWorld;
+    for (usize part = 0; part < SCREEN_QUADS; ++part)
+    {
+        screenWorld[part] = {{{SCREEN_LEFT_WORLD[part], -HALF_EXTENT_WORLD, SCREEN_DEPTH_WORLD},
+                              {SCREEN_RIGHT_WORLD[part], -HALF_EXTENT_WORLD, SCREEN_DEPTH_WORLD},
+                              {SCREEN_LEFT_WORLD[part], HALF_EXTENT_WORLD, SCREEN_DEPTH_WORLD},
+                              {SCREEN_RIGHT_WORLD[part], HALF_EXTENT_WORLD, SCREEN_DEPTH_WORLD}}};
+    }
+    const StaticArray<math::Vector3, QUAD_VERTICES> lampWorld{
+        {{-LAMP_HALF_EXTENT_WORLD, -LAMP_HALF_EXTENT_WORLD, LAMP_DEPTH_WORLD},
+         {LAMP_HALF_EXTENT_WORLD, -LAMP_HALF_EXTENT_WORLD, LAMP_DEPTH_WORLD},
+         {-LAMP_HALF_EXTENT_WORLD, LAMP_HALF_EXTENT_WORLD, LAMP_DEPTH_WORLD},
+         {LAMP_HALF_EXTENT_WORLD, LAMP_HALF_EXTENT_WORLD, LAMP_DEPTH_WORLD}}};
+    const StaticArray<uint32, QUAD_INDICES> indices{{0, 1, 2, 1, 3, 2}};
+    StaticArray<renderer::RenderGraphMesh, SLIT_TABLE_COUNT> meshes;
+    meshes[0].Geometry = {wallWorld.GetData(), wallWorld.GetSize(), indices.GetData(), indices.GetSize()};
+    for (usize part = 0; part < SCREEN_QUADS; ++part)
+    {
+        meshes[1 + part].Geometry = {screenWorld[part].GetData(),
+                                     screenWorld[part].GetSize(),
+                                     indices.GetData(),
+                                     indices.GetSize()};
+    }
+    meshes[SLIT_TABLE_COUNT - 1].Geometry = {lampWorld.GetData(),
+                                             lampWorld.GetSize(),
+                                             indices.GetData(),
+                                             indices.GetSize()};
+    // White wall, black screen, black two-sided lamp.
+    constexpr usize SLIT_MATERIAL_COUNT = 3;
+    StaticArray<renderer::SceneShaderMaterial, SLIT_MATERIAL_COUNT> materials;
+    for (renderer::SceneShaderMaterial& material : materials)
+    {
+        material.Scattering.Model = MaterialModel::Diffuse;
+        material.BaseColor = {0, 0, 0};
+    }
+    materials[0].BaseColor = {WHITE_ALBEDO, WHITE_ALBEDO, WHITE_ALBEDO};
+    materials[2].Emission = {LAMP_RADIANCE, LAMP_RADIANCE, LAMP_RADIANCE};
+    materials[2].IsEmissionTwoSided = true;
+    const StaticArray<uint32, SLIT_TABLE_COUNT> materialIndices{{0, 1, 1, 1, 2}};
+    StaticArray<renderer::RenderGraphItem, SLIT_TABLE_COUNT> items;
+    for (usize item = 0; item < SLIT_TABLE_COUNT; ++item)
+    {
+        items[item].SourceId = static_cast<uint32>(item + 1);
+        items[item].MeshIndex = static_cast<uint32>(item);
+        items[item].Material.Color = {1, 1, 1, 1};
+        items[item].MaterialOverrides = {&materialIndices[item], 1};
+    }
+    StaticArray<renderer::ViewDescription, CAMERA_COUNT> cameras;
+    cameras[0].OrthographicCamera = true;
+    cameras[0].WorldToClip.Columns[0].X = WORLD_TO_CLIP_SCALE;
+    cameras[0].WorldToClip.Columns[1].Y = WORLD_TO_CLIP_SCALE;
+    cameras[0].WorldToClip.Columns[2].Z = WORLD_TO_CLIP_DEPTH_SCALE;
+    cameras[0].WorldToClip.Columns[3].X = -wallPointWorld * WORLD_TO_CLIP_SCALE;
+    cameras[0].WorldToClip.Columns[3].Z = -NEAR_PLANE_Z_WORLD * WORLD_TO_CLIP_DEPTH_SCALE;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {materials.GetData(), materials.GetSize()};
+    RunSceneWaveCapture(device,
+                        {meshes.GetData(), meshes.GetSize()},
+                        {items.GetData(), items.GetSize()},
+                        {cameras.GetData(), CAMERA_COUNT},
+                        inputs,
+                        WAVE_PASS,
+                        samples,
+                        outPixels,
+                        extent,
+                        extent);
+}
+} // namespace
+
+TEST_CASE("Scene wave graph's wave-aware light points estimate the classical integral through a double slit",
+          "[renderer][gpu][wave-tracing][wave-sampling][wave-utd][graph][reference-compute]")
+{
+    // render-graph-authoring.md, "Wave-aware light sampling": WT_WAVE_SAMPLING 1 redraws next-event estimation's lamp
+    // point by wave-aware rejection over the UTD terms through the slits, and divides by its density. Both cooks
+    // share every other random dimension, so each pixel's difference carries only the redrawn point; over the
+    // independent pixels those differences have zero mean within four standard errors. The wall points lie between
+    // the slits' images, which only diffraction lights, and in one slit's image. Each estimator's pixel variance is
+    // reported.
+    constexpr uint32 SLIT_EXTENT = 32;
+    constexpr uint32 SLIT_SAMPLES = 4;
+    constexpr float64 STANDARD_ERRORS = 4;
+    constexpr float32 SHADOW_POINT_WORLD = 0;
+    // The middle of a slit's geometric image, which the lamp projects across 0.069-0.104 m.
+    constexpr float32 IMAGE_POINT_WORLD = 0.087F;
+    constexpr usize WALL_POINTS = 2;
+    constexpr StaticArray<float32, WALL_POINTS> WALL_POINTS_WORLD{{SHADOW_POINT_WORLD, IMAGE_POINT_WORLD}};
+    // One device at a time: each owns the RHI session.
+    StaticArray<Array<math::Vector3>, WALL_POINTS> classicalPixels;
+    StaticArray<Array<math::Vector3>, WALL_POINTS> wavePixels;
+    for (const WaveConnection connection : {WaveConnection::UtdSlit, WaveConnection::UtdSlitWaveSampling})
+    {
+        WaveDevice device;
+        CreateWaveDevice(device, connection);
+        for (usize point = 0; point < WALL_POINTS; ++point)
+        {
+            CaptureDoubleSlit(device,
+                              WALL_POINTS_WORLD[point],
+                              SLIT_EXTENT,
+                              SLIT_SAMPLES,
+                              connection == WaveConnection::UtdSlit ? classicalPixels[point] : wavePixels[point]);
+        }
+    }
+    float64 classicalVarianceSum = 0;
+    float64 waveVarianceSum = 0;
+    for (usize point = 0; point < WALL_POINTS; ++point)
+    {
+        const float32 wallPointWorld = WALL_POINTS_WORLD[point];
+        CAPTURE(wallPointWorld);
+        const Array<math::Vector3>& classical = classicalPixels[point];
+        const Array<math::Vector3>& wave = wavePixels[point];
+        REQUIRE(classical.GetSize() == wave.GetSize());
+        float64 differenceSum = 0;
+        float64 differenceSquares = 0;
+        float64 classicalSum = 0;
+        float64 classicalSquares = 0;
+        float64 waveSum = 0;
+        float64 waveSquares = 0;
+        usize differing = 0;
+        for (usize index = 0; index < classical.GetSize(); ++index)
+        {
+            const float64 left = static_cast<float64>(SumChannels(classical[index]));
+            const float64 right = static_cast<float64>(SumChannels(wave[index]));
+            REQUIRE(math::IsFinite(left) == true);
+            REQUIRE(math::IsFinite(right) == true);
+            differenceSum += right - left;
+            differenceSquares += (right - left) * (right - left);
+            classicalSum += left;
+            classicalSquares += left * left;
+            waveSum += right;
+            waveSquares += right * right;
+            differing += right != left ? 1 : 0;
+        }
+        const float64 count = static_cast<float64>(classical.GetSize());
+        const float64 mean = differenceSum / count;
+        const float64 standardError = math::Sqrt(math::Max(differenceSquares / count - mean * mean, 0.0) / (count - 1));
+        const float64 classicalMean = classicalSum / count;
+        const float64 waveMean = waveSum / count;
+        const float64 classicalVariance =
+            (classicalSquares / count - classicalMean * classicalMean) * count / (count - 1);
+        const float64 waveVariance = (waveSquares / count - waveMean * waveMean) * count / (count - 1);
+        classicalVarianceSum += classicalVariance;
+        waveVarianceSum += waveVariance;
+        UNSCOPED_INFO("template double slit at x = "
+                      << wallPointWorld << " m, " << SLIT_SAMPLES << " samples per pixel: classical " << classicalMean
+                      << " variance " << classicalVariance << ", wave-aware " << waveMean << " variance "
+                      << waveVariance << "; difference " << mean << " +- " << standardError);
+        CAPTURE(classicalMean, waveMean, mean, standardError, differing, classicalVariance, waveVariance);
+        CHECK(classicalMean > 0);
+        // The wave-aware proposal moved light points.
+        CHECK(differing * 2 > classical.GetSize());
+        CHECK(math::Abs(mean) <= STANDARD_ERRORS * standardError);
+    }
+    UNSCOPED_INFO("template double slit: variance ratio " << classicalVarianceSum / waveVarianceSum);
+    CHECK(waveVarianceSum < classicalVarianceSum);
 }
 
 #endif

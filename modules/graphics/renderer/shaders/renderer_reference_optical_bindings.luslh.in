@@ -16,9 +16,14 @@
 @extern "renderer_reference_optical_bindings.slang"
     /// A relay chain, which the kernel passes to the wave queries unopened; its array fields have no named LUSL size.
     struct WaveRelay;
+    /// Wave-aware light sampling's model of one emitter triangle, which the kernel passes to the sampling queries
+    /// unopened; its array fields have no named LUSL size.
+    struct WaveSamplingModel;
 @declare WaveQuery WaveConnectionOperator SceneContext
 @declare SampleWavelengthNanometers BeginWaveRelay AppendWaveRelayEvent EvaluateWaveRelay EvaluateDistantWaveRelay
 @declare EvaluateUtdConnectionToReceiver EvaluateFraunhoferConnectionToReceiver EvaluateWaveConnectionToReceiver
 @declare EvaluateUtdMultipleEdgeConnectionToReceiver
 @declare EvaluateDistantWaveConnection ComputeDistantCoherenceDeviation SampleDistantCoherenceDirection
+@declare MakeWaveLightSamplingModel IsWaveSamplingRejecting EvaluateWaveSamplingAcceptance
+@declare EvaluateWaveSamplingDensityRatio
 @end

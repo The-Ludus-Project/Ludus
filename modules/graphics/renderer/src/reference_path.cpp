@@ -5,6 +5,7 @@
 #include "internal/wave_connection.h"
 #include "internal/wave_edge_diffraction.h"
 #include "internal/wave_fraunhofer_diffraction.h"
+#include "internal/wave_sampling.h"
 
 #include <ludus/foundation/math/status.hpp>
 
@@ -821,6 +822,21 @@ bool IsBidirectional(const ReferenceJob& job) noexcept
     return job.Description.OpticalWavelengthWorld > 0 &&
            job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional;
 }
+// Thanks to Shlomi Steinberg and Matt Pharr, "Wave Tracing: Generalizing The Path Integral To Wave Optics", CGF 45(2),
+// e70322 (2026), Section 5.2.1, https://doi.org/10.1111/cgf.70322 : sample a scattered direction by rejection from the
+// interference of an interaction's terms (wave_sampling.cpp). ReferenceOpticalLightSampling::WaveTerms applies it to
+// the light segment's free-space diffraction, whose direction at the receiver is next-event estimation's light point.
+// It replaces the classical point only where no light-vertex connection competes for the same path, so the
+// bidirectional weights keep the classical densities (render-graph-authoring.md, "Wave-aware light sampling").
+bool ShouldSampleWaveLight(const ReferenceJob& job,
+                           const ReferencePath& path,
+                           const ReferenceLightChoice& choice) noexcept
+{
+    return job.Description.OpticalWavelengthWorld > 0 &&
+           job.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms &&
+           choice.Kind == ReferenceLightChoiceKind::Triangle &&
+           (IsBidirectional(job) == false || path.Depth == 0 || path.IsPreviousSpecular == true);
+}
 // Dimension `slot` of the light subpath that the camera vertex at the path's depth draws.
 uint16 LightVertexDimension(const ReferencePath& path, uint32 slot) noexcept
 {
@@ -1048,6 +1064,75 @@ usize GetHitTriangle(const ReferenceJob& job, const rhi::RayResult& hit) noexcep
         return NO_REFERENCE_TRIANGLE;
     }
     return job.Scene.Instances[hit.Instance].FirstTriangle + hit.Primitive;
+}
+// ReferenceOpticalLightSampling::WaveTerms: redraw the classical proposal `inoutProposal` of emitter triangle `choice`,
+// with density `inoutProbability`, by wave-aware rejection. The model's terms are the single-edge UTD terms of the
+// straight connection from the emitter's centroid to `receiverWorld`; when they cannot be collected, or fewer than two
+// remain, the classical point stays. The returned density is the classical one times the point's density ratio.
+void SampleWaveLightPoint(const ReferenceJob& job,
+                          const ReferencePath& path,
+                          const ReferenceLightChoice& choice,
+                          math::Vector3 receiverWorld,
+                          usize lightCount,
+                          ReferenceIncidentLight& inoutProposal,
+                          float32& inoutProbability) noexcept
+{
+    if (inoutProposal.HasFailed == true || (inoutProbability > 0) == false)
+    {
+        return;
+    }
+    const ReferenceTriangle& emitter = job.Scene.Triangles[job.Scene.Emitters[choice.Index]];
+    const math::Vector3d corner0World = WidenReferenceVector(emitter.Positions[0]);
+    const math::Vector3d corner1World = WidenReferenceVector(emitter.Positions[1]);
+    const math::Vector3d corner2World = WidenReferenceVector(emitter.Positions[2]);
+    constexpr float64 CENTROID_WEIGHT = 1.0 / 3;
+    const math::Vector3d centroidWorld = (corner0World + corner1World + corner2World) * CENTROID_WEIGHT;
+    const math::Vector3d receiverOffsetWorld = WidenReferenceVector(receiverWorld) - centroidWorld;
+    const float64 distanceWorld = math::Sqrt(math::Dot(receiverOffsetWorld, receiverOffsetWorld));
+    if ((distanceWorld > 0) == false || math::IsFinite(distanceWorld) == false)
+    {
+        return;
+    }
+    const float64 wavelengthWorld = GetOpticalWavelengthWorld(job, path);
+    WaveSamplingTerms terms;
+    if (CollectWaveSamplingTerms(job.Scene,
+                                 centroidWorld,
+                                 WidenReferenceVector(receiverWorld),
+                                 receiverOffsetWorld * (1 / distanceWorld),
+                                 distanceWorld,
+                                 wavelengthWorld,
+                                 terms) != rhi::RasterStatus::Ready)
+    {
+        return;
+    }
+    const WaveSamplingModel model =
+        MakeWaveSamplingModel(terms, corner0World, corner1World, corner2World, wavelengthWorld);
+    if (model.IsRejecting == false)
+    {
+        return;
+    }
+    WaveSamplingDraws draws;
+    const uint32 firstDimension = LUDUS_REFERENCE_WAVE_SAMPLING_FIRST_DIMENSION + WAVE_SAMPLING_DIMENSIONS * path.Depth;
+    for (uint32 index = 0; index < WAVE_SAMPLING_DIMENSIONS; ++index)
+    {
+        draws.Draws[index] =
+            static_cast<float64>(ReferenceRandom(job, path, static_cast<uint16>(firstDimension + index)));
+    }
+    const math::Vector2 classical = SampleTriangleBarycentric(
+        ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_FIRST_SLOT)),
+        ReferenceRandom(job, path, Dimension(job, path, LUDUS_PATH_RANDOM_INCIDENT_SECOND_SLOT)));
+    const WaveSamplingPoint point =
+        SampleWaveSamplingPoint(model,
+                                { .B1 = static_cast<float64>(classical.X), .B2 = static_cast<float64>(classical.Y) },
+                                draws);
+    // The point is used, and its density evaluated, at binary32 like every other light point.
+    const math::Vector2 barycentric{static_cast<float32>(point.B1), static_cast<float32>(point.B2)};
+    const float64 ratio = EvaluateWaveSamplingDensityRatio(model,
+                                                           static_cast<float64>(barycentric.X),
+                                                           static_cast<float64>(barycentric.Y));
+    inoutProposal = EvaluateTriangleIncidentLight(job, choice.Index, barycentric, receiverWorld);
+    inoutProbability = EvaluateSampledLightProbability(job, choice, inoutProposal, receiverWorld, lightCount) *
+                       static_cast<float32>(ratio);
 }
 // Next-event weight at rough vertex `receiverWorld` on triangle `receiverTriangle` against the light-vertex strategy,
 // which the camera vertex before it (the path's previous point, sampled by its rough BSDF) could have connected
@@ -2049,8 +2134,12 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     // A delta lobe is zero in every light proposal's direction, so specular vertices skip next-event estimation.
     const ReferenceLightChoice lightChoice =
         isSpecular == true ? ReferenceLightChoice{} : SelectReferenceLight(job, path, lights);
-    const ReferenceIncidentLight proposal = SampleReferenceIncidentLight(job, path, lightChoice, vertexPoint);
-    const float32 lightProbability = EvaluateSampledLightProbability(job, lightChoice, proposal, vertexPoint, lights);
+    ReferenceIncidentLight proposal = SampleReferenceIncidentLight(job, path, lightChoice, vertexPoint);
+    float32 lightProbability = EvaluateSampledLightProbability(job, lightChoice, proposal, vertexPoint, lights);
+    if (ShouldSampleWaveLight(job, path, lightChoice) == true)
+    {
+        SampleWaveLightPoint(job, path, lightChoice, vertexPoint, lights, proposal, lightProbability);
+    }
     if (math::IsFinite(lightProbability) == false || lightProbability < 0 ||
         ValidContribution(proposal.Radiance) == false)
     {
