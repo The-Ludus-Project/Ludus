@@ -100,6 +100,7 @@ void AddWaveSamplingTerm(WaveSamplingTerms& inoutTerms, WaveField field, math::V
         inoutTerms.Terms[weakest] = { .Field = field, .PointWorld = pointWorld };
     }
 }
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the mean is symmetric in alpha and beta.
 WaveField EvaluateWaveTriangleCharacteristic(float64 alpha, float64 beta) noexcept
 {
     // The mean is twice the second divided difference of exp at i {0, alpha, beta}, a symmetric function of the three
@@ -262,13 +263,13 @@ WaveSamplingPoint SampleWaveSamplingPoint(const WaveSamplingModel& model,
     WaveSamplingPoint point = classical;
     for (uint32 trial = 0; trial < WAVE_SAMPLING_TRIALS; ++trial)
     {
+        const usize test = usize{WAVE_SAMPLING_TRIAL_DIMENSIONS} * trial;
         if (trial > 0)
         {
-            const uint32 test = WAVE_SAMPLING_TRIAL_DIMENSIONS * trial;
             point = SampleWaveTriangleBarycentric(draws.Draws[test - 2], draws.Draws[test - 1]);
         }
-        if (trial + 1 == WAVE_SAMPLING_TRIALS || draws.Draws[WAVE_SAMPLING_TRIAL_DIMENSIONS * trial] <
-                                                     EvaluateWaveSamplingAcceptance(model, point.B1, point.B2))
+        if (trial + 1 == WAVE_SAMPLING_TRIALS ||
+            draws.Draws[test] < EvaluateWaveSamplingAcceptance(model, point.B1, point.B2))
         {
             return point;
         }

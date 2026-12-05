@@ -26,6 +26,7 @@ constexpr float64 DESIGN_WAVELENGTH_WORLD = 0.005;
 constexpr uint32 HISTOGRAM_SAMPLES = 400000;
 /// Histogram bins along each barycentric axis.
 constexpr uint32 HISTOGRAM_BINS = 4;
+constexpr usize HISTOGRAM_CELLS = usize{HISTOGRAM_BINS} * HISTOGRAM_BINS;
 /// Relative tolerance of a bin's count: about five standard deviations of the smallest expected bin.
 constexpr float64 HISTOGRAM_TOLERANCE = 0.03;
 constexpr uint64 HISTOGRAM_SEED = 0x2280;
@@ -51,6 +52,7 @@ float64 GetPower(WaveField field)
 }
 /// Mean over the unit simplex of exp(i (alpha u + beta v)): 2 int_0^1 exp(i beta v) int_0^(1-v) exp(i alpha u) du dv,
 /// the inner integral in closed form and the outer by Simpson's rule.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the mean is symmetric in alpha and beta.
 WaveField IntegrateCharacteristic(float64 alpha, float64 beta)
 {
     WaveField sum{};
@@ -258,7 +260,7 @@ TEST_CASE("Wave sampling draws light points with their declared density", "[wave
                                                                               DESIGN_WAVELENGTH_WORLD);
     REQUIRE(model.IsRejecting);
     // Bins over the first barycentric coordinate and the second, as a fraction of the remaining length.
-    StaticArray<float64, HISTOGRAM_BINS * HISTOGRAM_BINS> counts{};
+    StaticArray<float64, HISTOGRAM_CELLS> counts{};
     math::RandomStream random;
     REQUIRE(random.TryReseed(HISTOGRAM_SEED, 0));
     // Mean of f / p for f(b1, b2) = b1: unbiased for f's mean over the triangle, 1/3.

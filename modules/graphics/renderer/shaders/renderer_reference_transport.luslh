@@ -1547,7 +1547,7 @@ ReferenceIncidentLight SampleWaveLightPoint(uint32 pixel,
                 barycentric = SampleTriangleBarycentric(RandomValue(pixel, sample, test - 2),
                                                         RandomValue(pixel, sample, test - 1));
             isAccepted = trial + 1 == LUDUS_WAVE_SAMPLING_TRIALS ||
-                         RandomValue(pixel, sample, test) < EvaluateWaveSamplingAcceptance(model, barycentric);
+                RandomValue(pixel, sample, test) < EvaluateWaveSamplingAcceptance(model, barycentric);
         }
     }
     outDensityRatio = EvaluateWaveSamplingDensityRatio(model, barycentric);
@@ -1565,8 +1565,11 @@ float32 GetWaveLightSamplingWavelengthWorld(PathSample path, uint32 depth, bool 
 #endif
     return 0;
 }
-[noinline] LightProposal
-SampleLight(uint32 pixel, uint32 sample, uint32 depth, float32x3 positionWorld, float32 waveWavelengthWorld)
+[noinline] LightProposal SampleLight(uint32 pixel,
+                                     uint32 sample,
+                                     uint32 depth,
+                                     float32x3 positionWorld,
+                                     float32 waveWavelengthWorld)
 {
     uint32 lightCount = GetLightCount();
     ReferenceLightChoice choice = SelectReferenceLight(pixel, sample, depth, lightCount);
