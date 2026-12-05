@@ -832,9 +832,12 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         # wave connections, which took 523.6 s and then exceeded 600 s (the #2668 and #2678 sanitizer evidence), and
         # the wave region traversal, whose four scenes took 549.5 s and then exceeded 600 s (the #2678 and #2696
         # sanitizer evidence).
+        # Relayed wave connections took 566.6 s for its first three scenes before reaching 600 s in the fourth
+        # (batch 47478164690), so it needs the same additional cold preparation budget.
         foreach(renderer_slow_test
                 "ludus_renderer_reference: Elliptical cone GPU extrema match the independent float64 oracle"
                 "ludus_renderer_reference: Distant wave connections match the CPU oracle on GPU"
+                "ludus_renderer_reference: Relayed wave connections match the CPU oracle on GPU"
                 "ludus_renderer_reference: Wave region GPU traversal matches the CPU scene BVH")
             file(APPEND "${renderer_reference_labels_file}"
                 "list(FIND LUDUS_RENDERER_REFERENCE_CASES \"${renderer_slow_test}\" renderer_slow_test_index)\n"
