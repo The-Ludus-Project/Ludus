@@ -289,7 +289,9 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
             StatusLabel_->setText(World_->GetPlayUnavailableText());
             return;
         }
-        launchAfterPreview(LaunchAction::Run, {}, false, address);
+        // A saved World adapter may render offscreen or use the hosted viewport.
+        // The standalone Build and Launch command owns the external-window requirement.
+        launchAfterPreview(LaunchAction::RunWithoutWindow, {}, false, address);
     });
     connect(World_, &WorldWorkspace::BehaviorScriptRequested, this, [this](const QString& asset) {
         if (Scripts_->OpenAsset(asset) == true)
