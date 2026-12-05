@@ -969,9 +969,10 @@ Ninja, relocate each prefix, then build and run the same external consumer with
 both generators. The Development SDK also runs the project create, repair and
 launch journey. See the [D7 record](../architecture/windows-direct3d12.md#d7-qualify-the-windows-profiles)
 for physical and desktop acceptance. The required Editor and Editor ASan matrix
-entries each run
-the core and graph-authoring shards and the code/content/layout/geometry suites,
-then the native authoring, fractional-DPI and hosted Play tests. A manual
+entries each run the core and graph-authoring shards, the code, content, layout
+and geometry suites, and the native authoring, fractional-DPI and hosted Play tests.
+Editor ASan has a 90-minute job limit because slow hosted runners can take over
+an hour to build and run those suites. Individual test timeouts still apply. A manual
 `editor_only` dispatch targets both entries during editor-port iteration.
 The `windows-msvc-Ninja` and `windows-msvc-MSBuild` artifacts record the build
 configuration and test logs. The historical Clang/WARP job still runs. The MSBuild job also installs all
