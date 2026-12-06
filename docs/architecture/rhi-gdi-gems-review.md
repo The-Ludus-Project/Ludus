@@ -327,6 +327,16 @@ The editor viewport is a windowed hosted surface. As the first post notes,
 window composition behaves like `MAILBOX` whatever mode the app requests, so
 editor presentation intervals are not evidence of a packaged app's latency.
 
+### Portable backend abstraction
+
+On 2026-12-06, a talk on gfx-rs was compared with Ludus `0fd571bf4` on
+`develop`. All 17 slides were read; the recording was not reviewed. The
+comparison found existing owners for each idea and adopted no change.
+
+| Source and scope read | Observation in Ludus | Decision |
+| --- | --- | --- |
+| Dzmitry Malyshau and Markus Siglreithmaier, **Portable graphics abstraction in Rust: Bringing Vulkan everywhere with gfx-rs**, FOSDEM 2018, Rust devroom. Slides 2 and 11 present one API whose `Backend` trait selects backend types statically. Slides 6–8 describe Warden, which runs resources, passes and expected results written as data on each backend. Slide 10 names shader struct alignment; slides 13–15 cover the Vulkan Portability subset over the abstraction layer and WebGPU. [Talk page, slides and video](https://archive.fosdem.org/2018/schedule/event/rust_vulkan_gfx_rs/) | Ludus links one private backend per build behind opaque public types; only browser Auto chooses between WebGPU and WebGL 2 at runtime. The portable raster, transfer and device-owner conformance suites compile unchanged for Vulkan, Metal and Direct3D 12, with shared shaders and image oracles. Browser backends run installed-SDK consumers built from the same shaders. Host/shader layout constants are shared and checked by reflection tests. macOS uses Metal rather than a Vulkan portability implementation. | Covered; no adoption. Conformance cases remain C++ code because no milestone needs them as data. If a native case and its browser consumer diverge, share one case list between them first. Before the Vulkan backend accepts a portability implementation such as MoltenVK, enable `VK_KHR_portability_subset` and pass the shared suites there. A desktop WebGPU backend that would run browser paths in the native suites has no consumer. [Ownership](rhi-gdi.md#module-boundaries-and-ownership), [qualification targets](rhi-gdi.md#qualification-targets) |
+
 ### Review and trial record
 
 Use **Queued**, **Reading**, **Reviewed**, **Trial planned**, **Trial complete**,
