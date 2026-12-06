@@ -1320,3 +1320,36 @@ Not in this batch: choosing the context from a Used By row, and remembering a
 choice per source across sessions. The issue's two-context experiment is covered
 offscreen: `[assistance]` switches from Color to Depth while the Color
 preparation runs. It still needs a recorded run in the editor.
+
+### M7 batch 3: Live Preview of idle shader drafts (CE15, 2026-12-05)
+
+Live Preview already rebuilt saved graph and shader sources, and **Build &
+Preview** already built an immutable snapshot of the draft. This batch connects
+the two for shader text, as the engine-context plan describes: an idle draft,
+500 ms after the last keystroke, goes through the existing draft build.
+
+- **A second lane, not a new build path.** `RenderGraphLiveBuild` gains a draft
+  lane (`ScheduleDraft`, `DraftBuildRequested`) beside the saved lane. Both
+  share one busy state. A draft delay that ends during a build is remembered and
+  requested when `SetBusy(false)` arrives, so nothing polls. The workspace
+  answers with `buildAndPreview(RenderGraphSource::Draft)`, the same call as
+  Build & Preview. The snapshot, the request identity, publication only when
+  Ready, failure diagnostics and the retained drawable view are therefore
+  unchanged.
+- **What schedules it.** Text edits to package shader sources (code tabs and the
+  Renderer source view, through `sourceTextEdited`), and Undo, Redo or a
+  history jump that restores shader text. Graph edits keep the saved-only rule,
+  because a half-made graph edit is rarely buildable. Turning Live Preview on
+  schedules the draft lane when a shader draft differs from its saved bytes.
+- **Supersession across lanes.** Saved bytes are a subset of the draft, so a
+  pending draft request suppresses the saved lane. Each lane records what it
+  submitted, and `IsRequested` checks both records. Saving bytes that a draft
+  build already covered starts nothing, and a draft identical to an already
+  built save is skipped.
+
+Not in this batch: a per-tab Live Preview switch, building from the selected
+shader context's program alone (the build still cooks the whole package), and
+the swatch and scrubbing callers. The issue's edit-to-first-correct-frame
+measurement and pixel checks need the native preview. They remain a recorded
+Metal run; offscreen `[live-draft]` tests cover the scheduling, failure, repair,
+Undo and save paths with a fake build tool.

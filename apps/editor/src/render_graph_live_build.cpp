@@ -13,7 +13,9 @@ namespace ludus::editor
 namespace
 {
 constexpr foundation::int32 DEBOUNCE_MILLISECONDS = 250;
-}
+/// The engine-context idle delay for shader drafts (docs/architecture/code-editor.md#engine-context).
+constexpr foundation::int32 DRAFT_IDLE_MILLISECONDS = 500;
+} // namespace
 QByteArray ComputeRenderGraphBuildIdentity(const RenderGraphDocument& document,
                                            const QString& configuration,
                                            RenderGraphSource source)
@@ -66,7 +68,8 @@ RenderGraphLiveBuild::RenderGraphLiveBuild(QObject* parentOrNull) : QObject(pare
     mTimer.setSingleShot(true);
     mTimer.setInterval(DEBOUNCE_MILLISECONDS);
     connect(&mTimer, &QTimer::timeout, this, [this]() {
-        if (mIsEnabled == false || mCurrentIdentity == mLastRequestedIdentity)
+        // A draft build of the same bytes already covers a save made after it.
+        if (mIsEnabled == false || IsRequested(mCurrentIdentity) == true)
         {
             return;
         }
@@ -75,7 +78,28 @@ RenderGraphLiveBuild::RenderGraphLiveBuild(QObject* parentOrNull) : QObject(pare
             mTimer.start();
             return;
         }
+        // A pending draft build contains these saved bytes and acknowledges them when it starts.
+        if (isDraftPending() == true)
+        {
+            return;
+        }
         Q_EMIT BuildRequested();
+    });
+    mDraftTimer.setSingleShot(true);
+    mDraftTimer.setInterval(DRAFT_IDLE_MILLISECONDS);
+    connect(&mDraftTimer, &QTimer::timeout, this, [this]() {
+        if (mIsEnabled == false)
+        {
+            return;
+        }
+        if (mIsBusy == true)
+        {
+            // Wait for the running build without polling; SetBusy(false) requests it.
+            mIsDraftDue = true;
+            return;
+        }
+        mIsDraftDue = false;
+        Q_EMIT DraftBuildRequested();
     });
 }
 void RenderGraphLiveBuild::SetEnabled(bool isEnabled)
@@ -84,6 +108,8 @@ void RenderGraphLiveBuild::SetEnabled(bool isEnabled)
     if (isEnabled == false)
     {
         mTimer.stop();
+        mDraftTimer.stop();
+        mIsDraftDue = false;
     }
     else
     {
@@ -95,6 +121,10 @@ void RenderGraphLiveBuild::SetBusy(bool isBusy)
     mIsBusy = isBusy;
     if (isBusy == false)
     {
+        if (mIsDraftDue == true)
+        {
+            mDraftTimer.start(0);
+        }
         schedule();
     }
 }
@@ -108,16 +138,44 @@ void RenderGraphLiveBuild::MarkRequested(const QByteArray& identity)
 {
     mLastRequestedIdentity = identity;
 }
+void RenderGraphLiveBuild::ScheduleDraft()
+{
+    if (mIsEnabled == true)
+    {
+        mIsDraftDue = false;
+        mDraftTimer.start(DRAFT_IDLE_MILLISECONDS);
+    }
+}
+void RenderGraphLiveBuild::MarkDraftRequested(const QByteArray& identity)
+{
+    mLastRequestedDraftIdentity = identity;
+}
+bool RenderGraphLiveBuild::IsRequested(const QByteArray& identity) const
+{
+    return identity.isEmpty() == false &&
+           (identity == mLastRequestedIdentity || identity == mLastRequestedDraftIdentity);
+}
+foundation::int32 RenderGraphLiveBuild::GetDraftIdleMilliseconds() noexcept
+{
+    return DRAFT_IDLE_MILLISECONDS;
+}
 void RenderGraphLiveBuild::Reset()
 {
     mTimer.stop();
+    mDraftTimer.stop();
     mCurrentIdentity.clear();
     mLastRequestedIdentity.clear();
+    mLastRequestedDraftIdentity.clear();
     mHasDebouncedSource = false;
+    mIsDraftDue = false;
+}
+bool RenderGraphLiveBuild::isDraftPending() const
+{
+    return mDraftTimer.isActive() == true || mIsDraftDue == true;
 }
 void RenderGraphLiveBuild::schedule()
 {
-    if (mIsEnabled == true && mCurrentIdentity.isEmpty() == false && mCurrentIdentity != mLastRequestedIdentity)
+    if (mIsEnabled == true && mCurrentIdentity.isEmpty() == false && IsRequested(mCurrentIdentity) == false)
     {
         mTimer.start(mHasDebouncedSource == true ? 0 : DEBOUNCE_MILLISECONDS);
     }

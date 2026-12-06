@@ -355,8 +355,11 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   bar's Context item lists and selects a source's program contexts through the
   same provider path as the Shader context row; see the
   [M7 batch 2 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-2-the-status-bar-shader-context-picker-ce14-2026-12-05).)*
-- [ ] Add Live Preview with the existing render-graph build. Keep the last
+- [x] Add Live Preview with the existing render-graph build. Keep the last
   drawable view until Ready; add pending, failure and success regression tests.
+  *(Batch 3: idle shader drafts build through Build & Preview's draft path; see
+  the [M7 batch 3 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-3-live-preview-of-idle-shader-drafts-ce15-2026-12-05).
+  The recorded Metal timing run remains.)*
 - [ ] Add the target code view with two-way line mapping.
 - [ ] Add color swatches with the workbench picker, and numeric scrubbing as
   one undo group.

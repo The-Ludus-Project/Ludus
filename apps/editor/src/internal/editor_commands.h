@@ -103,7 +103,8 @@ inline constexpr EditorCommand RENDER_GRAPH_LIVE_PREVIEW_COMMAND
     .Text = "&Live Render Graph Preview",
     .ToolbarText = "Live Preview",
     .Shortcut = "Ctrl+Shift+F7",
-    .Help = "Update the preview after graph or shader saves; keep the last working preview on failure.",
+    .Help = "Update the preview after graph or shader saves and when shader typing pauses; keep the last working "
+            "preview on failure.",
     .IsCheckable = true,
 };
 inline constexpr EditorCommand RENDER_GRAPH_COOK_COMMAND

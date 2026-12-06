@@ -1237,8 +1237,9 @@ other passes of the scope may be missing.
 
 ### Trace a shader edit to its first paint
 
-Start a CPU or Both recording, change a graph shader, and build a preview. For
-Live Preview, save the shader to start the build. In Perfetto, find **Graph edit
+Start a CPU or Both recording, change a graph shader, and build a preview. With
+Live Preview on, stop typing for 500 ms or save the shader to start the build; the
+**Await preview build request** stage then includes that idle delay. In Perfetto, find **Graph edit
 to first Qt paint** and follow its `candidateId` through the replacement tracks.
 The terminal slice for a painted candidate also carries the rendered
 `graphGeneration`, `viewportId`, `deviceSession` and `frameId`. A stale build or
