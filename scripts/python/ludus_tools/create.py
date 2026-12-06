@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 from . import descriptor as desc
 from .buildlock import BuildTreeLock
@@ -80,16 +80,23 @@ def create_project(
     itch_target: Optional[str] = None,
     ci: Optional[str] = None,
     tools_ref: Optional[str] = None,
+    platforms: Optional[Sequence[str]] = None,
 ) -> CreateResult:
     """Create a new version-2 project at an absent destination, atomically.
 
-    ``ci="github"`` also stages the build/test workflow pinned to ``tools_ref``;
-    it is refused before any work when the destination is inside a Git work tree.
+    ``platforms`` names the native target platforms recorded in
+    ``ludus.platforms.json``; without it the project targets this host's
+    platform only (none is recorded for a Windows host, whose platforms are
+    outside this vocabulary).
+    ``ci="github"`` also stages the build/test workflow, one job per recorded
+    platform, pinned to ``tools_ref``; it is refused before any work when the
+    destination is inside a Git work tree or a platform has no hosted runner
+    toolchain.
     """
     destination = Path(destination)
     from .ci_setup import validate_creation_ci
 
-    validate_creation_ci(destination, ci, tools_ref)
+    validate_creation_ci(destination, ci, tools_ref, platforms)
     components = components or ["FoundationBase"]
     template = get_template(template_id)
 
@@ -108,6 +115,15 @@ def create_project(
     if preset.startswith("windows-msvc-") and (release or ci is not None):
         raise ToolingError(INVALID_PROJECT, "Windows MSVC project creation requires local SDK setup; omit --release and --ci")
     target = _derive_target(name)
+    from .ci_setup import platform_for_preset
+    from .target_platforms import PLATFORMS_RELPATH, order_platforms, serialize_platforms
+
+    if platforms:
+        recorded: Optional[list[str]] = order_platforms(platforms)
+    elif preset.startswith("windows-msvc-"):
+        recorded = None
+    else:
+        recorded = [platform_for_preset(preset, local_identity.target_triple if local_identity else None)]
 
     descriptor = _new_descriptor(name, target, preset, engine_version, components, template)
     # Validate the descriptor we are about to write through the real parser.
@@ -137,14 +153,15 @@ def create_project(
             if file.relpath == "CMakeLists.txt":
                 file.content += '\ninclude(cmake/GameRelease.cmake)\n'
     if ci is not None:
-        from .ci_setup import ci_files, platform_for_preset
+        from .ci_setup import ci_files
 
-        rendered.extend(ci_files(platform_for_preset(preset, local_identity.target_triple if local_identity else None),
-                                 tools_ref, preset=preset))
+        rendered.extend(ci_files(recorded, tools_ref, preset=preset))
     extra = [
         TemplateFile(DESCRIPTOR_NAME, _canonical_descriptor_json(descriptor)),
         TemplateFile(LOCK_NAME, lock.serialize().decode("utf-8")),
     ]
+    if recorded is not None:
+        extra.append(TemplateFile(PLATFORMS_RELPATH, serialize_platforms(recorded)))
     # If a local SDK was supplied, write it into the ignored local settings so a
     # build works immediately against the override. The committed lock stays
     # release-oriented and unresolved.
@@ -206,7 +223,9 @@ def _new_descriptor(name: str, target: str, preset: str, engine_version: str, co
 #
 # The engine requirement is the editor build's own engine version. No SDK is
 # selected, so no .ludus/local.json is written: the desktop editor's project
-# setup selects an engine after the project is downloaded and reopened.
+# setup selects an engine after the project is downloaded and reopened. No
+# ludus.platforms.json is written either: the browser cannot know the desktop
+# host, and a project without that file targets its preset's platform.
 
 SESSION_TEMPLATE_ID = "minimal"
 # The browser offers Linux-hosted samples; desktop setup repairs the preset per host.

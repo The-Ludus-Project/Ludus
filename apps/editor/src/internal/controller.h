@@ -55,6 +55,8 @@ struct ProjectCreationOptions
     QString Sdk;
     bool PrepareEngine = false;
     bool ShouldAddGitHubCi = false;
+    /// Native target platforms to record, such as linux-x64; empty records the host platform.
+    QStringList Platforms;
 };
 
 // One recorded command invocation for Copy Job Details (bounded).
@@ -201,6 +203,9 @@ public:
     void UseEditorEngine();
     void CreateProject(const ProjectCreationOptions& creation);
     void SetupRelease(const QString& platform, const QString& itchTarget);
+    /// Record `platforms` as the saved project's targets and regenerate its CI workflow while it is still
+    /// generated. Requires CanChangePlatforms; PlatformsChangeFinished reports the outcome.
+    void ChangePlatforms(const QStringList& platforms);
     void PackageRelease(const QString& profile, const QString& version, const QString& sdk);
     void Play();
     void BuildReload();
@@ -250,6 +255,9 @@ Q_SIGNALS:
     void StateChanged();
     void ScriptCookDiagnosticsReady(const QString& diagnostics, bool isSuccessful);
     void DebuggerSetupRequested();
+    /// A ChangePlatforms job finished. On success the project has been reloaded and `text` is the tooling
+    /// summary, including any workflow edits to make by hand; on failure `text` is the reason.
+    void PlatformsChangeFinished(bool isSuccessful, const QString& text);
 
 private Q_SLOTS:
     void OnToolEvent(const ProtocolEvent& event);
@@ -282,6 +290,8 @@ private:
     SourceWatch Watch_;
     uint64 SetupCheckJob_ = 0;
     QString PendingSetupDetails_;
+    foundation::uint64 mPlatformsJob = 0;
+    QString mPendingPlatformDetails;
     bool SetupCheckPending_ = false;
     PlaySnapshot PlayState_;
     uint64 NextPlayRequest_ = 1;

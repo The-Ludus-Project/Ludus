@@ -32,6 +32,8 @@ const char* ToolOperationName(ToolOperation op) noexcept
             return "cook_scripts";
         case ToolOperation::InspectSetup:
             return "inspect_setup";
+        case ToolOperation::ProjectPlatforms:
+            return "project_platforms";
     }
     return "configure";
 }

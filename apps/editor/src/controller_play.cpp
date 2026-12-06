@@ -56,7 +56,7 @@ Capabilities EditorController::Caps() const
     {
         caps.CanCloseProject = caps.CanOpen = caps.CanReload = caps.CanConfigure = caps.CanBuild = caps.CanBuildRun =
             caps.CanBuildDebug = false;
-        caps.CanReleaseInit = caps.CanPackage = false;
+        caps.CanReleaseInit = caps.CanPackage = caps.CanChangePlatforms = false;
         caps.CanProjectCheck = caps.CanProjectSetup = caps.CanProjectCreate = false;
         caps.CanCloseImmediately = false;
         caps.CanStop = (PlayState_.Phase != PlayPhase::CleanupUnknown || Play_.CanBeginSession()) &&
@@ -72,7 +72,7 @@ Capabilities EditorController::Caps() const
             caps.CanCloseProject = caps.CanOpen = caps.CanEdit = caps.CanSave = caps.CanReload = false;
             caps.CanConfigure = caps.CanBuild = caps.CanBuildRun = caps.CanBuildDebug = false;
             caps.CanProjectCheck = caps.CanProjectSetup = caps.CanProjectCreate = false;
-            caps.CanReleaseInit = caps.CanPackage = false;
+            caps.CanReleaseInit = caps.CanPackage = caps.CanChangePlatforms = false;
         }
     }
 #if defined(Q_OS_MACOS)
@@ -82,7 +82,7 @@ Capabilities EditorController::Caps() const
     // New Project stays available: CreateProject renders the bundled template without a tool process.
     caps.CanConfigure = caps.CanBuild = caps.CanBuildRun = caps.CanBuildDebug = false;
     caps.CanProjectCheck = caps.CanProjectSetup = false;
-    caps.CanReleaseInit = caps.CanPackage = false;
+    caps.CanReleaseInit = caps.CanPackage = caps.CanChangePlatforms = false;
 #endif
     return caps;
 }

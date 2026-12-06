@@ -124,6 +124,15 @@ EditorController::EditorController(ToolingPaths tooling, QObject* parent, const 
             {
                 OpenProject(QDir(created).filePath(QStringLiteral("ludus.project.json")));
             }
+            if (mPlatformsJob != 0)
+            {
+                // The tooling wrote ludus.platforms.json (and perhaps the workflow); the descriptor is unchanged.
+                const bool isSuccessful = State_.Result.Kind == Outcome::Success;
+                const QString text = isSuccessful == true ? mPendingPlatformDetails : State_.Result.Message;
+                mPlatformsJob = 0;
+                mPendingPlatformDetails.clear();
+                Q_EMIT PlatformsChangeFinished(isSuccessful, text.isEmpty() == true ? State_.Result.Message : text);
+            }
             const bool prompt = PendingDebuggerPrompt_;
             PendingDebuggerPrompt_ = false;
             Publish();
@@ -580,6 +589,7 @@ void EditorController::CreateProject(const ProjectCreationOptions& creation)
     options.SetupSdk = creation.Sdk;
     options.PrepareEngine = creation.PrepareEngine;
     options.ShouldAddGitHubCi = creation.ShouldAddGitHubCi;
+    options.Platforms = creation.Platforms;
     PendingCreatedProject_ = options.ProjectPath;
     StartJob(ActionKind::ProjectCreate, ToolOperation::ProjectCreate, options);
 }
@@ -660,6 +670,25 @@ void EditorController::SetupRelease(const QString& platform, const QString& itch
     options.ReleasePlatform = platform;
     options.ItchTarget = itchTarget;
     StartJob(ActionKind::ReleaseInit, ToolOperation::ReleaseInit, options);
+}
+
+void EditorController::ChangePlatforms(const QStringList& platforms)
+{
+    if (Caps().CanChangePlatforms == false || platforms.isEmpty() == true)
+    {
+        return;
+    }
+    ToolLaunch options;
+    options.Platforms = platforms;
+    StartJob(ActionKind::ProjectPlatforms, ToolOperation::ProjectPlatforms, options);
+    if (State_.ActiveAction == ActionKind::ProjectPlatforms && State_.ActiveJob != 0)
+    {
+        mPlatformsJob = State_.ActiveJob;
+        mPendingPlatformDetails.clear();
+        return;
+    }
+    // The adapter did not start: report it where the change was requested.
+    Q_EMIT PlatformsChangeFinished(false, State_.Result.Message);
 }
 
 void EditorController::PackageRelease(const QString& profile, const QString& version, const QString& sdk)
@@ -818,6 +847,10 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             if (event.Job == SetupCheckJob_ && State_.StopLatched == false)
             {
                 PendingSetupDetails_ = event.Text;
+            }
+            else if (event.Job == mPlatformsJob && mPlatformsJob != 0)
+            {
+                mPendingPlatformDetails = event.Text;
             }
             break;
         case ProtocolEvent::Type::EnginePin:

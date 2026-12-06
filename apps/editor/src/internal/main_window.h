@@ -18,6 +18,7 @@
 
 #include "internal/code_keymap.h"
 #include "internal/controller.h"
+#include "internal/target_platforms.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -469,6 +470,13 @@ private:
     QLabel* mProjectComponentsOrNull = nullptr;
     /// The saved descriptor's preset identity, beside the profile being edited.
     QLabel* mSavedProfileOrNull = nullptr;
+    QLabel* mTargetPlatformsOrNull = nullptr;
+    QPushButton* mChangePlatformsButtonOrNull = nullptr;
+    /// The open project's ludus.platforms.json, read once per project epoch and again after a platforms change
+    /// rather than on every state change.
+    TargetPlatformsRecord mTargetPlatformsRecord;
+    QString mTargetPlatformsRecordPath;
+    foundation::uint64 mTargetPlatformsRecordEpoch = 0;
     /// Setup check state as a chip, its summary sentence, and the check's detail rows.
     StatusChip* mSetupChipOrNull = nullptr;
     QLabel* ProjectSetupStatus_ = nullptr;

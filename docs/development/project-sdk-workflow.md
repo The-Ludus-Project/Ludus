@@ -93,6 +93,11 @@ files are yours after creation; later template versions never overwrite your gam
 code. The generated `CMakeLists.txt`/`CMakePresets.json` are ordinary, editable
 CMake — project metadata is not a second build language.
 
+A native project records the platforms it targets in `ludus.platforms.json`.
+Creation records this host's platform unless you pass `--platform` once per
+platform. Presets for every supported platform are still generated. See
+[Choose target platforms](#choose-target-platforms).
+
 ## macOS creation and setup
 
 Prepare the trusted tooling checkout and install a complete SDK first:
@@ -185,11 +190,16 @@ project, or later to an existing one:
 ludus project create ./MyGame --name "My Game" --sdk /path/to/sdk-prefix \
     --ci github --tools-ref <40-character Ludus commit>
 
-# Existing project; --platform defaults to the project's preset family
-# (macOS uses this host's architecture):
+# New project that builds on Linux and Apple silicon:
+ludus project create ./MyGame --name "My Game" --sdk /path/to/sdk-prefix \
+    --ci github --tools-ref <40-character Ludus commit> \
+    --platform linux-x64 --platform macos-arm64
+
+# Existing project; builds the platforms in ludus.platforms.json, or without
+# that file the project's preset family (macOS uses this host's architecture):
 ludus project ci init ./MyGame --tools-ref <40-character Ludus commit>
 
-# Existing project, one build job per listed platform:
+# Existing project, one build job per listed platform (also recorded):
 ludus project ci init ./MyGame --tools-ref <40-character Ludus commit> \
     --platform linux-x64 --platform macos-arm64
 ```
@@ -260,6 +270,63 @@ against its SHA-256 before installation.
 Linux jobs run on `ubuntu-24.04`. Apple silicon jobs run on `macos-15`, and
 the SDK keeps its macOS 14.0 deployment floor. Setup refuses `macos-x64`
 because hosted Intel macOS runners lack the required LLVM binaries.
+
+### Choose target platforms
+
+The native target platforms are `linux-x64`, `macos-arm64` and `macos-x64`.
+Generated CI uses the same names. Browser and Windows builds are set up
+separately, through `ludus project repair --web-sdk`, `ludus project release init
+--platform web` and the [Windows MSVC projects](#windows-msvc-projects) flow.
+
+A project records its choice in `ludus.platforms.json` beside
+`ludus.project.json`. Commit it with the project:
+
+```json
+{
+  "version": 1,
+  "platforms": [
+    "linux-x64",
+    "macos-arm64"
+  ]
+}
+```
+
+The file lists one or more platforms, once each and in the order above, and
+has no other fields. The choice has its own file because readers of
+`ludus.project.json` reject unknown fields. Generated CI runs the project's
+pinned Ludus revision against the descriptor, and older Editors open it, so a
+new descriptor field would break both. A project without the file predates it;
+tooling treats the preset's platform as its choice.
+
+In the Editor, the **New Project** dialog's **Platforms** row preselects this
+host. To change the choice later, open **Project Settings**, find **Target
+platforms** under **Build**, and choose **Change platforms…**. From the command
+line:
+
+```bash
+ludus project platforms ./MyGame                       # show the choice
+ludus project platforms ./MyGame --add linux-x64        # build Linux too
+ludus project platforms ./MyGame --remove macos-arm64   # stop building it
+```
+
+A change rewrites `.github/workflows/ci.yml` only while that file is exactly what
+Ludus generates for some set of platforms. Otherwise Ludus leaves your edits
+alone and prints the jobs to add, as YAML to paste under `jobs:`, and the jobs to
+delete. Both the Editor dialog and the command print this. Without a workflow,
+only the record changes; `ludus project ci init` builds it later.
+
+Going from one platform to several renames the generated job to
+`build-and-test-<platform>`. It also adds the platform suffix to the
+[SDK archive variables](#continuous-integration-github-actions), for example
+`LUDUS_DEVELOPMENT_SDK_URL_LINUX_X64`. The result lists the new and retired
+names, so you can set the new ones on GitHub. `macos-x64` can be recorded, but a
+generated workflow refuses it: hosted Intel macOS runners lack the required LLVM
+binaries. The Editor explains this before you apply the change.
+
+An invalid `ludus.platforms.json` is reported with its repair. Correct the file,
+choose the platforms again in **Change platforms…** (which replaces it), or
+delete it to fall back to the preset's platform. `ludus project release init`
+does not read the record yet; pass its `--platform` as before.
 
 GitHub runs workflows only from the repository root's `.github/workflows`.
 Setup therefore refuses a project inside another Git work tree; add a workflow at

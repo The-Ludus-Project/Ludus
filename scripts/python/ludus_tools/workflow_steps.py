@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .target_platforms import PLATFORMS
 from .errors import CONFLICT, INVALID_PROJECT, ToolingError
 from .toolchain import LLVM_APT_KEY_FINGERPRINT, PINNED_LLVM_MAJOR, pinned_llvm_tool
 
@@ -22,7 +23,8 @@ CHECKOUT_STEP = f'''      - uses: {CHECKOUT_ACTION}
           persist-credentials: false
 '''
 
-NATIVE_PLATFORMS = ("linux-x64", "macos-arm64", "macos-x64")
+# ``target_platforms`` owns the native platform vocabulary and its order.
+NATIVE_PLATFORMS = PLATFORMS
 
 # Hosted runners cannot provision the pinned toolchain for these platforms.
 # Homebrew ships no Intel macOS bottles for llvm, lld or python@3.12, and LLVM

@@ -45,6 +45,7 @@ enum class ToolOperation : foundation::uint8
     BuildGeneration,
     CookScripts,
     InspectSetup,
+    ProjectPlatforms,
 };
 
 [[nodiscard]] const char* ToolOperationName(ToolOperation op) noexcept;
@@ -123,6 +124,8 @@ struct ToolLaunch
     bool DisableWeb = false;
     /// ProjectCreate only: also generate the GitHub Actions build/test workflow.
     bool ShouldAddGitHubCi = false;
+    /// ProjectCreate (optional) and ProjectPlatforms: the native target platforms to record, such as linux-x64.
+    QStringList Platforms;
     QString ReleasePlatform;
     QString ItchTarget;
     QString ReleaseProfile;

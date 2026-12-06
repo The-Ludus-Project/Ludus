@@ -13,6 +13,8 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
+class TargetPlatformChooser;
+
 class ProjectCreationDialog final : public QDialog
 {
 public:
@@ -26,6 +28,7 @@ private:
     QLineEdit* Sdk_ = nullptr;
     QCheckBox* mGitHubCiOrNull = nullptr;
     QLabel* mGitHubCiNoteOrNull = nullptr;
+    TargetPlatformChooser* mPlatformsOrNull = nullptr;
     QLabel* Destination_ = nullptr;
     QLabel* Validation_ = nullptr;
     QPushButton* Create_ = nullptr;

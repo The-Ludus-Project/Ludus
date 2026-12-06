@@ -14,10 +14,19 @@ Select **New Project** on Welcome or from the **File** menu.
 Choose a destination that does not already exist. A new project never overwrites
 an existing folder. Normally, leave **Advanced engine selection** collapsed.
 
+**Platforms** lists the native platforms the game targets. This computer's
+platform is ticked; tick others to build them too. Every platform's build
+profiles are generated either way.
+
 Tick **Add a GitHub Actions build and test workflow** if the project will live in
-its own GitHub repository. See
+its own GitHub repository. The workflow builds and tests each ticked platform. The
+dialog explains a platform that GitHub-hosted runners cannot build, such as
+**macOS (Intel)**, before you create the project. See
 [continuous integration](../../development/project-sdk-workflow.md#continuous-integration-github-actions)
-for the repository variables the workflow needs.
+for the repository variables the workflow needs. To change platforms later,
+open **Project Settings** and choose **Change platforms…** beside **Target
+platforms**. See
+[Choose target platforms](../../development/project-sdk-workflow.md#choose-target-platforms).
 
 ## 2. Create and verify
 
