@@ -1,0 +1,161 @@
+# GPU coverage ledger
+
+This page records the latest GPU evidence for each backend and capability, and
+the rule that GPU qualification issues follow. An issue closes against the pairs
+it proved. A pair that needs hardware the project does not have stays visible
+here as a gap row with its own follow-up issue, instead of holding the issue in
+**In Validation**.
+
+## Accept GPU work per backend and capability
+
+Write GPU acceptance as backend × capability pairs, for example *Vulkan ×
+inline ray queries on a physical adapter*. A backend is Metal, Vulkan, D3D12 or
+WebGPU. A capability is one of the [identifiers below](#capabilities).
+
+- **Prove each pair on the adapter kind it needs.** Software adapters
+  (llvmpipe, lavapipe, WARP, SwiftShader) and Apple's paravirtual device prove
+  portability and correctness, not physical hardware. A software row never
+  satisfies a physical acceptance step.
+- **Record the evidence.** Add or update the pair's row in the [ledger](#ledger)
+  with the device, driver, OS, source, commit, date and a link to the log or
+  issue comment. For a ctest run, generate the row with
+  [the extraction script](#generate-rows-from-a-ctest-log).
+- **When the hardware is unavailable,** close the issue against the proven pairs.
+  Add a gap row for each unproven pair, open a follow-up issue for it and link
+  that issue from the gap row and the closed issue. Do not leave the original
+  issue in **In Validation** waiting for a device. A gap row whose hardware
+  becomes available is ordinary validation work for its follow-up.
+- **When the hardware is available,** run it. A missing run is not a hardware
+  gap.
+
+The [reference path tracing rule](../../AGENTS.md#cpu-and-gpu-reference-path-tracing-hard-rule)
+is unchanged: a reference feature still needs both the CPU oracle and the GPU
+reference path tracer, with parity evidence. The ledger records which backends
+and adapters ran that GPU path.
+
+## Capabilities
+
+`config/gpu_capabilities.json` owns the identifiers and the CTest tests whose
+passing run proves each one. Keep this table in the same order; a unit test
+checks it.
+
+| Capability | Gate |
+| --- | --- |
+| `portable-raster` | `DeviceCapabilities::PortableRaster`: the runtime raster profile renders and reads back |
+| `inline-ray-queries` | `rhi::GetRayCapabilities` returns Ready (`RayCapabilities::InlineQueries`, `DeviceCapabilities::RayQueries`) |
+| `ray-pipelines` | `RayCapabilities::RayPipelines` |
+| `procedural-intersections` | `RayCapabilities::ProceduralIntersections` |
+| `ray-motion` | `RayCapabilities::Motion` |
+| `compute-storage` | Compute storage pipelines are admitted (reference compute traversal returns Ready) |
+| `timestamp-queries` | `rhi::ArmGpuPassTimings` returns Ready |
+| `surface-presentation` | A native surface presents to a window system |
+| `device-loss-recovery` | The device recovers from an actual GPU hardware loss (reset or removal), not an injected one |
+
+## Skip a test on a missing capability
+
+A test that skips, or leaves part of its check undone, because the device lacks
+a capability starts its message with the capability tag:
+
+```cpp
+SKIP("[capability-unavailable:inline-ray-queries] Native ray queries unavailable");
+```
+
+An SDK consumer that exits with its skip code logs the same form before it
+returns:
+
+```cpp
+LUDUS_LOG_INFO(LOG_STORAGE, "[capability-unavailable:inline-ray-queries] Native ray queries unavailable on this adapter");
+```
+
+Put the tag first. Catch2 wraps messages longer than its console width, and a
+tag at the start stays on one line. Name a declared capability; add a new one to
+`config/gpu_capabilities.json` and the table above in the same change. Skips for
+a missing adapter, a build option or a device limit (for example a buffer range)
+are not capability gaps and keep their own wording.
+
+`scripts/python/test_gpu_coverage.py` rejects a tag that names an undeclared
+capability, and a ray-query skip in a test source without the tag.
+
+## Generate rows from a ctest log
+
+`scripts/python/gpu_coverage.py` reads a ctest log and a JSON record of the
+device that ran it:
+
+```bash
+python3 scripts/python/gpu_coverage.py --log ctest.log --device device.json
+python3 scripts/python/gpu_coverage.py --log ctest.log --device device.json --format json
+```
+
+The log can be `ctest -V` or plain ctest output, raw or as a GitHub Actions job
+log. The device record has every field of a ledger row:
+
+```json
+{
+  "backend": "Vulkan",
+  "adapter": "physical",
+  "device": "Intel(R) UHD Graphics 620 (WHL GT2)",
+  "driver": "Mesa 26.0.8-1ubuntu0.3",
+  "os": "Ubuntu 26.04.1",
+  "source": "device-lane",
+  "commit": "<full commit>",
+  "date": "2026-12-06",
+  "evidence": "<link to the run>"
+}
+```
+
+`adapter` is `physical`, `software` or `paravirtual`. `source` is `hosted-ci`,
+`device-lane`, `manual` or `contributor`. For each capability the script writes:
+
+- **Passed** when a mapped test passed without reporting the capability
+  unavailable.
+- **Gap** when a test reported the capability unavailable.
+- **Failed** when a mapped test failed.
+- **Inconsistent** when one test proved the capability and another on the same
+  device reported it unavailable.
+
+Skipped tests that name no capability are listed as unclassified and never count
+as evidence. A capability tag inside a passing test is still a gap: a Catch2
+executable can pass while its ray-query cases skip. The JSON output also warns
+when the log names an adapter (`Vulkan adapter: …`) that the device record does
+not. Logs recorded before the tag existed are read through the script's
+`LEGACY_MESSAGES`. The script exits with 1 for a failed or inconsistent row and
+2 for invalid input.
+
+## Ledger
+
+One row per backend, capability and adapter kind, with the latest evidence.
+Gap rows link the issue that tracks the missing evidence.
+
+| Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Metal | `inline-ray-queries` | Passed | physical | Apple M5 | Metal (macOS version not recorded) | macOS | manual | `56df6601e` | 2026-11-19 | [#1385 SDK ray-storage run](https://github.com/The-Ludus-Project/Ludus/issues/1385#issuecomment-6998125249) | |
+| Vulkan | `inline-ray-queries` | Gap | software | llvmpipe (LLVM 20.1.2, 256 bits) | Mesa 25.2.8-0ubuntu0.24.04.5 | Ubuntu 24.04.5 LTS | hosted-ci | `e57c923b9` | 2026-12-05 | [Development and SDK](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145627062410) | [#1385](https://github.com/The-Ludus-Project/Ludus/issues/1385) |
+| Vulkan | `inline-ray-queries` | Gap | physical | None available; Intel UHD Graphics 620 has no ray queries | — | — | manual | `e57c923b9` | 2026-12-05 | [#1385 remaining steps](https://github.com/The-Ludus-Project/Ludus/issues/1385#issuecomment-7447950643) | [#1385](https://github.com/The-Ludus-Project/Ludus/issues/1385) |
+| Vulkan | `portable-raster` | Passed | physical | Intel UHD Graphics 620 (WHL GT2, 8086:3ea0) | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1, Wayland | manual | `4dee942b7` | 2026-12-02 | [#1236 R7c Sponza check](https://github.com/The-Ludus-Project/Ludus/issues/1236#issuecomment-7345559260) | |
+| Vulkan | `surface-presentation` | Passed | physical | Intel UHD Graphics 620 | Mesa 26.0.8 | Ubuntu, Wayland | manual | `b25e4e62a` | 2026-12-02 | [#1236 Wayland presentation and recovery control](https://github.com/The-Ludus-Project/Ludus/issues/1236#issuecomment-7347259951) | |
+| Vulkan | `device-loss-recovery` | Gap | physical | Intel UHD Graphics 620 (injected `VK_ERROR_DEVICE_LOST` only) | Mesa 26.0.8 | Ubuntu, Wayland | manual | `b25e4e62a` | 2026-12-02 | [#1236 recovery control](https://github.com/The-Ludus-Project/Ludus/issues/1236#issuecomment-7347259951) | [#1236](https://github.com/The-Ludus-Project/Ludus/issues/1236) |
+| D3D12 | `portable-raster` | Passed | software | WARP | WARP (version not recorded) | Windows (GitHub-hosted) | hosted-ci | `e57c923b9` | 2026-12-05 | [Windows Direct3D 12 bring-up](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145627008604) | |
+| D3D12 | `portable-raster` | Gap | physical | None available | — | — | manual | `e57c923b9` | 2026-12-05 | [#1273 remaining steps](https://github.com/The-Ludus-Project/Ludus/issues/1273#issuecomment-7447948414) | [#1273](https://github.com/The-Ludus-Project/Ludus/issues/1273) |
+| D3D12 | `surface-presentation` | Gap | physical | None available | — | — | manual | `e57c923b9` | 2026-12-05 | [#1301 remaining steps](https://github.com/The-Ludus-Project/Ludus/issues/1301#issuecomment-7447941284) | [#1301](https://github.com/The-Ludus-Project/Ludus/issues/1301), [#1273](https://github.com/The-Ludus-Project/Ludus/issues/1273) |
+| WebGPU | `surface-presentation` | Passed | physical | Intel UHD Graphics 620 (Intel gen-9, `isFallbackAdapter=false`) | Chromium 140.0.7339.186, Mesa | Ubuntu, Wayland | manual | `4dee942b7` | 2026-12-02 | [#1236 hosted physical-browser check](https://github.com/The-Ludus-Project/Ludus/issues/1236#issuecomment-7346681541) | |
+| WebGPU | `surface-presentation` | Passed | software | SwiftShader | SwiftShader (version not recorded) | Ubuntu 24.04 (GitHub-hosted) | hosted-ci | `e57c923b9` | 2026-12-05 | [Packaged browser tests (software GPU)](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145634676581) | |
+| WebGPU | `compute-storage` | Passed | software | SwiftShader | SwiftShader (version not recorded) | Ubuntu 24.04 (GitHub-hosted) | hosted-ci | `e57c923b9` | 2026-12-05 | [Packaged browser tests (software GPU)](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145634676581) | |
+| WebGPU | `compute-storage` | Gap | physical | Not yet run | — | — | manual | `e57c923b9` | 2026-12-05 | [#1298 remaining steps](https://github.com/The-Ludus-Project/Ludus/issues/1298#issuecomment-7447948767) | [#1298](https://github.com/The-Ludus-Project/Ludus/issues/1298) |
+
+## Issues checked against the rule
+
+Checked on 2026-12-06 from each issue's latest status comment.
+
+| Issue | Waits only on unavailable hardware? | Decision |
+| --- | --- | --- |
+| [#1385](https://github.com/The-Ludus-Project/Ludus/issues/1385) LUSL ray storage | Yes: a Vulkan adapter with inline ray queries | Metal × `inline-ray-queries` is proven on Apple M5. Proposed on the issue: close against that pair and move the Vulkan run to a follow-up. |
+| [#1236](https://github.com/The-Ludus-Project/Ludus/issues/1236) RHI R7 | Yes: a GPU that may be reset or removed | Vulkan raster and presentation, and WebGPU presentation, are proven on physical Intel UHD 620. Only `device-loss-recovery` remains. |
+| [#1273](https://github.com/The-Ludus-Project/Ludus/issues/1273) Windows D7 | Yes: a Windows x64 host with a physical D3D12 adapter | D3D12 is proven on WARP only. |
+| [#1301](https://github.com/The-Ludus-Project/Ludus/issues/1301) Lifecycle smoke | Yes: Windows hardware for graphical D3D12 smoke | Metal, native Vulkan and both browser backends have passing traces. |
+| [#1275](https://github.com/The-Ludus-Project/Ludus/issues/1275) Browser W8 | No | WebGPU × `surface-presentation` is proven on physical Intel UHD 620 through #1236. The remaining work is the hosted run of the W8 Release ZIP, which available hardware can do. No gap row. |
+| [#1298](https://github.com/The-Ludus-Project/Ludus/issues/1298) Randomness parity | No | Physical WebGPU adapters are available (Intel UHD 620, Apple M5 in a browser). The dispatch-partition control is also still to be written. The gap row records the missing physical run. |
+
+The [physical GPU suite lane](runtime-profiling.md#physical-gpu-suites) runs this
+script on each run's CTest logs and device record and publishes the rows in its
+`ledger.md` artifact and job summary. Copy a run's rows here when they change a
+pair's latest evidence.

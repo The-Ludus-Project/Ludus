@@ -128,7 +128,8 @@ TEST_CASE("Native RT0 filters opacity, traces offscreen instances and retains de
     if (rhi::GetRayCapabilities(device, capabilities) == rhi::RasterStatus::Unsupported)
     {
         // The capability case above covers the unsupported report and the raster frame.
-        SKIP("Native adapter does not implement the optional ray profile; raster remains usable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native adapter does not implement the optional ray profile; "
+             "raster remains usable");
     }
     REQUIRE(capabilities.InlineQueries == true);
     // Inline queries also run on devices that expose optional native ray pipelines.
@@ -269,7 +270,7 @@ TEST_CASE("RT0 budgeted records and instances exceed legacy ceilings with retain
     rhi::RayCapabilities capabilities;
     if (rhi::GetRayCapabilities(device, capabilities) == rhi::RasterStatus::Unsupported)
     {
-        SKIP("Optional native ray queries unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Optional native ray queries unavailable");
     }
     REQUIRE(capabilities.MaxInstances == 513);
     const float32 positions[]{-1, -1, 0, 1, -1, 0, 0, 1, 0};
@@ -359,7 +360,7 @@ TEST_CASE("Opaque geometry prefixes preserve full primitive identities and maske
     rhi::RayCapabilities capabilities;
     if (rhi::GetRayCapabilities(device, capabilities) == rhi::RasterStatus::Unsupported)
     {
-        SKIP("Native ray queries unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries unavailable");
     }
     constexpr usize TRIANGLE_COUNT = 2;
     constexpr usize TRIANGLE_CORNERS = 3;
@@ -447,7 +448,7 @@ TEST_CASE("Native ray geometry uses the device buffer range beyond the legacy 64
     rhi::RayCapabilities capabilities;
     if (rhi::GetRayCapabilities(device, capabilities) == rhi::RasterStatus::Unsupported)
     {
-        SKIP("Native ray queries are unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable");
     }
     rhi::ComputeCapabilities compute;
     REQUIRE(rhi::GetComputeCapabilities(device, compute) == rhi::RasterStatus::Ready);
@@ -513,7 +514,7 @@ TEST_CASE("Native ray opacity queries preserve aligned offsets beyond 64 MiB", "
     rhi::RayCapabilities capabilities;
     if (rhi::GetRayCapabilities(device, capabilities) == rhi::RasterStatus::Unsupported)
     {
-        SKIP("Native ray queries are unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable");
     }
     constexpr usize BYTE_BUDGET = usize{512} * 1024 * 1024;
     constexpr uint32 ALPHA_EXTENT = 2048;
@@ -624,7 +625,8 @@ TEST_CASE("Ordered graphs read declared native scenes in compute ray queries", "
         info.Enabled.Compute == false)
     {
         // The reference graph cases cover unsupported-target admission deterministically.
-        SKIP("Native adapter does not implement compute ray queries; raster remains usable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native adapter does not implement compute ray queries; "
+             "raster remains usable");
     }
     constexpr usize RAY_COUNT = 4;
     constexpr usize RAY_VECTORS = 2;
@@ -932,7 +934,7 @@ TEST_CASE("R16b refits and compacted copies trace like rebuilt structures", "[rh
     rhi::RayCapabilities capabilities;
     if (rhi::GetRayCapabilities(device, capabilities) == rhi::RasterStatus::Unsupported)
     {
-        SKIP("Native ray queries unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries unavailable");
     }
     REQUIRE(capabilities.Updates == true);
     REQUIRE(capabilities.CanCompact == true);

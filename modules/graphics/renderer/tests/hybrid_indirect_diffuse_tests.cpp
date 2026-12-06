@@ -517,7 +517,7 @@ TEST_CASE("RT2 diffuse bounce matches RT1 and discards history across lighting a
     const NativeDevice device(true);
     if (device.HasRays == false)
     {
-        SKIP("Native ray queries unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries unavailable");
     }
 
     StaticArray<Image, STATE_COUNT> cpu{};
@@ -687,7 +687,7 @@ TEST_CASE("Measure RT2 diffuse bounce preparation and GPU shade with reconstruct
     const NativeDevice device(true, true);
     if (device.HasRays == false)
     {
-        SKIP("Native ray queries unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries unavailable");
     }
     const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(INDIRECT_PACKAGE);
     renderer::RenderGraph graph;
@@ -712,7 +712,7 @@ TEST_CASE("Measure RT2 diffuse bounce preparation and GPU shade with reconstruct
         const Status armed = rhi::ArmGpuPassTimings(device.Device);
         if (armed == Status::Unsupported)
         {
-            SKIP("Per-pass GPU timing is unavailable");
+            SKIP("[capability-unavailable:timestamp-queries] Per-pass GPU timing is unavailable");
         }
         REQUIRE(armed == Status::Ready);
         RenderFrame(device, graph);

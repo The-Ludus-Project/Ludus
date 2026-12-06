@@ -1027,7 +1027,8 @@ int main()
         rhi::RayGeometryHandle geometry;
         LUDUS_REQUIRE(limits.MaxProceduralBounds == 0);
         LUDUS_REQUIRE(rhi::CreateProceduralRayGeometry(device, {}, geometry) == rhi::RasterStatus::Unsupported);
-        LUDUS_LOG_INFO(LOG_TRAVERSAL, "Procedural traversal returned Unsupported");
+        LUDUS_LOG_INFO(LOG_TRAVERSAL,
+                       "[capability-unavailable:procedural-intersections] Procedural traversal returned Unsupported");
     }
     if (limits.Motion == true)
     {
@@ -1039,7 +1040,7 @@ int main()
         rhi::RayGeometryHandle geometry;
         LUDUS_REQUIRE(limits.MaxMotionKeyframes == 0);
         LUDUS_REQUIRE(rhi::CreateMotionRayGeometry(device, {}, geometry) == rhi::RasterStatus::Unsupported);
-        LUDUS_LOG_INFO(LOG_TRAVERSAL, "Triangle motion returned Unsupported");
+        LUDUS_LOG_INFO(LOG_TRAVERSAL, "[capability-unavailable:ray-motion] Triangle motion returned Unsupported");
     }
     if (capabilities == rhi::RasterStatus::Ready)
     {

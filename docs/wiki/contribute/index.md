@@ -66,7 +66,10 @@ Treat **Ready** as a short, deliberately ordered queue of about ten cards,
 drawn from **Next up**. Drag cards to order them; the top card is the most
 important work to start. Move a card back to **Backlog** when it becomes
 *Blocked*. Keep using **Status** for execution state, including
-**In Validation** while required evidence is pending.
+**In Validation** while required evidence is pending. Evidence that needs
+hardware the project lacks becomes a
+[GPU coverage ledger gap](../../development/gpu-coverage-ledger.md) with its own
+follow-up issue.
 
 To see the same ranking locally, or after editing dependencies, run:
 
@@ -153,6 +156,12 @@ Prepare tests with initialization, then use the pinned tools:
 Report any skipped platform/manual acceptance explicitly. A successful offscreen
 editor test is useful logic evidence, but it does not prove native high-DPI,
 window decoration or device interaction.
+
+GPU acceptance is per backend and capability. Record GPU evidence, including
+hardware you could not test, in the
+[GPU coverage ledger](../../development/gpu-coverage-ledger.md#accept-gpu-work-per-backend-and-capability).
+When the hardware is unavailable, close the issue against the proven pairs and
+track the rest as ledger gap rows with follow-up issues.
 
 ## Keep the documentation honest
 

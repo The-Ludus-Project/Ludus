@@ -162,7 +162,8 @@ struct GraphGpuFixture final
         if (shouldRequireNativeRays == true &&
             rhi::GetRayCapabilities(Device, capabilities) == rhi::RasterStatus::Unsupported)
         {
-            SKIP("Hardware raytracing is unavailable; no software traversal is selected");
+            SKIP("[capability-unavailable:inline-ray-queries] Hardware raytracing is unavailable; no software "
+                 "traversal is selected");
         }
         Meshes[0].Geometry = {Positions.GetData(), Positions.GetSize(), Indices.GetData(), Indices.GetSize()};
         Items[0].SourceId = 1;

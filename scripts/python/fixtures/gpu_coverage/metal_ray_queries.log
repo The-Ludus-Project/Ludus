@@ -1,0 +1,35 @@
+Internal ctest changing into directory: /work/Ludus/out/build/macos-clang-debug
+UpdateCTestConfiguration  from :/work/Ludus/out/build/macos-clang-debug/DartConfiguration.tcl
+Parse Config file:/work/Ludus/out/build/macos-clang-debug/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/work/Ludus/out/build/macos-clang-debug/DartConfiguration.tcl
+Parse Config file:/work/Ludus/out/build/macos-clang-debug/DartConfiguration.tcl
+Test project /work/Ludus/out/build/macos-clang-debug
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 143
+    Start 143: ludus_rhi_ray_queries
+
+143: Test command: /work/Ludus/out/build/macos-clang-debug/modules/graphics/rhi/ludus_rhi_ray_tests
+143: Working Directory: /work/Ludus/out/build/macos-clang-debug/modules/graphics/rhi
+143: Test timeout computed to be: 60
+143: Randomness seeded to: 1320398135
+143: ===============================================================================
+143: All tests passed (781 assertions in 8 test cases)
+143:
+1/1 Test #143: ludus_rhi_ray_queries ............   Passed    5.77 sec
+
+The following tests passed:
+	ludus_rhi_ray_queries
+
+100% tests passed, 0 tests failed out of 1
+
+Label Time Summary:
+gpu    =   5.77 sec*proc (1 test)
+ray    =   5.77 sec*proc (1 test)
+rhi    =   5.77 sec*proc (1 test)
+
+Total Test time (real) =   5.87 sec

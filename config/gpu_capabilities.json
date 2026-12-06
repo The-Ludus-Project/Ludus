@@ -1,0 +1,71 @@
+{
+  "description": "GPU capabilities that tests gate on, and the CTest tests whose passing run proves each one. scripts/python/gpu_coverage.py reads this file to turn a ctest log into GPU coverage ledger rows; docs/development/gpu-coverage-ledger.md documents the contract.",
+  "capabilities": {
+    "portable-raster": {
+      "gate": "DeviceCapabilities::PortableRaster: the runtime raster profile renders and reads back"
+    },
+    "inline-ray-queries": {
+      "gate": "rhi::GetRayCapabilities returns Ready (RayCapabilities::InlineQueries, DeviceCapabilities::RayQueries)"
+    },
+    "ray-pipelines": {
+      "gate": "RayCapabilities::RayPipelines"
+    },
+    "procedural-intersections": {
+      "gate": "RayCapabilities::ProceduralIntersections"
+    },
+    "ray-motion": {
+      "gate": "RayCapabilities::Motion"
+    },
+    "compute-storage": {
+      "gate": "Compute storage pipelines are admitted (reference compute traversal returns Ready)"
+    },
+    "timestamp-queries": {
+      "gate": "rhi::ArmGpuPassTimings returns Ready"
+    },
+    "surface-presentation": {
+      "gate": "A native surface presents to a window system"
+    },
+    "device-loss-recovery": {
+      "gate": "The device recovers from an actual GPU hardware loss (reset or removal), not an injected one"
+    }
+  },
+  "tests": [
+    {
+      "pattern": "^ludus_rhi_ray_queries$",
+      "capabilities": [
+        "inline-ray-queries"
+      ]
+    },
+    {
+      "pattern": "^ludus_sdk_ray_storage_(lusl|slang|sensitivity)$",
+      "capabilities": [
+        "inline-ray-queries"
+      ]
+    },
+    {
+      "pattern": "^ludus_graph_workgroup_pixels$",
+      "capabilities": [
+        "inline-ray-queries"
+      ]
+    },
+    {
+      "pattern": "^ludus_render_graph_ray_path_capture$",
+      "capabilities": [
+        "inline-ray-queries"
+      ]
+    },
+    {
+      "pattern": "^ludus_sdk_dedicated_ray_acceptance$",
+      "capabilities": [
+        "ray-pipelines"
+      ]
+    },
+    {
+      "pattern": "^ludus_ray_traversal_profiles$",
+      "capabilities": [
+        "procedural-intersections",
+        "ray-motion"
+      ]
+    }
+  ]
+}

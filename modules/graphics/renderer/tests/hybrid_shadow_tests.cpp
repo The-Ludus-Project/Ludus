@@ -692,7 +692,8 @@ TEST_CASE("Hybrid shadows keep an offscreen blocker's shadow and match the RT1 d
     Device device;
     if (device.HasRays == false)
     {
-        SKIP("Native ray queries are unavailable; the portable shadow test covers raster and RT1");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable; the portable shadow test "
+             "covers raster and RT1");
     }
 
     const float32 litRadiance = ComputeLitRadiance();
@@ -1086,7 +1087,7 @@ TEST_CASE("Measure RT2 punctual shadow scene preparation and ray latency", "[.be
     const Device device(/*shouldRequestRays=*/true, /*shouldEnableGpuTiming=*/true);
     if (device.HasRays == false)
     {
-        SKIP("Native inline ray queries unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native inline ray queries unavailable");
     }
     const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(HYBRID_PACKAGE);
     const renderer::RenderGraphPlan plan = package->GetPlan();
@@ -1126,7 +1127,7 @@ TEST_CASE("Measure RT2 punctual shadow scene preparation and ray latency", "[.be
         const S armed = rhi::ArmGpuPassTimings(device.Handle);
         if (armed == S::Unsupported)
         {
-            SKIP("Per-pass GPU timing is unavailable");
+            SKIP("[capability-unavailable:timestamp-queries] Per-pass GPU timing is unavailable");
         }
         REQUIRE(armed == S::Ready);
         DrawGraphAndWait(device, graph);

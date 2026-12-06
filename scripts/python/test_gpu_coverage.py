@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Tests for the GPU coverage ledger extraction (gpu_coverage.py).
+
+The llvmpipe fixture is an unmodified excerpt of a hosted batch job log,
+recorded before the uniform capability skip existed; the Metal fixture is a
+ctest -V run of the RHI ray-query suite on an Apple M5.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+import gpu_coverage
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "gpu_coverage"
+LEDGER = ROOT / "docs" / "development" / "gpu-coverage-ledger.md"
+SOURCE_ROOTS = ("modules", "apps", "tests", "examples")
+SOURCE_SUFFIXES = (".cpp", ".mm", ".hpp", ".h")
+# Lower-case text a source must contain before the regular expressions below read it.
+SOURCE_KEYWORDS = (b"capability-unavailable", b"ray quer", b"raytracing", b"ray pipelines", b"ray profile")
+# A skip or log message that names an unavailable ray capability.
+RAY_MESSAGE = re.compile(r"\b(?:SKIP|WARN|LUDUS_LOG_INFO)\((?:[^\"]*,\s*)?\"([^\"]*(?:ray quer|raytracing|ray pipelines|ray profile)[^\"]*)\"",
+                         re.IGNORECASE)
+
+
+def load_identity(name: str) -> dict[str, str]:
+    return gpu_coverage.load_identity(FIXTURES / name)
+
+
+def rows_for(log_text: str, identity: dict[str, str]) -> tuple[list[gpu_coverage.LedgerRow], list[str]]:
+    capability_map = gpu_coverage.load_capabilities(gpu_coverage.DEFAULT_CAPABILITIES)
+    return gpu_coverage.build_rows(gpu_coverage.read_log(log_text), capability_map, identity)
+
+
+class RecordedLogTests(unittest.TestCase):
+    """The acceptance cases: a hosted llvmpipe log and a Metal log."""
+
+    def test_llvmpipe_log_reports_a_vulkan_inline_ray_query_gap(self) -> None:
+        text = (FIXTURES / "llvmpipe_ray_storage.log").read_text(encoding="utf-8")
+        rows, unclassified = rows_for(text, load_identity("llvmpipe_device.json"))
+        self.assertEqual([(row.backend, row.capability, row.status) for row in rows],
+                         [("Vulkan", "inline-ray-queries", gpu_coverage.GAP)])
+        self.assertEqual(rows[0].tests, ("ludus_sdk_ray_storage_lusl", "ludus_sdk_ray_storage_slang"))
+        self.assertEqual(rows[0].adapter, "software")
+        # This consumer skips silently, so it is not counted as evidence of any capability.
+        self.assertEqual(unclassified, ["ludus_sdk_hybrid_indirect_diffuse_consumer"])
+
+    def test_tagged_llvmpipe_log_reports_the_same_gap(self) -> None:
+        text = (FIXTURES / "llvmpipe_ray_storage.log").read_text(encoding="utf-8")
+        tagged = text.replace("Native ray queries unavailable on this adapter",
+                              "[capability-unavailable:inline-ray-queries] Native ray queries unavailable on this adapter")
+        self.assertNotEqual(tagged, text)
+        rows, _ = rows_for(tagged, load_identity("llvmpipe_device.json"))
+        self.assertEqual([(row.capability, row.status) for row in rows], [("inline-ray-queries", gpu_coverage.GAP)])
+
+    def test_metal_log_reports_a_passed_inline_ray_query_pair(self) -> None:
+        text = (FIXTURES / "metal_ray_queries.log").read_text(encoding="utf-8")
+        rows, unclassified = rows_for(text, load_identity("metal_device.json"))
+        self.assertEqual([(row.backend, row.capability, row.status) for row in rows],
+                         [("Metal", "inline-ray-queries", gpu_coverage.PASSED)])
+        self.assertEqual(rows[0].tests, ("ludus_rhi_ray_queries",))
+        self.assertEqual(rows[0].adapter, "physical")
+        self.assertEqual(unclassified, [])
+
+    def test_command_line_writes_markdown_and_json(self) -> None:
+        arguments = ["--log", str(FIXTURES / "llvmpipe_ray_storage.log"), "--device",
+                     str(FIXTURES / "llvmpipe_device.json")]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            status = gpu_coverage.main(arguments)
+        self.assertEqual(status, 0)
+        self.assertRegex(output.getvalue(), r"^\| Vulkan \| `inline-ray-queries` \| Gap \| software \| llvmpipe")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            status = gpu_coverage.main(arguments + ["--format", "json"])
+        self.assertEqual(status, 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["rows"][0]["status"], "gap")
+        self.assertEqual(report["unclassified_skips"], ["ludus_sdk_hybrid_indirect_diffuse_consumer"])
+        self.assertEqual(report["warnings"], [])
+
+
+class LogParsingTests(unittest.TestCase):
+    """Statuses, attribution and consistency rules on synthetic logs."""
+
+    IDENTITY = {
+        "backend": "Vulkan",
+        "adapter": "physical",
+        "device": "Intel(R) UHD Graphics 620 (KBL GT2)",
+        "driver": "Mesa 26.0.8",
+        "os": "Ubuntu 24.04",
+        "source": "device-lane",
+        "commit": "0123456789abcdef",
+        "date": "2026-12-06",
+        "evidence": "https://example.invalid/run",
+    }
+
+    def test_catch2_skip_inside_a_passing_test_is_a_gap(self) -> None:
+        log = "\n".join([
+            "Test project /build",
+            "    Start 4: ludus_rhi_ray_queries",
+            "4: modules/graphics/rhi/tests/ray_tests.cpp:362: SKIPPED:",
+            "4: explicitly with message:",
+            "4:   [capability-unavailable:inline-ray-queries] Native ray queries unavailable",
+            "1/1 Test #4: ludus_rhi_ray_queries ............   Passed    1.20 sec",
+        ])
+        rows, _ = rows_for(log, self.IDENTITY)
+        self.assertEqual([(row.capability, row.status) for row in rows], [("inline-ray-queries", gpu_coverage.GAP)])
+
+    def test_failed_mapped_test_fails_its_capability(self) -> None:
+        log = "\n".join([
+            "Test project /build",
+            "    Start 2: ludus_sdk_ray_storage_lusl",
+            "2/2 Test #2: ludus_sdk_ray_storage_lusl ...***Failed  Required regular expression not found  3.00 sec",
+        ])
+        rows, _ = rows_for(log, self.IDENTITY)
+        self.assertEqual([(row.capability, row.status) for row in rows], [("inline-ray-queries", gpu_coverage.FAILED)])
+
+    def test_proof_and_skip_on_one_device_is_inconsistent(self) -> None:
+        log = "\n".join([
+            "Test project /build",
+            "    Start 1: ludus_rhi_ray_queries",
+            "1/2 Test #1: ludus_rhi_ray_queries ....   Passed    1.00 sec",
+            "    Start 2: ludus_sdk_ray_storage_slang",
+            "2: [capability-unavailable:inline-ray-queries] Native ray queries unavailable on this adapter",
+            "2/2 Test #2: ludus_sdk_ray_storage_slang ...***Skipped   0.10 sec",
+        ])
+        rows, _ = rows_for(log, self.IDENTITY)
+        self.assertEqual([(row.status, row.tests) for row in rows],
+                         [(gpu_coverage.INCONSISTENT, ("ludus_rhi_ray_queries", "ludus_sdk_ray_storage_slang"))])
+
+    def test_unprefixed_output_belongs_to_the_running_test(self) -> None:
+        log = "\n".join([
+            "Test project /build",
+            "    Start 7: ludus_ray_traversal_profiles",
+            "12:00:00.000 [Main] [INFO ] [Traversal] [capability-unavailable:ray-motion] Triangle motion returned Unsupported",
+            "1/1 Test #7: ludus_ray_traversal_profiles ...   Passed    2.00 sec",
+        ])
+        rows, _ = rows_for(log, self.IDENTITY)
+        self.assertEqual([(row.capability, row.status) for row in rows],
+                         [("procedural-intersections", gpu_coverage.PASSED), ("ray-motion", gpu_coverage.GAP)])
+
+    def test_new_ctest_run_renumbers_tests(self) -> None:
+        log = "\n".join([
+            "Test project /build",
+            "    Start 1: ludus_rhi_ray_queries",
+            "1/1 Test #1: ludus_rhi_ray_queries ....   Passed    1.00 sec",
+            "Test project /sdk",
+            "    Start 1: ludus_other_test",
+            "1: [capability-unavailable:timestamp-queries] Per-pass GPU timing is unavailable",
+            "1/1 Test #1: ludus_other_test ....   Passed    1.00 sec",
+        ])
+        report = gpu_coverage.read_log(log)
+        self.assertEqual(report.tests["ludus_rhi_ray_queries"].unavailable, set())
+        self.assertEqual(report.tests["ludus_other_test"].unavailable, {"timestamp-queries"})
+
+    def test_disabled_test_is_not_evidence(self) -> None:
+        log = "\n".join([
+            "Test project /build",
+            "1/1 Test #1: ludus_rhi_ray_queries ....***Not Run (Disabled)   0.00 sec",
+        ])
+        rows, unclassified = rows_for(log, self.IDENTITY)
+        self.assertEqual(rows, [])
+        self.assertEqual(unclassified, [])
+
+    def test_unknown_capability_is_rejected(self) -> None:
+        log = "1: [capability-unavailable:warp-drive] Not built yet"
+        with self.assertRaises(gpu_coverage.InputError):
+            rows_for(log, self.IDENTITY)
+
+    def test_adapter_named_in_the_log_must_match_the_identity(self) -> None:
+        report = gpu_coverage.read_log("12:00:00.000 [Main] [INFO ] [RHI] Vulkan adapter: llvmpipe (LLVM 20.1.2, 256 bits)")
+        self.assertEqual(len(gpu_coverage.check_adapters(report, self.IDENTITY)), 1)
+        identity = dict(self.IDENTITY, device="llvmpipe (LLVM 20.1.2, 256 bits)")
+        self.assertEqual(gpu_coverage.check_adapters(report, identity), [])
+
+    def test_identity_requires_every_field_and_known_values(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "device.json"
+            path.write_text(json.dumps(dict(self.IDENTITY, driver="")), encoding="utf-8")
+            with self.assertRaises(gpu_coverage.InputError):
+                gpu_coverage.load_identity(path)
+            path.write_text(json.dumps(dict(self.IDENTITY, backend="OpenGL")), encoding="utf-8")
+            with self.assertRaises(gpu_coverage.InputError):
+                gpu_coverage.load_identity(path)
+            path.write_text(json.dumps(dict(self.IDENTITY, adapter="emulated")), encoding="utf-8")
+            with self.assertRaises(gpu_coverage.InputError):
+                gpu_coverage.load_identity(path)
+            path.write_text(json.dumps(self.IDENTITY), encoding="utf-8")
+            self.assertEqual(gpu_coverage.load_identity(path)["backend"], "Vulkan")
+
+
+class SourceContractTests(unittest.TestCase):
+    """Tests, the capability map and the ledger page agree on capability names."""
+
+    sources: dict[Path, str] = {}
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Capability skips live in test sources. Decode and search with regular expressions only the
+        # files that mention one, so the whole check stays near a second inside the tooling suite.
+        for root in SOURCE_ROOTS:
+            for path in (ROOT / root).rglob("*"):
+                if path.suffix not in SOURCE_SUFFIXES or "tests" not in path.relative_to(ROOT).parts:
+                    continue
+                if path.is_file() == False:
+                    continue
+                data = path.read_bytes()
+                lowered = data.lower()
+                if any(keyword in lowered for keyword in SOURCE_KEYWORDS):
+                    cls.sources[path] = data.decode("utf-8", errors="replace")
+
+    def test_every_tag_in_the_sources_names_a_declared_capability(self) -> None:
+        declared = set(gpu_coverage.load_capabilities(gpu_coverage.DEFAULT_CAPABILITIES).capabilities)
+        found = {}
+        for path, text in self.sources.items():
+            for capability in gpu_coverage.CAPABILITY_TAG.findall(text):
+                found.setdefault(capability, path)
+        self.assertIn("inline-ray-queries", found)
+        unknown = {capability: str(path.relative_to(ROOT)) for capability, path in found.items()
+                   if capability not in declared}
+        self.assertEqual(unknown, {})
+
+    def test_ray_capability_skips_use_the_uniform_form(self) -> None:
+        untagged = []
+        checked = 0
+        for path, text in self.sources.items():
+            for match in RAY_MESSAGE.finditer(text):
+                message = match.group(1)
+                checked += 1
+                # A build without the shader, not an adapter capability.
+                if "This build has no" in message:
+                    continue
+                if gpu_coverage.CAPABILITY_TAG.match(message) is None:
+                    line = text.count("\n", 0, match.start()) + 1
+                    untagged.append(f"{path.relative_to(ROOT)}:{line}: {message}")
+        # The ray-query suites in RHI, Renderer, the Editor and the SDK consumers.
+        self.assertGreater(checked, 30)
+        self.assertEqual(untagged, [])
+
+    def test_ledger_lists_every_declared_capability(self) -> None:
+        declared = gpu_coverage.load_capabilities(gpu_coverage.DEFAULT_CAPABILITIES).capabilities
+        text = LEDGER.read_text(encoding="utf-8")
+        section = text.split("## Capabilities", 1)[1].split("\n## ", 1)[0]
+        listed = tuple(re.findall(r"^\| `([a-z0-9-]+)` \|", section, re.MULTILINE))
+        self.assertEqual(listed, declared)
+
+    def test_ledger_rows_use_declared_values(self) -> None:
+        declared = set(gpu_coverage.load_capabilities(gpu_coverage.DEFAULT_CAPABILITIES).capabilities)
+        text = LEDGER.read_text(encoding="utf-8")
+        section = text.split("## Ledger", 1)[1].split("\n## ", 1)[0]
+        rows = [line for line in section.splitlines() if line.startswith("| ") and "---" not in line][1:]
+        self.assertGreater(len(rows), 0)
+        statuses = {"Passed", "Gap", "Failed", "Inconsistent"}
+        for row in rows:
+            cells = [cell.strip() for cell in row.strip().removeprefix("| ").removesuffix("|").split(" | ")]
+            self.assertEqual(len(cells), 12, row)
+            self.assertIn(cells[0], gpu_coverage.BACKENDS, row)
+            self.assertIn(cells[1].strip("`"), declared, row)
+            self.assertIn(cells[2], statuses, row)
+            self.assertIn(cells[3], gpu_coverage.ADAPTER_KINDS, row)
+            if cells[2] == "Gap":
+                self.assertRegex(cells[11], r"#\d+", f"a gap row links its follow-up issue: {row}")
+
+    def test_gap_rows_cover_the_hardware_bound_issues(self) -> None:
+        text = LEDGER.read_text(encoding="utf-8")
+        section = text.split("## Ledger", 1)[1].split("\n## ", 1)[0]
+        # Issues that wait only on hardware the project does not have.
+        for issue in (1385, 1236, 1273, 1301):
+            self.assertRegex(section, rf"\| Gap \|.*\[#{issue}\]", f"no gap row links #{issue}")
+        checked = text.split("## Issues checked against the rule", 1)[1]
+        for issue in (1385, 1236, 1273, 1275, 1298):
+            self.assertRegex(checked, re.compile(rf"^\| \[#{issue}\]", re.MULTILINE), f"#{issue} is not checked")
+
+
+if __name__ == "__main__":
+    unittest.main()

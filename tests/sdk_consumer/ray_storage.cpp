@@ -156,7 +156,8 @@ int Run(std::string_view directory, std::string_view filename)
     const Status rays = rhi::GetRayCapabilities(device, capabilities);
     if (rays == Status::Unsupported)
     {
-        LUDUS_LOG_INFO(LOG_STORAGE, "Native ray queries unavailable on this adapter");
+        LUDUS_LOG_INFO(LOG_STORAGE,
+                       "[capability-unavailable:inline-ray-queries] Native ray queries unavailable on this adapter");
         return SKIPPED;
     }
     renderer::RenderGraphActivation activation;

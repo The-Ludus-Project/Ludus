@@ -106,7 +106,8 @@ struct CaptureFixture final
         if (shouldUseNativeRays == true &&
             rhi::GetRayCapabilities(Device, capabilities) == rhi::RasterStatus::Unsupported)
         {
-            SKIP("Hardware raytracing is unavailable; capture reports that it is unavailable");
+            SKIP("[capability-unavailable:inline-ray-queries] Hardware raytracing is unavailable; capture reports that "
+                 "it is unavailable");
         }
         Meshes[0].Geometry = {Positions.GetData(), Positions.GetSize(), Indices.GetData(), Indices.GetSize()};
         Items[0].SourceId = 1;

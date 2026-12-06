@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 import unittest.mock
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -361,7 +362,7 @@ class Results(unittest.TestCase):
             "ludus_sdk_environment": "failed",
             "installed_encoder": "failed",
         })
-        self.assertEqual(self.results["ludus_sdk_ray_storage_lusl"]["capability"], "vulkan-inline-ray-queries")
+        self.assertEqual(self.results["ludus_sdk_ray_storage_lusl"]["capability"], "inline-ray-queries")
         self.assertTrue(self.results["ludus_sdk_composite_recipe"]["device_lost"])
         self.assertEqual(self.results["ludus_sdk_environment"]["message"], "Timeout")
         self.assertEqual(self.results["installed_encoder"]["message"], "Unable to find executable")
@@ -395,6 +396,34 @@ class Results(unittest.TestCase):
             self.assertNotIn("### Failures", summary)
             self.assertIn("/issues/2773)", summary)
             self.assertIn("| 420 s |", summary)
+
+    def test_uniform_capability_tag_names_the_skip(self):
+        testcase = ElementTree.fromstring(
+            '<testcase name="ludus_sdk_ray_storage_slang" time="0.1" status="notrun">'
+            '<skipped message="SKIP_RETURN_CODE=77"/><system-out>12:00:00.000 [Main] [INFO ] [RayStorage] '
+            '[capability-unavailable:inline-ray-queries] Native ray queries unavailable on this adapter'
+            '</system-out></testcase>')
+        result = gpu_device_lane.classify(testcase, {"capability_skips": []})
+        self.assertEqual((result["status"], result["capability"]), ("capability-skip", "inline-ray-queries"))
+
+    def test_report_writes_ledger_rows_from_the_ctest_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            records = Path(directory)
+            self.write_records(records, [self.results["ludus_sdk_masked_prepass"],
+                                         self.results["ludus_sdk_ray_storage_lusl"]])
+            (records / "ctest-sdk-consumer.log").write_text("\n".join([
+                "Test project /build",
+                "    Start 3: ludus_sdk_ray_storage_lusl",
+                "3: [capability-unavailable:inline-ray-queries] Native ray queries unavailable on this adapter",
+                "1/1 Test #3: ludus_sdk_ray_storage_lusl ...***Skipped   0.07 sec",
+            ]), encoding="utf-8")
+            report = gpu_device_lane.build_report(records, ["sdk-consumer"], "https://example.invalid/run")
+            rows, problems = gpu_device_lane.build_ledger_rows(records, report, "2026-12-06")
+            self.assertEqual(problems, [])
+            self.assertEqual([(row.backend, row.capability, row.status, row.adapter, row.source, row.commit)
+                              for row in rows],
+                             [("Vulkan", "inline-ray-queries", "gap", "physical", "device-lane", NEWEST)])
+            self.assertIn("Intel(R) UHD Graphics 620 (WHL GT2) (8086:3ea0)", rows[0].device)
 
     def test_report_fails_on_a_failure_a_missing_stage_or_another_adapter(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -418,7 +418,8 @@ void Run(bool isMis)
         Session session(extent);
         rhi::RayCapabilities capabilities;
         if (rhi::GetRayCapabilities(session.Device, capabilities) == Status::Unsupported)
-            SKIP("Authored workgroup comparison requires native ray queries; no CPU fallback is selected");
+            SKIP("[capability-unavailable:inline-ray-queries] Authored workgroup comparison requires native ray "
+                 "queries; no CPU fallback is selected");
         Scene scene(sceneIndex);
         StaticArray<core::UniquePtr<rr::RenderGraphPackage>, VARIANTS> runtime;
         StaticArray<rr::RenderGraph, VARIANTS> graphs;

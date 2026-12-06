@@ -41,6 +41,8 @@ existing item that covers the work.
   review.
 - Use **In Validation** when required acceptance evidence is the remaining
   step. Record the pending or failing check and its link on the issue or PR.
+  Do not hold an issue there for hardware the project lacks: follow
+  [GPU acceptance per backend and capability](#gpu-acceptance-per-backend-and-capability).
 - After integration and verification of the issue's acceptance criteria, link
   the merged PR and evidence from the issue, close it as completed, and verify
   the card is **Done**. Set **Done** if project automation leaves the status
@@ -383,6 +385,21 @@ rejects the explicit `== true`/`== false` style.
 - Follow the canonical [implementation and acceptance contract](docs/architecture/renderer-systems.md#cpu-and-gpu-reference-implementation-requirement).
   Record existing coverage gaps explicitly rather than treating a preview or a
   CPU-only implementation as a completed pair.
+
+### GPU acceptance per backend and capability
+
+- Write GPU acceptance per backend (Metal, Vulkan, D3D12, WebGPU) and
+  capability, and record the latest evidence for each pair in the
+  [GPU coverage ledger](docs/development/gpu-coverage-ledger.md). Software and
+  paravirtual adapters do not prove a physical-adapter pair.
+- When the required hardware is unavailable, close the issue against the proven
+  pairs, add a ledger gap row for each remaining pair and link its follow-up
+  issue, instead of keeping the issue in **In Validation**. When the hardware is
+  available, run it. The CPU-oracle and GPU-reference rule above is unchanged.
+- Tests that skip on a missing capability start the message with
+  `[capability-unavailable:<capability>]`, naming an identifier from
+  `config/gpu_capabilities.json`. `scripts/python/gpu_coverage.py` turns a ctest
+  log and device record into ledger rows.
 
 ### Shared shader functions for render graphs
 

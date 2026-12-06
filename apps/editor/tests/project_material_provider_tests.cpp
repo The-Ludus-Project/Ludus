@@ -990,7 +990,8 @@ TEST_CASE("World registers a project Oren-Nayar provider and renders it beside a
     }
     if (CanCaptureGraph(device) == false)
     {
-        SKIP("The World graph capture needs native ray queries on this host");
+        SKIP("[capability-unavailable:inline-ray-queries] The World graph capture needs native ray queries on this "
+             "host");
     }
     AnalyticImage analytic;
     renderer::ViewDescription graphView;

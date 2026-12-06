@@ -519,7 +519,7 @@ TEST_CASE("Measure cloud traversal, view-step budgets and skylight in the native
             const rhi::RasterStatus passStatus = rhi::ArmGpuPassTimings(device);
             if (passStatus == rhi::RasterStatus::Unsupported)
             {
-                SKIP("Per-pass GPU timing is unavailable");
+                SKIP("[capability-unavailable:timestamp-queries] Per-pass GPU timing is unavailable");
             }
             REQUIRE(passStatus == rhi::RasterStatus::Ready);
             REQUIRE(rhi::ArmGpuTiming(device) == rhi::RasterStatus::Ready);

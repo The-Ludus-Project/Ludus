@@ -64,6 +64,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Filesystem measurements](development/filesystem-benchmark.md)
 - [Game release setup, packaging and publishing](development/editor-game-releases.md)
 - [Generated public SDK reference](development/api-reference.md)
+- [GPU coverage ledger](development/gpu-coverage-ledger.md)
 - [Hash bytes without confusing identity](wiki/guides/hashing.md)
 - [Independent Ludus game projects and shared SDKs — user guide](development/project-sdk-workflow.md)
 - [LTC table fitting and accuracy](development/ltc-table.md)

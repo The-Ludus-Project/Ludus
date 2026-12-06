@@ -589,7 +589,7 @@ TEST_CASE("Measure RT1 resampled and uniform-area light sampling error at equal 
                 PrepareFieldSession(device, rr::ReferenceTraversal::GpuCompute, test.Finish, session, grid);
             if (prepared == S::Unsupported)
             {
-                SKIP("Compute storage is unavailable on this device");
+                SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
             }
             REQUIRE(prepared == S::Ready);
             rr::ReferenceCaptureDescription capture = MakeFieldCapture({GPU_WIDTH, GPU_HEIGHT}, test.MaxDepth);
@@ -760,7 +760,7 @@ TEST_CASE("Measure RT1 resampled and uniform-area light sampling error on the CP
                     PrepareFieldSession(device, rr::ReferenceTraversal::GpuCompute, SurfaceFinish::Diffuse, gpu);
                 if (prepared == S::Unsupported)
                 {
-                    SKIP("Compute storage is unavailable on this device");
+                    SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
                 }
                 REQUIRE(prepared == S::Ready);
                 reference = RenderReference(gpu, device, surface, capture);

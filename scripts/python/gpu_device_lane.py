@@ -19,6 +19,10 @@ Commands, in workflow order:
 
 Capability skips (for example no inline ray queries on Intel UHD 620) are listed
 apart from failures. A skip whose output names no declared capability is a failure.
+Skips name their capability with the uniform ``[capability-unavailable:<capability>]``
+form (docs/development/gpu-coverage-ledger.md); the selection's ``capability_skips``
+patterns cover commits from before that form. ``report`` also writes the run's
+GPU coverage ledger rows (``ledger.md``) through gpu_coverage.py.
 See docs/development/runtime-profiling.md#physical-gpu-suites.
 """
 from __future__ import annotations
@@ -39,6 +43,7 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
+import gpu_coverage
 import sdk_release
 from ludus_tools import published_sdk
 
@@ -503,8 +508,10 @@ def classify(testcase: ElementTree.Element, config: dict) -> dict:
     if failure is not None:
         result.update(status="failed", message=failure.get("message", ""))
     elif skipped is not None and any(text in skipped.get("message", "") for text in CTEST_SKIP_MESSAGES):
-        capability = next((entry["capability"] for entry in config.get("capability_skips", [])
-                           if re.search(entry["pattern"], output) is not None), None)
+        tagged = sorted(set(gpu_coverage.CAPABILITY_TAG.findall(output)))
+        capability = ", ".join(tagged) if len(tagged) > 0 else next(
+            (entry["capability"] for entry in config.get("capability_skips", [])
+             if re.search(entry["pattern"], output) is not None), None)
         if capability is None:
             result.update(status="unexplained-skip",
                           message="skipped without naming a declared capability; a device runner must run it")
@@ -678,6 +685,40 @@ def describe_adapter_cell(device: dict) -> str:
     return f"{len(drivers)} drivers share this PCI ID" if len(drivers) > 1 else "not found"
 
 
+def ledger_identity(report: dict, date: str) -> dict[str, str]:
+    """Return the run's device record in gpu_coverage.py's form (one Vulkan device-lane run)."""
+    device = report.get("device") or {}
+    sdk = report.get("sdk") or {}
+    device_type = str(device.get("device_type", ""))
+    return {
+        "backend": "Vulkan",
+        "adapter": "software" if "CPU" in device_type else "physical",
+        "device": f"{device['adapter']} ({device.get('pci_id', '')})" if device.get("adapter") else "",
+        "driver": str(device.get("driver_info") or device.get("driver") or ""),
+        "os": f"{device.get('os', '')}, kernel {device.get('kernel', '')}, {device.get('compositor', '')}",
+        "source": "device-lane",
+        "commit": str(sdk.get("commit") or ""),
+        "date": date,
+        "evidence": str(report.get("run") or ""),
+    }
+
+
+def build_ledger_rows(output: Path, report: dict, date: str) -> tuple[list[gpu_coverage.LedgerRow], list[str]]:
+    """Return the GPU coverage ledger rows that the stages' ctest logs prove, and any problem."""
+    identity = ledger_identity(report, date)
+    missing = [name for name in gpu_coverage.IDENTITY_FIELDS if identity[name].strip() == ""]
+    if len(missing) != 0:
+        return [], [f"no ledger rows: the run did not record {missing}"]
+    text = "".join((output / f"ctest-{stage['stage']}.log").read_text(encoding="utf-8", errors="replace")
+                   for stage in report["stages"] if (output / f"ctest-{stage['stage']}.log").is_file())
+    try:
+        capability_map = gpu_coverage.load_capabilities(gpu_coverage.DEFAULT_CAPABILITIES)
+        rows, _ = gpu_coverage.build_rows(gpu_coverage.read_log(text), capability_map, identity)
+    except gpu_coverage.InputError as error:
+        return [], [f"no ledger rows: {error}"]
+    return rows, []
+
+
 def render_summary(report: dict) -> str:
     lane = report.get("lane") or {}
     device = report.get("device") or {}
@@ -729,8 +770,19 @@ def render_summary(report: dict) -> str:
 def command_report(arguments) -> int:
     output = Path(arguments.output)
     report = build_report(output, arguments.stage, arguments.run_url)
+    rows, problems = build_ledger_rows(output, report, time.strftime("%Y-%m-%d", time.gmtime()))
+    report["ledger_rows"] = [row.to_json() for row in rows]
+    report["problems"] += problems
+    report["passed"] = report["passed"] and len(problems) == 0
     write_json(output / "report.json", report)
+    (output / "ledger.md").write_text(gpu_coverage.format_markdown(rows) + "\n", encoding="utf-8")
     summary = render_summary(report)
+    if len(rows) != 0:
+        summary += "\n".join(["", "### GPU coverage ledger rows", "",
+                              "| Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | "
+                              "Date | Evidence | Follow-up |",
+                              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                              gpu_coverage.format_markdown(rows), ""])
     (output / "summary.md").write_text(summary, encoding="utf-8")
     write_github("GITHUB_STEP_SUMMARY", summary)
     print(summary)
