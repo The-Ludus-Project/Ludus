@@ -32,11 +32,14 @@ inline constexpr foundation::uint32 VISIBILITY_GRAPH_RESOURCE_CAPACITY =
     2 * static_cast<foundation::uint32>(content::render_graph_format::MAX_MESHES);
 
 /// CPU preparation ceiling for graph ray scenes, including the frozen scene, BVH,
-/// fingerprint and packing/native-geometry scratch. Four GiB on 64-bit hosts; two
-/// GiB on 32-bit hosts. This is an admission ceiling, not an initial allocation.
-/// A device's storage-buffer range and physical allocation failures remain independent.
+/// fingerprint and packing/native-geometry scratch. Six GiB on 64-bit hosts, the same
+/// as RENDER_GRAPH_RAY_GPU_BYTES, so the Sample project's 5.7-million-triangle Intel
+/// Sponza World prepares; two GiB on 32-bit hosts. This is an admission ceiling, not an
+/// initial allocation: a device's storage-buffer range and physical allocation failures
+/// remain independent. See docs/architecture/renderer-systems.md, "Render-graph ray
+/// scene capacity".
 inline constexpr foundation::usize RENDER_GRAPH_RAY_CPU_BYTES =
-    foundation::usize{2} * 1024 * 1024 * 1024 * (sizeof(foundation::usize) > sizeof(foundation::uint32) ? 2 : 1);
+    foundation::usize{2} * 1024 * 1024 * 1024 * (sizeof(foundation::usize) > sizeof(foundation::uint32) ? 3 : 1);
 /// Logical GPU ceiling across current/replacement graph ray scenes, per-pass images,
 /// native acceleration structures and pending producer/consumer holds. Six GiB on
 /// 64-bit hosts; two GiB on 32-bit hosts. Device creators must separately budget RHI

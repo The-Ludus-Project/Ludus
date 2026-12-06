@@ -5663,7 +5663,7 @@ The first 999,981 triangles pack to 321,543,168 bytes; 1,999,967 pack to
 | Ceiling | Owner | Scene limit |
 | --- | --- | --- |
 | `CACHE_IDENTITY_BYTES`, 1 GiB on 64-bit hosts | Raster renderer (`render_graph_scene_resources.cpp`) | Current/pending/idle mesh and texture identity copies; 32-bit hosts retain 128 MiB |
-| `RENDER_GRAPH_RAY_CPU_BYTES`, 4 GiB on 64-bit hosts | Renderer (`render_graph.hpp`) | Scene estimate plus fingerprint, packing and native-input scratch |
+| `RENDER_GRAPH_RAY_CPU_BYTES`, 6 GiB on 64-bit hosts | Renderer (`render_graph.hpp`) | Scene estimate plus fingerprint, packing and native-input scratch |
 | `RENDER_GRAPH_RAY_GPU_BYTES`, 6 GiB on 64-bit hosts | Renderer (`render_graph.hpp`) | Current and replacement scenes, images, native structures and pending GPU holds |
 | `rhi::StorageLimits::ResourceBytes` | The device creator | All logical RHI buffers and textures on the device. The 512 MiB default holds about 1.6 million triangles; the Editor viewport adds a separate 1 GiB raster/target allowance to the graph-ray GPU budget (7 GiB on 64-bit hosts) |
 
@@ -5690,6 +5690,24 @@ triangles, exceeding the former 4,096-record bound, and the Sample project's Bis
 needs 17,571 records, exceeding the later 8,192-record bound once the mesh-light
 culling grid made that many affordable to shade. Admission retains the
 authored emitters and their existing diffuse/LTC evaluation.
+The Sample project's Sponza World is larger: its 32 instances hold 5,744,350
+triangles and 6,311,727 BVH nodes, with 58 distinct material textures. Under the
+former 4 GiB CPU ceiling its `graphs/Main` ray scene was refused with `CpuScratch`
+needing 2,255,633,248 bytes and 1,765,697,512 left after the scene estimate. Of
+that scratch, 1.87 GB was the packed triangles, BVH, order, visibility words and
+World Atmosphere tables; 356 MB was a second copy of the texels. Texels were not
+expanded: the GPU layout stores four RGBA8 texels per float4 word.
+`FreezeMaterialGraphRayScene` now freezes each distinct texture once, directly in
+that layout (`ReferenceJob::ShaderTexelWords`); materials that share a texture
+share its words, and `PackGpuScene` uploads them in place instead of copying them
+for the upload. The scene estimate charges the frozen words once, and admission
+charges scratch only for texels that packing still copies. That removed the
+second copy, leaving Sponza 66 MB short: 1,865,562,784 scratch bytes against
+1,799,246,184 left after a 2,495,610,056-byte scene. The 64-bit ceiling is
+therefore 6 GiB, the same as the GPU ceiling, so this World prepares with room
+for larger viewports' accumulation images. Like the other ceilings it limits
+admission, not what is allocated.
+
 Renderer ray scene/scratch/preview byte rejections report the exceeded ceiling,
 required bytes and available bytes in `RenderGraphReport::SceneDiagnostics`.
 Native/RHI and raster cache failures can report only their status.

@@ -6407,6 +6407,7 @@ void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPr
                               cpuRemaining - scene.Info.CpuBytes,
                               inoutPreparation.Data,
                               inoutPreparation.Texels,
+                              inoutPreparation.TexelView,
                               inoutPreparation.Uniform,
                               &diagnostics);
     }

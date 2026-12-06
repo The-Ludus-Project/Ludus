@@ -166,10 +166,12 @@ usize GetReferenceGpuBytes(const ReferenceJob& job) noexcept
 Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize gpuRemaining) noexcept
 {
     Array<math::Vector4> data;
+    // Copied texels; texelView also covers texels a frozen graph scene uploads in place.
     Array<math::Vector4> texels;
+    BorrowedView<const math::Vector4> texelView;
     internal::GpuPreviewUniform uniform;
     // Software BVH leaf ranges address the CPU order, independent of native opacity ranges.
-    Status status = PackGpuScene(inoutJob, false, false, cpuRemaining, data, texels, uniform, nullptr);
+    Status status = PackGpuScene(inoutJob, false, false, cpuRemaining, data, texels, texelView, uniform, nullptr);
     if (status != Status::Ready)
     {
         return status;
@@ -349,7 +351,7 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     std::memset(zeros.GetData(), 0, zeros.GetSize());
     internal::ReferenceComputeInputs inputs;
     inputs.Scene = {data.GetData(), data.GetSize()};
-    inputs.Texels = {texels.GetData(), texels.GetSize()};
+    inputs.Texels = texelView;
     inputs.Parameters = {reinterpret_cast<const uint8*>(&uniform), sizeof(uniform)};
     inputs.Zeros = {zeros.GetData(), zeros.GetSize()};
     inputs.CpuByteLimit = cpuRemaining - packedBytes - math::Min(zeroBytes, cpuRemaining - packedBytes);

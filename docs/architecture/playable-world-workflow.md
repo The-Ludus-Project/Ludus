@@ -644,8 +644,9 @@ time.
 Before these fixes, only one of seven cold Sponza Plays in the viewport reached
 the game, and the longest stall was 9.7 s. Profiling found the editor's GUI
 thread rebuilding Sponza's ray scene and BVH, 6 to 12 s each time. The Sample's
-Main graph cannot fit Sponza: its ray scene needs 2.26 GB of CPU scratch with
-1.77 GB left under `RENDER_GRAPH_RAY_CPU_BYTES`. The waiting replacement graph
+Main graph could not fit Sponza: its ray scene needed 2.26 GB of CPU scratch with
+1.77 GB left under the former 4 GiB `RENDER_GRAPH_RAY_CPU_BYTES` (it now fits;
+see the capacity section linked below). The waiting replacement graph
 asked for the World again on every tick, and each request rebuilt the scene
 before refusing it again. The 5 s limits of the Play job and the hosted window
 then expired. Now:

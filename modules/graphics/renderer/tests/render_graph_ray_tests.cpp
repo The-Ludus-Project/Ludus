@@ -621,6 +621,114 @@ TEST_CASE("Shared alpha masks agree between CPU queries and GPU graph traversal"
     }
 }
 
+TEST_CASE("Textured graph ray scenes upload their frozen texels without a second CPU copy",
+          "[render-graph][gpu][ray][capacity][texels]")
+{
+    // The frozen scene holds its material texels in the packed GPU layout and uploads them in place. A CPU ceiling
+    // with room for the frozen scene but not for a second copy of its texture admits the scene. Packing used to copy
+    // every texel beside the frozen scene, which refused the full Intel Sponza World on its CPU scratch.
+    bool shouldUseNativeQueries = false;
+    SECTION("compute BVH") {}
+    SECTION("native queries")
+    {
+        shouldUseNativeQueries = true;
+    }
+    GraphGpuFixture fixture(false, shouldUseNativeQueries);
+    const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(
+        shouldUseNativeQueries == true
+            ? PackageLocation{LUDUS_RG3_SCENE_RAY_DIRECTORY, "rg2_scene_ray.lurgrt"}
+            : PackageLocation{LUDUS_RG3_SHARED_RAY_COMPUTEBVH_DIRECTORY, "rg2_shared_ray_computebvh.lurgrt"});
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    // Large beside the scene words, which include about 2 MiB of World atmosphere tables.
+    constexpr uint32 TEXTURE_SIZE = 2048;
+    constexpr usize CHANNELS = 4;
+    constexpr usize TEXTURE_BYTES = usize{TEXTURE_SIZE} * TEXTURE_SIZE * CHANNELS;
+    constexpr uint8 FULL = 255;
+    Array<uint8> texels;
+    REQUIRE(texels.TryResize(TEXTURE_BYTES) == true);
+    for (usize texel = 0; texel < TEXTURE_BYTES; texel += CHANNELS)
+    {
+        texels[texel] = 0;
+        texels[texel + 1] = FULL;
+        texels[texel + 2] = 0;
+        texels[texel + 3] = FULL;
+    }
+    const uint32 binding = 0;
+    fixture.Meshes[0].MaterialBindings = {&binding, 1};
+    renderer::SceneShaderMaterial material;
+    material.BaseColor = {1, 1, 1};
+    material.ColorTexture = {texels.GetData(),
+                             TEXTURE_BYTES,
+                             TEXTURE_SIZE * CHANNELS,
+                             TEXTURE_SIZE,
+                             TEXTURE_SIZE,
+                             rhi::RasterFormat::Rgba8Srgb};
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    inputs.Environment = {0, 0, 1};
+    fixture.Cameras[0].OrthographicCamera = true;
+    renderer::RenderGraphReport report;
+    const auto initialize = [&](renderer::RenderGraph& inoutGraph, usize cpuBytes) {
+        renderer::internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(cpuBytes);
+        rhi::RasterStatus status = inoutGraph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT);
+        renderer::internal::RenderGraphRayPass::SetNextGraphRayCpuBytesForTesting(0);
+        const uint64 beginning = time::NowTicks();
+        while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < FRAME_TIMEOUT_NANOSECONDS)
+        {
+            status = inoutGraph.Poll();
+        }
+        REQUIRE(status == rhi::RasterStatus::Ready);
+    };
+    const auto update = [&](renderer::RenderGraph& inoutGraph) {
+        report = {};
+        rhi::RasterStatus status = inoutGraph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                                     {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                                     {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                                     1,
+                                                     renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                     report,
+                                                     &inputs);
+        const uint64 beginning = time::NowTicks();
+        while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < FIRST_SAMPLE_TIMEOUT_NANOSECONDS)
+        {
+            threading::SleepFor(COMPLETION_POLL_INTERVAL);
+            status = inoutGraph.Poll();
+        }
+        return status;
+    };
+    // A ceiling below the texture alone refuses the freeze, which reports the frozen scene's peak bytes.
+    constexpr usize TINY_RAY_CPU_BYTES = usize{1024} * 1024;
+    usize frozenBytes = 0;
+    {
+        renderer::RenderGraph measuring;
+        initialize(measuring, TINY_RAY_CPU_BYTES);
+        REQUIRE(update(measuring) == rhi::RasterStatus::CapacityExceeded);
+        const renderer::SceneShaderDiagnostics& diagnostics = report.SceneDiagnostics;
+        REQUIRE(diagnostics.ExceededBudget == renderer::SceneMemoryBudget::CpuScene);
+        CHECK(diagnostics.RequiredBytes > TEXTURE_BYTES);
+        frozenBytes = static_cast<usize>(diagnostics.RequiredBytes + (TINY_RAY_CPU_BYTES - diagnostics.AvailableBytes));
+    }
+    // Room for packing, fingerprint and accumulation scratch, but not for the texture a second time.
+    initialize(fixture.Graph, frozenBytes + TEXTURE_BYTES / 2);
+    const rhi::RasterStatus status = update(fixture.Graph);
+    INFO("ceiling " << frozenBytes + TEXTURE_BYTES / 2 << ", budget "
+                    << static_cast<uint32>(report.SceneDiagnostics.ExceededBudget) << " required "
+                    << report.SceneDiagnostics.RequiredBytes << " available "
+                    << report.SceneDiagnostics.AvailableBytes);
+    REQUIRE(status == rhi::RasterStatus::Ready);
+    REQUIRE(fixture.Graph.GetReport().IsReady == true);
+    // The in-place texels are the ones the kernels sample: the green texture tints the white surface.
+    constexpr uint8 SHADED = 188;
+    ReadGraphFrame(fixture);
+    const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);
+    CAPTURE(shouldUseNativeQueries);
+    CHECK(fixture.Pixels[center] == 0);
+    CHECK(fixture.Pixels[center + 1] == SHADED);
+    CHECK(fixture.Pixels[center + 2] == 0);
+}
+
 TEST_CASE("Hair card masks agree in GPU closest and visibility queries", "[render-graph][gpu][scene-mask][hair-card]")
 {
     using namespace ludus::graphics::renderer::testing;
