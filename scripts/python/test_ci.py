@@ -1667,5 +1667,89 @@ class EditorReferenceComputeRegistrationTests(unittest.TestCase):
         self.assertEqual(unregistered, [], "add an add_test for these cases beside ludus_editor_reference_*")
 
 
+class GpuDeviceLaneTests(unittest.TestCase):
+    """The physical GPU suite lane admits only trusted main runs of its own workflow (issue #2970)."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+    WORKFLOW_REF = "The-Ludus-Project/Ludus/.github/workflows/{name}@{ref}"
+
+    def run_hook(self, hook: str, overrides: dict) -> subprocess.CompletedProcess:
+        accepted = {"GITHUB_REPOSITORY": "The-Ludus-Project/Ludus", "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_EVENT_NAME": "schedule",
+                    "GITHUB_WORKFLOW_REF": self.WORKFLOW_REF.format(name="gpu-device.yml", ref="refs/heads/main")}
+        values = {**accepted, **overrides}
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
+        environment.update({key: value for key, value in values.items() if value is not None})
+        return subprocess.run([str(self.ROOT / hook)], env=environment, capture_output=True, text=True, check=False)
+
+    def test_gpu_hook_admits_only_scheduled_or_dispatched_main_runs_of_gpu_device(self):
+        hook = "tools/ci/gpu-runner-job-started.sh"
+        self.assertTrue(os.access(self.ROOT / hook, os.X_OK), "the hook must be executable")
+        pull_request = self.WORKFLOW_REF.format(name="gpu-device.yml", ref="refs/pull/7/merge")
+        cases = {
+            "schedule": ({}, 0),
+            "dispatch": ({"GITHUB_EVENT_NAME": "workflow_dispatch"}, 0),
+            "pull request": ({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/7/merge",
+                              "GITHUB_WORKFLOW_REF": pull_request}, 1),
+            "pull request event only": ({"GITHUB_EVENT_NAME": "pull_request_target"}, 1),
+            "push": ({"GITHUB_EVENT_NAME": "push"}, 1),
+            "branch": ({"GITHUB_REF": "refs/heads/feature",
+                        "GITHUB_WORKFLOW_REF": self.WORKFLOW_REF.format(name="gpu-device.yml",
+                                                                        ref="refs/heads/feature")}, 1),
+            "ci workflow": ({"GITHUB_WORKFLOW_REF": self.WORKFLOW_REF.format(name="ci.yml",
+                                                                             ref="refs/heads/main")}, 1),
+            "performance workflow": ({"GITHUB_WORKFLOW_REF": self.WORKFLOW_REF.format(
+                name="performance.yml", ref="refs/heads/main")}, 1),
+            "fork": ({"GITHUB_REPOSITORY": "someone/Ludus"}, 1),
+            "unset": ({"GITHUB_WORKFLOW_REF": None}, 1),
+        }
+        for name, (overrides, expected) in cases.items():
+            with self.subTest(case=name):
+                completed = self.run_hook(hook, overrides)
+                self.assertEqual(completed.returncode, expected, completed.stderr)
+                if expected:
+                    self.assertIn("ludus-gpu admission: refusing job", completed.stderr)
+                else:
+                    self.assertIn("ludus-gpu admission: accepted", completed.stdout)
+
+    def test_performance_hook_refuses_the_gpu_workflow(self):
+        # Each runner admits exactly one workflow; a shared machine registers one runner per lane.
+        completed = self.run_hook("tools/ci/perf-runner-job-started.sh", {})
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("refusing job", completed.stderr)
+
+    def test_workflow_runs_only_trusted_main_code_without_credentials(self):
+        workflow = (self.ROOT / ".github/workflows/gpu-device.yml").read_text(encoding="utf-8")
+        triggers = workflow[workflow.index("\non:\n"):workflow.index("\npermissions:\n")]
+        self.assertRegex(triggers, r"\n  schedule:\n")
+        self.assertIn("\n  workflow_dispatch:\n", triggers)
+        self.assertNotIn("pull_request", workflow)
+        self.assertNotIn("push:", triggers)
+        self.assertIn("permissions:\n  contents: read\n\nconcurrency:", workflow)
+        self.assertNotIn("secrets.", workflow, "the device lane needs no secrets")
+        job = workflow[workflow.index("\n  device:\n"):]
+        for condition in ("vars.LUDUS_GPU_DEVICE_LANES != ''", "github.ref == 'refs/heads/main'",
+                          "github.repository == 'The-Ludus-Project/Ludus'",
+                          "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"):
+            self.assertIn(condition, job)
+        self.assertIn('runs-on: [self-hosted, ludus-gpu, linux, "${{ matrix.gpu_class }}"]', job)
+        checkouts = re.findall(r"uses: actions/checkout@\S+\n        with:\n((?:          .*\n)+)", job)
+        self.assertEqual(len(checkouts), 2)
+        for options in checkouts:
+            self.assertIn("persist-credentials: false", options)
+        self.assertIn("timeout-minutes:", job)
+
+    def test_workflow_keeps_test_lists_in_the_tested_commit(self):
+        # Batches and schedules run main's workflow definitions; the selection travels with the commit.
+        workflow = (self.ROOT / ".github/workflows/gpu-device.yml").read_text(encoding="utf-8")
+        self.assertNotRegex(workflow, r"ludus_(sdk|rhi|renderer|render_graph|light_transformer)_\w+")
+        self.assertNotIn("ctest", workflow)
+        self.assertIn("config/gpu_device_lane.json", workflow)
+        for step in ("Report device identity and results", "Save report, CTest logs and JUnit results"):
+            body = workflow.split(f"      - name: {step}\n", 1)[1]
+            self.assertTrue(body.startswith("        if: always()\n"), step)
+        self.assertIn("name: gpu-device-${{ matrix.lane }}", workflow)
+
+
 if __name__ == "__main__":
     unittest.main()

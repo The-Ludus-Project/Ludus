@@ -653,6 +653,114 @@ Thanks to GitHub's [secure use reference](https://docs.github.com/en/actions/ref
 and [variables reference](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)
 for these controls.
 
+### Physical GPU suites
+
+Hosted Linux runners have only llvmpipe, so the `gpu-device` workflow
+([`.github/workflows/gpu-device.yml`](../../.github/workflows/gpu-device.yml),
+[#2970](https://github.com/The-Ludus-Project/Ludus/issues/2970)) runs the GPU
+test suites on a declared physical adapter. It is a second device lane with the
+same three trust layers: scheduled (05:41 UTC) or dispatched `main` runs only, no
+`pull_request` trigger, read-only permissions, no secrets, no persisted checkout
+credentials, repository registration, and its own admission hook,
+[`tools/ci/gpu-runner-job-started.sh`](../../tools/ci/gpu-runner-job-started.sh),
+which admits only `gpu-device.yml` on `refs/heads/main`. A runner admits exactly
+one workflow, so a machine that hosts both lanes registers one runner for each.
+
+The workflow does not build the engine on the device. It tests the newest
+promoted commit that has a [published SDK](continuous-integration.md#publish-prebuilt-sdks-after-promotion),
+or the `commit` a manual run names, which must be in `main`'s history. Driven by
+[`scripts/python/gpu_device_lane.py`](../../scripts/python/gpu_device_lane.py),
+it:
+
+1. validates the lane entry and points `VK_DRIVER_FILES` at its declared ICD,
+   so a software driver cannot be selected instead;
+2. checks out the tested commit, installs its Linux X64 Development SDK and the
+   official LLVM archive that built it (both checked against the release
+   manifest's size and SHA-256; the LLVM archive is unpacked once per digest
+   under the runner's tool cache), and that commit's pinned CMake, Ninja and
+   shader tools inside the workspace;
+3. records the device identity from `vulkaninfo --summary`: adapter, PCI ID,
+   driver (Mesa) version, kernel, OS, the host's compositor and the selected ICD.
+   It fails before any test if the declared PCI ID is not visible;
+4. **stage 1:** builds the renderer SDK consumer (`tests/sdk_consumer/renderer`)
+   against the installed SDK and runs its CTest selection one test at a time,
+   including `ludus_sdk_ray_storage_*`;
+5. **stage 2** (manual runs with `engine_tests`): builds and runs the RHI,
+   renderer and render-graph GPU test executables (see below);
+6. writes the report, even after a failure.
+
+The tested commit's
+[`config/gpu_device_lane.json`](../../config/gpu_device_lane.json) holds the
+selection, so it changes with the commit and not with the workflow, which runs
+`main`'s definition. It declares each stage's CTest name pattern, label and
+executables, a default deadline for tests without their own `TIMEOUT` (300 s)
+and a maximum that no selected test may exceed (600 s). Known device-loss cases
+stay out of the default selection, each with its issue: the Light Transformer
+render tests are excluded for
+[#2773](https://github.com/The-Ludus-Project/Ludus/issues/2773), because their
+GPU hang resets the whole i915 render engine.
+
+Results are classified per test. A test that skips with the output of a declared
+capability, such as `Native ray queries unavailable` on Intel UHD 620, is a
+**capability skip** and does not fail the run. A skip that names no declared
+capability, a failure, a timeout or a test that did not run fails it; a
+`VK_ERROR_DEVICE_LOST` in a test's output is marked in the report. The artifact
+`gpu-device-<lane>` (90 days) holds `report.json` (schema
+`ludus.gpu-device-report/1`), `summary.md`, `device.json`, `vulkaninfo.txt`, and
+for each stage its `ctest-<stage>.log`, `junit-<stage>.xml`, selection and build
+times. The CTest log and `device.json` are the input of the GPU coverage ledger
+([#2971](https://github.com/The-Ludus-Project/Ludus/issues/2971)).
+
+Lanes are entries of the `LUDUS_GPU_DEVICE_LANES` repository variable; without it
+the job is skipped:
+
+```json
+[
+  {
+    "lane": "linux-uhd620",
+    "gpu_class": "gpu-intel-uhd620",
+    "pci_id": "8086:3ea0",
+    "device": "Intel UHD 620 (8086:3ea0), Mesa ANV, Ubuntu 26.04, shared GNOME Wayland desktop",
+    "icd": "/usr/share/vulkan/icd.d/intel_icd.x86_64.json"
+  }
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `lane` | Short lowercase id; the artifact is `gpu-device-<lane>`. |
+| `gpu_class` | The runner label; runners are labelled `[self-hosted, ludus-gpu, linux, <gpu_class>]`. |
+| `pci_id` | Lowercase `vendor:device` PCI ID the run must see, such as `8086:3ea0`. |
+| `device` | Human-readable adapter, OS and driver identity. The report records the measured identity beside it. |
+| `icd` | Absolute path of the Vulkan ICD manifest to select, or empty for the loader's default. |
+
+#### Engine GPU test executables
+
+Stage 2 runs the `gpu`-labelled CTest cases of `ludus_rhi_render_tests`,
+`ludus_rhi_ray_tests`, `ludus_renderer_render_tests`,
+`ludus_render_graph_ray_tests` and `ludus_point_neighbors_render_tests` with the
+same deadlines and classification. Two ways to provide the executables were
+considered:
+
+- **Build on the device (implemented, opt-in).** The tested commit's `init.sh`
+  prepares `linux-clang-development` with tests, the preset is configured with
+  the pinned shader tools, and only the listed targets are built, through
+  `ccache` when the runner has it. The report records
+  initialization and build seconds and `ccache` statistics, so the first runs
+  measure whether a warm incremental build fits the nightly schedule on a
+  four-core laptop. It needs Conan dependencies and several tens of GB of disk in
+  the runner account.
+- **Run executables a batch uploads.** The renderer and render-graph test
+  executables embed absolute build-tree paths (`LUDUS_TEST_SCENES_DIR` and the
+  `LUDUS_RG3_*_DIRECTORY` package directories), so a batch artifact would have to
+  carry its build tree or those paths would have to become run-time inputs. The
+  batch would also upload them from `main`'s workflow definition, by pattern,
+  with the executable list in a candidate file. Choose this only if the measured
+  device build is too slow.
+
+Enable stage 2 in the nightly schedule once its measured time and results are
+recorded on [#2970](https://github.com/The-Ludus-Project/Ludus/issues/2970).
+
 ### Register a device runner
 
 A repository administrator and the device owner do this once per machine:
@@ -715,6 +823,86 @@ Keep measurement conditions stable: mains power, a fixed performance mode
 runners or scheduled work on the machine during the 03:17 UTC window, and
 automatic OS or driver updates outside it. To retire a lane, remove its entry
 from the variable first, then remove the runner.
+
+#### Register a physical GPU suite runner
+
+A [physical GPU suite](#physical-gpu-suites) runner follows the same steps with
+these differences. They assume a Linux laptop whose owner also uses its GNOME
+desktop, such as the Intel UHD 620 machine of
+[#2970](https://github.com/The-Ludus-Project/Ludus/issues/2970):
+
+1. **Dedicated account.** Create a standard account for the runner only, with
+   no SSH keys, Git credentials or `gh` login, and never log in to the desktop
+   with it. Add it to the `render` and `video` groups so it can open the GPU's
+   render node without a display; the GPU tests run headless.
+
+   ```bash
+   sudo adduser --disabled-password --gecos "" ludus-gpu-runner
+   ```
+
+   ```bash
+   sudo usermod -aG render,video ludus-gpu-runner
+   ```
+
+   Install the prerequisites once: Python 3.10 or newer with `venv`, Git,
+   `zstd`, `vulkan-tools` and the Mesa Vulkan driver. The job downloads the
+   pinned LLVM and every other tool into the runner's directories and installs
+   nothing system-wide. Leave 15 GB free for the LLVM cache and the consumer
+   build, and several tens of GB more before enabling stage 2.
+2. **Install the GPU hook** from a reviewed `main` checkout:
+
+   ```bash
+   sudo install -d -o root -m 0755 /usr/local/libexec/ludus-gpu
+   ```
+
+   ```bash
+   sudo install -o root -m 0755 tools/ci/gpu-runner-job-started.sh /usr/local/libexec/ludus-gpu/job-started
+   ```
+
+3. **Register** as the runner account, in its own directory, with the
+   `ludus-gpu` labels. If the machine also hosts a performance lane, that is a
+   second runner with its own directory, labels and hook:
+
+   ```bash
+   ./config.sh --url https://github.com/The-Ludus-Project/Ludus --token <registration token> --labels ludus-gpu,gpu-intel-uhd620 --name ludus-gpu-linux-uhd620 --work _work
+   ```
+
+4. **Enable the hook** in that runner directory's `.env`:
+
+   ```bash
+   echo "ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/ludus-gpu/job-started" >> .env
+   ```
+
+5. **Run it as a service** of the runner account, so it works while the owner's
+   GNOME session is locked or logged out:
+
+   ```bash
+   sudo ./svc.sh install ludus-gpu-runner
+   ```
+
+   ```bash
+   sudo ./svc.sh start
+   ```
+
+6. **Declare the lane** as an entry of `LUDUS_GPU_DEVICE_LANES` (see
+   [Physical GPU suites](#physical-gpu-suites)). Set `icd` to the Intel ICD
+   manifest, or to an isolated per-process ICD such as the fixed Mesa driver of
+   [#2773](https://github.com/The-Ludus-Project/Ludus/issues/2773).
+7. **Verify.** Start **Actions → gpu-device → Run workflow** on `main`. The log
+   starts with `ludus-gpu admission: accepted`, the summary shows the adapter,
+   PCI ID, Mesa version, kernel, compositor and ICD, and the
+   `ludus_sdk_ray_storage_*` cases are listed as capability skips. Record the
+   run's wall time and link the run from
+   [#1236](https://github.com/The-Ludus-Project/Ludus/issues/1236) as recurring
+   physical Vulkan evidence. Then check a refusal: push a throwaway branch with a
+   `workflow_dispatch` workflow whose job has `runs-on: [self-hosted, ludus-gpu]`
+   and no condition, dispatch it, and confirm the job fails before its first
+   step with `ludus-gpu admission: refusing job`. Delete the branch afterwards.
+
+The lane does not need the maintainer's desktop session, but it shares the GPU
+with it. A GPU hang resets the i915 render engine for every process, including
+GNOME Shell, which is why device-loss cases stay out of the default selection.
+To pause the lane, stop the service or remove the variable entry.
 
 ## Scenarios
 
