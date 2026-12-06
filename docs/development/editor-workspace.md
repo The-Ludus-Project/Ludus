@@ -226,6 +226,16 @@ the selected engine install compared with the Editor's checkout revision
 Starting a check or repair clears the previous report. See
 [engine drift](project-sdk-workflow.md#when-the-projects-engine-is-older-than-the-editor).
 
+A repair that built this editor's engine (`project_setup` with `prepare_engine`)
+may send one `ci_pin_offer` event (at most 8 KiB) before its result, when the
+project's CI still builds another Ludus revision. The event carries the revision,
+the files the move would write and a description. After a successful repair the
+Editor shows the description in a confirmation dialog, with Cancel as the default.
+When the user confirms, the Editor sends `project_ci_pin` with the offered
+`tools_ref`, `refresh` and `files`. The tooling refuses with `Conflict` when the
+checkout or the project's CI files changed after the offer. See
+[update a project to a new engine revision](project-sdk-workflow.md#update-a-project-to-a-new-engine-revision).
+
 Acceptance covers keyboard/mouse disclosure, profile identity and explicit save,
 read-only checks with selected engine evidence, disabled commands, pending
 argument text, history and project switching. Offscreen Qt tests validate behavior;

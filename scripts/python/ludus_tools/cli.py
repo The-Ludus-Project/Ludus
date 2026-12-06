@@ -27,6 +27,7 @@ Commands:
     ludus project engine    <project> --list   --tools <checkout> [--profile <preset>]
     ludus project migrate   <project> --engine <release>
     ludus project ci init   <project> --tools-ref <commit> [--platform <platform>]...
+    ludus project ci pin    <project> --tools-ref <commit> [--refresh] [--offline]
     ludus project platforms <project> [--add <platform>]... [--remove <platform>]...
 """
 
@@ -445,6 +446,15 @@ def cmd_ci_init(args) -> int:
         print(note)
         print("With no SDK archive configured, CI installs the SDK Ludus published for the main commit in "
               "config/ludus-tools-revision.txt, or builds it from that commit when none is published.")
+    return EXIT_OK
+
+
+def cmd_ci_pin(args) -> int:
+    from .ci_pin import pin_ci
+    change = pin_ci(Path(args.project), args.tools_ref, refresh=args.refresh, check=args.offline is False)
+    _emit(args, change.to_json())
+    if not args.json:
+        print(change.summary())
     return EXIT_OK
 
 
@@ -1186,6 +1196,18 @@ def build_parser() -> argparse.ArgumentParser:
                          help="replace .github/workflows/ci.yml with the current generator's workflow if nobody "
                               "has edited it since it was generated")
     ci_init.set_defaults(func=cmd_ci_init)
+    ci_pin = ci.add_parser("pin", help="move the project's CI to another Ludus commit, for example after an "
+                                       "engine update; never overwrites an edited workflow")
+    ci_pin.add_argument("project")
+    ci_pin.add_argument("--tools-ref", required=True,
+                        help="40-character Ludus commit CI builds against; a promoted main commit installs "
+                             "published SDKs, any other commit builds the SDK from source")
+    ci_pin.add_argument("--refresh", action="store_true",
+                        help="also replace .github/workflows/ci.yml with the current generator's workflow while "
+                             "nobody has edited it; an edited workflow is a Conflict that changes nothing")
+    ci_pin.add_argument("--offline", action="store_true",
+                        help="skip reading the published-SDK release for the commit")
+    ci_pin.set_defaults(func=cmd_ci_pin)
 
     targets = proj.add_parser("platforms", help="show or change the project's target platforms and its "
                                                 "generated CI jobs")

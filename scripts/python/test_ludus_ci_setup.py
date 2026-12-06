@@ -17,8 +17,8 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from ludus_tools import (ci_setup, cli, create, project_platforms, published_sdk, target_platforms, workflow_steps,
-                         world_assets)
+from ludus_tools import (ci_pin, ci_setup, cli, create, project_platforms, published_sdk, target_platforms,
+                         workflow_steps, world_assets)
 from ludus_tools.errors import ToolingError
 from ludus_tools.release_setup import setup_release
 from ludus_tools.release_setup import workflow_text as release_workflow_text
@@ -950,6 +950,183 @@ class ProjectPlatformsTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertNotEqual(cli.main(["project", "platforms", str(root), "--add", "macos-x64"]), 0)
             self.assertEqual(recorded(root), ["linux-x64", "macos-arm64"])
+
+
+def manifest_reader(commit: str, variants=(("linux-x64", "Development"), ("linux-x64", "Release"))):
+    """Return a ci_pin manifest reader that serves one published release."""
+    def read(url: str, limit: int) -> bytes:
+        if url != published_sdk.download_url(commit, published_sdk.MANIFEST_NAME):
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+        return json.dumps({"schema": published_sdk.SCHEMA, "commit": commit, "archives": [
+            {"platform": platform, "flavor": flavor} for platform, flavor in variants]}).encode()
+    return read
+
+
+class CiPinTests(unittest.TestCase):
+    """`ludus project ci pin` moves CI to another Ludus commit and says which SDK CI will use."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = make_project(Path(self.temp.name) / "game", ci="github", tools_ref=TOOLS_REF)
+        self.pin = self.root / workflow_steps.TOOLS_REVISION_RELPATH
+        self.workflow = self.root / ci_setup.WORKFLOW_RELPATH
+
+    def test_moves_the_pin_and_reports_published_sdks(self):
+        change = ci_pin.pin_ci(self.root, OTHER_REF, reader=manifest_reader(OTHER_REF))
+        self.assertEqual(change.files, [workflow_steps.TOOLS_REVISION_RELPATH])
+        self.assertEqual(self.pin.read_text(), OTHER_REF + "\n")
+        self.assertEqual(change.plan.previous, TOOLS_REF)
+        self.assertEqual(change.publication.state, ci_pin.PUBLICATION_PUBLISHED)
+        summary = change.summary()
+        self.assertIn("Moved the CI pin to Ludus bbbbbbbb", summary)
+        self.assertIn("CI installs the published Development SDK for linux-x64", summary)
+        self.assertNotIn("Warning", summary)
+        # The current workflow reads the pin, so it is left as generated.
+        self.assertTrue(ci_setup.is_unmodified_workflow(self.workflow.read_text()))
+        # Moving to the same commit again changes nothing.
+        again = ci_pin.pin_ci(self.root, OTHER_REF, reader=manifest_reader(OTHER_REF))
+        self.assertEqual(again.files, [])
+        self.assertIn("nothing changed", again.summary())
+
+    def test_unpublished_partial_unreachable_and_invalid_releases_warn_but_still_move(self):
+        def missing(url, limit):
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+        def offline(url, limit):
+            raise urllib.error.URLError("no route to host")
+
+        def wrong_commit(url, limit):
+            return json.dumps({"schema": published_sdk.SCHEMA, "commit": TOOLS_REF, "archives": []}).encode()
+
+        target_platforms_path = self.root / target_platforms.PLATFORMS_RELPATH
+        target_platforms_path.write_text(target_platforms.serialize_platforms(["linux-x64", "macos-arm64"]))
+        cases = (
+            (missing, ci_pin.PUBLICATION_UNPUBLISHED, "builds the SDK from source"),
+            (manifest_reader(OTHER_REF), ci_pin.PUBLICATION_PUBLISHED,
+             "no published Development SDK for macos-arm64 (the release has no such archive)"),
+            (offline, ci_pin.PUBLICATION_UNREACHABLE, "no route to host"),
+            (wrong_commit, ci_pin.PUBLICATION_INVALID, "names another commit"),
+        )
+        for reader, state, text in cases:
+            with self.subTest(state=state):
+                self.pin.write_text(TOOLS_REF + "\n")
+                change = ci_pin.pin_ci(self.root, OTHER_REF, reader=reader)
+                self.assertEqual(change.publication.state, state)
+                self.assertIn(text, change.summary())
+                self.assertEqual(self.pin.read_text(), OTHER_REF + "\n")
+        self.assertIn("promoted main commit", ci_pin.pin_ci(self.root, OTHER_REF, reader=missing).summary())
+        offline_change = ci_pin.pin_ci(self.root, OTHER_REF, check=False)
+        self.assertEqual(offline_change.publication.state, ci_pin.PUBLICATION_NOT_CHECKED)
+
+    def test_debug_projects_are_told_no_sdk_is_published(self):
+        publication = ci_pin.Publication(ci_pin.PUBLICATION_PUBLISHED, "url", variants=[("linux-x64", "Development")])
+        self.assertIn("Ludus publishes no Debug SDKs",
+                      "\n".join(publication.describe(OTHER_REF, ["linux-x64"], "Debug")))
+
+    def test_refresh_regenerates_only_an_unedited_workflow(self):
+        legacy = (Path(__file__).parent / "fixtures/ci_workflow_c1247c053_macos_development.yml").read_text()
+        self.workflow.write_text(legacy)
+        # Without --refresh only the pin moves, and the summary names the refresh.
+        change = ci_pin.pin_ci(self.root, OTHER_REF, check=False)
+        self.assertEqual(change.files, [workflow_steps.TOOLS_REVISION_RELPATH])
+        self.assertEqual(self.workflow.read_text(), legacy)
+        self.assertIn("rerun with --refresh", change.summary())
+        change = ci_pin.pin_ci(self.root, TOOLS_REF, refresh=True, check=False)
+        self.assertEqual(change.files, [workflow_steps.TOOLS_REVISION_RELPATH, ci_setup.WORKFLOW_RELPATH])
+        self.assertEqual(self.workflow.read_text(),
+                         ci_setup.workflow_text("linux-x64", preset="linux-clang-development"))
+
+        # An edited workflow is a Conflict with the adoption steps; nothing changes.
+        edited = self.workflow.read_text().replace("branches: [main]", "branches: [main, release]")
+        self.workflow.write_text(edited)
+        with self.assertRaisesRegex(ToolingError, "Rerun without --refresh.*Install the published SDK") as raised:
+            ci_pin.pin_ci(self.root, OTHER_REF, refresh=True, check=False)
+        self.assertEqual(raised.exception.code, "Conflict")
+        self.assertEqual(self.pin.read_text(), TOOLS_REF + "\n")
+        self.assertEqual(self.workflow.read_text(), edited)
+        # Without --refresh the pin moves and the summary explains the edited workflow.
+        change = ci_pin.pin_ci(self.root, OTHER_REF, check=False)
+        self.assertEqual(change.files, [workflow_steps.TOOLS_REVISION_RELPATH])
+        self.assertIn("has been edited and was left unchanged", change.summary())
+        self.assertEqual(self.workflow.read_text(), edited)
+
+    def test_refuses_invalid_input_without_writing(self):
+        for ref in (None, "main", "B" * 40):
+            with self.subTest(ref=ref), self.assertRaises(ToolingError):
+                ci_pin.pin_ci(self.root, ref, check=False)
+        bare = make_project(Path(self.temp.name) / "bare")
+        with self.assertRaisesRegex(ToolingError, "ludus project ci init"):
+            ci_pin.pin_ci(bare, OTHER_REF, check=False)
+        self.assertFalse((bare / workflow_steps.TOOLS_REVISION_RELPATH).exists())
+        self.pin.unlink()
+        self.pin.mkdir()
+        with self.assertRaisesRegex(ToolingError, "not a regular file"):
+            ci_pin.pin_ci(self.root, OTHER_REF, check=False)
+        self.pin.rmdir()
+        # A confirmed plan that no longer matches the project is refused.
+        self.pin.write_text(OTHER_REF + "\n")
+        with self.assertRaisesRegex(ToolingError, "changed after the move was confirmed"):
+            ci_pin.pin_ci(self.root, OTHER_REF, check=False,
+                          expected_files=[workflow_steps.TOOLS_REVISION_RELPATH])
+
+    def test_a_failed_workflow_write_restores_the_pin(self):
+        legacy = (Path(__file__).parent / "fixtures/ci_workflow_c1247c053_macos_development.yml").read_text()
+        self.workflow.write_text(legacy)
+        real = ci_pin._replace
+
+        def fail_on_workflow(path, data):
+            if path.name == "ci.yml":
+                raise OSError("disk full")
+            real(path, data)
+
+        with mock.patch.object(ci_pin, "_replace", side_effect=fail_on_workflow), \
+                self.assertRaisesRegex(OSError, "disk full"):
+            ci_pin.pin_ci(self.root, OTHER_REF, refresh=True, check=False)
+        self.assertEqual(self.pin.read_text(), TOOLS_REF + "\n")
+        self.assertEqual(self.workflow.read_text(), legacy)
+
+    def test_offer_names_the_files_and_skips_projects_without_ci(self):
+        legacy = (Path(__file__).parent / "fixtures/ci_workflow_c1247c053_macos_development.yml").read_text()
+        self.workflow.write_text(legacy)
+        offer = ci_pin.offer_ci_pin(self.root, OTHER_REF)
+        self.assertEqual(offer.files, [workflow_steps.TOOLS_REVISION_RELPATH, ci_setup.WORKFLOW_RELPATH])
+        self.assertTrue(offer.refresh)
+        self.assertIn("- .github/workflows/ci.yml", offer.describe())
+        self.workflow.write_text(legacy + "# mine\n")
+        offer = ci_pin.offer_ci_pin(self.root, OTHER_REF)
+        self.assertEqual(offer.files, [workflow_steps.TOOLS_REVISION_RELPATH])
+        self.assertFalse(offer.refresh)
+        self.assertIn("has been edited, so it is left unchanged", offer.describe())
+        self.assertIsNone(ci_pin.offer_ci_pin(self.root, TOOLS_REF))
+        self.assertIsNone(ci_pin.offer_ci_pin(make_project(Path(self.temp.name) / "bare"), OTHER_REF))
+        self.assertEqual(self.pin.read_text(), TOOLS_REF + "\n")
+
+    def test_ci_init_conflict_names_the_pin_command(self):
+        with self.assertRaisesRegex(ToolingError, "ludus project ci pin .* --tools-ref " + OTHER_REF):
+            ci_setup.setup_ci(self.root, tools_ref=OTHER_REF, refresh=True)
+
+    def test_cli_pin(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), \
+                mock.patch.object(ci_pin, "_read_url", side_effect=manifest_reader(OTHER_REF)):
+            code = cli.main(["--json", "project", "ci", "pin", str(self.root), "--tools-ref", OTHER_REF])
+        self.assertEqual(code, 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["files"], [workflow_steps.TOOLS_REVISION_RELPATH])
+        self.assertEqual(result["publication"]["state"], ci_pin.PUBLICATION_PUBLISHED)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = cli.main(["project", "ci", "pin", str(self.root), "--tools-ref", TOOLS_REF, "--offline",
+                             "--refresh"])
+        self.assertEqual(code, 0)
+        self.assertIn("Moved the CI pin to Ludus aaaaaaaa", output.getvalue())
+        self.workflow.write_text(self.workflow.read_text() + "# mine\n")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertNotEqual(cli.main(["project", "ci", "pin", str(self.root), "--tools-ref", OTHER_REF,
+                                          "--offline", "--refresh"]), 0)
+        self.assertEqual(self.pin.read_text(), TOOLS_REF + "\n")
+
 
 
 if __name__ == "__main__":

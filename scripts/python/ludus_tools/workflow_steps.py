@@ -123,8 +123,9 @@ def has_tools_revision(project_dir: Path, tools_ref: str) -> bool:
     if path.is_symlink() or path.exists() is False:
         return False
     if path.is_file() is False or path.read_text(encoding="utf-8").strip() != tools_ref:
-        raise ToolingError(CONFLICT, f"{TOOLS_REVISION_RELPATH} names a different Ludus commit; "
-                                     f"pass that --tools-ref or update the file yourself")
+        raise ToolingError(CONFLICT, f"{TOOLS_REVISION_RELPATH} names a different Ludus commit; pass that "
+                                     f"--tools-ref, or move the pin with `ludus project ci pin "
+                                     f"{project_dir} --tools-ref {tools_ref}`")
     return True
 
 

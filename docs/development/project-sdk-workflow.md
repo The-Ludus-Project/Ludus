@@ -227,7 +227,9 @@ Setup never overwrites an edited file; see
 [adopt the current generated workflow](#adopt-the-current-generated-workflow)
 to update an unedited one. An existing tools pin naming the same commit, for
 example one written by `ludus project release init`, is reused. A pin naming a
-different commit is a `Conflict`. The Editor pins the commit of its trusted
+different commit is a `Conflict`; to move it, see
+[update a project to a new engine revision](#update-a-project-to-a-new-engine-revision).
+The Editor pins the commit of its trusted
 tooling checkout. CI checks out that exact commit from
 `github.com/The-Ludus-Project/Ludus`, so the commit must be available there.
 
@@ -351,8 +353,9 @@ ludus project ci init ./MyGame --tools-ref <the commit in config/ludus-tools-rev
 `--refresh` builds the platforms recorded in `ludus.platforms.json` (see
 [choose target platforms](#choose-target-platforms)); pass `--platform` only to
 change them. It also recognizes the unmarked workflows that Ludus
-`c1247c053` generated. It never changes the tools pin and never replaces an edited or unrecognized workflow;
-those cases are a `Conflict`. To adopt the new SDK selection in an edited
+`c1247c053` generated. It never changes the tools pin; `ludus project ci pin --refresh` moves the pin and
+refreshes the workflow together (see [update a project to a new engine revision](#update-a-project-to-a-new-engine-revision)).
+It never replaces an edited or unrecognized workflow; those cases are a `Conflict`. To adopt the new SDK selection in an edited
 workflow, generate a workflow into a scratch project with the same options and
 copy these steps into your workflow:
 
@@ -363,6 +366,56 @@ copy these steps into your workflow:
 
 Also add `LUDUS_INIT_OPTIONS` to **Prepare pinned Ludus tooling**, and the new `if:`
 conditions to the archive and source-build steps.
+
+### Update a project to a new engine revision
+
+A project's local engine and its CI choose their Ludus revisions separately.
+`.ludus/local.json` selects the engine for local builds, and
+`config/ludus-tools-revision.txt` pins the revision that CI and the release
+workflow build. When you move the project to a newer engine, move the CI pin as
+well. Otherwise CI keeps building the old engine.
+
+In the Editor, **Use this editor's engine** (see
+[when the project's engine is older than the Editor](#when-the-projects-engine-is-older-than-the-editor))
+selects this checkout's engine. When the project has a CI pin or a generated
+workflow that builds another revision, the Editor then asks **Move CI to This
+Engine?**. The dialog names each file it changes. **Cancel** is the default and
+leaves CI unchanged. **Move CI pin** writes the pin and regenerates an unedited
+generated workflow. It leaves an edited workflow unchanged, and the dialog says so.
+The result explains whether CI will install published SDKs or build the SDK from
+source.
+
+From the command line:
+
+```bash
+ludus project ci pin ./MyGame --tools-ref <40-character Ludus commit>            # move the pin only
+ludus project ci pin ./MyGame --tools-ref <40-character Ludus commit> --refresh  # also adopt the current workflow
+```
+
+The command:
+
+- **Checks publication.** It reads the release `sdk-<commit>` (see
+  [prebuilt SDKs for promoted main commits](#prebuilt-sdks-for-promoted-main-commits))
+  and reports which of the project's CI jobs install a published SDK.
+- **Warns without refusing.** A commit with no release, for example one that
+  exists only on `develop`, still becomes the pin. The warning says that CI builds
+  the SDK from source until the commit is promoted and published. CI checks the
+  commit out from `github.com/The-Ludus-Project/Ludus`, so it must be pushed
+  there. A release the command cannot read, or one generated CI would reject, is
+  also reported. `--offline` skips the check.
+- **Writes the pin.** It writes `config/ludus-tools-revision.txt`, which the
+  release workflow shares.
+- **Refreshes only unedited workflows.** With `--refresh`, an unedited generated
+  workflow is regenerated as `ludus project ci init --refresh` would. An edited
+  workflow is a `Conflict` that changes nothing. The message tells you to rerun
+  without `--refresh` and then
+  [adopt the current generated workflow](#adopt-the-current-generated-workflow)
+  by hand. Without `--refresh`, the summary says when an unedited workflow is
+  older than the current generator.
+
+A project with neither a pin nor a workflow has no CI to move; add CI with
+`ludus project ci init`. Review the changed files, then commit and push them.
+CI uses the new pin from the next run.
 
 ### Runners and repository placement
 
@@ -683,7 +736,10 @@ browser setup and verifies the project, all in one step.
 
 **Use this editor's engine** publishes the engine it builds into the
 [shared SDK store](#install-an-sdk) and selects the store entry. The entry the
-project used before stays in the store, unchanged, for other projects.
+project used before stays in the store, unchanged, for other projects. It
+changes only the local engine. When the project's CI still builds another
+revision, the Editor then offers to
+[move the CI pin](#update-a-project-to-a-new-engine-revision) as well.
 
 **Automatic** repair does the same for engines the tooling manages: store
 entries it published, and older selections below `<checkout>/out/install` (or a
