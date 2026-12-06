@@ -657,7 +657,10 @@ one and `Encode=true`. Hardware sRGB attachments encode automatically; unorm sur
 use the shader's sRGB curve, so conversion occurs once. Draw-time encoding selection
 creates no resource. Old unlit textured materials are not admitted to HDR targets;
 flat overlays remain available. Exposure is manual; auto exposure and tone-map curves
-beyond Reinhard and PBR Neutral remain planned.
+beyond Reinhard and PBR Neutral remain planned. The proposed
+[physical camera model](camera-systems.md#physical-camera-model) derives EV100 and
+the white point from camera settings and fixes the order of exposure, white balance,
+grade, display transform and encoding.
 
 `PrepareSdrPresentation` copies a display-referred image without applying a tone
 curve. Declare whether the source RGB contains linear values or sRGB codes stored

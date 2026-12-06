@@ -8,6 +8,9 @@ C0, C1 and C2 have initial runtime implementations, described under
 [C2 runtime and usage](#c2-runtime-and-usage). C4 implements the prepared rail
 and cinematic track adapter. C3 and C5 remain proposed, including camera
 effects, optional target-visibility scoring and renderer temporal history.
+C6 proposes the [physical camera model](#physical-camera-model) that derives
+field of view, focus, aperture, shutter, exposure and white balance from one
+authored record.
 The World Demo evaluates its stateless camera during presentation extraction,
 and the native first-person player advances its control view after input and
 before walking motion. Stateful rigs and the director have test consumers.
@@ -177,7 +180,9 @@ orthographic stores full visible vertical span in world units. The evaluated
 aspect comes from the positive drawable viewport extent, after letterboxing and
 split-screen layout. Near/far policy is explicit, with an infinite mode rather
 than an infinity sentinel. Focus distance is optional metadata for a future
-renderer effect; it is not the orbit radius or collision radius.
+renderer effect; it is not the orbit radius or collision radius. The
+[physical camera model](#physical-camera-model) defines it with the other
+optical values.
 
 No entity handle, surface pointer, native physics object or GPU handle enters
 `CameraSample`. The game validates full world/slot/generation identities while
@@ -711,6 +716,178 @@ with a dedicated late-update policy. Never smooth, shake or override tracked hea
 motion through ordinary follow stages. Comfort locomotion and tracking loss require
 an explicit XR design and device validation before this path is offered.
 
+## Physical camera model
+
+Status: proposed (C6, [#2939](https://github.com/The-Ludus-Project/Ludus/issues/2939)).
+Nothing in this section is implemented yet.
+
+`CameraLens` states only what projection needs: a field of view or visible span
+and the clip planes. Exposure is a separate EV100 value, the reference integrator
+generates pinhole rays, and the planned defocus and shutter work each declares
+its own parameters: an aperture radius in world units for thin-lens capture, an
+exposure duration for shutter capture. A camera operator thinks in focal length,
+sensor format, f-number, shutter and ISO, and expects one setting to change
+everything it changes on a real camera: opening the aperture both brightens the
+image and shortens the depth of field. The physical camera model is the single
+record from which those values are derived, so that exposure, depth of field and
+motion blur cannot disagree about the camera that produced them.
+
+### Layers and ownership
+
+| Layer | Who uses it | Contents |
+| --- | --- | --- |
+| Preset | Most game developers | A named, engine-shipped or project-owned settings record, for example "Game default" or "Super 35, 24 fps, 180°" |
+| Physical settings | Users who know cameras | Sensor format, focal length, f-number, focus distance, shutter, ISO, exposure compensation, white balance and effect policies |
+| Resolved values | Renderer, capture, Sequencer | The existing `CameraLens` plus a value-only `CameraOptics` record: aperture diameter and focus distance in world units, shutter interval in seconds, EV100 and white point |
+
+`Ludus::GameplayCamera` owns the settings record, its validation and the
+derivation, as ordinary functions over FoundationMath values; it gains no
+renderer dependency. `CameraSample` carries the resolved `CameraOptics` beside
+`CameraLens`, as metadata that evaluation never reads for placement, framing or
+collision. The renderer owns everything that needs scene images: defocus,
+motion blur, exposure application and the colour stage. A rig without physical
+settings resolves `CameraOptics` to a pinhole with an instantaneous shutter and
+the view's existing exposure policy, so present rigs, rails and scenes render
+exactly as they do now.
+
+Each quantity has one authority. In **Simple** mode the authored vertical field
+of view is the authority and focal length is displayed, derived from the chosen
+sensor. In **Physical** mode focal length is the authority and the field of view
+is derived. Shutter is authored either as an exposure time or as a shutter angle
+with a capture frame rate; the other is derived. Never store both forms of one
+quantity, because an edit to one would leave the other silently stale.
+
+### Settings
+
+| Group | Fields | Units and rules |
+| --- | --- | --- |
+| Sensor | Width, height, gate fit, anamorphic squeeze | Millimetres; gate fit is Fill, Overscan, Horizontal or Vertical; squeeze is the horizontal desqueeze factor, 1 for spherical lenses |
+| Lens | Focal length, f-number, optional T-stop, focus distance, aperture blade count and rotation | Millimetres; dimensionless; world units, or infinity; zero blades means a circular aperture |
+| Shutter | Exposure time, or shutter angle with capture frame rate; shutter offset | Seconds; degrees and frames per second; offset places the open interval relative to the frame time |
+| Sensitivity | ISO, exposure compensation | ISO arithmetic speed; stops, positive brightens |
+| Exposure policy | Physical, Metered with a priority, or Manual EV100 | Metered keeps one of aperture, shutter or ISO fixed and solves the others within their allowed ranges |
+| White balance | Colour temperature and tint | Kelvin along the Planckian locus and a signed tint offset from it |
+| Effect policies | Depth of field and motion blur: Physical, Off or Override | Override supplies an explicit aperture or interval for art direction without changing exposure |
+
+The world unit scale (metres per world unit) converts the millimetre lens and
+sensor values to scene distances. Validation rejects a nonfinite or nonpositive
+value, a focus distance at or inside the focal length, and a combination whose
+EV100 falls outside `MIN_EXPOSURE_VALUE_100`..`MAX_EXPOSURE_VALUE_100`. Each
+failure names the setting to change and the range that would be accepted; a
+metered camera that hits a limit reports which setting saturated.
+
+### Derivations
+
+With focal length `f`, f-number `N`, focus distance `d_f`, object distance `d`,
+exposure time `t`, ISO `S` and exposure compensation `E_c`:
+
+| Value | Derivation |
+| --- | --- |
+| Effective sensor extent | Gate fit against the drawable viewport aspect selects the sensor height `h` used for projection; squeeze multiplies sensor width before the fit |
+| Vertical field of view | `2 atan(h / (2 f))`; 36 × 24 mm with a 50 mm lens gives about 26.99° |
+| Aperture diameter | `D = f / N`, converted to world units for the lens sample domain |
+| Blur circle on the sensor | `c = D · abs(d - d_f) / d · f / (d_f - f)`, converted to pixels through `h` and the viewport height |
+| Hyperfocal distance | `H = f² / (N c_max) + f` for a declared acceptable blur `c_max`; displayed, never authored |
+| Exposure time from angle | `t = (angle / 360°) / frameRate`; 180° at 24 fps gives 1/48 s |
+| EV100 | `log2(N_e² / t) - log2(S / 100) - E_c`, where `N_e` is the T-stop when given and otherwise `N`; f/2.8, 1/50 s, ISO 100 gives about 8.61 |
+| Metered aperture priority | `t = N_e² · 100 / (S · 2^EV100)` from the meter's EV100 |
+| Metered shutter priority | `N_e = sqrt(t · S · 2^EV100 / 100)`, clamped to the lens range |
+
+EV100 feeds the existing `ComputeExposureMultiplier`, after Lagarde and de
+Rousiers, so physical exposure and the incident-light meter
+(`ComputeIncidentExposureValue100`) keep their current calibration. Physical
+exposure is meaningful only for scenes in physical light units; a scene authored
+for the graph's unit multiplier keeps `ExposureMode::Graph`.
+
+The baseline lens is an ideal thin lens: focusing changes neither the field of
+view nor the image scale, and the image-plane distance `f d_f / (d_f - f)` is
+used only for the blur circle. Focus breathing, vignetting, distortion and
+off-axis blur structure belong to the compound-lens trial (issue [#2517](https://github.com/The-Ludus-Project/Ludus/issues/2517)), not to
+this model. The thin-lens ray construction follows Matt Pharr, Wenzel Jakob and
+Greg Humphreys, *Physically Based Rendering: From Theory to Implementation*, 4th
+edition, section 5.2.3, [The Thin Lens Model and Depth of Field](https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models#TheThinLensModelandDepthofField):
+sample a point on the aperture disk, find the point on the plane of focus that
+the pinhole ray reaches, and aim the lens ray at it. Thanks to them; their
+section 5.4.2, [Modeling Sensor Response](https://pbr-book.org/4ed/Cameras_and_Film/Film_and_Imaging),
+likewise folds exposure time and sensitivity into one imaging ratio and applies
+white balance at the sensor, which supports placing both in this record.
+
+### Consumers
+
+One record drives every effect; no consumer declares its own camera parameters.
+
+| Consumer | Reads | Issue |
+| --- | --- | --- |
+| Reference thin-lens capture, CPU oracle and GPU path tracer | Aperture diameter, blade shape, focus distance | [#1423](https://github.com/The-Ludus-Project/Ludus/issues/1423) |
+| Realtime raster defocus and bokeh | Blur circle in pixels, blade shape | [#1474](https://github.com/The-Ludus-Project/Ludus/issues/1474), [#1478](https://github.com/The-Ludus-Project/Ludus/issues/1478) |
+| Interactive ray-traced defocus | Film and lens domains | [#2470](https://github.com/The-Ludus-Project/Ludus/issues/2470) |
+| Offline shutter capture | Shutter interval and offset | [#1426](https://github.com/The-Ludus-Project/Ludus/issues/1426) |
+| Interactive motion blur | Exposure time relative to the frame delta, scaled by the comfort control in [effects](#effects-and-comfort-controls) | [#2353](https://github.com/The-Ludus-Project/Ludus/issues/2353) |
+| Exposure adaptation and brightness-aware tone mapping | Exposure policy, priority and EV100 range | [#1459](https://github.com/The-Ludus-Project/Ludus/issues/1459), [#2508](https://github.com/The-Ludus-Project/Ludus/issues/2508) |
+| Colour grade | White point before the grade | [#2654](https://github.com/The-Ludus-Project/Ludus/issues/2654) |
+
+Reference consumers follow the
+[CPU and GPU reference requirement](renderer-systems.md#cpu-and-gpu-reference-implementation-requirement):
+both paths estimate the same lens and shutter integral from the same resolved
+values. Capture output records the settings record, its resolved values and the
+world unit scale beside each image.
+
+### Colour stage order
+
+The camera supplies a white point; the renderer owns the colour stage. Apply it
+once, in this order, in scene-linear values with the Rec. 709 primaries that the
+renderer's photometric proxy and luminance weights already assume:
+
+1. Exposure: multiply radiance by the EV100 multiplier.
+2. White balance: adapt from the authored white point to the output white with
+   a declared chromatic adaptation transform.
+3. Creative grade: an authored look such as slope, offset, power and saturation
+   or a lookup table, in scene-linear or a declared log encoding ([#2654](https://github.com/The-Ludus-Project/Ludus/issues/2654)).
+4. Display transform: the [tone curve](renderer-systems.md#linear-composition-and-capabilities),
+   now Reinhard or Khronos PBR Neutral.
+5. Output encoding: sRGB for SDR now; HDR output is separate work ([#2005](https://github.com/The-Ludus-Project/Ludus/issues/2005)).
+
+Interchange with film pipelines, such as ACES or OpenColorIO configurations,
+is an import/export boundary for captures, not the realtime path. Add it when a
+named pipeline needs it, and record the encoding of every exported image.
+
+### Presets
+
+Ship presets as data that the engine validates in a regression test, so that no
+built-in preset can fail its own limits. Engine presets include:
+
+- **Game default**: Simple mode with today's default field of view, metered
+  exposure, depth of field and motion blur off. Selecting it changes no pixel
+  of an existing scene.
+- Sensor formats with the source of their dimensions, for example full frame
+  (36 × 24 mm), Super 35 and Micro Four Thirds. Manufacturers' gates differ;
+  a preset names the one it reproduces.
+- Shooting styles that combine them, for example a cinema preset at 24 fps with
+  a 180° shutter and a stills preset with aperture-priority metering.
+
+Projects add their own presets beside their content. A preset is copied into a
+camera when applied; editing the camera afterwards does not change the preset.
+
+### Editor and authoring
+
+The camera inspector offers Simple and Physical modes. Physical shows the
+derived values read-only beside the authored ones: field of view, aperture
+diameter, EV100, exposure time or shutter angle, hyperfocal distance and the
+near and far limits of acceptable focus. A viewport gesture sets focus distance
+to the picked surface. The viewport's navigation "Focus distance" is the orbit
+distance, not optical focus; rename it to "Orbit distance" in the same change
+that adds optical focus, so the two cannot be confused.
+
+The scene source `camera` object gains an optional `physical` block. A camera
+supplies either `vertical_fov_degrees` or a physical focal length with a sensor,
+not both; import rejects a camera that has both and names the two fields.
+
+Sequencer lens tracks key the authored quantities and interpolate them in the
+domain where equal steps look even: focal length, f-number, exposure time and
+ISO in log2, and focus distance in dioptres (`1 / d`), which reaches infinity
+and gives an even focus pull. Field-of-view blends already use log projection
+scale (see [transitions and cuts](#transitions-and-cuts)).
+
 ## Memory errors and performance
 
 Initialize fixed capacities with current fallible `Array<T>` operations, then
@@ -840,6 +1017,7 @@ of unimplemented extension interfaces at phase zero.
 | C3 | Impulses/comfort, group framing and transactional live parameters | Effects independent of gameplay, no accumulated drift, capacities, final effect safety and editor error feedback |
 | C4 (implemented) | Prepared rail and cinematic track adapter | Constant-distance travel, quaternion continuity limits, cuts/seeks/loops and immutable revision lifetime |
 | C5 | Optional shot-quality search and renderer temporal integration | Stable automatic selection, query accounting, split-screen/history isolation and actual temporal image tests |
+| C6 | [Physical camera model](#physical-camera-model): settings record, derivation into `CameraLens` and `CameraOptics`, presets, scene source and Sequencer tracks | Derivations against hand-computed values, Game default reproducing current images, validation errors naming the setting, presets passing their own limits, and one consumer reading `CameraOptics` |
 
 Implement and validate this initial architecture first, preserving the scope and
 conditional features of these phases. Record its delivered revision, fixtures,
