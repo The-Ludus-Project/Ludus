@@ -18,6 +18,7 @@
 #include "internal/editor_commands.h"
 #include "internal/editor_files.h"
 #include "internal/editor_icons.h"
+#include "internal/engine_pin.h"
 #include "internal/error_list.h"
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
 #    include "internal/localization_workflow.h"
@@ -2531,12 +2532,16 @@ void MainWindow::OnDebuggerSetupRequested()
 void MainWindow::OnSetupProject()
 {
     const auto epoch = Controller_->State().ProjectEpoch;
+    const ProjectDescriptor& saved = Controller_->State().Saved;
     ProjectSetupDialog* dialog =
         new ProjectSetupDialog(QFileInfo(Controller_->State().DescriptorPath).absolutePath(),
                                this,
                                {
-                                   .ExpectedFlavor = GetFlavorForProfile(Controller_->State().Saved.Preset),
+                                   .ExpectedFlavor = GetFlavorForProfile(saved.Preset),
                                    .ToolingRoot = Controller_->Tooling().ToolingRoot,
+                                   .EngineVersion = saved.HasEngine == true ? saved.Engine.Version : QString(),
+                                   .TargetTriple = GetTargetTripleForProfile(saved.Preset),
+                                   .SdkStoreRoot = GetDefaultSdkStoreRoot(),
                                });
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     connect(dialog, &QDialog::accepted, this, [this, dialog, epoch]() {

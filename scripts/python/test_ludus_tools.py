@@ -574,6 +574,66 @@ class StorePublish(unittest.TestCase):
         self.store.record_reference(published.prefix, project)
         self.assertTrue(self.store.remove(published.digest, force=True))
 
+    def _select(self, prefix: Path, name: str = "Game") -> Path:
+        project = self.root / name
+        (project / ".ludus").mkdir(parents=True, exist_ok=True)
+        (project / ".ludus/local.json").write_text(json.dumps({"schema_version": 1, "sdk_overrides": [
+            {"target": "x86_64-linux-gnu", "flavor": "Development", "prefix": str(prefix)}]}))
+        self.assertTrue(self.store.record_reference(prefix, project))
+        return project
+
+    def test_prune_lists_by_default_and_removes_only_unused_entries(self) -> None:
+        unused = self.store.publish_prefix(self.install, origin={"kind": sdkstore.ORIGIN_TOOLING})
+        (self.install / "lib/libludus_foundation_base.a").write_bytes(b"rebuilt")
+        selected = self.store.publish_prefix(self.install, origin={"kind": sdkstore.ORIGIN_TOOLING})
+        project = self._select(selected.prefix)
+        tar = self.root / "release.tar.gz"
+        _make_sdk_tar(tar, _manifest_json(source_revision="release"))
+        release = self.store.install_archive(tar)
+
+        plan = self.store.prune()
+        self.assertFalse(plan.applied)
+        self.assertEqual([entry.sdk.prefix for entry in plan.removed], [unused.prefix])
+        self.assertEqual(plan.freed_bytes, sdkstore.tree_size(unused.prefix))
+        self.assertGreater(plan.freed_bytes, 0)
+        kept = {entry.sdk.prefix: entry.reason for entry in plan.kept}
+        self.assertIn(str(project), kept[selected.prefix])
+        self.assertIn("release SDK", kept[release.prefix])
+        self.assertTrue(unused.prefix.is_dir())  # A dry run changes nothing.
+
+        applied = self.store.prune(apply=True)
+        self.assertTrue(applied.applied)
+        self.assertEqual([entry.sdk.prefix for entry in applied.removed], [unused.prefix])
+        self.assertFalse(unused.prefix.exists())
+        self.assertTrue(selected.prefix.is_dir())
+        self.assertTrue(release.prefix.is_dir())
+        self.assertEqual(self.store.prune().removed, [])
+
+        forced = self.store.prune(apply=True, force=True)
+        self.assertEqual({entry.sdk.prefix for entry in forced.removed}, {selected.prefix, release.prefix})
+        self.assertEqual(self.store.list_installed(), [])
+        self.assertFalse((self.store.root / "references" / selected.prefix.name).exists())
+
+    def test_prune_keeps_an_entry_a_project_selects_before_deletion(self) -> None:
+        published = self.store.publish_prefix(self.install, origin={"kind": sdkstore.ORIGIN_TOOLING})
+        project = self.root / "Game"
+        original = sdkstore.SdkStore.projects_using
+        calls = []
+
+        def select_meanwhile(store, sdk):
+            calls.append(sdk.prefix)
+            if len(calls) == 2:  # The re-check right before deletion sees the new selection.
+                self._select(published.prefix)
+            return original(store, sdk)
+
+        from unittest.mock import patch
+
+        with patch.object(sdkstore.SdkStore, "projects_using", select_meanwhile):
+            report = self.store.prune(apply=True)
+        self.assertEqual(report.removed, [])
+        self.assertIn(str(project), report.kept[0].reason)
+        self.assertTrue(published.prefix.is_dir())
+
 
 class BundleDeps(unittest.TestCase):
     def setUp(self) -> None:

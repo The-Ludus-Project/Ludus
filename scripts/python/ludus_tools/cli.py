@@ -14,7 +14,8 @@ Commands:
     ludus capture verify <bundle>
     ludus sdk list
     ludus sdk install --archive <sdk-archive> [--repair] [--store <dir>]
-    ludus sdk remove --digest <sha256>
+    ludus sdk remove --digest <sha256> [--force]
+    ludus sdk prune [--apply] [--force]
     ludus project create <destination> --name <name> --template minimal
                          (--engine <release> | --sdk <prefix>)
                          [--platform <platform>]... [--ci github --tools-ref <commit>]
@@ -153,6 +154,41 @@ def cmd_sdk_remove(args) -> int:
     if not getattr(args, "json", False):
         print("Removed" if removed else "No matching SDK")
     return EXIT_OK if removed else EXIT_FAILED
+
+
+def cmd_sdk_prune(args) -> int:
+    store = _store(args)
+    report = store.prune(apply=args.apply, force=args.force)
+
+    def describe(entry) -> dict:
+        return {"prefix": str(entry.sdk.prefix), "digest": entry.sdk.digest, "bytes": entry.size,
+                "revision": entry.sdk.identity.source_revision, "reason": entry.reason}
+
+    _emit(args, {"prune": {"applied": report.applied, "freed_bytes": report.freed_bytes,
+                           "removed": [describe(entry) for entry in report.removed],
+                           "kept": [describe(entry) for entry in report.kept]}})
+    if not getattr(args, "json", False):
+        action = "Removed" if report.applied else "Would remove"
+        for entry in report.removed:
+            print(f"{action} {_format_bytes(entry.size):>10}  {entry.sdk.prefix}")
+        for entry in report.kept:
+            print(f"Kept {entry.sdk.prefix}: {entry.reason}")
+        if not report.removed:
+            print(f"No unused SDKs under {store.sdk_root}")
+        elif report.applied:
+            print(f"Freed {_format_bytes(report.freed_bytes)}.")
+        else:
+            print(f"{_format_bytes(report.freed_bytes)} would be freed. Run 'ludus sdk prune --apply' to remove them.")
+    return EXIT_OK
+
+
+def _format_bytes(count: int) -> str:
+    size = float(count)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if size < 1024 or unit == "GiB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{count} B"
 
 
 # --- project commands --------------------------------------------------------
@@ -329,7 +365,13 @@ def cmd_project_engine(args) -> int:
 
 
 def _report_engine_pin(args, paths, profile: str, target: str, flavor: str) -> int:
-    """Show the selected install versus the tooling checkout, or list this checkout's installs."""
+    """Show the selected install versus the tooling checkout, or list the installs the project can select.
+
+    ``--list`` reports this checkout's ``out/install`` folders and the shared SDK
+    store entries with the project's target, flavor and engine version; each
+    store entry names its origin (``tooling-checkout``, ``selected-install`` or
+    ``release`` for an archive install) and source revision.
+    """
     from .engine_pin import (are_revisions_equal, checkout_revision, diagnose_engine_pin, editor_install_root,
                              is_known_revision)
     from .identity import load_prefix_manifest
@@ -357,15 +399,31 @@ def _report_engine_pin(args, paths, profile: str, target: str, flavor: str) -> i
         if identity.target_triple != target or identity.flavor != flavor:
             continue
         installs.append({"prefix": str(candidate), "revision": identity.source_revision,
-                         "version": identity.engine_version,
+                         "version": identity.engine_version, "source": "checkout", "origin": "",
+                         "current": is_known_revision(revision) and are_revisions_equal(identity.source_revision, revision)})
+    # Shared store entries the project can use: same target and flavor, and the
+    # engine version the project requires.
+    from .descriptor import parse_descriptor_file
+    from .sdkstore import origin_of
+    required_version = parse_descriptor_file(paths.descriptor_path).engine.version
+    store = _store(args)
+    for sdk in store.list_installed():
+        identity = sdk.identity
+        if (identity.target_triple != target or identity.flavor != flavor
+                or identity.engine_version != required_version):
+            continue
+        installs.append({"prefix": str(sdk.prefix), "revision": identity.source_revision,
+                         "version": identity.engine_version, "source": "store",
+                         "origin": str(origin_of(sdk.prefix).get("kind", "release")),
                          "current": is_known_revision(revision) and are_revisions_equal(identity.source_revision, revision)})
     _emit(args, {"installs": installs, "editor_revision": revision})
     if not getattr(args, "json", False):
         if not installs:
-            print(f"No {flavor} engine installs for {target} under {root}")
+            print(f"No {flavor} engine installs for {target} under {root} or {store.sdk_root}")
         for item in installs:
             marker = "current" if item["current"] else "older"
-            print(f"{item['revision'][:7] or 'unknown':8} {marker:8} {item['prefix']}")
+            where = f"store:{item['origin']}" if item["source"] == "store" else "checkout"
+            print(f"{item['revision'][:7] or 'unknown':8} {marker:8} {where:24} {item['prefix']}")
     return EXIT_OK
 
 
@@ -1099,6 +1157,11 @@ def build_parser() -> argparse.ArgumentParser:
     rm.add_argument("--digest", required=True)
     rm.add_argument("--force", action="store_true", help="remove even when a project still selects this SDK")
     rm.set_defaults(func=cmd_sdk_remove)
+    prune = sdk.add_parser("prune", help="list (or with --apply remove) store SDKs no project selects")
+    prune.add_argument("--apply", action="store_true", help="remove the listed SDKs; without it nothing changes")
+    prune.add_argument("--force", action="store_true",
+                       help="also remove SDKs a project still selects and release SDKs a lock may select")
+    prune.set_defaults(func=cmd_sdk_prune)
 
     proj = sub.add_parser("project", help="create and operate projects").add_subparsers(dest="cmd", required=True)
     cr = proj.add_parser("create")
@@ -1144,7 +1207,7 @@ def build_parser() -> argparse.ArgumentParser:
     eng.add_argument("--to-store", action="store_true",
                      help="copy the selected local engine install into the shared SDK store and select the copy")
     eng.add_argument("--status", action="store_true", help="compare the selected install with --tools' revision")
-    eng.add_argument("--list", action="store_true", help="list engine installs owned by the --tools checkout")
+    eng.add_argument("--list", action="store_true", help="list the --tools checkout's engine installs and compatible shared SDK store entries")
     eng.add_argument("--tools", help="trusted Ludus tooling checkout (for --status and --list)")
     eng.add_argument("--profile")
     eng.set_defaults(func=cmd_project_engine)

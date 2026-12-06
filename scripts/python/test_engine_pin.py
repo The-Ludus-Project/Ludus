@@ -347,6 +347,53 @@ class EngineCommandTests(EnginePinTestCase):
         code, _ = self.run_cli("project", "engine", str(project), "--status")
         self.assertNotEqual(0, code)
 
+    def test_list_includes_compatible_store_entries_with_origin_and_revision(self):
+        from ludus_tools.sdkstore import ORIGIN_TOOLING, SdkStore
+        project = self.make_project(self.owned)
+        store = SdkStore()
+        tooling = store.publish_prefix(self.owned, origin={"kind": ORIGIN_TOOLING}).prefix
+        selected = store.publish_prefix(write_install(self.root / "picked", NEW, features=["text"])).prefix
+        store.publish_prefix(write_install(self.root / "release-flavor", NEW, build_flavor="Release"))
+        store.publish_prefix(write_install(self.root / "other-version", NEW, version="0.2.0"))
+        store.publish_prefix(write_install(self.root / "other-target", NEW, target_triple="arm64-apple-darwin"))
+        with patch("ludus_tools.engine_pin.checkout_revision", return_value=NEW):
+            code, listing = self.run_cli("project", "engine", str(project), "--list", "--tools", str(self.tools))
+        self.assertEqual(0, code)
+        entries = {item["prefix"]: item for item in listing["installs"] if item["source"] == "store"}
+        self.assertEqual({str(tooling), str(selected)}, set(entries))
+        self.assertEqual(("tooling-checkout", OLD, False),
+                         tuple(entries[str(tooling)][key] for key in ("origin", "revision", "current")))
+        self.assertEqual(("selected-install", NEW, True),
+                         tuple(entries[str(selected)][key] for key in ("origin", "revision", "current")))
+        self.assertEqual(["checkout"], [item["source"] for item in listing["installs"] if item["source"] != "store"])
+
+    def test_sdk_prune_is_a_dry_run_unless_applied(self):
+        from ludus_tools.sdkstore import ORIGIN_TOOLING, SdkStore
+        store = SdkStore()
+        unused = store.publish_prefix(self.owned, origin={"kind": ORIGIN_TOOLING}).prefix
+        (self.external / "lib/libother.a").write_bytes(b"other")  # Distinct contents, distinct entry.
+        project = self.make_project(self.external)
+        selected = store.publish_prefix(self.external).prefix
+        code, _ = self.run_cli("project", "engine", str(project), "--sdk", str(selected))
+        self.assertEqual(0, code)
+        code, plan = self.run_cli("sdk", "prune")
+        self.assertEqual(0, code)
+        self.assertFalse(plan["prune"]["applied"])
+        self.assertEqual([str(unused)], [item["prefix"] for item in plan["prune"]["removed"]])
+        self.assertEqual(plan["prune"]["removed"][0]["bytes"], plan["prune"]["freed_bytes"])
+        self.assertEqual([str(selected)], [item["prefix"] for item in plan["prune"]["kept"]])
+        self.assertTrue(unused.is_dir())
+        code, applied = self.run_cli("sdk", "prune", "--apply")
+        self.assertEqual(0, code)
+        self.assertTrue(applied["prune"]["applied"])
+        self.assertFalse(unused.exists())
+        self.assertTrue(selected.is_dir())
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(0, cli_main(["sdk", "prune"]))
+        self.assertIn("No unused SDKs", output.getvalue())
+        self.assertIn(f"Kept {selected}", output.getvalue())
+
 
 class InitRefreshTests(EnginePinTestCase):
     def fake_engine(self, calls: list):
