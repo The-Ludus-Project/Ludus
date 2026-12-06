@@ -6,14 +6,17 @@
 #include "internal/code_formatter.h"
 #include "internal/code_references_window.h"
 #include "internal/lusl_formatting.h"
+#include "internal/render_graph_history.h"
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_shader_language.h"
 
+#include <QAction>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QJsonObject>
 #include <QLabel>
 #include <QPushButton>
 #include <QSettings>
@@ -357,6 +360,24 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
                 tab.GetBanner().ShowExplanation(message);
             }
         });
+        // Used By (code editor M7): the graphs, nodes and programs that compile this source.
+        QAction* usedBy = new QAction(QStringLiteral("Used By"), &editor);
+        usedBy->setObjectName(QStringLiteral("codeEditor.shaderUsedBy"));
+        usedBy->setToolTip(QStringLiteral("List the graphs, nodes, programs and variants that compile this shader."));
+        usedBy->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        editor.addAction(usedBy);
+        connect(usedBy, &QAction::triggered, &tab, [this, file, &tab]() {
+            if (ShowShaderUsages(file) == false)
+            {
+                tab.GetBanner().ShowExplanation(
+                    QStringLiteral("Used By needs the Used By tool window and a shader of the open render graph."));
+            }
+        });
+        QPushButton* usedByButton = new QPushButton(usedBy->text(), controls);
+        usedByButton->setObjectName(QStringLiteral("renderGraphShaderUsedBy"));
+        usedByButton->setToolTip(usedBy->toolTip());
+        row->addWidget(usedByButton);
+        connect(usedByButton, &QPushButton::clicked, usedBy, &QAction::trigger);
         QLabel* status = assistance->GetStatusLabel();
         tab.AddSessionControls(*controls, *status);
         controls->setVisible(IsRenderGraphShaderSource(file));
@@ -435,6 +456,89 @@ bool RendererWorkspace::ShowReferences(CodeNavigation& inoutOrigin, const CodeRe
         return false;
     }
     mReferencesWindow->Show(inoutOrigin, results);
+    return true;
+}
+
+void RendererWorkspace::SetShaderUsagesWindow(RenderGraphShaderUsagesWindow* windowOrNull)
+{
+    mShaderUsagesWindow = windowOrNull;
+}
+
+bool RendererWorkspace::ShowShaderUsages(const QString& file)
+{
+    if (mShaderUsagesWindow.isNull() == true || IsRenderGraphShaderSource(file) == false ||
+        mDocument.GetFiles().contains(file) == false)
+    {
+        return false;
+    }
+    CodeDocumentTab* tabOrNull = nullptr;
+    for (CodeDocumentTab* tab :
+         mShaderCodeArea.isNull() == true ? QList<CodeDocumentTab*>{} : mShaderCodeArea->GetTabs())
+    {
+        if (tab->GetSessionKey() == SHADER_TAB_PREFIX + file)
+        {
+            tabOrNull = tab;
+        }
+    }
+    tabOrNull = tabOrNull != nullptr ? tabOrNull : openShaderCodeTab(file, true);
+    if (tabOrNull == nullptr)
+    {
+        return false;
+    }
+    mShaderUsagesWindow->Show(*this, *this, tabOrNull->GetEditor().GetNavigation(), FindShaderUsages(file));
+    return true;
+}
+
+RenderGraphShaderUsages RendererWorkspace::FindShaderUsages(const QString& source) const
+{
+    return FindRenderGraphShaderUsages(mDocument, source);
+}
+
+bool RendererWorkspace::IsShaderUseCurrent(const RenderGraphShaderUsages& usages, const RenderGraphShaderUse& use) const
+{
+    return IsRenderGraphShaderUseCurrent(mDocument, usages, use);
+}
+
+bool RendererWorkspace::OpenShaderUse(const RenderGraphShaderUse& use)
+{
+    if (use.Kind == RenderGraphShaderUseKind::Registration)
+    {
+        // The program's manifest record is its only owner; open it at the record's ID.
+        if (mDocument.GetFiles().contains(use.Manifest) == false)
+        {
+            return false;
+        }
+        const QStringList lines = QString::fromUtf8(mDocument.GetDraft(use.Manifest)).split(QLatin1Char('\n'));
+        const QString identity = QStringLiteral("\"%1\"").arg(use.Program);
+        foundation::int32 line = 1;
+        for (qsizetype i = 0; i < lines.size(); ++i)
+        {
+            if (lines.at(i).contains(QStringLiteral("\"id\"")) == true && lines.at(i).contains(identity) == true)
+            {
+                line = static_cast<foundation::int32>(i + 1);
+                break;
+            }
+        }
+        openSourceLine(use.Manifest, line);
+        return true;
+    }
+    QJsonObject graph;
+    if (mDocument.GetGraph(use.Graph, graph) == false)
+    {
+        return false;
+    }
+    mCanvas->GetHistory().PrepareDiagnosticVisit();
+    mViews->setCurrentWidget(mCanvas);
+    if (mShaderCodeArea.isNull() == false)
+    {
+        Q_EMIT GraphWorkspaceRequested();
+    }
+    if (SelectNode(use.Graph, use.Configuration, use.Node) == false)
+    {
+        return false;
+    }
+    mStatus->setText(QStringLiteral("Used By: %1 in %2").arg(DescribeRenderGraphShaderUse(use), use.Graph));
+    FocusActiveView();
     return true;
 }
 

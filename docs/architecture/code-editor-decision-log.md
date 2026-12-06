@@ -1241,3 +1241,52 @@ installed and `LUDUS_EDITOR_SCRIPT_TEST_PYTHON` set to the managed Python. The
 installed-SDK `[.script-journey]` case exercises cook diagnostic navigation and
 reload with the paired compiler and analyzer.
 
+
+## M7 - Engine context
+
+### M7 batch 1: Used By for shader sources (CE14, 2026-12-05)
+
+The first M7 slice answers "which graph and program compile this shader?"
+from the source, without a project-wide index. A shader source belongs to one
+render-graph package: manifests resolve program sources against their own
+directory, and the document reads only files inside the package root. The
+loaded package draft is therefore the whole answer for its sources. Packages
+the editor has not loaded stay out of scope until a project index exists.
+
+- **Query.** `FindRenderGraphShaderUsages`
+  (`internal/render_graph_shader_usages.h`) reads the draft only. A program
+  matches when its registered source is the queried file, or reaches it through
+  the literal includes that `render_graph_build.py` resolves. Those include
+  rules moved out of the shader cleanup code into
+  `internal/render_graph_shader_includes.h` without a behavior change. Uses are
+  pipeline shader slots, program option values (variants, with whether the
+  node's override or default selects them) and Raster nodes, through the
+  technique that their material and mode select, as in
+  `RendererWorkspace::GetSelectedShaderSources`. Every configuration of every
+  graph file counts, as in cleanup. Registered programs that no node uses are
+  reported as Registration rows rather than dropped.
+- **Identity, not revision.** A row is a copied value. Before activation,
+  `IsRenderGraphShaderUseCurrent` runs the query again on the current draft and
+  requires an identical row: package, graph, configuration, node, slot,
+  variant, selection, program, stage, entry function and source. An unrelated
+  edit leaves rows usable. Renaming or removing the node, its option or its
+  program refuses the row, so an old result cannot open a different program.
+- **Window and return.** `RenderGraphShaderUsagesWindow` is a bottom tool
+  window, like References. It reaches the workspace only through
+  `RenderGraphShaderUsageHost`, guarded by a `QPointer`. Opening a node follows
+  diagnostic navigation (`PrepareDiagnosticVisit`, then `SelectNode`), so canvas
+  Back works. **Return to Source** reveals the origin tab through
+  `CodeNavigation::RevealView` and restores a caret that is anchored in that
+  document, so it moves with edits.
+- **Command.** The `codeEditor.shaderUsedBy` action belongs to each package
+  shader's editor, so the palette lists it under Code Editor. A **Used By**
+  button beside **Insert Shared Include…** runs the same action. It has no
+  default shortcut, so neither keymap profile changes.
+
+Not in this batch: Subgraph instance paths (a library node is shown in its
+library graph), worlds and behaviors as users, shader context selection from a
+row, and the variant and preview identity that the target code view and Live
+Preview need. The issue's interactive check (a project with two program
+contexts sharing a source, and a rename while a result is outstanding) is
+covered by the offscreen `[shader-usages]` tests; it still needs a recorded run
+in the editor.

@@ -21,6 +21,7 @@
 #include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_luminaire_coverage.h"
+#include "internal/render_graph_shader_usages_window.h"
 #include "internal/render_graph_source.h"
 #include "internal/render_graph_source_watch.h"
 #include "internal/viewport_frame_pump.h"
@@ -102,7 +103,7 @@ class RenderGraphResourceInspector;
 // docs/development/render-graph-authoring.md#node-canvas-and-preview-rg3b,
 // docs/development/render-graph-authoring.md#start-customizing-the-renderer and
 // docs/development/editor-workspace.md#workspace-layout.
-class RendererWorkspace final : public QWidget, private CodeNavigationViewHost
+class RendererWorkspace final : public QWidget, private CodeNavigationViewHost, private RenderGraphShaderUsageHost
 {
     Q_OBJECT
 public:
@@ -141,6 +142,14 @@ public:
     /// References tool window, code editor M4) instead of the chooser beside the
     /// editor. The window may be destroyed first; null restores the chooser.
     void SetReferencesWindow(CodeReferencesWindow* windowOrNull);
+    /// Show Used By results from package shaders in `windowOrNull` (the Used By tool
+    /// window, code editor M7). The window may be destroyed first; null disables Used By.
+    void SetShaderUsagesWindow(RenderGraphShaderUsagesWindow* windowOrNull);
+    /// Run Used By for package shader `file` from its open code tab (opening the tab when it
+    /// is closed): list the draft's graphs, nodes, programs and variants that compile it in
+    /// the Used By window. False, showing nothing, when no window is attached or `file` is not
+    /// a shader of the loaded package. Reads only the draft. GUI thread only.
+    [[nodiscard]] bool ShowShaderUsages(const QString& file);
     /// Open an exact package-relative source in Code, retaining the current canvas location.
     [[nodiscard]] bool OpenGraphSource(const QString& file, bool isPreview = false);
     [[nodiscard]] bool IsGraphCodeActive() const;
@@ -636,6 +645,10 @@ private:
     [[nodiscard]] CodeNavigation* OpenNavigationTarget(const CodeNavigationTarget& target) override;
     [[nodiscard]] CodeNavigation* ActivateNavigationView(CodeNavigation* viewOrNull, const QString& file) override;
     [[nodiscard]] bool ShowReferences(CodeNavigation& inoutOrigin, const CodeReferenceResults& results) override;
+    [[nodiscard]] RenderGraphShaderUsages FindShaderUsages(const QString& source) const override;
+    [[nodiscard]] bool IsShaderUseCurrent(const RenderGraphShaderUsages& usages,
+                                          const RenderGraphShaderUse& use) const override;
+    [[nodiscard]] bool OpenShaderUse(const RenderGraphShaderUse& use) override;
     void revealShaderCodeTab(CodeDocumentTab& inoutTab);
     void updateGraphCodeContext();
     void rememberGraphCodeOrigin();
@@ -772,6 +785,7 @@ private:
     RenderGraphCodeDocument mSourceDocument;
     QPointer<CodeEditorArea> mShaderCodeArea;
     QPointer<CodeReferencesWindow> mReferencesWindow;
+    QPointer<RenderGraphShaderUsagesWindow> mShaderUsagesWindow;
     RenderGraphNodeSelection mGraphCodeOrigin;
     bool mIsCodeFocused = false;
     BufferSizingDraft mPendingBufferSizing;

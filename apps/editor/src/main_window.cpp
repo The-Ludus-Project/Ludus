@@ -367,6 +367,7 @@ MainWindow::~MainWindow()
 {
     // Shader tabs outlive the References window during teardown; detach it first.
     Renderer_->SetReferencesWindow(nullptr);
+    Renderer_->SetShaderUsagesWindow(nullptr);
     // The Search tool window borrows the scope provider by reference, so destroy
     // the dock (and with it the tool window) before the non-QObject scope it used.
     delete mSearchDockOrNull;
@@ -877,6 +878,13 @@ void MainWindow::BuildMenus()
         referencesAction->setObjectName(QStringLiteral("viewReferencesToolWindow"));
         connect(referencesAction, &QAction::triggered, this, [this]() { showToolWindow(mReferencesDockOrNull); });
         viewMenu->addAction(referencesAction);
+    }
+    if (mShaderUsagesDockOrNull != nullptr)
+    {
+        QAction* usagesAction = new QAction(QStringLiteral("&Used By"), this);
+        usagesAction->setObjectName(QStringLiteral("viewShaderUsagesToolWindow"));
+        connect(usagesAction, &QAction::triggered, this, [this]() { showToolWindow(mShaderUsagesDockOrNull); });
+        viewMenu->addAction(usagesAction);
     }
     addToolWindowCommand(VIEW_OUTPUT_COMMAND, OutputDock_);
     addToolWindowCommand(VIEW_CONTENT_COMMAND, mContentDock);

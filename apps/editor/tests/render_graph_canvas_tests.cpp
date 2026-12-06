@@ -11,6 +11,7 @@
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_pipeline.h"
 #include "internal/render_graph_shader_assistance.h"
+#include "internal/render_graph_shader_usages_window.h"
 #include "internal/renderer_workspace.h"
 #include "internal/theme_colour.h"
 #include "internal/world_workspace.h"
@@ -2163,6 +2164,76 @@ TEST_CASE("Shader Find References results open in the References window across t
     CHECK(caller.textCursor().selectionStart() == 0);
     CHECK(caller.textCursor().selectionEnd() == 4);
     workspace.SetReferencesWindow(nullptr);
+}
+
+TEST_CASE("Used By opens the exact graph use of a shader and returns to the source caret",
+          "[editor][render-graph][code-navigation][shader-usages]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    const QString geometryFile = QStringLiteral("main_shaders/geometry.slang");
+    CodeEditorArea codeArea;
+    RendererWorkspace workspace({});
+    workspace.SetCodeEditorArea(codeArea);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    // Without the tool window there is nowhere to list uses.
+    CHECK(workspace.ShowShaderUsages(geometryFile) == false);
+
+    RenderGraphShaderUsagesWindow window;
+    workspace.SetShaderUsagesWindow(&window);
+    REQUIRE(workspace.OpenGraphSource(geometryFile) == true);
+    CodeDocumentTab* sourceTab = codeArea.GetActiveTabOrNull();
+    REQUIRE(sourceTab != nullptr);
+    CodeEditor& source = sourceTab->GetEditor();
+    REQUIRE(source.toPlainText().size() > 8);
+    QTextCursor caret = source.textCursor();
+    caret.setPosition(8);
+    source.setTextCursor(caret);
+
+    // The editor action is the command the palette and the tab's Used By button run.
+    QAction* usedBy = source.findChild<QAction*>(QStringLiteral("codeEditor.shaderUsedBy"));
+    REQUIRE(usedBy != nullptr);
+    CHECK(source.actions().contains(usedBy) == true);
+    QSignalSpy shown(&window, &RenderGraphShaderUsagesWindow::ResultsShown);
+    usedBy->trigger();
+    CHECK(shown.size() == 1);
+    // Both Raster configurations of the library compile Geometry from this file.
+    REQUIRE(window.GetResultCount() == 2);
+    CHECK(window.GetSummary() == QStringLiteral("2 uses of main_shaders/geometry.slang through 1 program"));
+    const RenderGraphShaderUse& depthOnly = window.GetUsages().Uses.at(1);
+    CHECK(depthOnly.Kind == RenderGraphShaderUseKind::RasterTechnique);
+    CHECK(depthOnly.Graph == GetLibrary());
+    CHECK(depthOnly.Configuration == QStringLiteral("DepthOnly"));
+    CHECK(depthOnly.Node == QStringLiteral("draw"));
+    CHECK(depthOnly.Program == QStringLiteral("Geometry"));
+    CHECK(depthOnly.Function == QStringLiteral("VSMain"));
+
+    REQUIRE(window.ActivateResult(1) == true);
+    CHECK(workspace.GetSelection() == QStringLiteral("rasterize.lurender.json#DepthOnly/draw"));
+    REQUIRE(window.ReturnToSource() == true);
+    CHECK(codeArea.GetActiveTabOrNull() == sourceTab);
+    CHECK(source.textCursor().position() == 8);
+
+    // The DepthOnly node now draws masked geometry, through a technique this package lacks:
+    // the old row refuses to open, and Find Again lists only the remaining use.
+    RenderGraphDocument& document = workspace.GetDocument();
+    QByteArray library = document.GetDraft(GetLibrary());
+    const qsizetype depthOnlyStart = library.indexOf("\"DepthOnly\"");
+    REQUIRE(depthOnlyStart > 0);
+    const QByteArray opaque = QByteArrayLiteral("DefaultOpaque");
+    const qsizetype material = library.indexOf(opaque, depthOnlyStart);
+    REQUIRE(material > depthOnlyStart);
+    library.replace(material, opaque.size(), QByteArrayLiteral("DefaultMasked"));
+    REQUIRE(document.SetText(GetLibrary(), library) == RenderGraphDocumentStatus::Ok);
+    const QString selection = workspace.GetSelection();
+    CHECK(window.ActivateResult(1) == false);
+    CHECK(window.GetStatus().startsWith(QStringLiteral("This use changed after Used By ran")) == true);
+    CHECK(workspace.GetSelection() == selection);
+    REQUIRE(window.FindAgain() == true);
+    CHECK(window.GetResultCount() == 1);
+    CHECK(window.GetUsages().Uses.first().Configuration == QStringLiteral("ColorAndDepth"));
+    workspace.SetShaderUsagesWindow(nullptr);
 }
 
 TEST_CASE("Shader definition tabs preserve navigation across authored and generated source",

@@ -718,6 +718,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/render_graph_node_transfer.cpp src/render_graph_configuration_interface.cpp
     src/internal/render_graph_light_transport.h src/render_graph_light_transport.cpp
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
+    src/internal/render_graph_shader_includes.h src/render_graph_shader_includes.cpp
+    src/internal/render_graph_shader_usages.h src/render_graph_shader_usages.cpp
     src/render_graph_scene_authoring.cpp src/internal/render_graph_scene_bundle.h src/render_graph_scene_bundle.cpp
     src/render_graph_techniques.cpp
     src/internal/render_graph_pipeline_node.h src/internal/render_graph_upscale_node.h
@@ -797,6 +799,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_graph_settings_editor.h src/render_graph_settings_editor.cpp
     src/internal/render_graph_light_transport_editor.h src/render_graph_light_transport_editor.cpp
     src/internal/render_graph_shader_assistance.h src/render_graph_shader_assistance.cpp
+    src/internal/render_graph_shader_usages_window.h src/render_graph_shader_usages_window.cpp
     src/internal/render_graph_source_watch.h src/render_graph_source_watch.cpp
     src/internal/render_graph_code_document.h src/render_graph_code_document.cpp
     src/internal/render_graph_resolution_settings.h src/render_graph_resolution_settings.cpp
@@ -2099,7 +2102,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ENVIRONMENT "${editor_test_environment}")
 
     add_executable(ludus_render_graph_pipeline_tests tests/render_graph_pipeline_tests.cpp
-        tests/render_graph_shader_cleanup_tests.cpp)
+        tests/render_graph_shader_cleanup_tests.cpp tests/render_graph_shader_usages_tests.cpp)
     set_target_properties(ludus_render_graph_pipeline_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_render_graph_pipeline_tests PRIVATE src)
     target_compile_definitions(ludus_render_graph_pipeline_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII

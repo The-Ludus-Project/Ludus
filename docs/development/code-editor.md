@@ -244,6 +244,35 @@ context. After you edit the text, a row no longer jumps to a position that may
 have moved. Instead it offers **Find Again**, which searches again from the
 original symbol.
 
+### Used By
+
+**Used By** lists where the open render graph compiles a package shader. Run
+it from the **Used By** button above the shader, or from the command palette
+while the shader has focus. The **Used By** window opens beside References and
+groups its rows by graph file. Each row names the configuration and node, the
+shader slot or Raster technique, and the program ID with its stage and entry
+function. A program option's row also names the variant (`Look = ShadeB`) and
+whether the node's current choice selects it.
+
+Used By follows the draft package, including unsaved edits, and reads nothing
+else:
+
+- A program counts when its registered source is the shader or includes it
+  through literal `#include` directives (and LUSL `extern slang` imports), so a
+  shared header lists every program that compiles it. If an include cannot be
+  followed, the window says that uses through it are missing.
+- Pipeline shader slots, program option values and Raster nodes (through their
+  material and mode's technique) are uses. Each configuration of every graph
+  file is searched, including Subgraph libraries and inactive configurations.
+- A program that a manifest registers but no node uses is listed under
+  **Registered only**. Opening it shows its manifest record.
+
+Activating a row selects that node on the graph canvas. **Return to Source**
+goes back to the shader and the caret where Used By ran. Before it opens a row,
+the window checks that the same node, slot, option and program still compile
+the shader. If one was renamed or removed after the search, the row does not
+open anything else; the window says so and offers **Find Again**.
+
 ### Rename and code actions
 
 **Rename Symbol** opens a box over the symbol. Enter renames it. Shift+Enter,
@@ -374,8 +403,9 @@ draft and clears history, so Undo never reaches a different script's text.
 The language services above cover shaders. These are not available yet:
 
 - Luau scripts (M5) and C/C++ (M6) language servers;
-- Ludus project symbols in completion, and the shader context picker in the
-  status bar (M7);
+- Ludus project symbols in completion, the shader context picker in the status
+  bar, Live Preview, the target code view, color swatches and asset references
+  (the rest of M7; Used By is available);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

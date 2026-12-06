@@ -24,6 +24,7 @@
 #include "internal/project_rendering_settings.h"
 #include "internal/project_store.h"
 #include "internal/recent_project_delegate.h"
+#include "internal/render_graph_shader_usages_window.h"
 #include "internal/renderer_workspace.h"
 #include "internal/script_workspace.h"
 #include "internal/search_tool_window.h"
@@ -695,6 +696,18 @@ void MainWindow::BuildUi()
         openToolWindow(mReferencesDockOrNull);
     });
 
+    // The Used By tool window (code editor M7): Used By in a package shader lists the
+    // graphs, nodes, programs and variants that compile it here.
+    mShaderUsagesDockOrNull = new QDockWidget(QStringLiteral("Used By"), this);
+    mShaderUsagesDockOrNull->setObjectName(QStringLiteral("shaderUsagesDock"));
+    mShaderUsagesDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
+    mShaderUsagesOrNull = new RenderGraphShaderUsagesWindow(mShaderUsagesDockOrNull);
+    mShaderUsagesDockOrNull->setWidget(mShaderUsagesOrNull);
+    Renderer_->SetShaderUsagesWindow(mShaderUsagesOrNull);
+    connect(mShaderUsagesOrNull, &RenderGraphShaderUsagesWindow::ResultsShown, this, [this]() {
+        openToolWindow(mShaderUsagesDockOrNull);
+    });
+
     InspectorDock_ = new QDockWidget(QStringLiteral("Live Inspector"), this);
     InspectorDock_->setObjectName(QStringLiteral("liveInspectorDock"));
     InspectorDock_->setWindowIcon(GetEditorIcon(EditorIcon::LiveInspector));
@@ -1188,6 +1201,7 @@ void MainWindow::arrangeDefaultDocks()
     addDockWidget(Qt::BottomDockWidgetArea, mErrorListDock);
     tabifyDockWidget(mErrorListDock, mSearchDockOrNull);
     tabifyDockWidget(mErrorListDock, mReferencesDockOrNull);
+    tabifyDockWidget(mErrorListDock, mShaderUsagesDockOrNull);
     tabifyDockWidget(mErrorListDock, OutputDock_);
     tabifyDockWidget(mErrorListDock, TimingDock_);
     tabifyDockWidget(mErrorListDock, mProfilingDock);
@@ -1212,6 +1226,7 @@ QList<QDockWidget*> MainWindow::getToolWindows() const
         mErrorListDock,
         mSearchDockOrNull,
         mReferencesDockOrNull,
+        mShaderUsagesDockOrNull,
         OutputDock_,
         TimingDock_,
         mProfilingDock,
@@ -1328,11 +1343,12 @@ void MainWindow::applyDefaultDockSizes()
     const foundation::int32 properties =
         qBound(MIN_PROPERTIES_DOCK_PIXELS, width() * PROPERTIES_DOCK_PERCENT / PERCENT, MAX_PROPERTIES_DOCK_PIXELS);
     // The diagnostics group is closed until it has something to show: new errors or warnings reveal the
-    // Error List, a build reveals Output, a play session reveals Timing, Find in Files reveals Search
-    // and Find References reveals References.
+    // Error List, a build reveals Output, a play session reveals Timing, Find in Files reveals Search,
+    // Find References reveals References and Used By reveals Used By.
     for (QDockWidget* dock : {mErrorListDock,
                               mSearchDockOrNull,
                               mReferencesDockOrNull,
+                              mShaderUsagesDockOrNull,
                               OutputDock_,
                               TimingDock_,
                               mProfilingDock,
@@ -1438,6 +1454,7 @@ void MainWindow::buildWindowMenu(QMenu* menu)
                               mErrorListDock,
                               mSearchDockOrNull,
                               mReferencesDockOrNull,
+                              mShaderUsagesDockOrNull,
                               OutputDock_,
                               mContentDock,
                               mRenderPreviewDock,
