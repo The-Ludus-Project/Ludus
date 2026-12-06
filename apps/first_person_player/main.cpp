@@ -15,6 +15,7 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/camera/control.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/graphics/rhi/hosted_capture.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/input/keyboard.h>
 #include <ludus/platform/base/window.h>
@@ -99,6 +100,40 @@ struct InputAttachment final
         Window.ReleaseRelativePointer();
     }
 };
+
+/// One pass of the Play loop for the editor's hosted capture bridge: requests are answered and a
+/// capture is armed before the pass renders, and progress is reported after it, however it ends.
+class HostedCaptureFrame final
+{
+public:
+    HostedCaptureFrame(rhi::HostedGraphicsCapture& inoutCapture, rhi::DeviceHandle device) noexcept
+        : mCapture(&inoutCapture)
+    {
+        mCapture->BeginFrame(device);
+    }
+    ~HostedCaptureFrame() noexcept
+    {
+        mCapture->EndFrame();
+    }
+    HostedCaptureFrame(const HostedCaptureFrame&) = delete;
+    HostedCaptureFrame& operator=(const HostedCaptureFrame&) = delete;
+    HostedCaptureFrame(HostedCaptureFrame&&) = delete;
+    HostedCaptureFrame& operator=(HostedCaptureFrame&&) = delete;
+
+private:
+    rhi::HostedGraphicsCapture* mCapture;
+};
+
+/// Record the World the player renders in the editor's later captures of it.
+void NameCapturedWorld(rhi::HostedGraphicsCapture& inoutCapture, const PlayerWorld& world) noexcept
+{
+    const std::string_view source = world.GetSource();
+    if (inoutCapture.SetWorld({source.data(), source.size()}) == false)
+    {
+        LUDUS_LOG_WARN(LOG_PLAYER, "Captures of World {} will not name it: its path cannot be recorded.", source);
+        static_cast<void>(inoutCapture.SetWorld({}));
+    }
+}
 
 constexpr uint32 ROUTE_FIXTURE_FIRST_DOOR = 17;
 constexpr uint32 ROUTE_FIXTURE_RETURN_DOOR = 21;
@@ -243,6 +278,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
           platform::Window& inoutWindow,
           rhi::DeviceHandle device,
           rhi::SurfaceHandle surface,
+          rhi::HostedGraphicsCapture& inoutHostedCapture,
           const PlayerRoute* routeOrNull,
           bool shouldVerifyFixture,
           bool shouldRunProjectBehavior,
@@ -252,6 +288,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     {
         return false;
     }
+    NameCapturedWorld(inoutHostedCapture, *inoutActive);
     Controls controls;
     if (controls.Actions.IsValid() == false ||
         controls.Actions.ReplaceBindings({INTERACT_BINDINGS}) != input::BindingStatus::Ok)
@@ -272,6 +309,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     while (gShouldStop == 0 && inoutWindow.HandleEvent({}) == true)
     {
         const platform::NativeWindowInfo native = inoutWindow.GetNativeWindowInfo();
+        // The window was pumped above; the editor's capture requests are answered before this pass renders.
+        const HostedCaptureFrame hostedCaptureFrame{inoutHostedCapture, device};
         const uint64 now = time::NowTicks();
         constexpr float64 FIXTURE_TICK_SECONDS = 1.0 / content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
         const float64 elapsed = shouldVerifyFixture == true ? FIXTURE_TICK_SECONDS
@@ -423,6 +462,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 // The replacement has presented on the same surface. Only now retire the previous World.
                 inoutActive = Move(candidate);
+                NameCapturedWorld(inoutHostedCapture, *inoutActive);
                 worldStarted = previous;
                 firstWorldFrame = frames;
                 controls.IsDown = {};
@@ -522,7 +562,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
         }
         // A standalone capture covers the frame after the first playable one, then ends the session.
-        const PlayerCaptureProgress capture = gCapture.Advance(device);
+        const PlayerCaptureProgress capture = gCapture.Advance(device, world.GetSource());
         if (capture == PlayerCaptureProgress::Complete)
         {
             return true;
@@ -641,17 +681,24 @@ bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
     const rhi::DeviceDescription description = MakePlayerDeviceDescription();
+    const platform::NativeWindowInfo native = window->GetNativeWindowInfo();
     bool isSuccessful = false;
-    if (rhi::CreateDevice({ .Name = "First Person", .Version = 1 },
-                          window->GetNativeWindowInfo(),
-                          description,
-                          device,
-                          surface) == rhi::DeviceStatus::Ready)
+    if (rhi::CreateDevice({ .Name = "First Person", .Version = 1 }, native, description, device, surface) ==
+        rhi::DeviceStatus::Ready)
     {
+        // In the editor's viewport the player answers the editor's frame captures. A player that cannot attach the
+        // bridge still plays; the editor then reports its captures as unanswered and offers the standalone window.
+        rhi::HostedGraphicsCapture hostedCapture;
+        if (native.System == platform::WindowSystem::Hosted &&
+            hostedCapture.Attach(native, {PLAYER_PRODUCER_NAME.data(), PLAYER_PRODUCER_NAME.size()}) == false)
+        {
+            LUDUS_LOG_WARN(LOG_PLAYER, "Editor frame captures are unavailable: the capture bridge could not attach.");
+        }
         isSuccessful = Play(inoutWorld,
                             *window,
                             device,
                             surface,
+                            hostedCapture,
                             routeOrNull,
                             shouldVerifyFixture,
                             shouldRunProjectBehavior,

@@ -27,6 +27,8 @@ inline constexpr foundation::uint8 FORGED_UUID_BYTE = 0xFF;
 inline constexpr foundation::uint64 FORGED_ALLOCATION_BYTES = 4096;
 /// Producer name the recording producer reports with its acknowledgements.
 inline constexpr std::string_view HOSTED_TEST_PRODUCER_NAME = "ludus_rhi_hosted_producer";
+/// World the capture producer names, recorded in its capture manifests.
+inline constexpr std::string_view HOSTED_TEST_WORLD = "worlds/hosted-test.world.json";
 /// Name of the recording producer's one timed pass per frame.
 inline constexpr std::string_view HOSTED_TEST_PASS_NAME = "HostedProducer/Surface";
 /// Producer-local identity of that pass's scope.

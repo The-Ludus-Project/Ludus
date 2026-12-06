@@ -1563,6 +1563,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/project_setup_dialog_tests.cpp
         tests/first_play_fixture_tests.cpp
         tests/play_start_timing_tests.cpp
+        tests/play_hosted_capture_tests.cpp
         tests/play_setup_tests.cpp
         tests/play_spawn_footing_tests.cpp
         tests/browser_folder_tests.cpp

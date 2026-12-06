@@ -27,6 +27,8 @@ public:
     Prepare(std::string_view path, std::string_view spawnKey, bool shouldRunProjectBehavior) noexcept;
     [[nodiscard]] bool Open(graphics::rhi::DeviceHandle device, bool shouldVerifyFixture) noexcept;
     [[nodiscard]] std::string_view GetIdentity() const noexcept;
+    /// The World's project-relative path as the editor prepared it; empty for a snapshot without one.
+    [[nodiscard]] std::string_view GetSource() const noexcept;
     [[nodiscard]] bool HasAnimatedAtmosphere() const noexcept;
     void AdvanceWeather(foundation::float64 elapsed) noexcept;
     [[nodiscard]] bool BuildView(const graphics::rhi::FrameTarget& target,

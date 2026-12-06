@@ -1127,11 +1127,14 @@ void MainWindow::stopRun()
         Controller_->Stop();
         return;
     }
-    // Stop closes the game's window like its own close button; the supervisor's stop is the backstop.
+    // Stop closes the game's window like its own close button; the supervisor's stop is the backstop. The backstop
+    // stops only this Play's job: a Play started after this one ended within the grace period keeps running.
     World_->RequestPlayClose();
     const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
-    QTimer::singleShot(PLAY_CLOSE_GRACE_MILLISECONDS, this, [this, epoch]() {
-        if (Controller_->State().ProjectEpoch == epoch && Controller_->State().OperationPhase == Phase::Running)
+    const foundation::uint64 job = Controller_->State().ActiveJob;
+    QTimer::singleShot(PLAY_CLOSE_GRACE_MILLISECONDS, this, [this, epoch, job]() {
+        if (Controller_->State().ProjectEpoch == epoch && Controller_->State().ActiveJob == job &&
+            Controller_->State().OperationPhase == Phase::Running)
         {
             Controller_->Stop();
         }

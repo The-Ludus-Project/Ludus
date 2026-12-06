@@ -13,10 +13,6 @@ using foundation::uint32;
 using foundation::usize;
 namespace rhi = graphics::rhi;
 LUDUS_DEFINE_LOG_CATEGORY(LOG_PLAYER_CAPTURE, "FirstPersonPlayer");
-
-/// The name the capture's manifest gives this producer.
-constexpr std::string_view PRODUCER_NAME = "First-person player";
-static_assert(PRODUCER_NAME.size() < rhi::GRAPHICS_CAPTURE_TARGET_TEXT_BYTES);
 } // namespace
 
 bool PlayerCapture::Configure(std::string_view directory) noexcept
@@ -35,7 +31,7 @@ bool PlayerCapture::IsRequested() const noexcept
     return mIsRequested;
 }
 
-PlayerCaptureProgress PlayerCapture::Advance(rhi::DeviceHandle device) noexcept
+PlayerCaptureProgress PlayerCapture::Advance(rhi::DeviceHandle device, std::string_view world) noexcept
 {
     if (mIsRequested == false)
     {
@@ -48,9 +44,17 @@ PlayerCaptureProgress PlayerCapture::Advance(rhi::DeviceHandle device) noexcept
         request.DeadlineMilliseconds = CAPTURE_DEADLINE_MILLISECONDS;
         request.Target.Role = rhi::GraphicsCaptureTargetRole::Standalone;
         request.Target.ProducerIdentity = static_cast<foundation::uint64>(::getpid());
-        for (usize i = 0; i < PRODUCER_NAME.size(); ++i)
+        for (usize i = 0; i < PLAYER_PRODUCER_NAME.size(); ++i)
         {
-            request.Target.Name[i] = PRODUCER_NAME[i];
+            request.Target.Name[i] = PLAYER_PRODUCER_NAME[i];
+        }
+        // A World path longer than the manifest's field is left out rather than refusing the capture.
+        if (world.size() < request.Target.World.GetSize())
+        {
+            for (usize i = 0; i < world.size(); ++i)
+            {
+                request.Target.World[i] = world[i];
+            }
         }
         const rhi::GraphicsCaptureError error = rhi::RequestGraphicsCapture(device, request, mIdentity);
         if (error != rhi::GraphicsCaptureError::None)

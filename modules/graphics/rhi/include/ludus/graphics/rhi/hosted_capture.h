@@ -84,6 +84,16 @@ public:
     /// @brief Cancel an active capture and stop answering requests; the window answers later
     /// requests itself. Safe when detached.
     void Detach() noexcept;
+    /// @brief Name the World the game renders, recorded as the capture target's World.
+    ///
+    /// Use the identity the editor records for its own captures, the World's project-relative
+    /// path, so a capture of the game and one of the editor viewport name the same World.
+    /// Applies to captures armed after the call; one already armed keeps the World it was
+    /// armed with. Kept across Attach() and Detach(). Does not allocate.
+    /// @param world UTF-8 text shorter than GRAPHICS_CAPTURE_TARGET_TEXT_BYTES, without zero
+    /// bytes or control characters; empty records no World.
+    /// @return false, keeping the previous World, for text the manifest cannot record.
+    [[nodiscard]] bool SetWorld(foundation::BorrowedView<const char> world) noexcept;
     /// @brief Answer requests, arm a requested capture and send pending reports.
     ///
     /// Call between frames, after pumping the window and before the game's BeginFrame, so a
@@ -107,6 +117,8 @@ private:
 
     platform::HostedCaptureChannel* mChannelOrNull = nullptr;
     platform::HostedCaptureProducerName mProducerName{};
+    /// Terminated World identity recorded with each capture; empty when the game named none.
+    foundation::StaticArray<char, GRAPHICS_CAPTURE_TARGET_TEXT_BYTES> mWorld{};
     /// The editor's identity of the active capture; zero without one.
     foundation::uint64 mCapture = 0;
     GraphicsCaptureIdentity mIdentity;

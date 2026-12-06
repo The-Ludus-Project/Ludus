@@ -464,6 +464,9 @@ TEST_CASE("A hosted game captures its own frame and names the Present that carri
     CHECK([manifest containsString:[NSString stringWithFormat:@"\"hostedSequence\": %llu", report.HostedSequence]] ==
           YES);
     CHECK([manifest containsString:@"\"hostedGeneration\": 1"] == YES);
+    // The game names the World it renders, as the editor names its own World.
+    CHECK([manifest containsString:[NSString stringWithFormat:@"\"world\": \"%s\"",
+                                                              hosted_test::HOSTED_TEST_WORLD.data()]] == YES);
 
     // A Cancel of the finished capture names no running one.
     ludus::platform::HostedCaptureRequest cancel;
