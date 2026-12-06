@@ -19,7 +19,7 @@ from ludus_tools.cli import main as cli_main
 from ludus_tools.create import create_project
 from ludus_tools.errors import ToolingError
 from ludus_tools.lockfile import parse_local_settings_file
-from test_ludus_tools import _manifest_json, _write_sdk_prefix
+from test_ludus_tools import _isolate_sdk_store, _manifest_json, _write_sdk_prefix
 
 OLD = "0361c59" + "1" * 33
 NEW = "5c74c12" + "2" * 33
@@ -42,6 +42,7 @@ class EnginePinTestCase(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
+        self.store = _isolate_sdk_store(self)
         self.tools = self.root / "tools"
         (self.tools / "out/install").mkdir(parents=True)
         (self.tools / "CMakeLists.txt").write_text("project(Ludus VERSION 0.1.0 LANGUAGES CXX)\n")
@@ -87,6 +88,18 @@ class RevisionAndPrefixTests(EnginePinTestCase):
         self.assertFalse(engine_pin.is_editor_owned(self.tools / "out/install", self.tools))
 
 
+    def test_tooling_store_entries_are_managed_and_checkout_installs_are_named(self):
+        from ludus_tools.sdkstore import ORIGIN_TOOLING, SdkStore
+        tooling = SdkStore().publish_prefix(self.owned, origin={"kind": ORIGIN_TOOLING}).prefix
+        (self.external / "lib/libother.a").write_bytes(b"other")  # Distinct contents, distinct entry.
+        selected = SdkStore().publish_prefix(self.external).prefix
+        self.assertTrue(engine_pin.is_editor_owned(tooling, self.tools))
+        self.assertFalse(engine_pin.is_editor_owned(selected, self.tools))
+        self.assertEqual(self.tools, engine_pin.checkout_of_install(self.owned))
+        self.assertIsNone(engine_pin.checkout_of_install(self.external))
+        self.assertIsNone(engine_pin.checkout_of_install(tooling))
+
+
 class DiagnosisTests(EnginePinTestCase):
     def diagnose(self, project: Path, revision: str = NEW):
         return engine_pin.diagnose_engine_pin(project, tooling_root=self.tools, editor_revision=revision)
@@ -126,6 +139,20 @@ class DiagnosisTests(EnginePinTestCase):
         with self.assertRaisesRegex(ToolingError, "build folder, not an engine install"):
             resolve_project(project, store=SdkStore(self.root / "store"), enforce_host_toolchain=False)
 
+    def test_deleted_install_is_invalid_and_repaired_automatically(self):
+        project = self.make_project(self.external)
+        import shutil
+        shutil.rmtree(self.external)
+        pin = self.diagnose(project)
+        self.assertEqual(engine_pin.PIN_INVALID, pin.state)
+        self.assertIn("does not exist", pin.message)
+        self.assertIn("ludus project repair", pin.message)
+        self.assertTrue(engine_pin.should_refresh_automatically(pin))
+        from ludus_tools.operations import resolve_project
+        from ludus_tools.sdkstore import SdkStore
+        with self.assertRaisesRegex(ToolingError, "Automatic repair selects this editor's engine"):
+            resolve_project(project, store=SdkStore(), enforce_host_toolchain=False)
+
     def test_no_local_selection_reports_nothing(self):
         project = self.make_project(self.owned)
         (project / ".ludus/local.json").unlink()
@@ -157,6 +184,12 @@ class DiagnosisTests(EnginePinTestCase):
 
 
 class AutomaticRepairTests(EnginePinTestCase):
+    def assert_tooling_entry(self, selected: Path, source: Path):
+        from ludus_tools.sdkstore import ORIGIN_TOOLING, origin_of, tree_digest
+        self.assertEqual(self.store / "sdks", selected.parent)
+        self.assertEqual(tree_digest(source), tree_digest(selected))
+        self.assertEqual(ORIGIN_TOOLING, origin_of(selected)["kind"])
+
     def select(self, project: Path, prepared: list):
         def prepare(prefix):
             prepared.append(prefix)
@@ -170,7 +203,7 @@ class AutomaticRepairTests(EnginePinTestCase):
         prepared = []
         selected = self.select(self.make_project(self.owned), prepared)
         self.assertEqual([self.tools / "out/install" / PROFILE], prepared)
-        self.assertEqual(self.tools / "out/install" / PROFILE, selected)
+        self.assert_tooling_entry(selected, self.tools / "out/install" / PROFILE)
 
     def test_current_editor_install_is_reused_without_preparation(self):
         write_install(self.owned, NEW)
@@ -187,8 +220,51 @@ class AutomaticRepairTests(EnginePinTestCase):
         project = self.make_project(self.owned)
         self.write_override(project, str(write_build_tree(self.tools / "out/build" / PROFILE)))
         prepared = []
-        self.assertEqual(self.tools / "out/install" / PROFILE, self.select(project, prepared))
+        self.assert_tooling_entry(self.select(project, prepared), self.tools / "out/install" / PROFILE)
         self.assertEqual(1, len(prepared))
+
+    def test_deleted_external_install_is_replaced_with_this_editors_engine(self):
+        project = self.make_project(self.external)
+        import shutil
+        shutil.rmtree(self.external)
+        prepared = []
+        self.assert_tooling_entry(self.select(project, prepared), self.tools / "out/install" / PROFILE)
+        self.assertEqual(1, len(prepared))
+
+    def test_stale_store_entry_is_replaced_by_a_new_entry_and_kept(self):
+        from ludus_tools.creation_engine import publish_tooling_sdk
+        old_entry = publish_tooling_sdk(self.tools, self.owned)
+        project = self.make_project(old_entry)
+        before = (old_entry / "share/Ludus/LudusSdkManifest.json").read_bytes()
+        prepared = []
+        selected = self.select(project, prepared)
+        self.assertEqual(1, len(prepared))
+        self.assertNotEqual(old_entry, selected)
+        self.assert_tooling_entry(selected, self.tools / "out/install" / PROFILE)
+        self.assertEqual(before, (old_entry / "share/Ludus/LudusSdkManifest.json").read_bytes())
+
+    def test_project_resolves_after_the_checkout_install_is_removed(self):
+        # Creation selects this editor's engine automatically, as New Project does.
+        from ludus_tools.creation_engine import select_creation_sdk
+        from ludus_tools.operations import resolve_project
+        from ludus_tools.sdkstore import SdkStore
+        write_install(self.tools / "out/install" / PROFILE, NEW)
+        with patch("ludus_tools.creation_engine.source_revision", return_value=NEW):
+            engine = select_creation_sdk(self.tools, profile=PROFILE, environ={},
+                                         prepare=lambda prefix: self.fail("must reuse the current install"))
+        project = self.make_project(engine)
+        override = parse_local_settings_file(project / ".ludus/local.json").find("x86_64-linux-gnu", "Development")
+        self.assertEqual(str(engine), override.prefix)
+        self.assertNotIn(str(self.tools), override.prefix)
+        self.assertEqual([project], SdkStore().projects_using(SdkStore().entry_for_prefix(engine)))
+        import shutil
+        shutil.rmtree(self.tools / "out")
+        resolved = resolve_project(project, store=SdkStore(), enforce_host_toolchain=False)
+        self.assertEqual(engine, resolved.resolution.prefix)
+        self.assertEqual(NEW, resolved.resolution.identity.source_revision)
+        pin = engine_pin.diagnose_engine_pin(project, tooling_root=self.tools, editor_revision=NEW)
+        self.assertEqual(engine_pin.PIN_CURRENT, pin.state)
+        self.assertEqual("", setup.checkout_install_warning(engine, project))
 
     def test_repair_rejects_an_explicit_build_folder_before_writing(self):
         project = self.make_project(self.owned)
@@ -227,6 +303,32 @@ class EngineCommandTests(EnginePinTestCase):
         self.assertEqual(0, code)
         override = parse_local_settings_file(project / ".ludus/local.json").find("x86_64-linux-gnu", "Development")
         self.assertEqual(str(self.external), override.prefix)
+
+    def test_to_store_copies_the_selected_engine_and_selects_the_copy(self):
+        from ludus_tools.sdkstore import SdkStore, tree_digest
+        project = self.make_project(self.owned)
+        warning = setup.checkout_install_warning(self.owned, project)
+        self.assertIn(f"build output of the Ludus checkout {self.tools}", warning)
+        self.assertIn(f'ludus project engine "{project}" --to-store', warning)
+        code, result = self.run_cli("project", "engine", str(project), "--to-store")
+        self.assertEqual(0, code)
+        copy = Path(result["override"])
+        self.assertEqual(self.store / "sdks", copy.parent)
+        self.assertEqual(tree_digest(self.owned), tree_digest(copy))
+        override = parse_local_settings_file(project / ".ludus/local.json").find("x86_64-linux-gnu", "Development")
+        self.assertEqual(str(copy), override.prefix)
+        self.assertEqual("", setup.checkout_install_warning(copy, project))
+        # The project's store entry cannot be removed while the project selects it.
+        digest = SdkStore().entry_for_prefix(copy).digest
+        code, _ = self.run_cli("sdk", "remove", "--digest", digest)
+        self.assertNotEqual(0, code)
+        self.assertTrue(copy.is_dir())
+
+    def test_to_store_without_a_selection_names_the_fix(self):
+        project = self.make_project(self.owned)
+        (project / ".ludus/local.json").unlink()
+        code, _ = self.run_cli("project", "engine", str(project), "--to-store")
+        self.assertNotEqual(0, code)
 
     def test_status_and_list_report_drift_without_writing(self):
         project = self.make_project(self.owned)

@@ -765,6 +765,19 @@ def native_profile_contents(root: Path) -> str:
 _version_probes: dict[tuple[object, ...], str] = {}
 
 
+def first_version_line(output: str) -> str:
+    """Return the first line of ``--version`` output that holds a dotted version, else the first line.
+
+    Official llvm-project builds of clang-tidy print ``LLVM (http://llvm.org/):``
+    before ``LLVM version 23.1.5``; Homebrew and apt.llvm.org builds print the version first.
+    """
+    lines = [line.strip() for line in output.splitlines()]
+    for line in lines:
+        if re.search(r"\d+\.\d+", line) is not None:
+            return line
+    return lines[0] if lines else ""
+
+
 def executable_version(path: str, args: Sequence[str], root: Path) -> str:
     if not path:
         return ""
@@ -777,7 +790,7 @@ def executable_version(path: str, args: Sequence[str], root: Path) -> str:
     if key is not None and key in _version_probes:
         return _version_probes[key]
     return_code, output = capture_command_quiet([path, *args], cwd=root)
-    version = output.splitlines()[0] if return_code == 0 and output else ""
+    version = first_version_line(output) if return_code == 0 else ""
     if key is not None:
         _version_probes[key] = version
     return version

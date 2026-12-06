@@ -72,6 +72,19 @@ to a sibling directory and atomically publishes — a concurrent or cancelled
 install never exposes a partial SDK, and an existing good SDK is never replaced by
 a partial one. Repair a corrupt store entry explicitly with `--repair`.
 
+Engines that the tooling builds from its checkout for a project (New Project,
+**Use this editor's engine**, automatic repair) enter the same store. The
+installed tree is digested, copied to a staging folder, digested again and
+renamed into place, so a rebuild that runs during the copy fails the publish
+instead of producing a mixed SDK. Each entry records where it came from in
+`.ludus-origin.json`. Publishing identical contents reuses the existing entry.
+
+The store records which projects select each entry (`references/`).
+`ludus sdk remove --digest <sha256>` refuses to delete an entry that a project's
+`.ludus/local.json` still selects and names those projects; select another
+engine for them first, or pass `--force`. Nothing removes store entries
+automatically.
+
 ## Create a project
 
 ```bash
@@ -120,7 +133,11 @@ out/host-tools/venv/bin/ludus project run /path/to/MyGame
 `--tools` explicitly authorizes preparation/verification using that trusted
 checkout. Without `--sdk`, creation selects the host's Development profile,
 reuses only a current matching SDK, or explicitly prepares a separate ABI-keyed
-install. Preparation bundles the dependency closure before staged game validation.
+install. It then publishes that engine into the [shared SDK store](#install-an-sdk)
+and records the store entry, never `<checkout>/out/install`, in
+`.ludus/local.json`. An engine already published from the checkout's revision
+is reused even after `out/install` was removed. With `--sdk`, the named install
+is recorded as given. Preparation bundles the dependency closure before staged game validation.
 Bundled link interfaces select Apple system frameworks by name from the
 consumer's SDK, preserving relocation without embedding the producer sysroot.
 With `--sdk`, the project profile follows that SDK's native flavor; when combining
@@ -206,7 +223,9 @@ ludus project ci init ./MyGame --tools-ref <40-character Ludus commit> \
 
 Setup writes `.github/workflows/ci.yml` and `config/ludus-tools-revision.txt`.
 These files are yours: edit the triggers, branches and steps as the project grows.
-Setup never overwrites a file. An existing tools pin naming the same commit, for
+Setup never overwrites an edited file; see
+[adopt the current generated workflow](#adopt-the-current-generated-workflow)
+to update an unedited one. An existing tools pin naming the same commit, for
 example one written by `ludus project release init`, is reused. A pin naming a
 different commit is a `Conflict`. The Editor pins the commit of its trusted
 tooling checkout. CI checks out that exact commit from
@@ -218,11 +237,22 @@ Development SDK. If you request multiple platforms, each gets the corresponding
 preset for the same build flavor. Include that selectable preset in the project
 for each requested platform.
 
-When no SDK archive is configured, CI prepares the pinned Ludus checkout, builds
-and installs its SDK for the job's profile, and uses the normal project setup
-command to configure, build, and test the game against the installed SDK. For a
-project that requires an exact SDK source revision, use that commit as the tools
-pin. The SDK and game are built with the same prepared compiler.
+Each job chooses its SDK in this order. The **Choose the Ludus SDK source** step
+logs the choice and the reason as a notice and in the job summary:
+
+1. **Repository variables**: an archive named by the variables in the table
+   below.
+2. **Published SDK**: the SDK Ludus published for the pinned commit, platform
+   and flavor. See [prebuilt SDKs for promoted main commits](#prebuilt-sdks-for-promoted-main-commits).
+3. **Source build**: CI builds and installs the SDK for the job's profile from
+   the pinned Ludus checkout. A log line such as `c1247c05 has no published Ludus
+   SDK (not a promoted main commit, or its SDKs are not published yet); building
+   the SDK from source` says why.
+
+In every case, the normal project setup command configures, builds and tests the
+game against the installed SDK. For a project that requires an exact SDK source
+revision, use that commit as the tools pin. The SDK and game are built with the
+same compiler.
 
 Before building the SDK or game, generated CI checks the cooked scene assets for
 saved `.world.json` files in the checkout. The check follows each World's imported
@@ -267,9 +297,87 @@ job's read-only token, including for private game repositories. Other archive
 URLs must be publicly readable. Every download is limited to 4 GiB and verified
 against its SHA-256 before installation.
 
+### Prebuilt SDKs for promoted main commits
+
+When a batch promotes a commit to `main`, Ludus publishes its SDKs as assets of the
+release `sdk-<40-character commit>` on `github.com/The-Ludus-Project/Ludus`:
+Development and Release for `linux-x64` and `macos-arm64`. Debug SDKs are not
+published. [ADR 0029](../decisions/0029-prebuilt-sdks-for-main.md) records the
+contract; [continuous integration](continuous-integration.md#publish-prebuilt-sdks-after-promotion)
+describes the publishing workflow.
+
+| Asset | Contents |
+| --- | --- |
+| `ludus-sdk-<platform>-<flavor>.tar.gz` | The installed SDK prefix, for `ludus sdk install --archive`. |
+| `ludus-sdk-release.json` | Schema `ludus.sdk-release/1`: the commit, the SHA-256, size and SDK identity of every archive, and the LLVM archive that built each platform. |
+
+Generated CI downloads the manifest for the pinned commit and selects the
+archive for its platform and flavor. It verifies the archive's SHA-256 before
+installation. A missing release or variant selects the source build. A manifest
+for another commit, or one naming an unofficial compiler or an invalid digest,
+fails the job.
+
+An SDK accepts only the exact compiler version that built it. Runner images and
+package sources move to each new LLVM patch release, so published SDKs are built
+with an official llvm-project release archive pinned in `config/sdk_toolchain.json`.
+CI installs the archive the manifest names before preparing the Ludus tooling:
+
+- It downloads the archive (about 0.9 GB for macOS, 1.2 GB for Linux) and
+  verifies its size and SHA-256.
+- It caches the archive under the key `ludus-llvm-<SHA-256>` and checks it again
+  on every run.
+- It puts the archive first on `PATH`. On macOS it also sets `SDKROOT` and
+  prepares the tooling with `--no-system-install`.
+
+A later Homebrew or apt LLVM release therefore cannot break a project that uses a
+published SDK.
+
+To use published SDKs, pin a commit that has been promoted to `main` and whose
+release exists. A commit that exists only on `develop` builds from source until
+it is promoted and published. Commits older than the publishing workflow have no
+release: their init.sh cannot read the official LLVM's `clang-tidy` version. Repository variables still take precedence, for
+example for an SDK built with project-specific options.
+
+### Adopt the current generated workflow
+
+Generated workflows carry a `# ludus-ci-generated sha256=` line. The hash covers
+the rest of the file. `--refresh` replaces the workflow with the current
+generator's output when the file is unedited:
+
+```bash
+ludus project ci init ./MyGame --tools-ref <the commit in config/ludus-tools-revision.txt> --refresh
+```
+
+`--refresh` builds the platforms recorded in `ludus.platforms.json` (see
+[choose target platforms](#choose-target-platforms)); pass `--platform` only to
+change them. It also recognizes the unmarked workflows that Ludus
+`c1247c053` generated. It never changes the tools pin and never replaces an edited or unrecognized workflow;
+those cases are a `Conflict`. To adopt the new SDK selection in an edited
+workflow, generate a workflow into a scratch project with the same options and
+copy these steps into your workflow:
+
+- **Choose the Ludus SDK source**
+- **Restore the pinned LLVM archive**
+- **Install the pinned LLVM**
+- **Install the published … SDK**
+
+Also add `LUDUS_INIT_OPTIONS` to **Prepare pinned Ludus tooling**, and the new `if:`
+conditions to the archive and source-build steps.
+
+### Runners and repository placement
+
 Linux jobs run on `ubuntu-24.04`. Apple silicon jobs run on `macos-15`, and
 the SDK keeps its macOS 14.0 deployment floor. Setup refuses `macos-x64`
 because hosted Intel macOS runners lack the required LLVM binaries.
+
+GitHub runs workflows only from the repository root's `.github/workflows`.
+Setup therefore refuses a project inside another Git work tree; add a workflow at
+that repository's root yourself. A new project is never the root of an existing
+work tree, so the Editor disables the option for such a location. A project
+outside any repository is accepted; initialize Git there and push it to GitHub.
+`ludus project ci init` reports whether `origin` is on github.com. It reads
+`.git/config` and never runs Git or contacts the remote. GitHub Actions is the
+only supported provider.
 
 ### Choose target platforms
 
@@ -309,11 +417,15 @@ ludus project platforms ./MyGame --add linux-x64        # build Linux too
 ludus project platforms ./MyGame --remove macos-arm64   # stop building it
 ```
 
-A change rewrites `.github/workflows/ci.yml` only while that file is exactly what
-Ludus generates for some set of platforms. Otherwise Ludus leaves your edits
-alone and prints the jobs to add, as YAML to paste under `jobs:`, and the jobs to
-delete. Both the Editor dialog and the command print this. Without a workflow,
-only the record changes; `ludus project ci init` builds it later.
+A change rewrites `.github/workflows/ci.yml` only while that file is unedited
+generator output, the same check `--refresh` uses
+([adopt the current generated workflow](#adopt-the-current-generated-workflow)).
+The rewrite is the current generator's output for the new platforms, so an older
+unedited workflow also picks up the current steps; the result says so. Otherwise
+Ludus leaves your edits alone and prints the jobs to add, as YAML to paste under
+`jobs:`, and the jobs to delete. Both the Editor dialog and the command print
+this. Without a workflow, only the record changes; `ludus project ci init` builds
+it later.
 
 Going from one platform to several renames the generated job to
 `build-and-test-<platform>`. It also adds the platform suffix to the
@@ -327,15 +439,6 @@ An invalid `ludus.platforms.json` is reported with its repair. Correct the file,
 choose the platforms again in **Change platforms…** (which replaces it), or
 delete it to fall back to the preset's platform. `ludus project release init`
 does not read the record yet; pass its `--platform` as before.
-
-GitHub runs workflows only from the repository root's `.github/workflows`.
-Setup therefore refuses a project inside another Git work tree; add a workflow at
-that repository's root yourself. A new project is never the root of an existing
-work tree, so the Editor disables the option for such a location. A project
-outside any repository is accepted; initialize Git there and push it to GitHub.
-`ludus project ci init` reports whether `origin` is on github.com. It reads
-`.git/config` and never runs Git or contacts the remote. GitHub Actions is the
-only supported provider.
 
 ## Windows MSVC projects
 
@@ -578,13 +681,33 @@ project panel names both revisions and shows **Use this editor's engine**. That
 button builds and installs this checkout's engine, selects it, keeps saved
 browser setup and verifies the project, all in one step.
 
-**Automatic** repair does the same for installs this Editor owns, those below
-`<checkout>/out/install` (or a broken selection inside `<checkout>/out`). An
-install you chose elsewhere is never replaced silently: Check Setup reports it
-and **Use this editor's engine** is the explicit switch. In **Choose a different
+**Use this editor's engine** publishes the engine it builds into the
+[shared SDK store](#install-an-sdk) and selects the store entry. The entry the
+project used before stays in the store, unchanged, for other projects.
+
+**Automatic** repair does the same for engines the tooling manages: store
+entries it published, and older selections below `<checkout>/out/install` (or a
+broken selection inside `<checkout>/out`). It also replaces a selection whose
+folder no longer exists, for example after the checkout that held it was
+deleted: Check Setup reports *Engine install folder does not exist* and names
+this repair (`ludus project repair <project> --tools <checkout>`). Any other
+install you chose is never replaced silently: Check Setup reports it and **Use
+this editor's engine** is the explicit switch. In **Choose a different
 installed engine…**, the dialog lists this checkout's matching installs and
 rejects build folders, folders without a manifest and other build flavors
 before repair runs.
+
+Check Setup warns when the selected engine is a build output inside a Ludus
+checkout (`<checkout>/out/install/<name>`): deleting the checkout or cleaning its
+`out` folder removes the project's engine, and reinstalling there changes it.
+Projects created before engines entered the store have such a selection. Keep
+the same engine by copying it into the store and selecting the copy:
+
+```bash
+ludus project engine ./MyGame --to-store
+```
+
+Or switch to this editor's engine with **Use this editor's engine**.
 
 Use the CLI instead of editing `.ludus/local.json` by hand:
 
@@ -595,8 +718,9 @@ ludus project engine ./MyGame --sdk /path/to/Ludus/out/install/<profile>-<id>
 ```
 
 `--sdk` validates the folder (an install, not a build tree, with the project's
-target, flavor and engine version) before saving it. Existing `local.json` files
-keep working; no migration is needed.
+target, flavor and engine version) before saving it. `--to-store` copies the
+currently selected install into the shared store first and selects the copy.
+Existing `local.json` files keep working; `--to-store` is the optional migration.
 
 When tools or an SDK move, check and repair explicitly. Keep machine paths in
 ignored `CMakeUserPresets.json` and `.ludus/local.json`; the committed engine
@@ -619,6 +743,12 @@ ludus project build ./MyGame --profile linux-clang-development
 # Return to the locked release without editing committed files:
 ludus project engine ./MyGame --clear-override --profile linux-clang-development
 ```
+
+An install you name is used where it is, including one inside a checkout's
+`out/install`, so rebuilding and reinstalling the engine there reaches the game
+on its next build. Check Setup warns that such a selection depends on the
+checkout; ignore the warning while you develop the engine, and run
+`ludus project engine ./MyGame --to-store` to freeze the current engine.
 
 The override is visible in build output and never rewrites the committed
 descriptor/lock. The `engine` command changes the local SDK selection; it has no `--version`
@@ -742,6 +872,10 @@ export it again.
 - Flavor/toolchain/policy mismatch → rejected before configure with expected-vs-
   actual detail.
 - Corrupt SDK in the store → explicit `ludus sdk install --repair`.
+- Selected engine folder deleted (for example with its checkout) → Check Setup
+  names the folder; automatic repair selects this editor's engine from the store.
+- A rebuild of the checkout's engine during publication → the publish fails and
+  leaves the store unchanged; retry once the build or install has finished.
 - Interrupted migration → discard `*.migrating` and retry.
 
 ## Compatibility limits

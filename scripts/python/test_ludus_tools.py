@@ -71,6 +71,19 @@ def _write_sdk_prefix(root: Path, manifest: dict) -> Path:
     return prefix
 
 
+def _isolate_sdk_store(case: unittest.TestCase) -> Path:
+    """Point the default shared SDK store at a per-test folder; tests never touch the user's store."""
+    from unittest.mock import patch
+
+    folder = tempfile.TemporaryDirectory()
+    case.addCleanup(folder.cleanup)
+    store = Path(folder.name).resolve() / "store"
+    environment = patch.dict(os.environ, {"LUDUS_SDK_STORE": str(store)})
+    environment.start()
+    case.addCleanup(environment.stop)
+    return store
+
+
 def _make_sdk_tar(dest_tar: Path, manifest: dict, *, wrap_dir: str = "") -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td) / "prefix"
@@ -483,6 +496,83 @@ class Store(unittest.TestCase):
         with self.assertRaises(ToolingError) as ctx:
             self.store.install_archive(tar, cancel=token)
         self.assertEqual(ctx.exception.code, "InstallCancelled")
+
+
+class StorePublish(unittest.TestCase):
+    """Publishing an installed engine tree (``cmake --install`` output) into the store."""
+
+    def setUp(self) -> None:
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.root = Path(td.name).resolve()
+        self.store = sdkstore.SdkStore(self.root / "store")
+        self.install = _write_sdk_prefix(self.root / "checkout/out/install/profile", _manifest_json())
+
+    def test_identical_contents_reuse_one_immutable_entry(self) -> None:
+        first = self.store.publish_prefix(self.install, origin={"kind": sdkstore.ORIGIN_TOOLING})
+        self.assertEqual(first.prefix.parent, self.store.sdk_root)
+        self.assertEqual(sdkstore.tree_digest(first.prefix), sdkstore.tree_digest(self.install))
+        self.assertEqual(sdkstore.origin_of(first.prefix)["install"], str(self.install))
+        self.assertEqual(self.store.publish_prefix(self.install).prefix, first.prefix)
+        self.assertEqual(self.store.find_by_digest(first.digest).prefix, first.prefix)
+        # A rebuild in place becomes a new entry; the first entry is left untouched.
+        (self.install / "lib/libludus_foundation_base.a").write_bytes(b"rebuilt")
+        second = self.store.publish_prefix(self.install)
+        self.assertNotEqual(second.prefix, first.prefix)
+        self.assertEqual((first.prefix / "lib/libludus_foundation_base.a").read_bytes(), b"\x00ar")
+        self.assertEqual(list((self.store.tmp_root).iterdir()), [])
+
+    def test_escaping_links_and_missing_manifests_are_rejected_without_publishing(self) -> None:
+        (self.install / "lib/escape").symlink_to("../../../../outside")
+        with self.assertRaises(ToolingError) as ctx:
+            self.store.publish_prefix(self.install)
+        self.assertEqual(ctx.exception.code, "ArchiveInvalid")
+        with self.assertRaises(ToolingError):
+            self.store.publish_prefix(self.root / "checkout")
+        self.assertFalse(self.store.sdk_root.exists() and any(self.store.sdk_root.iterdir()))
+
+    def test_relative_links_inside_the_install_are_kept(self) -> None:
+        (self.install / "lib/libalias.a").symlink_to("libludus_foundation_base.a")
+        published = self.store.publish_prefix(self.install)
+        self.assertTrue((published.prefix / "lib/libalias.a").is_symlink())
+
+    def test_a_change_during_the_copy_fails_the_publish(self) -> None:
+        digests = iter(["a" * 64, "b" * 64])
+        from unittest.mock import patch
+
+        with patch("ludus_tools.sdkstore.tree_digest", side_effect=lambda path: next(digests)):
+            with self.assertRaisesRegex(ToolingError, "changed while it was being published"):
+                self.store.publish_prefix(self.install)
+        self.assertFalse(any(self.store.sdk_root.iterdir()))
+        self.assertEqual(list(self.store.tmp_root.iterdir()), [])
+
+    def test_remove_refuses_an_entry_a_project_selects(self) -> None:
+        published = self.store.publish_prefix(self.install)
+        project = self.root / "Game"
+        (project / ".ludus").mkdir(parents=True)
+        (project / ".ludus/local.json").write_text(json.dumps({"schema_version": 1, "sdk_overrides": [
+            {"target": "x86_64-linux-gnu", "flavor": "Development", "prefix": str(published.prefix)}]}))
+        self.assertTrue(self.store.record_reference(published.prefix, project))
+        self.assertFalse(self.store.record_reference(self.install, project))  # Not a store entry.
+        self.assertEqual(self.store.projects_using(published), [project])
+        with self.assertRaises(ToolingError) as ctx:
+            self.store.remove(published.digest)
+        self.assertEqual(ctx.exception.code, "SdkInUse")
+        self.assertIn(str(project), ctx.exception.message)
+        self.assertTrue(published.prefix.is_dir())
+        # Once the project selects something else, the record is stale and removal proceeds.
+        (project / ".ludus/local.json").write_text(json.dumps({"schema_version": 1, "sdk_overrides": []}))
+        self.assertTrue(self.store.remove(published.digest))
+        self.assertFalse(published.prefix.exists())
+
+    def test_forced_remove_ignores_references(self) -> None:
+        published = self.store.publish_prefix(self.install)
+        project = self.root / "Game"
+        (project / ".ludus").mkdir(parents=True)
+        (project / ".ludus/local.json").write_text(json.dumps({"schema_version": 1, "sdk_overrides": [
+            {"target": "x86_64-linux-gnu", "flavor": "Development", "prefix": str(published.prefix)}]}))
+        self.store.record_reference(published.prefix, project)
+        self.assertTrue(self.store.remove(published.digest, force=True))
 
 
 class BundleDeps(unittest.TestCase):

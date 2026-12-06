@@ -1,0 +1,15 @@
+{
+  "comment": "Official llvm-project release archives that build the SDKs published for promoted main commits (docs/development/project-sdk-workflow.md#prebuilt-sdks-for-promoted-main-commits). Generated project CI installs the archive a published SDK names, so runner Homebrew or apt LLVM updates cannot change its compiler. Use one patch that LLVM publishes for every platform; the LLVM major must match config/tool_versions.json.",
+  "linux-x64": {
+    "llvm": "23.1.5",
+    "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-Linux-X64.tar.zst",
+    "sha256": "c3107384835f788768f614db610e87fba7077f125ca950eb02a78bab0a308065",
+    "size": 1198896522
+  },
+  "macos-arm64": {
+    "llvm": "23.1.5",
+    "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-macOS-ARM64.tar.zst",
+    "sha256": "503de30ef90311e0b143623801b19af2250adac6d69faed65ad0051170202e3b",
+    "size": 870686518
+  }
+}

@@ -191,6 +191,11 @@ def create_project(
             discard_staging(staged)
             raise
     published = publish_project(staged)
+    if local_sdk_prefix is not None:
+        from .sdkstore import SdkStore
+
+        # A store entry a project selects is never removed while the project selects it.
+        SdkStore().record_reference(Path(local_sdk_prefix), published)
     return CreateResult(destination=published, descriptor=descriptor, lock=lock)
 
 

@@ -1257,10 +1257,19 @@ class Operation:
                     self._check_release_cancel()
                     self._run_stage("building", command, root, env, "BuildFailed")
                 self._run_stage("building", [str(root / "scripts/build"), profile], root, env, "BuildFailed")
-                sdk = sdk or root / "out/install" / profile
-                self._run_stage("building", [str(self._context.engine.cmake(root)), "--install", str(root / "out/build" / profile), "--prefix", str(sdk)], root, env, "BuildFailed")
+                install = sdk or root / "out/install" / profile
+                self._run_stage("building", [str(self._context.engine.cmake(root)), "--install", str(root / "out/build" / profile), "--prefix", str(install)], root, env, "BuildFailed")
                 self._run_stage("building", [str(self._context.engine.venv_python(root)), str(root / "scripts/python/engine.py"),
-                                            "bundle-sdk-dependencies", profile, "--prefix", str(sdk)], root, env, "BuildFailed")
+                                            "bundle-sdk-dependencies", profile, "--prefix", str(install)], root, env, "BuildFailed")
+                if sdk is None:
+                    # The project records a shared store entry, never this checkout's out/install,
+                    # so deleting or cleaning the checkout cannot remove the project's engine.
+                    from ludus_tools.creation_engine import publish_tooling_sdk
+                    self._check_release_cancel()
+                    sdk = publish_tooling_sdk(root, install)
+                    self._writer.output(self._stage, "stdout", f"Published this editor's engine to the shared SDK store: {sdk}\n")
+                else:
+                    sdk = install
             if self._operation == "project_create":
                 from ludus_tools.creation_engine import select_creation_sdk, prepare_creation_sdk
                 root = self._context.tooling_root

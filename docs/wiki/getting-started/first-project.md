@@ -81,11 +81,25 @@ without `--tools` is a different operation and does not prove build readiness.
 ## Where the engine comes from
 
 Creation checks, in order: an explicit SDK override, absolute `LUDUS_SDK_PREFIX`,
-the tooling checkout's current Development install, then automatic preparation
-of that checkout. An invalid explicit/environment override fails clearly.
-Automatic preparation installs different SDK variants in separate folders and
-preserves older installations used by existing projects.
+the tooling checkout's current Development install, an engine already published
+from this checkout's revision, then automatic preparation of that checkout. An
+invalid explicit/environment override fails clearly.
+
+Unless you name an SDK, the project does not point into the tooling checkout.
+The engine is published into the shared SDK store (macOS
+`~/Library/Application Support/Ludus`, Linux `~/.local/share/ludus`) and the
+project records that store entry. Deleting or cleaning the checkout, or
+rebuilding its engine, leaves the project's engine unchanged. Identical engines
+share one entry; a newer revision becomes a new entry, so existing projects keep
+theirs. An SDK you name with `--sdk` or `LUDUS_SDK_PREFIX` is used where it is.
 Game projects keep machine-specific paths in ignored local settings.
+
+If a project's engine folder disappears, **Check Setup** says so and
+**Project → Repair Project Setup → Automatic** selects this editor's engine
+(`ludus project repair <project> --tools <Ludus checkout>` from a terminal).
+**Check Setup** also warns when the selected engine is a build output inside a
+Ludus checkout; `ludus project engine <project> --to-store` keeps that engine by
+copying it into the store.
 
 Read [project setup](../../development/project-sdk-workflow.md) for release locks, custom SDKs,
 repair and compatibility checks. See the

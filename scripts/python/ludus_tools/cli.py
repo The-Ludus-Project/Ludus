@@ -148,7 +148,7 @@ def cmd_sdk_install(args) -> int:
 
 def cmd_sdk_remove(args) -> int:
     store = _store(args)
-    removed = store.remove(args.digest)
+    removed = store.remove(args.digest, force=getattr(args, "force", False))
     _emit(args, {"removed": removed})
     if not getattr(args, "json", False):
         print("Removed" if removed else "No matching SDK")
@@ -189,7 +189,7 @@ def cmd_project_create(args) -> int:
         root = Path(args.tools).resolve()
         profile = args.profile or (profile_for_identity(load_prefix_manifest(local_prefix)) if local_prefix else None)
         local_prefix = select_creation_sdk(root, explicit=local_prefix,
-            profile=profile,
+            profile=profile, store=_store(args),
             prepare=lambda prefix: prepare_creation_sdk(root, prefix, runner=run_command, profile=profile))
     if not args.engine and not local_prefix:
         raise ToolingError("InvalidProject", "create requires --engine <release> or --sdk <prefix>")
@@ -291,8 +291,22 @@ def cmd_project_engine(args) -> int:
         return EXIT_OK
     if args.status or args.list:
         return _report_engine_pin(args, paths, profile, target, flavor)
+    if args.to_store:
+        if args.sdk:
+            raise ToolingError("InvalidProject", "--to-store copies the selected engine; do not combine it with --sdk")
+        current = settings.find(target, flavor)
+        if current is None:
+            raise ToolingError("InvalidProject", "the project selects no local engine install to copy; "
+                                                 "use Project > Repair Project Setup or --sdk <install>")
+        from .engine_pin import validate_install_prefix
+        validate_install_prefix(Path(current.prefix))
+        published = _store(args).publish_prefix(Path(current.prefix))
+        args.sdk = str(published.prefix)
+        if not getattr(args, "json", False):
+            print(f"Copied {current.prefix} to the shared SDK store: {published.prefix}")
     if not args.sdk:
-        raise ToolingError("InvalidProject", "engine requires --sdk <prefix>, --clear-override, --status or --list")
+        raise ToolingError("InvalidProject",
+                           "engine requires --sdk <prefix>, --to-store, --clear-override, --status or --list")
     from .engine_pin import validate_install_prefix
     from .identity import require_compatible
 
@@ -306,6 +320,7 @@ def cmd_project_engine(args) -> int:
     settings.set_override(target, flavor, str(Path(args.sdk).resolve()))
     paths.local_settings_path.parent.mkdir(parents=True, exist_ok=True)
     paths.local_settings_path.write_bytes(settings.serialize())
+    _store(args).record_reference(Path(args.sdk), paths.project_dir)
     if not getattr(args, "json", False):
         print(f"Set local override for {flavor}: {Path(args.sdk).resolve()}")
         print("The committed lock is unchanged.")
@@ -421,14 +436,15 @@ def cmd_release_init(args) -> int:
 
 def cmd_ci_init(args) -> int:
     from .ci_setup import describe_repository, setup_ci
-    files = setup_ci(Path(args.project), provider=args.provider, platform=args.platform, tools_ref=args.tools_ref)
+    files = setup_ci(Path(args.project), provider=args.provider, platform=args.platform, tools_ref=args.tools_ref,
+                     refresh=args.refresh)
     note = describe_repository(Path(args.project))
     _emit(args, {"files": files, "repository": note})
     if not args.json:
         print("CI setup saved: " + ", ".join(files))
         print(note)
-        print("With no SDK archive configured, CI builds the selected SDK from the commit in "
-              "config/ludus-tools-revision.txt.")
+        print("With no SDK archive configured, CI installs the SDK Ludus published for the main commit in "
+              "config/ludus-tools-revision.txt, or builds it from that commit when none is published.")
     return EXIT_OK
 
 
@@ -1045,6 +1061,7 @@ def build_parser() -> argparse.ArgumentParser:
     inst.set_defaults(func=cmd_sdk_install)
     rm = sdk.add_parser("remove")
     rm.add_argument("--digest", required=True)
+    rm.add_argument("--force", action="store_true", help="remove even when a project still selects this SDK")
     rm.set_defaults(func=cmd_sdk_remove)
 
     proj = sub.add_parser("project", help="create and operate projects").add_subparsers(dest="cmd", required=True)
@@ -1088,6 +1105,8 @@ def build_parser() -> argparse.ArgumentParser:
     eng.add_argument("project")
     eng.add_argument("--sdk")
     eng.add_argument("--clear-override", action="store_true")
+    eng.add_argument("--to-store", action="store_true",
+                     help="copy the selected local engine install into the shared SDK store and select the copy")
     eng.add_argument("--status", action="store_true", help="compare the selected install with --tools' revision")
     eng.add_argument("--list", action="store_true", help="list engine installs owned by the --tools checkout")
     eng.add_argument("--tools", help="trusted Ludus tooling checkout (for --status and --list)")
@@ -1119,7 +1138,7 @@ def build_parser() -> argparse.ArgumentParser:
     init.set_defaults(func=cmd_release_init)
 
     ci = proj.add_parser("ci", help="set up continuous integration for an existing project").add_subparsers(dest="ci_action", required=True)
-    ci_init = ci.add_parser("init", help="add a GitHub Actions build/test workflow; never overwrites files")
+    ci_init = ci.add_parser("init", help="add a GitHub Actions build/test workflow; never overwrites edited files")
     ci_init.add_argument("project")
     ci_init.add_argument("--provider", choices=("github",), default="github")
     ci_init.add_argument("--platform", choices=PLATFORMS, action="append",
@@ -1127,6 +1146,9 @@ def build_parser() -> argparse.ArgumentParser:
                               "recorded target platforms, else its preset family and this host's macOS "
                               "architecture)")
     ci_init.add_argument("--tools-ref", required=True, help="Ludus commit the workflow installs host tools from")
+    ci_init.add_argument("--refresh", action="store_true",
+                         help="replace .github/workflows/ci.yml with the current generator's workflow if nobody "
+                              "has edited it since it was generated")
     ci_init.set_defaults(func=cmd_ci_init)
 
     targets = proj.add_parser("platforms", help="show or change the project's target platforms and its "

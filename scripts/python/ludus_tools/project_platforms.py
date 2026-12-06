@@ -2,15 +2,15 @@
 
 ``ludus project platforms`` and the Editor's Project Settings share this
 operation. ``ludus.platforms.json`` (``target_platforms``) records the choice. When
-``.github/workflows/ci.yml`` is still byte-for-byte a workflow this tooling
-generates, it is regenerated for the new platforms. An edited workflow is the
-user's: it is never rewritten, and the result says which jobs to add or delete
-by hand. Job selection stays here; ``ci_setup`` and ``workflow_steps`` own the
-job contents, so a change to how jobs acquire an SDK needs no change here.
+``.github/workflows/ci.yml`` is unedited generator output
+(``ci_setup.is_unmodified_workflow``, the check ``ci init --refresh`` uses), it is
+regenerated for the new platforms. An edited workflow is the user's: it is never
+rewritten, and the result says which jobs to add or delete by hand. Job
+selection stays here; ``ci_setup`` and ``workflow_steps`` own the job contents,
+so a change to how jobs acquire an SDK needs no change here.
 """
 from __future__ import annotations
 
-import itertools
 import os
 import re
 import tempfile
@@ -22,7 +22,6 @@ from . import descriptor, operations, workflow_steps
 from .errors import INVALID_PROJECT, ToolingError
 from .target_platforms import PLATFORMS_RELPATH, order_platforms, read_recorded_platforms, serialize_platforms
 
-_FLAVORS = ("Debug", "Development", "Release")
 _VARIABLE_RE = re.compile(r"\bvars\.([A-Z][A-Z0-9_]*)")
 
 # What a workflow on disk is, relative to the generator.
@@ -44,6 +43,8 @@ class PlatformChange:
     recorded_changed: bool
     workflow: str
     workflow_changed: bool = False
+    # The rewrite also adopted the current generator's steps, as ``ci init --refresh`` would.
+    workflow_refreshed: bool = False
     new_variables: list[str] = field(default_factory=list)
     retired_variables: list[str] = field(default_factory=list)
     instructions: str = ""
@@ -55,6 +56,7 @@ class PlatformChange:
             "recorded_changed": self.recorded_changed,
             "workflow": self.workflow,
             "workflow_changed": self.workflow_changed,
+            "workflow_refreshed": self.workflow_refreshed,
             "new_variables": self.new_variables,
             "retired_variables": self.retired_variables,
             "instructions": self.instructions,
@@ -67,8 +69,13 @@ class PlatformChange:
         if self.workflow == WORKFLOW_ABSENT:
             lines.append("No CI workflow: `ludus project ci init` builds these platforms when you add one.")
         elif self.workflow == WORKFLOW_GENERATED:
-            lines.append(f"Updated {_workflow_relpath()} to build {names}." if self.workflow_changed
-                         else f"{_workflow_relpath()} already builds {names}.")
+            if self.workflow_changed:
+                lines.append(f"Updated {_workflow_relpath()} to build {names}.")
+            elif self.instructions == "":
+                lines.append(f"{_workflow_relpath()} already builds {names}.")
+            if self.workflow_refreshed:
+                lines.append("The rewrite also brings the unedited workflow up to the current generated steps, "
+                             "as `ludus project ci init --refresh` does; review the diff before you commit it.")
             if self.new_variables:
                 retired = ""
                 if self.retired_variables:
@@ -93,26 +100,6 @@ def recorded_platforms(project_dir: Path, model: descriptor.Descriptor) -> list[
         return recorded
     from .ci_setup import platform_for_preset
     return [platform_for_preset(model.preset)]
-
-
-def generated_selection(text: str, preset: str) -> Optional[tuple[tuple[str, ...], str]]:
-    """Return the platforms and flavor whose generated workflow equals ``text`` exactly, if any.
-
-    Every hosted platform subset and native flavor of ``preset``'s family is
-    tried, so a workflow generated before a preset change is still recognized.
-    """
-    from .ci_setup import workflow_text
-
-    family = preset.split("-", 1)[0]
-    if family not in ("linux", "macos"):
-        return None
-    hosted = workflow_steps.HOSTED_PLATFORMS
-    for count in range(1, len(hosted) + 1):
-        for subset in itertools.combinations(hosted, count):
-            for flavor in _FLAVORS:
-                if workflow_text(*subset, preset=f"{family}-clang-{flavor.lower()}") == text:
-                    return subset, flavor
-    return None
 
 
 def _ci_flavor(preset: str) -> str:
@@ -171,7 +158,7 @@ def set_platforms(project: Path, platforms: Sequence[str]) -> PlatformChange:
     invalid record's contents are replaced by ``platforms``. Failure leaves both files unchanged; the
     workflow is rewritten only when it equals generator output.
     """
-    from .ci_setup import WORKFLOW_RELPATH, select_platforms, workflow_text
+    from .ci_setup import WORKFLOW_RELPATH, is_unmodified_workflow, select_platforms, workflow_text
 
     if len(platforms) == 0:
         raise ToolingError(INVALID_PROJECT, "choose at least one target platform")
@@ -203,20 +190,29 @@ def set_platforms(project: Path, platforms: Sequence[str]) -> PlatformChange:
     state = WORKFLOW_ABSENT
     old_text = ""
     new_text: Optional[str] = None
+    is_refreshed = False
     instructions = ""
     if workflow_path.is_symlink() or workflow_path.exists():
         try:
             old_text = workflow_path.read_text(encoding="utf-8") if workflow_path.is_file() else ""
         except (OSError, UnicodeDecodeError):
             old_text = ""
-        selection = generated_selection(old_text, model.preset) if workflow_path.is_symlink() is False else None
-        if selection is not None:
+        if workflow_path.is_symlink() is False and is_unmodified_workflow(old_text) is True:
             state = WORKFLOW_GENERATED
             # Refuse before writing anything when a requested platform has no hosted toolchain.
             select_platforms(requested)
-            ci_platforms, flavor = selection
-            if list(ci_platforms) != requested:
-                new_text = workflow_text(*requested, preset=f"linux-clang-{flavor.lower()}")
+            # Generate as `ci init --refresh` does: the descriptor's preset picks the flavor.
+            regenerated = workflow_text(*requested, preset=model.preset)
+            if requested != previous and regenerated != old_text:
+                new_text = regenerated
+                try:
+                    is_refreshed = workflow_text(*previous, preset=model.preset) != old_text
+                except ToolingError:
+                    is_refreshed = True
+            elif regenerated != old_text:
+                instructions = (f"{WORKFLOW_RELPATH} is unedited but is not what this Ludus generates for "
+                                f"{', '.join(requested)}; `ludus project ci init {project} --tools-ref <commit in "
+                                f"{workflow_steps.TOOLS_REVISION_RELPATH}> --refresh` replaces it.")
         else:
             state = WORKFLOW_EDITED
             flavor = _ci_flavor(model.preset)
@@ -248,7 +244,8 @@ def set_platforms(project: Path, platforms: Sequence[str]) -> PlatformChange:
                 _replace(workflow_path, old_text.encode("utf-8"))
             raise
     return PlatformChange(platforms=requested, previous=previous, recorded_changed=recorded_changed,
-                          workflow=state, workflow_changed=new_text is not None, new_variables=new_variables,
+                          workflow=state, workflow_changed=new_text is not None,
+                          workflow_refreshed=new_text is not None and is_refreshed, new_variables=new_variables,
                           retired_variables=retired_variables, instructions=instructions)
 
 
