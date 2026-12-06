@@ -204,9 +204,11 @@ int32 RunRender(platform::Window& inoutWindow, bool shouldRecord, bool shouldCap
         return EXIT_DEVICE;
     }
     rhi::HostedGraphicsCapture capture;
-    if (shouldCapture == true && capture.Attach(inoutWindow.GetNativeWindowInfo(),
-                                                {hosted_test::HOSTED_TEST_PRODUCER_NAME.data(),
-                                                 hosted_test::HOSTED_TEST_PRODUCER_NAME.size()}) == false)
+    if (shouldCapture == true &&
+        (capture.Attach(
+             inoutWindow.GetNativeWindowInfo(),
+             {hosted_test::HOSTED_TEST_PRODUCER_NAME.data(), hosted_test::HOSTED_TEST_PRODUCER_NAME.size()}) == false ||
+         capture.SetWorld({hosted_test::HOSTED_TEST_WORLD.data(), hosted_test::HOSTED_TEST_WORLD.size()}) == false))
     {
         static_cast<void>(rhi::DestroyDevice(device));
         return EXIT_DEVICE;

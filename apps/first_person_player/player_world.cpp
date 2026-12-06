@@ -160,6 +160,13 @@ std::string_view PlayerWorld::GetIdentity() const noexcept
     return world;
 }
 
+std::string_view PlayerWorld::GetSource() const noexcept
+{
+    std::string_view source;
+    static_cast<void>(Snapshot.Manifest.Root().Get("source").String(source));
+    return source;
+}
+
 bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture) noexcept
 {
     if (Scene.Build(Snapshot) == false || Behavior.Open(Snapshot, Scene) == false || Renderer.Open(device) == false)

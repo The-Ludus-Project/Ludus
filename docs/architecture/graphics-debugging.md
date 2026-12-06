@@ -1047,8 +1047,8 @@ The second slice is the game's side of a hosted-game capture, described in
 hosted-window channel; `rhi::HostedGraphicsCapture` in the game arms the capture
 on the game's own device, writes into the editor's request directory and reports
 progress. The captured frame's hosted generation and Present sequence reach the
-report and the manifest. The World-demo game and the RHI test producer attach
-the bridge. On macOS, `ludus_rhi_hosted_surface_tests` captures the test
+report and the manifest. The World-demo game, the built-in first-person player
+that Play in the viewport runs, and the RHI test producer attach the bridge. On macOS, `ludus_rhi_hosted_surface_tests` captures the test
 producer through Metal's capture layer and matches the captured Present
 sequence with the frames the consumer received.
 
@@ -1059,6 +1059,27 @@ session from its answer to a Query, and sends Capture and Cancel over the
 channel. A capture pending for a game that quits or is replaced ends with the
 reason and is never redirected. See [Hosted capture](editor-gui-systems.md#hosted-capture)
 and the [user workflow](../development/editor-workspace.md#capture-the-game-playing-in-the-viewport).
+
+Built-in Play in the viewport runs the first-person player, which answers the
+editor's requests through the same bridge and names itself "First-person
+player". It records the World it plays, as the prepared snapshot's
+project-relative `source`, in its hosted and standalone manifests. The hidden macOS editor case `[.play-hosted-capture]` checks this
+through the real Play path. It plays a project's World in the viewport and
+captures the player from the Frame capture controls. It checks that the manifest
+names the player's process and the Present sequence the editor received. It then
+plays again: Capture refuses the earlier selection because its player was
+replaced, and a fresh selection captures the new player. Run it on a copy of a
+project, because it writes the copy's `ludus.start.json` and captures into its
+`out/captures/`:
+
+```sh
+cd out/build/macos-clang-development
+QT_QPA_PLATFORM=cocoa LUDUS_LUSLC=$PWD/tools/luslc/luslc \
+LUDUS_PLAY_CAPTURE_PROJECT=/path/to/project-copy \
+LUDUS_PLAY_CAPTURE_WORLD=<Starting World, relative to the project> \
+LUDUS_PLAY_CAPTURE_SPAWN=<First Person Player key> \
+./apps/editor/ludus_editor_tests '[.play-hosted-capture]'
+```
 
 The fourth slice captures the editor compositor: one Qt Quick frame of the
 editor window, which samples the viewport's and a hosted game's images but not

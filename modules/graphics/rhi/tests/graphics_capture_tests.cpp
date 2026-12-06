@@ -17,6 +17,7 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graphics_capture.h>
+#include <ludus/graphics/rhi/hosted_capture.h>
 
 #include "test_files.hpp"
 
@@ -1130,4 +1131,23 @@ TEST_CASE("G4 an external-frame capture covers the frame its caller brackets", "
     REQUIRE(CancelGraphicsCapture(identity) == GraphicsCaptureError::None);
     REQUIRE(EndExternalCaptureFrame(session.Device, true) == GraphicsCaptureError::None);
     CHECK(GetReport(identity).State == GraphicsCaptureState::Cancelled);
+}
+
+TEST_CASE("A hosted capture bridge records only World text the manifest can hold", "[rhi][graphics-capture][hosted]")
+{
+    HostedGraphicsCapture capture;
+    // The World can be named before the bridge attaches; empty text records none.
+    constexpr std::string_view WORLD = "worlds/Crate.world.json";
+    CHECK(capture.SetWorld({WORLD.data(), WORLD.size()}) == true);
+    CHECK(capture.SetWorld({}) == true);
+    // Control characters would make every later capture an invalid target, so they are refused.
+    constexpr std::string_view CONTROL = "worlds/Crate\n.world.json";
+    CHECK(capture.SetWorld({CONTROL.data(), CONTROL.size()}) == false);
+    constexpr std::string_view INVALID_UTF8 = "worlds/\xC3.world.json";
+    CHECK(capture.SetWorld({INVALID_UTF8.data(), INVALID_UTF8.size()}) == false);
+    // The text and its terminator must fit the target's World field.
+    const std::string longest(GRAPHICS_CAPTURE_TARGET_TEXT_BYTES - 1, 'w');
+    CHECK(capture.SetWorld({longest.data(), longest.size()}) == true);
+    const std::string overlong(GRAPHICS_CAPTURE_TARGET_TEXT_BYTES, 'w');
+    CHECK(capture.SetWorld({overlong.data(), overlong.size()}) == false);
 }

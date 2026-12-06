@@ -1367,7 +1367,8 @@ so a game playing in the World viewport captures its own frame when you ask.
    and the frame number and surface generation the viewport showed it with, so
    you can tell which image you captured. **Open in Viewer** and **Reveal
    Capture** work as for the editor viewport. The manifest names the game as
-   `HostedProducer` with its process ID.
+   `HostedProducer` with its process ID and name; the built-in player that Play
+   runs is "First-person player".
 
 The capture belongs to the game it was sent to. If you stop Play, the game
 quits, or Play starts a new game while the capture is pending, the capture ends
@@ -5125,7 +5126,8 @@ arrives. Click the viewport to give the game the keyboard. Keys go to the game b
 physical key, and editor shortcuts do not take them. **Shift+F1** gives the
 keyboard back to the editor while the game keeps running. **Shift+F6** (Stop)
 closes the game's window, as its own close button would; the game's process is
-stopped if it has not exited after three seconds. Resizing or hiding the
+stopped if it has not exited after three seconds. A Play you start within those
+three seconds keeps running. Resizing or hiding the
 viewport resizes or hides the game's window. When the game exits, crashes or is
 stopped, the viewport edits the World again. The game receives no mouse input
 yet, because Platform has none. On Linux the viewport needs an X11 or Wayland

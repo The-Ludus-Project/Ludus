@@ -97,12 +97,29 @@ constexpr char PATH_SEPARATOR = '/';
 }
 
 /// True for text without zero bytes that is valid UTF-8.
+/// First byte that is not an ASCII control character.
+constexpr uint8 FIRST_PRINTABLE_CHARACTER = 0x20;
+
 [[nodiscard]] bool IsValidText(std::string_view text) noexcept
 {
     foundation::Utf8View validated;
     usize errorOffset = 0;
     return text.find('\0') == std::string_view::npos &&
            foundation::ValidateUtf8(text, validated, errorOffset) == foundation::StringStatus::Ok;
+}
+
+/// Text the capture manifest can record as a target field: valid UTF-8 without zero bytes or
+/// control characters, which RequestGraphicsCapture rejects.
+[[nodiscard]] bool IsValidTargetText(std::string_view text) noexcept
+{
+    for (const char character : text)
+    {
+        if (static_cast<uint8>(character) < FIRST_PRINTABLE_CHARACTER)
+        {
+            return false;
+        }
+    }
+    return IsValidText(text);
 }
 
 } // namespace
@@ -178,6 +195,27 @@ void HostedGraphicsCapture::Detach() noexcept
 bool HostedGraphicsCapture::IsCapturing() const noexcept
 {
     return mCapture != 0 && IsTerminal(mReportedState) == false;
+}
+
+bool HostedGraphicsCapture::SetWorld(foundation::BorrowedView<const char> world) noexcept
+{
+    if (world.IsEmpty() == true)
+    {
+        mWorld = {};
+        return true;
+    }
+    if (world.IsValid() == false || world.GetSize() >= mWorld.GetSize())
+    {
+        return false;
+    }
+    const std::string_view text(world.GetDataOrNull(), world.GetSize());
+    if (IsValidTargetText(text) == false)
+    {
+        return false;
+    }
+    mWorld = {};
+    std::memcpy(mWorld.GetData(), text.data(), text.size());
+    return true;
 }
 
 void HostedGraphicsCapture::BeginFrame(DeviceHandle device) noexcept
@@ -273,6 +311,7 @@ void HostedGraphicsCapture::capture(DeviceHandle device, const platform::HostedC
     admitted.Target.Role = GraphicsCaptureTargetRole::HostedProducer;
     admitted.Target.ProducerIdentity = GetProcessIdentity();
     std::memcpy(admitted.Target.Name.GetData(), mProducerName.GetData(), mProducerName.GetSize());
+    admitted.Target.World = mWorld;
     GraphicsCaptureIdentity identity;
     const GraphicsCaptureError error = RequestGraphicsCapture(device, admitted, identity);
     if (error != GraphicsCaptureError::None)

@@ -1351,7 +1351,10 @@ hosted-window channel. This is the hosted-producer target of the
   `NativeWindowInfo::HostedCaptureOrNull`. Between frames it answers requests,
   arms a capture with `rhi::RequestGraphicsCapture` and the target role
   HostedProducer, the game's process identifier and producer name, and reports
-  progress after each frame. A window without an attached bridge answers a
+  progress after each frame. `SetWorld` records the World the game renders as
+  the target's World. Games name it as the editor does, by its project-relative
+  path, so a capture of the game and one of the editor viewport name the same
+  World. A window without an attached bridge answers a
   Query or Capture Unattached and a Cancel UnknownCapture itself. A game whose
   capture layer was not enabled at launch answers RestartRequired; one without
   a capture root answers InvalidDestination.
