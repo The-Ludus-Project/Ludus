@@ -7,8 +7,11 @@
 #include "internal/code_references_window.h"
 #include "internal/lusl_formatting.h"
 #include "internal/render_graph_history.h"
+#include "internal/render_graph_live_build.h"
+#include "internal/render_graph_preview_sources.h"
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_shader_language.h"
+#include "internal/render_graph_shader_usages.h"
 
 #include <QAction>
 #include <QComboBox>
@@ -593,6 +596,81 @@ bool RendererWorkspace::OpenShaderUse(const RenderGraphShaderUse& use)
     mStatus->setText(QStringLiteral("Used By: %1 in %2").arg(DescribeRenderGraphShaderUse(use), use.Graph));
     FocusActiveView();
     return true;
+}
+
+bool RendererWorkspace::OpenShaderEntry(const QString& file, const QString& function, bool& outHasEntryLine)
+{
+    outHasEntryLine = false;
+    if (IsRenderGraphShaderSource(file) == false || mDocument.GetFiles().contains(file) == false)
+    {
+        return false;
+    }
+    const foundation::int32 line = FindRenderGraphEntryFunctionLine(mDocument.GetDraft(file), function);
+    outHasEntryLine = line > 0;
+    openSourceLine(file, outHasEntryLine == true ? line : 1);
+    return true;
+}
+
+foundation::uint64 RendererWorkspace::GetDraftRevision() const
+{
+    return mDocument.GetRevision();
+}
+
+bool RendererWorkspace::IsPreviewCurrent(const RenderGraphPreviewIdentity& preview) const
+{
+    return preview.InputIdentity.isEmpty() == false && mDocument.IsLoaded() == true &&
+           preview.RootFile == mDocument.GetRootGraph() &&
+           preview.InputIdentity ==
+               ComputeRenderGraphBuildIdentity(mDocument, preview.Configuration, RenderGraphSource::Draft);
+}
+
+RenderGraphPreviewPrograms RendererWorkspace::FindPreviewPrograms(const RenderGraphPreviewIdentity& preview) const
+{
+    return FindRenderGraphPreviewPrograms(mDocument, preview.RootFile, preview.Configuration);
+}
+
+bool RendererWorkspace::IsPreviewProgramCurrent(const RenderGraphPreviewPrograms& programs,
+                                                const RenderGraphPreviewProgram& program) const
+{
+    return IsRenderGraphPreviewProgramCurrent(mDocument, programs, program);
+}
+
+bool RendererWorkspace::OpenPreviewSource(const RenderGraphPreviewProgram& program, bool& outHasEntryLine)
+{
+    if (OpenShaderEntry(program.Use.Source, program.Use.Function, outHasEntryLine) == false)
+    {
+        return false;
+    }
+    mStatus->setText(QStringLiteral("Preview source: %1").arg(DescribeRenderGraphPreviewProgram(program)));
+    return true;
+}
+
+bool RendererWorkspace::ShowPreviewNode(const RenderGraphPreviewProgram& program)
+{
+    QJsonObject graph;
+    if (mDocument.GetGraph(program.Use.Graph, graph) == false)
+    {
+        return false;
+    }
+    mCanvas->GetHistory().PrepareDiagnosticVisit();
+    mViews->setCurrentWidget(mCanvas);
+    if (mShaderCodeArea.isNull() == false)
+    {
+        Q_EMIT GraphWorkspaceRequested();
+    }
+    if (SelectNode(program.Use.Graph, program.Use.Configuration, program.Use.Node) == false)
+    {
+        return false;
+    }
+    mStatus->setText(QStringLiteral("Preview node: %1 in %2 · %3")
+                         .arg(program.Instance, program.Use.Graph, program.Use.Configuration));
+    FocusActiveView();
+    return true;
+}
+
+void RendererWorkspace::RequestPreviewBuild()
+{
+    static_cast<void>(BuildAndPreview());
 }
 
 CodeNavigation* RendererWorkspace::ActivateNavigationView(CodeNavigation* viewOrNull, const QString& file)

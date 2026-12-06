@@ -804,6 +804,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_graph_light_transport_editor.h src/render_graph_light_transport_editor.cpp
     src/internal/render_graph_shader_assistance.h src/render_graph_shader_assistance.cpp
     src/internal/render_graph_shader_usages_window.h src/render_graph_shader_usages_window.cpp
+    src/internal/render_graph_preview_sources.h src/render_graph_preview_sources.cpp
     src/internal/render_graph_shader_target_window.h src/render_graph_shader_target_window.cpp
     src/internal/render_graph_target_code.h src/render_graph_target_code.cpp
     src/internal/render_graph_source_watch.h src/render_graph_source_watch.cpp
@@ -2147,7 +2148,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         src/internal/renderer_workspace.h src/renderer_workspace.cpp
         src/internal/render_graph_defaults.h src/render_graph_defaults.cpp
         tests/render_graph_shader_assistance_tests.cpp tests/render_graph_shader_target_tests.cpp
-        tests/render_graph_source_view_tests.cpp)
+        tests/render_graph_source_view_tests.cpp tests/render_graph_preview_sources_tests.cpp)
     set_target_properties(ludus_render_graph_configuration_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_render_graph_configuration_tests PRIVATE src)
     target_compile_definitions(ludus_render_graph_configuration_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII

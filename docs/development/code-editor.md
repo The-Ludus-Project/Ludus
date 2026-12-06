@@ -288,6 +288,51 @@ the window checks that the same node, slot, option and program still compile
 the shader. If one was renamed or removed after the search, the row does not
 open anything else; the window says so and offers **Find Again**.
 
+### Shader sources of the preview
+
+The **Shader sources** list in the **Render Preview** tool window (**View →
+Render Preview**, below World features) starts from the image instead of the
+text: it lists the package programs the presented preview runs, and opens each
+one's source at its entry function.
+
+1. Build & Preview the render graph. When its frame is presented, the list
+   names the generation, the root graph and configuration, and the draft
+   revision the build used.
+2. Each row names the graph instance (node IDs from the previewed
+   configuration through each Subgraph node, such as `lighting / shade`), the
+   shader slot or Raster technique, the variant an option selects
+   (`Look = ShadeB`), the program with its stage and entry function, and the
+   source. Two programs that share one source file are two rows, each with its
+   own entry function.
+3. Double-click a row, press Return, or choose **Open Source** to open the
+   source at the line that declares the entry function. **Show Node** selects
+   the node on the graph canvas, in the Subgraph library that authors it for
+   a nested row.
+
+Only the program a slot runs today is listed: the option override, else the
+option's default, else the authored program. Slots that run the engine's own
+programs, such as the default Raster techniques, are counted in the summary
+but have no package source. Nodes the compiler prunes as unconnected are
+still listed, because the list describes the configuration, not the compiled
+plan.
+
+The links describe the presented preview only while it shows the current
+draft:
+
+- **Stale preview.** After an edit the preview has not been rebuilt with, it no
+  longer shows the draft, so the list names the draft revision the preview was built
+  from and links nothing. **Build & Preview** links the current draft.
+- **Unverified preview.** A preview with no recorded build inputs, such as the
+  engine's prebuilt default, links nothing until Build & Preview.
+- **Changed preview.** Before it opens anything, the list checks that the same
+  generation is still presented with the same inputs, and that the row still
+  names the same node and program. When you switch configuration and the new
+  generation presents first, a row from the old list opens nothing: the list
+  says the preview changed and shows the new one's programs.
+
+Opening a source or a node edits nothing. The browser editor does not render
+graphs, so its list stays empty.
+
 ### Target code
 
 **Target Code** shows the Metal that the real build stage compiler generates
@@ -526,7 +571,8 @@ The language services above cover shaders. These are not available yet:
 - Luau scripts (M5) and C/C++ (M6) language servers;
 - Ludus project symbols in completion and asset references (the rest of M7;
   Used By, the status bar's shader context picker, Live Preview of shader
-  drafts, Target Code, color swatches and scrubbing are available);
+  drafts, Target Code, color swatches and scrubbing, and the preview's Shader
+  sources are available);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

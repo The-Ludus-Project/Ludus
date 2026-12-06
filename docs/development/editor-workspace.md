@@ -50,7 +50,7 @@ central document well, and **tool windows** dock around it (see
 | Error List | Render-graph, shader and build diagnostics; double-click navigates to the source |
 | Output | Selectable build/tool/runtime diagnostics |
 | Content | Content catalog, search and imports |
-| Render Preview | The World viewport rendered through the open render graph (Preview Runtime, status and image) |
+| Render Preview | The World viewport rendered through the open render graph (Preview Runtime, status, image, World features and Shader sources) |
 | Live Inspector | Copied runtime state and supported live property operations |
 | Timing | Runtime-reported frame pacing and interval statistics for the running session |
 | Profiling | Record editor CPU scopes, viewport GPU durations, or both into a Perfetto JSON trace |
@@ -615,7 +615,9 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   Edits there are Render Graph edits: Ctrl+S and Ctrl+Z act on the graph.
 - **Render Preview** shows the World viewport through the open render graph.
   **Build → Build Render Graph and Preview** brings it forward; Live Preview
-  rebuilds update it without moving focus or raising it.
+  rebuilds update it without moving focus or raising it. Its
+  [Shader sources](code-editor.md#shader-sources-of-the-preview) list opens the
+  source of each program the presented preview runs.
 - **Error List** collects the last render-graph result (graph errors and mapped
   shader diagnostics) and compiler/CMake diagnostics found in build output.
   Toggle Errors, Warnings and Messages to filter. Double-click a render-graph

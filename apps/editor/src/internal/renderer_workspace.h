@@ -21,6 +21,7 @@
 #include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_luminaire_coverage.h"
+#include "internal/render_graph_preview_sources.h"
 #include "internal/render_graph_shader_target_window.h"
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/render_graph_source.h"
@@ -104,7 +105,10 @@ class RenderGraphResourceInspector;
 // docs/development/render-graph-authoring.md#node-canvas-and-preview-rg3b,
 // docs/development/render-graph-authoring.md#start-customizing-the-renderer and
 // docs/development/editor-workspace.md#workspace-layout.
-class RendererWorkspace final : public QWidget, private CodeNavigationViewHost, private RenderGraphShaderUsageHost
+class RendererWorkspace final : public QWidget,
+                                private CodeNavigationViewHost,
+                                private RenderGraphShaderUsageHost,
+                                private RenderGraphPreviewSourceHost
 {
     Q_OBJECT
 public:
@@ -159,6 +163,17 @@ public:
     /// source in the Target Code window. False, showing nothing, when no window is attached or
     /// `file` is not a shader of the loaded package. Writes no package file. GUI thread only.
     [[nodiscard]] bool ShowShaderTargetCode(const QString& file);
+    /// Open package shader `file` at the line that declares entry function `function`
+    /// (FindRenderGraphEntryFunctionLine in the draft), or at its first line when none does.
+    /// outHasEntryLine says which. False, opening nothing, when `file` is not a package source.
+    /// GUI thread only.
+    [[nodiscard]] bool OpenShaderEntry(const QString& file, const QString& function, bool& outHasEntryLine);
+    /// The Shader sources list of the Render Preview panel (code editor M7): the programs the
+    /// presented preview runs, linked to their sources and nodes. Owned by the preview panel.
+    [[nodiscard]] LUDUS_INLINE RenderGraphPreviewSources& GetPreviewSources() noexcept
+    {
+        return *mPreviewSources;
+    }
     /// Open an exact package-relative source in Code, retaining the current canvas location.
     [[nodiscard]] bool OpenGraphSource(const QString& file, bool isPreview = false);
     [[nodiscard]] bool IsGraphCodeActive() const;
@@ -662,6 +677,18 @@ private:
     [[nodiscard]] bool IsShaderUseCurrent(const RenderGraphShaderUsages& usages,
                                           const RenderGraphShaderUse& use) const override;
     [[nodiscard]] bool OpenShaderUse(const RenderGraphShaderUse& use) override;
+    [[nodiscard]] RenderGraphPreviewIdentity GetPresentedPreview() const override;
+    [[nodiscard]] foundation::uint64 GetDraftRevision() const override;
+    [[nodiscard]] bool IsPreviewCurrent(const RenderGraphPreviewIdentity& preview) const override;
+    [[nodiscard]] RenderGraphPreviewPrograms
+    FindPreviewPrograms(const RenderGraphPreviewIdentity& preview) const override;
+    [[nodiscard]] bool IsPreviewProgramCurrent(const RenderGraphPreviewPrograms& programs,
+                                               const RenderGraphPreviewProgram& program) const override;
+    [[nodiscard]] bool OpenPreviewSource(const RenderGraphPreviewProgram& program, bool& outHasEntryLine) override;
+    [[nodiscard]] bool ShowPreviewNode(const RenderGraphPreviewProgram& program) override;
+    void RequestPreviewBuild() override;
+    /// Coalesce Shader sources refreshes from preview and document signals into one per event loop turn.
+    void schedulePreviewSourcesRefresh();
     void revealShaderCodeTab(CodeDocumentTab& inoutTab);
     void updateGraphCodeContext();
     void rememberGraphCodeOrigin();
@@ -906,6 +933,9 @@ private:
     QTableWidget* mWorldFeatures;
     /// Under the World features list: the current row's scene function and where to call it.
     QLabel* mWorldFeatureDetail;
+    /// Under the World features: the programs the presented preview runs, linked to source (code editor M7).
+    RenderGraphPreviewSources* mPreviewSources;
+    QTimer mPreviewSourcesRefresh;
     /// Features of the latest World extraction the drawing graph does not render; refreshed with the warning.
     graphics::renderer::WorldFeatureMask mUnrenderedWorldFeatures = 0;
     RenderPreview* mPreviewSourceOrNull = nullptr;

@@ -377,7 +377,10 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   for package shader sources, with the graphs, nodes, programs and variants that
   compile them, identity-checked activation and Return to Source; see the
   [M7 batch 1 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-1-used-by-for-shader-sources-ce14-2026-12-05).
-  Asset references and Used By for scripts and worlds remain.)*
+  Asset references and Used By for scripts and worlds remain. Batch 6: the
+  Render Preview's Shader sources list links the presented preview's programs
+  to their entry functions and nodes; see the
+  [M7 batch 6 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-6-shader-sources-of-the-preview-ce14-2026-12-06).)*
 
 Gate: the CE14 and CE15 tests pass; a recorded run tweaks a shader with Live
 Preview.
