@@ -94,6 +94,8 @@ constexpr int32 CURRENT_LINE_ALPHA = 24;
 constexpr int32 MATCHED_BRACKET_ALPHA = 96;
 /// Secondary-selection highlight opacity for multiple cursors (CE06).
 constexpr int32 SECONDARY_SELECTION_ALPHA = 96;
+/// Linked-line highlight opacity (the target code view's mapped lines, M7).
+constexpr int32 LINKED_LINE_ALPHA = 64;
 constexpr uint32 LIGHT_ERROR = 0xC4314B;
 constexpr uint32 DARK_ERROR = 0xFF7B8A;
 constexpr uint32 LIGHT_WARNING = 0x9A6700;
@@ -857,6 +859,16 @@ void CodeEditor::SetLanguageServerStatus(const QString& text, const QString& det
         mLanguageServerDetail = detail;
         Q_EMIT LanguageServerStatusChanged();
     }
+}
+
+void CodeEditor::SetLinkedLines(const QList<int32>& lines)
+{
+    if (lines == mLinkedLines)
+    {
+        return;
+    }
+    mLinkedLines = lines;
+    updateSelections();
 }
 
 void CodeEditor::SetShaderContextState(const CodeShaderContextState& state)
@@ -1801,6 +1813,21 @@ void CodeEditor::updateSelections()
     currentLine.format.setBackground(lineColor);
     currentLine.format.setProperty(QTextFormat::FullWidthSelection, true);
     selections.append(currentLine);
+    QColor linkedColor = palette().color(QPalette::Highlight);
+    linkedColor.setAlpha(LINKED_LINE_ALPHA);
+    for (const int32 line : mLinkedLines)
+    {
+        const QTextBlock block = document()->findBlockByNumber(line);
+        if (block.isValid() == false)
+        {
+            continue;
+        }
+        QTextEdit::ExtraSelection linked;
+        linked.cursor = QTextCursor(block);
+        linked.format.setBackground(linkedColor);
+        linked.format.setProperty(QTextFormat::FullWidthSelection, true);
+        selections.append(linked);
+    }
     // Secondary selections (CE06) are drawn as Qt highlights like the primary's;
     // their carets are painted by the overlay since extra selections draw none.
     if (mMultiCursor.HasSecondaryCursors() == true)

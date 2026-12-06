@@ -360,7 +360,12 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   *(Batch 3: idle shader drafts build through Build & Preview's draft path; see
   the [M7 batch 3 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-3-live-preview-of-idle-shader-drafts-ce15-2026-12-05).
   The recorded Metal timing run remains.)*
-- [ ] Add the target code view with two-way line mapping.
+- [x] Add the target code view with two-way line mapping. *(Batch 4: the
+  Target Code tool window shows the Metal of the selected context, compiled by
+  the real build stage compiler from the draft, and maps lines both ways through
+  its `#line` directives; see the
+  [M7 batch 4 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-4-the-target-code-view-ce14-2026-12-06).
+  Other targets need their own line maps.)*
 - [ ] Add color swatches with the workbench picker, and numeric scrubbing as
   one undo group.
 - [ ] Add asset reference hover previews, Open, and Used By. *(Batch 1: Used By
