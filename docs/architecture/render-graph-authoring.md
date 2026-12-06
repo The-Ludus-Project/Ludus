@@ -1164,6 +1164,23 @@ architecture fits Ludus or that current features exist on our pinned tools.
   shader termination, depth replacement and multisample coverage: depth-only
   techniques must preserve relevant fragment work. Separately verify each
   admitted backend; Vulkan stage omission does not establish portable support.
+- Thanks to Tim Cooper, **Scriptable Render Pipeline Overview**, Unity Blog,
+  31 January 2018, sections "Culling in SRP", "Filtering: Render Buckets and
+  Layers" and "Draw Settings: How things should be drawn". SRP builds each draw
+  request from a camera's cull result, a filter (a material render-queue range
+  and a layer mask) and draw settings (sort order, per-object data, instancing
+  and a shader pass name), then issues it as one batched call. Ludus likewise
+  keeps culling, batching and command generation native, and routes items to
+  techniques by material family and role. It does not derive the filter from a
+  material's queue number: coverage class is a required contract that a query
+  filter must not hide (see [scene coverage](#cameras-reusable-raster-graphs-and-scene-coverage)).
+  A pass that draws transparent items therefore declares that selection and its
+  back-to-front order on its Graphics Pipeline node, and coverage still reports
+  every unselected item. Per-object data follows the scene-interface functions
+  a compiled kernel calls rather than per-draw flags. Admission still rejects
+  Transparent items; [issue 2980](https://github.com/The-Ludus-Project/Ludus/issues/2980)
+  tracks the node fields.
+  [Archived post](https://web.archive.org/web/20180202205816/https://blogs.unity3d.com/2018/01/31/srp-overview/)
 
 ## Delivery, optimization gates and acceptance
 
