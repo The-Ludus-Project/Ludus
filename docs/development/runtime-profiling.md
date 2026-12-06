@@ -685,7 +685,10 @@ it:
    shader tools inside the workspace;
 3. records the device identity from `vulkaninfo --summary`: adapter, PCI ID,
    driver (Mesa) version, kernel, OS, the host's compositor and the selected ICD.
-   It fails before any test if the declared PCI ID is not visible;
+   It fails before any test if the declared PCI ID is not visible, or if more
+   than one Vulkan driver exposes it (for example RADV and AMDVLK installed side
+   by side for one Radeon). A PCI ID alone then cannot name the driver under
+   test; the failure lists the drivers, and declaring the lane's `icd` selects one;
 4. **stage 1:** builds the renderer SDK consumer (`tests/sdk_consumer/renderer`)
    against the installed SDK and runs its CTest selection one test at a time,
    including `ludus_sdk_ray_storage_*`;

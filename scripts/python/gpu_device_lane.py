@@ -351,19 +351,47 @@ def selected_icd(environment: dict) -> str:
 
 def build_identity(declaration: dict, devices: list[dict], kernel: str, operating_system: str,
                    compositor: str, icd: str) -> dict:
-    """Return the run's device identity; ``matched`` is false unless the declared PCI ID is visible."""
+    """Return the run's device identity; ``matched`` is false unless the declared PCI ID is visible.
+
+    ``drivers`` lists every Vulkan driver that exposes the declared PCI ID. More than one
+    (for example RADV and AMDVLK on one Radeon) means the record cannot name the driver
+    the tests used, so ``identity`` refuses it until the lane declares that driver's ICD.
+    """
+    # Thanks to Nicolai Hähnle (AMD), "The AMD Linux Graphics Stack – 2018 Edition",
+    # FOSDEM 2018, slides 2 and 17: one GPU can be served by several Vulkan drivers
+    # installed side by side, so a PCI ID does not identify the driver under test.
+    # https://archive.fosdem.org/2018/schedule/event/amd_graphics/
     matching = [device for device in devices if pci_id(device) == declaration["pci_id"]]
-    adapter = matching[0] if matching else {}
+    adapter = matching[0] if len(matching) == 1 else {}
     return {
         "lane": declaration["lane"], "declared": declaration["device"], "pci_id": declaration["pci_id"],
         "matched": len(matching) > 0, "adapter": adapter.get("deviceName", ""),
         "device_type": adapter.get("deviceType", ""), "driver": adapter.get("driverName", ""),
         "driver_info": adapter.get("driverInfo", ""), "api_version": adapter.get("apiVersion", ""),
+        "drivers": [describe_driver(device) for device in matching],
         "kernel": kernel, "os": operating_system, "compositor": compositor, "icd": icd,
         "visible_devices": [{"name": device.get("deviceName", ""), "pci_id": pci_id(device),
-                             "type": device.get("deviceType", ""), "driver_info": device.get("driverInfo", "")}
+                             "type": device.get("deviceType", ""), "driver": device.get("driverName", ""),
+                             "driver_info": device.get("driverInfo", "")}
                             for device in devices],
     }
+
+
+def describe_driver(device: dict) -> str:
+    """Name a device's driver for a person choosing an ICD: driverName, then driverInfo, then deviceName."""
+    parts = [device.get(field, "") for field in ("driverName", "driverInfo")]
+    named = " ".join(part for part in parts if part != "")
+    return named if named != "" else device.get("deviceName", "unnamed driver")
+
+
+def describe_shared_pci_id(identity: dict) -> str:
+    """Return the repair for a PCI ID that several drivers expose, or an empty string."""
+    drivers = identity.get("drivers", [])
+    if len(drivers) < 2:
+        return ""
+    return (f"{len(drivers)} Vulkan drivers expose the declared PCI ID {identity.get('pci_id')} "
+            f"({'; '.join(drivers)}); set the lane's icd to the manifest of the driver to test, "
+            f"such as one listed under /usr/share/vulkan/icd.d, so VK_DRIVER_FILES loads only that driver")
 
 
 def read_os_release() -> str:
@@ -391,6 +419,9 @@ def command_identity(arguments) -> int:
     if identity["matched"] is False:
         raise LaneError(f"no visible Vulkan device has the declared PCI ID {declaration['pci_id']}; "
                         f"see vulkaninfo.txt, the runner account's render group and the declared icd")
+    shared = describe_shared_pci_id(identity)
+    if shared != "":
+        raise LaneError(shared)
     return 0
 
 
@@ -623,6 +654,8 @@ def build_report(output: Path, stages: Sequence[str], run_url: str) -> dict:
         report["problems"].append("the device identity was not recorded")
     elif device.get("matched") is False:
         report["problems"].append(f"the declared adapter {device.get('pci_id')} was not visible")
+    elif describe_shared_pci_id(device) != "":
+        report["problems"].append(describe_shared_pci_id(device))
     if report["sdk"] is None:
         report["problems"].append("the published SDK was not installed")
     for stage_id in stages:
@@ -637,6 +670,14 @@ def build_report(output: Path, stages: Sequence[str], run_url: str) -> dict:
     return report
 
 
+def describe_adapter_cell(device: dict) -> str:
+    """Name the recorded adapter, the drivers that share its PCI ID, or say it was not found."""
+    if device.get("adapter"):
+        return device["adapter"]
+    drivers = device.get("drivers", [])
+    return f"{len(drivers)} drivers share this PCI ID" if len(drivers) > 1 else "not found"
+
+
 def render_summary(report: dict) -> str:
     lane = report.get("lane") or {}
     device = report.get("device") or {}
@@ -648,7 +689,7 @@ def render_summary(report: dict) -> str:
     if device:
         lines += ["", "| Adapter | PCI ID | Driver | Kernel | OS | Compositor | ICD |",
                   "| --- | --- | --- | --- | --- | --- | --- |",
-                  f"| {device.get('adapter') or 'not found'} | `{device.get('pci_id')}` | "
+                  f"| {describe_adapter_cell(device)} | `{device.get('pci_id')}` | "
                   f"{device.get('driver_info')} | {device.get('kernel')} | {device.get('os')} | "
                   f"{device.get('compositor')} | `{device.get('icd')}` |"]
     lines += ["", "| Stage | Passed | Capability skips | Failed | Excluded | Build | Tests |",
