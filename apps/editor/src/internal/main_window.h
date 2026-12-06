@@ -55,6 +55,7 @@ class CodeEditorArea;
 class CodeStatusBar;
 class SearchToolWindow;
 class CodeReferencesWindow;
+class RenderGraphShaderUsagesWindow;
 class ConfigurationWorkspace;
 class EditHistoryPanel;
 struct EditHistoryState;
@@ -384,6 +385,9 @@ private:
     /// The References tool window (code editor M4): Find References results from package shaders.
     QDockWidget* mReferencesDockOrNull = nullptr;
     CodeReferencesWindow* mReferencesOrNull = nullptr;
+    /// The Used By tool window (code editor M7): the graphs and programs that compile a package shader.
+    QDockWidget* mShaderUsagesDockOrNull = nullptr;
+    RenderGraphShaderUsagesWindow* mShaderUsagesOrNull = nullptr;
     CodeAreaSearchScope* mSearchScopeOrNull = nullptr;
     // The editor keymap (CE07/CE17 shortcut resolution): the active profile, the
     // user overrides and the resolved bindings applied to the shell's actions.
