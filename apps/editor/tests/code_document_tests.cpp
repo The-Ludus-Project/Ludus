@@ -888,6 +888,90 @@ TEST_CASE("Shader replies are discarded after text navigation binding and contex
     REQUIRE(popupOrNull->isVisible() == false);
 }
 
+TEST_CASE("Switching shader context never inserts a completion from the previous context", "[editor][text][assistance]")
+{
+    // Two compiler contexts of one shared source (code editor M7, the PLDI '12 fixture): each
+    // generated prefix names the completion its context offers. Alpha's reply is held until the
+    // server's next completion request, so it arrives after the switch.
+    MemoryCodeDocument host("scene.Ve");
+    CodeEditor editor;
+    CodeDocumentController document(editor);
+    document.Bind(&host);
+    editor.SetLanguage(CodeLanguage::Slang);
+    CodeAssistance assistance(editor, document);
+    QTemporaryDir temporary;
+    QString selected = QStringLiteral("Alpha");
+    bool shouldHoldAlpha = true;
+    bool shouldHoldBeta = false;
+    QObject::connect(&assistance, &CodeAssistance::ContextRequested, &editor, [&]() {
+        const bool shouldHold = selected == QStringLiteral("Alpha") ? shouldHoldAlpha : shouldHoldBeta;
+        const QString hold = shouldHold == true ? QStringLiteral(" hold-response") : QString{};
+        assistance.SetContext(QString::fromUtf8(LUDUS_TEST_PYTHON),
+                              temporary.path(),
+                              QUrl::fromLocalFile(temporary.filePath(selected + QStringLiteral(".slang"))).toString(),
+                              QStringLiteral("// completion-label: Version") + selected + hold + QStringLiteral("\n"),
+                              {},
+                              {QString::fromUtf8(LUDUS_SLANG_FIXTURE)});
+    });
+    editor.show();
+    editor.setFocus();
+    editor.moveCursor(QTextCursor::End);
+    QListWidget* popupOrNull = editor.findChild<QListWidget*>(QStringLiteral("codeCompletionList"));
+    REQUIRE(popupOrNull != nullptr);
+    const auto requestInBeta = [&]() {
+        selected = QStringLiteral("Beta");
+        assistance.Request(false);
+        REQUIRE(QTest::qWaitFor([popupOrNull]() { return popupOrNull->isVisible() == true; }));
+        REQUIRE(popupOrNull->count() == 1);
+        CHECK(popupOrNull->item(0)->text().startsWith(QStringLiteral("VersionBeta")) == true);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        REQUIRE(host.GetState().Text == QByteArray("scene.VersionBeta"));
+        REQUIRE(host.Undo());
+        document.Synchronize(true);
+        editor.moveCursor(QTextCursor::End);
+    };
+
+    SECTION("The server keeps running and delivers the old reply after the switch")
+    {
+        assistance.Request(false);
+        QTest::qWait(100);
+        REQUIRE(popupOrNull->isVisible() == false);
+        // Beta's first request releases Alpha's held reply while Beta's own reply is held, so
+        // the only reply to arrive in the new context is the old context's.
+        shouldHoldBeta = true;
+        selected = QStringLiteral("Beta");
+        assistance.Request(false);
+        QTest::qWait(200);
+        REQUIRE(popupOrNull->isVisible() == false);
+        REQUIRE(host.GetState().Text == QByteArray("scene.Ve"));
+        shouldHoldBeta = false;
+        requestInBeta();
+    }
+    SECTION("Selecting a context clears the client while the reply is pending")
+    {
+        assistance.Request(false);
+        QTest::qWait(100);
+        // What the Shader context picker does before preparing the new context.
+        assistance.ClearContext();
+        QTest::qWait(100);
+        REQUIRE(popupOrNull->isVisible() == false);
+        REQUIRE(host.GetState().Text == QByteArray("scene.Ve"));
+        requestInBeta();
+    }
+    SECTION("Selecting a context dismisses the previous context's open list")
+    {
+        shouldHoldAlpha = false;
+        assistance.Request(false);
+        REQUIRE(QTest::qWaitFor([popupOrNull]() { return popupOrNull->isVisible() == true; }));
+        CHECK(popupOrNull->item(0)->text().startsWith(QStringLiteral("VersionAlpha")) == true);
+        assistance.ClearContext();
+        REQUIRE(popupOrNull->isVisible() == false);
+        REQUIRE(host.GetState().Text == QByteArray("scene.Ve"));
+        requestInBeta();
+    }
+    CHECK(host.GetState().Text == QByteArray("scene.Ve"));
+}
+
 TEST_CASE("Slang protocol failures and crashes preserve text and allow a fresh retry", "[editor][text][assistance]")
 {
     for (const QByteArray& marker : {QByteArray("malformed-server"), QByteArray("crash-server")})

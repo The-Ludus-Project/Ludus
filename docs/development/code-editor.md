@@ -100,7 +100,17 @@ choose. The status bar's **Context** item offers the same choice:
 
 Choosing another context cancels a preparation still running for the previous
 one, so a late result is never shown for the new choice. The item reads the new
-context only once its preparation is accepted.
+context only once its preparation is accepted. It also closes an open
+completion list and discards a completion reply still on its way, so a
+suggestion made for the previous context is never inserted into the new one.
+
+Completion offers the names the selected context declares, such as that
+program's resource bindings. In a shared source, a name that only the selected
+context declares compiles there but not in the other contexts: **Build &
+Preview** then reports the error at that line and names the program that
+failed. The pinned `slangd` does not order suggestions by the type the argument
+needs, so a similarly named value of another type can appear right beside the
+right one. Check the parameter's type in signature help before accepting.
 
 The same row shows the server's state and any failure, with its repair. Editing,
 saving and undo keep working whatever the server does:

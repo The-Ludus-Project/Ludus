@@ -762,6 +762,11 @@ These features are what VS Code cannot offer:
   [last drawable view stays](../../AGENTS.md#review-feedback-and-viewport-acceptance)
   until the replacement is Ready. Failures appear as build diagnostics; the old
   image stays.
+- **Completion in the selected context.** Completion runs against the selected
+  program's generated context, so each context offers its own bindings, and a
+  context switch discards an open list or a pending reply. The pinned `slangd`
+  does not rank by expected type; the recorded baseline is in the
+  [M7 batch 7 decision-log entry](code-editor-decision-log.md#m7-batch-7-completion-in-the-selected-shader-context-ce14-2026-12-06).
 - **Target code view.** Show the generated SPIR-V, MSL or WGSL for the selected
   context side by side, with source-line mapping in both directions: selecting
   a source line highlights its generated lines. Add instruction or register
