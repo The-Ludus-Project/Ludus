@@ -1750,6 +1750,16 @@ class GpuDeviceLaneTests(unittest.TestCase):
             self.assertTrue(body.startswith("        if: always()\n"), step)
         self.assertIn("name: gpu-device-${{ matrix.lane }}", workflow)
 
+    def test_lane_stays_outside_pull_requests_batches_and_promotion(self):
+        # The device lane must not add pull-request jobs or batch time (#2970).
+        workflow = (self.ROOT / ".github/workflows/gpu-device.yml").read_text(encoding="utf-8")
+        self.assertNotIn("workflow_run", workflow)
+        self.assertNotIn("ludus-batch", workflow)
+        self.assertIn("group: ${{ github.workflow }}-${{ github.ref }}", workflow)
+        for name in ("batch-ci.yml", "ci.yml", "sdk-publish.yml"):
+            with self.subTest(workflow=name):
+                self.assertNotIn("gpu-device", (self.ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

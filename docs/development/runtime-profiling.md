@@ -665,6 +665,10 @@ credentials, repository registration, and its own admission hook,
 [`tools/ci/gpu-runner-job-started.sh`](../../tools/ci/gpu-runner-job-started.sh),
 which admits only `gpu-device.yml` on `refs/heads/main`. A runner admits exactly
 one workflow, so a machine that hosts both lanes registers one runner for each.
+The lane adds no pull-request job and no batch work: it runs only after
+promotion, outside the batch and its promotion concurrency group, on SDKs that
+`sdk-publish.yml` has already published. Its contract tests run in the existing
+tooling suite in about two seconds.
 
 The workflow does not build the engine on the device. It tests the newest
 promoted commit that has a [published SDK](continuous-integration.md#publish-prebuilt-sdks-after-promotion),
