@@ -818,7 +818,8 @@ TEST_CASE("Port-filtered Quick Add never offers incompatible templates and cance
     CHECK(document.GetDraft(GetRoot()) == original);
     CHECK(document.GetRevision() == revision);
 
-    // Releasing on a node body (not a port or empty canvas) opens nothing.
+    // Releasing on a node body (not a port or empty canvas) opens no palette; Scene has fixed inputs, so the
+    // body drop is rejected and the draft is unchanged.
     const QPoint body = canvas.mapFromScene(canvas.GetNodePosition(QStringLiteral("scene")) + QPointF(60.0, 8.0));
     fixture.DragWire(source, body);
     CHECK(palette.isVisible() == false);

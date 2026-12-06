@@ -45,7 +45,6 @@ namespace ludus::editor
 using namespace foundation;
 namespace
 {
-constexpr int32 MAX_PORTS = 8;
 constexpr int32 PAIRED_INPUT_ROLE = Qt::UserRole + 1;
 constexpr int32 MAX_SHADERS = 16;
 constexpr int32 MAX_PROPERTY_VALUE = 65535;
@@ -280,13 +279,13 @@ QString GetResourceFormat(const QString& type)
 
 QString ValidatePorts(const QJsonArray& ports, const QString& direction)
 {
-    if (ports.size() > MAX_PORTS)
+    if (ports.size() > MAX_PIPELINE_PORTS)
     {
         return QStringLiteral("Pipeline has %1 %2 ports; at most %3 are supported. Remove a read input or writable "
                               "resource before continuing.")
             .arg(ports.size())
             .arg(direction)
-            .arg(MAX_PORTS);
+            .arg(MAX_PIPELINE_PORTS);
     }
     QStringList identities;
     const QRegularExpression identifier(QStringLiteral("^[A-Za-z][A-Za-z0-9_-]{0,62}\\z"));
@@ -935,7 +934,7 @@ RenderGraphPipelineEditor::createTable(const QString& name, const QStringList& f
     }
     connect(add, &QPushButton::clicked, this, [this, table, defaults, fields, name, kind, connectResourceType]() {
         const bool isShaders = name == QStringLiteral("shaders");
-        const int32 maximum = isShaders == true ? MAX_SHADERS : MAX_PORTS;
+        const int32 maximum = isShaders == true ? MAX_SHADERS : MAX_PIPELINE_PORTS;
         const QString stage = isShaders == true ? GetNextShaderStage(*table, kind) : QString();
         if (table->rowCount() >= maximum || (isShaders == true && stage.isEmpty() == true))
         {

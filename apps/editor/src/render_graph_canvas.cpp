@@ -7,6 +7,7 @@
 #include "internal/render_graph_history.h"
 #include "internal/render_graph_layout.h"
 #include "internal/render_graph_navigation.h"
+#include "internal/render_graph_new_input.h"
 #include "internal/render_graph_node_ports.h"
 #include "internal/render_graph_pipeline_node.h"
 #include "internal/render_graph_reroutes.h"
@@ -751,6 +752,8 @@ bool IsRenderGraphNodeEnabled(const QJsonObject& node)
 namespace
 {
 /// CheckRenderGraphLink against one configuration record, which may hold a node that is not in the draft yet.
+/// A nonnull addedSinkInputOrNull is checked as one more input of the sink node, for an input that does not exist yet
+/// because it is declared elsewhere (a Subgraph's referenced configuration).
 // Configuration and endpoints are distinct named identities.
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
 RenderGraphLinkCheck CheckLinkInRecord(const RenderGraphDocument& document,
@@ -758,7 +761,8 @@ RenderGraphLinkCheck CheckLinkInRecord(const RenderGraphDocument& document,
                                        const QString& configuration,
                                        const QString& from,
                                        const QString& to,
-                                       bool shouldReplaceExisting)
+                                       bool shouldReplaceExisting,
+                                       const RenderGraphPort* addedSinkInputOrNull = nullptr)
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
     const QString source = GetEndpointNode(from);
@@ -822,6 +826,16 @@ RenderGraphLinkCheck CheckLinkInRecord(const RenderGraphDocument& document,
     if (sinkNode.isEmpty() == true || GetRenderGraphNodePorts(document, sinkNode, sinkPorts) == false)
     {
         return {QStringLiteral("Port"), QStringLiteral("unknown input %1").arg(to)};
+    }
+    if (addedSinkInputOrNull != nullptr)
+    {
+        if (FindType(sinkPorts.Inputs, addedSinkInputOrNull->Id).isEmpty() == false ||
+            FindType(sinkPorts.Outputs, addedSinkInputOrNull->Id).isEmpty() == false)
+        {
+            return {QStringLiteral("Port"),
+                    QStringLiteral("%1 already has a port named %2").arg(sink, addedSinkInputOrNull->Id)};
+        }
+        sinkPorts.Inputs.append(*addedSinkInputOrNull);
     }
     const QString sinkType = FindType(sinkPorts.Inputs, GetEndpointPort(to));
     if (sinkType.isEmpty() == true)
@@ -967,6 +981,68 @@ RenderGraphLinkCheck CheckRenderGraphLinkToNewNode(const RenderGraphDocument& do
     nodes.append(node);
     record.insert(QStringLiteral("nodes"), nodes);
     return CheckLinkInRecord(document, record, configuration, from, to, false);
+}
+
+// File, configuration and endpoints are distinct named identities.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+RenderGraphLinkCheck CheckRenderGraphLinkToNewInput(const RenderGraphDocument& document,
+                                                    const QString& file,
+                                                    const QString& configuration,
+                                                    const QString& from,
+                                                    const QString& to,
+                                                    const QString& type)
+// NOLINTEND(bugprone-easily-swappable-parameters)
+{
+    QJsonObject record;
+    RenderGraphLinkCheck readCheck = ReadConfigurationRecord(document, file, configuration, record);
+    if (readCheck.IsLegal() == false)
+    {
+        return readCheck;
+    }
+    const QString sink = GetEndpointNode(to);
+    const QString port = GetEndpointPort(to);
+    if (sink == GetOutputsNode())
+    {
+        QJsonArray outputs = record.value(QStringLiteral("outputs")).toArray();
+        if (FindType(ReadRenderGraphInterfacePorts(outputs), port).isEmpty() == false)
+        {
+            return {QStringLiteral("Port"), QStringLiteral("configuration output %1 already exists").arg(port)};
+        }
+        outputs.append(QJsonObject{{QStringLiteral("id"), port},
+                                   {QStringLiteral("type"), type},
+                                   {QStringLiteral("source"), QString()},
+                                   {QStringLiteral("required"), false}});
+        record.insert(QStringLiteral("outputs"), outputs);
+        return CheckLinkInRecord(document, record, configuration, from, to, false);
+    }
+    QJsonArray nodes = record.value(QStringLiteral("nodes")).toArray();
+    for (qsizetype index = 0; index < nodes.size(); ++index)
+    {
+        QJsonObject node = nodes.at(index).toObject();
+        if (node.value(QStringLiteral("id")).toString() != sink ||
+            IsPipelineNode(node.value(QStringLiteral("kind")).toString()) == false)
+        {
+            continue;
+        }
+        // A pipeline declares its inputs in its own record, so the candidate record carries the new input and
+        // the texture-contract inference sees it like any other.
+        RenderGraphNodePorts ports;
+        if (GetRenderGraphNodePorts(document, node, ports) == true &&
+            (FindType(ports.Inputs, port).isEmpty() == false || FindType(ports.Outputs, port).isEmpty() == false))
+        {
+            return {QStringLiteral("Port"), QStringLiteral("%1 already has a port named %2").arg(sink, port)};
+        }
+        QJsonArray inputs = node.value(QStringLiteral("inputs")).toArray();
+        inputs.append(QJsonObject{{QStringLiteral("id"), port},
+                                  {QStringLiteral("type"), type},
+                                  {QStringLiteral("required"), true}});
+        node.insert(QStringLiteral("inputs"), inputs);
+        nodes.replace(index, node);
+        record.insert(QStringLiteral("nodes"), nodes);
+        return CheckLinkInRecord(document, record, configuration, from, to, false);
+    }
+    const RenderGraphPort added{port, type};
+    return CheckLinkInRecord(document, record, configuration, from, to, false, &added);
 }
 
 struct RenderGraphCanvas::NodeView final
@@ -2412,19 +2488,28 @@ void RenderGraphCanvas::updateLinkFeedback(QPointF position)
     };
     bool isOutput = false;
     const QString endpoint = portAt(position, isOutput);
-    if (endpoint == mLinkEndpoint && isOutput == mIsLinkTargetOutput && mLinkHintOrNull != nullptr &&
-        mLinkHintOrNull->isVisible() == true)
+    // The wire leaves its own card first; that body is not a drop target.
+    const QString hoveredNode = endpoint.isEmpty() == true ? nodeAt(position) : QString();
+    const QString bodyNode = hoveredNode != GetEndpointNode(mLinkFrom) ? hoveredNode : QString();
+    if (endpoint == mLinkEndpoint && isOutput == mIsLinkTargetOutput && bodyNode == mLinkNode &&
+        mLinkHintOrNull != nullptr && mLinkHintOrNull->isVisible() == true)
     {
         positionHint();
+        snapLinkPreview();
         return;
     }
     clearLinkTarget();
     mLinkEndpoint = endpoint;
     mIsLinkTargetOutput = isOutput;
-    QString message = QStringLiteral(
-        "Drop on an input port to connect or replace its source, or on empty canvas to add a connected node.");
+    mLinkNode = bodyNode;
+    QString message = QStringLiteral("Drop on an input port to connect or replace its source, on a node to add a "
+                                     "matching input, or on empty canvas to add a connected node.");
     QColor color = GetEdgeColour();
-    if (endpoint.isEmpty() == false && (endpoint != mLinkFrom || isOutput == false))
+    if (bodyNode.isEmpty() == false)
+    {
+        message = previewBodyLink(bodyNode, color);
+    }
+    else if (endpoint.isEmpty() == false && (endpoint != mLinkFrom || isOutput == false))
     {
         const RenderGraphLinkCheck check =
             isOutput == true ? RenderGraphLinkCheck{QStringLiteral("Port"),
@@ -2457,6 +2542,105 @@ void RenderGraphCanvas::updateLinkFeedback(QPointF position)
     {
         mLinkPreviewOrNull->setPen(QPen(color, 2));
         mLinkPreviewOrNull->show();
+    }
+    snapLinkPreview();
+}
+
+QString RenderGraphCanvas::findFreeInput(const QString& from, const QString& node) const
+{
+    const NodeView* viewOrNull = mNodes.value(node, nullptr);
+    if (viewOrNull == nullptr)
+    {
+        return {};
+    }
+    for (const RenderGraphPort& port : viewOrNull->Ports.Inputs)
+    {
+        const QString endpoint = node + QLatin1Char('.') + port.Id;
+        // Hidden Scene bundle members are skipped: a drop connects what the card shows.
+        if (viewOrNull->InputItems.contains(port.Id) == true &&
+            CheckRenderGraphLink(mDocument, mFile, mConfiguration, from, endpoint, false).IsLegal() == true)
+        {
+            return endpoint;
+        }
+    }
+    return {};
+}
+
+// A drop on the card is unambiguous, so the target shows as soon as the wire enters it, with no dwell.
+// Thanks to Horowitz, Blinn and Heer, Declarative Dragging (UIST '26, §4): show the admitted edit before release.
+// https://declarative-dragging.github.io/D2.pdf
+QString RenderGraphCanvas::previewBodyLink(const QString& node, QColor& outColour)
+{
+    NodeView* viewOrNull = mNodes.value(node, nullptr);
+    if (viewOrNull == nullptr)
+    {
+        outColour = GetEdgeColour();
+        return {};
+    }
+    mLinkBodyInput = findFreeInput(mLinkFrom, node);
+    if (mLinkBodyInput.isEmpty() == false)
+    {
+        outColour = GetLinkAcceptColour();
+        const QString message =
+            QStringLiteral("Connect to %1: %2 → %1. Drop to connect.").arg(mLinkBodyInput, mLinkFrom);
+        mLinkPortOrNull = viewOrNull->InputItems.value(GetEndpointPort(mLinkBodyInput), nullptr);
+        if (mLinkPortOrNull != nullptr)
+        {
+            mLinkPortTooltip = mLinkPortOrNull->toolTip();
+            mLinkPortOrNull->setToolTip(message);
+            mLinkPortOrNull->setPen(QPen(outColour, 2));
+        }
+        return message;
+    }
+    const RenderGraphNewInputPlan plan = PlanRenderGraphNewInput(mDocument, mFile, mConfiguration, mLinkFrom, node);
+    if (plan.IsLegal() == false)
+    {
+        outColour = GetLinkRejectColour();
+        return DescribeRenderGraphNewInput(plan, mLinkFrom);
+    }
+    outColour = GetLinkAcceptColour();
+    // The new row sits below the card's last input, where the port will appear once it is added.
+    const float64 y = HEADER_HEIGHT + (static_cast<float64>(viewOrNull->Ports.Inputs.size()) + 0.5) * PORT_SPACING;
+    QPen outline(outColour, 1, Qt::DashLine);
+    outline.setCosmetic(true);
+    mLinkNewInputOrNull =
+        new QGraphicsRectItem(QRectF(-PORT_RADIUS, y - PORT_SPACING / 2, NODE_WIDTH / 2 + PORT_RADIUS, PORT_SPACING),
+                              viewOrNull->Frame);
+    mLinkNewInputOrNull->setPen(outline);
+    mLinkNewInputOrNull->setBrush(GetNodeBackground());
+    mLinkNewInputOrNull->setAcceptedMouseButtons(Qt::NoButton);
+    mLinkNewInputOrNull->setFlag(QGraphicsItem::ItemIgnoresParentOpacity);
+    mLinkNewInputOrNull->setData(0, QStringLiteral("#new-input:") + plan.To);
+    QGraphicsEllipseItem* connector =
+        new QGraphicsEllipseItem(QRectF(-PORT_RADIUS, y - PORT_RADIUS, 2 * PORT_RADIUS, 2 * PORT_RADIUS),
+                                 mLinkNewInputOrNull);
+    connector->setPen(outline);
+    connector->setBrush(GetTypeColor(plan.Type));
+    QGraphicsSimpleTextItem* label =
+        new QGraphicsSimpleTextItem(QStringLiteral("+ %1 : %2").arg(plan.Port, plan.Type), mLinkNewInputOrNull);
+    QFont small = label->font();
+    small.setPointSize(LABEL_POINT_SIZE);
+    label->setFont(small);
+    label->setBrush(GetCardLabelColour());
+    label->setPos(PORT_RADIUS + PORT_LABEL_GAP, y - label->boundingRect().height() / 2);
+    mLinkNewInputPosition = viewOrNull->Frame->mapToScene(QPointF(0, y));
+    return DescribeRenderGraphNewInput(plan, mLinkFrom) + QStringLiteral(". Drop to add; Undo removes both.");
+}
+
+void RenderGraphCanvas::snapLinkPreview()
+{
+    if (mLinkPreviewOrNull == nullptr || mLinkFrom.isEmpty() == true)
+    {
+        return;
+    }
+    if (mLinkBodyInput.isEmpty() == false)
+    {
+        mLinkPreviewOrNull->setPath(
+            MakeCurve(GetPortPosition(mLinkFrom, true), GetPortPosition(mLinkBodyInput, false)));
+    }
+    else if (mLinkNewInputOrNull != nullptr)
+    {
+        mLinkPreviewOrNull->setPath(MakeCurve(GetPortPosition(mLinkFrom, true), mLinkNewInputPosition));
     }
 }
 
@@ -3503,6 +3687,28 @@ bool RenderGraphCanvas::RequestLink(const QString& from, const QString& to, bool
     return true;
 }
 
+bool RenderGraphCanvas::RequestBodyLink(const QString& from, const QString& node)
+{
+    const QString input = findFreeInput(from, node);
+    if (input.isEmpty() == false)
+    {
+        return RequestLink(from, input, false);
+    }
+    return RequestNewInputLink(from, node);
+}
+
+bool RenderGraphCanvas::RequestNewInputLink(const QString& from, const QString& node)
+{
+    const RenderGraphNewInputPlan plan = PlanRenderGraphNewInput(mDocument, mFile, mConfiguration, from, node);
+    if (plan.IsLegal() == false)
+    {
+        Q_EMIT LinkRejected(DescribeRenderGraphNewInput(plan, from));
+        return false;
+    }
+    Q_EMIT ConnectNewInputRequested(from, node);
+    return true;
+}
+
 bool RenderGraphCanvas::ActivateNode(const QString& node)
 {
     if (node == GetInputNode() || node == GetOutputsNode())
@@ -3626,7 +3832,11 @@ void RenderGraphCanvas::clearLinkTarget()
 {
     delete mDisplacedWireOrNull;
     mDisplacedWireOrNull = nullptr;
+    delete mLinkNewInputOrNull;
+    mLinkNewInputOrNull = nullptr;
     mLinkEndpoint.clear();
+    mLinkNode.clear();
+    mLinkBodyInput.clear();
     if (mLinkPortOrNull != nullptr)
     {
         mLinkPortOrNull->setPen(QPen(GetNodeBorder(), 1));
@@ -3774,6 +3984,35 @@ void RenderGraphCanvas::contextMenuEvent(QContextMenuEvent* event)
                 }
             }
             connections->setEnabled(connections->isEmpty() == false);
+            if (isOutput == true)
+            {
+                // The menu path to a body drop's new input, so the canvas offers it without a drag.
+                QMenu* newInputs = menu.addMenu(QStringLiteral("Connect to New Input"));
+                newInputs->setObjectName(QStringLiteral("renderGraphConnectNewInputMenu"));
+                QStringList targets = mNodes.keys();
+                foundation::Sort(targets.data(),
+                                 static_cast<usize>(targets.size()),
+                                 [](const QString& left, const QString& right) { return left < right; });
+                for (const QString& target : std::as_const(targets))
+                {
+                    if (target == GetEndpointNode(port))
+                    {
+                        continue;
+                    }
+                    const RenderGraphNewInputPlan plan =
+                        PlanRenderGraphNewInput(mDocument, mFile, mConfiguration, port, target);
+                    if (plan.IsLegal() == true)
+                    {
+                        QAction* action = newInputs->addAction(QStringLiteral("%1 (new %2)").arg(plan.To, plan.Type));
+                        action->setData(plan.To);
+                        action->setToolTip(DescribeRenderGraphNewInput(plan, port));
+                        connect(action, &QAction::triggered, this, [this, port, target]() {
+                            static_cast<void>(RequestNewInputLink(port, target));
+                        });
+                    }
+                }
+                newInputs->setEnabled(newInputs->isEmpty() == false);
+            }
         }
         if (menu.isEmpty() == true)
         {
@@ -4043,7 +4282,16 @@ void RenderGraphCanvas::mouseReleaseEvent(QMouseEvent* event)
         {
             static_cast<void>(RequestLink(from, to, true));
         }
-        else if (nodeAt(position).isEmpty() == true && itemAt(point) == nullptr)
+        else if (const QString body = nodeAt(position); body.isEmpty() == false)
+        {
+            // Released on a card away from its ports: a free input that accepts the wire, else a new one. The
+            // wire's own card is not a target, as while dragging.
+            if (body != GetEndpointNode(from))
+            {
+                static_cast<void>(RequestBodyLink(from, body));
+            }
+        }
+        else if (itemAt(point) == nullptr)
         {
             // Released on empty canvas: offer nodes that accept the wire, with their input at the drop point.
             Q_EMIT ConnectQuickAddRequested(from, position);

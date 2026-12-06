@@ -25,6 +25,7 @@
 #include "internal/render_graph_diagnostics.h"
 #include "internal/render_graph_execution_plan.h"
 #include "internal/render_graph_history.h"
+#include "internal/render_graph_new_input.h"
 #include "internal/render_graph_node_ports.h"
 #include "internal/render_graph_options.h"
 #include "internal/render_graph_pipeline.h"
@@ -1418,6 +1419,33 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             this,
             [this](const QString& from, const QString& to) {
                 documentEdited(mDocument.ReplaceConnection(mCanvas->GetFile(), mCanvas->GetConfiguration(), from, to));
+            });
+    connect(mCanvas,
+            &RenderGraphCanvas::ConnectNewInputRequested,
+            this,
+            [this](const QString& from, const QString& node) {
+                const QString file = mCanvas->GetFile();
+                const QString configuration = mCanvas->GetConfiguration();
+                const RenderGraphNewInputPlan plan =
+                    PlanRenderGraphNewInput(mDocument, file, configuration, from, node);
+                if (plan.IsLegal() == false)
+                {
+                    mStatus->setText(QStringLiteral("Link rejected - %1").arg(DescribeRenderGraphNewInput(plan, from)));
+                    return;
+                }
+                QString error;
+                const RenderGraphDocumentStatus status =
+                    mDocument.ConnectToNewInput(file, configuration, from, node, plan.Port, plan.Type, error);
+                documentEdited(status);
+                if (status != RenderGraphDocumentStatus::Ok && error.isEmpty() == false)
+                {
+                    mStatus->setText(QStringLiteral("Link rejected - %1").arg(error));
+                }
+                else if (status == RenderGraphDocumentStatus::Ok)
+                {
+                    mStatus->setText(DescribeRenderGraphNewInput(plan, from) +
+                                     QStringLiteral(". Undo removes the port and its connection."));
+                }
             });
     connect(mCanvas, &RenderGraphCanvas::DisconnectRequested, this, [this](const QString& from, const QString& to) {
         documentEdited(mDocument.Disconnect(mCanvas->GetFile(), mCanvas->GetConfiguration(), from, to));

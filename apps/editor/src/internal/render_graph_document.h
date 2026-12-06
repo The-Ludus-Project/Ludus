@@ -475,6 +475,19 @@ public:
     /// Save publishes. GUI thread only, with the same package limits as Connect.
     [[nodiscard]] RenderGraphDocumentStatus
     ReplaceConnection(const QString& file, const QString& configuration, const QString& from, const QString& to);
+    /// Give node a new port named port of type, and connect `from` to it, in one undo step. A pipeline node gains a
+    /// required Read Input. A Subgraph node's referenced configuration gains an interface input, which its other
+    /// callers would then have to connect. `#outputs` adds an optional configuration output whose source is `from`.
+    /// The caller plans and checks the port first (PlanRenderGraphNewInput). Other kinds, a taken port name and
+    /// interface validation failures preserve the draft and history, and outError says why. GUI thread only; Save
+    /// publishes the edit.
+    [[nodiscard]] RenderGraphDocumentStatus ConnectToNewInput(const QString& file,
+                                                              const QString& configuration,
+                                                              const QString& from,
+                                                              const QString& node,
+                                                              const QString& port,
+                                                              const QString& type,
+                                                              QString& outError);
     /// Remove the exact edge, or clear a matching #outputs.port source while preserving
     /// the output declaration. Failure preserves the draft; success is one undoable edit.
     [[nodiscard]] RenderGraphDocumentStatus
