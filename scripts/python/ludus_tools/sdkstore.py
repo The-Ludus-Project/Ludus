@@ -21,12 +21,22 @@ Installation is deliberately strict and bounded:
 
 Normal open/build/run never calls into install — resolution only reads already
 published SDKs (P05/P09).
+
+An engine install that the tooling prepared from a checkout is published the
+same way (``publish_prefix``): the installed tree is digested, copied to a
+staging directory, re-digested and renamed into place. Projects then record the
+store entry, not ``<checkout>/out/install``, so deleting or cleaning the
+checkout, or rebuilding its install, never changes or removes their engine.
+Projects that select an entry are recorded under ``references/`` and ``remove``
+refuses to delete an entry a project still selects.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import stat
 import shutil
 import tarfile
 import tempfile
@@ -40,6 +50,7 @@ from .errors import (
     DIGEST_MISMATCH,
     INSTALL_CANCELLED,
     SDK_CORRUPT,
+    SDK_IN_USE,
     SDK_NOT_FOUND,
     ToolingError,
 )
@@ -54,6 +65,19 @@ MAX_SINGLE_ENTRY_BYTES = 4 * 1024 * 1024 * 1024
 
 STAGING_SUFFIX = ".staging"
 CORRUPT_MARKER = ".ludus-corrupt"
+DIGEST_FILE = ".ludus-digest"
+# Where a published install came from (informational, plus the "kind" that says
+# whether the tooling may replace the selection of a project that uses it).
+ORIGIN_FILE = ".ludus-origin.json"
+ORIGIN_SCHEMA_VERSION = 1
+# The tooling prepared this engine from its checkout for a project that named no
+# engine; automatic repair may select a newer entry for such projects.
+ORIGIN_TOOLING = "tooling-checkout"
+# A user's own selection copied into the store (``ludus project engine --to-store``).
+ORIGIN_SELECTED = "selected-install"
+# Store bookkeeping files that are not part of the published SDK contents.
+STORE_METADATA_FILES = (DIGEST_FILE, ORIGIN_FILE, CORRUPT_MARKER)
+REFERENCE_SCHEMA_VERSION = 1
 
 
 def default_store_root() -> Path:
@@ -134,7 +158,7 @@ class SdkStore:
                 identity = load_prefix_manifest(entry)
             except ToolingError:
                 continue
-            digest_path = entry / ".ludus-digest"
+            digest_path = entry / DIGEST_FILE
             digest = digest_path.read_text().strip() if digest_path.is_file() else ""
             out.append(InstalledSdk(identity=identity, prefix=entry, digest=digest))
         return out
@@ -147,25 +171,25 @@ class SdkStore:
 
     # --- Cooperative lock ---------------------------------------------------
     @contextmanager
-    def _install_lock(self, slug: str) -> Iterator[None]:
-        import fcntl
-
+    def _install_lock(self, slug: str, *, wait: bool = False) -> Iterator[None]:
         self.lock_root.mkdir(parents=True, exist_ok=True)
         lock_path = self.lock_root / f"{slug}.lock"
         fh = open(lock_path, "w")
         try:
             try:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # Publishing a prepared engine waits: the holder publishes the same
+                # contents, which the waiter then reuses.
+                _lock_file(fh, wait)
             except OSError as exc:
                 raise ToolingError(
                     "Busy", f"another installer holds the lock for {slug}"
                 ) from exc
-            yield
-        finally:
             try:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                yield
             finally:
-                fh.close()
+                _unlock_file(fh)
+        finally:
+            fh.close()
 
     # --- Archive validation -------------------------------------------------
     def validate_archive(self, archive: Path) -> None:
@@ -237,7 +261,7 @@ class SdkStore:
             # single top-level directory).
             prefix_src = _locate_prefix(staging)
             identity = load_prefix_manifest(prefix_src)
-            (prefix_src / ".ludus-digest").write_text(digest + "\n")
+            (prefix_src / DIGEST_FILE).write_text(digest + "\n")
 
             dest = self.prefix_for(identity, digest)
             slug = dest.name
@@ -271,6 +295,119 @@ class SdkStore:
         finally:
             _remove_tree(staging)
 
+    def publish_prefix(
+        self,
+        prefix: Path,
+        *,
+        origin: Optional[dict] = None,
+        cancel: Optional[CancelToken] = None,
+    ) -> InstalledSdk:
+        """Publish an installed SDK directory (``cmake --install`` output) into the store.
+
+        The entry is addressed by a digest of the installed tree, so publishing
+        identical contents again reuses the existing entry and different
+        contents (a newer revision, another ABI variant) become a new entry; an
+        entry is never modified. The copy is staged under ``tmp/`` and renamed
+        into place only after its digest matches the source, so a concurrent
+        rebuild of the source fails the publish instead of producing a mixed SDK.
+        ``origin`` is recorded in the new entry's ``.ludus-origin.json``.
+        """
+        cancel = cancel or CancelToken()
+        source = Path(prefix).resolve()
+        identity = load_prefix_manifest(source)
+        digest = tree_digest(source)
+        cancel.check()
+        existing = self.find_by_digest(digest)
+        if existing is not None:
+            return existing
+        self.sdk_root.mkdir(parents=True, exist_ok=True)
+        self.tmp_root.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix="sdk-publish-", dir=str(self.tmp_root)))
+        copy = staging / "sdk"
+        try:
+            shutil.copytree(source, copy, symlinks=True,
+                            ignore=lambda directory, names: _ignored_metadata(source, directory, names))
+            cancel.check()
+            if tree_digest(copy) != digest:
+                raise ToolingError(
+                    SDK_CORRUPT,
+                    f"the engine install at {source} changed while it was being published; "
+                    "wait for the engine build or install to finish and retry",
+                )
+            if load_prefix_manifest(copy).abi_key() != identity.abi_key():
+                raise ToolingError(SDK_CORRUPT, f"the engine install at {source} changed identity while publishing")
+            (copy / DIGEST_FILE).write_text(digest + "\n")
+            record = {"schema_version": ORIGIN_SCHEMA_VERSION, "kind": ORIGIN_SELECTED, "install": str(source)}
+            record.update(origin or {})
+            (copy / ORIGIN_FILE).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+            dest = self.prefix_for(identity, digest)
+            with self._install_lock(dest.name, wait=True):
+                if dest.exists():
+                    try:
+                        if (dest / CORRUPT_MARKER).exists():
+                            raise ToolingError(SDK_CORRUPT, "marked corrupt")
+                        load_prefix_manifest(dest)
+                    except ToolingError:
+                        raise ToolingError(
+                            SDK_CORRUPT,
+                            f"published SDK at {dest} is corrupt; remove it with "
+                            f"'ludus sdk remove --digest {digest}' and retry",
+                        )
+                    return InstalledSdk(identity=identity, prefix=dest, digest=digest)
+                cancel.check()
+                os.rename(copy, dest)
+            return InstalledSdk(identity=identity, prefix=dest, digest=digest)
+        finally:
+            _remove_tree(staging)
+
+    def entry_for_prefix(self, prefix: Path) -> Optional[InstalledSdk]:
+        """Return the published entry ``prefix`` names, or None outside this store."""
+        try:
+            resolved = Path(prefix).resolve()
+            if resolved.parent != self.sdk_root.resolve():
+                return None
+        except OSError:
+            return None
+        return next((sdk for sdk in self.list_installed() if sdk.prefix.resolve() == resolved), None)
+
+    # --- Project references -------------------------------------------------
+    def record_reference(self, prefix: Path, project_dir: Path) -> bool:
+        """Record that ``project_dir`` selects the entry at ``prefix``; no-op outside the store.
+
+        Best effort: a failure to write the record never fails the project
+        operation that selected the engine. Returns True when a record exists.
+        """
+        entry = self.entry_for_prefix(prefix)
+        if entry is None:
+            return False
+        project = Path(project_dir).resolve()
+        key = hashlib.sha256(str(project).encode("utf-8")).hexdigest()[:16]
+        folder = self.root / "references" / entry.prefix.name
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{key}.json").write_text(json.dumps(
+                {"schema_version": REFERENCE_SCHEMA_VERSION, "project": str(project)}, indent=2) + "\n")
+        except OSError:
+            return False
+        return True
+
+    def projects_using(self, sdk: InstalledSdk) -> list[Path]:
+        """Projects whose ``.ludus/local.json`` still selects ``sdk``; stale records are ignored."""
+        folder = self.root / "references" / sdk.prefix.name
+        if not folder.is_dir():
+            return []
+        projects = []
+        for record in sorted(folder.glob("*.json")):
+            try:
+                project = Path(json.loads(record.read_text())["project"])
+                local = json.loads((project / ".ludus/local.json").read_text())
+                prefixes = [Path(entry["prefix"]).resolve() for entry in local.get("sdk_overrides", [])]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if sdk.prefix.resolve() in prefixes:
+                projects.append(project)
+        return projects
+
     def resolve_installed(self, digest: str) -> InstalledSdk:
         sdk = self.find_by_digest(digest)
         if sdk is None:
@@ -280,12 +417,103 @@ class SdkStore:
             )
         return sdk
 
-    def remove(self, digest: str) -> bool:
+    def remove(self, digest: str, *, force: bool = False) -> bool:
+        """Delete an entry; refuse while a recorded project still selects it unless ``force``."""
         sdk = self.find_by_digest(digest)
         if sdk is None:
             return False
+        users = [] if force else self.projects_using(sdk)
+        if users:
+            names = ", ".join(str(project) for project in users)
+            raise ToolingError(
+                SDK_IN_USE,
+                f"{sdk.prefix.name} is the engine of {names}. Select another engine for "
+                "those projects first ('ludus project engine <project> --sdk <install>' or "
+                "Project > Repair Project Setup), or pass --force to remove it anyway.",
+            )
         _remove_tree(sdk.prefix)
+        _remove_tree(self.root / "references" / sdk.prefix.name)
         return True
+
+
+def origin_of(prefix: Path) -> dict:
+    """Read a store entry's origin record, or {} when absent or unreadable."""
+    try:
+        record = json.loads((Path(prefix) / ORIGIN_FILE).read_text())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def tree_digest(prefix: Path) -> str:
+    """Digest an installed SDK tree: relative paths, entry types, executable bits,
+    file contents and symlink targets. Store bookkeeping files are excluded, so a
+    published entry digests the same as its source. Absolute or escaping symlinks
+    and special files are rejected, like archive entries.
+    """
+    root = Path(prefix)
+    digest = hashlib.sha256()
+    count = 0
+    total = 0
+    for directory, names, files in os.walk(root, followlinks=False):
+        names.sort()
+        relative_directory = Path(directory).relative_to(root)
+        for name in sorted(files + [n for n in names if (Path(directory) / n).is_symlink()]):
+            relative = (relative_directory / name).as_posix()
+            if relative_directory == Path(".") and name in STORE_METADATA_FILES:
+                continue
+            path = Path(directory) / name
+            count += 1
+            if count > MAX_ENTRY_COUNT:
+                raise ToolingError(ARCHIVE_INVALID, f"engine install {root} has too many entries")
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                target = os.readlink(path)
+                joined = os.path.normpath(os.path.join(os.path.dirname(relative), target))
+                if os.path.isabs(target) or joined == ".." or joined.startswith("../"):
+                    raise ToolingError(ARCHIVE_INVALID, f"engine install link escapes the install: {relative} -> {target}")
+                digest.update(b"L" + relative.encode("utf-8") + b"\0" + target.encode("utf-8") + b"\0")
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise ToolingError(ARCHIVE_INVALID, f"unsupported file type in engine install: {relative}")
+            total += info.st_size
+            if total > MAX_EXPANDED_BYTES:
+                raise ToolingError(ARCHIVE_INVALID, f"engine install {root} exceeds the SDK size bound")
+            executable = b"x" if info.st_mode & stat.S_IXUSR else b"-"
+            digest.update(b"F" + executable + relative.encode("utf-8") + b"\0")
+            digest.update(sha256_file(path).encode("ascii"))
+        names[:] = [n for n in names if not (Path(directory) / n).is_symlink()]
+    return digest.hexdigest()
+
+
+def _ignored_metadata(root: Path, directory: str, names: list[str]) -> list[str]:
+    return [name for name in names if Path(directory) == root and name in STORE_METADATA_FILES]
+
+
+# --- Cross-platform advisory lock -----------------------------------------------
+
+
+def _lock_file(handle, wait: bool) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_file(handle) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 # --- Archive member safety ----------------------------------------------------

@@ -81,6 +81,43 @@ class SetupTests(unittest.TestCase):
                         self.assertNotIn("LUDUS_INIT_SHELL_SDKROOT", env)
                         self.assertEqual(env["CI"], "true")
 
+    def test_use_this_editors_engine_selects_a_store_entry(self):
+        from ludus_tools import creation_engine, project_setup
+        from test_ludus_tools import _isolate_sdk_store, _manifest_json, _write_sdk_prefix
+        store = _isolate_sdk_store(self)
+        for explicit in (False, True):
+            with self.subTest(explicit=explicit), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                chosen = root / "chosen-install"
+                context = editor_tool.ToolContext(root, engine, None)
+                operation = editor_tool.Operation(context, Mock(), "0000000000000001",
+                    "project_setup", root / "Game", "", -1,
+                    options={"sdk": str(chosen) if explicit else "", "web_sdk": "", "name": "Game",
+                             "prepare_engine": True})
+                def run_stage(stage, argv, cwd, env, code):
+                    if "--install" in argv:
+                        _write_sdk_prefix(Path(argv[argv.index("--prefix") + 1]), _manifest_json())
+                repaired = []
+                def repair(path, *, sdk, **kwargs):
+                    repaired.append(sdk)
+                    return "Verified"
+                descriptor = SimpleNamespace(preset="macos-clang-development",
+                                             engine=SimpleNamespace(components=["FoundationBase"]))
+                with patch.object(platform, "system", return_value="Darwin"), \
+                     patch.object(operation, "_check_release_cancel"), \
+                     patch.object(operation, "_run_stage", side_effect=run_stage), \
+                     patch("ludus_tools.shader_tools.preparation_steps", return_value=[]), \
+                     patch.object(project_setup, "supported_project"), \
+                     patch.object(project_setup, "repair_project", side_effect=repair):
+                    self.assertEqual(operation._execute_setup(descriptor).outcome, "success")
+                if explicit:
+                    # An install folder the user chose is used as given.
+                    self.assertEqual([chosen], repaired)
+                else:
+                    self.assertEqual(store / "sdks", repaired[0].parent)
+                    self.assertNotIn(str(root), str(repaired[0]))
+                    self.assertTrue((root / "out/install/macos-clang-development").is_dir())
+
     def test_repair_uses_prepared_sdk_instead_of_inherited_sdkroot(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

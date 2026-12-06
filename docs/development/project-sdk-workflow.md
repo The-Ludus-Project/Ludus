@@ -72,6 +72,19 @@ to a sibling directory and atomically publishes — a concurrent or cancelled
 install never exposes a partial SDK, and an existing good SDK is never replaced by
 a partial one. Repair a corrupt store entry explicitly with `--repair`.
 
+Engines that the tooling builds from its checkout for a project (New Project,
+**Use this editor's engine**, automatic repair) enter the same store. The
+installed tree is digested, copied to a staging folder, digested again and
+renamed into place, so a rebuild that runs during the copy fails the publish
+instead of producing a mixed SDK. Each entry records where it came from in
+`.ludus-origin.json`. Publishing identical contents reuses the existing entry.
+
+The store records which projects select each entry (`references/`).
+`ludus sdk remove --digest <sha256>` refuses to delete an entry that a project's
+`.ludus/local.json` still selects and names those projects; select another
+engine for them first, or pass `--force`. Nothing removes store entries
+automatically.
+
 ## Create a project
 
 ```bash
@@ -115,7 +128,11 @@ out/host-tools/venv/bin/ludus project run /path/to/MyGame
 `--tools` explicitly authorizes preparation/verification using that trusted
 checkout. Without `--sdk`, creation selects the host's Development profile,
 reuses only a current matching SDK, or explicitly prepares a separate ABI-keyed
-install. Preparation bundles the dependency closure before staged game validation.
+install. It then publishes that engine into the [shared SDK store](#install-an-sdk)
+and records the store entry, never `<checkout>/out/install`, in
+`.ludus/local.json`. An engine already published from the checkout's revision
+is reused even after `out/install` was removed. With `--sdk`, the named install
+is recorded as given. Preparation bundles the dependency closure before staged game validation.
 Bundled link interfaces select Apple system frameworks by name from the
 consumer's SDK, preserving relocation without embedding the producer sysroot.
 With `--sdk`, the project profile follows that SDK's native flavor; when combining
@@ -511,13 +528,33 @@ project panel names both revisions and shows **Use this editor's engine**. That
 button builds and installs this checkout's engine, selects it, keeps saved
 browser setup and verifies the project, all in one step.
 
-**Automatic** repair does the same for installs this Editor owns, those below
-`<checkout>/out/install` (or a broken selection inside `<checkout>/out`). An
-install you chose elsewhere is never replaced silently: Check Setup reports it
-and **Use this editor's engine** is the explicit switch. In **Choose a different
+**Use this editor's engine** publishes the engine it builds into the
+[shared SDK store](#install-an-sdk) and selects the store entry. The entry the
+project used before stays in the store, unchanged, for other projects.
+
+**Automatic** repair does the same for engines the tooling manages: store
+entries it published, and older selections below `<checkout>/out/install` (or a
+broken selection inside `<checkout>/out`). It also replaces a selection whose
+folder no longer exists, for example after the checkout that held it was
+deleted: Check Setup reports *Engine install folder does not exist* and names
+this repair (`ludus project repair <project> --tools <checkout>`). Any other
+install you chose is never replaced silently: Check Setup reports it and **Use
+this editor's engine** is the explicit switch. In **Choose a different
 installed engine…**, the dialog lists this checkout's matching installs and
 rejects build folders, folders without a manifest and other build flavors
 before repair runs.
+
+Check Setup warns when the selected engine is a build output inside a Ludus
+checkout (`<checkout>/out/install/<name>`): deleting the checkout or cleaning its
+`out` folder removes the project's engine, and reinstalling there changes it.
+Projects created before engines entered the store have such a selection. Keep
+the same engine by copying it into the store and selecting the copy:
+
+```bash
+ludus project engine ./MyGame --to-store
+```
+
+Or switch to this editor's engine with **Use this editor's engine**.
 
 Use the CLI instead of editing `.ludus/local.json` by hand:
 
@@ -528,8 +565,9 @@ ludus project engine ./MyGame --sdk /path/to/Ludus/out/install/<profile>-<id>
 ```
 
 `--sdk` validates the folder (an install, not a build tree, with the project's
-target, flavor and engine version) before saving it. Existing `local.json` files
-keep working; no migration is needed.
+target, flavor and engine version) before saving it. `--to-store` copies the
+currently selected install into the shared store first and selects the copy.
+Existing `local.json` files keep working; `--to-store` is the optional migration.
 
 When tools or an SDK move, check and repair explicitly. Keep machine paths in
 ignored `CMakeUserPresets.json` and `.ludus/local.json`; the committed engine
@@ -552,6 +590,12 @@ ludus project build ./MyGame --profile linux-clang-development
 # Return to the locked release without editing committed files:
 ludus project engine ./MyGame --clear-override --profile linux-clang-development
 ```
+
+An install you name is used where it is, including one inside a checkout's
+`out/install`, so rebuilding and reinstalling the engine there reaches the game
+on its next build. Check Setup warns that such a selection depends on the
+checkout; ignore the warning while you develop the engine, and run
+`ludus project engine ./MyGame --to-store` to freeze the current engine.
 
 The override is visible in build output and never rewrites the committed
 descriptor/lock. The `engine` command changes the local SDK selection; it has no `--version`
@@ -675,6 +719,10 @@ export it again.
 - Flavor/toolchain/policy mismatch → rejected before configure with expected-vs-
   actual detail.
 - Corrupt SDK in the store → explicit `ludus sdk install --repair`.
+- Selected engine folder deleted (for example with its checkout) → Check Setup
+  names the folder; automatic repair selects this editor's engine from the store.
+- A rebuild of the checkout's engine during publication → the publish fails and
+  leaves the store unchanged; retry once the build or install has finished.
 - Interrupted migration → discard `*.migrating` and retry.
 
 ## Compatibility limits

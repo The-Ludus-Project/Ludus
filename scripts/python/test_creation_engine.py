@@ -9,7 +9,8 @@ from unittest.mock import patch
 from ludus_tools import creation_engine as engines
 from ludus_tools.creation_engine import select_creation_sdk, prepare_creation_sdk
 from ludus_tools.errors import ToolingError
-from test_ludus_tools import _manifest_json, _write_sdk_prefix
+from ludus_tools.sdkstore import ORIGIN_TOOLING, SdkStore, origin_of, tree_digest
+from test_ludus_tools import _isolate_sdk_store, _manifest_json, _write_sdk_prefix
 
 
 class CreationEngineTests(unittest.TestCase):
@@ -17,6 +18,7 @@ class CreationEngineTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
+        self.store = _isolate_sdk_store(self)
         (self.root / "CMakeLists.txt").write_text("project(Ludus VERSION 0.1.0 LANGUAGES CXX)\n")
         self.prefix = self.root / "out/install/linux-clang-development"
         self.calls = []
@@ -30,6 +32,13 @@ class CreationEngineTests(unittest.TestCase):
     def select(self, **kwargs):
         return select_creation_sdk(self.root, environ={}, **kwargs)
 
+    def assert_published(self, selected, source):
+        """``selected`` is a tooling-published store entry with ``source``'s exact contents."""
+        self.assertEqual(selected.parent, self.store / "sdks")
+        self.assertEqual(tree_digest(selected), tree_digest(source))
+        self.assertEqual(origin_of(selected)["kind"], ORIGIN_TOOLING)
+        self.assertEqual(origin_of(selected)["checkout"], str(self.root))
+
     def prepare(self, prefix):
         self.calls.append(prefix)
         _write_sdk_prefix(prefix, _manifest_json(source_revision=engines.source_revision(self.root)))
@@ -37,17 +46,24 @@ class CreationEngineTests(unittest.TestCase):
     def test_editor_install_is_reused_only_at_current_source_revision(self):
         _write_sdk_prefix(self.prefix, _manifest_json(source_revision="current"))
         with patch("ludus_tools.creation_engine.source_revision", return_value="current"):
-            self.assertEqual(self.select(prepare=self.prepare), self.prefix)
+            current = self.select(prepare=self.prepare)
+            self.assert_published(current, self.prefix)
             self.assertEqual(self.calls, [])
         with patch("ludus_tools.creation_engine.source_revision", return_value="next"):
-            self.assertEqual(self.select(prepare=self.prepare), self.prefix)
+            following = self.select(prepare=self.prepare)
+            self.assert_published(following, self.prefix)
             self.assertEqual(self.calls, [self.prefix])
+        # A newer revision is a new entry; the entry earlier projects selected is unchanged.
+        self.assertNotEqual(current, following)
+        self.assertIn("current", (current / "share/Ludus/LudusSdkManifest.json").read_text())
 
     def test_missing_or_invalid_editor_install_is_prepared(self):
+        import shutil
         for manifest in (None, _manifest_json(build_flavor="Release")):
+            shutil.rmtree(self.store, ignore_errors=True)  # No engine published at this revision yet.
             if manifest:
                 _write_sdk_prefix(self.prefix, manifest)
-            self.assertEqual(self.select(prepare=self.prepare), self.prefix)
+            self.assert_published(self.select(prepare=self.prepare), self.prefix)
         self.assertEqual(self.calls, [self.prefix, self.prefix])
 
     def test_explicit_selection_precedes_environment_and_does_not_prepare(self):
@@ -96,12 +112,41 @@ class CreationEngineTests(unittest.TestCase):
                 _write_sdk_prefix(destination, current)
 
         selected = self.select(prepare=lambda prefix: prepare_creation_sdk(self.root, prefix, runner=runner))
-        self.assertEqual(selected, engines.prepared_sdk_prefix(self.root))
+        self.assert_published(selected, engines.prepared_sdk_prefix(self.root))
         self.assertEqual(manifest.read_bytes(), original)
         self.assertEqual(len(self.calls), 4)
         self.calls.clear()
         self.assertEqual(self.select(prepare=self.prepare), selected)
         self.assertEqual(self.calls, [])
+
+    def test_identical_engine_reuses_one_store_entry(self):
+        _write_sdk_prefix(self.prefix, _manifest_json(source_revision="current"))
+        first = self.select(prepare=self.prepare)
+        self.assertEqual(self.select(prepare=self.prepare), first)
+        self.assertEqual(len(list((self.store / "sdks").iterdir())), 1)
+
+    def test_project_engine_survives_removal_of_the_checkout_install(self):
+        _write_sdk_prefix(self.prefix, _manifest_json(source_revision="current"))
+        selected = self.select(prepare=self.prepare)
+        import shutil
+        shutil.rmtree(self.root / "out")
+        # The published entry still validates, and the same revision is reused without rebuilding.
+        engines.validate_creation_sdk(selected)
+        self.assertEqual(self.select(prepare=self.prepare), selected)
+        self.assertEqual(self.calls, [])
+
+    def test_explicit_checkout_install_is_not_published(self):
+        _write_sdk_prefix(self.prefix, _manifest_json(source_revision="current"))
+        self.assertEqual(self.select(explicit=self.prefix, prepare=self.prepare), self.prefix)
+        self.assertFalse((self.store / "sdks").exists())
+
+    def test_release_and_selected_entries_are_not_reused_as_this_editors_engine(self):
+        _write_sdk_prefix(self.root / "copy", _manifest_json(source_revision="current"))
+        (self.root / "copy/lib/libextra.a").write_bytes(b"other")
+        SdkStore().publish_prefix(self.root / "copy")
+        selected = self.select(prepare=self.prepare)
+        self.assertEqual(self.calls, [self.prefix])
+        self.assertEqual(origin_of(selected)["kind"], ORIGIN_TOOLING)
 
     def test_cancel_after_build_prevents_install(self):
         def runner(argv, **kwargs):

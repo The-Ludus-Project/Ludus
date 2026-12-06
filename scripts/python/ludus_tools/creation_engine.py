@@ -2,6 +2,12 @@
 
 Discovery reads only named locations; preparation runs only after Create.
 An explicit SDK/environment override is never silently replaced on failure.
+
+The tooling checkout builds and installs its engine below ``out/install``, but a
+project never records that location: the install is published into the shared
+SDK store (``sdkstore.SdkStore.publish_prefix``) and the store entry is
+selected. Deleting or cleaning the checkout, or rebuilding its install, then
+leaves existing projects on the engine they were set up with.
 """
 from __future__ import annotations
 
@@ -16,6 +22,7 @@ from .errors import INVALID_PROJECT, ToolingError
 from .identity import load_manifest_file, load_prefix_manifest
 
 from .native import default_profile, validate_target
+from .sdkstore import ORIGIN_TOOLING, SdkStore, origin_of
 
 PROFILE = default_profile()
 
@@ -48,12 +55,63 @@ def source_revision(root: Path) -> str:
         return ""
 
 
+def publish_tooling_sdk(root: Path, prefix: Path, store: SdkStore | None = None) -> Path:
+    """Publish an engine install prepared from the tooling checkout ``root``; return the store entry.
+
+    Identical contents reuse the existing entry. The entry records that the
+    tooling prepared it, so automatic repair may later select a newer one.
+    """
+    store = store or SdkStore()
+    identity = load_prefix_manifest(Path(prefix))
+    published = store.publish_prefix(Path(prefix), origin={
+        "kind": ORIGIN_TOOLING,
+        "checkout": str(Path(root).resolve()),
+        "source_revision": identity.source_revision,
+    })
+    return published.prefix
+
+
+def _current_store_sdk(store: SdkStore, root: Path, profile: str, version: str, revision: str) -> Path | None:
+    """A store entry this checkout already published for ``profile`` at ``revision``, if any.
+
+    When the checkout's build tree records its ABI identity, only an entry with
+    that identity matches; the newest matching entry wins.
+    """
+    if not revision:
+        return None
+    try:
+        built = load_manifest_file(root / "out/build" / profile / "cmake/LudusSdkManifest.json").abi_key()
+    except ToolingError:
+        built = None
+    matches = []
+    for installed in store.list_installed():
+        identity = installed.identity
+        if origin_of(installed.prefix).get("kind") != ORIGIN_TOOLING:
+            continue  # Release SDKs and user-selected copies are chosen explicitly.
+        try:
+            validate_creation_sdk(installed.prefix, profile)
+        except ToolingError:
+            continue
+        if (identity.engine_version == version and identity.source_revision == revision
+                and (built is None or identity.abi_key() == built)):
+            matches.append(installed.prefix)
+    return max(matches, key=lambda prefix: prefix.stat().st_mtime_ns) if matches else None
+
+
 def select_creation_sdk(root: Path, *, explicit: Path | None = None,
-                        prepare=None, environ=None, profile: str | None = None) -> Path:
-    """Explicit > environment > current editor install > prepare editor engine.
+                        prepare=None, environ=None, profile: str | None = None,
+                        store: SdkStore | None = None) -> Path:
+    """Explicit > environment > current editor engine > prepare editor engine.
+
+    An explicit prefix (``--sdk`` or ``LUDUS_SDK_PREFIX``) is returned as given,
+    so an engine developer's in-place install keeps working. Otherwise the
+    result is always an entry of the shared SDK store: a current install in the
+    checkout is published, an entry already published at this revision is
+    reused (even after ``out/install`` was removed), and only then is the engine
+    prepared and published.
 
     ABI/compiler and real configure/build/test validation still run in repair;
-    discovery alone never reports a project ready or publishes a destination.
+    discovery alone never reports a project ready.
     """
     profile = profile or PROFILE
     env = os.environ if environ is None else environ
@@ -78,14 +136,17 @@ def select_creation_sdk(root: Path, *, explicit: Path | None = None,
     candidates = [prefix]
     if (root / "out/build" / profile / "cmake/LudusSdkManifest.json").is_file():
         candidates.insert(0, prepared_sdk_prefix(root, profile))
+    store = store or SdkStore()
     for candidate in candidates:
         try:
             identity = validate_creation_sdk(candidate, profile)
-            if (identity.engine_version == version.group(1)
-                    and revision and identity.source_revision == revision):
-                return candidate
         except ToolingError:
-            pass  # A missing/stale editor-owned install is prepared automatically.
+            continue  # A missing/stale editor-owned install is prepared automatically.
+        if identity.engine_version == version.group(1) and revision and identity.source_revision == revision:
+            return publish_tooling_sdk(root, candidate, store)
+    published = _current_store_sdk(store, root, profile, version.group(1), revision)
+    if published is not None:
+        return published
     if prepare is None:
         raise ToolingError("MissingTools", "The editor engine needs preparation; use Create with prepared tooling")
     prefix = prepare(prefix) or prefix
@@ -93,7 +154,7 @@ def select_creation_sdk(root: Path, *, explicit: Path | None = None,
     if (identity.engine_version != version.group(1)
             or (revision and identity.source_revision != revision)):
         raise ToolingError("SdkIncompatible", "Prepared engine does not match the editor tooling checkout")
-    return prefix
+    return publish_tooling_sdk(root, prefix, store)
 
 
 def prepare_creation_sdk(root: Path, prefix: Path, *, runner, cancel_check=None,

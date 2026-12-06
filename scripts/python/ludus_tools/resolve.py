@@ -92,8 +92,13 @@ def resolve_sdk(
             # A hand-edited or moved .ludus/local.json entry: name the fix, not just the missing file.
             raise ToolingError(
                 SDK_NOT_FOUND,
-                f"saved engine selection in .ludus/local.json is unusable. {problem} Select an install with "
-                "Project > Repair Project Setup or 'ludus project engine <project> --sdk <install>'.",
+                f"saved engine selection in .ludus/local.json is unusable. {problem} "
+                + ("Automatic repair selects this editor's engine: Project > Repair Project Setup, or "
+                   "'ludus project repair <project> --tools <Ludus checkout>'. To use another install, choose it "
+                   "there or run 'ludus project engine <project> --sdk <install>'."
+                   if not prefix.exists() else
+                   "Select an install with Project > Repair Project Setup or "
+                   "'ludus project engine <project> --sdk <install>'."),
             )
         identity = load_prefix_manifest(prefix)
         require_compatible(
