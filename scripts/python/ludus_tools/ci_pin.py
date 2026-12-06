@@ -157,10 +157,12 @@ class CiPinPlan:
     def describe(self) -> str:
         """Return what the move changes, for a confirmation prompt."""
         short = self.tools_ref[:8]
-        previous = self.previous[:8] if self.previous else "no pin"
         if self.is_needed is False:
             return f"CI already builds Ludus {short}, and its workflow is current."
-        lines = [f"CI builds Ludus {previous}. Moving it to {short} changes:"]
+        if self.previous:
+            lines = [f"CI builds Ludus {self.previous[:8]}. Moving it to {short} changes:"]
+        else:
+            lines = [f"The project has no CI pin yet. Pinning Ludus {short} changes:"]
         lines += [f"- {relpath}" for relpath in self.files]
         if self.workflow == WORKFLOW_EDITED:
             lines.append(f"{_workflow()} has been edited, so it is left unchanged. If it lacks the published-SDK "
@@ -254,8 +256,14 @@ def plan_ci_pin(project: Path, tools_ref: Optional[str], *, refresh: bool = Fals
         old_text = "" if workflow_path.is_symlink() else _read_text(workflow_path)
         if workflow_path.is_symlink() is False and is_unmodified_workflow(old_text):
             state = WORKFLOW_GENERATED
-            current = workflow_text(*platforms, preset=model.preset)
-            stale = current != old_text
+            try:
+                current: Optional[str] = workflow_text(*platforms, preset=model.preset)
+            except ToolingError:
+                # The recorded platforms or preset have no generated workflow; only a refresh needs one.
+                if refresh:
+                    raise
+                current = None
+            stale = current is not None and current != old_text
             if refresh and stale:
                 regenerated = current
         else:
