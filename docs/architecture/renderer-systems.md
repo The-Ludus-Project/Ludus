@@ -5670,6 +5670,27 @@ copy. Each pass still keeps its own parameters, accumulation, images and TLAS.
 Before this sharing, a template with three ray passes uploaded three copies, so
 every byte ceiling admitted a third of the scene it could hold.
 
+A sharing pass also skips building and packing the scene when its capture
+differs from the first pass's only in its view: the camera, the launch extent
+and the accumulation target (`AreSceneCapturesEqual` in
+`gpu_preview_services.h`). `PackGpuScene` writes those into the job's uniform
+alone (`WriteGpuPreviewCaptureUniform`), never into the packed words, so the
+pass takes the first pass's packed uniform, writes its own view fields and
+waits for that scene while it prepares. Any other difference still builds,
+fingerprints and packs the pass's own scene, which must then match the shared
+one. Passes of one graph usually differ in their view: a buffer dispatch
+launches 1x1 with a neutral orthographic camera, and image passes have their
+own extents and accumulation targets. Before this, each such pass rebuilt the
+CPU scene and BVH, fingerprinted and packed it, and then discarded the packed
+words after comparing them with the shared record. The Sample project's Sponza
+World with `graphs/Main` (three ray passes) packed its scene three times on the
+worker, about 30 s each, and presented its first frame after about 158 s
+(issue 2941). Measured with the `[.world-open-timing]` case on an Apple M5 Mac
+under a shared build load on December 5, 2026, that World prepared its scene
+three times (43 s, 72 s and 35 s, mostly the CPU BVH) and presented its first
+frame at 166 s; with sharing it prepared once (24 s) and presented at 37 s, and
+its longest editor stall fell from 10.9 s to 3.7 s.
+
 Measured on Intel Sponza's glTF triangles with Metal on October 29, 2026:
 
 | Cost per triangle | Bytes | What it holds |
@@ -5792,7 +5813,10 @@ with its repair message.
 The `[scene-preparation]` regressions in `render_graph_ray_tests.cpp` hold the
 worker to observe `Pending` while camera revisions join the preparing scene and
 a retention is held and then released once, and refuse a scene on the worker to
-check that `Update` repeats that refusal.
+check that `Update` repeats that refusal. Another counts `PackGpuScene` runs for
+a graph whose buffer dispatch and image pass share one scene but launch
+different views, on the caller's thread and on the worker: the scene packs
+once, and the image pass still renders at its own extent.
 The hidden editor case `[.world-open-timing]` reports the longest event-loop
 stall while a World opens
 ([Measure a World open](playable-world-workflow.md#measure-a-world-open)).

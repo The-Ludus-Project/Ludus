@@ -673,9 +673,9 @@ so the first refusal at each viewport size no longer stalls the editor.
 
 The hidden macOS editor case `[.world-open-timing]` opens a World as the
 Project Explorer does and watches the editor for a minute while the World's
-viewport prepares. It reports when `Open` returned, when the viewport had no
-pending work, the longest time the event loop went without running, and the
-graph's status, such as a refusal:
+viewport prepares. It reports when `Open` returned, when the viewport presented
+its first frame and when it had no pending work, the longest time the event
+loop went without running, and the graph's status, such as a refusal:
 
 ```sh
 cd out/build/macos-clang-development
@@ -686,6 +686,13 @@ LUDUS_WORLD_OPEN_TIMING_WORLD=assets/sponza.world.json \
 ```
 
 `LUDUS_WORLD_OPEN_TIMING_SECONDS` sets how long it watches (default 60).
+Without saved editor state the viewport draws with the built-in renderer. To
+measure the project's own viewport graph and World camera, point
+`LUDUS_WORLD_OPEN_TIMING_EDITOR_STATE` at the project's saved editor state, the
+file under `~/Library/Preferences/Ludus/Editor/projects/` whose `root` names the
+project. The case restores its `renderer` graph and World cameras for the copy
+and, for a project graph, runs **Build & Preview** before it opens the World, so
+the timing covers only the World's preparation.
 
 On 2 December 2026, a macOS Development build on the same Mac opened the
 Sample project's Sponza (`assets/sponza.world.json`) cold in the viewport, with

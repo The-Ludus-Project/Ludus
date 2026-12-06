@@ -150,10 +150,11 @@ struct GpuPreviewSceneRecord final
     /// Scene content consistency check for sharing jobs, alongside the exact sizes.
     uint64 FingerprintLow = 0;
     uint64 FingerprintHigh = 0;
-    /// Capture the record was packed for. A sharing job with an equal capture reuses PackedUniform
-    /// and the sizes above instead of rebuilding, fingerprinting and packing the same CPU scene.
+    /// Capture the record was packed for. A sharing job whose capture differs at most in its view (camera, extent
+    /// and target samples; AreSceneCapturesEqual) reuses PackedUniform, with its own view fields, and the sizes
+    /// above instead of rebuilding, fingerprinting and packing the same CPU scene.
     ReferenceCaptureDescription Capture{};
-    /// Uniform PackGpuScene produced for Capture, before any job-specific invocation fields.
+    /// Uniform PackGpuScene produced for Capture, before any job-specific view or invocation fields.
     GpuPreviewUniform PackedUniform{};
     /// Peak CPU bytes of the scene built for Capture; a reusing job is admitted against the same bound.
     usize SceneCpuBytes = 0;
@@ -290,8 +291,11 @@ struct GpuPreviewCreation final
     StaticArray<GpuPreviewGraphBuffer, GPU_GRAPH_BUFFER_COUNT> Buffers{};
     /// Record this job shares, or NO_GPU_PREVIEW_SCENE when the job owns its record.
     usize SharedScene = NO_GPU_PREVIEW_SCENE;
-    /// The shared record's capture equals Description, so its packed words are reused; Preparation is null.
+    /// The shared record's capture packs the same scene as Description, so its packed words are reused with this
+    /// job's view fields; Preparation is null.
     bool ShouldReusePackedScene = false;
+    /// Eye-relative clip inverse of Description's camera when ShouldReusePackedScene; a preparation computes its own.
+    math::Matrix4 ClipToEye{};
     /// Renderer CPU budget left when the job was reserved.
     usize CpuRemaining = 0;
     /// Caller diagnostics of a graph scene, which outlive the owned job; null selects LocalDiagnostics.

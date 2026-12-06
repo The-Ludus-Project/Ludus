@@ -78,9 +78,10 @@ math::Vector4 GpuVector(math::Vector3 value, float32 w = 0) noexcept
 {
     return {value.X, value.Y, value.Z, w};
 }
-// AreCapturesEqual names every field; extend it whenever ReferenceCaptureDescription changes.
-// The description holds borrowed pointers and counts, so its size follows the pointer width:
-// 232 bytes on 64-bit targets and 200 bytes on 32-bit targets such as wasm32 (eight-byte aligned).
+// AreSceneCapturesEqual and WriteGpuPreviewCaptureUniform together name every field; classify a new
+// ReferenceCaptureDescription field in one of them. The description holds borrowed pointers and counts, so its size
+// follows the pointer width: 232 bytes on 64-bit targets and 200 bytes on 32-bit targets such as wasm32 (eight-byte
+// aligned).
 constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT = 232;
 constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_32_BIT = 200;
 constexpr usize POINTER_BYTES_64_BIT = 8;
@@ -88,17 +89,17 @@ constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES = sizeof(void*) == POINTER_BY
                                                          ? EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT
                                                          : EXPECTED_CAPTURE_DESCRIPTION_BYTES_32_BIT;
 static_assert(sizeof(ReferenceCaptureDescription) == EXPECTED_CAPTURE_DESCRIPTION_BYTES,
-              "compare every ReferenceCaptureDescription field in AreCapturesEqual");
-/// Every field: equal captures of one scene build, fingerprint and pack identical GPU scene data.
+              "classify every ReferenceCaptureDescription field in AreSceneCapturesEqual or "
+              "WriteGpuPreviewCaptureUniform");
+/// Every field except the view ones WriteGpuPreviewCaptureUniform writes (camera, extent and target samples):
+/// equal scene captures of one scene build, fingerprint and pack identical GPU scene words and an identical uniform
+/// apart from those view fields, so a job may reuse another's packed scene and rewrite only its view fields.
 /// Borrowed inputs compare by identity within one graph update. The preview supplies no atmosphere background.
-bool AreCapturesEqual(const ReferenceCaptureDescription& left, const ReferenceCaptureDescription& right) noexcept
+bool AreSceneCapturesEqual(const ReferenceCaptureDescription& left, const ReferenceCaptureDescription& right) noexcept
 {
-    return left.WorldToClip == right.WorldToClip && left.CameraPosition == right.CameraPosition &&
-           left.OrthographicCamera == right.OrthographicCamera && left.ReverseZ == right.ReverseZ &&
-           left.InfiniteFar == right.InfiniteFar && left.Width == right.Width && left.Height == right.Height &&
-           left.TargetSamples == right.TargetSamples && left.MaxDepth == right.MaxDepth &&
-           left.RouletteDepth == right.RouletteDepth && left.SecondaryDistance == right.SecondaryDistance &&
-           left.Environment == right.Environment &&
+    return left.ReverseZ == right.ReverseZ && left.InfiniteFar == right.InfiniteFar &&
+           left.MaxDepth == right.MaxDepth && left.RouletteDepth == right.RouletteDepth &&
+           left.SecondaryDistance == right.SecondaryDistance && left.Environment == right.Environment &&
            left.EnvironmentCoherenceWidthMeters == right.EnvironmentCoherenceWidthMeters &&
            left.EnvironmentTextureOrNull == right.EnvironmentTextureOrNull && left.Lights == right.Lights &&
            left.LightCount == right.LightCount && left.TextureMip == right.TextureMip && left.Seed == right.Seed &&
@@ -117,6 +118,26 @@ bool AreCapturesEqual(const ReferenceCaptureDescription& left, const ReferenceCa
            left.AtmosphereBackgroundOrNull == right.AtmosphereBackgroundOrNull &&
            left.ProbeRays.GetDataOrNull() == right.ProbeRays.GetDataOrNull() &&
            left.ProbeRays.GetSize() == right.ProbeRays.GetSize();
+}
+/// Write the uniform fields that follow a capture's view rather than its scene: the camera (WorldToClip through
+/// clipToEye, CameraPosition, OrthographicCamera), the extent with the dispatched band derived from it, and the
+/// target samples. PackGpuScene writes them for the capture it packs; a job reusing a scene packed for another
+/// capture writes its own over the packed uniform.
+/// @param clipToEye Eye-relative clip inverse of description's camera (ReferenceJob::ClipToEye after
+/// PrepareReferenceCamera).
+void WriteGpuPreviewCaptureUniform(const ReferenceCaptureDescription& description,
+                                   const math::Matrix4& clipToEye,
+                                   internal::GpuPreviewUniform& inoutUniform) noexcept
+{
+    constexpr usize TARGET_SAMPLES_COMPONENT = 3;
+    inoutUniform.ClipToEye = clipToEye;
+    inoutUniform.CameraPositionWorld =
+        GpuVector(description.CameraPosition, description.OrthographicCamera == true ? 1.0F : 0.0F);
+    inoutUniform.Dimensions[0] = description.Width;
+    inoutUniform.Dimensions[1] = description.Height;
+    // The dispatched band covers the whole extent until a tiled capture selects another.
+    internal::SetGpuPreviewTile(inoutUniform, 0, 1);
+    inoutUniform.Sampling[TARGET_SAMPLES_COMPONENT] = description.TargetSamples;
 }
 bool SameGpuTexture(const rhi::TextureCpuContent& a, const rhi::TextureCpuContent& b) noexcept
 {
@@ -582,17 +603,12 @@ Status PackGpuScene(const ReferenceJob& job,
                                                                luminaire.BeamTwist,
                                                                0};
     }
-    outUniform.ClipToEye = job.ClipToEye;
-    outUniform.CameraPositionWorld =
-        GpuVector(job.Description.CameraPosition, job.Description.OrthographicCamera ? 1.0F : 0.0F);
-    outUniform.Dimensions[0] = job.Description.Width;
-    outUniform.Dimensions[1] = job.Description.Height;
+    WriteGpuPreviewCaptureUniform(job.Description, job.ClipToEye, outUniform);
     outUniform.Dimensions[2] = job.Description.MaxDepth;
     constexpr usize FOURTH_COMPONENT = 3;
     constexpr usize RANDOM_KEY_WORD_BITS = 32;
     constexpr uint32 CENTER_RAYS_FLAG = 4;
     outUniform.Dimensions[FOURTH_COMPONENT] = job.Description.RouletteDepth;
-    internal::SetGpuPreviewTile(outUniform, 0, 1);
     outUniform.Offsets[0] = static_cast<uint32>(nodes);
     outUniform.Offsets[1] = static_cast<uint32>(order);
     outUniform.Offsets[2] = static_cast<uint32>(emitters);
@@ -641,7 +657,6 @@ Status PackGpuScene(const ReferenceJob& job,
     {
         outUniform.Sampling[2] |= LUDUS_GPU_PREVIEW_MIXED_OPACITY_FLAG;
     }
-    outUniform.Sampling[FOURTH_COMPONENT] = job.Description.TargetSamples;
     outUniform.Environment =
         GpuVector(job.Description.Environment, GpuBits(static_cast<uint32>(job.ShaderEmitters.GetSize())));
     outUniform.Options.Z = GpuBits(static_cast<uint32>(scene.InstanceCount));
@@ -1134,6 +1149,8 @@ Status PrepareVisibilityInput(rhi::DeviceHandle device,
 std::atomic<usize> gWorkerSceneTriangles{internal::GPU_PREVIEW_WORKER_SCENE_TRIANGLES};
 /// While set, worker preparations wait before their stages, so a test observes Pending deterministically.
 std::atomic<bool> gIsWorkerPreparationHeld{false};
+/// Scenes GPU preview preparations packed (PackGpuScene) in this process; read by tests only.
+std::atomic<uint64> gGpuPreviewScenePacks{0};
 /// Interval at which a held worker preparation looks again; tests only.
 constexpr time::Duration HELD_PREPARATION_POLL_INTERVAL = time::Milliseconds(1);
 /// Run a preparation's CPU stages on the calling thread; see internal::GpuPreviewScenePreparation.
@@ -2371,16 +2388,37 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     const bool isSceneShared = sharedScene != internal::NO_GPU_PREVIEW_SCENE;
     // Ray passes of one graph update that share a scene would each rebuild the same CPU scene and
     // BVH, fingerprint and pack it, only to confirm what the first pass already uploaded. For a
-    // large World that rebuild dominates activation, once per pass. A sharing job with the record's
-    // exact capture reuses its packed result; another capture still rebuilds and is checked below.
+    // large World that rebuild dominates activation, once per pass (about 30 s each for Sponza).
+    // The passes' captures usually differ only in their view: a buffer dispatch launches 1x1 with
+    // an orthographic camera, image passes have their own extents and accumulation targets. A
+    // sharing job whose capture packs the same scene reuses the record's packed result and writes
+    // its own view fields; another capture still rebuilds and is checked below.
     const bool shouldReusePackedScene = isSceneShared == true &&
                                         state.Scenes[sharedScene].SceneData == graphSceneOrNull->SceneData &&
-                                        AreCapturesEqual(state.Scenes[sharedScene].Capture, description) == true;
+                                        AreSceneCapturesEqual(state.Scenes[sharedScene].Capture, description) == true;
     internal::GpuPreviewCreation* creationAllocationOrNull = new (std::nothrow) internal::GpuPreviewCreation;
     core::UniquePtr<internal::GpuPreviewCreation> creation{creationAllocationOrNull};
     if (creation.Get() == nullptr)
     {
         return Status::OutOfMemory;
+    }
+    if (shouldReusePackedScene == true)
+    {
+        // The camera checks a rebuild would make (FinishMaterialGraphRayScene), now, for this job's view only. The
+        // job holds inline light tables, too large for a browser build's stack.
+        ReferenceJob* viewAllocationOrNull = new (std::nothrow) ReferenceJob;
+        const core::UniquePtr<ReferenceJob> view{viewAllocationOrNull};
+        if (view.Get() == nullptr)
+        {
+            return Status::OutOfMemory;
+        }
+        view->IsCpuOnly = true;
+        view->Description = description;
+        if (internal::PrepareReferenceCamera(*view) != Status::Ready)
+        {
+            return Status::InvalidDescription;
+        }
+        creation->ClipToEye = view->ClipToEye;
     }
     creation->Description = description;
     creation->SharedScene = sharedScene;
@@ -2631,6 +2669,7 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
     {
         const internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
         uniform = record.PackedUniform;
+        WriteGpuPreviewCaptureUniform(description, creation.ClipToEye, uniform);
         worldTables = record.WorldTables;
         sceneCpuBytes = record.SceneCpuBytes;
         dataBytes = record.DataBytes;
@@ -3406,5 +3445,9 @@ void RenderGraphRayPass::SetScenePreparationForTesting(usize workerTriangles, bo
     gWorkerSceneTriangles.store(workerTriangles != 0 ? workerTriangles : internal::GPU_PREVIEW_WORKER_SCENE_TRIANGLES,
                                 std::memory_order_relaxed);
     gIsWorkerPreparationHeld.store(isHeld, std::memory_order_release);
+}
+uint64 RenderGraphRayPass::GetScenePacksForTesting() noexcept
+{
+    return gGpuPreviewScenePacks.load(std::memory_order_acquire);
 }
 } // namespace ludus::graphics::renderer::internal
