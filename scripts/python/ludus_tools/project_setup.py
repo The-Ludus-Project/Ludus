@@ -367,14 +367,33 @@ def stale_revision_warning(tooling_root: Path, sdk_revision: str | None, sdk: Pa
     if not head or are_revisions_equal(head, sdk_revision):
         return ""
     if is_editor_owned(sdk, tooling_root):
-        action = ("Use this editor's engine (Project > Repair Project Setup) to rebuild and reinstall it; "
-                  "Automatic repair also refreshes it.")
+        action = ("Use this editor's engine (Project > Repair Project Setup) to build this checkout's engine, "
+                  "publish it to the shared SDK store and select it; Automatic repair also refreshes it.")
     else:
         action = ("It was selected explicitly, so repair keeps it. Choose Use this editor's engine "
                   "(Project > Repair Project Setup) to build, install and select this checkout's engine.")
     return (f"Warning: the selected engine install ({sdk}) was built from {sdk_revision[:7]}, but this checkout is at "
             f"{head[:7]}. The Editor itself runs from this checkout; games build against the older install. "
             f"{action}\n")
+
+
+def checkout_install_warning(sdk: Path, project: Path) -> str:
+    """Warn when the selected engine is a build output inside a Ludus checkout.
+
+    Such an install disappears with the checkout or a cleanup of its ``out``
+    folder, and changes under the project when that checkout reinstalls its
+    engine. Engine developers select one on purpose, so this is a warning; the
+    fix copies the same engine into the shared SDK store.
+    """
+    from .engine_pin import checkout_of_install
+    checkout = checkout_of_install(sdk)
+    if checkout is None:
+        return ""
+    return (f"Warning: the selected engine install ({sdk}) is a build output of the Ludus checkout {checkout}. "
+            "Deleting that checkout or cleaning its out folder removes this project's engine, and reinstalling "
+            "its engine changes it. To keep this engine, copy it into the shared SDK store and select the copy: "
+            f"ludus project engine \"{project}\" --to-store. To switch to this editor's engine instead, choose "
+            "Use this editor's engine (Project > Repair Project Setup).\n")
 
 
 def check_project(path: Path, *, tooling_root: Path, profile: str | None = None,
@@ -421,7 +440,8 @@ def check_project(path: Path, *, tooling_root: Path, profile: str | None = None,
     verify_tool_versions(configured, tooling_root, runner, env, resolved.resolution.identity)
     _list(source, configured, records, runner, env)
     identity = resolved.resolution.identity
-    warning = stale_revision_warning(tooling_root, identity.source_revision, sdk).rstrip()
+    warning = (stale_revision_warning(tooling_root, identity.source_revision, sdk) +
+               checkout_install_warning(sdk, paths.project_dir)).rstrip()
     warning = "\n" + warning if warning else ""
     return ("Setup checked: selectable presets, SDKs, rendering tools and IDE settings\n"
             f"Selected engine: Ludus {identity.engine_version} · {identity.flavor} · {identity.target_triple}\n"
@@ -559,6 +579,8 @@ def _repair_project(path, paths, descriptor, source, tooling_root, sdk, web_sdk,
         ide.pop("cmake.cmakePath", None)
         write_object(source / ".vscode/settings.json", ide)
         write_object(paths.local_settings_path, json.loads(local_settings.serialize()))
+        # A store entry a project selects is never removed while the project selects it.
+        SdkStore().record_reference(sdk, paths.project_dir)
         ignore = source / ".gitignore"
         contents = ignore.read_text() if ignore.exists() else ""
         for entry in ("/CMakeUserPresets.json", "/.ludus/", "/assets/.scene-writer.lock", ".DS_Store"):

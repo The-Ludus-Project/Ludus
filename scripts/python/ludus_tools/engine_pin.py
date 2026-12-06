@@ -7,10 +7,12 @@ the revision it was built from in ``share/Ludus/LudusSdkManifest.json``.
 
 The tooling checkout's ``HEAD`` is the single source of truth for "this
 editor's engine". Comparing it with the pinned install's manifest revision
-detects drift without guessing from paths. Installs below
-``<tooling>/out/install`` are owned by that checkout, so automatic repair and
-``init`` may refresh them; any other install was chosen explicitly and is only
-reported, never silently replaced.
+detects drift without guessing from paths. Engines the tooling prepared for a
+project are published into the shared SDK store (``creation_engine``); those
+entries, and legacy selections below ``<tooling>/out/install``, are managed by
+the tooling, so automatic repair may select a newer engine for them. A selected
+folder that no longer exists is replaced too: nothing remains to keep. Any other
+install was chosen explicitly and is only reported, never silently replaced.
 
 Read-only diagnosis never configures, builds or writes files.
 """
@@ -75,13 +77,40 @@ def editor_install_root(tooling_root: Path) -> Path:
     return (Path(tooling_root) / EDITOR_INSTALL_RELPATH).resolve()
 
 
+def is_tooling_store_entry(prefix: Path) -> bool:
+    """True for a shared SDK store entry that the tooling published from a checkout."""
+    from .sdkstore import ORIGIN_TOOLING, SdkStore, origin_of
+    try:
+        if Path(prefix).resolve().parent != SdkStore().sdk_root.resolve():
+            return False
+    except OSError:
+        return False
+    return origin_of(prefix).get("kind") == ORIGIN_TOOLING
+
+
 def is_editor_owned(prefix: Path, tooling_root: Path) -> bool:
-    """True when ``prefix`` is an install directly below the checkout's out/install."""
+    """True when the tooling manages ``prefix``: an install directly below the
+    checkout's out/install, or a store entry the tooling published."""
     try:
         resolved = Path(prefix).resolve()
     except OSError:
         return False
-    return resolved.parent == editor_install_root(tooling_root)
+    return resolved.parent == editor_install_root(tooling_root) or is_tooling_store_entry(resolved)
+
+
+def checkout_of_install(prefix: Path) -> Optional[Path]:
+    """Return the checkout whose build output ``prefix`` is (``<checkout>/out/install/<name>``), else None.
+
+    Such a selection disappears with the checkout or a cleanup of its ``out``
+    folder, and changes when that checkout reinstalls its engine.
+    """
+    try:
+        resolved = Path(prefix).resolve()
+    except OSError:
+        return None
+    if resolved.parent.name == "install" and resolved.parent.parent.name == "out":
+        return resolved.parent.parent.parent
+    return None
 
 
 def is_inside_checkout_outputs(prefix: Path, tooling_root: Path) -> bool:
@@ -150,9 +179,12 @@ def classify_pin(prefix: Path, identity: Optional[SdkIdentity], *, tooling_root:
         # A broken selection inside this checkout's outputs (typically a
         # hand-edited path to out/build/<profile>) is this editor's to replace.
         owned = owned or is_inside_checkout_outputs(prefix, tooling_root)
+        repair = " Use this editor's engine to build, install and select a matching engine."
+        if owned or not Path(prefix).exists():
+            repair += (" Automatic repair (Project > Repair Project Setup, or 'ludus project repair <project> "
+                       "--tools <Ludus checkout>') does the same.")
         return EnginePin(PIN_INVALID, str(prefix), "", editor_revision, owned,
-                         (problem or f"The selected engine install cannot be used: {prefix}") +
-                         " Use this editor's engine to rebuild, install and select a matching engine.")
+                         (problem or f"The selected engine install cannot be used: {prefix}") + repair)
     pinned = identity.source_revision
     if not is_known_revision(pinned) or not is_known_revision(editor_revision):
         return EnginePin(PIN_UNKNOWN, str(prefix), pinned, editor_revision, owned,
@@ -162,8 +194,8 @@ def classify_pin(prefix: Path, identity: Optional[SdkIdentity], *, tooling_root:
                          f"The project's engine matches this editor ({short_editor}).")
     short_pinned = pinned[:MINIMUM_REVISION_PREFIX]
     if owned:
-        detail = ("This editor owns that install, so Use this editor's engine (or Automatic repair) "
-                  "rebuilds and reinstalls it.")
+        detail = ("The tooling manages that install, so Use this editor's engine (or Automatic repair) "
+                  "builds this checkout's engine, publishes it to the shared SDK store and selects it.")
     else:
         detail = ("That install was selected explicitly and is left unchanged. Use this editor's engine to "
                   "build, install and select the engine from this checkout instead.")
@@ -223,8 +255,13 @@ def diagnose_engine_pin(project_path: Path, *, tooling_root: Path, profile: Opti
 
 
 def should_refresh_automatically(pin: Optional[EnginePin]) -> bool:
-    """Automatic repair refreshes only stale or broken installs owned by this checkout."""
-    return pin is not None and pin.is_editor_owned and pin.state in (PIN_STALE, PIN_INVALID)
+    """Automatic repair refreshes stale or broken installs the tooling manages, and a
+    selected install folder that no longer exists (a deleted checkout or SDK)."""
+    if pin is None:
+        return False
+    if pin.state == PIN_INVALID and not Path(pin.installation).exists():
+        return True
+    return pin.is_editor_owned and pin.state in (PIN_STALE, PIN_INVALID)
 
 
 def stale_editor_installs(tooling_root: Path, *, target: str, flavor: str, revision: str,

@@ -5706,6 +5706,9 @@ a desktop rebuild. The console-only SDK example has no web game player.
 For an unresolved version-2 CMake project without a local selection, it discovers
 or prepares the editor's engine automatically, then validates and builds the
 project and runs tests. This happens only after explicit repair; opening a
-project remains read-only. A missing, corrupt or incompatible explicit selection
-still reports its error so you can choose a replacement. Advanced engine
+project remains read-only. The prepared engine is published into the shared SDK
+store and the project records the store entry, not the checkout's `out/install`.
+A selection whose folder no longer exists is replaced with this editor's engine.
+A corrupt or incompatible explicit selection still reports its error so you can
+choose a replacement. Advanced engine
 selection remains available for deliberate overrides.
