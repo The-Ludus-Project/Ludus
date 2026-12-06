@@ -7,6 +7,7 @@
 #include "design_tokens.h"
 #include "internal/code_file_limits.h"
 #include "internal/code_language_registry.h"
+#include "internal/code_literal_values.h"
 
 #include <QColor>
 #include <QElapsedTimer>
@@ -198,6 +199,29 @@ float64 MeasureCodeInlayHint(const QFontMetricsF& metrics, const CodeInlayHint& 
 {
     // A quarter of a space on each side separates the drawn background from the text.
     return metrics.horizontalAdvance(GetCodeInlayHintText(hint)) + metrics.horizontalAdvance(QLatin1Char(' ')) * 0.5;
+}
+
+float64 MeasureCodeColorSwatch(const QFontMetricsF& metrics)
+{
+    return metrics.height();
+}
+
+float64 GetCodeReservedWidth(const QTextBlock& block, int32 column)
+{
+    const QTextLayout* layoutOrNull = block.layout();
+    if (layoutOrNull == nullptr)
+    {
+        return 0;
+    }
+    for (const QTextLayout::FormatRange& range : layoutOrNull->formats())
+    {
+        if (range.start <= column && column < range.start + range.length &&
+            range.format.fontLetterSpacingType() == QFont::AbsoluteSpacing)
+        {
+            return range.format.fontLetterSpacing();
+        }
+    }
+    return 0;
 }
 
 bool IsLightCodePalette(const QPalette& palette)
@@ -434,6 +458,44 @@ void CodeSyntaxHighlighter::SetInlayHintsShown(bool isShown)
     }
 }
 
+void CodeSyntaxHighlighter::SetColorSwatchesShown(bool isShown)
+{
+    if (mAreColorSwatchesShown != isShown)
+    {
+        mAreColorSwatchesShown = isShown;
+        ScheduleReapply();
+    }
+}
+
+void CodeSyntaxHighlighter::applyColorSwatches()
+{
+    if (mAreColorSwatchesShown == false)
+    {
+        return;
+    }
+    const QString text = currentBlock().text();
+    if (text.contains(QLatin1Char('=')) == false)
+    {
+        return;
+    }
+    const float64 width = MeasureCodeColorSwatch(QFontMetricsF(document()->defaultFont()));
+    for (const CodeColorLiteral& color : FindCodeColorLiterals(text))
+    {
+        // The gap follows the character before the constructor, after any inlay hints there.
+        if (color.Start == 0)
+        {
+            continue;
+        }
+        const int32 column = color.Start - 1;
+        QTextCharFormat reserved = format(column);
+        const float64 hints =
+            reserved.fontLetterSpacingType() == QFont::AbsoluteSpacing ? reserved.fontLetterSpacing() : 0.0;
+        reserved.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+        reserved.setFontLetterSpacing(hints + width);
+        setFormat(column, 1, reserved);
+    }
+}
+
 void CodeSyntaxHighlighter::moveInlayHints(int32 position, int32 removed, int32 added)
 {
     if (mInlayHints.isEmpty() == true)
@@ -506,6 +568,7 @@ void CodeSyntaxHighlighter::applySyntaxTokens()
     }
     applyTokens(mSemanticTokens);
     applyInlayHints();
+    applyColorSwatches();
 }
 
 void CodeSyntaxHighlighter::applyTokens(const QList<CodeSyntaxToken>& tokens)

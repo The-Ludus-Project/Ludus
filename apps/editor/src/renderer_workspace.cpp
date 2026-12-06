@@ -1698,7 +1698,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     mSourceEditDebounce.setSingleShot(true);
     mSourceEditDebounce.setInterval(SOURCE_EDIT_DEBOUNCE_MILLISECONDS);
     connect(mSourceController, &CodeDocumentController::TextAccepted, this, [this]() {
-        sourceTextEdited(mSourceFile->currentText());
+        sourceTextEdited(mSourceFile->currentText(), mSource->IsAdjustingLiteral());
     });
     connect(&mSourceEditDebounce, &QTimer::timeout, this, &RendererWorkspace::applySourceEdit);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2873,13 +2873,15 @@ void RendererWorkspace::queueGraphEditTrace(RenderGraphSource source)
     mQueuedGraphEditStage = BeginGraphEditStage(mQueuedGraphEdit, "Await preview build request");
 }
 
-void RendererWorkspace::sourceTextEdited(const QString& file)
+void RendererWorkspace::sourceTextEdited(const QString& file, bool isAdjustingLiteral)
 {
     if (IsRenderGraphShaderSource(file) == true)
     {
         queueGraphEditTrace(RenderGraphSource::Draft);
-        // Live Preview builds the draft once typing pauses (code editor M7).
-        mLiveBuild.ScheduleDraft();
+        // Live Preview builds the draft once typing pauses, and follows a scrub or color picker
+        // while it runs (code editor M7).
+        mLiveBuild.ScheduleDraft(isAdjustingLiteral == true ? RenderGraphDraftTiming::Gesture
+                                                            : RenderGraphDraftTiming::Idle);
     }
     mSourceController->Synchronize();
     refreshShaderCodeTabs();

@@ -767,10 +767,12 @@ These features are what VS Code cannot offer:
   a source line highlights its generated lines. Add instruction or register
   statistics where the platform compiler reports them.
 - **Color swatches and numeric scrubbing.** A `float3` or `float4` literal in a
-  color context (a parameter or field with a color annotation, or a name ending
-  in `Color`) shows a swatch that opens the workbench color picker. Alt+drag on a
-  numeric literal changes it, and with Live Preview the image follows while
-  dragging. A scrub is one undo group.
+  color context (a name ending in `Color` or `Colour`; Ludus shaders have no
+  color annotation yet) shows a swatch that opens the workbench color picker.
+  A horizontal Alt+drag on a numeric literal changes it; a vertical one stays
+  the column selection. With Live Preview the image follows while dragging. A
+  scrub or a picker session is one undo group. See the
+  [M7 batch 5 decision-log entry](code-editor-decision-log.md#m7-batch-5-color-swatches-and-numeric-scrubbing-ce15-2026-12-06).
 - **Asset and entity references.** In Luau and JSON, string literals that the
   contract types as asset or entity references complete from the content
   catalog. Unknown references are underlined. Hover shows a preview (a texture
