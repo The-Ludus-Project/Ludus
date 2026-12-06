@@ -920,7 +920,7 @@ scale (see [transitions and cuts](#transitions-and-cuts)).
 
 ## Camera support gear
 
-Status: proposed (C7).
+Status: proposed (C7, [#2943](https://github.com/The-Ludus-Project/Ludus/issues/2943)).
 
 A camera support decides how the camera may move. In Ludus it is a typed
 placement constraint with its own dynamics, evaluated in the placement and
@@ -955,7 +955,7 @@ pose.
 
 ## Cinematography grammar
 
-Status: proposed (C8).
+Status: proposed (C8, [#2944](https://github.com/The-Ludus-Project/Ludus/issues/2944)).
 
 A **shot** is a resource that states cinematographic intent and resolves into
 an ordinary rig definition and framing parameters. The same shot resource is a
@@ -1010,7 +1010,7 @@ its support, so a shot list can be planned before the scene is final.
 
 ## Context-aware direction
 
-Status: proposed (C9).
+Status: proposed (C9, [#2945](https://github.com/The-Ludus-Project/Ludus/issues/2945)).
 
 The context-aware director chooses shots at run time from game context, using
 the shot resources above. It is an optional library above GameplayCamera,
