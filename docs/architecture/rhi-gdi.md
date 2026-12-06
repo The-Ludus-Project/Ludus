@@ -807,6 +807,17 @@ implemented and documented. Suspended/zero-size surfaces skip acquisition and
 drawing; they do not require zero-size GPU textures. Browser composition clears
 or replaces drawing buffers, so history uses engine-owned textures.
 
+Desktop presentation waits for vertical sync with two images and two frames in
+flight on every backend. A third FIFO image adds up to one refresh of queued
+latency, so request it only for a measured throughput need, such as the
+[Android baseline](../development/mobile-support-plan.md). A frame acquires its
+surface image when it opens and records one submission. Moving acquisition after
+offscreen work waits on the acquisition-wait measurement in
+[#2978](https://github.com/The-Ludus-Project/Ludus/issues/2978). Tearing and
+mailbox modes stay unsupported until an app selects them through a presentation policy.
+The [presentation review](rhi-gdi-gems-review.md#presentation-queue-depth-and-surface-acquisition)
+records the sources and triggers.
+
 Choose canonical shader clip coordinates with Y up and depth in `[0, 1]`, and
 pixel rectangles with a top-left origin. WebGL lowering converts depth to its
 clip range; viewport/scissor/winding and render-target sampling transforms are

@@ -52,6 +52,29 @@ GPU1:
 \tdriverInfo         = Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 20.1.8)
 """
 
+# The same Radeon exposed by RADV and by AMDVLK installed beside it.
+SHARED_PCI_SUMMARY = """Devices:
+========
+GPU0:
+\tapiVersion         = 1.4.318
+\tvendorID           = 0x1002
+\tdeviceID           = 0x73bf
+\tdeviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+\tdeviceName         = AMD Radeon RX 6800 XT (RADV NAVI21)
+\tdriverID           = DRIVER_ID_MESA_RADV
+\tdriverName         = radv
+\tdriverInfo         = Mesa 26.2.4-1ubuntu1~26.04.1
+GPU1:
+\tapiVersion         = 1.4.305
+\tvendorID           = 0x1002
+\tdeviceID           = 0x73bf
+\tdeviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+\tdeviceName         = AMD Radeon RX 6800 XT
+\tdriverID           = DRIVER_ID_AMD_OPEN_SOURCE
+\tdriverName         = AMD open-source driver
+\tdriverInfo         = 2025.Q2.1
+"""
+
 
 def fake_fetch(routes: dict):
     def fetch(url: str) -> bytes:
@@ -189,6 +212,32 @@ class Identity(unittest.TestCase):
         self.assertEqual(len(identity["visible_devices"]), 2)
         missing = gpu_device_lane.build_identity({**LANE, "pci_id": "1002:73bf"}, devices, "", "", "", "")
         self.assertFalse(missing["matched"])
+        self.assertEqual(gpu_device_lane.describe_shared_pci_id(identity), "")
+
+    def test_refuses_a_pci_id_that_several_drivers_expose(self):
+        devices = gpu_device_lane.parse_vulkan_summary(SHARED_PCI_SUMMARY)
+        lane = {**LANE, "pci_id": "1002:73bf", "icd": ""}
+        identity = gpu_device_lane.build_identity(lane, devices, "", "", "", "loader default")
+        self.assertTrue(identity["matched"])
+        # Neither driver is recorded as the one under test.
+        self.assertEqual((identity["adapter"], identity["driver"], identity["driver_info"]), ("", "", ""))
+        self.assertEqual(identity["drivers"], ["radv Mesa 26.2.4-1ubuntu1~26.04.1",
+                                               "AMD open-source driver 2025.Q2.1"])
+        repair = gpu_device_lane.describe_shared_pci_id(identity)
+        self.assertIn("2 Vulkan drivers expose the declared PCI ID 1002:73bf", repair)
+        self.assertIn("radv", repair)
+        self.assertIn("set the lane's icd", repair)
+        with tempfile.TemporaryDirectory() as directory:
+            records = Path(directory)
+            gpu_device_lane.write_json(records / "device.json", identity)
+            report = gpu_device_lane.build_report(records, [], "")
+            self.assertFalse(report["passed"])
+            self.assertIn(repair, report["problems"])
+            self.assertIn("| 2 drivers share this PCI ID |", gpu_device_lane.render_summary(report))
+        # A declared ICD leaves vulkaninfo one driver, which is then recorded.
+        selected = gpu_device_lane.build_identity(lane, devices[:1], "", "", "", "VK_DRIVER_FILES=/radeon.json")
+        self.assertEqual(selected["driver"], "radv")
+        self.assertEqual(gpu_device_lane.describe_shared_pci_id(selected), "")
 
     def test_names_the_host_compositor_and_the_job_display(self):
         self.assertEqual(gpu_device_lane.describe_compositor(["systemd", "gnome-shell", "Xwayland"], {}),
