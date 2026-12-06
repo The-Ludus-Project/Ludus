@@ -288,6 +288,41 @@ the window checks that the same node, slot, option and program still compile
 the shader. If one was renamed or removed after the search, the row does not
 open anything else; the window says so and offers **Find Again**.
 
+### Target code
+
+**Target Code** shows the Metal that the real build stage compiler generates
+for a package Slang shader, linked to the source line by line. Run it from the
+**Target Code** button above the shader, or from the command palette while the
+shader has focus. The **Target Code** window opens beside Used By. Its summary
+names the source, the shader context, the stage and entry function, and the
+target.
+
+The window compiles the shader context selected in the Shader context row or
+the status bar's picker, from the draft package with unsaved edits. Compiling
+writes nothing to the package; the work files are removed afterwards. A shader
+that several programs include shows different code for each context. A
+context that never calls the shader's functions may show no lines from it.
+
+- **Source to generated.** The line under the shader's caret marks every
+  generated line it produced, and the window scrolls to the first.
+- **Generated to source.** Moving the caret in the generated code moves the
+  shader's caret to that line's source. Double-click a line, or press Return,
+  to open its source; a line from another package shader opens that shader.
+  Lines from the generated wrapper or an SDK include say where they came from
+  and open nothing.
+- **Stale code.** Editing the draft, or choosing another context, turns the
+  mapping off and says so, because the lines no longer match. **Refresh**
+  compiles the current draft. A failed compile keeps the last code and names
+  the failure and its repair. A compile still running for the previous context
+  or draft is cancelled, so it never replaces the code you asked for.
+
+Target Code is available for Slang sources and the Metal target, because
+Metal is the target whose generated text carries the source file and line of
+every statement. LUSL sources, ray programs and other targets (SPIR-V, DXIL,
+WGSL, GLSL), whose output has no usable line directives, are refused with that
+reason. The browser editor does not compile shaders; there the window says
+Target Code needs the native editor.
+
 ### Rename and code actions
 
 **Rename Symbol** opens a box over the symbol. Enter renames it. Shift+Enter,
@@ -443,9 +478,9 @@ draft and clears history, so Undo never reaches a different script's text.
 The language services above cover shaders. These are not available yet:
 
 - Luau scripts (M5) and C/C++ (M6) language servers;
-- Ludus project symbols in completion, the target code view, color swatches
-  and asset references (the rest of M7; Used By, the status bar's shader context
-  picker and Live Preview of shader drafts are available);
+- Ludus project symbols in completion, color swatches and asset references
+  (the rest of M7; Used By, the status bar's shader context picker, Live
+  Preview of shader drafts and Target Code are available);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

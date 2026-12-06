@@ -9,6 +9,7 @@
 #include "internal/error_list.h"
 #include "internal/main_window.h"
 #include "internal/play_progress.h"
+#include "internal/render_graph_shader_target_window.h"
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
@@ -588,6 +589,27 @@ TEST_CASE("The Used By tool window starts closed and is reachable from the View 
     CHECK(window.dockWidgetArea(usages) == Qt::BottomDockWidgetArea);
 }
 
+TEST_CASE("The Target Code tool window starts closed and is reachable from the View menu",
+          "[editor][layout][code-navigation]")
+{
+    QTemporaryDir directory;
+    EditorController controller(ToolingPaths{}, nullptr, directory.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    window.resize(1470, 920);
+    window.show();
+    QApplication::processEvents();
+    Reset(window);
+    QDockWidget* target = Dock(window, QStringLiteral("shaderTargetDock"));
+    CHECK(target->isHidden() == true);
+    CHECK(window.findChild<RenderGraphShaderTargetWindow*>() != nullptr);
+    QAction* view = window.findChild<QAction*>(QStringLiteral("viewShaderTargetToolWindow"));
+    REQUIRE(view != nullptr);
+    view->trigger();
+    QApplication::processEvents();
+    CHECK(target->isHidden() == false);
+    CHECK(window.dockWidgetArea(target) == Qt::BottomDockWidgetArea);
+}
+
 TEST_CASE("The bottom tool windows start closed until a problem is reported", "[editor][layout][error-list]")
 {
     QTemporaryDir directory;
@@ -602,6 +624,7 @@ TEST_CASE("The bottom tool windows start closed until a problem is reported", "[
                                 QStringLiteral("searchDock"),
                                 QStringLiteral("referencesDock"),
                                 QStringLiteral("shaderUsagesDock"),
+                                QStringLiteral("shaderTargetDock"),
                                 QStringLiteral("outputDock"),
                                 QStringLiteral("timingDock"),
                                 QStringLiteral("profilingDock")})

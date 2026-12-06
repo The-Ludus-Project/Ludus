@@ -1353,3 +1353,46 @@ the swatch and scrubbing callers. The issue's edit-to-first-correct-frame
 measurement and pixel checks need the native preview. They remain a recorded
 Metal run; offscreen `[live-draft]` tests cover the scheduling, failure, repair,
 Undo and save paths with a fake build tool.
+
+### M7 batch 4: the target code view (CE14, 2026-12-06)
+
+CE14 asks for a target code view that maps source lines to generated lines and
+back, and makes the mapping unavailable when it is stale. This batch adds the
+**Target Code** tool window and the `ludus render-graph shader-target` action
+behind it.
+
+- **The real compiler, not a preview compile.** `shader_target.export_target`
+  prepares the draft package as Shader context does, chooses the context with
+  the same `select_program_context`, and compiles that one program with
+  `render_graph_build.compile_program`, the build's own stage compiler. The
+  window therefore shows the artifact a build produces for that program, with
+  its wrapper, SDK includes and specialization. The compile runs in a
+  `target-*` directory under the job's private output, which is removed when
+  the export returns or fails.
+- **Metal only, from `#line` directives.** Slang writes `#line N "file"`
+  directives into Metal text. WGSL has no line directives, SPIR-V assembly has
+  none without debug information, and GLSL names files by number. So the action
+  accepts `--target metal` only and refuses the rest, LUSL sources and ray
+  programs with a reason, rather than guessing a map. `map_line_directives`
+  turns the directives into one entry per generated line. An entry names an
+  editable package source only when the file is in the captured package and
+  the line exists in it; wrapper and SDK lines keep a label and map nowhere.
+- **Stale means off.** Each result carries the draft revision and context it
+  was compiled from. `IsTargetCodeCurrent` compares them with the live draft
+  and selection. While they differ, the window marks no lines, refuses
+  activation and says that Refresh compiles the current draft. Choosing another
+  context cancels a running target compile and retires its request ID, as it
+  does for the context preparation, so a late result for the previous context
+  is never published. A failed compile keeps the last code and shows the
+  failure with its repair.
+- **Two directions, one guard.** The source caret's line marks its generated
+  lines through a new `CodeEditor::SetLinkedLines`. Moving the generated caret
+  moves the source caret in the same file without switching tabs; activation
+  (double-click or Return) opens other package sources through the shader
+  tab's `CodeNavigation`, with history. A flag set while the window moves
+  either caret keeps the other side from following back.
+
+Not in this batch: line maps for SPIR-V, DXIL, WGSL and GLSL, and following
+edits automatically (the window asks for Refresh instead of compiling on
+every keystroke).
+

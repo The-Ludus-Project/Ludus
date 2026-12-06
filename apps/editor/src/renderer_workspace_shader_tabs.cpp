@@ -378,6 +378,27 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
         usedByButton->setToolTip(usedBy->toolTip());
         row->addWidget(usedByButton);
         connect(usedByButton, &QPushButton::clicked, usedBy, &QAction::trigger);
+        // Target Code (code editor M7): the Metal this source's selected context compiles to.
+        QAction* targetCode = new QAction(QStringLiteral("Target Code"), &editor);
+        targetCode->setObjectName(QStringLiteral("codeEditor.shaderTargetCode"));
+        targetCode->setToolTip(
+            QStringLiteral("Compile this draft's selected shader context to Metal and link it to the source."));
+        targetCode->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        editor.addAction(targetCode);
+        connect(targetCode, &QAction::triggered, &tab, [this, file, &tab]() {
+            if (ShowShaderTargetCode(file) == false)
+            {
+                tab.GetBanner().ShowExplanation(QStringLiteral(
+                    "Target Code needs the Target Code tool window and a shader of the open render graph."));
+            }
+        });
+        QPushButton* targetCodeButton = new QPushButton(targetCode->text(), controls);
+        targetCodeButton->setObjectName(QStringLiteral("renderGraphShaderTargetCode"));
+        targetCodeButton->setToolTip(targetCode->toolTip());
+        targetCodeButton->setEnabled(file.endsWith(QStringLiteral(".slang")));
+        targetCode->setEnabled(targetCodeButton->isEnabled());
+        row->addWidget(targetCodeButton);
+        connect(targetCodeButton, &QPushButton::clicked, targetCode, &QAction::trigger);
         QLabel* status = assistance->GetStatusLabel();
         tab.AddSessionControls(*controls, *status);
         controls->setVisible(IsRenderGraphShaderSource(file));
@@ -486,6 +507,38 @@ bool RendererWorkspace::ShowShaderUsages(const QString& file)
         return false;
     }
     mShaderUsagesWindow->Show(*this, *this, tabOrNull->GetEditor().GetNavigation(), FindShaderUsages(file));
+    return true;
+}
+
+void RendererWorkspace::SetShaderTargetWindow(RenderGraphShaderTargetWindow* windowOrNull)
+{
+    mShaderTargetWindow = windowOrNull;
+}
+
+bool RendererWorkspace::ShowShaderTargetCode(const QString& file)
+{
+    if (mShaderTargetWindow.isNull() == true || IsRenderGraphShaderSource(file) == false ||
+        mDocument.GetFiles().contains(file) == false)
+    {
+        return false;
+    }
+    CodeDocumentTab* tabOrNull = nullptr;
+    for (CodeDocumentTab* tab :
+         mShaderCodeArea.isNull() == true ? QList<CodeDocumentTab*>{} : mShaderCodeArea->GetTabs())
+    {
+        if (tab->GetSessionKey() == SHADER_TAB_PREFIX + file)
+        {
+            tabOrNull = tab;
+        }
+    }
+    tabOrNull = tabOrNull != nullptr ? tabOrNull : openShaderCodeTab(file, true);
+    RenderGraphShaderAssistance* assistanceOrNull =
+        tabOrNull == nullptr ? nullptr : tabOrNull->findChild<RenderGraphShaderAssistance*>();
+    if (assistanceOrNull == nullptr)
+    {
+        return false;
+    }
+    mShaderTargetWindow->Show(*assistanceOrNull, tabOrNull->GetEditor().GetNavigation());
     return true;
 }
 

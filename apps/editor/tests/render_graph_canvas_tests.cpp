@@ -11,6 +11,7 @@
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_pipeline.h"
 #include "internal/render_graph_shader_assistance.h"
+#include "internal/render_graph_shader_target_window.h"
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/renderer_workspace.h"
 #include "internal/theme_colour.h"
@@ -65,7 +66,9 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBlock>
 #include <QTextCursor>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -2234,6 +2237,171 @@ TEST_CASE("Used By opens the exact graph use of a shader and returns to the sour
     CHECK(window.GetResultCount() == 1);
     CHECK(window.GetUsages().Uses.first().Configuration == QStringLiteral("ColorAndDepth"));
     workspace.SetShaderUsagesWindow(nullptr);
+}
+
+TEST_CASE("Target Code links generated lines and shader source both ways and goes stale on edits",
+          "[editor][render-graph][code-navigation][target-code]")
+{
+    constexpr int32 TARGET_WAIT_MILLISECONDS = 15000;
+    // Longer than the fake tool's slow compile, so a cancelled result has had time to arrive.
+    constexpr int32 SLOW_COMPILE_SETTLE_MILLISECONDS = 2500;
+    QTemporaryDir project;
+    QTemporaryDir tooling;
+    const QString package = MakePackage(project);
+    const QString geometryFile = QStringLiteral("main_shaders/geometry.slang");
+    const QString colorFile = QStringLiteral("main_shaders/color.slang");
+    // A stand-in for `ludus render-graph shader-target`: generated lines 1, 2 and 5 come from the
+    // edited source, line 3 from color.slang, line 4 from the generated wrapper; line 0 has no source.
+    WriteFile(QDir(tooling.path()).filePath(QStringLiteral("scripts/python/ludus_tools/render_graph.py")), {});
+    WriteFile(QDir(tooling.path()).filePath(QStringLiteral("scripts/python/ludus_tools/__main__.py")),
+              QByteArrayLiteral(R"PY(
+import base64
+import json
+import sys
+import time
+arguments = sys.argv[1:]
+def option(name, default=''):
+    return arguments[arguments.index(name) + 1] if name in arguments else default
+if arguments[arguments.index('render-graph') + 1] != 'shader-target':
+    print(json.dumps({'schema': 1, 'error': {'code': 'Unsupported', 'message': 'only shader-target'}}))
+    sys.exit(1)
+source = option('--source')
+draft = base64.b64decode(json.load(sys.stdin)['files'][source]).decode()
+context = option('--context', 'Geometry')
+if 'broken' in draft:
+    print(json.dumps({'schema': 1, 'error': {'code': 'CompileFailed', 'message': 'bad shader'}}))
+    sys.exit(1)
+if 'slow' in draft:
+    time.sleep(2)
+text = '\n'.join(['// ' + context, 'source 1', 'source 2', 'color 1', 'wrapper', 'source 1 again'])
+print(json.dumps({'schema': 1, 'version': 1, 'contexts': [{'id': context, 'stage': 'vertex', 'programs': []}],
+                  'context': context, 'stage': 'vertex', 'target': 'metal', 'entry': 'VSMain', 'text': text,
+                  'files': [{'file': source, 'label': source},
+                            {'file': 'main_shaders/color.slang', 'label': 'main_shaders/color.slang'},
+                            {'file': '', 'label': 'generated wrapper'}],
+                  'lines': [None, [0, 1], [0, 2], [1, 1], [2, 4], [0, 1]]}))
+)PY"));
+    CodeEditorArea codeArea;
+    RendererWorkspace workspace({FindPython(), {}, tooling.path()});
+    workspace.SetCodeEditorArea(codeArea);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    workspace.SetBuildTools(QStringLiteral("helper"), QStringLiteral("compiler"));
+    // Without the tool window there is nowhere to show target code.
+    CHECK(workspace.ShowShaderTargetCode(geometryFile) == false);
+
+    RenderGraphShaderTargetWindow window;
+    workspace.SetShaderTargetWindow(&window);
+    REQUIRE(workspace.OpenGraphSource(geometryFile) == true);
+    CodeDocumentTab* sourceTab = codeArea.GetActiveTabOrNull();
+    REQUIRE(sourceTab != nullptr);
+    CodeEditor& source = sourceTab->GetEditor();
+    RenderGraphShaderAssistance* assistance = sourceTab->findChild<RenderGraphShaderAssistance*>();
+    REQUIRE(assistance != nullptr);
+    const auto waitForCompile = [assistance]() {
+        return QTest::qWaitFor([assistance]() { return assistance->IsTargetCodePending() == false; },
+                               TARGET_WAIT_MILLISECONDS);
+    };
+    const auto moveCaret = [](CodeEditor& inoutEditor, int32 line) {
+        inoutEditor.setTextCursor(QTextCursor(inoutEditor.document()->findBlockByNumber(line)));
+    };
+
+    // The editor action is the command the palette and the tab's Target Code button run.
+    QAction* targetCode = source.findChild<QAction*>(QStringLiteral("codeEditor.shaderTargetCode"));
+    REQUIRE(targetCode != nullptr);
+    CHECK(source.actions().contains(targetCode) == true);
+    QSignalSpy shown(&window, &RenderGraphShaderTargetWindow::Shown);
+    targetCode->trigger();
+    CHECK(shown.size() == 1);
+    REQUIRE(waitForCompile() == true);
+    REQUIRE(assistance->IsTargetCodeCurrent() == true);
+    CodeEditor& generated = window.GetCodeView();
+    CHECK(generated.isReadOnly() == true);
+    CHECK(generated.toPlainText().startsWith(QStringLiteral("// Geometry")) == true);
+    CHECK(window.GetSummary().contains(QStringLiteral("context Geometry")) == true);
+    CHECK(window.GetSummary().contains(QStringLiteral("metal")) == true);
+    CHECK(window.GetStatus().isEmpty() == true);
+
+    // Source to generated: the caret's line marks every generated line it produced.
+    moveCaret(source, 0);
+    CHECK(window.GetLinkedLines() == QList<int32>{1, 5});
+    moveCaret(source, 1);
+    CHECK(window.GetLinkedLines() == QList<int32>{2});
+    CHECK(generated.textCursor().blockNumber() == 2);
+    // Generated to source: moving the caret follows it in the same file, without switching tabs.
+    moveCaret(generated, 5);
+    CHECK(source.textCursor().blockNumber() == 0);
+    CHECK(generated.textCursor().blockNumber() == 5);
+    moveCaret(generated, 3);
+    CHECK(source.textCursor().blockNumber() == 0);
+    CHECK(codeArea.GetActiveTabOrNull() == sourceTab);
+
+    // Activation opens a line's source, also in another package file; the wrapper and unmapped
+    // lines explain why they open nothing.
+    CHECK(window.ActivateGeneratedLine(4) == false);
+    CHECK(window.GetStatus().contains(QStringLiteral("generated wrapper")) == true);
+    CHECK(window.ActivateGeneratedLine(0) == false);
+    CHECK(window.GetStatus().contains(QStringLiteral("no source line")) == true);
+    REQUIRE(window.ActivateGeneratedLine(3) == true);
+    CodeDocumentTab* colorTab = codeArea.GetActiveTabOrNull();
+    REQUIRE(colorTab != nullptr);
+    CHECK(colorTab != sourceTab);
+    CHECK(colorTab->GetSessionKey().endsWith(colorFile) == true);
+    CHECK(colorTab->GetEditor().textCursor().blockNumber() == 0);
+    REQUIRE(window.ActivateGeneratedLine(2) == true);
+    CHECK(codeArea.GetActiveTabOrNull() == sourceTab);
+    CHECK(source.textCursor().blockNumber() == 1);
+    CHECK(window.GetStatus().isEmpty() == true);
+
+    // An edit makes the mapping unavailable until Refresh compiles the new draft.
+    QTextCursor end(source.document());
+    end.movePosition(QTextCursor::End);
+    end.insertText(QStringLiteral("\n// edited"));
+    CHECK(assistance->IsTargetCodeCurrent() == false);
+    QCoreApplication::processEvents();
+    CHECK(window.GetStatus().contains(QStringLiteral("changed since")) == true);
+    CHECK(window.GetLinkedLines().isEmpty() == true);
+    CHECK(window.ActivateGeneratedLine(1) == false);
+    REQUIRE(window.Refresh() == true);
+    REQUIRE(waitForCompile() == true);
+    CHECK(assistance->IsTargetCodeCurrent() == true);
+    CHECK(window.GetStatus().isEmpty() == true);
+
+    // A failed compile keeps the last code, names the failure and leaves the mapping off.
+    end.insertText(QStringLiteral(" broken"));
+    REQUIRE(window.Refresh() == true);
+    REQUIRE(waitForCompile() == true);
+    CHECK(window.GetStatus().contains(QStringLiteral("bad shader")) == true);
+    CHECK(generated.toPlainText().startsWith(QStringLiteral("// Geometry")) == true);
+    CHECK(window.GetLinkedLines().isEmpty() == true);
+
+    // Choosing another context while a compile runs drops that compile: its late result for
+    // the previous context is never shown.
+    QTextCursor whole(source.document());
+    whole.select(QTextCursor::Document);
+    whole.insertText(QStringLiteral("slow line\nsecond"));
+    REQUIRE(window.Refresh() == true);
+    CHECK(assistance->IsTargetCodePending() == true);
+    assistance->SelectContext(QStringLiteral("Other"));
+    CHECK(assistance->IsTargetCodePending() == false);
+    QTest::qWait(SLOW_COMPILE_SETTLE_MILLISECONDS);
+    CHECK(generated.toPlainText().startsWith(QStringLiteral("// Geometry")) == true);
+    CHECK(assistance->IsTargetCodeCurrent() == false);
+    REQUIRE(window.Refresh() == true);
+    // Refresh again while that compile runs: it waits for the cancelled one to exit, then runs.
+    REQUIRE(window.Refresh() == true);
+    CHECK(assistance->IsTargetCodePending() == true);
+    REQUIRE(waitForCompile() == true);
+    CHECK(generated.toPlainText().startsWith(QStringLiteral("// Other")) == true);
+    CHECK(assistance->IsTargetCodeCurrent() == true);
+    CHECK(window.GetSummary().contains(QStringLiteral("context Other")) == true);
+
+    // The window outlives the shader tab and says so.
+    codeArea.CloseSessionTab(*sourceTab);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(window.Refresh() == false);
+    CHECK(window.GetStatus().contains(QStringLiteral("has closed")) == true);
+    workspace.SetShaderTargetWindow(nullptr);
 }
 
 TEST_CASE("Shader definition tabs preserve navigation across authored and generated source",
