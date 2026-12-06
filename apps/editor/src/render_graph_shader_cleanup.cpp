@@ -1,4 +1,5 @@
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_shader_includes.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -10,7 +11,6 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QMap>
-#include <QRegularExpression>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -72,11 +72,6 @@ bool CollectProgramReferences(const QJsonValue& value, QStringList& inoutReferen
     return true;
 }
 
-QString ResolveSourcePath(const QString& manifest, const QString& source)
-{
-    return QDir::cleanPath(QDir(QFileInfo(manifest).path()).filePath(source));
-}
-
 /// Add every snapshot file that a string in value names, resolved against document's directory
 /// or, like traversal_source, against the package root. Remaining fields thereby keep sources
 /// that no program registers, such as traversal sources and technique payloads, and graphs
@@ -88,7 +83,8 @@ void CollectNamedFiles(const QJsonValue& value,
 {
     if (value.isString() == true)
     {
-        for (const QString& path : {ResolveSourcePath(document, value.toString()), QDir::cleanPath(value.toString())})
+        for (const QString& path :
+             {ResolveRenderGraphSourcePath(document, value.toString()), QDir::cleanPath(value.toString())})
         {
             if (snapshot.Files.contains(path) == true)
             {
@@ -150,7 +146,7 @@ bool HasCompleteGraphReferences(const QString& file, const QJsonObject& graph, c
             {
                 const QString asset = node.value(QStringLiteral("asset")).toString();
                 if (asset.endsWith(QStringLiteral(".lurender.json")) == false ||
-                    snapshot.Files.contains(ResolveSourcePath(file, asset)) == false)
+                    snapshot.Files.contains(ResolveRenderGraphSourcePath(file, asset)) == false)
                 {
                     return false;
                 }
@@ -158,58 +154,6 @@ bool HasCompleteGraphReferences(const QString& file, const QJsonObject& graph, c
         }
     }
     return true;
-}
-
-/// Resolve file's include directives into outIncludes: literal quoted includes, relative to file as
-/// render_graph_build.py resolves them. False when a directive is computed or names a file outside
-/// the snapshot; such an include can itself include any source.
-bool GetTrackedIncludes(const RenderGraphSnapshot& snapshot, const QString& file, QStringList& outIncludes)
-{
-    static const QRegularExpression INCLUDES(QStringLiteral("^\\s*#\\s*include\\b([^\\n]*)"),
-                                             QRegularExpression::MultilineOption);
-    static const QRegularExpression EXTERN_SLANG(
-        QStringLiteral("\\bextern[ \\t\\r\\n]+slang[ \\t\\r\\n]*\"([^\"\\n]+)\""));
-    static const QRegularExpression QUOTED(QStringLiteral("^\\s*\"([^\"]+)\"\\s*$"));
-    outIncludes.clear();
-    const bool isLusl = IsLuslShaderSource(file);
-    const QString text = QString::fromUtf8(snapshot.Files.value(file));
-    bool isTracked = true;
-    const auto track = [&snapshot, &file, &outIncludes, &isTracked, isLusl](const QString& name) {
-        const QString relative = ResolveSourcePath(file, name);
-        if (relative.isEmpty() == false && snapshot.Files.contains(relative) == true)
-        {
-            outIncludes.append(relative);
-        }
-        else if (isLusl == true && snapshot.Files.contains(name) == true)
-        {
-            outIncludes.append(name);
-        }
-        else
-        {
-            // These headers are generated or supplied by the SDK and cannot depend on project files.
-            const bool isProvidedHeader =
-                isLusl == true &&
-                (name == QStringLiteral("graph_schemas.luslh") || name == QStringLiteral("ray_shader.luslh") ||
-                 name == QStringLiteral("scene_shader.luslh") || name == QStringLiteral("scene_payload.luslh") ||
-                 name == QStringLiteral("math.luslh"));
-            isTracked = isTracked && isProvidedHeader == true;
-        }
-    };
-    QRegularExpressionMatchIterator matches = INCLUDES.globalMatch(text);
-    while (matches.hasNext() == true)
-    {
-        const QRegularExpressionMatch match = QUOTED.match(matches.next().captured(1));
-        track(match.hasMatch() == true ? match.captured(1) : QString());
-    }
-    if (isLusl == true)
-    {
-        matches = EXTERN_SLANG.globalMatch(text);
-        while (matches.hasNext() == true)
-        {
-            track(matches.next().captured(1));
-        }
-    }
-    return isTracked;
 }
 
 /// Whether the source at survivor (bytes, tracked includes) could include or import candidate.
@@ -315,7 +259,7 @@ RenderGraphDocumentStatus PruneShaderPrograms(RenderGraphSnapshot& inoutSnapshot
             {
                 programs.append(manifest.key() + QLatin1Char('#') + identity);
                 releasedSources.append(
-                    ResolveSourcePath(manifest.key(), program.value(QStringLiteral("source")).toString()));
+                    ResolveRenderGraphSourcePath(manifest.key(), program.value(QStringLiteral("source")).toString()));
             }
         }
         if (retained != original)
@@ -344,7 +288,7 @@ RenderGraphDocumentStatus PruneShaderPrograms(RenderGraphSnapshot& inoutSnapshot
          ++file)
     {
         if (IsRenderGraphShaderSource(file.key()) == true &&
-            GetTrackedIncludes(candidate, file.key(), includes[file.key()]) == false)
+            GetRenderGraphShaderIncludes(candidate.Files, file.key(), includes[file.key()]) == false)
         {
             untracked.insert(file.key());
         }
@@ -525,7 +469,7 @@ RenderGraphDocumentStatus RenderGraphDocument::RemoveSubgraphLibrary(const QStri
     candidate.Files.insert(file, EncodeCanonicalJson(graph));
     // Remove the node's library, then libraries that only removed libraries imported. A graph
     // that any remaining graph names stays, and so do the root and loose graphs.
-    const QString library = ResolveSourcePath(file, subgraph.value(QStringLiteral("asset")).toString());
+    const QString library = ResolveRenderGraphSourcePath(file, subgraph.value(QStringLiteral("asset")).toString());
     QStringList libraries{library};
     QStringList graphs;
     QSet<QString> programCandidates;

@@ -718,6 +718,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_model
     src/render_graph_node_transfer.cpp src/render_graph_configuration_interface.cpp
     src/internal/render_graph_light_transport.h src/render_graph_light_transport.cpp
     src/internal/render_graph_shader_creation.h src/render_graph_shader_cleanup.cpp src/render_graph_shader_creation.cpp
+    src/internal/render_graph_shader_includes.h src/render_graph_shader_includes.cpp
     src/render_graph_scene_authoring.cpp src/internal/render_graph_scene_bundle.h src/render_graph_scene_bundle.cpp
     src/render_graph_techniques.cpp
     src/internal/render_graph_pipeline_node.h src/internal/render_graph_upscale_node.h
