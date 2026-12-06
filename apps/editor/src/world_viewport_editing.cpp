@@ -84,8 +84,17 @@ bool WorldWorkspace::eventFilter(QObject* watched, QEvent* event)
     {
         PreviewViewport& viewport =
             &GetRenderPreview() == &Scene_->GetRenderPreview() ? Scene_->GetViewport() : Render_->GetViewport();
-        if (viewport.TrySelectObjectTool(*static_cast<QKeyEvent*>(event)) == true)
+        const QKeyEvent& keyEvent = *static_cast<QKeyEvent*>(event);
+        if (viewport.TrySelectObjectTool(keyEvent) == true)
         {
+            event->accept();
+            return true;
+        }
+        // F frames the selection as in the viewport. The list's type-ahead search would otherwise
+        // select the next entity whose name starts with F (issue 1662).
+        if (keyEvent.key() == Qt::Key_F && keyEvent.modifiers() == Qt::NoModifier)
+        {
+            frameEntity(mSelectedEntities.first());
             event->accept();
             return true;
         }

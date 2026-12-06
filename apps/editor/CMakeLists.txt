@@ -1529,6 +1529,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/tooltip_text_tests.cpp
         tests/preview_generation_tests.cpp
         tests/viewport_navigation_tests.cpp
+        tests/orbit_fly_journey_tests.cpp
         tests/viewport_pacing.cpp
         tests/viewport_pacing_tests.cpp
         tests/viewport_object_overlay_tests.cpp

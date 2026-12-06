@@ -1822,7 +1822,7 @@ Build the native editor using [Enable the rendered authoring surface](#enable-th
    the World workspace. Asset validation runs in an owned worker; the editor
    remains responsive during bounded file reads/decoding. Hold right mouse to look
    and fly with WASD/QE; Alt/Option-left-drag orbits and middle-drag pans. Scroll
-   to dolly, press **F** with the viewport focused to frame the hierarchy selection,
+   to dolly, press **F** with the viewport or the World hierarchy focused to frame the selection,
    or **Home** to frame all visible objects.
 3. Select **Starter Cube** in World. Edit Position/rotation/scale or Renderable
    tint, visibility, mesh and color texture. Valid inspector buffers update the
@@ -2152,7 +2152,7 @@ that preview. Zero-motion input leaves the selected camera unchanged.
 | Alt/Option + left-drag | Orbit around the current focus pivot |
 | Middle-drag or Shift + Alt/Option + left-drag | Pan in the camera plane |
 | Wheel / high-resolution trackpad scroll | Proportional dolly; orthographic views change visible span |
-| F | Frame the selected rendered World entity |
+| F, with the viewport or the World hierarchy focused | Frame the selected rendered World entity |
 | Double-click a rendered entity in the native viewport or its row in the World hierarchy | Move the editor camera to frame that entity |
 | Numpad 7 / 1 / 3 | Orthographic Top / Front / Right view; add Ctrl (Command on macOS) for Bottom / Back / Left |
 | Numpad 5 | Switch between perspective and orthographic projection |
@@ -2193,6 +2193,117 @@ continues to use the current project's extracted World and existing GPU frame
 ownership; pending or failed scene preparation retains the last drawable view.
 
 The control vocabulary is adapted from Epic Games' [Viewport Controls](https://dev.epicgames.com/documentation/en-us/unreal-engine/viewport-controls-in-unreal-engine).
+
+#### Orbit and fly journey qualification
+
+This record qualifies one combined journey with the controls above: inspect a
+closed object, travel through a doorway and inspect a second object. Colin Ware
+and Steven Osborne compared object inspection and interior travel as distinct
+camera tasks in [*Exploration and Virtual Camera Control in Virtual Three
+Dimensional Environments*](https://scholars.unh.edu/ccom/915/) (I3D ’90,
+pp. 175–183). Their apparatus used a six-degree-of-freedom controller; this
+record uses Ludus's mouse, keyboard and trackpad controls.
+
+**Fixture.** Open a writable **live-edit-game** sample and open
+`authoring/navigation-room.world.json`. It uses only the sample's cube mesh and
+flat tints, so it is redistributable with the sample:
+
+| Entity | Purpose |
+| --- | --- |
+| Floor, four walls, **Divider west/east**, **Doorway lintel** | A 12 × 16 m room split at z = 0. The doorway is 2 m wide and 2.5 m high (x −1…1, y 0…2.5). |
+| **Crate** and red **Crate mark** | A closed 1 m box in the outer room at (0, 0.5, 4). The mark is on the face toward the doorway, hidden from the authored camera. |
+| **Plinth** and blue **Plinth mark** | A 0.8 × 1.2 × 0.8 m plinth in the inner room at (2.5, 0.6, −4.5). The mark is on the face away from the doorway. |
+| **Inspection camera** | A perspective authored camera at (0.8, 1.7, 7.4), pitched down 12° and rolled 18°. |
+
+**Journey.** Use **Viewport → Camera and diagnostics → View through** to look
+through **Inspection camera**, with the Properties window hidden. Then:
+
+1. Select **Crate** in the World hierarchy and frame it (**F**). Scroll in once,
+   then orbit until the red mark is in view.
+2. Hold the right button, aim at the doorway, scroll once to raise the fly speed,
+   and fly through with Shift+W.
+3. Select **Plinth**, frame it and orbit until the blue mark is in view.
+4. Fly back through the doorway, stop with Escape, and frame **Crate** again by
+   double-clicking its row.
+
+The editor test *Orbit and fly journey inspects two marked objects through a
+doorway without editing the World* (`[journey]`, in `ludus_editor_tests`)
+replays this journey with Properties hidden, once with mouse input (wheel
+notches) and once with trackpad input (pixel scrolling; Option-drag and a
+secondary click arrive as the same Alt-drag and right button). It replays the
+journey closed-loop, as an author would: it drags until the mark passes a
+visibility test (on the mark's side of its object, inside the frame, with no
+other object on the line of sight) and aims until the doorway centre is within
+1°. It also checks:
+
+- A zero-motion Alt press keeps the authored camera attached. The first orbit
+  drag detaches it about the camera's own focus point, without a jump, and keeps
+  its roll.
+- Framing places the orbit pivot at the object's centre and fits every corner.
+  Dolly and orbit keep that pivot.
+- Losing focus during a right-drag cancels the look; pressing the button again
+  recovers focus and control. Escape stops flight with W still held and keeps
+  the selection. The wheel changes fly speed without dollying while the right
+  button is held.
+- The flight crosses the doorway plane inside the opening and never enters a
+  divider or lintel.
+- The World draft, its undo history and the saved file stay unchanged. Viewing
+  through the authored camera again, and reloading the saved file, give the same
+  authored pose and lens.
+
+Set `LUDUS_EDITOR_NAVIGATION_RECORD` to a folder to write each device's
+measurements (`orbit-fly-mouse.json`, `orbit-fly-trackpad.json`): input events,
+reframes, turnarounds, recovery gestures, unintended mode switches, the doorway
+crossing point, roll and focus distance for each leg.
+
+**Observations (2026-12-06, macOS, synthesized input).**
+
+Mouse and trackpad replays gave the same counts, because both paths reach the
+viewport as the same Qt drag events and differ only in wheel units.
+
+| Leg | Events | Reframes | Turnarounds | Recovery gestures | Unintended mode switches | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| First orbit drag from the authored camera | 5 | 0 | 0 | 0 | 0 | Detached about its 10 m focus; eye moved 0.17 m; roll kept |
+| Inspect **Crate** (F, one scroll, orbit) | 16 | 1 | 0 | 0 | 0 | Mark identified after 110° (11 drags) |
+| Fly into the inner room | 21 | 0 | 2 | 1 (after focus loss) | 0 | Aimed in 10 drags; crossed at (0, 1.25, 0); no wall entered |
+| Inspect **Plinth** (F, orbit) | 13 | 1 | 0 | 0 | 0 | Mark identified after 90° (9 drags) |
+| Fly back, stop with Escape | 16 | 0 | 0 | 0 | 0 | Aimed in 8 drags; crossed at (0, 1.25, 0) |
+| Inspect **Crate** again (double-click row) | 5 | 1 | 0 | 0 | 0 | Mark in view after one 10° drag |
+
+- **Focus defect, fixed.** After clicking an entity's row, keyboard focus stays in
+  the World hierarchy. **F** then ran the list's type-ahead search: with **Crate**
+  selected it selected **Floor** and did not frame anything. Deterministic
+  sequence: open the fixture, click **Crate** in the hierarchy, press **F**. The
+  hierarchy now handles **F** like the viewport, as it already handled the
+  Q/W/E/R tool keys. The journey test fails without this change.
+- **Roll persists.** The authored camera's 18° bank stays through framing, orbit,
+  look and flight, because framing keeps the orientation and look and orbit turn
+  about world up and the camera's own right axis. This follows the documented
+  contract that detaching keeps roll. It makes vertical look slant: aiming at the
+  doorway took two direction reversals that a level camera did not need on the
+  return. No control levels the horizon except the axis views. Whether authors
+  need one is a question for the human trials; it is not changed here.
+- **Hint coverage.** **Navigation help** names orbit, pan, scroll, right-mouse
+  look, WASD/QE flight, flight speed, F and Home. It does not mention Shift to
+  fly faster, Escape, or that navigating detaches a **View through** camera.
+- **Cancellation.** Focus loss during a right-drag stops look until the button is
+  pressed again; that press also returns keyboard focus to the viewport. Escape
+  stops flight with W still held and keeps the selection.
+- **The saved camera is unchanged.** No player app reads World camera entities
+  today: the first-person player starts from its spawn and the World demo
+  computes its own camera. The check therefore reloads the saved file through
+  the native editor's World loader and compares the camera with the one first
+  loaded.
+
+**Change warranted.** The hierarchy **F** fix only. The replay showed no
+recurring failure that would justify an explicit mode or pivot cue.
+
+**Human trials.** The replay does not substitute for authors using physical
+devices. Run the journey above with a wired mouse and with a macOS trackpad, in
+both directions, and record for each run: task completion, turnarounds,
+reframing actions, unintended mode switches, and which controls the author
+found from the **Navigation help** hint. Test an explicit mode or pivot cue only
+if those runs show a recurring failure. These runs have not yet been recorded.
 
 ### Audience tasks and acceptance cases
 
