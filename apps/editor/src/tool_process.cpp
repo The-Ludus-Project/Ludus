@@ -176,6 +176,11 @@ void ToolProcess::SendRequest()
     {
         request.insert(QStringLiteral("github_ci"), Launch_.ShouldAddGitHubCi);
     }
+    if (Launch_.Operation == ToolOperation::ProjectPlatforms ||
+        (Launch_.Operation == ToolOperation::ProjectCreate && Launch_.Platforms.isEmpty() == false))
+    {
+        request.insert(QStringLiteral("platforms"), QJsonArray::fromStringList(Launch_.Platforms));
+    }
     if (Launch_.Operation == ToolOperation::BuildDebug)
     {
         request.insert(QStringLiteral("debugger"), Launch_.DebuggerPath);
@@ -441,7 +446,8 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
     if (type == QStringLiteral("setup_details"))
     {
         event.Text = object.value(QStringLiteral("text")).toString();
-        if ((Launch_.Operation != ToolOperation::ProjectCheck && Launch_.Operation != ToolOperation::ProjectSetup) ||
+        if ((Launch_.Operation != ToolOperation::ProjectCheck && Launch_.Operation != ToolOperation::ProjectSetup &&
+             Launch_.Operation != ToolOperation::ProjectPlatforms) ||
             event.Text.isEmpty() || static_cast<usize>(event.Text.toUtf8().size()) > usize{16} * 1024u ||
             TerminalDelivered_)
         {

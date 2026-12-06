@@ -15,7 +15,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import ludus_tools.cli as cli
@@ -130,6 +130,34 @@ class CliFlow(unittest.TestCase):
         code = self._run("project", "create", str(g), "--name", "G")
         self.assertNotEqual(code, EXIT_OK)
         self.assertFalse(g.exists())
+
+    def test_create_records_chosen_platforms_and_platforms_changes_them(self) -> None:
+        g = self.root / "G"
+        out = self._run_json("project", "create", str(g), "--name", "G", "--engine", "0.1.0",
+                             "--platform", "macos-arm64", "--platform", "linux-x64")
+        self.assertEqual(out["code"], EXIT_OK)
+        self.assertEqual(out["platforms"], ["linux-x64", "macos-arm64"])
+        self.assertEqual(json.loads((g / "ludus.platforms.json").read_text()),
+                         {"version": 1, "platforms": ["linux-x64", "macos-arm64"]})
+        out = self._run_json("project", "platforms", str(g), "--remove", "macos-arm64")
+        self.assertEqual(out["code"], EXIT_OK)
+        self.assertEqual(out["platforms"]["platforms"], ["linux-x64"])
+        self.assertEqual(out["platforms"]["workflow"], "absent")
+        out = self._run_json("project", "platforms", str(g))
+        self.assertEqual((out["platforms"], out["recorded"]), (["linux-x64"], True))
+
+    def test_create_refuses_an_unknown_platform_before_writing(self) -> None:
+        g = self.root / "G"
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            self._run("project", "create", str(g), "--name", "G", "--engine", "0.1.0", "--platform", "web")
+        self.assertFalse(g.exists())
+
+    def test_a_project_without_a_record_shows_its_inferred_platform(self) -> None:
+        g = self.root / "G"
+        self.assertEqual(self._run("project", "create", str(g), "--name", "G", "--engine", "0.1.0"), EXIT_OK)
+        (g / "ludus.platforms.json").unlink()
+        out = self._run_json("project", "platforms", str(g))
+        self.assertEqual((out["platforms"], out["recorded"]), (["linux-x64"], False))
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ from typing import Optional, Sequence, Union
 from . import descriptor, operations, published_sdk, workflow_steps
 from .errors import CONFLICT, INVALID_PROJECT, ToolingError
 from .native import PRESET_FLAVOR
+from .target_platforms import PLATFORMS_RELPATH, order_platforms, read_recorded_platforms, serialize_platforms
 from .templates import TemplateFile
 
 CI_PROVIDERS = ("github",)
@@ -414,14 +415,19 @@ def require_tools_ref(tools_ref: Optional[str]) -> str:
     return tools_ref
 
 
-def validate_creation_ci(destination: Path, provider: Optional[str], tools_ref: Optional[str]) -> None:
-    """Check New Project CI options before any engine preparation or staging."""
+def validate_creation_ci(destination: Path, provider: Optional[str], tools_ref: Optional[str],
+                         platforms: Optional[Sequence[str]] = None) -> None:
+    """Check New Project platform and CI options before any engine preparation or staging."""
+    if platforms:
+        order_platforms(platforms)
     if provider is None:
         if tools_ref is not None:
             raise ToolingError(INVALID_PROJECT, "--tools-ref requires --ci")
         return
     if provider not in CI_PROVIDERS:
         raise ToolingError(INVALID_PROJECT, f"unsupported CI provider {provider!r}")
+    if platforms:
+        select_platforms(platforms)
     require_tools_ref(tools_ref)
     require_workflow_root(destination)
 
@@ -481,7 +487,10 @@ def setup_ci(project: Path, *, provider: str = "github", platform: Union[str, Se
     """Add the CI workflow to an existing version-2 CMake project; return the new or replaced files.
 
     ``platform`` names one native platform or several; each gets its own build
-    job. Without it, the project's preset selects one platform.
+    job and becomes the project's recorded target platforms (``ludus.platforms.json``
+    is then listed among the returned files). Without it, the recorded
+    platforms are used, or, for a project that records none, the platform of
+    the project's preset.
 
     Never overwrites edited files: an existing workflow fails with ``Conflict``.
     With ``refresh``, a workflow that is still unmodified generator output
@@ -501,7 +510,15 @@ def setup_ci(project: Path, *, provider: str = "github", platform: Union[str, Se
     if model.source_dir != ".":
         raise ToolingError(INVALID_PROJECT, "CI setup currently requires source_dir '.'")
     require_workflow_root(root)
-    files = ci_files(platform or platform_for_preset(model.preset), tools_ref, preset=model.preset)
+    if isinstance(platform, str):
+        platform = (platform,)
+    recorded = read_recorded_platforms(root)
+    # Explicit platforms become the project's recorded targets, so CI and ludus.platforms.json agree.
+    platforms_text: Optional[bytes] = None
+    if platform and order_platforms(platform) != recorded:
+        select_platforms(platform)
+        platforms_text = serialize_platforms(platform).encode("utf-8")
+    files = ci_files(platform or recorded or platform_for_preset(model.preset), tools_ref, preset=model.preset)
     if workflow_steps.has_tools_revision(root, tools_ref) is True:
         files = [file for file in files if file.relpath != workflow_steps.TOOLS_REVISION_RELPATH]
     generated: list[Path] = []
@@ -535,8 +552,13 @@ def setup_ci(project: Path, *, provider: str = "github", platform: Union[str, Se
             if replaced is not None:
                 os.replace(stage / WORKFLOW_RELPATH, replaced)
                 generated.append(replaced)
+            if platforms_text is not None:
+                staged = stage / PLATFORMS_RELPATH
+                staged.write_bytes(platforms_text)
+                os.replace(staged, root / PLATFORMS_RELPATH)
         except OSError:
             for path in generated:
                 path.unlink(missing_ok=True)
             raise
-    return [path.relative_to(root).as_posix() for path in generated]
+    changed = [path.relative_to(root).as_posix() for path in generated]
+    return changed + ([PLATFORMS_RELPATH] if platforms_text is not None else [])

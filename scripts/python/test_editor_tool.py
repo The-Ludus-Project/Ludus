@@ -1256,6 +1256,75 @@ class GitHubCiRequestTests(unittest.TestCase):
                 editor_tool._validate_request(message)
 
 
+class PlatformRequestTests(unittest.TestCase):
+    """project_create may carry target platforms; project_platforms must."""
+
+    def base(self, operation: str = "project_create") -> dict:
+        message = {"protocol": 1, "job": "0123456789abcdef", "operation": operation, "project": "/tmp/new-game",
+                   "expected_sha256": ""}
+        if operation in ("project_create", "project_setup"):
+            message.update({"sdk": "", "web_sdk": "", "name": "game", "prepare_engine": False})
+        return message
+
+    def test_accepts_distinct_known_platforms(self) -> None:
+        editor_tool._validate_request({**self.base(), "platforms": ["macos-arm64", "linux-x64"]})
+        editor_tool._validate_request({**self.base("project_platforms"), "platforms": ["macos-x64"]})
+        editor_tool._validate_request(self.base())
+
+    def test_rejects_malformed_missing_or_misplaced_platforms(self) -> None:
+        for message in ({**self.base(), "platforms": []}, {**self.base(), "platforms": ["web"]},
+                        {**self.base(), "platforms": "linux-x64"},
+                        {**self.base(), "platforms": ["linux-x64", "linux-x64"]},
+                        self.base("project_platforms"),
+                        {**self.base("project_setup"), "platforms": ["linux-x64"]}):
+            with self.subTest(message=message), self.assertRaises(editor_tool.ProtocolError):
+                editor_tool._validate_request(message)
+
+
+class ProjectPlatformsOperationTests(unittest.TestCase):
+    """The Editor's Change Platforms job shares ludus project platforms and reports its summary."""
+
+    def run_change(self, project: Path, platforms: list[str], digest: str) -> list[dict]:
+        context = editor_tool.ToolContext(tooling_root=Path(self.temp.name), engine=Mock(), cmake_targets=Mock())
+        client = ProtocolClient(context)
+        client.send({"protocol": 1, "job": "0000000000000001", "operation": "project_platforms",
+                     "project": str(project / "ludus.project.json"), "expected_sha256": digest,
+                     "platforms": platforms})
+        return client.events()
+
+    def setUp(self) -> None:
+        from ludus_tools import create
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.project = Path(self.temp.name) / "game"
+        create.create_project(self.project, name="game", template_id="minimal", engine_version="0.1.0",
+                              preset="linux-clang-development", ci="github", tools_ref="a" * 40)
+
+    def digest(self) -> str:
+        import hashlib
+        return hashlib.sha256((self.project / "ludus.project.json").read_bytes()).hexdigest()
+
+    def test_records_platforms_regenerates_ci_and_sends_details(self) -> None:
+        events = self.run_change(self.project, ["linux-x64", "macos-arm64"], self.digest())
+        result = next(event for event in events if event["type"] == "result")
+        self.assertEqual((result["outcome"], result["code"]), ("success", "Ok"))
+        self.assertEqual(result["message"], "Target platforms: linux-x64, macos-arm64")
+        details = next(event for event in events if event["type"] == "setup_details")["text"]
+        self.assertIn("Updated .github/workflows/ci.yml", details)
+        self.assertIn("build-and-test-macos-arm64:", (self.project / ".github/workflows/ci.yml").read_text())
+
+    def test_a_stale_digest_or_unavailable_platform_is_refused(self) -> None:
+        before = (self.project / "ludus.project.json").read_bytes()
+        for platforms, digest, text in ((["macos-arm64"], "0" * 64, "does not match"),
+                                        (["linux-x64", "macos-x64"], self.digest(), "Intel macOS bottles")):
+            with self.subTest(platforms=platforms):
+                result = next(event for event in self.run_change(self.project, platforms, digest)
+                              if event["type"] == "result")
+                self.assertEqual(result["outcome"], "failed")
+                self.assertIn(text, result["message"])
+        self.assertEqual((self.project / "ludus.project.json").read_bytes(), before)
+
+
 class RuntimeReadyTests(unittest.TestCase):
     """The built-in player's first-frame line becomes one runtime_ready control event."""
 

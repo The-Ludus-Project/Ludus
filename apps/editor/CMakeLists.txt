@@ -1010,6 +1010,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/timing_panel.cpp
     src/project_setup_dialog.cpp
     src/project_creation_dialog.cpp
+    src/internal/target_platforms.h
+    src/target_platforms.cpp
     src/internal/play_start.h
     src/play_start.cpp
     src/internal/play_setup_dialog.h
