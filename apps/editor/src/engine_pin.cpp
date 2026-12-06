@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSysInfo>
 
 namespace ludus::editor
 {
@@ -26,6 +27,37 @@ QString GetEditorInstallRelativePath()
 {
     return QStringLiteral("out/install");
 }
+// Mirror ludus_tools.sdkstore: published entries live in `<store>/sdks/<slug>`.
+QString GetStoreEntriesRelativePath()
+{
+    return QStringLiteral("sdks");
+}
+
+// Mirrors ludus_tools.sdkstore.STAGING_SUFFIX, CORRUPT_MARKER and ORIGIN_FILE.
+QString GetStagingSuffix()
+{
+    return QStringLiteral(".staging");
+}
+
+QString GetCorruptMarker()
+{
+    return QStringLiteral(".ludus-corrupt");
+}
+
+QString GetOriginFileName()
+{
+    return QStringLiteral(".ludus-origin.json");
+}
+
+// An archive install has no origin record; ludus_tools reports it as `release`.
+QString GetReleaseOrigin()
+{
+    return QStringLiteral("release");
+}
+
+// Store slugs end in `-<first 16 digest digits>`.
+constexpr qsizetype STORE_DIGEST_SUFFIX_LENGTH = 16;
+
 // Revisions are shown abbreviated like `git log --oneline`.
 constexpr qsizetype SHORT_REVISION_LENGTH = 7;
 
@@ -36,9 +68,9 @@ bool IsBuildFolder(const QDir& folder)
            folder.exists(QStringLiteral("CMakeFiles")) || folder.exists(QStringLiteral("cmake/LudusSdkManifest.json"));
 }
 
-std::optional<QJsonObject> ReadManifest(const QDir& folder)
+std::optional<QJsonObject> ReadBoundedJsonObject(const QString& path)
 {
-    QFile file(folder.filePath(GetManifestRelativePath()));
+    QFile file(path);
     if (file.open(QIODevice::ReadOnly) == false || file.size() > MAX_MANIFEST_BYTES)
     {
         return std::nullopt;
@@ -49,6 +81,21 @@ std::optional<QJsonObject> ReadManifest(const QDir& folder)
         return std::nullopt;
     }
     return document.object();
+}
+
+std::optional<QJsonObject> ReadManifest(const QDir& folder)
+{
+    return ReadBoundedJsonObject(folder.filePath(GetManifestRelativePath()));
+}
+
+bool IsAcceptedValue(const QString& required, const QString& actual)
+{
+    return required.isEmpty() == true || required == actual;
+}
+
+QString AbbreviateRevision(const QString& revision)
+{
+    return revision.isEmpty() == true ? QStringLiteral("unknown") : revision.left(SHORT_REVISION_LENGTH);
 }
 } // namespace
 
@@ -140,10 +187,8 @@ EngineInstallCheck CheckEngineInstallFolder(const QString& folder, const QString
         return check;
     }
     check.IsInstall = true;
-    check.Message =
-        QStringLiteral("Installed Ludus engine · %1 · revision %2")
-            .arg(check.Flavor,
-                 check.Revision.isEmpty() ? QStringLiteral("unknown") : check.Revision.left(SHORT_REVISION_LENGTH));
+    check.Message = QStringLiteral("Installed Ludus engine · %1 · revision %2")
+                        .arg(check.Flavor, AbbreviateRevision(check.Revision));
     return check;
 }
 
@@ -165,5 +210,110 @@ QStringList DiscoverEngineInstalls(const QString& toolingRoot, const QString& ex
         }
     }
     return installs;
+}
+
+QString GetDefaultSdkStoreRoot()
+{
+    const QString overrideRoot = qEnvironmentVariable("LUDUS_SDK_STORE");
+    if (overrideRoot.isEmpty() == false)
+    {
+        return overrideRoot;
+    }
+    const QString dataHome = qEnvironmentVariable("XDG_DATA_HOME");
+    if (dataHome.isEmpty() == false)
+    {
+        return QDir(dataHome).filePath(QStringLiteral("ludus"));
+    }
+#if defined(Q_OS_MACOS)
+    return QDir::home().filePath(QStringLiteral("Library/Application Support/Ludus"));
+#else
+    return QDir::home().filePath(QStringLiteral(".local/share/ludus"));
+#endif
+}
+
+QString GetTargetTripleForProfile(const QString& profile)
+{
+    if (profile.startsWith(QStringLiteral("linux-")) == true)
+    {
+        return QStringLiteral("x86_64-linux-gnu");
+    }
+    if (profile.startsWith(QStringLiteral("windows-msvc-")) == true)
+    {
+        return QStringLiteral("x86_64-pc-windows-msvc");
+    }
+    if (profile.startsWith(QStringLiteral("macos-")) == true)
+    {
+        const QString architecture = QSysInfo::currentCpuArchitecture();
+        if (architecture == QStringLiteral("arm64"))
+        {
+            return QStringLiteral("arm64-apple-darwin");
+        }
+        if (architecture == QStringLiteral("x86_64"))
+        {
+            return QStringLiteral("x86_64-apple-darwin");
+        }
+    }
+    return {};
+}
+
+QList<StoreEngineInstall> DiscoverStoreEngineInstalls(const QString& storeRoot,
+                                                      const EngineInstallRequirement& requirement)
+{
+    QList<StoreEngineInstall> installs;
+    if (storeRoot.isEmpty() == true)
+    {
+        return installs;
+    }
+    const QDir entries(QDir(storeRoot).filePath(GetStoreEntriesRelativePath()));
+    const QStringList names = entries.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString& name : names)
+    {
+        const QDir entry(entries.absoluteFilePath(name));
+        if (name.endsWith(GetStagingSuffix()) == true || entry.exists(GetCorruptMarker()) == true)
+        {
+            continue;
+        }
+        const std::optional<QJsonObject> manifest = ReadManifest(entry);
+        if (manifest.has_value() == false ||
+            manifest->value(QStringLiteral("name")).toString() != QStringLiteral("Ludus") ||
+            IsAcceptedValue(requirement.Flavor, manifest->value(QStringLiteral("build_flavor")).toString()) == false ||
+            IsAcceptedValue(requirement.EngineVersion, manifest->value(QStringLiteral("version")).toString()) ==
+                false ||
+            IsAcceptedValue(requirement.TargetTriple, manifest->value(QStringLiteral("target_triple")).toString()) ==
+                false)
+        {
+            continue;
+        }
+        const std::optional<QJsonObject> origin = ReadBoundedJsonObject(entry.filePath(GetOriginFileName()));
+        const QString kind = origin.has_value() == true ? origin->value(QStringLiteral("kind")).toString() : QString();
+        installs.append(
+        {
+            .Folder = entry.absolutePath(),
+            .Revision = manifest->value(QStringLiteral("source_revision")).toString(),
+            .Origin = kind.isEmpty() == true ? GetReleaseOrigin() : kind,
+        });
+    }
+    return installs;
+}
+
+QString DescribeStoreEngineInstall(const StoreEngineInstall& install)
+{
+    QString origin = install.Origin;
+    if (origin == QStringLiteral("tooling-checkout"))
+    {
+        origin = QStringLiteral("prepared by an editor");
+    }
+    else if (origin == QStringLiteral("selected-install"))
+    {
+        origin = QStringLiteral("copied from a chosen install");
+    }
+    else if (origin == GetReleaseOrigin())
+    {
+        origin = QStringLiteral("release SDK");
+    }
+    return QStringLiteral("Shared SDK store · %1 · revision %2 · %3")
+        .arg(origin,
+             AbbreviateRevision(install.Revision),
+             QFileInfo(install.Folder).fileName().right(STORE_DIGEST_SUFFIX_LENGTH));
 }
 } // namespace ludus::editor
