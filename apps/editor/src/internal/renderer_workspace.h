@@ -604,6 +604,10 @@ private:
     void showDocument(const RenderGraphDocument& document);
     [[nodiscard]] QByteArray getBuildIdentity(RenderGraphSource source = RenderGraphSource::Draft) const;
     void scheduleLiveBuild(bool hasDebouncedSource = false);
+    /// Build the current draft for Live Preview after shader typing paused (code editor M7), unless
+    /// the same bytes were already submitted.
+    void buildLiveDraft();
+    [[nodiscard]] bool hasUnsavedShaderDraft() const;
     void refreshWatchedSources();
     void enableSceneMaterials();
     void makeSceneCompute();

@@ -348,6 +348,27 @@ Save refuses to write over an undecided change and shows the bar instead. If the
 file was deleted, the buffer stays open and Save writes it back. The browser
 editor has no file watcher, so it checks only on tab and window activation.
 
+### Live Preview of shader drafts
+
+With **Live Preview** on (the **Live Preview** toolbar toggle or Ctrl+Shift+F7),
+the Render Preview follows your unsaved shader text:
+
+1. Edit a package shader in its code tab or the Renderer source view.
+2. Stop typing. After 500 ms the editor builds the current draft through the
+   same render-graph build as **Build & Preview**. The status reads **Running
+   render-graph build on draft revision N** with the revision being built.
+3. The preview changes only when that build is Ready. Until then, and when the
+   build fails, the last drawable image stays. A failure lists its diagnostic in
+   the Error List at the draft line; fix the line and pause again.
+
+Undo and Redo of shader text rebuild in the same way. Keystrokes during a build
+wait for it to end, then the newest draft builds once. The draft build never
+writes your shader files or the package; **Save** still publishes them, and saving
+bytes that a draft build already covered starts no second build. Unsaved graph
+edits on the canvas or in the inspector do not start a build by themselves; a
+draft build includes them. With Live Preview off, only **Build & Preview** and
+**Save** build.
+
 ## Crash recovery
 
 Unsaved code buffers are journaled for crash recovery. The journal lives in this
@@ -422,9 +443,9 @@ draft and clears history, so Undo never reaches a different script's text.
 The language services above cover shaders. These are not available yet:
 
 - Luau scripts (M5) and C/C++ (M6) language servers;
-- Ludus project symbols in completion, Live Preview, the target code view,
-  color swatches and asset references (the rest of M7; Used By and the status
-  bar's shader context picker are available);
+- Ludus project symbols in completion, the target code view, color swatches
+  and asset references (the rest of M7; Used By, the status bar's shader context
+  picker and Live Preview of shader drafts are available);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

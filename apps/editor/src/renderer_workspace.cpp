@@ -39,6 +39,7 @@
 #include "internal/render_graph_shader_creation.h"
 #include "internal/render_graph_shader_edits.h"
 #include "internal/render_graph_shader_interface.h"
+#include "internal/render_graph_shader_language.h"
 #include "internal/render_graph_template_registry.h"
 #include "internal/render_graph_upscale_node.h"
 #include "internal/renderer_workspace.h"
@@ -1319,6 +1320,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     connect(&mLiveBuild, &RenderGraphLiveBuild::BuildRequested, this, [this]() {
         static_cast<void>(buildAndPreview(RenderGraphSource::Saved));
     });
+    connect(&mLiveBuild, &RenderGraphLiveBuild::DraftBuildRequested, this, &RendererWorkspace::buildLiveDraft);
     connect(mTree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current, QTreeWidgetItem*) {
         if (current != nullptr)
         {
@@ -2444,6 +2446,11 @@ void RendererWorkspace::restoreSourceHistory(bool shouldFocusSource)
         mSourceFile->setCurrentText(state.File);
     }
     documentEdited(RenderGraphDocumentStatus::Ok);
+    if (IsRenderGraphShaderSource(state.File) == true)
+    {
+        // Undo and Redo of shader text update Live Preview like typing does.
+        mLiveBuild.ScheduleDraft();
+    }
     if (state.File.isEmpty() == false && mShaderCodeArea.isNull() == false)
     {
         if (shouldFocusSource == true)
@@ -2569,6 +2576,7 @@ bool RendererWorkspace::buildAndPreview(RenderGraphSource source)
         // Explicit draft previews also acknowledge the saved version, so the automatic
         // lane does not immediately replace them with an older saved build.
         mLiveBuild.MarkRequested(getBuildIdentity(RenderGraphSource::Saved));
+        mLiveBuild.MarkDraftRequested(getBuildIdentity(RenderGraphSource::Draft));
         return PreviewRuntime(source);
     }
     if (startBuild(true, source) == false)
@@ -2580,6 +2588,11 @@ bool RendererWorkspace::buildAndPreview(RenderGraphSource source)
         return false;
     }
     mLiveBuild.MarkRequested(getBuildIdentity(RenderGraphSource::Saved));
+    if (source == RenderGraphSource::Draft)
+    {
+        // The draft lane skips these bytes until the next edit.
+        mLiveBuild.MarkDraftRequested(getBuildIdentity(RenderGraphSource::Draft));
+    }
     return true;
 }
 
@@ -2865,15 +2878,52 @@ void RendererWorkspace::sourceTextEdited(const QString& file)
     if (IsRenderGraphShaderSource(file) == true)
     {
         queueGraphEditTrace(RenderGraphSource::Draft);
+        // Live Preview builds the draft once typing pauses (code editor M7).
+        mLiveBuild.ScheduleDraft();
     }
     mSourceController->Synchronize();
     refreshShaderCodeTabs();
     // History is immediate. Expensive tree/interface/watch refresh stays coalesced.
     mSourceEditDebounce.start();
-    SetSourceStatus(
-        *mSourceStatus,
-        QStringLiteral("Draft r%1 · Unsaved · Save publishes files. Preview retained.").arg(mDocument.GetRevision()));
+    SetSourceStatus(*mSourceStatus,
+                    (mIsLivePreviewEnabled == true && IsRenderGraphShaderSource(file) == true
+                         ? QStringLiteral("Draft r%1 · Unsaved · Live Preview builds it when you pause. Preview "
+                                          "retained until the build is Ready.")
+                         : QStringLiteral("Draft r%1 · Unsaved · Save publishes files. Preview retained."))
+                        .arg(mDocument.GetRevision()));
     Q_EMIT CommandsChanged();
+}
+
+void RendererWorkspace::buildLiveDraft()
+{
+    if (mIsLivePreviewEnabled == false || mDocument.IsLoaded() == false || mIsRendering == true)
+    {
+        return;
+    }
+    if (IsJobActive() == true)
+    {
+        // Graph creation is not a build; wait for it as for a build.
+        mLiveBuild.ScheduleDraft();
+        return;
+    }
+    // A Build & Preview or a saved build of the same bytes already covers this draft.
+    if (mLiveBuild.IsRequested(getBuildIdentity(RenderGraphSource::Draft)) == true)
+    {
+        return;
+    }
+    static_cast<void>(buildAndPreview(RenderGraphSource::Draft));
+}
+
+bool RendererWorkspace::hasUnsavedShaderDraft() const
+{
+    for (const QString& file : mDocument.GetFiles())
+    {
+        if (IsRenderGraphShaderSource(file) == true && mDocument.GetDraft(file) != mDocument.GetSaved(file))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void RendererWorkspace::applySourceEdit()
@@ -3443,6 +3493,11 @@ void RendererWorkspace::SetLivePreview(bool isEnabled)
     if (isEnabled == true)
     {
         scheduleLiveBuild();
+        // Turning Live Preview on shows the shader drafts being edited, not only their saved files.
+        if (hasUnsavedShaderDraft() == true)
+        {
+            mLiveBuild.ScheduleDraft();
+        }
     }
     renderSourceStatus();
     Q_EMIT LivePreviewChanged(isEnabled);
@@ -4714,8 +4769,9 @@ void RendererWorkspace::renderSourceStatus()
     }
     else
     {
-        state += mIsLivePreviewEnabled == true ? QStringLiteral(" Live Preview builds saved sources.")
-                                               : QStringLiteral(" Live Preview off · use Build & Preview.");
+        state += mIsLivePreviewEnabled == true
+                     ? QStringLiteral(" Live Preview builds saved sources and paused shader drafts.")
+                     : QStringLiteral(" Live Preview off · use Build & Preview.");
     }
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (mPreviewOrNull != nullptr)

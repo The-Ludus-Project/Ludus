@@ -7148,8 +7148,11 @@ the editor uses it for any project that has no graph of its own.
    **Apply Pipeline** step. Finish a field with Enter, Tab or focus loss; dropdowns,
    checkboxes and row additions/removals update the draft immediately. **Save** (Ctrl+S or
    Command-S) finishes the active inspector field, writes the draft, then schedules a
-   background preview update when **Live Preview** is enabled. Unsaved edits, Undo and Redo
-   do not compile shaders. Layout-only saves do not rebuild. Several saves during a build
+   background preview update when **Live Preview** is enabled. Unsaved graph edits do not
+   compile shaders. Unsaved shader text, including its Undo and Redo, builds the draft once
+   typing pauses for 500 ms; see
+   [Live Preview of shader drafts](code-editor.md#live-preview-of-shader-drafts). Layout-only
+   saves do not rebuild. Several saves during a build
    coalesce into the newest saved version; later unsaved edits stay out of that snapshot.
    Saved external shader edits are watched too, including editors that replace files on save.
    Validation or compilation failure keeps the last working World preview and reports the
@@ -7161,7 +7164,7 @@ the editor uses it for any project that has no graph of its own.
    an ordinary helper, avoiding nested entry-point lowering in the native shader compiler.
    No worker socket or shader paths need to be entered when the project's SDK is configured.
    **Build & Preview** explicitly builds the current draft without saving; **Live Preview**
-   pauses/resumes automatic builds of saved sources. Changing the preview configuration
+   pauses/resumes automatic builds of saved sources and paused shader drafts. Changing the preview configuration
    selects that configuration of the saved sources.
 
 **File → New Render Graph... → Raster** copies the engine default graph and its
@@ -10016,8 +10019,8 @@ with their shortcuts, and the context menu offers the same editing commands.
 
 The status beside the source separates the current draft revision and unsaved
 changes from compilation and the generation actually presented in the viewport.
-**Save** publishes files. **Live Preview** builds saved sources; when it is off,
-use **Build & Preview** explicitly. A successful compile alone does not mean its
+**Save** publishes files. **Live Preview** builds saved sources, and the draft once
+shader typing pauses; when it is off, use **Build & Preview** explicitly. A successful compile alone does not mean its
 frame is presented. Verified presented sources show their captured document
 revision and whether their renderer inputs match the current draft (layout-only
 changes are excluded from that comparison). Pending or failed work keeps
@@ -11312,8 +11315,8 @@ CLI backend, which owns legality and reports the same codes as
    the last cooked file when needed.
 
 Each accepted build reads the cooked file and stages it in a `RenderGraphActivation`
-beside the generation already shown. Live Preview rebuilds saved graph/shader sources
-only; unsaved changes remain in the draft. A result for an older saved version never
+beside the generation already shown. Live Preview rebuilds saved graph/shader sources,
+and the draft once shader typing pauses; unsaved graph edits alone build nothing. A result for an older saved version never
 replaces the current request. Validation, compilation and activation failures preserve
 the last drawable view; successful replacements publish only after readiness.
 If the World preview's graphics session has failed, **Build & Preview** and a
@@ -12313,7 +12316,7 @@ For an advanced shared-worker setup, optionally set **Native shader worker** in
 builds/cooks an immutable draft and previews a
 successful result only if its project/request and semantic source/configuration
 identity still match. Native World rendering enables **Live Preview** automatically for
-background builds after graph/shader saves;
+background builds after graph/shader saves and paused shader typing;
 layout-only moves do not schedule a build. Saving is independent. **Cancel Render
 Graph Job** disables live building; failures retain the last drawable preview. The existing preview's
 static-material/profile restrictions still apply.

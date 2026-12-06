@@ -42,6 +42,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextCursor>
 #include <QTimer>
 
 using namespace ludus::editor;
@@ -527,6 +528,122 @@ print(json.dumps({'schema': 1, 'captured': captured}))
     CHECK(workspace.GetStatusText().contains(QStringLiteral("Preview unchanged")) == true);
     QTest::qWait(SETTLE_MILLISECONDS);
     CHECK(finished.count() == 4);
+}
+
+TEST_CASE("Live Preview builds a paused shader draft and keeps the saved source", "[editor][render-graph][live-draft]")
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 10000;
+    // Longer than the draft idle delay plus a fake build.
+    constexpr int32 SETTLE_MILLISECONDS = 900;
+    QTemporaryDir project;
+    QTemporaryDir tooling;
+    const QString package = MakePackage(project);
+    const QString shader = QStringLiteral("color.slang");
+    const auto write = [](const QString& path, const QByteArray& bytes) {
+        REQUIRE(QDir().mkpath(QFileInfo(path).absolutePath()) == true);
+        QFile file(path);
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(bytes) == bytes.size());
+    };
+    const auto readSaved = [&package, &shader]() {
+        QFile file(QDir(package).filePath(shader));
+        REQUIRE(file.open(QIODevice::ReadOnly) == true);
+        return file.readAll();
+    };
+    write(QDir(package).filePath(shader), QByteArrayLiteral("original"));
+    write(QDir(package).filePath(QStringLiteral("main.lushader.json")), QByteArrayLiteral("{}"));
+    const QString pythonPackage = QDir(tooling.path()).filePath(QStringLiteral("scripts/python/ludus_tools"));
+    write(QDir(pythonPackage).filePath(QStringLiteral("render_graph.py")), {});
+    write(QDir(pythonPackage).filePath(QStringLiteral("__main__.py")), QByteArrayLiteral(R"PY(
+import json
+from pathlib import Path
+import sys
+root = Path(sys.argv[sys.argv.index('--root') + 1])
+captured = (root / 'color.slang').read_text()
+if captured == 'broken':
+    print(json.dumps({'schema': 1, 'error': {'code': 'CompileFailed', 'message': 'bad shader'}}))
+    sys.exit(1)
+print(json.dumps({'schema': 1, 'captured': captured}))
+)PY"));
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, tooling.path()});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    workspace.SetBuildTools(QStringLiteral("helper"), QStringLiteral("compiler"));
+    QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
+    const auto waitFor = [&](const auto& isReady) {
+        QElapsedTimer clock;
+        clock.start();
+        while (isReady() == false && clock.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+        }
+        return isReady();
+    };
+    QComboBox* sourceFileOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphSourceFile"));
+    QPlainTextEdit* sourceOrNull = workspace.findChild<QPlainTextEdit*>(QStringLiteral("renderGraphSource"));
+    REQUIRE(sourceFileOrNull != nullptr);
+    REQUIRE(sourceOrNull != nullptr);
+    sourceFileOrNull->setCurrentText(shader);
+    const auto type = [sourceOrNull](const QString& text) {
+        QTextCursor cursor(sourceOrNull->document());
+        cursor.select(QTextCursor::Document);
+        cursor.insertText(text);
+    };
+    RenderGraphDocument& document = workspace.GetDocument();
+
+    // Off: an unsaved shader edit never builds by itself.
+    workspace.SetLivePreview(false);
+    type(QStringLiteral("offline"));
+    REQUIRE(document.GetDraft(shader) == QByteArrayLiteral("offline"));
+    QTest::qWait(SETTLE_MILLISECONDS);
+    CHECK(finished.count() == 0);
+    CHECK(workspace.IsJobActive() == false);
+
+    // On: the unsaved draft builds once, and only after typing pauses.
+    workspace.SetLivePreview(true);
+    REQUIRE(waitFor([&]() { return finished.count() == 1 && workspace.IsJobActive() == false; }) == true);
+    CHECK(workspace.GetLastResult().Request.Source == RenderGraphSource::Draft);
+    CHECK(workspace.GetLastResult().Payload.value(QStringLiteral("captured")).toString() == QStringLiteral("offline"));
+    type(QStringLiteral("first draft"));
+    CHECK(workspace.IsJobActive() == false);
+    type(QStringLiteral("second draft"));
+    REQUIRE(waitFor([&]() { return finished.count() == 2 && workspace.IsJobActive() == false; }) == true);
+    CHECK(workspace.GetLastResult().IsSuccessful == true);
+    CHECK(workspace.GetLastResult().Request.Source == RenderGraphSource::Draft);
+    CHECK(workspace.GetLastResult().Request.Revision == document.GetRevision());
+    CHECK(workspace.GetLastResult().Payload.value(QStringLiteral("captured")).toString() ==
+          QStringLiteral("second draft"));
+    QTest::qWait(SETTLE_MILLISECONDS);
+    CHECK(finished.count() == 2);
+
+    // Failure: the draft's error is reported and the previous preview stays.
+    type(QStringLiteral("broken"));
+    REQUIRE(waitFor([&]() { return finished.count() == 3 && workspace.IsJobActive() == false; }) == true);
+    CHECK(workspace.GetLastResult().IsSuccessful == false);
+    CHECK(workspace.GetRenderProblem().contains(QStringLiteral("bad shader")) == true);
+    CHECK(workspace.GetStatusText().contains(QStringLiteral("Preview unchanged")) == true);
+
+    // Repair: the next paused draft builds and clears the failure.
+    type(QStringLiteral("repaired"));
+    REQUIRE(waitFor([&]() { return finished.count() == 4 && workspace.IsJobActive() == false; }) == true);
+    CHECK(workspace.GetLastResult().IsSuccessful == true);
+    CHECK(workspace.GetLastResult().Payload.value(QStringLiteral("captured")).toString() == QStringLiteral("repaired"));
+    CHECK(workspace.GetRenderProblem().contains(QStringLiteral("bad shader")) == false);
+
+    // Undo of shader text updates the preview like typing.
+    workspace.Undo();
+    REQUIRE(document.GetDraft(shader) == QByteArrayLiteral("broken"));
+    REQUIRE(waitFor([&]() { return finished.count() == 5 && workspace.IsJobActive() == false; }) == true);
+    CHECK(workspace.GetLastResult().IsSuccessful == false);
+
+    // Saving bytes a draft build already covered builds nothing more.
+    workspace.Redo();
+    REQUIRE(waitFor([&]() { return finished.count() == 6 && workspace.IsJobActive() == false; }) == true);
+    CHECK(readSaved() == QByteArrayLiteral("original"));
+    REQUIRE(workspace.Save() == true);
+    CHECK(readSaved() == QByteArrayLiteral("repaired"));
+    QTest::qWait(SETTLE_MILLISECONDS);
+    CHECK(finished.count() == 6);
 }
 
 TEST_CASE("canvas replaces an occupied input atomically and preserves rejected connections",

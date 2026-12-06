@@ -5,14 +5,17 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTest>
 
 using namespace ludus::editor;
+using ludus::foundation::int32;
 namespace
 {
 const QString ROOT_GRAPH = QStringLiteral("main.lurender.json");
@@ -106,6 +109,86 @@ TEST_CASE("Live shader build reset discards work from the previous document", "[
     CHECK(requested.wait(600) == false);
     live.Schedule(QByteArrayLiteral("new document"));
     REQUIRE(requested.wait(1000) == true);
+}
+
+TEST_CASE("Live Preview requests a shader draft once typing has paused", "[editor][shader][live-draft]")
+{
+    // Qt may fire a coarse timer up to 5% early.
+    constexpr int32 EARLIEST_IDLE_MILLISECONDS = 450;
+    constexpr int32 TYPING_GAP_MILLISECONDS = 300;
+    constexpr int32 WAIT_MILLISECONDS = 2000;
+    RenderGraphLiveBuild live;
+    QSignalSpy drafts(&live, &RenderGraphLiveBuild::DraftBuildRequested);
+    QSignalSpy saved(&live, &RenderGraphLiveBuild::BuildRequested);
+    CHECK(RenderGraphLiveBuild::GetDraftIdleMilliseconds() == 500);
+    // Off: typing never builds.
+    live.ScheduleDraft();
+    CHECK(drafts.wait(WAIT_MILLISECONDS / 2) == false);
+    live.SetEnabled(true);
+    live.ScheduleDraft();
+    QTest::qWait(TYPING_GAP_MILLISECONDS);
+    // Another keystroke restarts the delay.
+    live.ScheduleDraft();
+    QElapsedTimer clock;
+    clock.start();
+    REQUIRE(drafts.wait(WAIT_MILLISECONDS) == true);
+    CHECK(clock.elapsed() >= EARLIEST_IDLE_MILLISECONDS);
+    CHECK(drafts.count() == 1);
+    CHECK(saved.count() == 0);
+}
+
+TEST_CASE("A shader draft due during a build is requested when the build ends", "[editor][shader][live-draft]")
+{
+    constexpr int32 WAIT_MILLISECONDS = 1000;
+    RenderGraphLiveBuild live;
+    QSignalSpy drafts(&live, &RenderGraphLiveBuild::DraftBuildRequested);
+    live.SetEnabled(true);
+    live.SetBusy(true);
+    live.ScheduleDraft();
+    CHECK(drafts.wait(WAIT_MILLISECONDS) == false);
+    live.SetBusy(false);
+    QCoreApplication::processEvents();
+    CHECK(drafts.count() == 1);
+    // Turning Live Preview off drops a draft that was waiting.
+    live.SetBusy(true);
+    live.ScheduleDraft();
+    CHECK(drafts.wait(WAIT_MILLISECONDS) == false);
+    live.SetEnabled(false);
+    live.SetBusy(false);
+    QCoreApplication::processEvents();
+    CHECK(drafts.wait(WAIT_MILLISECONDS / 2) == false);
+    CHECK(drafts.count() == 1);
+}
+
+TEST_CASE("A pending shader draft supersedes the saved lane and covers a later save of the same bytes",
+          "[editor][shader][live-draft]")
+{
+    constexpr int32 WAIT_MILLISECONDS = 1000;
+    RenderGraphLiveBuild live;
+    QSignalSpy drafts(&live, &RenderGraphLiveBuild::DraftBuildRequested);
+    QSignalSpy saved(&live, &RenderGraphLiveBuild::BuildRequested);
+    live.SetEnabled(true);
+    // A save during typing: the draft already holds the saved bytes, so only the draft builds.
+    live.ScheduleDraft();
+    live.Schedule(QByteArrayLiteral("saved while typing"));
+    REQUIRE(drafts.wait(WAIT_MILLISECONDS) == true);
+    QTest::qWait(WAIT_MILLISECONDS / 2);
+    CHECK(saved.count() == 0);
+    live.MarkRequested(QByteArrayLiteral("older saved"));
+    live.MarkDraftRequested(QByteArrayLiteral("draft"));
+    CHECK(live.IsRequested(QByteArrayLiteral("draft")) == true);
+    CHECK(live.IsRequested(QByteArrayLiteral("older saved")) == true);
+    CHECK(live.IsRequested(QByteArrayLiteral("other")) == false);
+    CHECK(live.IsRequested({}) == false);
+    // Saving the built draft does not build the same bytes again.
+    live.Schedule(QByteArrayLiteral("draft"));
+    CHECK(saved.wait(WAIT_MILLISECONDS) == false);
+    live.Reset();
+    CHECK(live.IsRequested(QByteArrayLiteral("draft")) == false);
+    live.ScheduleDraft();
+    live.Reset();
+    CHECK(drafts.wait(WAIT_MILLISECONDS) == false);
+    CHECK(drafts.count() == 1);
 }
 
 TEST_CASE("saved preview identity and snapshots exclude later draft edits", "[editor][shader][save-preview]")
