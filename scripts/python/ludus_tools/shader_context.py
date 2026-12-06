@@ -185,6 +185,25 @@ def export_language_context(manifest, output, source, *, helper, context=None, r
                                    for relative, data in sorted(files.items())]}
 
 
+def select_program_context(value, programs, closures, source, context=None):
+    """List the linked program contexts whose include closure holds `source`, and select one.
+
+    Returns (candidates, selected): each candidate names its linked identity, stage and the
+    authored programs registered with this source. `context` must be one of them; without it
+    the first in identity order is selected. Shader assistance and the target code view share
+    this selection, so both describe the same compiler unit.
+    """
+    candidates = []
+    for identity, program in sorted(programs.items()):
+        if source in closures[identity]:
+            candidates.append({'id': identity, 'stage': program['stage'],
+                               'programs': [p['id'] for p in value['programs'] if p['source'] == source]})
+    build.require(candidates, 'Source', source, 'no executable program context includes this source; assign it to a graph pipeline')
+    selected = context or candidates[0]['id']
+    build.require(any(item['id'] == selected for item in candidates), 'Source', selected, 'context no longer includes this source')
+    return candidates, selected
+
+
 def export_context(manifest, output, source, *, helper, context=None, root=None, compiler=None):
     """Stage one exact compiler context and expose a single editable source span.
 
@@ -202,14 +221,7 @@ def export_context(manifest, output, source, *, helper, context=None, root=None,
     output = Path(output).resolve()
     build.require(not snapshot.root.is_relative_to(output) and not output.is_relative_to(snapshot.root),
                   'Source', str(output), 'language output must be separate from source snapshot')
-    candidates = []
-    for identity, program in sorted(programs.items()):
-        if source in closures[identity]:
-            candidates.append({'id': identity, 'stage': program['stage'],
-                               'programs': [p['id'] for p in value['programs'] if p['source'] == source]})
-    build.require(candidates, 'Source', source, 'no executable program context includes this source; assign it to a graph pipeline')
-    selected = context or candidates[0]['id']
-    build.require(any(item['id'] == selected for item in candidates), 'Source', selected, 'context no longer includes this source')
+    candidates, selected = select_program_context(value, programs, closures, source, context)
     program = programs[selected]
     overrides = program.get('source_overrides', {})
     build.require(source not in overrides or overrides[source].encode() == snapshot.files[source],

@@ -21,6 +21,7 @@
 #include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_luminaire_coverage.h"
+#include "internal/render_graph_shader_target_window.h"
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/render_graph_source.h"
 #include "internal/render_graph_source_watch.h"
@@ -150,6 +151,14 @@ public:
     /// the Used By window. False, showing nothing, when no window is attached or `file` is not
     /// a shader of the loaded package. Reads only the draft. GUI thread only.
     [[nodiscard]] bool ShowShaderUsages(const QString& file);
+    /// Show generated target code for package shaders in `windowOrNull` (the Target Code tool
+    /// window, code editor M7). The window may be destroyed first; null disables Target Code.
+    void SetShaderTargetWindow(RenderGraphShaderTargetWindow* windowOrNull);
+    /// Run Target Code for package Slang shader `file` from its open code tab (opening the tab
+    /// when it is closed): compile the draft's selected context to Metal and link it to the
+    /// source in the Target Code window. False, showing nothing, when no window is attached or
+    /// `file` is not a shader of the loaded package. Writes no package file. GUI thread only.
+    [[nodiscard]] bool ShowShaderTargetCode(const QString& file);
     /// Open an exact package-relative source in Code, retaining the current canvas location.
     [[nodiscard]] bool OpenGraphSource(const QString& file, bool isPreview = false);
     [[nodiscard]] bool IsGraphCodeActive() const;
@@ -790,6 +799,7 @@ private:
     QPointer<CodeEditorArea> mShaderCodeArea;
     QPointer<CodeReferencesWindow> mReferencesWindow;
     QPointer<RenderGraphShaderUsagesWindow> mShaderUsagesWindow;
+    QPointer<RenderGraphShaderTargetWindow> mShaderTargetWindow;
     RenderGraphNodeSelection mGraphCodeOrigin;
     bool mIsCodeFocused = false;
     BufferSizingDraft mPendingBufferSizing;

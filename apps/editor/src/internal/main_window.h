@@ -55,6 +55,7 @@ class CodeEditorArea;
 class CodeStatusBar;
 class SearchToolWindow;
 class CodeReferencesWindow;
+class RenderGraphShaderTargetWindow;
 class RenderGraphShaderUsagesWindow;
 class ConfigurationWorkspace;
 class EditHistoryPanel;
@@ -388,6 +389,8 @@ private:
     /// The Used By tool window (code editor M7): the graphs and programs that compile a package shader.
     QDockWidget* mShaderUsagesDockOrNull = nullptr;
     RenderGraphShaderUsagesWindow* mShaderUsagesOrNull = nullptr;
+    QDockWidget* mShaderTargetDockOrNull = nullptr;
+    RenderGraphShaderTargetWindow* mShaderTargetOrNull = nullptr;
     CodeAreaSearchScope* mSearchScopeOrNull = nullptr;
     // The editor keymap (CE07/CE17 shortcut resolution): the active profile, the
     // user overrides and the resolved bindings applied to the shell's actions.

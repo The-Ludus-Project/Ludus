@@ -1,13 +1,17 @@
 #pragma once
 
+#include <ludus/foundation/base/compiler.h>
+
 #include "internal/code_assistance.h"
 #include "internal/code_workspace_edit.h"
 #include "internal/render_graph_build_settings.h"
 #include "internal/render_graph_job.h"
+#include "internal/render_graph_target_code.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QWidget>
 
 QT_BEGIN_NAMESPACE
@@ -63,18 +67,56 @@ public:
     /// list. No document or file changes; GUI thread only.
     void SelectContext(const QString& identity);
 
+    /// Compile the edited source's selected context from the current drafts to Metal with its
+    /// line map (code editor M7, CE14), through the real build stage compiler. Cancels a target
+    /// compile still running, so a late result for an older draft or context is never shown.
+    /// TargetCodeChanged reports the outcome; a failure keeps the last code and sets the
+    /// message. Unavailable in the browser editor and for a non-Slang source.
+    void RequestTargetCode();
+    /// The last accepted target code; check IsTargetCodeCurrent before mapping lines with it.
+    [[nodiscard]] LUDUS_INLINE const RenderGraphTargetCode& GetTargetCode() const noexcept
+    {
+        return mTargetCode;
+    }
+    /// Why the target code view has no current code (a compile failure, a stale draft or an
+    /// unsupported source), or empty.
+    [[nodiscard]] QString GetTargetCodeMessage() const;
+    /// True while a target compile runs or waits for a cancelled one to exit.
+    [[nodiscard]] bool IsTargetCodePending() const noexcept;
+    /// True when the last accepted target code was compiled from the current draft revision of
+    /// the edited source in the selected context, so its line map is valid both ways.
+    [[nodiscard]] bool IsTargetCodeCurrent() const;
+    /// The current draft text of package source `file`, or empty when the package has none.
+    [[nodiscard]] QString GetDraftText(const QString& file) const;
+    /// The package-relative source this assistance edits, or empty.
+    [[nodiscard]] LUDUS_INLINE const QString& GetFile() const noexcept
+    {
+        return mFile;
+    }
+
 Q_SIGNALS:
     void ResourceApiChanged();
     /// The status line's text changed; the host shows the line only while it says something.
     void StatusTextChanged();
     /// A workspace edit changed package drafts; views refresh as after Undo.
     void WorkspaceEditApplied();
+    /// A target compile started, finished, failed or was invalidated by a source, context or
+    /// project change.
+    void TargetCodeChanged();
 
 private:
     void setStatus(const QString& message);
     void publishContexts();
     void prepare();
     void accept(const RenderGraphJobResult& result);
+    void acceptTarget(const RenderGraphJobResult& result);
+    void cancelTarget();
+    [[nodiscard]] bool makeDraftRequest(const QString& action,
+                                        const QString& inputPrefix,
+                                        const QString& output,
+                                        foundation::uint64 requestId,
+                                        RenderGraphJobRequest& outRequest,
+                                        QString& outError) const;
     void publish();
     [[nodiscard]] QByteArray getIdentity() const;
     RenderGraphDocument& mDocument;
@@ -85,6 +127,10 @@ private:
     ToolingPaths mTooling;
     RenderGraphJob mJob;
     QTimer mDeadline;
+    RenderGraphJob mTargetJob;
+    QTimer mTargetDeadline;
+    RenderGraphTargetCode mTargetCode;
+    QString mTargetMessage;
     QComboBox* mContexts;
     QLabel* mStatus;
     QString mProject;
@@ -95,6 +141,10 @@ private:
     QJsonObject mResult;
     foundation::uint64 mEpoch = 0;
     foundation::uint64 mNextRequest = 0;
+    foundation::uint64 mNextTargetRequest = 0;
+    bool mIsTargetRunning = false;
+    /// A target request waits for a cancelled compile to exit (cancellation is asynchronous).
+    bool mHasTargetPending = false;
     foundation::uint64 mResourceApiRevision = 0;
     foundation::uint64 mRequestedResourceRevision = 0;
     bool mHasPending = false;

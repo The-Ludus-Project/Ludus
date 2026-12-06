@@ -24,6 +24,7 @@
 #include "internal/project_rendering_settings.h"
 #include "internal/project_store.h"
 #include "internal/recent_project_delegate.h"
+#include "internal/render_graph_shader_target_window.h"
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/renderer_workspace.h"
 #include "internal/script_workspace.h"
@@ -708,6 +709,18 @@ void MainWindow::BuildUi()
         openToolWindow(mShaderUsagesDockOrNull);
     });
 
+    // The Target Code tool window (code editor M7): the Metal a package shader's selected
+    // context compiles to, linked to its source line by line.
+    mShaderTargetDockOrNull = new QDockWidget(QStringLiteral("Target Code"), this);
+    mShaderTargetDockOrNull->setObjectName(QStringLiteral("shaderTargetDock"));
+    mShaderTargetDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
+    mShaderTargetOrNull = new RenderGraphShaderTargetWindow(mShaderTargetDockOrNull);
+    mShaderTargetDockOrNull->setWidget(mShaderTargetOrNull);
+    Renderer_->SetShaderTargetWindow(mShaderTargetOrNull);
+    connect(mShaderTargetOrNull, &RenderGraphShaderTargetWindow::Shown, this, [this]() {
+        openToolWindow(mShaderTargetDockOrNull);
+    });
+
     InspectorDock_ = new QDockWidget(QStringLiteral("Live Inspector"), this);
     InspectorDock_->setObjectName(QStringLiteral("liveInspectorDock"));
     InspectorDock_->setWindowIcon(GetEditorIcon(EditorIcon::LiveInspector));
@@ -1202,6 +1215,7 @@ void MainWindow::arrangeDefaultDocks()
     tabifyDockWidget(mErrorListDock, mSearchDockOrNull);
     tabifyDockWidget(mErrorListDock, mReferencesDockOrNull);
     tabifyDockWidget(mErrorListDock, mShaderUsagesDockOrNull);
+    tabifyDockWidget(mErrorListDock, mShaderTargetDockOrNull);
     tabifyDockWidget(mErrorListDock, OutputDock_);
     tabifyDockWidget(mErrorListDock, TimingDock_);
     tabifyDockWidget(mErrorListDock, mProfilingDock);
@@ -1227,6 +1241,7 @@ QList<QDockWidget*> MainWindow::getToolWindows() const
         mSearchDockOrNull,
         mReferencesDockOrNull,
         mShaderUsagesDockOrNull,
+        mShaderTargetDockOrNull,
         OutputDock_,
         TimingDock_,
         mProfilingDock,
@@ -1344,11 +1359,12 @@ void MainWindow::applyDefaultDockSizes()
         qBound(MIN_PROPERTIES_DOCK_PIXELS, width() * PROPERTIES_DOCK_PERCENT / PERCENT, MAX_PROPERTIES_DOCK_PIXELS);
     // The diagnostics group is closed until it has something to show: new errors or warnings reveal the
     // Error List, a build reveals Output, a play session reveals Timing, Find in Files reveals Search,
-    // Find References reveals References and Used By reveals Used By.
+    // Find References reveals References, Used By reveals Used By and Target Code reveals Target Code.
     for (QDockWidget* dock : {mErrorListDock,
                               mSearchDockOrNull,
                               mReferencesDockOrNull,
                               mShaderUsagesDockOrNull,
+                              mShaderTargetDockOrNull,
                               OutputDock_,
                               TimingDock_,
                               mProfilingDock,
@@ -1455,6 +1471,7 @@ void MainWindow::buildWindowMenu(QMenu* menu)
                               mSearchDockOrNull,
                               mReferencesDockOrNull,
                               mShaderUsagesDockOrNull,
+                              mShaderTargetDockOrNull,
                               OutputDock_,
                               mContentDock,
                               mRenderPreviewDock,

@@ -571,6 +571,27 @@ def cmd_render_graph(args) -> int:
             else:
                 payload['server'] = str(Path(compiler).with_name('slangd.exe' if os.name == 'nt' else 'slangd'))
             human = _json.dumps(payload, indent=2)
+    elif args.graph_action == "shader-target":
+        from contextlib import nullcontext
+        from .shader_context import capture_draft
+        from .shader_target import export_target
+        if args.draft_stdin and not args.root:
+            raise ToolingError("RenderGraphSource", "--draft-stdin requires a new temporary --root directory.")
+        capture = capture_draft(sys.stdin.buffer, args.root) if args.draft_stdin else nullcontext()
+        with capture:
+            helper, compiler = args.helper, args.compiler
+            if args.project:
+                from .render_graph_project import resolve_build_tools
+                options, _ = resolve_build_tools(args.project, args.tooling_root, args.manifest,
+                    helper=helper, compiler=compiler, assistance_only=True, store=_store(args))
+                helper, compiler = options['helper'], options['compiler']
+            if not helper or not compiler:
+                raise ToolingError("MissingTools", "Select project shader tools or supply --helper and --compiler.")
+            payload = export_target(args.manifest, args.output, args.source, helper=helper, compiler=compiler,
+                                    context=args.context, root=args.root, target=args.target)
+            if args.project:
+                options['cancel']()  # Recheck the SDK selection after compilation too.
+            human = payload['text']
     elif args.graph_action in ("new-build", "build", "verify-package", "emit-runtime", "cook-runtime", "ray-path-capture",
                                "capture-profile", "capture-library"):
         from . import render_graph_build
@@ -857,6 +878,21 @@ def build_parser() -> argparse.ArgumentParser:
     context.add_argument("--tooling-root")
     context.add_argument("--store")
     context.set_defaults(func=cmd_render_graph)
+    target = graphs.add_parser("shader-target",
+                               help="compile one shader program context to target text with its source line map")
+    target.add_argument("manifest")
+    target.add_argument("output", help="separate owned temporary directory")
+    target.add_argument("--source", required=True, help="package-relative Slang source")
+    target.add_argument("--draft-stdin", action="store_true", help="read an immutable captured package from stdin into a new temporary --root")
+    target.add_argument("--context", help="explicit linked program identity")
+    target.add_argument("--target", default="metal", choices=("metal",), help="textual target with line directives")
+    target.add_argument("--root")
+    target.add_argument("--helper")
+    target.add_argument("--compiler")
+    target.add_argument("--project")
+    target.add_argument("--tooling-root")
+    target.add_argument("--store")
+    target.set_defaults(func=cmd_render_graph)
     new_graph = graphs.add_parser("new", help="create an editable render graph package in a new directory")
     new_graph.add_argument("destination")
     new_graph.add_argument("--template", choices=("raster", "forward-lit", "restir-di", "visibility-buffer",

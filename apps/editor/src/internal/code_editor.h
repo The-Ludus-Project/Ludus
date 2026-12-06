@@ -232,6 +232,14 @@ public:
     /// does. An empty identity asks it to prepare the contexts so they can be listed. Emits
     /// ShaderContextRequested only while a provider is available; returns whether it did.
     bool RequestShaderContext(const QString& identity);
+    /// Mark 0-based lines `lines` with a full-width background, as the target code view does for
+    /// the generated lines of the source caret's line (code editor M7). Lines past the end are
+    /// ignored; an empty list clears the marks. Text and history are unchanged. GUI thread only.
+    void SetLinkedLines(const QList<foundation::int32>& lines);
+    [[nodiscard]] LUDUS_INLINE const QList<foundation::int32>& GetLinkedLines() const noexcept
+    {
+        return mLinkedLines;
+    }
     /// Apply a single native undo group; commands preserve read-only buffers.
     void IndentSelection(bool shouldOutdent = false);
     /// Multiple-cursor commands (CE06). AddCursorAbove/Below place a collapsed
@@ -527,6 +535,7 @@ private:
     QString mLanguageServerStatus;
     QString mLanguageServerDetail;
     CodeShaderContextState mShaderContextState;
+    QList<foundation::int32> mLinkedLines;
     QTimer mSelectionUpdate;
     QTimer mVisibleSyntaxUpdate;
     QList<DiagnosticMarker> mDiagnostics;
