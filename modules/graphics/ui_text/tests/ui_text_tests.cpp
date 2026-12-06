@@ -1,6 +1,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/text/coverage_atlas.hpp>
@@ -130,24 +131,35 @@ struct Fixture final
     return {scale, 0, 0, static_cast<uint32>(VIEWPORT_WIDTH * scale), static_cast<uint32>(VIEWPORT_HEIGHT * scale)};
 }
 
-/// Three 4 x 6 baseline-relative glyphs with a one-pixel advance gap, addressing distinct UV cells.
+/// Three 4 x 6 baseline-relative glyphs with a one-pixel advance gap, addressing distinct atlas
+/// cells one texel per pixel. Each cell interior sits inside a one-texel gutter, as
+/// CoverageAtlas::Insert places it, so AppendUi draws every glyph one pixel larger on each side.
 constexpr usize GLYPH_COUNT = 3;
 constexpr float32 GLYPH_WIDTH = 4;
 constexpr float32 GLYPH_ASCENT = 6;
 constexpr float32 GLYPH_PITCH = 5;
+constexpr float32 ATLAS_EXTENT = static_cast<float32>(gt::CoverageAtlas::EXTENT);
+constexpr float32 ATLAS_TEXEL = 1.0F / ATLAS_EXTENT;
+constexpr float32 CELL_PITCH = GLYPH_WIDTH + 2;
+/// Drawn glyph size: the bitmap plus a one-pixel gutter on each side.
+constexpr float32 DRAWN_WIDTH = GLYPH_WIDTH + 2;
+constexpr float32 DRAWN_HEIGHT = GLYPH_ASCENT + 2;
 using Glyphs = core::StaticArray<gt::TextQuad, GLYPH_COUNT>;
+
+/// The interior UVs of atlas cell `cell` for a 4 x 6 glyph.
+[[nodiscard]] math::Vector4 GetCellUv(usize cell) noexcept
+{
+    const float32 left = 1 + CELL_PITCH * static_cast<float32>(cell);
+    return {left / ATLAS_EXTENT, ATLAS_TEXEL, (left + GLYPH_WIDTH) / ATLAS_EXTENT, (1 + GLYPH_ASCENT) / ATLAS_EXTENT};
+}
 
 [[nodiscard]] Glyphs MakeGlyphs() noexcept
 {
     Glyphs glyphs;
-    constexpr float32 UV_STEP = 0.125F;
     for (usize index = 0; index < GLYPH_COUNT; ++index)
     {
         const float32 left = GLYPH_PITCH * static_cast<float32>(index);
-        const float32 uvLeft = UV_STEP * static_cast<float32>(index);
-        glyphs[index] = {{left, -GLYPH_ASCENT, left + GLYPH_WIDTH, 0},
-                         {uvLeft, 0, uvLeft + UV_STEP, UV_STEP},
-                         static_cast<uint32>(index)};
+        glyphs[index] = {{left, -GLYPH_ASCENT, left + GLYPH_WIDTH, 0}, GetCellUv(index), static_cast<uint32>(index)};
     }
     return glyphs;
 }
@@ -226,13 +238,45 @@ TEST_CASE("UiText draws labels after their element's fill and before later sibli
     CHECK(IsCoverageQuad(vertices, quads - 1) == false);
     CHECK(vertices[(quads - 1) * QUAD_VERTEX_COUNT].Color.Z == 1);
     // The button's layout box starts at (6, 6); the label pen starts one pixel in and its baseline
-    // is seven pixels down, so the first glyph's top-left is (7, 7).
-    CHECK(IsQuadAt(vertices, 2, mapping, 7, 7) == true);
-    CHECK(IsQuadAt(vertices, 3, mapping, 7 + GLYPH_PITCH, 7) == true);
+    // is seven pixels down, so the first glyph's bitmap starts at (7, 7) and its drawn quad, one
+    // gutter pixel larger, at (6, 6).
+    CHECK(IsQuadAt(vertices, 2, mapping, 6, 6) == true);
+    CHECK(IsQuadAt(vertices, 3, mapping, 6 + GLYPH_PITCH, 6) == true);
     // The caption box starts at (6, 18).
-    CHECK(IsQuadAt(vertices, 2 + GLYPH_COUNT, mapping, 7, 19) == true);
-    // 30 x 24 + 20 x 10 + 8 x 30 fill pixels plus six 4 x 6 glyphs.
-    CHECK(report.ShadedPixels == 720 + 200 + 240 + 2 * GLYPH_COUNT * 24);
+    CHECK(IsQuadAt(vertices, 2 + GLYPH_COUNT, mapping, 6, 18) == true);
+    // 30 x 24 + 20 x 10 + 8 x 30 fill pixels plus six 6 x 8 drawn glyphs.
+    CHECK(report.ShadedPixels == 720 + 200 + 240 + 2 * GLYPH_COUNT * 48);
+}
+
+TEST_CASE("UiText draws each glyph over its gutter and leaves the label's glyphs tight", "[ui_text]")
+{
+    Fixture fixture;
+    const Glyphs glyphs = MakeGlyphs();
+    const ui_text::Label label = MakeLabel(BUTTON, glyphs);
+    const ui_render::SurfaceMapping mapping = GetMapping(1);
+    ui_text::UiTextReport report;
+    REQUIRE(fixture.Append({&label, 1}, mapping, report) == Status::Ready);
+    REQUIRE(report.GlyphQuads == GLYPH_COUNT);
+    // Panel and button fills precede the glyphs.
+    const renderer::OverlayVertex* first = fixture.List.Vertices() + 2 * QUAD_VERTEX_COUNT;
+    for (usize glyph = 0; glyph < GLYPH_COUNT; ++glyph)
+    {
+        const renderer::OverlayVertex* corners = first + glyph * QUAD_VERTEX_COUNT;
+        const math::Vector4 cell = GetCellUv(glyph);
+        // Triangle corners: top-left, top-right, bottom-right.
+        CHECK(corners[0].Coverage.X == cell.X - ATLAS_TEXEL);
+        CHECK(corners[0].Coverage.Y == cell.Y - ATLAS_TEXEL);
+        CHECK(corners[2].Coverage.X == cell.Z + ATLAS_TEXEL);
+        CHECK(corners[2].Coverage.Y == cell.W + ATLAS_TEXEL);
+        const float32 left = 6 + GLYPH_PITCH * static_cast<float32>(glyph);
+        CHECK(IsQuadAt(first - 2 * QUAD_VERTEX_COUNT, 2 + glyph, mapping, left, 6) == true);
+        const float32 right = (corners[1].Clip.X + 1) * 0.5F * static_cast<float32>(mapping.Width);
+        const float32 bottom = (1 - corners[2].Clip.Y) * 0.5F * static_cast<float32>(mapping.Height);
+        CHECK(IsNear(right - left, DRAWN_WIDTH) == true);
+        CHECK(IsNear(bottom - 6, DRAWN_HEIGHT) == true);
+        // The caller's quads stay tight: LabelCache compaction rewrites their UVs in place.
+        CHECK(glyphs[glyph].Uv == cell);
+    }
 }
 
 TEST_CASE("UiText fills, runs and vertices equal UiRender when no labels are attached", "[ui_text]")
@@ -274,18 +318,19 @@ TEST_CASE("UiText scissors labels to the element's effective clip and culls glyp
     Fixture fixture;
     // One glyph inside the panel clip, one straddling its right edge at x = 34 and one past it.
     const core::StaticArray<gt::TextQuad, 3> glyphs{{
-        {{0, -6, 4, 0}, {0, 0, 0.125F, 0.125F}, 0},
-        {{25, -6, 29, 0}, {0.125F, 0, 0.25F, 0.125F}, 1},
-        {{40, -6, 44, 0}, {0.25F, 0, 0.375F, 0.125F}, 2},
+        {{0, -6, 4, 0}, GetCellUv(0), 0},
+        {{25, -6, 29, 0}, GetCellUv(1), 1},
+        {{40, -6, 44, 0}, GetCellUv(2), 2},
     }};
     const ui_text::Label label = MakeLabel(BUTTON, {glyphs.GetData(), glyphs.GetSize()});
     ui_text::UiTextReport report;
     REQUIRE(fixture.Append({&label, 1}, GetMapping(1), report) == Status::Ready);
-    // The button box starts at x = 6 and the pen one pixel later: glyph one spans [32, 36), so two of
-    // its columns lie inside the panel clip [4, 34); glyph two at [47, 51) lies wholly outside.
+    // The button box starts at x = 6 and the pen one pixel later: glyph one's bitmap spans [32, 36)
+    // and its drawn quad [31, 37), so three of its columns lie inside the panel clip [4, 34); glyph
+    // two, drawn over [46, 52), lies wholly outside.
     CHECK(report.GlyphQuads == 2);
     CHECK(report.CulledGlyphs == 1);
-    CHECK(report.ShadedPixels == 720 + 200 + 240 + 24 + 2 * 6);
+    CHECK(report.ShadedPixels == 720 + 200 + 240 + 48 + 3 * 8);
     const renderer::OverlayCommand& run = fixture.List.Commands()[1];
     CHECK(run.Style.Scissor.X + run.Style.Scissor.Width == 34);
 }
@@ -321,8 +366,9 @@ TEST_CASE("UiText places baselines through the mapping's scale and origin", "[ui
     ui_text::UiTextReport report;
     REQUIRE(fixture.Append({&label, 1}, mapping, report) == Status::Ready);
     REQUIRE(report.GlyphQuads == GLYPH_COUNT);
-    // Logical baseline origin (7, 13) maps to physical (3 + 14, 5 + 26); glyph quads stay physical.
-    CHECK(IsQuadAt(fixture.List.Vertices(), 2, mapping, ORIGIN_X + 14, ORIGIN_Y + 26 - GLYPH_ASCENT) == true);
+    // Logical baseline origin (7, 13) maps to physical (3 + 14, 5 + 26); glyph quads stay physical,
+    // so the one-texel gutter is one physical pixel at this raster size too.
+    CHECK(IsQuadAt(fixture.List.Vertices(), 2, mapping, ORIGIN_X + 14 - 1, ORIGIN_Y + 26 - GLYPH_ASCENT - 1) == true);
 }
 
 TEST_CASE("UiText failures leave the list and report unchanged", "[ui_text]")
@@ -376,6 +422,13 @@ TEST_CASE("UiText failures leave the list and report unchanged", "[ui_text]")
     {
         Glyphs invalid = glyphs;
         invalid[2].Uv.Z = 2;
+        label.Glyphs = {invalid.GetData(), invalid.GetSize()};
+        expectFailure({&label, 1}, paint, mapping, Status::InvalidDescription);
+    }
+    SECTION("Glyph cell without room for its gutter")
+    {
+        Glyphs invalid = glyphs;
+        invalid[0].Uv.X = 0;
         label.Glyphs = {invalid.GetData(), invalid.GetSize()};
         expectFailure({&label, 1}, paint, mapping, Status::InvalidDescription);
     }

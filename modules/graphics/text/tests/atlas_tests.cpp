@@ -30,6 +30,65 @@ TEST_CASE("Coverage atlas reserves transparent gutters and preserves cells on pr
     CHECK(atlas.Coverage()[257] == 0);
     CHECK(atlas.GlyphCount() == 0);
 }
+TEST_CASE("Glyph quads extend one texel into the atlas gutter at their own pixel scale", "[atlas]")
+{
+    using namespace ludus::foundation;
+    namespace gt = ludus::graphics::text;
+    using Status = ludus::graphics::rhi::RasterStatus;
+    gt::CoverageAtlas atlas;
+    REQUIRE(atlas.Initialize() == Status::Ready);
+    constexpr uint32 WIDTH = 3;
+    constexpr uint32 HEIGHT = 2;
+    const uint8 mask[WIDTH * HEIGHT]{255, 255, 255, 255, 255, 255};
+    gt::AtlasGlyph glyph;
+    REQUIRE(atlas.Insert({1, 7, 16}, mask, usize{WIDTH} * HEIGHT, WIDTH, HEIGHT, 0, 0, glyph) == Status::Ready);
+    constexpr float32 TEXEL = 1.0F / static_cast<float32>(gt::CoverageAtlas::EXTENT);
+    // The first cell's interior starts one texel in, so its gutter reaches the page edge.
+    CHECK(glyph.Uv == ludus::foundation::math::Vector4{TEXEL, TEXEL, 4 * TEXEL, 3 * TEXEL});
+
+    SECTION("One texel per pixel extends one pixel")
+    {
+        const gt::TextQuad extended = gt::ExtendIntoGutter({{10.25F, -2, 13.25F, 0}, glyph.Uv, 5});
+        CHECK(extended.Rectangle == ludus::foundation::math::Vector4{9.25F, -3, 14.25F, 1});
+        CHECK(extended.Uv == ludus::foundation::math::Vector4{0, 0, 5 * TEXEL, 4 * TEXEL});
+        CHECK(extended.Cluster == 5);
+    }
+    SECTION("A magnified quad extends by its pixels per texel on each axis")
+    {
+        const gt::TextQuad extended = gt::ExtendIntoGutter({{0, 0, 12, 4}, glyph.Uv, 0});
+        CHECK(extended.Rectangle == ludus::foundation::math::Vector4{-4, -2, 16, 6});
+        CHECK(extended.Uv == ludus::foundation::math::Vector4{0, 0, 5 * TEXEL, 4 * TEXEL});
+    }
+    SECTION("Empty rectangles and UV ranges are returned unchanged")
+    {
+        const gt::TextQuad whitespace{{4, 0, 4, 0}, {}, 2};
+        const gt::TextQuad unchanged = gt::ExtendIntoGutter(whitespace);
+        CHECK(unchanged.Rectangle == whitespace.Rectangle);
+        CHECK(unchanged.Uv == whitespace.Uv);
+        const gt::TextQuad point{{0, 0, 2, 2}, {TEXEL, TEXEL, TEXEL, TEXEL}, 3};
+        CHECK(gt::ExtendIntoGutter(point).Rectangle == point.Rectangle);
+    }
+    SECTION("AppendText draws the extended quad and rejects UVs without a gutter")
+    {
+        ludus::graphics::renderer::OverlayList list;
+        REQUIRE(list.Initialize() == Status::Ready);
+        constexpr uint32 TARGET_WIDTH = 32;
+        constexpr uint32 TARGET_HEIGHT = 16;
+        const gt::TextQuad quad{{0, -2, 3, 0}, glyph.Uv, 0};
+        REQUIRE(gt::AppendText(list, &quad, 1, {8, 8}, {1, 1, 1, 1}, TARGET_WIDTH, TARGET_HEIGHT) == Status::Ready);
+        REQUIRE(list.VertexCount() == 6);
+        const ludus::graphics::renderer::OverlayVertex& corner = list.Vertices()[0];
+        // Top-left (7, 5) of a 32 x 16 target in clip space.
+        CHECK(corner.Clip.X == 7.0F / 16 - 1);
+        CHECK(corner.Clip.Y == 1 - 5.0F / 8);
+        CHECK(corner.Coverage.X == 0);
+        CHECK(corner.Coverage.Y == 0);
+        const gt::TextQuad edge{{0, -2, 3, 0}, {0, TEXEL, 3 * TEXEL, 3 * TEXEL}, 0};
+        CHECK(gt::AppendText(list, &edge, 1, {8, 8}, {1, 1, 1, 1}, TARGET_WIDTH, TARGET_HEIGHT) ==
+              Status::InvalidDescription);
+        CHECK(list.VertexCount() == 6);
+    }
+}
 #include "fixture_support.h"
 #include <ludus/graphics/text/text_adapter.hpp>
 TEST_CASE("CPU shaped Latin Hangul and Arabic runs retain clusters and cache warm masks", "[atlas][text]")

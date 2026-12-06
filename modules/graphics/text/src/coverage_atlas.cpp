@@ -156,6 +156,42 @@ const uint8* CoverageAtlas::Coverage() const noexcept
 {
     return mState ? mState->Bytes : nullptr;
 }
+// Thanks to Hypersect, "The Complexity of Simplicity: Rendering INVERSUS Deluxe" (blog post,
+// 5 October 2017), section "Screen Wrapped Maps":
+// https://blog.hypersect.com/the-complexity-of-simplicity-rendering-inversus-deluxe/
+// Its sprites carry a transparent one-pixel border so bilinear filtering moves them smoothly
+// between pixels. Here the atlas already reserves that border as its gutter; the quad is
+// extended into it at draw time with matching UVs. Measurements that motivated the change:
+// docs/architecture/ui-validation.md#fractional-atlas-filter-footprint.
+TextQuad ExtendIntoGutter(const TextQuad& quad) noexcept
+{
+    const math::Vector4& rectangle = quad.Rectangle;
+    const math::Vector4& uv = quad.Uv;
+    constexpr float64 PAGE_TEXELS = CoverageAtlas::EXTENT;
+    constexpr float64 GUTTER_TEXELS = CoverageAtlas::GUTTER_TEXELS;
+    const float64 texelsWide = (static_cast<float64>(uv.Z) - static_cast<float64>(uv.X)) * PAGE_TEXELS;
+    const float64 texelsHigh = (static_cast<float64>(uv.W) - static_cast<float64>(uv.Y)) * PAGE_TEXELS;
+    const float64 pixelsWide = static_cast<float64>(rectangle.Z) - static_cast<float64>(rectangle.X);
+    const float64 pixelsHigh = static_cast<float64>(rectangle.W) - static_cast<float64>(rectangle.Y);
+    if ((pixelsWide > 0 && pixelsHigh > 0 && texelsWide > 0 && texelsHigh > 0) == false)
+    {
+        return quad;
+    }
+    const float64 gutterX = GUTTER_TEXELS * pixelsWide / texelsWide;
+    const float64 gutterY = GUTTER_TEXELS * pixelsHigh / texelsHigh;
+    const float64 gutterUv = GUTTER_TEXELS / PAGE_TEXELS;
+    return {
+        {static_cast<float32>(static_cast<float64>(rectangle.X) - gutterX),
+         static_cast<float32>(static_cast<float64>(rectangle.Y) - gutterY),
+         static_cast<float32>(static_cast<float64>(rectangle.Z) + gutterX),
+         static_cast<float32>(static_cast<float64>(rectangle.W) + gutterY)},
+        {static_cast<float32>(static_cast<float64>(uv.X) - gutterUv),
+         static_cast<float32>(static_cast<float64>(uv.Y) - gutterUv),
+         static_cast<float32>(static_cast<float64>(uv.Z) + gutterUv),
+         static_cast<float32>(static_cast<float64>(uv.W) + gutterUv)},
+        quad.Cluster,
+    };
+}
 Status AppendText(renderer::OverlayList& list,
                   const TextQuad* quads,
                   usize count,
@@ -181,11 +217,17 @@ Status AppendText(renderer::OverlayList& list,
     for (usize i = 0; i < count; ++i)
     {
         const auto& q = quads[i];
-        const auto& r = q.Rectangle;
-        const auto& uv = q.Uv;
+        if (math::IsFinite(q.Rectangle) == false || math::IsFinite(q.Uv) == false || q.Rectangle.Z < q.Rectangle.X ||
+            q.Rectangle.W < q.Rectangle.Y || q.Uv.Z < q.Uv.X || q.Uv.W < q.Uv.Y)
+        {
+            return Status::InvalidDescription;
+        }
+        const TextQuad extended = ExtendIntoGutter(q);
+        const math::Vector4& r = extended.Rectangle;
+        const math::Vector4& uv = extended.Uv;
         const math::Vector4 shifted{r.X + baseline.X, r.Y + baseline.Y, r.Z + baseline.X, r.W + baseline.Y};
-        if (math::IsFinite(r) == false || math::IsFinite(shifted) == false || math::IsFinite(uv) == false ||
-            r.Z < r.X || r.W < r.Y || uv.X < 0 || uv.Y < 0 || uv.Z > 1 || uv.W > 1 || uv.Z < uv.X || uv.W < uv.Y)
+        if (math::IsFinite(r) == false || math::IsFinite(shifted) == false || math::IsFinite(uv) == false || uv.X < 0 ||
+            uv.Y < 0 || uv.Z > 1 || uv.W > 1)
         {
             return Status::InvalidDescription;
         }
@@ -209,10 +251,10 @@ Status AppendText(renderer::OverlayList& list,
     }
     for (usize i = 0; i < count; ++i)
     {
-        const auto& q = quads[i];
-        const auto& r = q.Rectangle;
+        const TextQuad extended = ExtendIntoGutter(quads[i]);
+        const math::Vector4& r = extended.Rectangle;
         const auto status = list.Quad({r.X + baseline.X, r.Y + baseline.Y, r.Z + baseline.X, r.W + baseline.Y},
-                                      q.Uv,
+                                      extended.Uv,
                                       color,
                                       width,
                                       height,
