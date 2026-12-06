@@ -1,0 +1,156 @@
+name: gpu-device
+
+# Physical GPU suites on self-hosted device runners (issue #2970). Hosted Linux
+# runners have only llvmpipe, so this lane runs the GPU tests of a promoted main
+# commit on a declared physical adapter, against the SDK Ludus published for that
+# commit (ADR 0029) instead of building the engine on the device.
+#
+# - Stage 1 builds the renderer SDK consumer and runs its CTest selection.
+# - Stage 2 (opt-in, engine_tests) builds the RHI, renderer and render-graph GPU
+#   test executables on the device and runs them.
+#
+# The tested commit's config/gpu_device_lane.json selects the tests, lists the
+# capability skips and excludes known device-loss cases with their issues; this
+# file names none of them. Trusted code only: main, from the schedule or a manual
+# run, never pull requests or forks. Each runner's job-started hook
+# (tools/ci/gpu-runner-job-started.sh, installed outside the workspace) refuses
+# any other job.
+#
+# Guide and runner registration: docs/development/runtime-profiling.md#physical-gpu-suites.
+
+on:
+  # Thanks to GitHub's "Events that trigger workflows" reference: schedules run
+  # on the default branch only. Two hours after the performance lane's 03:17, so a
+  # machine hosting both never runs them together.
+  # https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Promoted main commit to test (empty tests the newest commit with a published SDK)
+        required: false
+        default: ""
+      engine_tests:
+        description: Also build and run the engine GPU test executables on the device (stage 2; hours on a cold cache)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CI: "true"
+  LUDUS_DIAGNOSTIC_INTERACTIVE: "0"
+
+jobs:
+  device:
+    name: GPU suites (${{ matrix.lane }})
+    # Opt-in: without the variable the job is skipped instead of queueing for a
+    # runner that does not exist. Each entry is {"lane", "gpu_class", "pci_id",
+    # "device", "icd"}; see the guide. Thanks to GitHub's "Secure use reference":
+    # this condition is not the boundary, because a pull request controls its own
+    # YAML. The runner's job-started hook is.
+    # https://docs.github.com/en/actions/reference/security/secure-use
+    if: >-
+      vars.LUDUS_GPU_DEVICE_LANES != '' &&
+      github.repository == 'The-Ludus-Project/Ludus' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(vars.LUDUS_GPU_DEVICE_LANES) }}
+    runs-on: [self-hosted, ludus-gpu, linux, "${{ matrix.gpu_class }}"]
+    timeout-minutes: 240
+    env:
+      RECORDS: ${{ github.workspace }}/out/gpu-device/records
+      ENGINE: ${{ github.workspace }}/out/gpu-device/engine
+      CONSUMER_BUILD: ${{ github.workspace }}/out/gpu-device/renderer-sdk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate the lane declaration
+        env:
+          LANE: ${{ matrix.lane }}
+          GPU_CLASS: ${{ matrix.gpu_class }}
+          PCI_ID: ${{ matrix.pci_id }}
+          DEVICE: ${{ matrix.device }}
+          ICD: ${{ matrix.icd }}
+        run: |
+          python3 scripts/python/gpu_device_lane.py lane --lane "$LANE" --gpu-class "$GPU_CLASS" \
+            --pci-id "$PCI_ID" --device "$DEVICE" --icd "$ICD" --output "$RECORDS"
+      - name: Choose the promoted commit
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN: ${{ github.sha }}
+          REQUESTED: ${{ inputs.commit }}
+        run: python3 scripts/python/gpu_device_lane.py select --main "$MAIN" --commit "$REQUESTED"
+      # The tested commit is in main's history, so its sources are trusted too.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.select.outputs.commit }}
+          path: out/gpu-device/engine
+          persist-credentials: false
+      - name: Install the published SDK and the LLVM that built it
+        id: install
+        env:
+          COMMIT: ${{ steps.select.outputs.commit }}
+        run: |
+          python3 scripts/python/gpu_device_lane.py install --commit "$COMMIT" \
+            --cache "$RUNNER_TOOL_CACHE/ludus-gpu-device" --output "$RECORDS" \
+            --sdk-directory "$GITHUB_WORKSPACE/out/gpu-device/sdk"
+      # Runner prerequisites (Python 3.10+ with venv, Git, zstd, vulkan-tools) are
+      # installed once by the device owner; this job installs nothing system-wide.
+      - name: Prepare the commit's pinned build and shader tools
+        run: |
+          python3 scripts/python/gpu_device_lane.py tools --engine "$ENGINE"
+          cd "$ENGINE"
+          ./scripts/shader-probe bootstrap
+          ./scripts/bootstrap-spirv-cross
+      - name: Record the device identity
+        run: python3 scripts/python/gpu_device_lane.py identity --output "$RECORDS"
+      - name: Build the renderer SDK consumer
+        env:
+          PREFIX: ${{ steps.install.outputs.prefix }}
+          COMPILER: ${{ steps.install.outputs.compiler }}
+        run: |
+          python3 scripts/python/gpu_device_lane.py build --stage sdk-consumer --engine "$ENGINE" \
+            --build "$CONSUMER_BUILD" --output "$RECORDS" --prefix "$PREFIX" --compiler "$COMPILER"
+      - name: Run the SDK consumer GPU suites
+        run: |
+          python3 scripts/python/gpu_device_lane.py run --stage sdk-consumer --engine "$ENGINE" \
+            --build "$CONSUMER_BUILD" --output "$RECORDS"
+      - name: Build the engine GPU test executables
+        if: inputs.engine_tests == true
+        run: |
+          python3 scripts/python/gpu_device_lane.py build --stage engine --engine "$ENGINE" \
+            --build "$ENGINE/out/build/linux-clang-development" --output "$RECORDS"
+      - name: Run the engine GPU test executables
+        if: inputs.engine_tests == true
+        run: |
+          python3 scripts/python/gpu_device_lane.py run --stage engine --engine "$ENGINE" \
+            --build "$ENGINE/out/build/linux-clang-development" --output "$RECORDS"
+      - name: Report device identity and results
+        if: always()
+        env:
+          ENGINE_TESTS: ${{ inputs.engine_tests }}
+        run: |
+          stages=(--stage sdk-consumer)
+          if [[ "$ENGINE_TESTS" == "true" ]]; then stages+=(--stage engine); fi
+          python3 scripts/python/gpu_device_lane.py report --output "$RECORDS" "${stages[@]}" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - name: Save report, CTest logs and JUnit results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-device-${{ matrix.lane }}
+          path: out/gpu-device/records/
+          if-no-files-found: warn
+          retention-days: 90

@@ -41,14 +41,19 @@ constexpr float64 CLIP_SPACE_SPAN = 2;
     return {color.R, color.G, color.B, color.A};
 }
 
-/// The baseline-independent checks OverlayList::Quad and text::AppendText apply to a glyph.
+/// The baseline-independent checks OverlayList::Quad and text::AppendText apply to a glyph,
+/// including that its gutter-extended UVs stay inside the atlas page.
 [[nodiscard]] bool IsValidGlyph(const text::TextQuad& glyph) noexcept
 {
     const math::Vector4& rectangle = glyph.Rectangle;
     const math::Vector4& uv = glyph.Uv;
-    return math::IsFinite(rectangle) == true && math::IsFinite(uv) == true && rectangle.Z >= rectangle.X &&
-           rectangle.W >= rectangle.Y && uv.X >= 0 && uv.Y >= 0 && uv.Z <= 1 && uv.W <= 1 && uv.Z >= uv.X &&
-           uv.W >= uv.Y;
+    if (math::IsFinite(rectangle) == false || math::IsFinite(uv) == false || rectangle.Z < rectangle.X ||
+        rectangle.W < rectangle.Y || uv.Z < uv.X || uv.W < uv.Y)
+    {
+        return false;
+    }
+    const math::Vector4 extended = text::ExtendIntoGutter(glyph).Uv;
+    return math::IsFinite(extended) == true && extended.X >= 0 && extended.Y >= 0 && extended.Z <= 1 && extended.W <= 1;
 }
 
 [[nodiscard]] bool IsValidLabel(const Label& label, const ui_render::SurfaceMapping& mapping) noexcept
@@ -180,8 +185,10 @@ void AppendQuad(renderer::OverlayList* listOrNull,
     }
     const math::Vector4 color = ToVector(label.Color);
     ++inoutReport.Labels;
-    for (const text::TextQuad& glyph : label.Glyphs)
+    for (const text::TextQuad& tight : label.Glyphs)
     {
+        // Draw, cull and count the filter footprint: the quad reaches into the cell's gutter.
+        const text::TextQuad glyph = text::ExtendIntoGutter(tight);
         const math::Vector4& placed = glyph.Rectangle;
         const math::Vector4 shifted{placed.X + baselineX,
                                     placed.Y + baselineY,

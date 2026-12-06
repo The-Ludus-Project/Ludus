@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The shape CTest 3.29 writes with output-junit, recorded from a scratch project; test names are the lane's. -->
+<testsuite name="(empty)"
+	tests="6"
+	failures="2"
+	disabled="0"
+	skipped="3"
+	hostname=""
+	time="1"
+	timestamp="2026-12-06T15:09:27"
+	>
+	<testcase name="ludus_sdk_masked_prepass" classname="ludus_sdk_masked_prepass" time="0.147197" status="run">
+		<properties/>
+		<system-out>masked prepass passed
+</system-out>
+	</testcase>
+	<testcase name="ludus_sdk_ray_storage_lusl" classname="ludus_sdk_ray_storage_lusl" time="0.0664773" status="notrun">
+		<skipped message="SKIP_RETURN_CODE=77"/>
+		<properties/>
+		<system-out>Testing ray_storage_lusl.lurgrt on Intel(R) UHD Graphics 620 (WHL GT2)
+Native ray queries unavailable on this adapter
+</system-out>
+	</testcase>
+	<testcase name="ludus_sdk_hybrid_indirect_diffuse_consumer" classname="ludus_sdk_hybrid_indirect_diffuse_consumer" time="0.0123" status="notrun">
+		<skipped message="SKIP_RETURN_CODE=77"/>
+		<properties/>
+		<system-out></system-out>
+	</testcase>
+	<testcase name="ludus_sdk_composite_recipe" classname="ludus_sdk_composite_recipe" time="0.0548575" status="fail">
+		<failure message="Failed"/>
+		<properties/>
+		<system-out>vkQueueSubmit returned VK_ERROR_DEVICE_LOST
+</system-out>
+	</testcase>
+	<testcase name="ludus_sdk_environment" classname="ludus_sdk_environment" time="1.71201" status="fail">
+		<failure message="Timeout"/>
+		<properties/>
+		<system-out></system-out>
+	</testcase>
+	<testcase name="installed_encoder" classname="installed_encoder" time="0" status="notrun">
+		<skipped message="Unable to find executable"/>
+		<properties/>
+		<system-out>Unable to find executable: /runner/out/gpu-device/renderer-sdk/light-transformer/ludus_sdk_encoder</system-out>
+	</testcase>
+</testsuite>

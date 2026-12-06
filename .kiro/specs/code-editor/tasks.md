@@ -366,8 +366,13 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   its `#line` directives; see the
   [M7 batch 4 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-4-the-target-code-view-ce14-2026-12-06).
   Other targets need their own line maps.)*
-- [ ] Add color swatches with the workbench picker, and numeric scrubbing as
-  one undo group.
+- [x] Add color swatches with the workbench picker, and numeric scrubbing as
+  one undo group. *(Batch 5: swatches before Slang and LUSL color constructors
+  assigned to a `Color`/`Colour` name, the picker and horizontal Alt+drag
+  scrubbing as one `Adjust` history step, and Live Preview builds that follow
+  the gesture; see the
+  [M7 batch 5 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-5-color-swatches-and-numeric-scrubbing-ce15-2026-12-06).
+  A color annotation remains for when shaders gain one.)*
 - [ ] Add asset reference hover previews, Open, and Used By. *(Batch 1: Used By
   for package shader sources, with the graphs, nodes, programs and variants that
   compile them, identity-checked activation and Return to Source; see the

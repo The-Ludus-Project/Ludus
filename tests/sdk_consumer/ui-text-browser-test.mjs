@@ -55,7 +55,7 @@ try {
       assert.equal(textRuns, '1');
       if (index === FILTER_CASE) {
         assert.equal(runs, '1');
-        assert.equal(glyphs, '10');
+        assert.equal(glyphs, '5');
         assert.equal(culled, '0');
       } else {
         assert.equal(runs, '3');

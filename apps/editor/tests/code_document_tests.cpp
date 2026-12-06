@@ -6,6 +6,8 @@
 #include "internal/code_editor_panel.h"
 #include "internal/code_formatter.h"
 #include "internal/code_language_registry.h"
+#include "internal/code_literal_adjustment.h"
+#include "internal/code_literal_values.h"
 #include "internal/code_navigation.h"
 #include "internal/code_snippet.h"
 #include "internal/code_structure_view.h"
@@ -190,6 +192,45 @@ TEST_CASE("owned text history coalesces typing and routes undo without a Qt stac
     CHECK(editor.toPlainText() == QStringLiteral("prefix word"));
     editor.Undo();
     CHECK(editor.toPlainText() == QStringLiteral("prefix "));
+}
+
+TEST_CASE("a literal scrub is one document history step, apart from the typing before it",
+          "[editor][text][history][literal]")
+{
+    CodeEditor editor;
+    editor.SetLanguage(CodeLanguage::Slang);
+    MemoryCodeDocument document(QByteArrayLiteral("gain = 0.5;"));
+    CodeDocumentController controller(editor);
+    controller.Bind(&document);
+    QObject::connect(&editor, &CodeEditor::UndoRequested, &controller, [&]() {
+        if (document.Undo() == true)
+        {
+            controller.Synchronize();
+            controller.RestoreSelection(document.GetState().Selection);
+        }
+    });
+    editor.moveCursor(QTextCursor::End);
+    QTest::keyClicks(&editor, QStringLiteral("x"));
+    CodeLiteralAdjustment& adjustment = editor.GetLiteralAdjustment();
+    REQUIRE(adjustment.BeginScrub(static_cast<int32>(QStringLiteral("gain = 0").size()), 0) == true);
+    // Every step reaches the document as it happens, so Live Preview can follow it.
+    constexpr int32 STEPS = 4;
+    for (int32 step = 1; step <= STEPS; ++step)
+    {
+        adjustment.MoveScrub(step * CODE_SCRUB_PIXELS_PER_STEP, Qt::NoModifier);
+        CHECK(document.GetState().Text == QStringLiteral("gain = 0.%1;x").arg(5 + step).toUtf8());
+    }
+    // Shift continues from the value shown at a finer step instead of jumping.
+    adjustment.MoveScrub(STEPS * CODE_SCRUB_PIXELS_PER_STEP, Qt::ShiftModifier);
+    CHECK(document.GetState().Text == QByteArrayLiteral("gain = 0.90;x"));
+    adjustment.MoveScrub((STEPS + 1) * CODE_SCRUB_PIXELS_PER_STEP, Qt::ShiftModifier);
+    CHECK(document.GetState().Text == QByteArrayLiteral("gain = 0.91;x"));
+    adjustment.EndScrub();
+    CHECK(editor.IsAdjustingLiteral() == false);
+    editor.Undo();
+    CHECK(document.GetState().Text == QByteArrayLiteral("gain = 0.5;x"));
+    editor.Undo();
+    CHECK(document.GetState().Text == QByteArrayLiteral("gain = 0.5;"));
 }
 
 TEST_CASE("multi-line commands are one authoritative history entry", "[editor][text][history]")

@@ -1435,6 +1435,14 @@ any other job before it runs, so admission does not depend on pull-request YAML.
 Registration steps and the trust boundary are in
 [Controlled device lane](runtime-profiling.md#controlled-device-lane).
 
+The `gpu-device` workflow runs the physical GPU test suites the same way: on
+self-hosted runners listed in `LUDUS_GPU_DEVICE_LANES`, for scheduled or
+dispatched `main` runs only, behind its own hook
+(`tools/ci/gpu-runner-job-started.sh`). It tests the newest promoted commit
+that has a [published SDK](#publish-prebuilt-sdks-after-promotion) instead of
+building the engine on the device. See
+[Physical GPU suites](runtime-profiling.md#physical-gpu-suites).
+
 ## Sanitizer failure controls
 
 `LUDUS_ENABLE_UBSAN=ON` propagates `-fno-sanitize-recover=undefined` through the

@@ -29,8 +29,10 @@ struct Label final
     /// Element that positions and clips the label; nonzero. Several labels may name one element.
     ludus::ui::WidgetId Element = 0;
     /// Baseline-relative physical-pixel glyph placements, usually from GraphicsText `PrepareText`,
-    /// rasterized for Scale. Borrowed only during AppendUi. Their UVs must address the atlas version
-    /// the caller passes to `OverlayRenderer::Prepare` with the resulting list.
+    /// rasterized for Scale. Borrowed only during AppendUi. Their UVs must address cell interiors of
+    /// the atlas version the caller passes to `OverlayRenderer::Prepare` with the resulting list.
+    /// Keep them tight: AppendUi draws each nonempty glyph as `text::ExtendIntoGutter` returns it,
+    /// one texel into the cell's transparent gutter, so filtered ink at fractional positions is kept.
     std::span<const text::TextQuad> Glyphs;
     /// Logical pen origin, from the left edge of the element's layout box; finite.
     foundation::float32 OffsetX = 0;
@@ -57,17 +59,17 @@ struct UiTextReport final
     foundation::usize Labels = 0;
     /// Labels whose element is absent from the layout or not visible; they append nothing.
     foundation::usize HiddenLabels = 0;
-    /// Glyph coverage quads appended.
+    /// Glyph coverage quads appended, each extended into its cell's gutter.
     foundation::usize GlyphQuads = 0;
-    /// Glyphs skipped because their rectangle lies outside the label's scissor. Zero-area glyphs
-    /// (whitespace) are neither appended nor counted.
+    /// Glyphs skipped because their gutter-extended rectangle lies outside the label's scissor.
+    /// Zero-area glyphs (whitespace) are neither appended nor counted.
     foundation::usize CulledGlyphs = 0;
     /// New overlay runs (draws) opened; fills and glyphs sharing a scissor merge into one run.
     foundation::usize Runs = 0;
     /// Appended runs that contain at least one glyph quad from this call.
     foundation::usize TextRuns = 0;
     /// Physical pixel centres shaded by the appended quads inside their scissors, counted once per
-    /// quad; divide by the framebuffer area for an overdraw factor.
+    /// quad and including glyph gutters; divide by the framebuffer area for an overdraw factor.
     foundation::uint64 ShadedPixels = 0;
 };
 
@@ -92,7 +94,7 @@ struct UiTextReport final
 /// @param outReport Receives counters on Ready.
 /// @return Ready on success; NotReady for an uninitialized list; InvalidDescription for an invalid
 /// mapping, command or label (zero element, nonfinite offset or glyph, unordered glyph edges, UVs
-/// outside [0, 1], a color channel outside [0, 1], or a Scale different from the mapping's), or
+/// whose gutter extension leaves [0, 1], a color channel outside [0, 1], or a Scale different from the mapping's), or
 /// commands that are not the layout's paint subsequence; CapacityExceeded when the geometry does
 /// not fit in the list's remaining capacity.
 [[nodiscard]] rhi::RasterStatus AppendUi(renderer::OverlayList& inoutList,

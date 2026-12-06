@@ -1,0 +1,42 @@
+{
+  "comment": "Test selection of the physical GPU suite lane (.github/workflows/gpu-device.yml; docs/development/runtime-profiling.md#physical-gpu-suites). The lane reads this file from the commit it tests, so a change takes effect with that commit, not with a workflow edit. Patterns are Python regular expressions over CTest names. Every exclusion names the issue that tracks it; remove the entry in the change that fixes the issue.",
+  "schema": "ludus.gpu-device-selection/1",
+  "default_timeout_seconds": 300,
+  "max_timeout_seconds": 600,
+  "capability_skips": [
+    {
+      "capability": "vulkan-inline-ray-queries",
+      "pattern": "Native ray queries unavailable",
+      "comment": "ray_storage.cpp and the ray tests report this when the adapter has no inline ray queries, as on Intel UHD 620. #2971 replaces it with one machine-readable form."
+    }
+  ],
+  "device_lost_pattern": "VK_ERROR_DEVICE_LOST",
+  "stages": [
+    {
+      "id": "sdk-consumer",
+      "title": "Renderer SDK consumer against the published SDK",
+      "include": "^(ludus_sdk_|ludus_ray_traversal_|installed_encoder$|scene_)",
+      "exclude": []
+    },
+    {
+      "id": "engine",
+      "title": "RHI, renderer and render-graph GPU test executables",
+      "label": "gpu",
+      "executables": [
+        "ludus_rhi_render_tests",
+        "ludus_rhi_ray_tests",
+        "ludus_renderer_render_tests",
+        "ludus_render_graph_ray_tests",
+        "ludus_point_neighbors_render_tests",
+        "ludus_light_transformer_render_tests"
+      ],
+      "exclude": [
+        {
+          "pattern": "^ludus_light_transformer_render_tests$",
+          "issue": 2773,
+          "reason": "The authored FP32 Light Transformer query graph loses the Vulkan device on Intel UHD 620 and resets the i915 render engine. CTest runs the whole executable as one test, so the other Light Transformer cases are excluded with it until it is discovered per case."
+        }
+      ]
+    }
+  ]
+}

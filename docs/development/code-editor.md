@@ -323,6 +323,49 @@ WGSL, GLSL), whose output has no usable line directives, are refused with that
 reason. The browser editor does not compile shaders; there the window says
 Target Code needs the native editor.
 
+### Color swatches and scrubbing
+
+In Slang and LUSL sources, a color constructor whose value is assigned to a
+name ending in `Color` or `Colour` shows a small swatch before it:
+
+```slang
+float3 baseColor = float3(0.8, 0.1, 0.1);
+material.SkyColour = float32x4(0.2, 0.4, 0.9, 1.0);
+```
+
+The constructor can be `float3`, `float4`, `half3`, `half4` or their LUSL
+spellings (`float32x3`, `float32x4`, `float16x3`, `float16x4`), and each
+argument must be a number literal. The swatch treats the components as linear
+RGB, as the renderer reads them, and shows them as display (sRGB) colors, like
+the World inspector's tint swatches. The fourth component is the alpha.
+
+- **Pick a color.** Click the swatch, or choose **Pick Color...** from the
+  source context menu with the caret in the constructor. The text changes as
+  you move in the picker. **OK** keeps the color; **Cancel** puts the original
+  text back. Components are written with up to three decimals, keeping their
+  suffixes and the spacing between them. A color brighter than 1 keeps its
+  intensity: the picker edits the color divided by its brightest component,
+  and the result is multiplied back.
+- **Scrub a number.** Hold Alt, press on a number literal in the shader and
+  drag left or right. Every 4 pixels change the literal's last decimal by one
+  step: `0.25` moves by `0.01` and `3` moves by `1`. Hold Shift for a step ten
+  times finer, which adds a decimal, or Ctrl (Command on macOS) for a step ten
+  times larger. Pressing or releasing these keys while dragging continues from
+  the value shown. A number that follows a binary minus, or has an unsigned
+  suffix, stops at zero; one that can take a sign crosses zero. Suffixes such
+  as `f` and `h` and the floating-point form (`1.`) are kept. Hexadecimal
+  numbers, exponents and numbers in comments or strings are not scrubbed.
+- **One undo step.** A whole drag, or everything you do in one picker session,
+  is a single undo step, however long you pause. With
+  [Live Preview](#live-preview-of-shader-drafts) on, the preview follows the
+  value while you drag or pick.
+
+Alt+drag that starts on a shader number and moves up or down, and Alt+click
+without a drag, still make a column selection, as they do elsewhere. If the
+literal is changed by something else while the picker is open, the picker
+closes, nothing more is written, and the status line asks you to start again.
+Swatches and scrubbing are not offered in read-only views.
+
 ### Rename and code actions
 
 **Rename Symbol** opens a box over the symbol. Enter renames it. Shift+Enter,
@@ -397,7 +440,10 @@ the Render Preview follows your unsaved shader text:
    the Error List at the draft line; fix the line and pause again.
 
 Undo and Redo of shader text rebuild in the same way. Keystrokes during a build
-wait for it to end, then the newest draft builds once. The draft build never
+wait for it to end, then the newest draft builds once. A
+[scrub or color pick](#color-swatches-and-scrubbing) does not wait for a pause:
+its first change builds after 100 ms, and while a build runs the newest value
+builds as soon as it ends, so the preview follows the gesture. The draft build never
 writes your shader files or the package; **Save** still publishes them, and saving
 bytes that a draft build already covered starts no second build. Unsaved graph
 edits on the canvas or in the inspector do not start a build by themselves; a
@@ -478,9 +524,9 @@ draft and clears history, so Undo never reaches a different script's text.
 The language services above cover shaders. These are not available yet:
 
 - Luau scripts (M5) and C/C++ (M6) language servers;
-- Ludus project symbols in completion, color swatches and asset references
-  (the rest of M7; Used By, the status bar's shader context picker, Live
-  Preview of shader drafts and Target Code are available);
+- Ludus project symbols in completion and asset references (the rest of M7;
+  Used By, the status bar's shader context picker, Live Preview of shader
+  drafts, Target Code, color swatches and scrubbing are available);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

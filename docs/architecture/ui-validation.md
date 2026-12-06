@@ -103,6 +103,12 @@ clip, the sibling over A, and the sibling below the panel.
 
 ### Recorded results
 
+The rows, counters and hashes below were recorded with tight glyph quads, before
+UiText drew each glyph over its gutter. That change alters glyph pixels near
+bitmap edges, shaded-pixel counts and readback hashes, so these values no longer
+describe the current adapter. Results for the gutter-extended quads are pending
+in the next batch and are recorded separately when available.
+
 | Backend | Environment | Cases | Result |
 | --- | --- | --- | --- |
 | Metal (`Backend::Metal`) | Apple silicon Mac, installed Debug SDK, offscreen RGBA8 target | 1, 2, 3 | Every case: 4 quads in 3 runs, 0 colour, 0 hit and 0 probe mismatches (2026-11-19) |
@@ -169,8 +175,8 @@ frame-time measurements remain outside the fixture.
 Scope: the [UiText contract](ui.md#u1-text-adapter) for issue #1219: labels on
 Ui elements, shaping fixtures, atlas exhaustion, device loss and batching and
 overdraw counters. The native fixture also checks display-scale raster sizing.
-A one-texel filter control measures fractional atlas sampling on the three
-required backends.
+A one-texel filter control checks, on the three required backends, that glyph
+quads keep the whole bilinear footprint at fractional positions.
 
 The fixture document has a gray panel at logical (4, 4), 40 x 20, that clips its
 children, so its right clip edge is 44. Its child button (red, 24 x 10 at
@@ -186,7 +192,9 @@ CPU glyph fixtures (stems, a diagonal and a soft gradient block) through the
 same `AppendUi` path. Each case renders offscreen into RGBA8 and checks every
 pixel against an independent composite: snapped fills, then each label's glyphs
 bilinearly sampled from the CPU atlas shadow under the element's snapped clip,
-blended premultiplied in the linear target (two bytes of tolerance). Probes
+blended premultiplied in the linear target (two bytes of tolerance). The composite
+samples every pixel centre within one texel of a glyph's bitmap, the whole
+filter footprint that the drawn gutter-extended quads cover. Probes
 require the clear colour past the clip edge, pure blue where the sibling covers
 the button label, and logical presses at the label and button edges. Every
 case expects three fills and three runs, one of which holds both labels' glyphs,
@@ -214,6 +222,12 @@ the frame must again equal case 3 byte for byte. This emulates device loss by
 explicit destruction; it does not inject a driver loss.
 
 ### Recorded results
+
+The rows, counters and hashes below were recorded with tight glyph quads, before
+UiText drew each glyph over its gutter. That change alters glyph pixels near
+bitmap edges, shaded-pixel counts and readback hashes, so these values no longer
+describe the current adapter. Results for the gutter-extended quads are pending
+in the next batch and are recorded separately when available.
 
 | Backend | Environment | Cases | Result |
 | --- | --- | --- | --- |
@@ -311,6 +325,11 @@ phase the tight quad retained 191 and the extended quad recovered an additional
 both half-coverage samples to 128. This shows how the tight quad can clip the
 filter footprint.
 
+UiText and GraphicsText `AppendText` now draw every glyph as the extended quad
+(`text::ExtendIntoGutter`). The fixture therefore submits only the tight cell
+through `AppendUi` and requires the extended column's sums; the tight column
+remains a record of the earlier geometry.
+
 ### Shaped fractional origins and baseline phase
 
 An exploratory installed-SDK capture drew Noto Sans `IllEOo` at 8 and 12
@@ -353,8 +372,9 @@ occupied 393. Gutter extension reused those same cells and uploads.
 A separate CPU control re-rasterized the hinted grayscale outline at each
 vertical phase. Its maximum differential drift was 0.144 px at 8 px and
 0.102 px at 12 px. The captured GPU geometry variant and this CPU control
-are experimental. The shipped tight-quad path still exhibits the half-phase
-difference, so the shaped sweep does not establish parity.
+are experimental. They led UiText to adopt the one-texel gutter geometry; the
+horizontal-origin and baseline-phase sweeps still have to be repeated on the
+adapter as shipped before they establish parity.
 
 The horizontal coverage procedure follows the subpixel sampling questions
 studied by [John E. Warnock](https://doi.org/10.1145/800250.807508). The phase
