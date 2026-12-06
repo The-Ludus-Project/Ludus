@@ -78,6 +78,19 @@ class CliFlow(unittest.TestCase):
             lock = json.loads((g / "ludus.lock.json").read_text())
             self.assertFalse(lock["resolved"])
 
+    def test_engine_override_creates_local_state_directory(self) -> None:
+        # Creation without an SDK leaves no ignored .ludus/ directory; selecting
+        # an engine creates it for the machine-local settings.
+        self._run("--store", str(self.store), "sdk", "install", "--archive", str(self.tar))
+        prefix = next((self.store / "sdks").iterdir())
+        g = self.root / "G"
+        self.assertEqual(self._run("project", "create", str(g), "--name", "G", "--engine", "0.1.0"), EXIT_OK)
+        self.assertFalse((g / ".ludus").exists())
+        self.assertEqual(self._run("--store", str(self.store), "project", "engine", str(g), "--sdk", str(prefix)),
+                         EXIT_OK)
+        local = json.loads((g / ".ludus" / "local.json").read_text())
+        self.assertEqual(local["sdk_overrides"][0]["prefix"], str(prefix.resolve()))
+
     def test_clear_override_restores_locked_resolution(self) -> None:
         self._run("--store", str(self.store), "sdk", "install", "--archive", str(self.tar))
         prefix = next((self.store / "sdks").iterdir())

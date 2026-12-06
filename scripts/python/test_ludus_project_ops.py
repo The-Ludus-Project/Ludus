@@ -38,6 +38,25 @@ class Templates(unittest.TestCase):
         self.assertIn("linux-clang-release", by["CMakePresets.json"])
         self.assertNotIn("{{", by["CMakeLists.txt"])
 
+    def test_minimal_template_generates_no_ignored_files(self) -> None:
+        # A generated file under an ignored path is never committed, so it
+        # cannot keep a directory in a fresh clone (the former .ludus/.keep).
+        files = templates.render_files(
+            templates.get_template("minimal"),
+            templates.ProjectInputs(name="My Game", target="my_game", engine_version="0.1.0", components=[]),
+        )
+        by = {f.relpath: f.content for f in files}
+        ignored = [line for line in by[".gitignore"].splitlines() if line.startswith("/")]
+        self.assertIn("/.ludus/", ignored)
+        for relpath in by:
+            for pattern in ignored:
+                anchored = pattern[1:]
+                matches = relpath.startswith(anchored) if anchored.endswith("/") else relpath == anchored
+                self.assertFalse(matches, f"{relpath} is ignored by {pattern}")
+        # Tracked placeholders keep the asset and configuration folders.
+        self.assertIn("assets/.keep", by)
+        self.assertIn("config/.keep", by)
+
     def test_minimal_template_launches_debugs_and_installs_from_ides(self) -> None:
         files = templates.render_files(
             templates.get_template("minimal"),

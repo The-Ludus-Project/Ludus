@@ -359,12 +359,10 @@ int main()
             ".vscode/extensions.json",
             json.dumps({"recommendations": ["ms-vscode.cmake-tools", "ms-vscode.cpptools"]}, indent=2) + "\n",
         ),
+        # Tracked placeholders keep these directories in a fresh clone. The
+        # ignored .ludus/ state directory has none: each writer creates it.
         TemplateFile("assets/.keep", ""),
         TemplateFile("config/.keep", ""),
-        TemplateFile(
-            ".ludus/.keep",
-            "",
-        ),
     ]
     return Template(id="minimal", version=7, files=files)
 
