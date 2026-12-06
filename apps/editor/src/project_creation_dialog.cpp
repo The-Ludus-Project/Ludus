@@ -1,5 +1,6 @@
 #include "internal/project_creation_dialog.h"
 #include "design_tokens.h"
+#include "internal/target_platforms.h"
 #include "internal/theme_fonts.h"
 #include "internal/workspace_style.h"
 
@@ -97,6 +98,13 @@ ProjectCreationDialog::ProjectCreationDialog(QWidget* parent) : QDialog(parent)
     locationLayout->addWidget(Location_, 1);
     locationLayout->addWidget(browse);
     form->addRow(QStringLiteral("&Location"), locationRow);
+    // Not every game targets several platforms, so only this computer's platform starts checked. ludus_tools
+    // records the choice in ludus.project.json and gives each platform a job in the GitHub workflow.
+    mPlatformsOrNull = new TargetPlatformChooser(QStringLiteral("newProjectPlatform-"), this);
+    mPlatformsOrNull->SetSelected(QStringList{GetHostTargetPlatform()});
+    mPlatformsOrNull->setToolTip(QStringLiteral("The platforms this game targets. Change them later in Project "
+                                                "Settings."));
+    form->addRow(QStringLiteral("&Platforms"), mPlatformsOrNull);
     layout->addLayout(form);
     Destination_ = new QLabel(this);
     Destination_->setObjectName(QStringLiteral("newProjectDestination"));
@@ -144,6 +152,8 @@ ProjectCreationDialog::ProjectCreationDialog(QWidget* parent) : QDialog(parent)
 #if defined(Q_OS_WASM)
     // Engine selection, CI and the first build need the desktop tooling; the browser creates the files only.
     form->setRowVisible(locationRow, false);
+    // The browser cannot know the desktop host; the desktop editor records platforms after download.
+    form->setRowVisible(mPlatformsOrNull, false);
     note->setText(QStringLiteral("Creates the minimal C++ project in this browser session. Use File > Download "
                                  "Project Folder to keep it, then open it in the desktop editor to select an engine, "
                                  "build and run it."));
@@ -185,6 +195,8 @@ ProjectCreationDialog::ProjectCreationDialog(QWidget* parent) : QDialog(parent)
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(Name_, &QLineEdit::textChanged, this, [this]() { Update(); });
     connect(Location_, &QLineEdit::textChanged, this, [this]() { Update(); });
+    connect(mGitHubCiOrNull, &QCheckBox::toggled, this, [this]() { Update(); });
+    connect(mPlatformsOrNull, &TargetPlatformChooser::SelectionChanged, this, [this]() { Update(); });
     Name_->selectAll();
     Name_->setFocus();
     Update();
@@ -198,6 +210,7 @@ ProjectCreationOptions ProjectCreationDialog::Options() const
         .Name = Name_->text().trimmed(),
         .Sdk = Sdk_->text().trimmed(),
         .ShouldAddGitHubCi = mGitHubCiOrNull->isEnabled() == true && mGitHubCiOrNull->isChecked() == true,
+        .Platforms = mPlatformsOrNull->GetSelected(),
     };
 }
 
@@ -233,6 +246,13 @@ void ProjectCreationDialog::Update()
     {
         problem = QStringLiteral("This project folder already exists. Choose a new name or location.");
     }
+    else
+    {
+        // A host outside the platform vocabulary (Windows) may record none; ludus_tools then records nothing.
+        problem = CheckTargetPlatforms(options.Platforms,
+                                       GetHostTargetPlatform().isEmpty() == false,
+                                       options.ShouldAddGitHubCi);
+    }
     // GitHub reads workflows only from a repository root, and a new project
     // folder can never be the root of an existing work tree.
     const QString workTree = QDir::isAbsolutePath(Location_->text().trimmed()) == true
@@ -243,9 +263,8 @@ void ProjectCreationDialog::Update()
 #endif
     mGitHubCiNoteOrNull->setText(
         workTree.isEmpty() == true
-            ? QStringLiteral("Builds and tests every push to main and every pull request once the project is "
-                             "in its own GitHub repository and LUDUS_RELEASE_SDK_URL and "
-                             "LUDUS_RELEASE_SDK_SHA256 are set.")
+            ? QStringLiteral("Builds and tests each chosen platform on every push to main and every pull request "
+                             "once the project is in its own GitHub repository.")
             : QStringLiteral("Unavailable: this location is inside the Git repository at %1. GitHub runs "
                              "workflows only from the repository root, so add CI there instead.")
                   .arg(QDir::toNativeSeparators(workTree)));

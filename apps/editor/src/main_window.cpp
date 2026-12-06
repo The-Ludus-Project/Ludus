@@ -41,6 +41,7 @@
 #include "internal/settings_page.h"
 #include "internal/setup_guidance.h"
 #include "internal/state_view.h"
+#include "internal/target_platforms.h"
 #include "internal/theme_colour.h"
 #include "internal/timing_panel.h"
 #include "internal/workspace_style.h"
@@ -360,6 +361,10 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         RenderDocumentActions();
     });
     connect(Controller_, &EditorController::StateChanged, this, &MainWindow::OnStateChanged);
+    // A platforms change rewrites ludus.platforms.json without a new project epoch: read it again on the next render.
+    connect(Controller_, &EditorController::PlatformsChangeFinished, this, [this]() {
+        mTargetPlatformsRecordPath.clear();
+    });
     OnStateChanged();
 }
 
@@ -1946,6 +1951,7 @@ void MainWindow::RenderCapabilities()
     ProjectRunButton_->setEnabled(BuildRunAction_->isEnabled());
     ProjectRunButton_->setToolTip(BuildRunAction_->toolTip());
     ProjectStopButton_->setEnabled(StopAction_->isEnabled());
+    mChangePlatformsButtonOrNull->setEnabled(caps.CanChangePlatforms);
     // One-click drift repair, gated like Repair Project Setup.
     const bool shouldOfferEditorEngine = ShouldOfferEditorEngine(Controller_->State().EnginePin);
     mUseEditorEngineButtonOrNull->setVisible(shouldOfferEditorEngine);
@@ -2223,6 +2229,41 @@ void MainWindow::RenderStatus()
                                                    project.Engine.Components.isEmpty() == false);
     }
     mSavedProfileOrNull->setText(project.Preset);
+    if (mTargetPlatformsRecordPath != state.DescriptorPath || mTargetPlatformsRecordEpoch != state.ProjectEpoch)
+    {
+        mTargetPlatformsRecordPath = state.DescriptorPath;
+        mTargetPlatformsRecordEpoch = state.ProjectEpoch;
+        mTargetPlatformsRecord = project.HasEngine == true
+                                     ? ReadTargetPlatformsRecord(QFileInfo(state.DescriptorPath).absolutePath())
+                                     : TargetPlatformsRecord{};
+    }
+    QStringList platformNames;
+    for (const QString& platform : GetEffectiveTargetPlatforms(mTargetPlatformsRecord.Platforms, project.Preset))
+    {
+        platformNames.append(DescribeTargetPlatform(platform));
+    }
+    const QString platformsText = platformNames.join(QStringLiteral(", "));
+    if (mTargetPlatformsRecord.Problem.isEmpty() == false)
+    {
+        mTargetPlatformsOrNull->setText(
+            QStringLiteral("%1 (ludus.platforms.json cannot be used; Change platforms… replaces it)")
+                .arg(platformsText));
+        mTargetPlatformsOrNull->setToolTip(mTargetPlatformsRecord.Problem);
+    }
+    else
+    {
+        mTargetPlatformsOrNull->setText(
+            mTargetPlatformsRecord.Platforms.isEmpty() == true && platformNames.isEmpty() == false
+                ? QStringLiteral("%1 (from the build profile; not recorded yet)").arg(platformsText)
+                : platformsText);
+        mTargetPlatformsOrNull->setToolTip(QString());
+    }
+    if (SettingsSection* sectionOrNull =
+            qobject_cast<SettingsSection*>(mTargetPlatformsOrNull->parentWidget()->parentWidget()))
+    {
+        // Target platforms are a version-2 CMake project setting, like the engine requirement.
+        sectionOrNull->GetForm().setRowVisible(mTargetPlatformsOrNull->parentWidget(), project.HasEngine == true);
+    }
     const QString enginePinProblem =
         state.EnginePin.State != EnginePinState::None && state.EnginePin.State != EnginePinState::Current
             ? state.EnginePin.Message

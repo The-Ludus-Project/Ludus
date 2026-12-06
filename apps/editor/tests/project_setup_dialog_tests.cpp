@@ -4,6 +4,7 @@
 #include "internal/project_creation_dialog.h"
 #include "internal/project_setup_dialog.h"
 #include "internal/project_store.h"
+#include "internal/target_platforms.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -102,6 +103,63 @@ TEST_CASE("New Project offers GitHub CI only outside an existing work tree", "[e
     locationOrNull->setText(directory.path());
     CHECK(gitHubCiOrNull->isEnabled());
     CHECK(dialog.Options().ShouldAddGitHubCi);
+}
+
+TEST_CASE("New Project preselects this host's platform and explains refused platform choices", "[editor][setup]")
+{
+    QTemporaryDir directory;
+    ProjectCreationDialog dialog;
+    QLineEdit* locationOrNull = dialog.findChild<QLineEdit*>(QStringLiteral("newProjectLocation"));
+    QCheckBox* gitHubCiOrNull = dialog.findChild<QCheckBox*>(QStringLiteral("newProjectGitHubCi"));
+    QLabel* validationOrNull = dialog.findChild<QLabel*>(QStringLiteral("newProjectValidation"));
+    QDialogButtonBox* buttonsOrNull = dialog.findChild<QDialogButtonBox*>();
+    REQUIRE(locationOrNull != nullptr);
+    REQUIRE(gitHubCiOrNull != nullptr);
+    REQUIRE(validationOrNull != nullptr);
+    REQUIRE(buttonsOrNull != nullptr);
+    locationOrNull->setText(directory.path());
+    QPushButton* create = buttonsOrNull->button(QDialogButtonBox::Ok);
+    const QString host = GetHostTargetPlatform();
+    const QStringList expected = host.isEmpty() == true ? QStringList() : QStringList{host};
+    CHECK(dialog.Options().Platforms == expected);
+    CHECK(create->isEnabled());
+    const auto box = [&dialog](const QString& platform) {
+        QCheckBox* boxOrNull = dialog.findChild<QCheckBox*>(QStringLiteral("newProjectPlatform-") + platform);
+        REQUIRE(boxOrNull != nullptr);
+        return boxOrNull;
+    };
+    QCheckBox* linuxBox = box(QStringLiteral("linux-x64"));
+    QCheckBox* appleSiliconBox = box(QStringLiteral("macos-arm64"));
+    QCheckBox* intelBox = box(QStringLiteral("macos-x64"));
+    CHECK(linuxBox->text() == QStringLiteral("Linux (x64)"));
+    CHECK(intelBox->text() == QStringLiteral("macOS (Intel)"));
+
+    // Several platforms are recorded in descriptor order.
+    linuxBox->setChecked(true);
+    appleSiliconBox->setChecked(true);
+    intelBox->setChecked(false);
+    CHECK(dialog.Options().Platforms == QStringList({QStringLiteral("linux-x64"), QStringLiteral("macos-arm64")}));
+
+    if (host.isEmpty() == false)
+    {
+        // An empty choice is refused in the dialog instead of silently targeting the host.
+        linuxBox->setChecked(false);
+        appleSiliconBox->setChecked(false);
+        CHECK_FALSE(create->isEnabled());
+        CHECK(validationOrNull->text().contains(QStringLiteral("at least one target platform")));
+    }
+
+    // Hosted runners cannot build macOS (Intel): the workflow choice is refused with its reason and repair.
+    intelBox->setChecked(true);
+    CHECK(create->isEnabled());
+    gitHubCiOrNull->setChecked(true);
+    CHECK_FALSE(create->isEnabled());
+    CHECK(validationOrNull->isHidden() == false);
+    CHECK(validationOrNull->text().contains(QStringLiteral("cannot build macOS (Intel)")));
+    CHECK(validationOrNull->text().contains(QStringLiteral("Clear macOS (Intel)")));
+    gitHubCiOrNull->setChecked(false);
+    CHECK(create->isEnabled());
+    CHECK(dialog.Options().Platforms == QStringList{QStringLiteral("macos-x64")});
 }
 
 TEST_CASE("Project repair reuses the selected engine without asking for paths", "[editor][setup]")

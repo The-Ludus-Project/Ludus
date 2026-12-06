@@ -86,6 +86,7 @@ Capabilities ComputeCapabilities(const WorkspaceState& state)
     caps.CanProjectCreate = CanStartJob(state, ActionKind::ProjectCreate);
     caps.CanReleaseInit = CanStartJob(state, ActionKind::ReleaseInit);
     caps.CanPackage = CanStartJob(state, ActionKind::Package);
+    caps.CanChangePlatforms = CanStartJob(state, ActionKind::ProjectPlatforms);
 
     // Stop is available whenever a job is active or stopping (idempotent).
     caps.CanStop = busy || stopping;
@@ -119,6 +120,7 @@ bool CanStartJob(const WorkspaceState& state, ActionKind kind)
         case ActionKind::ProjectSetup:
         case ActionKind::ReleaseInit:
         case ActionKind::Package:
+        case ActionKind::ProjectPlatforms:
             return state.Dirty() == false && state.Saved.Version == 2 && state.Saved.ProviderKind == Provider::Cmake;
         case ActionKind::Configure:
             return true;

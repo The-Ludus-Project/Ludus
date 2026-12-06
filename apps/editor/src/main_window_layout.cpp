@@ -30,6 +30,7 @@
 #include "internal/search_tool_window.h"
 #include "internal/settings_page.h"
 #include "internal/state_view.h"
+#include "internal/target_platforms.h"
 #include "internal/theme_fonts.h"
 #include "internal/timing_panel.h"
 #include "internal/world_workspace.h"
@@ -385,6 +386,26 @@ void MainWindow::BuildUi()
     mSavedProfileOrNull = value(QStringLiteral("projectSavedProfile"), buildSection);
     mSavedProfileOrNull->setProperty("visualRole", QStringLiteral("secondary"));
     build.addRow(QStringLiteral("Saved profile"), mSavedProfileOrNull);
+    // Target platforms: recorded in the descriptor and built by the generated GitHub workflow.
+    QWidget* platformsRow = new QWidget(buildSection);
+    platformsRow->setObjectName(QStringLiteral("projectTargetPlatformsRow"));
+    QHBoxLayout* platformsLayout = new QHBoxLayout(platformsRow);
+    platformsLayout->setContentsMargins(0, 0, 0, 0);
+    platformsLayout->setSpacing(design::SPACING_SMALL);
+    mTargetPlatformsOrNull = value(QStringLiteral("projectTargetPlatforms"), platformsRow);
+    platformsLayout->addWidget(mTargetPlatformsOrNull, 1);
+    mChangePlatformsButtonOrNull = new QPushButton(QStringLiteral("Change platforms…"), platformsRow);
+    mChangePlatformsButtonOrNull->setObjectName(QStringLiteral("projectChangePlatforms"));
+    mChangePlatformsButtonOrNull->setToolTip(
+        QStringLiteral("Choose the platforms this game targets. Ludus updates the generated GitHub workflow to "
+                       "build them, or shows what to change in an edited one."));
+    platformsLayout->addWidget(mChangePlatformsButtonOrNull, 0, Qt::AlignTop);
+    build.addRow(QStringLiteral("Target platforms"), platformsRow);
+    connect(mChangePlatformsButtonOrNull, &QPushButton::clicked, this, [this]() {
+        TargetPlatformsDialog* dialog = new TargetPlatformsDialog(*Controller_, this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->open();
+    });
 
     QWidget* setup = new QWidget(buildSection);
     setup->setObjectName(QStringLiteral("projectSetup"));

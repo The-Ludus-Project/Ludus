@@ -12,11 +12,13 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from ludus_tools import ci_setup, cli, create, published_sdk, workflow_steps, world_assets
+from ludus_tools import (ci_setup, cli, create, project_platforms, published_sdk, target_platforms, workflow_steps,
+                         world_assets)
 from ludus_tools.errors import ToolingError
 from ludus_tools.release_setup import setup_release
 from ludus_tools.release_setup import workflow_text as release_workflow_text
@@ -580,8 +582,11 @@ class SetupTests(unittest.TestCase):
                     (root / workflow_steps.TOOLS_REVISION_RELPATH).unlink(missing_ok=True)
                     if existing is legacy:
                         files = ci_setup.setup_ci(root, platform="macos-arm64", tools_ref=TOOLS_REF, refresh=True)
+                        # The explicit --platform differs from the Linux project's record, so it is recorded too.
                         self.assertEqual(sorted(files), sorted([ci_setup.WORKFLOW_RELPATH,
-                                                                workflow_steps.TOOLS_REVISION_RELPATH]))
+                                                                workflow_steps.TOOLS_REVISION_RELPATH,
+                                                                target_platforms.PLATFORMS_RELPATH]))
+                        self.assertEqual(target_platforms.read_recorded_platforms(root), ["macos-arm64"])
                         self.assertEqual(workflow.read_text(), ci_setup.workflow_text(
                             "macos-arm64", preset="linux-clang-development"))
                     else:
@@ -720,6 +725,231 @@ class CreationTests(unittest.TestCase):
                                            "--platform", "linux-x64", "--refresh"]), 0)
             self.assertEqual((root / ci_setup.WORKFLOW_RELPATH).read_text(),
                              ci_setup.workflow_text("linux-x64", preset="linux-clang-development"))
+
+
+def recorded(root: Path):
+    path = root / target_platforms.PLATFORMS_RELPATH
+    return json.loads(path.read_text())["platforms"] if path.exists() else None
+
+
+class PlatformCreationTests(unittest.TestCase):
+    def test_new_projects_record_the_host_platform_by_default(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.assertEqual(recorded(make_project(Path(temp) / "linux")), ["linux-x64"])
+            with unittest.mock.patch("ludus_tools.native.target_for_profile", return_value="arm64-apple-darwin"):
+                macos = create.create_project(Path(temp) / "macos", name="game", template_id="minimal",
+                                              engine_version="0.1.0", preset="macos-clang-development")
+            self.assertEqual(recorded(macos.destination), ["macos-arm64"])
+
+    def test_chosen_platforms_are_recorded_in_order_and_each_gets_a_job(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", platforms=["macos-arm64", "linux-x64"], ci="github",
+                                tools_ref=TOOLS_REF)
+            self.assertEqual(recorded(root), ["linux-x64", "macos-arm64"])
+            self.assertEqual((root / ci_setup.WORKFLOW_RELPATH).read_text(),
+                             ci_setup.workflow_text("linux-x64", "macos-arm64", preset="linux-clang-development"))
+
+    def test_a_platform_without_hosted_ci_is_recorded_but_refused_with_ci(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.assertEqual(recorded(make_project(Path(temp) / "intel", platforms=["macos-x64"])), ["macos-x64"])
+            destination = Path(temp) / "intel-ci"
+            with self.assertRaisesRegex(ToolingError, "Intel macOS bottles"):
+                make_project(destination, platforms=["linux-x64", "macos-x64"], ci="github", tools_ref=TOOLS_REF)
+            self.assertFalse(destination.exists())
+            with self.assertRaisesRegex(ToolingError, "unknown platform"):
+                make_project(Path(temp) / "web", platforms=["web"])
+
+    def test_cli_create_takes_repeatable_platforms(self):
+        with tempfile.TemporaryDirectory() as temp:
+            created = Path(temp) / "created"
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = cli.main(["--json", "project", "create", str(created), "--name", "game", "--engine", "0.1.0",
+                                 "--profile", "linux-clang-development", "--platform", "macos-arm64",
+                                 "--platform", "linux-x64", "--ci", "github", "--tools-ref", TOOLS_REF])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(output.getvalue())["platforms"], ["linux-x64", "macos-arm64"])
+            self.assertIn("build-and-test-macos-arm64:", (created / ci_setup.WORKFLOW_RELPATH).read_text())
+            refused = Path(temp) / "refused"
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertNotEqual(cli.main(["project", "create", str(refused), "--name", "game", "--engine", "0.1.0",
+                                              "--profile", "linux-clang-development", "--platform", "macos-x64",
+                                              "--ci", "github", "--tools-ref", TOOLS_REF]), 0)
+            self.assertFalse(refused.exists())
+
+    def test_ci_init_uses_and_records_the_platforms(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", platforms=["linux-x64", "macos-arm64"])
+            self.assertEqual(ci_setup.setup_ci(root, tools_ref=TOOLS_REF),
+                             [ci_setup.WORKFLOW_RELPATH, workflow_steps.TOOLS_REVISION_RELPATH])
+            self.assertIn("build-and-test-macos-arm64:", (root / ci_setup.WORKFLOW_RELPATH).read_text())
+            other = make_project(Path(temp) / "other")
+            self.assertIn("ludus.platforms.json", ci_setup.setup_ci(other, platform=["macos-arm64"], tools_ref=TOOLS_REF))
+            self.assertEqual(recorded(other), ["macos-arm64"])
+
+
+class ProjectPlatformsTests(unittest.TestCase):
+    def workflow(self, root: Path) -> Path:
+        return root / ci_setup.WORKFLOW_RELPATH
+
+    def test_an_unmodified_workflow_follows_added_and_removed_platforms(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", ci="github", tools_ref=TOOLS_REF)
+            change = project_platforms.change_platforms(root, add=["macos-arm64"])
+            self.assertEqual((change.platforms, change.previous), (["linux-x64", "macos-arm64"], ["linux-x64"]))
+            self.assertEqual((change.workflow, change.workflow_changed), ("generated", True))
+            self.assertEqual(self.workflow(root).read_text(),
+                             ci_setup.workflow_text("linux-x64", "macos-arm64", preset="linux-clang-development"))
+            self.assertEqual(recorded(root), ["linux-x64", "macos-arm64"])
+            self.assertIn("LUDUS_DEVELOPMENT_SDK_URL_MACOS_ARM64", change.new_variables)
+            self.assertIn("LUDUS_DEVELOPMENT_SDK_URL", change.retired_variables)
+            self.assertIn("in place of LUDUS_DEVELOPMENT_SDK_SHA256", change.summary())
+            change = project_platforms.change_platforms(root, remove=["linux-x64"])
+            self.assertEqual(self.workflow(root).read_text(),
+                             ci_setup.workflow_text("macos-arm64", preset="linux-clang-development"))
+            change = project_platforms.set_platforms(root, ["macos-arm64"])
+            self.assertEqual((change.recorded_changed, change.workflow_changed), (False, False))
+            self.assertIn("already builds macos-arm64", change.summary())
+
+    def test_a_rewrite_follows_the_preset_and_says_it_refreshed_the_workflow(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", ci="github", tools_ref=TOOLS_REF)
+            path = root / "ludus.project.json"
+            path.write_text(path.read_text().replace("linux-clang-development", "linux-clang-debug"))
+            change = project_platforms.change_platforms(root, add=["macos-arm64"])
+            # Like `ci init --refresh`, the descriptor's preset picks the regenerated flavor.
+            self.assertEqual(self.workflow(root).read_text(),
+                             ci_setup.workflow_text("linux-x64", "macos-arm64", preset="linux-clang-debug"))
+            self.assertTrue(change.workflow_refreshed)
+            self.assertIn("current generated steps", change.summary())
+
+    def test_an_unedited_legacy_workflow_is_regenerated(self):
+        legacy = (Path(__file__).parent / "fixtures/ci_workflow_c1247c053_macos_development.yml").read_text()
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", ci="github", tools_ref=TOOLS_REF)
+            path = root / "ludus.project.json"
+            path.write_text(path.read_text().replace("linux-clang-development", "macos-clang-development"))
+            (root / target_platforms.PLATFORMS_RELPATH).unlink()
+            self.workflow(root).write_text(legacy)
+            change = project_platforms.set_platforms(root, ["linux-x64", "macos-arm64"])
+            self.assertEqual((change.workflow, change.workflow_changed, change.workflow_refreshed),
+                             ("generated", True, True))
+            self.assertEqual(self.workflow(root).read_text(),
+                             ci_setup.workflow_text("linux-x64", "macos-arm64", preset="macos-clang-development"))
+            self.assertIn("LUDUS_DEVELOPMENT_SDK_URL_LINUX_X64", change.new_variables)
+
+    def test_an_unchanged_choice_leaves_an_outdated_unedited_workflow_and_names_refresh(self):
+        legacy = (Path(__file__).parent / "fixtures/ci_workflow_c1247c053_macos_development.yml").read_text()
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", ci="github", tools_ref=TOOLS_REF)
+            path = root / "ludus.project.json"
+            path.write_text(path.read_text().replace("linux-clang-development", "macos-clang-development"))
+            (root / target_platforms.PLATFORMS_RELPATH).write_text(
+                target_platforms.serialize_platforms(["macos-arm64"]))
+            self.workflow(root).write_text(legacy)
+            change = project_platforms.set_platforms(root, ["macos-arm64"])
+            self.assertEqual(self.workflow(root).read_text(), legacy)
+            self.assertFalse(change.workflow_changed)
+            self.assertIn("--refresh", change.instructions)
+            self.assertNotIn("already builds", change.summary())
+
+    def test_an_edited_workflow_is_never_rewritten_and_the_change_is_explained(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", ci="github", tools_ref=TOOLS_REF)
+            edited = self.workflow(root).read_text().replace("branches: [main]", "branches: [main, release]")
+            self.workflow(root).write_text(edited)
+            change = project_platforms.change_platforms(root, add=["macos-arm64"])
+            self.assertEqual(self.workflow(root).read_text(), edited)
+            self.assertEqual((change.workflow, change.workflow_changed), ("edited", False))
+            self.assertEqual(recorded(root), ["linux-x64", "macos-arm64"])
+            job = change.instructions.split("to build macos-arm64:\n\n", 1)[1]
+            self.assertTrue(job.startswith("  build-and-test-macos-arm64:\n    runs-on: macos-15\n"), job[:200])
+            self.assertIn("LUDUS_CI_PROFILE: macos-clang-development", job)
+            self.assertIn("vars.LUDUS_DEVELOPMENT_SDK_URL_MACOS_ARM64", job)
+            self.assertNotIn("build-and-test-linux-x64", job)
+            self.assertIn("ludus project ci init", change.instructions)
+            change = project_platforms.change_platforms(root, remove=["linux-x64"])
+            self.assertIn("Delete the job that runs on `ubuntu-24.04`", change.instructions)
+            self.assertNotIn("Add this job", change.instructions)
+            self.assertEqual(self.workflow(root).read_text(), edited)
+
+    def test_refusals_leave_both_files_unchanged(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", ci="github", tools_ref=TOOLS_REF)
+            platforms = root / target_platforms.PLATFORMS_RELPATH
+            before = (self.workflow(root).read_bytes(), platforms.read_bytes())
+            for options, pattern in (({"add": ["macos-x64"]}, "Intel macOS bottles"),
+                                     ({"remove": ["linux-x64"]}, "at least one target platform"),
+                                     ({"add": ["web"]}, "unknown platform")):
+                with self.subTest(options=options), self.assertRaisesRegex(ToolingError, pattern):
+                    project_platforms.change_platforms(root, **options)
+            self.assertEqual((self.workflow(root).read_bytes(), platforms.read_bytes()), before)
+            self.assertEqual(sorted(path.name for path in root.iterdir() if path.name.startswith(".ludus.platforms")),
+                             [])
+            self.assertEqual([path.name for path in (root / ".github/workflows").iterdir()], ["ci.yml"])
+
+    def test_without_a_workflow_only_the_descriptor_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game")
+            change = project_platforms.change_platforms(root, add=["macos-x64"])
+            self.assertEqual(change.workflow, "absent")
+            self.assertEqual(recorded(root), ["linux-x64", "macos-x64"])
+            self.assertFalse(self.workflow(root).exists())
+            self.assertIn("ludus project ci init", change.summary())
+
+    def test_a_project_without_recorded_platforms_starts_from_its_preset(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", ci="github", tools_ref=TOOLS_REF)
+            descriptor_bytes = (root / "ludus.project.json").read_bytes()
+            (root / target_platforms.PLATFORMS_RELPATH).unlink()
+            self.assertIsNone(target_platforms.read_recorded_platforms(root))
+            change = project_platforms.change_platforms(root, add=["macos-arm64"])
+            self.assertEqual((change.previous, change.workflow_changed), (["linux-x64"], True))
+            self.assertEqual(recorded(root), ["linux-x64", "macos-arm64"])
+            # The descriptor never changes: tools pinned before ludus.platforms.json still read it.
+            self.assertEqual((root / "ludus.project.json").read_bytes(), descriptor_bytes)
+
+    def test_an_invalid_record_is_refused_with_its_repair(self):
+        path_name = target_platforms.PLATFORMS_RELPATH
+        for text, reason in (('{"version": 1, "platforms": ["macos-arm64", "linux-x64"]}', "in that order"),
+                             ('{"version": 1, "platforms": []}', "one or more"),
+                             ('{"version": 2, "platforms": ["linux-x64"]}', "'version' must be 1"),
+                             ('{"version": 1, "platforms": ["linux-x64"], "web": true}', "unknown field"),
+                             ('{"version": 1, "version": 1, "platforms": ["linux-x64"]}', "unique field"),
+                             ("[]", "JSON object")):
+            with self.subTest(text=text), self.assertRaisesRegex(ToolingError, reason) as context:
+                target_platforms.parse_platforms_bytes(text.encode())
+            self.assertIn(f"delete the file to target the build profile's platform", str(context.exception))
+            self.assertIn(path_name, str(context.exception))
+        self.assertEqual(target_platforms.parse_platforms_bytes(b'{"version": 1, "platforms": ["macos-x64"]}'),
+                         ["macos-x64"])
+
+    def test_choosing_platforms_replaces_an_invalid_record(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", ci="github", tools_ref=TOOLS_REF)
+            (root / target_platforms.PLATFORMS_RELPATH).write_text('{"version": 1, "platforms": []}')
+            with self.assertRaisesRegex(ToolingError, "choose the platforms again in Project Settings"):
+                project_platforms.change_platforms(root, add=["macos-arm64"])
+            change = project_platforms.set_platforms(root, ["linux-x64", "macos-arm64"])
+            self.assertEqual((change.previous, change.recorded_changed), (["linux-x64"], True))
+            self.assertEqual(recorded(root), ["linux-x64", "macos-arm64"])
+            self.assertTrue(change.workflow_changed)
+
+    def test_cli_shows_and_changes_platforms(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game", ci="github", tools_ref=TOOLS_REF)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(cli.main(["project", "platforms", str(root)]), 0)
+            self.assertEqual(output.getvalue(), "Target platforms: linux-x64\n")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(cli.main(["--json", "project", "platforms", str(root), "--add", "macos-arm64"]), 0)
+            result = json.loads(output.getvalue())["platforms"]
+            self.assertEqual((result["platforms"], result["workflow"]), (["linux-x64", "macos-arm64"], "generated"))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertNotEqual(cli.main(["project", "platforms", str(root), "--add", "macos-x64"]), 0)
+            self.assertEqual(recorded(root), ["linux-x64", "macos-arm64"])
 
 
 if __name__ == "__main__":

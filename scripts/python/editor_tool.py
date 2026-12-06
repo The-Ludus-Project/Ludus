@@ -45,6 +45,7 @@ from typing import Any, Callable, Optional
 
 import editor_project
 from ludus_tools.descriptor import parse_descriptor_bytes
+from ludus_tools.target_platforms import PLATFORMS
 from ludus_tools.errors import ToolingError
 from ludus_tools.project_configuration import launch_arguments
 
@@ -77,6 +78,7 @@ GAME_WINDOW_POLL_SECONDS = 0.25
 # Bounded resource limits (design section 10), conservative initial values.
 OUTPUT_CREDIT_WINDOW = 256 * 1024       # encoded output bytes in flight
 CONTROL_RESERVE_BYTES = 4 * 1024        # reserved for the terminal result frame
+MAX_SETUP_DETAILS_BYTES = 16 * 1024     # one setup_details event (ToolProcess admits the same bound)
 CONTROL_AGGREGATE_CAP = 1 * 1024 * 1024 # aggregate control output per job
 ENGINE_PIN_MAX_BYTES = 8 * 1024        # one engine_pin control frame
 CHILD_READ_CHUNK = 4 * 1024             # raw bytes per child read
@@ -312,7 +314,7 @@ class ProtocolWriter:
 
     def setup_details(self, text: str) -> None:
         # Separate from the reserved terminal summary and lossy output credit.
-        if not text or len(text.encode("utf-8")) > 16 * 1024:
+        if not text or len(text.encode("utf-8")) > MAX_SETUP_DETAILS_BYTES:
             raise ProtocolError("setup details exceeded 16 KiB or were empty")
         self.control({"type": "setup_details", "text": text})
 
@@ -1050,6 +1052,8 @@ class Operation:
                 return self._execute_setup(descriptor)
             if self._operation in ("release_init", "package"):
                 return self._execute_release(descriptor)
+            if self._operation == "project_platforms":
+                return self._execute_platforms()
             if self._operation == "build_debug":
                 if platform.system() == "Darwin" or descriptor.preset.startswith("macos-"):
                     raise editor_project.ProjectError("MissingDebugger", "RAD debugging is available for Linux x64 only")
@@ -1205,12 +1209,13 @@ class Operation:
         elif self._project_path.exists():
             raise ToolingError("DestinationExists", "New Project destination already exists")
         ci, tools_ref = None, None
+        platforms = self._options.get("platforms") or None
         if self._operation == "project_create" and self._options.get("github_ci", False) is True:
-            # Refuse a nested destination before any engine preparation. The
-            # workflow installs host tools from this trusted checkout's commit.
+            # Refuse a nested destination or a platform without a hosted toolchain before any
+            # engine preparation. The workflow installs host tools from this trusted checkout's commit.
             from ludus_tools.ci_setup import tooling_checkout_ref, validate_creation_ci
             ci, tools_ref = "github", tooling_checkout_ref(self._context.tooling_root)
-            validate_creation_ci(self._project_path, ci, tools_ref)
+            validate_creation_ci(self._project_path, ci, tools_ref, platforms)
         def runner(argv, *, cwd, env):
             capture = "--version" in argv or any(arg.startswith("--list-presets=") for arg in argv)
             self._supervisor.capture_stdout = capture
@@ -1276,7 +1281,7 @@ class Operation:
                 create_project(self._project_path, name=self._options["name"], template_id="minimal",
                                engine_version="", local_sdk_prefix=sdk, cancel_check=self._check_release_cancel,
                                verify_staged=lambda staged: repair_project(staged, sdk=sdk, web_sdk=web, **options),
-                               ci=ci, tools_ref=tools_ref)
+                               ci=ci, tools_ref=tools_ref, platforms=platforms)
                 message = "Project created and verified; ready to open"
                 if ci is not None:
                     message += "\nAdded .github/workflows/ci.yml; push the project to its own GitHub repository to run it"
@@ -1294,6 +1299,23 @@ class Operation:
         if self._operation in ("project_check", "project_setup"):
             self._writer.setup_details(message)
         return OperationResult("success", self._stage, "Ok", message.split("\n", 1)[0])
+
+    def _execute_platforms(self) -> OperationResult:
+        """Record the requested target platforms and regenerate a still-generated CI workflow."""
+        from ludus_tools.project_platforms import set_platforms
+        self._writer.phase(self._stage)
+        self._check_cancel()
+        # execute() has already checked the descriptor against the Editor's saved digest.
+        change = set_platforms(self._project_path, self._options["platforms"])
+        summary = change.summary()
+        self._writer.output(self._stage, "stdout", summary + "\n")
+        # The whole summary, including any hand edits for an edited workflow, for the Editor to show.
+        details = summary
+        if len(details.encode("utf-8")) > MAX_SETUP_DETAILS_BYTES:
+            details = (summary.split("\n- Add this job", 1)[0]
+                       + "\nThe jobs to add are too long to show here; copy them from the Output panel.")
+        self._writer.setup_details(details)
+        return OperationResult("success", self._stage, "Ok", summary.split("\n", 1)[0])
 
     def _execute_release(self, descriptor) -> OperationResult:
         from ludus_tools.release_setup import setup_release
@@ -1618,7 +1640,7 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     except ValueError as exc:
         raise ProtocolError("request job is not hex") from exc
     operation = message.get("operation")
-    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create"):
+    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_platforms"):
         raise ProtocolError("unknown operation")
     project = message.get("project")
     if not isinstance(project, str) or not os.path.isabs(project):
@@ -1639,6 +1661,13 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
             raise ProtocolError("github_ci must be a project_create boolean")
         if message.get("disable_web") and message.get("web_sdk"):
             raise ProtocolError("Choose browser setup or desktop-only repair, not both")
+    if "platforms" in message or operation == "project_platforms":
+        platforms = message.get("platforms")
+        if (operation not in ("project_create", "project_platforms") or not isinstance(platforms, list)
+                or len(platforms) == 0 or any(item not in PLATFORMS for item in platforms)
+                or len(set(platforms)) != len(platforms)):
+            raise ProtocolError("platforms must list distinct target platforms for project_create or "
+                                "project_platforms")
     if operation == "build_debug":
         fields = {"debugger": 4096}
         if not isinstance(message.get("setup_debugger"), bool):

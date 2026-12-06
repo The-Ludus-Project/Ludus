@@ -17,7 +17,7 @@ Commands:
     ludus sdk remove --digest <sha256>
     ludus project create <destination> --name <name> --template minimal
                          (--engine <release> | --sdk <prefix>)
-                         [--ci github --tools-ref <commit>]
+                         [--platform <platform>]... [--ci github --tools-ref <commit>]
     ludus project configure <project> [--profile <preset>] [--sdk <prefix>]
     ludus project build     <project> [--profile <preset>] [--sdk <prefix>]
     ludus project run       <project> [--profile <preset>] [--sdk <prefix>]
@@ -27,6 +27,7 @@ Commands:
     ludus project engine    <project> --list   --tools <checkout> [--profile <preset>]
     ludus project migrate   <project> --engine <release>
     ludus project ci init   <project> --tools-ref <commit> [--platform <platform>]...
+    ludus project platforms <project> [--add <platform>]... [--remove <platform>]...
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import __version__, create
+from .target_platforms import PLATFORMS
 from .errors import (
     EXIT_CANCELLED,
     EXIT_FAILED,
@@ -177,7 +179,7 @@ def cmd_project_create(args) -> int:
     if Path(args.destination).exists():
         raise ToolingError("DestinationExists", "New Project destination already exists")
     from .ci_setup import validate_creation_ci
-    validate_creation_ci(Path(args.destination), args.ci, args.tools_ref)
+    validate_creation_ci(Path(args.destination), args.ci, args.tools_ref, args.platform)
     if args.tools and not args.engine:
         from .creation_engine import select_creation_sdk, prepare_creation_sdk
         from .project_setup import run_command
@@ -208,10 +210,15 @@ def cmd_project_create(args) -> int:
         itch_target=args.itch_target,
         ci=args.ci,
         tools_ref=args.tools_ref,
+        platforms=args.platform,
     )
-    _emit(args, {"created": str(result.destination), "resolved": result.lock.resolved})
+    from .target_platforms import read_recorded_platforms
+    platforms = read_recorded_platforms(result.destination)
+    _emit(args, {"created": str(result.destination), "resolved": result.lock.resolved, "platforms": platforms})
     if not getattr(args, "json", False):
         print(f"Created project at {result.destination}")
+        if platforms:
+            print("Target platforms: " + ", ".join(platforms))
         if args.ci:
             from .ci_setup import WORKFLOW_RELPATH
             print(f"Added {WORKFLOW_RELPATH}. Initialize Git and push to GitHub to build and test in CI.")
@@ -438,6 +445,32 @@ def cmd_ci_init(args) -> int:
         print(note)
         print("With no SDK archive configured, CI installs the SDK Ludus published for the main commit in "
               "config/ludus-tools-revision.txt, or builds it from that commit when none is published.")
+    return EXIT_OK
+
+
+def cmd_project_platforms(args) -> int:
+    from . import descriptor
+    from .operations import locate_project
+    from .project_platforms import change_platforms, recorded_platforms
+
+    if args.add or args.remove:
+        change = change_platforms(Path(args.project), add=args.add or (), remove=args.remove or ())
+        _emit(args, {"platforms": change.to_json()})
+        if not args.json:
+            print(change.summary())
+        return EXIT_OK
+    from .target_platforms import read_recorded_platforms
+
+    paths = locate_project(Path(args.project))
+    model = descriptor.parse_descriptor_file(paths.descriptor_path)
+    if model.version != 2 or model.provider != "cmake":
+        raise ToolingError("InvalidProject", "target platforms require a saved version-2 CMake project")
+    platforms = recorded_platforms(paths.project_dir, model)
+    is_recorded = read_recorded_platforms(paths.project_dir) is not None
+    _emit(args, {"platforms": platforms, "recorded": is_recorded})
+    if not args.json:
+        print("Target platforms: " + ", ".join(platforms)
+              + ("" if is_recorded else " (inferred from the preset; not recorded yet)"))
     return EXIT_OK
 
 
@@ -1045,6 +1078,9 @@ def build_parser() -> argparse.ArgumentParser:
     cr.add_argument("--itch-target", help="optional username/game for offline release planning")
     cr.add_argument("--ci", choices=("github",), help="also add a GitHub Actions build/test workflow")
     cr.add_argument("--tools-ref", help="Ludus commit the generated workflow installs host tools from (with --ci)")
+    cr.add_argument("--platform", choices=PLATFORMS, action="append",
+                    help="native target platform; repeat for several. With --ci, each gets a build job. "
+                         "Defaults to this host's platform")
     cr.set_defaults(func=cmd_project_create)
 
     for name, func in (("configure", cmd_project_configure), ("build", cmd_project_build), ("run", cmd_project_run)):
@@ -1105,14 +1141,23 @@ def build_parser() -> argparse.ArgumentParser:
     ci_init = ci.add_parser("init", help="add a GitHub Actions build/test workflow; never overwrites edited files")
     ci_init.add_argument("project")
     ci_init.add_argument("--provider", choices=("github",), default="github")
-    ci_init.add_argument("--platform", choices=("linux-x64", "macos-arm64", "macos-x64"), action="append",
+    ci_init.add_argument("--platform", choices=PLATFORMS, action="append",
                          help="runner platform; repeat for one build job per platform (defaults to the project's "
-                              "preset family and this host's macOS architecture)")
+                              "recorded target platforms, else its preset family and this host's macOS "
+                              "architecture)")
     ci_init.add_argument("--tools-ref", required=True, help="Ludus commit the workflow installs host tools from")
     ci_init.add_argument("--refresh", action="store_true",
                          help="replace .github/workflows/ci.yml with the current generator's workflow if nobody "
                               "has edited it since it was generated")
     ci_init.set_defaults(func=cmd_ci_init)
+
+    targets = proj.add_parser("platforms", help="show or change the project's target platforms and its "
+                                                "generated CI jobs")
+    targets.add_argument("project")
+    targets.add_argument("--add", choices=PLATFORMS, action="append", help="target this platform; repeatable")
+    targets.add_argument("--remove", choices=PLATFORMS, action="append",
+                         help="stop targeting this platform; repeatable")
+    targets.set_defaults(func=cmd_project_platforms)
 
     ci_worlds = ci.add_parser("check-world-assets", help="verify cooked scene assets for all saved Worlds")
     ci_worlds.add_argument("project")

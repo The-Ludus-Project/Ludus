@@ -89,6 +89,7 @@ enum class ActionKind : foundation::uint8
     ProjectCreate,
     ReleaseInit,
     Package,
+    ProjectPlatforms,
     Stop,
     ClearOutput,
     CopyJobDetails,
@@ -163,6 +164,8 @@ struct Capabilities
     bool CanProjectCreate = false;
     bool CanReleaseInit = false;
     bool CanPackage = false;
+    /// Change the saved project's recorded target platforms and its generated CI workflow.
+    bool CanChangePlatforms = false;
     bool CanStop = false;
     bool CanClearOutput = true;
     bool CanCopyJobDetails = false;

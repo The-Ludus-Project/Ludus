@@ -937,6 +937,8 @@ class SessionTemplate(unittest.TestCase):
                                                 engine_version="0.1.0", preset=create.SESSION_TEMPLATE_PRESET)
                 expected = {path.relative_to(created.destination).as_posix(): path.read_bytes()
                             for path in created.destination.rglob("*") if path.is_file()}
+                # The browser cannot know the desktop host, so its template records no target platforms.
+                self.assertEqual(json.loads(expected.pop("ludus.platforms.json"))["platforms"], ["linux-x64"])
                 target = create._derive_target(name)
                 rendered = {file.relpath: self._render(file.content, name, target).encode("utf-8")
                             for file in create.session_template_files("0.1.0")}
