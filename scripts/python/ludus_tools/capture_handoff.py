@@ -108,6 +108,18 @@ def describe_candidate(root, directory):
     return {'bundle': directory.relative_to(root).as_posix(), 'id': saved.get('id'), **identify(native)}
 
 
+def describe_lookalike(candidate, cited):
+    """A same-named capture's distinguishing fields, and which of them differ from the cited capture's.
+
+    Per-process counters such as session and request often repeat across producers, so `differs` names
+    only the fields a reader can use to tell this capture from the cited one.
+    """
+    described = {field: candidate[field] for field in ('bundle', 'id', *DISTINGUISHING_FIELDS)}
+    described['differs'] = [field for field in DISTINGUISHING_FIELDS
+                            if cited.get(field) is not None and candidate[field] != cited[field]]
+    return described
+
+
 def resolve(note_path, root):
     """Find the bundle a handoff note cites under `root`.
 
@@ -119,7 +131,7 @@ def resolve(note_path, root):
     cited = note['capture']
     candidates = [describe_candidate(root, directory) for directory in find_bundles(root)]
     matches = [candidate for candidate in candidates if candidate['id'] == cited['id']]
-    lookalikes = [{field: candidate[field] for field in ('bundle', 'id', *DISTINGUISHING_FIELDS)}
+    lookalikes = [describe_lookalike(candidate, cited)
                   for candidate in candidates if candidate['id'] != cited['id'] and candidate.get('targetName') is not None
                   and candidate.get('targetName') == cited.get('targetName')
                   and candidate.get('world') == cited.get('world')]

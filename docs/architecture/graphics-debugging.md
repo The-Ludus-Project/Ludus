@@ -830,20 +830,35 @@ ludus capture note out/crate-b handoff.json \
 ludus capture resolve handoff.json /path/to/moved/bundles
 ```
 
+In a source checkout, run these as `python3 -m ludus_tools capture ...` from
+`scripts/python`; `--json` goes before `capture`.
+
 The note (`ludus-capture-handoff`, version 1) records the bundle `id`, a hash of
 the native manifest and artifact, beside the manifest fields that tell captures
-apart: target role and name, World, producer process, surface generation,
-hosted generation and Present sequence, session, request, captured frame,
-backend and tool. Use `--event N` instead of `--pass` to cite a viewer event.
-`resolve` searches at most four directory levels and 256 bundles under the
-directory, without following links, and reports one of:
+apart: target role (`targetRole`) and name (`targetName`), World (`world`),
+producer process (`producerIdentity`), surface generation (`surfaceGeneration`,
+the device session or surface the capture selected), hosted generation (`hostedGeneration`, the hosted
+surface the game presented into) and Present sequence (`hostedSequence`),
+session, request, captured frame (`capturedFrame`), backend and tool. Use
+`--event N` instead of `--pass` to cite a viewer event. `resolve` searches at
+most four directory levels and 256 bundles under the directory, without
+following links, and reports one of:
 
-- **resolved**: the verified bundle with the cited id and its native viewer
-  artifact. Copies of that bundle resolve to the shallowest one and are listed.
-  A note whose recorded fields disagree with the bundle is refused.
-- **missing**: no bundle has the cited id. Bundles with the same World and target
-  name are listed with the fields that tell them apart, and are never resolved.
-- **unverifiable**: the cited bundle is present but its files changed.
+- **resolved** (exit 0): the verified bundle with the cited id and its native
+  viewer artifact. Copies of that bundle resolve to the shallowest one and are
+  listed. A note whose recorded fields disagree with the bundle is refused
+  (exit 1).
+- **missing** (exit 1): no bundle has the cited id. Bundles with the same World
+  and target name are never resolved.
+- **unverifiable** (exit 1): the cited bundle is present but its files changed.
+
+Every result lists the bundles with the same World and target name as
+`lookalikes`. Each one's `differs` names the fields whose values differ from the
+cited capture, and the text output prints those fields beside the cited values.
+Session and request count from one in each process, so two games often share
+them; a field in neither list is equal and cannot tell the captures apart. In
+`--json` output, `bundle` and `viewerArtifact` are relative to the searched
+directory; the text output prints the full artifact path.
 
 The lookup key is the bundle id. A process identifier alone is not unique: an
 operating system reuses process numbers across restarts. Xcode and RenderDoc
@@ -853,8 +868,8 @@ citation; the resolver checks the capture, not the event inside the native
 trace. `test_capture_handoff.py` takes two hosted captures with the same World
 and target name across a producer replacement, writes a fixture-owned note for
 the second, moves the bundles and resolves the note in a fresh process. It also
-covers a missing capture listed beside its lookalike, a changed capture, copies
-and a note whose fields were edited.
+covers a missing capture listed beside its lookalike with only its differing
+fields, a changed capture, copies and a note whose fields were edited.
 
 ### Review the clustered-deferred exposure and texture fixture
 
@@ -1013,12 +1028,17 @@ describes the controls.
   Capture is refused with the old and new identities, and nothing is written.
   A selection never moves to another process or device session. Until the user
   picks a target, the panel follows the current editor viewport, so the
-  capability row always shows the device that would be captured.
+  capability row always shows the device that would be captured. The list
+  refreshes when the viewport admits a device, and a pick selects the entry as
+  it is listed at that moment, so a list shown while a World was still opening
+  never selects the earlier generation.
 - **Requests.** Capture makes a fresh `out/captures/<uuid>/` directory in the
   project and passes the target to `RequestGraphicsCapture` as
   `GraphicsCaptureRequest::Target`. A request made while the device has a frame
   open waits for the frame boundary, up to about two seconds. A device replaced
-  before admission fails the request. After admission the controller polls
+  before admission fails the request. A hosted or standalone game's request is
+  captured on the game's device, so the viewport's device stopping, as Play does
+  for a standalone window, leaves it pending. After admission the controller polls
   `GetGraphicsCaptureReport`, which carries the target. Its status shows the
   requested and captured frames, skipped frames and the artifact path, or the
   error, its repair and any preserved partial artifact.
@@ -1063,21 +1083,38 @@ and the [user workflow](../development/editor-workspace.md#capture-the-game-play
 Built-in Play in the viewport runs the first-person player, which answers the
 editor's requests through the same bridge and names itself "First-person
 player". It records the World it plays, as the prepared snapshot's
-project-relative `source`, in its hosted and standalone manifests. The hidden macOS editor case `[.play-hosted-capture]` checks this
-through the real Play path. It plays a project's World in the viewport and
-captures the player from the Frame capture controls. It checks that the manifest
-names the player's process and the Present sequence the editor received. It then
-plays again: Capture refuses the earlier selection because its player was
-replaced, and a fresh selection captures the new player. Run it on a copy of a
-project, because it writes the copy's `ludus.start.json` and captures into its
-`out/captures/`:
+project-relative `source`, in its hosted and standalone manifests.
+
+The hidden macOS editor case `[.play-hosted-capture]` runs the G4 acceptance
+steps through the real editor and Play path, choosing each target in the Frame
+capture list as an author does:
+
+1. It captures the World viewport while it moves the camera, resizes the window
+   and moves the spawn, then checks that the viewport presents the edited World.
+2. It plays in the viewport and captures the player. The manifest must name the
+   player's process, the World and the Present sequence the editor received. It
+   then captures the editor compositor as the control.
+3. It stops Play with the player still selected. Capture is refused because the
+   player is no longer running, and nothing is written.
+4. It plays again. Capture refuses the earlier selection because its player was
+   replaced, and a fresh selection captures the new player.
+5. It stops Play while a capture of the player is pending. The capture either
+   completes for that player or ends with a reason, and the last result stays.
+6. It captures in a standalone window and checks the standalone manifest.
+
+After each step that stops a device or a game, the World viewport must present
+again. Run the case on screen, with Metal capture enabled in the editor, on a
+copy of a project: it writes the copy's `ludus.start.json` and captures into its
+`out/captures/`. `LUDUS_PLAY_CAPTURE_OUTPUT` is optional and saves each step's
+manifest fields and status as JSON:
 
 ```sh
 cd out/build/macos-clang-development
-QT_QPA_PLATFORM=cocoa LUDUS_LUSLC=$PWD/tools/luslc/luslc \
+MTL_CAPTURE_ENABLED=1 QT_QPA_PLATFORM=cocoa LUDUS_LUSLC=$PWD/tools/luslc/luslc \
 LUDUS_PLAY_CAPTURE_PROJECT=/path/to/project-copy \
 LUDUS_PLAY_CAPTURE_WORLD=<Starting World, relative to the project> \
 LUDUS_PLAY_CAPTURE_SPAWN=<First Person Player key> \
+LUDUS_PLAY_CAPTURE_OUTPUT=/path/to/record.json \
 ./apps/editor/ludus_editor_tests '[.play-hosted-capture]'
 ```
 

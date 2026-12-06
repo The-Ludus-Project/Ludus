@@ -208,6 +208,9 @@ private:
     void connectPreview();
     QPointer<RenderPreview> mPreview;
     QMetaObject::Connection mDeviceStopping;
+    QMetaObject::Connection mDeviceChanged;
+    /// The viewport device generation the targets were last announced with.
+    foundation::uint64 mListedDeviceSerial = 0;
     QTimer mTimer;
     GraphicsCaptureTargetOption mSelected;
     bool mHasSelection = false;

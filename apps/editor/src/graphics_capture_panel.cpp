@@ -154,10 +154,16 @@ bool GraphicsCapturePanel::OpenLastCapture()
 
 void GraphicsCapturePanel::selectIndex(int index)
 {
-    if (index >= 0 && index < mTargets.size())
+    // Choose the target as it is listed now: the list on screen may predate an admitted device or a
+    // replaced game. When the entry under the user's choice changed, show the current list instead.
+    const QString chosen = mTarget->itemText(index);
+    mTargets = mController.GetTargets();
+    if (index >= 0 && index < mTargets.size() && mTargets[index].Label == chosen)
     {
         mController.SelectTarget(mTargets[index]);
+        return;
     }
+    refresh();
 }
 
 void GraphicsCapturePanel::refresh()

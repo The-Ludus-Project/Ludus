@@ -187,15 +187,28 @@ GraphicsCaptureController::~GraphicsCaptureController()
 void GraphicsCaptureController::connectPreview()
 {
     disconnect(mDeviceStopping);
+    disconnect(mDeviceChanged);
+    mListedDeviceSerial = 0;
     if (mPreview.isNull() == true)
     {
         return;
     }
+    mListedDeviceSerial = mPreview->GetDeviceSerial();
+    // An admitted or replaced device changes the viewport target's generation; announce it, so a list
+    // shown before the device was ready never offers the earlier generation.
+    mDeviceChanged = connect(mPreview.data(), &RenderPreview::Changed, this, [this]() {
+        if (mPreview.isNull() == false && mPreview->GetDeviceSerial() != mListedDeviceSerial)
+        {
+            mListedDeviceSerial = mPreview->GetDeviceSerial();
+            Q_EMIT Changed();
+        }
+    });
     // A request still waiting for a frame boundary has not reached the RHI; the device it
     // was selected for is going away, so it ends here. An admitted request is ended by the
-    // RHI (SessionEnded) and its terminal report stays readable.
+    // RHI (SessionEnded) and its terminal report stays readable. A game's request, hosted or
+    // standalone, is captured on the game's own device, which the viewport device does not own.
     mDeviceStopping = connect(mPreview.data(), &RenderPreview::DeviceStopping, this, [this]() {
-        if (mState == GraphicsCaptureControlState::Arming)
+        if (mState == GraphicsCaptureControlState::Arming && mIsHostedRequest == false && mIsStandaloneRequest == false)
         {
             finish(GraphicsCaptureControlState::Failed,
                    QStringLiteral("The viewport device stopped before the capture was armed. Select the "
