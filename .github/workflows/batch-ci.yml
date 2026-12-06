@@ -303,6 +303,28 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
 
+  publish-sdks:
+    name: Request prebuilt SDK publication
+    # Generated project CI installs the prebuilt SDKs of the main commit a project
+    # pins instead of building them. Building them here would hold the batch
+    # concurrency group for hours, so dispatch sdk-publish.yml for the promoted
+    # commit and finish. A failed request leaves promotion intact; dispatch the
+    # workflow on main by hand to publish that commit later.
+    # docs/development/project-sdk-workflow.md#prebuilt-sdks-for-promoted-main-commits
+    needs: [snapshot, promote]
+    if: always() && !cancelled() && needs.promote.result == 'success'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch publication of the promoted commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ needs.snapshot.outputs.candidate_sha }}
+        run: gh workflow run sdk-publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f commit="$CANDIDATE_SHA"
+
   prune-caches:
     name: Prune superseded caches
     # Every batch saves a commit-keyed compiler cache per variant. Left alone, the

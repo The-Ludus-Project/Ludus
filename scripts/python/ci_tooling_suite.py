@@ -20,6 +20,8 @@ TEST_MODULES = (
     "test_ctest_shard",
     "test_ctest_rerun_compiler_failures",
     "test_ci_checks",
+    # Prebuilt SDK publication for promoted main commits.
+    "test_sdk_release",
     # The host luslc that browser builds and their CI jobs lower LUSL shaders with.
     "test_host_luslc",
 )

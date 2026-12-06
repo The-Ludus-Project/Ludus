@@ -414,14 +414,15 @@ def cmd_release_init(args) -> int:
 
 def cmd_ci_init(args) -> int:
     from .ci_setup import describe_repository, setup_ci
-    files = setup_ci(Path(args.project), provider=args.provider, platform=args.platform, tools_ref=args.tools_ref)
+    files = setup_ci(Path(args.project), provider=args.provider, platform=args.platform, tools_ref=args.tools_ref,
+                     refresh=args.refresh)
     note = describe_repository(Path(args.project))
     _emit(args, {"files": files, "repository": note})
     if not args.json:
         print("CI setup saved: " + ", ".join(files))
         print(note)
-        print("With no SDK archive configured, CI builds the selected SDK from the commit in "
-              "config/ludus-tools-revision.txt.")
+        print("With no SDK archive configured, CI installs the SDK Ludus published for the main commit in "
+              "config/ludus-tools-revision.txt, or builds it from that commit when none is published.")
     return EXIT_OK
 
 
@@ -1083,13 +1084,16 @@ def build_parser() -> argparse.ArgumentParser:
     init.set_defaults(func=cmd_release_init)
 
     ci = proj.add_parser("ci", help="set up continuous integration for an existing project").add_subparsers(dest="ci_action", required=True)
-    ci_init = ci.add_parser("init", help="add a GitHub Actions build/test workflow; never overwrites files")
+    ci_init = ci.add_parser("init", help="add a GitHub Actions build/test workflow; never overwrites edited files")
     ci_init.add_argument("project")
     ci_init.add_argument("--provider", choices=("github",), default="github")
     ci_init.add_argument("--platform", choices=("linux-x64", "macos-arm64", "macos-x64"), action="append",
                          help="runner platform; repeat for one build job per platform (defaults to the project's "
                               "preset family and this host's macOS architecture)")
     ci_init.add_argument("--tools-ref", required=True, help="Ludus commit the workflow installs host tools from")
+    ci_init.add_argument("--refresh", action="store_true",
+                         help="replace .github/workflows/ci.yml with the current generator's workflow if nobody "
+                              "has edited it since it was generated")
     ci_init.set_defaults(func=cmd_ci_init)
 
     ci_worlds = ci.add_parser("check-world-assets", help="verify cooked scene assets for all saved Worlds")

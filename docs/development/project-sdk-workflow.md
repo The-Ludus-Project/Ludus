@@ -196,7 +196,9 @@ ludus project ci init ./MyGame --tools-ref <40-character Ludus commit> \
 
 Setup writes `.github/workflows/ci.yml` and `config/ludus-tools-revision.txt`.
 These files are yours: edit the triggers, branches and steps as the project grows.
-Setup never overwrites a file. An existing tools pin naming the same commit, for
+Setup never overwrites an edited file; see
+[adopt the current generated workflow](#adopt-the-current-generated-workflow)
+to update an unedited one. An existing tools pin naming the same commit, for
 example one written by `ludus project release init`, is reused. A pin naming a
 different commit is a `Conflict`. The Editor pins the commit of its trusted
 tooling checkout. CI checks out that exact commit from
@@ -208,11 +210,22 @@ Development SDK. If you request multiple platforms, each gets the corresponding
 preset for the same build flavor. Include that selectable preset in the project
 for each requested platform.
 
-When no SDK archive is configured, CI prepares the pinned Ludus checkout, builds
-and installs its SDK for the job's profile, and uses the normal project setup
-command to configure, build, and test the game against the installed SDK. For a
-project that requires an exact SDK source revision, use that commit as the tools
-pin. The SDK and game are built with the same prepared compiler.
+Each job chooses its SDK in this order. The **Choose the Ludus SDK source** step
+logs the choice and the reason as a notice and in the job summary:
+
+1. **Repository variables**: an archive named by the variables in the table
+   below.
+2. **Published SDK**: the SDK Ludus published for the pinned commit, platform
+   and flavor. See [prebuilt SDKs for promoted main commits](#prebuilt-sdks-for-promoted-main-commits).
+3. **Source build**: CI builds and installs the SDK for the job's profile from
+   the pinned Ludus checkout. A log line such as `c1247c05 has no published Ludus
+   SDK (not a promoted main commit, or its SDKs are not published yet); building
+   the SDK from source` says why.
+
+In every case, the normal project setup command configures, builds and tests the
+game against the installed SDK. For a project that requires an exact SDK source
+revision, use that commit as the tools pin. The SDK and game are built with the
+same compiler.
 
 Before building the SDK or game, generated CI checks the cooked scene assets for
 saved `.world.json` files in the checkout. The check follows each World's imported
@@ -256,6 +269,74 @@ It can download a release asset from the game repository itself using the
 job's read-only token, including for private game repositories. Other archive
 URLs must be publicly readable. Every download is limited to 4 GiB and verified
 against its SHA-256 before installation.
+
+### Prebuilt SDKs for promoted main commits
+
+When a batch promotes a commit to `main`, Ludus publishes its SDKs as assets of the
+release `sdk-<40-character commit>` on `github.com/The-Ludus-Project/Ludus`:
+Development and Release for `linux-x64` and `macos-arm64`. Debug SDKs are not
+published. [ADR 0029](../decisions/0029-prebuilt-sdks-for-main.md) records the
+contract; [continuous integration](continuous-integration.md#publish-prebuilt-sdks-after-promotion)
+describes the publishing workflow.
+
+| Asset | Contents |
+| --- | --- |
+| `ludus-sdk-<platform>-<flavor>.tar.gz` | The installed SDK prefix, for `ludus sdk install --archive`. |
+| `ludus-sdk-release.json` | Schema `ludus.sdk-release/1`: the commit, the SHA-256, size and SDK identity of every archive, and the LLVM archive that built each platform. |
+
+Generated CI downloads the manifest for the pinned commit and selects the
+archive for its platform and flavor. It verifies the archive's SHA-256 before
+installation. A missing release or variant selects the source build. A manifest
+for another commit, or one naming an unofficial compiler or an invalid digest,
+fails the job.
+
+An SDK accepts only the exact compiler version that built it. Runner images and
+package sources move to each new LLVM patch release, so published SDKs are built
+with an official llvm-project release archive pinned in `config/sdk_toolchain.json`.
+CI installs the archive the manifest names before preparing the Ludus tooling:
+
+- It downloads the archive (about 0.9 GB for macOS, 1.2 GB for Linux) and
+  verifies its size and SHA-256.
+- It caches the archive under the key `ludus-llvm-<SHA-256>` and checks it again
+  on every run.
+- It puts the archive first on `PATH`. On macOS it also sets `SDKROOT` and
+  prepares the tooling with `--no-system-install`.
+
+A later Homebrew or apt LLVM release therefore cannot break a project that uses a
+published SDK.
+
+To use published SDKs, pin a commit that has been promoted to `main` and whose
+release exists. A commit that exists only on `develop` builds from source until
+it is promoted and published. Commits older than the publishing workflow have no
+release: their init.sh cannot read the official LLVM's `clang-tidy` version. Repository variables still take precedence, for
+example for an SDK built with project-specific options.
+
+### Adopt the current generated workflow
+
+Generated workflows carry a `# ludus-ci-generated sha256=` line. The hash covers
+the rest of the file. `--refresh` replaces the workflow with the current
+generator's output when the file is unedited:
+
+```bash
+ludus project ci init ./MyGame --tools-ref <the commit in config/ludus-tools-revision.txt> --refresh
+```
+
+Pass the same `--platform` options as the original setup. `--refresh` also
+recognizes the unmarked workflows that Ludus `c1247c053` generated. It never
+changes the tools pin and never replaces an edited or unrecognized workflow;
+those cases are a `Conflict`. To adopt the new SDK selection in an edited
+workflow, generate a workflow into a scratch project with the same options and
+copy these steps into your workflow:
+
+- **Choose the Ludus SDK source**
+- **Restore the pinned LLVM archive**
+- **Install the pinned LLVM**
+- **Install the published … SDK**
+
+Also add `LUDUS_INIT_OPTIONS` to **Prepare pinned Ludus tooling**, and the new `if:`
+conditions to the archive and source-build steps.
+
+### Runners and repository placement
 
 Linux jobs run on `ubuntu-24.04`. Apple silicon jobs run on `macos-15`, and
 the SDK keeps its macOS 14.0 deployment floor. Setup refuses `macos-x64`

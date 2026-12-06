@@ -312,6 +312,54 @@ advisory analyzer steps; required inventories and clang-tidy remain mandatory.
 Linux builds/tidy use four workers and native macOS jobs use three. The uncached
 build-time budget retains two workers for comparable measurements.
 
+### Publish prebuilt SDKs after promotion
+
+After **Promote validated candidate** succeeds, **Request prebuilt SDK publication**
+dispatches `sdk-publish.yml` on `main` for the promoted commit and finishes. The
+publishing workflow runs outside the batch, so its builds never hold the
+`ludus-batch-promotion` concurrency group. A failed request is `continue-on-error`
+and leaves the promotion and the batch result unchanged.
+[ADR 0029](../decisions/0029-prebuilt-sdks-for-main.md) records the contract, and the
+[project guide](project-sdk-workflow.md#prebuilt-sdks-for-promoted-main-commits)
+describes how generated project CI consumes the releases.
+
+`scripts/python/sdk_release.py`, run from the trusted `main` checkout, owns
+each stage:
+
+1. **plan**: refuses a commit outside `main`'s history and skips one whose
+   `sdk-<commit>` release is already published.
+2. **build**: one job per platform. The job installs the official LLVM archive
+   that `config/sdk_toolchain.json` pins. The packaged commit's copy of that file
+   wins; the trusted copy covers older commits that lack it. The job then builds,
+   installs and archives every published flavor from a second checkout of the
+   commit. It rejects an installed SDK whose manifest names another commit,
+   target, flavor or compiler.
+3. **publish**: the only job with `contents: write`. It checks every archive
+   against its build record and writes `ludus-sdk-release.json`. Then it creates
+   a draft release, uploads the archives and then the manifest, and publishes
+   the release.
+
+The workflow names no platform or flavor. `ludus_tools/published_sdk.py`
+lists them, and generated project CI reads the same module.
+
+A published release is never replaced. One publication runs at a time. While it
+runs, GitHub keeps only the newest pending request, so a promotion that is quickly
+superseded may get no release. Dispatch the workflow by hand to publish a
+promoted commit that has none, or to backfill an earlier one:
+
+```bash
+gh workflow run sdk-publish.yml --repo The-Ludus-Project/Ludus --ref main -f commit=<40-character main commit>
+```
+
+To move published SDKs to a new LLVM patch, update `config/sdk_toolchain.json`
+with an official archive. Use a patch that LLVM publishes for both Linux X64 and
+macOS ARM64, and take the size and SHA-256 from the release asset.
+`test_sdk_release` checks that the pin uses one patch of the major that
+`config/tool_versions.json` pins. Batch CI keeps using Homebrew and apt LLVM; only
+published SDKs and the projects that consume them use the pinned archive. Like
+every coordinator change, the dispatch job reaches batches only after promotion,
+and its first dispatch happens in the batch after the one that promotes it.
+
 ### Run focused MCMC Vulkan parity
 
 The native `ci` workflow has a manual `mcmc_vulkan_parity_only` input for the
