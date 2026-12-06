@@ -9,6 +9,7 @@
 
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -140,6 +141,8 @@ struct GpuPreviewSceneRecord final
     bool HasNativeGeometry = false;
     usize DataBytes = 0;
     usize TexelBytes = 0;
+    /// Texel bytes packing copied beside the frozen scene; zero when its frozen words uploaded in place.
+    usize TexelScratchBytes = 0;
     /// Data, texels and native geometry bytes, charged to GpuPreviewState::GpuBytes once.
     usize GpuBytes = 0;
     /// Scene data groups the record was packed from; a sharing job must request the same groups.
@@ -221,7 +224,10 @@ struct GpuPreviewScenePreparation final
     /// Outcome of the stages; Pending until they ran.
     rhi::RasterStatus Result = rhi::RasterStatus::Pending;
     Array<math::Vector4> Data;
+    /// Texels PackGpuScene copied; empty when the frozen scene's ShaderTexelWords upload in place.
     Array<math::Vector4> Texels;
+    /// Texel words to upload: Texels, or the frozen scene's words, which Scene keeps alive with this preparation.
+    BorrowedView<const math::Vector4> TexelView;
     GpuPreviewUniform Uniform{};
     GpuPreviewWorldTables WorldTables{};
     /// Queued until the worker claims it (Running) or the owner thread cancels it first (Cancelled). Only the

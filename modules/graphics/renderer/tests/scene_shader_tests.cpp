@@ -329,6 +329,81 @@ TEST_CASE("Emitter construction skips collapsed faces and computes transformed a
           rhi::RasterStatus::InvalidDescription);
 }
 
+TEST_CASE("Frozen scenes hold each distinct texture once in the packed texel layout", "[scene-shader][texels]")
+{
+    // A graph ray scene's texels upload in place from the frozen scene, so the freeze writes tight RGBA8 rows from a
+    // float4 word boundary and charges a texture shared by several materials once.
+    constexpr uint32 TEXTURE_WIDTH = 3;
+    constexpr uint32 TEXTURE_HEIGHT = 2;
+    constexpr usize CHANNELS = 4;
+    constexpr usize ROW_PADDING = 4;
+    constexpr usize ROW_PITCH = TEXTURE_WIDTH * CHANNELS + ROW_PADDING;
+    constexpr usize PADDED_BYTES = ROW_PITCH * TEXTURE_HEIGHT;
+    constexpr usize TEXTURE_WORDS = (usize{TEXTURE_WIDTH} * TEXTURE_HEIGHT + CHANNELS - 1) / CHANNELS;
+    constexpr uint8 PADDING_BYTE = 0xEE;
+    StaticArray<uint8, PADDED_BYTES> rows{};
+    for (usize y = 0; y < TEXTURE_HEIGHT; ++y)
+    {
+        for (usize byte = 0; byte < ROW_PITCH; ++byte)
+        {
+            rows[y * ROW_PITCH + byte] =
+                byte < TEXTURE_WIDTH * CHANNELS ? static_cast<uint8>(y * ROW_PITCH + byte + 1) : PADDING_BYTE;
+        }
+    }
+    const rhi::TextureCpuContent shared{rows.GetData(),
+                                        rows.GetSize(),
+                                        ROW_PITCH,
+                                        TEXTURE_WIDTH,
+                                        TEXTURE_HEIGHT,
+                                        rhi::RasterFormat::Rgba8Srgb};
+    StaticArray<uint8, CHANNELS> other{{9, 8, 7, 6}};
+    SceneFixture fixture;
+    renderer::SceneShaderDiagnostics diagnostics;
+    fixture.Scene.DiagnosticsOrNull = &diagnostics;
+    fixture.Materials[0].ColorTexture = shared;
+    fixture.Materials[1].ColorTexture = shared;
+    fixture.Materials[1]
+        .SurfaceTexture = {other.GetData(), other.GetSize(), CHANNELS, 1, 1, rhi::RasterFormat::Rgba8Unorm};
+    core::UniquePtr<internal::ReferenceJob> job;
+    REQUIRE(internal::BuildMaterialGraphRayScene(fixture.Scene, fixture.Camera, BUDGET, job) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(job->ShaderTexelWords.GetSize() == TEXTURE_WORDS + 1);
+    const uint8* words = reinterpret_cast<const uint8*>(job->ShaderTexelWords.GetData());
+    const rhi::TextureCpuContent& first = job->Scene.Instances[0].Texture;
+    const rhi::TextureCpuContent& second = job->Scene.Instances[1].Texture;
+    CHECK(first.Bytes == words);
+    CHECK(second.Bytes == first.Bytes);
+    CHECK(first.RowPitch == TEXTURE_WIDTH * CHANNELS);
+    CHECK(first.Size == usize{TEXTURE_WIDTH} * TEXTURE_HEIGHT * CHANNELS);
+    CHECK(first.Format == rhi::RasterFormat::Rgba8Srgb);
+    for (usize y = 0; y < TEXTURE_HEIGHT; ++y)
+    {
+        for (usize byte = 0; byte < TEXTURE_WIDTH * CHANNELS; ++byte)
+        {
+            CAPTURE(y, byte);
+            CHECK(first.Bytes[y * first.RowPitch + byte] == rows[y * ROW_PITCH + byte]);
+        }
+    }
+    const rhi::TextureCpuContent& surface = job->Scene.Instances[1].SurfaceMap;
+    CHECK(surface.Bytes == words + TEXTURE_WORDS * sizeof(math::Vector4));
+    CHECK(surface.Bytes[0] == other[0]);
+    CHECK(surface.Bytes[CHANNELS - 1] == other[CHANNELS - 1]);
+    rows[0] = 0;
+    CHECK(first.Bytes[0] == 1);
+
+    // The admission estimate charges the shared texture once: one budget word short of it refuses the scene.
+    const usize sharedBytes = job->Info.CpuBytes;
+    fixture.Materials[1].ColorTexture = {};
+    job.Reset();
+    REQUIRE(internal::BuildMaterialGraphRayScene(fixture.Scene, fixture.Camera, BUDGET, job) ==
+            rhi::RasterStatus::Ready);
+    CHECK(job->Info.CpuBytes == sharedBytes);
+    job.Reset();
+    REQUIRE(internal::BuildMaterialGraphRayScene(fixture.Scene, fixture.Camera, sharedBytes - 1, job) ==
+            rhi::RasterStatus::CapacityExceeded);
+    CHECK(diagnostics.ExceededBudget == renderer::SceneMemoryBudget::CpuScene);
+    CHECK(diagnostics.RequiredBytes == sharedBytes);
+}
 TEST_CASE("Ray scene admission reports required and available CPU bytes and clears stale diagnostics", "[scene-shader]")
 {
     SceneFixture fixture;

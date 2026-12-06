@@ -330,7 +330,10 @@ struct ReferenceJob final
     uint32 SceneData = ::ludus::content::render_graph_format::SCENE_DATA_ALL;
     Array<math::Vector4> ShaderEmitters;
     Array<ReferenceEmitterBounds> ShaderEmitterBounds; // Parallel to ShaderEmitters.
-    Array<uint8> ShaderTextureBytes;
+    /// Frozen material textures of a graph ray scene in the packed GPU texel layout: each distinct texture once,
+    /// tight RGBA8 rows from a float4 word boundary. Instance textures point into it, and PackGpuScene uploads it in
+    /// place rather than copying the texels into a second array.
+    Array<math::Vector4> ShaderTexelWords;
     /// World-feature tables of a graph ray scene (RenderGraphSceneDescription), packed after the scene words.
     Array<math::Vector4> AtmosphereSkyTable;
     Array<math::Vector4> AerialPerspectiveTable;

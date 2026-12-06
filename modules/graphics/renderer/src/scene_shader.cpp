@@ -10,6 +10,7 @@
 #include <ludus/graphics/renderer/environment.hpp>
 #include <ludus/graphics/renderer/scene_shader_layout.h>
 
+#include <cstring>
 #include <new>
 
 // Source/BSDF representation follows the existing Renderer reference profile.
@@ -65,6 +66,29 @@ ComputeEmitterBounds(const ReferenceSceneData& scene, usize firstEmitter, bool i
         bounds.NormalAxisWorld = {0, 0, 1};
     }
     return bounds;
+}
+/// A distinct material texture of a frozen scene and its first float4 word in ReferenceJob::ShaderTexelWords.
+struct FrozenTexture final
+{
+    rhi::TextureCpuContent Source;
+    usize Word = 0;
+    bool IsCopied = false;
+};
+/// Textures with the same rows freeze once; each material keeps its own format, so sRGB and linear reads may share.
+bool AreTextureRowsEqual(const rhi::TextureCpuContent& first, const rhi::TextureCpuContent& second) noexcept
+{
+    return first.Bytes == second.Bytes && first.Width == second.Width && first.Height == second.Height &&
+           first.RowPitch == second.RowPitch;
+}
+/// Index of texture's rows in frozenTextures, or its size when they are not frozen yet.
+usize FindFrozenTexture(const Array<FrozenTexture>& frozenTextures, const rhi::TextureCpuContent& texture) noexcept
+{
+    usize index = 0;
+    while (index < frozenTextures.GetSize() && AreTextureRowsEqual(frozenTextures[index].Source, texture) == false)
+    {
+        ++index;
+    }
+    return index;
 }
 bool TryAddSceneAllocation(usize count, usize stride, uint64& inoutBytes) noexcept
 {
@@ -180,7 +204,15 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     }
     usize triangleCapacity = 0;
     usize surfaceCapacity = 0;
-    usize textureBytes = 0;
+    // Each distinct texture freezes once, already in the packed GPU texel layout, so PackGpuScene uploads the
+    // frozen words in place instead of holding a second copy of every texel next to the scene.
+    usize textureWords = 0;
+    Array<FrozenTexture> frozenTextures;
+    if (frozenTextures.TryEnsureCapacity(input.Inputs.Materials.GetSize() * LUDUS_GPU_PREVIEW_TEXTURES_PER_SURFACE) ==
+        false)
+    {
+        return Status::OutOfMemory;
+    }
     for (usize i = 0; i < input.Inputs.Materials.GetSize(); ++i)
     {
         const SceneShaderMaterial material = SelectSceneMaterial(input.Inputs.Materials[i], input.SceneData);
@@ -194,11 +226,26 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
             }
             continue;
         }
-        if (TryAdd(textureBytes, material.ColorTexture.Size, textureBytes) == false ||
-            TryAdd(textureBytes, material.SurfaceTexture.Size, textureBytes) == false ||
-            TryAdd(textureBytes, material.EmissionTexture.Size, textureBytes) == false)
+        const StaticArray<const rhi::TextureCpuContent*, LUDUS_GPU_PREVIEW_TEXTURES_PER_SURFACE> textures{
+            {&material.ColorTexture, &material.SurfaceTexture, &material.EmissionTexture}};
+        for (const rhi::TextureCpuContent* texture : textures)
         {
-            return Status::CapacityExceeded;
+            if (texture->Bytes == nullptr || FindFrozenTexture(frozenTextures, *texture) != frozenTextures.GetSize())
+            {
+                continue;
+            }
+            const uint64 words = (uint64{texture->Width} * texture->Height + LUDUS_GRAPH_TEXTURE_CHANNELS - 1) /
+                                 LUDUS_GRAPH_TEXTURE_CHANNELS;
+            usize addedWords = 0;
+            if (TryIntegerCast(words, addedWords) == false ||
+                frozenTextures.TryAdd({*texture, textureWords, false}) == false)
+            {
+                return Status::CapacityExceeded;
+            }
+            if (TryAdd(textureWords, addedWords, textureWords) == false)
+            {
+                return Status::CapacityExceeded;
+            }
         }
     }
     for (usize i = 0; i < input.Items.GetSize(); ++i)
@@ -244,7 +291,8 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
         }
     }
     uint64 peak = sizeof(ReferenceJob) + sizeof(EnvironmentData);
-    if (TryAddSceneAllocation(textureBytes, 1, peak) == false ||
+    if (TryAddSceneAllocation(textureWords, sizeof(math::Vector4), peak) == false ||
+        TryAddSceneAllocation(frozenTextures.GetCapacity(), sizeof(FrozenTexture), peak) == false ||
         TryAddSceneAllocation(input.Inputs.Materials.GetSize(), sizeof(SceneShaderMaterial), peak) == false ||
         TryAddSceneAllocation(input.Inputs.EnvironmentPixels.GetSize(),
                               sizeof(math::Vector4) + sizeof(float64),
@@ -347,7 +395,7 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
         candidate->Scene.Emitters.TryEnsureCapacity(triangleCapacity) == false ||
         candidate->ShaderEmitters.TryEnsureCapacity(surfaceCapacity) == false ||
         candidate->ShaderEmitterBounds.TryEnsureCapacity(surfaceCapacity) == false ||
-        candidate->ShaderTextureBytes.TryResize(textureBytes) == false)
+        candidate->ShaderTexelWords.TryResize(textureWords) == false)
     {
         return Status::OutOfMemory;
     }
@@ -357,7 +405,6 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     {
         return Status::OutOfMemory;
     }
-    usize writtenBytes = 0;
     for (usize i = 0; i < materials.GetSize(); ++i)
     {
         materials[i] = SelectSceneMaterial(input.Inputs.Materials[i], input.SceneData);
@@ -367,21 +414,30 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
             materials[i].HasError = true;
             continue;
         }
-        const auto copyTexture = [&candidate, &writtenBytes](rhi::TextureCpuContent& inoutTexture) noexcept {
-            if (inoutTexture.Bytes != nullptr)
+        const auto freezeTexture = [&candidate, &frozenTextures](rhi::TextureCpuContent& inoutTexture) noexcept {
+            if (inoutTexture.Bytes == nullptr)
             {
-                uint8* destination = candidate->ShaderTextureBytes.GetData() + writtenBytes;
-                for (usize byte = 0; byte < inoutTexture.Size; ++byte)
-                {
-                    destination[byte] = inoutTexture.Bytes[byte];
-                }
-                writtenBytes += inoutTexture.Size;
-                inoutTexture.Bytes = destination;
+                return;
             }
+            FrozenTexture& frozen = frozenTextures[FindFrozenTexture(frozenTextures, inoutTexture)];
+            const usize rowBytes = usize{inoutTexture.Width} * LUDUS_GRAPH_TEXTURE_CHANNELS;
+            uint8* destination = reinterpret_cast<uint8*>(candidate->ShaderTexelWords.GetData() + frozen.Word);
+            if (frozen.IsCopied == false)
+            {
+                // Tight rows: texel (x, y) is word Word + (y * Width + x) / 4, as the GPU kernels address it.
+                for (usize y = 0; y < inoutTexture.Height; ++y)
+                {
+                    std::memcpy(destination + y * rowBytes, inoutTexture.Bytes + y * inoutTexture.RowPitch, rowBytes);
+                }
+                frozen.IsCopied = true;
+            }
+            inoutTexture.Bytes = destination;
+            inoutTexture.RowPitch = rowBytes;
+            inoutTexture.Size = rowBytes * inoutTexture.Height;
         };
-        copyTexture(materials[i].ColorTexture);
-        copyTexture(materials[i].SurfaceTexture);
-        copyTexture(materials[i].EmissionTexture);
+        freezeTexture(materials[i].ColorTexture);
+        freezeTexture(materials[i].SurfaceTexture);
+        freezeTexture(materials[i].EmissionTexture);
     }
     usize surfaceIndex = 0;
     for (usize itemIndex = 0; itemIndex < input.Items.GetSize(); ++itemIndex)

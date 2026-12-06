@@ -117,6 +117,29 @@ bool SameGpuTexture(const rhi::TextureCpuContent& a, const rhi::TextureCpuConten
     return a.Bytes == b.Bytes && a.Width == b.Width && a.Height == b.Height && a.RowPitch == b.RowPitch &&
            a.Format == b.Format;
 }
+/// First float4 word of a texture frozen in place in words (FreezeMaterialGraphRayScene): its tight RGBA8 rows start
+/// on a word boundary inside words. False for any other texture, which PackGpuScene copies instead.
+bool TryFindFrozenTexelWord(const rhi::TextureCpuContent& image,
+                            const Array<math::Vector4>& words,
+                            usize& outWord) noexcept
+{
+    if (image.Bytes == nullptr || words.IsEmpty() == true ||
+        uint64{image.RowPitch} != uint64{image.Width} * RGBA8_TEXEL_BYTES)
+    {
+        return false;
+    }
+    const usize first = reinterpret_cast<usize>(words.GetData());
+    const usize address = reinterpret_cast<usize>(image.Bytes);
+    const uint64 wordsBytes = uint64{words.GetSize()} * sizeof(math::Vector4);
+    const uint64 imageBytes = uint64{image.RowPitch} * image.Height;
+    if (address < first || (address - first) % sizeof(math::Vector4) != 0 || address - first > wordsBytes ||
+        imageBytes > wordsBytes - (address - first))
+    {
+        return false;
+    }
+    outWord = (address - first) / sizeof(math::Vector4);
+    return true;
+}
 /// Pack a catalog CDF by grouping the existing area-times-luminance triangle tickets.
 void PackMeshPowerSelection(const ReferenceJob& job, math::Vector4* inoutBoundsWords) noexcept
 {
@@ -192,6 +215,7 @@ Status PackGpuScene(const ReferenceJob& job,
                     usize budget,
                     Array<math::Vector4>& data,
                     Array<math::Vector4>& texels,
+                    BorrowedView<const math::Vector4>& outTexelView,
                     internal::GpuPreviewUniform& outUniform,
                     SceneShaderDiagnostics* diagnosticsOrNull) noexcept
 {
@@ -251,7 +275,19 @@ Status PackGpuScene(const ReferenceJob& job,
                                                                          budget)
                                            : Status::OutOfMemory;
     }
+    // A frozen graph scene already holds every texture in the packed layout; its words upload in place, so the scratch
+    // needs no second copy of the texels. Any other texture means the texels are copied as before.
+    bool areTexelsFrozen = job.ShaderTexelWords.IsEmpty() == false;
     for (usize i = 0; i < textureCount; ++i)
+    {
+        usize word = 0;
+        if (getImage(i).Bytes != nullptr && TryFindFrozenTexelWord(getImage(i), job.ShaderTexelWords, word) == false)
+        {
+            areTexelsFrozen = false;
+        }
+        textures[i] = word;
+    }
+    for (usize i = 0; areTexelsFrozen == false && i < textureCount; ++i)
     {
         const rhi::TextureCpuContent& image = getImage(i);
         textures[i] = size;
@@ -280,6 +316,10 @@ Status PackGpuScene(const ReferenceJob& job,
         }
     }
     // A float4 offset is serialized as uint32; every allocation is bounded before narrowing.
+    if (areTexelsFrozen == true)
+    {
+        size = job.ShaderTexelWords.GetSize();
+    }
     if (size == 0)
     {
         size = 1;
@@ -288,13 +328,14 @@ Status PackGpuScene(const ReferenceJob& job,
     {
         return Status::CapacityExceeded;
     }
+    const uint64 copiedTexelWords = areTexelsFrozen == true ? 0 : uint64{size};
     const uint64 requiredBytes =
-        (uint64{size} + dataSize) * sizeof(math::Vector4) + uint64{textures.GetSize()} * sizeof(usize);
+        (copiedTexelWords + dataSize) * sizeof(math::Vector4) + uint64{textures.GetSize()} * sizeof(usize);
     if (requiredBytes > budget)
     {
         return internal::RejectSceneMemory(diagnosticsOrNull, SceneMemoryBudget::CpuScratch, requiredBytes, budget);
     }
-    if (data.TryResize(dataSize) == false || texels.TryResize(size) == false)
+    if (data.TryResize(dataSize) == false || texels.TryResize(static_cast<usize>(copiedTexelWords)) == false)
     {
         return Status::OutOfMemory;
     }
@@ -456,7 +497,7 @@ Status PackGpuScene(const ReferenceJob& job,
             .W = GpuBits(instance.EmissionMap.Height),
         };
     }
-    for (usize i = 0; i < textureCount; ++i)
+    for (usize i = 0; areTexelsFrozen == false && i < textureCount; ++i)
     {
         const rhi::TextureCpuContent& image = getImage(i);
         if (image.Bytes == nullptr)
@@ -607,6 +648,9 @@ Status PackGpuScene(const ReferenceJob& job,
     outUniform.BoundsMaximumWorld =
         GpuVector(scene.Bounds.Max,
                   GpuBits(static_cast<uint32>(job.SourceGeneration >> LUDUS_GRAPH_SOURCE_HIGH_SHIFT)));
+    outTexelView = areTexelsFrozen == true ? BorrowedView<const math::Vector4>{job.ShaderTexelWords.GetData(),
+                                                                               job.ShaderTexelWords.GetSize()}
+                                           : BorrowedView<const math::Vector4>{texels.GetData(), texels.GetSize()};
     return Status::Ready;
 }
 rhi::BindingLayoutHandle GetGpuComputeLayout(const GpuPreviewState& state, const GpuPreviewRecord& job) noexcept
@@ -2571,11 +2615,12 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
     usize sceneCpuBytes = 0;
     usize dataBytes = 0;
     usize texelBytes = 0;
+    usize texelScratchBytes = 0;
     uint32 sceneData = 0;
     uint64 fingerprintLow = 0;
     uint64 fingerprintHigh = 0;
     const Array<math::Vector4>* dataOrNull = nullptr;
-    const Array<math::Vector4>* texelsOrNull = nullptr;
+    const math::Vector4* texelsOrNull = nullptr;
     if (creation.ShouldReusePackedScene == true)
     {
         const internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
@@ -2584,6 +2629,7 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
         sceneCpuBytes = record.SceneCpuBytes;
         dataBytes = record.DataBytes;
         texelBytes = record.TexelBytes;
+        texelScratchBytes = record.TexelScratchBytes;
         sceneData = record.SceneData;
         fingerprintLow = record.FingerprintLow;
         fingerprintHigh = record.FingerprintHigh;
@@ -2595,9 +2641,10 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
         worldTables = preparationOrNull->WorldTables;
         sceneCpuBytes = scene.Info.CpuBytes;
         dataOrNull = &preparationOrNull->Data;
-        texelsOrNull = &preparationOrNull->Texels;
+        texelsOrNull = preparationOrNull->TexelView.GetDataOrNull();
         dataBytes = dataOrNull->GetSize() * sizeof(math::Vector4);
-        texelBytes = texelsOrNull->GetSize() * sizeof(math::Vector4);
+        texelBytes = preparationOrNull->TexelView.GetSize() * sizeof(math::Vector4);
+        texelScratchBytes = preparationOrNull->Texels.GetSize() * sizeof(math::Vector4);
         sceneData = scene.SceneData;
         fingerprintLow = scene.Scene.FingerprintLow;
         fingerprintHigh = scene.Scene.FingerprintHigh;
@@ -2659,7 +2706,9 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
     {
         return internal::RejectSceneMemory(diagnosticsOrNull, SceneMemoryBudget::GpuPreview, gpuBytes, gpuRemaining);
     }
-    const uint64 requiredScratch = uint64{uploadBytes} + uint64{pixels} * LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES;
+    // Texels frozen in the packed layout are part of the scene bytes; only a copy of them needs scratch.
+    const uint64 requiredScratch =
+        uint64{dataBytes} + texelScratchBytes + uint64{pixels} * LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES;
     if (requiredScratch > scratch)
     {
         return internal::RejectSceneMemory(diagnosticsOrNull, SceneMemoryBudget::CpuScratch, requiredScratch, scratch);
@@ -2749,6 +2798,7 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
         internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
         record.DataBytes = dataBytes;
         record.TexelBytes = texelBytes;
+        record.TexelScratchBytes = texelScratchBytes;
         record.GpuBytes = sceneUploadBytes;
         record.SceneData = sceneData;
         record.FingerprintLow = fingerprintLow;
@@ -2817,7 +2867,7 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
         {
             status = rhi::CreateBuffer(device,
                                        {rhi::BufferRole::Storage, texelBytes},
-                                       {reinterpret_cast<const uint8*>(texelsOrNull->GetData()), texelBytes},
+                                       {reinterpret_cast<const uint8*>(texelsOrNull), texelBytes},
                                        record.Texels);
         }
         job.Data = record.Data;
@@ -2867,12 +2917,12 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
     }
     if (Accepted(status) == true)
     {
-        status = job.Storage.Initialize(device,
-                                        state.Options.StorageBuffers,
-                                        job.Width,
-                                        job.Height,
-                                        {scratch - uploadBytes - pixels * LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES,
-                                         state.Options.GpuByteBudget - state.GpuBytes});
+        status = job.Storage.Initialize(
+            device,
+            state.Options.StorageBuffers,
+            job.Width,
+            job.Height,
+            {scratch - static_cast<usize>(requiredScratch), state.Options.GpuByteBudget - state.GpuBytes});
         job.GpuBytes += job.Storage.GetBytes();
         state.GpuBytes += job.Storage.GetBytes();
     }
@@ -2880,13 +2930,12 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
     {
         internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
         rhi::RayAllocation allocation;
-        status =
-            internal::CreateGpuPreviewRayGeometry(device,
-                                                  preparationOrNull->Scene->Scene,
-                                                  scratch - uploadBytes - pixels * LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES,
-                                                  state.Options.GpuByteBudget - state.GpuBytes,
-                                                  record.NativeGeometry,
-                                                  allocation);
+        status = internal::CreateGpuPreviewRayGeometry(device,
+                                                       preparationOrNull->Scene->Scene,
+                                                       scratch - static_cast<usize>(requiredScratch),
+                                                       state.Options.GpuByteBudget - state.GpuBytes,
+                                                       record.NativeGeometry,
+                                                       allocation);
         record.HasNativeGeometry = preparationOrNull->Scene->Scene.Order.GetSize() != 0;
         job.NativeGeometry = record.NativeGeometry;
         job.HasNativeGeometry = record.HasNativeGeometry;

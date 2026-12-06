@@ -11298,7 +11298,7 @@ straight tint with alpha below one is declared `Transparent`, and the editor's
 hiding them. Textures, lights and other materials are outside the current static
 profile. An authored surface's flat tint is its schema tint.
 
-Triangle-ray graphs on 64-bit hosts admit up to **4 GiB of CPU preparation** and
+Triangle-ray graphs on 64-bit hosts admit up to **6 GiB of CPU preparation** and
 **6 GiB of GPU preview resources**; 32-bit hosts retain 2 GiB ceilings. These are ceilings, not allocations made when a graph opens.
 CPU preparation includes frozen triangles, BVH construction, material and texture
 data, fingerprints and upload scratch. The GPU ceiling includes current and
@@ -11306,7 +11306,8 @@ replacement previews until retained GPU uses retire. The device-wide RHI resourc
 budget and each device's storage-buffer binding range apply independently; a
 larger graph ceiling cannot override either one. The supplied imported Sponza
 World's complete 3,747,018 triangles require more than the former 2 GiB CPU
-preparation ceiling. The editor device separately admits the ray GPU budget plus
+preparation ceiling, and the Sample project's 5,744,350-triangle Sponza World more
+than the former 4 GiB. The editor device separately admits the ray GPU budget plus
 1 GiB for raster geometry, material textures and graph targets, so replacement
 can retain the last drawable scene while the next complete scene prepares.
 Native ray geometry and acceleration-structure build scratch use the backend's
