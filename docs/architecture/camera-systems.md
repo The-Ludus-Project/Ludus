@@ -8,9 +8,9 @@ C0, C1 and C2 have initial runtime implementations, described under
 [C2 runtime and usage](#c2-runtime-and-usage). C4 implements the prepared rail
 and cinematic track adapter. C3 and C5 remain proposed, including camera
 effects, optional target-visibility scoring and renderer temporal history.
-C6 proposes the [physical camera model](#physical-camera-model) that derives
-field of view, focus, aperture, shutter, exposure and white balance from one
-authored record.
+C6 to C9 propose the [camera authoring tiers](#camera-authoring-tiers): a
+physical camera model, camera support gear, a cinematography grammar of shot
+resources and context-aware direction.
 The World Demo evaluates its stateless camera during presentation extraction,
 and the native first-person player advances its control view after input and
 before walking motion. Stateful rigs and the director have test consumers.
@@ -716,6 +716,36 @@ with a dedicated late-update policy. Never smooth, shake or override tracked hea
 motion through ordinary follow stages. Comfort locomotion and tracking loss require
 an explicit XR design and device validation before this path is offered.
 
+## Camera authoring tiers
+
+Status: proposed (C6 to C9). The rigs, director, rails and Sequencer tracks
+above are the shared base; nothing new in this section is implemented yet.
+
+The camera must be easy for someone who only picks a template and deep enough
+for a cinematographer. Each tier adds capability on top of the tier below it,
+using the same data, so moving to a deeper tier never discards work. A template
+is a rig definition the user can open and edit; a shot is a rig definition with
+cinematographic intent attached; a physical camera is a lens setting any of
+them may use.
+
+| Tier | Who | What they author | Owner and section |
+| --- | --- | --- | --- |
+| 1. Templates | Users who want a working camera | Choose first person, third person over the shoulder, top-down, isometric, side view, orbit/inspect, fixed, chase or cockpit, and set a few named parameters | Rig recipes as validated presets, [rig recipes and composition](#rig-recipes-and-composition) |
+| 2. Logic | Users who want behaviour | Switch, override and blend between rigs in response to game events and camera zones | The director control surface and zone overlays, [shot selection](#shot-selection-and-control-ownership), exposed to Behavior scripts |
+| 3. Real cameras | Users who know cameras | Sensor format, focal length, f-number, focus, shutter, ISO and white balance | [Physical camera model](#physical-camera-model) (C6) |
+| 4. Shooting gear | Users who stage shots like a crew | Camera supports such as dolly, slider, crane, Steadicam, handheld and drone; set lighting and sound placed for the shot | [Camera support gear](#camera-support-gear) (C7); lights and sound stay with their owners |
+| 5. Cinematography | Directors and cinematographers | Shot sizes, angles, moves, coverage rules and blocking, authored as static Sequencer shots or chosen at run time by context | [Cinematography grammar](#cinematography-grammar) (C8) and [context-aware direction](#context-aware-direction) (C9) |
+
+Templates ship as data that the engine validates in a regression test, like
+physical-camera presets. **Customize** copies a template into the project as an
+ordinary rig definition; the copy no longer follows the template. Behaviour at
+tier 2 uses the existing control operations (`SetBaseRig`, `AcquireOverride`,
+`ReleaseOverride`, `RequestCut`) and zone overlays rather than a new camera
+event system, so scripts cannot bypass priority, hysteresis or control
+ownership. The deeper tiers keep the existing rules: the game owns policy and
+explicit player control, physical safety wins over composition, and effects
+never feed nominal state.
+
 ## Physical camera model
 
 Status: proposed (C6, [#2939](https://github.com/The-Ludus-Project/Ludus/issues/2939)).
@@ -888,6 +918,136 @@ ISO in log2, and focus distance in dioptres (`1 / d`), which reaches infinity
 and gives an even focus pull. Field-of-view blends already use log projection
 scale (see [transitions and cuts](#transitions-and-cuts)).
 
+## Camera support gear
+
+Status: proposed (C7).
+
+A camera support decides how the camera may move. In Ludus it is a typed
+placement constraint with its own dynamics, evaluated in the placement and
+damping stages of the [evaluation pipeline](#the-evaluation-pipeline). A support
+never bypasses collision, final safety or control ownership, and it has no
+visible model in game; the Editor may draw it for previsualization.
+
+| Support | Constraint | Dynamics and authored limits |
+| --- | --- | --- |
+| Tripod with fluid head | Fixed position | Pan and tilt drag, maximum angular speed, optional horizon lock |
+| Slider or dolly on track | Position on a prepared path, as the [rail](#rail-cameras-and-cinematic-tracks) | Cart mass-like acceleration and speed limits; manual position or nearest point to a target |
+| Crane or jib | Position on a sphere sector around a pivot | Arm length, boom and swing ranges, counterweight inertia |
+| Steadicam or gimbal | Follows an operator path | Low-pass position, stabilized horizon, small float |
+| Handheld | Follows an operator pose | Procedural sway and breathing from the [effects](#effects-and-comfort-controls) noise, under the comfort scales |
+| Drone or cable camera | Free flight in a bounded volume | Speed, acceleration and banking limits |
+| Vehicle mount | Attached to a rigid socket | Mount offset and vibration from the effects stage |
+
+Nearest-point dolly tracking is unstable where many path points are equally
+near the target, such as an arc around it; Unity's
+[Cinemachine Spline Dolly documentation](https://docs.unity3d.com/Packages/com.unity.cinemachine@3.1/manual/CinemachineSplineDolly.html)
+warns of the same case. Ludus limits the search to a window around the previous
+path position and reports when the window loses the target.
+
+Set gear belongs to its owners and is authored explicitly. Soft boxes, fresnel
+spots, reflectors, flags and negative fill are World lights, bounce surfaces and
+occluders with physical units; a set-lighting kit is a set of presets for them,
+never lights added automatically to hide missing lighting. A boom microphone is
+an [audio listener](audio-authoring.md) placement policy that may follow the
+active shot's subject rather than the camera. The camera supplies the shot
+context those owners may read: the active shot, its subjects and the camera
+pose.
+
+## Cinematography grammar
+
+Status: proposed (C8).
+
+A **shot** is a resource that states cinematographic intent and resolves into
+an ordinary rig definition and framing parameters. The same shot resource is a
+clip in the Sequencer and a candidate for the run-time director, so a
+hand-authored cutscene and a dynamic camera use one vocabulary.
+
+| Part of a shot | Values |
+| --- | --- |
+| Subjects | One or more target bindings, each with optional framing landmarks: top of head, eyes, chin, chest, waist, hips, knees and feet heights in the subject's up direction |
+| Shot size | Extreme wide, wide, full, medium wide (cowboy), medium, medium close-up, close-up, extreme close-up; each is the landmark at the bottom frame edge plus headroom |
+| Subject arrangement | Single, two-shot, over the shoulder, group |
+| Angle | Eye level, high, low, overhead, and Dutch roll in degrees |
+| Composition | Subject screen position such as the thirds, lead room in the look or travel direction, headroom |
+| Size policy | Reach the shot size by moving the camera (default) or by changing the lens |
+| Lens | Field of view, or a [physical camera](#physical-camera-model) preset |
+| Support | Any [camera support](#camera-support-gear) |
+| Move | Static, pan, tilt, whip pan, push in or pull out, truck, pedestal, crane, arc, zoom, dolly zoom, rack focus |
+
+Shot size resolves to distance through the visible height: with landmarks
+`y_top` and `y_bottom` and headroom fraction `h_r`, the frame must show
+`H = (y_top - y_bottom) / (1 - h_r)` at the subject, so
+`d = H / (2 tan(verticalFov / 2))` when the size policy moves the camera.
+Two-subject and group shots use the existing group fit; the queued
+subject-oriented composition research (CR-05, CR-06 in the
+[reference review](camera-systems-gems-review.md#initial-reading-queue)) is the
+candidate improvement for two-shots and over-the-shoulder framing.
+
+Moves are typed and parameterized, not keyframe recipes:
+
+- A **dolly zoom** keeps the subject's frame height constant while distance
+  changes: `d tan(verticalFov / 2)` is held constant, so the field of view is
+  solved from the dolly distance every frame.
+- A **whip pan** is a transition between two shots with a bounded peak angular
+  speed. Its streak comes from [shutter](#physical-camera-model) motion blur,
+  not from a separate effect.
+- A **rack focus** is a focus-distance track between two subjects,
+  interpolated in dioptres.
+- A **Dutch angle** is authored roll, which keeps horizon-lock off for that shot.
+
+Coverage rules are checks, not hidden corrections. The **180° rule** keeps
+consecutive shots of the same subjects on one side of the line of action
+between them. The **30° rule** requires a cut to change the angle around the
+subject by at least 30° or the shot size by at least one step. When a cut breaks
+either rule, the Sequencer marks it and offers a fix, such as **Mirror to the
+other side of the line** or **Blend instead of cut**. The run-time director
+treats both rules as constraints when it chooses the next shot.
+
+**Blocking** is the staging of subjects and cameras over time. In the Sequencer
+it is a set of subject marks and camera marks on the timeline. The Editor
+previsualization shows the line of action, the marks, each shot's frustum and
+its support, so a shot list can be planned before the scene is final.
+
+## Context-aware direction
+
+Status: proposed (C9).
+
+The context-aware director chooses shots at run time from game context, using
+the shot resources above. It is an optional library above GameplayCamera,
+provisionally `Ludus::GameplayCameraDirection`. It turns context into the
+director's existing requests, so the director stays small and the game still
+owns policy.
+
+The game publishes a bounded **context** each tick, for example player speed
+and heading, the current focus or interaction target, dialogue participants and
+the current speaker, combat state and nearby subjects. **Idioms** map context
+to shots. Each idiom is a small state machine over shot resources with entry
+conditions, a minimum dwell time and named exits. This follows Li-wei He,
+Michael F. Cohen and David H. Salesin, "The Virtual Cinematographer: A Paradigm
+for Automatic Real-Time Camera Control and Directing", SIGGRAPH 1996, pp.
+217–224, [DOI 10.1145/237170.237259](https://doi.org/10.1145/237170.237259),
+which encodes film idioms as hierarchically organized finite state machines.
+Thanks to them; Ludus adds the existing priority, hysteresis, coverage-rule and
+physical-safety contracts around each transition.
+
+A third-person game might use these idioms:
+
+| Context | Shot |
+| --- | --- |
+| Exploring | Wide shot, player at the composition point, lead room toward the travel direction, offset smoothly with movement |
+| Approaching or focusing on a point of interest | Push in to a medium wide (cowboy) shot or medium close-up of the player and that target |
+| Talking to a character | Establishing two-shot, then over-the-shoulder shot and reverse shot following the speaker, on one side of the line of action |
+| Leaving the context | Return to the exploring shot with a blend |
+
+Explicit player camera input always wins: while the player steers the camera,
+the director does not change shots, and it resumes only after the configured
+inactivity delay, as auto-recentering does. A shot change must beat the
+incumbent by the named score margin and respect the minimum dwell time. Physical
+safety and visibility take precedence over composition, and the result reports
+which composition goal was lost. Comfort settings can limit automatic cuts and
+camera moves. Every choice is traced with its context, candidates, scores and
+rule checks, so a designer can see why the camera cut.
+
 ## Memory errors and performance
 
 Initialize fixed capacities with current fallible `Array<T>` operations, then
@@ -1018,6 +1178,9 @@ of unimplemented extension interfaces at phase zero.
 | C4 (implemented) | Prepared rail and cinematic track adapter | Constant-distance travel, quaternion continuity limits, cuts/seeks/loops and immutable revision lifetime |
 | C5 | Optional shot-quality search and renderer temporal integration | Stable automatic selection, query accounting, split-screen/history isolation and actual temporal image tests |
 | C6 | [Physical camera model](#physical-camera-model): settings record, derivation into `CameraLens` and `CameraOptics`, presets, scene source and Sequencer tracks | Derivations against hand-computed values, Game default reproducing current images, validation errors naming the setting, presets passing their own limits, and one consumer reading `CameraOptics` |
+| C7 | [Camera support gear](#camera-support-gear): typed supports as placement constraints with dynamics | Limits and dynamics per support, collision and final safety unchanged, nearest-point dolly stability on an arc, Editor previsualization |
+| C8 | [Cinematography grammar](#cinematography-grammar): shot resources, shot sizes from landmarks, typed moves, coverage-rule checks and blocking marks | Shot size against hand-computed distances, dolly zoom holding frame height, 180° and 30° checks with offered fixes, the same shot as a Sequencer clip and a director candidate |
+| C9 | [Context-aware direction](#context-aware-direction): idiom state machines over shot resources driven by game context | Explicit control priority, dwell and score margin, coverage rules across automatic cuts, traced decisions, a third-person exploring/approach/dialogue fixture |
 
 Implement and validate this initial architecture first, preserving the scope and
 conditional features of these phases. Record its delivered revision, fixtures,
