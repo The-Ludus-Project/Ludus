@@ -2345,6 +2345,69 @@ bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 baryce
     return IsSurfaceCovered(scene, GetSurfaceHit(scene, triangleIndex, barycentric));
 }
 #include "wave_connection.slang"
+// Polarimetric wave tracing (wave_polarization.slang; render-graph-authoring.md, "Polarimetric wave tracing") of the
+// standard BSDF's events.
+/// The normal reflectance of the metallic-roughness model's dielectric specular.
+static const float SCENE_DIELECTRIC_REFLECTANCE = .04;
+/// The weight of each RGB channel in a channel mean.
+static const float SCENE_CHANNEL_MEAN_WEIGHT = 1.0 / 3;
+/// The complex index (n, kappa) of the standard BSDF's GGX Fresnel term: the channel means of a conductor lobe's Eta
+/// and K (Conductor and DiffuseConductorMix), otherwise Gulbrandsen's index (ConvertWaveReflectanceToIndex) of the
+/// channel mean of the normal reflectance, which is the base color for AnisotropicMetal and 0.04 (1 - Metallic) +
+/// BaseColor Metallic for MetallicRoughness.
+float2 GetStandardBsdfWaveIndex(MaterialSample material)
+{
+    if (HasRoughConductorLobe(material.Model) == true)
+        return float2(dot(material.Eta, float3(SCENE_CHANNEL_MEAN_WEIGHT)),
+                      dot(material.K, float3(SCENE_CHANNEL_MEAN_WEIGHT)));
+    float3 reflectance =
+        material.Model == MaterialModel::AnisotropicMetal
+            ? material.BaseColor
+            : SCENE_DIELECTRIC_REFLECTANCE * (1 - material.Metallic) + material.BaseColor * material.Metallic;
+    return ConvertWaveReflectanceToIndex(dot(reflectance, float3(SCENE_CHANNEL_MEAN_WEIGHT)));
+}
+/// Scatter a camera path's measurement through the standard BSDF event of EvaluateStandardBsdf's `value` for the unit
+/// view and light directions; the state's propagation must be viewDirectionWorld. The single-scattering GGX lobe
+/// (EvaluateStandardSpecularLobe) has the Fresnel Mueller matrix of the half vector, and it describes the fraction of
+/// `value` that its value's channel mean is; the remainder, and every coated, Program and ProjectBrdf event, is ideally
+/// depolarizing.
+void ScatterStandardBsdfPolarization(inout WavePolarization inoutState,
+                                     MaterialSample material,
+                                     float3 viewDirectionWorld,
+                                     float3 lightDirectionWorld,
+                                     float3 value)
+{
+    float3 halfWorld = NormalizeOrZero(viewDirectionWorld + lightDirectionWorld);
+    float4 mueller = float4(1, 0, 1, 0);
+    float weight = 0;
+    float total = dot(value, float3(1));
+    if (IsCoatedModel(material.Model) == false && HasStandardSpecularLobe(material) == true && total > 0)
+    {
+        float3 lobe;
+        float pdf;
+        EvaluateStandardSpecularLobe(material, viewDirectionWorld, lightDirectionWorld, lobe, pdf);
+        weight = dot(lobe, float3(1)) / total;
+        mueller = MakeWaveConductorMueller(dot(viewDirectionWorld, halfWorld), GetStandardBsdfWaveIndex(material));
+    }
+    ScatterWavePolarization(inoutState, -lightDirectionWorld, halfWorld, mueller, weight);
+}
+/// Scatter a camera path's measurement through the glass event of SampleDielectricTransport that continued from
+/// viewDirectionWorld to sampledDirectionWorld, at its wavelength in nanometres (zero for n_d); the state's propagation
+/// must be viewDirectionWorld.
+void ScatterDielectricPolarization(inout WavePolarization inoutState,
+                                   MaterialSample material,
+                                   float3 viewDirectionWorld,
+                                   float3 sampledDirectionWorld,
+                                   float wavelengthNanometers)
+{
+    float3 normalWorld = OrientDielectricNormal(material, viewDirectionWorld);
+    float4 mueller = MakeWaveDielectricMueller(dot(normalWorld, viewDirectionWorld),
+                                               GetDielectricIndex(material, wavelengthNanometers),
+                                               material.Model == MaterialModel::ThinDielectric,
+                                               dot(material.ShadingNormalWorld, viewDirectionWorld) < 0,
+                                               dot(normalWorld, sampledDirectionWorld) > 0);
+    ScatterWavePolarization(inoutState, -sampledDirectionWorld, normalWorld, mueller, 1);
+}
 // Wave-aware light sampling (wave_sampling.slang; render-graph-authoring.md, "Wave-aware light sampling"): a graph
 // records a mesh light triangle's single-edge UTD terms through its own solver call on this connection, then builds the
 // triangle's model from them.

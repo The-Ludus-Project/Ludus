@@ -111,6 +111,20 @@ enum class ReferenceOpticalLightSampling : ludus::foundation::uint8
     /// (the camera vertex before the receiver is not rough, or the path sampling is CameraSubpaths).
     WaveTerms,
 };
+/// Light representation of an optical reference capture's transport (positive OpticalWavelengthWorld), as
+/// render-graph-authoring.md declares in "Polarimetric wave tracing". The CPU oracle and GPU compute traversals
+/// implement both.
+enum class ReferenceOpticalPolarization : ludus::foundation::uint8
+{
+    /// The default: scalar intensity transport, which every earlier optical capture uses.
+    Scalar,
+    /// Steinberg and Pharr's polarimetric wave tracing ("Wave Tracing", Section 3): each camera path carries its
+    /// measurement's Stokes covector, which smooth glass events and the single-scattering GGX lobe scatter through
+    /// their Fresnel Mueller matrices and every other lobe depolarizes, and which measures each light's emission.
+    /// Free-space connection operators act equally on both polarizations. Unpolarized single-scattering estimates are
+    /// those of Scalar; multiple scattering changes physically.
+    Polarimetric,
+};
 /// RT1 RGB reflection input. Scattering selects legacy metallic/roughness,
 /// Lambertian diffuse, a tangent-frame rough conductor with complex-IOR Fresnel, or an imported anisotropic
 /// metal with base-color Schlick Fresnel. Unequal widths use TangentWorld and single scattering.
@@ -427,6 +441,25 @@ struct ReferenceCaptureDescription final
     /// and resets accumulation. WaveTerms with a zero wavelength, and values outside the enumeration, are rejected as
     /// InvalidDescription.
     ReferenceOpticalLightSampling OpticalLightSampling = ReferenceOpticalLightSampling::Classical;
+    /// Light representation of the optical transport that a positive OpticalWavelengthWorld enables. Recorded in the
+    /// integral key: changing it replaces the job and resets accumulation. Polarimetric with a zero wavelength, and
+    /// values outside the enumeration, are rejected as InvalidDescription.
+    ReferenceOpticalPolarization OpticalPolarization = ReferenceOpticalPolarization::Scalar;
+    /// Polarimetric only: an ideal linear analyzer in front of the camera, whose transmission axis is
+    /// OpticalAnalyzerAxisWorld projected across each camera ray. It halves unpolarized light. Recorded in the integral
+    /// key. True with Scalar polarization is rejected as InvalidDescription.
+    bool HasOpticalAnalyzer = false;
+    /// Polarimetric only: an ideal linear polarizer in front of every light (emitters, analytic and directional lights
+    /// and the environment), whose transmission axis is OpticalLightPolarizerAxisWorld projected across the emitted
+    /// direction; light emitted along the axis is blocked. It halves the emitted power. Recorded in the integral key.
+    /// True with Scalar polarization is rejected as InvalidDescription.
+    bool HasOpticalLightPolarizer = false;
+    /// The analyzer's world axis when HasOpticalAnalyzer; finite and nonzero, otherwise InvalidDescription. Need not
+    /// be unit length.
+    ludus::foundation::math::Vector3 OpticalAnalyzerAxisWorld{1, 0, 0};
+    /// The light polarizer's world axis when HasOpticalLightPolarizer; finite and nonzero, otherwise
+    /// InvalidDescription. Need not be unit length.
+    ludus::foundation::math::Vector3 OpticalLightPolarizerAxisWorld{1, 0, 0};
     /// Zero retains geometric reference transport. Positive metres enable scalar paraxial Gaussian-mode
     /// coupling on light connections, including coherent diffraction by successive scene regions. Directional lights
     /// and the environment connect as one spatially coherent beam per direction from a plane beyond the scene's
@@ -434,15 +467,15 @@ struct ReferenceCaptureDescription final
     /// coherence width (DirectLight::CoherenceWidthMeters, EnvironmentCoherenceWidthMeters) tilts each connection's
     /// direction by one draw of its Gaussian Schell-model ensemble of plane waves.
     /// The positive range starts at one nanometre; smaller values reject before capture preparation.
-    /// Rough surface scattering stays classical and unpolarized, in RGB or, with OpticalSpectrum Visible, in uplifted
-    /// spectra at each path's wavelength. Uses next-event estimation alone for light endpoints
-    /// reached from rough vertices: continuation emission/environment after them is omitted, avoiding double counting
-    /// with optical visibility. Emission reached through glass (smooth dielectric reflection and transmission, which
-    /// no light sample reaches) keeps full weight; its connection, or the environment's distant connection, is relayed
-    /// coherently back through the glass events to the last rough vertex or the camera. Requires UniformArea and
-    /// CpuOracle/GpuCompute; NativeQueries rejects this profile, and GpuCompute reports Unsupported unless
-    /// EnableReferenceRendering received the `renderer_reference_optical` kernel. Lattice, projection and range limits
-    /// are documented in render-graph-authoring.md, "Wave tracing". Changing wavelength resets accumulation.
+    /// Rough surface scattering stays classical, in RGB or, with OpticalSpectrum Visible, in uplifted spectra at each
+    /// path's wavelength, and unpolarized unless OpticalPolarization is Polarimetric. Uses next-event estimation alone
+    /// for light endpoints reached from rough vertices: continuation emission/environment after them is omitted,
+    /// avoiding double counting with optical visibility. Emission reached through glass (smooth dielectric reflection
+    /// and transmission, which no light sample reaches) keeps full weight; its connection, or the environment's distant
+    /// connection, is relayed coherently back through the glass events to the last rough vertex or the camera. Requires
+    /// UniformArea and CpuOracle/GpuCompute; NativeQueries rejects this profile, and GpuCompute reports Unsupported
+    /// unless EnableReferenceRendering received the `renderer_reference_optical` kernel. Lattice, projection and range
+    /// limits are documented in render-graph-authoring.md, "Wave tracing". Changing wavelength resets accumulation.
     /// Nonfinite/negative values are rejected. No silent fallback.
     foundation::float32 OpticalWavelengthWorld = 0;
     /// Optional borrowed bounded absorbing medium, validated and copied during Begin/Update; null is

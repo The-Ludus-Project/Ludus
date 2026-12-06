@@ -102,4 +102,27 @@ extern slang "renderer_reference_optical_bindings.slang"
     bool IsWaveSamplingRejecting(in WaveSamplingModel model);
     float32 EvaluateWaveSamplingAcceptance(in WaveSamplingModel model, in float32x2 barycentric);
     float32 EvaluateWaveSamplingDensityRatio(in WaveSamplingModel model, in float32x2 barycentric);
+    struct WavePolarization
+    {
+        float32x4 Covector;
+        float32x3 AxisWorld;
+        float32x3 PropagationWorld;
+    };
+    WavePolarization MakeWaveSensorPolarization(in float32x3 propagationWorld,
+                                                in float32x3 analyzerAxisWorld,
+                                                in bool hasAnalyzer);
+    void ScatterWavePolarization(inout WavePolarization inoutState,
+                                 in float32x3 incidentWorld,
+                                 in float32x3 normalWorld,
+                                 in float32x4 mueller,
+                                 in float32 polarizingWeight);
+    float32 MeasureWaveUnpolarized(in WavePolarization state);
+    float32 MeasureWaveLinearPolarizer(in WavePolarization state, in float32x3 axisWorld);
+    float32x4 MakeWaveConductorMueller(in float32 cosine, in float32x2 eta);
+    float32x4 MakeWaveDielectricMueller(in float32 cosine,
+                                        in float32 eta,
+                                        in bool isThin,
+                                        in bool isViewerInside,
+                                        in bool isReflected);
+    float32x2 ConvertWaveReflectanceToIndex(in float32 reflectance);
 };

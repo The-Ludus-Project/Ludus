@@ -80,6 +80,7 @@ static const uint UTD_MULTIPLE_EDGE_CONNECTION_FLAG = LUDUS_REFERENCE_UTD_MULTIP
 static const uint VISIBLE_SPECTRUM_FLAG = LUDUS_REFERENCE_VISIBLE_SPECTRUM_FLAG;
 static const uint BIDIRECTIONAL_FLAG = LUDUS_REFERENCE_BIDIRECTIONAL_FLAG;
 static const uint WAVE_LIGHT_SAMPLING_FLAG = LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG;
+static const uint POLARIZATION_FLAG = LUDUS_REFERENCE_POLARIZATION_FLAG;
 static const uint LINEAR_FILTER_FLAG = 1;
 static const uint REPEAT_U_FLAG = 2;
 static const uint REPEAT_V_FLAG = 4;
@@ -100,6 +101,8 @@ static const float MAXIMUM_WORLD_COORDINATE = 1000000;
 static const float UNIT_LENGTH_TOLERANCE = 1e-5;
 static const float MINIMUM_ROUGHNESS = .045;
 static const float DIELECTRIC_REFLECTANCE = .04;
+// The weight of each RGB channel in a channel mean.
+static const float CHANNEL_MEAN_WEIGHT = 1.0 / 3;
 static const float SMITH_DENOMINATOR_FLOOR = 1e-6;
 // Divisor of Schlick's cosine-weighted average reflectance: 2 * integral of mu (1 - mu)^5 dmu over [0, 1] = 1 / 21.
 static const float SCHLICK_AVERAGE_DIVISOR = 21;
@@ -947,9 +950,16 @@ float GetVisibleNormalProbability(Bsdf bsdf, float viewCosine)
         return specular;
     return specular * LookupGgxDirectionalAlbedo(GetReferenceGgxAlpha(bsdf), viewCosine);
 }
-// Value and full mixture density, without the cosine.
-float4 EvaluateBsdf(Bsdf bsdf, float3 normalWorld, float3 viewWorld, float3 lightWorld, CoatingRandomContext random)
+// Value and full mixture density, without the cosine. outSpecularValue receives the single-scattering GGX lobe's part
+// of the value (EvaluateReferenceSpecularLobe in reference_bsdf.cpp), which polarimetric captures scatter.
+float4 EvaluateBsdfAndSpecularLobe(Bsdf bsdf,
+                                   float3 normalWorld,
+                                   float3 viewWorld,
+                                   float3 lightWorld,
+                                   CoatingRandomContext random,
+                                   out float3 outSpecularValue)
 {
+    outSpecularValue = 0;
     if (IsCoatedModel(bsdf.Model) == true)
     {
         CoatingEvaluation evaluated =
@@ -1018,10 +1028,19 @@ float4 EvaluateBsdf(Bsdf bsdf, float3 normalWorld, float3 viewWorld, float3 ligh
                    bsdf.BaseColor * (float3(1) - fresnel) * (diffuseFraction / PI);
     float probability = GetSpecularProbability(bsdf);
     float visibleNormalProbability = GetVisibleNormalProbability(bsdf, nv);
+    outSpecularValue = fresnel * (distribution * visibility);
     if (isMix == true)
+    {
+        outSpecularValue = fresnel * (distribution * visibility * probability);
         value = fresnel * (distribution * visibility * probability) + compensation * probability +
                 bsdf.BaseColor * ((1 - probability) / PI);
+    }
     return float4(value, visibleNormalProbability * specularPdf + (1 - visibleNormalProbability) * nl / PI);
+}
+float4 EvaluateBsdf(Bsdf bsdf, float3 normalWorld, float3 viewWorld, float3 lightWorld, CoatingRandomContext random)
+{
+    float3 specularValue;
+    return EvaluateBsdfAndSpecularLobe(bsdf, normalWorld, viewWorld, lightWorld, random, specularValue);
 }
 // SampleReferenceBsdf; returns zero for an ordinary null proposal.
 float3 SampleBsdfDirection(Bsdf bsdf, float3 normalWorld, float3 viewWorld, float3 samples)
@@ -1113,6 +1132,11 @@ struct PathSample
     uint MediumInside; // Medium inside count (0 or 1) at the current vertex; see reference_medium.slang.
     // ReferenceOpticalSpectrum::Visible: the path's sampled vacuum wavelength in nanometres; zero for RGB transport.
     float WavelengthNanometers;
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+    // ReferenceOpticalPolarization::Polarimetric: the camera measurement's Stokes covector, scattered back through
+    // every vertex so far (wave_polarization.slang).
+    WavePolarization Polarization;
+#endif
 };
 // SelectReferenceLight in reference_path.cpp owns the same category and CDF draws.
 enum ReferenceLightChoiceKind : uint
@@ -1244,6 +1268,56 @@ bool TryResolveRelayTransmission(inout PathSample inoutPath,
     }
     outTransmission = transmission;
     return true;
+}
+// ReferenceOpticalPolarization::Polarimetric (reference_path.cpp's IsPolarimetric).
+bool IsPolarimetric()
+{
+    return HasOpticalConnections() == true && (Sampling.z & POLARIZATION_FLAG) != 0;
+}
+// One of the polarizer words after the packed scene (renderer_reference_layout.h).
+float4 GetPolarizerWord(uint word)
+{
+    return SceneValue(asuint(BoundsMaximumWorld.w) - 1 + word);
+}
+// MeasureReferenceEmission: the measured fraction of a light's emission; one for scalar captures.
+float MeasureReferenceEmission(WavePolarization polarization)
+{
+    if (IsPolarimetric() == false)
+        return 1;
+    float4 polarizer = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD);
+    return polarizer.w > 0 ? MeasureWaveLinearPolarizer(polarization, polarizer.xyz)
+                           : MeasureWaveUnpolarized(polarization);
+}
+// GetReferenceWaveIndex (reference_bsdf.cpp): the complex index of the GGX lobe's Fresnel term.
+float2 GetReferenceWaveIndex(Bsdf bsdf)
+{
+    if (HasRoughConductorLobe(bsdf.Model) == true)
+        return float2((bsdf.Eta.x + bsdf.Eta.y + bsdf.Eta.z) * CHANNEL_MEAN_WEIGHT,
+                      (bsdf.K.x + bsdf.K.y + bsdf.K.z) * CHANNEL_MEAN_WEIGHT);
+    float3 reflectance = bsdf.Model == MaterialModel::AnisotropicMetal
+                             ? bsdf.BaseColor
+                             : float3(DIELECTRIC_REFLECTANCE) * (1 - bsdf.Metallic) + bsdf.BaseColor * bsdf.Metallic;
+    return ConvertWaveReflectanceToIndex((reflectance.x + reflectance.y + reflectance.z) * CHANNEL_MEAN_WEIGHT);
+}
+// ScatterReferenceBsdfPolarization (reference_path.cpp): a rough event of value `value`, whose single-scattering GGX
+// lobe's part specularValue has the half vector's Fresnel Mueller matrix; the rest depolarizes.
+void ScatterReferenceBsdfPolarization(inout WavePolarization inoutState,
+                                      Bsdf bsdf,
+                                      float3 viewWorld,
+                                      float3 lightWorld,
+                                      float3 value,
+                                      float3 specularValue)
+{
+    float3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
+    float4 mueller = float4(1, 0, 1, 0);
+    float weight = 0;
+    float total = value.x + value.y + value.z;
+    if (total > 0)
+    {
+        weight = (specularValue.x + specularValue.y + specularValue.z) / total;
+        mueller = MakeWaveConductorMueller(dot(viewWorld, halfWorld), GetReferenceWaveIndex(bsdf));
+    }
+    ScatterWavePolarization(inoutState, -lightWorld, halfWorld, mueller, weight);
 }
 #endif
 void AddTransport(inout PathSample inoutPath, float3 spectralContribution, uint depth, bool isEmission)
@@ -1789,11 +1863,13 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
         MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_EVALUATION);
         return false;
     }
-    float4 evaluation = EvaluateBsdf(bsdf,
-                                     normalWorld,
-                                     viewWorld,
-                                     proposal.DirectionWorld,
-                                     MakeMaterialRandomContext(pixel, sample, depth));
+    float3 specularValue;
+    float4 evaluation = EvaluateBsdfAndSpecularLobe(bsdf,
+                                                    normalWorld,
+                                                    viewWorld,
+                                                    proposal.DirectionWorld,
+                                                    MakeMaterialRandomContext(pixel, sample, depth),
+                                                    specularValue);
     if (IsFiniteVector(evaluation.xyz) == false || isfinite(evaluation.w) == false || evaluation.w < 0)
     {
         MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_EVALUATION);
@@ -1803,6 +1879,14 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
         proposal.IsDelta == true || HasOpticalConnections() == true ? 1 : PowerWeight(proposal.Pdf, evaluation.w);
     outContribution = throughput * ProjectSpectrum(inoutPath, evaluation.xyz) *
                       ProjectSpectrum(inoutPath, proposal.Radiance) * (cosine * weight / proposal.Pdf);
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+    if (IsPolarimetric() == true)
+    {
+        WavePolarization lit = inoutPath.Polarization;
+        ScatterReferenceBsdfPolarization(lit, bsdf, viewWorld, proposal.DirectionWorld, evaluation.xyz, specularValue);
+        outContribution *= MeasureReferenceEmission(lit);
+    }
+#endif
     if (IsValidContribution(outContribution) == false)
     {
         MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_DIRECT_CONTRIBUTION);
@@ -2772,13 +2856,20 @@ bool ConnectLightVertex(inout PathSample inoutPath,
         MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_EVALUATION);
         return false;
     }
-    float4 receiverEvaluation =
-        EvaluateBsdf(bsdf, normalWorld, viewWorld, connectionWorld, MakeMaterialRandomContext(pixel, sample, depth));
-    float4 vertexEvaluation = EvaluateBsdf(vertexBsdf,
-                                           vertexNormalWorld,
-                                           vertexViewWorld,
-                                           proposal.DirectionWorld,
-                                           MakeMaterialRandomContext(pixel, sample, depth + 1));
+    float3 receiverSpecularValue;
+    float3 vertexSpecularValue;
+    float4 receiverEvaluation = EvaluateBsdfAndSpecularLobe(bsdf,
+                                                            normalWorld,
+                                                            viewWorld,
+                                                            connectionWorld,
+                                                            MakeMaterialRandomContext(pixel, sample, depth),
+                                                            receiverSpecularValue);
+    float4 vertexEvaluation = EvaluateBsdfAndSpecularLobe(vertexBsdf,
+                                                          vertexNormalWorld,
+                                                          vertexViewWorld,
+                                                          proposal.DirectionWorld,
+                                                          MakeMaterialRandomContext(pixel, sample, depth + 1),
+                                                          vertexSpecularValue);
     if (IsFiniteVector(receiverEvaluation.xyz) == false || isfinite(receiverEvaluation.w) == false ||
         receiverEvaluation.w < 0 || IsFiniteVector(vertexEvaluation.xyz) == false ||
         isfinite(vertexEvaluation.w) == false || vertexEvaluation.w < 0)
@@ -2797,6 +2888,24 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     float scale = receiverCosine * abs(dot(vertexScatteringNormalWorld, connectionWorld)) /
                   (connectionDistance * connectionDistance) * vertexCosine / proposal.Pdf / densities.Light *
                   PowerWeight(densities.Light, densities.Camera);
+    if (IsPolarimetric() == true)
+    {
+        // The light reaches y1 along the proposal direction's reverse and the receiver along the connection's.
+        WavePolarization lit = inoutPath.Polarization;
+        ScatterReferenceBsdfPolarization(lit,
+                                         bsdf,
+                                         viewWorld,
+                                         connectionWorld,
+                                         receiverEvaluation.xyz,
+                                         receiverSpecularValue);
+        ScatterReferenceBsdfPolarization(lit,
+                                         vertexBsdf,
+                                         vertexViewWorld,
+                                         proposal.DirectionWorld,
+                                         vertexEvaluation.xyz,
+                                         vertexSpecularValue);
+        scale *= MeasureReferenceEmission(lit);
+    }
     float3 contribution =
         throughput * ProjectSpectrum(inoutPath, receiverEvaluation.xyz) *
         (ProjectSpectrum(inoutPath, vertexEvaluation.xyz) * ProjectSpectrum(inoutPath, proposal.Radiance)) * scale;
@@ -2866,6 +2975,9 @@ PathSample TracePath(uint pixel, uint sample)
     path.Failure = LUDUS_REFERENCE_FAILURE_NONE;
     path.MediumInside = 0;
     path.WavelengthNanometers = 0;
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+    path.Polarization = (WavePolarization)0;
+#endif
     if (SurfaceLayout.x != LUDUS_GPU_PREVIEW_SURFACE_WORDS || SurfaceLayout.z != LUDUS_GPU_PREVIEW_KERNEL_VERSION)
     {
         MarkInvalid(path, 0, LUDUS_REFERENCE_FAILURE_INVALID_SCENE_LAYOUT);
@@ -2895,6 +3007,11 @@ PathSample TracePath(uint pixel, uint sample)
     if (HasOpticalConnections() == true && (Sampling.z & VISIBLE_SPECTRUM_FLAG) != 0)
         path.WavelengthNanometers =
             SampleWavelengthNanometers(RandomValue(pixel, sample, LUDUS_REFERENCE_WAVELENGTH_DIMENSION), 0);
+    if (IsPolarimetric() == true)
+    {
+        float4 analyzer = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD);
+        path.Polarization = MakeWaveSensorPolarization(-ray.DirectionWorld, analyzer.xyz, analyzer.w > 0);
+    }
 #endif
     uint lights = GetLightCount();
     // The resampled modes keep the previous vertex's receiver and Z-hat for the BSDF-hit density.
@@ -2967,6 +3084,7 @@ PathSample TracePath(uint pixel, uint sample)
                     return path;
                 weight *= transmission;
             }
+            weight *= MeasureReferenceEmission(path.Polarization);
 #endif
             AddTransport(path, throughput * ProjectSpectrum(path, environment.xyz) * weight, depth, true);
             if (HasValidTransport(path) == false)
@@ -3034,6 +3152,7 @@ PathSample TracePath(uint pixel, uint sample)
                     return path;
                 weight *= transmission;
             }
+            weight *= MeasureReferenceEmission(path.Polarization);
 #endif
             AddTransport(path, throughput * ProjectSpectrum(path, SampleEmission(instance, uv)) * weight, depth, true);
         }
@@ -3275,6 +3394,7 @@ PathSample TracePath(uint pixel, uint sample)
             outgoingWorld = SampleBsdfDirection(bsdf, normalWorld, viewWorld, samples);
         bool isAccepted = all(outgoingWorld == 0) == false;
         float4 evaluation = 0;
+        float3 specularValue = 0;
         if (isAccepted == true && isSpecular == true)
         {
             if (IsUnit(outgoingWorld) == false || IsFiniteVector(specular.Weight) == false)
@@ -3285,12 +3405,14 @@ PathSample TracePath(uint pixel, uint sample)
         }
         else if (isAccepted == true)
         {
-            evaluation = hasCoating == true ? float4(coating.Weight, coating.MisPdf)
-                                            : EvaluateBsdf(bsdf,
+            evaluation = hasCoating == true
+                             ? float4(coating.Weight, coating.MisPdf)
+                             : EvaluateBsdfAndSpecularLobe(bsdf,
                                                            normalWorld,
                                                            viewWorld,
                                                            outgoingWorld,
-                                                           MakeMaterialRandomContext(pixel, sample, depth));
+                                                           MakeMaterialRandomContext(pixel, sample, depth),
+                                                           specularValue);
             if (IsFiniteVector(evaluation.xyz) == false || isfinite(evaluation.w) == false || evaluation.w <= 0)
             {
                 MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_SAMPLE);
@@ -3318,6 +3440,32 @@ PathSample TracePath(uint pixel, uint sample)
             }
             if (HasPositiveComponent(throughput) == true)
             {
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+                if (IsPolarimetric() == true)
+                {
+                    // The shading normal faces the viewer, as SampleDielectric requires. Coated samples carry a path
+                    // representation, whose zero specular value depolarizes.
+                    if (isSpecular == true)
+                        ScatterWavePolarization(
+                            path.Polarization,
+                            -outgoingWorld,
+                            normalWorld,
+                            MakeWaveDielectricMueller(
+                                dot(normalWorld, viewWorld),
+                                ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
+                                bsdf.Model == MaterialModel::ThinDielectric,
+                                bsdf.IsViewerInside,
+                                isTransmitted == false),
+                            1);
+                    else
+                        ScatterReferenceBsdfPolarization(path.Polarization,
+                                                         bsdf,
+                                                         viewWorld,
+                                                         outgoingWorld,
+                                                         evaluation.xyz,
+                                                         specularValue);
+                }
+#endif
                 previousPositionWorld = positionWorld;
                 previousPdf = isSpecular == true ? 0 : evaluation.w;
                 isPreviousSpecular = isSpecular;

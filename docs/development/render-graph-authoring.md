@@ -12475,6 +12475,8 @@ it ([relayed connections](#relayed-connections-through-glass)). `WT_BIDIRECTIONA
 that connect to the camera subpaths ([bidirectional connections](#bidirectional-optical-connections)).
 `WT_WAVE_SAMPLING` `1` draws next-event estimation's point on an emissive triangle from
 the interference of the connection's coherent terms ([wave-aware light sampling](#wave-aware-light-sampling)).
+`WT_POLARIZATION` `1` (the default) carries polarization along every path, with optional
+polarizers at the camera and the lights ([polarimetric wave tracing](#polarimetric-wave-tracing)).
 `WT_OPTICAL_CONNECTION` selects the connection
 operator: `0` (the default) propagates a Gaussian mode through an angular-spectrum
 lattice, `1` adds [UTD edge diffraction](#utd-edge-diffraction-connections) to the
@@ -12644,8 +12646,9 @@ sampling. The mode changes only what each path carries and how contributions com
 
 Scene shaders reach these helpers through `scene_shader.slang`, which generated
 wrappers include. LUSL programs include `scene_shader.luslh`. They are defined in
-`wave_field.slang`, `wave_utd_edge.slang`, `wave_sampling.slang` and
-`spectral_sensor.slang`, which the Editor's Shader API panel lists.
+`wave_field.slang`, `wave_utd_edge.slang`, `wave_sampling.slang`,
+`wave_polarization.slang` and `spectral_sensor.slang`, which the Editor's Shader API
+panel lists.
 [Wave-aware light sampling](#wave-aware-light-sampling) lists the light-point proposal's
 helpers.
 
@@ -12660,6 +12663,12 @@ helpers.
 | `GetWaveConnectionPower(connection)` | The squared magnitude of the field: the factor that multiplies the connection's unshadowed contribution |
 | `EvaluateWaveFreeSpaceField(source, receiver, wavelengthWorld)` | `exp(-i*k*r)/r`, the unobstructed field of a unit point source: the reference that every relative field above is divided by |
 | `SampleWavelengthNanometers`, `EvaluateUpliftedSpectrum`, `ConvertSpectralRadiance`, `EvaluateSensorSensitivity` | The [spectral camera](#spectral-optical-connections): a uniform wavelength draw, the spectral value of an authored RGB colour and the RGB estimate of a spectral radiance |
+| `MakeWaveSensorPolarization(propagation, analyzerAxis, hasAnalyzer)` | A camera path's [polarization state](#polarimetric-wave-tracing): the measurement's Stokes covector for light travelling along `propagation`, through an ideal analyzer when `hasAnalyzer` |
+| `ScatterWavePolarization(inout state, incident, normal, mueller, polarizingWeight)` | Scatter the state back through an event: rotate into its s/p frame, apply the normalized Mueller matrix with weight `polarizingWeight` and depolarize the rest |
+| `MakeWaveConductorMueller(cosine, eta)`, `MakeWaveDielectricMueller(cosine, eta, isThin, isViewerInside, isReflected)` | Normalized Mueller matrices of Fresnel reflection by a complex index, and of solid and thin glass events |
+| `ScatterStandardBsdfPolarization`, `ScatterDielectricPolarization` | The same for a `MaterialSample`'s rough event or glass event |
+| `MeasureWaveUnpolarized(state)`, `MeasureWaveLinearPolarizer(state, axis)` | The measured fraction of natural light, or of light that left an ideal linear polarizer along `axis` |
+| `ComputeWaveFresnelCoefficients`, `ApplyWaveFresnelMueller`, `RotateWaveStokes`, `ApplyWaveLinearPolarizer`, `ConvertWaveReflectanceToIndex` | Complex Fresnel coefficients `(f_ss, f_pp)`, Eq. (29)'s Mueller matrix, a Stokes frame rotation, an ideal polarizer's intensity and Gulbrandsen's index of a reflectance, shared with the `steinberg-physical-optics` template |
 
 #### Fields, phases and wavelengths
 
@@ -12954,6 +12963,193 @@ Evidence, on an Apple M5 with Metal:
   a different kernel. It also checks that an option on a ray-generation program
   selects each configuration's callbacks, and that the package cooks both sets.
 
+### Polarimetric wave tracing
+
+`WT_POLARIZATION` `1` (the default) carries polarization along every path of the
+`wave-tracing` template, as Section 3 of Steinberg and Pharr's Wave Tracing does for
+its fields. A reference capture selects the same transport with
+`ReferenceOpticalPolarization::Polarimetric` (issue #2282). `WT_POLARIZATION` `0`
+and `ReferenceOpticalPolarization::Scalar` keep the intensity transport described in
+the rest of this section. Both settings, and the polarizers below, are Graph settings
+that recompile the graph.
+
+| Graph setting | Reference capture field | Meaning |
+| --- | --- | --- |
+| `WT_POLARIZATION` | `OpticalPolarization` | `0` scalar intensity, `1` polarimetric Stokes transport |
+| `WT_CAMERA_POLARIZER` | `HasOpticalAnalyzer` | Put an ideal linear analyzer in front of the camera |
+| `WT_CAMERA_POLARIZER_DEGREES` | `OpticalAnalyzerAxisWorld` | Analyzer axis: degrees from the image's right towards its up, or a world axis |
+| `WT_LIGHT_POLARIZER` | `HasOpticalLightPolarizer` | Put an ideal linear polarizer in front of every light |
+| `WT_LIGHT_POLARIZER_DEGREES` | `OpticalLightPolarizerAxisWorld` | Light polarizer axis: degrees from world +X towards +Y, or a world axis |
+
+A reference capture rejects a polarizer without `Polarimetric`, `Polarimetric`
+without an optical wavelength, and an axis that is zero or not finite.
+
+#### Representation
+
+Light is described by Stokes vectors `S = (S0, S1, S2, S3)` and scattering by Mueller
+matrices, as in the
+[`steinberg-physical-optics` template](#render-practical-physical-optics), whose
+conventions these are. A camera path does not carry a Stokes vector: it starts at
+the sensor, where the light it will meet is not yet known. It carries the sensor's
+**adjoint Stokes covector** `c` instead. The measured intensity of light `S`
+arriving along the path is `c·S`, and an event with Mueller matrix `M` turns the
+covector into `M^T c`, so the path keeps four numbers rather than a product of
+matrices. Each light's natural, unpolarized emission `L (1, 0, 0, 0)` then gives the
+measurement `c0 L`. The covector, its frame and its propagation direction are
+`WavePolarization` in the engine helper `wave_polarization.slang`; the CPU oracle
+uses the binary32 twin `wave_polarization.cpp` with the same operation order.
+
+The classical throughput of a path keeps the unpolarized value of every event. The
+Mueller matrices are normalized so that their `m00` is one, and the covector supplies
+only the polarization-dependent factor. A path whose events do not polarize light,
+and a path with one event seen by an unpolarized sensor, therefore measure what the
+scalar transport measures.
+
+#### Frames and the rotation between vertices
+
+A covector is expressed in the frame `(x, y, P)`, where `P` is the direction in which
+the measured light travels and `y = P × x`. At each scattering event of a path:
+
+1. The **plane of incidence** contains the incident light direction `i` and the
+   event's normal `n` (the half vector of a rough lobe, the oriented shading normal of
+   glass). Its normal is `s = normalize(i × n)`. At normal incidence, where `i × n`
+   vanishes, the event uses `i × P`, and for exact backscatter the frame's current
+   `y`; any `s` across the normal gives the same Mueller matrix there.
+2. The covector **rotates** into the outgoing s/p frame, `x = p = s × P`, `y = s`.
+   The angle `phi` from the current `x` to `p` enters only as `cos 2phi = px^2 - py^2`
+   and `sin 2phi = 2 px py`, where `(px, py)` are `p`'s components in the current
+   frame, so no inverse trigonometric function is evaluated.
+3. The event's Mueller matrix applies, and the frame becomes the incident light's
+   s/p frame, `x = s × i`, `y = s`, `P = i`.
+
+`x` is the p axis, as in the `steinberg-physical-optics` template: `S1 > 0` is light
+polarized in the plane of incidence.
+
+#### Mueller matrices of the events
+
+Every event's matrix has the form `[[a, b, 0, 0], [b, a, 0, 0], [0, 0, c, d],
+[0, 0, -d, c]]` of an isotropic interface in its s/p frame, normalized by `a`.
+
+- **Fresnel reflection** uses Eq. (29) of Steinberg, Sen and Yan's
+  [Towards Practical Physical-Optics Rendering](https://doi.org/10.1145/3528223.3530119),
+  ACM Transactions on Graphics 41(4), Article 132 (2022), as the
+  `steinberg-physical-optics` template does:
+  `a = (|f_pp|^2 + |f_ss|^2)/2`, `b = (|f_pp|^2 - |f_ss|^2)/2` and
+  `c + i d = f_ss conj(f_pp)`, with the complex amplitude coefficients
+  `f_ss = (cos_i - eta cos_t)/(cos_i + eta cos_t)` and
+  `f_pp = (eta cos_i - cos_t)/(eta cos_i + cos_t)`. `cos_t` is the principal square
+  root of `1 - sin_i^2/eta^2` with a nonnegative real part, so total internal
+  reflection and conductors take the decaying branch.
+- **Solid glass** (`Dielectric`) reflects with the Fresnel matrix of its relative
+  index, inverted inside the glass, and transmits with
+  `((T_s + T_p)/2, (T_p - T_s)/2, sqrt(T_s T_p), 0)`.
+- **Thin glass** (`ThinDielectric`) sums its incoherent internal reflections per
+  polarization: `2R/(1 + R)` reflects and `(1 - R)/(1 + R)` transmits. Its cross term
+  is `f_ss conj(f_pp) [1 + T_s T_p/(1 - R_s R_p)]` for reflection and
+  `T_s T_p/(1 - R_s R_p)` for transmission.
+- **Rough events** are a mix. The single-scattering GGX lobe's share `w` of the
+  event's value has the Fresnel matrix at its half vector; the rest (diffuse and
+  multiple-scattering compensation) is an ideal depolarizer:
+  `M = w M_Fresnel + (1 - w) diag(1, 0, 0, 0)`. Conductor lobes use the channel means
+  of their `Eta` and `K`. Metallic-roughness and anisotropic-metal lobes use the
+  index of the channel mean of their normal reflectance (the base color for
+  anisotropic metal, `0.04 (1 - Metallic) + BaseColor Metallic` otherwise) through
+  Ole Gulbrandsen's [artist-friendly metallic Fresnel](https://jcgt.org/published/0003/04/03/)
+  with the edge tint equal to the reflectance, as the `steinberg-physical-optics`
+  template does. Coated, project-BRDF, diffuse and closure-program events depolarize.
+
+#### Sources and sensor
+
+- **Lights** emit natural, unpolarized light. With `WT_LIGHT_POLARIZER` `1`, light
+  leaves every light through an ideal linear polarizer whose axis is the setting's
+  world axis projected across the light's direction: the measurement becomes
+  `(c0 + c1 cos 2theta + c2 sin 2theta)/2`. A direction along the axis passes nothing.
+- **The camera** measures the intensity, covector `(1, 0, 0, 0)`. With
+  `WT_CAMERA_POLARIZER` `1`, an ideal linear analyzer at the setting's angle from the
+  image's right towards its up measures `(1/2, 1/2, 0, 0)` in a frame whose `x` is
+  the analyzer axis. A reference capture's analyzer is a world axis, projected
+  across each camera ray.
+
+#### Connection operators and polarization
+
+The polarization factor multiplies a connection's scalar transmission. Each operator
+treats polarization as follows:
+
+- **Angular-spectrum lattice** (`0`) and **Fraunhofer edge diffraction** (`2`) remain
+  scalar. In the paraxial approximation both transverse field components propagate
+  with the same scalar kernel, so the connection keeps the polarization state that
+  enters it. This approximation omits the vector coupling of order `theta^2` at the
+  connection's diffraction angles `theta`. The polarization dependence of the
+  diffracted edge field is also omitted: Steinberg et al.'s free-space diffraction
+  BSDF is a scalar formulation.
+- **UTD** (`1`) and **multiple-edge UTD** (`3`) treat every edge as an absorbing
+  edge, whose coefficient is the mean of the soft and hard coefficients and is the
+  same for both polarizations. The connection therefore multiplies the Stokes vector
+  by `|u|^2` and leaves its polarization unchanged. A conducting wedge's different
+  soft and hard coefficients are not modelled.
+- **Relays through glass** apply each glass event's Mueller matrix to the camera
+  path's covector. The coherent chain's field ratio is a scalar common to both
+  polarizations, so a relayed emitter's measurement factors into
+  `T_path * L_e * |u_chain|^2` times the covector's measurement of the light at the
+  emitter.
+
+Next-event estimation scatters a copy of the path's covector at the receiver towards
+the light. A light vertex of a [bidirectional connection](#bidirectional-optical-connections)
+scatters it at the receiver towards the vertex, then at the vertex towards its
+light. [Wave-aware light sampling](#wave-aware-light-sampling) draws the light point
+from the scalar interference proposal; the polarization factor is part of the
+integrand, and the estimator divides by the proposal's exact density, so the
+estimate stays unbiased.
+
+#### Approximations and omissions
+
+- One wavelength-independent index per rough lobe: the channel means of the RGB
+  conductor data or of the normal reflectance. Spectral conductor data would remove
+  this approximation.
+- Smooth conductors are not delta events in Ludus: conductors are GGX lobes with an
+  alpha floor, so a polished copper mirror scatters through the rough mix. The
+  single-bounce copper control of issue #2282 (amplitude and relative phase of
+  `r_p/r_s`, after Berger et al., IEEE CG&A 32(2)) waits for a smooth conducting
+  interface; until then the helper's Fresnel coefficients are checked against it.
+- Birefringent media, such as the retarder plate of Steinberg's EGSR 2019 control,
+  are not modelled; every medium is isotropic.
+- Circular polarizers, partially polarized or coherent sources and a sensor with a
+  polarization-dependent response are not available.
+- Subsurface scattering does not combine with optical captures; skin materials are
+  rejected as before.
+
+#### Evidence for polarimetric wave tracing
+
+On an Apple M5 with Metal:
+
+- `wave_polarization_tests.cpp` (`[wave-polarization]`, CPU) checks the helpers
+  against binary64 references: Malus's law through two polarizers from 0 to 180
+  degrees, Brewster's angle (the in-plane analyzer reads at most `2e-5` of the
+  unpolarized reflection) and the s and p fractions at 10, 30, 70 and 85 degrees, a
+  copper-like index's `|r_p/r_s|` and relative phase at 45 and 70 degrees, solid and
+  thin glass, total internal reflection, the frame independence of a measurement
+  over two events, Malus's law through a mirror at normal incidence (the frame
+  fallbacks), and Gulbrandsen's index.
+- `reference_compute_tests.cpp` renders the same controls with reference captures
+  on the CPU oracle and the GPU: Malus's law at four analyzer angles and Brewster
+  reflection by glass at Brewster's angle and at 30 degrees match the analytic
+  fraction of the scalar capture within `2e-5` per pixel, and every capture without
+  polarizers reproduces the scalar capture. Two raw-AOV cases through polarizers, one
+  of them bidirectional with wave-aware light points and multiple-edge UTD, match the
+  CPU oracle within the existing per-pixel bounds, and the LUSL kernel commits the
+  same bytes as its Slang original.
+- The [wave-aware light sampling](#wave-aware-light-sampling) double slit, repeated
+  with a glossy metal wall between a light polarizer and a diagonal analyzer, keeps
+  the classical and wave-aware estimates within four standard errors of each other:
+  differences of `-5.8e-5 ± 5.0e-4` on the CPU oracle and `8.0e-5 ± 1.8e-4` on the GPU,
+  for an image mean of 0.117.
+- `wave_scene_graph_tests.cpp` cooks the template between crossed polarizers: a
+  diffuse receiver measures a quarter of the shipped cook's light at every pixel,
+  and a polished metal seen at normal incidence keeps less than a tenth.
+- The largest per-program SPIR-V kernel, multiple-edge UTD with bidirectional
+  connections and wave-aware light points, grows from 1,586,868 to 1,689,632 bytes
+  with `WT_POLARIZATION` `1`, within the 2 MiB limit.
+
 ### Declared scalar connection integral
 
 For a finite light-to-surface connection of length `L`, wavelength `lambda` and
@@ -13034,10 +13230,12 @@ with an actionable diagnostic, preserving the last accepted image.
 
 This is a scene-capable **scalar paraxial connection profile**, with classical
 scattering of uplifted spectra at rough surfaces and coherent relays through glass.
-It is not the paper's full polarimetric bidirectional cone path tracer: multiple
-edge diffraction, UTD corner diffraction, interference-aware material-direction
-rejection sampling, diffraction by the edges of glass and mirrors, polarization and
-absorbing glass are not implemented here. The [UTD](#utd-edge-diffraction-connections) and
+[Polarimetric wave tracing](#polarimetric-wave-tracing) adds Stokes transport through
+the surface events and keeps this scalar connection for both polarizations. It is not
+the paper's full bidirectional cone path tracer: UTD corner diffraction,
+interference-aware material-direction rejection sampling, diffraction by the edges of
+glass and mirrors, polarization-dependent edge diffraction and absorbing glass are not
+implemented here. The [UTD](#utd-edge-diffraction-connections) and
 [Fraunhofer](#fraunhofer-edge-diffraction-connections) connections cover single
 edge diffraction.
 
@@ -13690,8 +13888,10 @@ limitations:
   [distant connection](#distant-and-environment-emission) starts beyond the last glass
   event.
 - The interface coefficient's magnitude stays in the classical throughput, and its
-  uniform phase cancels in `u_chain`. Polarization, thin-film interference and the
-  phase of a slab's internal reflections are not modelled.
+  uniform phase cancels in `u_chain`. With `WT_POLARIZATION` `1` each glass event's
+  [Mueller matrix](#polarimetric-wave-tracing) scatters the path's Stokes covector.
+  Thin-film interference and the phase of a slab's internal reflections are not
+  modelled.
 
 Evidence for relayed connections, on an Apple M5 with Metal:
 

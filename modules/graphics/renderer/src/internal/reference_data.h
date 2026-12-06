@@ -24,6 +24,7 @@
 #include "reference_light_sampling.h"
 #include "reference_medium.h"
 #include "reference_sky.h"
+#include "wave_polarization.h"
 
 namespace ludus::graphics::renderer::internal
 {
@@ -209,6 +210,9 @@ struct ReferencePath final
     bool IsPreviousSpecular = false;
     /// Specular chain since the last non-specular vertex, for relayed optical connections.
     ReferenceOpticalRelay OpticalRelay{};
+    /// ReferenceOpticalPolarization::Polarimetric: the camera measurement's Stokes covector, scattered back through
+    /// every vertex so far (wave_polarization.h). Unused by scalar captures.
+    WavePolarization Polarization{};
     /// Medium inside count (0 or 1) at the current ray's origin; derived from the primary ray's crossings.
     uint32 MediumInside = 0;
     /// ReferenceOpticalSpectrum::Visible: the path's sampled vacuum wavelength in nanometres, drawn with its primary

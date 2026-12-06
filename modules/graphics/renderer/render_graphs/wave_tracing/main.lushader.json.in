@@ -214,6 +214,11 @@
     {"id": "WT_PATH_VERTICES", "label": "Surface scattering vertices", "type": "UInt32", "value": 3, "minimum": 1, "maximum": 8},
     {"id": "WT_OPTICAL_CONNECTION", "label": "Optical connection: 0 angular spectrum, 1 UTD edges, 2 Fraunhofer edges, 3 UTD edges in a row", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 3},
     {"id": "WT_BIDIRECTIONAL", "label": "Path sampling: 0 camera subpaths, 1 bidirectional light vertices", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
-    {"id": "WT_WAVE_SAMPLING", "label": "Light points: 0 classical, 1 wave-aware rejection", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1}
+    {"id": "WT_WAVE_SAMPLING", "label": "Light points: 0 classical, 1 wave-aware rejection", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
+    {"id": "WT_POLARIZATION", "label": "Polarization: 0 scalar intensity, 1 polarimetric Stokes transport", "type": "UInt32", "value": 1, "minimum": 0, "maximum": 1},
+    {"id": "WT_CAMERA_POLARIZER", "label": "Camera polarizer: 0 none, 1 ideal linear analyzer", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
+    {"id": "WT_CAMERA_POLARIZER_DEGREES", "label": "Camera analyzer axis (degrees from image right toward up)", "type": "Float32", "value": 0, "minimum": -360, "maximum": 360},
+    {"id": "WT_LIGHT_POLARIZER", "label": "Light polarizer: 0 none, 1 ideal linear polarizer on every light", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
+    {"id": "WT_LIGHT_POLARIZER_DEGREES", "label": "Light polarizer axis (degrees from world +X toward +Y)", "type": "Float32", "value": 0, "minimum": -360, "maximum": 360}
   ]
 }

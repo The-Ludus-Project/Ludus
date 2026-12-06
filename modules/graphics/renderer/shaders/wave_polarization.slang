@@ -1,0 +1,245 @@
+#pragma once
+#include "wave_field.slang"
+// Polarimetric wave tracing: the binary32 twin of wave_polarization.cpp, which owns the attribution (Steinberg and
+// Pharr 2026, "Wave Tracing: Generalizing The Path Integral To Wave Optics", Section 3; Steinberg, Sen and Yan 2022,
+// "Towards Practical Physical-Optics Rendering", for the s/p Stokes frames and Eq. (29)'s Fresnel Mueller matrix),
+// the declared representation and its limits (render-graph-authoring.md, "Polarimetric wave tracing").
+//
+// Stokes vectors are expressed in a right-handed frame (x, y = cross(propagation, x), propagation) of the light's
+// propagation direction, with S1 = I_x - I_y and S2 = I_+45 - I_-45 measured from x toward y: the conventions of the
+// steinberg-physical-optics template. A path traced from the camera carries the adjoint of its measurement, a Stokes
+// covector c with intensity c . S, and the frame in which it is expressed (WavePolarization). A scattering event with
+// the Mueller matrix M maps the covector to M^T c; frame rotations act on covectors as on vectors.
+static const float WAVE_POLARIZATION_MAXIMUM_REFLECTANCE = 0.99;
+/// Squared sine below which two directions are parallel for the plane of incidence, and below which an axis projected
+/// across a propagation direction vanishes.
+static const float WAVE_POLARIZATION_PARALLEL_SINE_SQUARED = 1e-10;
+/// Absolute direction component below which MakeWavePolarizationAxis may use the y axis as its helper.
+static const float WAVE_POLARIZATION_HELPER_COSINE = 0.9;
+/// The measurement of one camera path: the Stokes covector Covector in the frame (AxisWorld, cross(PropagationWorld,
+/// AxisWorld), PropagationWorld), where PropagationWorld is the direction in which the measured light travels.
+struct WavePolarization
+{
+    float4 Covector;
+    float3 AxisWorld;
+    float3 PropagationWorld;
+};
+/// A unit axis across directionWorld: axisWorld projected across it, or a fixed helper's projection when axisWorld
+/// is (anti)parallel to it.
+float3 MakeWavePolarizationAxis(float3 directionWorld, float3 axisWorld)
+{
+    float3 projectedWorld = axisWorld - directionWorld * dot(axisWorld, directionWorld);
+    float lengthSquared = dot(projectedWorld, projectedWorld);
+    if (lengthSquared > WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+        return projectedWorld / sqrt(lengthSquared);
+    float3 helperWorld = abs(directionWorld.y) < WAVE_POLARIZATION_HELPER_COSINE ? float3(0, 1, 0) : float3(1, 0, 0);
+    return normalize(cross(helperWorld, directionWorld));
+}
+/// Express a Stokes vector (or covector) in a frame whose x axis is (axis.x, axis.y) in the current frame, a unit
+/// vector: (cos phi, sin phi) of the angle phi from x toward y. Avoids the angle itself.
+float4 RotateWaveStokesToAxis(float4 stokes, float2 axis)
+{
+    float cosine = axis.x * axis.x - axis.y * axis.y;
+    float sine = 2 * axis.x * axis.y;
+    return float4(stokes.x, cosine * stokes.y + sine * stokes.z, -sine * stokes.y + cosine * stokes.z, stokes.w);
+}
+/// Express a Stokes vector (or covector) in a frame whose x axis is turned by angle radians from x toward y.
+float4 RotateWaveStokes(float4 stokes, float angle)
+{
+    return RotateWaveStokesToAxis(stokes, float2(cos(angle), sin(angle)));
+}
+/// Intensity of `stokes` behind an ideal linear polarizer whose axis is at angle radians from x toward y; clamped at
+/// zero so that rounding never transmits negative power.
+float ApplyWaveLinearPolarizer(float4 stokes, float angle)
+{
+    return max(0.5 * (stokes.x + cos(2 * angle) * stokes.y + sin(2 * angle) * stokes.z), 0.0);
+}
+/// Square root on the principal branch whose real part is nonnegative; a negative real number, either sign of zero
+/// imaginary part, has the positive imaginary root. Recovers the smaller component from 2 real imaginary = value.y.
+float2 ComputeWavePrincipalSquareRoot(float2 value)
+{
+    float magnitude = length(value);
+    if (magnitude == 0)
+        return float2(0, 0);
+    if (value.x >= 0)
+    {
+        float real = sqrt((magnitude + value.x) * 0.5);
+        return float2(real, value.y / (2 * real));
+    }
+    float imaginary = sqrt((magnitude - value.x) * 0.5);
+    imaginary = value.y < 0 ? -imaginary : imaginary;
+    return float2(value.y / (2 * imaginary), imaginary);
+}
+/// The complex amplitude reflection coefficients (f_ss.xy, f_pp.xy) of an interface with relative index eta = n + i
+/// kappa at the cosine between the incident direction and the interface normal (clamped to [0, 1]):
+/// f_ss = (cos i - eta cos t) / (cos i + eta cos t), f_pp = (eta cos i - cos t) / (eta cos i + cos t). Total internal
+/// reflection of a real eta below one has |f| = 1 and a retardance.
+float4 ComputeWaveFresnelCoefficients(float cosine, float2 eta)
+{
+    float clampedCosine = clamp(cosine, 0.0, 1.0);
+    float2 incidentCosine = float2(clampedCosine, 0);
+    float2 sineOverEtaSquared =
+        DivideWaveField(float2(1 - clampedCosine * clampedCosine, 0), MultiplyWaveField(eta, eta));
+    float2 transmittedCosine = ComputeWavePrincipalSquareRoot(float2(1, 0) - sineOverEtaSquared);
+    float2 etaTransmittedCosine = MultiplyWaveField(eta, transmittedCosine);
+    float2 etaIncidentCosine = MultiplyWaveField(eta, incidentCosine);
+    float2 perpendicular =
+        DivideWaveField(incidentCosine - etaTransmittedCosine, incidentCosine + etaTransmittedCosine);
+    float2 parallel = DivideWaveField(etaIncidentCosine - transmittedCosine, etaIncidentCosine + transmittedCosine);
+    return float4(perpendicular, parallel);
+}
+/// Eq. (29)'s Fresnel Mueller matrix of coefficients (f_ss.xy, f_pp.xy) applied to a Stokes vector in the s/p frame
+/// (x = p, y = s): m00 = (|f_pp|^2 + |f_ss|^2) / 2, m01 = (|f_pp|^2 - |f_ss|^2) / 2, m22 + i m23 = f_ss conj(f_pp).
+float4 ApplyWaveFresnelMueller(float4 coefficients, float4 stokes)
+{
+    float perpendicularSquared = dot(coefficients.xy, coefficients.xy);
+    float parallelSquared = dot(coefficients.zw, coefficients.zw);
+    float m00 = 0.5 * (parallelSquared + perpendicularSquared);
+    float m01 = 0.5 * (parallelSquared - perpendicularSquared);
+    float2 cross = MultiplyWaveField(coefficients.xy, float2(coefficients.z, -coefficients.w));
+    return float4(m00 * stokes.x + m01 * stokes.y,
+                  m01 * stokes.x + m00 * stokes.y,
+                  cross.x * stokes.z + cross.y * stokes.w,
+                  -cross.y * stokes.z + cross.x * stokes.w);
+}
+/// A Mueller matrix of the form [[a, b, 0, 0], [b, a, 0, 0], [0, 0, c, d], [0, 0, -d, c]] divided by a: (1, b / a,
+/// c / a, d / a). A nonpositive or nonfinite a gives the identity, (1, 0, 1, 0).
+float4 NormalizeWaveMueller(float a, float b, float c, float d)
+{
+    if ((a > 0) == false || isfinite(a) == false)
+        return float4(1, 0, 1, 0);
+    return float4(1, b / a, c / a, d / a);
+}
+/// The normalized Mueller matrix of a reflection with Fresnel coefficients (f_ss.xy, f_pp.xy).
+float4 MakeWaveReflectionMueller(float4 coefficients)
+{
+    float perpendicularSquared = dot(coefficients.xy, coefficients.xy);
+    float parallelSquared = dot(coefficients.zw, coefficients.zw);
+    float2 cross = MultiplyWaveField(coefficients.xy, float2(coefficients.z, -coefficients.w));
+    return NormalizeWaveMueller(0.5 * (parallelSquared + perpendicularSquared),
+                                0.5 * (parallelSquared - perpendicularSquared),
+                                cross.x,
+                                cross.y);
+}
+/// The normalized Mueller matrix of a conductor (or any absorbing interface) of complex relative index eta at the
+/// cosine between the incident direction and the (micro)surface normal.
+float4 MakeWaveConductorMueller(float cosine, float2 eta)
+{
+    return MakeWaveReflectionMueller(ComputeWaveFresnelCoefficients(cosine, eta));
+}
+/// The normalized Mueller matrix of a smooth glass event (dielectric.slang's SampleDielectric) with index eta: a
+/// solid interface (isThin false), seen from inside when isViewerInside, or a thin slab, whose incoherent internal
+/// reflections keep the coherent cross term of every order, f_ss f_pp [1 + T_s T_p / (1 - R_s R_p)] for reflection and
+/// T_s T_p / (1 - R_s R_p) for transmission. cosine is that of the camera path's direction at the side it arrives on;
+/// Fresnel reflection and power transmission are reciprocal, so it is also the light's.
+float4 MakeWaveDielectricMueller(float cosine, float eta, bool isThin, bool isViewerInside, bool isReflected)
+{
+    float relativeEta = isThin == false && isViewerInside == true ? 1 / eta : eta;
+    float4 coefficients = ComputeWaveFresnelCoefficients(cosine, float2(relativeEta, 0));
+    float perpendicularReflectance = dot(coefficients.xy, coefficients.xy);
+    float parallelReflectance = dot(coefficients.zw, coefficients.zw);
+    float2 cross = MultiplyWaveField(coefficients.xy, float2(coefficients.z, -coefficients.w));
+    if (isThin == false && isReflected == true)
+        return MakeWaveReflectionMueller(coefficients);
+    float perpendicularTransmittance = max(1 - perpendicularReflectance, 0.0);
+    float parallelTransmittance = max(1 - parallelReflectance, 0.0);
+    if (isThin == false)
+        return NormalizeWaveMueller(0.5 * (parallelTransmittance + perpendicularTransmittance),
+                                    0.5 * (parallelTransmittance - perpendicularTransmittance),
+                                    sqrt(perpendicularTransmittance * parallelTransmittance),
+                                    0);
+    float series = 1 - perpendicularReflectance * parallelReflectance;
+    float crossTransmittance = series > 0 ? perpendicularTransmittance * parallelTransmittance / series : 0;
+    if (isReflected == true)
+    {
+        float perpendicular = 2 * perpendicularReflectance / (1 + perpendicularReflectance);
+        float parallel = 2 * parallelReflectance / (1 + parallelReflectance);
+        return NormalizeWaveMueller(0.5 * (parallel + perpendicular),
+                                    0.5 * (parallel - perpendicular),
+                                    cross.x * (1 + crossTransmittance),
+                                    cross.y * (1 + crossTransmittance));
+    }
+    float perpendicular = (1 - perpendicularReflectance) / (1 + perpendicularReflectance);
+    float parallel = (1 - parallelReflectance) / (1 + parallelReflectance);
+    return NormalizeWaveMueller(0.5 * (parallel + perpendicular),
+                                0.5 * (parallel - perpendicular),
+                                crossTransmittance,
+                                0);
+}
+/// Gulbrandsen's complex index (n, kappa) of normal reflectance `reflectance` with edge tint g = r, for materials
+/// that declare a reflectance rather than an index (Ole Gulbrandsen, "Artist Friendly Metallic Fresnel", JCGT 3(4),
+/// 2014; the steinberg-physical-optics template's conversion). Reflectance is clamped to
+/// [0, WAVE_POLARIZATION_MAXIMUM_REFLECTANCE].
+float2 ConvertWaveReflectanceToIndex(float reflectance)
+{
+    float r = clamp(reflectance, 0.0, WAVE_POLARIZATION_MAXIMUM_REFLECTANCE);
+    float rootReflectance = sqrt(r);
+    float minimumIndex = (1 - r) / (1 + r);
+    float maximumIndex = (1 + rootReflectance) / (1 - rootReflectance);
+    float n = r * minimumIndex + (1 - r) * maximumIndex;
+    float extinctionSquared = ((n + 1) * (n + 1) * r - (n - 1) * (n - 1)) / (1 - r);
+    return float2(n, sqrt(max(extinctionSquared, 0.0)));
+}
+/// The measurement of a camera ray whose light travels along propagationWorld: an ideal linear analyzer, (1/2, 1/2,
+/// 0, 0) along analyzerAxisWorld projected across the propagation, when hasAnalyzer; otherwise the unpolarized sensor
+/// (1, 0, 0, 0), whose frame axis is immaterial.
+WavePolarization MakeWaveSensorPolarization(float3 propagationWorld, float3 analyzerAxisWorld, bool hasAnalyzer)
+{
+    WavePolarization result;
+    result.PropagationWorld = propagationWorld;
+    result.AxisWorld = MakeWavePolarizationAxis(propagationWorld, analyzerAxisWorld);
+    result.Covector = hasAnalyzer == true ? float4(0.5, 0.5, 0, 0) : float4(1, 0, 0, 0);
+    return result;
+}
+/// Scatter the measurement backward through one event at which light travelling along incidentWorld leaves along the
+/// state's propagation. The plane of incidence holds incidentWorld and normalWorld (the microsurface normal); when
+/// they are parallel it holds both propagations, and when those are parallel too the frame's y axis is kept as s.
+/// mueller is a normalized (1, b, c, d) Mueller matrix (NormalizeWaveMueller) in the s/p frames, and
+/// polarizingWeight in [0, 1] is the fraction of the event's scalar value that it describes; the rest is ideally
+/// depolarizing. The scalar throughput carries the event's value, which this leaves unchanged when the covector is
+/// (1, 0, 0, 0) and the light is unpolarized.
+void ScatterWavePolarization(inout WavePolarization inoutState,
+                             float3 incidentWorld,
+                             float3 normalWorld,
+                             float4 mueller,
+                             float polarizingWeight)
+{
+    float3 axisYWorld = cross(inoutState.PropagationWorld, inoutState.AxisWorld);
+    float3 perpendicularWorld = cross(incidentWorld, normalWorld);
+    if (dot(perpendicularWorld, perpendicularWorld) <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+        perpendicularWorld = cross(incidentWorld, inoutState.PropagationWorld);
+    if (dot(perpendicularWorld, perpendicularWorld) <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+        perpendicularWorld = axisYWorld;
+    perpendicularWorld = normalize(perpendicularWorld);
+    float3 parallelOutWorld = cross(perpendicularWorld, inoutState.PropagationWorld);
+    float4 covector =
+        RotateWaveStokesToAxis(inoutState.Covector,
+                               float2(dot(parallelOutWorld, inoutState.AxisWorld), dot(parallelOutWorld, axisYWorld)));
+    float weight = clamp(polarizingWeight, 0.0, 1.0);
+    float4 polarized = float4(covector.x + mueller.y * covector.y,
+                              mueller.y * covector.x + covector.y,
+                              mueller.z * covector.z - mueller.w * covector.w,
+                              mueller.w * covector.z + mueller.z * covector.w);
+    inoutState.Covector = polarized * weight + float4(covector.x * (1 - weight), 0, 0, 0);
+    inoutState.AxisWorld = normalize(cross(perpendicularWorld, incidentWorld));
+    inoutState.PropagationWorld = incidentWorld;
+}
+/// The measured fraction of unpolarized light of unit intensity arriving along the state's propagation.
+float MeasureWaveUnpolarized(WavePolarization state)
+{
+    return max(state.Covector.x, 0.0);
+}
+/// The measured fraction of unpolarized light of unit intensity that passed an ideal linear polarizer whose axis is
+/// axisWorld, projected across the state's propagation: (1/2) c . (1, cos 2 theta, sin 2 theta, 0). Zero when the
+/// axis is parallel to the propagation.
+float MeasureWaveLinearPolarizer(WavePolarization state, float3 axisWorld)
+{
+    float3 projectedWorld = axisWorld - state.PropagationWorld * dot(axisWorld, state.PropagationWorld);
+    float lengthSquared = dot(projectedWorld, projectedWorld);
+    if (lengthSquared <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+        return 0;
+    float x = dot(projectedWorld, state.AxisWorld);
+    float y = dot(projectedWorld, cross(state.PropagationWorld, state.AxisWorld));
+    float4 stokes = float4(1, (x * x - y * y) / lengthSquared, 2 * x * y / lengthSquared, 0) * 0.5;
+    return max(dot(state.Covector, stokes), 0.0);
+}

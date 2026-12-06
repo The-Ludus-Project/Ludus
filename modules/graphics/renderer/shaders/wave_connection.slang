@@ -14,6 +14,7 @@ struct WaveConnectionGrid
 /// Adapter uses the same fixed-mip endpoint coverage as ordinary scene visibility.
 bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 barycentric);
 #include "wave_field.slang"
+#include "wave_polarization.slang"
 /// The principal square root, with a nonnegative real part.
 float2 ComputeWaveFieldSquareRoot(float2 value)
 {

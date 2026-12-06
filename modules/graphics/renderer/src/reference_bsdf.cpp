@@ -4,6 +4,8 @@
 #include "internal/reference_coating.h"
 #include "internal/reference_conductor.h"
 #include "internal/reference_dielectric.h"
+#include "internal/reference_polarization.h"
+#include "internal/wave_polarization.h"
 
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material_program.h>
@@ -65,6 +67,10 @@ float32 ComputeReferenceConductorFresnel(float32 cosine, float32 eta, float32 ex
 } // namespace internal
 namespace
 {
+/// MetallicRoughness's normal reflectance at Metallic zero, as Evaluate's f0.
+constexpr float32 DIELECTRIC_REFLECTANCE = 0.04F;
+/// The weight of each RGB channel in a channel mean.
+constexpr float32 CHANNEL_MEAN_WEIGHT = 1.0F / 3;
 bool Unit(math::Vector3 v) noexcept
 {
     if (math::IsFinite(v) == false)
@@ -571,8 +577,14 @@ struct ProgramMixture final
     return frame.World({radius * math::Cos(angle), radius * math::Sin(angle), cosine});
 }
 
-ReferenceBsdfEvaluation Evaluate(const ReferenceBsdf& b, math::Vector3 n, math::Vector3 v, math::Vector3 l) noexcept
+/// outSpecularValue receives the single-scattering GGX lobe's part of the value (EvaluateReferenceSpecularLobe).
+ReferenceBsdfEvaluation Evaluate(const ReferenceBsdf& b,
+                                 math::Vector3 n,
+                                 math::Vector3 v,
+                                 math::Vector3 l,
+                                 math::Vector3& outSpecularValue) noexcept
 {
+    outSpecularValue = {};
     const float32 nv = math::Dot(n, v);
     const float32 nl = math::Dot(n, l);
     if (nv <= 0 || nl <= 0 || internal::IsReferenceDielectric(b.Scattering.Model) == true)
@@ -636,18 +648,55 @@ ReferenceBsdfEvaluation Evaluate(const ReferenceBsdf& b, math::Vector3 n, math::
     }
     if (isMix == true)
     {
+        outSpecularValue = fresnel * (distribution * visibility * probability);
         return {fresnel * (distribution * visibility * probability) + compensation * probability +
                     b.BaseColor * ((1 - probability) / math::kPiF),
                 pdf};
     }
     const float32 diffuseFraction =
         b.Scattering.Model == format::MaterialModel::Conductor || isAnisotropicMetal == true ? 0 : 1 - b.Metallic;
+    outSpecularValue = fresnel * (distribution * visibility);
     const math::Vector3 value =
         fresnel * (distribution * visibility) + compensation +
         math::Hadamard(b.BaseColor, math::Vector3{1, 1, 1} - fresnel) * (diffuseFraction / math::kPiF);
     return {value, pdf};
 }
+ReferenceBsdfEvaluation Evaluate(const ReferenceBsdf& b, math::Vector3 n, math::Vector3 v, math::Vector3 l) noexcept
+{
+    math::Vector3 specularValue;
+    return Evaluate(b, n, v, l, specularValue);
+}
 } // namespace
+namespace internal
+{
+math::Vector3 EvaluateReferenceSpecularLobe(const ReferenceBsdf& bsdf,
+                                            math::Vector3 normal,
+                                            math::Vector3 view,
+                                            math::Vector3 light) noexcept
+{
+    math::Vector3 specularValue;
+    if (format::IsCoatedModel(bsdf.Scattering.Model) == false)
+    {
+        static_cast<void>(Evaluate(bsdf, normal, view, light, specularValue));
+    }
+    return specularValue;
+}
+math::Vector2 GetReferenceWaveIndex(const ReferenceBsdf& bsdf) noexcept
+{
+    if (format::HasRoughConductorLobe(bsdf.Scattering.Model) == true)
+    {
+        return {(bsdf.Scattering.Eta[0] + bsdf.Scattering.Eta[1] + bsdf.Scattering.Eta[2]) * CHANNEL_MEAN_WEIGHT,
+                (bsdf.Scattering.K[0] + bsdf.Scattering.K[1] + bsdf.Scattering.K[2]) * CHANNEL_MEAN_WEIGHT};
+    }
+    const math::Vector3 reflectance =
+        bsdf.Scattering.Model == format::MaterialModel::AnisotropicMetal
+            ? bsdf.BaseColor
+            : math::Vector3{DIELECTRIC_REFLECTANCE, DIELECTRIC_REFLECTANCE, DIELECTRIC_REFLECTANCE} *
+                      (1 - bsdf.Metallic) +
+                  bsdf.BaseColor * bsdf.Metallic;
+    return ConvertWaveReflectanceToIndex((reflectance.X + reflectance.Y + reflectance.Z) * CHANNEL_MEAN_WEIGHT);
+}
+} // namespace internal
 rhi::RasterStatus EvaluateReferenceBsdf(const ReferenceBsdf& b,
                                         math::Vector3 normal,
                                         math::Vector3 view,

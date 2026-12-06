@@ -79,7 +79,7 @@ else()
         renderer_skin_blur renderer_skin_composite renderer_atmosphere_display)
 endif()
 target_sources(ludus_graphics_renderer PRIVATE src/wave_tracing.cpp src/wave_scene_queries.cpp src/wave_connection.cpp
-    src/wave_edge_diffraction.cpp src/wave_sampling.cpp
+    src/wave_edge_diffraction.cpp src/wave_sampling.cpp src/wave_polarization.cpp
     src/wave_fraunhofer_diffraction.cpp src/spectral_sensor.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/reference_sky.cpp)
 add_library(Ludus::GraphicsRenderer ALIAS ludus_graphics_renderer)
@@ -213,7 +213,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
 endif()
 install(FILES shaders/wave_scene_layout.h shaders/wave_scene_queries.slang shaders/wave_connection_layout.h
-    shaders/wave_connection.slang shaders/wave_field.slang shaders/wave_utd_edge.slang shaders/wave_sampling.slang shaders/wave_edge_diffraction.slang shaders/wave_fraunhofer_diffraction.slang shaders/wave_relay.slang shaders/wave_reference_scene.slang
+    shaders/wave_connection.slang shaders/wave_field.slang shaders/wave_utd_edge.slang shaders/wave_sampling.slang shaders/wave_polarization.slang shaders/wave_edge_diffraction.slang shaders/wave_fraunhofer_diffraction.slang shaders/wave_relay.slang shaders/wave_reference_scene.slang
     shaders/spectral_sensor.slang shaders/spectral_sensor_layout.h shaders/wave_sampling_layout.h DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 install(FILES shaders/renderer_shadow_depth.slang DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 install(FILES shaders/renderer_celestial_constants.h shaders/renderer_reference_sky_layout.h
@@ -401,6 +401,7 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_fft_tests.cpp
         tests/wave_edge_diffraction_tests.cpp
         tests/wave_sampling_tests.cpp
+        tests/wave_polarization_tests.cpp
         tests/wave_fraunhofer_diffraction_tests.cpp
         tests/wave_relay_tests.cpp
         tests/wave_astigmatism_tests.cpp
@@ -1367,6 +1368,30 @@ if(TARGET ludus_renderer_render_tests)
         target_compile_definitions(ludus_wave_graph_tests PRIVATE
             LUDUS_WAVE_SCENE_${wave_scene_variant_macro}_TEMPLATE_DIRECTORY="${wave_scene_variant_directory}")
     endforeach()
+    # The shipped template between crossed polarizers: a polarizer along world x on every light and a camera analyzer at
+    # 90 degrees, so the graph tests compare polarimetric measurements with the shipped unpolarized cook.
+    set(wave_scene_polarizers_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_crossed_polarizers_graph")
+    ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_polarizers_staged}")
+    string(REGEX REPLACE "(\"WT_LIGHT_POLARIZER\"[^}]*\"value\": )0" "\\11" wave_scene_polarizers_manifest
+        "${wave_scene_manifest}")
+    string(REGEX REPLACE "(\"WT_CAMERA_POLARIZER\"[^}]*\"value\": )0" "\\11" wave_scene_polarizers_manifest
+        "${wave_scene_polarizers_manifest}")
+    string(REGEX REPLACE "(\"WT_CAMERA_POLARIZER_DEGREES\"[^}]*\"value\": )0" "\\190" wave_scene_polarizers_manifest
+        "${wave_scene_polarizers_manifest}")
+    if(NOT wave_scene_polarizers_manifest MATCHES "\"WT_LIGHT_POLARIZER\"[^}]*\"value\": 1"
+       OR NOT wave_scene_polarizers_manifest MATCHES "\"WT_CAMERA_POLARIZER\"[^}]*\"value\": 1"
+       OR NOT wave_scene_polarizers_manifest MATCHES "\"WT_CAMERA_POLARIZER_DEGREES\"[^}]*\"value\": 90"
+       OR NOT wave_scene_polarizers_manifest MATCHES "\"WT_POLARIZATION\"[^}]*\"value\": 1")
+        message(FATAL_ERROR "The wave-tracing template no longer declares WT_POLARIZATION 1 and unset polarizers; "
+            "update the crossed-polarizer graph variant in ${CMAKE_CURRENT_LIST_FILE}.")
+    endif()
+    file(CONFIGURE OUTPUT "${wave_scene_polarizers_staged}/main.lushader.json"
+        CONTENT "${wave_scene_polarizers_manifest}" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_wave_graph_tests NAME wave_scene_crossed_polarizers_graph
+        MANIFEST "${wave_scene_polarizers_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET wave_scene_crossed_polarizers_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_polarizers_directory)
+    target_compile_definitions(ludus_wave_graph_tests PRIVATE
+        LUDUS_WAVE_SCENE_CROSSED_POLARIZERS_TEMPLATE_DIRECTORY="${wave_scene_polarizers_directory}")
     # Every template correctness case gets its own bounded acceptance deadline.
     catch_discover_tests(ludus_wave_graph_tests TEST_SPEC "~[.]" TEST_PREFIX "ludus_wave_graph_pixels: "
         TEST_LIST LUDUS_WAVE_GRAPH_CASES EXTRA_ARGS --durations yes

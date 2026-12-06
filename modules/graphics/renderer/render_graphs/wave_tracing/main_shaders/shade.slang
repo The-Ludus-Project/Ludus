@@ -31,6 +31,12 @@
 // rejection (Section 5.2.1; SampleWaveLightPoint in reference_path.cpp owns the attribution): before next-event
 // estimation, the connection from the light triangle's centroid records its single-edge UTD terms, whose interfering
 // sum is the acceptance rule (render-graph-authoring.md, "Wave-aware light sampling").
+// WT_POLARIZATION 1 makes the transport polarimetric (Steinberg and Pharr's Section 3; wave_polarization.cpp owns the
+// attribution): each path carries its camera measurement's Stokes covector, which surface and glass events scatter
+// through their Fresnel Mueller matrices and which measures every light's emission. WT_CAMERA_POLARIZER puts an ideal
+// linear analyzer in front of the camera, and WT_LIGHT_POLARIZER an ideal linear polarizer in front of every light
+// (render-graph-authoring.md, "Polarimetric wave tracing"). WT_POLARIZATION 0 is the scalar transport, which ignores
+// both polarizers.
 static const float WAVE_METRES_PER_NANOMETRE = 0.000000001;
 static const float WAVE_MAXIMUM_TRACE_DISTANCE_WORLD = 2000000;
 static const uint WAVE_VERTEX_LIMIT = 8;
@@ -78,6 +84,12 @@ static const float WAVE_FRAME_POLE_COSINE = 0.999;
 /// Depth of a distant light's disk beyond the scene sphere's centre, in sphere radii (reference_path.cpp
 /// LIGHT_DISK_DEPTH_RADII): one radius clear of the sphere.
 static const float WAVE_LIGHT_DISK_DEPTH_RADII = 2;
+/// WT_POLARIZATION 1: polarimetric transport; WT_CAMERA_POLARIZER and WT_LIGHT_POLARIZER 1: an ideal linear polarizer.
+static const uint WAVE_POLARIZATION = 1;
+static const uint WAVE_POLARIZER = 1;
+static const float WAVE_RADIANS_PER_DEGREE = PI / 180;
+/// Smallest cosine that recovers a continuation's BSDF value from its weight and density.
+static const float WAVE_MINIMUM_CONTINUATION_COSINE = 1e-6;
 
 /// The path's sampled vacuum wavelength in nanometres, or zero for monochromatic RGB transport.
 float SampleWaveWavelengthNanometers(RayLaunch launch)
@@ -116,6 +128,30 @@ CoatingRandomContext MakeWaveMaterialRandom(RayLaunch launch, uint depth)
         launch.SampleIndex,
         depth);
     return result;
+}
+/// The camera ray's measurement for light travelling along viewWorld. WT_CAMERA_POLARIZER_DEGREES turns the analyzer
+/// from the image's right toward its up direction (the clip x and y axes).
+WavePolarization MakeWaveCameraPolarization(RayLaunch launch, float3 viewWorld)
+{
+    float4x4 columnsClipToEye = transpose(launch.CameraClipToEye);
+    float angle = WT_CAMERA_POLARIZER_DEGREES * WAVE_RADIANS_PER_DEGREE;
+    float3 axisWorld =
+        NormalizeOrZero(columnsClipToEye[0].xyz) * cos(angle) + NormalizeOrZero(columnsClipToEye[1].xyz) * sin(angle);
+    return MakeWaveSensorPolarization(viewWorld, axisWorld, WT_CAMERA_POLARIZER == WAVE_POLARIZER);
+}
+/// The measured fraction of a light's emission arriving along the state's propagation: one for the scalar transport;
+/// with WT_LIGHT_POLARIZER 1, emission that passed a linear polarizer whose axis is WT_LIGHT_POLARIZER_DEGREES from
+/// world +X toward +Y.
+float MeasureWaveEmission(WavePolarization polarization)
+{
+    if (WT_POLARIZATION != WAVE_POLARIZATION)
+        return 1;
+    if (WT_LIGHT_POLARIZER == WAVE_POLARIZER)
+    {
+        float angle = WT_LIGHT_POLARIZER_DEGREES * WAVE_RADIANS_PER_DEGREE;
+        return MeasureWaveLinearPolarizer(polarization, float3(cos(angle), sin(angle), 0));
+    }
+    return MeasureWaveUnpolarized(polarization);
 }
 void FailWaveConnection(inout RayQueryContext queries, WaveQuery status)
 {
@@ -460,6 +496,7 @@ float3 PrepareWaveLightVertex(SceneContext scene,
                               uint depth,
                               float wavelengthNanometers,
                               float wavelengthWorld,
+                              WavePolarization polarization,
                               inout RayQueryContext queries,
                               out WaveConnectionChain outChain,
                               out bool outShouldEvaluateConnection)
@@ -571,6 +608,17 @@ float3 PrepareWaveLightVertex(SceneContext scene,
     float scale = receiverCosine * abs(dot(vertexGeometricNormalWorld, connectionWorld)) /
                   (connectionDistance * connectionDistance) * vertexCosine / probability / densities.y *
                   ComputeWavePowerWeight(densities.y, densities.x);
+    if (WT_POLARIZATION == WAVE_POLARIZATION)
+    {
+        // The light reaches y1 along light.DirectionWorld's reverse and the receiver along connectionWorld's.
+        ScatterStandardBsdfPolarization(polarization, material, viewWorld, connectionWorld, receiverValue);
+        ScatterStandardBsdfPolarization(polarization,
+                                        vertexMaterial,
+                                        vertexViewWorld,
+                                        light.DirectionWorld,
+                                        vertexValue);
+        scale *= MeasureWaveEmission(polarization);
+    }
     float3 contribution = ProjectWaveSpectrum(wavelengthNanometers, receiverValue) *
                           ProjectWaveSpectrum(wavelengthNanometers, vertexValue) *
                           ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient) * scale;
@@ -624,7 +672,8 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                    ? float3(0)
                    : ResolveWaveSpectrum(
                          wavelengthNanometers,
-                         ProjectWaveSpectrum(wavelengthNanometers, EvaluateEnvironment(scene, ray.DirectionWorld)));
+                         ProjectWaveSpectrum(wavelengthNanometers, EvaluateEnvironment(scene, ray.DirectionWorld)) *
+                             MeasureWaveEmission(MakeWaveCameraPolarization(launch, -ray.DirectionWorld)));
     if (WT_PATH_VERTICES == 0 || WT_PATH_VERTICES > WAVE_VERTEX_LIMIT)
     {
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SURFACE_BUDGET);
@@ -643,10 +692,12 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
         FailSceneQuery(queries, LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET);
         return float3(0);
     }
+    WavePolarization polarization = MakeWaveCameraPolarization(launch, -ray.DirectionWorld);
     float3 radiance =
         output == WaveSurfaceOutput::Transmission
             ? float3(0)
-            : ProjectWaveSpectrum(wavelengthNanometers, EvaluateEmission(scene, hit, -ray.DirectionWorld));
+            : ProjectWaveSpectrum(wavelengthNanometers, EvaluateEmission(scene, hit, -ray.DirectionWorld)) *
+                  MeasureWaveEmission(polarization);
     float3 throughput = float3(1);
     WaveRelay relay = BeginWaveRelay(ray.OriginWorld);
     // The rough vertex before this one and its BSDF density for the direction that reached this one, for the
@@ -757,6 +808,12 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                                              pdf);
                         contribution = throughput * ProjectWaveSpectrum(wavelengthNanometers, value) *
                                        ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient);
+                        if (WT_POLARIZATION == WAVE_POLARIZATION)
+                        {
+                            WavePolarization lit = polarization;
+                            ScatterStandardBsdfPolarization(lit, material, viewWorld, light.DirectionWorld, value);
+                            contribution *= MeasureWaveEmission(lit);
+                        }
                         shouldAccumulate = true;
                         if (output == WaveSurfaceOutput::Geometric)
                             transmission = TestVisibility(scene, queries, hit, light) == SceneQuery::Miss ? 1 : 0;
@@ -795,6 +852,7 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                                                               depth,
                                                               wavelengthNanometers,
                                                               wavelengthWorld,
+                                                              polarization,
                                                               queries,
                                                               chain,
                                                               shouldEvaluateConnection);
@@ -819,6 +877,26 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                         break;
                     }
                     throughput *= ProjectWaveSpectrum(wavelengthNanometers, continuation.Weight);
+                    if (WT_POLARIZATION == WAVE_POLARIZATION)
+                    {
+                        if (continuation.IsSpecular == true)
+                            ScatterDielectricPolarization(polarization,
+                                                          material,
+                                                          viewWorld,
+                                                          continuation.DirectionWorld,
+                                                          wavelengthNanometers);
+                        else
+                            // The value f = Weight pdf / |cos|: the proposal's density is exact for the uncoated
+                            // models, and coated events depolarize whatever the value.
+                            ScatterStandardBsdfPolarization(
+                                polarization,
+                                material,
+                                viewWorld,
+                                continuation.DirectionWorld,
+                                continuation.Weight * (continuation.Pdf / max(abs(dot(material.ShadingNormalWorld,
+                                                                                      continuation.DirectionWorld)),
+                                                                              WAVE_MINIMUM_CONTINUATION_COSINE)));
+                    }
                     hasRoughPrevious = continuation.IsSpecular == false;
                     previousWorld = hit.PositionWorld;
                     previousPdf = continuation.Pdf;
@@ -853,7 +931,7 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                         if (any(emission > 0) == true)
                         {
                             shouldAccumulate = true;
-                            contribution = throughput * emission;
+                            contribution = throughput * emission * MeasureWaveEmission(polarization);
                             if (output == WaveSurfaceOutput::Geometric)
                                 transmission = 1;
                             else
