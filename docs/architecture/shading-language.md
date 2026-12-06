@@ -42,7 +42,8 @@ L3 is in progress:
 
 L3 ray storage has installed-SDK execution evidence on Metal (Apple M5).
 The [ray-storage fixture](../modules/tooling/shader-language.md#render-graph-programs)
-also targets SPIR-V. Execution on a Vulkan device with inline ray queries remains open.
+also targets SPIR-V. Execution on a Vulkan device with inline ray queries remains open;
+the [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger) records it as a gap.
 
 L4 is in progress:
 - L4a: the language server, `luslc lsp`: diagnostics on every change,

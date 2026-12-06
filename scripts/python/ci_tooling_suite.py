@@ -24,6 +24,8 @@ TEST_MODULES = (
     "test_sdk_release",
     # The host luslc that browser builds and their CI jobs lower LUSL shaders with.
     "test_host_luslc",
+    # GPU coverage ledger rows from ctest logs and the uniform capability skip.
+    "test_gpu_coverage",
 )
 
 

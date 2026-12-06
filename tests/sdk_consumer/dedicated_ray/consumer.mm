@@ -306,7 +306,8 @@ int Run()
     const Status status = rhi::GetRayCapabilities(device, capabilities);
     if (status == Status::Unsupported || (status == Status::Ready && capabilities.RayPipelines == false))
     {
-        LUDUS_LOG_INFO(LOG_RAY, "Native ray pipelines unavailable on this Metal adapter");
+        LUDUS_LOG_INFO(LOG_RAY,
+                       "[capability-unavailable:ray-pipelines] Native ray pipelines unavailable on this Metal adapter");
         return SKIPPED;
     }
     renderer::RenderGraphPackage hardware;

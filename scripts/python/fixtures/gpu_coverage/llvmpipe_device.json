@@ -1,0 +1,11 @@
+{
+  "backend": "Vulkan",
+  "adapter": "software",
+  "device": "llvmpipe (LLVM 20.1.2, 256 bits)",
+  "driver": "Mesa 25.2.8-0ubuntu0.24.04.5",
+  "os": "Ubuntu 24.04.5 LTS (GitHub-hosted ubuntu-24.04)",
+  "source": "hosted-ci",
+  "commit": "e57c923b9fecdcfa925f6932851e0a34bb169346",
+  "date": "2026-12-05",
+  "evidence": "https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145627062410"
+}

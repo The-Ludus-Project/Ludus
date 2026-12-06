@@ -1,0 +1,68 @@
+2026-12-05T11:30:24.2166176Z Test project /home/runner/work/Ludus/Ludus/out/renderer-sdk
+2026-12-05T11:30:24.2173513Z     Start 1: ludus_sdk_hybrid_indirect_diffuse_consumer
+2026-12-05T11:30:24.2534567Z 1/1 Test #1: ludus_sdk_hybrid_indirect_diffuse_consumer ...***Skipped   0.04 sec
+2026-12-05T11:30:24.2536293Z
+2026-12-05T11:30:24.2536514Z 100% tests passed, 0 tests failed out of 1
+2026-12-05T11:30:24.2536720Z
+2026-12-05T11:30:24.2536863Z Total Test time (real) =   0.04 sec
+2026-12-05T11:30:24.2537047Z
+2026-12-05T11:30:24.2537198Z The following tests did not run:
+2026-12-05T11:30:24.2544223Z 	  1 - ludus_sdk_hybrid_indirect_diffuse_consumer (Skipped)
+2026-12-05T11:30:24.3450076Z Internal ctest changing into directory: /home/runner/work/Ludus/Ludus/out/renderer-sdk
+2026-12-05T11:30:24.3450860Z UpdateCTestConfiguration  from :/home/runner/work/Ludus/Ludus/out/renderer-sdk/DartConfiguration.tcl
+2026-12-05T11:30:24.3451834Z UpdateCTestConfiguration  from :/home/runner/work/Ludus/Ludus/out/renderer-sdk/DartConfiguration.tcl
+2026-12-05T11:30:24.3453041Z Test project /home/runner/work/Ludus/Ludus/out/renderer-sdk
+2026-12-05T11:30:24.3453491Z Constructing a list of tests
+2026-12-05T11:30:24.3457089Z Done constructing a list of tests
+2026-12-05T11:30:24.3457463Z Updating test list for fixtures
+2026-12-05T11:30:24.3457806Z Added 0 tests to meet fixture requirements
+2026-12-05T11:30:24.3458181Z Checking test dependency graph...
+2026-12-05T11:30:24.3458499Z Checking test dependency graph end
+2026-12-05T11:30:24.3458808Z test 2
+2026-12-05T11:30:24.3459083Z     Start 2: ludus_sdk_ray_storage_lusl_layout
+2026-12-05T11:30:24.3459322Z
+2026-12-05T11:30:24.3460320Z 2: Test command: /usr/bin/python3.12 "-O" "/home/runner/work/Ludus/Ludus/tests/sdk_consumer/renderer/../verify_ray_storage.py" "layout" "/home/runner/work/Ludus/Ludus/out/renderer-sdk/ludus-graphs/ludus_sdk_ray_storage_consumer/ray_storage_lusl/package" "spirv"
+2026-12-05T11:30:24.3461548Z 2: Working Directory: /home/runner/work/Ludus/Ludus/out/renderer-sdk
+2026-12-05T11:30:24.3461877Z 2: Test timeout computed to be: 10000000
+2026-12-05T11:30:24.6981070Z 1/4 Test #2: ludus_sdk_ray_storage_lusl_layout ....   Passed    0.35 sec
+2026-12-05T11:30:24.6982679Z test 3
+2026-12-05T11:30:24.6983223Z     Start 3: ludus_sdk_ray_storage_lusl
+2026-12-05T11:30:24.6983451Z
+2026-12-05T11:30:24.6984281Z 3: Test command: /home/runner/work/Ludus/Ludus/out/renderer-sdk/ludus_sdk_ray_storage_consumer "/home/runner/work/Ludus/Ludus/out/renderer-sdk/ludus-graphs/ludus_sdk_ray_storage_consumer/ray_storage_lusl" "ray_storage_lusl.lurgrt"
+2026-12-05T11:30:24.6985536Z 3: Working Directory: /home/runner/work/Ludus/Ludus/out/renderer-sdk
+2026-12-05T11:30:24.6985956Z 3: Test timeout computed to be: 210
+2026-12-05T11:30:24.7699543Z 3: 11:30:24.757 [Main] [INFO ] [RHI] Vulkan adapter: llvmpipe (LLVM 20.1.2, 256 bits)
+2026-12-05T11:30:24.7700494Z 3: 11:30:24.757 [Main] [INFO ] [RayStorage] Testing ray_storage_lusl.lurgrt on llvmpipe (LLVM 20.1.2, 256 bits)
+2026-12-05T11:30:24.7701358Z 3: 11:30:24.757 [Main] [INFO ] [RayStorage] Native ray queries unavailable on this adapter
+2026-12-05T11:30:24.7810722Z 2/4 Test #3: ludus_sdk_ray_storage_lusl ...........***Skipped   0.08 sec
+2026-12-05T11:30:24.7811861Z test 4
+2026-12-05T11:30:24.7812118Z     Start 4: ludus_sdk_ray_storage_slang_layout
+2026-12-05T11:30:24.7812285Z
+2026-12-05T11:30:24.7813270Z 4: Test command: /usr/bin/python3.12 "-O" "/home/runner/work/Ludus/Ludus/tests/sdk_consumer/renderer/../verify_ray_storage.py" "layout" "/home/runner/work/Ludus/Ludus/out/renderer-sdk/ludus-graphs/ludus_sdk_ray_storage_consumer/ray_storage_slang/package" "spirv"
+2026-12-05T11:30:24.7814370Z 4: Working Directory: /home/runner/work/Ludus/Ludus/out/renderer-sdk
+2026-12-05T11:30:24.7814693Z 4: Test timeout computed to be: 10000000
+2026-12-05T11:30:25.1075923Z 3/4 Test #4: ludus_sdk_ray_storage_slang_layout ...   Passed    0.33 sec
+2026-12-05T11:30:25.1076579Z test 5
+2026-12-05T11:30:25.1076853Z     Start 5: ludus_sdk_ray_storage_slang
+2026-12-05T11:30:25.1077070Z
+2026-12-05T11:30:25.1078177Z 5: Test command: /home/runner/work/Ludus/Ludus/out/renderer-sdk/ludus_sdk_ray_storage_consumer "/home/runner/work/Ludus/Ludus/out/renderer-sdk/ludus-graphs/ludus_sdk_ray_storage_consumer/ray_storage_slang" "ray_storage_slang.lurgrt"
+2026-12-05T11:30:25.1079145Z 5: Working Directory: /home/runner/work/Ludus/Ludus/out/renderer-sdk
+2026-12-05T11:30:25.1079477Z 5: Test timeout computed to be: 210
+2026-12-05T11:30:25.1803136Z 5: 11:30:25.167 [Main] [INFO ] [RHI] Vulkan adapter: llvmpipe (LLVM 20.1.2, 256 bits)
+2026-12-05T11:30:25.1803753Z 5: 11:30:25.167 [Main] [INFO ] [RayStorage] Testing ray_storage_slang.lurgrt on llvmpipe (LLVM 20.1.2, 256 bits)
+2026-12-05T11:30:25.1804247Z 5: 11:30:25.167 [Main] [INFO ] [RayStorage] Native ray queries unavailable on this adapter
+2026-12-05T11:30:25.1902329Z 4/4 Test #5: ludus_sdk_ray_storage_slang ..........***Skipped   0.08 sec
+2026-12-05T11:30:25.1905405Z
+2026-12-05T11:30:25.1905631Z The following tests passed:
+2026-12-05T11:30:25.1905940Z 	ludus_sdk_ray_storage_lusl_layout
+2026-12-05T11:30:25.1906385Z 	ludus_sdk_ray_storage_lusl
+2026-12-05T11:30:25.1906716Z 	ludus_sdk_ray_storage_slang_layout
+2026-12-05T11:30:25.1907010Z 	ludus_sdk_ray_storage_slang
+2026-12-05T11:30:25.1907179Z
+2026-12-05T11:30:25.1907333Z 100% tests passed, 0 tests failed out of 4
+2026-12-05T11:30:25.1907574Z
+2026-12-05T11:30:25.1907711Z Total Test time (real) =   0.85 sec
+2026-12-05T11:30:25.1907874Z
+2026-12-05T11:30:25.1908010Z The following tests did not run:
+2026-12-05T11:30:25.1908317Z 	  3 - ludus_sdk_ray_storage_lusl (Skipped)
+2026-12-05T11:30:25.1908635Z 	  5 - ludus_sdk_ray_storage_slang (Skipped)

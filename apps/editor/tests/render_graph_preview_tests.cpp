@@ -1089,7 +1089,7 @@ TEST_CASE("Ray preview advances stochastic samples without a scene edit and rast
             rhi::RasterStatus::Ready);
     if (automatic != renderer::RenderGraphRenderer::HardwareRayTracing)
     {
-        SKIP("Native ray queries are unavailable on this host");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable on this host");
     }
     RenderGraphPreview preview = MakePreview();
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
@@ -1498,7 +1498,7 @@ TEST_CASE("Editors without OIDN preview a denoising graph unfiltered and say so"
             rhi::RasterStatus::Ready);
     if (automatic != renderer::RenderGraphRenderer::HardwareRayTracing)
     {
-        SKIP("Native ray queries are unavailable on this host");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable on this host");
     }
     RenderGraphPreview preview = MakePreview();
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
@@ -7262,7 +7262,7 @@ TEST_CASE("A viewport graph capture converges an accumulating ray output and sav
             rhi::RasterStatus::Ready);
     if (automatic != renderer::RenderGraphRenderer::HardwareRayTracing)
     {
-        SKIP("The progressive ray fixture needs native ray queries");
+        SKIP("[capability-unavailable:inline-ray-queries] The progressive ray fixture needs native ray queries");
     }
     // A lit World, so the fixture's material scatters stochastic samples.
     RenderScene scene = MakeScene({1, 0, 0, 1});
@@ -7407,7 +7407,7 @@ TEST_CASE("A viewport graph capture decodes its generation's capture profile in 
             rhi::RasterStatus::Ready);
     if (automatic != renderer::RenderGraphRenderer::HardwareRayTracing)
     {
-        SKIP("The progressive ray fixture needs native ray queries");
+        SKIP("[capability-unavailable:inline-ray-queries] The progressive ray fixture needs native ray queries");
     }
     RenderScene scene = MakeScene({1, 0, 0, 1});
     scene.Lit = true;

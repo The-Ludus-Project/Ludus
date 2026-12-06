@@ -132,7 +132,8 @@ TEST_CASE("GPU preview transports emissive RGB on GPU and preserves leased outpu
                                         shaders::renderer_gpu_preview_image::Fragment(),
                                         {usize{32} * 1024 * 1024, usize{32} * 1024 * 1024, 1}) == S::Unsupported);
         CHECK(renderer.PollGpuPreview() == S::NotReady);
-        SKIP("Hardware raytracing unavailable; raster remains independently testable");
+        SKIP("[capability-unavailable:inline-ray-queries] Hardware raytracing unavailable; raster remains "
+             "independently testable");
     }
     // Malformed shape reflection must reject before retaining GPU resources.
     for (usize axis = 0; axis < 2; ++axis)
@@ -904,7 +905,8 @@ TEST_CASE("Surface maps and authored punctual/area lights agree across raster an
                                         shaders::renderer_gpu_preview_image::Fragment(),
                                         {usize{32} * 1024 * 1024, usize{32} * 1024 * 1024, 1}) == S::Unsupported);
         CHECK(renderer.PollGpuPreview() == S::NotReady);
-        SKIP("Hardware raytracing unavailable; raster remains independently testable");
+        SKIP("[capability-unavailable:inline-ray-queries] Hardware raytracing unavailable; raster remains "
+             "independently testable");
     }
     REQUIRE(renderer.EnableGpuPreview(shaders::renderer_gpu_preview::Compute(),
                                       shaders::renderer_gpu_preview_image::Vertex(),
@@ -1155,7 +1157,8 @@ TEST_CASE("CPU and GPU reference transport retained HDR source radiance and auth
                                         shaders::renderer_gpu_preview_image::Fragment(),
                                         {usize{32} * 1024 * 1024, usize{32} * 1024 * 1024, 1}) == S::Unsupported);
         CHECK(renderer.PollGpuPreview() == S::NotReady);
-        SKIP("Hardware raytracing unavailable; raster remains independently testable");
+        SKIP("[capability-unavailable:inline-ray-queries] Hardware raytracing unavailable; raster remains "
+             "independently testable");
     }
     REQUIRE(renderer.EnableGpuPreview(shaders::renderer_gpu_preview::Compute(),
                                       shaders::renderer_gpu_preview_image::Vertex(),
@@ -1352,7 +1355,8 @@ TEST_CASE("Ray admission distinguishes GPU, RHI resource and CPU scratch ceiling
                                                 shaders::renderer_gpu_preview_image::Vertex(),
                                                 shaders::renderer_gpu_preview_image::Fragment(),
                                                 options) == S::Unsupported);
-        SKIP("Hardware raytracing unavailable; ray admission needs the triangle ray pipeline");
+        SKIP("[capability-unavailable:inline-ray-queries] Hardware raytracing unavailable; ray admission needs the "
+             "triangle ray pipeline");
     }
     REQUIRE(context.EnableTriangleRayPipeline(shaders::renderer_gpu_preview::Compute(),
                                               shaders::renderer_gpu_preview_image::Vertex(),
@@ -1408,7 +1412,7 @@ TEST_CASE("Opaque ray optimization preserves masked candidates in mixed scenes",
     rhi::RayCapabilities capabilities;
     if (rhi::GetRayCapabilities(device, capabilities) == S::Unsupported)
     {
-        SKIP("Native ray queries are unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable");
     }
     rr::Renderer renderer;
     REQUIRE(renderer.Initialize(device, shaders::renderer_flat::Vertex(), shaders::renderer_flat::Fragment()) ==

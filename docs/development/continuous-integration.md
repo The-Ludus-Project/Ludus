@@ -1226,6 +1226,9 @@ render-graph lifecycle/capture and template cases are registered individually
 through Catch2 discovery before CTest runs. Their names start with
 `ludus_renderer_reference:`, `ludus_render_graph_ray:` and `ludus_render_graph_template:`;
 renderer/GPU/ray labels and explicit unsupported-adapter skips remain available.
+Capability skips use the uniform form that the
+[GPU coverage ledger](gpu-coverage-ledger.md#skip-a-test-on-a-missing-capability)
+defines, so a run's log can be turned into ledger rows.
 Reference-compute and graph lifecycle/capture cases default to a 300-second deadline
 (600 seconds with ASan/UBSan); each template case has a
 600-second deadline for its convergence captures. Each raw-AOV camera, lighting

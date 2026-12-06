@@ -969,7 +969,8 @@ TEST_CASE("Hybrid tiled NEE partial area-light shadows match the backprojection 
     const Device device(true);
     if (device.HasRays == false)
     {
-        SKIP("Native ray queries are unavailable; the portable cases cover RT1 and the raster fallback");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable; the portable cases cover "
+             "RT1 and the raster fallback");
     }
     StaticArray<LinearImage, STATE_COUNT> referenceImages{};
     RenderReferenceImages(device,
@@ -1238,7 +1239,7 @@ TEST_CASE("Measure RT2 area-light shadow scene preparation and ray pass latency"
     const Device device(/*shouldRequestRays=*/true, /*shouldEnableGpuTiming=*/true);
     if (device.HasRays == false)
     {
-        SKIP("Native inline ray queries unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Native inline ray queries unavailable");
     }
     const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(TILED_NEE_PACKAGE);
     const renderer::RenderGraphPlan plan = package->GetPlan();
@@ -1274,7 +1275,7 @@ TEST_CASE("Measure RT2 area-light shadow scene preparation and ray pass latency"
         const S armed = rhi::ArmGpuPassTimings(device.Handle);
         if (armed == S::Unsupported)
         {
-            SKIP("Per-pass GPU timing is unavailable");
+            SKIP("[capability-unavailable:timestamp-queries] Per-pass GPU timing is unavailable");
         }
         REQUIRE(armed == S::Ready);
         DrawGraphAndWait(device, graph);

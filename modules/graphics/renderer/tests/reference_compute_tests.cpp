@@ -779,7 +779,7 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
                               GetReferenceKernels(KernelSource::Lusl, test.Diagnostic));
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -1583,7 +1583,7 @@ TEST_CASE("GPU-compute reference matches the CPU oracle on a dense glossy sphere
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -1668,7 +1668,7 @@ TEST_CASE("GPU-compute reference continues targets and exports its traversal", "
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     rr::ReferenceCaptureDescription capture;
@@ -2005,7 +2005,7 @@ TEST_CASE("GPU-compute reference preserves bounded white sRGB textures and verte
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     constexpr usize TEXEL_BYTES = 4;
@@ -2567,7 +2567,7 @@ TEST_CASE("GPU-compute resampled reference matches the CPU oracle",
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -2773,7 +2773,7 @@ TEST_CASE("GPU-compute reference matches the CPU oracle where shading normals st
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -2873,7 +2873,7 @@ TEST_CASE("RT1 diffuse uses the shading cosine inside the geometric hemisphere",
         const S status = Prepare(device, traversal, session);
         if (status == S::Unsupported && traversal == rr::ReferenceTraversal::GpuCompute)
         {
-            SKIP("Compute storage is unavailable on this device");
+            SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
         }
         REQUIRE(status == S::Ready);
         for (const math::Vector3 normalWorld : {GEOMETRIC_WORLD, TILTED_WORLD})
@@ -2919,7 +2919,7 @@ TEST_CASE("Resampled light sampling ignores emitters behind every receiver in bo
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -2980,7 +2980,7 @@ TEST_CASE("GPU-compute light-sampling mode is part of the integral and the raw c
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     rr::ReferenceCaptureDescription capture = MakePerspectiveCapture({.1F, -.2F, -2.5F}, 9, 7);
@@ -3080,7 +3080,7 @@ TEST_CASE("Typed reflection and transmission match between CPU and GPU reference
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -3169,7 +3169,7 @@ void CheckGlassRelayedConnection(
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -3386,7 +3386,7 @@ TEST_CASE("A white-light slit's colour fringes match the analytic spectral integ
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -3618,7 +3618,7 @@ TEST_CASE("A directional light's slit fringes match plane-wave Fresnel diffracti
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -3833,7 +3833,7 @@ TEST_CASE("Distant lights with a declared coherence width blur slit fringes as t
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -4157,7 +4157,7 @@ TEST_CASE("Bidirectional light-vertex connections estimate the camera-only integ
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -4324,7 +4324,7 @@ TEST_CASE("Wave-aware light sampling estimates the classical integral through a 
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -4584,7 +4584,7 @@ TEST_CASE("Distant light subpaths estimate the camera-only integral through a di
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -4763,7 +4763,7 @@ TEST_CASE("A dispersive prism separates white light by each wavelength's refract
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -5014,7 +5014,7 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -5201,7 +5201,7 @@ TEST_CASE("A grain-masked closure program matches between CPU and GPU reference 
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -5364,7 +5364,7 @@ TEST_CASE("A project Oren-Nayar lobe sums two directional lights and one shadow 
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -5633,7 +5633,7 @@ TEST_CASE("RT1 rough-metal white furnace matches the single-scattering integral 
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -7132,7 +7132,7 @@ TEST_CASE("An emitter seen through smooth glass keeps the Fresnel-transmitted ra
     const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu);
     if (enabled == S::Unsupported)
     {
-        SKIP("Compute storage is unavailable on this device");
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
     Session cpu;
@@ -9113,7 +9113,8 @@ TEST_CASE("Reference skin rejects unsupported profiles and preserves the active 
         }
         else
         {
-            WARN("Native ray queries are unavailable; their skin rejection is not checked");
+            WARN("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable; their skin rejection "
+                 "is not checked");
         }
     }
     // A rejected update leaves the completed capture, its integral and its pixels in place: an unsupported light

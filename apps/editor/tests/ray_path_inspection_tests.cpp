@@ -356,7 +356,8 @@ TEST_CASE("Frozen ray paths survive navigation, go stale on World edits and leav
             rhi::RasterStatus::Ready);
     if (automatic != renderer::RenderGraphRenderer::HardwareRayTracing)
     {
-        SKIP("Native ray queries are unavailable on this host; the unavailable case covers it");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable on this host; the "
+             "unavailable case covers it");
     }
     RenderGraphPreview preview = MakePreview();
     RayPathInspection inspection;

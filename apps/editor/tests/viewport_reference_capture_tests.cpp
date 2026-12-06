@@ -629,7 +629,7 @@ TEST_CASE("Native query reference capture completes where the device supports ra
     DeviceFixture device;
     if (device.IsAvailable == false || HasNativeRays(device.Device) == false)
     {
-        SKIP("Native ray queries are unavailable on this host");
+        SKIP("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable on this host");
     }
     QTemporaryDir root;
     REQUIRE(root.isValid() == true);

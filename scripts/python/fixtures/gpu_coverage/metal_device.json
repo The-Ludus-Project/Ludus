@@ -1,0 +1,11 @@
+{
+  "backend": "Metal",
+  "adapter": "physical",
+  "device": "Apple M5",
+  "driver": "Metal (macOS 26.6, build 25G72)",
+  "os": "macOS 26.6",
+  "source": "manual",
+  "commit": "fc3f197ccbc3e13acd492f5e9080952ed32d8981",
+  "date": "2026-12-06",
+  "evidence": "scripts/python/fixtures/gpu_coverage/metal_ray_queries.log"
+}

@@ -177,7 +177,7 @@ TEST_CASE("Opacity traversal preserves rendered scenes and CPU/GPU reference agr
             rhi::RayCapabilities capabilities;
             if (rhi::GetRayCapabilities(device, capabilities) == Status::Unsupported)
             {
-                SKIP("Hardware ray queries unavailable");
+                SKIP("[capability-unavailable:inline-ray-queries] Hardware ray queries unavailable");
             }
             rr::Renderer renderer;
             REQUIRE(renderer.Initialize(device, shaders::renderer_flat::Vertex(), shaders::renderer_flat::Fragment()) ==
@@ -489,7 +489,7 @@ TEST_CASE("Opacity range build respects the combined allocation budget", "[rende
     rhi::RayCapabilities capabilities;
     if (rhi::GetRayCapabilities(device, capabilities) == Status::Unsupported)
     {
-        SKIP("Hardware ray queries unavailable");
+        SKIP("[capability-unavailable:inline-ray-queries] Hardware ray queries unavailable");
     }
     namespace internal = rr::internal;
     constexpr usize TRIANGLE_COUNT = 2;

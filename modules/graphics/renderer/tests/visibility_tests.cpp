@@ -763,7 +763,7 @@ void RunPairedPreview(BenchmarkExperiment experiment)
         REQUIRE(started == rhi::DeviceStatus::Ready);
         rhi::RayCapabilities capabilities;
         if (rhi::GetRayCapabilities(device, capabilities) == Status::Unsupported)
-            SKIP("Native ray queries unavailable");
+            SKIP("[capability-unavailable:inline-ray-queries] Native ray queries unavailable");
         StaticArray<VisibilityFixture, VARIANT_COUNT> fixtures{};
         PrepareFixture(device,
                        shouldMeasureBothPasses == true ? RenderPath::BaselineWorkgroup

@@ -2831,7 +2831,7 @@ TEST_CASE("The Metal World viewport restarts diffuse bounce history after an emi
     rhi::RayCapabilities capabilities;
     if (rhi::GetRayCapabilities(source.GetDevice(), capabilities) != rhi::RasterStatus::Ready)
     {
-        SKIP("The native World viewport device has no ray queries");
+        SKIP("[capability-unavailable:inline-ray-queries] The native World viewport device has no ray queries");
     }
     const QString package = QStringLiteral(LUDUS_EDITOR_INDIRECT_DIFFUSE_PACKAGE);
     REQUIRE(graphOrNull->Load(package, GetDefaultRenderGraphRuntime()) == RenderGraphPreviewLoad::Staged);
