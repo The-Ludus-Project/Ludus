@@ -253,6 +253,11 @@ when creating or recreating the swapchain. Run the lifecycle fixture with the
 baseline and any supported fallback image count. Thanks to Samsung Galaxy
 GameDev's [Vulkan Usage Recommendations](https://developer.samsung.com/galaxy-gamedev/resources/articles/usage.html),
 “Swapchains,” for the FIFO baseline and image-count tradeoff.
+Under FIFO a third image adds up to one refresh of queued input latency. Timothy
+Lottes's [*Optimized Swapchain in Vulkan*](https://web.archive.org/web/20180203060107/https://timothylottes.github.io/20180202.html)
+(“3-Deep FIFO Swapchain Is Bad For Input Latency”) shows why. Desktop backends
+therefore keep two images. Before keeping three on Android, record presented-interval
+and missed-refresh counts for both image counts on the Galaxy fixture.
 
 Both: supply static game-host startup/shutdown, bounded ordinary diagnostics and
 an independent assertion emergency path. Surface destruction does not imply
