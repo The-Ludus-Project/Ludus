@@ -47,6 +47,9 @@ public:
     // every worker preparation before its stages while isHeld is set. Zero triangles restores
     // GPU_PREVIEW_WORKER_SCENE_TRIANGLES. Process-wide; a released or destroyed job cancels its held preparation.
     static void SetScenePreparationForTesting(foundation::usize workerTriangles, bool isHeld) noexcept;
+    // GPU preview ray scenes packed in this process so far (PackGpuScene runs of BeginGpuPreview preparations), so a
+    // test can tell a pass that reused a shared packed scene from one that packed it again. Process-wide.
+    [[nodiscard]] static foundation::uint64 GetScenePacksForTesting() noexcept;
     // Updates of the graph that built a ray scene, so a test can tell a rebuild from an immediate refusal.
     [[nodiscard]] static foundation::uint64 GetGraphRaySceneBuildsForTesting(const RenderGraph& graph) noexcept;
     [[nodiscard]] static rhi::RasterStatus GetGraphAccumulationForTesting(RenderGraph& inoutGraph,

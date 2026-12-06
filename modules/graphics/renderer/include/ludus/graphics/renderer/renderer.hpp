@@ -65,10 +65,12 @@ struct GpuPreviewGraphInvocation final
     /// another copy to the GPU: triangles, BVH, emitters, surfaces, lights, environment, texels and
     /// native geometry, charged to the preview and RHI byte budgets once. Requires a graph scene
     /// description with the same content and SceneData as the source's, such as another ray pass
-    /// of one RenderGraph update; the camera, extent and kernel may differ. The shared scene stays
-    /// alive until every job that references it is released and retired. A stale or released
-    /// source returns InvalidHandle; a scene that packs differently returns InvalidDescription.
-    /// Null uploads this job's own scene.
+    /// of one RenderGraph update; the camera, extent and kernel may differ. When the capture also
+    /// differs from the source's only in camera, extent and TargetSamples, the job reuses the
+    /// source's packed scene without building or packing it again and waits for it while the source
+    /// is still preparing. The shared scene stays alive until every job that references it is
+    /// released and retired. A stale or released source returns InvalidHandle; a scene that packs
+    /// differently returns InvalidDescription. Null uploads this job's own scene.
     const GpuPreview* SceneSourceOrNull = nullptr;
     /// Curve of a nonzero ToneMappingExposure: Reinhard or PbrNeutral. Ignored when exposure is zero.
     ToneCurve ToneMappingCurve = ToneCurve::Reinhard;

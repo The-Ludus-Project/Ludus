@@ -5368,6 +5368,67 @@ TEST_CASE("A ray scene refused while it prepares is refused again by Update with
     CHECK(renderer::internal::RenderGraphRayPass::GetGraphRaySceneBuildsForTesting(graph) == 1);
 }
 
+TEST_CASE("Ray passes that share a scene but launch different views pack it once",
+          "[render-graph][gpu][compute-ray-tracing][scene-preparation]")
+{
+    // Sponza with the Sample's graphs/Main ran PackGpuScene once per ray pass, about 30 s each, before the later
+    // passes found the first pass's upload and discarded their own: their captures differed in extent and camera,
+    // which reach only each job's uniform. Here pass 0 is a 1x1 buffer dispatch with the neutral orthographic camera
+    // and pass 1 a 96x64 image launch through the graph camera, over the same scene data. Pass 1 must reuse pass 0's
+    // packed scene with its own view: a wrong extent leaves pixels unwritten, which fails the green check.
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_SCENE_WORK_ITEMS_DIRECTORY, "rg2_scene_work_items.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    REQUIRE(plan.Passes.GetSize() == 2);
+    REQUIRE(plan.Passes[0].WorkItemCount != 0);
+    REQUIRE(plan.Passes[1].WorkItemCount == 0);
+    REQUIRE(plan.Passes[0].SceneData == plan.Passes[1].SceneData);
+    // Small scenes prepare on the calling thread; one triangle sends this one to the worker, where the image pass
+    // joins the scene record while the buffer pass's preparation still runs.
+    const bool isOnWorker = GENERATE(false, true);
+    CAPTURE(isOnWorker);
+    const ScenePreparationOverride preparation(isOnWorker == true ? 1 : 0, false);
+    GraphGpuFixture fixture(false, false);
+    const auto finish = [&fixture](rhi::RasterStatus status) {
+        const uint64 beginning = time::NowTicks();
+        while (status == rhi::RasterStatus::Pending && time::NowTicks() - beginning < FIRST_SAMPLE_TIMEOUT_NANOSECONDS)
+        {
+            threading::SleepFor(COMPLETION_POLL_INTERVAL);
+            status = fixture.Graph.Poll();
+        }
+        CAPTURE(fixture.Graph.GetLastFailureStage());
+        REQUIRE(status == rhi::RasterStatus::Ready);
+    };
+    finish(fixture.Graph.Initialize(fixture.Device, plan, programs));
+    // The image pass's camera differs from the buffer dispatch's neutral one in its translation as well.
+    constexpr float32 CAMERA_OFFSET_CLIP = .1F;
+    fixture.Cameras[0].OrthographicCamera = true;
+    fixture.Cameras[0].WorldToClip.Columns[3].Y = CAMERA_OFFSET_CLIP;
+    const uint64 packsBefore = renderer::internal::RenderGraphRayPass::GetScenePacksForTesting();
+    renderer::RenderGraphReport report;
+    finish(fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                1,
+                                renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                report,
+                                nullptr,
+                                1));
+    CHECK(renderer::internal::RenderGraphRayPass::GetScenePacksForTesting() - packsBefore == 1);
+    ReadGraphFrame(fixture, plan.Passes[1].Color);
+    constexpr usize CHANNEL_COUNT = 4;
+    constexpr uint8 GREEN = 255;
+    usize wrongPixels = 0;
+    for (usize pixel = 0; pixel < fixture.Pixels.GetSize(); pixel += CHANNEL_COUNT)
+    {
+        wrongPixels +=
+            fixture.Pixels[pixel] == 0 && fixture.Pixels[pixel + 1] == GREEN && fixture.Pixels[pixel + 2] == 0 ? 0 : 1;
+    }
+    CHECK(wrongPixels == 0);
+}
+
 TEST_CASE("The Veach and Guibas MIS output has less error than either sampling strategy alone",
           "[render-graph][gpu][veach-guibas][template][mis]")
 {

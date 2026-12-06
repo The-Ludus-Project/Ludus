@@ -16,6 +16,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <QAction>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -87,6 +88,8 @@ constexpr int DEFAULT_WORLD_OPEN_SECONDS = 60;
 constexpr int WORLD_OPEN_POLL_MILLISECONDS = 2;
 /// Bound on a project open, in milliseconds.
 constexpr int WORLD_OPEN_PROJECT_MILLISECONDS = 120'000;
+/// Bound on building a restored project graph before the World opens, in milliseconds.
+constexpr int WORLD_OPEN_GRAPH_BUILD_MILLISECONDS = 600'000;
 /// Event-loop gaps the World open case lists in its timeline, in milliseconds.
 constexpr foundation::int64 WORLD_OPEN_REPORTED_STALL_MILLISECONDS = 250;
 /// How much of the end of Output a failed World open shows.
@@ -122,6 +125,30 @@ TEST_CASE("A cold World open keeps the editor's event loop responsive while its 
     tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
     QTemporaryDir settings;
     REQUIRE(settings.isValid() == true);
+    // A saved editor state (~/Library/Preferences/Ludus/Editor/projects/<key>.json) selects the project's viewport
+    // graph and World cameras, as when the author reopens the project; without it the built-in renderer draws.
+    const QString savedState = qEnvironmentVariable("LUDUS_WORLD_OPEN_TIMING_EDITOR_STATE");
+    if (savedState.isEmpty() == false)
+    {
+        QFile source(savedState);
+        REQUIRE(source.open(QIODevice::ReadOnly) == true);
+        const QJsonObject saved = QJsonDocument::fromJson(source.readAll()).object();
+        REQUIRE(saved.contains(QStringLiteral("version")) == true);
+        // The case opens its World itself; the session's last World would still be opening.
+        QJsonObject session = saved.value(QStringLiteral("world")).toObject();
+        session.remove(QStringLiteral("world"));
+        const QJsonObject restored{{QStringLiteral("version"), saved.value(QStringLiteral("version"))},
+                                   {QStringLiteral("qtVersion"), QString::fromLatin1(qVersion())},
+                                   {QStringLiteral("root"), root},
+                                   {QStringLiteral("world"), session},
+                                   {QStringLiteral("renderer"), saved.value(QStringLiteral("renderer"))}};
+        const QString key =
+            QString::fromLatin1(QCryptographicHash::hash(root.toUtf8(), QCryptographicHash::Sha256).toHex());
+        REQUIRE(QDir(settings.path()).mkpath(QStringLiteral("projects")) == true);
+        QFile state(settings.filePath(QStringLiteral("projects/%1.json").arg(key)));
+        REQUIRE(state.open(QIODevice::WriteOnly) == true);
+        REQUIRE(state.write(QJsonDocument(restored).toJson()) > 0);
+    }
     EditorController controller(tooling, nullptr, settings.filePath(QStringLiteral("recent.json")));
     MainWindow window(&controller, nullptr, settings.filePath(QStringLiteral("workspace.json")));
     window.show();
@@ -139,6 +166,18 @@ TEST_CASE("A cold World open keeps the editor's event loop responsive while its 
     REQUIRE(renderer != nullptr);
     REQUIRE(status != nullptr);
 
+    if (savedState.isEmpty() == false &&
+        renderer->GetSourceViewState().value(QStringLiteral("builtIn")).toBool() == false)
+    {
+        // A project graph previews its build output: build it before the clock starts, as the author's last
+        // Build & Preview did, so the timing covers only the World's own preparation.
+        REQUIRE(QTest::qWaitFor([&] { return renderer->CanBuild() == true; }, WORLD_OPEN_PROJECT_MILLISECONDS) == true);
+        REQUIRE(renderer->BuildAndPreview() == true);
+        REQUIRE(QTest::qWaitFor([&] { return renderer->CanBuild() == true; }, WORLD_OPEN_GRAPH_BUILD_MILLISECONDS) ==
+                true);
+        WARN("Graph " << QJsonDocument(renderer->GetSourceViewState()).toJson(QJsonDocument::Compact).toStdString()
+                      << " built: " << renderer->GetStatusText().toStdString());
+    }
     INFO("Project result: " << controller.State().Result.Message.toStdString()
                             << "\nStatus: " << status->text().toStdString() << "\nOutput ends:\n"
                             << controller.Log().Text().right(WORLD_OPEN_OUTPUT_CHARACTERS).toStdString());
@@ -151,6 +190,7 @@ TEST_CASE("A cold World open keeps the editor's event loop responsive while its 
     foundation::int64 longestStallEnd = 0;
     foundation::int64 previousPoll = clock.elapsed();
     foundation::int64 settled = -1;
+    foundation::int64 firstFrame = -1;
     // Each graph status the viewport showed and when it appeared, to place the stalls in its preparation.
     QString statusLog;
     QString lastStatus;
@@ -174,6 +214,10 @@ TEST_CASE("A cold World open keeps the editor's event loop responsive while its 
             statusLog += QStringLiteral("\n  %1 ms: %2").arg(now).arg(graphStatus);
             lastStatus = graphStatus;
         }
+        if (firstFrame < 0 && previewOrNull != nullptr && previewOrNull->GetPresentedGeneration() != 0)
+        {
+            firstFrame = now;
+        }
         if (settled < 0 && world->CanSave() == true && previewOrNull != nullptr &&
             previewOrNull->HasPendingWork() == false)
         {
@@ -183,8 +227,9 @@ TEST_CASE("A cold World open keeps the editor's event loop responsive while its 
     }
     const RenderGraphPreview* previewOrNull = renderer->GetPreviewOrNull();
     WARN("World open " << relativeWorld.toStdString() << ": Open returned after " << opened
-                       << " ms, viewport settled at " << settled << " ms, longest editor stall " << longestStall
-                       << " ms ending at " << longestStallEnd << " ms; graph status: "
+                       << " ms, first frame presented at " << firstFrame << " ms, viewport settled at " << settled
+                       << " ms, longest editor stall " << longestStall << " ms ending at " << longestStallEnd
+                       << " ms; graph status: "
                        << (previewOrNull != nullptr ? previewOrNull->GetStatus().toStdString() : std::string{})
                        << "; workspace status: " << status->text().toStdString()
                        << "\nTimeline:" << statusLog.toStdString());

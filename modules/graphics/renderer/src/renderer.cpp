@@ -6401,6 +6401,7 @@ void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPr
     }
     if (status == Status::Ready)
     {
+        gGpuPreviewScenePacks.fetch_add(1, std::memory_order_acq_rel);
         status = PackGpuScene(scene,
                               inoutPreparation.ShouldPackVisibility,
                               inoutPreparation.ShouldPartitionNativeOpacity,
