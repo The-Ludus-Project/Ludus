@@ -2388,7 +2388,13 @@ another depth neither bleed in nor darken the edge. Departures from the paper:
   the spread light by the square root of the centre's albedo. Half of the base
   colour's detail stays sharp. The paper spreads irradiance in texture space; a
   channel of zero albedo receives no spread light here.
-- There is no transmission through thin features.
+- There is no transmission through thin features. John Parsaie and Yibing
+  Jiang's frame breakdown of *ADAM: Episode 3* describes the same separable
+  blur, with its authored profiles also controlling transmission through ears
+  and nostrils. Benchmark a bounded raster term on the backlit bust once the
+  reference has an energy-conserving thin-feature target.
+  [Parsaie and Jiang, Unity Blog, 2018, “Subsurface scattering”](https://web.archive.org/web/20180126094714/https://blogs.unity3d.com/2018/01/24/rendering-and-shading-in-adam-episode-3/) ·
+  [#2924](https://github.com/The-Ludus-Project/Ludus/issues/2924)
 - Emission and the baked probe and chart irradiance that the G-buffer stores with
   it are not spread; only live sky, analytic-light and mesh-light diffuse is.
 
@@ -2564,6 +2570,18 @@ encoding are mutually exclusive. On a nonlinear unorm target lacking linear
 blending, composite into a supported linear intermediate then encode once.
 Antialiasing starts with a simple spatial variant or verified MSAA path (the Editor viewport's FXAA is the
 spatial variant; see the output pass above); TAA is a later feature needing motion vectors, jitter and history rejection tests.
+
+Depth-guided scene effects read one opaque depth per pixel. A blended surface
+drawn afterwards without depth therefore takes the background's depth of field,
+motion, occlusion and reflections. In *ADAM: Episode 3*, a helmet visor showed
+this failure. The production fix drew it as opaque into a second fully shaded
+frame that reused the first frame's G-buffer and depth. Both frames were
+post-processed, then composited by the visor's blurred alpha. The default
+deferred profile admits no blended materials yet. When the first blended raster
+path meets a qualified depth-guided effect, compare that composite with
+blending before and after the effects for one named shot.
+[Parsaie and Jiang, Unity Blog, 2018, on Marian's visor](https://web.archive.org/web/20180126094714/https://blogs.unity3d.com/2018/01/24/rendering-and-shading-in-adam-episode-3/) ·
+[#2925](https://github.com/The-Ludus-Project/Ludus/issues/2925)
 
 ## Large-world raster visibility
 
