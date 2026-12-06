@@ -951,6 +951,75 @@ TEST_CASE("A masked graph that reads per-draw values offers the Add values repai
     CHECK(preview.GetUniformRepair().IsAvailable() == false);
     preview.Detach();
 }
+
+TEST_CASE("A World with more distinct per-draw values than a technique admits names the limit and the first object",
+          "[editor][render-graph][preview][coverage]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    RenderPreview viewport;
+    viewport.Resize(WIDTH, HEIGHT);
+    REQUIRE(viewport.SetScene(MakeCookedScene(MakeTexture({{255, 0, 0, 255}}))) == true);
+    renderer::ViewDescription view;
+    QString error;
+    REQUIRE(viewport.DescribeConventionalView(WIDTH, HEIGHT, view, error) == true);
+    RenderScene scene = viewport.Scene();
+    REQUIRE(scene.Objects.size() == 1);
+    // One masked object per distinct Mask.Threshold, one more than a technique prepares.
+    constexpr qsizetype OBJECT_COUNT = static_cast<qsizetype>(format::MAX_UNIFORM_SETS) + 1;
+    const PreviewObject prototype = scene.Objects[0];
+    scene.Objects.clear();
+    for (qsizetype i = 0; i < OBJECT_COUNT; ++i)
+    {
+        PreviewObject object = prototype;
+        object.Id = QStringLiteral("crate-%1").arg(i);
+        object.Name = QStringLiteral("Crate %1").arg(i);
+        object.Coverage.Mode = WorldCoverageMode::Masked;
+        object.Coverage.Values = {{QStringLiteral("Mask.Threshold"), {-static_cast<float32>(i + 1)}}};
+        scene.Objects.append(object);
+    }
+    RenderGraphExtraction extraction;
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 1, extraction, error) == true);
+
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.AdmitNamedUniforms(
+                {host::VERTEX_INTERFACE_IDENTITY.GetData(), host::VERTEX_INTERFACE_IDENTITY.GetSize()}) == true);
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(extraction);
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    const uint64 firstGeneration = preview.GetReport().ActiveGeneration;
+
+    const QString masked = QStringLiteral(LUDUS_EDITOR_MASKED_GRAPH_FIXTURE);
+    REQUIRE(preview.Load(masked) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() {
+                return preview.GetReport().Candidate == renderer::RenderGraphCandidateState::Failed;
+            }) == true);
+    CHECK(preview.GetReport().CandidateRejection == renderer::RenderGraphSceneRejection::UniformSets);
+    const QString status = preview.GetStatus();
+    INFO(status.toStdString());
+    CHECK(status.contains(QStringLiteral("The masked")) == true);
+    CHECK(status.contains(QStringLiteral("at most 16 distinct sets of per-draw values")) == true);
+    CHECK(status.contains(QStringLiteral("Object Crate 16 uses another set.")) == true);
+    CHECK(preview.GetUniformRepair().IsAvailable() == false);
+    CHECK(preview.GetReport().ActiveGeneration == firstGeneration);
+    CHECK(preview.GetPresentedRevision() == 1);
+
+    // Matching one object's value to another's leaves 16 sets, and the masked graph takes over.
+    scene.Objects.last().Coverage.Values = scene.Objects.first().Coverage.Values;
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 2, extraction, error) == true);
+    preview.SetExtraction(extraction);
+    REQUIRE(preview.Load(masked) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() {
+                return preview.GetReport().ActiveGeneration != firstGeneration && preview.GetPresentedRevision() == 2;
+            }) == true);
+    CHECK(preview.GetReport().CandidateRejection == renderer::RenderGraphSceneRejection::None);
+    CHECK(preview.GetStatus().contains(QStringLiteral("distinct sets")) == false);
+    preview.Detach();
+}
 #endif
 
 #if defined(LUDUS_EDITOR_MODEL_PACKAGE)
@@ -1656,6 +1725,20 @@ TEST_CASE("a failed candidate names the World input it cannot draw and the repai
     CHECK(DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection::MaskedDepthPrepass, {}).isEmpty() ==
           false);
     CHECK(DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection::None, {}).isEmpty() == true);
+    // Too many distinct per-draw value sets name the technique, the limit, the count and the first object.
+    renderer::RenderGraphReport sets;
+    sets.UniformSetTechnique = format::Technique::MaskedColorAndDepth;
+    sets.UniformSetSourceId = 17;
+    sets.UniformSetExcessItems = 3;
+    const QString named = DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection::UniformSets,
+                                                            sets,
+                                                            QStringLiteral("Crate 17"));
+    CHECK(named.startsWith(QStringLiteral("The masked color technique can draw at most 16 distinct sets")) == true);
+    CHECK(named.contains(QStringLiteral("3 objects use other sets, starting with Crate 17.")) == true);
+    CHECK(named.contains(QStringLiteral("at most 16 sets remain")) == true);
+    sets.UniformSetExcessItems = 1;
+    CHECK(DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection::UniformSets, sets)
+              .contains(QStringLiteral("Object source 17 uses another set.")) == true);
     // Activation reports a restart with Unsupported.
     report.Candidate = renderer::RenderGraphCandidateState::RestartRequired;
     report.LastFailure = rhi::RasterStatus::Unsupported;

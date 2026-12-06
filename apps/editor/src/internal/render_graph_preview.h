@@ -45,9 +45,11 @@ enum class RenderGraphPreviewWork : foundation::uint8
 DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus status,
                                      const graphics::renderer::SceneShaderDiagnostics& diagnostics);
 /// Name the World input a graph rejected and the repair, for example a camera with an infinite far plane. Coverage
-/// counts come from report. Empty for RenderGraphSceneRejection::None.
+/// counts and the per-draw value overflow come from report. sourceName names report.UniformSetSourceId's World
+/// object; when empty the message names the source number instead. Empty for RenderGraphSceneRejection::None.
 [[nodiscard]] QString DescribeRenderGraphSceneRejection(graphics::renderer::RenderGraphSceneRejection rejection,
-                                                        const graphics::renderer::RenderGraphReport& report);
+                                                        const graphics::renderer::RenderGraphReport& report,
+                                                        const QString& sourceName = {});
 /// Warning for a graph that draws the World without some of its features (RenderGraphReport::UnrenderedWorldFeatures):
 /// what is not rendered, the scene functions that draw it, where the World features table is, and the other repairs.
 /// Never blocks drawing. Feature text comes from graphics::renderer::DescribeWorldFeature.
@@ -63,9 +65,10 @@ DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus status,
 [[nodiscard]] QString DescribeRenderGraphFailureStage(graphics::renderer::RenderGraphFailureStage stage);
 /// Viewport status for a failed or restart-requiring candidate. It names the scene-level cause when the renderer
 /// attributed one, otherwise the failing stage and its repair, otherwise only the raw status; empty while the
-/// candidate is neither Failed nor RestartRequired.
+/// candidate is neither Failed nor RestartRequired. sourceName is passed to DescribeRenderGraphSceneRejection.
 [[nodiscard]] QString
-DescribeRenderGraphActivationFailure(const graphics::renderer::RenderGraphActivationReport& report);
+DescribeRenderGraphActivationFailure(const graphics::renderer::RenderGraphActivationReport& report,
+                                     const QString& sourceName = {});
 /// One World extraction converted to RenderGraph records. Mesh geometry borrows Scene's
 /// storage (its PreviewMesh arrays or its shared cooked Definition), which this value keeps
 /// alive by implicit sharing and reference counting until it is replaced.
@@ -282,6 +285,9 @@ public:
     [[nodiscard]] const QString& GetAttemptedPackagePath() const noexcept;
     /// True if a different, readable raster package can be selected by this preview.
     [[nodiscard]] bool HasRasterRecovery() const;
+    /// Name (or ID, when unnamed) of the World object behind an item SourceId of the latest extraction; empty when the
+    /// identity names no object of it.
+    [[nodiscard]] QString GetSourceObjectName(foundation::uint64 sourceId) const;
     /// Failure from the newest load when it stopped before staging. Empty after a successful decode and stage.
     [[nodiscard]] const QString& GetLoadProblem() const noexcept;
     /// The attached GPU session has stopped accepting work and must be recreated before retrying.

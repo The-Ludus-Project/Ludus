@@ -508,6 +508,54 @@ TEST_CASE("RG2 bound uniforms render per-draw material values without shader per
     CHECK(fixture.Pixels[left] <= 128);
     CHECK(fixture.Pixels[right + 1] >= 127);
 }
+TEST_CASE("RG2 bound uniforms name the technique and items beyond the distinct-set limit", "[render-graph][gpu]")
+{
+    GraphGpuFixture fixture;
+    REQUIRE(fixture.Graph.Initialize(fixture.Device, packages::rg2_bound::MakePlan(), MakeBoundPrograms()) ==
+            rhi::RasterStatus::Ready);
+    BoundScene drawable{fixture.Items[0]};
+    REQUIRE(drawable.Update(fixture.Graph, fixture, 1) == rhi::RasterStatus::Ready);
+    fixture.Render();
+    const StaticArray<uint8, PIXEL_BYTES> shown = fixture.Pixels;
+    // Items 0..15 fill the limit, 16 and 18 need further sets and 17 repeats item 0's values.
+    constexpr usize LIMIT = format::MAX_UNIFORM_SETS;
+    constexpr usize ITEM_COUNT = LIMIT + 3;
+    constexpr usize REPEATED_ITEM = LIMIT + 1;
+    constexpr float32 GAIN_STEP = 1.0F / 32;
+    constexpr usize GAIN = packages::rg2_bound::UNIFORM_VALUE_MATERIAL_GAIN;
+    StaticArray<renderer::RenderGraphItem, ITEM_COUNT> items{};
+    StaticArray<StaticArray<float32, BOUND_VALUE_COUNT>, ITEM_COUNT> values{};
+    for (usize i = 0; i < ITEM_COUNT; ++i)
+    {
+        values[i][GAIN] = i == REPEATED_ITEM ? values[0][GAIN] : static_cast<float32>(i + 1) * GAIN_STEP;
+        items[i] = fixture.Items[0];
+        items[i].SourceId = i + 1;
+        items[i].Uniforms = {values[i].GetData(), BOUND_VALUE_COUNT};
+    }
+    const auto update = [&](usize count, uint64 revision, renderer::RenderGraphReport& outReport) {
+        return fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                    {items.GetData(), count},
+                                    {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                    revision,
+                                    renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                    outReport);
+    };
+    renderer::RenderGraphReport report;
+    CHECK(update(ITEM_COUNT, 2, report) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(fixture.Graph.GetLastRejection() == renderer::RenderGraphSceneRejection::UniformSets);
+    CHECK(report.UniformSetExcessItems == 2);
+    CHECK(report.UniformSetSourceId == LIMIT + 1);
+    CHECK(format::GetTechniqueFamily(report.UniformSetTechnique) == format::Technique::ColorAndDepth);
+    CHECK(fixture.Graph.GetReport().UniformSetExcessItems == 2);
+    // The rejected extraction leaves the previously accepted scene drawable.
+    fixture.Render();
+    CHECK(fixture.Pixels == shown);
+    // Exactly the limit prepares and clears the diagnosis.
+    CHECK(update(LIMIT, 3, report) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Graph.GetLastRejection() == renderer::RenderGraphSceneRejection::None);
+    CHECK(report.UniformSetExcessItems == 0);
+    CHECK(report.UniformSetSourceId == 0);
+}
 TEST_CASE("Equivalent LUSL and Slang raster callbacks render the same pixels", "[render-graph][gpu]")
 {
     // rg2_bound_lusl is rg2_bound with its vertex, color and depth callbacks ported to LUSL; they
