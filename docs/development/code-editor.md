@@ -87,6 +87,21 @@ something: completion, a Go to command, Rename Symbol or Show Code Actions.
 From then on, diagnostics, semantic colors, inlay hints and the light bulb
 refresh by themselves about 100 ms after you stop typing.
 
+A source that several programs compile, for example a fragment shader that two
+programs share with different entry points, has one context per program. The
+row lists them all; the analysis, completion and diagnostics follow the one you
+choose. The status bar's **Context** item offers the same choice:
+
+1. Click **Context: not prepared** and choose **Prepare Shader Contexts** to
+   list the contexts without asking for completion first.
+2. Click **Context: Color · fragment (2 contexts)** (your program names) and
+   choose another context. A check mark shows the current one; each entry's
+   tooltip names its programs, stage and manifest.
+
+Choosing another context cancels a preparation still running for the previous
+one, so a late result is never shown for the new choice. The item reads the new
+context only once its preparation is accepted.
+
 The same row shows the server's state and any failure, with its repair. Editing,
 saving and undo keep working whatever the server does:
 
@@ -381,13 +396,17 @@ When a code view has focus the status bar shows, for the active view:
 - the **encoding** (UTF-8);
 - the **line endings** (LF or CRLF);
 - the **language** mode;
+- for a package shader, the **Context** item: the compiler context the
+  language server analyzes, with the number of contexts when the source has
+  several;
 - the **language-server state** item, which is still a placeholder. For a
   shader, the server's state, Retry assistance and Show Log are in the
   [Shader context](#shader-context) row.
 
 Items you can change in this milestone are clickable: the position opens **Go to
-Line**, the language opens a picker that sets the view's mode, and the line
-endings open an LF/CRLF choice. The encoding and indentation are shown for
+Line**, the language opens a picker that sets the view's mode, the context opens the
+[shader context](#shader-context) picker, and the line endings open an LF/CRLF
+choice. The encoding and indentation are shown for
 information.
 
 ## Scripts
@@ -403,9 +422,9 @@ draft and clears history, so Undo never reaches a different script's text.
 The language services above cover shaders. These are not available yet:
 
 - Luau scripts (M5) and C/C++ (M6) language servers;
-- Ludus project symbols in completion, the shader context picker in the status
-  bar, Live Preview, the target code view, color swatches and asset references
-  (the rest of M7; Used By is available);
+- Ludus project symbols in completion, Live Preview, the target code view,
+  color swatches and asset references (the rest of M7; Used By and the status
+  bar's shader context picker are available);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

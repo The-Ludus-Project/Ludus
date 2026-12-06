@@ -56,6 +56,13 @@ public:
     void RequestResourceApi();
     [[nodiscard]] QJsonArray GetResourceApi() const;
 
+    /// Analyze the source in context `identity` (one of the last accepted preparation's context
+    /// IDs), as the Shader context row and the status bar's picker do, then prepare it at once.
+    /// Cancels any preparation still running for the previous context, so its late result is
+    /// never published for the new one. An empty identity keeps the selection and prepares the
+    /// list. No document or file changes; GUI thread only.
+    void SelectContext(const QString& identity);
+
 Q_SIGNALS:
     void ResourceApiChanged();
     /// The status line's text changed; the host shows the line only while it says something.
@@ -65,11 +72,13 @@ Q_SIGNALS:
 
 private:
     void setStatus(const QString& message);
+    void publishContexts();
     void prepare();
     void accept(const RenderGraphJobResult& result);
     void publish();
     [[nodiscard]] QByteArray getIdentity() const;
     RenderGraphDocument& mDocument;
+    CodeEditor& mEditor;
     CodeDocumentController& mController;
     QTemporaryDir mTemporary;
     CodeAssistance mAssistance;

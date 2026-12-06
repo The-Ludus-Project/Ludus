@@ -6,8 +6,9 @@
 #include <QWidget>
 
 QT_BEGIN_NAMESPACE
-class QToolButton;
 class QLabel;
+class QMenu;
+class QToolButton;
 QT_END_NAMESPACE
 
 namespace ludus::editor
@@ -18,7 +19,8 @@ class CodeFileDocument;
 
 /// The code editor's status bar (architecture, "Status bar"). When a code view
 /// is active it shows the cursor position, the selection or cursor count, the
-/// indentation, the encoding, the line endings, the language mode and the tool
+/// indentation, the encoding, the line endings, the language mode, the shader
+/// context (for a shader whose provider offers one, code editor M7) and the tool
 /// (language-server) state. Items whose change M1 supports are clickable and
 /// emit a request the shell acts on; the rest are shown for information only.
 /// The widget mirrors one active tab at a time: it connects to that tab's editor
@@ -47,6 +49,12 @@ public:
     [[nodiscard]] QString GetLineEndingText() const;
     [[nodiscard]] QString GetLanguageText() const;
     [[nodiscard]] QString GetToolStateText() const;
+    /// The shader context item's text; empty while it is hidden.
+    [[nodiscard]] QString GetShaderContextText() const;
+    /// The shader context menu's entries for the active view, in menu order: one action per
+    /// context (checked when selected), or a single Prepare action before the provider has
+    /// listed any. Each action requests the change through the editor. The caller owns the menu.
+    void FillShaderContextMenu(QMenu& inoutMenu);
 
 Q_SIGNALS:
     /// The language item was clicked with a chosen language identifier (the
@@ -66,6 +74,8 @@ private:
     void showLanguageMenu();
     void showLineEndingMenu();
     void showGoToLine();
+    void updateShaderContext();
+    void showShaderContextMenu();
 
     CodeDocumentTab* mTabOrNull = nullptr;
     QToolButton* mPosition;
@@ -74,6 +84,7 @@ private:
     QToolButton* mEncoding;
     QToolButton* mLineEnding;
     QToolButton* mLanguage;
+    QToolButton* mShaderContext;
     QToolButton* mToolState;
 };
 } // namespace ludus::editor

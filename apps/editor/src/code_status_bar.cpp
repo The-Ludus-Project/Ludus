@@ -10,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QMenu>
+#include <QPointer>
 #include <QTextCursor>
 #include <QToolButton>
 
@@ -92,13 +93,15 @@ CodeStatusBar::CodeStatusBar(QWidget* parentOrNull)
       mEncoding(MakeItem(this, QStringLiteral("codeStatusEncoding"), QStringLiteral("Encoding"))),
       mLineEnding(MakeItem(this, QStringLiteral("codeStatusLineEnding"), QStringLiteral("Line endings"))),
       mLanguage(MakeItem(this, QStringLiteral("codeStatusLanguage"), QStringLiteral("Language mode"))),
+      mShaderContext(MakeItem(this, QStringLiteral("codeStatusShaderContext"), QStringLiteral("Shader context"))),
       mToolState(MakeItem(this, QStringLiteral("codeStatusToolState"), QStringLiteral("Language server state")))
 {
     setObjectName(QStringLiteral("codeStatusBar"));
     QHBoxLayout* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(ITEM_SPACING_PIXELS);
-    for (QToolButton* item : {mPosition, mSelection, mIndent, mEncoding, mLineEnding, mLanguage, mToolState})
+    for (QToolButton* item :
+         {mPosition, mSelection, mIndent, mEncoding, mLineEnding, mLanguage, mShaderContext, mToolState})
     {
         layout->addWidget(item);
     }
@@ -108,6 +111,8 @@ CodeStatusBar::CodeStatusBar(QWidget* parentOrNull)
     // Language and line endings are changeable in M1 through a small menu.
     connect(mLanguage, &QToolButton::clicked, this, &CodeStatusBar::showLanguageMenu);
     connect(mLineEnding, &QToolButton::clicked, this, &CodeStatusBar::showLineEndingMenu);
+    // The shader context picker (code editor M7): one shared source, several programs.
+    connect(mShaderContext, &QToolButton::clicked, this, &CodeStatusBar::showShaderContextMenu);
     // Encoding, indentation and server state take no click action.
     mEncoding->setEnabled(false);
     mIndent->setEnabled(false);
@@ -152,6 +157,7 @@ void CodeStatusBar::SetActiveTab(CodeDocumentTab* tabOrNull)
         // The multiple-cursor count (CE06) also refreshes the selection item.
         connect(editor, &CodeEditor::CursorCountChanged, this, &CodeStatusBar::updateSelection);
         connect(editor, &CodeEditor::LanguageServerStatusChanged, this, &CodeStatusBar::updateToolState);
+        connect(editor, &CodeEditor::ShaderContextStateChanged, this, &CodeStatusBar::updateShaderContext);
         // A lifetime guard: if the editor is destroyed under us, drop the tab so
         // a later Refresh does not touch a dangling pointer.
         connect(editor, &QObject::destroyed, this, [this]() {
@@ -174,7 +180,97 @@ void CodeStatusBar::Refresh()
     updatePosition();
     updateSelection();
     updateToolState();
+    updateShaderContext();
     updateFromHost();
+}
+
+void CodeStatusBar::updateShaderContext()
+{
+    const CodeEditor* editorOrNull = this->editorOrNull();
+    if (editorOrNull == nullptr || editorOrNull->GetShaderContextState().IsAvailable == false)
+    {
+        mShaderContext->setText(QString());
+        mShaderContext->setToolTip(QString());
+        mShaderContext->hide();
+        return;
+    }
+    const CodeShaderContextState& state = editorOrNull->GetShaderContextState();
+    const CodeShaderContext* selectedOrNull = nullptr;
+    for (const CodeShaderContext& context : state.Contexts)
+    {
+        if (context.Identity == state.Selected)
+        {
+            selectedOrNull = &context;
+        }
+    }
+    const QString choice =
+        state.Contexts.size() > 1 ? QStringLiteral(" (%1 contexts)").arg(state.Contexts.size()) : QString();
+    if (selectedOrNull != nullptr)
+    {
+        mShaderContext->setText(QStringLiteral("Context: %1%2").arg(selectedOrNull->Label, choice));
+        mShaderContext->setToolTip(
+            selectedOrNull->Detail +
+            (state.Message.isEmpty() == true ? QString() : QStringLiteral("\n\n") + state.Message) +
+            QStringLiteral("\n\nClick to choose the program this shader is analyzed for."));
+    }
+    else
+    {
+        mShaderContext->setText(QStringLiteral("Context: not prepared"));
+        mShaderContext->setToolTip(
+            (state.Message.isEmpty() == true ? QString() : state.Message + QStringLiteral("\n\n")) +
+            QStringLiteral("Click to prepare this shader's program contexts and choose one."));
+    }
+    mShaderContext->show();
+}
+
+void CodeStatusBar::FillShaderContextMenu(QMenu& inoutMenu)
+{
+    CodeEditor* editor = editorOrNull();
+    if (editor == nullptr || editor->GetShaderContextState().IsAvailable == false)
+    {
+        return;
+    }
+    const CodeShaderContextState& state = editor->GetShaderContextState();
+    const QPointer<CodeEditor> guarded(editor);
+    if (state.Contexts.isEmpty() == true)
+    {
+        QAction* prepare = inoutMenu.addAction(QStringLiteral("Prepare Shader Contexts"));
+        prepare->setObjectName(QStringLiteral("codeStatusShaderContextPrepare"));
+        connect(prepare, &QAction::triggered, this, [guarded]() {
+            if (guarded.isNull() == false)
+            {
+                static_cast<void>(guarded->RequestShaderContext({}));
+            }
+        });
+        return;
+    }
+    for (const CodeShaderContext& context : state.Contexts)
+    {
+        QAction* action = inoutMenu.addAction(context.Label);
+        action->setCheckable(true);
+        action->setChecked(context.Identity == state.Selected);
+        action->setToolTip(context.Detail);
+        action->setData(context.Identity);
+        const QString identity = context.Identity;
+        connect(action, &QAction::triggered, this, [guarded, identity]() {
+            if (guarded.isNull() == false)
+            {
+                static_cast<void>(guarded->RequestShaderContext(identity));
+            }
+        });
+    }
+}
+
+void CodeStatusBar::showShaderContextMenu()
+{
+    QMenu menu(this);
+    menu.setObjectName(QStringLiteral("codeStatusShaderContextMenu"));
+    menu.setToolTipsVisible(true);
+    FillShaderContextMenu(menu);
+    if (menu.isEmpty() == false)
+    {
+        menu.exec(mShaderContext->mapToGlobal(mShaderContext->rect().bottomLeft()));
+    }
 }
 
 void CodeStatusBar::updateToolState()
@@ -384,5 +480,10 @@ QString CodeStatusBar::GetLanguageText() const
 QString CodeStatusBar::GetToolStateText() const
 {
     return mToolState->text();
+}
+
+QString CodeStatusBar::GetShaderContextText() const
+{
+    return mShaderContext->isHidden() == true ? QString() : mShaderContext->text();
 }
 } // namespace ludus::editor

@@ -1290,3 +1290,33 @@ Preview need. The issue's interactive check (a project with two program
 contexts sharing a source, and a rename while a result is outstanding) is
 covered by the offscreen `[shader-usages]` tests; it still needs a recorded run
 in the editor.
+
+### M7 batch 2: the status-bar shader context picker (CE14, 2026-12-05)
+
+A shader source that several programs compile has one compiler context per
+program (the linked unit that `shader_context.py` prepares). The Shader
+context row above the source already chose among them. The status bar now offers
+the same choice, so the context a diagnostic or completion belongs to is
+visible beside the caret.
+
+- **Editor-level state, provider-owned choice.** `CodeEditor` carries a
+  `CodeShaderContextState` (available, the contexts with short label and
+  tooltip, the selected identity and the provider's message). `CodeStatusBar`
+  only reads it and calls `CodeEditor::RequestShaderContext`, which emits
+  `ShaderContextRequested`. The status bar never links render-graph code, and a
+  plain code tab has no state, so the item stays hidden.
+- **One selection path.** The row's combo box and the picker both call
+  `RenderGraphShaderAssistance::SelectContext`. The provider publishes its state
+  after every accepted preparation and status change. The bar's text changes
+  only when that publication arrives, never optimistically on click.
+- **Stale results.** Selecting a different context advances the request
+  sequence, cancels the running job and clears the analysis context before
+  preparing again. A preparation started for context A is then rejected by
+  request ID when it finishes, so it is never published as context B. An empty
+  identity (**Prepare Shader Contexts**) keeps the selection and only prepares,
+  as the first completion request would.
+
+Not in this batch: choosing the context from a Used By row, and remembering a
+choice per source across sessions. The issue's two-context experiment is covered
+offscreen: `[assistance]` switches from Color to Depth while the Color
+preparation runs. It still needs a recorded run in the editor.

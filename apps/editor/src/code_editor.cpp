@@ -859,6 +859,25 @@ void CodeEditor::SetLanguageServerStatus(const QString& text, const QString& det
     }
 }
 
+void CodeEditor::SetShaderContextState(const CodeShaderContextState& state)
+{
+    if (mShaderContextState != state)
+    {
+        mShaderContextState = state;
+        Q_EMIT ShaderContextStateChanged();
+    }
+}
+
+bool CodeEditor::RequestShaderContext(const QString& identity)
+{
+    if (mShaderContextState.IsAvailable == false)
+    {
+        return false;
+    }
+    Q_EMIT ShaderContextRequested(identity);
+    return true;
+}
+
 void CodeEditor::SetAssistanceAvailability(const CodeAssistanceAvailability& availability)
 {
     mAssistanceAvailability = availability;

@@ -351,7 +351,10 @@ into an SDK header.
 
 Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau references.
 
-- [ ] Add the shader context picker to the status bar.
+- [x] Add the shader context picker to the status bar. *(Batch 2: the status
+  bar's Context item lists and selects a source's program contexts through the
+  same provider path as the Shader context row; see the
+  [M7 batch 2 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-2-the-status-bar-shader-context-picker-ce14-2026-12-05).)*
 - [ ] Add Live Preview with the existing render-graph build. Keep the last
   drawable view until Ready; add pending, failure and success regression tests.
 - [ ] Add the target code view with two-way line mapping.
