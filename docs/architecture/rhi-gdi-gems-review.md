@@ -308,6 +308,25 @@ trials and hardware measurements remain open.
 | Sebastian Aaltonen, **HypeHype Mobile Rendering Architecture**, SIGGRAPH Advances in Real-Time Rendering, 2023. Slides “Mainstream Phones vs Xbox 360 (and Xbox One)”, “GPU-Driven Rendering on Mainstream Phones?” and “Our Solution: Minimal Platform Abstraction” discuss on-chip attachments, bandwidth and API scope. [Primary slides and notes](https://advances.realtimerendering.com/s2023/AaltonenHypeHypeAdvances2023.pdf) | R5 can merge compatible consecutive draws. The current merge predicate requires both depth stores to be `Store`. Its published Metal comparison measured CPU cost. | Trial a physical group that honors an authored final depth discard. Qualify it using pixel agreement, initialization and target-GPU bandwidth evidence. Framebuffer fetch and broad implicit store elision need their own contracts and evidence. [Design](rhi-gdi.md#attachment-lifetime-and-pass-groups) |
 | Nicolas Lopez and Michel Bouchard, **Anvil Rendering Architecture**, REAC 2025, Ubisoft. The “Frame Graph” sequence, including “GetInputOutput” and “Render”, covers the explicit schedule, resource lifetime and platform-specific schedules. [Primary slides and notes](https://enginearchitecture.org/downloads/REAC_2025_Anvil.pdf) | Ludus already separates declared uses from packet execution and has an authored order. Its current whole-object pool retires by completion. Anvil's automatic producer insertion and heap aliasing require additional scheduling and lifetime machinery. | Preserve the authored list as the control for R15 schedule experiments. Make queue ownership, waits and retirement part of the comparison. Automatic producer insertion and heap aliasing remain outside this trial. [Design](rhi-gdi.md#schedule-comparison-for-r15) |
 
+### Presentation queue depth and surface acquisition
+
+On 2026-12-06 this review read Timothy Lottes's two posts on Vulkan swapchains
+in full through their Internet Archive copies, including the timing diagrams.
+The comparison used Ludus `7ed7d6b53` on `develop`. The posts date from February
+2018: their mode recommendations describe what Vulkan drivers supported then,
+and their display observations are 2018 measurements, not current hardware
+evidence. The second post's "killing the acquire semaphore" design is
+labeled untested theory by its author.
+
+| Source and scope read | Observation in Ludus | Decision |
+| --- | --- | --- |
+| Timothy Lottes, **Optimized Swapchain in Vulkan**, 2018-02-02. Mode table, “Optimal 2-Deep FIFO/FIFO_RELAXED For V-Sync”, “3-Deep FIFO Swapchain Is Bad For Input Latency”, “3-Deep Commandchain With 2-Deep FIFO Swapchain Can Also Be Bad” and “Using the Acquire Fence is Fail”. [Archived post](https://web.archive.org/web/20180203060107/https://timothylottes.github.io/20180202.html) | Every backend presents with vertical sync, two frames in flight and two images where the surface allows it: Vulkan FIFO with `minImageCount` of at least 2, Direct3D 12 flip-discard with two buffers and sync interval 1, Metal `CAMetalLayer` with two drawables and WebGPU `Fifo`. Vulkan passes no acquire fence. Every backend acquires the image when it opens the frame, and the frame is one submission, so no work precedes acquisition. | **Covered:** the queue depths match the post's recommendation for fullscreen vertical sync; keep two images and two frames in flight as the desktop baseline. **Deferred:** split pre-acquire and post-acquire submissions behind a measurement of owner-thread acquisition wait in World Demo ([#2978](https://github.com/The-Ludus-Project/Ludus/issues/2978)). **Not adopted:** `FIFO_RELAXED` tears on a late frame instead of repeating one. Offer it only through an app-selected presentation policy when a game asks for tear-on-miss, and record its tearing and refresh behavior. |
+| Timothy Lottes, **Optimized Swapchain in Vulkan II**, 2018-02-03. “Summary on Theory of Latency Optimization”, “Value or Lack of Value from MAILBOX?” and “Killing off the Acquire Semaphore?”. [Archived post](https://web.archive.org/web/20180205004221/https://timothylottes.github.io/20180203.html) | The [game loop](frame-update.md) reads input when a frame starts, then simulates, extracts and renders. Ludus has no late-latched view constants and no frame-adaptive GPU work. The view matrices are fixed before the frame records. | **Not adopted:** `MAILBOX` as a default. The post argues it presents frames at variable delays and so judders. Late-latched view input and GPU work scaled to the time left before scanout need GPU-side culling without readback and a measured input-to-scanout path. Revisit them when the renderer adopts GPU-driven culling or a named app's latency budget requires it. Omitting the acquire semaphore remains unadopted theory. |
+
+The editor viewport is a windowed hosted surface. As the first post notes,
+window composition behaves like `MAILBOX` whatever mode the app requests, so
+editor presentation intervals are not evidence of a packaged app's latency.
+
 ### Portable backend abstraction
 
 On 2026-12-06, a talk on gfx-rs was compared with Ludus `0fd571bf4` on
