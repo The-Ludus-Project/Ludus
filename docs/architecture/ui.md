@@ -274,14 +274,28 @@ element. Labels of hidden or absent elements append nothing. Each label records
 the scale its glyphs were rasterized for, and a mismatch with the mapping is
 rejected rather than drawn at the wrong raster size.
 
+Each glyph is drawn over its whole filter footprint. The overlay samples the
+atlas bilinearly, so a glyph at a fractional pixel position has ink up to one
+texel outside its bitmap. `AppendUi` (and GraphicsText `AppendText`) therefore
+draws every nonempty glyph as `text::ExtendIntoGutter` returns it: one texel
+larger on each side, reaching into the cell's transparent gutter with matching
+UVs, scaled by the quad's own pixels per texel. The boundary pixels sample zero
+coverage, so a pixel centre lying exactly on a quad edge produces the same bytes
+whichever way a backend's rasterizer breaks the tie. Labels keep the tight
+quads that `PrepareText` returns; `LabelCache` compaction rewrites their UVs in
+place, so extending them before submission would mismatch rectangle and UVs.
+Glyph UVs must address a cell interior, which lies at least one texel inside the
+page; others are rejected. The measurements behind this choice are in
+[the U1 text adapter validation](ui-validation.md#fractional-atlas-filter-footprint).
+
 The renderer's `CanMergeOverlayStyles` is the one merge rule; both adapters
 count runs with it. `AppendUi` validates every label (including hidden ones),
 command and glyph, and the list's remaining vertex and run capacity, before
 appending anything, so failures change nothing. `UiTextReport` adds glyph,
 culled-glyph and text-run counts to the fill counters, plus the pixel centres the
-appended quads shade inside their scissors, which divided by the framebuffer area
-is the overdraw factor. Glyphs wholly outside their scissor are culled rather than
-uploaded. The browser build has all of this; only shaping is native.
+appended quads shade inside their scissors, including glyph gutters, which
+divided by the framebuffer area is the overdraw factor. Glyphs whose extended
+quad lies wholly outside their scissor are culled rather than uploaded. The browser build has all of this; only shaping is native.
 
 ### Label cache, atlas exhaustion and device loss
 

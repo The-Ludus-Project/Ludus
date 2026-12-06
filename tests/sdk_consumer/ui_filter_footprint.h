@@ -13,8 +13,8 @@ inline constexpr foundation::usize FILTER_PHASES = 5;
 struct FilterFootprintResult final
 {
     foundation::usize Mismatches = 0;
-    foundation::core::StaticArray<foundation::uint32, FILTER_PHASES> TightInkBytes;
-    foundation::core::StaticArray<foundation::uint32, FILTER_PHASES> ExtendedInkBytes;
+    /// Summed alpha bytes of the drawn impulse at each phase; the whole filtered ink is 255.
+    foundation::core::StaticArray<foundation::uint32, FILTER_PHASES> InkBytes;
 };
 
 [[nodiscard]] graphics::rhi::RasterStatus PrepareFilterFootprint(graphics::text::CoverageAtlas& inoutAtlas,

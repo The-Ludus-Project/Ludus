@@ -267,7 +267,9 @@ Compose after scene/history production; this baseline has no temporal history.
 [GraphicsText](../../modules/graphics/text/include/ludus/graphics/text/coverage_atlas.hpp)
 owns a 256-square CPU R8 shadow and at most 512 sized glyph-cache entries. Shelves
 reserve a transparent one-texel gutter before packing, with linear filtering and
-no mipmaps. Cells never move or evict until an explicit reset. `Publish` copies a
+no mipmaps. `AppendText` draws each glyph extended into that gutter
+(`ExtendIntoGutter`), so fractional positions keep the whole filter footprint.
+Cells never move or evict until an explicit reset. `Publish` copies a
 complete page into a new immutable sampled R8 texture. Vulkan retains staging and
 polls the upload fence; WebGPU validates asynchronously. Destroying the public
 page handle or resetting the CPU shadow cannot change an already prepared label.

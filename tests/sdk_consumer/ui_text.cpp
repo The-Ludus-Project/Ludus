@@ -19,6 +19,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/rhi/device.h>
@@ -823,22 +824,23 @@ struct Composite final
 }
 
 /// Bilinear sample of the R8 atlas shadow at a texel-space position, as the overlay sampler filters.
-/// Every cell has a transparent gutter, so the four taps stay inside the page.
+/// Taps past the page edge clamp to it; the first cell's gutter touches the edge.
 [[nodiscard]] float64 SampleAtlas(const uint8* coverage, float64 u, float64 v) noexcept
 {
     const float64 x = u - PIXEL_CENTER;
     const float64 y = v - PIXEL_CENTER;
-    const float64 left = static_cast<float64>(static_cast<int64>(x));
-    const float64 top = static_cast<float64>(static_cast<int64>(y));
+    const float64 left = math::Floor(x);
+    const float64 top = math::Floor(y);
     const float64 fractionX = x - left;
     const float64 fractionY = y - top;
-    const usize column = static_cast<usize>(left);
-    const usize row = static_cast<usize>(top);
-    const auto texel = [coverage](usize texelX, usize texelY) {
-        return static_cast<float64>(coverage[texelY * gt::CoverageAtlas::EXTENT + texelX]) / UNORM_MAX;
+    const auto texel = [coverage](float64 texelX, float64 texelY) {
+        constexpr float64 LAST_TEXEL = gt::CoverageAtlas::EXTENT - 1;
+        const usize column = static_cast<usize>(math::Clamp(texelX, 0.0, LAST_TEXEL));
+        const usize row = static_cast<usize>(math::Clamp(texelY, 0.0, LAST_TEXEL));
+        return static_cast<float64>(coverage[row * gt::CoverageAtlas::EXTENT + column]) / UNORM_MAX;
     };
-    const float64 upper = texel(column, row) * (1 - fractionX) + texel(column + 1, row) * fractionX;
-    const float64 lower = texel(column, row + 1) * (1 - fractionX) + texel(column + 1, row + 1) * fractionX;
+    const float64 upper = texel(left, top) * (1 - fractionX) + texel(left + 1, top) * fractionX;
+    const float64 lower = texel(left, top + 1) * (1 - fractionX) + texel(left + 1, top + 1) * fractionX;
     return upper * (1 - fractionY) + lower * fractionY;
 }
 
@@ -886,20 +888,26 @@ struct Composite final
                 const float64 top = baselineY + static_cast<float64>(glyph.Rectangle.Y);
                 const float64 right = baselineX + static_cast<float64>(glyph.Rectangle.Z);
                 const float64 bottom = baselineY + static_cast<float64>(glyph.Rectangle.W);
-                // The rasterizer covers pixel centres inside the half-open rectangle.
-                if (centreX < left || centreX >= right || centreY < top || centreY >= bottom)
+                if (right <= left || bottom <= top)
                 {
                     continue;
                 }
-                // Glyph rectangles span their cell one texel per pixel, so the UV interpolates
-                // linearly from the cell's top-left texel edge.
+                // The bitmap maps linearly onto its cell interior. Bilinear filtering spreads each
+                // texel over its neighbours, so the filtered glyph has ink up to one texel outside
+                // the bitmap rectangle; the transparent gutter around every cell keeps neighbouring
+                // cells out of that band. Pixel centres in the band sample the cell, others none.
                 const float64 extent = static_cast<float64>(gt::CoverageAtlas::EXTENT);
-                const float64 u =
-                    static_cast<float64>(glyph.Uv.X) * extent +
-                    (centreX - left) * (static_cast<float64>(glyph.Uv.Z - glyph.Uv.X) * extent) / (right - left);
-                const float64 v =
-                    static_cast<float64>(glyph.Uv.Y) * extent +
-                    (centreY - top) * (static_cast<float64>(glyph.Uv.W - glyph.Uv.Y) * extent) / (bottom - top);
+                const float64 texelsPerPixelX = static_cast<float64>(glyph.Uv.Z - glyph.Uv.X) * extent / (right - left);
+                const float64 texelsPerPixelY = static_cast<float64>(glyph.Uv.W - glyph.Uv.Y) * extent / (bottom - top);
+                const float64 u = static_cast<float64>(glyph.Uv.X) * extent + (centreX - left) * texelsPerPixelX;
+                const float64 v = static_cast<float64>(glyph.Uv.Y) * extent + (centreY - top) * texelsPerPixelY;
+                if (u < static_cast<float64>(glyph.Uv.X) * extent - 1 ||
+                    u >= static_cast<float64>(glyph.Uv.Z) * extent + 1 ||
+                    v < static_cast<float64>(glyph.Uv.Y) * extent - 1 ||
+                    v >= static_cast<float64>(glyph.Uv.W) * extent + 1)
+                {
+                    continue;
+                }
                 const float64 sampled = SampleAtlas(coverage, u, v);
                 composite.HasInk = composite.HasInk == true || sampled > 0;
                 composite.Blend(label.Color, sampled);
@@ -946,15 +954,11 @@ void ReportReadback(const TextCase& test, std::span<const uint8> pixels, uint64 
         fixture::CheckFilterFootprint({pixels.data(), pixels.size()}, test.Width, test.Height);
     for (usize index = 0; index < fixture::FILTER_PHASES; ++index)
     {
-        LUDUS_LOG_INFO(LOG_UI_TEXT,
-                       "Filter phase {}: tight ink {} / 255, extended ink {} / 255",
-                       index,
-                       result.TightInkBytes[index],
-                       result.ExtendedInkBytes[index]);
+        LUDUS_LOG_INFO(LOG_UI_TEXT, "Filter phase {}: ink {} / 255", index, result.InkBytes[index]);
     }
     LUDUS_LOG_INFO(LOG_UI_TEXT, "{}: {} pixel mismatches", test.Name, result.Mismatches);
     return result.Mismatches == 0 && gReport.Runs == 1 && gReport.TextRuns == 1 &&
-           gReport.GlyphQuads == fixture::FILTER_PHASES * 2 && gReport.CulledGlyphs == 0;
+           gReport.GlyphQuads == fixture::FILTER_PHASES && gReport.CulledGlyphs == 0;
 }
 
 [[nodiscard]] ui::WidgetId Press(float32 x, float32 y) noexcept
