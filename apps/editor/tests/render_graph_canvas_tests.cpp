@@ -10,8 +10,10 @@
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_pipeline.h"
+#include "internal/render_graph_preview_sources.h"
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_shader_target_window.h"
+#include "internal/render_graph_shader_usages.h"
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/renderer_workspace.h"
 #include "internal/theme_colour.h"
@@ -2237,6 +2239,45 @@ TEST_CASE("Used By opens the exact graph use of a shader and returns to the sour
     CHECK(window.GetResultCount() == 1);
     CHECK(window.GetUsages().Uses.first().Configuration == QStringLiteral("ColorAndDepth"));
     workspace.SetShaderUsagesWindow(nullptr);
+}
+
+TEST_CASE("The Render Preview's Shader sources open a program at its entry function",
+          "[editor][render-graph][code-navigation][preview-sources]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    const QString geometryFile = QStringLiteral("main_shaders/geometry.slang");
+    CodeEditorArea codeArea;
+    RendererWorkspace workspace({});
+    workspace.SetCodeEditorArea(codeArea);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+
+    // The Render Preview panel holds the list; without a presented frame it offers Build & Preview.
+    QWidget* panel = workspace.TakePreviewPanel(&workspace);
+    REQUIRE(panel != nullptr);
+    RenderGraphPreviewSources* sources = panel->findChild<RenderGraphPreviewSources*>();
+    REQUIRE(sources == &workspace.GetPreviewSources());
+    sources->Refresh();
+    CHECK(sources->GetState() == RenderGraphPreviewSourcesState::NoPreview);
+
+    // Opening a program's source lands on its entry function's declaration and edits nothing.
+    RenderGraphDocument& document = workspace.GetDocument();
+    const int32 line = FindRenderGraphEntryFunctionLine(document.GetDraft(geometryFile), QStringLiteral("VSMain"));
+    REQUIRE(line > 0);
+    bool hasEntryLine = false;
+    REQUIRE(workspace.OpenShaderEntry(geometryFile, QStringLiteral("VSMain"), hasEntryLine) == true);
+    CHECK(hasEntryLine == true);
+    CodeDocumentTab* tab = codeArea.GetActiveTabOrNull();
+    REQUIRE(tab != nullptr);
+    CHECK(tab->GetEditor().textCursor().blockNumber() + 1 == line);
+    CHECK(document.IsDirty() == false);
+    // A function the source does not declare opens its first line and says so.
+    REQUIRE(workspace.OpenShaderEntry(geometryFile, QStringLiteral("Absent"), hasEntryLine) == true);
+    CHECK(hasEntryLine == false);
+    CHECK(tab->GetEditor().textCursor().blockNumber() == 0);
+    // Only package shaders open.
+    CHECK(workspace.OpenShaderEntry(QStringLiteral("absent.slang"), QStringLiteral("VSMain"), hasEntryLine) == false);
 }
 
 TEST_CASE("Target Code links generated lines and shader source both ways and goes stale on edits",

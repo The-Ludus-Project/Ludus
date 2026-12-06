@@ -683,7 +683,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
       mPreviewPage(new QWidget(this)), mPreviewImage(new PreviewImage(mPreviewPage)),
       mPreviewStatus(new QLabel(mPreviewPage)),
       mPreviewButton(new QPushButton(QStringLiteral("&Preview Runtime"), mPreviewPage)),
-      mWorldFeatures(new QTableWidget(mPreviewPage)), mWorldFeatureDetail(new QLabel(mPreviewPage))
+      mWorldFeatures(new QTableWidget(mPreviewPage)), mWorldFeatureDetail(new QLabel(mPreviewPage)),
+      mPreviewSources(new RenderGraphPreviewSources(*this, *this, mPreviewPage))
 {
     setObjectName(QStringLiteral("rendererWorkspace"));
     // The rarely needed explicit copy of the engine default sits in the source tree's context
@@ -1062,7 +1063,13 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     previewLayout->addWidget(worldFeaturesHeading);
     previewLayout->addWidget(mWorldFeatures);
     previewLayout->addWidget(mWorldFeatureDetail);
+    // Shader sources (code editor M7): the programs the presented preview runs, linked to their sources.
+    previewLayout->addWidget(mPreviewSources);
     previewLayout->addStretch();
+    mPreviewSourcesRefresh.setSingleShot(true);
+    mPreviewSourcesRefresh.setInterval(0);
+    connect(&mPreviewSourcesRefresh, &QTimer::timeout, mPreviewSources, &RenderGraphPreviewSources::Refresh);
+    connect(this, &RendererWorkspace::DocumentChanged, this, &RendererWorkspace::schedulePreviewSourcesRefresh);
     refreshWorldFeatures();
     mPreviewPage->hide();
 
@@ -1540,6 +1547,11 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     LUDUS_REQUIRE(mPreviewOrNull->AdmitNamedUniforms({default_graph::VERTEX_INTERFACE_IDENTITY.GetData(),
                                                       default_graph::VERTEX_INTERFACE_IDENTITY.GetSize()}) == true);
     connect(mPreviewOrNull, &RenderGraphPreview::Changed, this, &RendererWorkspace::renderPreview);
+    connect(mPreviewOrNull, &RenderGraphPreview::Changed, this, &RendererWorkspace::schedulePreviewSourcesRefresh);
+    connect(mPreviewOrNull,
+            &RenderGraphPreview::FramePresented,
+            this,
+            &RendererWorkspace::schedulePreviewSourcesRefresh);
     mPreviewRecoveryOrNull = new ViewportRenderRecoveryNotice(*this, this);
     mPreviewRecoveryOrNull->setObjectName(QStringLiteral("renderGraphPreviewRecovery"));
     layout->insertWidget(layout->indexOf(mStatusRow), mPreviewRecoveryOrNull);
@@ -6332,6 +6344,30 @@ QWidget* RendererWorkspace::TakeInspectorPanel(QWidget* newParent)
     // Undo the standalone hide, so the host's layout or stack shows the panel.
     mInspectorPanel->show();
     return mInspectorPanel;
+}
+
+RenderGraphPreviewIdentity RendererWorkspace::GetPresentedPreview() const
+{
+    RenderGraphPreviewIdentity preview;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    // The active provenance describes the presented frame only once that generation has presented.
+    if (mPreviewOrNull != nullptr && mPreviewOrNull->GetPresentedGeneration() != 0 &&
+        mPreviewOrNull->HasPresentedCatalogue() == true)
+    {
+        const RenderGraphPreviewSource& source = mPreviewOrNull->GetActiveSource();
+        preview.Generation = mPreviewOrNull->GetPresentedGeneration();
+        preview.InputIdentity = source.InputIdentity;
+        preview.RootFile = source.RootFile;
+        preview.Configuration = source.Configuration;
+        preview.SourceRevision = source.SourceRevision;
+    }
+#endif
+    return preview;
+}
+
+void RendererWorkspace::schedulePreviewSourcesRefresh()
+{
+    mPreviewSourcesRefresh.start();
 }
 
 QWidget* RendererWorkspace::TakePreviewPanel(QWidget* newParent)

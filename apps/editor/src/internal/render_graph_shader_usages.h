@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <QByteArray>
 #include <QList>
 #include <QString>
 
@@ -85,4 +86,69 @@ struct RenderGraphShaderUsages final
 /// A one-line description of `use` for lists and the accessibility name, such as
 /// `Default / tint · ShadeA (fragment, MainA)`.
 [[nodiscard]] QString DescribeRenderGraphShaderUse(const RenderGraphShaderUse& use);
+
+/// One program the presented preview runs (code editor M7, "Find the shader program from its preview
+/// context"): a shader slot or Raster stage of a node in the previewed configuration, or of a
+/// Subgraph instance it imports, with the program that slot compiles today. Values are copied from
+/// the draft package.
+struct RenderGraphPreviewProgram final
+{
+    /// The graph instance: node IDs from the previewed configuration through each Subgraph node to
+    /// Use.Node, joined by " / " (`lighting / shade`).
+    QString Instance;
+    /// The owning node and program. Use.Graph and Use.Configuration name the file and configuration
+    /// that author the node, a Subgraph library for a nested node. Kind is PipelineShader for an
+    /// authored program, PipelineOption when an option selects another (Variant names it), or
+    /// RasterTechnique; IsSelected is always true.
+    RenderGraphShaderUse Use;
+
+    [[nodiscard]] bool operator==(const RenderGraphPreviewProgram& other) const = default;
+};
+
+/// The package programs one previewed configuration runs, in authored node order with Subgraph
+/// instances expanded in place.
+struct RenderGraphPreviewPrograms final
+{
+    QString PackageRoot;   ///< The document's package root when the query ran.
+    QString RootFile;      ///< The previewed root graph, package-relative.
+    QString Configuration; ///< The previewed configuration ID in RootFile.
+    /// The draft revision the programs describe. Activation compares the programs again rather than
+    /// the revision, so an unrelated edit does not stale a result.
+    foundation::uint64 Revision = 0;
+    QList<RenderGraphPreviewProgram> Programs;
+    /// Slots and Raster stages whose program no package manifest registers, such as the engine's
+    /// default Raster techniques: they run, but have no package source to open.
+    foundation::int32 EngineProgramCount = 0;
+    /// Why the list may be incomplete (unreadable graphs or manifests, a missing configuration, a
+    /// Subgraph cycle), or empty.
+    QString Message;
+};
+
+/// List the program every shader slot and Raster stage of `configuration` in `rootFile` compiles in
+/// `document`'s draft, following Subgraph nodes into the configurations they import (bounded, and
+/// cycle-safe). A slot's program is its option override, else the option's default, else the
+/// authored program, as the build applies them. Reads only the draft; never touches disk or runs
+/// tools. GUI thread, like the document.
+/// @note Nodes the compiler later prunes as unconnected are listed too; the list describes the
+/// configuration, not the compiled plan.
+[[nodiscard]] RenderGraphPreviewPrograms FindRenderGraphPreviewPrograms(const RenderGraphDocument& document,
+                                                                        const QString& rootFile,
+                                                                        const QString& configuration);
+
+/// Whether `program`, taken from `programs`, still describes the same node, slot and program in
+/// `document`'s current draft of the same package, so a stale row never opens a different program.
+[[nodiscard]] bool IsRenderGraphPreviewProgramCurrent(const RenderGraphDocument& document,
+                                                      const RenderGraphPreviewPrograms& programs,
+                                                      const RenderGraphPreviewProgram& program);
+
+/// A one-line description of `program` for lists and the accessibility name, such as
+/// `variant · slot color · variant Look = ShadeB · ShadeB (fragment, MainB) · shared.slang`.
+[[nodiscard]] QString DescribeRenderGraphPreviewProgram(const RenderGraphPreviewProgram& program);
+
+/// The one-based line that declares entry function `function` in shader text `source`: the first
+/// line where the name follows a return type and opens a parameter list, preferring a definition
+/// to a prototype ending in `;`. Line comments are ignored; a return type on the previous line is
+/// not recognized.
+/// @return 0 when no such line exists.
+[[nodiscard]] foundation::int32 FindRenderGraphEntryFunctionLine(const QByteArray& source, const QString& function);
 } // namespace ludus::editor

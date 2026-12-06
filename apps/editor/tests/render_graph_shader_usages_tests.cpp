@@ -248,3 +248,142 @@ TEST_CASE("A Used By result goes stale when its node names another program or di
     foreign.PackageRoot = QStringLiteral("/elsewhere");
     CHECK(IsRenderGraphShaderUseCurrent(document, foreign, child) == false);
 }
+
+TEST_CASE("A preview lists the program each slot of its configuration runs, through Subgraph instances",
+          "[editor][render-graph][shader-usages][preview-sources]")
+{
+    QTemporaryDir directory;
+    MakePackage(directory);
+    RenderGraphDocument document;
+    REQUIRE(document.Load(directory.path(), GetRootGraph()) == RenderGraphDocumentStatus::Ok);
+
+    const RenderGraphPreviewPrograms programs =
+        FindRenderGraphPreviewPrograms(document, GetRootGraph(), QStringLiteral("Default"));
+    CHECK(programs.PackageRoot == document.GetPackageRoot());
+    CHECK(programs.RootFile == GetRootGraph());
+    CHECK(programs.Configuration == QStringLiteral("Default"));
+    CHECK(programs.Message.isEmpty() == true);
+    CHECK(programs.EngineProgramCount == 0);
+    REQUIRE(programs.Programs.size() == 5);
+
+    // The authored program, without an option.
+    const RenderGraphPreviewProgram& tint = programs.Programs.at(0);
+    CHECK(tint.Instance == QStringLiteral("tint"));
+    CHECK(tint.Use.Kind == RenderGraphShaderUseKind::PipelineShader);
+    CHECK(tint.Use.Program == QStringLiteral("ShadeA"));
+    CHECK(tint.Use.Function == QStringLiteral("MainA"));
+    CHECK(tint.Use.Source == GetShared());
+    // The override selects ShadeB: only the variant that runs is listed, from the same source.
+    const RenderGraphPreviewProgram& variant = programs.Programs.at(1);
+    CHECK(variant.Instance == QStringLiteral("variant"));
+    CHECK(variant.Use.Kind == RenderGraphShaderUseKind::PipelineOption);
+    CHECK(variant.Use.Variant == QStringLiteral("Look = ShadeB"));
+    CHECK(variant.Use.Program == QStringLiteral("ShadeB"));
+    CHECK(variant.Use.Function == QStringLiteral("MainB"));
+    CHECK(variant.Use.Source == GetShared());
+    CHECK(variant.Use.IsSelected == true);
+    // Raster stages, in technique stage order.
+    CHECK(programs.Programs.at(2).Use.Kind == RenderGraphShaderUseKind::RasterTechnique);
+    CHECK(programs.Programs.at(2).Use.Program == QStringLiteral("Geometry"));
+    CHECK(programs.Programs.at(2).Use.Source == QStringLiteral("geometry.slang"));
+    CHECK(programs.Programs.at(3).Use.Slot == QStringLiteral("fragment"));
+    CHECK(programs.Programs.at(3).Use.Program == QStringLiteral("ShadeA"));
+    // The Subgraph instance names its path from the root; the node belongs to the library.
+    const RenderGraphPreviewProgram& nested = programs.Programs.at(4);
+    CHECK(nested.Instance == QStringLiteral("child / pass"));
+    CHECK(nested.Use.Graph == GetChildGraph());
+    CHECK(nested.Use.Configuration == QStringLiteral("Child"));
+    CHECK(nested.Use.Node == QStringLiteral("pass"));
+    CHECK(nested.Use.Program == QStringLiteral("ShadeB"));
+    CHECK(DescribeRenderGraphPreviewProgram(variant) ==
+          QStringLiteral("variant · slot color · variant Look = ShadeB · ShadeB (fragment, MainB) · shared.slang"));
+    CHECK(DescribeRenderGraphPreviewProgram(programs.Programs.at(2)) ==
+          QStringLiteral("draw · technique DefaultStaticOpaque.ColorAndDepth · Geometry (vertex, VertexMain) · "
+                         "geometry.slang"));
+    for (const RenderGraphPreviewProgram& program : programs.Programs)
+    {
+        CHECK(IsRenderGraphPreviewProgramCurrent(document, programs, program) == true);
+    }
+
+    const RenderGraphPreviewPrograms missing =
+        FindRenderGraphPreviewPrograms(document, GetRootGraph(), QStringLiteral("Absent"));
+    CHECK(missing.Programs.isEmpty() == true);
+    CHECK(missing.Message ==
+          QStringLiteral("main.lurender.json has no configuration Absent; its programs are not listed."));
+}
+
+TEST_CASE("A preview program row goes stale when its node selects another variant",
+          "[editor][render-graph][shader-usages][preview-sources]")
+{
+    QTemporaryDir directory;
+    MakePackage(directory);
+    RenderGraphDocument document;
+    REQUIRE(document.Load(directory.path(), GetRootGraph()) == RenderGraphDocumentStatus::Ok);
+    const RenderGraphPreviewPrograms programs =
+        FindRenderGraphPreviewPrograms(document, GetRootGraph(), QStringLiteral("Default"));
+    REQUIRE(programs.Programs.size() == 5);
+    const RenderGraphPreviewProgram tint = programs.Programs.at(0);
+    const RenderGraphPreviewProgram nested = programs.Programs.at(4);
+
+    // An unrelated edit keeps every row current.
+    const QByteArray lone = document.GetDraft(QStringLiteral("lone.slang"));
+    REQUIRE(document.SetText(QStringLiteral("lone.slang"), lone + "// edit\n") == RenderGraphDocumentStatus::Ok);
+    CHECK(IsRenderGraphPreviewProgramCurrent(document, programs, tint) == true);
+
+    // Both programs share shared.slang: the old ShadeA row must not open the node that now runs ShadeB.
+    REQUIRE(document.SetText(GetRootGraph(), MakeRootGraph(QByteArrayLiteral("ShadeB"))) ==
+            RenderGraphDocumentStatus::Ok);
+    CHECK(IsRenderGraphPreviewProgramCurrent(document, programs, tint) == false);
+    CHECK(IsRenderGraphPreviewProgramCurrent(document, programs, nested) == true);
+
+    RenderGraphPreviewPrograms foreign = programs;
+    foreign.PackageRoot = QStringLiteral("/elsewhere");
+    CHECK(IsRenderGraphPreviewProgramCurrent(document, foreign, nested) == false);
+}
+
+TEST_CASE("A preview walk reports Subgraph cycles and engine programs instead of listing them",
+          "[editor][render-graph][shader-usages][preview-sources]")
+{
+    QTemporaryDir directory;
+    MakePackage(directory);
+    RenderGraphDocument document;
+    REQUIRE(document.Load(directory.path(), GetRootGraph()) == RenderGraphDocumentStatus::Ok);
+    // The child imports itself, and a Raster node uses a technique no package manifest registers.
+    REQUIRE(document.SetText(GetChildGraph(), R"json({"version":1,"configurations":[
+      {"id":"Child","nodes":[
+        {"id":"again","kind":"Subgraph","asset":"nested/child.lurender.json","configuration":"Child"},
+        {"id":"masked","kind":"Raster","material":"DefaultMasked","mode":"DepthOnly"},
+        {"id":"pass","kind":"GraphicsPipeline","shaders":[{"id":"main","stage":"fragment","program":"EngineOnly"}]}]}
+    ]})json") == RenderGraphDocumentStatus::Ok);
+
+    const RenderGraphPreviewPrograms programs =
+        FindRenderGraphPreviewPrograms(document, GetRootGraph(), QStringLiteral("Default"));
+    REQUIRE(programs.Programs.size() == 4);
+    // The engine technique and the unregistered program run without a package source.
+    CHECK(programs.EngineProgramCount == 2);
+    CHECK(programs.Message == QStringLiteral("nested/child.lurender.json#Child imports itself through Subgraph "
+                                             "nodes; the repeated instance is not listed."));
+}
+
+TEST_CASE("The entry function line is the declaration, not a call or a prototype",
+          "[editor][render-graph][shader-usages][preview-sources]")
+{
+    const QByteArray source = QByteArrayLiteral("// MainA() is the entry\n"
+                                                "float4 MainA();\n"
+                                                "float3 Helper() { return MainA().rgb; }\n"
+                                                "[shader(\"fragment\")]\n"
+                                                "float4 MainA(float4 position : SV_Position) : SV_Target\n"
+                                                "{\n"
+                                                "    return float4(1, 0, 0, 1);\n"
+                                                "}\n"
+                                                "[shader(\"fragment\")] float4 MainB(float4 p : SV_Position)\n");
+    CHECK(FindRenderGraphEntryFunctionLine(source, QStringLiteral("MainA")) == 5);
+    CHECK(FindRenderGraphEntryFunctionLine(source, QStringLiteral("MainB")) == 9);
+    // Only a call: no declaration.
+    CHECK(FindRenderGraphEntryFunctionLine(QByteArrayLiteral("x = Main(1);\nreturn Main(2);\n"),
+                                           QStringLiteral("Main")) == 0);
+    // A prototype alone is better than nothing.
+    CHECK(FindRenderGraphEntryFunctionLine(QByteArrayLiteral("\nfloat4 MainA();\n"), QStringLiteral("MainA")) == 2);
+    CHECK(FindRenderGraphEntryFunctionLine(source, QString()) == 0);
+    CHECK(FindRenderGraphEntryFunctionLine(source, QStringLiteral("Absent")) == 0);
+}

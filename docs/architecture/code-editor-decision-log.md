@@ -1450,3 +1450,43 @@ Not in this batch: a color annotation for shader parameters, color contexts
 that span lines or come from function parameters, and swatches in Luau or
 JSON. The recorded Metal run of a scrub with Live Preview remains, with the
 batch 2 and 3 runs.
+
+### M7 batch 6: Shader sources of the preview (CE14, 2026-12-06)
+
+The #1266 fixture "Find the shader program from its preview context" asks for a
+read-only link from the accepted preview to the owning entry point and graph
+instance, which rejects a late result and either opens the recorded revision
+of a stale preview or makes the mapping unavailable. This batch adds a Shader
+sources list to the Render Preview panel.
+
+- **The preview names its configuration, not its programs.** The accepted
+  generation records its root graph, configuration, the build input digest and
+  the draft revision (`RenderGraphPreviewSource`), but not the programs it ran.
+  `FindRenderGraphPreviewPrograms` derives them from the draft: every shader
+  slot's effective program (override, else option default, else authored) and
+  each Raster technique stage, through Subgraph instances. This equals what the
+  build compiled only while the draft's digest equals the recorded one, so the
+  list links rows only then. Used By and the preview walk now share one manifest
+  catalog and one slot resolution, so both name the same program for a slot.
+- **Unavailable, not the recorded revision, when stale.** Opening the recorded
+  revision would need a snapshot of every source at build time; the document
+  keeps only the saved and draft bytes. A stale or unverified preview therefore
+  links nothing and offers **Build & Preview**, the repair that makes the
+  links current.
+- **Identity before every open.** A row opens only if the presented generation
+  and its inputs equal those the list was made from, the draft's digest still
+  matches, and the row still names the same node and program. A generation that
+  presents after a context switch therefore refreshes the list instead of
+  opening the old row as the new context.
+- **Entry function by declaration.** `FindRenderGraphEntryFunctionLine` finds
+  the line where the function name follows a return type and opens a parameter
+  list, preferring a definition to a prototype, and ignores calls and line
+  comments. A return type on the previous line is not recognized; the source
+  then opens at its first line and the list says so.
+- **Instance paths, library nodes.** A nested row names its instance path from
+  the previewed configuration, and Show Node selects the node in the Subgraph
+  library that authors it, as diagnostics and Used By do.
+
+Not in this batch: pruned-node marking from the execution plan, picking a
+program by clicking a pixel of the preview, and the recorded run of an author
+finding the source from the preview.

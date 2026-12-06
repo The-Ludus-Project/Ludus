@@ -780,6 +780,11 @@ These features are what VS Code cannot offer:
   workspace.
 - **Usages across editors.** "Used by" on a shader or script lists the render
   graphs, worlds and behaviors that reference it, and opens them.
+- **From the preview to the source.** The Render Preview's Shader sources list
+  starts from the presented frame: the programs its configuration runs, with
+  graph instance, variant and entry function, each opening its source or node.
+  Links exist only while the preview's recorded inputs match the draft. See the
+  [M7 batch 6 decision-log entry](code-editor-decision-log.md#m7-batch-6-shader-sources-of-the-preview-ce14-2026-12-06).
 - **Script loop.** Save, reload (S5's explicit reload) and the debugger are all
   available from the editor toolbar and the status bar, so an author never
   leaves the text.
