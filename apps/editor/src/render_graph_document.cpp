@@ -663,6 +663,50 @@ bool AddNodeConnectedEdit(QJsonObject& inoutConfiguration, const QStringList& ar
            PlaceAndConnectEdit(inoutConfiguration, arguments.mid(1)) == true;
 }
 
+/// AddPipelineInputConnectedEdit's arguments: the pipeline node, the new Read Input's name and type, and the source.
+constexpr qsizetype PIPELINE_INPUT_ARGUMENT_COUNT = 4;
+
+// Arguments are a pipeline node, a new Read Input's name and type, then the source to connect to it.
+bool AddPipelineInputConnectedEdit(QJsonObject& inoutConfiguration, const QStringList& arguments)
+{
+    if (arguments.size() != PIPELINE_INPUT_ARGUMENT_COUNT)
+    {
+        return false;
+    }
+    const QString& identity = arguments.first();
+    const QString& port = arguments.at(1);
+    const QString& type = arguments.at(2);
+    const QString& source = arguments.last();
+    QJsonArray nodes = inoutConfiguration.value(QStringLiteral("nodes")).toArray();
+    const qsizetype index = FindNode(nodes, identity);
+    if (index < 0)
+    {
+        return false;
+    }
+    QJsonObject node = nodes.at(index).toObject();
+    QJsonArray inputs = node.value(QStringLiteral("inputs")).toArray();
+    if (IsPipelineNode(node.value(QStringLiteral("kind")).toString()) == false || inputs.size() >= MAX_PIPELINE_PORTS)
+    {
+        return false;
+    }
+    for (const QString& direction : {QStringLiteral("inputs"), QStringLiteral("outputs")})
+    {
+        for (const QJsonValueConstRef existing : node.value(direction).toArray())
+        {
+            if (existing.toObject().value(QStringLiteral("id")).toString() == port)
+            {
+                return false;
+            }
+        }
+    }
+    inputs.append(
+        QJsonObject{{QStringLiteral("id"), port}, {QStringLiteral("type"), type}, {QStringLiteral("required"), true}});
+    node.insert(QStringLiteral("inputs"), inputs);
+    nodes.replace(index, node);
+    inoutConfiguration.insert(QStringLiteral("nodes"), nodes);
+    return ConnectEdit(inoutConfiguration, {source, identity + QLatin1Char('.') + port});
+}
+
 // Arguments are the algorithm, then PlaceAndConnectEdit's arguments starting with the identity.
 bool AddUpscalePresetConnectedEdit(QJsonObject& inoutConfiguration, const QStringList& arguments)
 {
@@ -1072,7 +1116,8 @@ RenderGraphDocumentStatus RenderGraphDocument::editConfiguration(const QString& 
     RenderGraphSnapshot candidate = mDraft;
     candidate.Files.insert(file, EncodeCanonicalJson(graph));
     if (edit == &ConnectEdit || edit == &ReplaceConnectionEdit || edit == &ExpandSceneBundleEdit ||
-        edit == &AddNodeConnectedEdit || edit == &AddUpscalePresetConnectedEdit)
+        edit == &AddNodeConnectedEdit || edit == &AddUpscalePresetConnectedEdit ||
+        edit == &AddPipelineInputConnectedEdit)
     {
         const RenderGraphDocumentStatus status = PrepareConnectedSceneShaders(candidate, mRootGraph, mPackageRoot);
         if (status != RenderGraphDocumentStatus::Ok)
@@ -1608,6 +1653,135 @@ RenderGraphDocumentStatus RenderGraphDocument::ReplaceConnection(const QString& 
 {
     mLastMove.clear();
     return editConfiguration(file, configuration, {from, to}, &ReplaceConnectionEdit, false, "Replace Connection");
+}
+
+// File, configuration, endpoints, port and type are distinct named identities.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+RenderGraphDocumentStatus RenderGraphDocument::ConnectToNewInput(const QString& file,
+                                                                 const QString& configuration,
+                                                                 const QString& from,
+                                                                 const QString& node,
+                                                                 const QString& port,
+                                                                 const QString& type,
+                                                                 QString& outError)
+{
+    outError.clear();
+    QJsonObject graph;
+    if (GetGraph(file, graph) == false)
+    {
+        outError = QStringLiteral("The graph source is unavailable or malformed. Fix its Source first.");
+        return RenderGraphDocumentStatus::Malformed;
+    }
+    const QJsonArray configurations = graph.value(QStringLiteral("configurations")).toArray();
+    const qsizetype index = FindConfiguration(configurations, configuration);
+    if (index < 0)
+    {
+        outError = QStringLiteral("The configuration no longer exists.");
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
+    const QJsonObject record = configurations.at(index).toObject();
+    const QString to = node + QLatin1Char('.') + port;
+    RenderGraphSnapshot candidate;
+    QStringList repairs;
+    if (node == QStringLiteral("#outputs"))
+    {
+        QJsonArray outputs = record.value(QStringLiteral("outputs")).toArray();
+        outputs.append(QJsonObject{{QStringLiteral("id"), port},
+                                   {QStringLiteral("type"), type},
+                                   {QStringLiteral("source"), from},
+                                   {QStringLiteral("required"), false}});
+        const RenderGraphDocumentStatus status =
+            prepareConfigurationInterface(file,
+                                          configuration,
+                                          record.value(QStringLiteral("inputs")).toArray(),
+                                          outputs,
+                                          {},
+                                          {},
+                                          candidate,
+                                          repairs,
+                                          outError);
+        if (status != RenderGraphDocumentStatus::Ok)
+        {
+            return status;
+        }
+        mLastMove.clear();
+        return commit(candidate, "Add Configuration Output", false);
+    }
+    const QJsonArray nodes = record.value(QStringLiteral("nodes")).toArray();
+    const qsizetype nodeIndex = FindNode(nodes, node);
+    const QJsonObject target = nodeIndex >= 0 ? nodes.at(nodeIndex).toObject() : QJsonObject{};
+    const QString kind = target.value(QStringLiteral("kind")).toString();
+    if (IsPipelineNode(kind) == true)
+    {
+        mLastMove.clear();
+        const RenderGraphDocumentStatus status = editConfiguration(file,
+                                                                   configuration,
+                                                                   {node, port, type, from},
+                                                                   &AddPipelineInputConnectedEdit,
+                                                                   false,
+                                                                   "Connect to New Input");
+        if (status == RenderGraphDocumentStatus::InvalidEdit)
+        {
+            outError =
+                QStringLiteral("%1 already has a port named %2, or no room for another Read Input.").arg(node, port);
+        }
+        return status;
+    }
+    if (kind != QStringLiteral("Subgraph"))
+    {
+        outError = QStringLiteral("%1 has fixed inputs; only pipeline and Subgraph nodes take a new input.").arg(node);
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
+    // The input is declared by the referenced configuration; its interface edit and the caller's new edge are
+    // one candidate, so a single Undo removes both.
+    const QString asset = target.value(QStringLiteral("asset")).toString();
+    const QString child = target.value(QStringLiteral("configuration")).toString();
+    QJsonObject childGraph;
+    const QJsonArray childConfigurations = GetGraph(asset, childGraph) == true
+                                               ? childGraph.value(QStringLiteral("configurations")).toArray()
+                                               : QJsonArray{};
+    const qsizetype childIndex = FindConfiguration(childConfigurations, child);
+    if (childIndex < 0)
+    {
+        outError = QStringLiteral("%1 references %2#%3, which is not in the package.").arg(node, asset, child);
+        return RenderGraphDocumentStatus::NotFound;
+    }
+    const QJsonObject childRecord = childConfigurations.at(childIndex).toObject();
+    QJsonArray inputs = childRecord.value(QStringLiteral("inputs")).toArray();
+    inputs.append(QJsonObject{{QStringLiteral("id"), port}, {QStringLiteral("type"), type}});
+    RenderGraphDocumentStatus status =
+        prepareConfigurationInterface(asset,
+                                      child,
+                                      inputs,
+                                      childRecord.value(QStringLiteral("outputs")).toArray(),
+                                      {},
+                                      {},
+                                      candidate,
+                                      repairs,
+                                      outError);
+    if (status != RenderGraphDocumentStatus::Ok)
+    {
+        return status;
+    }
+    QJsonObject callerGraph = QJsonDocument::fromJson(candidate.Files.value(file)).object();
+    QJsonArray callerConfigurations = callerGraph.value(QStringLiteral("configurations")).toArray();
+    const qsizetype callerIndex = FindConfiguration(callerConfigurations, configuration);
+    QJsonObject caller = callerIndex >= 0 ? callerConfigurations.at(callerIndex).toObject() : QJsonObject{};
+    if (callerIndex < 0 || ConnectEdit(caller, {from, to}) == false)
+    {
+        outError = QStringLiteral("Cannot connect %1 to %2.").arg(from, to);
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
+    callerConfigurations.replace(callerIndex, caller);
+    callerGraph.insert(QStringLiteral("configurations"), callerConfigurations);
+    candidate.Files.insert(file, EncodeCanonicalJson(callerGraph));
+    status = PrepareConnectedSceneShaders(candidate, mRootGraph, mPackageRoot, &outError);
+    if (status != RenderGraphDocumentStatus::Ok)
+    {
+        return status;
+    }
+    mLastMove.clear();
+    return commit(candidate, "Connect to New Input", false);
 }
 
 RenderGraphDocumentStatus RenderGraphDocument::Disconnect(const QString& file,

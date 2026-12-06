@@ -10517,8 +10517,9 @@ target for it. Snippets are not offered while the filter is on: they apply throu
 **Apply Configuration Template** as a separate edit, so the wire could not be part of
 the same undo step. **Show all**, or Backspace in an empty search, clears the filter.
 After that, a chosen node or graph is added at the same spot without a connection. Esc closes
-the palette and leaves the draft unchanged. Releasing on a node body does nothing, and
-releasing on a port connects or rejects as usual.
+the palette and leaves the draft unchanged. Releasing on a port connects or rejects as
+usual. Releasing on a node body is described in
+[Drop a wire on a node](#drop-a-wire-on-a-node).
 
 | Gesture | Draft operation |
 | --- | --- |
@@ -10527,7 +10528,9 @@ releasing on a port connects or rejects as usual.
 | Drag from an output port to empty canvas, or click an output port | Opens port-filtered Quick Add; choosing a node is one `AddNode` edit with its layout position and connection |
 | Select a link and press Delete, or right-click a wire/port and choose Disconnect | `Disconnect` |
 | Drag an output onto an occupied input | Replace its source as one undoable edit; invalid links preserve the existing source. |
+| Drag an output onto a node body, away from its ports | Connect its first free compatible input; otherwise add a matching input and connect it in one undo step ([details](#drop-a-wire-on-a-node)) |
 | Right-click a port → Connect from / Connect to | Choose a compatible endpoint, replacing an occupied input in one undo step. |
+| Right-click an output → Connect to New Input | Add a matching input to a listed node, or a configuration output, and connect it in one undo step |
 | Right-click a node → Edit Node... | Edit the same authored fields, pipeline controls and layout coordinates as Properties, without opening that panel. |
 | Right-click Accumulate, Denoise or ToneMap → Disable Node | Toggle its `enabled` field as one undoable edit; the compiler [forwards its input](#disable-a-node) |
 | Select a node and press Delete | `RemoveNode` (also drops its links and layout position) |
@@ -10573,6 +10576,49 @@ show the value type. Nodes without a `layout` position are arranged by
 dependency order for display only; nothing is written until you move them.
 Configuration output links can be selected and deleted, just like pass connections.
 They edit the configuration output's source rather than adding an ordinary edge.
+
+#### Drop a wire on a node
+
+Drag a wire onto a node's body, away from its ports. You don't have to hit the
+port exactly, and you don't have to add an input before connecting to it. The
+target appears as soon as the wire enters the card; there is no hover delay.
+
+- If one of the node's shown inputs is free and accepts the wire, that port is
+  ringed and the hint says **Connect to** it. Dropping connects that input.
+- Otherwise, if the node can take a new input, the card shows a dashed row
+  such as `+ texture : ColorTexture` below its last input, and the wire ends
+  there. Dropping adds that input and connects it in one undo step. One Undo
+  removes both. The status line names the new port.
+- Otherwise, the hint gives the reason in red and dropping changes nothing.
+
+The new port takes the name of the output the wire starts at, numbered when the
+node already uses that name, and the output's type. What it adds depends on the
+target:
+
+| Target | Added port |
+| --- | --- |
+| ComputePipeline, GraphicsPipeline or RayTracingPipeline | A required **Read Input**. Connected shaders read it through the generated `Resources` parameter ([example](#read-a-color-texture-from-an-earlier-pass)). |
+| Subgraph | An input on the referenced configuration's interface, connected in this caller. |
+| The configuration's **outputs** box | An optional configuration output whose source is the wire's output. |
+
+These targets refuse a new input, and the hint says what to do instead:
+
+- **Fixed inputs.** Scene, Camera, Target, Export, Accumulate, ToneMap and
+  other built-in kinds have fixed ports. Drop on one of their input ports.
+- **SharedProgram.** Another pipeline node runs the same shader program, and a
+  shared shader function needs the same resources on every node. Add the input
+  to each node in **Read Inputs**, or give this node its own program.
+- **SharedConfiguration.** Other Subgraph nodes use the same configuration, and
+  every caller must connect each of its inputs. Add the input in **Edit Inputs
+  / Outputs...** and connect it in each caller.
+- **Capacity.** The node or configuration already declares the most ports it can
+  (eight).
+- Scene and baked-lighting pipeline inputs change the pass profile or must stay
+  optional, so add them in **Read Inputs**.
+
+Type, cycle and attachment-contract rejections are the same as for a port drop.
+To do this without dragging, right-click an output and choose **Connect to New
+Input**. It lists every node that would accept the new input.
 
 ### Arrange, align and distribute nodes
 

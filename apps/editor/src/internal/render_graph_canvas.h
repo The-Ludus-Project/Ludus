@@ -33,6 +33,7 @@ class QFocusEvent;
 class QResizeEvent;
 class QPaintEvent;
 class QAction;
+class QColor;
 class QFrame;
 class QLabel;
 class QToolBar;
@@ -104,6 +105,18 @@ struct RenderGraphLinkCheck final
                                                                  const QJsonObject& node,
                                                                  const QString& from,
                                                                  const QString& to);
+
+/// Pre-check a `from` -> `to` edge whose destination port does not exist yet, exactly as CheckRenderGraphLink
+/// would once a port of type had been added: `to` is `node.port` for a new input of a node in the configuration,
+/// or `#outputs.port` for a new configuration output. Rejects a port name the node or interface already uses.
+/// Used to offer and add a port together with its connection (RenderGraphDocument::ConnectToNewInput).
+/// Does not modify the draft.
+[[nodiscard]] RenderGraphLinkCheck CheckRenderGraphLinkToNewInput(const RenderGraphDocument& document,
+                                                                  const QString& file,
+                                                                  const QString& configuration,
+                                                                  const QString& from,
+                                                                  const QString& to,
+                                                                  const QString& type);
 
 // RG3b visual node canvas over one configuration of a RenderGraphDocument draft. The canvas
 // owns no graph state: it renders the draft and emits typed edit requests that the Renderer
@@ -258,6 +271,13 @@ public:
     /// Request an edge from an output to an input; rejected links emit LinkRejected.
     /// With shouldReplaceExisting, a legal drop replaces the input source in one undo step.
     [[nodiscard]] bool RequestLink(const QString& from, const QString& to, bool shouldReplaceExisting = false);
+    /// Drop a wire from the output `from` on node's body, away from its ports: connect the first shown free input
+    /// that accepts it, otherwise request a new matching input (ConnectNewInputRequested). A node that can take
+    /// neither emits LinkRejected with the reason and returns false. Never edits the draft directly.
+    [[nodiscard]] bool RequestBodyLink(const QString& from, const QString& node);
+    /// Request a new input on node, or a new configuration output for `#outputs`, matching the output `from`
+    /// (PlanRenderGraphNewInput). A rejected plan emits LinkRejected with the reason and returns false.
+    [[nodiscard]] bool RequestNewInputLink(const QString& from, const QString& node);
     /// Activate a node as a double-click does: enter a Subgraph or request node details.
     [[nodiscard]] bool ActivateNode(const QString& node);
     /// Layout position for node, a record not in the draft yet, that puts its input connector on
@@ -295,6 +315,10 @@ Q_SIGNALS:
     void MoveRequested(const QVector<ludus::editor::RenderGraphNodePosition>& positions);
     void ConnectRequested(const QString& from, const QString& to);
     void ReplaceConnectionRequested(const QString& from, const QString& to);
+    /// Give node a new input matching the output `from` and connect it, in one undo step: a wire was dropped on
+    /// node's body and none of its inputs accepted it, or Connect to New Input was chosen on the output.
+    /// The receiver plans the port again (PlanRenderGraphNewInput) and applies RenderGraphDocument::ConnectToNewInput.
+    void ConnectNewInputRequested(const QString& from, const QString& node);
     void DisconnectRequested(const QString& from, const QString& to);
     void RemoveRequested(const QString& node);
     /// Open shared authoring controls for an ordinary node; Subgraphs keep their enter gesture.
@@ -339,6 +363,13 @@ private:
     void cancelLink();
     void refreshFeedback();
     [[nodiscard]] QString previewAdmittedLink(const QString& endpoint);
+    /// First shown input of node that accepts a wire from `from` without replacing a connection; empty when none.
+    [[nodiscard]] QString findFreeInput(const QString& from, const QString& node) const;
+    /// Drag feedback over node's body away from its ports: ring the free input a drop connects, or show the input a
+    /// drop would add as a dashed row on the card. Returns the hint text; outColour is the accept or reject colour.
+    [[nodiscard]] QString previewBodyLink(const QString& node, QColor& outColour);
+    /// End the dragged wire at the input a body drop connects or adds, so the candidate edge is visible.
+    void snapLinkPreview();
     void updateLinkFeedback(QPointF position);
     /// Frame bounds in the viewport. With shouldClearMinimap the minimap's corner is left free, so a fitted graph
     /// never starts with cards hidden under it.
@@ -429,6 +460,14 @@ private:
     QString mLinkPortTooltip;
     QGraphicsPathItem* mDisplacedWireOrNull = nullptr;
     QString mLinkEndpoint;
+    /// Card whose body, away from its ports, is under a dragged wire; empty over a port or the background.
+    QString mLinkNode;
+    /// Free input of mLinkNode that a body drop connects; empty when the drop adds a new input instead.
+    QString mLinkBodyInput;
+    /// Dashed row naming the input a body drop adds; a child of mLinkNode's frame, removed with the link target.
+    QGraphicsRectItem* mLinkNewInputOrNull = nullptr;
+    /// Scene position of the new input's connector while mLinkNewInputOrNull is shown.
+    QPointF mLinkNewInputPosition;
     bool mIsLinkTargetOutput = false;
     QString mHoveredPort;
     /// Card under the pointer, empty over none; focuses its wires like a selection.
