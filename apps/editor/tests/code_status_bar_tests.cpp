@@ -12,9 +12,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QAction>
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
+#include <QMenu>
 #include <QSignalSpy>
 #include <QString>
 #include <QTemporaryDir>
@@ -175,4 +177,69 @@ TEST_CASE("Status bar line-ending change updates the host profile", "[code-edito
     tab->GetHostOrNull()->SetProfileLineEnding(CodeLineEnding::CrLf);
     bar.Refresh();
     CHECK(bar.GetLineEndingText() == QStringLiteral("CRLF"));
+}
+
+TEST_CASE("Status bar shows the shader context and requests another one", "[code-editor][status-bar]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString path = writeFile(directory, QStringLiteral("shared.slang"), QByteArray("float4 Shade();\n"));
+    CodeEditorArea area;
+    area.GetRegistry().SetProjectEpoch(1);
+    REQUIRE(area.OpenFile(path, false) == true);
+    CodeDocumentTab* tab = area.GetActiveTabOrNull();
+    REQUIRE(tab != nullptr);
+    CodeEditor& editor = tab->GetEditor();
+    CodeStatusBar bar;
+    bar.SetActiveTab(tab);
+    // Without a provider (an ordinary Code tab) there is no picker, and nothing is requested.
+    CHECK(bar.GetShaderContextText().isEmpty() == true);
+    QSignalSpy requests(&editor, &CodeEditor::ShaderContextRequested);
+    CHECK(editor.RequestShaderContext(QStringLiteral("ShadeA")) == false);
+    CHECK(requests.isEmpty() == true);
+
+    // A provider that has not prepared yet offers to prepare the list.
+    CodeShaderContextState state;
+    state.IsAvailable = true;
+    editor.SetShaderContextState(state);
+    CHECK(bar.GetShaderContextText() == QStringLiteral("Context: not prepared"));
+    {
+        QMenu menu;
+        bar.FillShaderContextMenu(menu);
+        REQUIRE(menu.actions().size() == 1);
+        CHECK(menu.actions().first()->objectName() == QStringLiteral("codeStatusShaderContextPrepare"));
+        menu.actions().first()->trigger();
+    }
+    REQUIRE(requests.size() == 1);
+    CHECK(requests.takeFirst().first().toString().isEmpty() == true);
+
+    // Two programs share the source: the item names the selected one, the menu lists both.
+    state.Contexts = {{QStringLiteral("ShadeA"), QStringLiteral("ShadeA · fragment"), QStringLiteral("Manifest A")},
+                      {QStringLiteral("ShadeB"), QStringLiteral("ShadeB · fragment"), QStringLiteral("Manifest B")}};
+    state.Selected = QStringLiteral("ShadeA");
+    editor.SetShaderContextState(state);
+    CHECK(bar.GetShaderContextText() == QStringLiteral("Context: ShadeA · fragment (2 contexts)"));
+    {
+        QMenu menu;
+        bar.FillShaderContextMenu(menu);
+        REQUIRE(menu.actions().size() == 2);
+        CHECK(menu.actions().at(0)->isChecked() == true);
+        CHECK(menu.actions().at(1)->isChecked() == false);
+        CHECK(menu.actions().at(1)->toolTip() == QStringLiteral("Manifest B"));
+        menu.actions().at(1)->trigger();
+    }
+    REQUIRE(requests.size() == 1);
+    CHECK(requests.takeFirst().first().toString() == QStringLiteral("ShadeB"));
+    // The bar requests; only the provider changes the selection.
+    CHECK(bar.GetShaderContextText() == QStringLiteral("Context: ShadeA · fragment (2 contexts)"));
+    state.Selected = QStringLiteral("ShadeB");
+    editor.SetShaderContextState(state);
+    CHECK(bar.GetShaderContextText() == QStringLiteral("Context: ShadeB · fragment (2 contexts)"));
+
+    // Another tab without a provider hides the item again.
+    CodeDocumentTab other(nullptr, QStringLiteral("notes.txt"));
+    bar.SetActiveTab(&other);
+    CHECK(bar.GetShaderContextText().isEmpty() == true);
+    bar.SetActiveTab(tab);
+    CHECK(bar.GetShaderContextText() == QStringLiteral("Context: ShadeB · fragment (2 contexts)"));
 }

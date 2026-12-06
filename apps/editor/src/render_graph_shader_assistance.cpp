@@ -72,6 +72,8 @@ protected:
 };
 
 constexpr int32 PREPARATION_TIMEOUT_MILLISECONDS = 15000;
+/// The context chooser's item role holding the status bar's shorter label.
+constexpr int32 SHORT_LABEL_ROLE = Qt::UserRole + 1;
 #if !defined(Q_OS_WASM)
 constexpr isize MAX_DRAFT_INPUT_BYTES = LUDUS_EDITOR_SHADER_CONTEXT_INPUT_BYTES;
 constexpr isize JSON_CONTAINER_EDGE_BYTES = 2;
@@ -85,7 +87,7 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
                                                          CodeDocumentController& inoutController,
                                                          const ToolingPaths& tooling,
                                                          QWidget* parentOrNull)
-    : QWidget(parentOrNull), mDocument(inoutDocument), mController(inoutController),
+    : QWidget(parentOrNull), mDocument(inoutDocument), mEditor(inoutEditor), mController(inoutController),
       mAssistance(inoutEditor, inoutController, this), mTooling(tooling), mJob(this), mContexts(new QComboBox(this)),
       mStatus(new QLabel(this))
 {
@@ -145,13 +147,14 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
         mJob.Cancel();
     });
     connect(mContexts, &QComboBox::activated, this, [this](int32 index) {
-        mSelectedContext = mContexts->itemData(index).toString();
-        mAssistance.ClearContext();
-        setStatus(QStringLiteral("Program context changed. Complete a symbol to prepare it."));
+        SelectContext(mContexts->itemData(index).toString());
     });
+    // The status bar's picker (code editor M7) chooses through the editor it mirrors.
+    connect(&inoutEditor, &CodeEditor::ShaderContextRequested, this, &RenderGraphShaderAssistance::SelectContext);
     connect(retry, &QPushButton::clicked, this, [this, &inoutEditor]() {
         mSelectedContext.clear();
         mContexts->clear();
+        publishContexts();
         inoutEditor.setFocus();
         mAssistance.Request(false);
     });
@@ -172,10 +175,61 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
 #endif
 }
 
+void RenderGraphShaderAssistance::SelectContext(const QString& identity)
+{
+#if defined(Q_OS_WASM)
+    static_cast<void>(identity);
+#else
+    if (mFile.isEmpty() == true)
+    {
+        return;
+    }
+    if (identity.isEmpty() == false)
+    {
+        // A preparation still running belongs to the previous context: cancel it and retire its
+        // request ID, so its result cannot be accepted for this one.
+        ++mNextRequest;
+        mHasPending = false;
+        mDeadline.stop();
+        mJob.Cancel();
+        mAssistance.ClearContext();
+        mSelectedContext = identity;
+        const QSignalBlocker blocker(mContexts);
+        const int32 index = mContexts->findData(identity);
+        if (index >= 0)
+        {
+            mContexts->setCurrentIndex(index);
+        }
+        publishContexts();
+    }
+    prepare();
+#endif
+}
+
+void RenderGraphShaderAssistance::publishContexts()
+{
+    CodeShaderContextState state;
+#if !defined(Q_OS_WASM)
+    state.IsAvailable =
+        mFile.endsWith(QStringLiteral(".slang")) == true || mFile.endsWith(QStringLiteral(".lusl")) == true;
+#endif
+    state.Selected = mSelectedContext;
+    state.Message = mStatus->toolTip();
+    for (int32 index = 0; index < mContexts->count(); ++index)
+    {
+        state.Contexts.append({mContexts->itemData(index).toString(),
+                               mContexts->itemData(index, SHORT_LABEL_ROLE).toString(),
+                               mContexts->itemData(index, Qt::ToolTipRole).toString()});
+    }
+    mEditor.SetShaderContextState(state);
+}
+
 void RenderGraphShaderAssistance::setStatus(const QString& message)
 {
     mStatus->setText(message.simplified());
     mStatus->setToolTip(message);
+    // The status bar's picker shows the same outcome and repair in its tooltip.
+    publishContexts();
     Q_EMIT StatusTextChanged();
 }
 
@@ -275,6 +329,7 @@ void RenderGraphShaderAssistance::Update(const QString& project,
 #endif
     }
     setVisible(file.endsWith(QStringLiteral(".slang")) || file.endsWith(QStringLiteral(".lusl")));
+    publishContexts();
 }
 
 void RenderGraphShaderAssistance::RequestResourceApi()
@@ -431,13 +486,18 @@ void RenderGraphShaderAssistance::accept(const RenderGraphJobResult& result)
             programs.append(program.toString());
         }
         const QString authored = programs.join(QStringLiteral(", "));
+        const QString stage = context.value(QStringLiteral("stage")).toString();
         const QString label = (authored.isEmpty() == true ? QString() : authored + QStringLiteral(" · ")) + identity +
-                              QStringLiteral(" · ") + context.value(QStringLiteral("stage")).toString();
+                              QStringLiteral(" · ") + stage;
         mContexts->addItem(label, identity);
         mContexts->setItemData(mContexts->count() - 1,
                                QStringLiteral("Manifest: %1\nAuthored program IDs: %2\nLinked compiler unit: %3")
                                    .arg(mManifest, authored, identity),
                                Qt::ToolTipRole);
+        // The status bar's shorter label: the authored programs (or the unit) and the stage.
+        mContexts->setItemData(mContexts->count() - 1,
+                               (authored.isEmpty() == true ? identity : authored) + QStringLiteral(" · ") + stage,
+                               SHORT_LABEL_ROLE);
         if (identity == mSelectedContext)
         {
             mContexts->setCurrentIndex(mContexts->count() - 1);
@@ -450,6 +510,7 @@ void RenderGraphShaderAssistance::accept(const RenderGraphJobResult& result)
                               .arg(mContexts->currentText(),
                                    mContexts->currentText().isEmpty() == true ? QString() : QStringLiteral("\n\n"),
                                    mManifest));
+    publishContexts();
     publish();
 }
 

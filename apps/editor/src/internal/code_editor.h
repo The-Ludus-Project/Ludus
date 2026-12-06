@@ -152,6 +152,33 @@ struct CodeAssistanceAvailability final
     QString CodeActionsUnavailableReason;
 };
 
+/// One program context in which a shared shader source can be compiled and analyzed (code
+/// editor M7, CE14): one entry of the status bar's shader context picker.
+struct CodeShaderContext final
+{
+    QString Identity; ///< The provider's context ID, passed back when it is chosen.
+    QString Label;    ///< Short text for the status bar and its menu.
+    QString Detail;   ///< Tooltip: manifest, authored program IDs and the linked compiler unit.
+
+    [[nodiscard]] bool operator==(const CodeShaderContext& other) const = default;
+};
+
+/// The shader contexts a provider offers for the edited source (code editor M7, CE14).
+struct CodeShaderContextState final
+{
+    /// Whether a shader context provider serves this editor. The status bar's picker is shown
+    /// only then.
+    bool IsAvailable = false;
+    /// The contexts from the provider's last accepted preparation; empty before the first one.
+    QList<CodeShaderContext> Contexts;
+    /// The Identity of the context the language server analyzes, or empty.
+    QString Selected;
+    /// Why the list is empty or out of date, with its repair, or empty.
+    QString Message;
+
+    [[nodiscard]] bool operator==(const CodeShaderContextState& other) const = default;
+};
+
 class CodeEditor final : public QPlainTextEdit
 {
     Q_OBJECT
@@ -194,6 +221,17 @@ public:
     {
         return mLanguageServerDetail;
     }
+    /// Present the shader contexts the provider offers for this source; the status bar's picker
+    /// mirrors them. Emits ShaderContextStateChanged when the state differs.
+    void SetShaderContextState(const CodeShaderContextState& state);
+    [[nodiscard]] LUDUS_INLINE const CodeShaderContextState& GetShaderContextState() const noexcept
+    {
+        return mShaderContextState;
+    }
+    /// Ask the provider to analyze this source in context `identity`, as the status bar's picker
+    /// does. An empty identity asks it to prepare the contexts so they can be listed. Emits
+    /// ShaderContextRequested only while a provider is available; returns whether it did.
+    bool RequestShaderContext(const QString& identity);
     /// Apply a single native undo group; commands preserve read-only buffers.
     void IndentSelection(bool shouldOutdent = false);
     /// Multiple-cursor commands (CE06). AddCursorAbove/Below place a collapsed
@@ -375,6 +413,10 @@ Q_SIGNALS:
     void AnalysisDiagnosticsChanged();
     /// The server lifecycle text or its detail changed.
     void LanguageServerStatusChanged();
+    /// The shader context state changed.
+    void ShaderContextStateChanged();
+    /// A picker asked for shader context `identity`; empty asks the provider to prepare its list.
+    void ShaderContextRequested(const QString& identity);
     /// The shortcut of a language-service command the server does not support
     /// was pressed. `message` names the command and the reason, for the status
     /// line where the user acted; the source and selection are unchanged.
@@ -484,6 +526,7 @@ private:
     CodeLanguage mLanguage = CodeLanguage::PlainText;
     QString mLanguageServerStatus;
     QString mLanguageServerDetail;
+    CodeShaderContextState mShaderContextState;
     QTimer mSelectionUpdate;
     QTimer mVisibleSyntaxUpdate;
     QList<DiagnosticMarker> mDiagnostics;
