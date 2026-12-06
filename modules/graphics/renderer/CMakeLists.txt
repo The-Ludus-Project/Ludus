@@ -668,6 +668,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders" "${steinberg_physical_optics_shaders}"
                  "${renderer_shader_directory}"
         DEPENDS "${steinberg_physical_optics_shaders}/wave_optics.slang" "${renderer_shader_directory}/spectral_sensor.slang"
+                "${renderer_shader_directory}/wave_polarization.slang"
                 "${renderer_shader_directory}/spectral_sensor_layout.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/steinberg_physical_optics_parity_layout.h"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.slang")

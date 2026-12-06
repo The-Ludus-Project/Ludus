@@ -366,3 +366,17 @@ TEST_CASE("Gulbrandsen's index reproduces its normal reflectance", "[renderer][w
         CHECK(math::Abs(normal - Widen(reflectance)) <= FRESNEL_TOLERANCE);
     }
 }
+
+TEST_CASE("A zero relative index gives finite Fresnel coefficients", "[renderer][wave-polarization]")
+{
+    // Materials without an interface (diffuse ones in steinberg-physical-optics) pass eta = 0: no transmitted wave,
+    // so f_ss = 1 and f_pp = -1 rather than a division by zero.
+    constexpr float32 COSINE = .5F;
+    math::Vector2 perpendicular;
+    math::Vector2 parallel;
+    internal::ComputeWaveFresnelCoefficients(COSINE, {0, 0}, perpendicular, parallel);
+    CHECK(perpendicular.X == 1);
+    CHECK(perpendicular.Y == 0);
+    CHECK(parallel.X == -1);
+    CHECK(parallel.Y == 0);
+}

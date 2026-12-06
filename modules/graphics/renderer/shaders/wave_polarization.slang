@@ -70,6 +70,14 @@ float2 ComputeWavePrincipalSquareRoot(float2 value)
     imaginary = value.y < 0 ? -imaginary : imaginary;
     return float2(value.y / (2 * imaginary), imaginary);
 }
+/// numerator / denominator, or zero for a zero denominator: a zero relative index has no transmitted wave.
+float2 DivideWavePolarizationField(float2 numerator, float2 denominator)
+{
+    float squaredMagnitude = dot(denominator, denominator);
+    if (squaredMagnitude <= 0)
+        return float2(0, 0);
+    return MultiplyWaveField(numerator, float2(denominator.x, -denominator.y)) / squaredMagnitude;
+}
 /// The complex amplitude reflection coefficients (f_ss.xy, f_pp.xy) of an interface with relative index eta = n + i
 /// kappa at the cosine between the incident direction and the interface normal (clamped to [0, 1]):
 /// f_ss = (cos i - eta cos t) / (cos i + eta cos t), f_pp = (eta cos i - cos t) / (eta cos i + cos t). Total internal
@@ -79,13 +87,14 @@ float4 ComputeWaveFresnelCoefficients(float cosine, float2 eta)
     float clampedCosine = clamp(cosine, 0.0, 1.0);
     float2 incidentCosine = float2(clampedCosine, 0);
     float2 sineOverEtaSquared =
-        DivideWaveField(float2(1 - clampedCosine * clampedCosine, 0), MultiplyWaveField(eta, eta));
+        DivideWavePolarizationField(float2(1 - clampedCosine * clampedCosine, 0), MultiplyWaveField(eta, eta));
     float2 transmittedCosine = ComputeWavePrincipalSquareRoot(float2(1, 0) - sineOverEtaSquared);
     float2 etaTransmittedCosine = MultiplyWaveField(eta, transmittedCosine);
     float2 etaIncidentCosine = MultiplyWaveField(eta, incidentCosine);
     float2 perpendicular =
-        DivideWaveField(incidentCosine - etaTransmittedCosine, incidentCosine + etaTransmittedCosine);
-    float2 parallel = DivideWaveField(etaIncidentCosine - transmittedCosine, etaIncidentCosine + transmittedCosine);
+        DivideWavePolarizationField(incidentCosine - etaTransmittedCosine, incidentCosine + etaTransmittedCosine);
+    float2 parallel =
+        DivideWavePolarizationField(etaIncidentCosine - transmittedCosine, etaIncidentCosine + transmittedCosine);
     return float4(perpendicular, parallel);
 }
 /// Eq. (29)'s Fresnel Mueller matrix of coefficients (f_ss.xy, f_pp.xy) applied to a Stokes vector in the s/p frame

@@ -31,9 +31,15 @@ math::Vector2 MultiplyComplex(math::Vector2 first, math::Vector2 second) noexcep
 {
     return {first.X * second.X - first.Y * second.Y, first.X * second.Y + first.Y * second.X};
 }
+/// numerator / denominator, or zero for a zero denominator: a zero relative index has no transmitted wave.
 math::Vector2 DivideComplex(math::Vector2 numerator, math::Vector2 denominator) noexcept
 {
-    return MultiplyComplex(numerator, {denominator.X, -denominator.Y}) / math::Dot(denominator, denominator);
+    const float32 squaredMagnitude = math::Dot(denominator, denominator);
+    if (squaredMagnitude <= 0)
+    {
+        return {0, 0};
+    }
+    return MultiplyComplex(numerator, {denominator.X, -denominator.Y}) / squaredMagnitude;
 }
 math::Vector2 ComputePrincipalSquareRoot(math::Vector2 value) noexcept
 {

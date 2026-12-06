@@ -7,6 +7,7 @@
 #include "spectral_sensor.slang"
 #include "steinberg_physical_optics_parity_layout.h"
 #include "wave_optics.slang"
+#include "wave_polarization.slang"
 
 LUDUS_SHADER_BINDING(LUDUS_PHYSICAL_OPTICS_PARITY_CASES_BINDING) RWStructuredBuffer<uint4> Cases;
 LUDUS_SHADER_BINDING(LUDUS_PHYSICAL_OPTICS_PARITY_RESULTS_BINDING) RWStructuredBuffer<uint4> Results;
