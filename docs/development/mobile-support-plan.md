@@ -491,6 +491,28 @@ quality or frame-rate adaptation if repeatable thermal throttling causes the
 packaged scene to miss the sustained budget. Compare any candidate against the
 baseline in the standalone Release app.
 
+Qualify shader output per GPU driver, not only per device model. The host cooks
+the shaders, but each phone's driver compiles them again when it creates
+pipelines. A driver update can therefore break a cooked shader that worked
+before, even on the same GPU. In the packaged Release app on each admitted
+device, draw the
+[equivalent LUSL raster shaders](https://github.com/The-Ludus-Project/Ludus/issues/1634)
+and run one integer compute case with defined wrapping and shifts. Compare every
+output byte with the expected bytes computed on the host. Repeat the run across
+cold launches, because one shader can crash on some runs and draw a wrong image
+on others. Classify each run as matching, wrong output, compile or pipeline
+failure, or crash or device loss. Retain mismatching images. Record the model,
+OS build, GPU, and the Vulkan driver version from the M2 `driver` record, or the
+OS build on Apple devices. When a device's driver version changes, run the check
+again before keeping that device's profile admitted. If one driver fails a
+shader that the other devices draw correctly, record the device, driver version,
+shader and outcome before considering a workaround for that driver. Thanks to
+Alastair F. Donaldson for showing such driver-update regressions on Adreno 530 and 540
+phones in [*Google and Qualcomm: Pixel-Perfect?*](https://medium.com/@afd_icl/google-and-qualcomm-pixel-perfect-e8ecefaf5968)
+(GraphicsFuzz, January 2018). The method comes from Donaldson, Evrard, Lascu
+and Thomson, [*Automated Testing of Graphics Shader Compilers*](https://doi.org/10.1145/3133917)
+(OOPSLA 2017).
+
 Build warning-clean target libraries and an installed-SDK consumer in Debug,
 Development and Release. Run reference format/tidy, portable unit tests and
 available target sanitizer tests. Document exact sanitizer/tool limitations;
