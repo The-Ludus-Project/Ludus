@@ -222,6 +222,23 @@ class ManagedToolTests(unittest.TestCase):
             self.assertEqual(engine.executable_version(str(tool), ["--version"], self.root), "tool 2")
         self.assertEqual(len(calls), 2)
 
+    def test_version_probe_reads_the_line_that_holds_the_version(self):
+        # Official llvm-project clang-tidy, which published SDKs are built with, names
+        # its vendor URL first; Homebrew and apt builds print the version first.
+        outputs = {"LLVM (http://llvm.org/):\n  LLVM version 23.1.5\n  Optimized build.\n": "LLVM version 23.1.5",
+                   "Homebrew LLVM version 23.1.3\n  Optimized build.\n": "Homebrew LLVM version 23.1.3",
+                   "git version 2.50.1\n": "git version 2.50.1",
+                   "no version here\nnor here\n": "no version here",
+                   "": ""}
+        for index, (output, expected) in enumerate(outputs.items()):
+            tool = self.root / f"tool-{index}"
+            tool.write_text(output, encoding="utf-8")
+            with self.subTest(output=output), \
+                    patch.object(engine, "capture_command_quiet", return_value=(0, output)):
+                version = engine.executable_version(str(tool), ["--version"], self.root)
+                self.assertEqual(version, expected)
+        self.assertTrue(engine.version_at_least("LLVM version 23.1.5", "23.1.3"))
+
 
 class ConanSkipTests(unittest.TestCase):
     def setUp(self):

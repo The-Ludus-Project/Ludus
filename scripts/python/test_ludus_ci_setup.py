@@ -6,14 +6,17 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
-from ludus_tools import ci_setup, cli, create, workflow_steps, world_assets
+from ludus_tools import ci_setup, cli, create, published_sdk, workflow_steps, world_assets
 from ludus_tools.errors import ToolingError
 from ludus_tools.release_setup import setup_release
 from ludus_tools.release_setup import workflow_text as release_workflow_text
@@ -49,7 +52,8 @@ class WorkflowTextTests(unittest.TestCase):
                         text.index('./scripts/install-sdk "$LUDUS_CI_PROFILE"'))
         self.assertIn('--tools "$GITHUB_WORKSPACE/out/ludus-ci-engine" --sdk "$LUDUS_CI_SDK_PREFIX"', text)
         self.assertIn(workflow_steps.CHECKOUT_STEP, text)
-        # Only the digest-checked archive download gets the built-in read-only job token.
+        # Only the digest-checked download of the project's own variables gets the read-only job token;
+        # published SDKs are public Ludus release assets.
         self.assertEqual(text.count("GH_TOKEN: ${{ github.token }}\n"), 1)
         for forbidden in ("secrets.", "pull_request_target", "BUTLER_API_KEY", "TOKEN"):
             self.assertNotIn(forbidden, text.replace("GH_TOKEN: ${{ github.token }}\n", ""))
@@ -80,11 +84,33 @@ class WorkflowTextTests(unittest.TestCase):
         self.assertNotIn("if", job)
         steps = {step.get("name"): step for step in job["steps"]}
         self.assertEqual(steps["Prepare pinned Ludus tooling"]["working-directory"], "out/ludus-ci-engine")
-        self.assertEqual(steps["Acquire digest-pinned Release SDK"]["if"],
-                         "vars.LUDUS_RELEASE_SDK_URL != '' || vars.LUDUS_RELEASE_SDK_SHA256 != ''")
+        source = steps["Choose the Ludus SDK source"]
+        self.assertEqual(source["id"], "sdk-source")
+        self.assertEqual(source["env"]["SDK_URL"], "${{ vars.LUDUS_RELEASE_SDK_URL }}")
+        self.assertEqual(source["env"]["SDK_SHA256"], "${{ vars.LUDUS_RELEASE_SDK_SHA256 }}")
+        self.assertEqual(source["env"]["LUDUS_REVISION"], "${{ steps.ludus-revision.outputs.revision }}")
+        # Exactly one SDK step runs, selected by the source step.
+        for name, chosen in (("Acquire digest-pinned Release SDK", "variables"),
+                             ("Install the published Release SDK", "published"),
+                             ("Restore the pinned LLVM archive", "published"),
+                             ("Install the pinned LLVM", "published"),
+                             ("Build and install the pinned Ludus SDK", "build")):
+            with self.subTest(step=name):
+                self.assertEqual(steps[name]["if"], f"steps.sdk-source.outputs.source == '{chosen}'")
         fallback = steps["Build and install the pinned Ludus SDK"]
-        self.assertEqual(fallback["if"], "vars.LUDUS_RELEASE_SDK_URL == '' && vars.LUDUS_RELEASE_SDK_SHA256 == ''")
         self.assertEqual(fallback["working-directory"], "out/ludus-ci-engine")
+        published = steps["Install the published Release SDK"]
+        self.assertEqual(published["env"]["SDK_URL"], "${{ steps.sdk-source.outputs.archive_url }}")
+        self.assertNotIn("GH_TOKEN", published["env"])
+        restore = steps["Restore the pinned LLVM archive"]
+        self.assertEqual(restore["uses"], ci_setup.CACHE_ACTION.split(" #", 1)[0])
+        self.assertEqual(restore["with"]["key"], "ludus-llvm-${{ steps.sdk-source.outputs.toolchain_sha256 }}")
+        prepare = steps["Prepare pinned Ludus tooling"]
+        self.assertEqual(prepare["env"]["LUDUS_INIT_OPTIONS"], "${{ steps.sdk-source.outputs.init_options }}")
+        # The exact compiler is on PATH before init.sh links the tooling shims.
+        names = [step.get("name") for step in job["steps"]]
+        self.assertLess(names.index("Install the pinned LLVM"), names.index("Prepare pinned Ludus tooling"))
+        self.assertLess(names.index("Choose the Ludus SDK source"), names.index("Restore the pinned LLVM archive"))
         self.assertNotIn("if", steps["Build and test the game"])
 
     def test_rejects_unknown_platform_or_preset(self):
@@ -293,6 +319,180 @@ class ReleaseSdkDownloadTests(unittest.TestCase):
 
 
 
+def step_script(step: str) -> str:
+    """Return the Python program of a generated ``python3 - <<'PYTHON'`` step."""
+    return textwrap.dedent(step.split("<<'PYTHON'\n", 1)[1].split("          PYTHON\n", 1)[0])
+
+
+class PublishedSdkSourceTests(unittest.TestCase):
+    """Run the generated SDK source choice against stand-in Ludus release downloads."""
+
+    REVISION = "c" * 40
+    TOOLCHAIN_URL = ("https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/"
+                     "LLVM-23.1.5-macOS-ARM64.tar.zst")
+
+    def manifest(self, **changes) -> dict:
+        archive = {"platform": "macos-arm64", "flavor": "Development", "preset": "macos-clang-development",
+                   "name": "ludus-sdk-macos-arm64-development.tar.gz", "size": 1000, "sha256": "a" * 64,
+                   "source_revision": self.REVISION, "target_triple": "arm64-apple-darwin",
+                   "compiler_id": "Clang", "compiler_version": "23.1.5", "sdk_variant": "variant"}
+        document = {"schema": published_sdk.SCHEMA, "commit": self.REVISION, "archives": [archive],
+                    "toolchains": {"macos-arm64": {"llvm": "23.1.5", "url": self.TOOLCHAIN_URL,
+                                                   "sha256": "b" * 64, "size": 870686518}}}
+        for key, value in changes.items():
+            if key in archive:
+                archive[key] = value
+            elif key == "toolchain_url":
+                document["toolchains"]["macos-arm64"]["url"] = value
+            else:
+                document[key] = value
+        return document
+
+    def choose(self, response, *, platform="macos-arm64", flavor="Development", variables=("", "")):
+        """Run the step; ``response`` is a manifest, an exception, or bytes. Return (outputs, summary, urls)."""
+        script = step_script(ci_setup._source_step(platform, flavor, "URL_VAR", "SHA_VAR"))
+        requested: list[str] = []
+
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exception):
+                return False
+
+        def urlopen(url, timeout):
+            requested.append(url)
+            if isinstance(response, Exception):
+                raise response
+            return Response(response if isinstance(response, bytes) else json.dumps(response).encode())
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output, summary = Path(temporary) / "output", Path(temporary) / "summary"
+            environment = {"SDK_URL": variables[0], "SDK_SHA256": variables[1], "LUDUS_REVISION": self.REVISION,
+                           "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
+            with mock.patch.dict(os.environ, environment), mock.patch("urllib.request.urlopen", urlopen), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                exec(compile(script, "sdk-source", "exec"), {"__name__": "__main__"})
+            outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            return outputs, summary.read_text(), requested
+
+    def test_repository_variables_win_without_reading_the_release(self):
+        outputs, summary, requested = self.choose(self.manifest(), variables=("https://x/sdk.tar", ""))
+        self.assertEqual(outputs["source"], "variables")
+        self.assertEqual(requested, [])
+        self.assertIn("URL_VAR and SHA_VAR", summary)
+
+    def test_published_sdk_for_the_pinned_commit_and_variant(self):
+        outputs, summary, requested = self.choose(self.manifest())
+        self.assertEqual(requested, [published_sdk.download_url(self.REVISION, published_sdk.MANIFEST_NAME)])
+        self.assertEqual(outputs["source"], "published")
+        self.assertEqual(outputs["archive_url"],
+                         published_sdk.download_url(self.REVISION, "ludus-sdk-macos-arm64-development.tar.gz"))
+        self.assertEqual(outputs["archive_sha256"], "a" * 64)
+        self.assertEqual(outputs["toolchain_root"], "LLVM-23.1.5-macOS-ARM64")
+        self.assertEqual(outputs["toolchain_size"], "870686518")
+        self.assertEqual(outputs["compiler_version"], "23.1.5")
+        # Homebrew's LLVM must not shadow the archive's compiler on macOS.
+        self.assertEqual(outputs["init_options"], "--no-system-install")
+        self.assertIn("built with LLVM 23.1.5", summary)
+
+    def test_linux_keeps_system_packages(self):
+        manifest = self.manifest(platform="linux-x64", name="ludus-sdk-linux-x64-development.tar.gz")
+        manifest["toolchains"] = {"linux-x64": dict(manifest["toolchains"]["macos-arm64"],
+                                                    url=self.TOOLCHAIN_URL.replace("macOS-ARM64", "Linux-X64"))}
+        outputs, _summary, _requested = self.choose(manifest, platform="linux-x64")
+        self.assertEqual(outputs["source"], "published")
+        self.assertEqual(outputs["init_options"], "")
+
+    def test_missing_release_or_variant_builds_from_source_and_says_why(self):
+        missing = urllib.error.HTTPError("url", 404, "Not Found", {}, None)
+        cases = ((missing, "macos-arm64", "Development", "cccccccc has no published Ludus SDK (not a promoted main commit"),
+                 (self.manifest(), "macos-arm64", "Debug", "none for macos-arm64 Debug"),
+                 (urllib.error.HTTPError("url", 503, "Unavailable", {}, None), "macos-arm64", "Development", "HTTP 503"),
+                 (urllib.error.URLError("offline"), "macos-arm64", "Development", "offline"))
+        for response, platform, flavor, reason in cases:
+            with self.subTest(reason=reason):
+                outputs, summary, _requested = self.choose(response, platform=platform, flavor=flavor)
+                self.assertEqual(outputs, {"source": "build", "init_options": ""})
+                self.assertIn(reason, summary)
+                self.assertIn("building the SDK from source", summary)
+
+    def test_untrustworthy_manifests_fail_instead_of_building(self):
+        cases = {"another commit": self.manifest(commit="d" * 40),
+                 "another schema": self.manifest(schema="ludus.sdk-release/0"),
+                 "unofficial compiler": self.manifest(toolchain_url="https://example.com/LLVM-23.1.5-macOS-ARM64.tar.zst"),
+                 "compiler disagrees with toolchain": self.manifest(compiler_version="23.1.7"),
+                 "renamed archive": self.manifest(name="../sdk.tar.gz"),
+                 "oversized archive": self.manifest(size=published_sdk.MAX_ARCHIVE_BYTES + 1),
+                 "uppercase digest": self.manifest(sha256="A" * 64),
+                 "oversized manifest": b" " * (published_sdk.MAX_MANIFEST_BYTES + 1)}
+        for case, response in cases.items():
+            with self.subTest(case=case), self.assertRaises(SystemExit):
+                self.choose(response)
+
+
+@unittest.skipIf(shutil.which("zstd") is None, "requires zstd")
+class PinnedLlvmInstallTests(unittest.TestCase):
+    """Run the generated LLVM install against a stand-in official archive in the cache."""
+
+    ROOT_NAME = "LLVM-23.1.5-Linux-X64"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.home = self.root / "home"
+        tree = self.root / "tree" / self.ROOT_NAME / "bin"
+        tree.mkdir(parents=True)
+        for tool in ("clang", "ld.lld", "clang-format", "clang-tidy", "clangd"):
+            (tree / tool).write_text("#!/bin/sh\n")
+        (tree / "clang++").write_text("#!/bin/sh\necho 'clang version 23.1.5 (https://github.com/llvm/llvm-project)'\n")
+        for tool in tree.iterdir():
+            tool.chmod(0o755)
+        cache = self.home / ".ludus-ci/llvm-archive"
+        cache.mkdir(parents=True)
+        self.archive = cache / (self.ROOT_NAME + ".tar.zst")
+        subprocess.run(["bash", "-c", 'tar -C "$1" -cf - "$2" | zstd -q -o "$3"', "pack",
+                        str(self.root / "tree"), self.ROOT_NAME, str(self.archive)], check=True)
+
+    def install(self, digest: str, version: str = "23.1.5") -> subprocess.CompletedProcess:
+        step = ci_setup._TOOLCHAIN_STEP.replace("TOOLCHAIN_CACHE_TOKEN", ci_setup._TOOLCHAIN_CACHE)
+        self.runner_temp = self.root / "runner"
+        self.runner_temp.mkdir(exist_ok=True)
+        for name in ("path", "env"):
+            (self.root / name).write_text("")
+        environment = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(self.home),
+                       "RUNNER_TEMP": str(self.runner_temp), "GITHUB_PATH": str(self.root / "path"),
+                       "GITHUB_ENV": str(self.root / "env"), "TOOLCHAIN_ROOT": self.ROOT_NAME,
+                       "TOOLCHAIN_SIZE": str(self.archive.stat().st_size), "TOOLCHAIN_SHA256": digest,
+                       "COMPILER_VERSION": version,
+                       # A cache miss downloads through an unreachable proxy, never the network.
+                       "TOOLCHAIN_URL": "https://github.com/llvm/llvm-project/releases/download/x/y.tar.zst",
+                       "HTTPS_PROXY": "http://127.0.0.1:1", "https_proxy": "http://127.0.0.1:1"}
+        return subprocess.run([sys.executable, "-I", "-"], input=step_script(step), env=environment, text=True,
+                              capture_output=True, timeout=120)
+
+    def test_cached_archive_is_checked_unpacked_and_put_first_on_path(self):
+        result = self.install(hashlib.sha256(self.archive.read_bytes()).hexdigest())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bin_directory = self.runner_temp / "ludus-llvm" / self.ROOT_NAME / "bin"
+        links = self.runner_temp / "ludus-llvm/ludus-bin"
+        # GitHub prepends each GITHUB_PATH line, so the versioned links come first.
+        self.assertEqual((self.root / "path").read_text().splitlines(), [str(bin_directory), str(links)])
+        for tool in ("clang", "clang++", "ld.lld", "clang-format", "clang-tidy", "clangd"):
+            self.assertEqual((links / f"{tool}-23").resolve(), (bin_directory / tool).resolve())
+
+    def test_altered_cache_or_wrong_compiler_is_refused(self):
+        result = self.install("0" * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / "path").read_text(), "")
+        self.setUp()
+        result = self.install(hashlib.sha256(self.archive.read_bytes()).hexdigest(), version="23.1.7")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not Clang 23.1.7", result.stderr)
+        self.assertEqual((self.root / "path").read_text(), "")
+
+
 class MultiPlatformWorkflowTests(unittest.TestCase):
     PLATFORMS = ("macos-arm64", "linux-x64", "linux-x64")
 
@@ -309,7 +509,8 @@ class MultiPlatformWorkflowTests(unittest.TestCase):
             self.assertIn(f"runs-on: {workflow_steps.runner_for(platform)}", job)
             self.assertIn("SDK_URL: ${{ vars." + url + " }}", job)
             self.assertIn("SDK_SHA256: ${{ vars." + sha + " }}", job)
-            self.assertIn(f"if: vars.{url} == '' && vars.{sha} == ''", job)
+            self.assertIn(f"'{platform}', 'Development'", job)
+            self.assertIn(f"'ludus-sdk-{platform}-development.tar.gz'", job)
         self.assertEqual(text.count("  build-and-test-"), 2)
         self.assertLess(text.index("build-and-test-linux-x64:"), text.index("build-and-test-macos-arm64:"))
 
@@ -364,6 +565,55 @@ class SetupTests(unittest.TestCase):
                 ci_setup.setup_ci(root, tools_ref=TOOLS_REF)
             self.assertEqual((root / ci_setup.WORKFLOW_RELPATH).read_text(), "edited\n")
             self.assertEqual([path.name for path in root.iterdir() if path.name.startswith(".ci-setup-")], [])
+
+    def test_refresh_replaces_only_an_unedited_generated_workflow(self):
+        legacy = (Path(__file__).parent / "fixtures/ci_workflow_c1247c053_macos_development.yml").read_text()
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_project(Path(temp) / "game")
+            workflow = root / ci_setup.WORKFLOW_RELPATH
+            current = ci_setup.workflow_text("macos-arm64", preset="macos-clang-development")
+            # Unmarked c1247c053 output is refreshed; marked output with one edited byte is not.
+            for existing in (legacy, current.replace("source == 'build'", "source == 'build' ")):
+                with self.subTest(existing="legacy" if existing is legacy else "edited"):
+                    workflow.parent.mkdir(parents=True, exist_ok=True)
+                    workflow.write_text(existing)
+                    (root / workflow_steps.TOOLS_REVISION_RELPATH).unlink(missing_ok=True)
+                    if existing is legacy:
+                        files = ci_setup.setup_ci(root, platform="macos-arm64", tools_ref=TOOLS_REF, refresh=True)
+                        self.assertEqual(sorted(files), sorted([ci_setup.WORKFLOW_RELPATH,
+                                                                workflow_steps.TOOLS_REVISION_RELPATH]))
+                        self.assertEqual(workflow.read_text(), ci_setup.workflow_text(
+                            "macos-arm64", preset="linux-clang-development"))
+                    else:
+                        # One edited byte keeps the file and leaves the project unchanged.
+                        with self.assertRaisesRegex(ToolingError, "has been edited"):
+                            ci_setup.setup_ci(root, platform="macos-arm64", tools_ref=TOOLS_REF, refresh=True)
+                        self.assertEqual(workflow.read_text(), existing)
+                        self.assertFalse((root / workflow_steps.TOOLS_REVISION_RELPATH).exists())
+            # Refreshing current output is idempotent and keeps a matching pin.
+            workflow.write_text(current)
+            (root / workflow_steps.TOOLS_REVISION_RELPATH).write_text(TOOLS_REF + "\n")
+            self.assertEqual(ci_setup.setup_ci(root, platform="macos-arm64", tools_ref=TOOLS_REF, refresh=True),
+                             [ci_setup.WORKFLOW_RELPATH])
+            self.assertEqual(workflow.read_text(), current)
+            # Refresh never changes the pinned commit.
+            with self.assertRaisesRegex(ToolingError, "different Ludus commit"):
+                ci_setup.setup_ci(root, platform="macos-arm64", tools_ref=OTHER_REF, refresh=True)
+            self.assertEqual([path.name for path in root.iterdir() if path.name.startswith(".ci-setup-")], [])
+
+    def test_generated_workflows_carry_a_matching_marker(self):
+        legacy = (Path(__file__).parent / "fixtures/ci_workflow_c1247c053_macos_development.yml").read_text()
+        self.assertTrue(ci_setup.is_unmodified_workflow(legacy))
+        self.assertFalse(ci_setup.is_unmodified_workflow(legacy + "\n"))
+        for platforms in (("linux-x64",), ("macos-arm64",), ("linux-x64", "macos-arm64")):
+            for flavor in ("debug", "development", "release"):
+                with self.subTest(platforms=platforms, flavor=flavor):
+                    text = ci_setup.workflow_text(*platforms, preset=f"linux-clang-{flavor}")
+                    self.assertEqual(text.count(ci_setup._MARKER), 1)
+                    self.assertTrue(ci_setup.is_unmodified_workflow(text))
+                    self.assertFalse(ci_setup.is_unmodified_workflow(text.replace("timeout-minutes: 60",
+                                                                                  "timeout-minutes: 90")))
+                    self.assertFalse(ci_setup.is_unmodified_workflow(text + text.splitlines(True)[5]))
 
     def test_setup_requires_an_immutable_tools_commit(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -461,7 +711,15 @@ class CreationTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual((root / ci_setup.WORKFLOW_RELPATH).read_text(),
                              ci_setup.workflow_text("linux-x64", "macos-arm64", preset="linux-clang-development"))
-            self.assertIn("CI builds the selected SDK from the commit", output.getvalue())
+            self.assertIn("CI installs the SDK Ludus published for the main commit", output.getvalue())
+            # --refresh replaces the unedited workflow; without it the CLI refuses.
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertNotEqual(cli.main(["project", "ci", "init", str(root), "--tools-ref", TOOLS_REF,
+                                              "--platform", "linux-x64"]), 0)
+                self.assertEqual(cli.main(["project", "ci", "init", str(root), "--tools-ref", TOOLS_REF,
+                                           "--platform", "linux-x64", "--refresh"]), 0)
+            self.assertEqual((root / ci_setup.WORKFLOW_RELPATH).read_text(),
+                             ci_setup.workflow_text("linux-x64", preset="linux-clang-development"))
 
 
 if __name__ == "__main__":

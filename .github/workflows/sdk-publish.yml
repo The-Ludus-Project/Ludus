@@ -1,0 +1,120 @@
+name: Publish prebuilt SDKs
+
+# Publishes the prebuilt SDKs of one promoted main commit as release sdk-<commit>,
+# for generated project CI (docs/development/project-sdk-workflow.md#prebuilt-sdks-for-promoted-main-commits).
+# The batch coordinator dispatches this after promotion; a maintainer can dispatch it
+# on main to backfill any commit in main's history. The trusted main checkout runs
+# scripts/python/sdk_release.py, which owns the platform and flavor lists. Build jobs
+# read only; the publish job alone may write, and it never replaces a published release.
+# Thanks to GitHub, "Triggering a workflow from a workflow": a GITHUB_TOKEN
+# workflow_dispatch starts a run, unlike other GITHUB_TOKEN events.
+# https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full 40-character commit in main's history
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Promotions that arrive while SDKs build wait; GitHub keeps only the newest
+# pending run, so a skipped commit's projects build their SDK from source.
+concurrency:
+  group: ludus-sdk-publish
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Check the commit and its release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      should_build: ${{ steps.plan.outputs.should_build }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse a commit outside main; skip a published one
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: python3 scripts/python/sdk_release.py plan --commit "$COMMIT" --repository "$GITHUB_REPOSITORY"
+
+  build:
+    name: Build ${{ matrix.platform }} SDKs
+    needs: plan
+    if: needs.plan.outputs.should_build == 'true'
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    env:
+      CI: 'true'
+      LUDUS_DIAGNOSTIC_INTERACTIVE: '0'
+    steps:
+      # The trusted main revision that runs the publisher, never the packaged commit.
+      - uses: actions/checkout@v4
+        with:
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+          path: engine
+          persist-credentials: false
+      - name: Install the pinned official LLVM
+        run: |
+          python3 tooling/scripts/python/sdk_release.py toolchain --platform "${{ matrix.platform }}" \
+            --config engine/config/sdk_toolchain.json --config tooling/config/sdk_toolchain.json \
+            --destination "$RUNNER_TEMP/ludus-llvm"
+      - name: Build, install and archive every published flavor
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          python3 tooling/scripts/python/sdk_release.py build --engine engine --commit "$COMMIT" \
+            --platform "${{ matrix.platform }}" --toolchain "$RUNNER_TEMP/ludus-llvm/toolchain.json" \
+            --output "$RUNNER_TEMP/sdk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-${{ matrix.platform }}
+          path: ${{ runner.temp }}/sdk/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish release sdk-${{ inputs.commit }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sdk-*
+          path: ${{ runner.temp }}/sdk
+          merge-multiple: true
+      - name: Check every archive and write the manifest
+        env:
+          COMMIT: ${{ inputs.commit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/python/sdk_release.py manifest --commit "$COMMIT" --directory "$RUNNER_TEMP/sdk" --run-url "$RUN_URL"
+      - name: Publish the archives, then the manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 scripts/python/sdk_release.py publish --commit "$COMMIT" --directory "$RUNNER_TEMP/sdk" \
+            --run-url "$RUN_URL" --repository "$GITHUB_REPOSITORY"

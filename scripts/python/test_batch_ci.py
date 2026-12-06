@@ -765,6 +765,53 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertNotIn("prune-caches", section)
                 self.assertNotIn("actions: write", section)
 
+    def test_promotion_requests_sdk_publication_without_holding_the_batch(self):
+        workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
+        job = workflow.split("\n  publish-sdks:\n", 1)[1].split("\n\n  ", 1)[0]
+        self.assertIn("    needs: [snapshot, promote]\n", job)
+        self.assertIn("    if: always() && !cancelled() && needs.promote.result == 'success'\n", job)
+        # A failed request must not turn a promoted batch red; the dispatch returns at once.
+        self.assertIn("    continue-on-error: true\n", job)
+        self.assertIn("    permissions:\n      actions: write\n    steps:", job)
+        self.assertNotIn("actions/checkout", job)
+        self.assertNotIn("environment:", job)
+        self.assertIn('gh workflow run sdk-publish.yml --repo "$GITHUB_REPOSITORY" --ref main '
+                      '-f commit="$CANDIDATE_SHA"', job)
+        self.assertIn("CANDIDATE_SHA: ${{ needs.snapshot.outputs.candidate_sha }}", job)
+        # Promotion and the suites never wait for publication or receive its privilege.
+        for name in ("promote", *batch_ci.VALIDATION_JOBS):
+            section = workflow.split(f"\n  {name}:\n", 1)[1].split("\n\n  ", 1)[0]
+            with self.subTest(job=name):
+                self.assertNotIn("publish-sdks", section)
+
+    def test_sdk_publication_builds_read_only_and_publishes_from_main(self):
+        workflow = (self.ROOT / ".github/workflows/sdk-publish.yml").read_text()
+        self.assertRegex(workflow, r"(?m)^on:\n  workflow_dispatch:\n")
+        self.assertNotRegex(workflow, r"(?m)^  (push|pull_request|pull_request_target|schedule|workflow_run):")
+        self.assertIn("permissions:\n  contents: read\n", workflow)
+        self.assertIn("group: ludus-sdk-publish\n  cancel-in-progress: false", workflow)
+        jobs = split_jobs(workflow)
+        self.assertEqual(set(jobs), {"plan", "build", "publish"})
+        self.assertIn("    if: github.ref == 'refs/heads/main'\n", jobs["plan"])
+        self.assertIn("sdk_release.py plan", jobs["plan"])
+        # Only the publish job writes, and it runs the trusted checkout, never the packaged commit.
+        for name in ("plan", "build"):
+            self.assertNotIn("contents: write", jobs[name])
+        self.assertIn("    permissions:\n      contents: write\n", jobs["publish"])
+        self.assertNotIn("inputs.commit }}\n          path", jobs["publish"])
+        self.assertNotIn("ref: ${{ inputs.commit }}", jobs["publish"])
+        self.assertIn("ref: ${{ inputs.commit }}\n          path: engine\n", jobs["build"])
+        self.assertIn("python3 tooling/scripts/python/sdk_release.py build", jobs["build"])
+        # The publisher owns the platform and flavor lists; the workflow names none.
+        for name in ("linux-x64", "macos-arm64", "Development", "Release", "ubuntu-24.04\n      matrix"):
+            self.assertNotIn(name, jobs["build"])
+        self.assertIn("matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}", jobs["build"])
+        # The requested commit reaches shell commands only through the environment.
+        for job in jobs.values():
+            for line in job.splitlines():
+                if "${{ inputs.commit }}" in line:
+                    self.assertRegex(line, r"^\s+(name: |ref: |COMMIT: )")
+
     def test_publication_explicitly_checks_promotion_after_optional_ancestor_skips(self):
         workflow = (self.ROOT / ".github/workflows/batch-ci.yml").read_text()
         publish = workflow.split("\n  publish:\n", 1)[1].split("    steps:\n", 1)[0]

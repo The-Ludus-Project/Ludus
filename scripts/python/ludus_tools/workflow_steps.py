@@ -68,10 +68,9 @@ _HOST_TOOLS = '''          ref=$(cat TOOLS_REVISION_TOKEN)
 
 _SDK_STEP = r"""      - name: STEP_NAME_TOKEN
 CONDITION_TOKEN        env:
-          SDK_URL: ${{ vars.URL_VARIABLE_TOKEN }}
-          SDK_SHA256: ${{ vars.SHA_VARIABLE_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
+          SDK_URL: ${{ URL_EXPRESSION_TOKEN }}
+          SDK_SHA256: ${{ SHA_EXPRESSION_TOKEN }}
+JOB_TOKEN_LINE        run: |
           python3 - <<'PYTHON'
           import hashlib, json, os, re, subprocess, urllib.request
           url, expected = os.environ['SDK_URL'], os.environ['SDK_SHA256']
@@ -168,17 +167,23 @@ def host_tools(venv: str) -> str:
 
 def release_sdk_step(name: str, invalid_message: str, *, url_variable: str = "LUDUS_RELEASE_SDK_URL",
                      sha_variable: str = "LUDUS_RELEASE_SDK_SHA256",
-                     prefix_variable: str = "LUDUS_RELEASE_SDK_PREFIX", condition: str = "") -> str:
+                     prefix_variable: str = "LUDUS_RELEASE_SDK_PREFIX", condition: str = "",
+                     url_expression: str = "", sha_expression: str = "", pass_job_token: bool = True) -> str:
     """Return a step that installs the digest-pinned Release SDK named by repository variables.
 
     The step exports ``prefix_variable`` and fails the job with
     ``invalid_message`` unless ``url_variable`` holds an HTTPS URL and
-    ``sha_variable`` a SHA-256 digest. A release asset of the workflow's own
-    repository is fetched with ``gh release download`` and the job's read-only
-    ``github.token``, so private repositories work; any other URL is downloaded
-    directly without credentials.
+    ``sha_variable`` a SHA-256 digest. ``url_expression`` and ``sha_expression``
+    replace the ``vars.`` lookups with other workflow expressions, such as an
+    earlier step's outputs. Without ``pass_job_token`` the step gets no
+    ``github.token``, for URLs that are never this repository's own assets.
+    A release asset of the workflow's own repository is fetched with ``gh
+    release download`` and the job's read-only ``github.token``, so private
+    repositories work; any other URL is downloaded directly without credentials.
     """
     return (_SDK_STEP.replace("STEP_NAME_TOKEN", name).replace("INVALID_SDK_TOKEN", invalid_message)
-            .replace("URL_VARIABLE_TOKEN", url_variable).replace("SHA_VARIABLE_TOKEN", sha_variable)
+            .replace("URL_EXPRESSION_TOKEN", url_expression or "vars." + url_variable)
+            .replace("SHA_EXPRESSION_TOKEN", sha_expression or "vars." + sha_variable)
             .replace("PREFIX_VARIABLE_TOKEN", prefix_variable)
+            .replace("JOB_TOKEN_LINE", "          GH_TOKEN: ${{ github.token }}\n" if pass_job_token else "")
             .replace("CONDITION_TOKEN", f"        if: {condition}\n" if condition else ""))
