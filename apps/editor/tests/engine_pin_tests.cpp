@@ -170,7 +170,13 @@ TEST_CASE("Repair discovers this editor's installs and validates the chosen fold
 
     ProjectSetupDialog dialog(project.path(),
                               nullptr,
-                              { .ExpectedFlavor = QStringLiteral("Development"), .ToolingRoot = tooling.path() });
+                              {
+                                  .ExpectedFlavor = QStringLiteral("Development"),
+                                  .ToolingRoot = tooling.path(),
+                                  .EngineVersion = QString(),
+                                  .TargetTriple = QString(),
+                                  .SdkStoreRoot = QString(),
+                              });
     dialog.show();
     QComboBox* engine = dialog.findChild<QComboBox*>(QStringLiteral("setupEngineChoice"));
     QComboBox* detected = dialog.findChild<QComboBox*>(QStringLiteral("setupDetectedEngines"));
@@ -207,16 +213,36 @@ TEST_CASE("Repair offers compatible shared SDK store engines with their origin",
     QTemporaryDir project;
     const QString tooling = MakeStoreEntry(store.path(),
                                            QStringLiteral("Development-variant-0123456789abcdef"),
-                                           { .Origin = QStringLiteral("tooling-checkout") });
+                                           {
+                                               .Version = QStringLiteral("0.1.0"),
+                                               .Target = QStringLiteral("x86_64-linux-gnu"),
+                                               .Revision = QStringLiteral("5c74c12abc"),
+                                               .Origin = QStringLiteral("tooling-checkout"),
+                                           });
     const QString release = MakeStoreEntry(store.path(),
                                            QStringLiteral("Development-variant-fedcba9876543210"),
-                                           { .Revision = QStringLiteral("0361c59def") });
+                                           {
+                                               .Version = QStringLiteral("0.1.0"),
+                                               .Target = QStringLiteral("x86_64-linux-gnu"),
+                                               .Revision = QStringLiteral("0361c59def"),
+                                               .Origin = QString(),
+                                           });
     (void)MakeStoreEntry(store.path(),
                          QStringLiteral("Development-variant-1111111111111111"),
-                         { .Version = QStringLiteral("0.2.0"), .Origin = QStringLiteral("selected-install") });
+                         {
+                             .Version = QStringLiteral("0.2.0"),
+                             .Target = QStringLiteral("x86_64-linux-gnu"),
+                             .Revision = QStringLiteral("5c74c12abc"),
+                             .Origin = QStringLiteral("selected-install"),
+                         });
     (void)MakeStoreEntry(store.path(),
                          QStringLiteral("Development-variant-2222222222222222"),
-                         { .Target = QStringLiteral("arm64-apple-darwin") });
+                         {
+                             .Version = QStringLiteral("0.1.0"),
+                             .Target = QStringLiteral("arm64-apple-darwin"),
+                             .Revision = QStringLiteral("5c74c12abc"),
+                             .Origin = QString(),
+                         });
     const QString corrupt = MakeStoreEntry(store.path(), QStringLiteral("Development-variant-3333333333333333"), {});
     WriteFile(QDir(corrupt).filePath(QStringLiteral(".ludus-corrupt")), QByteArrayLiteral("corrupt\n"));
     (void)MakeStoreEntry(store.path(), QStringLiteral("Development-variant-4444444444444444.staging"), {});
@@ -261,6 +287,7 @@ TEST_CASE("Repair offers compatible shared SDK store engines with their origin",
     ProjectSetupContext context =
     {
         .ExpectedFlavor = requirement.Flavor,
+        .ToolingRoot = QString(),
         .EngineVersion = requirement.EngineVersion,
         .TargetTriple = requirement.TargetTriple,
         .SdkStoreRoot = store.path(),
