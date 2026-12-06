@@ -32,7 +32,7 @@ using Status = rhi::RasterStatus;
 
 constexpr logging::LogCategory LOG_RAY{"DedicatedRay"};
 constexpr uint32 EXTENT = 2;
-constexpr usize PIXEL_COUNT = EXTENT * EXTENT;
+constexpr usize PIXEL_COUNT = static_cast<usize>(EXTENT) * EXTENT;
 constexpr usize ACCUMULATION_WORD_COUNT = PIXEL_COUNT * renderer::RENDER_GRAPH_ACCUMULATION_WORDS;
 constexpr uint64 TIMEOUT_NANOSECONDS = 120 * time::NANOSECONDS_PER_SECOND;
 constexpr int SKIPPED = 77;
