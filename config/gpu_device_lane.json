@@ -5,9 +5,9 @@
   "max_timeout_seconds": 600,
   "capability_skips": [
     {
-      "capability": "vulkan-inline-ray-queries",
+      "capability": "inline-ray-queries",
       "pattern": "Native ray queries unavailable",
-      "comment": "ray_storage.cpp and the ray tests report this when the adapter has no inline ray queries, as on Intel UHD 620. #2971 replaces it with one machine-readable form."
+      "comment": "Commits before #2971 print this when the adapter has no inline ray queries, as on Intel UHD 620. Later commits name the capability with the uniform [capability-unavailable:inline-ray-queries] form (docs/development/gpu-coverage-ledger.md), which the lane reads first."
     }
   ],
   "device_lost_pattern": "VK_ERROR_DEVICE_LOST",

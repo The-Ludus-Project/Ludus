@@ -155,5 +155,7 @@ Checked on 2026-12-06 from each issue's latest status comment.
 | [#1275](https://github.com/The-Ludus-Project/Ludus/issues/1275) Browser W8 | No | WebGPU × `surface-presentation` is proven on physical Intel UHD 620 through #1236. The remaining work is the hosted run of the W8 Release ZIP, which available hardware can do. No gap row. |
 | [#1298](https://github.com/The-Ludus-Project/Ludus/issues/1298) Randomness parity | No | Physical WebGPU adapters are available (Intel UHD 620, Apple M5 in a browser). The dispatch-partition control is also still to be written. The gap row records the missing physical run. |
 
-Issue #2970 adds a self-hosted Intel UHD 620 Vulkan lane that runs this script
-on promoted `main` commits.
+The [physical GPU suite lane](runtime-profiling.md#physical-gpu-suites) runs this
+script on each run's CTest logs and device record and publishes the rows in its
+`ledger.md` artifact and job summary. Copy a run's rows here when they change a
+pair's latest evidence.

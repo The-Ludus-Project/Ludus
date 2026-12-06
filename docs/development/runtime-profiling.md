@@ -704,16 +704,21 @@ render tests are excluded for
 [#2773](https://github.com/The-Ludus-Project/Ludus/issues/2773), because their
 GPU hang resets the whole i915 render engine.
 
-Results are classified per test. A test that skips with the output of a declared
-capability, such as `Native ray queries unavailable` on Intel UHD 620, is a
-**capability skip** and does not fail the run. A skip that names no declared
+Results are classified per test. A test that skips with the
+[uniform capability tag](gpu-coverage-ledger.md#skip-a-test-on-a-missing-capability),
+such as `[capability-unavailable:inline-ray-queries]` on Intel UHD 620, is a
+**capability skip** and does not fail the run. For commits from before that tag,
+the selection's `capability_skips` patterns name the capability instead. A skip that names no declared
 capability, a failure, a timeout or a test that did not run fails it; a
 `VK_ERROR_DEVICE_LOST` in a test's output is marked in the report. The artifact
 `gpu-device-<lane>` (90 days) holds `report.json` (schema
-`ludus.gpu-device-report/1`), `summary.md`, `device.json`, `vulkaninfo.txt`, and
-for each stage its `ctest-<stage>.log`, `junit-<stage>.xml`, selection and build
-times. The CTest log and `device.json` are the input of the GPU coverage ledger
-([#2971](https://github.com/The-Ludus-Project/Ludus/issues/2971)).
+`ludus.gpu-device-report/1`), `summary.md`, `ledger.md`, `device.json`,
+`vulkaninfo.txt`, and for each stage its `ctest-<stage>.log`, `junit-<stage>.xml`,
+selection and build times. The report step runs
+[`gpu_coverage.py`](gpu-coverage-ledger.md#generate-rows-from-a-ctest-log) over the
+stages' CTest logs and the device record, and writes the run's
+[GPU coverage ledger](gpu-coverage-ledger.md) rows to `ledger.md`, `report.json`
+(`ledger_rows`) and the job summary.
 
 Lanes are entries of the `LUDUS_GPU_DEVICE_LANES` repository variable; without it
 the job is skipped:
