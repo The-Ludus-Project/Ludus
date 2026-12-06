@@ -94,6 +94,14 @@ class CaptureHandoffTests(unittest.TestCase):
         self.assertNotIn("bundle", result)
         self.assertEqual(result["lookalikes"][0]["bundle"], "crate-a")
         self.assertNotEqual(result["lookalikes"][0]["id"], result["cited"]["id"])
+        # Only fields that differ from the cited capture are named; equal counters such as the request are not.
+        self.assertEqual(result["lookalikes"][0]["differs"], ["producerIdentity", "surfaceGeneration", "session"])
+        text = subprocess.run([sys.executable, "-O", "-m", "ludus_tools", "capture", "resolve", note, moved],
+                              cwd=Path(__file__).parent, text=True, capture_output=True, check=False)
+        self.assertNotEqual(text.returncode, 0)
+        self.assertIn("crate-a (process 4242, cited 4343, surface generation 1, cited 2, session 1, cited 2)",
+                      text.stdout)
+        self.assertNotIn("request", text.stdout)
 
     def test_changed_capture_is_reported_not_trusted(self):
         note, moved = self.make_handoff()

@@ -1,7 +1,13 @@
-// Frame capture of built-in Play in the viewport (graphics debugging G4), end to end: the editor's Play path runs the
-// first-person player in the World viewport, the Frame capture group lists it from its answer and the player captures
-// its own frame. A second Play then replaces the player: the earlier selection is refused when Capture arms it, and a
-// fresh selection captures the new player. See docs/architecture/graphics-debugging.md,
+// G4 acceptance run of the editor's frame capture controls in the real editor, through the real Play path (graphics
+// debugging G4, issue 1259). In order:
+//   1. The World viewport is captured while the author navigates, resizes the window and edits the World.
+//   2. Play in the viewport runs the first-person player, which captures its own frame; the Editor compositor is
+//      captured as the control, which samples the game's image but not its draws.
+//   3. Stopping Play with the game still selected disconnects it: Capture refuses with a reason and writes nothing.
+//   4. A second Play replaces the player under the same name: the earlier selection is refused, a fresh one captures.
+//   5. Play stops while a capture of the game is pending: the capture stays with that game or ends with a reason.
+//   6. Capture in Standalone Window plays the World in its own window and captures it.
+// After each step the World viewport still presents. See docs/architecture/graphics-debugging.md,
 // "Editor, hosted game and SDK workflow".
 
 #include "internal/controller.h"
@@ -10,10 +16,12 @@
 #include "internal/main_window.h"
 #include "internal/play_progress.h"
 #include "internal/play_start.h"
+#include "internal/render_preview.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/rhi/graphics_capture.h>
 
 #include <QAction>
@@ -21,6 +29,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -44,19 +53,24 @@ constexpr int PROJECT_WAIT_MILLISECONDS = 120'000;
 constexpr int PLAY_WAIT_MILLISECONDS = 600'000;
 /// Time for the player to answer the editor's Query once it is controllable.
 constexpr int ANSWER_WAIT_MILLISECONDS = 30'000;
-/// One capture, including Metal's trace finalization.
+/// One capture, including Metal's trace finalization; a standalone capture also prepares and plays the World.
 constexpr int CAPTURE_WAIT_MILLISECONDS = 120'000;
+constexpr int STANDALONE_WAIT_MILLISECONDS = 600'000;
 /// How much of the end of Output a failed step shows.
 constexpr qsizetype OUTPUT_SHOWN_CHARACTERS = 4000;
 /// The name the first-person player gives its captures (PLAYER_PRODUCER_NAME in apps/first_person_player).
 constexpr const char* PLAYER_NAME = "First-person player";
+/// How far the author's navigation and spawn edit move during the viewport capture, in metres.
+constexpr foundation::float64 EDIT_OFFSET_METRES = 1.5;
+/// How much the author grows the window during the viewport capture, in pixels.
+constexpr int RESIZE_PIXELS = 160;
 
-/// The game playing in the viewport as the Frame capture group lists it; role Unspecified when none is.
-GraphicsCaptureTargetOption FindHostedTarget(const GraphicsCaptureController& capture)
+/// The target with `role` as the Frame capture group lists it; role Unspecified when none is.
+GraphicsCaptureTargetOption FindTarget(const GraphicsCaptureController& capture, rhi::GraphicsCaptureTargetRole role)
 {
     for (const GraphicsCaptureTargetOption& target : capture.GetTargets())
     {
-        if (target.Role == rhi::GraphicsCaptureTargetRole::HostedProducer)
+        if (target.Role == role)
         {
             return target;
         }
@@ -67,7 +81,7 @@ GraphicsCaptureTargetOption FindHostedTarget(const GraphicsCaptureController& ca
 /// True once the listed game has answered whether it can capture.
 bool HasHostedAnswer(const GraphicsCaptureController& capture)
 {
-    const GraphicsCaptureTargetOption target = FindHostedTarget(capture);
+    const GraphicsCaptureTargetOption target = FindTarget(capture, rhi::GraphicsCaptureTargetRole::HostedProducer);
     return target.Role == rhi::GraphicsCaptureTargetRole::HostedProducer && target.ProducerIdentity != 0 &&
            target.Capability.contains(QStringLiteral("asking the game")) == false;
 }
@@ -76,6 +90,7 @@ bool HasHostedAnswer(const GraphicsCaptureController& capture)
 void ChooseTarget(QComboBox& inoutList, const GraphicsCaptureTargetOption& target)
 {
     const int index = inoutList.findText(target.Label);
+    INFO("Target " << target.Label.toStdString());
     REQUIRE(index >= 0);
     inoutList.setCurrentIndex(index);
     Q_EMIT inoutList.activated(index);
@@ -89,10 +104,37 @@ QJsonObject ReadManifest(const QString& path)
     REQUIRE(document.isObject() == true);
     return document.object();
 }
+
+/// Request directories under the project's out/captures/.
+QStringList ListCaptureDirectories(const QString& root)
+{
+    return QDir(QDir(root).filePath(QStringLiteral("out/captures"))).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+}
+
+/// The manifest's fields a reader uses to identify a capture, for the run's record.
+QJsonObject DescribeManifest(const QJsonObject& manifest, const QString& path)
+{
+    QJsonObject described{{QStringLiteral("manifest"), path}};
+    for (const char* field : {"targetRole",
+                              "targetName",
+                              "producerIdentity",
+                              "surfaceGeneration",
+                              "world",
+                              "hostedGeneration",
+                              "hostedSequence",
+                              "requestedFrame",
+                              "capturedFrame",
+                              "captureScope",
+                              "artifact"})
+    {
+        described.insert(QLatin1String(field), manifest.value(QLatin1String(field)));
+    }
+    return described;
+}
 #endif
 } // namespace
 
-TEST_CASE("Built-in Play in the viewport captures the player's own frame and refuses a replaced player",
+TEST_CASE("G4 acceptance: capture the World viewport, built-in Play, the compositor and the standalone fallback",
           "[editor][play][graphics-capture][.play-hosted-capture]")
 {
 #if !defined(LUDUS_FIRST_PERSON_PLAYER) || !defined(LUDUS_EDITOR_EXECUTABLE)
@@ -172,7 +214,57 @@ TEST_CASE("Built-in Play in the viewport captures the player's own frame and ref
             .arg(capture.GetStatus(), controller.Log().Text().right(OUTPUT_SHOWN_CHARACTERS))
             .toStdString();
     };
-
+    QJsonArray record;
+    const auto note = [&](const QString& step, QJsonObject fields) {
+        fields.insert(QStringLiteral("step"), step);
+        fields.insert(QStringLiteral("status"), capture.GetStatus());
+        record.append(fields);
+    };
+    // A point in the World viewport's presentation: its device and the frames that device has presented.
+    struct Presented
+    {
+        foundation::uint64 Device = 0;
+        foundation::uint64 Frames = 0;
+    };
+    const auto markPresented = [&]() {
+        const RenderPreview& preview = world->GetRenderPreview();
+        return Presented{ .Device = preview.GetDeviceSerial(), .Frames = preview.Frames() };
+    };
+    // The World viewport presents again: it is running and has presented a frame since `since`. A device started
+    // after `since` counts its frames from zero, so any presented frame on it is new.
+    const auto requireViewportPresents = [&](const Presented& since) {
+        const RenderPreview& preview = world->GetRenderPreview();
+        const bool isPresenting = QTest::qWaitFor(
+            [&] {
+                const bool isNewDevice = preview.GetDeviceSerial() != since.Device;
+                return world->PreviewRunning() == true && preview.FrameAvailable() == true &&
+                       preview.Frames() > (isNewDevice == true ? 0 : since.Frames);
+            },
+            PLAY_WAIT_MILLISECONDS);
+        INFO(describe() << "\nPreview running: " << world->PreviewRunning()
+                        << ", frame available: " << preview.FrameAvailable() << ", device " << preview.GetDeviceSerial()
+                        << " (was " << since.Device << "), frames " << preview.Frames() << " (was " << since.Frames
+                        << ")\nViewport: " << preview.Status().toStdString());
+        REQUIRE(isPresenting == true);
+    };
+    // Waits for a capture to end and returns whether it completed.
+    const auto awaitCapture = [&](int milliseconds) {
+        const bool hasEnded = QTest::qWaitFor([&] { return capture.IsBusy() == false; }, milliseconds);
+        INFO(describe());
+        REQUIRE(hasEnded == true);
+        return capture.GetState() == GraphicsCaptureControlState::Complete;
+    };
+    // Captures the chosen target and returns its published manifest.
+    const auto captureChosen = [&]() {
+        const bool isArmed = capture.Capture();
+        INFO(describe() << "\nSelected: " << capture.GetSelectedTarget().Label.toStdString());
+        REQUIRE(isArmed == true);
+        const bool isComplete = awaitCapture(CAPTURE_WAIT_MILLISECONDS);
+        INFO(describe());
+        REQUIRE(isComplete == true);
+        CHECK(QFileInfo::exists(capture.GetLastResult().Artifact) == true);
+        return ReadManifest(capture.GetLastResult().Manifest);
+    };
     // Plays in the viewport and returns the player as the Frame capture group lists it once it has answered.
     const auto playInViewport = [&]() {
         play->trigger();
@@ -190,29 +282,13 @@ TEST_CASE("Built-in Play in the viewport captures the player's own frame and ref
         REQUIRE(isControllable == true);
         REQUIRE(notice->GetStage() == PlayProgressStage::Controllable);
         REQUIRE(QTest::qWaitFor([&] { return HasHostedAnswer(capture); }, ANSWER_WAIT_MILLISECONDS) == true);
-        const GraphicsCaptureTargetOption target = FindHostedTarget(capture);
+        const GraphicsCaptureTargetOption target = FindTarget(capture, rhi::GraphicsCaptureTargetRole::HostedProducer);
         INFO("Target: " << target.Label.toStdString() << "\nCapability: " << target.Capability.toStdString()
                         << "\nReason: " << target.Reason.toStdString());
         // The player answers capture requests itself, so the target is ready rather than "no capture support".
         REQUIRE(target.IsAvailable == true);
         CHECK(target.Label.contains(QLatin1String(PLAYER_NAME)) == true);
         return target;
-    };
-    // Captures the selected target and returns the published manifest.
-    const auto captureSelected = [&]() {
-        const bool isArmed = capture.Capture();
-        INFO(describe() << "\nSelected: " << capture.GetSelectedTarget().Label.toStdString() << " generation "
-                        << capture.GetSelectedTarget().SurfaceGeneration
-                        << "\nListed: " << FindHostedTarget(capture).Label.toStdString() << " generation "
-                        << FindHostedTarget(capture).SurfaceGeneration);
-        REQUIRE(isArmed == true);
-        const bool hasEnded = QTest::qWaitFor([&] { return capture.IsBusy() == false; }, CAPTURE_WAIT_MILLISECONDS);
-        INFO(describe());
-        REQUIRE(hasEnded == true);
-        REQUIRE(capture.GetState() == GraphicsCaptureControlState::Complete);
-        const GraphicsCaptureResult& result = capture.GetLastResult();
-        CHECK(QFileInfo::exists(result.Artifact) == true);
-        return ReadManifest(result.Manifest);
     };
     const auto stopPlay = [&]() {
         stop->click();
@@ -222,13 +298,80 @@ TEST_CASE("Built-in Play in the viewport captures the player's own frame and ref
                                notice->GetStage() == PlayProgressStage::Hidden;
                     },
                     PLAY_WAIT_MILLISECONDS) == true);
-        REQUIRE(QTest::qWaitFor([world] { return world->PreviewRunning(); }, PLAY_WAIT_MILLISECONDS) == true);
     };
 
+    // 1. The World viewport is captured while the author navigates, resizes the window and edits the World.
+    REQUIRE(world->Open(QDir(root).filePath(relativeWorld)) == true);
+    requireViewportPresents({});
+    RenderPreview& preview = world->GetRenderPreview();
+    // The viewport is listed once its device is admitted; until then it is listed with generation 0.
+    const bool hasViewportDevice = QTest::qWaitFor(
+        [&] {
+            const GraphicsCaptureTargetOption listed =
+                FindTarget(capture, rhi::GraphicsCaptureTargetRole::EditorViewport);
+            return preview.HasDevice() == true && preview.GetDeviceSerial() != 0 &&
+                   listed.SurfaceGeneration == preview.GetDeviceSerial();
+        },
+        PROJECT_WAIT_MILLISECONDS);
+    {
+        INFO(describe());
+        REQUIRE(hasViewportDevice == true);
+    }
+    const GraphicsCaptureTargetOption viewport = FindTarget(capture, rhi::GraphicsCaptureTargetRole::EditorViewport);
+    {
+        // The editor's own targets need Metal's capture layer in the editor process (MTL_CAPTURE_ENABLED=1).
+        INFO("Viewport: " << viewport.Label.toStdString() << " " << viewport.Reason.toStdString());
+        REQUIRE(viewport.IsAvailable == true);
+    }
+    ChooseTarget(*targetList, viewport);
+    {
+        const bool isArmed = capture.Capture();
+        INFO(describe() << "\nSelected: " << capture.GetSelectedTarget().Label.toStdString());
+        REQUIRE(isArmed == true);
+    }
+    QJsonObject navigation = preview.Navigation();
+    navigation.insert(QStringLiteral("eyeX"), navigation.value(QStringLiteral("eyeX")).toDouble() + EDIT_OFFSET_METRES);
+    preview.RestoreNavigation(navigation);
+    window.resize(window.width() + RESIZE_PIXELS, window.height() + RESIZE_PIXELS);
+    REQUIRE(world->MovePlayerSpawn(spawn, {EDIT_OFFSET_METRES, EDIT_OFFSET_METRES, EDIT_OFFSET_METRES}) == true);
+    const Presented atEdit = markPresented();
+    const bool isViewportComplete = awaitCapture(CAPTURE_WAIT_MILLISECONDS);
+    {
+        INFO(describe());
+        // A device replaced by the resize fails the request with a reason; a capture names the viewport it chose.
+        if (isViewportComplete == true)
+        {
+            const QJsonObject manifest = ReadManifest(capture.GetLastResult().Manifest);
+            CHECK(manifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("EditorViewport"));
+            CHECK(manifest.value(QStringLiteral("world")).toString() == relativeWorld);
+            CHECK(static_cast<foundation::uint64>(manifest.value(QStringLiteral("surfaceGeneration")).toInteger()) ==
+                  viewport.SurfaceGeneration);
+            note(QStringLiteral("viewport during navigation, resize and edit"),
+                 DescribeManifest(manifest, capture.GetLastResult().Manifest));
+        }
+        else
+        {
+            CHECK(capture.GetStatus().isEmpty() == false);
+            note(QStringLiteral("viewport during navigation, resize and edit"),
+                 {{QStringLiteral("state"), static_cast<int>(capture.GetState())}});
+        }
+    }
+    // The edit and the navigation stay as made and the viewport keeps presenting the edited World.
+    CHECK(world->Dirty() == true);
+    requireViewportPresents(atEdit);
+    world->Undo();
+    // Play saves a changed World first; the undone edit leaves the authored World, saved without a prompt.
+    if (world->Dirty() == true)
+    {
+        REQUIRE(world->Save() == true);
+        REQUIRE(QTest::qWaitFor([&] { return world->IsSavePending() == false && world->Dirty() == false; },
+                                PROJECT_WAIT_MILLISECONDS) == true);
+    }
+
+    // 2. Play in the viewport: the player captures its own frame. The compositor is the control.
     const GraphicsCaptureTargetOption first = playInViewport();
     ChooseTarget(*targetList, first);
-    const QJsonObject firstManifest = captureSelected();
-    // The manifest names the player and the Present that carried the captured frame.
+    const QJsonObject firstManifest = captureChosen();
     CHECK(firstManifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("HostedProducer"));
     CHECK(firstManifest.value(QStringLiteral("targetName")).toString().contains(QLatin1String(PLAYER_NAME)) == true);
     CHECK(static_cast<foundation::uint64>(firstManifest.value(QStringLiteral("producerIdentity")).toInteger()) ==
@@ -240,22 +383,110 @@ TEST_CASE("Built-in Play in the viewport captures the player's own frame and ref
           capture.GetLastResult().HostedSequence);
     CHECK(capture.GetLastResult().HostedSequence > 0);
     const QString firstManifestPath = capture.GetLastResult().Manifest;
-    stopPlay();
+    note(QStringLiteral("hosted player"), DescribeManifest(firstManifest, firstManifestPath));
+    const GraphicsCaptureTargetOption compositor =
+        FindTarget(capture, rhi::GraphicsCaptureTargetRole::EditorCompositor);
+    {
+        INFO("Compositor: " << compositor.Label.toStdString() << " " << compositor.Reason.toStdString());
+        REQUIRE(compositor.IsAvailable == true);
+    }
+    ChooseTarget(*targetList, compositor);
+    const QJsonObject compositorManifest = captureChosen();
+    CHECK(compositorManifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("EditorCompositor"));
+    CHECK(compositorManifest.value(QStringLiteral("captureScope")).toString() ==
+          QStringLiteral("external frame on the device"));
+    note(QStringLiteral("editor compositor while the player plays"),
+         DescribeManifest(compositorManifest, capture.GetLastResult().Manifest));
 
-    // The next Play starts a new player. The earlier selection is refused when Capture arms it, never redirected.
+    // 3. Stop with the game still selected: the selection names a process that is gone. Capture is refused with a
+    // reason, nothing is written, and the compositor stays available but is never captured in its place.
+    ChooseTarget(*targetList, first);
+    const Presented beforeStop = markPresented();
+    stopPlay();
+    const QStringList directoriesBefore = ListCaptureDirectories(root);
+    const QString compositorResult = capture.GetLastResult().Manifest;
+    CHECK(capture.Capture() == false);
+    CHECK(capture.GetStatus().contains(QStringLiteral("no longer running")) == true);
+    CHECK(capture.IsBusy() == false);
+    CHECK(ListCaptureDirectories(root) == directoriesBefore);
+    CHECK(capture.GetLastResult().Manifest == compositorResult);
+    CHECK(FindTarget(capture, rhi::GraphicsCaptureTargetRole::EditorCompositor).IsAvailable == true);
+    note(QStringLiteral("disconnected game at arming"), {});
+    requireViewportPresents(beforeStop);
+
+    // 4. A second Play replaces the player under the same name. The earlier selection is refused when Capture arms
+    // it, and a fresh selection captures the new player.
     const GraphicsCaptureTargetOption second = playInViewport();
     CHECK(second.ProducerIdentity != first.ProducerIdentity);
+    CHECK(second.Label.contains(QLatin1String(PLAYER_NAME)) == true);
+    // The author's choice is kept as chosen, so Capture names the replacement rather than capturing it.
+    CHECK(capture.GetSelectedTarget().ProducerIdentity == first.ProducerIdentity);
     CHECK(capture.Capture() == false);
     CHECK(capture.GetStatus().contains(QStringLiteral("was replaced after you selected it")) == true);
-    CHECK(capture.GetLastResult().Manifest == firstManifestPath);
+    note(QStringLiteral("replaced game at arming"), {});
     ChooseTarget(*targetList, second);
-    const QJsonObject secondManifest = captureSelected();
+    const QJsonObject secondManifest = captureChosen();
     CHECK(static_cast<foundation::uint64>(secondManifest.value(QStringLiteral("producerIdentity")).toInteger()) ==
           second.ProducerIdentity);
-    WARN("Captured the built-in player in the viewport: process " << first.ProducerIdentity << " then "
-                                                                  << second.ProducerIdentity << ", last manifest "
-                                                                  << capture.GetLastResult().Manifest.toStdString());
-    stopPlay();
+    CHECK(secondManifest.value(QStringLiteral("world")).toString() == relativeWorld);
+    note(QStringLiteral("replacement player"), DescribeManifest(secondManifest, capture.GetLastResult().Manifest));
+    const QString secondManifestPath = capture.GetLastResult().Manifest;
+
+    // 5. Play stops while a capture of the game is pending: the capture keeps its game or ends with a reason.
+    REQUIRE(capture.Capture() == true);
+    const Presented beforePendingStop = markPresented();
+    stop->click();
+    const bool isPendingComplete = awaitCapture(CAPTURE_WAIT_MILLISECONDS);
+    if (isPendingComplete == true)
+    {
+        const QJsonObject manifest = ReadManifest(capture.GetLastResult().Manifest);
+        CHECK(static_cast<foundation::uint64>(manifest.value(QStringLiteral("producerIdentity")).toInteger()) ==
+              second.ProducerIdentity);
+        note(QStringLiteral("capture pending when Play stopped"),
+             DescribeManifest(manifest, capture.GetLastResult().Manifest));
+    }
+    else
+    {
+        CHECK(capture.GetStatus().isEmpty() == false);
+        CHECK(capture.GetLastResult().Manifest == secondManifestPath);
+        note(QStringLiteral("capture pending when Play stopped"),
+             {{QStringLiteral("state"), static_cast<int>(capture.GetState())}});
+    }
+    REQUIRE(
+        QTest::qWaitFor([&] { return controller.State().OperationPhase == Phase::Idle && play->isEnabled() == true; },
+                        PLAY_WAIT_MILLISECONDS) == true);
+    requireViewportPresents(beforePendingStop);
+
+    // 6. The standalone fallback plays the World in its own window and captures it there.
+    REQUIRE(capture.GetStandaloneProblem().isEmpty() == true);
+    const Presented beforeStandalone = markPresented();
+    REQUIRE(capture.CaptureStandalone() == true);
+    const bool isStandaloneComplete = awaitCapture(STANDALONE_WAIT_MILLISECONDS);
+    {
+        INFO(describe());
+        REQUIRE(isStandaloneComplete == true);
+    }
+    const QJsonObject standaloneManifest = ReadManifest(capture.GetLastResult().Manifest);
+    CHECK(standaloneManifest.value(QStringLiteral("targetRole")).toString() == QStringLiteral("Standalone"));
+    CHECK(standaloneManifest.value(QStringLiteral("targetName")).toString() == QLatin1String(PLAYER_NAME));
+    CHECK(standaloneManifest.value(QStringLiteral("world")).toString() == relativeWorld);
+    note(QStringLiteral("standalone fallback"), DescribeManifest(standaloneManifest, capture.GetLastResult().Manifest));
+    // Play pauses the World viewport while the game runs in its own window; it presents again once Play ends.
+    REQUIRE(
+        QTest::qWaitFor([&] { return controller.State().OperationPhase == Phase::Idle && play->isEnabled() == true; },
+                        PLAY_WAIT_MILLISECONDS) == true);
+    requireViewportPresents(beforeStandalone);
+
+    const QString output = qEnvironmentVariable("LUDUS_PLAY_CAPTURE_OUTPUT");
+    if (output.isEmpty() == false)
+    {
+        QFile file(output);
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        const QByteArray bytes = QJsonDocument(record).toJson();
+        REQUIRE(file.write(bytes) == bytes.size());
+    }
+    WARN("G4 acceptance run: first player " << firstManifestPath.toStdString() << ", replacement "
+                                            << secondManifestPath.toStdString());
     world->StopPreview();
 #endif
 }

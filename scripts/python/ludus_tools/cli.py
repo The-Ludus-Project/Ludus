@@ -707,10 +707,23 @@ def cmd_capture_handoff(args) -> int:
             print(f"The cited capture {result['bundle']} changed after the note was written: {result['reason']}")
         else:
             print(f"The cited capture {result['cited']['id']} is not under {args.directory}.")
-            for lookalike in result["lookalikes"]:
-                print(f"  Not the cited capture: {lookalike['bundle']} (process {lookalike['producerIdentity']}, "
-                      f"session {lookalike['session']}, request {lookalike['request']})")
+        for lookalike in result["lookalikes"]:
+            print(f"  Not the cited capture: {lookalike['bundle']} ({_describe_differences(lookalike, result['cited'])})")
     return EXIT_OK if result["status"] == "resolved" else EXIT_FAILED
+
+
+# Reader-facing names of the manifest fields that tell same-named captures apart.
+_CAPTURE_FIELD_NAMES = {"producerIdentity": "process", "surfaceGeneration": "surface generation",
+                        "hostedGeneration": "hosted generation", "hostedSequence": "Present sequence",
+                        "session": "session", "request": "request", "capturedFrame": "captured frame"}
+
+
+def _describe_differences(lookalike, cited) -> str:
+    """The fields that differ from the cited capture, as `name value, cited value`."""
+    if not lookalike["differs"]:
+        return "no recorded field tells it apart; compare the bundle ids"
+    return ", ".join(f"{_CAPTURE_FIELD_NAMES[field]} {lookalike[field]}, cited {cited[field]}"
+                     for field in lookalike["differs"])
 
 
 def cmd_capture_evidence(args) -> int:

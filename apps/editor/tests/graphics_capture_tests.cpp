@@ -416,6 +416,40 @@ TEST_CASE("editor viewport capture records its target and a replaced device need
           static_cast<qint64>(current.SurfaceGeneration));
     preview.Stop();
 }
+TEST_CASE("a viewport chosen in the panel after its device starts is the current viewport", "[.graphics-capture]")
+{
+    QTemporaryDir project;
+    RenderPreview preview;
+    // The panel lists the viewport before its device exists, as when a World is still opening.
+    GraphicsCapturePanel panel(&preview);
+    GraphicsCaptureController& controller = panel.GetController();
+    controller.SetProjectRoot(project.path());
+    QComboBox* list = panel.findChild<QComboBox*>(QStringLiteral("graphicsCaptureTarget"));
+    REQUIRE(list != nullptr);
+    REQUIRE(list->count() > 0);
+    REQUIRE(StartPreview(preview) == true);
+    REQUIRE(preview.GetDeviceSerial() != 0);
+    const int index = list->findText(QStringLiteral("Editor scene viewport"));
+    REQUIRE(index >= 0);
+    // The admitted device refreshed the list, and choosing the entry selects the running viewport.
+    CHECK(list->itemData(index, Qt::ToolTipRole).toString().contains(QStringLiteral("no GPU device")) == false);
+    list->setCurrentIndex(index);
+    Q_EMIT list->activated(index);
+    CHECK(controller.GetSelectedTarget().SurfaceGeneration == preview.GetDeviceSerial());
+    CHECK(controller.GetSelectionProblem().contains(QStringLiteral("was replaced")) == false);
+    if (controller.GetSelectedTarget().IsAvailable == false)
+    {
+        SKIP("The capture tool is not attached to this process.");
+    }
+    REQUIRE(controller.Capture() == true);
+    REQUIRE(DriveCapture(preview, controller) == true);
+    INFO(controller.GetStatus().toStdString());
+    REQUIRE(controller.GetState() == GraphicsCaptureControlState::Complete);
+    CHECK(ReadManifest(controller.GetLastResult().Manifest).value(QStringLiteral("surfaceGeneration")).toInteger() ==
+          static_cast<qint64>(preview.GetDeviceSerial()));
+    preview.Stop();
+}
+
 TEST_CASE("The selected World viewport retains its graph while taking a native capture", "[.world-graphics-capture]")
 {
     const QString root = QFileInfo(qEnvironmentVariable("LUDUS_G5_WORLD_PROJECT")).canonicalFilePath();
@@ -661,6 +695,9 @@ TEST_CASE("a capture pending for a replaced or departed game is never redirected
     AnswerQuery(game);
     controller.SelectTarget(GetHostedTarget(controller));
     REQUIRE(controller.Capture() == true);
+    // The World viewport's device stopping leaves the game's request with the game.
+    Q_EMIT preview.DeviceStopping();
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Arming);
     const platform::HostedCaptureRequest pending = game.Requests.last();
     game.Deliver(MakeAnswer(pending, platform::HostedCaptureState::Armed));
     REQUIRE(controller.GetState() == GraphicsCaptureControlState::Active);
@@ -814,6 +851,10 @@ TEST_CASE("the standalone fallback captures the World in its own window and read
     CHECK(QFileInfo(requested).isDir() == true);
     CHECK(QFileInfo(requested).absolutePath() == QDir(project.path()).filePath(QStringLiteral("out/captures")));
     CHECK(controller.GetStandaloneProblem().contains(QStringLiteral("already in progress")) == true);
+    // Play stops the World viewport's device to start the game in its own window. The game's request does not use
+    // that device, so it keeps waiting for the game.
+    Q_EMIT preview.DeviceStopping();
+    CHECK(controller.GetState() == GraphicsCaptureControlState::Arming);
     controller.BeginStandaloneLaunch();
     CHECK(controller.GetState() == GraphicsCaptureControlState::Active);
 
