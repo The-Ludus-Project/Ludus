@@ -24,6 +24,23 @@ enum class SequenceStatus : foundation::uint8
     WorldMismatch,      ///< The scene's World identity or pinned content digest differs from the sequence's.
 };
 
+/// @brief Authored timebase of 705,600,000 ticks per second (one tick is one "flick").
+///
+/// Every frame of 24, 25, 30, 48, 50, 60, 90, 100, 120 and 144 Hz, of the NTSC
+/// rates 24000, 30000, 60000 and 120000 / 1001 Hz, and every sample of 8, 16,
+/// 22.05, 24, 32, 44.1, 48, 88.2, 96 and 192 kHz audio starts on a whole tick, so
+/// keys set on any of those grids are exact in one sequence. Any positive
+/// TicksPerSecond stays valid; this is the timebase to choose when a sequence has
+/// no single native rate. It fits the uint32 timebase field, and a span of
+/// `MAX_SEQUENCE_SPAN_TICKS` covers about 147 days.
+///
+/// Thanks to Christopher Horvath and the Facebook contributors for the flick unit,
+/// [Flicks](https://github.com/facebookarchive/Flicks) README, "Details"
+/// (BSD-3-Clause, archived 2020). Ludus adopts the tick rate only: authored times
+/// stay integer ticks and output rates stay exact rationals (`SequenceFrameRate`),
+/// not a `std::chrono` duration or float64 seconds.
+inline constexpr foundation::uint32 FLICKS_PER_SECOND = 705'600'000;
+
 /// Positive rational frames per second; neither component may be zero.
 struct SequenceFrameRate final
 {
