@@ -23,6 +23,8 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "gpu_coverage"
 LEDGER = ROOT / "docs" / "development" / "gpu-coverage-ledger.md"
 SOURCE_ROOTS = ("modules", "apps", "tests", "examples")
 SOURCE_SUFFIXES = (".cpp", ".mm", ".hpp", ".h")
+# Lower-case text a source must contain before the regular expressions below read it.
+SOURCE_KEYWORDS = (b"capability-unavailable", b"ray quer", b"raytracing", b"ray pipelines", b"ray profile")
 # A skip or log message that names an unavailable ray capability.
 RAY_MESSAGE = re.compile(r"\b(?:SKIP|WARN|LUDUS_LOG_INFO)\((?:[^\"]*,\s*)?\"([^\"]*(?:ray quer|raytracing|ray pipelines|ray profile)[^\"]*)\"",
                          re.IGNORECASE)
@@ -202,10 +204,18 @@ class SourceContractTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        # Capability skips live in test sources. Decode and search with regular expressions only the
+        # files that mention one, so the whole check stays near a second inside the tooling suite.
         for root in SOURCE_ROOTS:
             for path in (ROOT / root).rglob("*"):
-                if path.suffix in SOURCE_SUFFIXES and path.is_file():
-                    cls.sources[path] = path.read_text(encoding="utf-8", errors="replace")
+                if path.suffix not in SOURCE_SUFFIXES or "tests" not in path.relative_to(ROOT).parts:
+                    continue
+                if path.is_file() == False:
+                    continue
+                data = path.read_bytes()
+                lowered = data.lower()
+                if any(keyword in lowered for keyword in SOURCE_KEYWORDS):
+                    cls.sources[path] = data.decode("utf-8", errors="replace")
 
     def test_every_tag_in_the_sources_names_a_declared_capability(self) -> None:
         declared = set(gpu_coverage.load_capabilities(gpu_coverage.DEFAULT_CAPABILITIES).capabilities)
@@ -222,8 +232,6 @@ class SourceContractTests(unittest.TestCase):
         untagged = []
         checked = 0
         for path, text in self.sources.items():
-            if "tests" not in path.relative_to(ROOT).parts:
-                continue
             for match in RAY_MESSAGE.finditer(text):
                 message = match.group(1)
                 checked += 1
