@@ -416,9 +416,9 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
         connect(&tab, &CodeDocumentTab::SessionClosed, assistance, [assistance]() {
             assistance->Update({}, 0, {}, {}, {});
         });
-        connect(&tab, &CodeDocumentTab::Edited, this, [this, file, &tab]() {
+        connect(&tab, &CodeDocumentTab::Edited, this, [this, file, &tab, &editor]() {
             tab.GetBanner().Dismiss();
-            sourceTextEdited(file);
+            sourceTextEdited(file, editor.IsAdjustingLiteral());
         });
         connect(&editor, &CodeEditor::UndoRequested, this, [this]() { restoreShaderTabHistory(false); });
         connect(&editor, &CodeEditor::RedoRequested, this, [this]() { restoreShaderTabHistory(true); });

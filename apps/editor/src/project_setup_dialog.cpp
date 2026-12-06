@@ -97,17 +97,32 @@ ProjectSetupDialog::ProjectSetupDialog(const QString& projectDirectory,
     NativeFields_ = new QWidget(this);
     auto* nativeLayout = new QVBoxLayout(NativeFields_);
     nativeLayout->setContentsMargins(0, 0, 0, 0);
-    // Offer this editor's own installs first, so choosing an engine never needs a typed path.
+    // Offer this editor's own installs first, then compatible shared SDK store
+    // entries (including engines other projects selected), so choosing an engine
+    // never needs a typed path.
     const QStringList detected = DiscoverEngineInstalls(context.ToolingRoot, context.ExpectedFlavor);
+    const QList<StoreEngineInstall> stored = DiscoverStoreEngineInstalls(context.SdkStoreRoot,
+                                                                         {
+                                                                             .Flavor = context.ExpectedFlavor,
+                                                                             .EngineVersion = context.EngineVersion,
+                                                                             .TargetTriple = context.TargetTriple,
+                                                                         });
     mDetectedEnginesOrNull = new QComboBox(NativeFields_);
     mDetectedEnginesOrNull->setObjectName(QStringLiteral("setupDetectedEngines"));
-    mDetectedEnginesOrNull->setAccessibleName(QStringLiteral("Engines installed by this editor"));
-    mDetectedEnginesOrNull->addItem(QStringLiteral("Engines installed by this editor…"));
+    mDetectedEnginesOrNull->setAccessibleName(QStringLiteral("Installed engines"));
+    mDetectedEnginesOrNull->addItem(QStringLiteral("Installed engines…"));
     for (const QString& install : detected)
     {
         mDetectedEnginesOrNull->addItem(QDir::toNativeSeparators(install), install);
     }
-    mDetectedEnginesOrNull->setVisible(detected.isEmpty() == false);
+    for (const StoreEngineInstall& install : stored)
+    {
+        mDetectedEnginesOrNull->addItem(DescribeStoreEngineInstall(install), install.Folder);
+        mDetectedEnginesOrNull->setItemData(mDetectedEnginesOrNull->count() - 1,
+                                            QDir::toNativeSeparators(install.Folder),
+                                            Qt::ToolTipRole);
+    }
+    mDetectedEnginesOrNull->setVisible(mDetectedEnginesOrNull->count() > 1);
     nativeLayout->addWidget(mDetectedEnginesOrNull);
     Sdk_ = AddDirectoryField(nativeLayout,
                              NativeFields_,

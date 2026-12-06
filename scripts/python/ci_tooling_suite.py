@@ -22,6 +22,8 @@ TEST_MODULES = (
     "test_ci_checks",
     # Prebuilt SDK publication for promoted main commits.
     "test_sdk_release",
+    # The physical GPU suite device lane that consumes those SDKs.
+    "test_gpu_device_lane",
     # The host luslc that browser builds and their CI jobs lower LUSL shaders with.
     "test_host_luslc",
 )

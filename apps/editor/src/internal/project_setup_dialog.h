@@ -28,6 +28,9 @@ struct ProjectSetupContext
 {
     QString ExpectedFlavor; ///< SDK flavor required by the saved profile (`Development`, ...).
     QString ToolingRoot;    ///< This editor's tooling checkout; its out/install folders are offered.
+    QString EngineVersion;  ///< Engine version the project requires; store entries must match it.
+    QString TargetTriple;   ///< SDK target for the saved profile; store entries must match it.
+    QString SdkStoreRoot;   ///< Shared SDK store whose compatible entries are offered; empty offers none.
 };
 
 class ProjectSetupDialog final : public QDialog

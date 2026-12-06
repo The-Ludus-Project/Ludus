@@ -1396,3 +1396,57 @@ Not in this batch: line maps for SPIR-V, DXIL, WGSL and GLSL, and following
 edits automatically (the window asks for Refresh instead of compiling on
 every keystroke).
 
+
+### M7 batch 5: color swatches and numeric scrubbing (CE15, 2026-12-06)
+
+CE15 asks for color swatches that open a picker and for numeric scrubbing, each
+gesture one undo step that Live Preview follows while it runs. This batch adds
+both to shader code views.
+
+- **A line-local model.** `code_literal_values` reads literals from one line
+  with its own small lexer: identifiers, `//` and one-line `/* */` comments and
+  strings are skipped. A number literal keeps its exact value as integer units
+  of its last decimal, its suffix, its floating-point form and whether a sign
+  may be written before it. Scrubbing is integer arithmetic on those units, so
+  `0.1 + 0.2` never prints as `0.30000000000000004`, and no text-to-number
+  conversion from the standard library is needed. Hexadecimal literals,
+  exponents and literals with more than 15 digits are not scrubbed.
+- **Color context by name.** The design named a color annotation or a name
+  ending in `Color`. Ludus shaders have no color annotation, so a constructor
+  qualifies when it is assigned to, or initializes, a name ending in `Color` or
+  `Colour`, and every argument is a number literal. A line-local rule keeps the
+  highlighter, painting and hit-testing consistent: the highlighter reserves
+  one line height of letter spacing before the constructor, after any inlay
+  hint gap there, and the view paints a swatch only where that reservation is
+  laid out. Components are linear RGB, shown and picked through FoundationMath's
+  exact sRGB transfer as the World inspector does. An HDR color is divided by
+  its brightest component for the picker and multiplied back.
+- **One undo step that the draft sees at once.** Keeping one edit operation
+  open for the whole gesture would make it one step, but nothing would reach
+  the draft until the release, and Live Preview could not follow. Instead each
+  step is committed as a new `CodeEditKind::Adjust` edit. The gesture breaks the
+  undo group at its first edit and at its end, and the controller merges
+  `Adjust` edits into the open group with no typing timeout. In a view without
+  document history the steps share one `QTextDocument` edit block. Picker
+  Cancel writes the original text back as part of the same step.
+- **Live Preview follows, at build pace.** `RenderGraphLiveBuild::ScheduleDraft`
+  takes a `RenderGraphDraftTiming`. `Gesture` edits do not restart the timer:
+  the first one requests a build after 100 ms, and edits during a build are
+  covered by the one requested when it ends. The workspace passes `Gesture`
+  while `CodeEditor::IsAdjustingLiteral` is true.
+- **Alt+drag keeps its column selection.** The design gave Alt+drag on a number
+  to scrubbing, but Alt+click and Alt+drag already make column selections
+  (CE06). A press with Alt on a shader number therefore waits for the drag
+  distance: a mainly horizontal drag scrubs, and a vertical drag or a click
+  without a drag makes the column selection as before. Other languages and
+  read-only views keep plain column selection.
+- **Identity before every write.** The gesture tracks the start of its span
+  with a cursor that stays put on insertion, and writes only while the text it
+  wrote last is still there. Anything else ends the gesture, closes the
+  picker and reports, through the view's unavailable-command status, that the
+  adjustment must be started again.
+
+Not in this batch: a color annotation for shader parameters, color contexts
+that span lines or come from function parameters, and swatches in Luau or
+JSON. The recorded Metal run of a scrub with Live Preview remains, with the
+batch 2 and 3 runs.

@@ -1,6 +1,7 @@
 # actionlint configuration for ./scripts/check --tooling.
 self-hosted-runner:
-  # Device lane runners of the performance workflow; see
+  # Device lane runners of the performance and gpu-device workflows; see
   # docs/development/runtime-profiling.md#controlled-device-lane.
   labels:
     - ludus-perf
+    - ludus-gpu

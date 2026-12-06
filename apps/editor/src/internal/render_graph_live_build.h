@@ -12,6 +12,16 @@
 namespace ludus::editor
 {
 class RenderGraphDocument;
+
+/// When a shader draft edit asks the draft lane for a build.
+enum class RenderGraphDraftTiming : foundation::uint8
+{
+    /// Typing: the build waits until no edit arrives for GetDraftIdleMilliseconds().
+    Idle,
+    /// A scrub or color-picker gesture (code editor M7, CE15): further edits do not postpone
+    /// the build, so the preview follows the gesture at the pace builds finish.
+    Gesture,
+};
 /// Stable source/configuration digest; layout-only graph edits are excluded. The package location
 /// and built-in state are included, so identical sources in another package still build.
 [[nodiscard]] QByteArray ComputeRenderGraphBuildIdentity(const RenderGraphDocument& document,
@@ -34,9 +44,11 @@ public:
     /// Already debounced file notifications queue a build on the next event turn.
     void Schedule(const QByteArray& identity, bool hasDebouncedSource = false);
     void MarkRequested(const QByteArray& identity);
-    /// Restart the draft lane's idle delay after a shader draft edit. DraftBuildRequested follows
-    /// once no edit arrives for the delay and no build is running; nothing happens while disabled.
-    void ScheduleDraft();
+    /// Ask the draft lane for a build after a shader draft edit. Idle restarts the idle delay, so
+    /// DraftBuildRequested follows once no edit arrives for it; Gesture requests the build after
+    /// GetDraftGestureMilliseconds() unless one is already waiting, and edits do not postpone it.
+    /// Either way the build waits for a running build to end; nothing happens while disabled.
+    void ScheduleDraft(RenderGraphDraftTiming timing = RenderGraphDraftTiming::Idle);
     /// Record that the draft with `identity` was submitted, so the draft lane skips it.
     void MarkDraftRequested(const QByteArray& identity);
     /// Whether either lane already submitted `identity`; the workspace asks before building a
@@ -44,6 +56,8 @@ public:
     [[nodiscard]] bool IsRequested(const QByteArray& identity) const;
     /// The pause after the last shader draft edit before its build is requested (milliseconds).
     [[nodiscard]] static foundation::int32 GetDraftIdleMilliseconds() noexcept;
+    /// The delay from a gesture's first edit to its build request (milliseconds).
+    [[nodiscard]] static foundation::int32 GetDraftGestureMilliseconds() noexcept;
     void Reset();
 Q_SIGNALS:
     /// Build the saved sources.

@@ -17,6 +17,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -56,6 +57,34 @@ QString MakeInstall(const QString& folder, const QString& flavor, const QString&
                                 {QStringLiteral("source_revision"), revision},
                             })
                   .toJson());
+    return folder;
+}
+
+struct StoreEntryFields
+{
+    QString Version = QStringLiteral("0.1.0");
+    QString Target = QStringLiteral("x86_64-linux-gnu");
+    QString Revision = QStringLiteral("5c74c12abc");
+    QString Origin; ///< Empty writes no origin record, like an archive install.
+};
+
+QString MakeStoreEntry(const QString& store, const QString& slug, const StoreEntryFields& fields)
+{
+    const QString folder = QDir(store).filePath(QStringLiteral("sdks/") + slug);
+    WriteFile(QDir(folder).filePath(QStringLiteral("share/Ludus/LudusSdkManifest.json")),
+              QJsonDocument(QJsonObject{
+                                {QStringLiteral("name"), QStringLiteral("Ludus")},
+                                {QStringLiteral("version"), fields.Version},
+                                {QStringLiteral("build_flavor"), QStringLiteral("Development")},
+                                {QStringLiteral("source_revision"), fields.Revision},
+                                {QStringLiteral("target_triple"), fields.Target},
+                            })
+                  .toJson());
+    if (fields.Origin.isEmpty() == false)
+    {
+        WriteFile(QDir(folder).filePath(QStringLiteral(".ludus-origin.json")),
+                  QJsonDocument(QJsonObject{{QStringLiteral("kind"), fields.Origin}}).toJson());
+    }
     return folder;
 }
 
@@ -145,7 +174,13 @@ TEST_CASE("Repair discovers this editor's installs and validates the chosen fold
 
     ProjectSetupDialog dialog(project.path(),
                               nullptr,
-                              { .ExpectedFlavor = QStringLiteral("Development"), .ToolingRoot = tooling.path() });
+                              {
+                                  .ExpectedFlavor = QStringLiteral("Development"),
+                                  .ToolingRoot = tooling.path(),
+                                  .EngineVersion = QString(),
+                                  .TargetTriple = QString(),
+                                  .SdkStoreRoot = QString(),
+                              });
     dialog.show();
     QComboBox* engine = dialog.findChild<QComboBox*>(QStringLiteral("setupEngineChoice"));
     QComboBox* detected = dialog.findChild<QComboBox*>(QStringLiteral("setupDetectedEngines"));
@@ -174,6 +209,109 @@ TEST_CASE("Repair discovers this editor's installs and validates the chosen fold
     CHECK(buttons->button(QDialogButtonBox::Ok)->isEnabled());
     CHECK(dialog.Options().Sdk == current);
     CHECK_FALSE(dialog.Options().PrepareEngine);
+}
+
+TEST_CASE("Repair offers compatible shared SDK store engines with their origin", "[editor][setup][engine]")
+{
+    QTemporaryDir store;
+    QTemporaryDir project;
+    const QString tooling = MakeStoreEntry(store.path(),
+                                           QStringLiteral("Development-variant-0123456789abcdef"),
+                                           {
+                                               .Version = QStringLiteral("0.1.0"),
+                                               .Target = QStringLiteral("x86_64-linux-gnu"),
+                                               .Revision = QStringLiteral("5c74c12abc"),
+                                               .Origin = QStringLiteral("tooling-checkout"),
+                                           });
+    const QString release = MakeStoreEntry(store.path(),
+                                           QStringLiteral("Development-variant-fedcba9876543210"),
+                                           {
+                                               .Version = QStringLiteral("0.1.0"),
+                                               .Target = QStringLiteral("x86_64-linux-gnu"),
+                                               .Revision = QStringLiteral("0361c59def"),
+                                               .Origin = QString(),
+                                           });
+    (void)MakeStoreEntry(store.path(),
+                         QStringLiteral("Development-variant-1111111111111111"),
+                         {
+                             .Version = QStringLiteral("0.2.0"),
+                             .Target = QStringLiteral("x86_64-linux-gnu"),
+                             .Revision = QStringLiteral("5c74c12abc"),
+                             .Origin = QStringLiteral("selected-install"),
+                         });
+    (void)MakeStoreEntry(store.path(),
+                         QStringLiteral("Development-variant-2222222222222222"),
+                         {
+                             .Version = QStringLiteral("0.1.0"),
+                             .Target = QStringLiteral("arm64-apple-darwin"),
+                             .Revision = QStringLiteral("5c74c12abc"),
+                             .Origin = QString(),
+                         });
+    const QString corrupt = MakeStoreEntry(store.path(), QStringLiteral("Development-variant-3333333333333333"), {});
+    WriteFile(QDir(corrupt).filePath(QStringLiteral(".ludus-corrupt")), QByteArrayLiteral("corrupt\n"));
+    (void)MakeStoreEntry(store.path(), QStringLiteral("Development-variant-4444444444444444.staging"), {});
+
+    const EngineInstallRequirement requirement =
+    {
+        .Flavor = QStringLiteral("Development"),
+        .EngineVersion = QStringLiteral("0.1.0"),
+        .TargetTriple = QStringLiteral("x86_64-linux-gnu"),
+    };
+    const QList<StoreEngineInstall> found = DiscoverStoreEngineInstalls(store.path(), requirement);
+    REQUIRE(found.size() == 2);
+    CHECK(found[0].Folder == tooling);
+    CHECK(found[0].Origin == QStringLiteral("tooling-checkout"));
+    CHECK(found[1].Folder == release);
+    CHECK(found[1].Origin == QStringLiteral("release"));
+    CHECK(found[1].Revision == QStringLiteral("0361c59def"));
+    CHECK(DescribeStoreEngineInstall(found[0]) ==
+          QStringLiteral("Shared SDK store · prepared by an editor · revision 5c74c12 · 0123456789abcdef"));
+    CHECK(DescribeStoreEngineInstall(found[1]).contains(QStringLiteral("release SDK · revision 0361c59")));
+    CHECK(DiscoverStoreEngineInstalls(store.path(), {}).size() == 4);
+    CHECK(DiscoverStoreEngineInstalls(QString(), requirement).isEmpty());
+    CHECK(DiscoverStoreEngineInstalls(store.filePath(QStringLiteral("missing")), requirement).isEmpty());
+
+    CHECK(GetTargetTripleForProfile(QStringLiteral("linux-clang-development")) == QStringLiteral("x86_64-linux-gnu"));
+    CHECK(GetTargetTripleForProfile(QStringLiteral("windows-msvc-release")) ==
+          QStringLiteral("x86_64-pc-windows-msvc"));
+    CHECK(GetTargetTripleForProfile(QStringLiteral("unknown")).isEmpty());
+    const QByteArray savedStore = qgetenv("LUDUS_SDK_STORE");
+    qputenv("LUDUS_SDK_STORE", store.path().toUtf8());
+    CHECK(GetDefaultSdkStoreRoot() == store.path());
+    if (savedStore.isEmpty() == true)
+    {
+        qunsetenv("LUDUS_SDK_STORE");
+    }
+    else
+    {
+        qputenv("LUDUS_SDK_STORE", savedStore);
+    }
+
+    // The Repair dialog lists the store entries with no tooling checkout at all.
+    ProjectSetupContext context =
+    {
+        .ExpectedFlavor = requirement.Flavor,
+        .ToolingRoot = QString(),
+        .EngineVersion = requirement.EngineVersion,
+        .TargetTriple = requirement.TargetTriple,
+        .SdkStoreRoot = store.path(),
+    };
+    ProjectSetupDialog dialog(project.path(), nullptr, context);
+    dialog.show();
+    QComboBox* engine = dialog.findChild<QComboBox*>(QStringLiteral("setupEngineChoice"));
+    QComboBox* detected = dialog.findChild<QComboBox*>(QStringLiteral("setupDetectedEngines"));
+    QLineEdit* native = dialog.findChild<QLineEdit*>(QStringLiteral("setupSdk"));
+    REQUIRE(engine != nullptr);
+    REQUIRE(detected != nullptr);
+    REQUIRE(native != nullptr);
+    engine->setCurrentIndex(2);
+    CHECK(detected->isVisible());
+    REQUIRE(detected->count() == 3);
+    CHECK(detected->itemText(1).contains(QStringLiteral("prepared by an editor")));
+    CHECK(detected->itemData(1, Qt::ToolTipRole).toString() == QDir::toNativeSeparators(tooling));
+    detected->setCurrentIndex(2);
+    CHECK(native->text() == release);
+    CHECK(dialog.Options().Sdk == release);
 }
 
 TEST_CASE("A stale engine pin offers one-click repair with this editor's engine", "[editor][setup][engine]")

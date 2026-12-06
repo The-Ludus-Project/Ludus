@@ -6,6 +6,8 @@
 
 #include "internal/code_edit_scope.h"
 #include "internal/code_language_registry.h"
+#include "internal/code_literal_adjustment.h"
+#include "internal/code_literal_values.h"
 #include "internal/code_navigation.h"
 #include "internal/code_snippet_session.h"
 #include "internal/code_structure_view.h"
@@ -470,6 +472,19 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     updateGutterWidth();
     mNavigation = new CodeNavigation(*this);
     mSnippet = new CodeSnippetSession(*this);
+    // Color swatches and numeric scrubbing (M7, CE15); a gesture whose text changed under it
+    // reports where the user acted.
+    mLiteral = new CodeLiteralAdjustment(*this);
+    connect(mLiteral, &CodeLiteralAdjustment::Failed, this, &CodeEditor::UnavailableCommandRequested);
+    mPickColorAction = new QAction(QStringLiteral("Pick Color..."), this);
+    mPickColorAction->setObjectName(QStringLiteral("codeEditorPickColor"));
+    mPickColorAction->setToolTip(QStringLiteral("Open the color picker for the shader color at the caret."));
+    mPickColorAction->setEnabled(false);
+    connect(mPickColorAction, &QAction::triggered, this, [this]() {
+        static_cast<void>(PickColor(textCursor().position()));
+    });
+    addAction(mPickColorAction);
+    connect(this, &QPlainTextEdit::cursorPositionChanged, this, &CodeEditor::updatePickColorAction);
     viewport()->setMouseTracking(true);
 }
 
@@ -593,6 +608,7 @@ void CodeEditor::paintEvent(QPaintEvent* event)
         mMultiCursor.Paint(painter, firstVisibleBlock().position(), last.position() + last.length() - 1);
     }
     paintInlayHints(event);
+    paintColorSwatches(event);
     paintFoldPlaceholders(event);
     paintDiagnosticCallout();
     mLatencyProbe.MarkPainted();
@@ -705,7 +721,8 @@ void CodeEditor::paintInlayHints(const QPaintEvent* event)
         QTextCursor cursor(document());
         cursor.setPosition(position);
         const QRect caret = cursorRect(cursor);
-        float64 left = caret.left() - width;
+        // A color swatch at the same position takes the right of the gap, beside its constructor.
+        float64 left = caret.left() - qMax(width, GetCodeReservedWidth(block, position - block.position() - 1));
         if (block.isVisible() == true && position > block.position())
         {
             for (; index < end; ++index)
@@ -722,6 +739,148 @@ void CodeEditor::paintInlayHints(const QPaintEvent* event)
         }
         index = end;
     }
+}
+
+bool CodeEditor::areColorSwatchesEnabled() const
+{
+    return mLanguage == CodeLanguage::Slang || mLanguage == CodeLanguage::Lusl;
+}
+
+QRect CodeEditor::getColorSwatchRect(const QTextBlock& block, int32 column) const
+{
+    const float64 width = MeasureCodeColorSwatch(QFontMetricsF(document()->defaultFont()));
+    // The highlighter reserves the gap; a line it has not laid out yet shows no swatch.
+    constexpr float64 RESERVATION_TOLERANCE = 0.5;
+    if (column <= 0 || block.isVisible() == false ||
+        GetCodeReservedWidth(block, column - 1) + RESERVATION_TOLERANCE < width)
+    {
+        return {};
+    }
+    QTextCursor cursor(document());
+    cursor.setPosition(block.position() + column);
+    const QRect caret = cursorRect(cursor);
+    constexpr float64 SWATCH_GAP_FRACTION = 0.6;
+    const int32 side = qRound(width * SWATCH_GAP_FRACTION);
+    const int32 margin = qRound((width - side) / 2);
+    return {caret.left() - qRound(width) + margin, caret.center().y() - side / 2, side, side};
+}
+
+QRect CodeEditor::GetColorSwatchRect(int32 position) const
+{
+    if (areColorSwatchesEnabled() == false || mHighlighter->AreColorSwatchesShown() == false)
+    {
+        return {};
+    }
+    const QTextBlock block = document()->findBlock(position);
+    const int32 column = position - block.position();
+    for (const CodeColorLiteral& color : FindCodeColorLiterals(block.text()))
+    {
+        if (color.Start <= column && column <= color.End)
+        {
+            return getColorSwatchRect(block, color.Start);
+        }
+    }
+    return {};
+}
+
+QRect CodeEditor::getColorSwatchAt(const QPoint& position, int32& outPosition) const
+{
+    if (areColorSwatchesEnabled() == false || mHighlighter->AreColorSwatchesShown() == false)
+    {
+        return {};
+    }
+    const QTextBlock block = cursorForPosition(position).block();
+    for (const CodeColorLiteral& color : FindCodeColorLiterals(block.text()))
+    {
+        const QRect swatch = getColorSwatchRect(block, color.Start);
+        if (swatch.adjusted(-1, -1, 1, 1).contains(position) == true)
+        {
+            outPosition = block.position() + color.Start;
+            return swatch;
+        }
+    }
+    return {};
+}
+
+void CodeEditor::paintColorSwatches(const QPaintEvent* event)
+{
+    if (areColorSwatchesEnabled() == false || mHighlighter->AreColorSwatchesShown() == false)
+    {
+        return;
+    }
+    QPainter painter(viewport());
+    painter.setRenderHint(QPainter::Antialiasing);
+    QColor border = palette().color(QPalette::Text);
+    constexpr float32 BORDER_OPACITY = 0.5F;
+    border.setAlphaF(BORDER_OPACITY);
+    constexpr float64 CORNER_SIDE_FRACTION = 0.2;
+    for (QTextBlock block = firstVisibleBlock(); block.isValid() == true; block = block.next())
+    {
+        if (blockBoundingGeometry(block).translated(contentOffset()).top() > event->rect().bottom())
+        {
+            break;
+        }
+        if (block.text().contains(QLatin1Char('=')) == false)
+        {
+            continue;
+        }
+        for (const CodeColorLiteral& color : FindCodeColorLiterals(block.text()))
+        {
+            const QRect swatch = getColorSwatchRect(block, color.Start);
+            if (swatch.isEmpty() == false)
+            {
+                const float64 corner = swatch.width() * CORNER_SIDE_FRACTION;
+                painter.setPen(QPen(border, 1));
+                painter.setBrush(GetCodeColorDisplay(color, GetCodeColorIntensity(color)));
+                painter.drawRoundedRect(QRectF(swatch).adjusted(0.5, 0.5, -0.5, -0.5), corner, corner);
+            }
+        }
+    }
+}
+
+void CodeEditor::updatePickColorAction()
+{
+    mPickColorAction->setEnabled(isReadOnly() == false &&
+                                 GetColorSwatchRect(textCursor().position()).isEmpty() == false);
+}
+
+bool CodeEditor::PickColor(int32 position)
+{
+    return areColorSwatchesEnabled() == true && mLiteral->PickColor(position) == true;
+}
+
+bool CodeEditor::IsAdjustingLiteral() const noexcept
+{
+    return mLiteral->IsActive();
+}
+
+bool CodeEditor::beginPendingScrub(const QPoint& position)
+{
+    if (areColorSwatchesEnabled() == false || isReadOnly() == true || mLiteral->IsActive() == true)
+    {
+        return false;
+    }
+    const QTextCursor cursor = cursorForPosition(position);
+    const QTextBlock block = cursor.block();
+    CodeNumberLiteral literal;
+    if (FindCodeNumberLiteral(block.text(), cursor.position() - block.position(), literal) == false)
+    {
+        return false;
+    }
+    // The press must be over the literal's text, not past the end of a line that ends with it.
+    QTextCursor edge(document());
+    edge.setPosition(block.position() + literal.Start);
+    const int32 left = cursorRect(edge).left();
+    edge.setPosition(block.position() + literal.End);
+    const QRect right = cursorRect(edge);
+    if (position.x() < left || position.x() > right.right() || position.y() < right.top() ||
+        position.y() > right.bottom())
+    {
+        return false;
+    }
+    mIsScrubPending = true;
+    mScrubPress = position;
+    return true;
 }
 
 void CodeEditor::paintFoldPlaceholders(const QPaintEvent* event)
@@ -832,6 +991,7 @@ void CodeEditor::SetLanguage(CodeLanguage language)
     SetAssistanceAvailability(mAssistanceAvailability);
     mSyntax->SetLanguage(language);
     mHighlighter->SetLanguage(language);
+    mHighlighter->SetColorSwatchesShown(areColorSwatchesEnabled());
     refreshVisibleSyntax();
     mNavigation->RefreshActions();
     mSelectionUpdate.start(0);
@@ -1193,6 +1353,7 @@ void CodeEditor::EndEditOperation()
 
 void CodeEditor::contextMenuEvent(QContextMenuEvent* event)
 {
+    updatePickColorAction();
     if (mShouldUseDocumentHistory == false)
     {
         QMenu* menu = createStandardContextMenu();
@@ -1279,6 +1440,11 @@ void CodeEditor::focusOutEvent(QFocusEvent* event)
     }
     HideAssistance();
     updateDefinitionLink({}, Qt::NoModifier);
+    mIsScrubPending = false;
+    if (mLiteral->IsScrubbing() == true)
+    {
+        mLiteral->EndScrub();
+    }
     if (mIsPeekingInlayHints == true)
     {
         mIsPeekingInlayHints = false;
@@ -2417,6 +2583,22 @@ void CodeEditor::mousePressEvent(QMouseEvent* event)
 {
     const QPoint position = event->position().toPoint();
     mIsDefinitionClick = false;
+    mIsScrubPending = false;
+    int32 colorPosition = 0;
+    if (event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier &&
+        getColorSwatchAt(position, colorPosition).isEmpty() == false && PickColor(colorPosition) == true)
+    {
+        event->accept();
+        return;
+    }
+    // Alt on a shader number literal: a horizontal drag scrubs it (M7, CE15), anything else
+    // becomes the column selection below.
+    if (event->button() == Qt::LeftButton && event->modifiers() == Qt::AltModifier &&
+        beginPendingScrub(position) == true)
+    {
+        event->accept();
+        return;
+    }
     const QTextBlock block = cursorForPosition(position).block();
     if (event->button() == Qt::LeftButton && getFoldPlaceholderRect(block).contains(position) == true)
     {
@@ -2463,6 +2645,42 @@ void CodeEditor::mouseMoveEvent(QMouseEvent* event)
         event->accept();
         return;
     }
+    const QPoint point = event->position().toPoint();
+    if (mIsScrubPending == true && event->buttons().testFlag(Qt::LeftButton) == true)
+    {
+        const QPoint delta = point - mScrubPress;
+        if (delta.manhattanLength() < QApplication::startDragDistance())
+        {
+            event->accept();
+            return;
+        }
+        mIsScrubPending = false;
+        if (qAbs(delta.x()) >= qAbs(delta.y()) &&
+            mLiteral->BeginScrub(cursorForPosition(mScrubPress).position(), mScrubPress.x()) == true)
+        {
+            viewport()->setCursor(Qt::SizeHorCursor);
+            mLiteral->MoveScrub(point.x(), event->modifiers());
+            event->accept();
+            return;
+        }
+        // A vertical drag is the column selection that Alt+drag makes elsewhere.
+        static_cast<void>(mMultiCursor.Collapse());
+        RevealTextCursor(cursorForPosition(mScrubPress));
+        mMultiCursor.ColumnSelectTo(point);
+        event->accept();
+        return;
+    }
+    mIsScrubPending = false;
+    if (mLiteral->IsScrubbing() == true)
+    {
+        if (event->buttons().testFlag(Qt::LeftButton) == true)
+        {
+            mLiteral->MoveScrub(point.x(), event->modifiers());
+            event->accept();
+            return;
+        }
+        mLiteral->EndScrub();
+    }
     if (event->buttons().testFlag(Qt::LeftButton) == true && event->modifiers() == Qt::AltModifier)
     {
         mMultiCursor.ColumnSelectTo(event->position().toPoint());
@@ -2470,6 +2688,12 @@ void CodeEditor::mouseMoveEvent(QMouseEvent* event)
         return;
     }
     updateDefinitionLink(event->position().toPoint(), event->modifiers());
+    int32 colorPosition = 0;
+    if (event->buttons() == Qt::NoButton && getColorSwatchAt(point, colorPosition).isEmpty() == false &&
+        isReadOnly() == false)
+    {
+        viewport()->setCursor(Qt::PointingHandCursor);
+    }
     if (event->buttons() == Qt::NoButton)
     {
         const int32 position = cursorForPosition(event->position().toPoint()).position();
@@ -2488,6 +2712,23 @@ void CodeEditor::mouseReleaseEvent(QMouseEvent* event)
     if (mIsDefinitionClick == true && event->button() == Qt::LeftButton)
     {
         mIsDefinitionClick = false;
+        event->accept();
+        return;
+    }
+    if (mIsScrubPending == true && event->button() == Qt::LeftButton)
+    {
+        // An Alt+click without a drag places the column selection anchor, as elsewhere.
+        mIsScrubPending = false;
+        static_cast<void>(mMultiCursor.Collapse());
+        RevealTextCursor(cursorForPosition(mScrubPress));
+        mMultiCursor.ColumnSelectTo(mScrubPress);
+        event->accept();
+        return;
+    }
+    if (mLiteral->IsScrubbing() == true && event->button() == Qt::LeftButton)
+    {
+        mLiteral->EndScrub();
+        viewport()->setCursor(Qt::IBeamCursor);
         event->accept();
         return;
     }

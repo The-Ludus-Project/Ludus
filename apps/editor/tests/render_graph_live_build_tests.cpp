@@ -16,6 +16,7 @@
 
 using namespace ludus::editor;
 using ludus::foundation::int32;
+using ludus::foundation::int64;
 namespace
 {
 const QString ROOT_GRAPH = QStringLiteral("main.lurender.json");
@@ -158,6 +159,39 @@ TEST_CASE("A shader draft due during a build is requested when the build ends", 
     QCoreApplication::processEvents();
     CHECK(drafts.wait(WAIT_MILLISECONDS / 2) == false);
     CHECK(drafts.count() == 1);
+}
+
+TEST_CASE("Live Preview follows a scrub or color-picker gesture without waiting for a pause",
+          "[editor][shader][live-draft]")
+{
+    constexpr int32 EDIT_GAP_MILLISECONDS = 50;
+    constexpr int32 WAIT_MILLISECONDS = 2000;
+    RenderGraphLiveBuild live;
+    QSignalSpy drafts(&live, &RenderGraphLiveBuild::DraftBuildRequested);
+    CHECK(RenderGraphLiveBuild::GetDraftGestureMilliseconds() < RenderGraphLiveBuild::GetDraftIdleMilliseconds());
+    live.SetEnabled(true);
+    // Edits keep arriving for longer than the idle delay; typing would never build, a gesture does.
+    QElapsedTimer clock;
+    clock.start();
+    const int64 gestureMilliseconds = static_cast<int64>(RenderGraphLiveBuild::GetDraftIdleMilliseconds()) * 2;
+    while (clock.elapsed() < gestureMilliseconds)
+    {
+        live.ScheduleDraft(RenderGraphDraftTiming::Gesture);
+        QTest::qWait(EDIT_GAP_MILLISECONDS);
+    }
+    CHECK(drafts.count() >= 1);
+    // While a build runs the gesture's edits wait for it, then build once.
+    REQUIRE(QTest::qWaitFor([&]() { return drafts.count() >= 1; }, WAIT_MILLISECONDS) == true);
+    const qsizetype before = drafts.count();
+    live.SetBusy(true);
+    live.ScheduleDraft(RenderGraphDraftTiming::Gesture);
+    QTest::qWait(2 * RenderGraphLiveBuild::GetDraftGestureMilliseconds());
+    live.ScheduleDraft(RenderGraphDraftTiming::Gesture);
+    CHECK(drafts.count() == before);
+    live.SetBusy(false);
+    QCoreApplication::processEvents();
+    CHECK(drafts.count() == before + 1);
+    CHECK(drafts.wait(WAIT_MILLISECONDS / 2) == false);
 }
 
 TEST_CASE("A pending shader draft supersedes the saved lane and covers a later save of the same bytes",

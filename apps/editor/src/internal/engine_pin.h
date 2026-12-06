@@ -8,10 +8,12 @@
 // that install's manifest revision with the editor's checkout and reports the
 // result through the `engine_pin` protocol event. This header holds the parsed
 // status and the folder checks the Repair dialog runs before it accepts a path,
-// so nobody needs to hand-edit `.ludus/local.json`.
+// so nobody needs to hand-edit `.ludus/local.json`. The dialog also offers
+// compatible engines from the shared SDK store (scripts/python/ludus_tools/sdkstore.py).
 
 #include <ludus/foundation/base/types.h>
 
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -90,4 +92,42 @@ struct EngineInstallCheck
 /// List installs below `<toolingRoot>/out/install` whose manifest matches `expectedFlavor`.
 /// @return Absolute install folders sorted by name; empty when none exist.
 [[nodiscard]] QStringList DiscoverEngineInstalls(const QString& toolingRoot, const QString& expectedFlavor);
+
+/// What an engine in the shared SDK store must match to be offered for a project.
+/// Empty fields accept any value.
+struct EngineInstallRequirement
+{
+    QString Flavor;        ///< Build flavor, for example `Development`.
+    QString EngineVersion; ///< Exact engine version the project requires.
+    QString TargetTriple;  ///< Target triple, for example `arm64-apple-darwin`.
+};
+
+/// An engine in the shared SDK store that the Repair dialog can offer.
+struct StoreEngineInstall
+{
+    QString Folder;   ///< Absolute store entry folder (the install prefix).
+    QString Revision; ///< Source revision recorded in the manifest; may be empty.
+    QString Origin;   ///< `tooling-checkout`, `selected-install`, or `release` for an archive install.
+};
+
+/// Default shared SDK store root, mirroring `ludus_tools.sdkstore.default_store_root`:
+/// `LUDUS_SDK_STORE`, else `$XDG_DATA_HOME/ludus`, else `~/Library/Application Support/Ludus`
+/// on macOS and `~/.local/share/ludus` elsewhere.
+[[nodiscard]] QString GetDefaultSdkStoreRoot();
+
+/// Map a native profile to the SDK target triple the tooling expects for it on
+/// this machine, mirroring `ludus_tools.native.target_for_profile`.
+/// @return The triple, or empty for an unrecognized profile or CPU architecture.
+[[nodiscard]] QString GetTargetTripleForProfile(const QString& profile);
+
+/// List published entries of the shared SDK store at `storeRoot` that match `requirement`.
+///
+/// Reads only each entry's bounded manifest and origin record. Staging and
+/// corrupt entries are skipped. Nothing is written.
+/// @return Entries sorted by folder name; empty when the store is empty or absent.
+[[nodiscard]] QList<StoreEngineInstall> DiscoverStoreEngineInstalls(const QString& storeRoot,
+                                                                    const EngineInstallRequirement& requirement);
+
+/// Short label for a store entry: its origin, abbreviated revision and digest suffix.
+[[nodiscard]] QString DescribeStoreEngineInstall(const StoreEngineInstall& install);
 } // namespace ludus::editor

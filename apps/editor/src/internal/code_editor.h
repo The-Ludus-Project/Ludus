@@ -9,6 +9,8 @@
 #include <QColor>
 #include <QList>
 #include <QPlainTextEdit>
+#include <QPoint>
+#include <QRect>
 #include <QString>
 #include <QStringList>
 #include <QTextCursor>
@@ -19,7 +21,6 @@ QT_BEGIN_NAMESPACE
 class QTextBlock;
 class QKeyEvent;
 class QMouseEvent;
-class QPoint;
 class QContextMenuEvent;
 class QPaintEvent;
 class QResizeEvent;
@@ -41,6 +42,7 @@ class CodeSyntaxService;
 class CodeSyntaxToken;
 class CodeStructureView;
 class CodeNavigation;
+class CodeLiteralAdjustment;
 class CodeSnippetSession;
 struct CodeSnippet;
 
@@ -66,6 +68,9 @@ enum class CodeEditKind : foundation::uint8
     Typing,
     Backspace,
     Delete,
+    /// A step of a literal adjustment gesture (a scrub or the color picker, M7). Its steps merge
+    /// into one undo step until the next EditBoundary, however long the gesture pauses.
+    Adjust,
 };
 
 enum class CodeDiagnosticSeverity : foundation::uint8
@@ -239,6 +244,21 @@ public:
     [[nodiscard]] LUDUS_INLINE const QList<foundation::int32>& GetLinkedLines() const noexcept
     {
         return mLinkedLines;
+    }
+    /// Open the color picker for the shader color constructor at document `position`, as a
+    /// click on its swatch or Pick Color does (code editor M7, CE15). False for other languages,
+    /// a read-only view, a running adjustment or a position outside a color constructor.
+    bool PickColor(foundation::int32 position);
+    /// The swatch of the shader color constructor that contains document `position`, in
+    /// viewport coordinates, or an empty rectangle when that line shows none.
+    [[nodiscard]] QRect GetColorSwatchRect(foundation::int32 position) const;
+    /// Whether a scrub or a color picker is changing a literal of this view. Edits made while it
+    /// runs belong to one undo step; a draft consumer may follow them instead of waiting for a pause.
+    [[nodiscard]] bool IsAdjustingLiteral() const noexcept;
+    /// The view's literal adjustment gestures.
+    [[nodiscard]] LUDUS_INLINE CodeLiteralAdjustment& GetLiteralAdjustment() const noexcept
+    {
+        return *mLiteral;
     }
     /// Apply a single native undo group; commands preserve read-only buffers.
     void IndentSelection(bool shouldOutdent = false);
@@ -463,6 +483,12 @@ private:
     void paintIndentGuides(const QPaintEvent* event);
     void paintFoldPlaceholders(const QPaintEvent* event);
     void paintInlayHints(const QPaintEvent* event);
+    void paintColorSwatches(const QPaintEvent* event);
+    [[nodiscard]] bool areColorSwatchesEnabled() const;
+    [[nodiscard]] QRect getColorSwatchRect(const QTextBlock& block, foundation::int32 column) const;
+    [[nodiscard]] QRect getColorSwatchAt(const QPoint& position, foundation::int32& outPosition) const;
+    [[nodiscard]] bool beginPendingScrub(const QPoint& position);
+    void updatePickColorAction();
     void updateInlayHintPresentation();
     [[nodiscard]] QRect getFoldPlaceholderRect(const QTextBlock& block) const;
     void paintDiagnosticCallout();
@@ -536,6 +562,12 @@ private:
     QString mLanguageServerDetail;
     CodeShaderContextState mShaderContextState;
     QList<foundation::int32> mLinkedLines;
+    CodeLiteralAdjustment* mLiteral;
+    QAction* mPickColorAction;
+    /// Alt was pressed on a number literal: a horizontal drag scrubs it; anything else is the
+    /// column selection that Alt+click and Alt+drag make elsewhere.
+    bool mIsScrubPending = false;
+    QPoint mScrubPress;
     QTimer mSelectionUpdate;
     QTimer mVisibleSyntaxUpdate;
     QList<DiagnosticMarker> mDiagnostics;

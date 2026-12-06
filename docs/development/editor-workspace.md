@@ -476,7 +476,9 @@ locked release; no installation paths need to be entered.
 An SDK is the installed engine's headers and libraries. A desktop engine is built
 for this computer; a browser engine is built for the web. The dialog asks for a
 folder only after choosing **Choose a different installed engine** or enabling
-**Also set up browser builds**. The latter needs an installed browser engine
+**Also set up browser builds**. The first offers this checkout's installs and the
+compatible [shared SDK store entries](project-sdk-workflow.md#when-the-projects-engine-is-older-than-the-editor)
+in a list. The latter needs an installed browser engine
 matching the same engine release and enables the web Development and Release
 profiles. Saved browser setup is shown and enabled initially. Turning it off
 repairs only desktop builds and clears the saved browser selection and owned

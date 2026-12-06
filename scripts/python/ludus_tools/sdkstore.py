@@ -28,7 +28,9 @@ staging directory, re-digested and renamed into place. Projects then record the
 store entry, not ``<checkout>/out/install``, so deleting or cleaning the
 checkout, or rebuilding its install, never changes or removes their engine.
 Projects that select an entry are recorded under ``references/`` and ``remove``
-refuses to delete an entry a project still selects.
+refuses to delete an entry a project still selects. ``prune`` removes the
+entries no project selects, keeping release SDKs that a committed lock may
+select by digest.
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ import shutil
 import tarfile
 import tempfile
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Optional
 
@@ -434,6 +436,69 @@ class SdkStore:
         _remove_tree(sdk.prefix)
         _remove_tree(self.root / "references" / sdk.prefix.name)
         return True
+
+    def prune(self, *, apply: bool = False, force: bool = False) -> "PruneReport":
+        """Find, and with ``apply`` delete, the entries no project selects.
+
+        An entry is kept while a recorded project's ``.ludus/local.json`` selects
+        it (``projects_using``). A release SDK (installed from an archive, so it
+        has no origin record) is kept as well: a project's committed lock selects
+        it by digest without a reference record. ``force`` removes both kinds.
+        Without ``apply`` nothing changes. References are checked again right
+        before each deletion, so an entry a project selected meanwhile is kept.
+        """
+        report = PruneReport(applied=apply)
+        for sdk in self.list_installed():
+            users = self.projects_using(sdk)
+            is_release = origin_of(sdk.prefix) == {}
+            if not force and users:
+                report.kept.append(PruneEntry(sdk, 0, "selected by " + ", ".join(str(p) for p in users)))
+                continue
+            if not force and is_release:
+                report.kept.append(PruneEntry(sdk, 0, "release SDK; a project lock may select it by digest"))
+                continue
+            size = tree_size(sdk.prefix)
+            if apply:
+                try:
+                    if not self.remove(sdk.digest, force=force):
+                        continue
+                except ToolingError as error:
+                    report.kept.append(PruneEntry(sdk, 0, error.message))
+                    continue
+            report.removed.append(PruneEntry(sdk, size, "selected by no project"))
+        return report
+
+
+@dataclass
+class PruneEntry:
+    sdk: InstalledSdk
+    size: int  # bytes the entry occupies; 0 for kept entries
+    reason: str
+
+
+@dataclass
+class PruneReport:
+    """``removed`` lists the deleted entries, or with ``applied`` False the entries prune would delete."""
+
+    applied: bool
+    removed: list[PruneEntry] = field(default_factory=list)
+    kept: list[PruneEntry] = field(default_factory=list)
+
+    @property
+    def freed_bytes(self) -> int:
+        return sum(entry.size for entry in self.removed)
+
+
+def tree_size(path: Path) -> int:
+    """Bytes the files below ``path`` occupy, not following symbolic links."""
+    total = 0
+    for directory, _, files in os.walk(path, followlinks=False):
+        for name in files:
+            try:
+                total += (Path(directory) / name).lstat().st_size
+            except OSError:
+                continue
+    return total
 
 
 def origin_of(prefix: Path) -> dict:

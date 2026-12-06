@@ -55,6 +55,8 @@ public:
     static constexpr foundation::uint32 EXTENT = 256;
     /// Maximum independently cached sized glyphs, including whitespace.
     static constexpr foundation::usize MAX_GLYPHS = 512;
+    /// Transparent texels reserved on every side of each cell's coverage.
+    static constexpr foundation::uint32 GUTTER_TEXELS = 1;
     /// Construct without allocation.
     CoverageAtlas() noexcept;
     /// Release CPU shadows; published RHI texture owners are independent.
@@ -92,9 +94,32 @@ private:
     struct State;
     foundation::UniquePtr<State> mState;
 };
+/// Extend a glyph quad over the whole bilinear footprint of its atlas cell.
+///
+/// The overlay samples coverage with linear filtering, so a glyph drawn at a fractional
+/// pixel position has ink up to one texel outside its bitmap. The returned quad reaches
+/// `CoverageAtlas::GUTTER_TEXELS` into the cell's transparent gutter on every side, with
+/// matching UVs: its rasterized area holds all of that ink, and its boundary pixels sample
+/// zero coverage. A pixel centre that falls exactly on the boundary therefore produces the
+/// same bytes whether or not a backend's rasterizer includes it. On each axis the pixel
+/// extension is the gutter scaled by the quad's own pixels-per-texel ratio, so magnified
+/// quads extend by more than one pixel.
+///
+/// `AppendText` and `ui_text::AppendUi` apply this to every quad they draw. Store and cache
+/// the tight quad that `PrepareText` returns; do not extend it before submission.
+///
+/// @param quad Quad whose Uv addresses a cell interior, as `CoverageAtlas::Insert` and
+///   `PrepareText` produce. Such UVs lie at least one texel inside every page edge.
+/// @return The extended quad with the same Cluster. A quad with an empty rectangle or an
+///   empty UV range is returned unchanged; it draws nothing. If the input UVs do not leave
+///   room for the gutter, the result has UVs outside [0, 1], which `AppendText` and
+///   `ui_text::AppendUi` reject with `InvalidDescription`.
+[[nodiscard]] TextQuad ExtendIntoGutter(const TextQuad& quad) noexcept;
 /// Append copied text quads into the generic overlay list in supplied painter order.
 /// Baseline is in physical top-left pixels; no hidden DPI scaling. This validates
 /// all quads and available arena/runs before appending; failure preserves geometry.
+/// Each nonempty quad is drawn as `ExtendIntoGutter` returns it, so its UVs must address
+/// a cell interior; a quad whose extended UVs leave [0, 1] is `InvalidDescription`.
 /// Use the matching published atlas version when preparing the overlay. Empty ink
 /// glyphs generate no triangles. All coordinates/colors must be finite.
 [[nodiscard]] rhi::RasterStatus AppendText(renderer::OverlayList& list,

@@ -85,6 +85,29 @@ The store records which projects select each entry (`references/`).
 engine for them first, or pass `--force`. Nothing removes store entries
 automatically.
 
+### Remove store entries no project uses
+
+Each new Editor engine revision publishes a new entry, and entries are never
+modified, so the store grows as the Editor updates. `ludus sdk prune` lists the
+entries that no project selects and the space they use, without changing
+anything:
+
+```bash
+ludus sdk prune            # dry run: what would be removed and the bytes freed
+ludus sdk prune --apply    # remove those entries
+```
+
+Prune keeps every entry whose project still selects it in `.ludus/local.json`
+(the `references/` records) and every release SDK installed with
+`ludus sdk install`: a project's committed lock selects a release by digest,
+which the store cannot see. Each kept entry is listed with its reason.
+`--force` removes those entries as well; projects that used them then need
+**Repair Project Setup** or `ludus sdk install` again. A project recorded under
+a path it no longer has (it was moved or renamed) does not count as a user, so
+review the dry run first. Prune checks each entry's projects again right before
+removing it; avoid running it while a project setup or repair is selecting an
+engine.
+
 ## Create a project
 
 ```bash
@@ -749,9 +772,13 @@ deleted: Check Setup reports *Engine install folder does not exist* and names
 this repair (`ludus project repair <project> --tools <checkout>`). Any other
 install you chose is never replaced silently: Check Setup reports it and **Use
 this editor's engine** is the explicit switch. In **Choose a different
-installed engine…**, the dialog lists this checkout's matching installs and
-rejects build folders, folders without a manifest and other build flavors
-before repair runs.
+installed engine…**, the dialog lists this checkout's matching installs, then
+the [shared SDK store](#install-an-sdk) entries with the project's target,
+flavor and engine version. Each store entry shows its origin (*prepared by an
+editor* for `tooling-checkout`, *copied from a chosen install* for
+`selected-install`, or *release SDK*), its source revision and its digest; the
+tooltip shows its folder. The dialog rejects build folders, folders without a
+manifest and other build flavors before repair runs.
 
 Check Setup warns when the selected engine is a build output inside a Ludus
 checkout (`<checkout>/out/install/<name>`): deleting the checkout or cleaning its
@@ -769,10 +796,13 @@ Use the CLI instead of editing `.ludus/local.json` by hand:
 
 ```bash
 ludus project engine ./MyGame --status --tools /path/to/Ludus   # current, stale, invalid or unknown
-ludus project engine ./MyGame --list   --tools /path/to/Ludus   # this checkout's installs and revisions
+ludus project engine ./MyGame --list   --tools /path/to/Ludus   # installs and store entries, with revisions
 ludus project engine ./MyGame --sdk /path/to/Ludus/out/install/<profile>-<id>
 ```
 
+`--list` reports this checkout's installs and the compatible shared store
+entries; `--json` gives each one's `source` (`checkout` or `store`), `origin`,
+`revision` and whether it matches the checkout's revision (`current`).
 `--sdk` validates the folder (an install, not a build tree, with the project's
 target, flavor and engine version) before saving it. `--to-store` copies the
 currently selected install into the shared store first and selects the copy.
