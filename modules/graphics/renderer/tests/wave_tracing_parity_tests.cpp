@@ -1308,71 +1308,134 @@ void CheckDistantParity(const ludus::graphics::renderer::internal::ReferenceScen
     // A GPU that dropped the diffracted fields would return only the ballistic 0 or 1.
     CHECK(diffractingCount > CASE_COUNT / 2);
 }
-} // namespace
 
-TEST_CASE("Distant wave connections match the CPU oracle on GPU",
-          "[renderer][gpu][reference-compute][wave-distant][parity]")
+constexpr float64 DISTANT_FIXTURE_EXTENT_WORLD = 2;
+constexpr float64 DISTANT_SLIT_HALF_WIDTH_WORLD = 0.05;
+
+/// Compare the GPU fields of every distant-connection operator with the CPU oracle for one scene. Each scene is its own
+/// TEST_CASE so that CTest gives it its own deadline: the four scenes together exceeded 900 s under ASan on lavapipe
+/// (batch 47590499428).
+void CheckDistantWaveOperators(const ludus::graphics::renderer::internal::ReferenceSceneData& scene,
+                               const DistantSweep& sweep)
 {
-    namespace internal = ludus::graphics::renderer::internal;
     constexpr float64 EDGE_WAVELENGTH_WORLD = 0.005;
     constexpr float64 LATTICE_WAVELENGTH_WORLD = 0.01;
-    constexpr float64 FAR_WORLD = 2;
-    internal::ReferenceSceneData scene;
-    DistantSweep sweep;
-    SECTION("A directional light through a slit")
-    {
-        // The 10 cm slit of wave_distant_source_tests.cpp at z = 0; receivers sweep its image 1 m below, under a light
-        // tilted off the axis so that the plane wave meets the edges obliquely.
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-0.05, -FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0});
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0}, {-FAR_WORLD, FAR_WORLD, 0});
-        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0});
-        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0}, {0.05, FAR_WORLD, 0});
-        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
-        sweep.FirstReceiverWorld = {-0.2, 0.01, -1};
-        sweep.StepWorld = {0.026, 0, 0};
-        sweep.TowardLightWorld = {0.06, 0.03, 1};
-    }
-    SECTION("A directional light straight through a slit")
-    {
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-0.05, -FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0});
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0}, {-FAR_WORLD, FAR_WORLD, 0});
-        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0});
-        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0}, {0.05, FAR_WORLD, 0});
-        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
-        sweep.FirstReceiverWorld = {-0.2, 0.01, -1};
-        sweep.StepWorld = {0.026, 0, 0};
-    }
-    SECTION("A light along the axis through a slit onto a wall")
-    {
-        // The reference capture's slit (reference_compute_tests.cpp, [wave-distant]): the light shines along +z, so the
-        // plane wave meets the edges exactly perpendicularly and one edge's angle has a cosine of -0. Metal's atan2
-        // put that source on the wrong side of the edge before MeasureWaveAngleAbout resolved quarter turns itself.
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-FAR_WORLD, FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0});
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {-0.05, FAR_WORLD, 0}, {-0.05, -FAR_WORLD, 0});
-        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {0.05, FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0});
-        AddParityTriangle(scene, {0.05, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0}, {FAR_WORLD, -FAR_WORLD, 0});
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 1}, {-FAR_WORLD, FAR_WORLD, 1}, {FAR_WORLD, FAR_WORLD, 1});
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 1}, {FAR_WORLD, FAR_WORLD, 1}, {FAR_WORLD, -FAR_WORLD, 1});
-        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
-        sweep.FirstReceiverWorld = {-0.2, 0.01, 0.9999};
-        sweep.StepWorld = {0.026, 0, 0};
-        sweep.TowardLightWorld = {0, 0, -1};
-    }
-    SECTION("The environment through a mirror past a knife edge")
-    {
-        // A mirror at z = 0 and a knife edge at z = 0.5 over x < 0; receivers at z = 0.25 see the light reflected.
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0});
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0}, {-FAR_WORLD, FAR_WORLD, 0});
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0.5}, {0, -FAR_WORLD, 0.5}, {0, FAR_WORLD, 0.5});
-        AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0.5}, {0, FAR_WORLD, 0.5}, {-FAR_WORLD, FAR_WORLD, 0.5});
-        REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
-        sweep.FirstReceiverWorld = {-0.05, 0, 0.25};
-        sweep.StepWorld = {0.008, 0, 0};
-        sweep.HasMirror = true;
-    }
     CheckDistantParity(scene, sweep, ChainOperator::UtdEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
     CheckDistantParity(scene, sweep, ChainOperator::FraunhoferEdgeDiffraction, EDGE_WAVELENGTH_WORLD);
     CheckDistantParity(scene, sweep, ChainOperator::AngularSpectrum, LATTICE_WAVELENGTH_WORLD);
+}
+
+/// The 10 cm slit of wave_distant_source_tests.cpp at z = 0, and its sweep of receivers 1 m below.
+void AddDistantSlit(ludus::graphics::renderer::internal::ReferenceSceneData& inoutScene, DistantSweep& outSweep)
+{
+    constexpr float64 FAR_WORLD = DISTANT_FIXTURE_EXTENT_WORLD;
+    constexpr float64 HALF_WIDTH_WORLD = DISTANT_SLIT_HALF_WIDTH_WORLD;
+    AddParityTriangle(inoutScene,
+                      {-FAR_WORLD, -FAR_WORLD, 0},
+                      {-HALF_WIDTH_WORLD, -FAR_WORLD, 0},
+                      {-HALF_WIDTH_WORLD, FAR_WORLD, 0});
+    AddParityTriangle(inoutScene,
+                      {-FAR_WORLD, -FAR_WORLD, 0},
+                      {-HALF_WIDTH_WORLD, FAR_WORLD, 0},
+                      {-FAR_WORLD, FAR_WORLD, 0});
+    AddParityTriangle(inoutScene,
+                      {HALF_WIDTH_WORLD, -FAR_WORLD, 0},
+                      {FAR_WORLD, -FAR_WORLD, 0},
+                      {FAR_WORLD, FAR_WORLD, 0});
+    AddParityTriangle(inoutScene,
+                      {HALF_WIDTH_WORLD, -FAR_WORLD, 0},
+                      {FAR_WORLD, FAR_WORLD, 0},
+                      {HALF_WIDTH_WORLD, FAR_WORLD, 0});
+    REQUIRE(ludus::graphics::renderer::internal::BuildReferenceBvh(inoutScene) == RasterStatus::Ready);
+    outSweep.FirstReceiverWorld = {-0.2, 0.01, -1};
+    outSweep.StepWorld = {0.026, 0, 0};
+}
+} // namespace
+
+TEST_CASE("Distant wave connections match the CPU oracle on GPU: an oblique directional light through a slit",
+          "[renderer][gpu][reference-compute][wave-distant][parity]")
+{
+    ludus::graphics::renderer::internal::ReferenceSceneData scene;
+    DistantSweep sweep;
+    AddDistantSlit(scene, sweep);
+    // The light is tilted off the axis so that the plane wave meets the edges obliquely.
+    sweep.TowardLightWorld = {0.06, 0.03, 1};
+    CheckDistantWaveOperators(scene, sweep);
+}
+
+TEST_CASE("Distant wave connections match the CPU oracle on GPU: a directional light straight through a slit",
+          "[renderer][gpu][reference-compute][wave-distant][parity]")
+{
+    ludus::graphics::renderer::internal::ReferenceSceneData scene;
+    DistantSweep sweep;
+    AddDistantSlit(scene, sweep);
+    CheckDistantWaveOperators(scene, sweep);
+}
+
+TEST_CASE("Distant wave connections match the CPU oracle on GPU: a light along the axis through a slit onto a wall",
+          "[renderer][gpu][reference-compute][wave-distant][parity]")
+{
+    namespace internal = ludus::graphics::renderer::internal;
+    constexpr float64 FAR_WORLD = DISTANT_FIXTURE_EXTENT_WORLD;
+    constexpr float64 HALF_WIDTH_WORLD = DISTANT_SLIT_HALF_WIDTH_WORLD;
+    constexpr float64 WALL_Z_WORLD = 1;
+    internal::ReferenceSceneData scene;
+    DistantSweep sweep;
+    // The reference capture's slit (reference_compute_tests.cpp, [wave-distant]): the light shines along +z, so the
+    // plane wave meets the edges exactly perpendicularly and one edge's angle has a cosine of -0. Metal's atan2
+    // put that source on the wrong side of the edge before MeasureWaveAngleAbout resolved quarter turns itself.
+    AddParityTriangle(scene,
+                      {-FAR_WORLD, -FAR_WORLD, 0},
+                      {-FAR_WORLD, FAR_WORLD, 0},
+                      {-HALF_WIDTH_WORLD, FAR_WORLD, 0});
+    AddParityTriangle(scene,
+                      {-FAR_WORLD, -FAR_WORLD, 0},
+                      {-HALF_WIDTH_WORLD, FAR_WORLD, 0},
+                      {-HALF_WIDTH_WORLD, -FAR_WORLD, 0});
+    AddParityTriangle(scene,
+                      {HALF_WIDTH_WORLD, -FAR_WORLD, 0},
+                      {HALF_WIDTH_WORLD, FAR_WORLD, 0},
+                      {FAR_WORLD, FAR_WORLD, 0});
+    AddParityTriangle(scene, {HALF_WIDTH_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0}, {FAR_WORLD, -FAR_WORLD, 0});
+    AddParityTriangle(scene,
+                      {-FAR_WORLD, -FAR_WORLD, WALL_Z_WORLD},
+                      {-FAR_WORLD, FAR_WORLD, WALL_Z_WORLD},
+                      {FAR_WORLD, FAR_WORLD, WALL_Z_WORLD});
+    AddParityTriangle(scene,
+                      {-FAR_WORLD, -FAR_WORLD, WALL_Z_WORLD},
+                      {FAR_WORLD, FAR_WORLD, WALL_Z_WORLD},
+                      {FAR_WORLD, -FAR_WORLD, WALL_Z_WORLD});
+    REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+    sweep.FirstReceiverWorld = {-0.2, 0.01, 0.9999};
+    sweep.StepWorld = {0.026, 0, 0};
+    sweep.TowardLightWorld = {0, 0, -1};
+    CheckDistantWaveOperators(scene, sweep);
+}
+
+TEST_CASE("Distant wave connections match the CPU oracle on GPU: the environment through a mirror past a knife edge",
+          "[renderer][gpu][reference-compute][wave-distant][parity]")
+{
+    namespace internal = ludus::graphics::renderer::internal;
+    constexpr float64 FAR_WORLD = DISTANT_FIXTURE_EXTENT_WORLD;
+    constexpr float64 KNIFE_Z_WORLD = 0.5;
+    internal::ReferenceSceneData scene;
+    DistantSweep sweep;
+    // A mirror at z = 0 and a knife edge at z = 0.5 over x < 0; receivers at z = 0.25 see the light reflected.
+    AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0});
+    AddParityTriangle(scene, {-FAR_WORLD, -FAR_WORLD, 0}, {FAR_WORLD, FAR_WORLD, 0}, {-FAR_WORLD, FAR_WORLD, 0});
+    AddParityTriangle(scene,
+                      {-FAR_WORLD, -FAR_WORLD, KNIFE_Z_WORLD},
+                      {0, -FAR_WORLD, KNIFE_Z_WORLD},
+                      {0, FAR_WORLD, KNIFE_Z_WORLD});
+    AddParityTriangle(scene,
+                      {-FAR_WORLD, -FAR_WORLD, KNIFE_Z_WORLD},
+                      {0, FAR_WORLD, KNIFE_Z_WORLD},
+                      {-FAR_WORLD, FAR_WORLD, KNIFE_Z_WORLD});
+    REQUIRE(internal::BuildReferenceBvh(scene) == RasterStatus::Ready);
+    sweep.FirstReceiverWorld = {-0.05, 0, 0.25};
+    sweep.StepWorld = {0.008, 0, 0};
+    sweep.HasMirror = true;
+    CheckDistantWaveOperators(scene, sweep);
 }
 
 namespace
