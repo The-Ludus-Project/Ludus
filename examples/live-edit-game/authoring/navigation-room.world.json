@@ -1,0 +1,331 @@
+{
+  "version": 1,
+  "schema": "ludus.world.starter.v1",
+  "entities": [
+    {
+      "id": "navigation.floor",
+      "name": "Floor",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": -0.05,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 6,
+          "sy": 0.05,
+          "sz": 8
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.55,
+          "g": 0.55,
+          "b": 0.55
+        }
+      }
+    },
+    {
+      "id": "navigation.wall-west",
+      "name": "West wall",
+      "components": {
+        "transform": {
+          "x": -6.05,
+          "y": 1.5,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.05,
+          "sy": 1.5,
+          "sz": 8
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.72,
+          "g": 0.7,
+          "b": 0.66
+        }
+      }
+    },
+    {
+      "id": "navigation.wall-east",
+      "name": "East wall",
+      "components": {
+        "transform": {
+          "x": 6.05,
+          "y": 1.5,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.05,
+          "sy": 1.5,
+          "sz": 8
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.72,
+          "g": 0.7,
+          "b": 0.66
+        }
+      }
+    },
+    {
+      "id": "navigation.wall-north",
+      "name": "North wall",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 1.5,
+          "z": -8.05,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 6,
+          "sy": 1.5,
+          "sz": 0.05
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.72,
+          "g": 0.7,
+          "b": 0.66
+        }
+      }
+    },
+    {
+      "id": "navigation.wall-south",
+      "name": "South wall",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 1.5,
+          "z": 8.05,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 6,
+          "sy": 1.5,
+          "sz": 0.05
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.72,
+          "g": 0.7,
+          "b": 0.66
+        }
+      }
+    },
+    {
+      "id": "navigation.divider-west",
+      "name": "Divider west",
+      "components": {
+        "transform": {
+          "x": -3.5,
+          "y": 1.5,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 2.5,
+          "sy": 1.5,
+          "sz": 0.1
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.62,
+          "g": 0.66,
+          "b": 0.72
+        }
+      }
+    },
+    {
+      "id": "navigation.divider-east",
+      "name": "Divider east",
+      "components": {
+        "transform": {
+          "x": 3.5,
+          "y": 1.5,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 2.5,
+          "sy": 1.5,
+          "sz": 0.1
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.62,
+          "g": 0.66,
+          "b": 0.72
+        }
+      }
+    },
+    {
+      "id": "navigation.lintel",
+      "name": "Doorway lintel",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 2.75,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 0.25,
+          "sz": 0.1
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.62,
+          "g": 0.66,
+          "b": 0.72
+        }
+      }
+    },
+    {
+      "id": "navigation.crate",
+      "name": "Crate",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0.5,
+          "z": 4,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.5,
+          "sy": 0.5,
+          "sz": 0.5
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.8,
+          "g": 0.6,
+          "b": 0.35
+        }
+      }
+    },
+    {
+      "id": "navigation.crate-mark",
+      "name": "Crate mark",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0.5,
+          "z": 3.47,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.2,
+          "sy": 0.2,
+          "sz": 0.03
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 1,
+          "g": 0.1,
+          "b": 0.1
+        }
+      }
+    },
+    {
+      "id": "navigation.plinth",
+      "name": "Plinth",
+      "components": {
+        "transform": {
+          "x": 2.5,
+          "y": 0.6,
+          "z": -4.5,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.4,
+          "sy": 0.6,
+          "sz": 0.4
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.25,
+          "g": 0.65,
+          "b": 0.6
+        }
+      }
+    },
+    {
+      "id": "navigation.plinth-mark",
+      "name": "Plinth mark",
+      "components": {
+        "transform": {
+          "x": 2.5,
+          "y": 0.8,
+          "z": -4.93,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 0.15,
+          "sy": 0.15,
+          "sz": 0.03
+        },
+        "renderable": {
+          "mesh": "mesh.cube",
+          "texture": "",
+          "visible": true,
+          "r": 0.15,
+          "g": 0.25,
+          "b": 1
+        }
+      }
+    },
+    {
+      "id": "navigation.camera",
+      "name": "Inspection camera",
+      "components": {
+        "transform": {
+          "x": 0.8,
+          "y": 1.7,
+          "z": 7.4,
+          "rx": -12,
+          "ry": 0,
+          "rz": 18,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "camera": {
+          "projection": "perspective",
+          "fov": 55,
+          "span": 8,
+          "near": 0.05,
+          "far": 60,
+          "follow": ""
+        }
+      }
+    }
+  ]
+}
