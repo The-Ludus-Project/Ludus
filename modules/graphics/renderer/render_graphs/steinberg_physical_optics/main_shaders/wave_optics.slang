@@ -1,5 +1,6 @@
 #pragma once
-// The spectral camera (spectral_sensor.slang) arrives with the renderer's scene interface.
+// The spectral camera (spectral_sensor.slang) and the polarization helpers (wave_polarization.slang) arrive with the
+// renderer's scene interface.
 // Physical-optics scattering of partially coherent, polarized light, following Shlomi Steinberg, Pradeep Sen and
 // Ling-Qi Yan, "Towards Practical Physical-Optics Rendering", ACM Transactions on Graphics 41(4), article 132,
 // SIGGRAPH 2022, https://doi.org/10.1145/3528223.3530119 , and its supplemental derivations. Scene-free: shade.slang
@@ -144,83 +145,15 @@ Complex DivideComplex(Complex numerator, Complex denominator)
     return MakeComplex(product.Real / squaredMagnitude, product.Imaginary / squaredMagnitude);
 }
 
-/// Principal square root, whose real part is never negative.
-Complex ComputeComplexSquareRoot(Complex value)
-{
-    float magnitude = sqrt(ComputeSquaredMagnitude(value));
-    if (magnitude == 0)
-        return MakeComplex(0, 0);
-    // Recover the smaller component from 2 * real * imaginary = value.Imaginary;
-    // subtracting nearly equal magnitude and real values destroys its curvature in float32.
-    if (value.Real >= 0)
-    {
-        float real = sqrt((magnitude + value.Real) * 0.5);
-        return MakeComplex(real, value.Imaginary / (2 * real));
-    }
-    float imaginary = sqrt((magnitude - value.Real) * 0.5);
-    imaginary = value.Imaginary < 0 ? -imaginary : imaginary;
-    return MakeComplex(value.Imaginary / (2 * imaginary), imaginary);
-}
-
 // ---------------------------------------------------------------------------------------------------------------
-// Fresnel coefficients and the polarimetric BSDF (Eq. (29)).
-
-/// Complex amplitude reflection coefficients of an interface with relative index eta = n + i kappa.
-struct FresnelCoefficients
-{
-    Complex Perpendicular; ///< f_ss
-    Complex Parallel;      ///< f_pp
-};
-
-/// Reflection coefficients at the cosine between the incident direction and the relative normal (the half vector
-/// for reflective scattering, section 4.1.1).
-FresnelCoefficients ComputeFresnelCoefficients(float cosine, Complex eta)
-{
-    float clampedCosine = clamp(cosine, 0.0, 1.0);
-    Complex incidentCosine = MakeComplex(clampedCosine, 0);
-    Complex sineOverEtaSquared =
-        DivideComplex(MakeComplex(1 - clampedCosine * clampedCosine, 0), MultiplyComplex(eta, eta));
-    Complex transmittedCosine = ComputeComplexSquareRoot(SubtractComplex(MakeComplex(1, 0), sineOverEtaSquared));
-    Complex etaTransmittedCosine = MultiplyComplex(eta, transmittedCosine);
-    Complex etaIncidentCosine = MultiplyComplex(eta, incidentCosine);
-    FresnelCoefficients result;
-    result.Perpendicular = DivideComplex(SubtractComplex(incidentCosine, etaTransmittedCosine),
-                                         AddComplex(incidentCosine, etaTransmittedCosine));
-    result.Parallel = DivideComplex(SubtractComplex(etaIncidentCosine, transmittedCosine),
-                                    AddComplex(etaIncidentCosine, transmittedCosine));
-    return result;
-}
+// Fresnel coefficients and the polarimetric BSDF (Eq. (29)): the engine's wave_polarization.slang owns the
+// coefficients, the Mueller matrix, frame rotation and the linear polarizer, in the same s/p frame (x = p).
 
 /// Unpolarized reflectance (|f_ss|^2 + |f_pp|^2) / 2, Eq. (29)'s m00 without its 1 / lambda^2.
 float ComputeUnpolarizedReflectance(float cosine, Complex eta)
 {
-    FresnelCoefficients fresnel = ComputeFresnelCoefficients(cosine, eta);
-    return 0.5 * (ComputeSquaredMagnitude(fresnel.Perpendicular) + ComputeSquaredMagnitude(fresnel.Parallel));
-}
-
-/// Eq. (29)'s Mueller matrix applied to a Stokes vector given in the s/p frame (x = p, y = s).
-float4 ApplyFresnelMueller(FresnelCoefficients fresnel, float4 stokes)
-{
-    float parallelSquared = ComputeSquaredMagnitude(fresnel.Parallel);
-    float perpendicularSquared = ComputeSquaredMagnitude(fresnel.Perpendicular);
-    float m00 = 0.5 * (parallelSquared + perpendicularSquared);
-    float m01 = 0.5 * (parallelSquared - perpendicularSquared);
-    Complex cross = MultiplyComplex(fresnel.Perpendicular, ConjugateComplex(fresnel.Parallel));
-    float m22 = cross.Real;
-    float m23 = cross.Imaginary;
-    return float4(m00 * stokes.x + m01 * stokes.y,
-                  m01 * stokes.x + m00 * stokes.y,
-                  m22 * stokes.z + m23 * stokes.w,
-                  -m23 * stokes.z + m22 * stokes.w);
-}
-
-/// Express a Stokes vector in a frame whose x axis is turned by angle (radians, from x towards y) in the same
-/// transverse plane (Eq. (59)).
-float4 RotateStokesFrame(float4 stokes, float angle)
-{
-    float cosine = cos(2 * angle);
-    float sine = sin(2 * angle);
-    return float4(stokes.x, cosine * stokes.y + sine * stokes.z, -sine * stokes.y + cosine * stokes.z, stokes.w);
+    float4 fresnel = ComputeWaveFresnelCoefficients(cosine, float2(eta.Real, eta.Imaginary));
+    return 0.5 * (dot(fresnel.xy, fresnel.xy) + dot(fresnel.zw, fresnel.zw));
 }
 
 /// Enforce Eq. (9), S0^2 >= S1^2 + S2^2 + S3^2: Eq. (16) scales S2 and S3 by D of the 1/2 component and S0, S1 by
@@ -233,13 +166,6 @@ float4 EnforceRealizableStokes(float4 stokes)
     if (polarized <= intensity)
         return float4(intensity, stokes.yzw);
     return float4(intensity, stokes.yzw * (intensity / polarized));
-}
-
-/// Intensity behind an ideal linear polarizer whose transmission axis is at angle (radians, from x towards y).
-/// Clamped at zero: a Stokes vector that violates Eq. (9) by rounding must not transmit negative power.
-float ApplyLinearPolarizer(float4 stokes, float angle)
-{
-    return max(0.5 * (stokes.x + cos(2 * angle) * stokes.y + sin(2 * angle) * stokes.z), 0.0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -632,8 +558,8 @@ void RotateShapesIntoScatteringFrame(Beam incident, float rotation, out float3 o
 float2 EvaluateFresnelIntensities(float3 incidentWorld, float3 outgoingWorld, Complex eta)
 {
     float3 halfWorld = normalize(incidentWorld + outgoingWorld);
-    FresnelCoefficients fresnel = ComputeFresnelCoefficients(dot(incidentWorld, halfWorld), eta);
-    return float2(ComputeSquaredMagnitude(fresnel.Parallel), ComputeSquaredMagnitude(fresnel.Perpendicular));
+    float4 fresnel = ComputeWaveFresnelCoefficients(dot(incidentWorld, halfWorld), float2(eta.Real, eta.Imaginary));
+    return float2(dot(fresnel.zw, fresnel.zw), dot(fresnel.xy, fresnel.xy));
 }
 
 /// U of Eq. (18) from the Hessian U~ (xx, xy, yy) of one component's intensity centerIntensity: U~^-1 scaled to
@@ -755,16 +681,17 @@ struct Interaction
     float3 incidentWorld = -incident.PropagationWorld;
     ScatteringFrames frames = MakeScatteringFrames(incident, outgoingWorld);
     float rotation = ComputeFrameRotation(incident, frames);
-    float4 diffracted =
-        RotateStokesFrame(ApplyComponentDiffraction(incident.Stokes, interaction.Diffraction), rotation);
+    float4 diffracted = RotateWaveStokes(ApplyComponentDiffraction(incident.Stokes, interaction.Diffraction), rotation);
     Beam result;
     result.PropagationWorld = outgoingWorld;
     result.TransverseXWorld = frames.OutgoingParallelWorld;
     result.DistanceWorld = incident.DistanceWorld;
     float3 halfWorld = normalize(incidentWorld + outgoingWorld);
     if (interaction.HasFresnel == true)
-        result.Stokes =
-            ApplyFresnelMueller(ComputeFresnelCoefficients(dot(incidentWorld, halfWorld), interaction.Eta), diffracted);
+        result.Stokes = ApplyWaveFresnelMueller(
+            ComputeWaveFresnelCoefficients(dot(incidentWorld, halfWorld),
+                                           float2(interaction.Eta.Real, interaction.Eta.Imaginary)),
+            diffracted);
     else
         result.Stokes = diffracted;
     result.Stokes = EnforceRealizableStokes(result.Stokes * interaction.Weight);

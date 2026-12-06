@@ -1,10 +1,12 @@
 #include "internal/reference_data.h"
 #include "internal/reference_dielectric.h"
+#include "internal/reference_polarization.h"
 #include "internal/reference_subsurface.h"
 #include "internal/spectral_sensor.h"
 #include "internal/wave_connection.h"
 #include "internal/wave_edge_diffraction.h"
 #include "internal/wave_fraunhofer_diffraction.h"
+#include "internal/wave_polarization.h"
 #include "internal/wave_sampling.h"
 
 #include <ludus/foundation/math/status.hpp>
@@ -91,6 +93,48 @@ void AddTransport(ReferencePath& inoutPath, math::Vector3 spectralContribution, 
     {
         inoutPath.Indirect = inoutPath.Indirect + contribution;
     }
+}
+/// ReferenceOpticalPolarization::Polarimetric of an optical capture (wave_polarization.cpp).
+bool IsPolarimetric(const ReferenceJob& job) noexcept
+{
+    return job.Description.OpticalWavelengthWorld > 0 &&
+           job.Description.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric;
+}
+/// The measured fraction of a light's emission arriving along the measurement's propagation: one for scalar
+/// captures, a polarizer's transmission with HasOpticalLightPolarizer.
+float32 MeasureReferenceEmission(const ReferenceJob& job, const WavePolarization& polarization) noexcept
+{
+    if (IsPolarimetric(job) == false)
+    {
+        return 1;
+    }
+    return job.Description.HasOpticalLightPolarizer == true
+               ? MeasureWaveLinearPolarizer(polarization,
+                                            ReferenceNormalize(job.Description.OpticalLightPolarizerAxisWorld))
+               : MeasureWaveUnpolarized(polarization);
+}
+/// Scatter the measurement through a rough event of `bsdf` with value `value` for unit view and light directions: the
+/// single-scattering GGX lobe's fraction of the value has the half vector's Fresnel Mueller matrix, and the rest
+/// depolarizes.
+void ScatterReferenceBsdfPolarization(WavePolarization& inoutState,
+                                      const ReferenceBsdf& bsdf,
+                                      math::Vector3 normal,
+                                      math::Vector3 view,
+                                      // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): BSDF argument order.
+                                      math::Vector3 light,
+                                      math::Vector3 value) noexcept
+{
+    const math::Vector3 halfWorld = ReferenceNormalize(view + light);
+    math::Vector4 mueller{1, 0, 1, 0};
+    float32 weight = 0;
+    const float32 total = value.X + value.Y + value.Z;
+    if (total > 0)
+    {
+        const math::Vector3 lobe = EvaluateReferenceSpecularLobe(bsdf, normal, view, light);
+        weight = (lobe.X + lobe.Y + lobe.Z) / total;
+        mueller = MakeWaveConductorMueller(math::Dot(view, halfWorld), GetReferenceWaveIndex(bsdf));
+    }
+    ScatterWavePolarization(inoutState, -light, halfWorld, mueller, weight);
 }
 usize GetReferenceLightCount(const ReferenceJob& job) noexcept
 {
@@ -1239,6 +1283,17 @@ rhi::RasterStatus QueueDirectContribution(const ReferenceJob& job,
                        math::Hadamard(ProjectReferenceSpectrum(inoutPath, evaluation.Value),
                                       ProjectReferenceSpectrum(inoutPath, proposal.Radiance))) *
         (cosine * weight / lightProbability);
+    if (IsPolarimetric(job) == true)
+    {
+        WavePolarization lit = inoutPath.Polarization;
+        ScatterReferenceBsdfPolarization(lit,
+                                         bsdf,
+                                         receiver.ShadingNormalWorld,
+                                         receiver.ViewDirectionWorld,
+                                         proposal.DirectionWorld,
+                                         evaluation.Value);
+        contribution = contribution * MeasureReferenceEmission(job, lit);
+    }
     if (ValidContribution(contribution) == false)
     {
         return FailReferencePath(inoutInfo, inoutPath, ReferenceFailure::InvalidDirectContribution);
@@ -1850,9 +1905,27 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
         return rhi::RasterStatus::Ready;
     }
     // Next-event estimate at y1 times the camera's area-measure factor x -> y1, over the light ray's density at y1.
-    const float32 scale = receiverCosine * math::Abs(math::Dot(scatteringNormal, connectionWorld)) /
-                          (connectionDistance * connectionDistance) * vertexCosine / lightProbability /
-                          densities.Light * ReferencePowerWeight(densities.Light, densities.Camera);
+    float32 scale = receiverCosine * math::Abs(math::Dot(scatteringNormal, connectionWorld)) /
+                    (connectionDistance * connectionDistance) * vertexCosine / lightProbability / densities.Light *
+                    ReferencePowerWeight(densities.Light, densities.Camera);
+    if (IsPolarimetric(job) == true)
+    {
+        // The light reaches y1 along the light direction's reverse and the receiver along the connection's.
+        WavePolarization lit = path.Polarization;
+        ScatterReferenceBsdfPolarization(lit,
+                                         bsdf,
+                                         receiver.ShadingNormalWorld,
+                                         receiver.ViewDirectionWorld,
+                                         connectionWorld,
+                                         receiverEvaluation.Value);
+        ScatterReferenceBsdfPolarization(lit,
+                                         material.Bsdf,
+                                         material.ShadingNormalWorld,
+                                         vertexViewWorld,
+                                         incident.DirectionWorld,
+                                         vertexEvaluation.Value);
+        scale *= MeasureReferenceEmission(job, lit);
+    }
     const math::Vector3 contribution =
         math::Hadamard(math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, receiverEvaluation.Value)),
                        math::Hadamard(ProjectReferenceSpectrum(path, vertexEvaluation.Value),
@@ -1921,6 +1994,9 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     if (path.Depth == 0 && job.Description.OpticalWavelengthWorld > 0)
     {
         BeginWaveRelay(path.OpticalRelay, ReferenceOrigin(path.Ray));
+        path.Polarization = MakeWaveSensorPolarization(-ReferenceDirection(path.Ray),
+                                                       ReferenceNormalize(job.Description.OpticalAnalyzerAxisWorld),
+                                                       job.Description.HasOpticalAnalyzer);
         path.WavelengthNanometers =
             job.Description.OpticalSpectrum == ReferenceOpticalSpectrum::Visible
                 ? SampleWavelengthNanometers(ReferenceRandom(job, path, LUDUS_REFERENCE_WAVELENGTH_DIMENSION))
@@ -1973,6 +2049,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
             }
             weight *= transmission;
         }
+        weight *= MeasureReferenceEmission(job, path.Polarization);
         AddTransport(path,
                      math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, radiance)) * weight,
                      path.Depth,
@@ -2057,6 +2134,7 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
             }
             weight *= transmission;
         }
+        weight *= MeasureReferenceEmission(job, path.Polarization);
         AddTransport(
             path,
             math::Hadamard(
@@ -2255,6 +2333,33 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     if (Positive(path.Throughput) == false)
     {
         return rhi::RasterStatus::Ready;
+    }
+    if (IsPolarimetric(job) == true)
+    {
+        if (sample.IsSpecular == true)
+        {
+            // The shading normal faces the viewer, as SampleDielectric (reference_dielectric.cpp) requires.
+            ScatterWavePolarization(
+                path.Polarization,
+                -sample.Direction,
+                normal,
+                MakeWaveDielectricMueller(math::Dot(normal, vertexView),
+                                          GetReferenceDielectricIndex(bsdf),
+                                          bsdf.Scattering.Model == content::scene_format::MaterialModel::ThinDielectric,
+                                          bsdf.IsViewerInside,
+                                          isTransmitted == false),
+                1);
+        }
+        else
+        {
+            // Coated samples carry a path representation rather than the BSDF value; they depolarize whatever it is.
+            ScatterReferenceBsdfPolarization(path.Polarization,
+                                             bsdf,
+                                             normal,
+                                             vertexView,
+                                             sample.Direction,
+                                             sample.Evaluation.Value);
+        }
     }
     path.PreviousPoint = vertexPoint;
     path.PreviousPdf = sample.MisPdf;

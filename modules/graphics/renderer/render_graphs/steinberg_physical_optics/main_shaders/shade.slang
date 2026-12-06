@@ -42,8 +42,6 @@ static const float SHADE_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38f;
 static const uint PATH_VERTEX_CAPACITY = 3;
 /// Smallest GGX alpha mapped to a Gaussian surface; its correlation length is then about 44 um.
 static const float OPTICS_MINIMUM_ALPHA = 1e-3;
-/// Largest reflectance converted to a complex index (Gulbrandsen's index diverges at one).
-static const float OPTICS_MAXIMUM_CONVERTED_REFLECTANCE = 0.99;
 /// Wavelength-window half-width of a grating order, in standard deviations of its coherence Gaussian.
 static const float GRATING_WINDOW_DEVIATIONS = 6;
 /// Stratified wavelengths per grating wavelength window.
@@ -195,20 +193,9 @@ float SelectBandChannel(float3 rgb, float wavelengthNanometers)
     return rgb.z;
 }
 
-// Thanks to Ole Gulbrandsen, "Artist Friendly Metallic Fresnel", Journal of Computer Graphics Techniques 3(4), 2014,
-// https://jcgt.org/published/0003/04/03/ : the complex index whose normal reflectance is r, with edge tint g. The
-// metallic-roughness model has no edge tint; we use g = r.
-/// Gulbrandsen's (n, kappa) for one reflectance channel, with g = r.
-float2 ConvertReflectanceToIndex(float reflectance)
-{
-    float r = clamp(reflectance, 0.0, OPTICS_MAXIMUM_CONVERTED_REFLECTANCE);
-    float rootReflectance = sqrt(r);
-    float minimumIndex = (1 - r) / (1 + r);
-    float maximumIndex = (1 + rootReflectance) / (1 - rootReflectance);
-    float n = r * minimumIndex + (1 - r) * maximumIndex;
-    float extinctionSquared = ((n + 1) * (n + 1) * r - (n - 1) * (n - 1)) / (1 - r);
-    return float2(n, sqrt(max(extinctionSquared, 0.0)));
-}
+// The metallic-roughness model has no edge tint: ConvertWaveReflectanceToIndex (wave_polarization.slang) applies Ole
+// Gulbrandsen's "Artist Friendly Metallic Fresnel", JCGT 3(4), 2014, https://jcgt.org/published/0003/04/03/ , with g =
+// r.
 
 /// Metals at or below PO_GRATING_ROUGHNESS_MAXIMUM are gratings (as in the steinberg-plt template): the conductor
 /// model, or the metallic-roughness model with Metallic of at least one half.
@@ -261,9 +248,9 @@ OpticalMaterial MakeOpticalMaterial(MaterialSample material)
     else
     {
         result.ConductorWeight = saturate(material.Metallic);
-        float2 red = ConvertReflectanceToIndex(material.BaseColor.x);
-        float2 green = ConvertReflectanceToIndex(material.BaseColor.y);
-        float2 blue = ConvertReflectanceToIndex(material.BaseColor.z);
+        float2 red = ConvertWaveReflectanceToIndex(material.BaseColor.x);
+        float2 green = ConvertWaveReflectanceToIndex(material.BaseColor.y);
+        float2 blue = ConvertWaveReflectanceToIndex(material.BaseColor.z);
         result.ConductorEtaRgb = float3(red.x, green.x, blue.x);
         result.ConductorExtinctionRgb = float3(red.y, green.y, blue.y);
     }
@@ -641,7 +628,7 @@ float ReadSensorIntensity(Beam beam, OpticsSettings settings, float3 polarizerAx
         return beam.Stokes.x;
     float3 yWorld = GetTransverseYWorld(beam);
     float angle = atan2(dot(polarizerAxisWorld, yWorld), dot(polarizerAxisWorld, beam.TransverseXWorld));
-    return ApplyLinearPolarizer(beam.Stokes, angle);
+    return ApplyWaveLinearPolarizer(beam.Stokes, angle);
 }
 
 /// Spectral radiance at the camera from light that reaches path vertex lastVertex from endpoint and is scattered

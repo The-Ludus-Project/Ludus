@@ -155,6 +155,8 @@ constexpr uint32 HDR_BIDIRECTIONAL_FLAG = 16384;
 constexpr uint32 HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG = 32768;
 /// LUHDR01 flags bit identifying ReferenceOpticalLightSampling::WaveTerms; always set with HDR_OPTICAL_FLAG.
 constexpr uint32 HDR_WAVE_LIGHT_SAMPLING_FLAG = 65536;
+/// LUHDR01 flags bit identifying ReferenceOpticalPolarization::Polarimetric; always set with HDR_OPTICAL_FLAG.
+constexpr uint32 HDR_POLARIMETRIC_FLAG = 131072;
 constexpr usize HDR_SCENE_FINGERPRINT_OFFSET = 64;
 constexpr usize HDR_OPTICAL_WAVELENGTH_OFFSET = 92;
 
@@ -211,6 +213,27 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     if (inoutJob.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms)
     {
         uniform.Sampling[2] |= LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG;
+    }
+    // The reference kernel reads BoundsMaximumWorld.w as the one-based start of the polarizer words
+    // (renderer_reference_layout.h); render-graph kernels keep the scene generation's high word there.
+    uniform.BoundsMaximumWorld.W = 0;
+    if (inoutJob.Description.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric)
+    {
+        uniform.Sampling[2] |= LUDUS_REFERENCE_POLARIZATION_FLAG;
+        const usize first = data.GetSize();
+        if (first > ~uint32{0} - LUDUS_REFERENCE_POLARIZATION_WORDS ||
+            data.TryResize(first + LUDUS_REFERENCE_POLARIZATION_WORDS) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        const ReferenceCaptureDescription& description = inoutJob.Description;
+        data[first + LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD] =
+            GpuVector(internal::ReferenceNormalize(description.OpticalAnalyzerAxisWorld),
+                      description.HasOpticalAnalyzer == true ? 1.0F : 0.0F);
+        data[first + LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD] =
+            GpuVector(internal::ReferenceNormalize(description.OpticalLightPolarizerAxisWorld),
+                      description.HasOpticalLightPolarizer == true ? 1.0F : 0.0F);
+        uniform.BoundsMaximumWorld.W = GpuBits(static_cast<uint32>(first) + 1);
     }
     uniform.Options.Y = inoutJob.Description.OpticalWavelengthWorld;
     uniform.Tile[0] = inoutJob.DirectionalLightCount;
@@ -381,6 +404,10 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.MaterialProfile != b.MaterialProfile || d.OpticalWavelengthWorld != b.OpticalWavelengthWorld ||
         d.OpticalConnection != b.OpticalConnection || d.OpticalSpectrum != b.OpticalSpectrum ||
         d.OpticalPathSampling != b.OpticalPathSampling || d.OpticalLightSampling != b.OpticalLightSampling ||
+        d.OpticalPolarization != b.OpticalPolarization || d.HasOpticalAnalyzer != b.HasOpticalAnalyzer ||
+        d.HasOpticalLightPolarizer != b.HasOpticalLightPolarizer ||
+        d.OpticalAnalyzerAxisWorld != b.OpticalAnalyzerAxisWorld ||
+        d.OpticalLightPolarizerAxisWorld != b.OpticalLightPolarizerAxisWorld ||
         d.EnvironmentCoherenceWidthMeters != b.EnvironmentCoherenceWidthMeters || a.Sky.Words != sky.Words ||
         d.LightCount != lights.Count || internal::IsSameReferenceMedium(a.Medium, b.MediumOrNull) == false)
     {
@@ -482,6 +509,19 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
     if ((d.OpticalLightSampling != ReferenceOpticalLightSampling::Classical &&
          d.OpticalLightSampling != ReferenceOpticalLightSampling::WaveTerms) ||
         (d.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms && d.OpticalWavelengthWorld == 0))
+    {
+        return Status::InvalidDescription;
+    }
+    const bool isPolarimetric = d.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric;
+    const auto isPolarizerAxisValid = [](math::Vector3 axisWorld) noexcept {
+        math::Vector3 unitWorld;
+        return math::TryNormalize(axisWorld, unitWorld) == math::MathStatus::Success;
+    };
+    if ((d.OpticalPolarization != ReferenceOpticalPolarization::Scalar && isPolarimetric == false) ||
+        (isPolarimetric == true && d.OpticalWavelengthWorld == 0) ||
+        ((d.HasOpticalAnalyzer == true || d.HasOpticalLightPolarizer == true) && isPolarimetric == false) ||
+        (d.HasOpticalAnalyzer == true && isPolarizerAxisValid(d.OpticalAnalyzerAxisWorld) == false) ||
+        (d.HasOpticalLightPolarizer == true && isPolarizerAxisValid(d.OpticalLightPolarizerAxisWorld) == false))
     {
         return Status::InvalidDescription;
     }
@@ -2395,7 +2435,9 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
         (job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional ? HDR_BIDIRECTIONAL_FLAG
                                                                                             : 0U) |
         (job.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms ? HDR_WAVE_LIGHT_SAMPLING_FLAG
-                                                                                          : 0U);
+                                                                                          : 0U) |
+        (job.Description.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric ? HDR_POLARIMETRIC_FLAG
+                                                                                           : 0U);
     Put32(output + 44, flags);
     Put64(output + 48, job.Description.Seed);
     Put64(output + 56, job.Info.Revision);

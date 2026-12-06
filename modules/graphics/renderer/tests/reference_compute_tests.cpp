@@ -669,6 +669,11 @@ struct ReferenceRawAovCase final
     rr::ReferenceOpticalSpectrum OpticalSpectrum = rr::ReferenceOpticalSpectrum::Monochromatic;
     rr::ReferenceOpticalPathSampling OpticalPathSampling = rr::ReferenceOpticalPathSampling::CameraSubpaths;
     rr::ReferenceOpticalLightSampling OpticalLightSampling = rr::ReferenceOpticalLightSampling::Classical;
+    rr::ReferenceOpticalPolarization OpticalPolarization = rr::ReferenceOpticalPolarization::Scalar;
+    /// Polarimetric captures only: ideal linear polarizers in front of the camera and every light, along fixed
+    /// unnormalized world axes.
+    bool HasOpticalAnalyzer = false;
+    bool HasOpticalLightPolarizer = false;
     bool IsFarConventional = false;
     rr::ReferenceLightSampling LightSampling = rr::ReferenceLightSampling::UniformArea;
     bool HasSecondDirectionalLight = false;
@@ -878,6 +883,11 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
     capture.OpticalSpectrum = test.OpticalSpectrum;
     capture.OpticalPathSampling = test.OpticalPathSampling;
     capture.OpticalLightSampling = test.OpticalLightSampling;
+    capture.OpticalPolarization = test.OpticalPolarization;
+    capture.HasOpticalAnalyzer = test.HasOpticalAnalyzer;
+    capture.HasOpticalLightPolarizer = test.HasOpticalLightPolarizer;
+    capture.OpticalAnalyzerAxisWorld = {1, 2, 0};
+    capture.OpticalLightPolarizerAxisWorld = {0, 1, 1};
     capture.RouletteDepth = test.RouletteDepth;
     capture.Seed = test.Seed;
     capture.LightSampling = test.LightSampling;
@@ -1180,6 +1190,55 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: scalar optical scene conne
         .HasEnvironmentMap = false,
         .OpticalWavelengthWorld = 0.001F,
         .IsFarConventional = false,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: polarimetric scene connections through polarizers",
+          "[renderer][gpu][reference-compute][wave-polarization]")
+{
+    // Issue #2282: the camera path's Stokes covector scatters at the glass, conductor, metallic and coated vertices of
+    // the raw AOV scene, between an analyzer and a polarizer on every light.
+    CheckReferenceRawAovs(
+    {
+        .Name = "polarimetric scene connections through polarizers",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2282,
+        .LightCount = 4,
+        .HasEnvironmentMap = false,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric,
+        .HasOpticalAnalyzer = true,
+        .HasOpticalLightPolarizer = true,
+        .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: polarimetric bidirectional wave-aware multiple-edge UTD",
+          "[renderer][gpu][reference-compute][wave-polarization][wave-sampling][wave-bidirectional]")
+{
+    // Light-vertex connections scatter the covector at the receiver and at the light vertex; wave-aware light points
+    // and relays through glass carry it unchanged across the connection.
+    CheckReferenceRawAovs(
+    {
+        .Name = "polarimetric bidirectional wave-aware multiple-edge UTD",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2283,
+        .LightCount = 4,
+        .HasEnvironmentMap = true,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalConnection = rr::ReferenceOpticalConnection::UtdMultipleEdgeDiffraction,
+        .OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional,
+        .OpticalLightSampling = rr::ReferenceOpticalLightSampling::WaveTerms,
+        .OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric,
+        .HasOpticalAnalyzer = true,
+        .HasOpticalLightPolarizer = true,
+        .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
     });
 }
 
@@ -4469,6 +4528,29 @@ TEST_CASE("Wave-aware light sampling estimates the classical integral through a 
     };
     report(cpu, CPU_ROWS, "CPU oracle");
     report(gpu, GPU_ROWS, "GPU compute");
+
+    // Issue #2282: polarization keeps the estimate unbiased. A glossy metal wall seen between a polarizer on the
+    // light and a diagonal analyzer makes each light point's measured fraction depend on its half vector; it
+    // multiplies the integrand, and both proposals still divide by their own densities.
+    quads[0].Model = format::MaterialModel::MetallicRoughness;
+    quads[0].Metallic = 1;
+    quads[0].Roughness = 0.5F;
+    for (Session* session : {&cpu, &gpu})
+    {
+        REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
+        REQUIRE(
+            BuildQuadSnapshot(session->Renderer, session->Program, quads.GetData(), QUAD_COUNT, session->Snapshot) ==
+            S::Ready);
+    }
+    capture.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+    capture.HasOpticalLightPolarizer = true;
+    capture.OpticalLightPolarizerAxisWorld = {1, 0, 0};
+    capture.HasOpticalAnalyzer = true;
+    capture.OpticalAnalyzerAxisWorld = {1, 1, 0};
+    wave = capture;
+    wave.OpticalLightSampling = rr::ReferenceOpticalLightSampling::WaveTerms;
+    static_cast<void>(checkAgreement(cpu, CPU_ROWS, "CPU oracle, polarimetric glossy wall"));
+    static_cast<void>(checkAgreement(gpu, GPU_ROWS, "GPU compute, polarimetric glossy wall"));
 }
 
 TEST_CASE("Distant light subpaths estimate the camera-only integral through a diffracting slit",
@@ -4900,6 +4982,202 @@ TEST_CASE("A dispersive prism separates white light by each wavelength's refract
         // At n_d the strip is visible through the prism in some columns.
         CHECK(lit > 0);
     }
+}
+
+TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-polarization]")
+{
+    // Issue #2282's analytic controls (render-graph-authoring.md, "Polarimetric wave tracing"). An orthographic camera
+    // looks along +z. Malus: a white panel faces it through a polarizer along world x and an analyzer at theta, so the
+    // emission is (1/2) cos^2(theta) of the scalar capture's. Brewster: the camera instead sees the panel reflected
+    // by solid glass of index 1.5 tilted by the incidence angle; an analyzer in the plane of incidence passes
+    // R_p / (R_p + R_s) of the unpolarized reflection and one across it R_s / (R_p + R_s), so the in-plane analyzer
+    // extinguishes the reflection at Brewster's angle. Polarization draws no random numbers: the captures follow the
+    // same paths, so every pixel keeps its ratio to the scalar capture. Without polarizers each capture's single
+    // event reproduces the scalar capture.
+    namespace format = ludus::content::scene_format;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session gpu;
+    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    if (enabled == S::Unsupported)
+    {
+        SKIP("Compute storage is unavailable on this device");
+    }
+    REQUIRE(enabled == S::Ready);
+    Session cpu;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
+    constexpr float64 GLASS_INDEX = 1.5;
+    constexpr float32 GLASS_ETA = static_cast<float32>(GLASS_INDEX);
+    constexpr float32 PANEL_HALF_EXTENT_WORLD = 2;
+    constexpr float32 PANEL_DISTANCE_WORLD = 1;
+    constexpr uint32 WIDTH = 8;
+    constexpr uint32 HEIGHT = 4;
+    constexpr uint32 SAMPLES = 64;
+    constexpr float32 HALF_EXTENT_WORLD = 0.05F;
+    constexpr float32 CAMERA_DEPTH_WORLD = -0.5F;
+    // Binary32 Fresnel evaluation and the analyzer's projection on either implementation.
+    constexpr float64 RATIO_TOLERANCE = 2e-5;
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = WIDTH;
+    capture.Height = HEIGHT;
+    capture.TargetSamples = SAMPLES;
+    capture.MaxDepth = 2;
+    capture.RouletteDepth = 64;
+    capture.Seed = 2282;
+    capture.CenterRays = true;
+    capture.Environment = {};
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[0].X = 1 / HALF_EXTENT_WORLD;
+    capture.WorldToClip.Columns[1].Y = 1 / HALF_EXTENT_WORLD;
+    capture.WorldToClip.Columns[3].Z = -CAMERA_DEPTH_WORLD;
+    capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
+    // 550 nm light at metre scale leaves the unobstructed relayed chain's power at one.
+    capture.OpticalWavelengthWorld = 550e-9F;
+    const auto setScene = [&](const QuadItem* quads, usize count) {
+        for (Session* session : {&cpu, &gpu})
+        {
+            REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
+            REQUIRE(BuildQuadSnapshot(session->Renderer, session->Program, quads, count, session->Snapshot) ==
+                    S::Ready);
+        }
+    };
+    // The summed radiance of each implementation, and the per-pixel ratios to its scalar capture.
+    const auto captureRatio =
+        [&](const rr::ReferenceCaptureDescription& polarimetric, float64 expectedRatio, const char* name) {
+            CAPTURE(name, expectedRatio);
+            rr::ReferenceCaptureDescription scalar = polarimetric;
+            scalar.OpticalPolarization = rr::ReferenceOpticalPolarization::Scalar;
+            scalar.HasOpticalAnalyzer = false;
+            scalar.HasOpticalLightPolarizer = false;
+            for (Session* session : {&cpu, &gpu})
+            {
+                CAPTURE(session == &gpu);
+                Array<rr::ReferencePixel> reference;
+                Array<rr::ReferencePixel> measured;
+                rr::ReferenceCaptureInfo referenceInfo;
+                rr::ReferenceCaptureInfo measuredInfo;
+                Capture(*session, scalar, surface, reference, referenceInfo);
+                Capture(*session, polarimetric, surface, measured, measuredInfo);
+                CHECK(referenceInfo.InvalidContributions == 0);
+                CHECK(measuredInfo.InvalidContributions == 0);
+                REQUIRE(reference.GetSize() == measured.GetSize());
+                float64 referenceSum = 0;
+                float64 measuredSum = 0;
+                for (usize pixel = 0; pixel < reference.GetSize(); ++pixel)
+                {
+                    const float64 referenceRadiance = static_cast<float64>(reference[pixel].Radiance.X);
+                    const float64 measuredRadiance = static_cast<float64>(measured[pixel].Radiance.X);
+                    CAPTURE(pixel, referenceRadiance, measuredRadiance);
+                    CHECK(math::Abs(measuredRadiance - referenceRadiance * expectedRatio) <=
+                          RATIO_TOLERANCE * math::Max(referenceRadiance, 1.0));
+                    referenceSum += referenceRadiance;
+                    measuredSum += measuredRadiance;
+                }
+                CAPTURE(referenceSum, measuredSum);
+                // The camera sees the panel, directly or by reflection.
+                CHECK(referenceSum > 0.01 * static_cast<float64>(reference.GetSize()));
+            }
+        };
+
+    // Malus's law: the panel at z = 0 faces the camera.
+    {
+        StaticArray<QuadItem, 1> panel{};
+        panel[0].CornersWorld = {{{-PANEL_HALF_EXTENT_WORLD, -PANEL_HALF_EXTENT_WORLD, 0},
+                                  {PANEL_HALF_EXTENT_WORLD, -PANEL_HALF_EXTENT_WORLD, 0},
+                                  {PANEL_HALF_EXTENT_WORLD, PANEL_HALF_EXTENT_WORLD, 0},
+                                  {-PANEL_HALF_EXTENT_WORLD, PANEL_HALF_EXTENT_WORLD, 0}}};
+        panel[0].Emission = {1, 1, 1};
+        panel[0].IsEmissionTwoSided = true;
+        panel[0].BaseColor = {};
+        panel[0].Model = format::MaterialModel::Diffuse;
+        setScene(panel.GetData(), panel.GetSize());
+        rr::ReferenceCaptureDescription malus = capture;
+        malus.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+        captureRatio(malus, 1, "Malus: no polarizers");
+        malus.HasOpticalLightPolarizer = true;
+        malus.OpticalLightPolarizerAxisWorld = {1, 0, 0};
+        captureRatio(malus, 0.5, "Malus: light polarizer only");
+        malus.HasOpticalAnalyzer = true;
+        constexpr int32 ANALYZER_DEGREES[]{0, 30, 60, 90};
+        for (const int32 degrees : ANALYZER_DEGREES)
+        {
+            const float64 theta = math::DegreesToRadians(static_cast<float64>(degrees));
+            malus.OpticalAnalyzerAxisWorld = {static_cast<float32>(math::Cos(theta)),
+                                              static_cast<float32>(math::Sin(theta)),
+                                              0};
+            captureRatio(malus, 0.5 * math::Cos(theta) * math::Cos(theta), "Malus: analyzer at theta");
+        }
+    }
+
+    // Brewster: glass through the origin, tilted about y so that the camera's rays meet it at `incident`, reflects
+    // them towards a panel that faces the glass one metre away; transmitted rays leave towards +x into black.
+    const auto checkReflection = [&](float64 incident, const char* name) {
+        CAPTURE(name, incident);
+        const float32 sine = static_cast<float32>(math::Sin(incident));
+        const float32 cosine = static_cast<float32>(math::Cos(incident));
+        // The glass's normal faces the camera: (-sin, 0, -cos).
+        StaticArray<QuadItem, 2> quads{};
+        const math::Vector3 tangentWorld{cosine, 0, -sine};
+        const math::Vector3 bitangentWorld{0, 1, 0};
+        const auto corner = [&](math::Vector3 centerWorld, math::Vector3 u, math::Vector3 v, float32 a, float32 b) {
+            return centerWorld + u * (a * PANEL_HALF_EXTENT_WORLD) + v * (b * PANEL_HALF_EXTENT_WORLD);
+        };
+        // Wound so that cross(c1 - c0, c3 - c0) = cross(v, u) points along the normal.
+        quads[0].CornersWorld = {{corner({}, tangentWorld, bitangentWorld, -1, -1),
+                                  corner({}, tangentWorld, bitangentWorld, -1, 1),
+                                  corner({}, tangentWorld, bitangentWorld, 1, 1),
+                                  corner({}, tangentWorld, bitangentWorld, 1, -1)}};
+        quads[0].Model = format::MaterialModel::Dielectric;
+        quads[0].Eta = GLASS_ETA;
+        // The mirror image of +z about the glass: (-sin 2i, 0, -cos 2i).
+        const float32 doubleSine = static_cast<float32>(math::Sin(2 * incident));
+        const float32 doubleCosine = static_cast<float32>(math::Cos(2 * incident));
+        const math::Vector3 reflectedWorld{-doubleSine, 0, -doubleCosine};
+        const math::Vector3 panelCenterWorld = reflectedWorld * PANEL_DISTANCE_WORLD;
+        const math::Vector3 panelUWorld{doubleCosine, 0, -doubleSine};
+        quads[1].CornersWorld = {{corner(panelCenterWorld, panelUWorld, bitangentWorld, -1, -1),
+                                  corner(panelCenterWorld, panelUWorld, bitangentWorld, 1, -1),
+                                  corner(panelCenterWorld, panelUWorld, bitangentWorld, 1, 1),
+                                  corner(panelCenterWorld, panelUWorld, bitangentWorld, -1, 1)}};
+        quads[1].Emission = {1, 1, 1};
+        quads[1].IsEmissionTwoSided = true;
+        quads[1].BaseColor = {};
+        quads[1].Model = format::MaterialModel::Diffuse;
+        setScene(quads.GetData(), quads.GetSize());
+        // Binary64 Fresnel reflectances of the glass at `incident`.
+        const float64 transmittedCosine =
+            math::Sqrt(1 - math::Sin(incident) * math::Sin(incident) / (GLASS_INDEX * GLASS_INDEX));
+        const float64 amplitudeS = (math::Cos(incident) - GLASS_INDEX * transmittedCosine) /
+                                   (math::Cos(incident) + GLASS_INDEX * transmittedCosine);
+        const float64 amplitudeP = (GLASS_INDEX * math::Cos(incident) - transmittedCosine) /
+                                   (GLASS_INDEX * math::Cos(incident) + transmittedCosine);
+        const float64 reflectanceS = amplitudeS * amplitudeS;
+        const float64 reflectanceP = amplitudeP * amplitudeP;
+        rr::ReferenceCaptureDescription brewster = capture;
+        brewster.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+        captureRatio(brewster, 1, "Brewster: no polarizers");
+        brewster.HasOpticalAnalyzer = true;
+        // The reflected light travels along -z; the plane of incidence is xz.
+        brewster.OpticalAnalyzerAxisWorld = {1, 0, 0};
+        captureRatio(brewster, reflectanceP / (reflectanceP + reflectanceS), "Brewster: analyzer in the plane");
+        brewster.OpticalAnalyzerAxisWorld = {0, 1, 0};
+        captureRatio(brewster, reflectanceS / (reflectanceP + reflectanceS), "Brewster: analyzer across the plane");
+    };
+    checkReflection(math::Atan2(GLASS_INDEX, 1.0), "Brewster's angle");
+    checkReflection(math::DegreesToRadians(30.0), "thirty degrees");
 }
 
 TEST_CASE("A grain-masked closure program matches between CPU and GPU reference transport",

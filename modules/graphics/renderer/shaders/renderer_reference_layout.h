@@ -4,7 +4,7 @@
 // renderer_reference.slang. The packed scene and Parameters block reuse the GPU
 // preview layout (renderer_gpu_preview_layout.h); strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 18
+#define LUDUS_REFERENCE_KERNEL_VERSION 19
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -47,6 +47,13 @@
 #define LUDUS_REFERENCE_UTD_MULTIPLE_EDGE_CONNECTION_FLAG 8192
 // Parameters Sampling.z flag selecting ReferenceOpticalLightSampling::WaveTerms for optical captures.
 #define LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG 16384
+// Parameters Sampling.z flag selecting ReferenceOpticalPolarization::Polarimetric for optical captures. Its polarizer
+// words follow the packed scene at the one-based word offset in BoundsMaximumWorld.w: the analyzer's unit world axis
+// with w one when present, then the light polarizer's.
+#define LUDUS_REFERENCE_POLARIZATION_FLAG 32768
+#define LUDUS_REFERENCE_POLARIZATION_WORDS 2
+#define LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD 0
+#define LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD 1
 
 // Sampler 4 keeps the version-1 addresses and reserves a separate dimension per
 // depth after all version-2/3 bounce dimensions. Tile.x carries the directional
