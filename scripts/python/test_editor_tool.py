@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -1323,6 +1324,99 @@ class ProjectPlatformsOperationTests(unittest.TestCase):
                 self.assertEqual(result["outcome"], "failed")
                 self.assertIn(text, result["message"])
         self.assertEqual((self.project / "ludus.project.json").read_bytes(), before)
+
+
+class CiPinOperationTests(unittest.TestCase):
+    """After Use this editor's engine, the Editor offers and runs the shared ludus project ci pin operation."""
+
+    TOOLS_REF = "a" * 40
+    EDITOR_REF = "c" * 40
+
+    def setUp(self) -> None:
+        from ludus_tools import create
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.project = Path(self.temp.name) / "game"
+        create.create_project(self.project, name="game", template_id="minimal", engine_version="0.1.0",
+                              preset="linux-clang-development", ci="github", tools_ref=self.TOOLS_REF)
+        self.pin = self.project / "config/ludus-tools-revision.txt"
+        checkout = patch("ludus_tools.ci_setup.tooling_checkout_ref", return_value=self.EDITOR_REF)
+        checkout.start()
+        self.addCleanup(checkout.stop)
+        offline = patch("ludus_tools.ci_pin._read_url",
+                        side_effect=urllib.error.HTTPError("url", 404, "Not Found", None, None))
+        offline.start()
+        self.addCleanup(offline.stop)
+
+    def digest(self) -> str:
+        import hashlib
+        return hashlib.sha256((self.project / "ludus.project.json").read_bytes()).hexdigest()
+
+    def request(self, **fields) -> dict:
+        message = {"protocol": 1, "job": "0000000000000001", "operation": "project_ci_pin",
+                   "project": str(self.project / "ludus.project.json"), "expected_sha256": self.digest(),
+                   "tools_ref": self.EDITOR_REF, "refresh": False, "files": ["config/ludus-tools-revision.txt"]}
+        message.update(fields)
+        return message
+
+    def run_pin(self, **fields) -> list[dict]:
+        context = editor_tool.ToolContext(tooling_root=Path(self.temp.name), engine=Mock(), cmake_targets=Mock())
+        client = ProtocolClient(context)
+        client.send(self.request(**fields))
+        return client.events()
+
+    def test_validates_the_confirmed_request(self) -> None:
+        editor_tool._validate_request(self.request())
+        editor_tool._validate_request(self.request(refresh=True, files=["config/ludus-tools-revision.txt",
+                                                                        ".github/workflows/ci.yml"]))
+        base = {"protocol": 1, "job": "0123456789abcdef", "operation": "configure", "project": "/tmp/game",
+                "expected_sha256": ""}
+        for message in (self.request(tools_ref="main"), self.request(tools_ref="C" * 40),
+                        self.request(refresh="yes"), self.request(files=[]), self.request(files=["src/main.cpp"]),
+                        self.request(files=["config/ludus-tools-revision.txt"] * 2),
+                        {**base, "tools_ref": self.EDITOR_REF}):
+            with self.subTest(message=message), self.assertRaises(editor_tool.ProtocolError):
+                editor_tool._validate_request(message)
+
+    def test_offer_frame_names_the_files_after_the_engine_moves(self) -> None:
+        lines: list[bytes] = []
+        writer = editor_tool.ProtocolWriter("0000000000000001", lines.append)
+        operation = editor_tool.Operation(
+            editor_tool.ToolContext(tooling_root=Path(self.temp.name), engine=Mock(), cmake_targets=Mock()),
+            writer, "0000000000000001", "project_setup", self.project / "ludus.project.json", "", -1,
+            {"prepare_engine": True})
+        operation._offer_ci_pin()
+        frames = [json.loads(line) for line in lines]
+        self.assertEqual(len(frames), 1)
+        offer = frames[0]
+        self.assertEqual(offer["type"], "ci_pin_offer")
+        self.assertEqual((offer["tools_ref"], offer["previous"], offer["refresh"], offer["files"]),
+                         (self.EDITOR_REF, self.TOOLS_REF, False, ["config/ludus-tools-revision.txt"]))
+        self.assertIn("- config/ludus-tools-revision.txt", offer["message"])
+        # Nothing is offered once CI already builds this editor's engine.
+        self.pin.write_text(self.EDITOR_REF + "\n")
+        lines.clear()
+        operation._offer_ci_pin()
+        self.assertEqual(lines, [])
+
+    def test_moves_the_pin_and_reports_the_sdk_source(self) -> None:
+        events = self.run_pin()
+        result = next(event for event in events if event["type"] == "result")
+        self.assertEqual((result["outcome"], result["code"]), ("success", "Ok"))
+        self.assertEqual(result["message"], "Moved the CI pin to Ludus cccccccc: config/ludus-tools-revision.txt.")
+        details = next(event for event in events if event["type"] == "setup_details")["text"]
+        self.assertIn("builds the SDK from source", details)
+        self.assertEqual(self.pin.read_text(), self.EDITOR_REF + "\n")
+
+    def test_a_moved_checkout_or_changed_files_change_nothing(self) -> None:
+        for fields, text in (({"tools_ref": "d" * 40}, "checkout moved"),
+                             ({"refresh": True, "files": ["config/ludus-tools-revision.txt",
+                                                          ".github/workflows/ci.yml"]}, "changed after")):
+            with self.subTest(text=text):
+                result = next(event for event in self.run_pin(**fields) if event["type"] == "result")
+                self.assertEqual((result["outcome"], result["code"]), ("failed", "Conflict"))
+                self.assertIn(text, result["message"])
+        self.assertEqual(self.pin.read_text(), self.TOOLS_REF + "\n")
 
 
 class RuntimeReadyTests(unittest.TestCase):

@@ -42,6 +42,23 @@ struct EnginePinStatus
     bool IsEditorOwned = false; ///< True when the install lives below this checkout's out/install.
 };
 
+/// A move of the project's CI pin (`config/ludus-tools-revision.txt`) to this editor's engine revision.
+///
+/// The tooling (scripts/python/ludus_tools/ci_pin.py) reports it through the
+/// `ci_pin_offer` protocol event after "Use this editor's engine" succeeds, when
+/// the project's CI still builds another Ludus revision. The editor shows
+/// `Message` in a confirmation dialog and, when the user confirms, echoes
+/// `ToolsRef`, `ShouldRefresh` and `Files` in a `project_ci_pin` request, so the
+/// tooling changes exactly the files the dialog named or refuses with Conflict.
+struct CiPinOffer
+{
+    QString ToolsRef;           ///< 40-character Ludus commit CI would build; this editor's checkout.
+    QString Previous;           ///< Commit CI builds now; empty when the project has no pin file.
+    bool ShouldRefresh = false; ///< Also regenerate the unedited generated workflow.
+    QStringList Files;          ///< Project-relative files the move writes; never empty in a valid offer.
+    QString Message;            ///< What the move changes, including an edited workflow left as it is.
+};
+
 /// Map a protocol state string to its enum value.
 /// @return The state, or no value for an unrecognized string (a protocol error).
 [[nodiscard]] std::optional<EnginePinState> ParseEnginePinState(const QString& text) noexcept;

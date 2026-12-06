@@ -628,3 +628,27 @@ TEST_CASE("Engine pin reports are bounded, typed and belong to a setup check", "
         CHECK(hasSeenError);
     }
 }
+
+TEST_CASE("CI pin offers belong to an engine repair", "[editor][project][protocol]")
+{
+    // Valid offers are covered through the controller in engine_pin_tests.cpp, which launches
+    // ProjectSetup with PrepareEngine. A check, or a repair that keeps its engine, may not offer one.
+    const QString body = QStringLiteral(
+        "import json, sys\n"
+        "print(json.dumps({'protocol':1,'type':'ready'}), flush=True)\n"
+        "r=json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'protocol':1,'job':r['job'],'type':'ci_pin_offer','tools_ref':'c'*40,'previous':'',"
+        "'refresh':False,'files':['config/ludus-tools-revision.txt'],'message':'move'}), flush=True)\n"
+        "print(json.dumps({'protocol':1,'job':r['job'],'type':'result','outcome':'success','code':'Ok',"
+        "'message':'done','cleanup_confirmed':True}), flush=True)\n");
+    for (const ToolOperation operation : {ToolOperation::ProjectCheck, ToolOperation::ProjectSetup})
+    {
+        bool hasSeenError = false;
+        for (const ProtocolEvent& event : RunAdapter(body, operation))
+        {
+            CHECK(event.Kind != ProtocolEvent::Type::CiPinOffer);
+            hasSeenError = hasSeenError || event.Kind == ProtocolEvent::Type::Error;
+        }
+        CHECK(hasSeenError);
+    }
+}

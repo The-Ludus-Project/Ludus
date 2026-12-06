@@ -34,6 +34,8 @@ const char* ToolOperationName(ToolOperation op) noexcept
             return "inspect_setup";
         case ToolOperation::ProjectPlatforms:
             return "project_platforms";
+        case ToolOperation::ProjectCiPin:
+            return "project_ci_pin";
     }
     return "configure";
 }

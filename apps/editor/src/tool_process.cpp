@@ -45,6 +45,30 @@ constexpr qsizetype MAX_ADAPTER_REASON_CHARACTERS = 256;
 
 // Combined UTF-8 text of one engine_pin report (editor_tool.ENGINE_PIN_MAX_BYTES).
 constexpr usize MAX_ENGINE_PIN_TEXT_BYTES = usize{8} * 1024u;
+// Combined UTF-8 text of one ci_pin_offer (editor_tool.CI_PIN_OFFER_MAX_BYTES) and its file count
+// (editor_tool's project_ci_pin files: the tools pin and the generated workflow).
+constexpr usize MAX_CI_PIN_OFFER_TEXT_BYTES = usize{8} * 1024u;
+constexpr qsizetype MAX_CI_PIN_FILES = 2;
+// A full Git commit: 40 lowercase hexadecimal characters.
+constexpr qsizetype COMMIT_LENGTH = 40;
+
+bool IsFullCommit(const QString& text)
+{
+    if (text.size() != COMMIT_LENGTH)
+    {
+        return false;
+    }
+    for (const QChar character : text)
+    {
+        const bool isDigit = character >= QLatin1Char('0') && character <= QLatin1Char('9');
+        const bool isLowerHex = character >= QLatin1Char('a') && character <= QLatin1Char('f');
+        if (isDigit == false && isLowerHex == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 
 // A protocol job id is a 16-character lowercase hex string so JSON number
 // representation can never lose an integer (design section 6).
@@ -180,6 +204,12 @@ void ToolProcess::SendRequest()
         (Launch_.Operation == ToolOperation::ProjectCreate && Launch_.Platforms.isEmpty() == false))
     {
         request.insert(QStringLiteral("platforms"), QJsonArray::fromStringList(Launch_.Platforms));
+    }
+    if (Launch_.Operation == ToolOperation::ProjectCiPin)
+    {
+        request.insert(QStringLiteral("tools_ref"), Launch_.CiPin.ToolsRef);
+        request.insert(QStringLiteral("refresh"), Launch_.CiPin.ShouldRefresh);
+        request.insert(QStringLiteral("files"), QJsonArray::fromStringList(Launch_.CiPin.Files));
     }
     if (Launch_.Operation == ToolOperation::BuildDebug)
     {
@@ -447,7 +477,8 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
     {
         event.Text = object.value(QStringLiteral("text")).toString();
         if ((Launch_.Operation != ToolOperation::ProjectCheck && Launch_.Operation != ToolOperation::ProjectSetup &&
-             Launch_.Operation != ToolOperation::ProjectPlatforms) ||
+             Launch_.Operation != ToolOperation::ProjectPlatforms &&
+             Launch_.Operation != ToolOperation::ProjectCiPin) ||
             event.Text.isEmpty() || static_cast<usize>(event.Text.toUtf8().size()) > usize{16} * 1024u ||
             TerminalDelivered_)
         {
@@ -481,6 +512,35 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
         }
         event.Pin.State = state.value();
         event.Kind = ProtocolEvent::Type::EnginePin;
+        Q_EMIT Event(event);
+        return true;
+    }
+    if (type == QStringLiteral("ci_pin_offer"))
+    {
+        // Only a repair that moved the engine may offer to move CI, before its terminal result.
+        event.CiPin.ToolsRef = object.value(QStringLiteral("tools_ref")).toString();
+        event.CiPin.Previous = object.value(QStringLiteral("previous")).toString();
+        event.CiPin.ShouldRefresh = object.value(QStringLiteral("refresh")).toBool();
+        event.CiPin.Message = object.value(QStringLiteral("message")).toString();
+        const QJsonArray files = object.value(QStringLiteral("files")).toArray();
+        usize textBytes = static_cast<usize>(event.CiPin.Previous.toUtf8().size()) +
+                          static_cast<usize>(event.CiPin.Message.toUtf8().size());
+        bool areFilesValid = files.isEmpty() == false && files.size() <= MAX_CI_PIN_FILES;
+        for (const QJsonValue& file : files)
+        {
+            areFilesValid = areFilesValid && file.isString() == true && file.toString().isEmpty() == false;
+            event.CiPin.Files.append(file.toString());
+            textBytes += static_cast<usize>(file.toString().toUtf8().size());
+        }
+        if (Launch_.Operation != ToolOperation::ProjectSetup || Launch_.PrepareEngine == false ||
+            IsFullCommit(event.CiPin.ToolsRef) == false || event.CiPin.Message.isEmpty() == true ||
+            object.value(QStringLiteral("refresh")).isBool() == false || areFilesValid == false ||
+            textBytes > MAX_CI_PIN_OFFER_TEXT_BYTES || TerminalDelivered_)
+        {
+            FailProtocol(QStringLiteral("invalid CI pin offer"));
+            return false;
+        }
+        event.Kind = ProtocolEvent::Type::CiPinOffer;
         Q_EMIT Event(event);
         return true;
     }

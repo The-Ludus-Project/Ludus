@@ -578,6 +578,8 @@ void MainWindow::BuildMenus()
     BuildDebugAction_->setShortcut(QKeySequence(Qt::Key_F5));
     connect(BuildDebugAction_, &QAction::triggered, this, [this]() { launchAfterPreview(LaunchAction::Debug); });
     connect(Controller_, &EditorController::DebuggerSetupRequested, this, &MainWindow::OnDebuggerSetupRequested);
+    connect(Controller_, &EditorController::CiPinOffered, this, &MainWindow::OnCiPinOffered);
+    connect(Controller_, &EditorController::CiPinFinished, this, &MainWindow::OnCiPinFinished);
     StopAction_ = buildMenu->addAction(QStringLiteral("&Stop"));
     StopAction_->setToolTip(QStringLiteral("Stop the running build, game or Live Play session."));
     // Render-graph commands: one QAction each, shared with the Render Graph toolbar.

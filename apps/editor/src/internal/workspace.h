@@ -90,6 +90,7 @@ enum class ActionKind : foundation::uint8
     ReleaseInit,
     Package,
     ProjectPlatforms,
+    ProjectCiPin,
     Stop,
     ClearOutput,
     CopyJobDetails,

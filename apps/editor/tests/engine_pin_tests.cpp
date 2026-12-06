@@ -18,10 +18,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -34,6 +36,8 @@ using namespace ludus::editor;
 namespace
 {
 constexpr ludus::foundation::int32 SETUP_CHECK_TIMEOUT_MILLISECONDS = 10000;
+// Time for a cancelled dialog's queued work to run, if any.
+constexpr ludus::foundation::int32 SHORT_SETTLE_MILLISECONDS = 200;
 
 void WriteFile(const QString& path, const QByteArray& bytes)
 {
@@ -387,6 +391,100 @@ else:
     // A repair replaces the selection, so the stale report and its button are retired.
     CHECK(controller.State().EnginePin.State == EnginePinState::None);
     QTRY_VERIFY_WITH_TIMEOUT(useEngine->isVisible() == false, 10000);
+}
+
+TEST_CASE("Use this editor's engine offers to move the CI pin and asks first", "[editor][setup][engine]")
+{
+    QTemporaryDir dir;
+    QFile fixture(QStringLiteral(LUDUS_EDITOR_SOURCE_DIR) + QStringLiteral("/tests/fixtures/valid_v2_cmake.json"));
+    REQUIRE(fixture.open(QIODevice::ReadOnly));
+    const QString descriptor = dir.filePath(QStringLiteral("ludus.project.json"));
+    WriteFile(descriptor, fixture.readAll());
+    WriteFile(dir.filePath(QStringLiteral("CMakeLists.txt")),
+              QByteArrayLiteral("cmake_minimum_required(VERSION 3.29)\n"));
+    // The adapter offers the move after every engine repair and records each confirmed CI pin request.
+    const QString adapter = dir.filePath(QStringLiteral("ci_pin_adapter.py"));
+    WriteFile(adapter, QByteArrayLiteral(R"py(import json, sys
+from pathlib import Path
+def send(kind, **fields):
+    fields.update(protocol=1, type=kind)
+    if kind != 'ready': fields['job'] = request['job']
+    print(json.dumps(fields), flush=True)
+send('ready')
+request = json.loads(sys.stdin.readline())
+files = ['config/ludus-tools-revision.txt', '.github/workflows/ci.yml']
+if request['operation'] == 'project_setup':
+    send('ci_pin_offer', tools_ref='c' * 40, previous='a' * 40, refresh=True, files=files,
+         message='CI builds Ludus aaaaaaaa. Moving it to cccccccc changes:\n- ' + '\n- '.join(files))
+    send('result', outcome='success', stage='configuring', code='Ok', message='Project setup verified',
+         cleanup_confirmed=True, exit_code=None, signal=None)
+elif request['operation'] == 'project_ci_pin':
+    Path(request['project']).with_name('ci_pin_request.json').write_text(json.dumps(request))
+    send('setup_details', text='Moved the CI pin to Ludus cccccccc.\nWarning: cccccccc has no published Ludus SDK')
+    send('result', outcome='success', stage='configuring', code='Ok', message='Moved the CI pin to Ludus cccccccc',
+         cleanup_confirmed=True, exit_code=None, signal=None)
+else:
+    send('result', outcome='success', stage='configuring', code='Ok', message='Setup checked',
+         cleanup_confirmed=True, exit_code=None, signal=None)
+)py"));
+    ToolingPaths tooling;
+    tooling.PythonPath = QString::fromUtf8(LUDUS_TEST_PYTHON);
+    tooling.AdapterPath = adapter;
+    tooling.ToolingRoot = dir.path();
+    EditorController controller(tooling);
+    MainWindow window(&controller);
+    controller.OpenProject(descriptor);
+    QTRY_VERIFY_WITH_TIMEOUT(controller.Caps().CanProjectSetup, SETUP_CHECK_TIMEOUT_MILLISECONDS);
+
+    const auto offer = [&window, &controller]() {
+        REQUIRE(QTest::qWaitFor([&]() { return controller.Caps().CanProjectSetup; }, SETUP_CHECK_TIMEOUT_MILLISECONDS));
+        controller.UseEditorEngine();
+        QMessageBox* dialogOrNull = nullptr;
+        const bool hasOffer = QTest::qWaitFor(
+            [&]() {
+                dialogOrNull = window.findChild<QMessageBox*>(QStringLiteral("ciPinDialog"));
+                return dialogOrNull != nullptr && dialogOrNull->isVisible();
+            },
+            SETUP_CHECK_TIMEOUT_MILLISECONDS);
+        // A failed repair job (for example a slow adapter start) shows no offer; report why.
+        INFO(controller.State().Result.Message.toStdString());
+        REQUIRE(hasOffer);
+        return dialogOrNull;
+    };
+    const QString requestPath = dir.filePath(QStringLiteral("ci_pin_request.json"));
+
+    // The dialog names every file the move changes, and Cancel is the default.
+    QMessageBox* dialog = offer();
+    CHECK(dialog->text().contains(QStringLiteral("- config/ludus-tools-revision.txt")));
+    CHECK(dialog->text().contains(QStringLiteral("- .github/workflows/ci.yml")));
+    CHECK(dialog->informativeText().contains(QStringLiteral("builds the SDK from source")));
+    CHECK(dialog->defaultButton() == dialog->button(QMessageBox::Cancel));
+    dialog->button(QMessageBox::Cancel)->click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QTest::qWait(SHORT_SETTLE_MILLISECONDS);
+    CHECK_FALSE(QFile::exists(requestPath));
+
+    // Confirming runs the shared tooling with exactly the offered revision and files.
+    dialog = offer();
+    QPushButton* move = dialog->findChild<QPushButton*>(QStringLiteral("ciPinMoveButton"));
+    REQUIRE(move != nullptr);
+    move->click();
+    QMessageBox* resultOrNull = nullptr;
+    REQUIRE(QTest::qWaitFor(
+        [&]() {
+            resultOrNull = window.findChild<QMessageBox*>(QStringLiteral("ciPinResultDialog"));
+            return resultOrNull != nullptr && resultOrNull->isVisible();
+        },
+        SETUP_CHECK_TIMEOUT_MILLISECONDS));
+    CHECK(resultOrNull->text().contains(QStringLiteral("no published Ludus SDK")));
+    QFile requestFile(requestPath);
+    REQUIRE(requestFile.open(QIODevice::ReadOnly));
+    const QJsonObject request = QJsonDocument::fromJson(requestFile.readAll()).object();
+    CHECK(request.value(QStringLiteral("operation")).toString() == QStringLiteral("project_ci_pin"));
+    CHECK(request.value(QStringLiteral("tools_ref")).toString() == QString(40, QLatin1Char('c')));
+    CHECK(request.value(QStringLiteral("refresh")).toBool());
+    CHECK(request.value(QStringLiteral("files")).toArray().size() == 2);
+    resultOrNull->close();
 }
 
 TEST_CASE("Project setup failures stay actionable above World until verified", "[editor][setup][notice]")

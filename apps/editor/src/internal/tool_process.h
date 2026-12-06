@@ -46,6 +46,7 @@ enum class ToolOperation : foundation::uint8
     CookScripts,
     InspectSetup,
     ProjectPlatforms,
+    ProjectCiPin,
 };
 
 [[nodiscard]] const char* ToolOperationName(ToolOperation op) noexcept;
@@ -68,6 +69,8 @@ struct ProtocolEvent
         Generation,
         SetupDetails,
         EnginePin,
+        /// After "Use this editor's engine": the CI pin move to offer (ProjectSetup only).
+        CiPinOffer,
         Result,
         Error, // local framing/protocol error (not from the adapter)
     };
@@ -97,6 +100,8 @@ struct ProtocolEvent
     QString GenerationPath;
     // EnginePin
     EnginePinStatus Pin;
+    // CiPinOffer
+    CiPinOffer CiPin;
     // Result
     QString Outcome; // success/failed/cancelled
     ResultCode Code = ResultCode::Ok;
@@ -126,6 +131,8 @@ struct ToolLaunch
     bool ShouldAddGitHubCi = false;
     /// ProjectCreate (optional) and ProjectPlatforms: the native target platforms to record, such as linux-x64.
     QStringList Platforms;
+    /// ProjectCiPin: the offer the user confirmed, echoed back so the tooling changes exactly those files.
+    CiPinOffer CiPin;
     QString ReleasePlatform;
     QString ItchTarget;
     QString ReleaseProfile;

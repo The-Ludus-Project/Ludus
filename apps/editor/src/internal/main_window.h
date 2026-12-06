@@ -120,6 +120,9 @@ private Q_SLOTS:
     void OnCopyJobDetails();
     void OnSetupProject();
     void OnDebuggerSetupRequested();
+    /// Ask before moving the project's CI pin to this editor's engine (main_window_ci_pin.cpp).
+    void OnCiPinOffered(const CiPinOffer& offer);
+    void OnCiPinFinished(bool isSuccessful, const QString& text);
     void OnNewProject();
     void OnCloseProject();
     void ShowShortcuts();

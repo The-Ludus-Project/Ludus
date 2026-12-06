@@ -124,6 +124,16 @@ EditorController::EditorController(ToolingPaths tooling, QObject* parent, const 
             {
                 OpenProject(QDir(created).filePath(QStringLiteral("ludus.project.json")));
             }
+            std::optional<CiPinOffer> ciPinOffer;
+            ciPinOffer.swap(mPendingCiPinOffer);
+            if (mCiPinJob != 0)
+            {
+                const bool isSuccessful = State_.Result.Kind == Outcome::Success;
+                const QString text = isSuccessful == true ? mPendingCiPinDetails : State_.Result.Message;
+                mCiPinJob = 0;
+                mPendingCiPinDetails.clear();
+                Q_EMIT CiPinFinished(isSuccessful, text.isEmpty() == true ? State_.Result.Message : text);
+            }
             if (mPlatformsJob != 0)
             {
                 // The tooling wrote ludus.platforms.json (and perhaps the workflow); the descriptor is unchanged.
@@ -136,6 +146,10 @@ EditorController::EditorController(ToolingPaths tooling, QObject* parent, const 
             const bool prompt = PendingDebuggerPrompt_;
             PendingDebuggerPrompt_ = false;
             Publish();
+            if (ciPinOffer.has_value() == true && State_.Result.Kind == Outcome::Success)
+            {
+                Q_EMIT CiPinOffered(ciPinOffer.value());
+            }
             if (prompt && Caps().CanBuildDebug && State_.Result.Code == ResultCode::MissingDebugger)
             {
                 Q_EMIT DebuggerSetupRequested();
@@ -558,6 +572,32 @@ void EditorController::UseEditorEngine()
     SetupProject(QString(), QString(), true, false);
 }
 
+void EditorController::PinCi(const CiPinOffer& offer)
+{
+    if (offer.Files.isEmpty() == true)
+    {
+        return;
+    }
+    if (Caps().CanProjectSetup == false)
+    {
+        Q_EMIT CiPinFinished(false,
+                             QStringLiteral("The CI pin was not moved: save the project and wait for the running job "
+                                            "to finish, then choose Use this editor's engine again."));
+        return;
+    }
+    ToolLaunch options;
+    options.CiPin = offer;
+    StartJob(ActionKind::ProjectCiPin, ToolOperation::ProjectCiPin, options);
+    if (State_.ActiveAction == ActionKind::ProjectCiPin && State_.ActiveJob != 0)
+    {
+        mCiPinJob = State_.ActiveJob;
+        mPendingCiPinDetails.clear();
+        return;
+    }
+    // The adapter did not start: report it where the move was confirmed.
+    Q_EMIT CiPinFinished(false, State_.Result.Message);
+}
+
 void EditorController::CreateProject(const ProjectCreationOptions& creation)
 {
     if (Caps().CanProjectCreate == false)
@@ -851,6 +891,17 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             else if (event.Job == mPlatformsJob && mPlatformsJob != 0)
             {
                 mPendingPlatformDetails = event.Text;
+            }
+            else if (event.Job == mCiPinJob && mCiPinJob != 0)
+            {
+                mPendingCiPinDetails = event.Text;
+            }
+            break;
+        case ProtocolEvent::Type::CiPinOffer:
+            if (event.Job == State_.ActiveJob && State_.ActiveAction == ActionKind::ProjectSetup &&
+                State_.StopLatched == false)
+            {
+                mPendingCiPinOffer = event.CiPin;
             }
             break;
         case ProtocolEvent::Type::EnginePin:

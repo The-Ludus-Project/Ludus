@@ -121,6 +121,7 @@ bool CanStartJob(const WorkspaceState& state, ActionKind kind)
         case ActionKind::ReleaseInit:
         case ActionKind::Package:
         case ActionKind::ProjectPlatforms:
+        case ActionKind::ProjectCiPin:
             return state.Dirty() == false && state.Saved.Version == 2 && state.Saved.ProviderKind == Provider::Cmake;
         case ActionKind::Configure:
             return true;

@@ -200,7 +200,12 @@ public:
     void SetupProject(const QString& sdk, const QString& webSdk, bool prepareEngine, bool disableWeb = false);
     /// Rebuild and install this editor's engine, select it for the project and verify the
     /// project build. Offered when the last check reported a stale or unusable engine pin.
+    /// When the project's CI still builds another revision, success emits CiPinOffered.
     void UseEditorEngine();
+    /// Move the project's CI pin as `offer` describes, after the user confirmed it. Requires
+    /// CanProjectSetup; the tooling refuses with Conflict when the project's CI files or this
+    /// editor's checkout changed since the offer. CiPinFinished reports the outcome.
+    void PinCi(const CiPinOffer& offer);
     void CreateProject(const ProjectCreationOptions& creation);
     void SetupRelease(const QString& platform, const QString& itchTarget);
     /// Record `platforms` as the saved project's targets and regenerate its CI workflow while it is still
@@ -258,6 +263,12 @@ Q_SIGNALS:
     /// A ChangePlatforms job finished. On success the project has been reloaded and `text` is the tooling
     /// summary, including any workflow edits to make by hand; on failure `text` is the reason.
     void PlatformsChangeFinished(bool isSuccessful, const QString& text);
+    /// "Use this editor's engine" succeeded and the project's CI still builds another Ludus revision.
+    /// The window asks the user before calling PinCi; nothing has changed yet.
+    void CiPinOffered(const CiPinOffer& offer);
+    /// A PinCi job finished. `text` is the tooling summary on success, including whether CI installs
+    /// published SDKs or builds the SDK from source; on failure it is the reason.
+    void CiPinFinished(bool isSuccessful, const QString& text);
 
 private Q_SLOTS:
     void OnToolEvent(const ProtocolEvent& event);
@@ -292,6 +303,9 @@ private:
     QString PendingSetupDetails_;
     foundation::uint64 mPlatformsJob = 0;
     QString mPendingPlatformDetails;
+    std::optional<CiPinOffer> mPendingCiPinOffer;
+    foundation::uint64 mCiPinJob = 0;
+    QString mPendingCiPinDetails;
     bool SetupCheckPending_ = false;
     PlaySnapshot PlayState_;
     uint64 NextPlayRequest_ = 1;

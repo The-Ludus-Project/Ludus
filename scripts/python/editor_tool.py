@@ -81,6 +81,7 @@ CONTROL_RESERVE_BYTES = 4 * 1024        # reserved for the terminal result frame
 MAX_SETUP_DETAILS_BYTES = 16 * 1024     # one setup_details event (ToolProcess admits the same bound)
 CONTROL_AGGREGATE_CAP = 1 * 1024 * 1024 # aggregate control output per job
 ENGINE_PIN_MAX_BYTES = 8 * 1024        # one engine_pin control frame
+CI_PIN_OFFER_MAX_BYTES = 8 * 1024      # one ci_pin_offer control frame (ToolProcess admits the same bound)
 CHILD_READ_CHUNK = 4 * 1024             # raw bytes per child read
 MAX_PROTOCOL_LINE = 256 * 1024          # inbound control line cap (framing)
 STDERR_CAP = 64 * 1024                  # adapter stderr per operation
@@ -329,6 +330,16 @@ class ProtocolWriter:
                  ("state", "installation", "pinned_revision", "editor_revision", "editor_owned", "message")}}
         if len(json.dumps(frame, ensure_ascii=False).encode("utf-8")) > ENGINE_PIN_MAX_BYTES:
             raise ProtocolError("engine pin exceeded its bound")
+        self.control(frame)
+
+    def ci_pin_offer(self, plan: dict, message: str) -> None:
+        # After "Use this editor's engine" succeeds: the CI pin move the Editor may
+        # offer (ludus_tools.ci_pin.offer_ci_pin). The Editor echoes tools_ref,
+        # refresh and files in a project_ci_pin request when the user confirms.
+        frame = {"type": "ci_pin_offer", "message": message,
+                 **{key: plan[key] for key in ("tools_ref", "previous", "refresh", "files")}}
+        if len(json.dumps(frame, ensure_ascii=False).encode("utf-8")) > CI_PIN_OFFER_MAX_BYTES:
+            raise ProtocolError("CI pin offer exceeded its bound")
         self.control(frame)
 
     def result(self, outcome: str, stage: str, code: str, message: str,
@@ -1054,6 +1065,8 @@ class Operation:
                 return self._execute_release(descriptor)
             if self._operation == "project_platforms":
                 return self._execute_platforms()
+            if self._operation == "project_ci_pin":
+                return self._execute_ci_pin()
             if self._operation == "build_debug":
                 if platform.system() == "Darwin" or descriptor.preset.startswith("macos-"):
                     raise editor_project.ProjectError("MissingDebugger", "RAD debugging is available for Linux x64 only")
@@ -1298,7 +1311,40 @@ class Operation:
         self._writer.output(self._stage, "stdout", message + "\n")
         if self._operation in ("project_check", "project_setup"):
             self._writer.setup_details(message)
+        if self._operation == "project_setup" and self._options.get("prepare_engine"):
+            self._offer_ci_pin()
         return OperationResult("success", self._stage, "Ok", message.split("\n", 1)[0])
+
+    def _offer_ci_pin(self) -> None:
+        """Offer to move the project's CI to the engine just selected; the Editor asks the user first."""
+        from ludus_tools.ci_pin import offer_ci_pin
+        from ludus_tools.ci_setup import tooling_checkout_ref
+        try:
+            tools_ref = tooling_checkout_ref(self._context.tooling_root)
+        except ToolingError:
+            return  # No commit to pin; the engine itself is selected and verified.
+        plan = offer_ci_pin(self._project_path.parent, tools_ref)
+        if plan is not None:
+            self._writer.ci_pin_offer(plan.to_json(), plan.describe())
+
+    def _execute_ci_pin(self) -> OperationResult:
+        """Move the CI pin to this editor's engine revision, as the user confirmed in the Editor."""
+        from ludus_tools.ci_pin import pin_ci
+        from ludus_tools.ci_setup import tooling_checkout_ref
+        self._writer.phase(self._stage)
+        self._check_cancel()
+        tools_ref = self._options["tools_ref"]
+        current = tooling_checkout_ref(self._context.tooling_root)
+        if current != tools_ref:
+            raise ToolingError("Conflict", f"this editor's checkout moved from {tools_ref[:8]} to {current[:8]} "
+                                           f"after the offer; nothing was changed. Use this editor's engine again "
+                                           f"to move the engine and CI together")
+        change = pin_ci(self._project_path.parent, tools_ref, refresh=self._options["refresh"],
+                        expected_files=list(self._options["files"]))
+        summary = change.summary()
+        self._writer.output(self._stage, "stdout", summary + "\n")
+        self._writer.setup_details(summary)
+        return OperationResult("success", self._stage, "Ok", summary.split("\n", 1)[0])
 
     def _execute_platforms(self) -> OperationResult:
         """Record the requested target platforms and regenerate a still-generated CI workflow."""
@@ -1640,7 +1686,7 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     except ValueError as exc:
         raise ProtocolError("request job is not hex") from exc
     operation = message.get("operation")
-    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_platforms"):
+    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_platforms", "project_ci_pin"):
         raise ProtocolError("unknown operation")
     project = message.get("project")
     if not isinstance(project, str) or not os.path.isabs(project):
@@ -1668,6 +1714,22 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
                 or len(set(platforms)) != len(platforms)):
             raise ProtocolError("platforms must list distinct target platforms for project_create or "
                                 "project_platforms")
+    if operation == "project_ci_pin":
+        # Imported here: ci_setup costs a noticeable share of the start-up the Editor waits on for ready.
+        from ludus_tools.ci_setup import WORKFLOW_RELPATH
+        from ludus_tools.workflow_steps import TOOLS_REVISION_RELPATH
+        ci_pin_files = (TOOLS_REVISION_RELPATH, WORKFLOW_RELPATH)  # the files project_ci_pin may write
+        tools_ref = message.get("tools_ref")
+        files = message.get("files")
+        if (not isinstance(tools_ref, str) or re.fullmatch(r"[0-9a-f]{40}", tools_ref) is None
+                or not isinstance(message.get("refresh"), bool) or not isinstance(files, list)
+                or len(files) == 0 or len(files) > len(ci_pin_files)
+                or any(not isinstance(item, str) or item not in ci_pin_files for item in files)
+                or len(set(files)) != len(files)):
+            raise ProtocolError("project_ci_pin needs a 40-character tools_ref, a refresh boolean and the "
+                                "confirmed CI files")
+    elif any(key in message for key in ("tools_ref", "refresh", "files")):
+        raise ProtocolError("tools_ref, refresh and files belong to project_ci_pin")
     if operation == "build_debug":
         fields = {"debugger": 4096}
         if not isinstance(message.get("setup_debugger"), bool):
