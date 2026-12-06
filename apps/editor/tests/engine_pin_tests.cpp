@@ -302,12 +302,15 @@ else:
         REQUIRE(QTest::qWaitFor([&]() { return controller.Caps().CanProjectSetup; }, SETUP_CHECK_TIMEOUT_MILLISECONDS));
         controller.UseEditorEngine();
         QMessageBox* dialogOrNull = nullptr;
-        REQUIRE(QTest::qWaitFor(
+        const bool hasOffer = QTest::qWaitFor(
             [&]() {
                 dialogOrNull = window.findChild<QMessageBox*>(QStringLiteral("ciPinDialog"));
                 return dialogOrNull != nullptr && dialogOrNull->isVisible();
             },
-            SETUP_CHECK_TIMEOUT_MILLISECONDS));
+            SETUP_CHECK_TIMEOUT_MILLISECONDS);
+        // A failed repair job (for example a slow adapter start) shows no offer; report why.
+        INFO(controller.State().Result.Message.toStdString());
+        REQUIRE(hasOffer);
         return dialogOrNull;
     };
     const QString requestPath = dir.filePath(QStringLiteral("ci_pin_request.json"));

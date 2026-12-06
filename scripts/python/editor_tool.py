@@ -46,8 +46,6 @@ from typing import Any, Callable, Optional
 import editor_project
 from ludus_tools.descriptor import parse_descriptor_bytes
 from ludus_tools.target_platforms import PLATFORMS
-from ludus_tools.ci_setup import WORKFLOW_RELPATH
-from ludus_tools.workflow_steps import TOOLS_REVISION_RELPATH
 from ludus_tools.errors import ToolingError
 from ludus_tools.project_configuration import launch_arguments
 
@@ -84,7 +82,6 @@ MAX_SETUP_DETAILS_BYTES = 16 * 1024     # one setup_details event (ToolProcess a
 CONTROL_AGGREGATE_CAP = 1 * 1024 * 1024 # aggregate control output per job
 ENGINE_PIN_MAX_BYTES = 8 * 1024        # one engine_pin control frame
 CI_PIN_OFFER_MAX_BYTES = 8 * 1024      # one ci_pin_offer control frame (ToolProcess admits the same bound)
-CI_PIN_FILES = (TOOLS_REVISION_RELPATH, WORKFLOW_RELPATH)  # the files project_ci_pin may write
 CHILD_READ_CHUNK = 4 * 1024             # raw bytes per child read
 MAX_PROTOCOL_LINE = 256 * 1024          # inbound control line cap (framing)
 STDERR_CAP = 64 * 1024                  # adapter stderr per operation
@@ -1718,12 +1715,16 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
             raise ProtocolError("platforms must list distinct target platforms for project_create or "
                                 "project_platforms")
     if operation == "project_ci_pin":
+        # Imported here: ci_setup costs a noticeable share of the start-up the Editor waits on for ready.
+        from ludus_tools.ci_setup import WORKFLOW_RELPATH
+        from ludus_tools.workflow_steps import TOOLS_REVISION_RELPATH
+        ci_pin_files = (TOOLS_REVISION_RELPATH, WORKFLOW_RELPATH)  # the files project_ci_pin may write
         tools_ref = message.get("tools_ref")
         files = message.get("files")
         if (not isinstance(tools_ref, str) or re.fullmatch(r"[0-9a-f]{40}", tools_ref) is None
                 or not isinstance(message.get("refresh"), bool) or not isinstance(files, list)
-                or len(files) == 0 or len(files) > len(CI_PIN_FILES)
-                or any(not isinstance(item, str) or item not in CI_PIN_FILES for item in files)
+                or len(files) == 0 or len(files) > len(ci_pin_files)
+                or any(not isinstance(item, str) or item not in ci_pin_files for item in files)
                 or len(set(files)) != len(files)):
             raise ProtocolError("project_ci_pin needs a 40-character tools_ref, a refresh boolean and the "
                                 "confirmed CI files")

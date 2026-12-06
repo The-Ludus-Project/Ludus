@@ -46,7 +46,7 @@ constexpr qsizetype MAX_ADAPTER_REASON_CHARACTERS = 256;
 // Combined UTF-8 text of one engine_pin report (editor_tool.ENGINE_PIN_MAX_BYTES).
 constexpr usize MAX_ENGINE_PIN_TEXT_BYTES = usize{8} * 1024u;
 // Combined UTF-8 text of one ci_pin_offer (editor_tool.CI_PIN_OFFER_MAX_BYTES) and its file count
-// (editor_tool.CI_PIN_FILES: the tools pin and the generated workflow).
+// (editor_tool's project_ci_pin files: the tools pin and the generated workflow).
 constexpr usize MAX_CI_PIN_OFFER_TEXT_BYTES = usize{8} * 1024u;
 constexpr qsizetype MAX_CI_PIN_FILES = 2;
 // A full Git commit: 40 lowercase hexadecimal characters.
