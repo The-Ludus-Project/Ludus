@@ -591,6 +591,8 @@ add_library(ludus_editor_code STATIC
     src/internal/code_navigation.h src/code_navigation.cpp src/internal/mouse_history_buttons.h
     src/internal/code_navigation_results.h src/code_navigation_results.cpp
     src/internal/code_editor.h src/code_editor.cpp
+    src/internal/code_literal_values.h src/code_literal_values.cpp
+    src/internal/code_literal_adjustment.h src/code_literal_adjustment.cpp
     src/internal/code_editor_panel.h src/code_editor_panel.cpp
     src/internal/code_find_overlay.h src/code_find_overlay.cpp
     src/internal/code_language_registry.h src/code_language_registry.cpp
@@ -665,7 +667,8 @@ set_target_properties(ludus_editor_code PROPERTIES AUTOMOC ON)
 target_include_directories(ludus_editor_code PRIVATE src)
 target_compile_definitions(ludus_editor_code PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
 target_link_libraries(ludus_editor_code PUBLIC Qt6::Widgets Ludus::FoundationContainers
-    PRIVATE Ludus::FoundationBase Ludus::FoundationProfiling Ludus::FoundationStrings ludus_editor_file_write)
+    PRIVATE Ludus::FoundationBase Ludus::FoundationMath Ludus::FoundationProfiling Ludus::FoundationStrings
+    ludus_editor_file_write)
 # LUSL coloring and formatting use the LUSL compiler library in process, natively and in the browser.
 target_link_libraries(ludus_editor_code PRIVATE Ludus::ShaderLanguage)
 # The syntax service's parsers; tree-sitter types stay inside the editor's syntax worker.
@@ -1425,7 +1428,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_accessibility_tests PROPERTIES LABELS "unit;editor;native;accessibility"
             TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
-    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_editor_benchmark.cpp)
+    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_literal_tests.cpp tests/code_editor_benchmark.cpp)
     target_include_directories(ludus_code_editor_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ludus_code_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
     configure_file(tests/formatter_fixture.py generated/formatter_fixture.py COPYONLY)

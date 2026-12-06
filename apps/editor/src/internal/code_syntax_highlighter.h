@@ -53,6 +53,14 @@ struct CodeBlockData final : QTextBlockUserData
 /// each side. The highlighter and the view use it so the drawn hint fills the gap.
 [[nodiscard]] foundation::float64 MeasureCodeInlayHint(const QFontMetricsF& metrics, const CodeInlayHint& hint);
 
+/// The width a color swatch reserves before its constructor in `metrics`' font: one line
+/// height, so the drawn square and its margins fill the gap (code editor M7, CE15).
+[[nodiscard]] foundation::float64 MeasureCodeColorSwatch(const QFontMetricsF& metrics);
+
+/// The width reserved after column `column` of `block`'s laid-out text, as letter spacing in
+/// that character's format, or 0 when nothing is reserved there.
+[[nodiscard]] foundation::float64 GetCodeReservedWidth(const QTextBlock& block, foundation::int32 column);
+
 /// Bounded single-pass block lexer. Qt propagates changed multiline state to
 /// subsequent blocks; no compiler or whole-document regular expression runs.
 /// Functions, constants and user type names are classified from the
@@ -93,6 +101,13 @@ public:
     {
         return mAreInlayHintsShown;
     }
+    /// Reserve a swatch before each color constructor of a line (FindCodeColorLiterals), after
+    /// any inlay hints at the same position. The view draws the swatch at the right of the gap.
+    void SetColorSwatchesShown(bool isShown);
+    [[nodiscard]] LUDUS_INLINE bool AreColorSwatchesShown() const noexcept
+    {
+        return mAreColorSwatchesShown;
+    }
 
 private:
     void highlightBlock(const QString& text) override;
@@ -101,12 +116,14 @@ private:
     void moveSemanticTokens(foundation::int32 position, foundation::int32 removed, foundation::int32 added);
     void moveInlayHints(foundation::int32 position, foundation::int32 removed, foundation::int32 added);
     void applyInlayHints();
+    void applyColorSwatches();
     void rehighlightEdit(foundation::int32 position, foundation::int32 added);
     void reapplySlice();
     const CodeSyntaxService& mSyntax;
     QList<CodeSyntaxToken> mSemanticTokens;
     QList<CodeInlayHint> mInlayHints;
     bool mAreInlayHintsShown = true;
+    bool mAreColorSwatchesShown = false;
     QTimer mReapply;
     // The next block to reapply, by number. A stored QTextBlock would keep a fragment index that an edit or a
     // replaced document frees between slices.

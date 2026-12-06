@@ -476,6 +476,12 @@ void CodeDocumentController::captureChange(int32 position, int32 removed, int32 
 
 bool CodeDocumentController::canMerge(const CodeTextEdit& edit) const
 {
+    if (mKind == CodeEditKind::Adjust)
+    {
+        // A scrub or picker gesture is one step however long it pauses; it breaks the group at
+        // its start and end.
+        return mHasTextGroup == true && mLastKind == CodeEditKind::Adjust;
+    }
     if (mHasTextGroup == false || mKind != mLastKind || mTypingClock.isValid() == false ||
         mTypingClock.elapsed() > TYPING_GROUP_MILLISECONDS)
     {

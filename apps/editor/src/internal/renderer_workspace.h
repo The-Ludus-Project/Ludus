@@ -680,7 +680,9 @@ private:
     void openGraphCodeLine(const QString& file, foundation::int32 line, foundation::int32 column);
     void refreshShaderCodeTabs();
     void resetShaderCodeTabs();
-    void sourceTextEdited(const QString& file);
+    /// A draft edit of `file`; `isAdjustingLiteral` marks a scrub or color-picker step, which
+    /// Live Preview follows without waiting for a pause.
+    void sourceTextEdited(const QString& file, bool isAdjustingLiteral = false);
     void restoreShaderTabHistory(bool shouldRedo);
     void restoreGraphCodeSelection(const RenderGraphTextState& state);
     enum class SharedShaderFilePurpose : foundation::uint8

@@ -15,6 +15,7 @@ namespace
 constexpr foundation::int32 DEBOUNCE_MILLISECONDS = 250;
 /// The engine-context idle delay for shader drafts (docs/architecture/code-editor.md#engine-context).
 constexpr foundation::int32 DRAFT_IDLE_MILLISECONDS = 500;
+constexpr foundation::int32 DRAFT_GESTURE_MILLISECONDS = 100;
 } // namespace
 QByteArray ComputeRenderGraphBuildIdentity(const RenderGraphDocument& document,
                                            const QString& configuration,
@@ -138,13 +139,23 @@ void RenderGraphLiveBuild::MarkRequested(const QByteArray& identity)
 {
     mLastRequestedIdentity = identity;
 }
-void RenderGraphLiveBuild::ScheduleDraft()
+void RenderGraphLiveBuild::ScheduleDraft(RenderGraphDraftTiming timing)
 {
-    if (mIsEnabled == true)
+    if (mIsEnabled == false)
     {
-        mIsDraftDue = false;
-        mDraftTimer.start(DRAFT_IDLE_MILLISECONDS);
+        return;
     }
+    if (timing == RenderGraphDraftTiming::Gesture)
+    {
+        // A request already waits, on the timer or for the running build: it builds this edit too.
+        if (isDraftPending() == false)
+        {
+            mDraftTimer.start(DRAFT_GESTURE_MILLISECONDS);
+        }
+        return;
+    }
+    mIsDraftDue = false;
+    mDraftTimer.start(DRAFT_IDLE_MILLISECONDS);
 }
 void RenderGraphLiveBuild::MarkDraftRequested(const QByteArray& identity)
 {
@@ -158,6 +169,10 @@ bool RenderGraphLiveBuild::IsRequested(const QByteArray& identity) const
 foundation::int32 RenderGraphLiveBuild::GetDraftIdleMilliseconds() noexcept
 {
     return DRAFT_IDLE_MILLISECONDS;
+}
+foundation::int32 RenderGraphLiveBuild::GetDraftGestureMilliseconds() noexcept
+{
+    return DRAFT_GESTURE_MILLISECONDS;
 }
 void RenderGraphLiveBuild::Reset()
 {
