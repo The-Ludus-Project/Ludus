@@ -37,6 +37,9 @@ LANGUAGE_FILES = (LANGUAGE_SUFFIX, HEADER_SUFFIX)
 GRAPH_DIRECTORY = '_ludus_graph'
 SCHEMA_HEADER = 'graph_schemas.luslh'
 RESOURCES_HEADER = 'graph_resources.luslh'
+# SDK and generated LUSL headers provided outside the package source tree during lowering.
+PROVIDED_HEADERS = frozenset((SCHEMA_HEADER, RESOURCES_HEADER, 'ray_shader.luslh', 'scene_shader.luslh',
+                              'scene_payload.luslh', 'math.luslh'))
 RASTER_STAGES = ('vertex', 'fragment')
 # Ray callbacks read their manifest bindings as structured buffers (render_graph_buffers.declarations).
 RAY_STAGES = ('ray_generation', 'miss', 'closest_hit')

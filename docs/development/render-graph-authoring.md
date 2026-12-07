@@ -3383,7 +3383,7 @@ ray queues and compaction are not available, both passes run over every pixel.
 
 New shader programs have `ComputeRay`-prefixed IDs (`ComputeRayPrimary`,
 `ComputeRayShade`) and sources under `compute_ray_tracing/main_shaders/`, including
-the included `hit_record.slang`. The shared `RendererTriangles.RayTracing` technique
+the included `hit_record.luslh`. The shared `RendererTriangles.RayTracing` technique
 gains `scene_interface` version 1 when it has none, and its surface and visibility
 query budgets rise to at least one each. Existing callbacks, payload and larger
 budgets are kept. Sources or programs that already hold different content move the

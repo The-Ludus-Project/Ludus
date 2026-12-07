@@ -1,6 +1,8 @@
 // Import renderer-owned scene compute templates and their shader closure into a draft.
 #include "internal/render_graph_configuration_template.h"
 #include "internal/render_graph_shader_creation.h"
+#include "internal/render_graph_shader_includes.h"
+#include "internal/render_graph_shader_language.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -92,10 +94,18 @@ RenderGraphDocumentStatus CopyComputeSources(RenderGraphSnapshot& inoutSnapshot,
             outError = QStringLiteral("Shader source %1 already has different contents.").arg(destination);
             return RenderGraphDocumentStatus::Conflict;
         }
+        const bool isLusl = IsLuslShaderSource(relative);
         QRegularExpressionMatchIterator includes = INCLUDE.globalMatch(QString::fromUtf8(bytes));
         while (includes.hasNext() == true)
         {
-            pending.append(QDir(QFileInfo(relative).path()).filePath(includes.next().captured(1)));
+            const QString included = includes.next().captured(1);
+            const QString nextRelative = QDir(QFileInfo(relative).path()).filePath(included);
+            if (isLusl == true && IsProvidedRenderGraphLuslHeader(included) == true &&
+                ReadComputeTemplate(selected, QDir::cleanPath(nextRelative)).isEmpty() == true)
+            {
+                continue;
+            }
+            pending.append(nextRelative);
         }
     }
     return RenderGraphDocumentStatus::Ok;

@@ -23,7 +23,13 @@
 /// Failure reasons of FailSceneQuery (scene_shader_layout.h); authored reasons start at
 /// SCENE_FAILURE_AUTHORED_FIRST.
 @macro uint32 SCENE_FAILURE_UNSPECIFIED = LUDUS_SCENE_FAILURE_UNSPECIFIED from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_INVALID_RADIANCE = LUDUS_SCENE_FAILURE_INVALID_RADIANCE from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_INTERFACE_VERSION = LUDUS_SCENE_FAILURE_INTERFACE_VERSION from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_RANDOM_EXHAUSTED = LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_STORAGE_CAPACITY = LUDUS_SCENE_FAILURE_STORAGE_CAPACITY from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_STORED_RECORD = LUDUS_SCENE_FAILURE_STORED_RECORD from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_SCENE_DATA = LUDUS_SCENE_FAILURE_SCENE_DATA from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_INVALID_WEIGHT = LUDUS_SCENE_FAILURE_INVALID_WEIGHT from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_AUTHORED_FIRST = LUDUS_SCENE_FAILURE_AUTHORED_FIRST from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_REASON_COUNT = LUDUS_SCENE_FAILURE_REASON_COUNT from "scene_shader.slang"
 /// Most faces that meet at a UtdEdge: one for a half-plane, two for a wedge.
@@ -91,4 +97,38 @@
 @declare SampleSceneWeightedIndex
     /// Pass a fixed float32 array. Slang deduces its length from the argument.
     uint32 SampleSceneWeightedIndex(inout RayQueryContext queries, in float32 weights[]);
+
+/// Standard BSDF evaluation and smooth-glass chain traversal (scene_shader.slang).
+@declare CoatingRandomContext ComputeStandardBsdfCosine EvaluateStandardBsdf SCENE_SPECULAR_CHAIN_EVENTS SpecularChain FollowSpecularChain
+
+/// Per-pixel primary hit records (primary_hit_record.slang) and persistent render-graph buffers.
+@declare PRIMARY_HIT_RECORD_WORDS PRIMARY_HIT_RECORD_WORD_BYTES PRIMARY_HIT_RECORD_BYTES PRIMARY_HIT_RANDOM_DIMENSION_COUNT
+@declare PrimaryHitRecord GetPrimaryHitRecordBase PrimaryShadingPoint
+    /// Persistent render-graph Buffer bindings declared by the persistent ray wrapper.
+    RWStructuredBuffer<uint32x4> GraphBuffer0;
+    RWStructuredBuffer<uint32x4> GraphBuffer1;
+    uint32 GetGraphPassIndex();
+    bool HasPrimaryHitRecordCapacity(in RWStructuredBuffer<uint32x4> hits, in RayLaunch launch);
+    void StorePrimaryHitRecord(in RWStructuredBuffer<uint32x4> hits, in RayLaunch launch, in PrimaryHitRecord record);
+    bool TryLoadPrimaryHitRecord(in RWStructuredBuffer<uint32x4> hits,
+                                 in SceneContext scene,
+                                 in RayLaunch launch,
+                                 out PrimaryHitRecord outRecord);
+    SceneQuery TraceAndStorePrimaryHit(in RWStructuredBuffer<uint32x4> hits,
+                                       in SceneContext scene,
+                                       in RayLaunch launch,
+                                       inout RayQueryContext inoutQueries,
+                                       in uint32 jitterDimensionFirst);
+    SceneQuery LoadPrimaryHitSurface(in RWStructuredBuffer<uint32x4> hits,
+                                     in SceneContext scene,
+                                     in RayLaunch launch,
+                                     inout RayQueryContext inoutQueries,
+                                     out SurfaceHit outHit);
+    bool TryLoadPrimaryShadingPoint(in RWStructuredBuffer<uint32x4> hits,
+                                    in SceneContext scene,
+                                    in RayLaunch launch,
+                                    in uint32 specularChainDimensionFirst,
+                                    inout RayQueryContext inoutQueries,
+                                    out PrimaryShadingPoint outPoint,
+                                    out float32x3 outRadiance);
 @end

@@ -10,6 +10,7 @@
 #include "ltc_lookup_cases.h"
 #include "material_program_fixtures.h"
 #include "one_more_vertex_oracle.h"
+#include "recipe_ab_timing.h"
 #include "renderer_composite.h"
 #include "rg2_compute_mixed.h"
 #include "rg2_compute_ray_tracing_template.h"
@@ -3405,7 +3406,7 @@ struct ExportExtent final
 };
 
 /// Render one frame and wait for its completion.
-void RenderFrame(renderer::RenderGraph& inoutGraph, const GraphGpuFixture& fixture)
+void RenderFrame(renderer::RenderGraph& inoutGraph, const GraphGpuFixture& fixture, ExportExtent extent = {})
 {
     // First-use shader work is included in a submitted sample on software adapters.
     // Preserve the ordinary completion bound after that cold sample, including after a scene/camera reset.
@@ -3413,7 +3414,7 @@ void RenderFrame(renderer::RenderGraph& inoutGraph, const GraphGpuFixture& fixtu
     const uint64 timeoutNanoseconds =
         submittedSamples == 0 ? FIRST_SAMPLE_TIMEOUT_NANOSECONDS : FRAME_TIMEOUT_NANOSECONDS;
     rhi::SubmissionToken completion;
-    REQUIRE(inoutGraph.Render(fixture.Surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
+    REQUIRE(inoutGraph.Render(fixture.Surface, extent.Width, extent.Height, completion) == rhi::RasterStatus::Ready);
     const uint64 beginning = time::NowTicks();
     rhi::RasterStatus result = rhi::GetStatus(fixture.Device, completion);
     while (result == rhi::RasterStatus::Pending && time::NowTicks() - beginning < timeoutNanoseconds)
@@ -4365,6 +4366,89 @@ TEST_CASE("The compute ray-tracing template runs its ComputeBvh configuration wi
     constexpr usize DIFFERING_PIXEL_DIVISOR = 1000;
     CHECK(CountDifferentPixels(pixels, nativePixels, CHANNEL_TOLERANCE) <=
           static_cast<usize>(WIDTH) * HEIGHT / DIFFERING_PIXEL_DIVISOR);
+}
+
+namespace
+{
+/// FNV-1a 64-bit hash of a rendered pixel buffer for differential parity reporting.
+uint64 HashRenderedPixels(const Array<uint8>& pixels) noexcept
+{
+    constexpr uint64 FNV_OFFSET_BASIS = 14695981039346656037ULL;
+    constexpr uint64 FNV_PRIME = 1099511628211ULL;
+    uint64 hash = FNV_OFFSET_BASIS;
+    for (usize index = 0; index < pixels.GetSize(); ++index)
+    {
+        hash ^= static_cast<uint64>(pixels[index]);
+        hash *= FNV_PRIME;
+    }
+    return hash;
+}
+} // namespace
+
+TEST_CASE("LUSL compute ray-tracing template matches its Slang original",
+          "[render-graph][gpu][compute-ray-tracing][template][lusl-parity]")
+{
+    bool isNativeTraversal = false;
+    SECTION("ComputeBvh") {}
+    SECTION("NativeQuery")
+    {
+        isNativeTraversal = true;
+    }
+    const bool isBenchmark = testing::IsRecipeBenchmark();
+    constexpr uint64 BENCHMARK_RESOURCE_BYTES = uint64{512} * 1024 * 1024;
+    GraphGpuFixture fixture(isBenchmark, isNativeTraversal, isBenchmark == true ? BENCHMARK_RESOURCE_BYTES : 0);
+    const PackageLocation luslLocation = isNativeTraversal == true
+                                             ? PackageLocation{LUDUS_RG3_COMPUTE_RAY_TRACING_TEMPLATE_DIRECTORY,
+                                                               "rg2_compute_ray_tracing_template.lurgrt"}
+                                             : PackageLocation{LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_TEMPLATE_DIRECTORY,
+                                                               "rg2_compute_ray_tracing_bvh_template.lurgrt"};
+    const PackageLocation slangLocation =
+        isNativeTraversal == true ? PackageLocation{LUDUS_RG3_COMPUTE_RAY_TRACING_SLANG_ORACLE_DIRECTORY,
+                                                    "rg2_compute_ray_tracing_slang_oracle.lurgrt"}
+                                  : PackageLocation{LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_SLANG_ORACLE_DIRECTORY,
+                                                    "rg2_compute_ray_tracing_bvh_slang_oracle.lurgrt"};
+    const core::UniquePtr<renderer::RenderGraphPackage> slangPackage = LoadPackage(slangLocation);
+    const core::UniquePtr<renderer::RenderGraphPackage> luslPackage =
+        testing::IsRecipeAbControl() == true ? LoadPackage(slangLocation) : LoadPackage(luslLocation);
+    const CornellBox room;
+    const StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> items = MakeTraversalItems(room);
+    renderer::RenderGraph slangGraph;
+    const uint32 luslOutput = PrepareRoomGraph(fixture.Graph, fixture, *luslPackage, room, items, TRAVERSAL_ITEM_COUNT);
+    const uint32 slangOutput = PrepareRoomGraph(slangGraph, fixture, *slangPackage, room, items, TRAVERSAL_ITEM_COUNT);
+    constexpr usize FRAME_COUNT = 64;
+    Array<uint8> luslPixels;
+    Array<uint8> slangPixels;
+    for (usize frame = 0; frame < FRAME_COUNT; ++frame)
+    {
+        RenderExport(fixture.Graph, fixture, luslOutput, {}, luslPixels);
+        RenderExport(slangGraph, fixture, slangOutput, {}, slangPixels);
+        REQUIRE(CountFailurePixels(luslPixels) == 0);
+        REQUIRE(CountFailurePixels(slangPixels) == 0);
+    }
+    const uint64 luslHash = HashRenderedPixels(luslPixels);
+    const uint64 slangHash = HashRenderedPixels(slangPixels);
+    INFO("compute_ray_tracing " << (isNativeTraversal == true ? "NativeQuery" : "ComputeBvh") << " lusl_hash=0x"
+                                << std::hex << luslHash << " slang_hash=0x" << slangHash << std::dec);
+    REQUIRE(luslPixels.GetSize() == slangPixels.GetSize());
+    CHECK(CountDifferentPixels(luslPixels, slangPixels, 0) == 0);
+    CHECK(luslHash == slangHash);
+    if (isBenchmark == true)
+    {
+        constexpr uint32 BENCHMARK_WIDTH = 1920;
+        constexpr uint32 BENCHMARK_HEIGHT = 1080;
+        WaitForGraph(fixture.Graph, fixture.Graph.Resize(BENCHMARK_WIDTH, BENCHMARK_HEIGHT));
+        WaitForGraph(slangGraph, slangGraph.Resize(BENCHMARK_WIDTH, BENCHMARK_HEIGHT));
+        const char* label = isNativeTraversal == true ? "compute_ray_tracing_native" : "compute_ray_tracing_bvh";
+        testing::RunRecipeAbTiming(fixture.Device,
+                                   label,
+                                   BENCHMARK_WIDTH,
+                                   BENCHMARK_HEIGHT,
+                                   [&fixture, &slangGraph](usize variant) {
+                                       renderer::RenderGraph& graph =
+                                           variant == testing::RECIPE_AB_SLANG ? slangGraph : fixture.Graph;
+                                       RenderFrame(graph, fixture, {BENCHMARK_WIDTH, BENCHMARK_HEIGHT});
+                                   });
+    }
 }
 
 namespace

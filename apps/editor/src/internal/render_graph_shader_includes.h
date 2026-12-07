@@ -7,6 +7,10 @@
 
 namespace ludus::editor
 {
+/// True when `name` is an SDK-provided or render-graph-generated LUSL header that lives outside the
+/// package source tree (such as `scene_shader.luslh` or `graph_schemas.luslh`).
+[[nodiscard]] bool IsProvidedRenderGraphLuslHeader(const QString& name);
+
 /// Resolve `path`, as a package file `owner` names it, against the owner's directory, as
 /// render_graph_build.py resolves manifest sources and Subgraph assets. The result is a cleaned
 /// package-relative path; it is not checked for existence.

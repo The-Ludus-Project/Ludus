@@ -752,12 +752,12 @@ class ComputeRayTracingTemplateTests(unittest.TestCase):
     def test_hit_record_fits_the_buffer_and_keeps_disjoint_random_ranges(self):
         import re
         root = self.create()
-        header = root.with_name('main_shaders').joinpath('hit_record.slang').read_text()
+        header = root.with_name('main_shaders').joinpath('hit_record.luslh').read_text()
         repository = Path(__file__).resolve().parents[2]
         scene_shader = (repository / 'modules/graphics/renderer/shaders/scene_shader.slang').read_text()
 
         def constant(name, shader_source):
-            match = re.search(rf'static const uint {name} = (\d+);', shader_source)
+            match = re.search(rf'static const uint(?:32)? {name} = (\d+);', shader_source)
             self.assertIsNotNone(match, f'Missing numeric shader constant {name}')
             return int(match.group(1))
 
@@ -785,12 +785,13 @@ class ComputeRayTracingTemplateTests(unittest.TestCase):
         for function in ('StoreHitRecord', 'TryLoadHitRecord', 'HasHitRecordCapacity', 'struct HitRecord'):
             self.assertNotIn(function, header)
         for kernel in ('primary', 'shade'):
-            source = root.with_name('main_shaders').joinpath(f'{kernel}.slang').read_text()
-            self.assertIn('#include "hit_record.slang"', source)
+            source = root.with_name('main_shaders').joinpath(f'{kernel}.lusl').read_text()
+            self.assertIn('#include "hit_record.luslh"', source)
             # Neither pass consumes the automatic stream, which every pass of a sequence shares.
-            self.assertNotIn('SampleUniformFloat01(queries', source)
+            self.assertNotIn('SampleUniformFloat01(inoutQueries', source)
+            self.assertNotIn('SampleUniformFloat01(inout inoutQueries', source)
             self.assertNotIn('SampleUniformUInt(', source)
-            self.assertNotIn('SelectLight(scene, queries', source)
+            self.assertNotIn('SelectLight(scene, inout', source)
             self.assertNotIn('TraceAndShade', source)
 
     def test_native_ray_tracing_is_required_and_destinations_are_preserved(self):
@@ -817,15 +818,20 @@ class ComputeRayTracingTemplateTests(unittest.TestCase):
         manifest = json.loads(files['main.lushader.json'])
         self.assertEqual(manifest['profiles'], ['spirv'])
         build.validate_manifest(manifest)
-        self.assertIn('PRIMARY_RANDOM_DIMENSION_FIRST', files['main_shaders/hit_record.slang'])
-        self.assertIn('TraceAndStorePrimaryHit', files['main_shaders/primary.slang'])
+        self.assertIn('PRIMARY_RANDOM_DIMENSION_FIRST', files['main_shaders/hit_record.luslh'])
+        self.assertIn('TraceAndStorePrimaryHit', files['main_shaders/primary.lusl'])
+        self.assertNotIn('main_shaders/scene_shader.luslh', files)
+        self.assertNotIn('main_shaders/graph_schemas.luslh', files)
 
     def test_raster_fallback_programs_match_the_restir_template(self):
         from ludus_tools import render_graph_templates as templates
         compute = templates.template_files('compute-ray-tracing', ('metal',), graph)
         restir = templates.template_files('restir-di', ('metal',), graph)
-        for relative in ('main_shaders/geometry.slang', 'main_shaders/color.slang', 'main_shaders/depth.slang'):
-            self.assertEqual(compute[relative], restir[relative])
+        for relative, entry in (('main_shaders/geometry.lusl', 'TransformGeometry'),
+                                ('main_shaders/color.lusl', 'ShadeColor'),
+                                ('main_shaders/depth.lusl', 'WriteDepth')):
+            self.assertIn('#include "graph_schemas.luslh"', compute[relative])
+            self.assertIn(entry, compute[relative])
         self.assertEqual(json.loads(compute['main.lushader.json'])['schemas'],
                          json.loads(restir['main.lushader.json'])['schemas'])
 

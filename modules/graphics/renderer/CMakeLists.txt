@@ -1700,6 +1700,21 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET rg2_compute_ray_tracing_bvh_template_RUNTIME_PACKAGE PARENT_PATH compute_bvh_template_directory)
     target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
         "LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_TEMPLATE_DIRECTORY=\"${compute_bvh_template_directory}\"")
+    # Slang differential oracle of the LUSL compute_ray_tracing template (L5d wave 3): same-device pixel hash parity
+    # and in-process A/B GPU timing for both Default (NativeQuery) and ComputeBvh.
+    set(compute_slang_oracle_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/compute_ray_tracing_slang_oracle")
+    ludus_stage_render_graph_fixture("${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/compute_ray_tracing_slang_oracle"
+        "${compute_slang_oracle_staged}")
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_compute_ray_tracing_slang_oracle
+        MANIFEST "${compute_slang_oracle_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_compute_ray_tracing_slang_oracle_RUNTIME_PACKAGE PARENT_PATH compute_slang_oracle_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        "LUDUS_RG3_COMPUTE_RAY_TRACING_SLANG_ORACLE_DIRECTORY=\"${compute_slang_oracle_directory}\"")
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_compute_ray_tracing_bvh_slang_oracle
+        MANIFEST "${compute_slang_oracle_staged}/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
+    cmake_path(GET rg2_compute_ray_tracing_bvh_slang_oracle_RUNTIME_PACKAGE PARENT_PATH compute_bvh_slang_oracle_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        "LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_SLANG_ORACLE_DIRECTORY=\"${compute_bvh_slang_oracle_directory}\"")
     set(scene_ray_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_ray")
     set(scene_ray_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/scene_ray")
     ludus_stage_render_graph_fixture("${scene_ray_source}" "${scene_ray_staged}")
