@@ -244,6 +244,11 @@ class Snapshot:
                     # An SDK helper: ray builds stage it with its own includes and key all helpers.
                     closure.add(child)
                     continue
+            elif relative.endswith(language.LANGUAGE_FILES) and match[1] in language.PROVIDED_HEADERS:
+                # An SDK or generated LUSL header: template/source closure checks skip it unless a
+                # local file shadows it in the package.
+                if child not in self.files and not (self.root / child).is_file():
+                    continue
             if child not in self.files:
                 self.path(child)
             closure.update(self.shader_closure(child, (*active, relative), visited))

@@ -8,6 +8,13 @@
 
 namespace ludus::editor
 {
+bool IsProvidedRenderGraphLuslHeader(const QString& name)
+{
+    return name == QStringLiteral("graph_schemas.luslh") || name == QStringLiteral("graph_resources.luslh") ||
+           name == QStringLiteral("ray_shader.luslh") || name == QStringLiteral("scene_shader.luslh") ||
+           name == QStringLiteral("scene_payload.luslh") || name == QStringLiteral("math.luslh");
+}
+
 QString ResolveRenderGraphSourcePath(const QString& owner, const QString& path)
 {
     return QDir::cleanPath(QDir(QFileInfo(owner).path()).filePath(path));
@@ -37,11 +44,7 @@ bool GetRenderGraphShaderIncludes(const QMap<QString, QByteArray>& files, const 
         else
         {
             // These headers are generated or supplied by the SDK and cannot depend on project files.
-            const bool isProvidedHeader =
-                isLusl == true &&
-                (name == QStringLiteral("graph_schemas.luslh") || name == QStringLiteral("ray_shader.luslh") ||
-                 name == QStringLiteral("scene_shader.luslh") || name == QStringLiteral("scene_payload.luslh") ||
-                 name == QStringLiteral("math.luslh"));
+            const bool isProvidedHeader = isLusl == true && IsProvidedRenderGraphLuslHeader(name) == true;
             isTracked = isTracked && isProvidedHeader == true;
         }
     };

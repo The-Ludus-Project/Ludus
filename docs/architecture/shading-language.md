@@ -1297,6 +1297,32 @@ of the two graphs to match. The skin and Atmosphere cases also swap the native s
 originals (`SetSkinDiffusionShadersForTesting`, `SetAtmosphereTableShadersForTesting`). The renderer shader directory
 joins the migrated scope with the last recipe sources, the GPU preview kernels.
 
+**Wave 3 status.** `compute_ray_tracing` (`modules/graphics/renderer/render_graphs/compute_ray_tracing`) is migrated as
+the first wave-3 template slice ([issue 1737](https://github.com/The-Ludus-Project/Ludus/issues/1737)): its six shaders
+(`geometry.lusl`, `color.lusl`, `depth.lusl`, `hit_record.luslh`, `primary.lusl` and `shade.lusl`) are LUSL, its Slang
+originals are deleted and the directory is in `config/lusl_migration.json`'s `migrated` list. A verbatim Slang copy
+stays only as a test-only differential oracle (`modules/graphics/renderer/tests/fixtures/compute_ray_tracing_slang_oracle`).
+`scene_shader.luslh.in` adds the failure-code macros, reflection-generated declarations for `CoatingRandomContext`,
+standard BSDF evaluation, specular-chain traversal and primary hit records, and hand-written `extern slang` declarations
+for `GraphBuffer0`, `GraphBuffer1` and the primary-hit-record helpers (because `lusl-declarations` does not yet reflect
+`RWStructuredBuffer<T>` parameters). Template closure scanning in both the build tool (`render_graph_language.py`,
+`render_graph_build.py`) and Editor template instantiation (`render_graph_shader_includes.cpp`,
+`render_graph_compute_template.cpp`) skips SDK-provided `.luslh` headers while still copying local template headers such
+as `hit_record.luslh`. In `ludus_render_graph_ray_tests "[lusl-parity]"`, the migrated template and its Slang oracle
+render on one device and require identical bytes and FNV-1a 64-bit hashes for both `ComputeBvh` and `NativeQuery`. In
+1080p in-process A/B GPU timing on Metal (`LUDUS_RENDERER_BENCHMARK=1`, 12 blocks of 20 frames), LUSL had median diffs
+of −18.0 µs on `ComputeBvh` (279.7 µs vs 288.2 µs; Slang-vs-Slang control −5.7 µs) and −14.7 µs on `NativeQuery`
+(165.4 µs vs 199.2 µs; control −11.9 µs). Installed-SDK Sample qualification verified: (1) a partially migrated Sample
+with LUSL `UtdRgb` beside retained Slang `UtdWave` (keeping `hit_record.slang` for `utd_sums.slang` until wave 4)
+builds, cooks cleanly and matches pre-migration `UtdRgb` bit-for-bit on Metal; (2) a transitive edit to
+`hit_record.luslh` in a warm build agrees bit-for-bit with a clean build in package SHA-256 and Metal pixels, changes
+only `GraphRayCompute`'s artifact key while all non-`shader_struct` retained stages hit cache, and restores to the
+original hash via cache hit when reverted (observing a pre-existing `checked_cache` miss on `UtdWave`'s `shader_struct`
+stages from integer/tuple JSON round-tripping in `native_graph_records`/`native_graph_layouts` despite unchanged keys);
+and (3) an author-edited pre-migration Slang copy of `compute_ray_tracing` keeps unchanged manifest and `.slang` SHA-256
+hashes and reproduces its exact pre-migration Metal pixel hash when rebuilt with the wave-3 installed SDK, beside a
+fresh LUSL template import control.
+
 ### Acceptance
 
 For every migrated program:

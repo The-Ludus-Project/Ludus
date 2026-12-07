@@ -21,6 +21,10 @@
       "issue": 1735
     },
     {
+      "path": "modules/graphics/renderer/render_graphs/compute_ray_tracing",
+      "issue": 1737
+    },
+    {
       "path": "tests/sdk_consumer/shaders",
       "issue": 1735
     },

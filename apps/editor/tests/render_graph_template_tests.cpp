@@ -1950,9 +1950,9 @@ TEST_CASE("Compute ray-tracing template is created from the editor picker", "[ed
     CHECK(document.GetDraft(ROOT_GRAPH).contains("Accumulate") == true);
     // The record layout is the engine's primary_hit_record.slang; the package keeps its random dimensions.
     CHECK(
-        document.GetDraft(QStringLiteral("main_shaders/hit_record.slang")).contains("PRIMARY_RANDOM_DIMENSION_FIRST") ==
+        document.GetDraft(QStringLiteral("main_shaders/hit_record.luslh")).contains("PRIMARY_RANDOM_DIMENSION_FIRST") ==
         true);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/primary.slang")).contains("TraceAndStorePrimaryHit") == true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/primary.lusl")).contains("TraceAndStorePrimaryHit") == true);
     const QJsonObject technique = FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST));
     // Node-owned scene compute passes need no default callbacks.
     CHECK(technique.contains(QStringLiteral("ray_generation")) == false);
@@ -1978,9 +1978,9 @@ TEST_CASE("Compute ray-tracing configuration inserts on the root canvas and vali
     CHECK(document.GetDraft(library).contains("ComputeRayPrimary") == true);
     CHECK(document.GetDraft(library).contains("ComputeRayShade") == true);
     // Both kernels arrive with the hit record header they include.
-    for (const QString& source : {QStringLiteral("compute_ray_tracing/main_shaders/primary.slang"),
-                                  QStringLiteral("compute_ray_tracing/main_shaders/shade.slang"),
-                                  QStringLiteral("compute_ray_tracing/main_shaders/hit_record.slang")})
+    for (const QString& source : {QStringLiteral("compute_ray_tracing/main_shaders/primary.lusl"),
+                                  QStringLiteral("compute_ray_tracing/main_shaders/shade.lusl"),
+                                  QStringLiteral("compute_ray_tracing/main_shaders/hit_record.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -3761,7 +3761,7 @@ TEST_CASE("Compute ray-tracing import extends a shared ray technique and numbers
     {
         REQUIRE(document.ApplyConfigurationTemplate(ROOT_GRAPH, QStringLiteral("First"), COMPUTE_TEMPLATE, error) ==
                 RenderGraphDocumentStatus::Ok);
-        const QString header = QStringLiteral("compute_ray_tracing/main_shaders/hit_record.slang");
+        const QString header = QStringLiteral("compute_ray_tracing/main_shaders/hit_record.luslh");
         REQUIRE(document.SetText(header, document.GetDraft(header) + QByteArray("\n// Authored edit.\n")) ==
                 RenderGraphDocumentStatus::Ok);
         const QByteArray edited = document.GetDraft(header);
@@ -3776,7 +3776,7 @@ TEST_CASE("Compute ray-tracing import extends a shared ray technique and numbers
                                                     &budget) == RenderGraphDocumentStatus::Ok);
         // An edited include moves the kernels that include it to the numbered copy.
         CHECK(document.GetDraft(header) == edited);
-        CHECK(document.GetDraft(QStringLiteral("compute_ray_tracing_2/main_shaders/hit_record.slang"))
+        CHECK(document.GetDraft(QStringLiteral("compute_ray_tracing_2/main_shaders/hit_record.luslh"))
                   .contains("Authored edit") == false);
         CHECK(document.GetDraft(QStringLiteral("Compute.lurender.json")).contains("ComputeRay2Shade") == true);
         return;

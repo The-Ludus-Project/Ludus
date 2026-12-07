@@ -1,0 +1,86 @@
+#include "hit_record.luslh"
+
+// Pass 2 of 2 (scene compute): rebuild the recorded surface and estimate first-hit direct lighting.
+// Radiance = surface emission + one light sample: SampleLight chooses a light uniformly and proposes a point
+// or direction on it, TestVisibility traces the shadow ray
+// and EvaluateStandardBsdf weights the result. A miss returns the environment. There is no
+// indirect bounce. One visibility query. The surface comes from the record (GetSurfaceHit), not
+// from tracing the camera ray again; when it is smooth glass, FollowSpecularChain continues
+// through it (up to SCENE_SPECULAR_CHAIN_EVENTS surface queries) and the first surface it can
+// shade is lit instead.
+
+/// One-sample direct lighting at a reconstructed receiver, with the light proposal's own PDF.
+float32x3 SampleDirectLighting(in SceneContext scene,
+                               in RayLaunch launch,
+                               in SurfaceHit receiver,
+                               in float32x3 viewDirectionWorld,
+                               inout RayQueryContext inoutQueries)
+{
+    MaterialSample material = EvaluateMaterial(scene, receiver);
+    float32 normalLengthSquared = dot(material.ShadingNormalWorld, material.ShadingNormalWorld);
+    if (material.IsValid == false || normalLengthSquared <= 0.0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return float32x3(0.0);
+    }
+    SceneLightSample sample = SampleLight(scene,
+                                          receiver,
+                                          launch,
+                                          SHADE_RANDOM_DIMENSION_FIRST,
+                                          SHADE_INCIDENT_DIMENSION_FIRST,
+                                          LightSelectionPolicy::Uniform,
+                                          inout inoutQueries);
+    IncidentLightSample light = sample.Incident;
+    float32 probability = sample.Selection.SelectionPmf * light.ConditionalProbability;
+    if (light.HasSample == false || probability <= 0.0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
+    {
+        return float32x3(0.0);
+    }
+    // Zero for glass, whose delta lobes no light sample reaches.
+    float32 cosSurface =
+        ComputeStandardBsdfCosine(material, viewDirectionWorld, light.DirectionWorld) * rsqrt(normalLengthSquared);
+    float32x3 bsdfValue = void;
+    float32 bsdfPdfSolidAngle = void;
+    EvaluateStandardBsdf(material, viewDirectionWorld, light.DirectionWorld, out bsdfValue, out bsdfPdfSolidAngle);
+    if (cosSurface <= 0.0 || any(bsdfValue > float32x3(0.0)) == false)
+    {
+        return float32x3(0.0);
+    }
+    // Skip the shadow ray when the sample cannot contribute; an occluded or failed query adds nothing.
+    if (TestVisibility(scene, inout inoutQueries, receiver, light) != SceneQuery::Miss)
+    {
+        return float32x3(0.0);
+    }
+    return bsdfValue * light.IncidentCoefficient * (cosSurface / probability);
+}
+
+float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    SurfaceHit hit = void;
+    SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, inout inoutQueries, out hit);
+    if (recordStatus == SceneQuery::Failure)
+    {
+        return float32x3(0.0);
+    }
+    // The primary pass traced this exact ray: same launch, camera and stored jitter.
+    Ray cameraRay = hit.IncomingRay;
+    if (recordStatus == SceneQuery::Miss)
+    {
+        return EvaluateEnvironment(scene, cameraRay.DirectionWorld);
+    }
+    SpecularChain chain =
+        FollowSpecularChain(scene, launch, inout inoutQueries, hit, SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST);
+    float32x3 radiance = chain.Radiance;
+    if (chain.IsSurface == true)
+    {
+        radiance +=
+            chain.Throughput * (EvaluateEmission(scene, chain.Hit, chain.ViewDirectionWorld) +
+                                SampleDirectLighting(scene, launch, chain.Hit, chain.ViewDirectionWorld, inout inoutQueries));
+    }
+    if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        return float32x3(0.0);
+    }
+    return radiance;
+}

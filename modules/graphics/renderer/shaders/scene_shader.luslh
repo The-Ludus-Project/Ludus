@@ -11,7 +11,13 @@
 /// Failure reasons of FailSceneQuery (scene_shader_layout.h); authored reasons start at
 /// SCENE_FAILURE_AUTHORED_FIRST.
 static const uint32 SCENE_FAILURE_UNSPECIFIED = 0;
+static const uint32 SCENE_FAILURE_INVALID_RADIANCE = 1;
+static const uint32 SCENE_FAILURE_INTERFACE_VERSION = 2;
 static const uint32 SCENE_FAILURE_RANDOM_EXHAUSTED = 8;
+static const uint32 SCENE_FAILURE_STORAGE_CAPACITY = 11;
+static const uint32 SCENE_FAILURE_STORED_RECORD = 12;
+static const uint32 SCENE_FAILURE_SCENE_DATA = 13;
+static const uint32 SCENE_FAILURE_INVALID_WEIGHT = 14;
 static const uint32 SCENE_FAILURE_AUTHORED_FIRST = 32;
 static const uint32 SCENE_FAILURE_REASON_COUNT = 64;
 /// Most faces that meet at a UtdEdge: one for a half-plane, two for a wedge.
@@ -414,4 +420,93 @@ extern slang
     uint32 SampleSceneWeightedIndex(inout RayQueryContext queries, in float32x4 weights);
     /// Pass a fixed float32 array. Slang deduces its length from the argument.
     uint32 SampleSceneWeightedIndex(inout RayQueryContext queries, in float32 weights[]);
+
+    /// Standard BSDF evaluation and smooth-glass chain traversal (scene_shader.slang).
+    struct CoatingRandomContext
+    {
+        uint32x2 Key;
+        RandomAddress Address;
+    };
+    float32 ComputeStandardBsdfCosine(in MaterialSample material,
+                                      in float32x3 viewDirectionWorld,
+                                      in float32x3 directionWorld);
+    void EvaluateStandardBsdf(in MaterialSample material,
+                              in float32x3 viewDirectionWorld,
+                              in float32x3 lightDirectionWorld,
+                              out float32x3 outValue,
+                              out float32 outPdf);
+    void EvaluateStandardBsdf(in MaterialSample material,
+                              in float32x3 viewDirectionWorld,
+                              in float32x3 lightDirectionWorld,
+                              in CoatingRandomContext random,
+                              out float32x3 outValue,
+                              out float32 outPdf);
+    static const uint32 SCENE_SPECULAR_CHAIN_EVENTS;
+    struct SpecularChain
+    {
+        SurfaceHit Hit;
+        float32x3 ViewDirectionWorld;
+        float32x3 Throughput;
+        float32x3 Radiance;
+        uint32 Events;
+        bool IsSurface;
+    };
+    SpecularChain FollowSpecularChain(in SceneContext scene,
+                                      in RayLaunch launch,
+                                      inout RayQueryContext queries,
+                                      in SurfaceHit hit,
+                                      in uint32 firstDimension);
+
+    /// Per-pixel primary hit records (primary_hit_record.slang) and persistent render-graph buffers.
+    static const uint32 PRIMARY_HIT_RECORD_WORDS;
+    static const uint32 PRIMARY_HIT_RECORD_WORD_BYTES;
+    static const uint32 PRIMARY_HIT_RECORD_BYTES;
+    static const uint32 PRIMARY_HIT_RANDOM_DIMENSION_COUNT;
+    struct PrimaryHitRecord
+    {
+        bool IsHit;
+        uint32 TriangleIndex;
+        float32 DistanceWorld;
+        float32x2 Barycentric;
+        float32x2 JitterPixel;
+        uint32 SampleIndex;
+        bool IsFrontFace;
+        bool HasFailed;
+    };
+    uint32 GetPrimaryHitRecordBase(in RayLaunch launch);
+    struct PrimaryShadingPoint
+    {
+        SurfaceHit Hit;
+        MaterialSample Material;
+        float32x3 ShadingNormalWorld;
+        float32x3 ViewDirectionWorld;
+        float32x3 Throughput;
+    };
+    /// Persistent render-graph Buffer bindings declared by the persistent ray wrapper.
+    RWStructuredBuffer<uint32x4> GraphBuffer0;
+    RWStructuredBuffer<uint32x4> GraphBuffer1;
+    uint32 GetGraphPassIndex();
+    bool HasPrimaryHitRecordCapacity(in RWStructuredBuffer<uint32x4> hits, in RayLaunch launch);
+    void StorePrimaryHitRecord(in RWStructuredBuffer<uint32x4> hits, in RayLaunch launch, in PrimaryHitRecord record);
+    bool TryLoadPrimaryHitRecord(in RWStructuredBuffer<uint32x4> hits,
+                                 in SceneContext scene,
+                                 in RayLaunch launch,
+                                 out PrimaryHitRecord outRecord);
+    SceneQuery TraceAndStorePrimaryHit(in RWStructuredBuffer<uint32x4> hits,
+                                       in SceneContext scene,
+                                       in RayLaunch launch,
+                                       inout RayQueryContext inoutQueries,
+                                       in uint32 jitterDimensionFirst);
+    SceneQuery LoadPrimaryHitSurface(in RWStructuredBuffer<uint32x4> hits,
+                                     in SceneContext scene,
+                                     in RayLaunch launch,
+                                     inout RayQueryContext inoutQueries,
+                                     out SurfaceHit outHit);
+    bool TryLoadPrimaryShadingPoint(in RWStructuredBuffer<uint32x4> hits,
+                                    in SceneContext scene,
+                                    in RayLaunch launch,
+                                    in uint32 specularChainDimensionFirst,
+                                    inout RayQueryContext inoutQueries,
+                                    out PrimaryShadingPoint outPoint,
+                                    out float32x3 outRadiance);
 };
