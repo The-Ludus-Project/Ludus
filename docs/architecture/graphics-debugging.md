@@ -1507,7 +1507,7 @@ Track the remaining work in [issue 2192](https://github.com/The-Ludus-Project/Lu
 | Tool/activity | Planned integration boundary |
 | --- | --- |
 | PIX | D5b uses external GPU capture and optional command-list regions. Programmatic capture control and PIX Timing Capture have separate tool and qualification requirements. |
-| Nsight Graphics | Start with external launch and standard annotations. Optional SDK control for graphics capture/GPU traces remains version-gated while the API is beta; initialize before the graphics context and keep external launch available. |
+| Nsight Graphics | Start with external launch and standard annotations. Optional SDK control for graphics capture/GPU traces remains version-gated while the API is beta; initialize before the graphics context and keep external launch available. Use [top-down pass analysis](../development/runtime-profiling.md#find-what-limits-an-expensive-pass) to interpret its unit throughput. |
 | Radeon tools | [External RGP profiling](#external-radeon-gpu-profiling) reuses Vulkan pass labels. Qualify the capture route for each driver, API and target. RMV memory traces and RRA ray-tracing captures have separate qualification. |
 | Android APA and AGI | Qualify the Android backend, development packaging, device/layer setup, Vulkan/ATrace annotations and artifact retrieval. APA is recommended for system profiling; its experimental frame profiler is not a universal baseline. Retain tested RenderDoc/AGI recipes. |
 | Browser tools | WebGPU Inspector for WebGPU and Spector.js for WebGL; optional development-only instrumentation before API creation. Qualify workers/iframes and the actual pinned Emscripten port. |

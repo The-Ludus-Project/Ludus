@@ -343,6 +343,54 @@ for workload evidence. On Mali, offline compiler estimates for the exact
 shader variant can help investigate register spills and pipeline cost, with
 application measurements from [Arm Performance Studio](https://developer.arm.com/tools-and-software/arm-performance-studio).
 
+### Find what limits an expensive pass
+
+Ludus's timings say which pass costs the most, not why. To find the cause,
+use a hardware-counter profiler for the adapter, such as NVIDIA Nsight Graphics,
+AMD [Radeon GPU Profiler](../architecture/graphics-debugging.md#external-radeon-gpu-profiling),
+PIX on Windows or the Xcode Metal tools. Work from the top down:
+
+1. **Choose one pass.** Record **Both** as described above and rank the
+   `GPU/Pass/<name>` samples by median. The pass names are also the native
+   debug labels (Metal command groups, and Vulkan debug-utils labels and D3D12
+   PIX regions where available), so the same name finds the pass in the
+   external profiler. A merged
+   physical pass contains several authored passes, and work submitted outside
+   the frame command buffer, such as ray-query batches, has no pass sample.
+2. **Find the busiest hardware units.** In the profiler, select the pass's
+   region and read each unit's achieved throughput as a percentage of its
+   peak: shader cores, texture/L1, L2, memory, raster output and so on. Note the
+   few busiest units and the texture and L2 hit rates. Unit names and counter
+   definitions differ between vendors and tool versions.
+3. **Decide from the top unit's percentage.** Above about 80%, the pass is
+   throughput-bound on that unit: remove work from it, for example fewer
+   instructions, fetches or bytes per pixel. Below about 60%, the GPU is idle or
+   stalled: look for idle gaps between passes, low shader-core occupancy and
+   long memory-latency stalls before reducing work. Between the two, check both.
+   These bands are the article's rules of thumb for NVIDIA GPUs, not Ludus
+   thresholds.
+4. **Change one thing and measure again.** Keep the scene, camera, render size
+   and build profile fixed. Compare the pass's Ludus timing before and after,
+   and keep both external captures with the result.
+
+GPU clocks can change between runs and with temperature. Some profilers fix
+the clock for the measured range; Ludus's own timings use whatever clock the
+GPU is running at. Compare medians within one session, alternating the two
+variants as `scripts/benchmark-rhi` does, rather than across separate runs.
+Ludus records frame passes on one queue and has no asynchronous compute
+path. Check the profiler's queue view for other work running at the same time,
+such as a separately submitted compute or ray-query batch.
+
+Thanks to Louis Bavoil, [*The Peak-Performance-Percentage Analysis Method for
+Optimizing Any GPU Workload*](https://developer.nvidia.com/blog/the-peak-performance-analysis-method-for-optimizing-any-gpu-workload/)
+(NVIDIA Technical Blog, 2019), for the top-down method: frame breakdown by
+marker range (Steps 2–3), per-unit throughput as a percentage of peak and
+the 80% and 60% decision bands (Section 4.2 and Summary), and the idle and
+stall investigation (Section 5). The article uses NVIDIA's Range Profiler and
+NVIDIA unit names. Ludus applies the method to its own pass labels and timings,
+leaves hardware counters to the vendor tools, and has not yet checked the
+workflow on NVIDIA hardware ([#2193](https://github.com/The-Ludus-Project/Ludus/issues/2193)).
+
 ### First-room macOS Release budget pilot
 
 Build the pilot from a prepared macOS checkout with a matching installed Release SDK.
