@@ -495,7 +495,7 @@ TEST_CASE("Scene source rejects invalid lights", "[scene-source][light]")
         lights += R"({"name": "Light )" + std::to_string(i) +
                   R"(", "type": "point", "position": [0, 0, 0], "intensity": [1, 1, 1]})";
     }
-    lights += "]";
+    lights += ']';
     RequireFailure(MakeLitDocument(lights), SceneSourceStatus::Limit, "lights: has more than 128 lights");
 }
 
