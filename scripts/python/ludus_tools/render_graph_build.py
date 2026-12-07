@@ -834,10 +834,14 @@ def reasonless_failure_diagnostics(closures, snapshot):
 
 
 def checked_cache(path, expected):
-    """A cache hit compares full identity and hashes every retained artifact."""
+    """A cache hit compares full identity and hashes every retained artifact.
+
+    Identities compare in their encoded JSON form: the stored identity was read back from JSON, so integer keys
+    became strings and tuples became lists, while the expected identity is the in-memory value that was encoded.
+    """
     try:
         meta = document(read(path / 'cache.json'), str(path))
-        if type(meta) is not dict or meta.get('identity') != expected or type(meta.get('files')) is not dict or not meta['files'] or len(meta['files']) > 12:
+        if type(meta) is not dict or encoded(meta.get('identity')) != encoded(expected) or type(meta.get('files')) is not dict or not meta['files'] or len(meta['files']) > 12:
             return None
         for relative, hash_value in meta['files'].items():
             if type(relative) is not str or type(hash_value) is not str or re.fullmatch(r'[a-f0-9]{64}', hash_value) is None:

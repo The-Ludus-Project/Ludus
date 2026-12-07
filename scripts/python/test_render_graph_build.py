@@ -722,6 +722,24 @@ class BuildTests(unittest.TestCase):
         path.write_text(json.dumps(value))
         self.assertEqual(self.run_build()['cache_misses'], 1)
 
+    def test_cache_identity_with_integer_keys_and_tuples_hits_after_reading_back(self):
+        # Shader-struct buffers record their bindings by integer slot and as tuples, which JSON stores as
+        # string keys and lists. The stored entry must still hit, and a different identity must still miss.
+        identity = {'program': {'native_graph_records': {1: ('shared.luslh', 'EdgesData', True)},
+                                'native_graph_layouts': {7: [[16, {'kind': 'struct'}], True]}}}
+        result = {'artifact': 'artifact.txt', 'stage': 'compute', 'target': 'metal'}
+        with tempfile.TemporaryDirectory() as directory:
+            entry = Path(directory)
+            contents = {'stage.json': build.encoded(result), 'reflection.json': b'{}\n',
+                        'wrapper.slang': b'// wrapper\n', 'artifact.txt': b'artifact\n'}
+            for name, data in contents.items():
+                (entry / name).write_bytes(data)
+            files = {name: build.digest(data) for name, data in contents.items()}
+            (entry / 'cache.json').write_bytes(build.encoded({'identity': identity, 'files': files, 'result': result}))
+            self.assertEqual(result, build.checked_cache(entry, identity))
+            other = {'program': {'native_graph_records': {2: ('shared.luslh', 'EdgesData', True)}}}
+            self.assertIsNone(build.checked_cache(entry, other))
+
     def test_corrupt_cache_inventory_rebuilds(self):
         self.run_build()
         path = next((self.output / 'cache').glob('*/cache.json'))
