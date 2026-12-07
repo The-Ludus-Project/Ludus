@@ -173,21 +173,42 @@ def map_spirv_lines(text, source_root, editable):
     return sources.files, lines
 
 
+def add_language_closures(snapshot, programs, closures, helper):
+    """Add to each LUSL program's closure the package LUSL files its lowering read.
+
+    prepare_sources points a LUSL program at its generated Slang module, so its closure names
+    that module only. luslc writes package-relative `#line` directives for the `.lusl` and
+    `.luslh` files it read, and Slang carries them into the target code, so those files are the
+    program's editable sources. SDK headers and generated graph headers are not.
+    """
+    read = {}
+    for identity, program in programs.items():
+        authored = program.get('language_source')
+        if authored is None:
+            continue
+        if authored not in read:
+            files = language._collect(snapshot, helper, build, authored)
+            read[authored] = [relative for relative in files
+                              if relative not in snapshot.external and relative not in snapshot.generated]
+        closures[identity] = sorted({*closures[identity], *read[authored]})
+    return closures
+
+
 def export_target(manifest, output, source, *, helper, compiler, context=None, root=None, target='metal', cancel=None,
                   validator=None):
     """Compile the program context that includes `source` to `target` code and map its lines.
 
     Inputs are an immutable draft snapshot (root) as for export_context; `output` is a
     separate owned temporary directory whose compile work directory is removed before
-    returning. Metal, WGSL and SPIR-V are accepted, for a target the package builds. Ray
+    returning. `source` is a Slang or LUSL source; a LUSL program compiles its lowered module,
+    whose line directives name the LUSL files. Metal, WGSL and SPIR-V are accepted, for a
+    target the package builds. Ray
     programs, whose code is translated through SPIR-V or legalized after compilation, are
     refused, and so are SPIR-V programs with shader debug information. SPIR-V needs the pinned
     `validator`, as its builds do, and is returned as assembly.
     """
     build.require(target in MAPPED_TARGETS, 'Source', target,
                   'the target code view shows Metal, WGSL and SPIR-V; other targets have no source line map')
-    build.require(not language.is_language_source(source), 'Source', source,
-                  'the target code view maps Slang sources; LUSL sources are not mapped yet')
     snapshot, value, schemas, programs, _, _, closures, _, _, _, _ = build.prepare_sources(
         manifest, helper, root=root, compiler=compiler, cancel=cancel, allow_resource_upgrades=True)
     build.require(source in snapshot.files, 'Source', source, 'source is outside the selected build closure')
@@ -195,6 +216,7 @@ def export_target(manifest, output, source, *, helper, compiler, context=None, r
     build.require(target in value['profiles'], 'Source', target,
                   f'the package does not build {target}; choose {" or ".join(profiles) or "a target it builds"}, '
                   f'or add {target} to the build manifest profiles')
+    closures = add_language_closures(snapshot, programs, dict(closures), Path(helper).resolve())
     candidates, selected = select_program_context(value, programs, closures, source, context)
     program = programs[selected]
     build.require(not (program.get('native_ray_pipeline') or program.get('native_ray_queries') or

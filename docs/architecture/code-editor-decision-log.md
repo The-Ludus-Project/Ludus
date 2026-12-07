@@ -1753,3 +1753,39 @@ Not in this batch: LUSL sources (`luslc` lowers to Slang, so a map needs both
 steps), DXIL (binary, with no line information Slang can disassemble), GLSL
 (translated from SPIR-V by SPIRV-Cross), SPIR-V with shader debug information,
 and instruction or register statistics.
+
+### M7 batch 12: Target Code for LUSL sources (CE14, 2026-12-07)
+
+Batch 11 left LUSL out because `luslc` lowers a LUSL program to Slang before
+Slang compiles it, so a map seemed to need both steps. It does not: lowering
+already writes package-relative `#line` directives into the generated module
+(`<source>.lusl.slang`), naming the `.lusl` file and every `.luslh` it read.
+Slang carries those directives into its Metal, into the WGSL directive copy
+and into the SPIR-V `OpLine` instructions, so the batch 4 and batch 11 maps
+work unchanged once the LUSL files count as the program's sources.
+
+- **Closures name the files lowering read.** `prepare_sources` points a LUSL
+  program at its generated module, so the program's include closure names
+  that module and its Slang includes only. `shader_target.add_language_closures`
+  adds the package files that `render_graph_language._collect` reports for the
+  program's `language_source`, without SDK headers or generated graph
+  headers. The same closure selects contexts, so a `.luslh` header shows the
+  contexts of the programs that include it, and the map makes its lines
+  editable.
+- **Contexts list programs by their authored source.** `select_program_context`
+  compares `language_source` before `source`, so a LUSL context lists the
+  programs written in that file rather than none.
+- **The generated module is not a source.** Its path is one of the snapshot's
+  generated files, which are never editable, and the tests check that it never
+  appears among the window's sources.
+- **The editor follows the shader-source rule.** The Target Code button,
+  command and request accept every render-graph shader source
+  (`IsRenderGraphShaderSource`: `.slang`, `.lusl` and `.luslh`), instead of
+  `.slang` only.
+- **Real-compiler tests.** With `LUDUS_RG1_SLANG` and `LUDUS_LUSLC`, the tests
+  compile a LUSL color program that includes a package header to Metal, WGSL
+  and SPIR-V and check that PSMain's body maps to the `.lusl` lines. The
+  header selects the including program's context, and its function body maps
+  to the `.luslh` line in Metal.
+
+Not in this batch: DXIL and GLSL, as in batch 11.

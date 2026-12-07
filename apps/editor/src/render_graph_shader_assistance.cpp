@@ -4,6 +4,7 @@
 
 #include "internal/code_text.h"
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_shader_language.h"
 
 #include <QByteArrayView>
 #include <QComboBox>
@@ -347,7 +348,7 @@ void RenderGraphShaderAssistance::Update(const QString& project,
 #endif
         Q_EMIT TargetCodeChanged();
     }
-    setVisible(file.endsWith(QStringLiteral(".slang")) || file.endsWith(QStringLiteral(".lusl")));
+    setVisible(IsRenderGraphShaderSource(file));
     publishContexts();
 }
 
@@ -505,12 +506,11 @@ void RenderGraphShaderAssistance::RequestTargetCode(const QString& target)
     Q_EMIT TargetCodeChanged();
 #else
     cancelTarget();
-    if (mFile.endsWith(QStringLiteral(".slang")) == false)
+    if (IsRenderGraphShaderSource(mFile) == false)
     {
         mTargetMessage = mFile.isEmpty() == true
                              ? QStringLiteral("Open a shader source to see its target code.")
-                             : QStringLiteral("Target code is available for Slang sources; LUSL sources compile "
-                                              "through luslc, which writes no line directives.");
+                             : QStringLiteral("Target code is available for Slang and LUSL shader sources.");
         Q_EMIT TargetCodeChanged();
         return;
     }

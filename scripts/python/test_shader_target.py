@@ -230,15 +230,12 @@ class TargetExportTests(unittest.TestCase):
         self.source = 'main_shaders/color.slang'
         self.output = self.root / 'target'
 
-    def test_unmapped_targets_and_lusl_sources_are_refused_before_compiling(self):
+    def test_unmapped_targets_are_refused_before_compiling(self):
         for target in ('glsl', 'dxil'):
             with self.assertRaises(ToolingError) as raised:
                 export_target(self.manifest, self.output, self.source, helper=self.root, compiler='slangc',
                               target=target)
             self.assertIn('Metal, WGSL and SPIR-V', raised.exception.message)
-        with self.assertRaises(ToolingError) as raised:
-            export_target(self.manifest, self.output, 'main_shaders/color.lusl', helper=self.root, compiler='slangc')
-        self.assertIn('LUSL', raised.exception.message)
         self.assertFalse(self.output.exists())
 
 
@@ -357,6 +354,74 @@ class MappedTargetCompileAcceptance(unittest.TestCase):
         with self.assertRaises(ToolingError) as raised:
             export_target(manifest, self.output, self.source, context='Color', target='wgsl', **self.options)
         self.assertIn('choose metal, or add wgsl', raised.exception.message)
+
+
+@unittest.skipUnless(os.environ.get('LUDUS_RG1_SLANG') and os.environ.get('LUDUS_LUSLC'),
+                     'set LUDUS_RG1_SLANG and LUDUS_LUSLC for real LUSL target code export')
+class LuslTargetCompileAcceptance(unittest.TestCase):
+    """LUSL programs compile their lowered module, whose line directives name the LUSL files."""
+
+    COLOR = ('#include "graph_schemas.luslh"\n'
+             '#include "tint.luslh"\n'
+             '\n'
+             'float32x4 PSMain(in RasterVarying value)\n'
+             '{\n'
+             '    float32x3 tint = Tint(material.tint * material.gain);\n'
+             '    return float32x4(tint, 1.0);\n'
+             '}\n')
+    TINT = ('float32x3 Tint(in float32x3 value)\n'
+            '{\n'
+            '    return value * 0.5;\n'
+            '}\n')
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.validator = self.root / 'spirv-val'
+        self.validator.write_text('#!/bin/sh\nexit 0\n')
+        self.validator.chmod(self.validator.stat().st_mode | stat.S_IXUSR)
+        self.helper = stage_checkout_helper(self.root / 'helper', self.validator)
+        self.manifest = build.new_build_sources(graph.new_workspace(self.root / 'source'),
+                                                profiles=('metal', 'wgsl', 'spirv'))
+        shaders = self.manifest.parent / 'main_shaders'
+        (shaders / 'color.slang').unlink()
+        (shaders / 'color.lusl').write_text(self.COLOR)
+        (shaders / 'tint.luslh').write_text(self.TINT)
+        value = json.loads(self.manifest.read_text())
+        for program in value['programs']:
+            if program['source'] == 'main_shaders/color.slang':
+                program['source'] = 'main_shaders/color.lusl'
+        self.manifest.write_text(json.dumps(value, indent=2))
+        self.output = self.root / 'target'
+        self.options = {'helper': str(self.helper), 'compiler': os.environ['LUDUS_RG1_SLANG']}
+
+    def mapped(self, result, source):
+        indices = {index for index, item in enumerate(result['files']) if item['file'] == source}
+        self.assertEqual(len(result['text'].split('\n')), len(result['lines']))
+        return {entry[1] for entry in result['lines'] if entry is not None and entry[0] in indices}
+
+    def test_each_target_maps_to_the_lusl_source(self):
+        for target, extra in (('metal', {}), ('wgsl', {}), ('spirv', {'validator': str(self.validator)})):
+            with self.subTest(target=target):
+                result = export_target(self.manifest, self.output, 'main_shaders/color.lusl', context='Color',
+                                       target=target, **extra, **self.options)
+                self.assertEqual((target, 'fragment'), (result['target'], result['stage']))
+                self.assertEqual(['Color'], [item['id'] for item in result['contexts']])
+                self.assertEqual(['Color'], result['contexts'][0]['programs'])
+                # PSMain's body reaches every target; the lowered module never appears as a source.
+                self.assertTrue(self.mapped(result, 'main_shaders/color.lusl') & {6, 7})
+                self.assertTrue(self.mapped(result, 'main_shaders/color.lusl') <= set(range(1, 9)))
+                self.assertNotIn('main_shaders/color.lusl.slang', [item['file'] for item in result['files']])
+                self.assertEqual([], [path for path in self.output.iterdir()
+                                      if path.name.startswith(TARGET_DIRECTORY_PREFIX)])
+
+    def test_a_lusl_header_selects_the_programs_that_include_it(self):
+        result = export_target(self.manifest, self.output, 'main_shaders/tint.luslh', target='metal', **self.options)
+        self.assertEqual('Color', result['context'])
+        self.assertEqual(['Color'], [item['id'] for item in result['contexts']])
+        # Tint's body maps to the header.
+        self.assertIn(3, self.mapped(result, 'main_shaders/tint.luslh'))
 
 
 if __name__ == '__main__':

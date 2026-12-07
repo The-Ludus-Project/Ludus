@@ -388,7 +388,10 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   in a Target list, mapped through a second compile with line information
   that the stage helper checks against the build's artifact; see the
   [M7 batch 11 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-11-wgsl-and-spir-v-target-code-ce14-2026-12-07).
-  LUSL sources, DXIL and GLSL remain.)*
+  Batch 12: LUSL sources and headers, through the line directives that
+  lowering writes; see the
+  [M7 batch 12 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-12-target-code-for-lusl-sources-ce14-2026-12-07).
+  DXIL and GLSL remain.)*
 - [x] Add color swatches with the workbench picker, and numeric scrubbing as
   one undo group. *(Batch 5: swatches before Slang and LUSL color constructors
   assigned to a `Color`/`Colour` name, the picker and horizontal Alt+drag

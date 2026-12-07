@@ -425,7 +425,7 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
         QAction* targetCode = new QAction(QStringLiteral("Target Code"), &editor);
         targetCode->setObjectName(QStringLiteral("codeEditor.shaderTargetCode"));
         targetCode->setToolTip(
-            QStringLiteral("Compile this draft's selected shader context to Metal and link it to the source."));
+            QStringLiteral("Compile this draft's selected shader context to target code and link it to the source."));
         targetCode->setShortcutContext(Qt::WidgetWithChildrenShortcut);
         editor.addAction(targetCode);
         connect(targetCode, &QAction::triggered, &tab, [this, file, &tab]() {
@@ -438,7 +438,7 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
         QPushButton* targetCodeButton = new QPushButton(targetCode->text(), controls);
         targetCodeButton->setObjectName(QStringLiteral("renderGraphShaderTargetCode"));
         targetCodeButton->setToolTip(targetCode->toolTip());
-        targetCodeButton->setEnabled(file.endsWith(QStringLiteral(".slang")));
+        targetCodeButton->setEnabled(IsRenderGraphShaderSource(file));
         targetCode->setEnabled(targetCodeButton->isEnabled());
         row->addWidget(targetCodeButton);
         connect(targetCodeButton, &QPushButton::clicked, targetCode, &QAction::trigger);

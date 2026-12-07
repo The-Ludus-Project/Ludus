@@ -2352,6 +2352,26 @@ TEST_CASE("Target Code links generated lines and shader source both ways and goe
     const QString package = MakePackage(project);
     const QString geometryFile = QStringLiteral("main_shaders/geometry.slang");
     const QString colorFile = QStringLiteral("main_shaders/color.slang");
+    // A LUSL program: its target code maps to the LUSL lines through the lowered module.
+    const QString luslFile = QStringLiteral("main_shaders/edges.lusl");
+    WriteFile(QDir(package).filePath(luslFile),
+              QByteArrayLiteral("#include \"scene_shader.luslh\"\n"
+                                "float32x3 ShaderMain(in SceneContext scene, in RayLaunch launch)\n"
+                                "{ return float32x3(0); }\n"));
+    const QString manifestFile = QDir(package).filePath(QStringLiteral("main.lushader.json"));
+    QJsonObject descriptor = QJsonDocument::fromJson(ReadFile(manifestFile)).object();
+    QJsonArray programs = descriptor.value(QStringLiteral("programs")).toArray();
+    programs.append(QJsonObject{
+        {QStringLiteral("id"), QStringLiteral("Edges")},
+        {QStringLiteral("stage"), QStringLiteral("compute")},
+        {QStringLiteral("input"), QStringLiteral("RayLaunch")},
+        {QStringLiteral("output"), QStringLiteral("Radiance")},
+        {QStringLiteral("function"), QStringLiteral("ShaderMain")},
+        {QStringLiteral("source"), luslFile},
+        {QStringLiteral("graph_resources"), false},
+    });
+    descriptor.insert(QStringLiteral("programs"), programs);
+    WriteFile(manifestFile, QJsonDocument(descriptor).toJson());
     // A stand-in for `ludus render-graph shader-target`: generated lines 1, 2 and 5 come from the
     // edited source, line 3 from color.slang, line 4 from the generated wrapper; line 0 has no source.
     WriteFile(QDir(tooling.path()).filePath(QStringLiteral("scripts/python/ludus_tools/render_graph.py")), {});
@@ -2519,6 +2539,29 @@ print(json.dumps({'schema': 1, 'version': 1, 'contexts': [{'id': context, 'stage
     CHECK(window.GetSummary().contains(QStringLiteral("WGSL")) == true);
     moveCaret(source, 0);
     CHECK(window.GetLinkedLines() == QList<int32>{1, 5});
+
+    // A LUSL source offers Target Code too, and its lines link back to the LUSL source.
+    REQUIRE(workspace.OpenGraphSource(luslFile) == true);
+    CodeDocumentTab* luslTab = codeArea.GetActiveTabOrNull();
+    REQUIRE(luslTab != nullptr);
+    REQUIRE(luslTab != sourceTab);
+    QPushButton* luslTargetButton = luslTab->findChild<QPushButton*>(QStringLiteral("renderGraphShaderTargetCode"));
+    REQUIRE(luslTargetButton != nullptr);
+    CHECK(luslTargetButton->isEnabled() == true);
+    RenderGraphShaderAssistance* luslAssistance = luslTab->findChild<RenderGraphShaderAssistance*>();
+    REQUIRE(luslAssistance != nullptr);
+    luslTargetButton->click();
+    REQUIRE(QTest::qWaitFor([luslAssistance]() { return luslAssistance->IsTargetCodePending() == false; },
+                            TARGET_WAIT_MILLISECONDS));
+    CHECK(luslAssistance->IsTargetCodeCurrent() == true);
+    CHECK(window.GetStatus().isEmpty() == true);
+    moveCaret(luslTab->GetEditor(), 1);
+    CHECK(window.GetLinkedLines() == QList<int32>{2});
+    REQUIRE(window.ActivateGeneratedLine(5) == true);
+    CHECK(codeArea.GetActiveTabOrNull() == luslTab);
+    CHECK(luslTab->GetEditor().textCursor().blockNumber() == 0);
+    codeArea.CloseSessionTab(*luslTab);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 
     // The window outlives the shader tab and says so.
     codeArea.CloseSessionTab(*sourceTab);
