@@ -198,7 +198,10 @@ ViewportRenderRecovery RendererWorkspace::GetViewportRenderRecovery() const
              report.CandidateRejection != graphics::renderer::RenderGraphSceneRejection::None)
     {
         recovery.Message +=
-            QLatin1Char(' ') + DescribeRenderGraphSceneRejection(report.CandidateRejection, report.CandidateReport);
+            QLatin1Char(' ') +
+            DescribeRenderGraphSceneRejection(report.CandidateRejection,
+                                              report.CandidateReport,
+                                              preview.GetSourceObjectName(report.CandidateReport.UniformSetSourceId));
     }
     else
     {

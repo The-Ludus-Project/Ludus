@@ -147,7 +147,8 @@ QString DescribeRenderGraphExtractionFailure(rhi::RasterStatus status,
 }
 
 QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection rejection,
-                                          const renderer::RenderGraphReport& report)
+                                          const renderer::RenderGraphReport& report,
+                                          const QString& sourceName)
 {
     switch (rejection)
     {
@@ -178,6 +179,27 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
             return QStringLiteral("Clear glass needs the Default clustered deferred view on Metal or Vulkan, "
                                   "with Atmosphere and skin diffusion disabled. Turn off Glass refraction (trial) to "
                                   "use the current graph with opaque glass.");
+        case renderer::RenderGraphSceneRejection::UniformSets: {
+            const format::Technique family = format::GetTechniqueFamily(report.UniformSetTechnique);
+            const QString technique =
+                family == format::Technique::ColorAndDepth         ? QStringLiteral("The opaque color")
+                : family == format::Technique::DepthOnly           ? QStringLiteral("The opaque depth-only")
+                : family == format::Technique::MaskedColorAndDepth ? QStringLiteral("The masked color")
+                : family == format::Technique::MaskedDepthOnly     ? QStringLiteral("The masked depth-only")
+                                                                   : QStringLiteral("A raster");
+            const QString first =
+                sourceName.isEmpty() == false ? sourceName : QStringLiteral("source %1").arg(report.UniformSetSourceId);
+            const QString objects = report.UniformSetExcessItems == 1
+                                        ? QStringLiteral("Object %1 uses another set.").arg(first)
+                                        : QStringLiteral("%1 objects use other sets, starting with %2.")
+                                              .arg(report.UniformSetExcessItems)
+                                              .arg(first);
+            return QStringLiteral("%1 technique can draw at most %2 distinct sets of per-draw values. %3 Give each "
+                                  "the same coverage values as another object so that at most %2 sets remain.")
+                .arg(technique)
+                .arg(format::MAX_UNIFORM_SETS)
+                .arg(objects);
+        }
         case renderer::RenderGraphSceneRejection::MaskedDepthPrepass:
             return QStringLiteral("This World has alpha-masked materials, and the graph's opaque depth-only prepass "
                                   "would seal their cut-out holes. Remove the depth-only prepass from the graph "
@@ -306,7 +328,8 @@ QString DescribeRenderGraphFailureStage(renderer::RenderGraphFailureStage stage)
     return {};
 }
 
-QString DescribeRenderGraphActivationFailure(const renderer::RenderGraphActivationReport& report)
+QString DescribeRenderGraphActivationFailure(const renderer::RenderGraphActivationReport& report,
+                                             const QString& sourceName)
 {
     if (report.Candidate == renderer::RenderGraphCandidateState::RestartRequired)
     {
@@ -319,7 +342,8 @@ QString DescribeRenderGraphActivationFailure(const renderer::RenderGraphActivati
     {
         return {};
     }
-    const QString cause = DescribeRenderGraphSceneRejection(report.CandidateRejection, report.CandidateReport);
+    const QString cause =
+        DescribeRenderGraphSceneRejection(report.CandidateRejection, report.CandidateReport, sourceName);
     if (cause.isEmpty() == false)
     {
         return QStringLiteral("Renderer generation %1 cannot draw this World. %2 The last good scene is kept.")
@@ -1586,6 +1610,17 @@ bool RenderGraphPreview::HasRasterRecovery() const
            state.RequestedPath != state.RasterFallbackPath && state.AttemptedPackagePath != state.RasterFallbackPath &&
            state.Active.PackagePath != state.RasterFallbackPath && HasReadableRasterFallback() == true;
 }
+QString RenderGraphPreview::GetSourceObjectName(uint64 sourceId) const
+{
+    // Items carry SourceId = object index + 1 (see the extraction's item construction).
+    const QVector<PreviewObject>& objects = mState->Extraction.Scene.Objects;
+    if (sourceId == 0 || sourceId > static_cast<uint64>(objects.size()))
+    {
+        return {};
+    }
+    const PreviewObject& object = objects[static_cast<qsizetype>(sourceId - 1)];
+    return object.Name.isEmpty() == true ? object.Id : object.Name;
+}
 const QString& RenderGraphPreview::GetLoadProblem() const noexcept
 {
     return mState->LoadProblem;
@@ -2361,7 +2396,8 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
                 const QString rejection = DescribeRenderGraphSceneRejection(
                     drawingOrNull != nullptr ? drawingOrNull->GetLastRejection()
                                              : state.Activation.GetReport().CandidateRejection,
-                    graphReport);
+                    graphReport,
+                    GetSourceObjectName(graphReport.UniformSetSourceId));
                 if (rejection.isEmpty() == false)
                 {
                     setStatus(rejection + QStringLiteral(" The shown frame is kept."));
@@ -2392,8 +2428,10 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         {
             setStatus(modelFailure + QStringLiteral(" The shown frame is kept; repair the inputs and preview again."));
         }
-        else if (const QString rejection =
-                     DescribeRenderGraphSceneRejection(modelReport.CandidateRejection, modelReport.CandidateReport);
+        else if (const QString rejection = DescribeRenderGraphSceneRejection(
+                     modelReport.CandidateRejection,
+                     modelReport.CandidateReport,
+                     GetSourceObjectName(modelReport.CandidateReport.UniformSetSourceId));
                  rejection.isEmpty() == false)
         {
             // The replacement rejected the World the drawing generation accepts, as when Force raster is turned off
@@ -2880,7 +2918,10 @@ QString RenderGraphPreview::GetDisplayStatus() const
     {
         return mState->LoadProblem;
     }
-    const QString activationFailure = DescribeRenderGraphActivationFailure(mState->Activation.GetReport());
+    const renderer::RenderGraphActivationReport activationReport = mState->Activation.GetReport();
+    const QString activationFailure =
+        DescribeRenderGraphActivationFailure(activationReport,
+                                             GetSourceObjectName(activationReport.CandidateReport.UniformSetSourceId));
     if (activationFailure.isEmpty() == false)
     {
         return activationFailure;
@@ -3024,7 +3065,9 @@ QString RenderGraphPreview::GetStatus() const
                 break;
             case renderer::RenderGraphCandidateState::Failed: {
                 const QString cause =
-                    DescribeRenderGraphSceneRejection(report.CandidateRejection, report.CandidateReport);
+                    DescribeRenderGraphSceneRejection(report.CandidateRejection,
+                                                      report.CandidateReport,
+                                                      GetSourceObjectName(report.CandidateReport.UniformSetSourceId));
                 parts.append(cause.isEmpty() == true
                                  ? QStringLiteral("Candidate generation %1 failed (%2); the shown frame is kept.")
                                        .arg(report.CandidateGeneration)

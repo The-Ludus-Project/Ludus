@@ -9429,7 +9429,11 @@ are copied before Update returns. Renderer packs them with the selected backend'
 reflected layout: Metal, SPIR-V, WGSL or GLSL ES, never by reinterpreting a host
 struct. Equal value sets share one immutable uniform buffer and binding snapshot
 and stay instanced. Each bound technique admits at most 16 distinct sets per
-extraction; more return CapacityExceeded and preserve the drawable scene. Each
+extraction; more return CapacityExceeded and preserve the drawable scene.
+`GetLastRejection` then reports `UniformSets`, and the report's
+`UniformSetTechnique`, `UniformSetSourceId` and `UniformSetExcessItems` name the
+technique, the first item beyond the limit and how many items match none of the
+admitted sets. Each
 item carries at most 64 logical values, a plan at most 16 bindings, and each block
 at most 1024 bytes. A vertex and fragment stage may share a slot only with an
 identical schema and layout. Changing values republishes the extraction and never

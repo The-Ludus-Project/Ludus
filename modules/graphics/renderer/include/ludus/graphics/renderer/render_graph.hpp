@@ -562,6 +562,9 @@ enum class RenderGraphSceneRejection : foundation::uint8
     Coverage,           ///< Conflicting coverage, or incomplete coverage under RejectIncomplete.
     MaskedDepthPrepass, ///< Legacy rejection value; current clustered depth prepasses support masked coverage.
     ClearGlassProfile,  ///< The requested clear-glass trial cannot run with the graph, view or device profile.
+    /// A bound technique needs more than content::render_graph_format::MAX_UNIFORM_SETS distinct per-draw value sets;
+    /// RenderGraphReport::UniformSetTechnique, UniformSetSourceId and UniformSetExcessItems name the overflow.
+    UniformSets,
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize
@@ -725,6 +728,15 @@ struct RenderGraphReport final
     /// missing (DescribeWorldFeature). Zero when nothing is missing and before an extraction is accepted.
     WorldFeatureMask UnrenderedWorldFeatures = 0;
     LightTransformerPreparationReport Model{}; ///< Latest model candidate diagnostics; independent of drawable output.
+    /// Items whose per-draw values match none of the first content::render_graph_format::MAX_UNIFORM_SETS distinct
+    /// sets of UniformSetTechnique, so that technique cannot draw them. Nonzero only when the latest Update returned
+    /// CapacityExceeded with RenderGraphSceneRejection::UniformSets; zero otherwise.
+    foundation::uint32 UniformSetExcessItems = 0;
+    /// Source identity of the first such item, in item order; zero when UniformSetExcessItems is zero.
+    foundation::uint64 UniformSetSourceId = 0;
+    /// Bound technique whose distinct value sets exceeded the limit; meaningful only with UniformSetExcessItems.
+    content::render_graph_format::Technique UniformSetTechnique =
+        content::render_graph_format::Technique::ColorAndDepth;
     /// Mesh-light shadow faces of the drawable scene not yet drawn into its atlas; each Render draws some within its
     /// per-frame budgets, and receivers of an undrawn face read as unoccluded. Zero without a drawable scene or
     /// casters; a candidate's faces count only once it is published.
@@ -1134,8 +1146,9 @@ public:
     [[nodiscard]] foundation::BorrowedView<const RenderGraphCoverageRecord> GetCoverage() const noexcept;
     /// Copy the latest candidate report, independent of the drawable extraction.
     [[nodiscard]] RenderGraphReport GetReport() const noexcept;
-    /// Cause of the latest Update's Unsupported result; None after any other result, before the
-    /// first Update and after Reset. Diagnostic only: it never changes the drawable or pending scene.
+    /// Cause of the latest Update's Unsupported result, or UniformSets for its CapacityExceeded result when a technique
+    /// has too many distinct per-draw value sets; None after any other result, before the first Update and after
+    /// Reset. Diagnostic only: it never changes the drawable or pending scene.
     [[nodiscard]] RenderGraphSceneRejection GetLastRejection() const noexcept;
     /// Step of the latest Poll or Update that failed; None after an accepted, Pending or NotReady result, before the
     /// first call and after Reset. Diagnostic only: it never changes the drawable or pending scene. Owner-thread query.

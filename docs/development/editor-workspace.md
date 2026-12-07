@@ -2427,6 +2427,12 @@ lists no uniform fields asks you to recook the graph instead. The renderer side
 of this lookup is
 [`RenderGraphActivation::AdmitNamedUniforms`](render-graph-authoring.md#runtime-generations-and-activation).
 
+Each of the graph's techniques draws at most 16 distinct combinations of
+per-draw values; objects with equal values share one. When a World uses more,
+the viewport keeps the shown frame and names the technique, the limit, how many
+objects use further combinations and the first of them. Give those objects the
+same values as other objects until at most 16 combinations remain.
+
 `meshes` and `textures` are arrays of `{ "id": "...", "path": "..." }` entries.
 IDs must already be declared in World schema assets with kind `mesh` or `texture`.
 Paths are normalized project-relative regular files; traversal, absolute paths,

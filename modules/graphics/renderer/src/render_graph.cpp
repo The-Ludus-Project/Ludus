@@ -4494,12 +4494,19 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                 }
                 match = isEqual == true ? set : NO_SET;
             }
+            if (match == NO_SET && count == format::MAX_UNIFORM_SETS)
+            {
+                // Finish counting this technique's unmatched items so the report says how many need a repair.
+                if (state.Report.UniformSetExcessItems == 0)
+                {
+                    state.Report.UniformSetSourceId = item.SourceId;
+                    state.Report.UniformSetTechnique = technique;
+                }
+                ++state.Report.UniformSetExcessItems;
+                continue;
+            }
             if (match == NO_SET)
             {
-                if (count == format::MAX_UNIFORM_SETS)
-                {
-                    return Status::CapacityExceeded;
-                }
                 const Status created = state.Contexts[context].CreateUniformSet({state.Candidate.GetData(), size},
                                                                                 candidate->UniformSets[context][count]);
                 if (IsAccepted(created) == false)
@@ -4513,6 +4520,12 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                 match = count++;
             }
             itemSets[itemIndex] = match;
+        }
+        if (state.Report.UniformSetExcessItems != 0)
+        {
+            state.LastRejection = RenderGraphSceneRejection::UniformSets;
+            outReport = state.Report;
+            return Status::CapacityExceeded;
         }
     }
     for (usize pass = 0; state.HasForwardProfile() == false && pass < state.Header.PassCount; ++pass)
