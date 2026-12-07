@@ -1363,6 +1363,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan_suppressions.txt")
     endif()
     set(content_editor_timeout 60)
+    set(editor_shard_timeout 600)
     set(graph_configuration_timeout 180)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         # Hosted macOS ASan/UBSan took 158.2 s for render graph configuration shard 0
@@ -1376,8 +1377,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # Hosted Windows MSVC ASan ran render graph configuration shard 0 for 278.6 s
         # (batch 45442382423), then exceeded 300 s (batch 45488434151); shard 1 took
         # 198.6 s and 223.5 s. A third shard needs main's Windows workflow to stop
-        # listing shard names, so match the 600 s editor shards until then.
+        # listing shard names, so allow 600 s until then.
         set(graph_configuration_timeout 600)
+        # Hosted Windows MSVC ASan ran editor shard 2 for 511.9 s and 584.3 s (batches 47590499428 and 47478164690),
+        # then exceeded 600 s while its last cases passed (the #3000 evidence, run 47725952394). Main's Windows
+        # workflow lists the four shard names, so a fifth shard waits for its promotion; give the shards 900 s here.
+        set(editor_shard_timeout 900)
     endif()
     add_executable(ludus_editor_texture_benchmark EXCLUDE_FROM_ALL
         tests/texture_display_benchmark.cpp src/texture_inspection.cpp)
@@ -2008,7 +2013,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]")
     endif()
     ludus_add_software_vulkan_thread_stack(ludus_editor_tests)
-    ludus_add_editor_test_shards(ludus_editor_tests 4 600 "unit;editor" "${editor_shard_filter}")
+    ludus_add_editor_test_shards(ludus_editor_tests 4 "${editor_shard_timeout}" "unit;editor" "${editor_shard_filter}")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         # Give each cold GPU capture its own deadline, independent of the editor shard's other tests.
         get_target_property(editor_reference_case_timeout Ludus::GraphicsRenderer LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS)
