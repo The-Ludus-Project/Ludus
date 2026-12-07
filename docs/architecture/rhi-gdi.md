@@ -815,6 +815,10 @@ surface image when it opens and records one submission. Moving acquisition after
 offscreen work waits on the acquisition-wait measurement in
 [#2978](https://github.com/The-Ludus-Project/Ludus/issues/2978). Tearing and
 mailbox modes stay unsupported until an app selects them through a presentation policy.
+Present only from the platform's present layout or state. The RHI does not yet
+report when a frame reached the display or the refresh interval;
+[#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) adds that
+feedback without a CPU-timestamp fallback.
 The [presentation review](rhi-gdi-gems-review.md#presentation-queue-depth-and-surface-acquisition)
 records the sources and triggers.
 
