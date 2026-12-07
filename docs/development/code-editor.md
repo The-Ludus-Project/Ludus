@@ -628,6 +628,63 @@ edits on the canvas or in the inspector do not start a build by themselves; a
 draft build includes them. With Live Preview off, only **Build & Preview** and
 **Save** build.
 
+### Live Preview timing
+
+The hidden `ludus_editor_tests` case `[.live-preview-timing]` records how long
+an unsaved shader edit takes to reach the screen. It needs native macOS/Metal
+presentation and the pinned shader tools. It opens the engine default renderer
+in a project, customizes it, and draws a fixed one-triangle World. Then it
+replaces one line of `main_shaders/color.slang`, the emission, switching it
+between green and blue. Each edit stays unsaved and is followed by a pause. The
+edits go through the Renderer source view. Run it with the Cocoa platform
+plugin (do not set `QT_QPA_PLATFORM=offscreen`). Keep the display awake and
+the test window uncovered, because macOS does not draw a covered window:
+
+```bash
+LUDUS_LUSLC=out/build/macos-clang-debug/tools/luslc/luslc caffeinate -u -d -t 1800 out/build/macos-clang-debug/apps/editor/ludus_editor_tests "[.live-preview-timing]"
+```
+
+Each edit prints a row
+`EDLIVEPREVIEW,<path>,<sample>,<idle_ns>,<build_ns>,<publish_ns>,<present_ns>,<total_ns>`.
+The phases follow one another and add up to the total:
+
+- `idle`: from the edit to the start of the build job. For `draft` it is the
+  500 ms pause plus the time to capture the draft. For `saved` it is Save and
+  **Build & Preview**.
+- `build`: the render-graph build job, which cooks the whole package.
+- `publish`: from the end of the job until the preview publishes the new
+  generation.
+- `present`: until the viewport first hands Qt Quick a frame of that
+  generation. This is the `ImagePresented` point, before Qt draws and the
+  display scans out.
+
+Rows tagged `warmup` precede the measured edits. A grab of the window then
+checks the expected color's pixels. The case also checks four things:
+
+- An unsaved syntax error on the edited line produces a draft diagnostic at
+  that line, and the last image stays presented.
+- The saved shader and the last runtime package (`GetRuntimePackagePath`)
+  stay byte-identical while the draft fails, and the repair clears the
+  problem.
+- With Live Preview off, the same unsaved edit starts no build.
+- The same edits through Save and **Build & Preview** produce the `saved`
+  rows.
+
+Recorded on an Apple M5 under macOS 26.6 with the `macos-clang-debug` editor,
+2026-12-07: two runs of 8 measured edits per path, while other work kept the
+machine busy (load average about 4 to 5). Medians in milliseconds, with the
+range in brackets:
+
+| Path | Idle | Build | Publish | Present | Edit to first correct frame |
+| --- | --- | --- | --- | --- | --- |
+| Live Preview draft | 509 [493–546] | 673 [637–772] | 80 [75–83] | 3 [3–15] | 1282 [1226–1401] |
+| Save, then Build & Preview | 16 [16–30] | 695 [626–789] | 80 [77–102] | 4 [2–14] | 807 [724–911] |
+
+The two paths build in the same time; Live Preview adds the 500 ms idle delay.
+The first two builds after customizing the default take 1.6 to 1.8 s each.
+The build cooks the whole package, not only the edited program (see the
+[M7 batch 3 decision-log entry](../architecture/code-editor-decision-log.md#m7-batch-3-live-preview-of-idle-shader-drafts-ce15-2026-12-05)).
+
 ## Crash recovery
 
 Unsaved code buffers are journaled for crash recovery. The journal lives in this

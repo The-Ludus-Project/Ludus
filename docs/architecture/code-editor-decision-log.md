@@ -1789,3 +1789,35 @@ work unchanged once the LUSL files count as the program's sources.
   to the `.luslh` line in Metal.
 
 Not in this batch: DXIL and GLSL, as in batch 11.
+
+### M7: the Live Preview timing run (CE15, 2026-12-07)
+
+The M7 gate asks for a recorded run that tweaks a shader with Live Preview.
+Batch 3 tested scheduling, failure and repair offscreen with a fake build tool
+and left the edit-to-first-correct-frame measurement for native Metal.
+
+- **One hidden case, on the editor's own paths.** `[.live-preview-timing]`
+  (render_graph_preview_tests.cpp) uses the same setup as the World viewport
+  shader-reload test. It uses the real `RendererWorkspace`, the pinned Slang,
+  this checkout's tooling and the shared-device `PreviewViewport`. It edits
+  the emission line in the Renderer source view. Nothing in the editor changes
+  for the measurement.
+- **Phases from existing signals.** The start and end of the build job
+  (`IsJobActive`), the preview's `GetPresentedGeneration`, and the
+  viewport's `ImagePresented`, read with the generation it shows, split each
+  edit into idle, build, publish and present. Pixels are checked afterwards
+  with a window grab, so the grab's cost is not in the timings.
+- **Edits never restore saved bytes.** Live Preview does not rebuild a draft
+  identical to an already built save. So the timed green is spelled
+  `float3(0.0, 1.0, 0.0)` rather than as saved.
+- **Report-only, not in CI.** The case needs a window the user can see, so it
+  is hidden and run by hand, like the other `[.render-native]` measurements;
+  it adds no CI job.
+
+Recorded on an Apple M5 with the debug editor under load: a median of 1282 ms
+from an unsaved edit to the first correct frame. That is 509 ms idle, 673 ms
+build, 80 ms publish and 3 ms present. Save then **Build & Preview** took a
+median of 807 ms. The build cooks the whole deferred default package, so it is
+the cost to reduce next. Per-program builds remain out of scope, as in batch 3.
+The full table is in the
+[developer guide](../development/code-editor.md#live-preview-timing).
