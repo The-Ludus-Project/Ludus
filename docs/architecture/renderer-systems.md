@@ -394,7 +394,13 @@ selects the nearest attainable discrete coverage using a monotone alpha scale;
 the manifest reports coverage error, which need not be zero. Thanks to Khronos's
 [KTX 2.0 §3.10.2, Use of Transfer Functions](https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html#_use_of_transfer_functions)
 for the decode/filter/encode rule. This raw profile includes no image codec,
-compressed formats or runtime mip generation.
+compressed formats or runtime mip generation. Render-graph scene resources build
+imported material textures' chains at upload with the same colour rule: `Rgba8Srgb`
+RGB is filtered as associated colour, and a footprint without coverage keeps its
+plain mean so an authored fill under zero alpha survives; `Rgba8Unorm` data
+averages channels independently. Damian Trebilco's
+[*Pre-Multiplied Alpha*](https://github.com/dtrebilco/PreMulAlpha) README prompted
+checking this upload path for the transparent-edge bleed it describes.
 
 RHI requires every declared sampled level to be initialized; offsets/pitches and
 aggregate upload extent are validated before native work. Sampled views expose the
