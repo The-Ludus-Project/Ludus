@@ -275,7 +275,8 @@ beats against FIFO's vblank quantization on a fixed-refresh display: a 50 Hz cap
 on a 60 Hz display shows alternating one- and two-refresh frames. A
 variable-refresh display may follow the cap instead. Matching caps to a display and frame
 timing feedback (presentation timestamps, queue-depth control) remain RHI work;
-see HR-01 below.
+see HR-01 below. Presented times and the refresh interval are tracked in
+[#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016).
 
 ## Runtime timing telemetry
 
