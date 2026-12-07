@@ -57,7 +57,7 @@ if(EMSCRIPTEN)
 endif()
 
 # U1 text qualification: labels on Ui elements drawn through UiText inside UiRender's scissored runs.
-add_executable(ludus_sdk_ui_text_consumer ../ui_text.cpp ../ui_filter_footprint.cpp)
+add_executable(ludus_sdk_ui_text_consumer ../ui_text.cpp ../ui_filter_footprint.cpp ../ui_phase_sweep.cpp)
 target_link_libraries(ludus_sdk_ui_text_consumer PRIVATE Ludus::UiText Ludus::FoundationTime)
 target_compile_options(ludus_sdk_ui_text_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 ludus_compile_renderer_shaders(TARGET ludus_sdk_ui_text_consumer SHADERS renderer_overlay)

@@ -176,7 +176,9 @@ Scope: the [UiText contract](ui.md#u1-text-adapter) for issue #1219: labels on
 Ui elements, shaping fixtures, atlas exhaustion, device loss and batching and
 overdraw counters. The native fixture also checks display-scale raster sizing.
 A one-texel filter control checks, on the three required backends, that glyph
-quads keep the whole bilinear footprint at fractional positions.
+quads keep the whole bilinear footprint at fractional positions. Horizontal-origin
+and baseline-phase sweeps check that a run keeps its ink and moves with its
+origin at fractional physical positions.
 
 The fixture document has a gray panel at logical (4, 4), 40 x 20, that clips its
 children, so its right clip edge is 44. Its child button (red, 24 x 10 at
@@ -372,6 +374,98 @@ batch (2026-12-07 UTC).
 
 ### Shaped fractional origins and baseline phase
 
+The installed-SDK UiText fixture (`tests/sdk_consumer/ui_phase_sweep.cpp`) draws a
+six-glyph run, a capital stem, two narrow stems, flat-bottomed `E` and rounded
+`O` and `o`, ten times in one frame. Each copy moves the run's whole pen origin
+from 0 through 0.9 physical pixels in 0.1-pixel steps on one axis: to the right
+for the horizontal-origin sweep, down for the baseline-phase sweep. Glyph
+quads, advances and raster size stay fixed; only the label's logical origin
+changes, and UiText maps it with the surface scale without snapping. Each copy is
+one label on one transparent element, in its own 48 x 22 physical-pixel cell of a
+96 x 112 target. Each sweep runs at 8 physical pixels at scale 1, the
+integer-scale control, and at 12 physical pixels at scale 1.5.
+
+The run comes from two sources:
+
+- **Fixture outlines**, on every backend: `IllEOo`-shaped boxes and elliptical
+  rings in em units, rasterized for the atlas with 16 x 16 supersampling at
+  26.6 pen positions. The reference samples the same analytic shapes on a 20 x 20
+  lattice per pixel.
+- **Noto Sans `IllEOo`**, native only: shaped and rasterized through
+  `LabelCache` with the shipped hinting. The reference is the same glyphs
+  rasterized by the Text module at 240 pixels, 30 and 20 samples per pixel at the
+  two sizes, placed at the shaped pen positions rounded to reference pixels
+  (at most 1/60 pixel).
+
+Both references use a sample lattice fixed to the run, so every phase reuses the
+same outline samples and the reference moves by exactly the phase. Every pixel is
+first checked against the CPU composite with the same two-byte tolerance as the
+other cases. Each glyph's coverage is then separated from the readback by
+removing its neighbours' modelled transmittance where their footprints overlap,
+and measured over its footprint. A glyph's position is its coverage centroid on
+the horizontal axis and, for baseline sweeps, the height of its lowest eighth of
+ink, as in the [exploratory captures](#exploratory-captures).
+
+| Measure | Definition | Gate |
+| --- | --- | --- |
+| Ink range | Largest change across phases of the run's separated ink | At most half an RGBA8 step on every inked pixel of a cell |
+| Composite ink range | The same for the readback's summed alpha | Recorded |
+| Movement error | Largest difference between the phase and a glyph's centroid move on the sweep axis | 0.05 px |
+| Lower-contour error | Baseline sweeps: the same for each glyph's lower contour | Recorded |
+| Drift | Largest change from phase 0 of adjacent glyph spacing (horizontal) or of `O` and `o` lower contours relative to `E` (baseline) | Recorded |
+| Static offset | Largest phase-0 difference between a drawn glyph's position and its outline's | Recorded |
+
+Bilinear filtering over a glyph's whole footprint conserves its ink, and its
+centroid moves exactly with its origin, so only target encoding remains for the
+gated measures. The composite range also includes the overlay blend of
+overlapping footprints, whose overlap changes with phase. Drift, lower contours
+and the static offset measure the filter's blur and the font's hinting; they
+inform the 8-pixel raster decision.
+
+#### Recorded sweep results
+
+All 16 native cases passed on Metal (`Backend::Metal`) on an Apple silicon Mac,
+with the installed Development SDK built from the gutter-geometry head
+`140b0d3c6` and the fixture from this change (2026-12-07). Each sweep had 60 glyph
+quads in one run with no culled glyphs and zero pixel mismatches.
+
+| Run | Size | Axis | Inked pixels per cell | Ink range (composite) | Movement error (px) | Lower-contour error (px) | Drift (px) | Static offset (px) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Fixture | 8 px | Horizontal | 144 | 0.094 (0.376) | 0.009 | - | 0.012 | 0.063 |
+| Fixture | 8 px | Baseline | 163 | 0.052 (0.047) | 0.005 | 0.112 | 0.088 | 0.058 |
+| Fixture | 12 px | Horizontal | 269 | 0.157 (0.153) | 0.006 | - | 0.007 | 0.037 |
+| Fixture | 12 px | Baseline | 299 | 0.068 (0.051) | 0.005 | 0.060 | 0.071 | 0.043 |
+| Noto Sans | 8 px | Horizontal | 147 | 0.082 (0.286) | 0.010 | - | 0.016 | 0.077 |
+| Noto Sans | 8 px | Baseline | 163 | 0.044 (0.067) | 0.008 | 0.080 | 0.070 | 0.218 |
+| Noto Sans | 12 px | Horizontal | 244 | 0.115 (0.133) | 0.004 | - | 0.006 | 0.038 |
+| Noto Sans | 12 px | Baseline | 278 | 0.043 (0.043) | 0.004 | 0.071 | 0.084 | 0.119 |
+
+Ink ranges are full-coverage pixel equivalents. The ink gates were 0.28 to 0.59
+for these cells. The run's ink differed from its outline's by 0.70 to 1.16 pixel
+equivalents for the fixture, whose atlas bitmaps sample the outlines on a
+different lattice, and by 5.95 to 7.23 for Noto Sans, whose 8 and 12 pixel
+bitmaps are hinted at those sizes; neither is gated. The
+largest Noto Sans static offset, 0.218 px, is the hinted 8-pixel baseline sweep.
+
+The browser build runs the four fixture sweeps on WebGPU and WebGL 2 and gates
+them in Wasm; the harness records their metrics in `report.json`. Batch Vulkan,
+WebGPU and WebGL 2 results are pending.
+
+At 8 px the horizontal composite ink range exceeds the separated range because
+neighbouring glyphs' footprints overlap and the overlay blend composites them:
+separated per glyph, the same frames conserve ink within 0.1 pixel equivalents. A first fixture version measured positions in fixed
+windows around each glyph, as the exploratory captures did, and found about
+0.8 px of movement error. Separating each glyph's footprint and comparing its
+move with the exact phase reduced it to the values above. The exploratory stem spacing errors below therefore include
+neighbouring glyphs' filter tails.
+
+A mutation check shows the gate can fail: rounding each label's physical origin
+to a whole pixel, as a snapping adapter would, failed the first sweep with a
+movement error of 0.5 px and zero pixel mismatches against the equally snapped
+composite.
+
+#### Exploratory captures
+
 An exploratory installed-SDK capture drew Noto Sans `IllEOo` at 8 and 12
 physical pixels, corresponding to a logical size of 8 px at 1× and 1.5×.
 The installed native Text module supplied the shaped glyph IDs, 26.6 pen
@@ -412,9 +506,9 @@ occupied 393. Gutter extension reused those same cells and uploads.
 A separate CPU control re-rasterized the hinted grayscale outline at each
 vertical phase. Its maximum differential drift was 0.144 px at 8 px and
 0.102 px at 12 px. The captured GPU geometry variant and this CPU control
-are experimental. They led UiText to adopt the one-texel gutter geometry; the
-horizontal-origin and baseline-phase sweeps still have to be repeated on the
-adapter as shipped before they establish parity.
+are experimental. They led UiText to adopt the one-texel gutter geometry. The
+[fixture sweeps](#recorded-sweep-results) repeat both measurements on the
+adapter as shipped.
 
 The horizontal coverage procedure follows the subpixel sampling questions
 studied by [John E. Warnock](https://doi.org/10.1145/800250.807508). The phase
