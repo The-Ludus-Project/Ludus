@@ -301,6 +301,96 @@ remains unresolved when the required endpoints are unavailable. Supply the
 trace hashes and saved comparison with a review so a second contributor can
 verify it without the producer's build directory.
 
+## Find hot code with a sampling profiler
+
+A Perfetto trace shows which scope and which frame are slow. It cannot show
+which line or instruction inside an uninstrumented call costs the time. Answer
+that second question with the platform's sampling profiler. Run it on the same
+Profile build and scenario command, then confirm the fix in the scenario's
+millisecond medians.
+
+1. **Pick the scope from the trace.** Open the scenario's trace and find the
+   scope whose median, p95 or maximum moved. Sampling then shows which calls
+   inside that scope take the time. A sampler averages over the run, so it
+   cannot show a single slow frame; the trace remains the tool for spikes.
+2. **Run the scenario command under the sampler.** Each scenario's
+   `executable` and `arguments` in the manifest form the command. The
+   executable path is relative to `out/build/<preset>/`. Record a separate run:
+   sampling slows the program, so its timings are not scenario measurements.
+3. **Read callers, then lines.** Check which callers reach the hot function
+   before you change it. In the source or disassembly view, the most-sampled
+   instruction is often just after the slow one: out-of-order execution and
+   sample skid move samples. A load from memory that missed the cache often
+   shows up as cost on the instruction that uses its result.
+4. **Test a memory hypothesis with counters.** When the hot instructions are
+   loads from scattered objects, count cache misses before changing data
+   layout. Compare the counts before and after the change.
+5. **Confirm in milliseconds.** Rerun `./scripts/profile-engine` with
+   `--baseline` and the original report. Accept the change only when the
+   **notable** rule in [Output](#output) reports it. A smaller shift may be
+   noise.
+
+On macOS, record with Instruments' Time Profiler from the command line, then
+open the trace in Instruments:
+
+```bash
+xcrun xctrace record --template 'Time Profiler' --output out/sampling/containers.trace \
+  --launch -- out/build/macos-clang-profile/tools/container-bench/ludus_container_bench
+```
+
+```bash
+open out/sampling/containers.trace
+```
+
+Add `--trace-output` paths only to scenarios that declare `trace`, as the
+runner does. To sample the Profile editor, start it with
+`./scripts/editor --preset macos-clang-profile` and pass `--attach <pid>`
+instead of `--launch`. Apple Silicon keeps frame pointers, so call stacks need
+no extra build options. For counters, record the same command with
+`--template 'CPU Counters'`. Its default **CPU Bottlenecks** mode divides
+cycles into useful work and delivery, processing and discarded bottlenecks.
+To sample L1 data-cache misses, switch the template's mode in Instruments and
+save it as your own template.
+
+On Linux, record with `perf` and read the result in `perf report` or Hotspot.
+Clang omits frame pointers in optimized x86-64 builds, including the Profile
+preset, so walk stacks with DWARF unwind information:
+
+```bash
+perf record --call-graph dwarf -o out/sampling/world-headless.data -- \
+  out/build/linux-clang-profile/apps/world_demo/ludus_world_demo --headless --frames 2000
+```
+
+```bash
+perf report -i out/sampling/world-headless.data
+```
+
+For counters, repeat the command under `perf stat`, which reports the spread
+across its runs:
+
+```bash
+perf stat -r 5 -e cycles,instructions,cache-references,cache-misses,branch-misses -- \
+  out/build/linux-clang-profile/apps/world_demo/ludus_world_demo --headless --frames 2000
+```
+
+`perf` may need the machine owner to lower `kernel.perf_event_paranoid`. Shared
+hosted runners and most virtual machines expose no hardware counters, so record
+counters on a physical machine or a [device lane](#controlled-device-lane).
+DWARF unwinding copies part of each sample's stack and makes large files; keep
+recordings short. Whether the Linux Profile preset should keep frame pointers
+instead is tracked in
+[#3019](https://github.com/The-Ludus-Project/Ludus/issues/3019).
+
+Thanks to Tony Albrecht,
+[*Profiling: Measurement and Analysis*](https://www.riotgames.com/en/news/profiling-measurement-and-analysis),
+Riot Games Technology blog, 6 February 2018 ("Measuring the Units" and
+"Profiling the Code"). This workflow adopts its pairing of an instrumented
+trace with a sampling profiler, its caution about sample attribution on
+out-of-order CPUs, and its step of testing a cache-miss hypothesis with
+counters before changing data layout. Its millisecond and frame-variation
+advice is already the policy in [Output](#output) and
+[Toward a timing gate](#toward-a-timing-gate).
+
 ## Check a GPU budget on target hardware
 
 Choose a minimum supported device, a renderer profile, an internal render

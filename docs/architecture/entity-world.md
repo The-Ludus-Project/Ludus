@@ -145,6 +145,14 @@ A `Transform2` initially stores world position, rotation, and scale. There is no
 mandatory parent relationship. Previous transforms needed for rendering are
 presentation history, not another authoritative movement state. Adding local
 transforms later requires cycle validation and an explicit propagation phase.
+Design that phase as an ordered pass over dense transform storage. Avoid
+per-write setters that walk parent chains to mark dirty flags. Tony Albrecht's
+[*Profiling: Measurement and Analysis*](https://www.riotgames.com/en/news/profiling-measurement-and-analysis)
+(Riot Games, 2018, "Profiling the Code") profiles that pattern. Its scene
+tree stalls on cache misses: each write reads a dirty flag that is not in
+cache, and the nodes are scattered heap objects. Compare the propagation phase
+against a baseline with the
+[sampling recipe](../development/runtime-profiling.md#find-hot-code-with-a-sampling-profiler).
 
 ## Value writes and structural writes
 
