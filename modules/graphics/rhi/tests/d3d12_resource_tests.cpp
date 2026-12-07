@@ -200,14 +200,72 @@ TEST_CASE("D3a binding snapshots retain native buffers and descriptors within co
     CHECK(rhi::CreateBindingSet(owner.Device, layout, {&resource, 1}, rejected) == rhi::RasterStatus::CapacityExceeded);
     REQUIRE(rhi::Destroy(owner.Device, buffer) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::Destroy(owner.Device, layout) == rhi::RasterStatus::Ready);
+    // One owner-wide resource heap and one sampler heap serve every set and outlive them.
+    constexpr uint64 OWNER_HEAPS = 2;
     rhi::internal::DescriptorArenaUsage usage;
     REQUIRE(rhi::backend::GetDescriptorArenaUsage(usage) == true);
     CHECK(usage.ReservedDescriptors == 1);
-    CHECK(usage.Pools == 1);
+    CHECK(usage.Pools == OWNER_HEAPS);
     REQUIRE(rhi::Destroy(owner.Device, set) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::backend::GetDescriptorArenaUsage(usage) == true);
     CHECK(usage.ReservedDescriptors == 0);
-    CHECK(usage.Pools == 0);
+    CHECK(usage.Pools == OWNER_HEAPS);
+    // The retired descriptor returns to the shared heap and serves the next snapshot.
+    REQUIRE(rhi::CreateBindingSet(owner.Device, layout, {&resource, 1}, set) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(owner.Device, set) == rhi::RasterStatus::Ready);
+}
+
+TEST_CASE("D3D12 binding sets share owner-wide heaps and one descriptor per sampler", "[rhi][windows][d3a]")
+{
+    // More sampler bindings than one shader-visible sampler heap can hold: each set
+    // references its sampler record's descriptor instead of copying it.
+    constexpr uint32 SET_COUNT = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE + 1;
+    rhi::StorageLimits limits;
+    limits.ResourcesPerKind = SET_COUNT;
+    limits.BindingDescriptors = SET_COUNT;
+    ResourceDevice owner(limits);
+    rhi::SamplerHandle sampler;
+    REQUIRE(rhi::CreateSampler(owner.Device, {}, sampler) == rhi::RasterStatus::Ready);
+    const rhi::RasterBinding binding
+    {
+        .Binding = 0,
+        .Kind = rhi::RasterBindingKind::Sampler,
+    };
+    rhi::BindingLayoutHandle layout;
+    REQUIRE(rhi::CreateBindingLayout(owner.Device, {&binding, 1}, layout) == rhi::RasterStatus::Ready);
+    const rhi::RasterBindingResource resource{ .Binding = 0, .Sampler = sampler };
+    Array<rhi::BindingSetHandle> sets;
+    REQUIRE(sets.TryResize(SET_COUNT) == true);
+    for (rhi::BindingSetHandle& set : sets)
+    {
+        REQUIRE(rhi::CreateBindingSet(owner.Device, layout, {&resource, 1}, set) == rhi::RasterStatus::Ready);
+    }
+    constexpr uint64 OWNER_HEAPS = 2;
+    rhi::internal::DescriptorArenaUsage usage;
+    REQUIRE(rhi::backend::GetDescriptorArenaUsage(usage) == true);
+    CHECK(usage.Pools == OWNER_HEAPS);
+    CHECK(usage.ReservedDescriptors == SET_COUNT);
+    for (rhi::BindingSetHandle& set : sets)
+    {
+        REQUIRE(rhi::Destroy(owner.Device, set) == rhi::RasterStatus::Ready);
+    }
+    REQUIRE(rhi::Destroy(owner.Device, layout) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(owner.Device, sampler) == rhi::RasterStatus::Ready);
+
+    // Live sampler records are bounded by the shader-visible sampler heap.
+    Array<rhi::SamplerHandle> samplers;
+    REQUIRE(samplers.TryResize(D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE) == true);
+    for (rhi::SamplerHandle& created : samplers)
+    {
+        REQUIRE(rhi::CreateSampler(owner.Device, {}, created) == rhi::RasterStatus::Ready);
+    }
+    rhi::SamplerHandle rejected;
+    CHECK(rhi::CreateSampler(owner.Device, {}, rejected) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(rhi::GetStatus(owner.Device, rejected) == rhi::RasterStatus::InvalidHandle);
+    for (rhi::SamplerHandle& created : samplers)
+    {
+        REQUIRE(rhi::Destroy(owner.Device, created) == rhi::RasterStatus::Ready);
+    }
 }
 
 TEST_CASE("D3a resource exhaustion preserves outputs and permits reuse", "[rhi][windows][d3a]")

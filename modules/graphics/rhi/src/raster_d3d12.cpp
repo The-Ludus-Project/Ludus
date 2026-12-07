@@ -87,15 +87,19 @@ struct Layout final
 {
     ComOwner<ID3D12RootSignature> Signature;
 };
+/// Marks a set entry that holds no descriptor of the device resource heap.
+constexpr uint32 NO_DESCRIPTOR = ~uint32{0};
 struct Set final
 {
-    ComOwner<ID3D12DescriptorHeap> Resources;
-    ComOwner<ID3D12DescriptorHeap> Samplers;
     uint32 ResourceCount = 0;
     uint32 SamplerCount = 0;
     RasterLayout Description;
     /// Buffer slot per storage entry; raster draws transition these for shader reads.
     StaticArray<usize, RASTER_BINDINGS> BufferSlots{};
+    /// Per entry: the index in the device resource heap, or the sampler record slot, which
+    /// is also its index in the device sampler heap. Resource entries not yet allocated hold
+    /// NO_DESCRIPTOR.
+    StaticArray<uint32, RASTER_BINDINGS> Descriptors{};
 };
 struct Submission final
 {
@@ -115,6 +119,16 @@ struct RasterD3D12State final
     StorageArray<Submission> Submissions;
     uint64 CompletedOrdinal = 0;
     usize ReservedSubmission = RASTER_INVALID;
+    /// Shader-visible CBV/SRV/UAV heap shared by every binding set of this owner, sized by
+    /// StorageLimits::BindingDescriptors. Draws and dispatches never switch heaps.
+    ComOwner<ID3D12DescriptorHeap> ResourceHeap;
+    /// Shader-visible sampler heap holding one descriptor per sampler record, indexed by slot.
+    ComOwner<ID3D12DescriptorHeap> SamplerHeap;
+    /// Unallocated ResourceHeap indices; the first FreeResourceCount entries form a stack.
+    StorageArray<uint32> FreeResources;
+    usize FreeResourceCount = 0;
+    uint32 SamplerCapacity = 0;
+    bool HasDescriptorHeaps = false;
 };
 /// One record per device owner slot (R14c); see internal/owner.h.
 foundation::StaticArray<RasterD3D12State, MAX_DEVICE_OWNERS> gRasterD3D12States{};
@@ -290,6 +304,73 @@ GetDescriptor(ID3D12DescriptorHeap* heap, D3D12_DESCRIPTOR_HEAP_TYPE type, uint3
     result.ptr += usize{index} * GetDeviceOrNull()->GetDescriptorHandleIncrementSize(type);
     return result;
 }
+// Thanks to Fabian Giesen, X thread replying to Alan Wolfe, 10 February 2018
+// (https://x.com/rygorous/status/962473993109258240): set descriptors up ahead of time
+// in descriptor tables rather than rebinding per batch. Thanks to Microsoft, "Descriptor
+// Heaps Overview", Switching heaps: changing heaps can stall the GPU on some hardware.
+// https://learn.microsoft.com/windows/win32/direct3d12/descriptor-heaps-overview#switching-heaps
+// Each immutable set writes its descriptors once into one owner-wide heap, so binding a
+// set selects tables but never changes heaps. Sampler records own one descriptor each, so
+// sets share them within D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE. Grouping a set's
+// descriptors into one table and per-draw root parameters remain follow-up work.
+[[nodiscard]] RasterStatus EnsureDescriptorHeaps() noexcept
+{
+    RasterD3D12State& state = GetRasterD3D12();
+    if (state.HasDescriptorHeaps == true)
+    {
+        return RasterStatus::Ready;
+    }
+    constexpr uint32 MAX_RESOURCES = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
+    constexpr uint32 MAX_SAMPLERS = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
+    const StorageLimits& limits = CurrentStorageLimits();
+    const uint32 resourceCapacity =
+        limits.BindingDescriptors < MAX_RESOURCES ? limits.BindingDescriptors : MAX_RESOURCES;
+    const uint32 samplerCapacity = limits.ResourcesPerKind < MAX_SAMPLERS ? limits.ResourcesPerKind : MAX_SAMPLERS;
+    StorageArray<uint32> freeResources;
+    if (freeResources.TryResize(resourceCapacity) == false)
+    {
+        return StorageFailure();
+    }
+    ComOwner<ID3D12DescriptorHeap> resources;
+    RasterStatus status = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, resourceCapacity, resources);
+    if (status != RasterStatus::Ready)
+    {
+        return status;
+    }
+    ComOwner<ID3D12DescriptorHeap> samplers;
+    status = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, samplerCapacity, samplers);
+    if (status != RasterStatus::Ready)
+    {
+        return status;
+    }
+    // Pop low indices first so a small working set stays at the start of the heap.
+    for (uint32 index = 0; index < resourceCapacity; ++index)
+    {
+        freeResources[index] = resourceCapacity - 1 - index;
+    }
+    state.ResourceHeap = Move(resources);
+    state.SamplerHeap = Move(samplers);
+    state.FreeResources = Move(freeResources);
+    state.FreeResourceCount = resourceCapacity;
+    state.SamplerCapacity = samplerCapacity;
+    state.HasDescriptorHeaps = true;
+    return RasterStatus::Ready;
+}
+void ReleaseSetDescriptors(Set& inoutSet) noexcept
+{
+    RasterD3D12State& state = GetRasterD3D12();
+    for (usize entry = 0; entry < inoutSet.Description.Count; ++entry)
+    {
+        if (inoutSet.Description.Entries[entry].Kind == RasterBindingKind::Sampler ||
+            inoutSet.Descriptors[entry] == NO_DESCRIPTOR)
+        {
+            continue;
+        }
+        LUDUS_ASSERT(state.FreeResourceCount < state.FreeResources.GetSize());
+        state.FreeResources[state.FreeResourceCount++] = inoutSet.Descriptors[entry];
+        inoutSet.Descriptors[entry] = NO_DESCRIPTOR;
+    }
+}
 void TransitionWholeResource(ID3D12Resource* resource,
                              D3D12_RESOURCE_STATES& inoutState,
                              D3D12_RESOURCE_STATES next) noexcept
@@ -409,9 +490,10 @@ FormatCapabilities FormatLimits(RasterFormat format) noexcept
 bool GetDescriptorArenaUsage(DescriptorArenaUsage& outUsage) noexcept
 {
     outUsage = {};
+    outUsage.Pools = (GetRasterD3D12().ResourceHeap.Get() != nullptr ? 1U : 0U) +
+                     (GetRasterD3D12().SamplerHeap.Get() != nullptr ? 1U : 0U);
     for (Set& set : GetRasterD3D12().Sets)
     {
-        outUsage.Pools += (set.Resources.Get() != nullptr ? 1U : 0U) + (set.Samplers.Get() != nullptr ? 1U : 0U);
         outUsage.ReservedDescriptors += uint64{set.ResourceCount} + set.SamplerCount;
     }
     return true;
@@ -789,6 +871,21 @@ RasterStatus RasterCreateSampler(usize slot, const SamplerDescription& descripti
     native.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
     native.MinLOD = description.MinLod;
     native.MaxLOD = description.MipFilter == RasterMipFilter::None ? 0 : description.MaxLod;
+    const RasterStatus status = EnsureDescriptorHeaps();
+    if (status != RasterStatus::Ready)
+    {
+        return status;
+    }
+    if (slot >= GetRasterD3D12().SamplerCapacity)
+    {
+        return RasterStatus::CapacityExceeded;
+    }
+    // The record retires only after every set that references it, so no accepted work
+    // still reads this descriptor when a later sampler reuses the slot.
+    GetDeviceOrNull()->CreateSampler(&native,
+                                     GetDescriptor(GetRasterD3D12().SamplerHeap.Get(),
+                                                   D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
+                                                   static_cast<uint32>(slot)));
     GetRasterD3D12().Samplers[slot].Description = native;
     return RasterStatus::Ready;
 }
@@ -883,45 +980,59 @@ RasterStatus RasterCreateLayout(usize slot, const RasterLayout& layout, uint32) 
 }
 RasterStatus RasterCreateSet(usize slot, const RasterLayout& layout, const RasterSet& snapshot, uint32) noexcept
 {
+    RasterStatus status = EnsureDescriptorHeaps();
+    if (status != RasterStatus::Ready)
+    {
+        return status;
+    }
+    RasterD3D12State& state = GetRasterD3D12();
     Set candidate;
     candidate.Description = layout;
     for (usize entry = 0; entry < layout.Count; ++entry)
     {
-        if (layout.Entries[entry].Kind == RasterBindingKind::Sampler)
+        const RasterBinding& binding = layout.Entries[entry];
+        candidate.Descriptors[entry] = NO_DESCRIPTOR;
+        if (binding.Kind == RasterBindingKind::Sampler)
         {
+            if (snapshot.Slots[entry] >= state.SamplerCapacity)
+            {
+                return RasterStatus::CapacityExceeded;
+            }
+            candidate.Descriptors[entry] = static_cast<uint32>(snapshot.Slots[entry]);
             ++candidate.SamplerCount;
+            continue;
         }
-        else
+        if ((binding.Kind == RasterBindingKind::StorageRead || binding.Kind == RasterBindingKind::StorageReadWrite) &&
+            (snapshot.Offsets[entry] % binding.MinSize != 0 || snapshot.Sizes[entry] % binding.MinSize != 0))
         {
-            ++candidate.ResourceCount;
+            return RasterStatus::InvalidDescription;
+        }
+        ++candidate.ResourceCount;
+    }
+    // The facade admits BindingDescriptors across live snapshots; the heap may be smaller
+    // only when that limit exceeds the shader-visible heap maximum.
+    if (candidate.ResourceCount > state.FreeResourceCount)
+    {
+        return RasterStatus::CapacityExceeded;
+    }
+    for (usize entry = 0; entry < layout.Count; ++entry)
+    {
+        if (layout.Entries[entry].Kind != RasterBindingKind::Sampler)
+        {
+            candidate.Descriptors[entry] = state.FreeResources[--state.FreeResourceCount];
         }
     }
-    RasterStatus status =
-        CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, candidate.ResourceCount, candidate.Resources);
-    if (status != RasterStatus::Ready)
-    {
-        return status;
-    }
-    status = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, candidate.SamplerCount, candidate.Samplers);
-    if (status != RasterStatus::Ready)
-    {
-        return status;
-    }
-    uint32 resourceIndex = 0;
-    uint32 samplerIndex = 0;
     for (usize entry = 0; entry < layout.Count; ++entry)
     {
         const RasterBinding& binding = layout.Entries[entry];
         const usize resourceSlot = snapshot.Slots[entry];
         if (binding.Kind == RasterBindingKind::Sampler)
         {
-            GetDeviceOrNull()->CreateSampler(
-                &GetRasterD3D12().Samplers[resourceSlot].Description,
-                GetDescriptor(candidate.Samplers.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, samplerIndex++));
             continue;
         }
-        const D3D12_CPU_DESCRIPTOR_HANDLE descriptor =
-            GetDescriptor(candidate.Resources.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, resourceIndex++);
+        const D3D12_CPU_DESCRIPTOR_HANDLE descriptor = GetDescriptor(state.ResourceHeap.Get(),
+                                                                     D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                                                                     candidate.Descriptors[entry]);
         if (binding.Kind == RasterBindingKind::UniformBuffer)
         {
             const usize size = snapshot.Sizes[entry];
@@ -936,10 +1047,6 @@ RasterStatus RasterCreateSet(usize slot, const RasterLayout& layout, const Raste
             const usize stride = binding.MinSize;
             const usize offset = snapshot.Offsets[entry];
             const usize size = snapshot.Sizes[entry];
-            if (offset % stride != 0 || size % stride != 0)
-            {
-                return RasterStatus::InvalidDescription;
-            }
             ID3D12Resource* resource = GetRasterD3D12().Buffers[resourceSlot].Resource.Get();
             candidate.BufferSlots[entry] = resourceSlot;
             const uint64 firstElement = offset / stride;
@@ -1060,6 +1167,8 @@ void RasterDestroy(RasterKind kind, usize slot) noexcept
             DestroyComputePipeline(slot);
             break;
         case RasterKind::Set:
+            // The facade destroys a set only after its last accepted use completes.
+            ReleaseSetDescriptors(GetRasterD3D12().Sets[slot]);
             GetRasterD3D12().Sets[slot] = {};
             break;
         default:
@@ -1157,6 +1266,13 @@ void RasterShutdown() noexcept
         }
     }
     GetRasterD3D12().Submissions.Clear();
+    // Every set has been destroyed by now; the heaps belong to the device being released.
+    GetRasterD3D12().ResourceHeap.Reset();
+    GetRasterD3D12().SamplerHeap.Reset();
+    GetRasterD3D12().FreeResources.Clear();
+    GetRasterD3D12().FreeResourceCount = 0;
+    GetRasterD3D12().SamplerCapacity = 0;
+    GetRasterD3D12().HasDescriptorHeaps = false;
 }
 void RasterTextureBarrier(usize slot, RasterTextureUse use) noexcept
 {
@@ -1288,32 +1404,32 @@ void BindSet(ID3D12GraphicsCommandList* commands, usize slot, ShaderStage stage)
             }
         }
     }
+    if (set.Description.Count == 0)
+    {
+        return;
+    }
+    // Every set lives in the same two heaps; binding them never switches heaps.
     constexpr usize MAX_BOUND_HEAPS = 2;
+    const RasterD3D12State& state = GetRasterD3D12();
     StaticArray<ID3D12DescriptorHeap*, MAX_BOUND_HEAPS> heaps{};
     uint32 count = 0;
-    if (set.Resources.Get() != nullptr)
+    if (state.ResourceHeap.Get() != nullptr)
     {
-        heaps[count++] = set.Resources.Get();
+        heaps[count++] = state.ResourceHeap.Get();
     }
-    if (set.Samplers.Get() != nullptr)
+    if (state.SamplerHeap.Get() != nullptr)
     {
-        heaps[count++] = set.Samplers.Get();
+        heaps[count++] = state.SamplerHeap.Get();
     }
-    if (count != 0)
-    {
-        commands->SetDescriptorHeaps(count, heaps.GetData());
-    }
-    uint32 resourceIndex = 0;
-    uint32 samplerIndex = 0;
+    commands->SetDescriptorHeaps(count, heaps.GetData());
     for (usize entry = 0; entry < set.Description.Count; ++entry)
     {
         const bool isSampler = set.Description.Entries[entry].Kind == RasterBindingKind::Sampler;
-        ID3D12DescriptorHeap* heap = isSampler == true ? set.Samplers.Get() : set.Resources.Get();
+        ID3D12DescriptorHeap* heap = isSampler == true ? state.SamplerHeap.Get() : state.ResourceHeap.Get();
         const D3D12_DESCRIPTOR_HEAP_TYPE type =
             isSampler == true ? D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER : D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        const uint32 index = isSampler == true ? samplerIndex++ : resourceIndex++;
         D3D12_GPU_DESCRIPTOR_HANDLE handle = heap->GetGPUDescriptorHandleForHeapStart();
-        handle.ptr += uint64{index} * GetDeviceOrNull()->GetDescriptorHandleIncrementSize(type);
+        handle.ptr += uint64{set.Descriptors[entry]} * GetDeviceOrNull()->GetDescriptorHandleIncrementSize(type);
         if (stage == ShaderStage::Compute)
         {
             commands->SetComputeRootDescriptorTable(static_cast<UINT>(entry), handle);
