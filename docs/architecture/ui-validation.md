@@ -103,11 +103,11 @@ clip, the sibling over A, and the sibling below the panel.
 
 ### Recorded results
 
-The rows, counters and hashes below were recorded with tight glyph quads, before
-UiText drew each glyph over its gutter. That change alters glyph pixels near
-bitmap edges, shaded-pixel counts and readback hashes, so these values no longer
-describe the current adapter. Results for the gutter-extended quads are pending
-in the next batch and are recorded separately when available.
+UiRender draws no glyphs, so UiText's gutter-extended glyph quads do not change
+these cases. Batch run
+[47728468857](https://github.com/The-Ludus-Project/Ludus/actions/runs/47728468857),
+which promoted that change, reproduced the three Metal hashes below on its
+hosted Metal and lavapipe Vulkan devices (2026-12-07 UTC).
 
 | Backend | Environment | Cases | Result |
 | --- | --- | --- | --- |
@@ -223,11 +223,46 @@ explicit destruction; it does not inject a driver loss.
 
 ### Recorded results
 
+UiText draws each glyph over its atlas gutter since PR
+[#2975](https://github.com/The-Ludus-Project/Ludus/pull/2975) (merge
+`0fd571bf4`). The native fixture runs eight cases in order: scale 1, 1.5 and 2,
+scale 1 again after the other raster sizes, case 3 (resize), case 4 (atlas
+exhaustion), case 5 (device loss) and the filter footprint control.
+
+| Backend | Environment | Cases | Result |
+| --- | --- | --- | --- |
+| Metal (`Backend::Metal`) | Apple silicon Mac, installed Development SDK built from the PR head `140b0d3c6`, offscreen RGBA8 | All 8 native | 0 pixel mismatches and 0 probe failures in every case (2026-12-06) |
+| Metal (`Backend::Metal`) | Batch run [47728468857](https://github.com/The-Ludus-Project/Ludus/actions/runs/47728468857), hosted macOS 15 arm64 runner (Apple Paravirtual device), promoted candidate `684ac692d` | All 8 native | 0 pixel mismatches and 0 probe failures; counters and hashes equal the local Metal run (2026-12-07 UTC) |
+| Vulkan (`Backend::Vulkan`) | Same batch run, hosted Ubuntu 24.04 runner, lavapipe (llvmpipe, LLVM 20.1.2) | All 8 native | 0 pixel mismatches and 0 probe failures in every case (2026-12-07 UTC) |
+| WebGPU, WebGL 2 | Same batch run, packaged browser tests, Chromium 140.0.7339.186, SwiftShader | 1-3 and the filter control | Both passed every pixel and probe check with byte-identical baseline readbacks; the filter control passed (2026-12-07 UTC) |
+
+Native batching and overdraw counters were identical on Metal and lavapipe
+Vulkan (glyph quads exclude whitespace; shaded pixels count the pixel centres of
+each gutter-extended quad inside its scissor):
+
+| Case | Physical extent | Glyph quads | Culled glyphs | Shaded pixels | Atlas glyphs / texels | Metal FNV-1a 64 | Vulkan (lavapipe) FNV-1a 64 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 (scale 1) | 48 x 32 | 13 | 6 | 1755 | 16 / 790 | 5397492161047192469 | 11931306195001822443 |
+| Scale 1.5 | 72 x 48 | 13 | 6 | 3578 | 32 / 2059 | 10242265886171486771 | 14541593098637884157 |
+| 2 (scale 2) | 96 x 64 | 13 | 6 | 6066 | 48 / 3913 | 2975620214314641229 | 2491626123622287364 |
+| Scale 1 again | 48 x 32 | 13 | 6 | 1755 | 48 / 3913 | 5397492161047192469 | 11931306195001822443 |
+| 3 (resize) | 80 x 60 | 12 | 7 | 5635 | 48 / 3913 | 10256743703924371309 | 3668352113469888270 |
+| 4 (atlas exhaustion) | 80 x 60 | 12 | 7 | 5635 | 49 / 38509 | 10256743703924371309 | 3668352113469888270 |
+| 5 (device loss) | 80 x 60 | 12 | 7 | 5635 | 49 / 38509 | 10256743703924371309 | 3668352113469888270 |
+
+Returning to scale 1 gave the first frame's hash, and cases 4 and 5 equalled
+case 3 byte for byte on both backends. The Metal and Vulkan hashes differ, as they
+did with tight quads; each frame passed the two-byte comparison with its CPU
+composite, which does not establish byte-identical Metal/Vulkan output. Neither
+run used a physical Vulkan device; the physical Intel UHD 620 rows below predate
+the gutter change.
+
+#### Earlier tight-quad results
+
 The rows, counters and hashes below were recorded with tight glyph quads, before
 UiText drew each glyph over its gutter. That change alters glyph pixels near
 bitmap edges, shaded-pixel counts and readback hashes, so these values no longer
-describe the current adapter. Results for the gutter-extended quads are pending
-in the next batch and are recorded separately when available.
+describe the current adapter.
 
 | Backend | Environment | Cases | Result |
 | --- | --- | --- | --- |
@@ -328,7 +363,12 @@ filter footprint.
 UiText and GraphicsText `AppendText` now draw every glyph as the extended quad
 (`text::ExtendIntoGutter`). The fixture therefore submits only the tight cell
 through `AppendUi` and requires the extended column's sums; the tight column
-remains a record of the earlier geometry.
+remains a record of the earlier geometry. On the shipped path the five phases
+summed to 255, 255, 256, 255 and 255 with zero pixel mismatches on Metal
+(locally and in batch run
+[47728468857](https://github.com/The-Ludus-Project/Ludus/actions/runs/47728468857))
+and on lavapipe Vulkan, and the WebGPU and WebGL 2 control passed in the same
+batch (2026-12-07 UTC).
 
 ### Shaped fractional origins and baseline phase
 
