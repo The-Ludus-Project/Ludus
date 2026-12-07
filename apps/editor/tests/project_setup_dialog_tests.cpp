@@ -140,11 +140,11 @@ TEST_CASE("New Project preselects this host's platform and explains refused plat
     intelBox->setChecked(false);
     CHECK(dialog.Options().Platforms == QStringList({QStringLiteral("linux-x64"), QStringLiteral("macos-arm64")}));
 
+    linuxBox->setChecked(false);
+    appleSiliconBox->setChecked(false);
     if (host.isEmpty() == false)
     {
         // An empty choice is refused in the dialog instead of silently targeting the host.
-        linuxBox->setChecked(false);
-        appleSiliconBox->setChecked(false);
         CHECK_FALSE(create->isEnabled());
         CHECK(validationOrNull->text().contains(QStringLiteral("at least one target platform")));
     }

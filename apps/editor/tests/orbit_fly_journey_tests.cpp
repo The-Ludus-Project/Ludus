@@ -828,6 +828,16 @@ void SelectViewThrough(WorldWorkspace& inoutWorkspace, QLatin1StringView cameraI
 TEST_CASE("Orbit and fly journey inspects two marked objects through a doorway without editing the World",
           "[editor][navigation][journey]")
 {
+    // Look and fly capture the pointer on a shown viewport and, on Windows and X11, warp the native cursor back to
+    // its centre after every step (PreviewViewport::beginFlyNavigation). The resulting native moves would mix with
+    // this journey's injected events, as viewport_navigation_tests.cpp's hidden look fixture explains; batch
+    // 47720748770's Windows Editor job saw both look and the later orbit go astray. Run the journey where the
+    // viewport does not warp the pointer.
+    const QString platformName = QApplication::platformName();
+    if (platformName == QStringLiteral("windows") || platformName == QStringLiteral("xcb"))
+    {
+        SKIP("The viewport warps the native pointer on this platform; injected journey input would mix with it");
+    }
     const InputDevice device = GENERATE(InputDevice::Mouse, InputDevice::Trackpad);
     CAPTURE(GetDeviceName(device).toStdString());
     QTemporaryDir directory;
