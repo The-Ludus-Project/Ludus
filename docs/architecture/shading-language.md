@@ -1014,7 +1014,8 @@ moves in wave 5.
 ### L5c: qualification before bulk migration
 
 - Vulkan device execution of the ray-storage GPU and SDK fixture
-  ([issue 1385](https://github.com/The-Ludus-Project/Ludus/issues/1385)).
+  ([issue 2997](https://github.com/The-Ludus-Project/Ludus/issues/2997)). Metal
+  execution is qualified ([issue 1385](https://github.com/The-Ludus-Project/Ludus/issues/1385)).
 - Development bounds-check failures reported through the render graph.
 - The Metal loop code-generation and timing measurement for signed-overflow
   lowering, on a migrated hot kernel.

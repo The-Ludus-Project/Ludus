@@ -273,7 +273,8 @@ class SourceContractTests(unittest.TestCase):
         text = LEDGER.read_text(encoding="utf-8")
         section = text.split("## Ledger", 1)[1].split("\n## ", 1)[0]
         # Issues that wait only on hardware the project does not have.
-        for issue in (1385, 1236, 1273, 1301):
+        # #2997 holds the Vulkan ray-query run that #1385 closed without.
+        for issue in (2997, 1236, 1273, 1301):
             self.assertRegex(section, rf"\| Gap \|.*\[#{issue}\]", f"no gap row links #{issue}")
         checked = text.split("## Issues checked against the rule", 1)[1]
         for issue in (1385, 1236, 1273, 1275, 1298):
