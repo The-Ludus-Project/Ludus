@@ -147,7 +147,6 @@ TEST_CASE("odd texture edges and shared texels contribute by area", "[texture-mi
     constexpr usize ROW_BYTES = WIDTH * CHANNEL_COUNT;
     constexpr usize MIP_OFFSET = ROW_BYTES * HEIGHT;
     constexpr usize SECOND_TEXEL = MIP_OFFSET + CHANNEL_COUNT;
-    constexpr float32 CORNER_WEIGHT = 2.0F / 15.0F;
     constexpr float32 CENTER_COLUMN_WEIGHT = 1.0F / 5.0F;
     StaticArray<uint8, MIP_OFFSET> pixels{};
     for (usize row = 0; row < HEIGHT; ++row)
@@ -167,11 +166,15 @@ TEST_CASE("odd texture edges and shared texels contribute by area", "[texture-mi
     source.Format = rhi::RasterFormat::Rgba8Unorm;
     uint8 expectedCorner = 34;
     uint8 expectedCenterColumn = 51;
+    uint8 expectedSecondGreen = expectedCenterColumn;
     SECTION("sRGB RGB with linear alpha")
     {
+        // The first child has no coverage and keeps its plain mean. In the second, only the opaque red
+        // corner is visible, so the transparent green column must not bleed into its associated colour.
         source.Format = rhi::RasterFormat::Rgba8Srgb;
-        expectedCorner = EncodeSrgbCode(CORNER_WEIGHT);
+        expectedCorner = CODE_MAXIMUM;
         expectedCenterColumn = EncodeSrgbCode(CENTER_COLUMN_WEIGHT);
+        expectedSecondGreen = 0;
     }
     SECTION("linear data") {}
 
@@ -183,6 +186,55 @@ TEST_CASE("odd texture edges and shared texels contribute by area", "[texture-mi
     CHECK(chain.Bytes[MIP_OFFSET + 1] == expectedCenterColumn);
     CHECK(chain.Bytes[MIP_OFFSET + 3] == 0);
     CHECK(chain.Bytes[SECOND_TEXEL] == expectedCorner);
-    CHECK(chain.Bytes[SECOND_TEXEL + 1] == expectedCenterColumn);
+    CHECK(chain.Bytes[SECOND_TEXEL + 1] == expectedSecondGreen);
     CHECK(chain.Bytes[SECOND_TEXEL + 3] == 34);
+}
+
+TEST_CASE("sRGB colour levels filter associated colour so transparent texels do not bleed", "[texture-mips]")
+{
+    // An opaque red texel beside transparent texels: a straight average would darken the visible red edge.
+    constexpr usize WIDTH = 2;
+    constexpr usize LEVEL_ZERO_BYTES = WIDTH * CHANNEL_COUNT;
+    constexpr uint8 HALF_COVERAGE = 128;
+    StaticArray<uint8, LEVEL_ZERO_BYTES> pixels{};
+    pixels[0] = CODE_MAXIMUM;
+    pixels[3] = CODE_MAXIMUM;
+    rhi::TextureCpuContent source;
+    source.Bytes = pixels.GetData();
+    source.Size = pixels.GetSize();
+    source.RowPitch = LEVEL_ZERO_BYTES;
+    source.Width = WIDTH;
+    source.Height = 1;
+
+    SECTION("partially covered colour keeps the visible texel's colour")
+    {
+        source.Format = rhi::RasterFormat::Rgba8Srgb;
+        renderer::Rgba8MipChain chain;
+        REQUIRE(renderer::BuildRgba8MipChain(source, 2, chain) == rhi::RasterStatus::Ready);
+        CHECK(chain.Bytes[LEVEL_ZERO_BYTES] == CODE_MAXIMUM);
+        CHECK(chain.Bytes[LEVEL_ZERO_BYTES + 1] == 0);
+        CHECK(chain.Bytes[LEVEL_ZERO_BYTES + 2] == 0);
+        CHECK(chain.Bytes[LEVEL_ZERO_BYTES + 3] == HALF_COVERAGE);
+    }
+    SECTION("uncovered colour keeps its authored fill")
+    {
+        source.Format = rhi::RasterFormat::Rgba8Srgb;
+        pixels[0] = 0;
+        pixels[3] = 0;
+        pixels[1] = CODE_MAXIMUM;
+        pixels[CHANNEL_COUNT + 1] = CODE_MAXIMUM;
+        renderer::Rgba8MipChain chain;
+        REQUIRE(renderer::BuildRgba8MipChain(source, 2, chain) == rhi::RasterStatus::Ready);
+        CHECK(chain.Bytes[LEVEL_ZERO_BYTES] == 0);
+        CHECK(chain.Bytes[LEVEL_ZERO_BYTES + 1] == CODE_MAXIMUM);
+        CHECK(chain.Bytes[LEVEL_ZERO_BYTES + 3] == 0);
+    }
+    SECTION("linear data averages channels independently")
+    {
+        source.Format = rhi::RasterFormat::Rgba8Unorm;
+        renderer::Rgba8MipChain chain;
+        REQUIRE(renderer::BuildRgba8MipChain(source, 2, chain) == rhi::RasterStatus::Ready);
+        CHECK(chain.Bytes[LEVEL_ZERO_BYTES] == HALF_COVERAGE);
+        CHECK(chain.Bytes[LEVEL_ZERO_BYTES + 3] == HALF_COVERAGE);
+    }
 }

@@ -25,8 +25,10 @@ struct Rgba8MipChain final
 /// Build the first levelCount levels of source's mip chain. Level zero copies the source rows without
 /// their padding. Each smaller level halves the parent extents, rounding down with a minimum of one.
 /// Equal-area box footprints cover the whole parent level and weight edge texels by their fractional
-/// overlap. Rgba8Srgb RGB channels are averaged in linear light and re-encoded. Rgba8Unorm channels
-/// and every alpha channel are averaged as linear data.
+/// overlap. Rgba8Srgb is colour with straight alpha: its RGB channels are decoded to linear light, averaged
+/// weighted by each texel's alpha (filtering associated colour, so transparent texels do not bleed into visible
+/// edges), divided by the mean alpha and re-encoded. A footprint whose alpha is zero everywhere keeps its plain
+/// linear-light RGB mean. Rgba8Unorm is data: its channels, and every alpha channel, are averaged independently.
 /// @param source Complete rows of level zero in Rgba8Unorm or Rgba8Srgb with RowPitch >= Width * 4.
 /// @param levelCount Levels to build, 1..CountRgba8MipLevels(source.Width, source.Height).
 /// @param outChain Receives the packed levels and their upload descriptors on Ready.

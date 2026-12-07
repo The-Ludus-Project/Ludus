@@ -14,6 +14,7 @@ namespace
 {
 constexpr usize CHANNEL_COUNT = 4;
 constexpr usize COLOR_CHANNEL_COUNT = 3;
+constexpr usize ALPHA_CHANNEL = 3;
 constexpr usize MAX_AXIS_TAPS = 3;
 constexpr usize CODE_COUNT = 256;
 constexpr float32 CODE_MAXIMUM = 255;
@@ -79,6 +80,11 @@ AxisFootprint ComputeAxisFootprint(uint32 parentExtent, uint32 childTexel) noexc
     return {firstTexel, MAX_AXIS_TAPS, parentExtent, {{childExtent - childTexel, childExtent, childTexel + 1}}};
 }
 
+// Colour RGB is filtered as associated (premultiplied) colour so transparent texels, whose RGB is invisible,
+// cannot bleed into visible edges; the level then stores straight alpha again for the material contract.
+// Thanks to Damian Trebilco, "Pre-Multiplied Alpha" (PreMulAlpha README, edge and mip-map colour bleeding),
+// for prompting this review of runtime minification. https://github.com/dtrebilco/PreMulAlpha
+// The offline raw cooker (cmake/shaders/cook_texture.py) applies the same rule to colour textures.
 void FilterTexel(const LevelView& parent,
                  const AxisFootprint& horizontal,
                  const AxisFootprint& vertical,
@@ -88,6 +94,7 @@ void FilterTexel(const LevelView& parent,
     const SrgbDecodeTable& decodeTable = GetSrgbDecodeTable();
     const float32 area = static_cast<float32>(horizontal.TotalWeight) * static_cast<float32>(vertical.TotalWeight);
     StaticArray<float32, CHANNEL_COUNT> sums{};
+    StaticArray<float32, COLOR_CHANNEL_COUNT> associatedSums{};
     for (usize row = 0; row < vertical.TapCount; ++row)
     {
         const usize rowOffset = (vertical.FirstTexel + row) * parent.Width;
@@ -96,19 +103,28 @@ void FilterTexel(const LevelView& parent,
         {
             const usize offset = (rowOffset + horizontal.FirstTexel + column) * CHANNEL_COUNT;
             const float32 weight = rowWeight * static_cast<float32>(horizontal.Weights[column]);
+            const float32 alpha = static_cast<float32>(parent.Texels[offset + ALPHA_CHANNEL]) / CODE_MAXIMUM;
             for (usize channel = 0; channel < CHANNEL_COUNT; ++channel)
             {
                 const uint8 code = parent.Texels[offset + channel];
                 const bool isColor = isSrgb == true && channel < COLOR_CHANNEL_COUNT;
-                sums[channel] +=
-                    weight * (isColor == true ? decodeTable.Linear[code] : static_cast<float32>(code) / CODE_MAXIMUM);
+                const float32 value =
+                    isColor == true ? decodeTable.Linear[code] : static_cast<float32>(code) / CODE_MAXIMUM;
+                sums[channel] += weight * value;
+                if (isColor == true)
+                {
+                    associatedSums[channel] += weight * alpha * value;
+                }
             }
         }
     }
+    // A footprint with no coverage keeps its plain mean, preserving any fill colour authored under zero alpha.
+    const bool shouldAssociate = isSrgb == true && sums[ALPHA_CHANNEL] > 0;
     for (usize channel = 0; channel < CHANNEL_COUNT; ++channel)
     {
         const bool isColor = isSrgb == true && channel < COLOR_CHANNEL_COUNT;
-        const float32 mean = sums[channel] / area;
+        const float32 mean = shouldAssociate == true && isColor == true ? associatedSums[channel] / sums[ALPHA_CHANNEL]
+                                                                        : sums[channel] / area;
         outTexel[channel] = EncodeCode(isColor == true ? math::EncodeSrgb(mean) : mean);
     }
 }
