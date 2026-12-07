@@ -29,6 +29,7 @@
 #include "internal/render_graph_resource_inspection.h"
 #include "internal/render_graph_targets.h"
 #include "internal/render_preview.h"
+#include "internal/render_scene.h"
 #include "internal/render_target_reader.h"
 #include "internal/renderer_workspace.h"
 #include "internal/saved_graph_comparison_view.h"
@@ -40,6 +41,7 @@
 #include "internal/viewport_render_recovery.h"
 #include "internal/viewport_trace.h"
 #include "internal/world_demo_adapter.h"
+#include "internal/world_document.h"
 #include "internal/world_graph_view.h"
 #include "internal/world_lighting_coverage.h"
 #include "internal/world_lights_panel.h"
@@ -88,6 +90,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
 #include <QApplication>
@@ -8093,4 +8096,79 @@ TEST_CASE("The native World viewport sweeps the orbital terminator at matched li
     }
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);
+}
+
+namespace
+{
+/// Unit-length tolerance for single-precision derived normals.
+constexpr float32 NORMAL_LENGTH_TOLERANCE = 1e-5F;
+
+/// Loads one World of the live-edit sample as the editor's World viewport does.
+RenderScene LoadLiveEditWorld(const QString& worldName)
+{
+    const QString root = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/examples/live-edit-game");
+    QFile schema(root + QStringLiteral("/authoring/world.schema.json"));
+    REQUIRE(schema.open(QIODevice::ReadOnly) == true);
+    QFile world(root + QStringLiteral("/authoring/") + worldName + QStringLiteral(".world.json"));
+    REQUIRE(world.open(QIODevice::ReadOnly) == true);
+    WorldDocument document;
+    QString error;
+    REQUIRE(document.LoadSchema(schema.readAll(), error) == true);
+    REQUIRE(document.Load(world.readAll(), error) == true);
+    RenderScene scene;
+    const bool isLoaded = RenderScene::Load(root, document, scene, error);
+    INFO(error.toStdString());
+    REQUIRE(isLoaded == true);
+    return scene;
+}
+} // namespace
+
+TEST_CASE("Render-graph extraction derives the normals authored meshes do not carry", "[editor][render-graph][preview]")
+{
+    // The live-edit sample's cube document has positions, uvs and indices only (issue 3005).
+    const RenderScene scene = LoadLiveEditWorld(QStringLiteral("rendering"));
+    REQUIRE(scene.Definition.Get() == nullptr);
+    REQUIRE(scene.Meshes.isEmpty() == false);
+    REQUIRE(scene.Meshes[0].Normals.isEmpty() == true);
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error) == true);
+    REQUIRE(extraction.Meshes.size() == scene.Meshes.size());
+    const renderer::RenderGraphMesh& record = extraction.Meshes[0];
+    REQUIRE(record.Geometry.Normals != nullptr);
+    for (usize vertex = 0; vertex < record.Geometry.VertexCount; ++vertex)
+    {
+        CHECK(math::Length(record.Geometry.Normals[vertex]) == Catch::Approx(1).margin(NORMAL_LENGTH_TOLERANCE));
+    }
+    // The source scene keeps its authored, normal-free mesh.
+    CHECK(scene.Meshes[0].Normals.isEmpty() == true);
+}
+
+TEST_CASE("Live-edit sample Worlds draw through the editor's default render graph", "[editor][render-graph][preview]")
+{
+    const QString worldName = GENERATE(QStringLiteral("rendering"), QStringLiteral("navigation-room"));
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    // Before issue 3005 every rendered live-edit World was rejected with InvalidDescription: the forward scene
+    // resources refuse a mesh without normals, and authored mesh documents carry none.
+    RenderPreview viewport;
+    viewport.Resize(WIDTH, HEIGHT);
+    REQUIRE(viewport.SetScene(LoadLiveEditWorld(worldName)) == true);
+    renderer::ViewDescription view;
+    QString error;
+    REQUIRE(viewport.DescribeConventionalView(WIDTH, HEIGHT, view, error) == true);
+    RenderGraphExtraction extraction;
+    REQUIRE(MakeRenderGraphExtraction(viewport.Scene(), view, 1, extraction, error) == true);
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(extraction);
+    REQUIRE(preview.Load(GetDefaultRenderGraphRuntime()) == RenderGraphPreviewLoad::Staged);
+    const bool isPresented = TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; });
+    INFO(worldName.toStdString() << ": " << preview.GetStatus().toStdString());
+    CHECK(isPresented == true);
+    CHECK(preview.GetStatus().contains(QStringLiteral("rejected")) == false);
+    preview.Detach();
 }

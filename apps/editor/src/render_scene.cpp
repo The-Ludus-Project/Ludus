@@ -1809,6 +1809,34 @@ bool RenderScene::Load(const QString& root,
     outError.clear();
     return true;
 }
+QVector<math::Vector3> ComputePreviewMeshNormals(const PreviewMesh& mesh)
+{
+    QVector<math::Vector3> normals(mesh.Positions.size(), math::Vector3{});
+    for (qsizetype i = 0; i + 2 < mesh.Indices.size(); i += TRIANGLE_INDEX_COUNT)
+    {
+        const uint32 first = mesh.Indices[i];
+        const uint32 second = mesh.Indices[i + 1];
+        const uint32 third = mesh.Indices[i + 2];
+        const uint32 vertexCount = static_cast<uint32>(normals.size());
+        if (first >= vertexCount || second >= vertexCount || third >= vertexCount)
+        {
+            continue; // Mesh consumers reject this mesh; never read outside its positions here.
+        }
+        const math::Vector3 faceMesh =
+            math::Cross(mesh.Positions[second] - mesh.Positions[first], mesh.Positions[third] - mesh.Positions[first]);
+        normals[first] = normals[first] + faceMesh;
+        normals[second] = normals[second] + faceMesh;
+        normals[third] = normals[third] + faceMesh;
+    }
+    for (math::Vector3& normal : normals)
+    {
+        if (math::TryNormalize(normal, 0.0F, normal) != math::MathStatus::Success)
+        {
+            normal = {0, 1, 0};
+        }
+    }
+    return normals;
+}
 BorrowedView<const math::Vector3> GetRenderSceneMeshPositions(const RenderScene& scene, int32 meshIndex) noexcept
 {
     if (scene.Definition != nullptr)

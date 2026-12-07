@@ -152,36 +152,6 @@ void SetUnresolvedMaterialDiagnostic(renderer::LitMaterialDescription& inoutMate
     inoutMaterial.IsEmissionTwoSided = true;
     inoutMaterial.DebugView = renderer::MaterialDebugView::None;
 }
-/// Area-weighted vertex normals for unlit authored meshes, which carry none. Debug views need
-/// normals for the lit program; degenerate fans fall back to +Y so every normal is nonzero.
-QVector<math::Vector3> ComputeVertexNormals(const PreviewMesh& mesh)
-{
-    QVector<math::Vector3> normals(mesh.Positions.size(), math::Vector3{});
-    for (qsizetype i = 0; i + 2 < mesh.Indices.size(); i += TRIANGLE_INDEX_COUNT)
-    {
-        const uint32 first = mesh.Indices[i];
-        const uint32 second = mesh.Indices[i + 1];
-        const uint32 third = mesh.Indices[i + 2];
-        const uint32 vertexCount = static_cast<uint32>(normals.size());
-        if (first >= vertexCount || second >= vertexCount || third >= vertexCount)
-        {
-            continue; // CreateMesh rejects the mesh; never read outside its positions here.
-        }
-        const math::Vector3 faceMesh =
-            math::Cross(mesh.Positions[second] - mesh.Positions[first], mesh.Positions[third] - mesh.Positions[first]);
-        normals[first] = normals[first] + faceMesh;
-        normals[second] = normals[second] + faceMesh;
-        normals[third] = normals[third] + faceMesh;
-    }
-    for (math::Vector3& normal : normals)
-    {
-        if (math::TryNormalize(normal, 0.0F, normal) != math::MathStatus::Success)
-        {
-            normal = {0, 1, 0};
-        }
-    }
-    return normals;
-}
 /// Indices of the triangles with a nonzero mesh-space area. RT1 admission rejects a zero-area
 /// triangle, while the raster viewport draws it as nothing; it has no area to hit or emit from,
 /// so omitting it leaves the reference integral unchanged.
@@ -556,7 +526,7 @@ bool PreviewGpuGeneration::prepareAssets(QString& outError) noexcept
                 description.Normals = mesh.Normals.isEmpty() == true ? nullptr : mesh.Normals.constData();
                 if (description.Normals == nullptr && shouldUseUnlitDebugView() == true)
                 {
-                    derivedNormals = ComputeVertexNormals(mesh);
+                    derivedNormals = ComputePreviewMeshNormals(mesh);
                     description.Normals = derivedNormals.constData();
                 }
             }
