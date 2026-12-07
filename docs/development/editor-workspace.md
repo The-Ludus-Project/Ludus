@@ -2248,7 +2248,9 @@ secondary click arrive as the same Alt-drag and right button). It replays the
 journey closed-loop, as an author would: it drags until the mark passes a
 visibility test (on the mark's side of its object, inside the frame, with no
 other object on the line of sight) and aims until the doorway centre is within
-1°. It also checks:
+1°. It skips on Windows and X11, where the shown viewport warps the native
+cursor during look and flight and the native moves would mix with its injected
+input. It also checks:
 
 - A zero-motion Alt press keeps the authored camera attached. The first orbit
   drag detaches it about the camera's own focus point, without a jump, and keeps
