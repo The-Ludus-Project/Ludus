@@ -8,10 +8,13 @@
 // a packaged font through LabelCache; two more cases reject an atlas-exhausting label and rebuild
 // every GPU object after destroying the device, and both must reproduce the last frame's bytes. The
 // browser has no native shaping, so it draws copied CPU glyph fixtures through the same adapter.
+// The last cases sweep a short run's horizontal origin and baseline over one physical pixel and
+// compare the drawn coverage with an oversampled outline reference (ui_phase_sweep.h).
 // Contract: docs/architecture/ui.md#u1-text-adapter.
 
 #include "renderer_overlay.h"
 #include "ui_filter_footprint.h"
+#include "ui_phase_sweep.h"
 
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/types.h>
@@ -61,7 +64,8 @@ using Status = rhi::RasterStatus;
 
 constexpr logging::LogCategory LOG_UI_TEXT{"UiTextFixture"};
 constexpr uint32 SURFACE_WIDTH = 96;
-constexpr uint32 SURFACE_HEIGHT = 64;
+constexpr uint32 SURFACE_HEIGHT = 112;
+static_assert(fixture::SWEEP_WIDTH <= SURFACE_WIDTH && fixture::SWEEP_HEIGHT <= SURFACE_HEIGHT);
 constexpr usize CHANNEL_COUNT = 4;
 constexpr usize MAX_IMAGE_BYTES = usize{SURFACE_WIDTH} * SURFACE_HEIGHT * CHANNEL_COUNT;
 constexpr float64 PIXEL_CENTER = 0.5;
@@ -118,6 +122,19 @@ enum class CaseKind : uint8
     DeviceLoss,
     /// Measure a one-texel atlas cell over horizontal and diagonal phases.
     FilterFootprint,
+    /// Move a run's pen origin right over one physical pixel and compare it with its outline.
+    HorizontalSweep,
+    /// Move a run's baseline down over one physical pixel and compare it with its outline.
+    BaselineSweep,
+};
+
+/// Glyphs a sweep case draws.
+enum class GlyphSource : uint8
+{
+    /// The copied analytic outline fixture, on every backend.
+    Fixture,
+    /// Noto Sans shaped and rasterized by the native Text module.
+    Font,
 };
 
 struct TextCase final
@@ -127,12 +144,15 @@ struct TextCase final
     uint32 Width = 0;
     uint32 Height = 0;
     CaseKind Kind = CaseKind::Draw;
+    GlyphSource Source = GlyphSource::Fixture;
 };
 #if defined(LUDUS_PLATFORM_WEB)
-constexpr usize CASE_COUNT = 4;
-#else
 constexpr usize CASE_COUNT = 8;
+#else
+constexpr usize CASE_COUNT = 16;
 #endif
+constexpr uint32 SWEEP_WIDTH = fixture::SWEEP_WIDTH;
+constexpr uint32 SWEEP_HEIGHT = fixture::SWEEP_HEIGHT;
 constexpr core::StaticArray<TextCase, CASE_COUNT> CASES{{
     {"scale 1", 1, 48, 32, CaseKind::Draw},
 #if !defined(LUDUS_PLATFORM_WEB)
@@ -148,7 +168,33 @@ constexpr core::StaticArray<TextCase, CASE_COUNT> CASES{{
     {"rebuilt after device loss", 2, 80, 60, CaseKind::DeviceLoss},
 #endif
     {"fractional atlas filter footprint", 1, 48, 32, CaseKind::FilterFootprint},
+    // 8 px at scale 1 is the integer-scale control; 12 px at scale 1.5 is the fractional scale.
+    {"fixture horizontal sweep at 8 px", 1, SWEEP_WIDTH, SWEEP_HEIGHT, CaseKind::HorizontalSweep},
+    {"fixture baseline sweep at 8 px", 1, SWEEP_WIDTH, SWEEP_HEIGHT, CaseKind::BaselineSweep},
+    {"fixture horizontal sweep at 12 px", 1.5F, SWEEP_WIDTH, SWEEP_HEIGHT, CaseKind::HorizontalSweep},
+    {"fixture baseline sweep at 12 px", 1.5F, SWEEP_WIDTH, SWEEP_HEIGHT, CaseKind::BaselineSweep},
+#if !defined(LUDUS_PLATFORM_WEB)
+    {"Noto Sans horizontal sweep at 8 px", 1, SWEEP_WIDTH, SWEEP_HEIGHT, CaseKind::HorizontalSweep, GlyphSource::Font},
+    {"Noto Sans baseline sweep at 8 px", 1, SWEEP_WIDTH, SWEEP_HEIGHT, CaseKind::BaselineSweep, GlyphSource::Font},
+    {"Noto Sans horizontal sweep at 12 px",
+     1.5F,
+     SWEEP_WIDTH,
+     SWEEP_HEIGHT,
+     CaseKind::HorizontalSweep,
+     GlyphSource::Font},
+    {"Noto Sans baseline sweep at 12 px", 1.5F, SWEEP_WIDTH, SWEEP_HEIGHT, CaseKind::BaselineSweep, GlyphSource::Font},
+#endif
 }};
+
+[[nodiscard]] bool IsSweep(const TextCase& test) noexcept
+{
+    return test.Kind == CaseKind::HorizontalSweep || test.Kind == CaseKind::BaselineSweep;
+}
+
+[[nodiscard]] fixture::SweepAxis GetSweepAxis(const TextCase& test) noexcept
+{
+    return test.Kind == CaseKind::HorizontalSweep ? fixture::SweepAxis::Horizontal : fixture::SweepAxis::Baseline;
+}
 
 enum class Step : uint8
 {
@@ -174,6 +220,14 @@ rr::PreparedOverlay gOverlay;
 core::StaticArray<rhi::TextureHandle, CASE_COUNT> gTargets;
 rhi::TextureHandle gAtlasTexture;
 gt::CoverageAtlas gFootprintAtlas;
+/// Sweep state: the fixture glyphs' own atlas, the run's tight quads, one label per phase and the
+/// outline reference for the current case.
+gt::CoverageAtlas gSweepAtlas;
+fixture::SweepRun gSweepRun;
+fixture::SweepLabels gSweepLabels;
+/// The independent outline the current sweep case is measured against.
+fixture::OutlineReference gOutline;
+fixture::FixtureOutline gFixtureOutline;
 /// Atlas revision gAtlasTexture holds; a new texture is published when the labels need a newer one.
 uint64 gPublishedRevision = 0;
 bool hasPublishedAtlas = false;
@@ -196,7 +250,7 @@ bool hasFixtureFailed = false;
 core::UniquePtr<ludus::platform::Window> gPlatformWindow;
 // clang-format off
 EM_JS(int32, SelectBackend, (), { const s = new URL(location.href).searchParams.get('backend'); return s === 'webgpu' ? 1 : s === 'webgl2' ? 2 : 0; });
-EM_JS(void, ReportCase, (int32 index, uint32 scale, uint32 width, uint32 height, uint32 runs, uint32 textRuns, uint32 glyphs, uint32 culled, uint32 hashHigh, uint32 hashLow, const uint8* pixels, usize bytes), {
+EM_JS(void, ReportCase, (int32 index, float64 scale, uint32 width, uint32 height, uint32 runs, uint32 textRuns, uint32 glyphs, uint32 culled, uint32 hashHigh, uint32 hashLow, const uint8* pixels, usize bytes), {
     const node = document.querySelector('#status');
     node.readbacks = node.readbacks || [];
     node.readbacks[index] = HEAPU8.slice(pixels, pixels + bytes);
@@ -215,7 +269,7 @@ int32 SelectBackend() noexcept
     return 0;
 }
 void ReportCase(int32,
-                uint32,
+                float64,
                 uint32,
                 uint32,
                 uint32,
@@ -229,6 +283,15 @@ void ReportCase(int32,
 {
 }
 void ReportState(int32, int32, uint32) noexcept {}
+#endif
+#if defined(LUDUS_PLATFORM_WEB)
+// clang-format off
+EM_JS(void, ReportSweep, (int32 index, uint32 inkedPixels, float64 inkRange, float64 compositeInkRange, float64 inkDifference, float64 movementError, float64 contourMovementError, float64 drift, float64 staticOffset), {
+    document.querySelector('#status').dataset['sweep' + index] = [inkedPixels, inkRange, compositeInkRange, inkDifference, movementError, contourMovementError, drift, staticOffset].join(',');
+});
+// clang-format on
+#else
+void ReportSweep(int32, uint32, float64, float64, float64, float64, float64, float64, float64) noexcept {}
 #endif
 
 [[nodiscard]] bool IsAccepted(Status status) noexcept
@@ -620,7 +683,125 @@ CheckRasterCells(const cpu::LayoutView& layout, const ui_text::Label& label, uin
 {
     return gCache.GetAtlasRevision();
 }
+
+constexpr std::string_view SWEEP_TEXT = "IllEOo";
+/// LabelCache slot for the swept run; not an element of any drawn document.
+constexpr ui::WidgetId SWEEP_LABEL = 5;
+constexpr float64 UNITS_PER_PIXEL = cpu::ShapedGlyph::UNITS_PER_PIXEL;
+
+/// Noto Sans glyphs rasterized at REFERENCE_RASTER_PIXELS, placed at the shaped pen positions
+/// scaled by Factor and rounded to whole reference pixels (at most 1/60 physical pixel at 12 px).
+struct FontReference final
+{
+    core::StaticArray<Array<uint8>, fixture::SWEEP_RUN_GLYPHS> Coverage;
+    core::StaticArray<int64, fixture::SWEEP_RUN_GLYPHS> Left{};
+    core::StaticArray<int64, fixture::SWEEP_RUN_GLYPHS> Top{};
+    core::StaticArray<uint32, fixture::SWEEP_RUN_GLYPHS> Width{};
+    core::StaticArray<uint32, fixture::SWEEP_RUN_GLYPHS> Height{};
+    float64 Factor = 1;
+};
+FontReference gFontReference;
+
+[[nodiscard]] int64 RoundToInteger(float64 value) noexcept
+{
+    return static_cast<int64>(math::Floor(value + PIXEL_CENTER));
+}
+
+/// GlyphCoverage over the reference raster: one reference pixel per lattice sample.
+[[nodiscard]] float32 SampleFontGlyph(const void* context, usize glyph, float64 x, float64 y) noexcept
+{
+    const FontReference& reference = *static_cast<const FontReference*>(context);
+    const int64 column = static_cast<int64>(math::Floor(x * reference.Factor)) - reference.Left[glyph];
+    const int64 row = static_cast<int64>(math::Floor(y * reference.Factor)) - reference.Top[glyph];
+    if (column < 0 || row < 0 || column >= int64{reference.Width[glyph]} || row >= int64{reference.Height[glyph]})
+    {
+        return 0;
+    }
+    const usize index = static_cast<usize>(row) * reference.Width[glyph] + static_cast<usize>(column);
+    return static_cast<float32>(static_cast<float64>(reference.Coverage[glyph][index]) / UNORM_MAX);
+}
+
+/// Shape the swept run, prepare its quads through LabelCache as the labels above are, and
+/// rasterize the same glyph IDs at the reference size.
+[[nodiscard]] bool PrepareFontRun(const TextCase& test) noexcept
+{
+    const uint32 pixels = GetRasterPixels(test);
+    if (fixture::REFERENCE_RASTER_PIXELS % pixels != 0)
+    {
+        return false;
+    }
+    // Exact: the reference size is a whole multiple of the run's.
+    const uint32 factor = fixture::REFERENCE_RASTER_PIXELS / pixels;
+    gFontReference.Factor = static_cast<float64>(factor);
+    cpu::LayoutId layout;
+    if (cpu::ShapeLatin(gFontsOrNull, gFont, SWEEP_TEXT, pixels, &layout) != cpu::Status::Ok)
+    {
+        return false;
+    }
+    cpu::LayoutView view;
+    bool isPrepared = cpu::GetLayout(gFontsOrNull, layout, &view) == cpu::Status::Ok &&
+                      view.Glyphs.size() == fixture::SWEEP_RUN_GLYPHS;
+    ui_text::LabelSource source;
+    source.Element = SWEEP_LABEL;
+    source.Layout = layout;
+    source.FontVersion = FONT_VERSION;
+    source.Scale = test.Scale;
+    source.Color = WHITE;
+    ui_text::LabelUpdate update;
+    isPrepared = isPrepared == true && gCache.SetLabel(source, update) == Status::Ready;
+    gSweepRun.GlyphCount = 0;
+    for (const ui_text::Label& label : gCache.GetLabels())
+    {
+        if (isPrepared == true && label.Element == SWEEP_LABEL && label.Glyphs.size() == fixture::SWEEP_RUN_GLYPHS)
+        {
+            for (usize glyph = 0; glyph < label.Glyphs.size(); ++glyph)
+            {
+                gSweepRun.Glyphs[glyph] = label.Glyphs[glyph];
+            }
+            gSweepRun.GlyphCount = label.Glyphs.size();
+        }
+    }
+    isPrepared = isPrepared == true && gSweepRun.GlyphCount == fixture::SWEEP_RUN_GLYPHS;
+    float64 penUnits = 0;
+    for (usize glyph = 0; isPrepared == true && glyph < fixture::SWEEP_RUN_GLYPHS; ++glyph)
+    {
+        const cpu::ShapedGlyph& shaped = view.Glyphs[glyph];
+        cpu::GlyphBitmap bitmap;
+        isPrepared =
+            cpu::RasterizeGlyph(gFontsOrNull, gFont, fixture::REFERENCE_RASTER_PIXELS, shaped.GlyphId, &bitmap) ==
+                cpu::Status::Ok &&
+            gFontReference.Coverage[glyph].TryResize(bitmap.Coverage.size()) == true;
+        if (isPrepared == false)
+        {
+            break;
+        }
+        for (usize index = 0; index < bitmap.Coverage.size(); ++index)
+        {
+            gFontReference.Coverage[glyph][index] = bitmap.Coverage[index];
+        }
+        const float64 penX = (penUnits + shaped.XOffset) / UNITS_PER_PIXEL * gFontReference.Factor;
+        const float64 penY = -static_cast<float64>(shaped.YOffset) / UNITS_PER_PIXEL * gFontReference.Factor;
+        gFontReference.Left[glyph] = RoundToInteger(penX) + bitmap.BearingLeft;
+        gFontReference.Top[glyph] = RoundToInteger(penY) - bitmap.BearingTop;
+        gFontReference.Width[glyph] = bitmap.Width;
+        gFontReference.Height[glyph] = bitmap.Height;
+        penUnits += shaped.XAdvance;
+    }
+    static_cast<void>(cpu::DestroyLayout(gFontsOrNull, layout));
+    return isPrepared;
+}
 #endif
+
+[[nodiscard]] std::span<const ui_text::Label> GetCaseLabels(const TextCase& test) noexcept
+{
+    return IsSweep(test) == true ? std::span<const ui_text::Label>{gSweepLabels.GetData(), gSweepLabels.GetSize()}
+                                 : GetLabels();
+}
+
+[[nodiscard]] const gt::CoverageAtlas& GetCaseAtlas(const TextCase& test) noexcept
+{
+    return IsSweep(test) == true && test.Source == GlyphSource::Fixture ? gSweepAtlas : GetAtlas();
+}
 
 [[nodiscard]] bool PublishAtlas(const TextCase& test, const gt::CoverageAtlas& atlas) noexcept
 {
@@ -649,8 +830,80 @@ CheckRasterCells(const cpu::LayoutView& layout, const ui_text::Label& label, uin
     return true;
 }
 
+/// Prepare the swept run, its outline reference and one label per phase, then append them.
+[[nodiscard]] bool PrepareSweepCase(const TextCase& test) noexcept
+{
+    const fixture::SweepAxis axis = GetSweepAxis(test);
+    if (fixture::SetSweepDocument(gContext, test.Scale) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_UI_TEXT, "{}: Ui rejected the sweep document", test.Name);
+        Stop(true);
+        return false;
+    }
+    if (test.Source == GlyphSource::Fixture)
+    {
+        const Status prepared =
+            fixture::PrepareFixtureRun(GetRasterPixels(test), gSweepAtlas, gSweepRun, gFixtureOutline);
+        if (prepared != Status::Ready)
+        {
+            return Fail(test.Name, prepared);
+        }
+        // Binary outline samples on a 20 x 20 lattice per pixel: every 0.1-pixel phase lands on it.
+        constexpr uint32 FIXTURE_REFERENCE_SAMPLES = 20;
+        gOutline = {fixture::SampleFixtureGlyph, &gFixtureOutline, FIXTURE_REFERENCE_SAMPLES};
+    }
+#if !defined(LUDUS_PLATFORM_WEB)
+    else
+    {
+        if (PrepareFontRun(test) == false)
+        {
+            LUDUS_LOG_ERROR(LOG_UI_TEXT, "{}: preparing the swept run failed", test.Name);
+            Stop(true);
+            return false;
+        }
+        gOutline = {SampleFontGlyph, &gFontReference, static_cast<uint32>(gFontReference.Factor)};
+    }
+#endif
+    if (PublishAtlas(test, GetCaseAtlas(test)) == false)
+    {
+        return false;
+    }
+    fixture::MakeSweepLabels(axis, test.Scale, gSweepRun, gSweepLabels);
+    gList.Clear();
+    const Status appended = ui_text::AppendUi(gList,
+                                              gContext.GetLayout(),
+                                              gContext.GetPaintCommands(),
+                                              GetCaseLabels(test),
+                                              GetMapping(test),
+                                              gReport);
+    if (appended != Status::Ready)
+    {
+        return Fail("appending the sweep", appended);
+    }
+    if (gReport.FillQuads != 0 || gReport.Runs != 1 || gReport.TextRuns != 1 ||
+        gReport.Labels != fixture::SWEEP_PHASES || gReport.GlyphQuads != fixture::SWEEP_PHASES * gSweepRun.GlyphCount ||
+        gReport.CulledGlyphs != 0)
+    {
+        LUDUS_LOG_ERROR(LOG_UI_TEXT,
+                        "{}: {} fills, {} runs, {} labels, {} glyphs, {} culled glyphs",
+                        test.Name,
+                        gReport.FillQuads,
+                        gReport.Runs,
+                        gReport.Labels,
+                        gReport.GlyphQuads,
+                        gReport.CulledGlyphs);
+        Stop(true);
+        return false;
+    }
+    return true;
+}
+
 [[nodiscard]] bool PrepareCase(const TextCase& test) noexcept
 {
+    if (IsSweep(test) == true)
+    {
+        return PrepareSweepCase(test);
+    }
     if (test.Kind == CaseKind::FilterFootprint)
     {
         gList.Clear();
@@ -823,33 +1076,12 @@ struct Composite final
            y < rectangle.Y + rectangle.Height;
 }
 
-/// Bilinear sample of the R8 atlas shadow at a texel-space position, as the overlay sampler filters.
-/// Taps past the page edge clamp to it; the first cell's gutter touches the edge.
-[[nodiscard]] float64 SampleAtlas(const uint8* coverage, float64 u, float64 v) noexcept
-{
-    const float64 x = u - PIXEL_CENTER;
-    const float64 y = v - PIXEL_CENTER;
-    const float64 left = math::Floor(x);
-    const float64 top = math::Floor(y);
-    const float64 fractionX = x - left;
-    const float64 fractionY = y - top;
-    const auto texel = [coverage](float64 texelX, float64 texelY) {
-        constexpr float64 LAST_TEXEL = gt::CoverageAtlas::EXTENT - 1;
-        const usize column = static_cast<usize>(math::Clamp(texelX, 0.0, LAST_TEXEL));
-        const usize row = static_cast<usize>(math::Clamp(texelY, 0.0, LAST_TEXEL));
-        return static_cast<float64>(coverage[row * gt::CoverageAtlas::EXTENT + column]) / UNORM_MAX;
-    };
-    const float64 upper = texel(left, top) * (1 - fractionX) + texel(left + 1, top) * fractionX;
-    const float64 lower = texel(left, top + 1) * (1 - fractionX) + texel(left + 1, top + 1) * fractionX;
-    return upper * (1 - fractionY) + lower * fractionY;
-}
-
 /// Composite one pixel from the paint commands, the labels and the CPU atlas shadow.
 [[nodiscard]] Composite ComputeExpected(const TextCase& test, uint32 x, uint32 y) noexcept
 {
     const ui_render::SurfaceMapping mapping = GetMapping(test);
     const std::span<const ui::PaintCommand> commands = gContext.GetPaintCommands();
-    const uint8* coverage = GetAtlas().Coverage();
+    const uint8* coverage = GetCaseAtlas(test).Coverage();
     Composite composite;
     usize nextCommand = 0;
     for (const ui::LayoutBox& box : gContext.GetLayout())
@@ -870,7 +1102,7 @@ struct Composite final
         {
             continue;
         }
-        for (const ui_text::Label& label : GetLabels())
+        for (const ui_text::Label& label : GetCaseLabels(test))
         {
             if (label.Element != box.Id)
             {
@@ -884,31 +1116,8 @@ struct Composite final
             const float64 centreY = static_cast<float64>(y) + PIXEL_CENTER;
             for (const gt::TextQuad& glyph : label.Glyphs)
             {
-                const float64 left = baselineX + static_cast<float64>(glyph.Rectangle.X);
-                const float64 top = baselineY + static_cast<float64>(glyph.Rectangle.Y);
-                const float64 right = baselineX + static_cast<float64>(glyph.Rectangle.Z);
-                const float64 bottom = baselineY + static_cast<float64>(glyph.Rectangle.W);
-                if (right <= left || bottom <= top)
-                {
-                    continue;
-                }
-                // The bitmap maps linearly onto its cell interior. Bilinear filtering spreads each
-                // texel over its neighbours, so the filtered glyph has ink up to one texel outside
-                // the bitmap rectangle; the transparent gutter around every cell keeps neighbouring
-                // cells out of that band. Pixel centres in the band sample the cell, others none.
-                const float64 extent = static_cast<float64>(gt::CoverageAtlas::EXTENT);
-                const float64 texelsPerPixelX = static_cast<float64>(glyph.Uv.Z - glyph.Uv.X) * extent / (right - left);
-                const float64 texelsPerPixelY = static_cast<float64>(glyph.Uv.W - glyph.Uv.Y) * extent / (bottom - top);
-                const float64 u = static_cast<float64>(glyph.Uv.X) * extent + (centreX - left) * texelsPerPixelX;
-                const float64 v = static_cast<float64>(glyph.Uv.Y) * extent + (centreY - top) * texelsPerPixelY;
-                if (u < static_cast<float64>(glyph.Uv.X) * extent - 1 ||
-                    u >= static_cast<float64>(glyph.Uv.Z) * extent + 1 ||
-                    v < static_cast<float64>(glyph.Uv.Y) * extent - 1 ||
-                    v >= static_cast<float64>(glyph.Uv.W) * extent + 1)
-                {
-                    continue;
-                }
-                const float64 sampled = SampleAtlas(coverage, u, v);
+                const float64 sampled =
+                    fixture::SampleDrawnGlyph(coverage, glyph, baselineX, baselineY, centreX, centreY);
                 composite.HasInk = composite.HasInk == true || sampled > 0;
                 composite.Blend(label.Color, sampled);
             }
@@ -934,7 +1143,7 @@ void ReportReadback(const TextCase& test, std::span<const uint8> pixels, uint64 
 {
     constexpr uint32 HASH_HALF_BITS = 32;
     ReportCase(static_cast<int32>(gCaseIndex),
-               static_cast<uint32>(test.Scale),
+               static_cast<float64>(test.Scale),
                test.Width,
                test.Height,
                static_cast<uint32>(gReport.Runs),
@@ -967,13 +1176,9 @@ void ReportReadback(const TextCase& test, std::span<const uint8> pixels, uint64 
     return gContext.Route({ui::EventKind::PointerUp, x, y, 0}).Activated;
 }
 
-/// Check every pixel against the composite and require text actually reached the frame.
-[[nodiscard]] bool CheckCase(const TextCase& test, std::span<const uint8> pixels) noexcept
+/// Count pixels that differ from the composite, logging the first, and the pixels with ink.
+[[nodiscard]] usize CountMismatches(const TextCase& test, std::span<const uint8> pixels, usize& outTextPixels) noexcept
 {
-    if (test.Kind == CaseKind::FilterFootprint)
-    {
-        return CheckFootprintCase(test, pixels);
-    }
     usize mismatches = 0;
     usize textPixels = 0;
     for (uint32 y = 0; y < test.Height; ++y)
@@ -1005,6 +1210,83 @@ void ReportReadback(const TextCase& test, std::span<const uint8> pixels, uint64 
             }
         }
     }
+    outTextPixels = textPixels;
+    return mismatches;
+}
+
+/// The run moved by whole and fractional phases must keep its ink and move with its origin.
+/// Bilinear filtering over a glyph's whole footprint conserves its ink, and the filtered glyph's
+/// coverage centroid moves exactly with its origin, so only target encoding remains: each pixel's
+/// alpha byte rounds by up to half a step. The ink tolerance allows that half step on every inked
+/// pixel of a cell; CENTROID_TOLERANCE allows it on a glyph of about two pixel equivalents of ink
+/// spread two pixels around its centroid. Both are measured on each glyph's coverage separated
+/// from the readback, because the overlay blend composites overlapping footprints and their
+/// overlap changes with phase; the composite ink range is recorded. Lower contours, drift and the
+/// phase-0 offset from the outline are recorded, not gated: they measure the filter's blur and the
+/// font's hinting, which the 8-pixel raster decision weighs.
+[[nodiscard]] bool CheckSweepCase(const TextCase& test, std::span<const uint8> pixels) noexcept
+{
+    constexpr float64 ENCODING_HALF_STEP = 0.5 / UNORM_MAX;
+    constexpr float64 CENTROID_TOLERANCE = 0.05;
+    usize textPixels = 0;
+    const usize mismatches = CountMismatches(test, pixels, textPixels);
+    const fixture::SweepMetrics metrics = fixture::MeasureSweep(GetSweepAxis(test),
+                                                                gSweepLabels,
+                                                                gSweepRun,
+                                                                GetCaseAtlas(test).Coverage(),
+                                                                {pixels.data(), pixels.size()},
+                                                                gOutline);
+    const uint64 hash = HashPixels(pixels);
+    ReportReadback(test, pixels, hash);
+    ReportSweep(static_cast<int32>(gCaseIndex),
+                static_cast<uint32>(metrics.InkedPixels),
+                metrics.InkRange,
+                metrics.CompositeInkRange,
+                metrics.InkDifference,
+                metrics.MovementError,
+                metrics.ContourMovementError,
+                metrics.Drift,
+                metrics.StaticOffset);
+    LUDUS_LOG_INFO(
+        LOG_UI_TEXT,
+        "{} on backend {}: {} glyphs in {} labels, atlas {} glyphs / {} texels, {} text pixels, "
+        "{} mismatches, {} inked pixels per cell, ink range {} (composite {}), ink difference {}, movement error {} px "
+        "(lower contour {} px), drift {} px, static offset {} px, hash {}",
+        test.Name,
+        GetBackend(),
+        gReport.GlyphQuads,
+        gReport.Labels,
+        GetCaseAtlas(test).GlyphCount(),
+        GetCaseAtlas(test).OccupiedTexels(),
+        textPixels,
+        mismatches,
+        metrics.InkedPixels,
+        metrics.InkRange,
+        metrics.CompositeInkRange,
+        metrics.InkDifference,
+        metrics.MovementError,
+        metrics.ContourMovementError,
+        metrics.Drift,
+        metrics.StaticOffset,
+        hash);
+    const float64 inkTolerance = static_cast<float64>(metrics.InkedPixels) * ENCODING_HALF_STEP;
+    return mismatches == 0 && textPixels != 0 && metrics.InkRange <= inkTolerance &&
+           metrics.MovementError <= CENTROID_TOLERANCE;
+}
+
+/// Check every pixel against the composite and require text actually reached the frame.
+[[nodiscard]] bool CheckCase(const TextCase& test, std::span<const uint8> pixels) noexcept
+{
+    if (test.Kind == CaseKind::FilterFootprint)
+    {
+        return CheckFootprintCase(test, pixels);
+    }
+    if (IsSweep(test) == true)
+    {
+        return CheckSweepCase(test, pixels);
+    }
+    usize textPixels = 0;
+    const usize mismatches = CountMismatches(test, pixels, textPixels);
     // Probes: the overflow beyond the panel clip keeps the clear color, the sibling covers the
     // labels it overlaps with pure blue, and a press on the button's label activates the button.
     const uint32 overflowX = static_cast<uint32>((PANEL_OFFSET + PANEL_WIDTH) * test.Scale);
