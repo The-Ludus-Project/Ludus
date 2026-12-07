@@ -39,6 +39,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSignalSpy>
@@ -47,6 +48,7 @@
 #include <QTest>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextEdit>
 #include <QTextLayout>
 #include <QTimer>
 #include <QToolTip>
@@ -1110,9 +1112,27 @@ TEST_CASE("JSON references complete, underline, describe and open without a lang
     // Ctrl+click (Command+click on macOS) opens the item; a missing one reports its repair.
     QTextCursor link(editor.document());
     link.setPosition(beta);
-    const QPoint point = editor.cursorRect(link).center();
-    QTest::mouseMove(editor.viewport(), point);
+    const QRect linkRectangle = editor.cursorRect(link);
+    const QPoint point(linkRectangle.left() + 2, linkRectangle.center().y());
+    // Hold the modifier over the value with a synthetic move, as the Slang Ctrl+click test does.
+    // QTest::mouseMove moves the native pointer instead (QCursor::setPos), and with it this click
+    // opened nothing on Windows only (batch 47779349260).
+    QMouseEvent hover(QEvent::MouseMove,
+                      QPointF(point),
+                      QPointF(editor.viewport()->mapToGlobal(point)),
+                      Qt::NoButton,
+                      Qt::NoButton,
+                      Qt::ControlModifier);
+    QApplication::sendEvent(editor.viewport(), &hover);
+    bool hasLink = false;
+    for (const QTextEdit::ExtraSelection& selection : editor.extraSelections())
+    {
+        hasLink = hasLink == true || (selection.format.fontUnderline() == true &&
+                                      selection.cursor.selectedText() == QStringLiteral("beta.asset"));
+    }
+    CHECK(hasLink == true);
     QTest::mouseClick(editor.viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+    INFO("Last reference status: " << statuses.value(statuses.size() - 1).toStdString());
     CHECK(provider.Opened == QStringList{QStringLiteral("beta.asset")});
     CHECK(references.Activate(absent) == false);
     CHECK(statuses.constLast().startsWith(QStringLiteral("No asset")) == true);
