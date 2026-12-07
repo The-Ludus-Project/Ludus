@@ -198,21 +198,24 @@ TEST_CASE("D3a binding snapshots retain native buffers and descriptors within co
     REQUIRE(rhi::CreateBindingSet(owner.Device, layout, {&resource, 1}, set) == rhi::RasterStatus::Ready);
     rhi::BindingSetHandle rejected;
     CHECK(rhi::CreateBindingSet(owner.Device, layout, {&resource, 1}, rejected) == rhi::RasterStatus::CapacityExceeded);
-    REQUIRE(rhi::Destroy(owner.Device, buffer) == rhi::RasterStatus::Ready);
-    REQUIRE(rhi::Destroy(owner.Device, layout) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(owner.Device, set) == rhi::RasterStatus::Ready);
     // One owner-wide resource heap and one sampler heap serve every set and outlive them.
     constexpr uint64 OWNER_HEAPS = 2;
     rhi::internal::DescriptorArenaUsage usage;
+    REQUIRE(rhi::backend::GetDescriptorArenaUsage(usage) == true);
+    CHECK(usage.ReservedDescriptors == 0);
+    CHECK(usage.Pools == OWNER_HEAPS);
+
+    // The next snapshot reuses the retired descriptor while the input handles are still live.
+    REQUIRE(rhi::CreateBindingSet(owner.Device, layout, {&resource, 1}, set) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(owner.Device, buffer) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(owner.Device, layout) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::backend::GetDescriptorArenaUsage(usage) == true);
     CHECK(usage.ReservedDescriptors == 1);
     CHECK(usage.Pools == OWNER_HEAPS);
     REQUIRE(rhi::Destroy(owner.Device, set) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::backend::GetDescriptorArenaUsage(usage) == true);
     CHECK(usage.ReservedDescriptors == 0);
-    CHECK(usage.Pools == OWNER_HEAPS);
-    // The retired descriptor returns to the shared heap and serves the next snapshot.
-    REQUIRE(rhi::CreateBindingSet(owner.Device, layout, {&resource, 1}, set) == rhi::RasterStatus::Ready);
-    REQUIRE(rhi::Destroy(owner.Device, set) == rhi::RasterStatus::Ready);
 }
 
 TEST_CASE("D3D12 binding sets share owner-wide heaps and one descriptor per sampler", "[rhi][windows][d3a]")
