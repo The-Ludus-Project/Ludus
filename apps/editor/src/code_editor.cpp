@@ -18,6 +18,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QBrush>
+#include <QBuffer>
+#include <QByteArray>
 #include <QColor>
 #include <QContextMenuEvent>
 #include <QCursor>
@@ -147,6 +149,22 @@ QString MakeToolTipHtml(const QString& text)
 {
     // Messages quote shader code such as vector<float, 3>; never let Qt guess rich text.
     return QStringLiteral("<p style=\"white-space:pre-wrap\">%1</p>").arg(text.toHtmlEscaped());
+}
+
+/// An image element that draws `image` inline at its logical size, as a PNG data URL.
+QString MakeToolTipImageHtml(const QImage& image)
+{
+    QByteArray png;
+    QBuffer buffer(&png);
+    if (buffer.open(QIODevice::WriteOnly) == false || image.save(&buffer, "PNG") == false)
+    {
+        return {};
+    }
+    const QSizeF logical = image.deviceIndependentSize();
+    return QStringLiteral("<p><img src=\"data:image/png;base64,%1\" width=\"%2\" height=\"%3\"></p>")
+        .arg(QString::fromLatin1(png.toBase64()))
+        .arg(qRound(logical.width()))
+        .arg(qRound(logical.height()));
 }
 } // namespace
 
@@ -1584,7 +1602,7 @@ QTextCursor CodeEditor::GetAnalysisDiagnosticRange(int32 index) const
     return index >= 0 && index < mAnalysis.size() ? mAnalysis.at(index).Range : QTextCursor();
 }
 
-void CodeEditor::ShowHover(int32 position, const QString& text)
+void CodeEditor::ShowHover(int32 position, const QString& text, const QImage& preview)
 {
     if (position < 0 || position >= document()->characterCount())
     {
@@ -1598,10 +1616,12 @@ void CodeEditor::ShowHover(int32 position, const QString& text)
         HideHover();
         return;
     }
+    mHoverPreview = preview;
     QTextCursor cursor(document());
     cursor.setPosition(position);
+    const QString image = preview.isNull() == true ? QString() : MakeToolTipImageHtml(preview);
     QToolTip::showText(viewport()->mapToGlobal(cursorRect(cursor).bottomLeft()),
-                       MakeToolTipHtml(mHoverText),
+                       image + MakeToolTipHtml(mHoverText),
                        viewport());
 }
 
@@ -1611,6 +1631,7 @@ void CodeEditor::HideHover()
     if (mHoverText.isEmpty() == false)
     {
         mHoverText.clear();
+        mHoverPreview = QImage();
         QToolTip::hideText();
     }
 }

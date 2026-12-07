@@ -192,6 +192,17 @@ struct ContentResult final
     bool HasAudioCatalog = false;
 };
 
+/// The thumbnail request for `row` at `side` logical pixels: its cooked artifact below `root` and,
+/// for a material, the cooked textures among `rows` that it depends on.
+/// @return False, leaving outRequest unchanged, when the type has no thumbnail, the row has no
+/// artifact key, or a path leaves `root`.
+[[nodiscard]] bool MakeContentThumbnailRequest(const ContentRow& row,
+                                               const QVector<ContentRow>& rows,
+                                               const QString& root,
+                                               int side,
+                                               qreal devicePixelRatio,
+                                               ContentThumbnailRequest& outRequest);
+
 /// Read the scene asset catalog below root (assets/catalog.json) into browser rows: every record's ID, kind,
 /// artifact path, key and dependencies. Validate cooked textures, material digests and exact texture bindings before
 /// replacing outRows. Missing catalog returns Ok with no rows. A failed refresh preserves outRows and explains why
@@ -269,6 +280,14 @@ public:
     [[nodiscard]] QString SelectedId() const;
     /// The thumbnail cache behind the list's decorations.
     [[nodiscard]] ContentThumbnailCache& GetThumbnails() noexcept;
+    /// The rows of the last accepted catalog refresh, audio and scene assets together.
+    [[nodiscard]] const QVector<ContentRow>& GetRows() const noexcept;
+    /// Project root that scene asset row paths are relative to; empty before a project opens.
+    [[nodiscard]] const QString& GetAssetRoot() const noexcept;
+    /// Select the row of resource `id` and scroll to it, as a click on it does. When the search
+    /// text or a type chip hides the row, both are cleared first so it can be seen.
+    /// @return False, changing nothing, when the catalog has no row for `id`.
+    [[nodiscard]] bool RevealResource(const QString& id);
 Q_SIGNALS:
     void BusyChanged();
     void CatalogChanged();

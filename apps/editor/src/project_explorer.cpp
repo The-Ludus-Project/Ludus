@@ -586,6 +586,14 @@ void ProjectExplorer::showContextMenu(const QPoint& position)
         QAction* open = menu->addAction(QStringLiteral("Open"));
         open->setObjectName(QStringLiteral("projectExplorerOpen"));
         connect(open, &QAction::triggered, this, [this, kind, path]() { static_cast<void>(ActivateItem(kind, path)); });
+        if (kind == ProjectItemKind::World && path.isEmpty() == false)
+        {
+            QAction* openAsText = menu->addAction(QStringLiteral("Open as Text"));
+            openAsText->setObjectName(QStringLiteral("projectExplorerOpenAsText"));
+            openAsText->setToolTip(QStringLiteral("Edit the World's JSON in a code tab, with completion and checks "
+                                                  "for its asset and entity references."));
+            connect(openAsText, &QAction::triggered, this, [this, path]() { Q_EMIT OpenAsTextRequested(path); });
+        }
         menu->addSeparator();
     }
     populateAddMenu(menu, kind);

@@ -1581,3 +1581,51 @@ time: Subgraph `asset` and `configuration`, the graph `default`, shader slot
 Not in this batch: world JSON against the content catalog, texture thumbnails in
 hover, Luau references (after M5) and Used By for scripts and worlds. The
 content catalog records no mesh bounds, so hover cannot show them yet.
+
+### M7 batch 9: references in World JSON (CE14, 2026-12-06)
+
+World files are the other JSON documents that name assets. They reference the
+project's content catalog and their own entities, which the World workspace
+checks when it loads the file.
+
+- **The same reference mode, another provider.** `WorldJsonReferences` reuses
+  batch 8's scanner, assistance and messages. Catalog references (instance
+  `mesh`, `material` and project BRDF `material`, `scene/imports`, material
+  mapping values) are checked against the Content browser's rows by kind.
+  Parents and schema `entity` fields are checked against the entity IDs in the
+  text (`id` in version 1, `uuid` in version 2), and schema `asset` fields
+  against the declared assets of their `asset_kind`. The checks restate
+  `WorldDocument`'s, including the Atmosphere's kept Sun and Moon links. Each
+  refresh hashes the catalog and entity IDs once, so a Bistro-sized World stays
+  linear in its size.
+- **Unchecked until the catalog exists.** Before the catalog lists a scene
+  asset, a catalog ID cannot be judged, so only an empty value is underlined.
+  Component fields are typed only while the World's `schema` is the schema in
+  effect, read the way the World workspace reads it: the project's
+  `authoring/world.schema.json`, else the built-in schema, through
+  `WorldDocument::LoadSchema`.
+- **Thumbnails from the browser's generator.** A material hover shows the
+  Content browser's material thumbnail at 96 logical pixels from a cache of its
+  own, so hover never evicts or resizes the list's 32 pixel thumbnails. The
+  request is built by the shared `MakeContentThumbnailRequest`. A provider
+  returns a null preview while it is being made and the service calls
+  `CodeReferenceAssistance::RefreshHover` when it is ready; the hover is drawn
+  again only if it is still shown. `CodeEditor::ShowHover` embeds the image as
+  a PNG data URL, which Qt's rich text decodes. A texture would show its texels
+  the same way, but no World field names a texture: a Renderable texture is a
+  schema-declared asset, not a catalog ID.
+- **Opening stays in the editor's tools.** A catalog asset is selected in the
+  Content tool window (`ContentWorkspace::RevealResource`, which clears a hiding
+  search or chip). An entity moves the caret to its ID in the same text rather
+  than switching to the World workspace, which may have another World open. A
+  declared asset opens the project schema at its line.
+- **Attached by file kind.** `CodeEditorArea` reports each new file tab
+  (`FileTabOpened`). The main window's `WorldReferenceService` attaches to
+  `.world.json` tabs; the references live and die with the tab. Opening a World
+  from the Project Explorer still shows the World workspace; its context menu's
+  **Open as Text** opens the code tab, so the feature is reachable from the
+  editor's own menus.
+
+Not in this batch: material mapping and created-material keys (the scanner
+reports values, not keys), mesh bounds, Luau references (after M5) and Used By
+for scripts and worlds.

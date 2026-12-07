@@ -735,6 +735,66 @@ TEST_CASE("Destroying the window stops World previews before deleting the Render
     CHECK(destroyed == QStringList{QStringLiteral("renderer"), QStringLiteral("world")});
 }
 
+TEST_CASE("Project Explorer opens a World as text with its references checked",
+          "[editor][shell][project-explorer][references]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    const QString descriptor = WriteProject(directory);
+    const QDir root(QFileInfo(directory.path()).canonicalFilePath());
+    const QString world = root.filePath(QStringLiteral("level.world.json"));
+    WriteBytes(world,
+               QByteArrayLiteral(R"({"schema": "ludus.world.default.v1", "version": 1, "entities": [)"
+                                 R"({"id": "a", "name": "A", "components": {}, "scene": {"mesh": "mesh/quad", )"
+                                 R"("material": "material/brick", "parent": "missing"}}]})"));
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(descriptor);
+    Settle();
+    ProjectExplorer* explorer = window.findChild<ProjectExplorer*>();
+    REQUIRE(explorer != nullptr);
+    QTreeWidget* tree = explorer->findChild<QTreeWidget*>(QStringLiteral("projectExplorerTree"));
+    REQUIRE(tree != nullptr);
+    QTreeWidgetItem* levelOrNull = nullptr;
+    for (QTreeWidgetItemIterator iterator(tree); *iterator != nullptr; ++iterator)
+    {
+        if ((*iterator)->text(0).startsWith(QStringLiteral("level")) == true)
+        {
+            levelOrNull = *iterator;
+            break;
+        }
+    }
+    REQUIRE(levelOrNull != nullptr);
+    tree->setCurrentItem(levelOrNull);
+    const QPoint position = tree->visualItemRect(levelOrNull).center();
+    QContextMenuEvent menuEvent(QContextMenuEvent::Mouse, position, tree->viewport()->mapToGlobal(position));
+    QApplication::sendEvent(tree->viewport(), &menuEvent);
+    const QPointer<QMenu> menuOrNull = tree->findChild<QMenu*>(QStringLiteral("projectExplorerContextMenu"));
+    REQUIRE(menuOrNull.isNull() == false);
+    QAction* openAsText = menuOrNull->findChild<QAction*>(QStringLiteral("projectExplorerOpenAsText"));
+    REQUIRE(openAsText != nullptr);
+    openAsText->trigger();
+    menuOrNull->close();
+
+    // The World opens in a code tab with its references attached and checked.
+    CodeEditorArea* code = window.findChild<CodeEditorArea*>();
+    REQUIRE(code != nullptr);
+    CodeDocumentTab* tabOrNull = code->GetActiveTabOrNull();
+    REQUIRE(tabOrNull != nullptr);
+    CHECK(QFileInfo(tabOrNull->GetPath()).canonicalFilePath() == world);
+    CHECK(tabOrNull->findChild<QObject*>(QStringLiteral("worldReferences")) != nullptr);
+    CodeEditor& editor = tabOrNull->GetEditor();
+    bool hasParentProblem = false;
+    for (int32 index = 0; index < editor.GetAnalysisDiagnosticCount(); ++index)
+    {
+        hasParentProblem =
+            hasParentProblem == true || editor.GetAnalysisDiagnostic(index).Message.startsWith(
+                                            QStringLiteral("\"missing\" is not an entity in this World.")) == true;
+    }
+    CHECK(hasParentProblem == true);
+}
+
 TEST_CASE("Project Explorer can remove all files of a loaded render graph package", "[editor][shell][project-explorer]")
 {
     QTemporaryDir directory;

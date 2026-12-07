@@ -34,6 +34,7 @@
 #include "internal/target_platforms.h"
 #include "internal/theme_fonts.h"
 #include "internal/timing_panel.h"
+#include "internal/world_json_references.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -560,6 +561,19 @@ void MainWindow::BuildUi()
     mCodeArea->setObjectName(QStringLiteral("codeEditorArea"));
     connect(mCodeArea, &CodeEditorArea::ConfigureNativeCodeRequested, this, [this]() { ConfigureAction_->trigger(); });
     Renderer_->SetCodeEditorArea(*mCodeArea);
+    // World JSON references (code editor M7): catalog meshes, materials and scene imports,
+    // entities and schema assets complete, underline when missing, and open with Ctrl+click.
+    mWorldReferences = new WorldReferenceService(*Content_, this);
+    connect(mCodeArea, &CodeEditorArea::FileTabOpened, mWorldReferences, [this](CodeDocumentTab* tab) {
+        mWorldReferences->Attach(*tab);
+    });
+    connect(mWorldReferences, &WorldReferenceService::ContentRevealed, this, [this]() {
+        showToolWindow(mContentDock);
+    });
+    connect(mWorldReferences,
+            &WorldReferenceService::FileOpenRequested,
+            this,
+            [this](const QString& path, foundation::int32 line) { openCodeFile(path, false, line, 1); });
     connect(Renderer_, &RendererWorkspace::ShaderCodeWorkspaceRequested, this, [this]() {
         static_cast<void>(mDocuments->OpenDocument(mCodeArea));
     });

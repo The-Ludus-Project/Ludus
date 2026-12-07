@@ -46,6 +46,7 @@
 #include "internal/theme_colour.h"
 #include "internal/timing_panel.h"
 #include "internal/workspace_style.h"
+#include "internal/world_json_references.h"
 #include "internal/world_workspace.h"
 #include <ludus/foundation/profiling/profiling.hpp>
 
@@ -181,6 +182,9 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     updateContextStrip();
     connect(mProjectExplorer, &ProjectExplorer::OpenRequested, this, &MainWindow::openProjectItem);
     connect(mProjectExplorer, &ProjectExplorer::ActionRequested, this, &MainWindow::changeProjectItem);
+    connect(mProjectExplorer, &ProjectExplorer::OpenAsTextRequested, this, [this](const QString& path) {
+        openCodeFile(path, false);
+    });
     connect(mProjectExplorer, &ProjectExplorer::RemoveRequested, this, &MainWindow::removeProjectItems);
     connect(Renderer_, &RendererWorkspace::DocumentChanged, this, [this]() {
         const RenderGraphDocument& graph = Renderer_->GetDocument();
@@ -1498,6 +1502,7 @@ void MainWindow::OnStateChanged()
         Audio_->SetRoot(QDir(root).absoluteFilePath(QStringLiteral("content")));
         // The browser lists the audio catalog under content/ and the cooked scene assets under assets/.
         Content_->SetProject(QDir(root).absoluteFilePath(QStringLiteral("content")), state.ProjectEpoch, root);
+        mWorldReferences->SetProjectRoot(root);
     }
 
     else
@@ -1522,6 +1527,7 @@ void MainWindow::OnStateChanged()
         }
         Audio_->SetRoot(QString());
         Content_->SetProject(QString(), state.ProjectEpoch);
+        mWorldReferences->SetProjectRoot(QString());
     }
 
     if (mIsPlayRunInViewport == true && state.OperationPhase == Phase::Idle && AudioLaunchPending_ == false)

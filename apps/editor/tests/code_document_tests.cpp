@@ -29,6 +29,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -41,12 +42,14 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSignalSpy>
+#include <QSize>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
 #include <QTimer>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <QUrl>
 
@@ -198,7 +201,13 @@ public:
         Opened.append(reference.Value);
         return true;
     }
+    [[nodiscard]] QImage GetReferencePreview(const CodeReference& reference) const override
+    {
+        return reference.Value == QStringLiteral("beta.asset") ? Preview : QImage();
+    }
     QStringList Opened;
+    /// The preview of beta.asset; null until a test makes it ready.
+    QImage Preview;
 
 private:
     [[nodiscard]] bool isKnown(const QString& value) const
@@ -1120,6 +1129,47 @@ TEST_CASE("JSON references complete, underline, describe and open without a lang
     document.Synchronize(true);
     CHECK(host.GetState().Text ==
           QByteArray(R"({"asset": "be", "other": "beta.asset", "nested": {"asset": "missing.asset"}})"));
+}
+
+TEST_CASE("A reference hover shows the provider's preview once it is ready", "[editor][text][references]")
+{
+    MemoryCodeDocument host(R"({"asset": "beta.asset", "nested": {"asset": "missing.asset"}})");
+    CodeEditor editor;
+    CodeDocumentController document(editor);
+    document.Bind(&host);
+    editor.SetLanguage(CodeLanguage::Json);
+    AssetReferences provider;
+    CodeReferenceAssistance references(editor, document, provider);
+    editor.resize(800, 300);
+    editor.show();
+    const QString text = editor.toPlainText();
+    const int32 beta = static_cast<int32>(text.indexOf(QStringLiteral("beta.asset"))) + 2;
+
+    // The preview is still being made: the hover shows the text alone.
+    references.RequestHover(beta);
+    REQUIRE(editor.GetHoverText().contains(QStringLiteral("Asset beta.asset")) == true);
+    CHECK(editor.GetHoverPreview().isNull() == true);
+
+    // Once it is ready, the shown hover is drawn again with the image above its text.
+    constexpr int32 PREVIEW_SIDE = 48;
+    provider.Preview = QImage(PREVIEW_SIDE, PREVIEW_SIDE, QImage::Format_ARGB32);
+    provider.Preview.fill(Qt::red);
+    references.RefreshHover();
+    CHECK(editor.GetHoverPreview().size() == QSize(PREVIEW_SIDE, PREVIEW_SIDE));
+    const QString tooltip = QToolTip::text();
+    REQUIRE(tooltip.contains(QStringLiteral("data:image/png;base64,")) == true);
+    // Rich text decodes the data URL, so the image takes its room in the laid-out tooltip.
+    QTextDocument layout;
+    layout.setHtml(tooltip);
+    CHECK(layout.size().height() >= PREVIEW_SIDE);
+
+    // A missing reference shows its repair without a preview, and a hidden hover is not reshown.
+    references.RequestHover(static_cast<int32>(text.indexOf(QStringLiteral("missing.asset"))) + 2);
+    CHECK(editor.GetHoverPreview().isNull() == true);
+    editor.HideHover();
+    references.RefreshHover();
+    CHECK(editor.GetHoverText().isEmpty() == true);
+    CHECK(editor.GetHoverPreview().isNull() == true);
 }
 
 TEST_CASE("A reference suggestion closes an open value and is refused for changed text", "[editor][text][references]")

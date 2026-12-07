@@ -390,7 +390,11 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   configurations, defaults, programs, manifest sources) complete, underline
   with their repair, describe on hover and open with Ctrl+click; see the
   [M7 batch 8 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-8-references-in-render-graph-package-json-ce14-2026-12-06).
-  World JSON with catalog thumbnails remains.)*
+  Batch 9: references in World JSON (catalog meshes, materials and scene
+  imports, entity parents and fields, schema assets) with material thumbnails
+  in hover and Ctrl+click to the Content browser; see the
+  [M7 batch 9 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-9-references-in-world-json-ce14-2026-12-06).
+  Luau references wait for M5.)*
 
 Gate: the CE14 and CE15 tests pass; a recorded run tweaks a shader with Live
 Preview.

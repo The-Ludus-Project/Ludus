@@ -21,6 +21,40 @@ namespace
     return cleaned != QStringLiteral("..") && cleaned.startsWith(QStringLiteral("../")) == false;
 }
 
+/// Fill a thumbnail request for `row`; `findRow` returns the row of a dependency ID, or nullptr.
+template <typename FindRow>
+[[nodiscard]] bool FillThumbnailRequest(const ContentRow& row,
+                                        const QString& root,
+                                        int side,
+                                        qreal devicePixelRatio,
+                                        const FindRow& findRow,
+                                        ContentThumbnailRequest& outRequest)
+{
+    if (HasContentThumbnail(row.Type) == false || row.Key.isEmpty() == true || IsInsideRoot(root, row.Path) == false)
+    {
+        return false;
+    }
+    ContentThumbnailRequest request;
+    request.Id = row.Id;
+    request.Key = row.Key;
+    request.Type = row.Type;
+    const QDir directory(root);
+    request.Path = directory.filePath(row.Path);
+    request.Side = qRound(side * devicePixelRatio);
+    request.DevicePixelRatio = devicePixelRatio;
+    for (const QString& dependency : row.Dependencies)
+    {
+        const ContentRow* dependencyOrNull = findRow(dependency);
+        if (dependencyOrNull != nullptr && dependencyOrNull->Type == ContentType::Texture &&
+            IsInsideRoot(root, dependencyOrNull->Path) == true)
+        {
+            request.TexturePaths.insert(dependency, directory.filePath(dependencyOrNull->Path));
+        }
+    }
+    outRequest = std::move(request);
+    return true;
+}
+
 [[nodiscard]] QString GetStatusText(const ContentOperation& operation)
 {
     constexpr double PERCENT = 100.0;
@@ -142,24 +176,35 @@ QVariant ContentCatalogModel::decoration(const ContentRow& row) const
     }
     // Only rows a view paints ask for a decoration, so only visible rows queue work.
     ContentThumbnailRequest request;
-    request.Id = row.Id;
-    request.Key = row.Key;
-    request.Type = row.Type;
-    const QDir root(mRoot);
-    request.Path = root.filePath(row.Path);
-    request.Side = qRound(CONTENT_THUMBNAIL_SIZE * mDevicePixelRatio);
-    request.DevicePixelRatio = mDevicePixelRatio;
-    for (const QString& dependency : row.Dependencies)
+    const auto findRow = [this](const QString& id) -> const ContentRow* {
+        const QHash<QString, int>::const_iterator found = Ids_.constFind(id);
+        return found == Ids_.constEnd() ? nullptr : &Rows_[found.value()];
+    };
+    if (FillThumbnailRequest(row, mRoot, CONTENT_THUMBNAIL_SIZE, mDevicePixelRatio, findRow, request) == false)
     {
-        const QHash<QString, int>::const_iterator found = Ids_.constFind(dependency);
-        if (found != Ids_.constEnd() && Rows_[found.value()].Type == ContentType::Texture &&
-            IsInsideRoot(mRoot, Rows_[found.value()].Path) == true)
-        {
-            request.TexturePaths.insert(dependency, root.filePath(Rows_[found.value()].Path));
-        }
+        return fallback;
     }
     mThumbnailsOrNull->Request(request);
     return fallback;
+}
+bool MakeContentThumbnailRequest(const ContentRow& row,
+                                 const QVector<ContentRow>& rows,
+                                 const QString& root,
+                                 int side,
+                                 qreal devicePixelRatio,
+                                 ContentThumbnailRequest& outRequest)
+{
+    const auto findRow = [&rows](const QString& id) -> const ContentRow* {
+        for (const ContentRow& candidate : rows)
+        {
+            if (candidate.Id == id)
+            {
+                return &candidate;
+            }
+        }
+        return nullptr;
+    };
+    return FillThumbnailRequest(row, root, side, devicePixelRatio, findRow, outRequest);
 }
 QVariant ContentCatalogModel::headerData(int section, Qt::Orientation orientation, int role) const
 {

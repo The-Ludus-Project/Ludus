@@ -1,0 +1,370 @@
+#include "content_scene_fixture.h"
+#include "internal/builtin_world.h"
+#include "internal/code_document_registry.h"
+#include "internal/code_document_tab.h"
+#include "internal/code_editor.h"
+#include "internal/code_editor_area.h"
+#include "internal/content_browser.h"
+#include "internal/world_document.h"
+#include "internal/world_json_references.h"
+
+#include <ludus/foundation/base/types.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <QByteArray>
+#include <QDir>
+#include <QFile>
+#include <QImage>
+#include <QJsonObject>
+#include <QLineEdit>
+#include <QList>
+#include <QSignalSpy>
+#include <QSize>
+#include <QString>
+#include <QStringList>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextCursor>
+#include <QVector>
+
+using namespace ludus::editor;
+using namespace ludus::foundation;
+using namespace ludus::editor::content_scene_fixture;
+
+namespace
+{
+/// The built-in World schema as WorldWorkspace loads it for a project without its own.
+[[nodiscard]] QJsonObject LoadBuiltInSchema()
+{
+    QByteArray bytes;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), bytes, error) == true);
+    WorldDocument document;
+    REQUIRE(document.LoadSchema(bytes, error) == true);
+    return document.Schema();
+}
+
+[[nodiscard]] ContentRow MakeRow(const QString& id, ContentType type, const QString& label = {})
+{
+    ContentRow row;
+    row.Id = id;
+    row.Type = type;
+    row.Path = QStringLiteral("assets/objects/") + id;
+    row.Key = id + QStringLiteral("-key");
+    row.Label = label;
+    return row;
+}
+
+/// A host over a fixed catalog that records what references ask of it.
+class FakeWorldHost final : public WorldReferenceHost
+{
+public:
+    [[nodiscard]] const QVector<ContentRow>& GetCatalogRows() const override
+    {
+        return Rows;
+    }
+    [[nodiscard]] const QJsonObject& GetWorldSchema() const override
+    {
+        return Schema;
+    }
+    [[nodiscard]] QImage FindPreview(const ContentRow& row) override
+    {
+        PreviewRequests.append(row.Id);
+        return Preview;
+    }
+    [[nodiscard]] bool RevealContent(const QString& id, QString& outMessage) override
+    {
+        static_cast<void>(outMessage);
+        Revealed.append(id);
+        return true;
+    }
+    [[nodiscard]] bool OpenSchemaAsset(const QString& id, QString& outMessage) override
+    {
+        outMessage = QStringLiteral("built in");
+        SchemaAssets.append(id);
+        return false;
+    }
+
+    QVector<ContentRow> Rows;
+    QJsonObject Schema;
+    QImage Preview;
+    QStringList PreviewRequests;
+    QStringList Revealed;
+    QStringList SchemaAssets;
+};
+
+/// The reference whose value is `value`; REQUIREs exactly one.
+[[nodiscard]] CodeReference FindReference(const QList<CodeReference>& references, const QString& value)
+{
+    QList<CodeReference> found;
+    for (const CodeReference& reference : references)
+    {
+        if (reference.Value == value)
+        {
+            found.append(reference);
+        }
+    }
+    REQUIRE(found.size() == 1);
+    return found.constFirst();
+}
+
+/// The reference whose value starts right after the first `prefix` in `text`; REQUIREs one.
+[[nodiscard]] CodeReference
+FindReferenceAfter(const QList<CodeReference>& references, const QString& text, const QString& prefix)
+{
+    const int32 start = static_cast<int32>(text.indexOf(prefix) + prefix.size());
+    for (const CodeReference& reference : references)
+    {
+        if (reference.Start == start)
+        {
+            return reference;
+        }
+    }
+    FAIL("No reference after " << prefix.toStdString());
+    return {};
+}
+
+[[nodiscard]] QStringList GetValues(const QList<CodeReferenceCandidate>& candidates)
+{
+    QStringList values;
+    for (const CodeReferenceCandidate& candidate : candidates)
+    {
+        values.append(candidate.Value);
+    }
+    return values;
+}
+
+/// Wait until the Content browser has read its catalog.
+void WaitForCatalog(ContentWorkspace& inoutWorkspace)
+{
+    constexpr int32 ATTEMPTS = 1000;
+    constexpr int32 STEP_MILLISECONDS = 10;
+    for (int32 attempt = 0; inoutWorkspace.Busy() == true && attempt < ATTEMPTS; ++attempt)
+    {
+        QTest::qWait(STEP_MILLISECONDS);
+    }
+    REQUIRE(inoutWorkspace.Busy() == false);
+}
+
+/// A World with three instances, two imports, a mapping and built-in components.
+[[nodiscard]] QString MakeWorldText()
+{
+    return QStringLiteral(R"({"schema": "ludus.world.default.v1", "version": 1, "entities": [
+  {"id": "root", "name": "Root", "components": {}, "scene": {"mesh": "mesh/quad", "material": "material/brick", "parent": ""}},
+  {"id": "child", "name": "Child", "components": {"interactBehavior": {"light": "gone"}}, "scene": {"mesh": "material/gold", "material": "material/brick", "parent": "root"}},
+  {"id": "self", "name": "Self", "components": {"renderable": {"mesh": "mesh.cube", "texture": "mesh.plane"}}, "scene": {"mesh": "mesh/absent", "material": "", "parent": "self"}},
+  {"id": "sky", "name": "Sky", "components": {"atmosphere": {"sun": "deleted-light", "moon": ""}, "renderable": {"mesh": "mesh.nope", "texture": ""}}}
+], "scene": {"imports": ["scene/main", "scene/absent"], "material_mappings": {"material/gold": "material/brick"}}})");
+}
+} // namespace
+
+TEST_CASE("World references check catalog assets, entities and schema assets", "[editor][world][references]")
+{
+    const QString worldText = MakeWorldText();
+    FakeWorldHost host;
+    host.Rows = {MakeRow(QStringLiteral("mesh/quad"), ContentType::Mesh),
+                 MakeRow(QStringLiteral("material/brick"), ContentType::Material, QStringLiteral("Brick wall")),
+                 MakeRow(QStringLiteral("material/gold"), ContentType::Material),
+                 MakeRow(QStringLiteral("texture/checker"), ContentType::Texture),
+                 MakeRow(QStringLiteral("scene/main"), ContentType::Scene)};
+    host.Rows[1].Dependencies = {QStringLiteral("texture/checker")};
+    host.Schema = LoadBuiltInSchema();
+    CodeEditor editor;
+    editor.setPlainText(worldText);
+    WorldJsonReferences provider(editor, host);
+    const QList<CodeReference> references = provider.FindReferences(worldText);
+
+    // Catalog references are checked by kind; the catalog row of another kind names its kind.
+    CHECK(FindReference(references, QStringLiteral("mesh/quad")).Problem.isEmpty() == true);
+    CHECK(WorldJsonReferences::GetKind(FindReference(references, QStringLiteral("mesh/quad"))) ==
+          WorldReferenceKind::Mesh);
+    CHECK(FindReference(references, QStringLiteral("material/gold")).Problem ==
+          QStringLiteral("\"material/gold\" is a material, not a mesh. Choose a mesh with Ctrl+Space."));
+    CHECK(FindReference(references, QStringLiteral("mesh/absent"))
+              .Problem.startsWith(QStringLiteral("\"mesh/absent\" is not in the project's content catalog.")) == true);
+    // An instance needs a material; an empty parent places it at the World root.
+    const QString emptyMaterial = QStringLiteral("\"mesh/absent\", \"material\": \"");
+    CHECK(FindReferenceAfter(references, worldText, emptyMaterial)
+              .Problem.startsWith(QStringLiteral("Name a material from the content catalog.")) == true);
+    CHECK(FindReferenceAfter(references, worldText, QStringLiteral("\"parent\": \"")).Problem.isEmpty() == true);
+    CHECK(FindReference(references, QStringLiteral("scene/main")).Problem.isEmpty() == true);
+    CHECK(FindReference(references, QStringLiteral("scene/absent")).Problem.isEmpty() == false);
+    // A material mapping's value is a material reference; brick appears three times in all.
+    qsizetype brickCount = 0;
+    for (const CodeReference& reference : references)
+    {
+        brickCount += reference.Value == QStringLiteral("material/brick") ? 1 : 0;
+    }
+    CHECK(brickCount == 3);
+
+    // Parents and schema `entity` fields name entities of the text; an atmosphere keeps a deleted light.
+    CHECK(FindReference(references, QStringLiteral("root")).Problem.isEmpty() == true);
+    CHECK(FindReference(references, QStringLiteral("self"))
+              .Problem.startsWith(QStringLiteral("An entity cannot be its own parent.")) == true);
+    CHECK(FindReference(references, QStringLiteral("gone")).Problem ==
+          QStringLiteral("\"gone\" is not an entity in this World. Choose one with Ctrl+Space, or clear the value."));
+    CHECK(FindReference(references, QStringLiteral("deleted-light")).Problem.isEmpty() == true);
+
+    // Schema `asset` fields name declared assets of their asset_kind.
+    CHECK(FindReference(references, QStringLiteral("mesh.cube")).Problem.isEmpty() == true);
+    CHECK(FindReference(references, QStringLiteral("mesh.plane")).Problem ==
+          QStringLiteral("\"mesh.plane\" is a mesh asset, not a texture. Choose a texture with Ctrl+Space."));
+    CHECK(FindReference(references, QStringLiteral("mesh.nope"))
+              .Problem.startsWith(QStringLiteral("\"mesh.nope\" is not an asset the World schema declares.")) == true);
+
+    // Suggestions list only targets of the right kind, and never an entity as its own parent.
+    CHECK(GetValues(provider.ListCandidates(FindReference(references, QStringLiteral("mesh/quad")))) ==
+          QStringList{QStringLiteral("mesh/quad")});
+    CHECK(GetValues(provider.ListCandidates(FindReference(references, QStringLiteral("scene/absent")))) ==
+          QStringList{QStringLiteral("scene/main")});
+    CHECK(GetValues(provider.ListCandidates(FindReference(references, QStringLiteral("self")))) ==
+          (QStringList{QStringLiteral("root"), QStringLiteral("child"), QStringLiteral("sky")}));
+    CHECK(GetValues(provider.ListCandidates(FindReference(references, QStringLiteral("mesh.cube")))) ==
+          (QStringList{QStringLiteral("mesh.cube"), QStringLiteral("mesh.plane"), QStringLiteral("mesh.sphere")}));
+    CHECK(provider.ListCandidates(FindReference(references, QStringLiteral("mesh.plane"))).isEmpty() == true);
+
+    // Hover names the asset, its path and textures; a material asks the host for its thumbnail.
+    const CodeReference& brick = references.at(1);
+    REQUIRE(brick.Value == QStringLiteral("material/brick"));
+    CHECK(provider.DescribeReference(brick) == QStringLiteral("Material \"Brick wall\"\nassets/objects/material/brick\n"
+                                                              "Uses 1 texture.\nCtrl+click to show it in the Content "
+                                                              "browser."));
+    host.Preview = QImage(WORLD_REFERENCE_PREVIEW_SIZE, WORLD_REFERENCE_PREVIEW_SIZE, QImage::Format_ARGB32);
+    CHECK(provider.GetReferencePreview(brick).isNull() == false);
+    CHECK(host.PreviewRequests == QStringList{QStringLiteral("material/brick")});
+    // Meshes and entities have no thumbnail.
+    CHECK(provider.GetReferencePreview(FindReference(references, QStringLiteral("mesh/quad"))).isNull() == true);
+    CHECK(provider.GetReferencePreview(FindReference(references, QStringLiteral("root"))).isNull() == true);
+    CHECK(provider.DescribeReference(FindReference(references, QStringLiteral("root"))) ==
+          QStringLiteral("Entity \"Root\"\nCtrl+click to go to it."));
+    CHECK(provider.DescribeReference(FindReference(references, QStringLiteral("mesh.cube"))) ==
+          QStringLiteral("Cube mesh: a mesh the World schema declares."));
+
+    // Opening reveals a catalog asset, goes to an entity's ID, and asks for a schema asset.
+    QString message;
+    CHECK(provider.OpenReference(brick, message) == true);
+    CHECK(host.Revealed == QStringList{QStringLiteral("material/brick")});
+    CHECK(provider.OpenReference(FindReference(references, QStringLiteral("root")), message) == true);
+    CHECK(editor.textCursor().position() == worldText.indexOf(QStringLiteral("\"root\"")) + 1);
+    CHECK(provider.OpenReference(FindReference(references, QStringLiteral("mesh.cube")), message) == false);
+    CHECK(host.SchemaAssets == QStringList{QStringLiteral("mesh.cube")});
+    CHECK(message == QStringLiteral("built in"));
+}
+
+TEST_CASE("World references wait for the catalog and follow the World's schema", "[editor][world][references]")
+{
+    const QString worldText = MakeWorldText();
+    FakeWorldHost host;
+    host.Schema = LoadBuiltInSchema();
+    CodeEditor editor;
+    WorldJsonReferences provider(editor, host);
+
+    // Before the catalog lists scene assets, catalog IDs are not checked; an empty one still is.
+    const QList<CodeReference> unchecked = provider.FindReferences(worldText);
+    const CodeReference quad = FindReference(unchecked, QStringLiteral("mesh/quad"));
+    CHECK(quad.Problem.isEmpty() == true);
+    CHECK(FindReference(unchecked, QStringLiteral("mesh/absent")).Problem.isEmpty() == true);
+    CHECK(FindReferenceAfter(unchecked, worldText, QStringLiteral("\"mesh/absent\", \"material\": \""))
+              .Problem.isEmpty() == false);
+    CHECK(provider.DescribeReference(quad).startsWith(QStringLiteral("The content catalog lists no scene assets")) ==
+          true);
+    QString message;
+    CHECK(provider.OpenReference(quad, message) == false);
+    CHECK(message.startsWith(QStringLiteral("The content catalog has no \"mesh/quad\"")) == true);
+    CHECK(host.Revealed.isEmpty() == true);
+
+    // A World that names another schema has no component references.
+    QString other = worldText;
+    other.replace(QStringLiteral("ludus.world.default.v1"), QStringLiteral("game.world.v3"));
+    const QList<CodeReference> foreign = provider.FindReferences(other);
+    for (const CodeReference& reference : foreign)
+    {
+        CHECK(reference.Value != QStringLiteral("mesh.cube"));
+        CHECK(reference.Value != QStringLiteral("gone"));
+    }
+    // Scene parents remain: they belong to the World format, not the schema.
+    CHECK(FindReference(foreign, QStringLiteral("self")).Problem.isEmpty() == false);
+    CHECK(IsWorldReferenceDocument(QStringLiteral("levels/a.world.json")) == true);
+    CHECK(IsWorldReferenceDocument(QStringLiteral("graphs/main.lurender.json")) == false);
+}
+
+TEST_CASE("A World code tab checks references against the Content browser and reveals them",
+          "[editor][world][references]")
+{
+    QTemporaryDir root;
+    WriteSceneProject(root.path());
+    ContentWorkspace workspace;
+    workspace.SetProject(QDir(root.path()).filePath(QStringLiteral("content")), 1, root.path());
+    WaitForCatalog(workspace);
+    // A project schema makes its declared assets openable.
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    REQUIRE(QDir(root.path()).mkpath(QStringLiteral("authoring")) == true);
+    const QString schemaPath = QDir(root.path()).filePath(QStringLiteral("authoring/world.schema.json"));
+    WriteFixtureBytes(schemaPath, schema);
+    WorldReferenceService service(workspace);
+    service.SetProjectRoot(root.path());
+    CHECK(service.GetSchemaProblem().isEmpty() == true);
+
+    const QString worldPath = QDir(root.path()).filePath(QStringLiteral("level.world.json"));
+    const QByteArray world =
+        R"({"schema": "ludus.world.default.v1", "version": 1, "entities": [)"
+        R"({"id": "a", "name": "A", "components": {}, "scene": {"mesh": "mesh/quad", "material": "material/brick", )"
+        R"("parent": ""}}, {"id": "b", "name": "B", "components": {}, "scene": {"mesh": "mesh/gone", )"
+        R"("material": "material/gold", "parent": "a"}}]})";
+    WriteFixtureBytes(worldPath, world);
+    CodeEditorArea area;
+    area.GetRegistry().SetProjectEpoch(1);
+    QObject::connect(&area, &CodeEditorArea::FileTabOpened, &service, [&service](CodeDocumentTab* tab) {
+        service.Attach(*tab);
+    });
+    REQUIRE(area.OpenFile(worldPath, false) == true);
+    REQUIRE(area.GetActiveTabOrNull() != nullptr);
+    CodeEditor& editor = area.GetActiveTabOrNull()->GetEditor();
+    area.resize(800, 400);
+    area.show();
+    // Only the mesh missing from the catalog is underlined.
+    REQUIRE(editor.GetAnalysisDiagnosticCount() == 1);
+    CHECK(editor.GetAnalysisDiagnostic(0).Message.startsWith(
+              QStringLiteral("\"mesh/gone\" is not in the project's content catalog.")) == true);
+
+    // The material's hover gains its thumbnail once the cache has drawn it.
+    const QString text = editor.toPlainText();
+    const int32 brick = static_cast<int32>(text.indexOf(QStringLiteral("material/brick"))) + 2;
+    Q_EMIT editor.ReferenceHoverRequested(brick);
+    CHECK(editor.GetHoverText().startsWith(QStringLiteral("Material \"Brick wall\"")) == true);
+    REQUIRE(QTest::qWaitFor([&editor]() { return editor.GetHoverPreview().isNull() == false; }));
+    CHECK(editor.GetHoverPreview().deviceIndependentSize().toSize() ==
+          QSize(WORLD_REFERENCE_PREVIEW_SIZE, WORLD_REFERENCE_PREVIEW_SIZE));
+
+    // Ctrl+click selects the material in the browser, clearing a search that hid it.
+    QLineEdit* search = workspace.findChild<QLineEdit*>(QStringLiteral("contentSearch"));
+    REQUIRE(search != nullptr);
+    search->setText(QStringLiteral("glass"));
+    QSignalSpy revealed(&service, &WorldReferenceService::ContentRevealed);
+    Q_EMIT editor.ReferenceActivated(brick);
+    CHECK(revealed.size() == 1);
+    CHECK(search->text().isEmpty() == true);
+    CHECK(workspace.SelectedId() == QStringLiteral("material/brick"));
+    CHECK(workspace.RevealResource(QStringLiteral("material/none")) == false);
+
+    // A declared asset opens at its line in the project schema; the built-in schema has no file.
+    QSignalSpy opened(&service, &WorldReferenceService::FileOpenRequested);
+    QString message;
+    REQUIRE(service.OpenSchemaAsset(QStringLiteral("mesh.sphere"), message) == true);
+    REQUIRE(opened.size() == 1);
+    CHECK(opened.at(0).at(0).toString() == schemaPath);
+    const QList<QByteArray> lines = schema.split('\n');
+    const int32 line = opened.at(0).at(1).toInt();
+    REQUIRE(line >= 1);
+    REQUIRE(line <= lines.size());
+    CHECK(lines.at(line - 1).contains("\"mesh.sphere\"") == true);
+    CHECK(service.OpenSchemaAsset(QStringLiteral("mesh.none"), message) == false);
+    REQUIRE(QFile::remove(schemaPath) == true);
+    service.SetProjectRoot(QString());
+    CHECK(service.OpenSchemaAsset(QStringLiteral("mesh.sphere"), message) == false);
+    CHECK(message.contains(QStringLiteral("built-in World schema")) == true);
+    workspace.Shutdown();
+}

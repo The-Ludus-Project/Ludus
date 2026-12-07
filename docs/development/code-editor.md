@@ -457,8 +457,49 @@ else in the package:
   source. An underlined value opens nothing; the bar repeats its message.
 
 These references are written by hand and checked as you type, but the graph
-build still validates the package. World files (`*.world.json`) and Luau
-scripts do not have references yet.
+build still validates the package.
+
+### References in World JSON
+
+To edit a World as JSON, right-click it in the Project Explorer and choose
+**Open as Text** (opening it normally shows the World workspace). A World
+reached from Quick Open or Find in Files opens as text too. The code tab knows
+which of the World's strings name a project asset, an entity or a schema asset:
+
+| Value | Names |
+| --- | --- |
+| an instance's `scene/mesh` | a mesh in the project's content catalog |
+| an instance's `scene/material`, a project BRDF's `material`, a `scene/material_mappings` value | a material in the content catalog |
+| a `scene/imports` entry | a scene in the content catalog |
+| an instance's `scene/parent` | another entity of this World; empty places it at the World root |
+| a component field of type `entity`, such as Interact Behavior's target light | an entity of this World; empty means none |
+| a component field of type `asset`, such as Renderable's mesh | an asset the World schema declares, of the field's kind; empty means none |
+
+Completion, underlines, hover and Ctrl+click work as for graph references
+above:
+
+- **Complete** lists the catalog's assets of the right kind with their names
+  and paths, the World's entities by name, or the schema's declared assets.
+- **Check** underlines an ID the catalog does not list, an asset of another
+  kind (a material where a mesh belongs), a parent or linked entity the World
+  does not have, an entity that is its own parent, or an asset the schema does
+  not declare. An Atmosphere keeps its Sun and Moon links when the light is
+  deleted, so those are not underlined. Catalog IDs are checked once the
+  Content browser lists scene assets; until then only an empty value is.
+  Component fields are checked while the World's `schema` names the schema in
+  effect: the project's `authoring/world.schema.json`, or the built-in one.
+- **Hover** names the asset, its catalog path and the textures it uses. A
+  material shows its Content browser thumbnail, a sphere shaded with its base
+  colour texture, which appears a moment later the first time. The catalog
+  records no mesh bounds, so a mesh shows its name and path only.
+- **Open** with Ctrl+click (Command+click on macOS): a catalog asset is selected
+  in the **Content** tool window, which clears a search or type filter that
+  hides it; an entity moves the caret to its `id`; a declared asset opens
+  `authoring/world.schema.json` at its declaration. Built-in assets have no
+  file to open.
+
+The World workspace still validates the file when it loads. Luau scripts do not
+have references yet.
 
 ### Rename and code actions
 
@@ -618,12 +659,12 @@ draft and clears history, so Undo never reaches a different script's text.
 The language services above cover shaders. These are not available yet:
 
 - Luau scripts (M5) and C/C++ (M6) language servers;
-- Ludus project symbols in completion and asset references in world files
-  and scripts (the rest of M7; Used By, the status bar's shader context picker,
-  Live Preview of shader drafts, Target Code, color swatches and scrubbing, the
-  preview's Shader sources and
+- Ludus project symbols in completion and asset references in scripts (the
+  rest of M7; Used By, the status bar's shader context picker, Live Preview of
+  shader drafts, Target Code, color swatches and scrubbing, the preview's Shader
+  sources,
   [references in graph and manifest JSON](#references-in-graph-and-manifest-json)
-  are available);
+  and [references in World JSON](#references-in-world-json) are available);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

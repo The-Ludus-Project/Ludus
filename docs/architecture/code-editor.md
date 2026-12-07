@@ -786,9 +786,14 @@ These features are what VS Code cannot offer:
   configurations, the default configuration, shader slot and technique
   programs, and manifest sources complete from the package draft, with
   underlines that name the repair, hover descriptions and Ctrl+click. World
-  JSON against the content catalog, with texture thumbnails, comes next; the
-  catalog records no mesh bounds to show. See the
-  [M7 batch 8 decision-log entry](code-editor-decision-log.md#m7-batch-8-references-in-render-graph-package-json-ce14-2026-12-06).
+  JSON has them too: instance meshes and materials and scene imports complete
+  from the content catalog, parents and entity fields from the World, and
+  schema asset fields from the declared assets. A material's hover shows its
+  thumbnail; the catalog records no mesh bounds to show. See the
+  [M7 batch 8](code-editor-decision-log.md#m7-batch-8-references-in-render-graph-package-json-ce14-2026-12-06)
+  and
+  [M7 batch 9](code-editor-decision-log.md#m7-batch-9-references-in-world-json-ce14-2026-12-06)
+  decision-log entries.
 - **Usages across editors.** "Used by" on a shader or script lists the render
   graphs, worlds and behaviors that reference it, and opens them.
 - **From the preview to the source.** The Render Preview's Shader sources list
