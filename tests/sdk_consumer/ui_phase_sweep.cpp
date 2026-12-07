@@ -1,6 +1,6 @@
 // The horizontal procedure follows the subpixel sampling questions studied by John E. Warnock,
 // "The Display of Characters Using Gray Level Sample Arrays", SIGGRAPH 1980,
-// https://doi.org/10.1145/800250.807508. The 0.1-pixel phase step follows Figure 7 and section 2.5
+// https://doi.org/10.1145/800250.807508. The nominal 0.1-pixel step follows Figure 7 and section 2.5
 // of Nicolas P. Rougier, "Higher Quality 2D Text Rendering", JCGT 2(1), 2013,
 // https://jcgt.org/published/0002/01/04/. Comparing rounded lower contours with a flat-bottomed
 // glyph follows section 6 of Roger D. Hersch, "Outline Phase Control for Character
@@ -25,10 +25,15 @@ constexpr uint32 CELL_COLUMNS = 2;
 constexpr uint32 CELL_WIDTH = SWEEP_WIDTH / CELL_COLUMNS;
 constexpr uint32 CELL_HEIGHT = 22;
 static_assert(CELL_HEIGHT * (SWEEP_PHASES / CELL_COLUMNS) <= SWEEP_HEIGHT);
-/// Pen origin within a cell at phase 0; the run, its filter footprint and a 0.9-pixel move fit.
+/// Pen origin within a cell at phase 0; the run and its shifted filter footprint fit.
 constexpr uint32 RUN_LEFT = 4;
 constexpr uint32 RUN_BASELINE = 15;
 constexpr float64 PHASE_STEP = 0.1;
+// Thanks to the SwiftShader authors, SetupRoutine::generate:
+// https://swiftshader.googlesource.com/SwiftShader/+/fdb6700ecb04103b658d2e4623d6bc663ba80ea8/src/Pipeline/SetupRoutine.cpp
+// The pinned browser's software rasterizer rounds vertices to sixteenths of a pixel. Keep the
+// synthetic pen and the phase offsets on that grid so its pixel oracle can test bilinear filtering.
+constexpr float64 SWEEP_SUBPIXELS_PER_PIXEL = 16;
 constexpr usize CHANNEL_COUNT = 4;
 constexpr usize ALPHA_CHANNEL = CHANNEL_COUNT - 1;
 constexpr float64 UNORM_MAX = 255;
@@ -54,9 +59,14 @@ constexpr core::StaticArray<usize, 2> ROUNDED_GLYPHS{{ROUNDED_CAPITAL_GLYPH, ROU
     return static_cast<uint32>(phase / CELL_COLUMNS) * CELL_HEIGHT;
 }
 
+[[nodiscard]] float64 RoundToSweepGrid(float64 positionPixel) noexcept
+{
+    return math::Floor(positionPixel * SWEEP_SUBPIXELS_PER_PIXEL + PIXEL_CENTER) / SWEEP_SUBPIXELS_PER_PIXEL;
+}
+
 [[nodiscard]] float64 GetPhaseOffset(usize phase) noexcept
 {
-    return static_cast<float64>(phase) * PHASE_STEP;
+    return RoundToSweepGrid(static_cast<float64>(phase) * PHASE_STEP);
 }
 
 /// The pen origin of the phase's cell before the phase is applied.
@@ -620,7 +630,7 @@ graphics::rhi::RasterStatus PrepareFixtureRun(uint32 rasterPixels,
         {
             return found;
         }
-        const float64 pen = static_cast<float64>(penUnits) / UNITS_PER_PIXEL;
+        const float64 pen = RoundToSweepGrid(static_cast<float64>(penUnits) / UNITS_PER_PIXEL);
         outOutline.PenX[glyph] = pen;
         const float32 x = static_cast<float32>(pen + cell.BearingLeft);
         const float32 y = -static_cast<float32>(cell.BearingTop);

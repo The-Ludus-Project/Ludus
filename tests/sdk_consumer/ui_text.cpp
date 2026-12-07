@@ -848,7 +848,7 @@ FontReference gFontReference;
         {
             return Fail(test.Name, prepared);
         }
-        // Binary outline samples on a 20 x 20 lattice per pixel: every 0.1-pixel phase lands on it.
+        // Binary outline samples on a 20 x 20 lattice per pixel fixed to the run.
         constexpr uint32 FIXTURE_REFERENCE_SAMPLES = 20;
         gOutline = {fixture::SampleFixtureGlyph, &gFixtureOutline, FIXTURE_REFERENCE_SAMPLES};
     }

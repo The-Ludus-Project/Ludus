@@ -3,8 +3,8 @@
 // Fractional-origin and baseline-phase sweeps for the installed-SDK UiText fixture (issue #1219).
 //
 // A short run is drawn ten times through UiText, once per phase, with its whole pen origin moved
-// from 0 through 0.9 physical pixels on one axis. The glyph quads, advances and baseline stay
-// fixed; only the label origin changes. Each glyph's drawn ink and position must follow the phase
+// along one axis at tenth-pixel intervals rounded to the fixture raster grid. The glyph quads
+// and advances stay fixed. Each glyph's drawn ink and position must follow the phase
 // exactly; an independently oversampled outline reference of the same run gives its static offset.
 // Contract and recorded results:
 // docs/architecture/ui-validation.md#shaped-fractional-origins-and-baseline-phase.
@@ -126,7 +126,7 @@ void MakeSweepLabels(SweepAxis axis, foundation::float32 scale, const SweepRun& 
                                         foundation::BorrowedView<const foundation::uint8> pixels,
                                         const OutlineReference& reference) noexcept;
 
-/// Analytic outlines of the copied glyph fixture run, placed at 26.6 pen positions.
+/// Analytic outlines of the copied glyph fixture run, placed at the fixture raster grid positions.
 struct FixtureOutline final
 {
     foundation::float64 RasterPixels = 0;
