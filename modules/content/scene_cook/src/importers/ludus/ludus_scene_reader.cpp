@@ -11,6 +11,8 @@ namespace
 using scene_source::SceneSource;
 using scene_source::SceneSourceError;
 using scene_source::SceneSourceStatus;
+using scene_source::SourceLight;
+using scene_source::SourceLightKind;
 using scene_source::SourceMaterial;
 using scene_source::SourceMaterialModel;
 using scene_source::SourceObject;
@@ -57,6 +59,23 @@ void CopyRgb(math::Vector3d value, float64 (&outRgb)[IR_RGB_CHANNEL_COUNT]) noex
     outRgb[0] = value.X;
     outRgb[1] = value.Y;
     outRgb[2] = value.Z;
+}
+
+/// Map a point light onto the IR. Strength keeps the authored RGB and Scale its luminance, so the cook's
+/// luminance normalization stores the intensity unchanged.
+[[nodiscard]] Status AddLight(const SourceLight& source, SceneIr& inoutScene) noexcept
+{
+    LUDUS_ASSERT(source.Kind == SourceLightKind::Point);
+    IrAnalyticLight light;
+    light.Kind = IrLightKind::Point;
+    light.Strength = source.IntensityRgb;
+    float64 rgb[IR_RGB_CHANNEL_COUNT] = {};
+    CopyRgb(source.IntensityRgb, rgb);
+    light.Scale = ComputeRec709Luminance(rgb);
+    light.PositionWorld = source.PositionWorld;
+    light.SourceFile = 0;
+    ++inoutScene.Lights.Point;
+    return inoutScene.AnalyticLights.TryAdd(light) == true ? Status::Ok : Status::OutOfMemory;
 }
 
 [[nodiscard]] bool IsEmitting(const SourceMaterial& material) noexcept
@@ -321,6 +340,14 @@ Status ReadScene(std::span<const uint8> entryBytes,
             continue;
         }
         const Status added = AddObject(source, object, outScene);
+        if (added != Status::Ok)
+        {
+            return added;
+        }
+    }
+    for (const SourceLight& light : source.Lights)
+    {
+        const Status added = AddLight(light, outScene);
         if (added != Status::Ok)
         {
             return added;

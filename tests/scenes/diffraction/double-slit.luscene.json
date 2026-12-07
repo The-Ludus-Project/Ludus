@@ -2,7 +2,7 @@
   "format": "ludus.scene",
   "version": 1,
   "name": "Diffraction reference: double slit",
-  "description": "Two vertical rectangular openings in a zero-thickness screen at z = 0 are each 4 cm wide and 1 m tall, with centres at x = -0.1 and 0.1. The 5 mm square source is centred at (0, 0, 0.5) and faces -z. Sweep x at y = 0 along the receiver at z = -1 to measure the interference profile. Design wavelength 5 mm. The openings are fixed mesh geometry.",
+  "description": "Two vertical rectangular openings in a zero-thickness screen at z = 0 are each 4 cm wide and 1 m tall, with centres at x = -0.1 and 0.1. A point light at (0, 0, 0.5) lights them; one source point keeps the light spatially coherent, so the fringes keep full contrast. Sweep x at y = 0 along the receiver at z = -1 to measure the interference profile. Design wavelength 5 mm. The openings are fixed mesh geometry.",
   "camera": {
     "eye": [0, 0, -0.1],
     "target": [0, 0, -1],
@@ -11,8 +11,7 @@
   },
   "materials": [
     {"name": "Receiver","model": "diffuse","base_color": [0.8,0.8,0.8]},
-    {"name": "Black screen","model": "diffuse","base_color": [0,0,0]},
-    {"name": "Source","model": "metallic_roughness","base_color": [1,1,1],"roughness": 1,"emission": {"radiance": [10000,10000,10000],"two_sided": false}}
+    {"name": "Black screen","model": "diffuse","base_color": [0,0,0]}
   ],
   "objects": [
     {
@@ -72,19 +71,9 @@
         [15, 16, 22, 21],
         [16, 17, 23, 22]
       ]
-    },
-    {
-      "name": "Source patch",
-      "material": "Source",
-      "positions": [
-        [-0.0025, -0.0025, 0.5],
-        [-0.0025, 0.0025, 0.5],
-        [0.0025, 0.0025, 0.5],
-        [0.0025, -0.0025, 0.5]
-      ],
-      "polygons": [
-        [0, 1, 2, 3]
-      ]
     }
+  ],
+  "lights": [
+    {"name": "Point source", "type": "point", "position": [0, 0, 0.5], "intensity": [0.25, 0.25, 0.25]}
   ]
 }

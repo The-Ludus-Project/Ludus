@@ -2,8 +2,8 @@
 
 // Ludus scene source (`.luscene.json`), version 1: a hand-readable JSON scene
 // that Ludus owns. It holds world-space convex polygon geometry, parametric
-// aperture screens, materials with emission and an optional camera, and is the
-// source of the engine's test scenes.
+// aperture screens, materials with emission, point lights and an optional camera,
+// and is the source of the engine's test scenes.
 // SceneCook's `ludus-scene-v1` importer cooks it into a LUSCN bundle like any
 // other source; tests read it directly. The file layout, conventions and limits
 // are documented in docs/architecture/scene-source-format.md.
@@ -11,6 +11,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/content/content.h>
+#include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -36,6 +37,8 @@ inline constexpr usize MAX_SCENE_SOURCE_TEXT_BYTES = 1024;
 inline constexpr usize MAX_SCENE_SOURCE_MATERIALS = 256;
 /// Most objects in one document.
 inline constexpr usize MAX_SCENE_SOURCE_OBJECTS = 4096;
+/// Most lights in one document: the cooked format's analytic light table.
+inline constexpr usize MAX_SCENE_SOURCE_LIGHTS = scene_format::MAX_LIGHTS;
 /// Most vertices of one polygon.
 inline constexpr usize MAX_SCENE_SOURCE_POLYGON_VERTICES = 64;
 /// Most positions across all objects of one document.
@@ -279,6 +282,30 @@ struct SourceObject final
     SourceAperture Aperture;
 };
 
+/// Kind of a source light.
+enum class SourceLightKind : uint8
+{
+    /// An isotropic point emitter (`"type": "point"`). All of its light leaves one point, so it is
+    /// spatially coherent: diffraction fringes keep their full contrast, where an area light's
+    /// points add their powers and blur the fringes once its image approaches their spacing.
+    Point,
+};
+
+/// @brief A named analytic light.
+struct SourceLight final
+{
+    /// Unique, nonempty name among the document's lights. The cooked format keeps no light names.
+    foundation::String Name;
+    /// Light model.
+    SourceLightKind Kind = SourceLightKind::Point;
+    /// World-space position in metres, each coordinate within MAX_SCENE_SOURCE_COORDINATE_METRES.
+    foundation::math::Vector3d PositionWorld{};
+    /// Linear Rec. 709 intensity in W/sr per channel, on the scale of SourceMaterial::EmittedRadiance: a small
+    /// emitting polygon of radiance L and area A has intensity L * A along its normal. Each channel is in
+    /// [0, scene_format::MAX_LIGHT_INTENSITY].
+    foundation::math::Vector3d IntensityRgb{};
+};
+
 /// @brief Pinhole camera that becomes the imported World's start view.
 struct SourceCamera final
 {
@@ -309,6 +336,8 @@ struct SceneSource final
     foundation::Array<SourceMaterial> Materials;
     /// Objects in document order; at least one.
     foundation::Array<SourceObject> Objects;
+    /// Lights in document order; empty when the document has no `lights` member.
+    foundation::Array<SourceLight> Lights;
 };
 
 /// @brief Report whether text begins like a scene source.

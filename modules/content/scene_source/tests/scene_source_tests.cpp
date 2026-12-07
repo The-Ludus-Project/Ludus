@@ -14,10 +14,12 @@ using ludus::content::scene_source::ApertureShape;
 using ludus::content::scene_source::BuildApertureQuads;
 using ludus::content::scene_source::IsApertureShapeValid;
 using ludus::content::scene_source::IsSceneSourcePrefix;
+using ludus::content::scene_source::MAX_SCENE_SOURCE_LIGHTS;
 using ludus::content::scene_source::ParseSceneSource;
 using ludus::content::scene_source::SceneSource;
 using ludus::content::scene_source::SceneSourceError;
 using ludus::content::scene_source::SceneSourceStatus;
+using ludus::content::scene_source::SourceLightKind;
 using ludus::content::scene_source::SourceMaterialModel;
 using ludus::content::scene_source::SourceObject;
 using ludus::foundation::float64;
@@ -70,6 +72,19 @@ void RequireFailure(const std::string& text, SceneSourceStatus expected, std::st
     CHECK(scene.Name.GetView() == "unchanged");
     CHECK(scene.Materials.IsEmpty() == true);
 }
+
+/// The valid document with `lights` as its light list.
+std::string MakeLitDocument(std::string_view lights)
+{
+    std::string text = MakeDocument(VALID_OBJECTS);
+    const usize end = text.rfind('}');
+    REQUIRE(end != std::string::npos);
+    text.insert(end, std::string(",\n  \"lights\": ") + std::string(lights) + "\n");
+    return text;
+}
+
+constexpr std::string_view POINT_LIGHT =
+    R"({"name": "Point", "type": "point", "position": [0, 0, 0.5], "intensity": [9, 4.5, 0]})";
 
 /// Replace the first occurrence of `from` in the valid document.
 std::string ReplaceInValid(std::string_view from, std::string_view to)
@@ -415,6 +430,73 @@ TEST_CASE("Scene source camera, description and emission are optional", "[scene-
     CHECK(scene.Materials[0].Roughness == 1.0);
     CHECK(scene.Materials[0].EmittedRadiance == math::Vector3d{});
     CHECK(scene.Materials[0].IsEmissionTwoSided == false);
+    CHECK(scene.Lights.IsEmpty() == true);
+}
+
+TEST_CASE("Scene source reads point lights", "[scene-source][light]")
+{
+    const std::string text = MakeLitDocument(std::string("[") + std::string(POINT_LIGHT) +
+                                             R"(, {"name": "Fill", "type": "point", "position": [-1, 2, 3],
+                                                   "intensity": [0, 0, 1000000]}])");
+    SceneSource scene;
+    SceneSourceError error;
+    INFO(error.Message.View());
+    REQUIRE(ParseSceneSource(text, scene, error) == SceneSourceStatus::Success);
+    REQUIRE(scene.Lights.GetSize() == 2);
+    CHECK(scene.Lights[0].Name.GetView() == "Point");
+    CHECK(scene.Lights[0].Kind == SourceLightKind::Point);
+    CHECK(scene.Lights[0].PositionWorld == math::Vector3d{0, 0, 0.5});
+    CHECK(scene.Lights[0].IntensityRgb == math::Vector3d{9, 4.5, 0});
+    CHECK(scene.Lights[1].PositionWorld == math::Vector3d{-1, 2, 3});
+    CHECK(scene.Lights[1].IntensityRgb == math::Vector3d{0, 0, 1000000});
+    // The lights add to the polygon emitters rather than replacing them.
+    CHECK(scene.Objects.GetSize() == 2);
+
+    SceneSource empty;
+    REQUIRE(ParseSceneSource(MakeLitDocument("[]"), empty, error) == SceneSourceStatus::Success);
+    CHECK(empty.Lights.IsEmpty() == true);
+}
+
+TEST_CASE("Scene source rejects invalid lights", "[scene-source][light]")
+{
+    RequireFailure(MakeLitDocument(R"({"name": "Point"})"), SceneSourceStatus::Malformed, "lights: must be an array");
+    RequireFailure(
+        MakeLitDocument(R"([{"name": "Spot", "type": "spot", "position": [0, 0, 0], "intensity": [1, 1, 1]}])"),
+        SceneSourceStatus::InvalidValue,
+        "lights[0].type: must be \"point\"; for an area light, give a polygon object an emitting material");
+    RequireFailure(MakeLitDocument(R"([{"name": "Point", "type": "point", "intensity": [1, 1, 1]}])"),
+                   SceneSourceStatus::Malformed,
+                   "lights[0].position: missing member");
+    RequireFailure(
+        MakeLitDocument(
+            R"([{"name": "Point", "type": "point", "position": [0, 0, 0], "intensity": [1, 1, 1], "range": 2}])"),
+        SceneSourceStatus::Malformed,
+        "lights[0].range: unknown member");
+    RequireFailure(
+        MakeLitDocument(R"([{"name": "Point", "type": "point", "position": [0, 0, 0], "intensity": [1, -1, 1]}])"),
+        SceneSourceStatus::InvalidValue,
+        "lights[0].intensity[1]: must be in [0, 1000000] per channel");
+    RequireFailure(
+        MakeLitDocument(R"([{"name": "Point", "type": "point", "position": [0, 0, 0], "intensity": [1e7, 1, 1]}])"),
+        SceneSourceStatus::InvalidValue,
+        "lights[0].intensity[0]: must be in [0, 1000000] per channel");
+    RequireFailure(
+        MakeLitDocument(R"([{"name": "Point", "type": "point", "position": [0, 0, 2e6], "intensity": [1, 1, 1]}])"),
+        SceneSourceStatus::InvalidValue,
+        "lights[0].position[2]: is out of range");
+    RequireFailure(MakeLitDocument(std::string("[") + std::string(POINT_LIGHT) + ", " + std::string(POINT_LIGHT) + "]"),
+                   SceneSourceStatus::InvalidValue,
+                   "lights[1].name: repeats a light name");
+
+    std::string lights = "[";
+    for (usize i = 0; i <= MAX_SCENE_SOURCE_LIGHTS; ++i)
+    {
+        lights += i == 0 ? "" : ", ";
+        lights += R"({"name": "Light )" + std::to_string(i) +
+                  R"(", "type": "point", "position": [0, 0, 0], "intensity": [1, 1, 1]})";
+    }
+    lights += "]";
+    RequireFailure(MakeLitDocument(lights), SceneSourceStatus::Limit, "lights: has more than 128 lights");
 }
 
 TEST_CASE("Scene source rejects malformed envelopes and members", "[scene-source]")
