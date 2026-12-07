@@ -331,8 +331,11 @@ Requirements: CE12. Prerequisite: M4.
 - [ ] Add project-symbol completion and validation for asset and entity
   references. *(Completion offers generated operations and the program's
   declared `require` identities, and entity arguments use `EntityRef`. Asset
-  and entity reference strings are not completed or checked yet; they remain
-  with M7's references.)*
+  and entity reference strings are not completed or checked: behavior
+  contracts type only `uint32`, `bool` and the opaque `EntityRef` handle, so no
+  script names an asset or an entity. The contract types are
+  [#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012); the editor work moved to
+  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013), blocked by it.)*
 - [x] Add StyLua formatting through the whole-text diff path.
 
 *(M5 closed as completed on 2026-12-05 in
@@ -346,10 +349,14 @@ cooks a behavior.
 
 Requirements: CE13. Prerequisite: M4. Can run in parallel with M5.
 
-- [ ] Resolve clangd and clang-format from the pinned LLVM.
-- [ ] Implement the native context: the active preset's compile database, and
+- [x] Resolve clangd and clang-format from the pinned LLVM.
+- [x] Implement the native context: the active preset's compile database, and
   the Configure banner when it is missing or stale.
-- [ ] Open engine SDK headers read-only from navigation.
+- [x] Open engine SDK headers read-only from navigation.
+
+*(M6 closed as completed on 2026-12-05 in
+[#1265](https://github.com/The-Ludus-Project/Ludus/issues/1265) after batch
+validation; the checked items record that delivery.)*
 
 Gate: the `[clangd]` tests pass; a recorded run navigates from a game module
 into an SDK header.
@@ -385,7 +392,7 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   the gesture; see the
   [M7 batch 5 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-5-color-swatches-and-numeric-scrubbing-ce15-2026-12-06).
   A color annotation remains for when shaders gain one.)*
-- [ ] Add asset reference hover previews, Open, and Used By. *(Batch 1: Used By
+- [x] Add asset reference hover previews, Open, and Used By. *(Batch 1: Used By
   for package shader sources, with the graphs, nodes, programs and variants that
   compile them, identity-checked activation and Return to Source; see the
   [M7 batch 1 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-1-used-by-for-shader-sources-ce14-2026-12-05).
@@ -405,8 +412,10 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   project Worlds, entities and fields that name them, from the Content browser
   and from World code tabs; see the
   [M7 batch 10 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-10-used-by-for-catalog-assets-ce14-2026-12-07).
-  Luau asset and entity references remain; M5 is complete, so they are no
-  longer blocked. Scripts have no Used By until a World or graph names one.)*
+  Luau asset and entity references and Used By for scripts moved to
+  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013): behavior contracts have no asset or
+  entity reference type for a script to name ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012)); see the
+  [Luau references decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-luau-references-wait-for-contract-types-ce12-2026-12-07).)*
 
 Gate: the CE14 and CE15 tests pass; a recorded run tweaks a shader with Live
 Preview.

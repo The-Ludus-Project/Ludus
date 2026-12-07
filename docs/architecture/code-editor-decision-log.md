@@ -1671,3 +1671,28 @@ Not in this batch: Used By for scripts (no World, graph or manifest names a
 script yet; behaviors are bound by the game's own code), transitive users (a
 texture's Worlds through its materials), unsaved World workspace edits, and
 Luau asset and entity references.
+
+### M7: Luau references wait for contract types (CE12, 2026-12-07)
+
+CE12 asks for asset and entity reference strings that the behavior contract
+types to complete from the catalog and be checked. Contracts have no such
+type. Behavior values are `Uint32`, `Boolean` and `Entity`
+(`ludus/runtime/behavior/behavior.h`), and both contract generators
+(`tools/script-cook/generate.py`, `ludus_tools/behavior_cook.py`) accept only
+`uint32`, `bool` and `EntityRef`. An `EntityRef` is an opaque handle the game
+passes to the script through an event; a script never writes an asset ID or
+an entity ID as text. With nothing in a script naming an asset or entity, the
+editor has no literal to complete, check or list in Used By.
+
+- **Contract types first.** [#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012) adds asset
+  and entity reference types to behavior contracts, resolved by the cook and at
+  World load, and declared in `contract.d.luau`. That is runtime work owned by
+  the behavior subsystem, not the code editor.
+- **Editor work split out.** [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013), blocked
+  by #3012, completes and checks those literals in Luau with the World JSON
+  reference machinery (batch 9) and adds scripts to the Used By window
+  (batch 10). M5's reference item and M7's asset reference item point to it,
+  so M7 can close against what it delivers.
+- **No guessing meanwhile.** The editor does not treat arbitrary Luau strings
+  that happen to match a catalog ID as references; without a contract type it
+  cannot tell an asset name from a message or a tag.

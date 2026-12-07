@@ -682,17 +682,22 @@ draft and clears history, so Undo never reaches a different script's text.
 
 ## What arrives later
 
-The language services above cover shaders and Luau scripts. These are not
-available yet:
+The language services above cover shaders, Luau scripts and C/C++. Used By
+for shaders, the status bar's shader context picker, Live Preview of shader
+drafts, Target Code, color swatches and scrubbing, the preview's Shader sources,
+[references in graph and manifest JSON](#references-in-graph-and-manifest-json),
+[references in World JSON](#references-in-world-json) and
+[Used By for content assets](#worlds-that-use-an-asset) are available. These
+are not available yet:
 
-- the C/C++ (M6) language server;
-- asset and entity references in Luau scripts, and Used By for scripts (the
-  rest of M7; Used By for shaders, the status bar's shader context picker, Live
-  Preview of shader drafts, Target Code, color swatches and scrubbing, the
-  preview's Shader sources,
-  [references in graph and manifest JSON](#references-in-graph-and-manifest-json),
-  [references in World JSON](#references-in-world-json) and
-  [Used By for content assets](#worlds-that-use-an-asset) are available);
+- asset and entity references in Luau scripts, and Used By for scripts.
+  Behavior contracts cannot yet type a string as an asset or entity reference
+  ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012)); the editor
+  work follows in
+  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013);
+- type-directed completion ranking, Target Code for targets other than the
+  ones the [Target Code](#target-code) section lists, and a shader color
+  annotation for swatches (the rest of M7);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the
