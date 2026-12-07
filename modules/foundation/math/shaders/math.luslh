@@ -98,3 +98,10 @@ extern slang "math.slang"
                                in float32x2 edgeUUv,
                                in float32x2 edgeVUv);
 };
+
+/// The linear RGB space of shading colors. Tag a color `float32x3<LinearRgb>`, or
+/// `float32x4<LinearRgb>` with alpha: the compiler rejects mixing it with a value of another space,
+/// and the code editor shows a color swatch and picker for its literals
+/// (`float32x3<LinearRgb> tint = float32x3(1.0, 0.5, 0.25);`). Slang names the same values with
+/// the ColorRgb and ColorRgba aliases (math.slang).
+space LinearRgb;

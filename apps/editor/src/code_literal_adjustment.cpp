@@ -122,13 +122,16 @@ bool CodeLiteralAdjustment::PickColor(int32 position)
             connect(picker, &QColorDialog::currentColorChanged, this, [this](const QColor& display) {
                 static_cast<void>(apply(FormatCodeColorLiteral(mColorLine, mColor, display, mIntensity)));
             });
-            connect(picker, &QDialog::finished, this, [this, picker](int32 result) {
-                if (result == QDialog::Accepted)
-                {
-                    static_cast<void>(
-                        apply(FormatCodeColorLiteral(mColorLine, mColor, picker->selectedColor(), mIntensity)));
-                }
-                else if (mHasApplied == true)
+            // Accepting the native macOS panel reports the color, then finishes twice: Rejected while
+            // the panel hides, then Accepted. Take the color from colorSelected and act on the first
+            // finished signal only.
+            connect(picker, &QColorDialog::colorSelected, this, [this](const QColor& display) {
+                mHasSelectedColor = true;
+                static_cast<void>(apply(FormatCodeColorLiteral(mColorLine, mColor, display, mIntensity)));
+            });
+            connect(picker, &QDialog::finished, this, [this, picker]() {
+                disconnect(picker, nullptr, this, nullptr);
+                if (mHasSelectedColor == false && mHasApplied == true)
                 {
                     static_cast<void>(apply(mOriginal));
                 }
@@ -161,6 +164,7 @@ bool CodeLiteralAdjustment::begin(int32 start, const QString& text)
     mCurrent = text;
     mIsActive = true;
     mHasApplied = false;
+    mHasSelectedColor = false;
     // One cursor at the end of the literal; the gesture's history entry restores it.
     static_cast<void>(mEditor.GetMultiCursor().Collapse());
     QTextCursor caret(mEditor.document());
@@ -245,6 +249,7 @@ void CodeLiteralAdjustment::finish()
     mIsActive = false;
     mIsScrubbing = false;
     mHasApplied = false;
+    mHasSelectedColor = false;
     mStart = QTextCursor();
     closePicker();
 }

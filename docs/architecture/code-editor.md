@@ -781,12 +781,15 @@ These features are what VS Code cannot offer:
   [M7 batch 12](code-editor-decision-log.md#m7-batch-12-target-code-for-lusl-sources-ce14-2026-12-07)
   decision-log entries.
 - **Color swatches and numeric scrubbing.** A `float3` or `float4` literal in a
-  color context (a name ending in `Color` or `Colour`; Ludus shaders have no
-  color annotation yet) shows a swatch that opens the workbench color picker.
+  color context shows a swatch that opens the workbench color picker. A color
+  context is the Slang `ColorRgb`/`ColorRgba` alias, the LUSL `LinearRgb`
+  space tag, or a name ending in `Color` or `Colour`.
   A horizontal Alt+drag on a numeric literal changes it; a vertical one stays
   the column selection. With Live Preview the image follows while dragging. A
   scrub or a picker session is one undo group. See the
-  [M7 batch 5 decision-log entry](code-editor-decision-log.md#m7-batch-5-color-swatches-and-numeric-scrubbing-ce15-2026-12-06).
+  [M7 batch 5](code-editor-decision-log.md#m7-batch-5-color-swatches-and-numeric-scrubbing-ce15-2026-12-06)
+  and [shader color type](code-editor-decision-log.md#m7-a-shader-color-type-ce15-2026-12-07)
+  decision-log entries.
 - **Asset and entity references.** In Luau and JSON, string literals that the
   contract or schema types as asset or entity references complete from the
   content catalog. Unknown references are underlined. Hover shows a preview (a texture

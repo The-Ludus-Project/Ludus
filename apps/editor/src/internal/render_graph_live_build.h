@@ -43,17 +43,22 @@ public:
     void SetBusy(bool isBusy);
     /// Already debounced file notifications queue a build on the next event turn.
     void Schedule(const QByteArray& identity, bool hasDebouncedSource = false);
+    /// Record that the saved sources with `identity` were submitted, so the saved lane skips them.
+    /// The submission becomes the latest request, unless a draft build marks itself after it.
     void MarkRequested(const QByteArray& identity);
     /// Ask the draft lane for a build after a shader draft edit. Idle restarts the idle delay, so
     /// DraftBuildRequested follows once no edit arrives for it; Gesture requests the build after
     /// GetDraftGestureMilliseconds() unless one is already waiting, and edits do not postpone it.
     /// Either way the build waits for a running build to end; nothing happens while disabled.
     void ScheduleDraft(RenderGraphDraftTiming timing = RenderGraphDraftTiming::Idle);
-    /// Record that the draft with `identity` was submitted, so the draft lane skips it.
+    /// Record that the draft with `identity` was submitted; it becomes the latest request.
     void MarkDraftRequested(const QByteArray& identity);
-    /// Whether either lane already submitted `identity`; the workspace asks before building a
-    /// draft the lane requested.
+    /// Whether either lane already submitted `identity`; the saved lane skips such sources.
     [[nodiscard]] bool IsRequested(const QByteArray& identity) const;
+    /// Whether `identity` is the latest submitted build, whose result the preview shows or will
+    /// show. The workspace builds a requested draft unless it is: an Undo back to bytes built
+    /// earlier must replace the image of the edit it undoes.
+    [[nodiscard]] bool IsLatestRequest(const QByteArray& identity) const;
     /// The pause after the last shader draft edit before its build is requested (milliseconds).
     [[nodiscard]] static foundation::int32 GetDraftIdleMilliseconds() noexcept;
     /// The delay from a gesture's first edit to its build request (milliseconds).
@@ -73,6 +78,7 @@ private:
     QByteArray mCurrentIdentity;
     QByteArray mLastRequestedIdentity;
     QByteArray mLastRequestedDraftIdentity;
+    QByteArray mLatestRequestedIdentity;
     bool mIsEnabled = false;
     bool mIsBusy = false;
     bool mHasDebouncedSource = false;

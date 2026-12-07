@@ -1300,7 +1300,8 @@ drift from the Slang they declare.
 - its [shader math and numeric constants](#shader-math-and-numeric-constants), plus constants such as
   `RANDOM_MAX_DIMENSION`;
 - `RandomAddress`;
-- its functions, from `ComputeErrorFunction` to `ApplyNormalWorld`.
+- its functions, from `ComputeErrorFunction` to `ApplyNormalWorld`;
+- the [`LinearRgb` color space](#colors).
 
 It is installed beside `math.slang` in `lib/cmake/Ludus/shaders`. Declarations
 keep their Slang names and parameter names, so named arguments use the Slang
@@ -1326,6 +1327,33 @@ bool AreEdgeEndpointsNear(in float32x3 firstWorld,
 ```
 
 Slang shaders call the same overloads via `#include "math.slang"`.
+
+#### Colors
+
+`math.luslh` declares `space LinearRgb;`, the linear RGB space of shading
+colors. Tag a color `float32x3<LinearRgb>`, or `float32x4<LinearRgb>` with
+alpha. Like any [coordinate space](../../architecture/shading-language.md#matrices-and-coordinate-spaces),
+the tag is erased when LUSL lowers to Slang. The compiler rejects a color that
+meets a value in another space, such as a position in `World`.
+
+```c
+#include "math.luslh"
+
+float32x3 Glow(in float32x3 radiance)
+{
+    float32x3<LinearRgb> glowTint = float32x3(1.0, 0.5, 0.25);
+    return radiance * glowTint;
+}
+```
+
+Slang has no spaces. `math.slang` names the same values with the aliases
+`ColorRgb` (`float3`) and `ColorRgba` (`float4`):
+`ColorRgb glowTint = float3(1.0, 0.5, 0.25);`. Slang does not check the alias;
+it is a `float3`. In both languages, the code editor shows a
+[color swatch](../../development/code-editor.md#color-swatches-and-scrubbing)
+for literals declared with these types. A scene-interface program already
+includes `math.slang` through `scene_shader.slang`. A package shader cannot
+include it by name, because includes resolve beside the including file.
 
 #### Shader math and numeric constants
 

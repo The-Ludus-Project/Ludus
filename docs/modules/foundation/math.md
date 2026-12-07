@@ -688,6 +688,14 @@ inside the
 Its GPU estimator test checks the port only end to end, through the agreement of
 slice sampling with uniform area sampling.
 
+## Shader color types
+
+`math.slang` declares `ColorRgb` and `ColorRgba`, aliases of `float3` and
+`float4` that name a linear RGB color. `math.luslh` declares the LUSL space
+`LinearRgb`, which tags the same values (`float32x3<LinearRgb>`) and is
+checked by the compiler. They have no C++ counterpart: they describe shader
+values only. See [Colors](../tooling/shader-language.md#colors) for their use.
+
 ## GPU transfer
 
 CPU value layout is **not** a shader ABI. Use explicit flat-column export helpers
