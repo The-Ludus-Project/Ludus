@@ -4,6 +4,7 @@
 #include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
 #include "internal/code_editor_area.h"
+#include "internal/content_world_usages.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
 #include "internal/error_list.h"
@@ -58,6 +59,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QTextCursor>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -793,6 +795,26 @@ TEST_CASE("Project Explorer opens a World as text with its references checked",
                                             QStringLiteral("\"missing\" is not an entity in this World.")) == true;
     }
     CHECK(hasParentProblem == true);
+
+    // Used By on the material lists this World in the Used By tool window, in front of shader results.
+    QAction* usedBy = editor.findChild<QAction*>(QStringLiteral("codeEditor.worldUsedBy"));
+    REQUIRE(usedBy != nullptr);
+    QTextCursor cursor(editor.document());
+    cursor.setPosition(static_cast<int32>(editor.toPlainText().indexOf(QStringLiteral("material/brick"))) + 1);
+    editor.setTextCursor(cursor);
+    usedBy->trigger();
+    Settle();
+    QDockWidget* usedByDock = window.findChild<QDockWidget*>(QStringLiteral("shaderUsagesDock"));
+    REQUIRE(usedByDock != nullptr);
+    CHECK(usedByDock->isVisible() == true);
+    QStackedWidget* pages = usedByDock->findChild<QStackedWidget*>(QStringLiteral("usedByPages"));
+    REQUIRE(pages != nullptr);
+    ContentWorldUsagesWindow* usages = window.findChild<ContentWorldUsagesWindow*>();
+    REQUIRE(usages != nullptr);
+    CHECK(pages->currentWidget() == usages);
+    REQUIRE(usages->GetResultCount() == 1);
+    CHECK(usages->GetUsages().Uses.at(0).WorldName == QStringLiteral("level.world.json"));
+    CHECK(usages->GetUsages().Uses.at(0).Field == QStringLiteral("scene/material"));
 }
 
 TEST_CASE("Project Explorer can remove all files of a loaded render graph package", "[editor][shell][project-explorer]")

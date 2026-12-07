@@ -322,15 +322,22 @@ features are verified against the fixture only.
 
 Requirements: CE12. Prerequisite: M4.
 
-- [ ] Pin `luau-lsp` and StyLua with per-platform hashes; install them from
+- [x] Pin `luau-lsp` and StyLua with per-platform hashes; install them from
   `init.sh` only when scripting is enabled; add their resolvers and
   Choose Executable.
-- [ ] Implement the script context: the active package's `contract.d.luau` and
+- [x] Implement the script context: the active package's `contract.d.luau` and
   target profile.
-- [ ] Show the script cook's diagnostics as Build diagnostics in the editor.
+- [x] Show the script cook's diagnostics as Build diagnostics in the editor.
 - [ ] Add project-symbol completion and validation for asset and entity
-  references.
-- [ ] Add StyLua formatting through the whole-text diff path.
+  references. *(Completion offers generated operations and the program's
+  declared `require` identities, and entity arguments use `EntityRef`. Asset
+  and entity reference strings are not completed or checked yet; they remain
+  with M7's references.)*
+- [x] Add StyLua formatting through the whole-text diff path.
+
+*(M5 closed as completed on 2026-12-05 in
+[#1264](https://github.com/The-Ludus-Project/Ludus/issues/1264) with its
+acceptance evidence; the checked items record that delivery.)*
 
 Gate: the `[luau-lsp]` tests pass; a recorded run edits, completes, formats and
 cooks a behavior.
@@ -394,7 +401,12 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   imports, entity parents and fields, schema assets) with material thumbnails
   in hover and Ctrl+click to the Content browser; see the
   [M7 batch 9 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-9-references-in-world-json-ce14-2026-12-06).
-  Luau references wait for M5.)*
+  Batch 10: Used By for catalog meshes, materials and scenes, listing the
+  project Worlds, entities and fields that name them, from the Content browser
+  and from World code tabs; see the
+  [M7 batch 10 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-10-used-by-for-catalog-assets-ce14-2026-12-07).
+  Luau asset and entity references remain; M5 is complete, so they are no
+  longer blocked. Scripts have no Used By until a World or graph names one.)*
 
 Gate: the CE14 and CE15 tests pass; a recorded run tweaks a shader with Live
 Preview.

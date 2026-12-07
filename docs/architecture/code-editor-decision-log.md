@@ -1629,3 +1629,45 @@ checks when it loads the file.
 Not in this batch: material mapping and created-material keys (the scanner
 reports values, not keys), mesh bounds, Luau references (after M5) and Used By
 for scripts and worlds.
+
+### M7 batch 10: Used By for catalog assets (CE14, 2026-12-07)
+
+Batch 1's Used By answered "who compiles this shader". Content needed the same
+question for assets: which Worlds would change if a mesh, material or scene
+changed. The Content browser's **Find direct users** already lists catalog
+assets that depend on an asset (a material's textures), so this batch adds the
+Worlds.
+
+- **One list of catalog fields.** `FindWorldCatalogReferenceKind` names the
+  World JSON pointers that hold catalog IDs (instance `mesh`, `material` and
+  project BRDF `material`, `scene/imports`, material mapping values). World
+  references (batch 9) and Used By both read it, so the two cannot disagree
+  about which values are uses.
+- **What it reads.** The Worlds the Project Explorer lists, so its bounded scan
+  and its skipped folders apply. Each World is read from its open code tab when
+  there is one, including unsaved edits, else from its saved file, bounded by
+  `WorldDocument::MAX_BYTES`. Unsaved changes in the World workspace are not
+  read; a World that cannot be read is named in the window with its repair, and
+  the rest are still searched. A use is any exact value at a catalog field, even
+  of the wrong kind, because renaming or removing the asset affects it too.
+  Results stop at `MAX_CONTENT_WORLD_USES` (2,048), and the window says so.
+- **Identity, as for shaders.** A row records the World, entity ID (version 1
+  `id` or version 2 `uuid`) and field below the entity, or the pointer of a
+  World-level value. Before it opens, the service finds the uses again in the
+  World's current text and opens the matching one at its current line and
+  column. Reordering entities keeps a row valid; changing the field to another
+  asset or removing the entity makes the row report the change and offer
+  **Find Again** instead of opening another value.
+- **One tool window.** The Used By dock holds the shader and the content
+  results on a stacked page and shows the latest. **Show Asset** selects the
+  asset in the Content browser, the counterpart of the shader window's
+  **Return to Source**.
+- **Entry points in the editor's own menus.** **Find World users** in the
+  Content browser's actions (enabled for meshes, materials and scenes), and a
+  **Used By** command on World code tabs that runs for the catalog reference at
+  the caret and otherwise says where to put it.
+
+Not in this batch: Used By for scripts (no World, graph or manifest names a
+script yet; behaviors are bound by the game's own code), transitive users (a
+texture's Worlds through its materials), unsaved World workspace edits, and
+Luau asset and entity references.

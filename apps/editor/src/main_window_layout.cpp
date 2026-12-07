@@ -564,6 +564,7 @@ void MainWindow::BuildUi()
     // World JSON references (code editor M7): catalog meshes, materials and scene imports,
     // entities and schema assets complete, underline when missing, and open with Ctrl+click.
     mWorldReferences = new WorldReferenceService(*Content_, this);
+    mWorldReferences->SetProjectExplorer(*mProjectExplorer);
     connect(mCodeArea, &CodeEditorArea::FileTabOpened, mWorldReferences, [this](CodeDocumentTab* tab) {
         mWorldReferences->Attach(*tab);
     });
@@ -573,7 +574,17 @@ void MainWindow::BuildUi()
     connect(mWorldReferences,
             &WorldReferenceService::FileOpenRequested,
             this,
-            [this](const QString& path, foundation::int32 line) { openCodeFile(path, false, line, 1); });
+            [this](const QString& path, foundation::int32 line, foundation::int32 column) {
+                openCodeFile(path, false, line, column);
+            });
+    // Find World users in the Content browser lists the Worlds that use an asset in Used By.
+    connect(Content_, &ContentWorkspace::WorldUsersRequested, this, [this](const QString& id) {
+        QString message;
+        if (mWorldReferences->ShowContentUsages(id, message) == false)
+        {
+            statusBar()->showMessage(message);
+        }
+    });
     connect(Renderer_, &RendererWorkspace::ShaderCodeWorkspaceRequested, this, [this]() {
         static_cast<void>(mDocuments->OpenDocument(mCodeArea));
     });
@@ -733,14 +744,27 @@ void MainWindow::BuildUi()
     });
 
     // The Used By tool window (code editor M7): Used By in a package shader lists the
-    // graphs, nodes, programs and variants that compile it here.
+    // graphs, nodes, programs and variants that compile it here, and Find World users in the
+    // Content browser the Worlds that use an asset.
     mShaderUsagesDockOrNull = new QDockWidget(QStringLiteral("Used By"), this);
     mShaderUsagesDockOrNull->setObjectName(QStringLiteral("shaderUsagesDock"));
     mShaderUsagesDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
-    mShaderUsagesOrNull = new RenderGraphShaderUsagesWindow(mShaderUsagesDockOrNull);
-    mShaderUsagesDockOrNull->setWidget(mShaderUsagesOrNull);
+    // It shows the latest result: a shader's programs, or the Worlds that use a catalog asset.
+    QStackedWidget* usedByPages = new QStackedWidget(mShaderUsagesDockOrNull);
+    usedByPages->setObjectName(QStringLiteral("usedByPages"));
+    mShaderUsagesOrNull = new RenderGraphShaderUsagesWindow(usedByPages);
+    mContentUsagesOrNull = new ContentWorldUsagesWindow(usedByPages);
+    usedByPages->addWidget(mShaderUsagesOrNull);
+    usedByPages->addWidget(mContentUsagesOrNull);
+    mShaderUsagesDockOrNull->setWidget(usedByPages);
     Renderer_->SetShaderUsagesWindow(mShaderUsagesOrNull);
-    connect(mShaderUsagesOrNull, &RenderGraphShaderUsagesWindow::ResultsShown, this, [this]() {
+    mWorldReferences->SetUsagesWindow(mContentUsagesOrNull);
+    connect(mShaderUsagesOrNull, &RenderGraphShaderUsagesWindow::ResultsShown, this, [this, usedByPages]() {
+        usedByPages->setCurrentWidget(mShaderUsagesOrNull);
+        openToolWindow(mShaderUsagesDockOrNull);
+    });
+    connect(mContentUsagesOrNull, &ContentWorldUsagesWindow::ResultsShown, this, [this, usedByPages]() {
+        usedByPages->setCurrentWidget(mContentUsagesOrNull);
         openToolWindow(mShaderUsagesDockOrNull);
     });
 

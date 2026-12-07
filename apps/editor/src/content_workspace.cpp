@@ -238,6 +238,10 @@ ContentWorkspace::ContentWorkspace(QWidget* parentOrNull, const foundation::file
             chip->setChecked(false);
         }
     });
+    mFindWorldUsersOrNull = button(QStringLiteral("Find World users"), "contentFindWorldUsers");
+    mFindWorldUsersOrNull->setToolTip(
+        QStringLiteral("List the project Worlds, entities and fields that use the selected mesh, material or scene."));
+    connect(mFindWorldUsersOrNull, &QPushButton::clicked, this, [this]() { Q_EMIT WorldUsersRequested(SelectedId()); });
     mRetryOrNull = button(QStringLiteral("Retry import"), "contentRetry");
     mRetryOrNull->setToolTip(QStringLiteral("Try the failed import again."));
     Cancel_ = button(QStringLiteral("Cancel operation"), "contentCancel");
@@ -1074,6 +1078,10 @@ void ContentWorkspace::RenderActions()
     Import_->setEnabled(canImport);
     const ContentRow* row = Model_->Row(mFilterOrNull->mapToSource(Table_->currentIndex()));
     mFindUsersOrNull->setEnabled(row != nullptr && row->Key.isEmpty() == false);
+    // Worlds name meshes, materials and scenes; other catalog types have no World users.
+    mFindWorldUsersOrNull->setEnabled(
+        row != nullptr && row->IsPending == false &&
+        (row->Type == ContentType::Mesh || row->Type == ContentType::Material || row->Type == ContentType::Scene));
     Reimport_->setEnabled(canImport && row != nullptr && row->Type == ContentType::AudioSource &&
                           row->IsPending == false);
     mRetryOrNull->setText(getRetryLabel(SelectedId()));
