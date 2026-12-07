@@ -91,6 +91,15 @@ struct CodeDiagnostic final
 
 /// Reusable Qt text-input surface. Bound undo routes to the document owner;
 /// unbound views use Qt undo. No file, compilation or language-server lifetime. GUI thread only.
+/// The quoted contents of a reference value that Ctrl+click (Command+click on macOS) opens, in
+/// a language with no server (code editor M7, CE14). Start and End are UTF-16 positions in the
+/// view's document.
+struct CodeReferenceRange final
+{
+    foundation::int32 Start = 0;
+    foundation::int32 End = 0;
+};
+
 /// A language server's analysis message for the current text (code editor M4,
 /// CE10). It is kept apart from build diagnostics, which stay the authority for
 /// build errors. Start and End are UTF-16 positions in the view's document.
@@ -385,6 +394,20 @@ public:
     /// Present copied assistance results at the caret. No text mutation; choosing
     /// an item emits its row to the version-checking editing controller.
     void ShowCompletions(const QStringList& labels, const QStringList& details);
+    /// Turn on references for a language with no server (code editor M7, CE14): Complete
+    /// Symbol, Show Hover and Ctrl+click on a reference range emit the Reference signals
+    /// instead of the language server's. No effect on a language with a server.
+    void SetReferenceAssistance(bool isEnabled);
+    [[nodiscard]] LUDUS_INLINE bool HasReferenceAssistance() const noexcept
+    {
+        return mHasReferenceAssistance;
+    }
+    /// Replace the ranges Ctrl+click opens, found in the current text. They apply until the
+    /// next edit; a later edit turns the links off until the next replacement.
+    void SetReferenceRanges(const QList<CodeReferenceRange>& ranges);
+    /// Present reference suggestions at the caret, as ShowCompletions does; choosing one emits
+    /// ReferenceCompletionChosen instead of CompletionChosen.
+    void ShowReferenceCompletions(const QStringList& labels, const QStringList& details);
     void ShowSignature(const QString& html);
     void HideAssistance();
     /// Replace a shown suggestion's label and documentation, as a resolved item
@@ -424,6 +447,14 @@ Q_SIGNALS:
     void AssistanceRequested(bool isSignature);
     void AssistanceDismissed();
     void CompletionChosen(foundation::int32 row);
+    /// Complete Symbol ran with reference assistance on (SetReferenceAssistance).
+    void ReferenceCompletionRequested();
+    /// A suggestion shown by ShowReferenceCompletions was chosen.
+    void ReferenceCompletionChosen(foundation::int32 row);
+    /// The pointer rested on `position`, or Show Hover ran at it, with reference assistance on.
+    void ReferenceHoverRequested(foundation::int32 position);
+    /// Ctrl+click (Command+click on macOS) landed on a reference range at `position`.
+    void ReferenceActivated(foundation::int32 position);
     /// The highlighted suggestion changed to `row`, including the first one shown.
     void CompletionHighlighted(foundation::int32 row);
     /// Rename Symbol (F2) ran at the caret.
@@ -485,6 +516,12 @@ private:
     void paintInlayHints(const QPaintEvent* event);
     void paintColorSwatches(const QPaintEvent* event);
     [[nodiscard]] bool areColorSwatchesEnabled() const;
+    /// Reference assistance stands in for a language server (SetReferenceAssistance).
+    [[nodiscard]] bool usesReferences() const;
+    /// The current reference range containing document position `position`, or a null cursor.
+    [[nodiscard]] QTextCursor getReferenceRangeAt(foundation::int32 position) const;
+    void requestHover(foundation::int32 position);
+    void updateAssistanceActions();
     [[nodiscard]] QRect getColorSwatchRect(const QTextBlock& block, foundation::int32 column) const;
     [[nodiscard]] QRect getColorSwatchAt(const QPoint& position, foundation::int32& outPosition) const;
     [[nodiscard]] bool beginPendingScrub(const QPoint& position);
@@ -601,6 +638,12 @@ private:
     QTextCursor mDefinitionLink;
     /// A definition click owns the press until release, so dragging never selects.
     bool mIsDefinitionClick = false;
+    bool mHasReferenceAssistance = false;
+    /// The shown suggestions came from ShowReferenceCompletions.
+    bool mIsReferenceCompletion = false;
+    QList<CodeReferenceRange> mReferenceRanges;
+    /// The document revision mReferenceRanges were found in.
+    foundation::int32 mReferenceRevision = -1;
     /// Keypress-to-paint latency probe; idle unless explicitly started.
     mutable CodeLatencyProbe mLatencyProbe;
     /// Secondary-cursor overlay (CE06). A plain value member bound to this view;

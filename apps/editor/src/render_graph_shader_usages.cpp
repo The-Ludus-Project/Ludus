@@ -272,7 +272,7 @@ private:
         mPrograms.Techniques = catalog.Techniques;
         for (const QString& identity : catalog.Order)
         {
-            const MatchedProgram& program = catalog.Programs[identity];
+            const MatchedProgram program = catalog.Programs.value(identity);
             bool isReached = false;
             if (FindIncludedSource(mFiles, mUsages.Source, program.Source, isReached) == false)
             {
@@ -665,6 +665,19 @@ QString DescribeRenderGraphPreviewProgram(const RenderGraphPreviewProgram& progr
              use.Stage.isEmpty() == true ? QStringLiteral("no stage") : use.Stage,
              use.Function.isEmpty() == true ? QStringLiteral("no entry function") : use.Function,
              use.Source);
+}
+
+QList<RenderGraphProgramEntry> ListRenderGraphPrograms(const RenderGraphDocument& document, QString& outMessage)
+{
+    outMessage.clear();
+    const ProgramCatalog catalog = ReadProgramCatalog(GetDraftFiles(document), outMessage);
+    QList<RenderGraphProgramEntry> programs;
+    for (const QString& identity : catalog.Order)
+    {
+        const MatchedProgram program = catalog.Programs.value(identity);
+        programs.append({identity, program.Manifest, program.Stage, program.Function, program.Source});
+    }
+    return programs;
 }
 
 int32 FindRenderGraphEntryFunctionLine(const QByteArray& source, const QString& function)

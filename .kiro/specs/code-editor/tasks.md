@@ -385,7 +385,12 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   Asset references and Used By for scripts and worlds remain. Batch 6: the
   Render Preview's Shader sources list links the presented preview's programs
   to their entry functions and nodes; see the
-  [M7 batch 6 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-6-shader-sources-of-the-preview-ce14-2026-12-06).)*
+  [M7 batch 6 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-6-shader-sources-of-the-preview-ce14-2026-12-06).
+  Batch 8: references in render-graph package JSON (Subgraph assets and
+  configurations, defaults, programs, manifest sources) complete, underline
+  with their repair, describe on hover and open with Ctrl+click; see the
+  [M7 batch 8 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-8-references-in-render-graph-package-json-ce14-2026-12-06).
+  World JSON with catalog thumbnails remains.)*
 
 Gate: the CE14 and CE15 tests pass; a recorded run tweaks a shader with Live
 Preview.

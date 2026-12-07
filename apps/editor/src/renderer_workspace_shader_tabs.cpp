@@ -4,9 +4,11 @@
 #include "internal/code_document_tab.h"
 #include "internal/code_editor_area.h"
 #include "internal/code_formatter.h"
+#include "internal/code_reference_assistance.h"
 #include "internal/code_references_window.h"
 #include "internal/lusl_formatting.h"
 #include "internal/render_graph_history.h"
+#include "internal/render_graph_json_references.h"
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_preview_sources.h"
 #include "internal/render_graph_shader_assistance.h"
@@ -49,6 +51,25 @@ public:
     }
 
     RenderGraphCodeDocument Document;
+};
+
+/// Package references of a graph or manifest tab (code editor M7): the provider and the editor
+/// assistance that uses it, which live and die with the tab.
+class GraphReferenceBinding final : public QObject
+{
+public:
+    GraphReferenceBinding(const RenderGraphDocument& document,
+                          const QString& file,
+                          RenderGraphReferenceHost& inoutHost,
+                          CodeDocumentTab& inoutTab)
+        : QObject(&inoutTab), Provider(document, file, inoutHost),
+          Assistance(inoutTab.GetEditor(), inoutTab.GetController(), Provider)
+    {
+        setObjectName(QStringLiteral("renderGraphPackageReferences"));
+    }
+
+    RenderGraphJsonReferences Provider;
+    CodeReferenceAssistance Assistance;
 };
 } // namespace
 
@@ -345,6 +366,25 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
         });
         RenderGraphShaderAssistance* assistance =
             new RenderGraphShaderAssistance(mDocument, editor, tab.GetController(), mTooling, &tab);
+        if (IsRenderGraphReferenceDocument(file) == true)
+        {
+            // Package references (code editor M7): Subgraph assets and configurations, shader
+            // programs and sources complete, underline when missing, and open with Ctrl+click.
+            GraphReferenceBinding* references = new GraphReferenceBinding(mDocument, file, *this, tab);
+            connect(&references->Assistance,
+                    &CodeReferenceAssistance::StatusChanged,
+                    &tab,
+                    [&tab](const QString& message) {
+                        if (message.isEmpty() == false)
+                        {
+                            tab.GetBanner().ShowExplanation(message);
+                        }
+                        else if (tab.GetBanner().IsShowingConflict() == false)
+                        {
+                            tab.GetBanner().Dismiss();
+                        }
+                    });
+        }
         // A rename across package files refreshes every view and restores the edited file's caret, as Undo does.
         connect(assistance, &RenderGraphShaderAssistance::WorkspaceEditApplied, this, [this]() {
             restoreSourceHistory(true);
@@ -633,6 +673,16 @@ bool RendererWorkspace::IsPreviewProgramCurrent(const RenderGraphPreviewPrograms
                                                 const RenderGraphPreviewProgram& program) const
 {
     return IsRenderGraphPreviewProgramCurrent(mDocument, programs, program);
+}
+
+bool RendererWorkspace::OpenReferencedFile(const QString& file, foundation::int32 line)
+{
+    if (mDocument.GetFiles().contains(file) == false)
+    {
+        return false;
+    }
+    openSourceLine(file, line > 0 ? line : 1);
+    return true;
 }
 
 bool RendererWorkspace::OpenPreviewSource(const RenderGraphPreviewProgram& program, bool& outHasEntryLine)

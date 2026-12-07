@@ -1544,3 +1544,40 @@ code.
 Not in this batch: type-directed ranking, marking names that not every context
 of a shared source declares, and checking the expected preview pixels on a
 GPU. The preview check belongs with the recorded Metal acceptance runs.
+
+### M7 batch 8: references in render-graph package JSON (CE14, 2026-12-06)
+
+The plan's asset references start in JSON, which has no language server. This
+batch covers the references a render-graph package already validates at build
+time: Subgraph `asset` and `configuration`, the graph `default`, shader slot
+`program`, and in manifests a program's `source` and a technique's `vertex` and
+`fragment`.
+
+- **A reference mode beside the language service.** `CodeEditor` routes
+  Complete Symbol, Ctrl+Space, hover and Ctrl+click to reference signals when
+  reference assistance is on and the language has no server. A JSON tab already
+  has a `CodeAssistance` (for shader builds); it is not triggered. Rename,
+  signature help and code actions stay disabled in this mode.
+- **A tolerant scanner, not a JSON parser.** `FindCodeJsonStrings` reports each
+  string value with its RFC 6901 pointer, UTF-16 range and decoded text. A value
+  being typed ends at its line, so later values still report. Containers deeper
+  than 64 levels are skipped. A parser would reject the text while it is being
+  edited, which is exactly when completion is needed.
+- **The provider reads drafts.** `RenderGraphJsonReferences` reads the package
+  draft files, not saved files, and the program catalog that Used By uses (the
+  first registration of an ID wins). Rules are matched on pointer patterns,
+  with sibling keys narrowing them: the Subgraph `kind`, the slot `stage`. The
+  rules restate the build's checks so the author sees them as they type. The
+  build still validates the package.
+- **Messages repair.** Each underline says what is missing and what to choose,
+  following [errors offer solutions](../../AGENTS.md#errors-offer-solutions):
+  the configurations a Subgraph's graph has, or the stage a slot needs.
+  Completion with nothing to suggest says what to add.
+- **One edit, refused when stale.** Accepting a suggestion is one
+  `ApplyMultiCursorEdit` region, so it is one undo step and goes through the
+  document controller's conflict and capacity checks. A list opened at an older
+  revision writes nothing.
+
+Not in this batch: world JSON against the content catalog, texture thumbnails in
+hover, Luau references (after M5) and Used By for scripts and worlds. The
+content catalog records no mesh bounds, so hover cannot show them yet.

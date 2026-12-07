@@ -52,6 +52,7 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QModelIndex>
@@ -2239,6 +2240,66 @@ TEST_CASE("Used By opens the exact graph use of a shader and returns to the sour
     CHECK(window.GetResultCount() == 1);
     CHECK(window.GetUsages().Uses.first().Configuration == QStringLiteral("ColorAndDepth"));
     workspace.SetShaderUsagesWindow(nullptr);
+}
+
+TEST_CASE("A graph tab completes, checks and opens its package references", "[editor][render-graph][references]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    CodeEditorArea codeArea;
+    RendererWorkspace workspace({});
+    workspace.SetCodeEditorArea(codeArea);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    REQUIRE(workspace.OpenGraphSource(GetRootGraph()) == true);
+    CodeDocumentTab* graphTab = codeArea.GetActiveTabOrNull();
+    REQUIRE(graphTab != nullptr);
+    CHECK(graphTab->findChild<QObject*>(QStringLiteral("renderGraphPackageReferences")) != nullptr);
+    CodeEditor& graph = graphTab->GetEditor();
+    // Every reference of the fixture names an existing graph or configuration.
+    CHECK(graph.GetAnalysisDiagnosticCount() == 0);
+
+    // Ctrl+click on the Subgraph asset opens the library graph.
+    const QString assetValue = QStringLiteral("\"") + GetLibrary() + QStringLiteral("\"");
+    const int32 asset = static_cast<int32>(graph.toPlainText().indexOf(assetValue)) + 1;
+    REQUIRE(asset > 0);
+    Q_EMIT graph.ReferenceActivated(asset + 2);
+    CodeDocumentTab* libraryTab = codeArea.GetActiveTabOrNull();
+    REQUIRE(libraryTab != nullptr);
+    CHECK(libraryTab != graphTab);
+    CHECK(libraryTab->GetEditor().toPlainText().contains(QStringLiteral("\"DepthOnly\"")) == true);
+
+    // A missing graph is underlined with its repair; Ctrl+Space lists the package's graphs.
+    REQUIRE(workspace.OpenGraphSource(GetRootGraph()) == true);
+    REQUIRE(codeArea.GetActiveTabOrNull() == graphTab);
+    codeArea.resize(800, 400);
+    codeArea.show();
+    codeArea.activateWindow();
+    graph.setFocus();
+    REQUIRE(QTest::qWaitFor([&graph]() { return graph.hasFocus() == true; }));
+    QTextCursor value = graph.textCursor();
+    value.setPosition(asset);
+    value.setPosition(asset + static_cast<int32>(GetLibrary().size()), QTextCursor::KeepAnchor);
+    graph.setTextCursor(value);
+    QTest::keyClicks(&graph, QStringLiteral("ras"));
+    REQUIRE(QTest::qWaitFor([&graph]() { return graph.GetAnalysisDiagnosticCount() == 1; }));
+    CHECK(graph.GetAnalysisDiagnostic(0).Message ==
+          QStringLiteral("\"ras\" is not a render graph. Choose a .lurender.json with Ctrl+Space."));
+    // Qt maps the Ctrl key to Meta on macOS.
+#if defined(Q_OS_MACOS)
+    constexpr Qt::KeyboardModifier COMPLETE_MODIFIER = Qt::MetaModifier;
+#else
+    constexpr Qt::KeyboardModifier COMPLETE_MODIFIER = Qt::ControlModifier;
+#endif
+    QTest::keyClick(&graph, Qt::Key_Space, COMPLETE_MODIFIER);
+    QListWidget* popupOrNull = graph.findChild<QListWidget*>(QStringLiteral("codeCompletionList"));
+    REQUIRE(popupOrNull != nullptr);
+    REQUIRE(popupOrNull->isVisible() == true);
+    REQUIRE(popupOrNull->count() == 1);
+    CHECK(popupOrNull->item(0)->text() == GetLibrary());
+    QTest::keyClick(&graph, Qt::Key_Tab);
+    CHECK(graph.toPlainText().contains(assetValue) == true);
+    CHECK(graph.GetAnalysisDiagnosticCount() == 0);
 }
 
 TEST_CASE("The Render Preview's Shader sources open a program at its entry function",

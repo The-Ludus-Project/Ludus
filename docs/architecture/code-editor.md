@@ -782,7 +782,13 @@ These features are what VS Code cannot offer:
   contract types as asset or entity references complete from the content
   catalog. Unknown references are underlined. Hover shows a preview (a texture
   thumbnail or a mesh name and bounds), and Ctrl+click opens the asset in its
-  workspace.
+  workspace. Render-graph package JSON has them: Subgraph assets and
+  configurations, the default configuration, shader slot and technique
+  programs, and manifest sources complete from the package draft, with
+  underlines that name the repair, hover descriptions and Ctrl+click. World
+  JSON against the content catalog, with texture thumbnails, comes next; the
+  catalog records no mesh bounds to show. See the
+  [M7 batch 8 decision-log entry](code-editor-decision-log.md#m7-batch-8-references-in-render-graph-package-json-ce14-2026-12-06).
 - **Usages across editors.** "Used by" on a shader or script lists the render
   graphs, worlds and behaviors that reference it, and opens them.
 - **From the preview to the source.** The Render Preview's Shader sources list

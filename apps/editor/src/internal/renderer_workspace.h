@@ -17,6 +17,7 @@
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_job.h"
+#include "internal/render_graph_json_references.h"
 #include "internal/render_graph_library_capture.h"
 #include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_live_build.h"
@@ -108,7 +109,8 @@ class RenderGraphResourceInspector;
 class RendererWorkspace final : public QWidget,
                                 private CodeNavigationViewHost,
                                 private RenderGraphShaderUsageHost,
-                                private RenderGraphPreviewSourceHost
+                                private RenderGraphPreviewSourceHost,
+                                private RenderGraphReferenceHost
 {
     Q_OBJECT
 public:
@@ -687,6 +689,7 @@ private:
     [[nodiscard]] bool OpenPreviewSource(const RenderGraphPreviewProgram& program, bool& outHasEntryLine) override;
     [[nodiscard]] bool ShowPreviewNode(const RenderGraphPreviewProgram& program) override;
     void RequestPreviewBuild() override;
+    [[nodiscard]] bool OpenReferencedFile(const QString& file, foundation::int32 line) override;
     /// Coalesce Shader sources refreshes from preview and document signals into one per event loop turn.
     void schedulePreviewSourcesRefresh();
     void revealShaderCodeTab(CodeDocumentTab& inoutTab);
