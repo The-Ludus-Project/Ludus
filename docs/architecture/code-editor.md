@@ -773,10 +773,12 @@ These features are what VS Code cannot offer:
   statistics where the platform compiler reports them. Metal maps through its
   own `#line` directives; WGSL through a second compile with directives, and
   SPIR-V as assembly compiled with `-g1` line information, each checked against
-  the build's artifact. See the
-  [M7 batch 4](code-editor-decision-log.md#m7-batch-4-the-target-code-view-ce14-2026-12-06)
-  and
+  the build's artifact. LUSL sources compile their lowered module, whose line
+  directives name the LUSL files. See the
+  [M7 batch 4](code-editor-decision-log.md#m7-batch-4-the-target-code-view-ce14-2026-12-06),
   [M7 batch 11](code-editor-decision-log.md#m7-batch-11-wgsl-and-spir-v-target-code-ce14-2026-12-07)
+  and
+  [M7 batch 12](code-editor-decision-log.md#m7-batch-12-target-code-for-lusl-sources-ce14-2026-12-07)
   decision-log entries.
 - **Color swatches and numeric scrubbing.** A `float3` or `float4` literal in a
   color context (a name ending in `Color` or `Colour`; Ludus shaders have no

@@ -197,7 +197,8 @@ def select_program_context(value, programs, closures, source, context=None):
     for identity, program in sorted(programs.items()):
         if source in closures[identity]:
             candidates.append({'id': identity, 'stage': program['stage'],
-                               'programs': [p['id'] for p in value['programs'] if p['source'] == source]})
+                               'programs': [p['id'] for p in value['programs']
+                                            if p.get('language_source', p['source']) == source]})
     build.require(candidates, 'Source', source, 'no executable program context includes this source; assign it to a graph pipeline')
     selected = context or candidates[0]['id']
     build.require(any(item['id'] == selected for item in candidates), 'Source', selected, 'context no longer includes this source')

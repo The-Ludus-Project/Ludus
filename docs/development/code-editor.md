@@ -346,7 +346,7 @@ graphs, so its list stays empty.
 ### Target code
 
 **Target Code** shows the code that the real build stage compiler generates
-for a package Slang shader, linked to the source line by line. Run it from the
+for a package Slang or LUSL shader, linked to the source line by line. Run it from the
 **Target Code** button above the shader, or from the command palette while the
 shader has focus. The **Target Code** window opens beside Used By. Its summary
 names the source, the shader context, the stage and entry function, and the
@@ -385,9 +385,14 @@ context that never calls the shader's functions may show no lines from it.
   compile still running for the previous context, target or draft is
   cancelled, so it never replaces the code you asked for.
 
-Target Code is available for Slang sources. LUSL sources, ray programs, SPIR-V
-with shader debug information, and the DXIL and GLSL targets have no line map
-yet and are refused with that reason. The browser editor does not compile
+For a LUSL shader, the build first lowers it to a generated Slang module, and
+the window shows the code compiled from that module. Its lines still link to
+the `.lusl` source and to the package `.luslh` headers it includes; the
+generated module never appears as a source. A `.luslh` header shows the code of
+a context whose program includes it.
+
+Ray programs, SPIR-V with shader debug information, and the DXIL and GLSL
+targets have no line map yet and are refused with that reason. The browser editor does not compile
 shaders; there the window says Target Code needs the native editor.
 
 ### Color swatches and scrubbing
@@ -707,8 +712,8 @@ are not available yet:
   ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012)); the editor
   work follows in
   [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013);
-- type-directed completion ranking, Target Code for LUSL sources and the DXIL
-  and GLSL targets, and a shader color annotation for swatches (the rest of
+- type-directed completion ranking, Target Code for the DXIL and GLSL
+  targets, and a shader color annotation for swatches (the rest of
   M7);
 - the debugger (M8).
 
