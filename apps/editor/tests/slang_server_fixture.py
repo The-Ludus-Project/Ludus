@@ -77,8 +77,11 @@ while True:
         before = line.encode('utf-16-le')[:position['character'] * 2].decode('utf-16-le')
         word = re.search(r'[A-Za-z_][A-Za-z0-9_]*$', before)
         start = dict(position, character=position['character'] - (len(word[0]) if word else 0))
-        edit = {'range': {'start': start, 'end': end}, 'newText': 'Version'}
-        item = {'label': 'Version', 'detail': 'uint', 'textEdit': edit,
+        # A context's generated prefix may name its completion, so a test can tell contexts apart.
+        named = re.search(r'completion-label: ([A-Za-z_][A-Za-z0-9_]*)', text)
+        label = named[1] if named else 'Version'
+        edit = {'range': {'start': start, 'end': end}, 'newText': label}
+        item = {'label': label, 'detail': 'uint', 'textEdit': edit,
                 'documentation': {'kind': 'markdown', 'value': '<b>untrusted markup</b>'}}
         if 'generated-edit' in text:
             item['additionalTextEdits'] = [{'range': {'start': {'line': 0, 'character': 0}, 'end': {'line': 0, 'character': 0}}, 'newText': '// invalid\n'}]

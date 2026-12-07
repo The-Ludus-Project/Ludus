@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from urllib.parse import unquote, urlparse
 
@@ -126,6 +127,19 @@ class ShaderContextTests(unittest.TestCase):
         self.assertNotEqual(first['uri'], second['uri'])
         self.assertEqual('Depth', second['context'])
         self.assertEqual(['Color', 'Depth'], second['contexts'][0]['programs'])
+
+    def test_completion_fixture_exposes_each_operand_only_in_its_own_context(self):
+        manifest = make_shared_source_contexts(self.root / 'fixture')
+        (manifest.parent / self.source).write_text(SHARED_FIXTURE_BEFORE + 'material' + SHARED_FIXTURE_AFTER)
+        output = self.root / 'fixture-language'
+        color = export_context(manifest, output, self.source, helper=self.helper, context='Color')
+        highlight = export_context(manifest, output, self.source, helper=self.helper, context='Highlight')
+        self.assertEqual(['Color', 'Highlight'], [item['id'] for item in color['contexts']])
+        self.assertIn('ConstantBuffer<Material> material;', color['prefix'])
+        self.assertIn('ConstantBuffer<MaterialSettings> materialSettings;', color['prefix'])
+        self.assertNotIn(' surface', color['prefix'])
+        self.assertIn('ConstantBuffer<Material> surface;', highlight['prefix'])
+        self.assertNotIn(' material;', highlight['prefix'])
 
     def test_repeated_editable_include_fails_without_guessing_a_span(self):
         parent = self.manifest.parent / self.source
@@ -309,6 +323,61 @@ class ShaderLanguagePeer:
         self.thread.join(timeout=5)
 
 
+# docs/architecture/code-editor.md, performance budgets: warm completion p95.
+WARM_COMPLETION_BUDGET_SECONDS = 0.150
+WARM_COMPLETION_SAMPLES = 20
+# The sample the p95 reads after sorting WARM_COMPLETION_SAMPLES timings.
+WARM_COMPLETION_P95_INDEX = WARM_COMPLETION_SAMPLES * 95 // 100 - 1
+SHARED_FIXTURE_BEFORE = ('float4 Shade(Material parameters)\n{\n    return float4(parameters.tint * parameters.gain, 1);\n}\n'
+                         'float4 PSMain(RasterVarying value)\n{\n    return Shade(')
+SHARED_FIXTURE_AFTER = ');\n}\n'
+
+
+def make_shared_source_contexts(root):
+    """The PLDI '12 completion fixture (code editor M7): color.slang is the source of two programs
+    the graph runs, Color and Highlight. Each binds its own Material operand (material, surface)
+    and a similarly named operand of the wrong type (materialSettings, surfaceSettings).
+    After Perelman, Gulwani, Ball and Grossman, "Type-Directed Completion of Partial Expressions",
+    PLDI 2012, pp. 275-286, §2: an expected-type criterion for completing a partial argument.
+    Ludus records the current provider against it before any ranking change."""
+    graph_path = graph.new_workspace(root / 'source')
+    manifest = build.new_build_sources(graph_path, profiles=('metal',))
+    value = json.loads(manifest.read_text())
+    value['schemas'].append({'id': 'MaterialSettings', 'role': 'Uniform', 'fields': [{'id': 'exposure', 'type': 'Float32'}]})
+    color = next(program for program in value['programs'] if program['id'] == 'Color')
+    color['bindings'].append({'id': 'materialSettings', 'schema': 'MaterialSettings', 'slot': 1})
+    value['programs'].append(dict(color, id='Highlight', bindings=[
+        {'id': 'surface', 'schema': 'Material', 'slot': 0},
+        {'id': 'surfaceSettings', 'schema': 'MaterialSettings', 'slot': 1}]))
+    technique = next(item for item in value['techniques'] if item['id'] == 'DefaultStaticOpaque.ColorAndDepth')
+    value['techniques'].append(dict(technique, id='DefaultStaticMasked.ColorAndDepth', fragment='Highlight'))
+    manifest.write_text(json.dumps(value))
+    # The graph runs Highlight through a masked Raster, so both contexts are live.
+    library_path = graph_path.with_name('rasterize.lurender.json')
+    library = json.loads(library_path.read_text())
+    masked = json.loads(json.dumps(next(item for item in library['configurations'] if item['id'] == 'ColorAndDepth')))
+    masked['id'] = 'MaskedColor'
+    for node in masked['nodes']:
+        if node.get('kind') == 'Raster':
+            node['material'] = 'DefaultMasked'
+    library['configurations'].append(masked)
+    library_path.write_text(json.dumps(library))
+    root_graph = json.loads(graph_path.read_text())
+    highlight = json.loads(json.dumps(root_graph['configurations'][0]))
+    highlight['id'] = 'Highlight'
+    for node in highlight['nodes']:
+        if node['id'] == 'raster':
+            node['configuration'] = 'MaskedColor'
+    root_graph['configurations'].append(highlight)
+    graph_path.write_text(json.dumps(root_graph))
+    return manifest
+
+
+def position_after(text):
+    """The LSP position (UTF-16 columns) at the end of `text`."""
+    return {'line': text.count('\n'), 'character': len(text.rsplit('\n', 1)[-1].encode('utf-16-le')) // 2}
+
+
 @unittest.skipUnless(os.environ.get('LUDUS_TEST_SLANGD') and os.environ.get('LUDUS_RG1_HELPER'),
                      'set LUDUS_TEST_SLANGD and LUDUS_RG1_HELPER for real Slang semantic acceptance')
 class SlangSemanticAcceptance(unittest.TestCase):
@@ -355,3 +424,72 @@ class SlangSemanticAcceptance(unittest.TestCase):
                             self.assertEqual(1, result['activeParameter'])
             finally:
                 peer.close()
+
+    def test_completion_offers_the_selected_contexts_operand_and_the_edit_compiles_there(self):
+        """PLDI '12 fixture (code editor M7): an incomplete resource argument in a helper call in
+        a source two contexts share. Records the provider's current behavior before any ranking:
+        each context lists its own compatible operand and never the other context's; ranking is
+        not type-directed, so the wrong-type operand is still offered. The accepted edit compiles
+        in the selected context only, so the normal cook of the shared source rejects it in the
+        other context. Warm completion stays within the editor budget."""
+        slangd = Path(os.environ['LUDUS_TEST_SLANGD'])
+        slangc = slangd.with_name('slangc' + slangd.suffix)
+        if slangc.is_file() == False:
+            self.skipTest('slangc is not beside LUDUS_TEST_SLANGD')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = make_shared_source_contexts(root)
+            source = 'main_shaders/color.slang'
+            path = manifest.parent / source
+            path.write_text(SHARED_FIXTURE_BEFORE + SHARED_FIXTURE_AFTER)
+            helper = os.environ['LUDUS_RG1_HELPER']
+            peer = ShaderLanguagePeer(str(slangd), root / 'language')
+            try:
+                version = 0
+                for context, compatible, wrong_type, foreign in (('Color', 'material', 'materialSettings', 'surface'),
+                                                                 ('Highlight', 'surface', 'surfaceSettings', 'material')):
+                    unit = export_context(manifest, root / 'language', source, helper=helper, context=context)
+                    self.assertEqual(context, unit['context'])
+                    text = unit['prefix'] + SHARED_FIXTURE_BEFORE + SHARED_FIXTURE_AFTER + unit['suffix']
+                    position = position_after(unit['prefix'] + SHARED_FIXTURE_BEFORE)
+                    version += 1
+                    peer.notify('textDocument/didOpen', {'textDocument': {'uri': unit['uri'], 'languageId': 'slang', 'version': version, 'text': text}})
+                    timings = []
+                    labels = []
+                    # The first request is cold; the budget is for warm completion.
+                    for sample in range(WARM_COMPLETION_SAMPLES + 1):
+                        start = time.perf_counter()
+                        result = peer.call('textDocument/completion', {'textDocument': {'uri': unit['uri']}, 'position': position})
+                        if sample > 0:
+                            timings.append(time.perf_counter() - start)
+                        items = result if isinstance(result, list) else result.get('items', [])
+                        labels = [item['label'] for item in items]
+                    peer.notify('textDocument/didClose', {'textDocument': {'uri': unit['uri']}})
+                    self.assertIn(compatible, labels, context)
+                    self.assertNotIn(foreign, labels, context)
+                    # Current behavior, recorded before ranking work: not filtered by type.
+                    self.assertIn(wrong_type, labels, context)
+                    timings.sort()
+                    self.assertLessEqual(timings[WARM_COMPLETION_P95_INDEX], WARM_COMPLETION_BUDGET_SECONDS, (context, timings))
+                    # Accepting the suggestion: the edited unit compiles for this context only.
+                    for operand, should_compile in ((compatible, True), (foreign, False), (wrong_type, False)):
+                        path.write_text(SHARED_FIXTURE_BEFORE + operand + SHARED_FIXTURE_AFTER)
+                        edited = export_context(manifest, root / 'language', source, helper=helper, context=context)
+                        compiled = subprocess.run([str(slangc), unquote(urlparse(edited['uri']).path), '-entry', 'rgEntry',
+                                                   '-stage', 'fragment', '-target', 'metal', '-o', str(root / 'unit.metal')],
+                                                  capture_output=True, text=True, timeout=120)
+                        self.assertEqual(should_compile, compiled.returncode == 0, (context, operand, compiled.stderr))
+                    path.write_text(SHARED_FIXTURE_BEFORE + SHARED_FIXTURE_AFTER)
+            finally:
+                peer.close()
+            # The normal cook compiles the shared source in every context, so an operand that only
+            # the selected context declares is rejected at the edited line, naming the other program.
+            line = SHARED_FIXTURE_BEFORE.count('\n') + 1
+            column = len(SHARED_FIXTURE_BEFORE.rsplit('\n', 1)[-1]) + 1
+            for operand, other in (('material', 'Highlight'), ('surface', 'Color')):
+                path.write_text(SHARED_FIXTURE_BEFORE + operand + SHARED_FIXTURE_AFTER)
+                with self.assertRaises(ToolingError) as raised:
+                    build.build_package(manifest, root / 'build', helper=Path(helper), compiler=slangc)
+                self.assertEqual('RenderGraphBuildShader', raised.exception.code)
+                self.assertEqual([(other, {'source': source, 'line': line, 'column': column, 'length': len(operand)})],
+                                 [(item['program'], item['location']) for item in raised.exception.diagnostics])

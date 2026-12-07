@@ -1490,3 +1490,57 @@ sources list to the Render Preview panel.
 Not in this batch: pruned-node marking from the execution plan, picking a
 program by clicking a pixel of the preview, and the recorded run of an author
 finding the source from the preview.
+
+### M7 batch 7: completion in the selected shader context (CE14, 2026-12-06)
+
+The #1266 fixture "Check expression completion against the selected shader
+context" asks how the current provider completes an incomplete resource
+argument in a shared source, before any ranking work. Perelman, Gulwani, Ball
+and Grossman rank completions of partial expressions by the expected type and
+the surrounding context
+([*Type-Directed Completion of Partial Expressions*](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/pldi12.pdf),
+PLDI 2012, pp. 275–286, introduction and §2). This batch applies that criterion
+to one fixture and records the result. It changes no ranking and no product
+code.
+
+- **Fixture.** `make_shared_source_contexts` in
+  `scripts/python/test_shader_context.py` makes `color.slang` the source of two
+  programs the graph runs: Color (through the default Raster technique) and
+  Highlight (through a masked technique in a second configuration). Each
+  declares its own `Material` operand (`material`, `surface`) and a `MaterialSettings` operand
+  with a similar name (`materialSettings`, `surfaceSettings`). The source calls
+  `Shade(Material parameters)` with the argument missing.
+- **Recorded behavior, pinned `slangd`.** In each context, completion at the
+  argument returns 1,523 items, not filtered by the typed prefix. The selected
+  context's compatible operand is listed (index 4) and the other context's is
+  absent, so the generated context does the scoping. The wrong-type operand is
+  listed right after it (index 5): both are kind Variable, with no detail and
+  no sort text, so nothing orders by the parameter type. The first request took
+  up to 35 ms and later ones about 3 ms, well within the 150 ms p95 budget.
+- **The accepted edit compiles only in its own context.** `slangc` compiles the
+  selected context's exact unit with the compatible operand and rejects the
+  other context's operand (undefined identifier) and the wrong-type operand
+  (type mismatch). The normal cook compiles the shared source in every context,
+  so it rejects either context's operand: its diagnostic is at the edited line
+  and names the other program. A completion that is correct for the selected
+  context can therefore still break the package. A provider that knows every
+  context compiling the source could mark such names; that is ranking work, not
+  done here.
+- **A context switch never inserts the old reply.** The client already guards
+  this twice. The language client drops a reply whose request it cancelled.
+  `CodeAssistance` drops a reply for anything but its current request and
+  context. Selecting a context clears the client, the list and the intent
+  before preparing the new one. The new `code_document_tests` case covers
+  three paths, with a server that names each context's completion. The old
+  reply can arrive after the switch on a running server, the client can be
+  cleared while the reply is pending, or the list can be open. In each, only
+  the new context's suggestion is inserted. With both guards removed, the test
+  fails.
+- **Where it runs.** The fixture's context export runs in every Python suite.
+  The `slangd` acceptance, its latency check and the cook need
+  `LUDUS_TEST_SLANGD` and `LUDUS_RG1_HELPER`, and skip without them, like the
+  existing semantic acceptance case.
+
+Not in this batch: type-directed ranking, marking names that not every context
+of a shared source declares, and checking the expected preview pixels on a
+GPU. The preview check belongs with the recorded Metal acceptance runs.
