@@ -287,6 +287,53 @@ bool CompareGraphCaptureWithReference(BorrowedView<const renderer::ReferencePixe
                                 outError);
 }
 
+bool CompareGraphCaptures(BorrowedView<const renderer::RenderGraphCapturePixel> baseline,
+                          uint32 baselineTargetSamples,
+                          bool hasBaselineFailed,
+                          BorrowedView<const renderer::RenderGraphCapturePixel> candidate,
+                          uint32 width,
+                          uint32 height,
+                          const ViewportDisplayTransform& display,
+                          ReferenceComparison& outComparison,
+                          QImage& outDifference,
+                          QString& outError)
+{
+    const usize count = static_cast<usize>(width) * height;
+    if (width == 0 || height == 0 || baseline.GetSize() != count || candidate.GetSize() != count)
+    {
+        outError = QStringLiteral("The graph captures (%1 and %2 pixels) do not match the %3 × %4 extent.")
+                       .arg(baseline.GetSize())
+                       .arg(candidate.GetSize())
+                       .arg(width)
+                       .arg(height);
+        return false;
+    }
+    renderer::ReferenceCaptureInfo information;
+    information.Width = width;
+    information.Height = height;
+    information.TargetSamples = baselineTargetSamples;
+    // The baseline capture's linear means stand in for reference radiance; its sample counts gate comparison.
+    const auto readBaseline = [&baseline, width](uint32 x, uint32 y) {
+        const renderer::RenderGraphCapturePixel& pixel = baseline[static_cast<usize>(y) * width + x];
+        return renderer::ReferencePixel{ .Radiance = pixel.Mean, .Samples = pixel.Samples };
+    };
+    const auto readCandidate = [&candidate, width](uint32 x, uint32 y, math::Vector3& outColor) {
+        const renderer::RenderGraphCapturePixel& pixel = candidate[static_cast<usize>(y) * width + x];
+        outColor = pixel.Mean;
+        return pixel.Samples != 0;
+    };
+    return CompareWithReference(readBaseline,
+                                information,
+                                hasBaselineFailed,
+                                ReferenceComparisonSpace::Linear,
+                                false,
+                                display,
+                                readCandidate,
+                                outComparison,
+                                outDifference,
+                                outError);
+}
+
 bool CompareDisplayImages(const QImage& reference,
                           const QImage& candidate,
                           BorrowedView<const renderer::RenderGraphCapturePixel> samples,

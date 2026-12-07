@@ -93,6 +93,22 @@ bool HasReferenceSamples(BorrowedView<const renderer::ReferencePixel> pixels)
 }
 } // namespace
 
+QString GetGraphComparisonBaselineName(GraphComparisonBaselineKind kind)
+{
+    switch (kind)
+    {
+        case GraphComparisonBaselineKind::Reference:
+            return QStringLiteral("rt1");
+        case GraphComparisonBaselineKind::DisplayImage:
+            return QStringLiteral("image");
+        case GraphComparisonBaselineKind::FirstCandidate:
+            return QStringLiteral("graph");
+        case GraphComparisonBaselineKind::None:
+            break;
+    }
+    return QStringLiteral("none");
+}
+
 GraphComparisonRun::~GraphComparisonRun()
 {
     Stop();
@@ -102,8 +118,7 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
                                RendererWorkspace& inoutWorkspace,
                                const ViewportReferenceSettings& settings,
                                const QVector<GraphComparisonCandidate>& candidates,
-                               const QImage& displayBaseline,
-                               const QString& baselineSource,
+                               const GraphComparisonBaseline& baseline,
                                const QString& directory,
                                QString& outError)
 {
@@ -120,9 +135,15 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
     {
         return false;
     }
-    const QSize extent = displayBaseline.isNull() == true
-                             ? ComputeReferenceExtent(inoutPreview.GetDrawableSize(), settings.LongSide)
-                             : displayBaseline.size();
+    const bool hasDisplayBaseline = baseline.Kind == GraphComparisonBaselineKind::DisplayImage;
+    if (hasDisplayBaseline == true && baseline.DisplayImage.isNull() == true)
+    {
+        outError = QStringLiteral("Choose a readable display image as the baseline, or choose another baseline.");
+        return false;
+    }
+    const QSize extent = hasDisplayBaseline == true
+                             ? baseline.DisplayImage.size()
+                             : ComputeReferenceExtent(inoutPreview.GetDrawableSize(), settings.LongSide);
     if (extent.isEmpty() == true)
     {
         outError =
@@ -138,7 +159,7 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
         return false;
     }
     view.WorldGrid.IsVisible = false;
-    if (displayBaseline.isNull() == true)
+    if (baseline.Kind == GraphComparisonBaselineKind::Reference)
     {
         if (mReference.Start(inoutPreview.GetDevice(),
                              inoutPreview.GetSurface(),
@@ -151,8 +172,9 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
             return false;
         }
     }
-    else if (WritePngAtomically(QDir(directory).filePath(QStringLiteral("baseline.png")), displayBaseline, outError) ==
-             false)
+    else if (hasDisplayBaseline == true && WritePngAtomically(QDir(directory).filePath(QStringLiteral("baseline.png")),
+                                                              baseline.DisplayImage,
+                                                              outError) == false)
     {
         return false;
     }
@@ -189,9 +211,26 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
             candidate.Target = viewportTarget;
         }
     }
-    mDisplayBaseline = displayBaseline;
-    mBaselineSource = baselineSource;
-    mBaselineState = displayBaseline.isNull() == true ? QStringLiteral("rendering") : QStringLiteral("supplied");
+    mBaselineKind = baseline.Kind;
+    mDisplayBaseline = hasDisplayBaseline == true ? baseline.DisplayImage : QImage{};
+    mBaselineSource = hasDisplayBaseline == true ? baseline.Source : QString{};
+    mBaselineCapture = {};
+    mBaselineTargetSamples = 0;
+    switch (baseline.Kind)
+    {
+        case GraphComparisonBaselineKind::Reference:
+            mBaselineState = QStringLiteral("rendering");
+            break;
+        case GraphComparisonBaselineKind::DisplayImage:
+            mBaselineState = QStringLiteral("supplied");
+            break;
+        case GraphComparisonBaselineKind::FirstCandidate:
+            mBaselineState = QStringLiteral("pending");
+            break;
+        case GraphComparisonBaselineKind::None:
+            mBaselineState = QStringLiteral("none");
+            break;
+    }
     mBaselineError.clear();
     mDirectory = directory;
     mReferenceInfo = {};
@@ -199,7 +238,7 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
     mResults = {};
     mCandidateIndex = 0;
     mHasRequestedCandidate = false;
-    mPhase = displayBaseline.isNull() == true ? Phase::Reference : Phase::NextCandidate;
+    mPhase = baseline.Kind == GraphComparisonBaselineKind::Reference ? Phase::Reference : Phase::NextCandidate;
     mStatus = QStringLiteral("Frozen World and camera at %1.").arg(DescribeExtent(extent));
     writeManifest(QStringLiteral("running"));
     mPreview = &inoutPreview;
@@ -499,43 +538,23 @@ void GraphComparisonRun::finishCandidate(const QString& state, const QString& me
     {
         result.insert(QStringLiteral("exportError"), error);
     }
-    if (image.isNull() == false)
+    const bool isBaselineRow = mBaselineKind == GraphComparisonBaselineKind::FirstCandidate && mCandidateIndex == 0;
+    if (isBaselineRow == true)
+    {
+        result.insert(QStringLiteral("isBaseline"), true);
+        result.insert(QStringLiteral("summary"),
+                      image.isNull() == true
+                          ? QStringLiteral("Baseline · no image, so the other outputs have no metrics.")
+                          : QStringLiteral("Baseline · the other outputs are measured against this image."));
+        keepCandidateBaseline(image, state, message.isEmpty() == false ? message : error);
+    }
+    else if (image.isNull() == false && mBaselineKind != GraphComparisonBaselineKind::None)
     {
         ReferenceComparison comparison;
         QImage difference;
-        const BorrowedView<const renderer::ReferencePixel> reference{mReferencePixels.GetData(),
-                                                                     mReferencePixels.GetSize()};
-        const bool hasReferenceFailed = mBaselineState == QStringLiteral("failed");
-        bool hasMetrics = false;
-        if (mDisplayBaseline.isNull() == false)
-        {
-            hasMetrics =
-                CompareDisplayImages(mDisplayBaseline, image, mGraph.GetPixels(), comparison, difference, error);
-        }
-        else if (candidate.IsDisplayFrame == true)
-        {
-            hasMetrics = CompareRasterWithReference(reference,
-                                                    mReferenceInfo,
-                                                    hasReferenceFailed,
-                                                    mRaster.GetTexture(),
-                                                    ViewportDisplayTransform{},
-                                                    comparison,
-                                                    difference,
-                                                    error);
-        }
-        else
-        {
-            hasMetrics = CompareGraphCaptureWithReference(reference,
-                                                          mReferenceInfo,
-                                                          hasReferenceFailed,
-                                                          mGraph.GetPixels(),
-                                                          graph.Width,
-                                                          graph.Height,
-                                                          ViewportDisplayTransform{},
-                                                          comparison,
-                                                          difference,
-                                                          error);
-        }
+        const bool hasReferenceFailed =
+            mBaselineState == QStringLiteral("failed") || mBaselineState == QStringLiteral("partial");
+        const bool hasMetrics = compareCandidate(image, comparison, difference, error);
         if (hasMetrics == true)
         {
             result.insert(QStringLiteral("metrics"), MakeReferenceComparisonJson(comparison));
@@ -544,14 +563,19 @@ void GraphComparisonRun::finishCandidate(const QString& state, const QString& me
                                       : QStringLiteral("sRGB display");
             const bool isDiagnostic = hasReferenceFailed == true || state != QStringLiteral("complete") ||
                                       (candidate.IsDisplayFrame == true && mRaster.WasStillAccumulating() == true);
-            result.insert(QStringLiteral("summary"),
-                          QStringLiteral("%1%2 · %3 pixels · MAE %4 · RMSE %5 · max %6 · luminance bias %7")
-                              .arg(space, isDiagnostic == true ? QStringLiteral(" · partial diagnostic") : QString{})
-                              .arg(comparison.ComparedPixels)
-                              .arg(comparison.MeanAbsoluteError)
-                              .arg(comparison.RootMeanSquareError)
-                              .arg(comparison.MaximumAbsoluteError)
-                              .arg(comparison.MeanSignedLuminanceError));
+            const QString against = mBaselineKind == GraphComparisonBaselineKind::FirstCandidate
+                                        ? QStringLiteral(" · vs %1")
+                                              .arg(mResults.at(0).toObject().value(QStringLiteral("label")).toString())
+                                        : QString{};
+            result.insert(
+                QStringLiteral("summary"),
+                QStringLiteral("%1%2 · %3 pixels · MAE %4 · RMSE %5 · max %6 · luminance bias %7")
+                    .arg(space + against, isDiagnostic == true ? QStringLiteral(" · partial diagnostic") : QString{})
+                    .arg(comparison.ComparedPixels)
+                    .arg(comparison.MeanAbsoluteError)
+                    .arg(comparison.RootMeanSquareError)
+                    .arg(comparison.MaximumAbsoluteError)
+                    .arg(comparison.MeanSignedLuminanceError));
             const QString differenceName = stem + QStringLiteral(".difference.png");
             if (WritePngAtomically(directory.filePath(differenceName), difference, error) == true)
             {
@@ -576,6 +600,101 @@ void GraphComparisonRun::finishCandidate(const QString& state, const QString& me
     writeManifest(QStringLiteral("running"));
 }
 
+void GraphComparisonRun::keepCandidateBaseline(const QImage& image, const QString& state, const QString& message)
+{
+    mBaselineState = image.isNull() == true ? QStringLiteral("failed") : state;
+    mBaselineError = state == QStringLiteral("complete") ? QString{} : message;
+    if (image.isNull() == true)
+    {
+        return;
+    }
+    QString error;
+    if (WritePngAtomically(QDir(mDirectory).filePath(QStringLiteral("baseline.png")), image, error) == false)
+    {
+        mBaselineError = Move(error);
+    }
+    mDisplayBaseline = image;
+    const BorrowedView<const renderer::RenderGraphCapturePixel> pixels = mGraph.GetPixels();
+    if (mPhase == Phase::Graph && pixels.IsEmpty() == false)
+    {
+        mBaselineCapture = {};
+        if (mBaselineCapture.TryAddRange(pixels) == false)
+        {
+            mBaselineCapture = {};
+            mBaselineError = QStringLiteral("Could not keep the baseline's linear samples; outputs compare in display "
+                                            "space. Capture at a smaller Long side for linear metrics.");
+        }
+        mBaselineTargetSamples = mGraph.GetInfo().TargetSamples;
+    }
+}
+
+bool GraphComparisonRun::compareCandidate(const QImage& image,
+                                          ReferenceComparison& outComparison,
+                                          QImage& outDifference,
+                                          QString& outError) const
+{
+    const GraphComparisonCandidate& candidate = mCandidates.at(mCandidateIndex);
+    const bool hasReferenceFailed =
+        mBaselineState == QStringLiteral("failed") || mBaselineState == QStringLiteral("partial");
+    const BorrowedView<const renderer::RenderGraphCapturePixel> pixels = mGraph.GetPixels();
+    switch (mBaselineKind)
+    {
+        case GraphComparisonBaselineKind::None:
+            outError = QStringLiteral("No baseline was chosen.");
+            return false;
+        case GraphComparisonBaselineKind::FirstCandidate:
+            if (mDisplayBaseline.isNull() == true)
+            {
+                outError = QStringLiteral("The baseline output has no image, so this output has no metrics. "
+                                          "Fix the first graph output, or choose another baseline.");
+                return false;
+            }
+            if (mPhase == Phase::Graph && mBaselineCapture.IsEmpty() == false)
+            {
+                const renderer::RenderGraphCaptureInfo graph = mGraph.GetInfo();
+                return CompareGraphCaptures({mBaselineCapture.GetData(), mBaselineCapture.GetSize()},
+                                            mBaselineTargetSamples,
+                                            hasReferenceFailed,
+                                            pixels,
+                                            graph.Width,
+                                            graph.Height,
+                                            ViewportDisplayTransform{},
+                                            outComparison,
+                                            outDifference,
+                                            outError);
+            }
+            return CompareDisplayImages(mDisplayBaseline, image, pixels, outComparison, outDifference, outError);
+        case GraphComparisonBaselineKind::DisplayImage:
+            return CompareDisplayImages(mDisplayBaseline, image, pixels, outComparison, outDifference, outError);
+        case GraphComparisonBaselineKind::Reference:
+            break;
+    }
+    const BorrowedView<const renderer::ReferencePixel> reference{mReferencePixels.GetData(),
+                                                                 mReferencePixels.GetSize()};
+    if (candidate.IsDisplayFrame == true)
+    {
+        return CompareRasterWithReference(reference,
+                                          mReferenceInfo,
+                                          hasReferenceFailed,
+                                          mRaster.GetTexture(),
+                                          ViewportDisplayTransform{},
+                                          outComparison,
+                                          outDifference,
+                                          outError);
+    }
+    const renderer::RenderGraphCaptureInfo graph = mGraph.GetInfo();
+    return CompareGraphCaptureWithReference(reference,
+                                            mReferenceInfo,
+                                            hasReferenceFailed,
+                                            pixels,
+                                            graph.Width,
+                                            graph.Height,
+                                            ViewportDisplayTransform{},
+                                            outComparison,
+                                            outDifference,
+                                            outError);
+}
+
 void GraphComparisonRun::finishRun(const QString& state, const QString& message)
 {
     mReference.Release();
@@ -583,6 +702,7 @@ void GraphComparisonRun::finishRun(const QString& state, const QString& message)
     mRaster.Release();
     mReferencePixels = {};
     mDisplayBaseline = {};
+    mBaselineCapture = {};
     mPhase = Phase::Idle;
     if (mPreview.isNull() == false)
     {
@@ -608,11 +728,17 @@ void GraphComparisonRun::writeManifest(const QString& state)
         });
     }
     QJsonObject baseline{
+        {QStringLiteral("kind"), GetGraphComparisonBaselineName(mBaselineKind)},
         {QStringLiteral("source"), mBaselineSource},
         {QStringLiteral("state"), mBaselineState},
         {QStringLiteral("error"), mBaselineError},
     };
-    if (mBaselineSource.isEmpty() == true)
+    if (mBaselineKind == GraphComparisonBaselineKind::FirstCandidate && mCandidates.isEmpty() == false)
+    {
+        baseline.insert(QStringLiteral("candidate"), 0);
+        baseline.insert(QStringLiteral("label"), mCandidates.front().Target.GetLabel());
+    }
+    if (mBaselineKind == GraphComparisonBaselineKind::Reference)
     {
         baseline.insert(QStringLiteral("requestedSamples"), static_cast<qint64>(mSettings.Samples));
         baseline.insert(QStringLiteral("minimumSamples"), static_cast<qint64>(mReferenceInfo.MinimumSamples));
@@ -698,6 +824,11 @@ const QString& GraphComparisonRun::GetDirectory() const noexcept
 const QJsonArray& GraphComparisonRun::GetResults() const noexcept
 {
     return mResults;
+}
+
+GraphComparisonBaselineKind GraphComparisonRun::GetBaselineKind() const noexcept
+{
+    return mBaselineKind;
 }
 
 bool GraphComparisonRun::HasWrittenManifest() const noexcept
