@@ -9,6 +9,7 @@
 #include <QWidget>
 
 class QComboBox;
+class QGridLayout;
 class QLabel;
 class QPushButton;
 class QSpinBox;
@@ -31,7 +32,12 @@ public:
 
     void Expand(RendererWorkspace& inoutWorkspace, const RenderGraphCaptureTarget* initialTargetOrNull);
     [[nodiscard]] bool IsConfigured() const noexcept;
+    /// True when the baseline is a display image file, whose size sets the capture extent.
     [[nodiscard]] bool HasFileBaseline() const noexcept;
+    /// True when the baseline is an RT1 reference rendered with the window's reference settings.
+    [[nodiscard]] bool UsesReferenceBaseline() const noexcept;
+    /// The chosen baseline; FirstCandidate means the row chosen as baseline renders first.
+    [[nodiscard]] GraphComparisonBaselineKind GetBaselineKind() const noexcept;
     [[nodiscard]] bool UsesPairedCapture(const RenderGraphCaptureTarget* targetOrNull) const;
 
     [[nodiscard]] bool Start(RenderPreview& inoutPreview,
@@ -64,10 +70,14 @@ private:
 
     void addCandidate(foundation::int32 targetIndex);
     void removeCandidate(QWidget* container);
-    void selectBaseline();
+    void selectBaseline(foundation::int32 index);
+    void chooseBaselineFile();
     void updateConfiguration();
+    void updateBaselineChoices();
     void refresh();
     void showSelection();
+    void updateGrid();
+    [[nodiscard]] QVector<qsizetype> getRunOrder() const;
     [[nodiscard]] QVector<GraphComparisonCandidate> readCandidates(const RenderGraphPreview* graphOrNull,
                                                                    foundation::uint32 defaultSamples) const;
 
@@ -77,6 +87,11 @@ private:
     GraphComparisonRun mRun;
     QTimer mTimer;
     QString mBaselinePath;
+    GraphComparisonBaselineKind mBaselineKind = GraphComparisonBaselineKind::Reference;
+    /// Row chosen as the baseline when mBaselineKind is FirstCandidate.
+    QWidget* mBaselineRowOrNull = nullptr;
+    /// Display image of each result row, in run order; null where the row saved none.
+    QVector<QImage> mResultImages;
     qsizetype mDisplayedResults = 0;
     QVBoxLayout* const mCandidateLayout;
     QPushButton* const mAdd;
@@ -89,7 +104,12 @@ private:
     QWidget* const mAdvanced;
     QWidget* const mResultView;
     QComboBox* const mResult;
+    QWidget* const mResultChooser;
     QTabWidget* const mResultTabs;
+    QWidget* const mGrid;
+    QGridLayout* const mGridLayout;
+    QWidget* const mBaselineColumn;
+    QLabel* const mBaselineTitle;
     QLabel* const mDetails;
     CapturedImageView* const mBaselineView;
     CapturedImageView* const mCandidateView;

@@ -320,6 +320,72 @@ TEST_CASE("A graph capture compares its linear means with the reference and skip
     CHECK(comparison.MeanAbsoluteError == before.MeanAbsoluteError);
 }
 
+TEST_CASE("Two graph captures compare candidate minus baseline in linear space",
+          "[editor][reference-comparison][render-graph-capture]")
+{
+    constexpr usize PIXELS = usize{IMAGE_WIDTH} * IMAGE_HEIGHT;
+    constexpr float32 BRIGHTER = 1.5F;
+    QVector<renderer::RenderGraphCapturePixel> baseline(static_cast<qsizetype>(PIXELS), {{1, 1, 1}, TEST_SAMPLES});
+    QVector<renderer::RenderGraphCapturePixel> candidate(static_cast<qsizetype>(PIXELS),
+                                                         {{BRIGHTER, BRIGHTER, BRIGHTER}, TEST_SAMPLES});
+    // A pixel either side has not sampled stays uncompared.
+    baseline[0].Samples = 0;
+    candidate[1].Samples = 0;
+    ReferenceComparison comparison;
+    QImage difference;
+    QString error;
+    REQUIRE(CompareGraphCaptures({baseline.constData(), PIXELS},
+                                 TEST_SAMPLES,
+                                 false,
+                                 {candidate.constData(), PIXELS},
+                                 IMAGE_WIDTH,
+                                 IMAGE_HEIGHT,
+                                 ViewportDisplayTransform{},
+                                 comparison,
+                                 difference,
+                                 error) == true);
+    CHECK(comparison.Space == ReferenceComparisonSpace::Linear);
+    CHECK(comparison.ComparedPixels == PIXELS - 2);
+    CHECK(comparison.MeanAbsoluteError == Catch::Approx(BRIGHTER - 1));
+    CHECK(comparison.MeanSignedLuminanceError > 0);
+    CHECK(comparison.IsReferenceComplete == false);
+    CHECK(comparison.TargetReferenceSamples == TEST_SAMPLES);
+    CHECK(qRed(difference.pixel(0, 0)) == qBlue(difference.pixel(0, 0)));
+    CHECK(qRed(difference.pixel(1, 1)) > qBlue(difference.pixel(1, 1)));
+
+    // A fully sampled baseline is complete; swapping the sides reverses the sign.
+    baseline[0].Samples = TEST_SAMPLES;
+    candidate[1].Samples = TEST_SAMPLES;
+    ReferenceComparison reversed;
+    REQUIRE(CompareGraphCaptures({candidate.constData(), PIXELS},
+                                 TEST_SAMPLES,
+                                 false,
+                                 {baseline.constData(), PIXELS},
+                                 IMAGE_WIDTH,
+                                 IMAGE_HEIGHT,
+                                 ViewportDisplayTransform{},
+                                 reversed,
+                                 difference,
+                                 error) == true);
+    CHECK(reversed.IsReferenceComplete == true);
+    CHECK(reversed.MeanSignedLuminanceError < 0);
+
+    // Mismatched extents leave the outputs unchanged.
+    const ReferenceComparison before = reversed;
+    CHECK(CompareGraphCaptures({baseline.constData(), PIXELS},
+                               TEST_SAMPLES,
+                               false,
+                               {candidate.constData(), PIXELS},
+                               IMAGE_WIDTH + 1,
+                               IMAGE_HEIGHT,
+                               ViewportDisplayTransform{},
+                               reversed,
+                               difference,
+                               error) == false);
+    CHECK(error.contains(QStringLiteral("graph captures")) == true);
+    CHECK(reversed.MeanSignedLuminanceError == before.MeanSignedLuminanceError);
+}
+
 TEST_CASE("Comparison rejects mismatched extents and depth outputs", "[editor][reference-comparison]")
 {
     const QVector<renderer::ReferencePixel> reference = MakeReference(1);

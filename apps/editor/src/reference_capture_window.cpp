@@ -2073,10 +2073,12 @@ void ReferenceCaptureWindow::updateControls()
                      isRasterRendering() == true;
     bool isComparisonConfigured = false;
     bool hasFileBaseline = false;
+    bool hasReferenceBaseline = true;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     isRunning = isRunning == true || mComparisonPanel->IsRunning() == true;
     isComparisonConfigured = mComparisonPanel->IsConfigured();
     hasFileBaseline = mComparisonPanel->HasFileBaseline();
+    hasReferenceBaseline = isComparisonConfigured == false || mComparisonPanel->UsesReferenceBaseline() == true;
 #endif
     graphics::renderer::ReferenceCaptureInfo info;
     bool canSaveCapture = mCapture.GetInfo(info) == true;
@@ -2086,7 +2088,9 @@ void ReferenceCaptureWindow::updateControls()
                          : canSaveCapture;
 #endif
     const bool isGraphSelected = isComparisonConfigured == false && isGraphSource() == true;
-    const bool isReference = isGraphSelected == false && hasFileBaseline == false;
+    const bool isReference = isGraphSelected == false && hasReferenceBaseline == true;
+    // A graph-output or absent baseline renders no RT1, but Samples still sets each graph output's default.
+    const bool hasSamples = isReference == true || (isComparisonConfigured == true && hasFileBaseline == false);
     const bool canCaptureGraph = mGraphCaptureProblem.isEmpty() == true;
     const bool canCaptureSource =
         isComparisonConfigured == true ? mIsComparisonAvailable : isGraphSelected == false || canCaptureGraph == true;
@@ -2098,7 +2102,7 @@ void ReferenceCaptureWindow::updateControls()
     mSettingsForm->setRowVisible(mLongSide, hasFileBaseline == false);
     mSettingsForm->setRowVisible(mSamplePreset, isReference);
     mSettingsForm->setRowVisible(mSamplePresetDescription, isReference);
-    mSettingsForm->setRowVisible(mSamples, isReference);
+    mSettingsForm->setRowVisible(mSamples, hasSamples);
     mSettingsForm->setRowVisible(mMaxDepth, isReference);
     mSettingsForm->setRowVisible(mTraversal, isReference);
     mSettingsForm->setRowVisible(mCenterRays, isReference);

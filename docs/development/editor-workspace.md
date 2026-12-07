@@ -4807,22 +4807,41 @@ RT1 uses the sample, depth, traversal and pixel-sampling settings in Capture
 images. The default traversal is **GPU compute** when available and **CPU
 oracle** otherwise. The results manifest records these settings.
 
-**Capture** freezes the current World and camera for the whole run, renders one
-baseline and then runs each output with a private producer. Select an output in
-the preview to see it beside the baseline. **Difference** shows its signed
-error and the summary reports its metrics. A graph whose output extent differs from the frozen extent fails its
-row. Choose an export with view scale one to compare it at the same resolution.
-For a pre-rendered baseline, choose **Choose display image…** under **Baseline**.
-Its dimensions
-set the capture extent and the comparison uses sRGB display values. For a saved
-linear baseline, use the offline command below.
+**Capture** freezes the current World and camera for the whole run, renders the
+baseline and then runs each output with a private producer. A graph whose output
+extent differs from the frozen extent fails its row. Choose an export with view
+scale one to compare it at the same resolution.
+
+Choose what every output is measured against under **Baseline**:
+
+| Baseline | What renders | What the metrics measure |
+| --- | --- | --- |
+| **RT1 reference** | RT1 with the Capture images settings, then each output | Each output against the reference, in its output's space |
+| **Graph output *N*** | Row *N* first, then the other outputs; no RT1 | Each other output against row *N*: linear when both rows accumulate, otherwise sRGB display values |
+| **None** | Only the outputs; no RT1 | Nothing: the outputs are shown and saved without differences or metrics |
+| **Choose display image…** | Only the outputs, at the image's dimensions | Each output against the image, in sRGB display values |
+
+Use a graph output baseline to compare render graphs with each other, for
+example an RGB and a wave-optics variant, without waiting for RT1 or measuring
+both against a reference neither is meant to match. Its row keeps its place in
+the list and renders first. Removing that row returns the baseline to RT1.
+Without an RT1 baseline, **Samples** sets each accumulating output's sample
+target unless **Graph settings** overrides it. For a saved linear baseline, use
+the offline command below.
+
+A run with several outputs opens on **Grid**, which shows the baseline and
+every output at once, each with its state and summary. Choose **Side by side**
+under an output, or pick it from **Graph output** above the preview, to see it
+beside the baseline. **Difference** shows its signed error and the summary
+reports its metrics. Right-click any image to copy or save it.
 
 After the run finishes or stops, select **Save…** and choose a location. The new
 results folder contains the baseline, individual PNGs and linear captures when
 available, and `comparison.json` with the frozen scene and camera,
-graph routes, actual sample evidence and metrics. Each render, difference and
-linear capture shares a filename stem with the row number, graph, configuration
-and output. For example, row 1 of SliceSampling's Default configuration can
+graph routes, actual sample evidence and metrics. Its `baseline.kind` is `rt1`,
+`graph`, `none` or `image`. Each render, difference and linear capture shares a
+filename stem with the run position, graph, configuration and output; a graph
+output baseline is always run position 1. For example, row 1 of SliceSampling's Default configuration can
 produce `01-SliceSampling--Default--color.png` and
 `01-SliceSampling--Default--color.difference.png`. The manifest keeps the full
 graph label and exact filenames. For older runs, open the manifest in the saved
@@ -4835,7 +4854,9 @@ diagnostic. **Stop** keeps completed rows and the last readable partial capture.
 Choose **Tools → Open saved comparison…** and select the `comparison.json` from
 a saved comparison results folder. Keep the manifest and its PNGs together.
 The viewer keeps the shared baseline beside the scrollable series, with every
-candidate's render, saved difference, error metrics and status in run order.
+candidate's render, saved difference, error metrics and status in run order. A
+graph output baseline is the first row of the series, and a run without a
+baseline shows only the renders.
 Failed and skipped rows remain visible. Choose **Open full image** to inspect an
 original PNG at full resolution.
 

@@ -8,6 +8,7 @@
 #include "editor_default_graph.h"
 #include "editor_renderer_static.h"
 #include "internal/builtin_world.h"
+#include "internal/captured_image_view.h"
 #include "internal/controller.h"
 #include "internal/error_list.h"
 #include "internal/graph_comparison_panel.h"
@@ -132,6 +133,7 @@
 #include <QStandardItemModel>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
@@ -4935,6 +4937,73 @@ TEST_CASE("Reference capture window names the viewport's render graph and follow
     rhi::Shutdown();
 }
 
+TEST_CASE("Graph comparison offers each graph output and None as its baseline", "[editor][reference-capture]")
+{
+    QWidget parent;
+    RendererWorkspace workspace({});
+    GraphComparisonPanel panel(parent);
+    panel.Expand(workspace, nullptr);
+    QPushButton* addOrNull = panel.findChild<QPushButton*>(QStringLiteral("graphComparisonAddOutput"));
+    QComboBox* baselineOrNull = panel.findChild<QComboBox*>(QStringLiteral("graphComparisonBaseline"));
+    QLabel* countOrNull = nullptr;
+    REQUIRE(addOrNull != nullptr);
+    REQUIRE(baselineOrNull != nullptr);
+    addOrNull->click();
+    for (QLabel* label : panel.findChildren<QLabel*>())
+    {
+        countOrNull = label->text().startsWith(QStringLiteral("Renders")) == true ? label : countOrNull;
+    }
+    REQUIRE(countOrNull != nullptr);
+    const QStringList expected{QStringLiteral("RT1 reference"),
+                               QStringLiteral("Graph output 1"),
+                               QStringLiteral("Graph output 2"),
+                               QStringLiteral("None"),
+                               QStringLiteral("Choose display image…")};
+    QStringList choices;
+    for (int32 index = 0; index < baselineOrNull->count(); ++index)
+    {
+        choices.append(baselineOrNull->itemText(index));
+    }
+    CHECK(choices == expected);
+    CHECK(panel.UsesReferenceBaseline() == true);
+    CHECK(countOrNull->text() == QStringLiteral("Renders 3 images"));
+
+    // The second output becomes the baseline: nothing else renders, and the rows keep their order.
+    constexpr int32 SECOND_OUTPUT_INDEX = 2;
+    baselineOrNull->activated(SECOND_OUTPUT_INDEX);
+    CHECK(panel.GetBaselineKind() == GraphComparisonBaselineKind::FirstCandidate);
+    CHECK(panel.UsesReferenceBaseline() == false);
+    CHECK(panel.HasFileBaseline() == false);
+    CHECK(panel.UsesPairedCapture(nullptr) == false);
+    CHECK(baselineOrNull->currentIndex() == SECOND_OUTPUT_INDEX);
+    CHECK(countOrNull->text() == QStringLiteral("Renders 2 images"));
+    // Removing the baseline row returns to RT1 instead of silently picking another row.
+    const QList<QPushButton*> remove = panel.findChildren<QPushButton*>(QStringLiteral("graphComparisonRemoveOutput"));
+    REQUIRE(remove.size() == 2);
+    remove.back()->click();
+    CHECK(panel.GetBaselineKind() == GraphComparisonBaselineKind::Reference);
+    CHECK(baselineOrNull->currentText() == QStringLiteral("RT1 reference"));
+    CHECK(countOrNull->text() == QStringLiteral("Renders 2 images"));
+
+    const int32 noneIndex = baselineOrNull->findText(QStringLiteral("None"));
+    REQUIRE(noneIndex > 0);
+    baselineOrNull->activated(noneIndex);
+    CHECK(panel.GetBaselineKind() == GraphComparisonBaselineKind::None);
+    CHECK(baselineOrNull->currentText() == QStringLiteral("None"));
+    CHECK(countOrNull->text() == QStringLiteral("Renders 1 image"));
+
+    // The result chooser keeps room for a graph label and its state instead of collapsing to its arrow.
+    QComboBox* resultOrNull = panel.GetResultView()->findChild<QComboBox*>(QStringLiteral("graphComparisonResult"));
+    REQUIRE(resultOrNull != nullptr);
+    resultOrNull->addItem(QStringLiteral("ComputeRayTracing / Default / color · complete"));
+    constexpr int32 READABLE_CHARACTERS = 24;
+    CHECK(resultOrNull->minimumSizeHint().width() >=
+          resultOrNull->fontMetrics().averageCharWidth() * READABLE_CHARACTERS);
+    QTabWidget* tabsOrNull = panel.GetResultView()->findChild<QTabWidget*>();
+    REQUIRE(tabsOrNull != nullptr);
+    CHECK(tabsOrNull->tabText(2) == QStringLiteral("Grid"));
+}
+
 TEST_CASE("RT1 failure unlocks the window before its raster comparison finishes",
           "[editor][render-graph][world-graph][reference-capture]")
 {
@@ -5172,8 +5241,7 @@ TEST_CASE("Reference capture window offers the render graph source once the view
                              workspace,
                              {},
                              candidates,
-                             baseline,
-                             QStringLiteral("external.png"),
+                             {GraphComparisonBaselineKind::DisplayImage, baseline, QStringLiteral("external.png")},
                              results.path(),
                              error) == true);
     world.GetRenderPreview().RestoreNavigation(QJsonObject{{QStringLiteral("yaw"), 90}});
@@ -5209,6 +5277,73 @@ TEST_CASE("Reference capture window offers the render graph source once the view
     REQUIRE(first.isNull() == false);
     CHECK(first == second);
 
+    // The first output can be the baseline: it renders first and the second is measured against it, no RT1.
+    // Another run can render the outputs without any baseline.
+    const auto runWithBaseline = [&](GraphComparisonBaselineKind kind, const QString& directory) {
+        GraphComparisonRun run;
+        REQUIRE(run.Start(world.GetRenderPreview(), workspace, {}, candidates, {kind, {}, {}}, directory, error) ==
+                true);
+        timer.restart();
+        while (run.IsRunning() == true && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            run.Service();
+            QTest::qWait(1);
+        }
+        INFO(run.GetStatus().toStdString());
+        REQUIRE(run.IsRunning() == false);
+        REQUIRE(run.GetResults().size() == candidates.size());
+        QFile manifest(QDir(directory).filePath(QStringLiteral("comparison.json")));
+        REQUIRE(manifest.open(QIODevice::ReadOnly) == true);
+        return QJsonDocument::fromJson(manifest.readAll()).object();
+    };
+    QTemporaryDir graphBaselineResults;
+    REQUIRE(graphBaselineResults.isValid() == true);
+    const QJsonObject graphBaseline =
+        runWithBaseline(GraphComparisonBaselineKind::FirstCandidate, graphBaselineResults.path());
+    const QJsonObject graphBaselineRecord = graphBaseline.value(QStringLiteral("baseline")).toObject();
+    CHECK(graphBaselineRecord.value(QStringLiteral("kind")).toString() == QStringLiteral("graph"));
+    CHECK(graphBaselineRecord.value(QStringLiteral("state")).toString() == QStringLiteral("complete"));
+    CHECK(graphBaselineRecord.contains(QStringLiteral("traversal")) == false);
+    CHECK(QFileInfo::exists(QDir(graphBaselineResults.path()).filePath(QStringLiteral("baseline.png"))) == true);
+    CHECK(QFileInfo::exists(QDir(graphBaselineResults.path()).filePath(QStringLiteral("baseline.luhdr"))) == false);
+    const QJsonArray graphBaselineRows = graphBaseline.value(QStringLiteral("results")).toArray();
+    const QJsonObject baselineRow = graphBaselineRows.at(0).toObject();
+    const QJsonObject measuredRow = graphBaselineRows.at(1).toObject();
+    CHECK(baselineRow.value(QStringLiteral("isBaseline")).toBool() == true);
+    CHECK(baselineRow.contains(QStringLiteral("metrics")) == false);
+    CHECK(baselineRow.contains(QStringLiteral("difference")) == false);
+    INFO(QJsonDocument(measuredRow).toJson().toStdString());
+    const QJsonObject measuredMetrics = measuredRow.value(QStringLiteral("metrics")).toObject();
+    CHECK(measuredMetrics.value(QStringLiteral("space")).toString() == QStringLiteral("display"));
+    // Both rows render the same frozen view through the same graph.
+    CHECK(measuredMetrics.value(QStringLiteral("maximumAbsoluteError")).toDouble() == 0);
+    CHECK(measuredRow.value(QStringLiteral("summary")).toString().contains(QStringLiteral(" · vs ")) == true);
+    CHECK(measuredRow.value(QStringLiteral("difference")).toString().isEmpty() == false);
+
+    QTemporaryDir unmeasuredResults;
+    REQUIRE(unmeasuredResults.isValid() == true);
+    const QJsonObject unmeasured = runWithBaseline(GraphComparisonBaselineKind::None, unmeasuredResults.path());
+    CHECK(unmeasured.value(QStringLiteral("baseline")).toObject().value(QStringLiteral("kind")).toString() ==
+          QStringLiteral("none"));
+    CHECK(QFileInfo::exists(QDir(unmeasuredResults.path()).filePath(QStringLiteral("baseline.png"))) == false);
+    for (const QJsonValueConstRef value : unmeasured.value(QStringLiteral("results")).toArray())
+    {
+        const QJsonObject row = value.toObject();
+        INFO(QJsonDocument(row).toJson().toStdString());
+        CHECK(row.value(QStringLiteral("state")).toString() == QStringLiteral("complete"));
+        CHECK(row.value(QStringLiteral("image")).toString().isEmpty() == false);
+        CHECK(row.contains(QStringLiteral("metrics")) == false);
+        CHECK(row.contains(QStringLiteral("difference")) == false);
+        CHECK(row.contains(QStringLiteral("comparisonError")) == false);
+    }
+    QWidget* unmeasuredViewOrNull =
+        CreateSavedGraphComparisonView(QDir(unmeasuredResults.path()).filePath(QStringLiteral("comparison.json")),
+                                       &window,
+                                       error);
+    REQUIRE(unmeasuredViewOrNull != nullptr);
+    CHECK(unmeasuredViewOrNull->findChildren<QLabel*>(QStringLiteral("savedComparisonThumbnail")).size() ==
+          candidates.size());
+
     // The inline draft uses the same Capture action and can be saved after the run.
     compareOrNull->click();
     addOrNull->click();
@@ -5226,6 +5361,28 @@ TEST_CASE("Reference capture window offers the render graph source once the view
     REQUIRE(finished.wait(TIMEOUT_MILLISECONDS) == true);
     INFO(window.GetStatusText().toStdString());
     CHECK(panelOrNull->GetResultView()->isVisibleTo(&window) == true);
+    // Two outputs open on the grid: the RT1 baseline and each output, every one with its image.
+    QTabWidget* resultTabsOrNull = panelOrNull->GetResultView()->findChild<QTabWidget*>();
+    REQUIRE(resultTabsOrNull != nullptr);
+    CHECK(resultTabsOrNull->tabText(resultTabsOrNull->currentIndex()) == QStringLiteral("Grid"));
+    const QList<CapturedImageView*> tiles =
+        panelOrNull->GetResultView()->findChildren<CapturedImageView*>(QStringLiteral("graphComparisonTileImage"));
+    REQUIRE(tiles.size() == 3);
+    for (const CapturedImageView* tile : tiles)
+    {
+        CHECK(tile->GetImage().isNull() == false);
+    }
+    CHECK(panelOrNull->GetResultView()
+              ->findChild<QWidget*>(QStringLiteral("graphComparisonResultChooser"))
+              ->isVisibleTo(&window) == true);
+    QList<QPushButton*> inspect =
+        panelOrNull->GetResultView()->findChildren<QPushButton*>(QStringLiteral("graphComparisonTileInspect"));
+    REQUIRE(inspect.size() == 2);
+    inspect.back()->click();
+    CHECK(resultTabsOrNull->tabText(resultTabsOrNull->currentIndex()) == QStringLiteral("Side by side"));
+    CHECK(
+        panelOrNull->GetResultView()->findChild<QComboBox*>(QStringLiteral("graphComparisonResult"))->currentIndex() ==
+        1);
     REQUIRE(panelOrNull->CanSave() == true);
     QString savedDirectory;
     REQUIRE(panelOrNull->Save(results.path(), savedDirectory, error) == true);
