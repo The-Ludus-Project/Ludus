@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
 #include <QJsonObject>
@@ -8,6 +9,19 @@
 
 namespace ludus::editor
 {
+/// How many targets the Target Code view compiles and maps (code editor M7, CE14): Metal from
+/// its `#line` directives, WGSL from a copy with directives, and SPIR-V as assembly with its
+/// `OpLine` instructions. GetRenderGraphTargetName lists them in the order the window offers.
+inline constexpr foundation::usize RENDER_GRAPH_TARGET_COUNT = 3;
+
+/// The `ludus render-graph shader-target --target` name of target `index`, in offer order
+/// ("metal", "wgsl", "spirv"); empty when `index` is not below RENDER_GRAPH_TARGET_COUNT.
+[[nodiscard]] QString GetRenderGraphTargetName(foundation::usize index);
+
+/// What the Target Code view calls target `name` ("Metal", "WGSL", "SPIR-V assembly"); `name`
+/// itself for a name it does not offer.
+[[nodiscard]] QString GetRenderGraphTargetLabel(const QString& name);
+
 /// A file named by the generated text's line directives. File is the package-relative path of
 /// an editable package source, or empty for the generated wrapper or an SDK include; Label is
 /// what the view shows.
@@ -26,7 +40,8 @@ struct RenderGraphTargetLine final
 };
 
 /// Generated target code of one shader program context and its line map (code editor M7,
-/// CE14), as `ludus render-graph shader-target` reports it. Revision is the draft revision the
+/// CE14), as `ludus render-graph shader-target` reports it. Text is the artifact the build
+/// produces, or for SPIR-V its assembly with line information. Revision is the draft revision the
 /// text was compiled from; the code view compares it with the live draft before mapping.
 struct RenderGraphTargetCode final
 {

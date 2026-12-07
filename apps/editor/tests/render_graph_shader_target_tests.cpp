@@ -103,3 +103,16 @@ TEST_CASE("A target code result whose map does not cover its text is refused", "
     // A refused result leaves the previous code in place.
     CHECK(code.Context == QStringLiteral("previous"));
 }
+
+TEST_CASE("Target Code offers Metal, WGSL and SPIR-V assembly in order", "[editor][render-graph][target-code]")
+{
+    REQUIRE(RENDER_GRAPH_TARGET_COUNT == 3);
+    CHECK(GetRenderGraphTargetName(0) == QStringLiteral("metal"));
+    CHECK(GetRenderGraphTargetName(1) == QStringLiteral("wgsl"));
+    CHECK(GetRenderGraphTargetName(2) == QStringLiteral("spirv"));
+    CHECK(GetRenderGraphTargetName(RENDER_GRAPH_TARGET_COUNT).isEmpty() == true);
+    CHECK(GetRenderGraphTargetLabel(QStringLiteral("spirv")) == QStringLiteral("SPIR-V assembly"));
+    CHECK(GetRenderGraphTargetLabel(QStringLiteral("wgsl")) == QStringLiteral("WGSL"));
+    // A name the view does not offer is shown as given.
+    CHECK(GetRenderGraphTargetLabel(QStringLiteral("glsl")) == QStringLiteral("glsl"));
+}

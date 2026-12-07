@@ -384,7 +384,11 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   the real build stage compiler from the draft, and maps lines both ways through
   its `#line` directives; see the
   [M7 batch 4 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-4-the-target-code-view-ce14-2026-12-06).
-  Other targets need their own line maps.)*
+  Other targets need their own line maps. Batch 11: WGSL and SPIR-V assembly
+  in a Target list, mapped through a second compile with line information
+  that the stage helper checks against the build's artifact; see the
+  [M7 batch 11 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-11-wgsl-and-spir-v-target-code-ce14-2026-12-07).
+  LUSL sources, DXIL and GLSL remain.)*
 - [x] Add color swatches with the workbench picker, and numeric scrubbing as
   one undo group. *(Batch 5: swatches before Slang and LUSL color constructors
   assigned to a `Color`/`Colour` name, the picker and horizontal Alt+drag

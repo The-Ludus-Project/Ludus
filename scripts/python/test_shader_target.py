@@ -1,13 +1,36 @@
-"""Target code export and its `#line` source map (code editor M7)."""
+"""Target code export and its source line maps (code editor M7): Metal `#line` directives, WGSL
+directive copies and SPIR-V `OpLine` assembly."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import stat
+import struct
+import sys
 import tempfile
 import unittest
 
 from ludus_tools import render_graph as graph, render_graph_build as build
 from ludus_tools.errors import ToolingError
-from ludus_tools.shader_target import TARGET_DIRECTORY_PREFIX, export_target, map_line_directives
+from ludus_tools.shader_target import (TARGET_DIRECTORY_PREFIX, align_visible_lines, export_target,
+                                       map_line_directives, map_spirv_lines)
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'cmake/shaders'))
+from compile_graph_stage import count_spirv_instructions, spirv_instructions, write_line_map  # noqa: E402
+
+SPIRV_MAGIC = 0x07230203
+SPIRV_HEADER = (SPIRV_MAGIC, 0x00010300, 0, 8, 0)
+OP_CAPABILITY, OP_STRING, OP_LINE, OP_RETURN = 17, 7, 8, 253
+
+
+def spirv_module(*instructions):
+    """A little-endian SPIR-V module: the header, then (opcode, operand words) instructions."""
+    words = list(SPIRV_HEADER)
+    for opcode, *operands in instructions:
+        words += [(len(operands) + 1) << 16 | opcode, *operands]
+    return struct.pack('<%dI' % len(words), *words)
 
 
 class LineDirectiveMapTests(unittest.TestCase):
@@ -59,6 +82,143 @@ class LineDirectiveMapTests(unittest.TestCase):
         self.assertEqual([], files)
         self.assertEqual([None, None, None], lines)
 
+    def test_without_directives_the_map_describes_the_text_with_directives_removed(self):
+        text = '\n'.join([f'#line 2 "{self.root / "main_shaders/color.slang"}"', 'a;', '', '#line 4', 'b;'])
+        files, lines = map_line_directives(text, self.root, self.editable, keep_directives=False)
+        self.assertEqual(['main_shaders/color.slang'], [item['file'] for item in files])
+        self.assertEqual([[0, 2], [0, 3], [0, 4]], lines)
+
+
+class VisibleLineAlignmentTests(unittest.TestCase):
+    def test_blank_lines_differ_and_code_lines_keep_their_entries(self):
+        mapped = '\nfn a()\n\n{\n}'
+        lines = align_visible_lines('fn a()\n{\n\n}\n', mapped, [None, [0, 1], None, [0, 2], [0, 3]])
+        self.assertEqual([[0, 1], [0, 2], None, [0, 3], None], lines)
+
+    def test_a_different_number_of_code_lines_is_refused(self):
+        for text in ('fn a()\n{', 'fn a()\n{\n}\nextra'):
+            with self.assertRaises(ToolingError):
+                align_visible_lines(text, 'fn a()\n{\n}', [[0, 1], [0, 2], [0, 3]])
+
+
+class SpirvLineMapTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path('/work/source')
+        self.editable = {'main_shaders/color.slang': 10, 'main_shaders/shared.slang': 4}
+
+    def test_opline_scopes_end_at_the_next_line_no_line_or_block_terminator(self):
+        text = '\n'.join([
+            '; SPIR-V',
+            'OpCapability Shader',
+            '%1 = OpString "/work/source/main_shaders/shared.slang"',
+            '%7 = OpString "/work/source/main_shaders/color.slang"',
+            '%9 = OpString "/sdk/shaders/scene_interface.slang"',
+            '%Main = OpFunction %void None %5',
+            '%6 = OpLabel',
+            'OpLine %7 7 5',
+            '%13 = OpLoad %v3uint %id    ; a comment',
+            'OpLine %1 3 5',
+            '%50 = OpFMul %float %18 %float_2',
+            'OpBranch %8',
+            '%8 = OpLabel',
+            'OpLine %9 12 1',
+            '%51 = OpFAdd %float %50 %float_1',
+            'OpNoLine',
+            '%52 = OpFAdd %float %51 %float_1',
+            'OpLine %7 9 5',
+            'OpReturn',
+            'OpFunctionEnd',
+            'OpLine %404 1 1',
+            '%53 = OpUndef %float',
+        ])
+        files, lines = map_spirv_lines(text, self.root, self.editable)
+        self.assertEqual([{'file': 'main_shaders/color.slang', 'label': 'main_shaders/color.slang'},
+                          {'file': 'main_shaders/shared.slang', 'label': 'main_shaders/shared.slang'},
+                          {'file': '', 'label': 'scene_interface.slang'}], files)
+        self.assertEqual(len(text.split('\n')), len(lines))
+        # Strings, OpLine/OpNoLine and lines before the first OpLine map nowhere.
+        self.assertEqual([None] * 8, lines[:8])
+        self.assertEqual([0, 7], lines[8])
+        self.assertEqual([[1, 3], [1, 3]], lines[10:12])
+        # The terminator ended the scope: the next label has no line.
+        self.assertIsNone(lines[12])
+        self.assertEqual([2, 12], lines[14])
+        self.assertEqual([None, None], lines[15:17])
+        self.assertEqual([0, 9], lines[18])
+        self.assertIsNone(lines[19])
+        # An OpLine naming no OpString maps nothing.
+        self.assertIsNone(lines[21])
+
+    def test_lines_past_the_end_of_an_editable_source_map_nowhere(self):
+        text = '%7 = OpString "/work/source/main_shaders/shared.slang"\nOpLine %7 5 1\n%2 = OpUndef %float'
+        files, lines = map_spirv_lines(text, self.root, self.editable)
+        self.assertEqual([None, None, None], lines)
+
+
+class StageLineMapTests(unittest.TestCase):
+    """compile_graph_stage.write_line_map checks line information against the artifact."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.output = Path(self.temporary.name)
+        self.interface = {'inputs': [], 'entries': []}
+
+    def compile_variants(self, texts):
+        calls = []
+
+        def compile_variant(target, path, extra, debug):
+            calls.append((target, path.name, extra, debug))
+            path.write_text(texts[len(calls) - 1])
+        return compile_variant, calls
+
+    def test_spirv_instructions_ignore_line_information_comments_and_numbered_ids(self):
+        plain = 'OpCapability Shader\n%4 = OpLabel ; id %4\nOpName %Main "a;b"\n%9 = OpFAdd %float %7 %8'
+        lined = ('OpCapability Shader\n%1 = OpString "x.slang"\nOpSource Slang 1\n%6 = OpLabel\nOpLine %1 2 1\n'
+                 'OpName   %Main "a;b"   ; comment\n%12 = OpFAdd %float %10 %11\nOpNoLine')
+        self.assertEqual(spirv_instructions(plain), spirv_instructions(lined))
+        self.assertEqual(['OpCapability Shader', '% = OpLabel', 'OpName %Main "a;b"', '% = OpFAdd %float % %'],
+                         spirv_instructions(plain))
+        self.assertNotEqual(spirv_instructions(plain), spirv_instructions(plain.replace('OpFAdd', 'OpFSub')))
+
+    def test_binary_instruction_counts_skip_line_information(self):
+        module = spirv_module((OP_CAPABILITY, 1), (OP_STRING, 0x78, 0), (OP_LINE, 1, 2, 1), (OP_RETURN,))
+        self.assertEqual(2, count_spirv_instructions(module))
+        zero_length = struct.pack('<6I', *SPIRV_HEADER, 0)
+        cut_instruction = spirv_module((OP_LINE, 1, 2, 1))[:-4]
+        for broken in (module[:-2], module[:12], zero_length, cut_instruction):
+            with self.assertRaises(RuntimeError):
+                count_spirv_instructions(broken)
+
+    def test_spirv_line_information_must_keep_the_artifacts_instructions(self):
+        artifact = self.output / 'artifact.spv'
+        artifact.write_bytes(spirv_module((OP_CAPABILITY, 1), (OP_RETURN,)))
+        plain = 'OpCapability Shader\nOpReturn'
+        lined = '%1 = OpString "a.slang"\nOpCapability Shader\nOpLine %1 1 1\nOpReturn'
+        compile_variant, calls = self.compile_variants([plain, lined])
+        path = write_line_map('spirv', compile_variant, artifact, self.output, self.interface, 'compute')
+        self.assertEqual(self.output / 'artifact.lines.spvasm', path)
+        self.assertEqual([('spirv-asm', 'line-map-plain.spvasm', [], None),
+                          ('spirv-asm', 'artifact.lines.spvasm', [], '-g1')], calls)
+        self.assertFalse((self.output / 'line-map-plain.spvasm').exists())
+        for plain_text, lined_text in ((plain, lined.replace('OpReturn', 'OpKill')),
+                                       (plain + '\nOpReturn', lined + '\nOpReturn')):
+            compile_variant, _ = self.compile_variants([plain_text, lined_text])
+            with self.assertRaises(RuntimeError):
+                write_line_map('spirv', compile_variant, artifact, self.output, self.interface, 'compute')
+
+    def test_wgsl_with_directives_must_match_the_artifact_apart_from_blank_lines(self):
+        artifact = self.output / 'artifact.wgsl'
+        artifact.write_text('fn a() -> f32\n{\n    return 1.0f;\n}\n')
+        lined = '#line 1 "a.slang"\nfn a() -> f32\n{\n\n#line 3\n    return 1.0f;\n}\n'
+        compile_variant, calls = self.compile_variants([lined])
+        path = write_line_map('wgsl', compile_variant, artifact, self.output, self.interface, 'compute')
+        self.assertEqual(self.output / 'artifact.lines.wgsl', path)
+        self.assertEqual([('wgsl', 'artifact.lines.wgsl', ['-line-directive-mode', 'standard'], None)], calls)
+        compile_variant, _ = self.compile_variants([lined.replace('1.0f', '2.0f')])
+        with self.assertRaises(RuntimeError):
+            write_line_map('wgsl', compile_variant, artifact, self.output, self.interface, 'compute')
+
 
 class TargetExportTests(unittest.TestCase):
     def setUp(self):
@@ -70,12 +230,12 @@ class TargetExportTests(unittest.TestCase):
         self.source = 'main_shaders/color.slang'
         self.output = self.root / 'target'
 
-    def test_binary_and_unmapped_targets_and_lusl_sources_are_refused_before_compiling(self):
-        for target in ('wgsl', 'spirv', 'glsl'):
+    def test_unmapped_targets_and_lusl_sources_are_refused_before_compiling(self):
+        for target in ('glsl', 'dxil'):
             with self.assertRaises(ToolingError) as raised:
                 export_target(self.manifest, self.output, self.source, helper=self.root, compiler='slangc',
                               target=target)
-            self.assertIn('Metal', raised.exception.message)
+            self.assertIn('Metal, WGSL and SPIR-V', raised.exception.message)
         with self.assertRaises(ToolingError) as raised:
             export_target(self.manifest, self.output, 'main_shaders/color.lusl', helper=self.root, compiler='slangc')
         self.assertIn('LUSL', raised.exception.message)
@@ -118,6 +278,86 @@ class TargetCompileAcceptance(unittest.TestCase):
             self.assertEqual([], mapped(depth_result))
             # Each export removes its compile work directory.
             self.assertEqual([], [path for path in output.iterdir() if path.name.startswith(TARGET_DIRECTORY_PREFIX)])
+
+def stage_checkout_helper(directory, validator=None):
+    """The checkout's stage helper, as an SDK installs it, so the tests see this change's helper.
+
+    With `validator`, its lock pins that file as the SPIR-V validator, so a stand-in that accepts
+    every module replaces the Linux-only pinned spirv-val.
+    """
+    directory.mkdir()
+    for path in (ROOT / 'cmake/shaders').glob('*.py'):
+        shutil.copy(path, directory / path.name)
+    for name in ('shader_toolchain.json', 'spirv_cross_toolchain.json'):
+        shutil.copy(ROOT / 'config' / name, directory / name)
+    if validator is not None:
+        lock = json.loads((directory / 'shader_toolchain.json').read_text())
+        lock['spirv_tools']['val_sha256'] = hashlib.sha256(validator.read_bytes()).hexdigest()
+        (directory / 'shader_toolchain.json').write_text(json.dumps(lock))
+    return directory
+
+
+@unittest.skipUnless(os.environ.get('LUDUS_RG1_SLANG'), 'set LUDUS_RG1_SLANG for real WGSL and SPIR-V target code export')
+class MappedTargetCompileAcceptance(unittest.TestCase):
+    """WGSL and SPIR-V target code from the pinned Slang through this checkout's stage helper."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.validator = self.root / 'spirv-val'
+        self.validator.write_text('#!/bin/sh\nexit 0\n')
+        self.validator.chmod(self.validator.stat().st_mode | stat.S_IXUSR)
+        self.helper = stage_checkout_helper(self.root / 'helper', self.validator)
+        self.manifest = build.new_build_sources(graph.new_workspace(self.root / 'source'),
+                                                profiles=('metal', 'wgsl', 'spirv'))
+        self.source = 'main_shaders/color.slang'
+        self.output = self.root / 'target'
+        self.options = {'helper': str(self.helper), 'compiler': os.environ['LUDUS_RG1_SLANG']}
+
+    def mapped(self, result):
+        source_lines = (self.manifest.parent / self.source).read_text().split('\n')
+        indices = {index for index, item in enumerate(result['files']) if item['file'] == self.source}
+        self.assertEqual(len(result['text'].split('\n')), len(result['lines']))
+        return [entry[1] for entry in result['lines'] if entry is not None and entry[0] in indices
+                and 1 <= entry[1] <= len(source_lines)]
+
+    def test_wgsl_shows_the_artifact_mapped_through_its_directive_copy(self):
+        result = export_target(self.manifest, self.output, self.source, context='Color', target='wgsl', **self.options)
+        self.assertEqual(('wgsl', 'fragment'), (result['target'], result['stage']))
+        self.assertEqual(['metal', 'wgsl', 'spirv'], result['profiles'])
+        self.assertNotIn('#line', result['text'])
+        mapped = self.mapped(result)
+        self.assertTrue(mapped)
+        # The PSMain signature line maps to the source's signature line.
+        text_lines = result['text'].split('\n')
+        signature = next(index for index, line in enumerate(text_lines) if line.startswith('fn PSMain'))
+        file_index, line = result['lines'][signature]
+        self.assertEqual(self.source, result['files'][file_index]['file'])
+        self.assertIn('PSMain', (self.manifest.parent / self.source).read_text().split('\n')[line - 1])
+        self.assertEqual([], [path for path in self.output.iterdir() if path.name.startswith(TARGET_DIRECTORY_PREFIX)])
+
+    def test_spirv_shows_assembly_whose_oplines_map_to_the_draft(self):
+        result = export_target(self.manifest, self.output, self.source, context='Color', target='spirv',
+                               validator=str(self.validator), **self.options)
+        self.assertEqual('spirv', result['target'])
+        self.assertIn('OpLine', result['text'])
+        self.assertIn('OpEntryPoint Fragment', result['text'])
+        self.assertTrue(self.mapped(result))
+        # Only instructions map: OpLine itself never does.
+        for line, entry in zip(result['text'].split('\n'), result['lines']):
+            if line.strip().startswith(('OpLine', 'OpNoLine', ';')) or 'OpString' in line:
+                self.assertIsNone(entry)
+
+    def test_spirv_needs_the_validator_and_a_target_the_package_builds(self):
+        with self.assertRaises(ToolingError) as raised:
+            export_target(self.manifest, self.output, self.source, context='Color', target='spirv', **self.options)
+        self.assertIn('validator', raised.exception.message)
+        manifest = build.new_build_sources(graph.new_workspace(self.root / 'metal-only'), profiles=('metal',))
+        with self.assertRaises(ToolingError) as raised:
+            export_target(manifest, self.output, self.source, context='Color', target='wgsl', **self.options)
+        self.assertIn('choose metal, or add wgsl', raised.exception.message)
+
 
 if __name__ == '__main__':
     unittest.main()

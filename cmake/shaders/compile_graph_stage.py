@@ -231,6 +231,92 @@ def verify_native_ray_metal(code, interface):
     return verify_ray_compute_metal(code, interface)
 
 
+# Line maps for the editor's Target Code view (code editor M7). Neither the WGSL nor the SPIR-V
+# artifact carries source lines, so --line-map compiles the stage once more with line
+# information and checks that it describes the artifact. Thanks to the Slang contributors for
+# `-line-directive-mode standard` and `-g1` (Slang Command Line Options,
+# https://docs.shader-slang.org/en/stable/external/slang/docs/command-line-slangc-reference.html),
+# and to the Khronos SPIR-V Specification, section 3.43.2 "Debug Instructions" (OpLine scope),
+# https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html.
+LINE_MAP_TARGETS = ('wgsl', 'spirv')
+LINE_DIRECTIVE = re.compile(r'^[ \t]*#[ \t]*line\b')
+# SPIR-V debug instructions that line information adds or renumbers: OpSourceContinued (2),
+# OpSource (3), OpSourceExtension (4), OpString (7), OpLine (8), OpNoLine (317) and
+# OpModuleProcessed (330). OpName and OpMemberName stay; -g1 emits the same names.
+SPIRV_LINE_OPCODES = {'OpSourceContinued': 2, 'OpSource': 3, 'OpSourceExtension': 4, 'OpString': 7, 'OpLine': 8,
+                      'OpNoLine': 317, 'OpModuleProcessed': 330}
+SPIRV_INSTRUCTION = re.compile(r'^(?:%[\w.]+\s*=\s*)?(Op\w+)\b')
+SPIRV_NUMBERED_ID = re.compile(r'%\d+\b')
+# A `;` comment outside string literals, which may contain `;` and escaped quotes.
+SPIRV_COMMENT = re.compile(r'^((?:[^";]|"(?:[^"\\]|\\.)*")*);.*$')
+SPIRV_HEADER_WORDS = 5
+SPIRV_OPCODE_MASK = 0xFFFF
+SPIRV_WORD_COUNT_SHIFT = 16
+SPIRV_WORD_BYTES = 4
+
+
+def spirv_instructions(text):
+    """The instructions of SPIR-V assembly `text` without comments, line information or numbered IDs.
+
+    Numbered IDs differ when line information is added; named IDs, opcodes and operands do not.
+    """
+    result = []
+    for line in text.split('\n'):
+        code = SPIRV_COMMENT.sub(r'\1', line).strip()
+        match = SPIRV_INSTRUCTION.match(code)
+        if match is None or match[1] in SPIRV_LINE_OPCODES:
+            continue
+        result.append(SPIRV_NUMBERED_ID.sub('%', ' '.join(code.split())))
+    return result
+
+
+def count_spirv_instructions(module):
+    """The instructions of binary SPIR-V `module` that are not line information."""
+    if len(module) % SPIRV_WORD_BYTES != 0 or len(module) < SPIRV_HEADER_WORDS * SPIRV_WORD_BYTES:
+        raise RuntimeError('RG1 SPIR-V module is truncated')
+    words = struct.unpack('<%dI' % (len(module) // SPIRV_WORD_BYTES), module)
+    skipped = set(SPIRV_LINE_OPCODES.values())
+    index, count = SPIRV_HEADER_WORDS, 0
+    while index < len(words):
+        length = words[index] >> SPIRV_WORD_COUNT_SHIFT
+        if length == 0 or index + length > len(words):
+            raise RuntimeError('RG1 SPIR-V instruction length is invalid')
+        count += (words[index] & SPIRV_OPCODE_MASK) not in skipped
+        index += length
+    return count
+
+
+def write_line_map(target, compile_variant, artifact, output, interface, stage):
+    """Write the artifact's line source beside it: `artifact.lines.wgsl` or `artifact.lines.spvasm`.
+
+    compile_variant(slang_target, path, extra_options, debug_level) runs the stage's own slangc
+    command with another target, output and options. WGSL is compiled again with `#line`
+    directives; after removing them and applying the same contract, its non-blank lines must equal
+    the artifact's. SPIR-V is disassembled twice, without and with `-g1` line information; both
+    must hold the same instructions, as many as the binary artifact.
+    """
+    if target == 'wgsl':
+        lines = output / 'artifact.lines.wgsl'
+        compile_variant('wgsl', lines, ['-line-directive-mode', 'standard'], None)
+        text = lines.read_text()
+        stripped = wgsl_contract('\n'.join(line for line in text.split('\n') if LINE_DIRECTIVE.match(line) is None),
+                                 interface, stage)
+        def visible(code):
+            return [line.rstrip() for line in code.split('\n') if line.strip() != '']
+        if visible(stripped) != visible(artifact.read_text()):
+            raise RuntimeError('RG1 WGSL with line directives differs from the artifact; no line map')
+        return lines
+    plain, lines = output / 'line-map-plain.spvasm', output / 'artifact.lines.spvasm'
+    compile_variant('spirv-asm', plain, [], None)
+    compile_variant('spirv-asm', lines, [], '-g1')
+    instructions = spirv_instructions(plain.read_text())
+    plain.unlink()
+    if spirv_instructions(lines.read_text()) != instructions or \
+            count_spirv_instructions(artifact.read_bytes()) != len(instructions):
+        raise RuntimeError('RG1 SPIR-V line information changed the instructions; no line map')
+    return lines
+
+
 def compile_graph_stage(args, lock):
     target, stage = args.graph_target, args.graph_stage
     output = Path(args.output)
@@ -277,13 +363,24 @@ def compile_graph_stage(args, lock):
     # debug artifacts. The native worker makes the same selection in Compiler::State.
     # https://docs.shader-slang.org/en/stable/external/slang/docs/command-line-slangc-reference.html
     should_emit_debug = getattr(args, 'shader_debug', False)
-    command += ['-O1', '-g2' if should_emit_debug else '-g0']
+    debug_level = '-g2' if should_emit_debug else '-g0'
+    options = ['-O1', debug_level]
     if native_rays:
-        command += ['-capability', 'spvRayQueryKHR']
+        options += ['-capability', 'spvRayQueryKHR']
     if dxil:
         # As ludus_compile_shader's DXIL stages: LUDUS_DXIL selects D3D12 spellings, and
         # dxil.dll beside the pinned dxcompiler.dll signs the container.
-        command += ['-D', 'LUDUS_DXIL=1', '-dxc-path', args.dxc_path]
+        options += ['-D', 'LUDUS_DXIL=1', '-dxc-path', args.dxc_path]
+    command += options
+    should_map_lines = getattr(args, 'line_map', False)
+    if should_map_lines and (target not in LINE_MAP_TARGETS or translated_compute or native_pipeline or
+                             should_emit_debug or getattr(args, 'worker_socket', None)):
+        raise RuntimeError('RG1 line maps cover WGSL and SPIR-V stages without ray translation or debug information')
+
+    def compile_variant(variant_target, path, extra, variant_debug):
+        variant_options = [variant_debug if option == debug_level and variant_debug else option for option in options]
+        run([args.compiler, args.source, '-target', variant_target, '-profile', profile, '-entry', args.name,
+             '-stage', stage, '-o', str(path), *extra, *variant_options])
     if getattr(args, 'worker_socket', None) and not native_pipeline:
         from native_worker import compile_stage
         compile_stage(args.worker_socket, args, lock, intermediate, reflection, depfile)
@@ -366,6 +463,8 @@ def compile_graph_stage(args, lock):
         links = verify_glsl_links(links, cross_links, stage)
         artifact.write_text(code)
         emitted = 'main'
+    if should_map_lines:
+        write_line_map(target, compile_variant, artifact, output, interface, stage)
     # Result contains no machine-specific commands or temporary paths. Raw
     # reflection is used by the shared schema validator before publication.
     result = {'version': 1, 'target': target, 'stage': stage, 'source_entry': args.name,

@@ -680,16 +680,18 @@ def cmd_render_graph(args) -> int:
             raise ToolingError("RenderGraphSource", "--draft-stdin requires a new temporary --root directory.")
         capture = capture_draft(sys.stdin.buffer, args.root) if args.draft_stdin else nullcontext()
         with capture:
-            helper, compiler = args.helper, args.compiler
+            helper, compiler, validator = args.helper, args.compiler, args.validator
             if args.project:
                 from .render_graph_project import resolve_build_tools
+                # SPIR-V target code is validated as SPIR-V builds are.
                 options, _ = resolve_build_tools(args.project, args.tooling_root, args.manifest,
-                    helper=helper, compiler=compiler, assistance_only=True, store=_store(args))
-                helper, compiler = options['helper'], options['compiler']
+                    helper=helper, compiler=compiler, validator=validator, assistance_only=True, store=_store(args),
+                    required_tools=("validator",) if args.target == "spirv" else ())
+                helper, compiler, validator = options['helper'], options['compiler'], options.get('validator')
             if not helper or not compiler:
                 raise ToolingError("MissingTools", "Select project shader tools or supply --helper and --compiler.")
             payload = export_target(args.manifest, args.output, args.source, helper=helper, compiler=compiler,
-                                    context=args.context, root=args.root, target=args.target)
+                                    context=args.context, root=args.root, target=args.target, validator=validator)
             if args.project:
                 options['cancel']()  # Recheck the SDK selection after compilation too.
             human = payload['text']
@@ -986,7 +988,9 @@ def build_parser() -> argparse.ArgumentParser:
     target.add_argument("--source", required=True, help="package-relative Slang source")
     target.add_argument("--draft-stdin", action="store_true", help="read an immutable captured package from stdin into a new temporary --root")
     target.add_argument("--context", help="explicit linked program identity")
-    target.add_argument("--target", default="metal", choices=("metal",), help="textual target with line directives")
+    target.add_argument("--target", default="metal", choices=("metal", "wgsl", "spirv"),
+                        help="target whose code and source line map to show; SPIR-V is shown as assembly")
+    target.add_argument("--validator", help="pinned spirv-val, required for --target spirv without --project")
     target.add_argument("--root")
     target.add_argument("--helper")
     target.add_argument("--compiler")

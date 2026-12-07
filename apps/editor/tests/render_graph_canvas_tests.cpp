@@ -2370,14 +2370,15 @@ if arguments[arguments.index('render-graph') + 1] != 'shader-target':
 source = option('--source')
 draft = base64.b64decode(json.load(sys.stdin)['files'][source]).decode()
 context = option('--context', 'Geometry')
+target = option('--target', 'missing')
 if 'broken' in draft:
     print(json.dumps({'schema': 1, 'error': {'code': 'CompileFailed', 'message': 'bad shader'}}))
     sys.exit(1)
 if 'slow' in draft:
     time.sleep(2)
-text = '\n'.join(['// ' + context, 'source 1', 'source 2', 'color 1', 'wrapper', 'source 1 again'])
+text = '\n'.join(['// ' + context + ' ' + target, 'source 1', 'source 2', 'color 1', 'wrapper', 'source 1 again'])
 print(json.dumps({'schema': 1, 'version': 1, 'contexts': [{'id': context, 'stage': 'vertex', 'programs': []}],
-                  'context': context, 'stage': 'vertex', 'target': 'metal', 'entry': 'VSMain', 'text': text,
+                  'context': context, 'stage': 'vertex', 'target': target, 'entry': 'VSMain', 'text': text,
                   'files': [{'file': source, 'label': source},
                             {'file': 'main_shaders/color.slang', 'label': 'main_shaders/color.slang'},
                             {'file': '', 'label': 'generated wrapper'}],
@@ -2421,7 +2422,9 @@ print(json.dumps({'schema': 1, 'version': 1, 'contexts': [{'id': context, 'stage
     CHECK(generated.isReadOnly() == true);
     CHECK(generated.toPlainText().startsWith(QStringLiteral("// Geometry")) == true);
     CHECK(window.GetSummary().contains(QStringLiteral("context Geometry")) == true);
-    CHECK(window.GetSummary().contains(QStringLiteral("metal")) == true);
+    CHECK(window.GetSummary().contains(QStringLiteral("Metal")) == true);
+    CHECK(window.GetTarget() == QStringLiteral("metal"));
+    CHECK(generated.toPlainText().startsWith(QStringLiteral("// Geometry metal")) == true);
     CHECK(window.GetStatus().isEmpty() == true);
 
     // Source to generated: the caret's line marks every generated line it produced.
@@ -2497,6 +2500,25 @@ print(json.dumps({'schema': 1, 'version': 1, 'contexts': [{'id': context, 'stage
     CHECK(generated.toPlainText().startsWith(QStringLiteral("// Other")) == true);
     CHECK(assistance->IsTargetCodeCurrent() == true);
     CHECK(window.GetSummary().contains(QStringLiteral("context Other")) == true);
+
+    // The Target list compiles the same context to another target; until that result arrives,
+    // the Metal code is not current for the chosen target, so it links nothing.
+    CHECK(window.SelectTarget(QStringLiteral("glsl")) == false);
+    CHECK(window.GetTarget() == QStringLiteral("metal"));
+    QComboBox* targets = window.findChild<QComboBox*>(QStringLiteral("shaderTargetChoice"));
+    REQUIRE(targets != nullptr);
+    REQUIRE(targets->count() == 3);
+    CHECK(targets->itemText(2) == QStringLiteral("SPIR-V assembly"));
+    REQUIRE(window.SelectTarget(QStringLiteral("wgsl")) == true);
+    CHECK(window.GetTarget() == QStringLiteral("wgsl"));
+    CHECK(assistance->IsTargetCodeCurrent() == false);
+    CHECK(window.GetSummary().contains(QStringLiteral("WGSL")) == true);
+    REQUIRE(waitForCompile() == true);
+    CHECK(assistance->IsTargetCodeCurrent() == true);
+    CHECK(generated.toPlainText().startsWith(QStringLiteral("// Other wgsl")) == true);
+    CHECK(window.GetSummary().contains(QStringLiteral("WGSL")) == true);
+    moveCaret(source, 0);
+    CHECK(window.GetLinkedLines() == QList<int32>{1, 5});
 
     // The window outlives the shader tab and says so.
     codeArea.CloseSessionTab(*sourceTab);

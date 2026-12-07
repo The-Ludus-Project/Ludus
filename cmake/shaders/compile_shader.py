@@ -554,9 +554,13 @@ def main():
     parser.add_argument("--graph-stage", choices=("vertex", "fragment", "compute"))
     parser.add_argument("--graph-target", choices=("spirv", "wgsl", "metal", "glsl", "dxil"))
     parser.add_argument("--shader-debug", action="store_true", help="request standard debug information for a graph stage")
+    parser.add_argument("--line-map", action="store_true",
+                        help="also write the WGSL or SPIR-V graph stage's source line information (editor Target Code)")
     args = parser.parse_args()
     if args.shader_debug and not args.graph_stage:
         parser.error('--shader-debug requires --graph-stage')
+    if args.line_map and not args.graph_stage:
+        parser.error('--line-map requires --graph-stage')
     if args.raster_storage:
         if not args.raster or args.compute or args.graph_stage:
             raise RuntimeError('Raster storage requires raster vertex/fragment stages')

@@ -10,12 +10,15 @@ from .shader_tools import REPAIR_MESSAGE, required_shader_tools, verify_translat
 
 
 def resolve_build_tools(project, tooling_root, manifest, *, helper=None, compiler=None,
-                        validator=None, spirv_cross=None, dxc=None, store=None, assistance_only=False):
+                        validator=None, spirv_cross=None, dxc=None, store=None, assistance_only=False,
+                        required_tools=()):
     """Resolve the current saved SDK and prepared tools for one immutable build.
 
     Explicit tool paths override detection for this operation. Project SDK
     precedence remains owned by resolve_project (local selection, locked store).
     Selection metadata is rechecked at the builder's cancellation checkpoints.
+    required_tools names tools ('validator', 'spirv_cross', 'dxc') to resolve in addition to
+    the package's own, as for an assistance-only operation that compiles one target.
     """
     from .render_graph_build import HELPERS, document, read, validate_manifest
 
@@ -45,7 +48,7 @@ def resolve_build_tools(project, tooling_root, manifest, *, helper=None, compile
     cache = preset.get("cacheVariables", {})
     value = document(read(Path(manifest)), str(manifest))
     validate_manifest(value)
-    required = set() if assistance_only else required_shader_tools(value)
+    required = (set() if assistance_only else required_shader_tools(value)) | set(required_tools)
 
     def configured_tool(key, fallback):
         name = cache.get(key)
