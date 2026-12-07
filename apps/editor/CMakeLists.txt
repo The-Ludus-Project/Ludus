@@ -981,6 +981,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_workspace.cpp
     src/internal/world_json_references.h
     src/world_json_references.cpp
+    src/internal/content_world_usages.h
+    src/content_world_usages.cpp
     src/world_viewport_editing.cpp
     src/internal/controller.h
     src/internal/configuration_workspace.h

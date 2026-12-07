@@ -5,6 +5,7 @@
 
 #include "internal/code_reference_assistance.h"
 #include "internal/content_browser.h"
+#include "internal/content_world_usages.h"
 
 #include <QImage>
 #include <QJsonObject>
@@ -20,6 +21,7 @@ class CodeDocumentTab;
 class CodeEditor;
 class ContentThumbnailCache;
 class ContentWorkspace;
+class ProjectExplorer;
 
 /// Logical side, in pixels, of the thumbnail a World reference hover shows.
 inline constexpr int WORLD_REFERENCE_PREVIEW_SIZE = 96;
@@ -64,6 +66,13 @@ enum class WorldReferenceKind : foundation::uint8
 
 /// Whether `file` is a World whose references WorldJsonReferences checks: a `.world.json`.
 [[nodiscard]] bool IsWorldReferenceDocument(const QString& file);
+
+/// The catalog kind of the World JSON string at `pointer`: Mesh for an instance's `scene/mesh`;
+/// Material for its `scene/material` or `scene/project_brdf/material` and for a
+/// `scene/material_mappings` value; Scene for a `scene/imports` entry. WorldJsonReferences and
+/// Used By share this list.
+/// @return False, leaving `outKind` unchanged, when the value names no catalog asset.
+[[nodiscard]] bool FindWorldCatalogReferenceKind(QStringView pointer, WorldReferenceKind& outKind);
 
 /// The references of one World JSON file (code editor M7, CE14):
 /// - each instance's `scene/mesh`, `scene/material` and `scene/project_brdf/material`, each
@@ -116,8 +125,11 @@ private:
 
 /// Serves World references to code tabs of `.world.json` files (code editor M7, CE14): the
 /// Content browser's catalog, the project's World schema and a thumbnail cache of hover size.
-/// The content workspace must outlive this object. GUI thread only.
-class WorldReferenceService final : public QObject, public WorldReferenceHost
+/// It also answers Used By for catalog assets over the Worlds the Project Explorer lists, reading
+/// each from its open code tab, or from its saved file when no tab has it open; unsaved changes
+/// in the World editor are not read. The content workspace must outlive this object. GUI thread
+/// only.
+class WorldReferenceService final : public QObject, public WorldReferenceHost, public ContentWorldUsageHost
 {
     Q_OBJECT
 public:
@@ -129,9 +141,16 @@ public:
     /// Use the project at `root`: its authoring/world.schema.json, or the built-in schema when
     /// it has none. An empty root closes the project. Open World tabs are checked again.
     void SetProjectRoot(const QString& root);
-    /// Attach World references to `inoutTab` when its file is a World; otherwise do nothing.
-    /// The references live and die with the tab.
+    /// Attach World references, and the Used By command for the catalog reference at the caret,
+    /// to `inoutTab` when its file is a World; otherwise do nothing. Both live and die with the tab.
     void Attach(CodeDocumentTab& inoutTab);
+    /// List Worlds for Used By from `inoutExplorer`, which may be destroyed first.
+    void SetProjectExplorer(ProjectExplorer& inoutExplorer);
+    /// Show Used By results in `windowOrNull`, which may be destroyed first; null disables Used By.
+    void SetUsagesWindow(ContentWorldUsagesWindow* windowOrNull);
+    /// List the Worlds that use catalog resource `id` in the Used By window.
+    /// @return False, with the reason in outMessage, when no window is attached or `id` is empty.
+    [[nodiscard]] bool ShowContentUsages(const QString& id, QString& outMessage);
     /// Why the schema in effect could not be loaded, or empty.
     [[nodiscard]] LUDUS_INLINE const QString& GetSchemaProblem() const noexcept
     {
@@ -144,15 +163,24 @@ public:
     [[nodiscard]] bool RevealContent(const QString& id, QString& outMessage) override;
     [[nodiscard]] bool OpenSchemaAsset(const QString& id, QString& outMessage) override;
 
+    [[nodiscard]] ContentWorldUsages FindContentWorldUsages(const QString& id) override;
+    [[nodiscard]] bool OpenContentWorldUse(const QString& id, const ContentWorldUse& use, QString& outMessage) override;
+    [[nodiscard]] bool ShowContentAsset(const QString& id, QString& outMessage) override;
+
 Q_SIGNALS:
     /// The Content browser selected a revealed resource; its owner brings it forward.
     void ContentRevealed();
-    /// Open project file `path` as text at one-based `line`.
-    void FileOpenRequested(const QString& path, foundation::int32 line);
+    /// Open project file `path` as text at one-based `line` and `column`.
+    void FileOpenRequested(const QString& path, foundation::int32 line, foundation::int32 column);
 
 private:
     void loadSchema();
     void refreshAll();
+    /// The current text of World `path`: its open code tab's, else its saved file's.
+    /// @return False, with the reason and its repair in outMessage, when it cannot be read.
+    [[nodiscard]] bool readWorld(const QString& path, QString& outText, QString& outMessage) const;
+    /// `path` relative to the project, as Used By shows it.
+    [[nodiscard]] QString getWorldName(const QString& path) const;
 
     ContentWorkspace& mContent;
     ContentThumbnailCache* mPreviews;
@@ -162,5 +190,9 @@ private:
     QString mSchemaPath;
     QString mSchemaProblem;
     QList<QPointer<CodeReferenceAssistance>> mAssistances;
+    /// Open code tabs of World files, whose text Used By reads in place of the saved file.
+    QList<QPointer<CodeDocumentTab>> mWorldTabs;
+    QPointer<ProjectExplorer> mExplorer;
+    QPointer<ContentWorldUsagesWindow> mUsagesWindow;
 };
 } // namespace ludus::editor

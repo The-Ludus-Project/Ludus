@@ -498,8 +498,34 @@ above:
   `authoring/world.schema.json` at its declaration. Built-in assets have no
   file to open.
 
-The World workspace still validates the file when it loads. Luau scripts do not
-have references yet.
+The World workspace still validates the file when it loads. Asset and entity
+references in Luau scripts are not available yet.
+
+### Worlds that use an asset
+
+To see which Worlds use a mesh, material or scene, select it in the **Content**
+tool window and choose **Find World users**. In a World code tab, put the caret
+in a mesh, material or scene reference and run **Used By** from the command
+palette. The **Used By** window lists each World that names the asset, grouped
+by file, with the entity (name and ID) and field of each use, such as
+`scene/material`, or the World-level field, such as a material mapping.
+
+- Activate a row to open the World as text at the value.
+- **Show Asset** selects the asset in the Content browser.
+- **Find Again** searches the current files again.
+
+Used By searches the Worlds the Project Explorer lists. It reads the text of a
+World's open code tab, unsaved edits included, and otherwise the saved file.
+Unsaved changes in the World workspace are not searched until you save them. A
+World that cannot be read is named in the window, and the others are still
+searched. A value counts as a use even when it names the asset in the wrong
+kind of field, since renaming or removing the asset affects it too.
+
+Before it opens a row, the window checks that the same entity's field, or the
+same World-level value, still names the asset. If it changed, the row opens
+nothing else; the window says so and offers **Find Again**. To find the catalog
+assets that use an asset, such as the materials that use a texture, use
+**Find direct users** in the Content browser instead.
 
 ### Rename and code actions
 
@@ -656,15 +682,17 @@ draft and clears history, so Undo never reaches a different script's text.
 
 ## What arrives later
 
-The language services above cover shaders. These are not available yet:
+The language services above cover shaders and Luau scripts. These are not
+available yet:
 
-- Luau scripts (M5) and C/C++ (M6) language servers;
-- Ludus project symbols in completion and asset references in scripts (the
-  rest of M7; Used By, the status bar's shader context picker, Live Preview of
-  shader drafts, Target Code, color swatches and scrubbing, the preview's Shader
-  sources,
-  [references in graph and manifest JSON](#references-in-graph-and-manifest-json)
-  and [references in World JSON](#references-in-world-json) are available);
+- the C/C++ (M6) language server;
+- asset and entity references in Luau scripts, and Used By for scripts (the
+  rest of M7; Used By for shaders, the status bar's shader context picker, Live
+  Preview of shader drafts, Target Code, color swatches and scrubbing, the
+  preview's Shader sources,
+  [references in graph and manifest JSON](#references-in-graph-and-manifest-json),
+  [references in World JSON](#references-in-world-json) and
+  [Used By for content assets](#worlds-that-use-an-asset) are available);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

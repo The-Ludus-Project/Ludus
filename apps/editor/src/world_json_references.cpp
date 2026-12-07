@@ -7,8 +7,10 @@
 #include "internal/code_json_strings.h"
 #include "internal/content_thumbnails.h"
 #include "internal/content_types.h"
+#include "internal/project_explorer.h"
 #include "internal/world_document.h"
 
+#include <QAction>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -21,7 +23,7 @@
 #include <QTextCursor>
 
 // Code editor M7 (CE14), World JSON references: docs/architecture/code-editor-decision-log.md,
-// "M7 batch 9".
+// "M7 batch 9"; Used By for catalog assets, "M7 batch 10".
 
 namespace ludus::editor
 {
@@ -152,6 +154,22 @@ struct SchemaProperty final
     return static_cast<int32>(text.first(qBound(0, offset, static_cast<int32>(text.size()))).count(u'\n')) + 1;
 }
 
+/// `path` in one spelling: canonical when the file exists, so a symbolic link in the project's
+/// path (such as macOS's /var) matches the Project Explorer's paths; else absolute and clean.
+[[nodiscard]] QString GetComparablePath(const QString& path)
+{
+    const QFileInfo info(path);
+    const QString canonical = info.canonicalFilePath();
+    return canonical.isEmpty() == false ? canonical : QDir::cleanPath(info.absoluteFilePath());
+}
+
+/// The one-based column of UTF-16 offset `offset` in `text`.
+[[nodiscard]] int32 GetColumnAt(QStringView text, int32 offset)
+{
+    const int32 bounded = qBound(0, offset, static_cast<int32>(text.size()));
+    return bounded - static_cast<int32>(text.first(bounded).lastIndexOf(u'\n'));
+}
+
 /// Name and path of a catalog row on one line, as a suggestion's detail.
 [[nodiscard]] QString DescribeRowBriefly(const ContentRow& row)
 {
@@ -193,6 +211,28 @@ CheckCatalogReference(const QString& value, WorldReferenceKind kind, const QHash
 bool IsWorldReferenceDocument(const QString& file)
 {
     return file.endsWith(QStringLiteral(".world.json"));
+}
+
+bool FindWorldCatalogReferenceKind(QStringView pointer, WorldReferenceKind& outKind)
+{
+    if (IsCodeJsonPointerMatch(pointer, u"/entities/*/scene/mesh") == true)
+    {
+        outKind = WorldReferenceKind::Mesh;
+        return true;
+    }
+    if (IsCodeJsonPointerMatch(pointer, u"/entities/*/scene/material") == true ||
+        IsCodeJsonPointerMatch(pointer, u"/entities/*/scene/project_brdf/material") == true ||
+        IsCodeJsonPointerMatch(pointer, u"/scene/material_mappings/*") == true)
+    {
+        outKind = WorldReferenceKind::Material;
+        return true;
+    }
+    if (IsCodeJsonPointerMatch(pointer, u"/scene/imports/*") == true)
+    {
+        outKind = WorldReferenceKind::Scene;
+        return true;
+    }
+    return false;
 }
 
 WorldJsonReferences::WorldJsonReferences(CodeEditor& inoutEditor, WorldReferenceHost& inoutHost)
@@ -259,22 +299,11 @@ QList<CodeReference> WorldJsonReferences::FindReferences(const QString& text) co
         reference.Value = string.Value;
         reference.IsTerminated = string.IsTerminated;
         bool isReference = true;
-        if (IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/scene/mesh") == true)
+        WorldReferenceKind catalogKind = WorldReferenceKind::Mesh;
+        if (FindWorldCatalogReferenceKind(string.Pointer, catalogKind) == true)
         {
-            reference.Kind = GetKindName(WorldReferenceKind::Mesh);
-            reference.Problem = CheckCatalogReference(string.Value, WorldReferenceKind::Mesh, catalogTypes);
-        }
-        else if (IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/scene/material") == true ||
-                 IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/scene/project_brdf/material") == true ||
-                 IsCodeJsonPointerMatch(string.Pointer, u"/scene/material_mappings/*") == true)
-        {
-            reference.Kind = GetKindName(WorldReferenceKind::Material);
-            reference.Problem = CheckCatalogReference(string.Value, WorldReferenceKind::Material, catalogTypes);
-        }
-        else if (IsCodeJsonPointerMatch(string.Pointer, u"/scene/imports/*") == true)
-        {
-            reference.Kind = GetKindName(WorldReferenceKind::Scene);
-            reference.Problem = CheckCatalogReference(string.Value, WorldReferenceKind::Scene, catalogTypes);
+            reference.Kind = GetKindName(catalogKind);
+            reference.Problem = CheckCatalogReference(string.Value, catalogKind, catalogTypes);
         }
         else if (IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/scene/parent") == true)
         {
@@ -573,6 +602,37 @@ void WorldReferenceService::Attach(CodeDocumentTab& inoutTab)
     WorldReferenceBinding* binding = new WorldReferenceBinding(*this, inoutTab);
     mAssistances.removeAll(QPointer<CodeReferenceAssistance>());
     mAssistances.append(&binding->Assistance);
+    mWorldTabs.removeAll(QPointer<CodeDocumentTab>());
+    mWorldTabs.append(&inoutTab);
+    // Used By (code editor M7): the Worlds that use the catalog asset the caret's reference names.
+    CodeEditor& editor = inoutTab.GetEditor();
+    QAction* usedBy = new QAction(QStringLiteral("Used By"), &editor);
+    usedBy->setObjectName(QStringLiteral("codeEditor.worldUsedBy"));
+    usedBy->setToolTip(QStringLiteral("List the Worlds that use the mesh, material or scene at the caret."));
+    usedBy->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    editor.addAction(usedBy);
+    const QPointer<WorldReferenceService> service(this);
+    connect(usedBy, &QAction::triggered, binding, [service, binding, &inoutTab]() {
+        binding->Assistance.Refresh();
+        const int32 position = inoutTab.GetEditor().textCursor().position();
+        QString id;
+        for (const CodeReference& reference : binding->Assistance.GetReferences())
+        {
+            if (position >= reference.Start && position <= reference.End &&
+                IsCatalogKind(WorldJsonReferences::GetKind(reference)) == true)
+            {
+                id = reference.Value;
+            }
+        }
+        QString message =
+            QStringLiteral("Used By lists the Worlds that use a catalog asset. Place the caret in a mesh, material or "
+                           "scene reference, then run Used By again.");
+        if (id.isEmpty() == false && service.isNull() == false && service->ShowContentUsages(id, message) == true)
+        {
+            return;
+        }
+        inoutTab.GetBanner().ShowExplanation(message);
+    });
     connect(&binding->Assistance,
             &CodeReferenceAssistance::StatusChanged,
             &inoutTab,
@@ -636,6 +696,100 @@ bool WorldReferenceService::RevealContent(const QString& id, QString& outMessage
     return true;
 }
 
+void WorldReferenceService::SetProjectExplorer(ProjectExplorer& inoutExplorer)
+{
+    mExplorer = &inoutExplorer;
+}
+
+void WorldReferenceService::SetUsagesWindow(ContentWorldUsagesWindow* windowOrNull)
+{
+    mUsagesWindow = windowOrNull;
+}
+
+bool WorldReferenceService::ShowContentUsages(const QString& id, QString& outMessage)
+{
+    if (mUsagesWindow.isNull() == true)
+    {
+        outMessage = QStringLiteral("Used By needs its tool window. Restart the editor to restore it.");
+        return false;
+    }
+    if (id.isEmpty() == true)
+    {
+        outMessage = QStringLiteral("Select a mesh, material or scene in the Content browser, then run Used By.");
+        return false;
+    }
+    mUsagesWindow->Show(*this, *this, FindContentWorldUsages(id));
+    return true;
+}
+
+ContentWorldUsages WorldReferenceService::FindContentWorldUsages(const QString& id)
+{
+    ContentWorldUsages usages;
+    usages.Id = id;
+    usages.Description = QStringLiteral("\"%1\"").arg(id);
+    for (const ContentRow& row : mContent.GetRows())
+    {
+        if (row.Id == id)
+        {
+            usages.Description =
+                QStringLiteral("%1 \"%2\"")
+                    .arg(GetContentTypeName(row.Type).toLower(), row.Label.isEmpty() == true ? row.Id : row.Label);
+            break;
+        }
+    }
+    if (mExplorer.isNull() == true || mRoot.isEmpty() == true)
+    {
+        usages.Problems.append(QStringLiteral("Open a project to list the Worlds that use an asset."));
+        return usages;
+    }
+    for (const QString& path : mExplorer->GetFiles(ProjectItemKind::World))
+    {
+        ++usages.WorldCount;
+        QString text;
+        QString message;
+        if (readWorld(path, text, message) == false)
+        {
+            usages.Problems.append(message);
+            continue;
+        }
+        for (const ContentWorldUse& use : FindContentWorldUses(id, { .Path = path, .Name = getWorldName(path) }, text))
+        {
+            if (usages.Uses.size() == MAX_CONTENT_WORLD_USES)
+            {
+                usages.IsTruncated = true;
+                return usages;
+            }
+            usages.Uses.append(use);
+        }
+    }
+    return usages;
+}
+
+bool WorldReferenceService::OpenContentWorldUse(const QString& id, const ContentWorldUse& use, QString& outMessage)
+{
+    QString text;
+    if (readWorld(use.World, text, outMessage) == false)
+    {
+        return false;
+    }
+    const QList<ContentWorldUse> current = FindContentWorldUses(id, { .Path = use.World, .Name = use.WorldName }, text);
+    const ContentWorldUse* sameOrNull = FindSameContentWorldUseOrNull(current, use);
+    if (sameOrNull == nullptr)
+    {
+        outMessage = QStringLiteral("This use changed after Used By ran: %1 in %2 no longer names \"%3\". Find "
+                                    "Again lists the current uses.")
+                         .arg(use.Field, use.WorldName, id);
+        return false;
+    }
+    Q_EMIT FileOpenRequested(use.World, sameOrNull->Line, sameOrNull->Column);
+    return true;
+}
+
+bool WorldReferenceService::ShowContentAsset(const QString& id, QString& outMessage)
+{
+    return RevealContent(id, outMessage);
+}
+
 bool WorldReferenceService::OpenSchemaAsset(const QString& id, QString& outMessage)
 {
     if (mSchemaPath.isEmpty() == true)
@@ -657,7 +811,7 @@ bool WorldReferenceService::OpenSchemaAsset(const QString& id, QString& outMessa
     {
         if (string.Value == id && IsCodeJsonPointerMatch(string.Pointer, u"/assets/*/id") == true)
         {
-            Q_EMIT FileOpenRequested(mSchemaPath, GetLineAt(text, string.Start));
+            Q_EMIT FileOpenRequested(mSchemaPath, GetLineAt(text, string.Start), GetColumnAt(text, string.Start));
             return true;
         }
     }
@@ -698,6 +852,43 @@ void WorldReferenceService::loadSchema()
         return;
     }
     mSchema = document.Schema();
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the World's text and the failure message are distinct outputs.
+bool WorldReferenceService::readWorld(const QString& path, QString& outText, QString& outMessage) const
+{
+    const QString file = GetComparablePath(path);
+    for (const QPointer<CodeDocumentTab>& tab : mWorldTabs)
+    {
+        if (tab.isNull() == false && GetComparablePath(tab->GetPath()) == file)
+        {
+            outText = tab->GetEditor().toPlainText();
+            return true;
+        }
+    }
+    QFile world(file);
+    if (world.open(QIODevice::ReadOnly) == false)
+    {
+        outMessage = QStringLiteral("%1 cannot be read, so it was not searched. Restore a readable file, then choose "
+                                    "Find Again.")
+                         .arg(getWorldName(path));
+        return false;
+    }
+    if (world.size() > WorldDocument::MAX_BYTES)
+    {
+        outMessage = QStringLiteral("%1 is larger than a World may be (%2 bytes), so it was not searched. Reduce it "
+                                    "below that size so the World editor can load it.")
+                         .arg(getWorldName(path))
+                         .arg(WorldDocument::MAX_BYTES);
+        return false;
+    }
+    outText = QString::fromUtf8(world.readAll());
+    return true;
+}
+
+QString WorldReferenceService::getWorldName(const QString& path) const
+{
+    return mRoot.isEmpty() == true ? path : QDir(GetComparablePath(mRoot)).relativeFilePath(GetComparablePath(path));
 }
 
 void WorldReferenceService::refreshAll()

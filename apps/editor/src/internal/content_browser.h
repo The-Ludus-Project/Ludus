@@ -292,6 +292,8 @@ Q_SIGNALS:
     void BusyChanged();
     void CatalogChanged();
     void OpenAudio(const QString& id);
+    /// The author asked which Worlds use mesh, material or scene `id` (Find World users).
+    void WorldUsersRequested(const QString& id);
 
 protected:
     bool event(QEvent* event) override;
@@ -346,6 +348,7 @@ private:
     QPushButton* Import_ = nullptr;
     QPushButton* Reimport_ = nullptr;
     QPushButton* mFindUsersOrNull = nullptr;
+    QPushButton* mFindWorldUsersOrNull = nullptr;
     QPushButton* mRetryOrNull = nullptr;
     QPushButton* Cancel_ = nullptr;
     QFileSystemWatcher* mWatcherOrNull = nullptr;

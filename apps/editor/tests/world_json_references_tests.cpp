@@ -5,6 +5,8 @@
 #include "internal/code_editor.h"
 #include "internal/code_editor_area.h"
 #include "internal/content_browser.h"
+#include "internal/content_world_usages.h"
+#include "internal/project_explorer.h"
 #include "internal/world_document.h"
 #include "internal/world_json_references.h"
 
@@ -12,13 +14,18 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QAction>
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QList>
+#include <QPushButton>
+#include <QScopedPointer>
 #include <QSignalSpy>
 #include <QSize>
 #include <QString>
@@ -26,6 +33,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextCursor>
+#include <QTreeWidget>
 #include <QVector>
 
 using namespace ludus::editor;
@@ -146,6 +154,35 @@ void WaitForCatalog(ContentWorkspace& inoutWorkspace)
     }
     REQUIRE(inoutWorkspace.Busy() == false);
 }
+
+/// A Used By host over fixed results that records what the window asks of it.
+class FakeUsageHost final : public QObject, public ContentWorldUsageHost
+{
+public:
+    [[nodiscard]] ContentWorldUsages FindContentWorldUsages(const QString& id) override
+    {
+        Queries.append(id);
+        return Next;
+    }
+    [[nodiscard]] bool OpenContentWorldUse(const QString& id, const ContentWorldUse& use, QString& outMessage) override
+    {
+        Opened.append(id + QLatin1Char('@') + use.Pointer);
+        outMessage = QStringLiteral("changed");
+        return CanOpen;
+    }
+    [[nodiscard]] bool ShowContentAsset(const QString& id, QString& outMessage) override
+    {
+        static_cast<void>(outMessage);
+        Shown.append(id);
+        return true;
+    }
+
+    ContentWorldUsages Next;
+    bool CanOpen = true;
+    QStringList Queries;
+    QStringList Opened;
+    QStringList Shown;
+};
 
 /// A World with three instances, two imports, a mapping and built-in components.
 [[nodiscard]] QString MakeWorldText()
@@ -366,5 +403,256 @@ TEST_CASE("A World code tab checks references against the Content browser and re
     service.SetProjectRoot(QString());
     CHECK(service.OpenSchemaAsset(QStringLiteral("mesh.sphere"), message) == false);
     CHECK(message.contains(QStringLiteral("built-in World schema")) == true);
+    workspace.Shutdown();
+}
+
+TEST_CASE("Used By finds the Worlds, entities and fields that name a catalog asset", "[editor][world][used-by]")
+{
+    const QString worldText = MakeWorldText();
+    const QString worldPath = QStringLiteral("/project/levels/a.world.json");
+    const QString worldName = QStringLiteral("levels/a.world.json");
+    const ContentWorldFile world{ .Path = worldPath, .Name = worldName };
+    const QList<ContentWorldUse> brick = FindContentWorldUses(QStringLiteral("material/brick"), world, worldText);
+    REQUIRE(brick.size() == 3);
+    CHECK(brick.at(0).EntityId == QStringLiteral("root"));
+    CHECK(brick.at(0).EntityName == QStringLiteral("Root"));
+    CHECK(brick.at(0).Field == QStringLiteral("scene/material"));
+    CHECK(brick.at(0).Pointer == QStringLiteral("/entities/0/scene/material"));
+    CHECK(brick.at(0).World == worldPath);
+    CHECK(brick.at(0).WorldName == worldName);
+    CHECK(brick.at(1).EntityId == QStringLiteral("child"));
+    // A World-level mapping has no entity; its key's escaped slash reads as written.
+    CHECK(brick.at(2).EntityId.isEmpty() == true);
+    CHECK(brick.at(2).Field == QStringLiteral("scene/material_mappings/material/gold"));
+    // Line and column locate the value's first character.
+    for (const ContentWorldUse& use : brick)
+    {
+        const QStringList lines = worldText.split(QLatin1Char('\n'));
+        REQUIRE(use.Line >= 1);
+        REQUIRE(use.Line <= lines.size());
+        CHECK(lines.at(use.Line - 1).mid(use.Column - 1).startsWith(QStringLiteral("material/brick\"")) == true);
+        CHECK(worldText.mid(use.Offset).startsWith(QStringLiteral("material/brick\"")) == true);
+    }
+    // A material named where a mesh belongs is still a use; scene imports are uses; component
+    // asset fields name schema assets, not catalog assets, and entity IDs are not uses.
+    const QList<ContentWorldUse> gold = FindContentWorldUses(QStringLiteral("material/gold"), world, worldText);
+    REQUIRE(gold.size() == 1);
+    CHECK(gold.at(0).Field == QStringLiteral("scene/mesh"));
+    CHECK(FindContentWorldUses(QStringLiteral("scene/main"), world, worldText).size() == 1);
+    CHECK(FindContentWorldUses(QStringLiteral("mesh.cube"), world, worldText).isEmpty() == true);
+    CHECK(FindContentWorldUses(QStringLiteral("root"), world, worldText).isEmpty() == true);
+    CHECK(FindContentWorldUses(QString(), world, worldText).isEmpty() == true);
+
+    // An entity's use follows the entity when the entities are reordered.
+    QString reordered = worldText;
+    reordered.replace(QStringLiteral("{\"id\": \"root\""),
+                      QStringLiteral("{\"id\": \"zero\", \"name\": \"Zero\"}, {\"id\": \"root\""));
+    const QList<ContentWorldUse> moved = FindContentWorldUses(QStringLiteral("material/brick"), world, reordered);
+    const ContentWorldUse* rootOrNull = FindSameContentWorldUseOrNull(moved, brick.at(0));
+    REQUIRE(rootOrNull != nullptr);
+    CHECK(rootOrNull->Pointer == QStringLiteral("/entities/1/scene/material"));
+    CHECK(FindSameContentWorldUseOrNull(moved, brick.at(2)) != nullptr);
+    // A use whose field now names another asset is gone; so is a use in another World.
+    QString changed = worldText;
+    changed.replace(QStringLiteral("\"material\": \"material/brick\", \"parent\": \"root\""),
+                    QStringLiteral("\"material\": \"material/gold\", \"parent\": \"root\""));
+    const QList<ContentWorldUse> remaining = FindContentWorldUses(QStringLiteral("material/brick"), world, changed);
+    CHECK(remaining.size() == 2);
+    CHECK(FindSameContentWorldUseOrNull(remaining, brick.at(1)) == nullptr);
+    ContentWorldUse elsewhere = brick.at(0);
+    elsewhere.World = QStringLiteral("/project/b.world.json");
+    CHECK(FindSameContentWorldUseOrNull(brick, elsewhere) == nullptr);
+}
+
+TEST_CASE("The Used By window groups World uses and reports what cannot open", "[editor][world][used-by]")
+{
+    ContentWorldUsagesWindow window;
+    CHECK(window.FindAgain() == false);
+    CHECK(window.GetStatus().startsWith(QStringLiteral("The project of this result has closed.")) == true);
+    const QString worldText = MakeWorldText();
+    ContentWorldUsages usages;
+    usages.Id = QStringLiteral("material/brick");
+    usages.Description = QStringLiteral("material \"Brick wall\"");
+    usages.Uses =
+        FindContentWorldUses(usages.Id,
+                             { .Path = QStringLiteral("/p/a.world.json"), .Name = QStringLiteral("a.world.json") },
+                             worldText);
+    usages.Uses.append(
+        FindContentWorldUses(usages.Id,
+                             { .Path = QStringLiteral("/p/b.world.json"), .Name = QStringLiteral("b.world.json") },
+                             worldText)
+            .constFirst());
+    usages.WorldCount = 3;
+    usages.Problems = {QStringLiteral("c.world.json cannot be read.")};
+    QScopedPointer<FakeUsageHost> hostOrNull(new FakeUsageHost);
+    QSignalSpy shown(&window, &ContentWorldUsagesWindow::ResultsShown);
+    window.Show(*hostOrNull, *hostOrNull, usages);
+    CHECK(shown.size() == 1);
+    CHECK(window.GetResultCount() == 4);
+    CHECK(window.GetSummary() == QStringLiteral("4 uses of material \"Brick wall\" in 2 Worlds of 3 project Worlds"));
+    CHECK(window.GetStatus() == QStringLiteral("c.world.json cannot be read."));
+    QTreeWidget* results = window.findChild<QTreeWidget*>(QStringLiteral("contentUsagesResults"));
+    REQUIRE(results != nullptr);
+    REQUIRE(results->topLevelItemCount() == 2);
+    CHECK(results->topLevelItem(0)->text(0) == QStringLiteral("a.world.json"));
+    CHECK(results->topLevelItem(0)->childCount() == 3);
+    CHECK(results->topLevelItem(0)->child(0)->text(0).startsWith(
+              QStringLiteral("Root (root) · scene/material · line ")) == true);
+    CHECK(results->topLevelItem(0)->child(2)->text(0).startsWith(
+              QStringLiteral("scene/material_mappings/material/gold · line ")) == true);
+
+    // Rows open through the host; a refusal stays in the window with the host's reason.
+    CHECK(window.ActivateResult(0) == true);
+    CHECK(hostOrNull->Opened == QStringList{QStringLiteral("material/brick@/entities/0/scene/material")});
+    hostOrNull->CanOpen = false;
+    CHECK(window.ActivateResult(1) == false);
+    CHECK(window.GetStatus() == QStringLiteral("changed"));
+    CHECK(window.ActivateResult(4) == false);
+    CHECK(window.ShowAsset() == true);
+    CHECK(hostOrNull->Shown == QStringList{QStringLiteral("material/brick")});
+    CHECK(window.GetStatus().isEmpty() == true);
+
+    // Find Again repeats the query; an empty result says how many Worlds were searched.
+    hostOrNull->Next.Id = usages.Id;
+    hostOrNull->Next.Description = usages.Description;
+    hostOrNull->Next.WorldCount = 1;
+    CHECK(window.FindAgain() == true);
+    CHECK(hostOrNull->Queries == QStringList{QStringLiteral("material/brick")});
+    CHECK(window.GetSummary() == QStringLiteral("No World uses material \"Brick wall\" (1 project World searched)."));
+    hostOrNull->Next.IsTruncated = true;
+    CHECK(window.FindAgain() == true);
+    CHECK(window.GetStatus().startsWith(QStringLiteral("Only the first 2048 uses are listed.")) == true);
+
+    // Once the host is gone, the window says so instead of following a dangling host.
+    hostOrNull.reset();
+    CHECK(window.FindAgain() == false);
+    CHECK(window.ShowAsset() == false);
+    CHECK(window.GetStatus().startsWith(QStringLiteral("The project of this result has closed.")) == true);
+}
+
+TEST_CASE("Find World users and a World tab's Used By list the project Worlds that use an asset",
+          "[editor][world][used-by]")
+{
+    QTemporaryDir root;
+    WriteSceneProject(root.path());
+    ContentWorkspace workspace;
+    workspace.SetProject(QDir(root.path()).filePath(QStringLiteral("content")), 1, root.path());
+    WaitForCatalog(workspace);
+    const QDir project(root.path());
+    REQUIRE(project.mkpath(QStringLiteral("levels")) == true);
+    const QString first = project.filePath(QStringLiteral("first.world.json"));
+    const QString second = project.filePath(QStringLiteral("levels/second.world.json"));
+    const QString unused = project.filePath(QStringLiteral("levels/unused.world.json"));
+    WriteFixtureBytes(first,
+                      R"({"schema": "ludus.world.default.v1", "version": 1, "entities": [)"
+                      "\n"
+                      R"({"id": "a", "name": "A", "components": {}, "scene": {"mesh": "mesh/quad", )"
+                      R"("material": "material/brick", "parent": ""}}]})");
+    WriteFixtureBytes(second,
+                      R"({"schema": "ludus.world.default.v1", "version": 1, "entities": [)"
+                      "\n"
+                      R"({"id": "b", "name": "B", "components": {}, "scene": {"mesh": "mesh/quad", )"
+                      R"("material": "material/brick", "parent": ""}},)"
+                      "\n"
+                      R"({"id": "c", "name": "C", "components": {}, "scene": {"mesh": "mesh/quad", )"
+                      R"("material": "material/gold", "parent": ""}}]})");
+    WriteFixtureBytes(unused, R"({"schema": "ludus.world.default.v1", "version": 1, "entities": []})");
+    ProjectExplorer explorer;
+    explorer.SetProject(root.path(), QStringLiteral("Scene"));
+    WorldReferenceService service(workspace);
+    service.SetProjectRoot(root.path());
+    ContentWorldUsagesWindow window;
+
+    // Without a window, Used By says what it needs.
+    QString message;
+    CHECK(service.ShowContentUsages(QStringLiteral("material/brick"), message) == false);
+    service.SetUsagesWindow(&window);
+    service.SetProjectExplorer(explorer);
+
+    // Find World users is offered for a selected mesh, material or scene, not a texture.
+    QPushButton* findWorldUsers = workspace.findChild<QPushButton*>(QStringLiteral("contentFindWorldUsers"));
+    REQUIRE(findWorldUsers != nullptr);
+    REQUIRE(workspace.RevealResource(QStringLiteral("texture/checker")) == true);
+    CHECK(findWorldUsers->isEnabled() == false);
+    REQUIRE(workspace.RevealResource(QStringLiteral("material/brick")) == true);
+    REQUIRE(findWorldUsers->isEnabled() == true);
+    QObject::connect(&workspace, &ContentWorkspace::WorldUsersRequested, &service, [&service](const QString& id) {
+        QString ignored;
+        static_cast<void>(service.ShowContentUsages(id, ignored));
+    });
+    QSignalSpy shown(&window, &ContentWorldUsagesWindow::ResultsShown);
+    findWorldUsers->click();
+    REQUIRE(shown.size() == 1);
+    REQUIRE(window.GetResultCount() == 2);
+    CHECK(window.GetUsages().WorldCount == 3);
+    CHECK(window.GetUsages().Description == QStringLiteral("material \"Brick wall\""));
+    CHECK(window.GetUsages().Uses.at(0).WorldName == QStringLiteral("first.world.json"));
+    CHECK(window.GetUsages().Uses.at(1).WorldName == QStringLiteral("levels/second.world.json"));
+    CHECK(window.GetUsages().Uses.at(1).EntityId == QStringLiteral("b"));
+
+    // Activating a row opens the World as text at the value.
+    QSignalSpy opened(&service, &WorldReferenceService::FileOpenRequested);
+    REQUIRE(window.ActivateResult(1) == true);
+    REQUIRE(opened.size() == 1);
+    CHECK(QFileInfo(opened.at(0).at(0).toString()).canonicalFilePath() == QFileInfo(second).canonicalFilePath());
+    CHECK(opened.at(0).at(1).toInt() == 2);
+    const int32 column = opened.at(0).at(2).toInt();
+    CHECK(QStringLiteral(R"({"id": "b", "name": "B", "components": {}, "scene": {"mesh": "mesh/quad", )"
+                         R"("material": "material/brick", "parent": ""}},)")
+              .mid(column - 1)
+              .startsWith(QStringLiteral("material/brick")) == true);
+
+    // An open World tab's unsaved text is what Used By reads: its edit moves B to gold.
+    CodeEditorArea area;
+    area.GetRegistry().SetProjectEpoch(1);
+    QObject::connect(&area, &CodeEditorArea::FileTabOpened, &service, [&service](CodeDocumentTab* tab) {
+        service.Attach(*tab);
+    });
+    REQUIRE(area.OpenFile(second, false) == true);
+    CodeDocumentTab* tabOrNull = area.GetActiveTabOrNull();
+    REQUIRE(tabOrNull != nullptr);
+    CodeEditor& editor = tabOrNull->GetEditor();
+    const QString text = editor.toPlainText();
+    const int32 brickOfB = static_cast<int32>(text.indexOf(QStringLiteral("material/brick")));
+    QTextCursor cursor(editor.document());
+    cursor.setPosition(brickOfB + static_cast<int32>(QStringLiteral("material/").size()));
+    cursor.setPosition(brickOfB + static_cast<int32>(QStringLiteral("material/brick").size()), QTextCursor::KeepAnchor);
+    cursor.insertText(QStringLiteral("gold"));
+    REQUIRE(window.ActivateResult(1) == false);
+    CHECK(window.GetStatus().startsWith(QStringLiteral("This use changed after Used By ran: scene/material in "
+                                                       "levels/second.world.json no longer names")) == true);
+    CHECK(window.FindAgain() == true);
+    CHECK(window.GetResultCount() == 1);
+
+    // Used By in the World tab runs from the catalog reference at the caret.
+    QAction* usedBy = editor.findChild<QAction*>(QStringLiteral("codeEditor.worldUsedBy"));
+    REQUIRE(usedBy != nullptr);
+    const int32 goldOfC = static_cast<int32>(editor.toPlainText().lastIndexOf(QStringLiteral("material/gold")));
+    cursor.setPosition(goldOfC + 2);
+    editor.setTextCursor(cursor);
+    usedBy->trigger();
+    REQUIRE(shown.size() == 2);
+    CHECK(window.GetUsages().Id == QStringLiteral("material/gold"));
+    CHECK(window.GetResultCount() == 2);
+    // Elsewhere it explains where to place the caret.
+    cursor.setPosition(1);
+    editor.setTextCursor(cursor);
+    usedBy->trigger();
+    CHECK(shown.size() == 2);
+    const QLabel* banner = tabOrNull->findChild<QLabel*>(QStringLiteral("codeConflictMessage"));
+    REQUIRE(banner != nullptr);
+    CHECK(banner->text().startsWith(QStringLiteral("Used By lists the Worlds that use a catalog asset.")) == true);
+
+    // Show Asset selects the asset in the Content browser.
+    QSignalSpy revealed(&service, &WorldReferenceService::ContentRevealed);
+    CHECK(window.ShowAsset() == true);
+    CHECK(revealed.size() == 1);
+    CHECK(workspace.SelectedId() == QStringLiteral("material/gold"));
+
+    // A World that cannot be read is named with its repair; the others are still searched.
+    REQUIRE(QFile::remove(first) == true);
+    CHECK(window.FindAgain() == true);
+    CHECK(window.GetStatus().startsWith(QStringLiteral("first.world.json cannot be read")) == true);
+    CHECK(window.GetResultCount() == 2);
     workspace.Shutdown();
 }

@@ -58,6 +58,7 @@ class SearchToolWindow;
 class CodeReferencesWindow;
 class RenderGraphShaderTargetWindow;
 class RenderGraphShaderUsagesWindow;
+class ContentWorldUsagesWindow;
 class ConfigurationWorkspace;
 class EditHistoryPanel;
 struct EditHistoryState;
@@ -393,9 +394,11 @@ private:
     /// The References tool window (code editor M4): Find References results from package shaders.
     QDockWidget* mReferencesDockOrNull = nullptr;
     CodeReferencesWindow* mReferencesOrNull = nullptr;
-    /// The Used By tool window (code editor M7): the graphs and programs that compile a package shader.
+    /// The Used By tool window (code editor M7): the graphs and programs that compile a package shader,
+    /// or the Worlds that use a catalog asset, whichever was asked last.
     QDockWidget* mShaderUsagesDockOrNull = nullptr;
     RenderGraphShaderUsagesWindow* mShaderUsagesOrNull = nullptr;
+    ContentWorldUsagesWindow* mContentUsagesOrNull = nullptr;
     QDockWidget* mShaderTargetDockOrNull = nullptr;
     RenderGraphShaderTargetWindow* mShaderTargetOrNull = nullptr;
     CodeAreaSearchScope* mSearchScopeOrNull = nullptr;

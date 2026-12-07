@@ -795,7 +795,13 @@ These features are what VS Code cannot offer:
   [M7 batch 9](code-editor-decision-log.md#m7-batch-9-references-in-world-json-ce14-2026-12-06)
   decision-log entries.
 - **Usages across editors.** "Used by" on a shader or script lists the render
-  graphs, worlds and behaviors that reference it, and opens them.
+  graphs, worlds and behaviors that reference it, and opens them. Package
+  shaders have it (graphs, nodes, programs and variants), and so do catalog
+  meshes, materials and scenes: **Find World users** in the Content browser, or
+  Used By on a World reference, lists the project Worlds, entities and fields
+  that name the asset and opens each at its value. See the
+  [M7 batch 10 decision-log entry](code-editor-decision-log.md#m7-batch-10-used-by-for-catalog-assets-ce14-2026-12-07).
+  Scripts are not yet referenced by Worlds or graphs, so they have no Used By.
 - **From the preview to the source.** The Render Preview's Shader sources list
   starts from the presented frame: the programs its configuration runs, with
   graph instance, variant and entry function, each opening its source or node.

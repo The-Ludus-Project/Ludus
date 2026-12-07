@@ -5345,7 +5345,9 @@ resource ID. You can also type the query yourself. For example,
 `uses:texture/6e1a2d3c-82e5-4fb3-9bb9-8d52abc2da01` finds materials whose
 saved scene catalog records list that texture. You can combine this query with
 name terms and type chips. An empty result describes only direct references
-in the current cooked scene catalog. The type chips under the
+in the current cooked scene catalog. To list the Worlds that use a selected
+mesh, material or scene, choose **Find World users**; see
+[Worlds that use an asset](code-editor.md#worlds-that-use-an-asset). The type chips under the
 search box (**Textures**, **Materials**, **Meshes**, **Scenes**, **Audio**,
 **Other**) narrow the list: none checked shows every type, and each checked chip
 adds its category. Each chip shows how many rows match the current search, and
