@@ -1595,10 +1595,10 @@ class BatchJobCheckPlanTests(unittest.TestCase):
 
 
 class MacosReferencePlanTests(unittest.TestCase):
-    """The CPU/GPU reference oracle cases run in their own macOS job, exactly once."""
+    """The CPU/GPU reference oracle and wave-graph template cases run in their own macOS job, exactly once."""
 
     ROOT = Path(__file__).resolve().parents[2]
-    PREFIX = "'^ludus_renderer_reference: '"
+    PREFIX = "'^(ludus_renderer_reference|ludus_wave_graph_pixels): '"
 
     def test_reference_cases_move_from_the_native_plan_to_the_reference_plan(self):
         native = {check.id: check for check in load_macos_native_plan()}
@@ -1613,7 +1613,7 @@ class MacosReferencePlanTests(unittest.TestCase):
             self.assertIn("scripts/python/ctest_rerun_compiler_failures.py", check.run)
             self.assertIn(f'--junit "$RUNNER_TEMP/{junit}"', check.run)
         self.assertEqual(list(reference)[0], "build")
-        self.assertIn("--target ludus_renderer_render_tests", reference["build"].run)
+        self.assertIn("--target ludus_renderer_render_tests ludus_wave_graph_tests", reference["build"].run)
         # Same configure as the native job, so both use one compiler cache.
         configure = native["build"].run.split("out/host-tools/venv/bin/cmake --build", 1)[0]
         self.assertTrue(reference["build"].run.startswith(configure))

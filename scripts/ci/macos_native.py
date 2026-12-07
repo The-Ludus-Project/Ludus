@@ -101,14 +101,15 @@ out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as
     Check('setup-contracts', 'Test macOS setup contracts', needs=('build',),
           run=r"""PYTHONPATH=scripts/python python3 -m unittest test_macos_setup test_init_launcher test_init_ui test_rhi_measurements test_metal_shaders test_raster_shaders test_texture_cooker test_macos_editor test_editor_tool test_process_ownership test_play_probe test_play_session test_play_build test_play_documents test_play_assets -v
 """),
-    # The CPU/GPU reference oracle cases run in the macos-reference job (scripts/ci/macos_reference.py).
+    # The CPU/GPU reference oracle and wave-graph template cases run in the macos-reference job
+    # (scripts/ci/macos_reference.py).
     # As there, a case that failed only by losing a pipeline to the Metal compiler service ("CompilerError 2")
     # runs once more in a new process; every other failure is final (scripts/python/ctest_rerun_compiler_failures.py).
     Check('native-tests', 'Test native Cocoa, Metal, filesystem, threading, Content and Audio', needs=('build',), env={'LUDUS_TEST_COCOA': '1'},
           run=r"""python3 scripts/python/ctest_rerun_compiler_failures.py --ctest out/host-tools/venv/bin/ctest \
   --junit "$RUNNER_TEMP/macos-native-tests.xml" --rerun-junit "$RUNNER_TEMP/macos-native-rerun-tests.xml" \
   --label-regex 'platform|macos|filesystem|threading|content|audio|build-contract|diagnostic-startup|editor|loader|session|reload|protocol|acceptance|shader' \
-  --exclude-regex '^ludus_renderer_reference: ' -- --preset macos-clang-development
+  --exclude-regex '^(ludus_renderer_reference|ludus_wave_graph_pixels): ' -- --preset macos-clang-development
 """),
     Check('timeout-headroom', 'Report CTest timeout headroom', needs=('build',),
           run=r"""python3 scripts/python/ctest_headroom.py out/build/macos-clang-development --ctest out/host-tools/venv/bin/ctest --junit "$RUNNER_TEMP/macos-native-tests.xml" --title "macOS native tests: CTest timeout headroom"
