@@ -402,6 +402,19 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     extraction.View = view;
     extraction.View.Atmosphere = scene.GetAtmosphereForView();
     extraction.Revision = revision;
+    // Authored mesh documents carry no normals, and the forward renderer rejects a mesh without them
+    // (issue 3005). Derive them before any geometry is borrowed; the extraction's scene copy owns them.
+    if (definitionOrNull == nullptr)
+    {
+        for (qsizetype i = 0; i < extraction.Scene.Meshes.size(); ++i)
+        {
+            if (extraction.Scene.Meshes.at(i).Normals.isEmpty() == true)
+            {
+                PreviewMesh& mesh = extraction.Scene.Meshes[i];
+                mesh.Normals = ComputePreviewMeshNormals(mesh);
+            }
+        }
+    }
     for (qsizetype i = 0; i < extraction.Scene.Meshes.size(); ++i)
     {
         renderer::RenderGraphMesh record;

@@ -336,6 +336,12 @@ GetRenderSceneMeshPositions(const RenderScene& scene, foundation::int32 meshInde
 /// Triangle-list indices of scene mesh meshIndex, from the same storage as GetRenderSceneMeshPositions.
 [[nodiscard]] foundation::BorrowedView<const foundation::uint32>
 GetRenderSceneMeshIndices(const RenderScene& scene, foundation::int32 meshIndex) noexcept;
+/// Area-weighted vertex normals for an authored PreviewMesh, whose document carries none.
+/// Lit programs and the render-graph forward path need a normal per vertex. A vertex that only
+/// degenerate triangles use gets +Y, so every normal is unit length. Triangles with an index outside
+/// Positions are skipped; their consumers reject the mesh.
+/// @return One normal per entry of mesh.Positions.
+[[nodiscard]] QVector<foundation::math::Vector3> ComputePreviewMeshNormals(const PreviewMesh& mesh);
 /// Intersect a mesh-space ray with one triangle in double precision, from either side.
 /// @return True with outDistance, the nonnegative ray parameter of the hit; false preserves outDistance.
 [[nodiscard]] bool IntersectRenderSceneTriangle(const foundation::math::Ray3& rayMesh,
