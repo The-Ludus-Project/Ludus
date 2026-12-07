@@ -779,8 +779,8 @@ These features are what VS Code cannot offer:
   scrub or a picker session is one undo group. See the
   [M7 batch 5 decision-log entry](code-editor-decision-log.md#m7-batch-5-color-swatches-and-numeric-scrubbing-ce15-2026-12-06).
 - **Asset and entity references.** In Luau and JSON, string literals that the
-  contract types as asset or entity references complete from the content
-  catalog. Unknown references are underlined. Hover shows a preview (a texture
+  contract or schema types as asset or entity references complete from the
+  content catalog. Unknown references are underlined. Hover shows a preview (a texture
   thumbnail or a mesh name and bounds), and Ctrl+click opens the asset in its
   workspace. Render-graph package JSON has them: Subgraph assets and
   configurations, the default configuration, shader slot and technique
@@ -793,7 +793,11 @@ These features are what VS Code cannot offer:
   [M7 batch 8](code-editor-decision-log.md#m7-batch-8-references-in-render-graph-package-json-ce14-2026-12-06)
   and
   [M7 batch 9](code-editor-decision-log.md#m7-batch-9-references-in-world-json-ce14-2026-12-06)
-  decision-log entries.
+  decision-log entries. Luau has none yet: behavior contracts type only
+  `uint32`, `bool` and the opaque `EntityRef` handle, so the contract types
+  come first ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012), then
+  [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)); see the
+  [Luau references decision-log entry](code-editor-decision-log.md#m7-luau-references-wait-for-contract-types-ce12-2026-12-07).
 - **Usages across editors.** "Used by" on a shader or script lists the render
   graphs, worlds and behaviors that reference it, and opens them. Package
   shaders have it (graphs, nodes, programs and variants), and so do catalog
@@ -801,7 +805,8 @@ These features are what VS Code cannot offer:
   Used By on a World reference, lists the project Worlds, entities and fields
   that name the asset and opens each at its value. See the
   [M7 batch 10 decision-log entry](code-editor-decision-log.md#m7-batch-10-used-by-for-catalog-assets-ce14-2026-12-07).
-  Scripts are not yet referenced by Worlds or graphs, so they have no Used By.
+  Scripts are not yet referenced by Worlds or graphs, so they have no Used By
+  ([#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)).
 - **From the preview to the source.** The Render Preview's Shader sources list
   starts from the presented frame: the programs its configuration runs, with
   graph instance, variant and entry function, each opening its source or node.
