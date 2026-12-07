@@ -786,9 +786,13 @@ native job, which fails most often, reported about 45 minutes after the sanitize
 and made macOS the slowest path in the batch. The nightly analyzer starts after the
 sanitizers. The CPU/GPU reference oracle cases (`ludus_renderer_reference: …`) run in
 their own **macOS GPU reference oracle** job beside them: in one job they were 30 of
-its 89 minutes, one at a time on one GPU (batch 44859003421). That job configures the
-same tree, restores the native job's compiler cache without saving it, and builds
-only `ludus_renderer_render_tests`, so `ci.yml` holds at most three ARM runners.
+its 89 minutes, one at a time on one GPU (batch 44859003421). The wave-graph
+template cases (`ludus_wave_graph_pixels: …`) run there too: they later took 30 of
+the native job's 54 test minutes, which made it about two hours long while the
+reference job took 64 minutes (batch 47728468857). That job configures the same
+tree, restores the native job's compiler cache without saving it, and builds only
+`ludus_renderer_render_tests` and `ludus_wave_graph_tests`, so `ci.yml` holds at
+most three ARM runners.
 The hosted runner sometimes fails pipeline creation for a large reference kernel
 with "Compilation failed [CompilerError 2]", the compiler service's internal error.
 The compiler service has a 500 MB soft memory limit, and the Metal backend compiles
