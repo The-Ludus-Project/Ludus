@@ -250,11 +250,21 @@ the MSVC baseline in D0.
   implement nearest/linear texel and mip filtering and clamp/repeat addressing; no comparison or anisotropy.
 - **Bindings.** Scalar uniform, sampled-color and sampler layouts create a root
   signature with one table per binding at the same native register in space zero.
-  Each immutable set owns separate shader-visible resource and sampler heaps.
-  The shared registry budgets every descriptor and retains layout/resources
-  through snapshot retirement. Dynamic offsets, descriptor arrays, runtime arrays
-  and partial binding remain explicitly unavailable. Heap creation is transactional;
-  a failed second heap does not publish a partially usable set.
+  Each device owner has one shader-visible CBV/SRV/UAV heap, sized by
+  `StorageLimits::BindingDescriptors`, and one shader-visible sampler heap. An
+  immutable set writes its resource descriptors once into slots of the shared
+  heap; sampler entries point at their sampler record's descriptor. Binding a set
+  therefore selects tables without switching heaps, which Microsoft warns can
+  stall the GPU on some hardware. A set's slots return to the heap when the
+  registry retires the set after its last accepted use. Live sampler records are
+  limited to 2048 (`D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE`); a larger
+  `ResourcesPerKind` reports `CapacityExceeded` for the excess samplers. The
+  shared registry budgets every descriptor and retains layout/resources through
+  snapshot retirement. Dynamic offsets, descriptor arrays, runtime arrays and
+  partial binding remain explicitly unavailable. Set creation is transactional; a
+  rejected set allocates no heap slots.
+  See the [descriptor heap review](#descriptor-heap-review) for the remaining
+  root-signature work.
 - **Lifetime.** Texture upload backing and its allocator/list remain owned until
   the exact creation fence completes, including logical destruction while pending.
   Submission bookkeeping reserves a configured completion cell before encoding and
@@ -281,6 +291,30 @@ The separate MSVC primitive probe passed too; it does not establish compilation
 of this RHI with `cl.exe`. Cross-compilation checks Windows syntax/backend closure;
 production MSVC and physical-adapter execution remain necessary for the full port. These resource tests do not establish rendered image
 correctness; D3b owns shared raster/image conformance.
+
+### Descriptor heap review
+
+Fabian Giesen's
+[2018 thread on Direct3D 12 root signatures](https://x.com/rygorous/status/962473993109258240)
+recommends writing a static material's descriptors ahead of time into
+descriptor tables, keeping per-draw data in root parameters, and using a
+descriptor ring with `CopyDescriptors` only for data more dynamic than that.
+Microsoft's [Descriptor Heaps Overview](https://learn.microsoft.com/windows/win32/direct3d12/descriptor-heaps-overview#switching-heaps)
+adds that switching heaps can stall the GPU on some hardware.
+
+Ludus already wrote each immutable set's descriptors once, at creation, but gave
+every set its own shader-visible heaps, so consecutive draws with different sets
+switched heaps. Sets now share one CBV/SRV/UAV heap and one sampler heap per
+device owner, as described under [Bindings](#raster-resources-and-bindings-d3a).
+
+Two parts remain, tracked in
+[#3023](https://github.com/The-Ludus-Project/Ludus/issues/3023). First, the root
+signature still uses one table per binding instead of one table per update
+group. Second, Direct3D 12 still lacks R11a dynamic uniform offsets, which would
+map to root constant buffer views. Without them, per-draw values need a separate
+set per draw. Decide on these when a physical Direct3D 12 adapter can measure
+root-table calls per draw, CPU submission time and GPU time for a representative
+World. WARP cannot show this cost.
 
 ### Raster pipelines and passes (D3b)
 
