@@ -110,6 +110,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGroupBox>
+#include <QGuiApplication>
+#include <QHash>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -132,11 +134,16 @@
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextStream>
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QWidget>
+#include <QWindow>
 
 using namespace ludus::editor;
 using namespace ludus::foundation;
@@ -1048,7 +1055,7 @@ TEST_CASE("Native preview retains the presented frame across sparse encoder budg
         REQUIRE(hash.addData(&file) == true);
         return QString::fromLatin1(hash.result().toHex());
     };
-    constexpr qint64 MODEL_BUDGET = 512 * 1024 * 1024;
+    constexpr qint64 MODEL_BUDGET = qint64{512} * 1024 * 1024;
     QJsonObject configuration{{QStringLiteral("version"), 1},
                               {QStringLiteral("world_units_per_model_unit"), 256},
                               {QStringLiteral("scene_points"), 128},
@@ -3236,6 +3243,269 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
     rhi::Shutdown();
 }
 
+namespace
+{
+/// The shared-device viewport's Qt Quick window, whose grab reads the presented pixels.
+QQuickWindow* FindLiveViewportWindowOrNull()
+{
+    for (QWindow* window : QGuiApplication::allWindows())
+    {
+        if (window->objectName() == QStringLiteral("LudusGpuViewport"))
+        {
+            return qobject_cast<QQuickWindow*>(window);
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+// Recorded run for code editor M7 (CE15): an unsaved one-line color edit with Live Preview, timed
+// from the edit to the first presented frame of the new generation and split into its phases, then
+// the same edit through Save and Build & Preview. Native macOS/Metal only (shared-device
+// presentation); run it with the cocoa platform plugin and the display awake. See
+// docs/development/code-editor.md#live-preview-timing.
+TEST_CASE("Live Preview times an unsaved shader edit to its first presented frame", "[.live-preview-timing]")
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 120000;
+    // Longer than the draft idle delay, so a build Live Preview would start has started.
+    constexpr int32 DISABLED_SETTLE_MILLISECONDS = 2000;
+    constexpr int32 WARMUP_EDITS = 2;
+    constexpr int32 MEASURED_EDITS = 8;
+    constexpr int32 PRIMARY_MARGIN = 55;
+    constexpr int32 DARK_MARGIN = 10;
+    constexpr int32 SAMPLE_STRIDE = 4;
+    constexpr usize COLORED_SAMPLE_MINIMUM = 100;
+    const QString compiler = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/out/shader-tools/slang/bin/slangc");
+    const QString python = QString::fromUtf8(LUDUS_TEST_PYTHON);
+    if (QFileInfo(compiler).isExecutable() == false || QFileInfo(python).isExecutable() == false)
+    {
+        SKIP("pinned shader tools are required for the Live Preview timing run");
+    }
+    if (PreviewViewport::GetPresentation() != ViewportPresentation::SharedDevice)
+    {
+        SKIP("the Live Preview timing run needs native shared-device presentation (macOS/Metal)");
+    }
+    const auto countPrimarySamples = [](const QImage& image, bool isBlue) {
+        const QColor expected = MapDefaultGraphColor(isBlue == true ? math::Vector3{0, 0, 1} : math::Vector3{0, 1, 0});
+        const int32 expectedPrimary = isBlue == true ? expected.blue() : expected.green();
+        usize count = 0;
+        for (int32 y = 0; y < image.height(); y += SAMPLE_STRIDE)
+        {
+            for (int32 x = 0; x < image.width(); x += SAMPLE_STRIDE)
+            {
+                const QColor pixel = image.pixelColor(x, y);
+                const int32 primary = isBlue == true ? pixel.blue() : pixel.green();
+                if (primary > expectedPrimary - PRIMARY_MARGIN && pixel.red() < expected.red() + DARK_MARGIN)
+                {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    };
+    rhi::Shutdown();
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    RendererWorkspace workspace({python, {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    RenderPreview source;
+    PreviewViewport viewport(&source);
+    viewport.resize(800, 600);
+    viewport.show();
+    viewport.raise();
+    viewport.activateWindow();
+    REQUIRE(QTest::qWaitForWindowExposed(&viewport) == true);
+    viewport.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&source);
+    workspace.EnableWorldRendering();
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(source.SetScene(MakeScene({1, 1, 1, 1})) == true);
+    REQUIRE(source.Start() == true);
+    QElapsedTimer clock;
+    clock.start();
+    // The first frame that reaches presentation with each preview generation.
+    QHash<uint64, int64> firstPresented;
+    const QMetaObject::Connection presentedConnection =
+        QObject::connect(&viewport, &PreviewViewport::ImagePresented, &viewport, [&](uint64) {
+            const RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
+            const uint64 generation = previewOrNull == nullptr ? 0 : previewOrNull->GetPresentedGeneration();
+            if (firstPresented.contains(generation) == false)
+            {
+                firstPresented.insert(generation, clock.nsecsElapsed());
+            }
+        });
+    const auto waitFor = [&](const auto& isReady) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            workspace.ServicePreview();
+        }
+        INFO(workspace.GetStatusText().toStdString());
+        return isReady();
+    };
+    const auto grab = []() {
+        QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
+        return windowOrNull == nullptr ? QImage() : windowOrNull->grabWindow();
+    };
+    const bool hasFirstFrame = waitFor([&]() { return viewport.PresentedFrames() > 0; });
+    WorldGraphView* graphViewOrNull = viewport.findChild<WorldGraphView*>();
+    INFO("status: " << workspace.GetStatusText().toStdString());
+    INFO("preview: " << (workspace.GetPreviewOrNull() == nullptr
+                             ? std::string("none")
+                             : workspace.GetPreviewOrNull()->GetStatus().toStdString()));
+    INFO("source frames: " << source.Frames() << ", graph view frames: "
+                           << (graphViewOrNull == nullptr ? 0 : graphViewOrNull->GetPresentedFrames())
+                           << ", generation: "
+                           << (workspace.GetPreviewOrNull() == nullptr
+                                   ? 0
+                                   : workspace.GetPreviewOrNull()->GetPresentedGeneration())
+                           << ", first presented: " << firstPresented.size());
+    REQUIRE(hasFirstFrame == true);
+    REQUIRE(workspace.CustomizeBuiltIn() == true);
+    workspace.SetBuildTools(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
+                                .filePath(QStringLiteral("helper")),
+                            compiler);
+    const QString shaderFile = QStringLiteral("main_shaders/color.slang");
+    const QString shaderPath = QDir(workspace.GetDocument().GetPackageRoot()).filePath(shaderFile);
+    const auto readFile = [](const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) == true ? file.readAll() : QByteArray();
+    };
+    // The default's material callback feeds both its forward and deferred profiles; the edited
+    // line is the emission, which the timed edits switch between green and blue.
+    QByteArray shader = readFile(shaderPath);
+    REQUIRE(shader.contains("return SampleMaterial(value);") == true);
+    shader.replace("return SampleMaterial(value);",
+                   "SurfaceSample sample = SampleMaterial(value);\n"
+                   "    sample.BaseColor = float4(0, 0, 0, 1);\n"
+                   "    sample.Emission = float3(0, 1, 0);\n"
+                   "    return sample;");
+    QSaveFile output(shaderPath);
+    REQUIRE(output.open(QIODevice::WriteOnly) == true);
+    REQUIRE(output.write(shader) == shader.size());
+    REQUIRE(output.commit() == true);
+    REQUIRE(waitFor([&]() {
+                return workspace.GetDocument().GetDraft(shaderFile) == shader && workspace.IsJobActive() == false &&
+                       countPrimarySamples(grab(), false) >= COLORED_SAMPLE_MINIMUM;
+            }) == true);
+    QComboBox* sourceFiles = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphSourceFile"));
+    QPlainTextEdit* sourceText = workspace.findChild<QPlainTextEdit*>(QStringLiteral("renderGraphSource"));
+    REQUIRE(sourceFiles != nullptr);
+    REQUIRE(sourceText != nullptr);
+    sourceFiles->setCurrentText(shaderFile);
+    REQUIRE(sourceText->toPlainText().toUtf8() == shader);
+    const QString emissionPrefix = QStringLiteral("sample.Emission = ");
+    // One-based line of the edited emission, as build diagnostics count lines.
+    const int32 emissionLine = sourceText->document()->find(emissionPrefix).blockNumber() + 1;
+    REQUIRE(emissionLine > 1);
+    // Replace the emission line's value as a typed one-line edit and return when it was made.
+    const auto editEmission = [&](const QString& value) {
+        QTextCursor cursor = sourceText->document()->find(emissionPrefix);
+        REQUIRE(cursor.isNull() == false);
+        cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        cursor.insertText(emissionPrefix + value);
+        return clock.nsecsElapsed();
+    };
+    QTextStream report(stdout);
+    // Time one edit through the build to its first presented frame and check its pixels.
+    const auto measure = [&](const char* path, int32 sample, bool isBlue, bool shouldSaveAndBuild) {
+        const uint64 generation = workspace.GetPreviewOrNull()->GetPresentedGeneration();
+        // Green is spelled differently from the saved line, so no edit restores the saved bytes,
+        // whose generation Live Preview would not build again.
+        const int64 edited = editEmission(isBlue == true ? QStringLiteral("float3(0, 0, 1);")
+                                                         : QStringLiteral("float3(0.0, 1.0, 0.0);"));
+        if (shouldSaveAndBuild == true)
+        {
+            REQUIRE(workspace.Save() == true);
+            REQUIRE(workspace.BuildAndPreview() == true);
+        }
+        const bool hasStarted = waitFor([&]() { return workspace.IsJobActive() == true; });
+        INFO(path << ' ' << sample << " status: " << workspace.GetStatusText().toStdString());
+        // macOS does not draw a covered window, so a missing frame there is not a Live Preview delay.
+        INFO("viewport window exposed: " << (FindLiveViewportWindowOrNull() != nullptr &&
+                                             FindLiveViewportWindowOrNull()->isExposed() == true));
+        INFO("problem: " << workspace.GetRenderProblem().toStdString());
+        REQUIRE(hasStarted == true);
+        const int64 requested = clock.nsecsElapsed();
+        REQUIRE(waitFor([&]() { return workspace.IsJobActive() == false; }) == true);
+        const int64 built = clock.nsecsElapsed();
+        REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+        REQUIRE(waitFor([&]() { return workspace.GetPreviewOrNull()->GetPresentedGeneration() > generation; }) == true);
+        const uint64 published = workspace.GetPreviewOrNull()->GetPresentedGeneration();
+        const int64 publishedAt = clock.nsecsElapsed();
+        REQUIRE(waitFor([&]() { return firstPresented.contains(published) == true; }) == true);
+        const int64 presented = firstPresented.value(published);
+        CHECK(countPrimarySamples(grab(), isBlue) >= COLORED_SAMPLE_MINIMUM);
+        report << "EDLIVEPREVIEW," << path << ',' << sample << ',' << (requested - edited) << ',' << (built - requested)
+               << ',' << (publishedAt - built) << ',' << (presented - publishedAt) << ',' << (presented - edited)
+               << '\n';
+        report.flush();
+    };
+    report << "EDLIVEPREVIEW,path,sample,idle_ns,build_ns,publish_ns,present_ns,total_ns\n";
+
+    // Live Preview on: each unsaved edit builds once typing pauses, without saving.
+    workspace.SetLivePreview(true);
+    for (int32 sample = 0; sample < WARMUP_EDITS + MEASURED_EDITS; ++sample)
+    {
+        measure(sample < WARMUP_EDITS ? "draft-warmup" : "draft", sample, sample % 2 == 0, false);
+    }
+    CHECK(readFile(shaderPath) == shader);
+
+    // An unsaved syntax error points at the draft line, and the last image stays presented.
+    const QString runtimePackage = workspace.GetRuntimePackagePath();
+    REQUIRE(runtimePackage.isEmpty() == false);
+    const QByteArray lastPackage = readFile(runtimePackage);
+    REQUIRE(lastPackage.isEmpty() == false);
+    const QImage lastImage = grab();
+    const bool isLastBlue = countPrimarySamples(lastImage, true) >= COLORED_SAMPLE_MINIMUM;
+    const uint64 lastGeneration = workspace.GetPreviewOrNull()->GetPresentedGeneration();
+    const uint64 beforeError = workspace.GetLastResult().Request.Request;
+    static_cast<void>(editEmission(QStringLiteral("float3(0, 1, 0;")));
+    REQUIRE(waitFor([&]() {
+                return workspace.IsJobActive() == false && workspace.GetLastResult().Request.Request > beforeError;
+            }) == true);
+    REQUIRE(workspace.GetLastResult().IsSuccessful == false);
+    CHECK(workspace.GetLastResult().Request.Source == RenderGraphSource::Draft);
+    bool hasLineDiagnostic = false;
+    for (const QJsonValueConstRef value : workspace.GetLastResult().Diagnostics)
+    {
+        const QJsonObject location = value.toObject().value(QStringLiteral("location")).toObject();
+        UNSCOPED_INFO(QJsonDocument(value.toObject()).toJson(QJsonDocument::Compact).toStdString());
+        hasLineDiagnostic = hasLineDiagnostic == true ||
+                            (location.value(QStringLiteral("source")).toString().endsWith(shaderFile) == true &&
+                             location.value(QStringLiteral("line")).toInt() == emissionLine);
+    }
+    CHECK(hasLineDiagnostic == true);
+    CHECK(workspace.GetRenderProblem().isEmpty() == false);
+    CHECK(workspace.GetPreviewOrNull()->GetPresentedGeneration() == lastGeneration);
+    CHECK(countPrimarySamples(grab(), isLastBlue) >= COLORED_SAMPLE_MINIMUM);
+    CHECK(readFile(shaderPath) == shader);
+    CHECK(readFile(runtimePackage) == lastPackage);
+
+    // The repaired line clears the diagnostic and presents the expected pixels.
+    measure("draft-repair", 0, isLastBlue == false, false);
+    CHECK(workspace.GetRenderProblem().isEmpty() == true);
+    CHECK(readFile(shaderPath) == shader);
+
+    // Live Preview off: the same unsaved edit builds nothing by itself.
+    workspace.SetLivePreview(false);
+    const uint64 beforeDisabled = workspace.GetLastResult().Request.Request;
+    static_cast<void>(editEmission(isLastBlue == true ? QStringLiteral("float3(0, 0, 1);")
+                                                      : QStringLiteral("float3(0.0, 1.0, 0.0);")));
+    QTest::qWait(DISABLED_SETTLE_MILLISECONDS);
+    CHECK(workspace.IsJobActive() == false);
+    CHECK(workspace.GetLastResult().Request.Request == beforeDisabled);
+
+    // The saved-source path: Save, then Build & Preview, for the same edits.
+    for (int32 sample = 0; sample < WARMUP_EDITS + MEASURED_EDITS; ++sample)
+    {
+        measure(sample < WARMUP_EDITS ? "saved-warmup" : "saved", sample, sample % 2 == 1, true);
+    }
+    QObject::disconnect(presentedConnection);
+    rhi::Shutdown();
+}
+
 TEST_CASE("Selected project World edits reach the delegated graph viewport", "[editor][render-graph][world-graph]")
 {
     constexpr int32 TIMEOUT_MILLISECONDS = 30000;
@@ -3805,7 +4075,10 @@ TEST_CASE("The character bust World exports its cooked scene and matched capture
         REQUIRE(skinSlot.isEmpty() == false);
         // Assign both typed materials, exactly as Make Hair Card / Make Skin do. Selecting an entity does
         // not move the camera, so the saved start view stays the imported one.
-        const auto assignSlot = [&](const QString& slot, const QString& button, format::MaterialModel expected) {
+        // The material model names the Assign action, so the two strings are not interchangeable.
+        const auto assignSlot = [&](const QString& slot, format::MaterialModel expected) {
+            const QString button = expected == format::MaterialModel::Skin ? QStringLiteral("worldAssignSkin")
+                                                                           : QStringLiteral("worldAssignHairCard");
             REQUIRE(world.SelectEntity(slot) == true);
             QAction* assignOrNull = world.findChild<QAction*>(button);
             REQUIRE(assignOrNull != nullptr);
@@ -3816,8 +4089,8 @@ TEST_CASE("The character bust World exports its cooked scene and matched capture
                         return materialOrNull != nullptr && materialOrNull->Scattering.Model == expected;
                     }) == true);
         };
-        assignSlot(skinSlot, QStringLiteral("worldAssignSkin"), format::MaterialModel::Skin);
-        assignSlot(hairSlot, QStringLiteral("worldAssignHairCard"), format::MaterialModel::HairCard);
+        assignSlot(skinSlot, format::MaterialModel::Skin);
+        assignSlot(hairSlot, format::MaterialModel::HairCard);
 
         // The imported start view looks at the bust's back, away from the key and fill lights. Store the lit
         // face as the start view through the View menu, as a user would: Front, back to Perspective, then
@@ -6815,7 +7088,7 @@ TEST_CASE("A slow ray renderer suggests its raster fallback until a viewport cla
     REQUIRE(presentUntil([&]() { return presented.count() >= 1; }) == true);
     CHECK(slow.count() == 0); // The cold first frame never counts.
     REQUIRE(preview.CanSwitchToRasterFallback() == true);
-    const qsizetype firstStreak = static_cast<qsizetype>(1 + ViewportSlowFrameMonitor::SLOW_FRAME_STREAK);
+    const qsizetype firstStreak = 1 + static_cast<qsizetype>(ViewportSlowFrameMonitor::SLOW_FRAME_STREAK);
     REQUIRE(presentUntil([&]() { return slow.count() >= 1; }) == true);
     CHECK(presented.count() == firstStreak);
     CHECK(slow.takeFirst().at(0).toDouble() >= 0);
@@ -6825,7 +7098,7 @@ TEST_CASE("A slow ray renderer suggests its raster fallback until a viewport cla
     CHECK(preview.TakeSlowFrameSuggestion() == true);
     CHECK(preview.TakeSlowFrameSuggestion() == false); // The second viewport does not ask again.
     const qsizetype claimedAt = presented.count();
-    const qsizetype laterFrames = static_cast<qsizetype>(2 * ViewportSlowFrameMonitor::SLOW_FRAME_STREAK);
+    const qsizetype laterFrames = 2 * static_cast<qsizetype>(ViewportSlowFrameMonitor::SLOW_FRAME_STREAK);
     REQUIRE(presentUntil([&]() { return presented.count() >= claimedAt + laterFrames; }) == true);
     CHECK(slow.count() == 0);
     // Switching (the suggestion's action) selects the raster fallback, which nothing can replace.

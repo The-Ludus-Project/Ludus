@@ -378,7 +378,8 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   drawable view until Ready; add pending, failure and success regression tests.
   *(Batch 3: idle shader drafts build through Build & Preview's draft path; see
   the [M7 batch 3 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-3-live-preview-of-idle-shader-drafts-ce15-2026-12-05).
-  The recorded Metal timing run remains.)*
+  The recorded Metal timing run: the hidden `[.live-preview-timing]` case; see
+  the [Live Preview timing run decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-the-live-preview-timing-run-ce15-2026-12-07).)*
 - [x] Add the target code view with two-way line mapping. *(Batch 4: the
   Target Code tool window shows the Metal of the selected context, compiled by
   the real build stage compiler from the draft, and maps lines both ways through
