@@ -2,13 +2,49 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/foundation/containers/static_array.hpp>
+
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QLatin1StringView>
 
 namespace ludus::editor
 {
 using foundation::int32;
 using foundation::Move;
+using foundation::usize;
+
+namespace
+{
+struct TargetChoice final
+{
+    QLatin1StringView Name;
+    QLatin1StringView Label;
+};
+
+constexpr foundation::StaticArray<TargetChoice, RENDER_GRAPH_TARGET_COUNT> TARGETS{{
+    {QLatin1StringView("metal"), QLatin1StringView("Metal")},
+    {QLatin1StringView("wgsl"), QLatin1StringView("WGSL")},
+    {QLatin1StringView("spirv"), QLatin1StringView("SPIR-V assembly")},
+}};
+} // namespace
+
+QString GetRenderGraphTargetName(usize index)
+{
+    return index < RENDER_GRAPH_TARGET_COUNT ? QString(TARGETS[index].Name) : QString();
+}
+
+QString GetRenderGraphTargetLabel(const QString& name)
+{
+    for (const TargetChoice& choice : TARGETS)
+    {
+        if (name == choice.Name)
+        {
+            return QString(choice.Label);
+        }
+    }
+    return name;
+}
 
 bool ParseRenderGraphTargetCode(const QJsonObject& payload, RenderGraphTargetCode& outCode, QString& outError)
 {

@@ -770,7 +770,14 @@ These features are what VS Code cannot offer:
 - **Target code view.** Show the generated SPIR-V, MSL or WGSL for the selected
   context side by side, with source-line mapping in both directions: selecting
   a source line highlights its generated lines. Add instruction or register
-  statistics where the platform compiler reports them.
+  statistics where the platform compiler reports them. Metal maps through its
+  own `#line` directives; WGSL through a second compile with directives, and
+  SPIR-V as assembly compiled with `-g1` line information, each checked against
+  the build's artifact. See the
+  [M7 batch 4](code-editor-decision-log.md#m7-batch-4-the-target-code-view-ce14-2026-12-06)
+  and
+  [M7 batch 11](code-editor-decision-log.md#m7-batch-11-wgsl-and-spir-v-target-code-ce14-2026-12-07)
+  decision-log entries.
 - **Color swatches and numeric scrubbing.** A `float3` or `float4` literal in a
   color context (a name ending in `Color` or `Colour`; Ludus shaders have no
   color annotation yet) shows a swatch that opens the workbench color picker.

@@ -1696,3 +1696,60 @@ editor has no literal to complete, check or list in Used By.
 - **No guessing meanwhile.** The editor does not treat arbitrary Luau strings
   that happen to match a catalog ID as references; without a contract type it
   cannot tell an asset name from a message or a tag.
+
+### M7 batch 11: WGSL and SPIR-V target code (CE14, 2026-12-07)
+
+Batch 4 mapped Metal only, because Metal is the one artifact whose text names
+the source file and line of each statement. The architecture names SPIR-V and
+WGSL too, and both are build targets on supported backends (Vulkan, WebGPU).
+Neither artifact carries source lines: WGSL has no line directives, and the
+build compiles SPIR-V with `-g0`, so it has no `OpLine`. Line information has
+to come from a second compile, and the result is only useful if it describes
+the same code as the build's artifact.
+
+- **The stage helper owns the second compile.** `compile_graph_stage.py`
+  gains `--line-map`, passed only by `shader_target.export_target` through
+  `compile_program(line_map=True)`. After the normal build compile, the helper
+  runs the same `slangc` command (profile, entry, stage, `-O1`, defines) with
+  another target and output, so the two compiles cannot drift apart. Builds
+  never pass the option; the helper refuses it for ray translation, shader
+  debug information and the native compile worker.
+- **WGSL: the artifact, mapped through a directive copy.** The second compile
+  adds `-line-directive-mode standard`. Without its `#line` lines and after the
+  same `wgsl_contract`, its non-blank lines must equal the artifact's;
+  otherwise the helper fails with no map. Slang's directives also add blank
+  lines, so `align_visible_lines` pairs the k-th non-blank line of each. The
+  window shows the artifact itself.
+- **SPIR-V: assembly with `-g1`.** The artifact is binary, and Slang can
+  disassemble only its own output. So the helper compiles `spirv-asm` twice,
+  at the build's `-g0` and at `-g1`, which adds `OpString`, `OpSource` and
+  `OpLine` instructions only. The two assemblies must hold the same
+  instructions once comments, line information and numbered IDs are removed.
+  Their count must also equal the binary artifact's instructions without line
+  information. The window shows the `-g1` assembly. `map_spirv_lines` follows
+  the SPIR-V specification's scope rules: an `OpLine` covers the instructions
+  after it, up to the next `OpLine` or `OpNoLine` or the end of the block,
+  including the terminator. The `OpLine` lines themselves map nowhere. On the
+  pinned Slang 2026.1.2, `-g2` instead emits `NonSemantic.Shader.DebugInfo`
+  with no `OpLine`, so programs with shader debug information are refused for
+  SPIR-V.
+- **SPIR-V is validated like a build.** The helper requires the pinned
+  `spirv-val` for SPIR-V, so `shader-target --target spirv` resolves the
+  project's validator (`resolve_build_tools(required_tools=("validator",))`).
+  The SDK pins it on Linux only, so on macOS the window shows the resolver's
+  repair. The real-compiler tests stage this checkout's helper with a
+  stand-in validator whose hash they pin, so they run on the Mac too.
+- **Only targets the package builds.** A target missing from the manifest's
+  `profiles` is refused before compiling, naming the profiles it has and the
+  one to add. The payload lists the mapped profiles.
+- **A Target list in the window.** Metal, WGSL and SPIR-V assembly, Metal
+  first. Choosing one compiles the followed source to it. The requested target
+  joins revision and context in `IsTargetCodeCurrent`, so code compiled for
+  the previous target links nothing. A compile still running for it is
+  cancelled, as for a context change. Metal keeps C++ coloring; the editor has
+  no WGSL or SPIR-V grammar, so those show as plain text.
+
+Not in this batch: LUSL sources (`luslc` lowers to Slang, so a map needs both
+steps), DXIL (binary, with no line information Slang can disassemble), GLSL
+(translated from SPIR-V by SPIRV-Cross), SPIR-V with shader debug information,
+and instruction or register statistics.

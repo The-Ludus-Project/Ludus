@@ -497,8 +497,9 @@ void RenderGraphShaderAssistance::cancelTarget()
     mTargetJob.Cancel();
 }
 
-void RenderGraphShaderAssistance::RequestTargetCode()
+void RenderGraphShaderAssistance::RequestTargetCode(const QString& target)
 {
+    mRequestedTarget = target;
 #if defined(Q_OS_WASM)
     mTargetMessage = QStringLiteral("Target code is available in the native editor.");
     Q_EMIT TargetCodeChanged();
@@ -532,7 +533,7 @@ void RenderGraphShaderAssistance::RequestTargetCode()
         Q_EMIT TargetCodeChanged();
         return;
     }
-    request.Arguments += {QStringLiteral("--target"), QStringLiteral("metal")};
+    request.Arguments += {QStringLiteral("--target"), mRequestedTarget};
     mTargetMessage.clear();
     if (mTargetJob.IsActive() == true)
     {
@@ -559,7 +560,7 @@ void RenderGraphShaderAssistance::acceptTarget(const RenderGraphJobResult& resul
     {
         // The compile that just exited was cancelled for this newer request; capture the
         // drafts again now, as they may have changed while it exited.
-        RequestTargetCode();
+        RequestTargetCode(mRequestedTarget);
         return;
     }
     if (result.IsCancelled == true || result.Request.Request != mNextTargetRequest ||
@@ -604,7 +605,7 @@ bool RenderGraphShaderAssistance::IsTargetCodePending() const noexcept
 bool RenderGraphShaderAssistance::IsTargetCodeCurrent() const
 {
     return mTargetCode.Text.isEmpty() == false && mTargetCode.Source == mFile &&
-           mTargetCode.Revision == mDocument.GetRevision() &&
+           mTargetCode.Revision == mDocument.GetRevision() && mTargetCode.Target == mRequestedTarget &&
            (mSelectedContext.isEmpty() == true || mTargetCode.Context == mSelectedContext);
 }
 
@@ -616,8 +617,8 @@ QString RenderGraphShaderAssistance::GetTargetCodeMessage() const
     }
     if (IsTargetCodeCurrent() == false)
     {
-        return QStringLiteral("The draft or shader context changed since this target code was compiled; line "
-                              "mapping is off until you Refresh.");
+        return QStringLiteral("The draft, shader context or target changed since this target code was compiled; "
+                              "line mapping is off until you Refresh.");
     }
     return {};
 }
@@ -654,12 +655,12 @@ void RenderGraphShaderAssistance::accept(const RenderGraphJobResult& result)
     mSelectedContext = mResult.value(QStringLiteral("context")).toString();
     const QSignalBlocker blocker(mContexts);
     mContexts->clear();
-    for (const QJsonValue& value : mResult.value(QStringLiteral("contexts")).toArray())
+    for (const QJsonValueConstRef value : mResult.value(QStringLiteral("contexts")).toArray())
     {
         const QJsonObject context = value.toObject();
         const QString identity = context.value(QStringLiteral("id")).toString();
         QStringList programs;
-        for (const QJsonValue& program : context.value(QStringLiteral("programs")).toArray())
+        for (const QJsonValueConstRef program : context.value(QStringLiteral("programs")).toArray())
         {
             programs.append(program.toString());
         }
@@ -723,7 +724,7 @@ void RenderGraphShaderAssistance::publish()
         return;
     }
     QStringList serverArguments;
-    for (const QJsonValue& argument : mResult.value(QStringLiteral("server_arguments")).toArray())
+    for (const QJsonValueConstRef argument : mResult.value(QStringLiteral("server_arguments")).toArray())
     {
         serverArguments.append(argument.toString());
     }
@@ -736,7 +737,7 @@ void RenderGraphShaderAssistance::publish()
     QMap<QString, CodeNavigationSource> navigationSources;
     QString alternateUri;
     qsizetype totalBytes = 0;
-    for (const QJsonValue& value : mResult.value(QStringLiteral("navigation_sources")).toArray())
+    for (const QJsonValueConstRef value : mResult.value(QStringLiteral("navigation_sources")).toArray())
     {
         const QJsonObject entry = value.toObject();
         const QUrl sourceUri(entry.value(QStringLiteral("uri")).toString());

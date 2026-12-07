@@ -978,8 +978,13 @@ def stage_shader_sources(source, closure, snapshot, overrides, where):
     return compiled
 
 
-def compile_program(program, schemas, closure, snapshot, work, helper, tools, target, cancel, worker_socket=None, worker_identity=None):
-    """Compile only captured sources; reject any untracked compiler dependency."""
+def compile_program(program, schemas, closure, snapshot, work, helper, tools, target, cancel, worker_socket=None, worker_identity=None,
+                    line_map=False):
+    """Compile only captured sources; reject any untracked compiler dependency.
+
+    line_map also writes the WGSL or SPIR-V stage's source line information beside the artifact
+    (compile_graph_stage.write_line_map) for the editor's Target Code view.
+    """
     source = work / 'source'
     compiled = stage_shader_sources(source, closure, snapshot, program.get('source_overrides', {}), program['id'])
     wrapper = shader_source(program, schemas)
@@ -990,6 +995,8 @@ def compile_program(program, schemas, closure, snapshot, work, helper, tools, ta
                '--lock', str(helper / 'shader_toolchain.json'), '--graph-stage', program['stage'], '--graph-target', target]
     if program.get('shader_debug'):
         command += ['--shader-debug']
+    if line_map:
+        command += ['--line-map']
     if program.get('forward_wrapper'):
         command += ['--graph-forward-material']
     if program.get('native_ray_pipeline'):

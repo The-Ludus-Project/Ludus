@@ -67,12 +67,13 @@ public:
     /// list. No document or file changes; GUI thread only.
     void SelectContext(const QString& identity);
 
-    /// Compile the edited source's selected context from the current drafts to Metal with its
-    /// line map (code editor M7, CE14), through the real build stage compiler. Cancels a target
-    /// compile still running, so a late result for an older draft or context is never shown.
+    /// Compile the edited source's selected context from the current drafts to `target` (a
+    /// name from GetRenderGraphTargetName: Metal, WGSL or SPIR-V assembly) with its line map
+    /// (code editor M7, CE14), through the real build stage compiler. Cancels a target compile
+    /// still running, so a late result for an older draft, context or target is never shown.
     /// TargetCodeChanged reports the outcome; a failure keeps the last code and sets the
     /// message. Unavailable in the browser editor and for a non-Slang source.
-    void RequestTargetCode();
+    void RequestTargetCode(const QString& target);
     /// The last accepted target code; check IsTargetCodeCurrent before mapping lines with it.
     [[nodiscard]] LUDUS_INLINE const RenderGraphTargetCode& GetTargetCode() const noexcept
     {
@@ -84,7 +85,8 @@ public:
     /// True while a target compile runs or waits for a cancelled one to exit.
     [[nodiscard]] bool IsTargetCodePending() const noexcept;
     /// True when the last accepted target code was compiled from the current draft revision of
-    /// the edited source in the selected context, so its line map is valid both ways.
+    /// the edited source in the selected context for the last requested target, so its line map
+    /// is valid both ways.
     [[nodiscard]] bool IsTargetCodeCurrent() const;
     /// The current draft text of package source `file`, or empty when the package has none.
     [[nodiscard]] QString GetDraftText(const QString& file) const;
@@ -131,6 +133,8 @@ private:
     QTimer mTargetDeadline;
     RenderGraphTargetCode mTargetCode;
     QString mTargetMessage;
+    /// The target the last RequestTargetCode named.
+    QString mRequestedTarget;
     QComboBox* mContexts;
     QLabel* mStatus;
     QString mProject;

@@ -345,12 +345,25 @@ graphs, so its list stays empty.
 
 ### Target code
 
-**Target Code** shows the Metal that the real build stage compiler generates
+**Target Code** shows the code that the real build stage compiler generates
 for a package Slang shader, linked to the source line by line. Run it from the
 **Target Code** button above the shader, or from the command palette while the
 shader has focus. The **Target Code** window opens beside Used By. Its summary
 names the source, the shader context, the stage and entry function, and the
 target.
+
+Choose the target in the window's **Target** list:
+
+- **Metal** shows the Metal the build compiles.
+- **WGSL** shows the WGSL the build compiles for WebGPU.
+- **SPIR-V assembly** shows the build's SPIR-V as text, with an `OpLine`
+  before the instructions of each source line. It is compiled with line
+  information, and the window refuses it unless it has the same instructions
+  as the build's SPIR-V. SPIR-V needs the project's pinned SPIR-V validator, as
+  SPIR-V builds do; the SDK provides it on Linux.
+
+The package must build the chosen target. Otherwise the window names the
+targets it builds and says which profile to add to the build manifest.
 
 The window compiles the shader context selected in the Shader context row or
 the status bar's picker, from the draft package with unsaved edits. Compiling
@@ -365,18 +378,17 @@ context that never calls the shader's functions may show no lines from it.
   to open its source; a line from another package shader opens that shader.
   Lines from the generated wrapper or an SDK include say where they came from
   and open nothing.
-- **Stale code.** Editing the draft, or choosing another context, turns the
-  mapping off and says so, because the lines no longer match. **Refresh**
-  compiles the current draft. A failed compile keeps the last code and names
-  the failure and its repair. A compile still running for the previous context
-  or draft is cancelled, so it never replaces the code you asked for.
+- **Stale code.** Editing the draft, or choosing another context or target,
+  turns the mapping off and says so, because the lines no longer match.
+  Choosing a target compiles it; **Refresh** compiles the current draft. A
+  failed compile keeps the last code and names the failure and its repair. A
+  compile still running for the previous context, target or draft is
+  cancelled, so it never replaces the code you asked for.
 
-Target Code is available for Slang sources and the Metal target, because
-Metal is the target whose generated text carries the source file and line of
-every statement. LUSL sources, ray programs and other targets (SPIR-V, DXIL,
-WGSL, GLSL), whose output has no usable line directives, are refused with that
-reason. The browser editor does not compile shaders; there the window says
-Target Code needs the native editor.
+Target Code is available for Slang sources. LUSL sources, ray programs, SPIR-V
+with shader debug information, and the DXIL and GLSL targets have no line map
+yet and are refused with that reason. The browser editor does not compile
+shaders; there the window says Target Code needs the native editor.
 
 ### Color swatches and scrubbing
 
@@ -695,9 +707,9 @@ are not available yet:
   ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012)); the editor
   work follows in
   [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013);
-- type-directed completion ranking, Target Code for targets other than the
-  ones the [Target Code](#target-code) section lists, and a shader color
-  annotation for swatches (the rest of M7);
+- type-directed completion ranking, Target Code for LUSL sources and the DXIL
+  and GLSL targets, and a shader color annotation for swatches (the rest of
+  M7);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

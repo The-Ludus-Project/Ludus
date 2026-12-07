@@ -7,6 +7,7 @@
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_target_code.h"
 
+#include <QComboBox>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -43,7 +44,7 @@ int32 FindLineStart(const QString& text, int32 line)
 } // namespace
 
 RenderGraphShaderTargetWindow::RenderGraphShaderTargetWindow(QWidget* parentOrNull)
-    : QWidget(parentOrNull), mSummary(new QLabel(this)), mStatus(new QLabel(this)),
+    : QWidget(parentOrNull), mSummary(new QLabel(this)), mStatus(new QLabel(this)), mTargetChoice(new QComboBox(this)),
       mRefresh(new QPushButton(QStringLiteral("Refresh"), this)), mCode(new CodeEditor(this))
 {
     setObjectName(QStringLiteral("shaderTargetWindow"));
@@ -52,10 +53,20 @@ RenderGraphShaderTargetWindow::RenderGraphShaderTargetWindow(QWidget* parentOrNu
     QHBoxLayout* header = new QHBoxLayout;
     mSummary->setObjectName(QStringLiteral("shaderTargetSummary"));
     mSummary->setText(
-        QStringLiteral("Run Target Code in a package Slang shader to see the Metal its selected context compiles to."));
+        QStringLiteral("Run Target Code in a package Slang shader to see the code its selected context compiles to."));
     mSummary->setTextInteractionFlags(Qt::TextSelectableByMouse);
     mSummary->setWordWrap(true);
     header->addWidget(mSummary, 1);
+    mTargetChoice->setObjectName(QStringLiteral("shaderTargetChoice"));
+    mTargetChoice->setAccessibleName(QStringLiteral("Target"));
+    mTargetChoice->setToolTip(QStringLiteral("The target to compile to. SPIR-V is shown as assembly with its line "
+                                             "information; the package must build the chosen target."));
+    for (usize index = 0; index < RENDER_GRAPH_TARGET_COUNT; ++index)
+    {
+        const QString name = GetRenderGraphTargetName(index);
+        mTargetChoice->addItem(GetRenderGraphTargetLabel(name), name);
+    }
+    header->addWidget(mTargetChoice);
     mRefresh->setObjectName(QStringLiteral("shaderTargetRefresh"));
     mRefresh->setToolTip(QStringLiteral("Compile the shader's current draft in its selected context again."));
     mRefresh->setEnabled(false);
@@ -74,6 +85,14 @@ RenderGraphShaderTargetWindow::RenderGraphShaderTargetWindow(QWidget* parentOrNu
                                      "Double-click or Return opens a line's source, also in another file."));
     layout->addWidget(mCode, 1);
     connect(mRefresh, &QPushButton::clicked, this, [this]() { static_cast<void>(Refresh()); });
+    connect(mTargetChoice, &QComboBox::currentIndexChanged, this, [this]() {
+        // Metal is C++; WGSL and SPIR-V assembly have no grammar in the editor yet.
+        mCode->SetLanguage(GetTarget() == QStringLiteral("metal") ? CodeLanguage::Cpp : CodeLanguage::PlainText);
+        if (mAssistance.isNull() == false)
+        {
+            static_cast<void>(Refresh());
+        }
+    });
     connect(mCode, &QPlainTextEdit::cursorPositionChanged, this, &RenderGraphShaderTargetWindow::followTarget);
     mCode->installEventFilter(this);
     mCode->viewport()->installEventFilter(this);
@@ -103,7 +122,7 @@ void RenderGraphShaderTargetWindow::Show(RenderGraphShaderAssistance& inoutAssis
                                 &RenderGraphShaderTargetWindow::showCode,
                                 Qt::QueuedConnection));
     mRefresh->setEnabled(true);
-    inoutAssistance.RequestTargetCode();
+    inoutAssistance.RequestTargetCode(GetTarget());
     showCode();
     Q_EMIT Shown();
 }
@@ -115,8 +134,29 @@ bool RenderGraphShaderTargetWindow::Refresh()
         showCode();
         return false;
     }
-    mAssistance->RequestTargetCode();
+    mAssistance->RequestTargetCode(GetTarget());
     return true;
+}
+
+bool RenderGraphShaderTargetWindow::SelectTarget(const QString& name)
+{
+    const int32 index = mTargetChoice->findData(name);
+    if (index < 0)
+    {
+        return false;
+    }
+    if (index == mTargetChoice->currentIndex())
+    {
+        return Refresh();
+    }
+    // The change handler compiles the followed source to the new target.
+    mTargetChoice->setCurrentIndex(index);
+    return mAssistance.isNull() == false;
+}
+
+QString RenderGraphShaderTargetWindow::GetTarget() const
+{
+    return mTargetChoice->currentData().toString();
 }
 
 void RenderGraphShaderTargetWindow::showCode()
@@ -139,14 +179,18 @@ void RenderGraphShaderTargetWindow::showCode()
     const bool isPending = mAssistance->IsTargetCodePending();
     if (code.Text.isEmpty() == true)
     {
-        mSummary->setText(isPending == true ? QStringLiteral("Compiling %1 to Metal…").arg(mAssistance->GetFile())
+        mSummary->setText(isPending == true ? QStringLiteral("Compiling %1 to %2…")
+                                                  .arg(mAssistance->GetFile(), GetRenderGraphTargetLabel(GetTarget()))
                                             : QStringLiteral("No target code for %1.").arg(mAssistance->GetFile()));
     }
     else
     {
-        mSummary->setText(QStringLiteral("%1 · context %2 · %3 entry %4 · %5%6")
-                              .arg(code.Source, code.Context, code.Stage, code.Entry, code.Target)
-                              .arg(isPending == true ? QStringLiteral(" · compiling again…") : QString()));
+        mSummary->setText(
+            QStringLiteral("%1 · context %2 · %3 entry %4 · %5%6")
+                .arg(code.Source, code.Context, code.Stage, code.Entry, GetRenderGraphTargetLabel(code.Target))
+                .arg(isPending == true
+                         ? QStringLiteral(" · compiling to %1…").arg(GetRenderGraphTargetLabel(GetTarget()))
+                         : QString()));
     }
     const QString message = mAssistance->GetTargetCodeMessage();
     if (message.isEmpty() == true)
