@@ -1,3 +1,4 @@
+#include "content_scene_fixture.h"
 #include "internal/action_strip.h"
 #include "internal/chip_strip.h"
 #include "internal/content_browser.h"
@@ -53,6 +54,7 @@
 #include <QPushButton>
 #include <QSet>
 #include <QSignalSpy>
+#include <QSize>
 #include <QSortFilterProxyModel>
 #include <QSysInfo>
 #include <QTableView>
@@ -74,6 +76,7 @@ namespace
 {
 using namespace ludus::foundation;
 using namespace ludus::editor;
+using namespace ludus::editor::content_scene_fixture;
 namespace content = ludus::content;
 namespace audio = ludus::audio;
 std::string_view View(const QByteArray& bytes)
@@ -623,95 +626,9 @@ TEST_CASE("Content keeps a selected group by identity through search sorting and
 
 namespace
 {
-/// Texel colours of the synthetic cooked textures, RGBA8.
-constexpr uint32 OPAQUE_RED = 0xff0000ffU;
-constexpr uint32 OPAQUE_BLUE = 0xffff0000U;
-constexpr uint32 CLEAR_GREEN = 0x0000ff00U;
-/// Bytes per texel in a cooked texture record.
-constexpr uint32 TEXEL_BYTES = 4;
 /// Allowed per-channel difference after filtering.
 constexpr int COLOUR_TOLERANCE = 8;
 
-/// Write a cooked texture record: width, height and byte count (little endian), then the texels.
-void WriteTexture(const QString& path, uint32 width, uint32 height, const QVector<uint32>& texels)
-{
-    QByteArray bytes;
-    for (const uint32 field : {width, height, width * height * TEXEL_BYTES})
-    {
-        const uint32 little = qToLittleEndian(field);
-        bytes.append(reinterpret_cast<const char*>(&little), sizeof(little));
-    }
-    for (const uint32 texel : texels)
-    {
-        const uint32 little = qToLittleEndian(texel);
-        bytes.append(reinterpret_cast<const char*>(&little), sizeof(little));
-    }
-    Write(path, bytes);
-}
-QJsonObject MakeRecord(const QString& kind, // NOLINT(bugprone-easily-swappable-parameters)
-                       const QString& key,
-                       const QStringList& dependencies = {})
-{
-    QJsonObject record;
-    record.insert(QStringLiteral("kind"), kind);
-    record.insert(QStringLiteral("key"), key);
-    record.insert(QStringLiteral("path"), QStringLiteral("assets/objects/%1.bin").arg(key));
-    record.insert(QStringLiteral("dependencies"), QJsonArray::fromStringList(dependencies));
-    return record;
-}
-/// A cooked scene project with two textures, two materials and one asset of each other kind. textureKey names the
-/// checker texture's artifact, so a test can "recook" it.
-void WriteSceneProject(const QString& root, // NOLINT(bugprone-easily-swappable-parameters)
-                       const QString& textureKey = QStringLiteral("checker1"))
-{
-    REQUIRE(QDir(root).mkpath(QStringLiteral("assets/objects")));
-    const auto object = [&root](const QString& key) {
-        return QDir(root).filePath(QStringLiteral("assets/objects/%1.bin").arg(key));
-    };
-    WriteTexture(object(textureKey), 2, 2, {OPAQUE_RED, OPAQUE_BLUE, OPAQUE_BLUE, OPAQUE_RED});
-    WriteTexture(object(QStringLiteral("glass1")), 1, 1, {CLEAR_GREEN});
-    Write(object(QStringLiteral("brick1")),
-          QByteArrayLiteral(R"({"texture":"texture/checker","metallic":0,"roughness":0.8,"emission":[0,0,0],)"
-                            R"("source_material":{"name":"Brick wall"}})"));
-    Write(object(QStringLiteral("gold1")), QByteArrayLiteral(R"({"metallic":1,"roughness":0.3,"emission":[0,0,0]})"));
-    for (const QString& key : {QStringLiteral("quad1"), QStringLiteral("main1"), QStringLiteral("cc01")})
-    {
-        Write(object(key), QByteArrayLiteral("opaque"));
-    }
-    QJsonObject resources;
-    resources.insert(QStringLiteral("texture/checker"), MakeRecord(QStringLiteral("texture"), textureKey));
-    resources.insert(QStringLiteral("texture/glass"), MakeRecord(QStringLiteral("texture"), QStringLiteral("glass1")));
-    resources.insert(
-        QStringLiteral("material/brick"),
-        MakeRecord(QStringLiteral("material"), QStringLiteral("brick1"), {QStringLiteral("texture/checker")}));
-    resources.insert(QStringLiteral("material/gold"), MakeRecord(QStringLiteral("material"), QStringLiteral("gold1")));
-    resources.insert(QStringLiteral("mesh/quad"), MakeRecord(QStringLiteral("mesh"), QStringLiteral("quad1")));
-    resources.insert(QStringLiteral("scene/main"),
-                     MakeRecord(QStringLiteral("scene"), QStringLiteral("main1"), {QStringLiteral("material/brick")}));
-    resources.insert(QStringLiteral("license/cc0"), MakeRecord(QStringLiteral("license"), QStringLiteral("cc01")));
-    for (QJsonObject::iterator item = resources.begin(); item != resources.end(); ++item)
-    {
-        QJsonObject record = item.value().toObject();
-        QFile file(QDir(root).filePath(record.value(QStringLiteral("path")).toString()));
-        REQUIRE(file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = file.readAll();
-        record.insert(QStringLiteral("bytes"), bytes.size());
-        record.insert(QStringLiteral("sha256"),
-                      QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()));
-        QJsonObject bindings;
-        for (const QJsonValue dependency : record.value(QStringLiteral("dependencies")).toArray())
-        {
-            const QString id = dependency.toString();
-            bindings.insert(id, resources.value(id).toObject().value(QStringLiteral("key")));
-        }
-        record.insert(QStringLiteral("dependency_keys"), bindings);
-        item.value() = record;
-    }
-    QJsonObject catalog;
-    catalog.insert(QStringLiteral("resources"), resources);
-    catalog.insert(QStringLiteral("version"), 1);
-    Write(QDir(root).filePath(QStringLiteral("assets/catalog.json")), QJsonDocument(catalog).toJson());
-}
 bool IsNear(QRgb actual, QRgb expected)
 {
     return std::abs(qRed(actual) - qRed(expected)) <= COLOUR_TOLERANCE &&

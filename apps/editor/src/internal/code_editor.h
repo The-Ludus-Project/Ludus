@@ -7,6 +7,7 @@
 #include "internal/code_multi_cursor.h"
 
 #include <QColor>
+#include <QImage>
 #include <QList>
 #include <QPlainTextEdit>
 #include <QPoint>
@@ -318,10 +319,17 @@ public:
     bool RevealAnalysisDiagnostic(foundation::int32 index);
     /// Show a server hover for `position` (plain text, escaped here) with that
     /// position's build and analysis diagnostics. Empty text shows diagnostics only.
-    void ShowHover(foundation::int32 position, const QString& text);
+    /// A non-null `preview`, such as a material thumbnail, is drawn above the text at
+    /// its device pixel ratio.
+    void ShowHover(foundation::int32 position, const QString& text, const QImage& preview = {});
     void HideHover();
     /// The text of the hover currently shown, or empty; for tests.
     [[nodiscard]] const QString& GetHoverText() const noexcept;
+    /// The preview image of the hover currently shown, or a null image; for tests.
+    [[nodiscard]] LUDUS_INLINE const QImage& GetHoverPreview() const noexcept
+    {
+        return mHoverPreview;
+    }
     /// Replace the language server's semantic tokens (code editor M4, CE10): ordered,
     /// disjoint UTF-16 ranges of this view's document, colored by their syntax role
     /// over the syntax tokens. Edits move them until the next replacement; an empty
@@ -613,6 +621,7 @@ private:
     QTimer mHoverDelay;
     foundation::int32 mHoverPosition = -1;
     QString mHoverText;
+    QImage mHoverPreview;
     QAction* mHoverAction;
     QString mDiagnosticText;
     bool mAreDiagnosticsCurrent = true;

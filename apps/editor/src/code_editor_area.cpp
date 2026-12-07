@@ -544,6 +544,7 @@ CodeEditorArea::openIn(int32 group, const QString& absolutePath, bool isPreview,
     CodeDocumentTab* tab = new CodeDocumentTab(host, absolutePath, this, shouldStageOpening);
     mTabHosts.insert(tab, host);
     mNativeCode->Attach(*tab);
+    Q_EMIT FileTabOpened(tab);
     mExternalChanges.Watch(host->GetCanonicalPath());
     // A preview open replaces the group's current preview tab.
     if (isPreview == true && mGroups.at(group).PreviewOrNull != nullptr)

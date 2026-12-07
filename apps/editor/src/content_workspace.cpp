@@ -26,6 +26,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QStyledItemDelegate>
 #include <QTableView>
 #include <QToolButton>
@@ -1029,6 +1030,40 @@ QString ContentWorkspace::SelectedId() const
 ContentThumbnailCache& ContentWorkspace::GetThumbnails() noexcept
 {
     return *mThumbnailsOrNull;
+}
+const QVector<ContentRow>& ContentWorkspace::GetRows() const noexcept
+{
+    return Model_->GetRows();
+}
+const QString& ContentWorkspace::GetAssetRoot() const noexcept
+{
+    return mAssetRoot;
+}
+bool ContentWorkspace::RevealResource(const QString& id)
+{
+    const QModelIndex source = Model_->FindId(id);
+    if (source.isValid() == false)
+    {
+        return false;
+    }
+    if (mFilterOrNull->mapFromSource(source).isValid() == false)
+    {
+        // The search or a type chip hides the row: show every row, as Find direct users does.
+        const QSignalBlocker blocker(Search_);
+        Search_->clear();
+        for (QToolButton* chip : mChips)
+        {
+            const QSignalBlocker chipBlocker(chip);
+            chip->setChecked(false);
+        }
+        applyFilter();
+    }
+    SelectedId_ = id;
+    mSelectedIds = {id};
+    RestoreSelection();
+    Table_->scrollTo(mFilterOrNull->mapFromSource(source));
+    Table_->setFocus(Qt::OtherFocusReason);
+    return true;
 }
 void ContentWorkspace::RenderActions()
 {

@@ -63,6 +63,7 @@ class EditHistoryPanel;
 struct EditHistoryState;
 class UndoFeedbackToast;
 class ContentWorkspace;
+class WorldReferenceService;
 class DocumentWell;
 class ErrorList;
 class StatusActivityBar;
@@ -370,6 +371,8 @@ private:
     DocumentWell* mDocuments;
     // Central per-file code-tab area; constructed in BuildUi, never null after.
     CodeEditorArea* mCodeArea;
+    /// Serves World JSON references to code tabs of `.world.json` files.
+    WorldReferenceService* mWorldReferences;
     QScrollArea* mAudioDocument;
     QDockWidget* mProjectExplorerDock;
     ProjectExplorer* mProjectExplorer;

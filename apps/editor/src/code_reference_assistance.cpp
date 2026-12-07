@@ -30,6 +30,12 @@ constexpr int32 MAX_REFERENCE_COMPLETIONS = 256;
 }
 } // namespace
 
+QImage CodeReferenceProvider::GetReferencePreview(const CodeReference& reference) const
+{
+    static_cast<void>(reference);
+    return {};
+}
+
 CodeReferenceAssistance::CodeReferenceAssistance(CodeEditor& inoutEditor,
                                                  CodeDocumentController& inoutDocument,
                                                  CodeReferenceProvider& inoutProvider,
@@ -242,7 +248,19 @@ void CodeReferenceAssistance::RequestHover(int32 position)
         return;
     }
     // An unknown reference shows its underline's message and repair only.
-    mEditor->ShowHover(position, mProvider.DescribeReference(*referenceOrNull));
+    mHoverPosition = position;
+    mEditor->ShowHover(position,
+                       mProvider.DescribeReference(*referenceOrNull),
+                       referenceOrNull->Problem.isEmpty() == true ? mProvider.GetReferencePreview(*referenceOrNull)
+                                                                  : QImage());
+}
+
+void CodeReferenceAssistance::RefreshHover()
+{
+    if (mEditor.isNull() == false && mHoverPosition >= 0 && mEditor->GetHoverText().isEmpty() == false)
+    {
+        RequestHover(mHoverPosition);
+    }
 }
 
 bool CodeReferenceAssistance::Activate(int32 position)

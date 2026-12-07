@@ -168,6 +168,9 @@ Q_SIGNALS:
     void ConfigureNativeCodeRequested();
     /// The active code view changed, so the owner can refresh the status bar.
     void ActiveTabChanged(CodeDocumentTab* tabOrNull);
+    /// A new tab of a project file exists, before it is shown, so the owner can attach
+    /// assistance that depends on the file's kind. The tab owns what is parented to it.
+    void FileTabOpened(CodeDocumentTab* tab);
     /// The user asked to close a dirty tab; the owner runs the Save/Don't Save
     /// prompt and calls ConfirmClose. (The prompt itself is added later in M1.)
     void DirtyCloseRequested(CodeDocumentTab* tab);

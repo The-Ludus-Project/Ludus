@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <QImage>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -51,6 +52,10 @@ public:
     [[nodiscard]] virtual QList<CodeReferenceCandidate> ListCandidates(const CodeReference& reference) const = 0;
     /// Hover text for the item `reference` names; empty when it names none.
     [[nodiscard]] virtual QString DescribeReference(const CodeReference& reference) const = 0;
+    /// An image drawn above the hover text, such as a material thumbnail; null when there is
+    /// none or it is still being made. A provider that makes it later calls
+    /// CodeReferenceAssistance::RefreshHover once it is ready. The default has none.
+    [[nodiscard]] virtual QImage GetReferencePreview(const CodeReference& reference) const;
     /// Open the item `reference` names in its editor.
     /// @return False, with the reason and its repair in outMessage, when it cannot be opened.
     [[nodiscard]] virtual bool OpenReference(const CodeReference& reference, QString& outMessage) = 0;
@@ -97,6 +102,9 @@ public:
     void RequestCompletion();
     /// Show the hover for the reference at `position`; nothing when there is none.
     void RequestHover(foundation::int32 position);
+    /// Show the hover of the last RequestHover again while it is still shown, as when its
+    /// preview image became ready.
+    void RefreshHover();
     /// Open the item the reference at `position` names.
     /// @return False, with the reason in StatusChanged, when there is none or it cannot open.
     bool Activate(foundation::int32 position);
@@ -124,5 +132,7 @@ private:
     CodeReference mCompletionReference;
     QList<CodeReferenceCandidate> mCompletions;
     foundation::int32 mCompletionRevision = -1;
+    /// Position of the last hover shown, or -1.
+    foundation::int32 mHoverPosition = -1;
 };
 } // namespace ludus::editor

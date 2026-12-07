@@ -979,6 +979,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_entity_search.h
     src/world_entity_search.cpp
     src/world_workspace.cpp
+    src/internal/world_json_references.h
+    src/world_json_references.cpp
     src/world_viewport_editing.cpp
     src/internal/controller.h
     src/internal/configuration_workspace.h
@@ -1583,6 +1585,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/document_interaction_tests.cpp
         tests/content_import_gate_tests.cpp
         tests/content_browser_tests.cpp
+        tests/world_json_references_tests.cpp
         tests/project_setup_dialog_tests.cpp
         tests/first_play_fixture_tests.cpp
         tests/play_start_timing_tests.cpp
