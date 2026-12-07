@@ -145,6 +145,22 @@ struct RenderGraphPreviewPrograms final
 /// `variant · slot color · variant Look = ShadeB · ShadeB (fragment, MainB) · shared.slang`.
 [[nodiscard]] QString DescribeRenderGraphPreviewProgram(const RenderGraphPreviewProgram& program);
 
+/// One shader program a package manifest registers, as the build and Used By read it.
+struct RenderGraphProgramEntry final
+{
+    QString Id;
+    QString Manifest; ///< The package-relative .lushader.json that registers the program.
+    QString Stage;    ///< "vertex", "fragment", "compute" or a ray stage.
+    QString Function; ///< The entry function.
+    QString Source;   ///< The package-relative source, resolved against the manifest.
+};
+
+/// The programs every `.lushader.json` draft of `document` registers, in manifest and then
+/// declaration order. The first registration of an ID wins, as in the build; a program whose
+/// source is not a shader source is skipped. outMessage names manifests that are not valid JSON.
+[[nodiscard]] QList<RenderGraphProgramEntry> ListRenderGraphPrograms(const RenderGraphDocument& document,
+                                                                     QString& outMessage);
+
 /// The one-based line that declares entry function `function` in shader text `source`: the first
 /// line where the name follows a return type and opens a parameter list, preferring a definition
 /// to a prototype ending in `;`. Line comments are ignored; a return type on the previous line is

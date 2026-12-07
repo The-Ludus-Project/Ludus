@@ -240,6 +240,11 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     mCompletionList->setObjectName(QStringLiteral("codeCompletionList"));
     mCompletionList->setAccessibleName(QStringLiteral("Code completion suggestions"));
     connect(mCompletionList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        if (mIsReferenceCompletion == true)
+        {
+            Q_EMIT ReferenceCompletionChosen(mCompletionList->row(item));
+            return;
+        }
         Q_EMIT CompletionChosen(mCompletionList->row(item));
     });
     mSignature = new QLabel(this);
@@ -275,7 +280,14 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
 
     QAction* complete = new QAction(QStringLiteral("Complete Symbol (Ctrl+Space)"), this);
     mCompleteAction = complete;
-    connect(complete, &QAction::triggered, this, [this]() { Q_EMIT AssistanceRequested(false); });
+    connect(complete, &QAction::triggered, this, [this]() {
+        if (usesReferences() == true)
+        {
+            Q_EMIT ReferenceCompletionRequested();
+            return;
+        }
+        Q_EMIT AssistanceRequested(false);
+    });
     complete->setObjectName(QStringLiteral("codeEditorComplete"));
     complete->setEnabled(false);
     addAction(complete);
@@ -289,7 +301,7 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     mHoverAction = new QAction(QStringLiteral("Show Hover"), this);
     mHoverAction->setObjectName(QStringLiteral("codeEditorHover"));
     mHoverAction->setEnabled(false);
-    connect(mHoverAction, &QAction::triggered, this, [this]() { Q_EMIT HoverRequested(textCursor().position()); });
+    connect(mHoverAction, &QAction::triggered, this, [this]() { requestHover(textCursor().position()); });
     addAction(mHoverAction);
     // Rename Symbol (CE10): F2, as in VS Code; the box sits over the symbol.
     mRenameAction = new QAction(QStringLiteral("Rename Symbol"), this);
@@ -333,7 +345,7 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     connect(&mHoverDelay, &QTimer::timeout, this, [this]() {
         if (mHoverAction->isEnabled() == true && mHoverPosition >= 0)
         {
-            Q_EMIT HoverRequested(mHoverPosition);
+            requestHover(mHoverPosition);
         }
     });
     QFont textFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
@@ -1053,7 +1065,25 @@ bool CodeEditor::RequestShaderContext(const QString& identity)
 void CodeEditor::SetAssistanceAvailability(const CodeAssistanceAvailability& availability)
 {
     mAssistanceAvailability = availability;
+    updateAssistanceActions();
+}
+
+void CodeEditor::updateAssistanceActions()
+{
+    const CodeAssistanceAvailability& availability = mAssistanceAvailability;
     const bool hasService = HasCodeLanguageService(mLanguage);
+    if (usesReferences() == true)
+    {
+        // References stand in for a server: completion and hover, nothing else.
+        mCompleteAction->setEnabled(isReadOnly() == false);
+        mCompleteAction->setToolTip({});
+        mSignatureAction->setEnabled(false);
+        mHoverAction->setEnabled(true);
+        mHoverAction->setToolTip({});
+        mRenameAction->setEnabled(false);
+        mCodeActionsAction->setEnabled(false);
+        return;
+    }
     mCompleteAction->setEnabled(hasService == true && availability.CompletionUnavailableReason.isEmpty() == true);
     mCompleteAction->setToolTip(availability.CompletionUnavailableReason);
     mSignatureAction->setEnabled(hasService == true && availability.SignatureUnavailableReason.isEmpty() == true);
@@ -2508,6 +2538,10 @@ void CodeEditor::GoToLine(int32 line, int32 column, bool shouldRemember)
 
 QTextCursor CodeEditor::getDefinitionLinkAt(const QPoint& position) const
 {
+    if (usesReferences() == true)
+    {
+        return getReferenceRangeAt(cursorForPosition(position).position());
+    }
     if (isReadOnly() == true || HasCodeLanguageService(mLanguage) == false)
     {
         return {};
@@ -2613,6 +2647,12 @@ void CodeEditor::mousePressEvent(QMouseEvent* event)
         RevealTextCursor(cursorForPosition(position));
         mIsDefinitionClick = true;
         updateDefinitionLink(position, Qt::NoModifier);
+        if (usesReferences() == true)
+        {
+            Q_EMIT ReferenceActivated(textCursor().position());
+            event->accept();
+            return;
+        }
         static_cast<void>(mNavigation->RequestDefinition());
         event->accept();
         return;
@@ -2883,6 +2923,13 @@ void CodeEditor::handleKeyPress(QKeyEvent* event)
         event->accept();
         return;
     }
+    if (usesReferences() == true && isReadOnly() == false && event->key() == Qt::Key_Space &&
+        event->modifiers() == ASSISTANCE_MODIFIER)
+    {
+        Q_EMIT ReferenceCompletionRequested();
+        event->accept();
+        return;
+    }
     if (HasCodeLanguageService(mLanguage) == true && isReadOnly() == false && event->key() == Qt::Key_Space &&
         (event->modifiers() == ASSISTANCE_MODIFIER || event->modifiers() == (ASSISTANCE_MODIFIER | Qt::ShiftModifier)))
     {
@@ -2901,7 +2948,14 @@ void CodeEditor::handleKeyPress(QKeyEvent* event)
     {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter || event->key() == Qt::Key_Tab)
         {
-            Q_EMIT CompletionChosen(mCompletionList->currentRow());
+            if (mIsReferenceCompletion == true)
+            {
+                Q_EMIT ReferenceCompletionChosen(mCompletionList->currentRow());
+            }
+            else
+            {
+                Q_EMIT CompletionChosen(mCompletionList->currentRow());
+            }
             event->accept();
             return;
         }
@@ -3155,9 +3209,67 @@ void CodeEditor::showCompletionDocumentation()
     mCompletionDocumentation->show();
 }
 
+void CodeEditor::SetReferenceAssistance(bool isEnabled)
+{
+    mHasReferenceAssistance = isEnabled;
+    if (isEnabled == false)
+    {
+        mReferenceRanges.clear();
+        mReferenceRevision = -1;
+    }
+    updateAssistanceActions();
+}
+
+void CodeEditor::SetReferenceRanges(const QList<CodeReferenceRange>& ranges)
+{
+    mReferenceRanges = ranges;
+    mReferenceRevision = document()->revision();
+}
+
+void CodeEditor::ShowReferenceCompletions(const QStringList& labels, const QStringList& details)
+{
+    ShowCompletions(labels, details);
+    mIsReferenceCompletion = true;
+}
+
+bool CodeEditor::usesReferences() const
+{
+    return mHasReferenceAssistance == true && HasCodeLanguageService(mLanguage) == false;
+}
+
+QTextCursor CodeEditor::getReferenceRangeAt(int32 position) const
+{
+    if (mReferenceRevision != document()->revision())
+    {
+        return {};
+    }
+    for (const CodeReferenceRange& range : mReferenceRanges)
+    {
+        if (range.Start <= position && position <= range.End && range.Start < range.End)
+        {
+            QTextCursor cursor(document());
+            cursor.setPosition(range.Start);
+            cursor.setPosition(range.End, QTextCursor::KeepAnchor);
+            return cursor;
+        }
+    }
+    return {};
+}
+
+void CodeEditor::requestHover(int32 position)
+{
+    if (usesReferences() == true)
+    {
+        Q_EMIT ReferenceHoverRequested(position);
+        return;
+    }
+    Q_EMIT HoverRequested(position);
+}
+
 void CodeEditor::ShowCompletions(const QStringList& labels, const QStringList& details)
 {
     HideAssistance();
+    mIsReferenceCompletion = false;
     mCompletionList->clear();
     for (int32 index = 0; index < labels.size(); ++index)
     {

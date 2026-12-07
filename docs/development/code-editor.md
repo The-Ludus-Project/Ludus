@@ -421,6 +421,45 @@ literal is changed by something else while the picker is open, the picker
 closes, nothing more is written, and the status line asks you to start again.
 Swatches and scrubbing are not offered in read-only views.
 
+### References in graph and manifest JSON
+
+A render graph (`.lurender.json`) or shader manifest (`.lushader.json`) opened
+as text from the graph workspace knows which of its strings name something
+else in the package:
+
+| File | Value | Names |
+| --- | --- | --- |
+| `.lurender.json` | a Subgraph node's `asset` | a render graph of the package |
+| `.lurender.json` | a Subgraph node's `configuration` | a configuration of that graph |
+| `.lurender.json` | `default` | a configuration of this graph |
+| `.lurender.json` | a shader slot's `program` | a program registered for the slot's stage |
+| `.lushader.json` | a program's `source` | a `.slang` or `.lusl` file, relative to the manifest |
+| `.lushader.json` | a technique's `vertex` or `fragment` | a program of that stage |
+
+- **Complete.** With the caret inside the quotes, press Ctrl+Space (Control on
+  macOS too) or run **Complete Symbol**. The list shows the values that start
+  with the text before the caret, then those that contain it, each with a line
+  describing it, such as a program's stage and entry function. Accepting one
+  replaces the whole value, adds a missing closing quote, and is one undo step.
+  If the text changed after the list opened, nothing is written and the bar
+  above the editor asks you to complete again.
+- **Check.** A value that names nothing is underlined. Its message says what is
+  missing and how to repair it: for example, a fragment slot that names a
+  vertex program, a Subgraph that runs its own graph, or a configuration the
+  Subgraph's graph lacks, with the configurations it has. The checks follow the
+  package's unsaved drafts and run again 100 ms after you stop typing and when
+  the editor regains focus, after an edit in another file.
+- **Hover.** Resting the pointer on a value describes what it names: a graph's
+  configurations and default, a configuration's node count, a program's stage,
+  entry function, source and manifest, or the programs that compile a source.
+- **Open.** Ctrl+click a value (Command+click on macOS) to open what it names:
+  a graph, a configuration at its `id`, a program at its entry function, or a
+  source. An underlined value opens nothing; the bar repeats its message.
+
+These references are written by hand and checked as you type, but the graph
+build still validates the package. World files (`*.world.json`) and Luau
+scripts do not have references yet.
+
 ### Rename and code actions
 
 **Rename Symbol** opens a box over the symbol. Enter renames it. Shift+Enter,
@@ -579,10 +618,12 @@ draft and clears history, so Undo never reaches a different script's text.
 The language services above cover shaders. These are not available yet:
 
 - Luau scripts (M5) and C/C++ (M6) language servers;
-- Ludus project symbols in completion and asset references (the rest of M7;
-  Used By, the status bar's shader context picker, Live Preview of shader
-  drafts, Target Code, color swatches and scrubbing, and the preview's Shader
-  sources are available);
+- Ludus project symbols in completion and asset references in world files
+  and scripts (the rest of M7; Used By, the status bar's shader context picker,
+  Live Preview of shader drafts, Target Code, color swatches and scrubbing, the
+  preview's Shader sources and
+  [references in graph and manifest JSON](#references-in-graph-and-manifest-json)
+  are available);
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

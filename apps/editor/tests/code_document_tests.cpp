@@ -5,10 +5,12 @@
 #include "internal/code_edit_set.h"
 #include "internal/code_editor_panel.h"
 #include "internal/code_formatter.h"
+#include "internal/code_json_strings.h"
 #include "internal/code_language_registry.h"
 #include "internal/code_literal_adjustment.h"
 #include "internal/code_literal_values.h"
 #include "internal/code_navigation.h"
+#include "internal/code_reference_assistance.h"
 #include "internal/code_snippet.h"
 #include "internal/code_structure_view.h"
 #include "internal/code_syntax_service.h"
@@ -148,6 +150,78 @@ private:
     DocumentHistory<MemoryTextState> mHistory;
 };
 
+#if !defined(Q_OS_WASM)
+/// References to three assets by any `asset` value, standing in for a package's provider.
+class AssetReferences final : public CodeReferenceProvider
+{
+public:
+    [[nodiscard]] QList<CodeReference> FindReferences(const QString& text) const override
+    {
+        QList<CodeReference> references;
+        for (const CodeJsonString& string : FindCodeJsonStrings(text))
+        {
+            if (string.Pointer.endsWith(QStringLiteral("/asset")) == false)
+            {
+                continue;
+            }
+            CodeReference reference;
+            reference.Start = string.Start;
+            reference.End = string.End;
+            reference.Value = string.Value;
+            reference.Kind = QStringLiteral("asset");
+            reference.IsTerminated = string.IsTerminated;
+            if (isKnown(string.Value) == false)
+            {
+                reference.Problem = QStringLiteral("No asset \"%1\". Choose one with Ctrl+Space.").arg(string.Value);
+            }
+            references.append(reference);
+        }
+        return references;
+    }
+    [[nodiscard]] QList<CodeReferenceCandidate> ListCandidates(const CodeReference&) const override
+    {
+        return {{QStringLiteral("alpha.asset"), QStringLiteral("Texture")},
+                {QStringLiteral("beta.asset"), QStringLiteral("Mesh")},
+                {QStringLiteral("gamma.asset"), QStringLiteral("Mesh")}};
+    }
+    [[nodiscard]] QString DescribeReference(const CodeReference& reference) const override
+    {
+        return reference.Problem.isEmpty() == true ? QStringLiteral("Asset ") + reference.Value : QString();
+    }
+    [[nodiscard]] bool OpenReference(const CodeReference& reference, QString& outMessage) override
+    {
+        if (reference.Value == QStringLiteral("gamma.asset"))
+        {
+            outMessage = QStringLiteral("gamma.asset is locked.");
+            return false;
+        }
+        Opened.append(reference.Value);
+        return true;
+    }
+    QStringList Opened;
+
+private:
+    [[nodiscard]] bool isKnown(const QString& value) const
+    {
+        for (const CodeReferenceCandidate& candidate : ListCandidates({}))
+        {
+            if (candidate.Value == value)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+/// Place the caret at `position` of `editor`.
+void PlaceCaret(CodeEditor& inoutEditor, int32 position)
+{
+    QTextCursor cursor = inoutEditor.textCursor();
+    cursor.setPosition(position);
+    inoutEditor.setTextCursor(cursor);
+}
+#endif
 } // namespace
 
 TEST_CASE("owned text history coalesces typing and routes undo without a Qt stack", "[editor][text][history]")
@@ -970,6 +1044,131 @@ TEST_CASE("Switching shader context never inserts a completion from the previous
         requestInBeta();
     }
     CHECK(host.GetState().Text == QByteArray("scene.Ve"));
+}
+
+TEST_CASE("JSON references complete, underline, describe and open without a language server",
+          "[editor][text][references]")
+{
+    MemoryCodeDocument host(R"({"asset": "be", "other": "beta.asset", "nested": {"asset": "missing.asset"}})");
+    CodeEditor editor;
+    CodeDocumentController document(editor);
+    document.Bind(&host);
+    editor.SetLanguage(CodeLanguage::Json);
+    AssetReferences provider;
+    CodeReferenceAssistance references(editor, document, provider);
+    QStringList statuses;
+    QObject::connect(&references,
+                     &CodeReferenceAssistance::StatusChanged,
+                     &editor,
+                     [&statuses](const QString& message) { statuses.append(message); });
+    editor.resize(800, 300);
+    editor.show();
+    editor.activateWindow();
+    editor.setFocus();
+    // Suggestions show only in the focused editor; nothing else here waits for an event.
+    REQUIRE(QTest::qWaitFor([&editor]() { return editor.hasFocus() == true; }));
+    const QString text = editor.toPlainText();
+    // Only `asset` values are references; both name missing assets.
+    REQUIRE(references.GetReferences().size() == 2);
+    REQUIRE(editor.GetAnalysisDiagnosticCount() == 2);
+    const CodeAnalysisDiagnostic missing = editor.GetAnalysisDiagnostic(1);
+    CHECK(missing.Start == text.indexOf(QStringLiteral("\"missing.asset\"")));
+    CHECK(missing.End == missing.Start + static_cast<int32>(QStringLiteral("\"missing.asset\"").size()));
+    CHECK(missing.Message == QStringLiteral("No asset \"missing.asset\". Choose one with Ctrl+Space."));
+
+    // Ctrl+Space inside "be" lists the values starting with it; Tab replaces the whole value.
+    PlaceCaret(editor, static_cast<int32>(text.indexOf(QStringLiteral("\"be\"")) + 3));
+    QTest::keyClick(&editor, Qt::Key_Space, ASSISTANCE_MODIFIER);
+    QListWidget* popupOrNull = editor.findChild<QListWidget*>(QStringLiteral("codeCompletionList"));
+    REQUIRE(popupOrNull != nullptr);
+    REQUIRE(popupOrNull->isVisible() == true);
+    REQUIRE(popupOrNull->count() == 1);
+    CHECK(popupOrNull->item(0)->text() == QStringLiteral("beta.asset"));
+    QTest::keyClick(&editor, Qt::Key_Tab);
+    REQUIRE(host.GetState().Text ==
+            QByteArray(R"({"asset": "beta.asset", "other": "beta.asset", "nested": {"asset": "missing.asset"}})"));
+    REQUIRE(editor.GetAnalysisDiagnosticCount() == 1);
+
+    // Hover describes a known reference; a missing one shows its marker's message.
+    const QString completed = editor.toPlainText();
+    const int32 beta = static_cast<int32>(completed.indexOf(QStringLiteral("beta.asset"))) + 2;
+    references.RequestHover(beta);
+    CHECK(editor.GetHoverText().contains(QStringLiteral("Asset beta.asset")) == true);
+    const int32 absent = static_cast<int32>(completed.indexOf(QStringLiteral("missing.asset"))) + 2;
+    references.RequestHover(absent);
+    CHECK(editor.GetHoverText().contains(QStringLiteral("No asset")) == true);
+
+    // Ctrl+click (Command+click on macOS) opens the item; a missing one reports its repair.
+    QTextCursor link(editor.document());
+    link.setPosition(beta);
+    const QPoint point = editor.cursorRect(link).center();
+    QTest::mouseMove(editor.viewport(), point);
+    QTest::mouseClick(editor.viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+    CHECK(provider.Opened == QStringList{QStringLiteral("beta.asset")});
+    CHECK(references.Activate(absent) == false);
+    CHECK(statuses.constLast().startsWith(QStringLiteral("No asset")) == true);
+    CHECK(references.Activate(0) == false);
+    CHECK(statuses.constLast().startsWith(QStringLiteral("There is no reference here")) == true);
+    // The other key's value is not a reference: no list, a reason, and no edit.
+    PlaceCaret(editor, static_cast<int32>(completed.indexOf(QStringLiteral("\"other\"")) + 12));
+    QTest::keyClick(&editor, Qt::Key_Space, ASSISTANCE_MODIFIER);
+    CHECK(popupOrNull->isVisible() == false);
+    CHECK(statuses.constLast().startsWith(QStringLiteral("Complete Symbol here lists references")) == true);
+
+    // One undo step restores the value the suggestion replaced.
+    REQUIRE(host.Undo());
+    document.Synchronize(true);
+    CHECK(host.GetState().Text ==
+          QByteArray(R"({"asset": "be", "other": "beta.asset", "nested": {"asset": "missing.asset"}})"));
+}
+
+TEST_CASE("A reference suggestion closes an open value and is refused for changed text", "[editor][text][references]")
+{
+    MemoryCodeDocument host(R"({"asset": "al)");
+    CodeEditor editor;
+    CodeDocumentController document(editor);
+    document.Bind(&host);
+    editor.SetLanguage(CodeLanguage::Json);
+    AssetReferences provider;
+    CodeReferenceAssistance references(editor, document, provider);
+    QStringList statuses;
+    QObject::connect(&references,
+                     &CodeReferenceAssistance::StatusChanged,
+                     &editor,
+                     [&statuses](const QString& message) { statuses.append(message); });
+    editor.show();
+    editor.activateWindow();
+    editor.setFocus();
+    REQUIRE(QTest::qWaitFor([&editor]() { return editor.hasFocus() == true; }));
+    editor.moveCursor(QTextCursor::End);
+    QListWidget* popupOrNull = editor.findChild<QListWidget*>(QStringLiteral("codeCompletionList"));
+    REQUIRE(popupOrNull != nullptr);
+
+    // The closing quote is still missing: accepting adds it.
+    QTest::keyClick(&editor, Qt::Key_Space, ASSISTANCE_MODIFIER);
+    REQUIRE(popupOrNull->isVisible() == true);
+    QTest::keyClick(&editor, Qt::Key_Return);
+    REQUIRE(host.GetState().Text == QByteArray(R"({"asset": "alpha.asset")"));
+    REQUIRE(host.Undo());
+    document.Synchronize(true);
+    editor.moveCursor(QTextCursor::End);
+
+    // The text changes after the list was shown: the late choice edits nothing.
+    QTest::keyClick(&editor, Qt::Key_Space, ASSISTANCE_MODIFIER);
+    REQUIRE(popupOrNull->isVisible() == true);
+    editor.insertPlainText(QStringLiteral("p"));
+    REQUIRE(host.GetState().Text == QByteArray(R"({"asset": "alp)"));
+    Q_EMIT editor.ReferenceCompletionChosen(0);
+    CHECK(host.GetState().Text == QByteArray(R"({"asset": "alp)"));
+    CHECK(statuses.constLast().startsWith(QStringLiteral("The source changed")) == true);
+
+    // A language with a server keeps its own completion; references stay out of its way.
+    QSignalSpy server(&editor, &CodeEditor::AssistanceRequested);
+    QSignalSpy reference(&editor, &CodeEditor::ReferenceCompletionRequested);
+    editor.SetLanguage(CodeLanguage::Slang);
+    QTest::keyClick(&editor, Qt::Key_Space, ASSISTANCE_MODIFIER);
+    CHECK(server.count() == 1);
+    CHECK(reference.count() == 0);
 }
 
 TEST_CASE("Slang protocol failures and crashes preserve text and allow a fresh retry", "[editor][text][assistance]")
