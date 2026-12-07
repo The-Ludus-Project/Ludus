@@ -487,20 +487,24 @@ float ComputeWaveNextEventWeight(SceneContext scene,
 /// light connection at y1. A directional light or the environment starts y0 on its disk across the direction that
 /// SampleLight drew, which next-event estimation at y1 draws from the same dimensions. Returns the spectral
 /// contribution before path throughput and optical power, with its charged, prepared optical chain.
-float3 PrepareWaveLightVertex(SceneContext scene,
-                              RayLaunch launch,
-                              SurfaceHit receiver,
-                              MaterialSample material,
-                              float3 viewWorld,
-                              float3 geometricNormalWorld,
-                              uint depth,
-                              float wavelengthNanometers,
-                              float wavelengthWorld,
-                              WavePolarization polarization,
-                              inout RayQueryContext queries,
-                              out WaveConnectionChain outChain,
-                              out bool outShouldEvaluateConnection)
+/// Keep light-vertex preparation out of the Metal kernel body to reduce peak pipeline compiler memory. Separate
+/// query input and output keep Slang from inlining this call and carry all query charges back to the caller.
+[noinline] float3 PrepareWaveLightVertex(SceneContext scene,
+                                         RayLaunch launch,
+                                         SurfaceHit receiver,
+                                         MaterialSample material,
+                                         float3 viewWorld,
+                                         float3 geometricNormalWorld,
+                                         uint depth,
+                                         float wavelengthNanometers,
+                                         float wavelengthWorld,
+                                         WavePolarization polarization,
+                                         RayQueryContext queries,
+                                         out RayQueryContext outQueries,
+                                         out WaveConnectionChain outChain,
+                                         out bool outShouldEvaluateConnection)
 {
+    outQueries = queries;
     outChain = (WaveConnectionChain)0;
     outShouldEvaluateConnection = false;
     uint dimension = WAVE_LIGHT_VERTEX_DIMENSION_FIRST + depth * WAVE_RANDOM_VERTEX_STRIDE;
@@ -510,7 +514,7 @@ float3 PrepareWaveLightVertex(SceneContext scene,
                                           dimension,
                                           dimension + WAVE_LIGHT_VERTEX_SHAPE_FIRST,
                                           LightSelectionPolicy::Uniform,
-                                          queries);
+                                          outQueries);
     if (sample.Selection.HasSample == false)
         return float3(0);
     WaveLightEndpoint endpoint = MakeWaveLightEndpoint(scene, sample.Incident);
@@ -543,7 +547,7 @@ float3 PrepareWaveLightVertex(SceneContext scene,
                                      : NormalizeOrZero(tangentWorld * (radial * cos(angle)) +
                                                        bitangentWorld * (radial * sin(angle)) + axisWorld * axial);
     SurfaceHit vertex;
-    if (TraceWaveLightRay(scene, endpoint, lightDirectionWorld, queries, vertex) != SceneQuery::Surface)
+    if (TraceWaveLightRay(scene, endpoint, lightDirectionWorld, outQueries, vertex) != SceneQuery::Surface)
         return float3(0);
     float3 connectionDeltaWorld = vertex.PositionWorld - receiver.PositionWorld;
     float connectionDistance = length(connectionDeltaWorld);
@@ -558,7 +562,7 @@ float3 PrepareWaveLightVertex(SceneContext scene,
     MaterialSample vertexMaterial = EvaluateMaterial(scene, vertex);
     if (vertexMaterial.IsValid == false)
     {
-        FailSceneQuery(queries, LUDUS_SCENE_FAILURE_SCENE_DATA);
+        FailSceneQuery(outQueries, LUDUS_SCENE_FAILURE_SCENE_DATA);
         return float3(0);
     }
     if (IsDielectricMaterial(vertexMaterial) == true)
@@ -575,7 +579,7 @@ float3 PrepareWaveLightVertex(SceneContext scene,
                                                     vertex,
                                                     launch,
                                                     dimension + WAVE_LIGHT_VERTEX_SHAPE_FIRST,
-                                                    queries);
+                                                    outQueries);
     float probability = sample.Selection.SelectionPmf * light.ConditionalProbability;
     float vertexCosine = dot(vertexMaterial.ShadingNormalWorld, light.DirectionWorld);
     if (light.HasSample == false || probability <= 0 || vertexCosine <= 0 ||
@@ -633,7 +637,7 @@ float3 PrepareWaveLightVertex(SceneContext scene,
     connection.DistanceWorld = connectionDistance;
     connection.HasFiniteEndpoint = true;
     connection.HasSample = true;
-    if (TestVisibility(scene, queries, receiver, connection) != SceneQuery::Miss)
+    if (TestVisibility(scene, outQueries, receiver, connection) != SceneQuery::Miss)
         return float3(0);
     outShouldEvaluateConnection = TryPrepareOpticalVisibility(
         scene,
@@ -643,7 +647,7 @@ float3 PrepareWaveLightVertex(SceneContext scene,
         GetDistantCoherenceWidth(scene, sample.Selection.LightIndex),
         WAVE_COHERENCE_DIMENSION_FIRST + depth * WAVE_COHERENCE_VERTEX_STRIDE + WAVE_COHERENCE_LIGHT_VERTEX,
         wavelengthWorld,
-        queries,
+        outQueries,
         outChain);
     return contribution;
 }
@@ -843,6 +847,7 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                 {
                     if (isDielectric == false)
                     {
+                        RayQueryContext lightVertexQueries;
                         contribution = PrepareWaveLightVertex(scene,
                                                               launch,
                                                               hit,
@@ -854,8 +859,10 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                                                               wavelengthWorld,
                                                               polarization,
                                                               queries,
+                                                              lightVertexQueries,
                                                               chain,
                                                               shouldEvaluateConnection);
+                        queries = lightVertexQueries;
                         shouldAccumulate = true;
                     }
                 }
