@@ -457,6 +457,24 @@ extern slang
                                       in SurfaceHit hit,
                                       in uint32 firstDimension);
 
+    /// World-space triangle reads for kernels that traverse the scene themselves.
+    struct TriangleData
+    {
+        uint32 TriangleIndex;
+        float32x3 Position0World;
+        float32x3 Position1World;
+        float32x3 Position2World;
+        float32x3 GeometricNormalWorld;
+        float32 AreaWorld;
+        float32x2 Texcoord0Uv;
+        float32x2 Texcoord1Uv;
+        float32x2 Texcoord2Uv;
+        uint32 MaterialIndex;
+        uint32 Primitive;
+        bool IsValid;
+    };
+    TriangleData GetTriangle(in SceneContext scene, in uint32 triangleIndex);
+
     /// Per-pixel primary hit records (primary_hit_record.slang) and persistent render-graph buffers.
     static const uint32 PRIMARY_HIT_RECORD_WORDS;
     static const uint32 PRIMARY_HIT_RECORD_WORD_BYTES;
