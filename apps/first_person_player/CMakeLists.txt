@@ -23,7 +23,7 @@ ludus_apply_project_defaults(ludus_player_cloud_weather)
 add_library(ludus_player_sequences STATIC player_sequence.cpp)
 target_include_directories(ludus_player_sequences PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_sequences
-    PUBLIC ludus_playable_snapshot "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
+    PUBLIC ludus_playable_snapshot "$<COMPILE_ONLY:Ludus::GameplayTraversal>" "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
     PRIVATE Ludus::SequenceContent Ludus::FoundationLogging)
 ludus_apply_project_defaults(ludus_player_sequences)
 
