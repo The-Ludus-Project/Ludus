@@ -128,7 +128,7 @@ Gap rows link the issue that tracks the missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Metal | `inline-ray-queries` | Passed | physical | Apple M5 | Metal (macOS version not recorded) | macOS | manual | `56df6601e` | 2026-11-19 | [#1385 SDK ray-storage run](https://github.com/The-Ludus-Project/Ludus/issues/1385#issuecomment-6998125249) | |
+| Metal | `inline-ray-queries` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `4bf897a00` | 2026-12-08 | [#2386 DDGI editor replay](https://github.com/The-Ludus-Project/Ludus/issues/2386#issuecomment-7506982141) | |
 | Vulkan | `inline-ray-queries` | Gap | software | llvmpipe (LLVM 20.1.2, 256 bits) | Mesa 25.2.8-0ubuntu0.24.04.5 | Ubuntu 24.04.5 LTS | hosted-ci | `e57c923b9` | 2026-12-05 | [Development and SDK](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145627062410) | [#2997](https://github.com/The-Ludus-Project/Ludus/issues/2997) |
 | Vulkan | `inline-ray-queries` | Gap | physical | None available; Intel UHD Graphics 620 has no ray queries | — | — | manual | `e57c923b9` | 2026-12-05 | [#1385 remaining steps](https://github.com/The-Ludus-Project/Ludus/issues/1385#issuecomment-7447950643) | [#2997](https://github.com/The-Ludus-Project/Ludus/issues/2997) |
 | Vulkan | `portable-raster` | Passed | physical | Intel UHD Graphics 620 (WHL GT2, 8086:3ea0) | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1, Wayland | manual | `4dee942b7` | 2026-12-02 | [#1236 R7c Sponza check](https://github.com/The-Ludus-Project/Ludus/issues/1236#issuecomment-7345559260) | |
