@@ -124,6 +124,25 @@ struct PackageCopyPaths final
 }
 } // namespace
 
+bool ProjectFiles::Read(const QString& root,
+                        const QString& path,
+                        foundation::int64 maximum,
+                        QByteArray& outBytes,
+                        QString& outError)
+{
+    QFile file(path);
+    if (ProjectFiles::IsProjectFile(root, path) == true && file.open(QIODevice::ReadOnly) == true)
+    {
+        const QByteArray bytes = file.read(maximum + 1);
+        if (bytes.size() <= maximum && file.error() == QFileDevice::NoError && file.atEnd() == true)
+        {
+            outBytes = bytes;
+            return true;
+        }
+    }
+    outError = QStringLiteral("Check that %1 is a readable project file of at most %2 bytes.").arg(path).arg(maximum);
+    return false;
+}
 bool ProjectFiles::IsProjectFile(const QString& root, const QString& path)
 {
     return IsSafePath(root, QFileInfo(path)) == true && QFileInfo(path).isFile() == true;

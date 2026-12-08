@@ -602,8 +602,25 @@ changes the viewport extraction for the selected tick. The World and its
 undo history retain the authored placement. Version-1 World bindings are
 pinned to the saved file, so save changes to a hinge's placement before
 creating a sequence for that revision. A version-2 sequence binds by the
-World and entity UUIDs. Game Play and packaged runtime playback are separate
-from this authoring workflow.
+World and entity UUIDs. Use **Interact Sequence** to play the saved clip.
+
+### Play a saved rotation on Interact
+
+In **World**, select the imported mesh named by the saved rotation binding.
+Add **Interact Sequence**, enter the project-relative `.luseq.json` path,
+and set **Reach** in metres. A version-1 clip pins the saved World bytes.
+After saving the binding on a version-1 World, update the clip's World digest
+to match that saved revision.
+[Editor rebinding for legacy clips](https://github.com/The-Ludus-Project/Ludus/issues/3062)
+tracks bringing this step into Sequencer.
+
+Choose **Play saved World** with Raster. A fresh **Interact** press in reach
+plays one enabled rotation track on the Play clock. The mesh pivots around
+its authored origin and its children follow. The clip plays once per
+session and holds the final pose. Play prepares and embeds the clip, so it
+reads no loose source asset at runtime. A stale or unsupported clip names
+the owning entity during preparation. Static collision retains its authored
+pose. Sound and screen fade use separate actions.
 
 Add a **Sequence** document tab with a time ruler, playhead, transport controls
 and rows grouped by bound object/camera. The World viewport remains the visual

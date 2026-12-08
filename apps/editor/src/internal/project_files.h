@@ -28,6 +28,9 @@ public:
 
     /// True for an existing regular file inside root, without child symlink components.
     [[nodiscard]] static bool IsProjectFile(const QString& root, const QString& path);
+    /// Read at most maximum bytes from a regular project file, with no child symlinks.
+    [[nodiscard]] static bool
+    Read(const QString& root, const QString& path, foundation::int64 maximum, QByteArray& outBytes, QString& outError);
     /// Create a new relative file. Parents must exist. Preserve destination on failure.
     [[nodiscard]] static bool
     Create(const QString& root, const QString& relative, const QByteArray& bytes, QString& outError);

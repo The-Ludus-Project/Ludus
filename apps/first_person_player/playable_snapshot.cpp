@@ -450,6 +450,84 @@ bool ReadFluidSurface(JsonValue value, usize objectIndex, PlayableSnapshot& inou
            surface.Damping <= format::MAX_PLAYABLE_FLUID_DAMPING && inoutSnapshot.FluidSurfaces.TryAdd(surface) == true;
 }
 
+bool ReadSequenceFrame(JsonValue value, math::Affine3& outFrame) noexcept
+{
+    constexpr usize AXES = 3;
+    constexpr usize AFFINE_COMPONENTS = AXES * (AXES + 1);
+    if (value.Array() == false || value.Count() != AFFINE_COMPONENTS)
+    {
+        return false;
+    }
+    math::Affine3 frame;
+    for (usize axis = 0; axis < AXES; ++axis)
+    {
+        const usize start = axis * AXES;
+        if (ReadScalar(value.At(start), frame.Columns[axis].X) == false ||
+            ReadScalar(value.At(start + 1), frame.Columns[axis].Y) == false ||
+            ReadScalar(value.At(start + 2), frame.Columns[axis].Z) == false)
+        {
+            return false;
+        }
+    }
+    const usize translation = AXES * AXES;
+    math::Affine3 inverse;
+    if (ReadScalar(value.At(translation), frame.Translation.X) == false ||
+        ReadScalar(value.At(translation + 1), frame.Translation.Y) == false ||
+        ReadScalar(value.At(translation + 2), frame.Translation.Z) == false ||
+        math::TryInverse(frame, inverse) != math::MathStatus::Success)
+    {
+        return false;
+    }
+    outFrame = frame;
+    return true;
+}
+
+bool ReadSequenceBinding(JsonValue value,
+                         JsonValue sceneObjects,
+                         std::string_view entity,
+                         SortedMap<usize, bool>& inoutAnimatedObjects,
+                         PlayerSequenceBinding& outBinding) noexcept
+{
+    PlayerSequenceBinding binding;
+    binding.Entity = entity;
+    uint64 target = 0;
+    const JsonValue objects = value.Get("objects");
+    std::string_view owner;
+    if (value.Fields({"clip", "target", "reach", "objects", "pivotToWorld", "worldToRest"}) == false ||
+        value.Get("target").Integer(target) == false || target >= sceneObjects.Count() ||
+        sceneObjects.At(static_cast<usize>(target)).Get("entity").String(owner) == false || owner != entity ||
+        ReadScalar(value.Get("reach"), binding.ReachMetres) == false ||
+        binding.ReachMetres < format::MIN_PLAYABLE_INTERACT_REACH_METRES ||
+        binding.ReachMetres > format::MAX_PLAYABLE_INTERACT_REACH_METRES ||
+        ReadSequenceFrame(value.Get("pivotToWorld"), binding.PivotToWorld) == false ||
+        ReadSequenceFrame(value.Get("worldToRest"), binding.WorldToRest) == false ||
+        ReadHashedBytes(value.Get("clip"), format::MAX_PLAYABLE_MANIFEST_BYTES / 2, binding.Clip) == false ||
+        binding.Clip.IsEmpty() == true || objects.Array() == false || objects.Count() > sceneObjects.Count() ||
+        binding.Objects.TryEnsureCapacity(objects.Count()) == false)
+    {
+        return false;
+    }
+    bool hasTarget = false;
+    for (usize index = 0; index < objects.Count(); ++index)
+    {
+        uint64 object = 0;
+        if (objects.At(index).Integer(object) == false || object >= sceneObjects.Count() ||
+            sceneObjects.At(static_cast<usize>(object)).Get(format::PLAYABLE_FLUID_SURFACE).Valid() == true ||
+            inoutAnimatedObjects.TryAddInPlace(static_cast<usize>(object), true).Inserted == false ||
+            binding.Objects.TryAdd(static_cast<usize>(object)) == false)
+        {
+            return false;
+        }
+        hasTarget = hasTarget == true || object == target;
+    }
+    if (hasTarget == false)
+    {
+        return false;
+    }
+    outBinding = Move(binding);
+    return true;
+}
+
 bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapshot) noexcept
 {
     const bool hasFlickerFormat = version >= format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
@@ -461,6 +539,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
         return false;
     }
     SortedMap<std::string_view, bool> entitiesById;
+    SortedMap<usize, bool> animatedObjects;
     for (usize i = 0; i < entities.Count(); ++i)
     {
         const JsonValue entity = entities.At(i);
@@ -479,6 +558,16 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             PlayerBehaviorBinding binding;
             if (ReadBehaviorBinding(behavior, key, binding) == false ||
                 inoutSnapshot.Behaviors.TryAdd(binding) == false)
+            {
+                return false;
+            }
+        }
+        const JsonValue sequence = entity.Get(format::PLAYABLE_INTERACT_SEQUENCE);
+        if (sequence.Valid() == true)
+        {
+            PlayerSequenceBinding binding;
+            if (ReadSequenceBinding(sequence, objects, key, animatedObjects, binding) == false ||
+                inoutSnapshot.Sequences.TryAdd(Move(binding)) == false)
             {
                 return false;
             }
@@ -531,7 +620,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             return false;
         }
     }
-    return inoutSnapshot.Spawns.GetSize() != 0;
+    return inoutSnapshot.Spawns.IsEmpty() == false;
 }
 } // namespace
 void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,

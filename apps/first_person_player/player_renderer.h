@@ -14,7 +14,8 @@ public:
     [[nodiscard]] graphics::rhi::RasterStatus Update(const PlayerScene& scene,
                                                      const graphics::renderer::ViewDescription& view,
                                                      foundation::uint64 geometryRevision,
-                                                     bool hasChangedLights = false) noexcept;
+                                                     bool hasChangedLights = false,
+                                                     bool hasChangedInstances = false) noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus Present(graphics::rhi::SurfaceHandle surface) noexcept;
 
     [[nodiscard]] bool
@@ -31,6 +32,7 @@ private:
     foundation::uint32 mColorResource = 0;
     foundation::uint64 mViewRevision = 0;
     foundation::uint64 mLightRevision = 1;
+    foundation::uint64 mInstanceRevision = 1;
     foundation::uint32 mWidth = 0;
     foundation::uint32 mHeight = 0;
     bool mShouldPreparePresentation = false;

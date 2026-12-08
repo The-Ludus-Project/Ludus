@@ -26,6 +26,8 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION = 5;
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION = 6;
 /// Adds an optional shallow-water surface setting on a bound render object.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLUID_SURFACE_VERSION = 7;
+/// Built-in World component that starts a saved rotation clip on a reachable fresh Interact press.
+inline constexpr std::string_view PLAYABLE_INTERACT_SEQUENCE = "interactSequence";
 /// Built-in World component that drives a flat rectangular renderable during Raster Play.
 inline constexpr std::string_view PLAYABLE_FLUID_SURFACE = "fluidSurface";
 /// Maximum number of simultaneously simulated fluid surfaces in a Raster Play World.

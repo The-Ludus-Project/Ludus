@@ -20,8 +20,24 @@ target_link_libraries(ludus_player_cloud_weather
     PUBLIC Ludus::GameplayWeather Ludus::FoundationMath "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
 ludus_apply_project_defaults(ludus_player_cloud_weather)
 
+add_library(ludus_player_sequences STATIC player_sequence.cpp)
+target_include_directories(ludus_player_sequences PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_sequences
+    PUBLIC ludus_playable_snapshot "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
+    PRIVATE Ludus::SequenceContent Ludus::FoundationLogging)
+ludus_apply_project_defaults(ludus_player_sequences)
+
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+
+    add_executable(ludus_player_sequence_tests tests/player_sequence_tests.cpp)
+    target_link_libraries(ludus_player_sequence_tests PRIVATE ludus_player_sequences Ludus::SequenceContent
+        Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_player_sequence_tests)
+    ludus_enable_test_exceptions(ludus_player_sequence_tests)
+    add_test(NAME ludus_player_sequence_tests COMMAND ludus_player_sequence_tests)
+    set_tests_properties(ludus_player_sequence_tests PROPERTIES LABELS "unit;world;sequence" TIMEOUT 30)
+
     add_executable(ludus_player_fluid_surface_tests tests/player_fluid_surface_tests.cpp)
     target_link_libraries(ludus_player_fluid_surface_tests PRIVATE ludus_player_fluid_surface ludus_playable_snapshot
         Catch2::Catch2WithMain)
@@ -70,7 +86,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_route.h player_world.h
         route_hitch.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
-        ludus_player_cloud_weather ludus_player_fluid_surface
+        ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
