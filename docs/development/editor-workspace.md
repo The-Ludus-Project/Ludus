@@ -1709,7 +1709,9 @@ must verify that separately. Asset kinds prevent choosing a sound for a mesh fie
 The world root has `schema` (the schema's stable ID) and `entities`. An entity has
 `id`, `name` and `components`, an object keyed by component ID; each value is an
 object keyed by property ID. Every attached component supplies every declared
-property. Required components are present on every entity. Deleting an entity
+property. Required components are present on every entity. An imported mesh may
+also carry `"visible": false` ([Hide and show entities](#hide-and-show-entities)).
+Deleting an entity
 referenced by another entity is rejected with the referring property; clear or
 reassign that reference first. Duplicate creates a new stable ID, remaps its
 self-references, and preserves references to other entities. New entity IDs are
@@ -2060,6 +2062,40 @@ not a measurement of an entire project's frame time.
 Alt/Option-drag orbit, middle-drag pan, right-drag navigation and Play input keep
 their existing behavior. Q/W/E/R choose tools only while the editor camera is not
 flying; the fly movement keys keep working while the right button is held.
+
+### Hide and show entities
+
+Click the eye at the right of an entity row to hide that mesh, and click it again
+to show it. The click changes only that row; it does not select the row or frame
+the entity. To hide or show several entities, select them and choose **Hide** or
+**Show** from the entity list or viewport context menu. **Show** appears when any
+selected entity is hidden, so one command brings back everything it hid. An
+imported mesh also has a **Visible** checkbox at the top of its Renderable section
+in Properties. Every change is one undo step ("Hide Entities" or "Show Entities")
+and is saved with the World.
+
+Visibility is authored content, not an editor view setting. A hidden mesh is left
+out of the cooked level, so it is not drawn in the viewport, in Explore as Player,
+in Play or in an exported scene. Rows of hidden entities keep their place in the
+list with quieter text and a crossed-out eye.
+
+- **Children.** Hiding an imported mesh also hides every mesh parented to it. Their
+  own settings are kept, so showing the parent shows them again. A row hidden by its
+  parent shows a crossed-out eye whose tooltip names that parent; clicking it names
+  the parent in the status line instead of changing anything.
+- **Collision.** A hidden mesh does not collide. Its Static Collider stays attached
+  and works again when the mesh is shown.
+- **Fixture lights.** A point or spot light attached to a hidden fixture mesh is
+  hidden with it, because the light is placed in the fixture's frame.
+- **What can be hidden.** Imported meshes and entities with a Renderable mesh. Switch
+  lights with the [Lights list](#switching-lights); a light, player, terrain or
+  empty entity has no eye.
+
+An imported mesh stores its visibility as `"visible": false` on its entity record,
+beside `id`, `name`, `components` and `scene`; a visible mesh has no member, so a
+World that hides nothing keeps its earlier bytes. A Renderable entity stores it in
+the Renderable component's own `visible` property, the one a project's preview
+binding maps (see [Project-owned preview bindings and assets](#project-owned-preview-bindings-and-assets)).
 
 ### World viewport navigation
 

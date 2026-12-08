@@ -951,6 +951,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_parent_conflict.cpp
     src/world_document.cpp
     src/internal/world_renderable.h src/world_renderable.cpp
+    src/internal/world_visibility.h src/world_visibility.cpp
     src/world_properties.cpp
     src/world_property_editor.cpp
     src/internal/world_coverage.h
@@ -1540,6 +1541,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/render_authoring_tests.cpp
         tests/world_lighting_switch_tests.cpp
         tests/world_light_switch_tests.cpp
+        tests/world_visibility_tests.cpp
         tests/world_climate_tests.cpp
         tests/world_environment_tests.cpp
         tests/world_properties_layout_tests.cpp
