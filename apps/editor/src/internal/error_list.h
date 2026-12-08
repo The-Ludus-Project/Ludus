@@ -120,7 +120,10 @@ inline constexpr foundation::int32 MAX_BUILD_DIAGNOSTICS = 1000;
 [[nodiscard]] QList<ErrorListEntry> MakeRenderGraphFeatureWarningEntries(const QString& warning, const QString& file);
 /// Compiler (`file:line[:column]: error|warning|note: text`) and CMake
 /// (`CMake Error|Warning at file:line`) diagnostics in build output, at most
-/// MAX_BUILD_DIAGNOSTICS. SourceIndex is the zero-based output line.
+/// MAX_BUILD_DIAGNOSTICS. A CMake description joins every indented line of the
+/// message that follows its header, across paragraphs. Repeats of the same
+/// severity, file, location and description are one entry whose Count says how
+/// often it appeared; SourceIndex is the zero-based output line of the first.
 [[nodiscard]] QList<ErrorListEntry> ParseBuildErrorEntries(const QString& output);
 
 /// Error List tool window with Visual Studio-style severity filters. UI-thread only.
