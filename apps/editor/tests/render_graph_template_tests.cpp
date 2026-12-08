@@ -2113,7 +2113,7 @@ TEST_CASE("Steinberg PLT template is created from the editor picker with wave, g
     CHECK(root.count("\"Accumulate\"") == 3);
     CHECK(root.count("\"ToneMap\"") == 2);
     CHECK(root.count("\"Export\"") == 3);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/grating.slang")).contains("EvaluateBesselJ") == true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/grating.luslh")).contains("EvaluateBesselJ") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("PLT_GRATING_PERIOD_NANOMETERS") == true);
     RequireValidation(workspace);
 }
@@ -2138,11 +2138,11 @@ TEST_CASE("Steinberg PLT configuration imports its passes, shader closure and se
         CHECK(library.contains(program) == true);
     }
     // shade.slang's include closure arrives with it.
-    for (const QString& source : {QStringLiteral("steinberg_plt/main_shaders/primary.slang"),
-                                  QStringLiteral("steinberg_plt/main_shaders/shade.slang"),
-                                  QStringLiteral("steinberg_plt/main_shaders/hit_record.slang"),
-                                  QStringLiteral("steinberg_plt/main_shaders/grating.slang"),
-                                  QStringLiteral("steinberg_plt/main_shaders/natural_light.slang")})
+    for (const QString& source : {QStringLiteral("steinberg_plt/main_shaders/primary.lusl"),
+                                  QStringLiteral("steinberg_plt/main_shaders/shade.lusl"),
+                                  QStringLiteral("steinberg_plt/main_shaders/hit_record.luslh"),
+                                  QStringLiteral("steinberg_plt/main_shaders/grating.luslh"),
+                                  QStringLiteral("steinberg_plt/main_shaders/natural_light.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -2189,7 +2189,7 @@ TEST_CASE("Steinberg physical-optics template is created from the editor picker 
     CHECK(root.count("\"Accumulate\"") == 3);
     CHECK(root.count("\"ToneMap\"") == 2);
     CHECK(root.count("\"Export\"") == 3);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/wave_optics.slang")).contains("ScatterBeam") == true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/wave_optics.luslh")).contains("ScatterBeam") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("PO_RADIATOR_AREA_SQUARE_MILLIMETERS") == true);
     RequireValidation(workspace);
 }
@@ -2291,10 +2291,10 @@ TEST_CASE("Steinberg physical-optics configuration imports its passes, shader cl
         CHECK(library.contains(program) == true);
     }
     // shade.slang's include closure arrives with it.
-    for (const QString& source : {QStringLiteral("steinberg_physical_optics/main_shaders/primary.slang"),
-                                  QStringLiteral("steinberg_physical_optics/main_shaders/shade.slang"),
-                                  QStringLiteral("steinberg_physical_optics/main_shaders/hit_record.slang"),
-                                  QStringLiteral("steinberg_physical_optics/main_shaders/wave_optics.slang")})
+    for (const QString& source : {QStringLiteral("steinberg_physical_optics/main_shaders/primary.lusl"),
+                                  QStringLiteral("steinberg_physical_optics/main_shaders/shade.lusl"),
+                                  QStringLiteral("steinberg_physical_optics/main_shaders/hit_record.luslh"),
+                                  QStringLiteral("steinberg_physical_optics/main_shaders/wave_optics.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -2334,9 +2334,9 @@ TEST_CASE("MH template picker and canvas import expose all estimators with Prope
         CreateGraphFromPicker(workspace, QStringLiteral("rao-blackwell-mh"));
         RenderGraphDocument& document = workspace.GetDocument();
         CHECK(document.GetDraft(ROOT_GRAPH).count("\"Accumulate\"") == 7);
-        CHECK(document.GetDraft(QStringLiteral("main_shaders/chain.slang")).contains("TryAdvanceMetropolisTour") ==
+        CHECK(document.GetDraft(QStringLiteral("main_shaders/chain.lusl")).contains("TryAdvanceMetropolisTour") ==
               true);
-        CHECK(document.GetDraft(QStringLiteral("main_shaders/path.slang")).contains("EvaluateMetropolisPath") == true);
+        CHECK(document.GetDraft(QStringLiteral("main_shaders/path.luslh")).contains("EvaluateMetropolisPath") == true);
         QComboBox* configurationsOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphConfiguration"));
         REQUIRE(configurationsOrNull != nullptr);
         const int32 restoreConfiguration = configurationsOrNull->findText(QStringLiteral("JumpRestore"));
@@ -2410,7 +2410,7 @@ TEST_CASE("MH template picker and canvas import expose all estimators with Prope
                                     "RaoBlackwellMhStandard",
                                     "RaoBlackwellMhWasteRecycling"})
             CHECK(library.contains(program) == true);
-        CHECK(document.GetDraft(QStringLiteral("rao_blackwell_mh/main_shaders/path.slang")).isEmpty() == false);
+        CHECK(document.GetDraft(QStringLiteral("rao_blackwell_mh/main_shaders/path.luslh")).isEmpty() == false);
         CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("MH_BURN_IN") == true);
         const QJsonObject interface =
             FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST)).value(QStringLiteral("scene_interface")).toObject();
@@ -2967,7 +2967,7 @@ TEST_CASE("Rough pair slicing is available as a graph and an importable cached c
     const QByteArray root = document.GetDraft(ROOT_GRAPH);
     CHECK(root.contains("CachedNeighbors") == true);
     CHECK(root.contains("FreshSlice") == true);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/rough_pair_transport.slang")).isEmpty() == false);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/rough_pair_transport.luslh")).isEmpty() == false);
     RequireValidation(workspace);
     RenderGraphQuickAdd* paletteOrNull =
         workspace.findChild<RenderGraphQuickAdd*>(QStringLiteral("renderGraphQuickAdd"));
@@ -2999,7 +2999,7 @@ TEST_CASE("Rough pair slicing is available as a graph and an importable cached c
     const QByteArray library = document.GetDraft(libraryPath);
     CHECK(library.contains("RoughPairSliceStoreRoughPairSources") == true);
     CHECK(library.contains("RoughPairSliceShadeRoughPairCached") == true);
-    CHECK(document.GetDraft(QStringLiteral("rough_pair_slice/main_shaders/rough_pair_transport.slang")).isEmpty() ==
+    CHECK(document.GetDraft(QStringLiteral("rough_pair_slice/main_shaders/rough_pair_transport.luslh")).isEmpty() ==
           false);
     workspace.Undo();
     CHECK(document.GetDraft(ROOT_GRAPH) == root);

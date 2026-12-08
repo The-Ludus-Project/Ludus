@@ -61,7 +61,15 @@
       "issue": 1737
     },
     {
+      "path": "modules/graphics/renderer/render_graphs/rao_blackwell_mh",
+      "issue": 1737
+    },
+    {
       "path": "modules/graphics/renderer/render_graphs/ris_projected_solid_angle",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/rough_pair_slice",
       "issue": 1737
     },
     {
@@ -74,6 +82,14 @@
     },
     {
       "path": "modules/graphics/renderer/render_graphs/slice_sampling_luminaire",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/steinberg_physical_optics",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/steinberg_plt",
       "issue": 1737
     },
     {
@@ -90,6 +106,10 @@
     },
     {
       "path": "modules/graphics/renderer/render_graphs/visibility_secondary_rays",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/wave_tracing",
       "issue": 1737
     },
     {

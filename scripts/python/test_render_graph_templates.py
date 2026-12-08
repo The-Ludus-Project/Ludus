@@ -1008,22 +1008,22 @@ class SteinbergPltTemplateTests(unittest.TestCase):
         # The sun's angular radius, which reproduces the paper's coherence radius of sunlight.
         self.assertEqual(settings['PLT_DIRECTIONAL_SOURCE_ANGULAR_RADIUS']['value'], 0.004653)
         self.assertGreater(settings['PLT_POINT_SOURCE_RADIUS_MILLIMETERS']['minimum'], 0)
-        for source in ('shade.slang', 'grating.slang', 'natural_light.slang'):
+        for source in ('shade.lusl', 'grating.luslh', 'natural_light.luslh'):
             text = shaders.joinpath(source).read_text()
             for name in ('Shlomi Steinberg', 'Ling-Qi Yan', '10.1145/3450626.3459791'):
                 self.assertIn(name, text)
         # The spectral camera is the renderer's shared owner, not a template copy.
         self.assertFalse(shaders.joinpath('spectrum.slang').exists())
-        self.assertIn('spectral_sensor.slang', shaders.joinpath('grating.slang').read_text())
+        self.assertIn('spectral_sensor.slang', shaders.joinpath('grating.luslh').read_text())
         sensor = Path(__file__).resolve().parents[2] / 'modules/graphics/renderer/shaders/spectral_sensor.slang'
         self.assertIn('Wyman', sensor.read_text())
-        header = shaders.joinpath('hit_record.slang').read_text()
-        constant = lambda name: int(re.search(rf'static const uint {name} = (\d+);', header).group(1))
+        header = shaders.joinpath('hit_record.luslh').read_text()
+        constant = lambda name: int(re.search(rf'static const uint32 {name} = (\d+);', header).group(1))
         self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertEqual(constant('SHADE_RANDOM_DIMENSION_COUNT'), 7)
         self.assertIn('SHADE_FACET_QUADRATURE_DIMENSION = SHADE_TRACED_DIRECTION_DIMENSION + 1;', header)
         for kernel in ('primary', 'shade'):
-            source = shaders.joinpath(f'{kernel}.slang').read_text()
+            source = (shaders / f'{kernel}.luslh' if (shaders / f'{kernel}.luslh').is_file() else shaders / f'{kernel}.lusl').read_text()
             self.assertNotIn('SampleUniformFloat01(queries', source)
             self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
@@ -1044,7 +1044,7 @@ class SteinbergPltTemplateTests(unittest.TestCase):
         with patch.object(render_graph_templates, '__file__', str(module)):
             files = render_graph_templates.template_files('steinberg-plt', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
-        self.assertIn('EvaluateBesselJ', files['main_shaders/grating.slang'])
+        self.assertIn('EvaluateBesselJ', files['main_shaders/grating.luslh'])
         arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Plt', '--template', 'steinberg-plt',
                                                '--output', 'offscreen', '--renderer-static', '--profiles', 'metal'])
         self.assertEqual(arguments.template, 'steinberg-plt')
@@ -1108,15 +1108,15 @@ class SteinbergPhysicalOpticsTemplateTests(unittest.TestCase):
         self.assertEqual(settings['PO_GRATING_ORDER_MAXIMUM']['value'], 3)
         self.assertEqual(settings['PO_PATH_VERTICES']['maximum'], 3)
         self.assertIs(settings['PO_CAMERA_POLARIZER']['value'], False)
-        for source in ('shade.slang', 'wave_optics.slang'):
+        for source in ('shade.lusl', 'wave_optics.luslh'):
             text = shaders.joinpath(source).read_text()
             for name in ('Shlomi Steinberg', 'Pradeep Sen', 'Ling-Qi Yan', '10.1145/3528223.3530119'):
                 self.assertIn(name, text)
-        header = shaders.joinpath('hit_record.slang').read_text()
+        header = shaders.joinpath('hit_record.luslh').read_text()
         self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertIn('SHADE_VERTEX_DIMENSION_COUNT = SHADE_VERTEX_WINDOW_DIMENSION + 1;', header)
         for kernel in ('primary', 'shade'):
-            source = shaders.joinpath(f'{kernel}.slang').read_text()
+            source = (shaders / f'{kernel}.luslh' if (shaders / f'{kernel}.luslh').is_file() else shaders / f'{kernel}.lusl').read_text()
             self.assertNotIn('SampleUniformFloat01(queries', source)
             self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
@@ -1140,7 +1140,7 @@ class SteinbergPhysicalOpticsTemplateTests(unittest.TestCase):
         with patch.object(render_graph_templates, '__file__', str(module)):
             files = render_graph_templates.template_files('steinberg-physical-optics', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
-        self.assertIn('ScatterBeam', files['main_shaders/wave_optics.slang'])
+        self.assertIn('ScatterBeam', files['main_shaders/wave_optics.luslh'])
         arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Optics', '--template',
                                                'steinberg-physical-optics', '--output', 'offscreen',
                                                '--renderer-static', '--profiles', 'metal'])
@@ -1953,7 +1953,7 @@ class RoughPairSliceTemplateTests(unittest.TestCase):
                     buffers = [resource for resource in plan['resources'].values() if resource['type'] == 'Buffer']
                     self.assertEqual([resource['bytes_per_pixel'] for resource in buffers],
                                      [32] if configuration == 'Default' else [])
-            self.assertTrue((root.parent / 'main_shaders/rough_pair_transport.slang').is_file())
+            self.assertTrue((root.parent / 'main_shaders/rough_pair_transport.luslh').is_file())
             manifest = json.loads(root.with_name('main.lushader.json').read_text())
             build.validate_manifest(manifest)
 
@@ -2370,8 +2370,8 @@ class RaoBlackwellMhTemplateTests(unittest.TestCase):
             restore = graph.compile_graph(root, configuration='JumpRestore')
             self.assertEqual(len([operation for operation in restore['passes'] if operation['kind'] == 'RayTracing']), 3)
             self.assertEqual(len([operation for operation in restore['passes'] if operation['kind'] == 'Accumulate']), 3)
-            source = root.parent.joinpath('main_shaders/chain.slang').read_text()
-            self.assertIn('TryAdvanceMetropolisTour(acceptance, tour)', source)
+            source = root.parent.joinpath('main_shaders/chain.lusl').read_text()
+            self.assertIn('TryAdvanceMetropolisTour(acceptance, inout tour)', source)
             self.assertIn('ResolveGraphRadiance(result)', source)
             self.assertIn('identity.w == launch.SampleIndex', source)
             self.assertIn('launch.SampleIndex != 0', source)
@@ -2394,8 +2394,8 @@ class RaoBlackwellMhTemplateTests(unittest.TestCase):
             shutil.copytree(source, installed / 'templates/rao_blackwell_mh')
             with patch.object(render_graph_templates, '__file__', str(module)):
                 files = render_graph_templates.template_files('rao-blackwell-mh', ('spirv',), graph)
-            self.assertIn('main_shaders/chain.slang', files)
-            self.assertIn('main_shaders/path.slang', files)
+            self.assertIn('main_shaders/chain.lusl', files)
+            self.assertIn('main_shaders/path.luslh', files)
             self.assertIn('main.lushader.json', files)
 
 

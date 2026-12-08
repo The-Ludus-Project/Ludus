@@ -636,10 +636,10 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME metropolis_parity SOFTWARE_RAY_QUERIES
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/metropolis_parity.slang" COMPUTE MetropolisParityMain
         INCLUDES "${renderer_shader_directory}" ${renderer_shader_includes}
-                 "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/rao_blackwell_mh/main_shaders"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/rao_blackwell_mh_slang_oracle/main_shaders"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/metropolis_parity_layout.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/rao_blackwell_mh/main_shaders/chain.slang"
-                "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/rao_blackwell_mh/main_shaders/path.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/rao_blackwell_mh_slang_oracle/main_shaders/chain.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/rao_blackwell_mh_slang_oracle/main_shaders/path.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/metropolis.slang")
     # Test-only kernel running the slice-sampling-luminaire template's proposals at fixed receivers.
     set(slice_sampling_luminaire_shaders
@@ -667,7 +667,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders/wave.slang"
                 "${renderer_shader_directory}/wave_connection.slang")
     # Test-only kernel running the steinberg-physical-optics template's scattering core against its CPU oracle.
-    set(steinberg_physical_optics_shaders "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/steinberg_physical_optics/main_shaders")
+    set(steinberg_physical_optics_shaders
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/steinberg_physical_optics_slang_oracle/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME steinberg_physical_optics_parity
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/steinberg_physical_optics_parity.slang" COMPUTE PhysicalOpticsParityMain
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders" "${steinberg_physical_optics_shaders}"
@@ -1755,7 +1756,8 @@ if(TARGET ludus_renderer_render_tests)
     # Slang differential oracles of migrated LUSL render-graph templates (L5d wave 3).
     foreach(oracle_template IN ITEMS light_transformer visibility_secondary_rays hybrid_shadows hybrid_reflections
             hybrid_indirect_diffuse tiled_vbuffer_nee veach_guibas_mis line_sampling salesin_jarosz_lines
-            polygonal_light_sampling slice_sampling_luminaire one_more_vertex_nee ris_projected_solid_angle)
+            polygonal_light_sampling slice_sampling_luminaire one_more_vertex_nee ris_projected_solid_angle
+            rao_blackwell_mh rough_pair_slice wave_tracing steinberg_plt steinberg_physical_optics)
         set(oracle_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${oracle_template}_slang_oracle")
         ludus_stage_render_graph_fixture(
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/${oracle_template}_slang_oracle"

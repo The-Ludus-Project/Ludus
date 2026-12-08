@@ -1,0 +1,339 @@
+#pragma once
+#include "scene_shader.luslh"
+// Thanks to Shlomi Steinberg, "Slice Sampling: Importance sampling with an
+// auxiliary map" (University of Waterloo draft), Sections 4 and 7. This
+// bounded fixture uses a reciprocal slope lobe with a monotone coupled map.
+// Thanks to Eric Veach, Robust Monte Carlo Methods for Light Transport
+// Simulation, Chapters 9–10, https://graphics.stanford.edu/papers/veach_thesis/,
+// for the three fixed-endpoint connection strategies and balance MIS.
+static const float32x2 ROUGH_PAIR_LIGHT_WORLD = float32x2(0.26, -0.18);
+static const float32 ROUGH_PAIR_WIDTH = 0.17;
+static const float32 ROUGH_PAIR_CURVATURE = 0.85;
+static const float32 ROUGH_PAIR_HALF_EXTENT = 0.68;
+static const uint32 SOLVER_ITERATIONS = 16;
+static const float32 SLOPE_TOLERANCE = 0.000004;
+static const float32 ROUGH_PAIR_SUPPORT_BOUNDARY_GUARD = 8 * SLOPE_TOLERANCE;
+
+// Midpoints of 23-bit bins are exactly representable in FP32 and avoid
+// both singular endpoints of the Gaussian and cosine-slope transforms.
+static const uint32 OPEN_RANDOM_DISCARDED_BITS = 9;
+static const float32 OPEN_RANDOM_BIN_WIDTH = 1.0 / 8388608;
+
+float32 ComputeRoughPairOpenUniform(in uint32 word)
+{
+    return (float32(word >> OPEN_RANDOM_DISCARDED_BITS) + 0.5) * OPEN_RANDOM_BIN_WIDTH;
+}
+
+struct PairResult
+{
+    float32x2 FirstPositionWorld;
+    float32x2 SecondPositionWorld;
+    float32 Density;
+    float32 Radiance;
+    float32 HasFailed;
+    float32 ShiftJacobian;
+};
+
+struct CachedPairSample
+{
+    PairResult Fresh;
+    PairResult Shifted;
+    float32 FreshWeight;
+    float32 Radiance;
+    float32 HasFailed;
+};
+
+float32x2 WarpSlope(in float32x2 slope)
+{
+    return slope * (1 + ROUGH_PAIR_CURVATURE * abs(slope));
+}
+
+float32x2 ComputeWarpDerivative(in float32x2 slope)
+{
+    return 1 + 2 * ROUGH_PAIR_CURVATURE * abs(slope);
+}
+
+float32x2 UnwarpSlope(in float32x2 value)
+{
+    return 2 * value / (1 + sqrt(1 + 4 * ROUGH_PAIR_CURVATURE * abs(value)));
+}
+
+float32 ComputeGaussian(in float32x2 value)
+{
+    float32 variance = ROUGH_PAIR_WIDTH * ROUGH_PAIR_WIDTH;
+    return exp(-dot(value, value) / (2 * variance)) / (2 * PI * variance);
+}
+
+float32 ComputeProjectedDensity(in float32x2 slope)
+{
+    float32 denominator = 1 + dot(slope, slope);
+    return 1 / (PI * denominator * denominator);
+}
+
+float32x2 ComputePolarVector(in float32 radius, in float32 azimuth)
+{
+    float32 angle = 2 * PI * azimuth;
+    return radius * float32x2(cos(angle), sin(angle));
+}
+
+float32x2 DrawGaussian(in float32x2 uniformSample)
+{
+    return ROUGH_PAIR_WIDTH * ComputePolarVector(sqrt(-2.0 * log(uniformSample.x)), uniformSample.y);
+}
+
+float32x2 DrawCosineSlope(in float32x2 uniformSample)
+{
+    return ComputePolarVector(sqrt(uniformSample.x / (1.0 - uniformSample.x)), uniformSample.y);
+}
+
+bool SolvePair(in float32x2 firstSeed,
+               in float32x2 secondSeed,
+               in float32x2 receiverWorld,
+               in float32x2 lightWorld,
+               out float32x2 outFirstWorld,
+               out float32x2 outSecondWorld)
+{
+    outFirstWorld = float32x2(0.0);
+    outSecondWorld = float32x2(0.0);
+    // Eliminate the two positions given their separation. The remaining
+    // equation is strictly increasing and bracketed between zero and the
+    // separation of the uncoupled roots. Safeguard Newton within this bracket.
+    float32x2 uncoupled = receiverWorld - lightWorld + UnwarpSlope(firstSeed) - UnwarpSlope(secondSeed);
+    float32x2 lower = min(uncoupled, float32x2(0.0));
+    float32x2 upper = max(uncoupled, float32x2(0.0));
+    float32x2 middleSlope = uncoupled / 3;
+    for (uint32 iteration = 0; iteration < SOLVER_ITERATIONS; ++iteration)
+    {
+        float32x2 middleWarped = WarpSlope(middleSlope);
+        float32x2 firstSlope = UnwarpSlope(firstSeed - middleWarped);
+        float32x2 secondSlope = UnwarpSlope(secondSeed + middleWarped);
+        outFirstWorld = receiverWorld + firstSlope;
+        outSecondWorld = lightWorld + secondSlope;
+        float32x2 residual = middleSlope - (outFirstWorld - outSecondWorld);
+        boolx2 isConverged = abs(residual) <= float32x2(SLOPE_TOLERANCE);
+        if (all(isConverged) == true)
+        {
+            return true;
+        }
+        lower = select(residual < float32x2(0.0), middleSlope, lower);
+        upper = select(residual > float32x2(0.0), middleSlope, upper);
+        float32x2 derivative = 1.0 + ComputeWarpDerivative(middleSlope) *
+                                     (1.0 / ComputeWarpDerivative(firstSlope) + 1.0 / ComputeWarpDerivative(secondSlope));
+        float32x2 candidate = middleSlope - residual / derivative;
+        boolx2 isInterior =
+            boolx2(candidate.x > lower.x && candidate.x < upper.x, candidate.y > lower.y && candidate.y < upper.y);
+        middleSlope = select(isConverged, middleSlope, select(isInterior, candidate, (lower + upper) * 0.5));
+    }
+    return false;
+}
+
+bool IsOnPatch(in float32x2 positionWorld)
+{
+    return all(abs(positionWorld) <= float32x2(ROUGH_PAIR_HALF_EXTENT));
+}
+
+float32 ComputePairJacobian(in float32x2 cameraSlope, in float32x2 lightSlope, in float32x2 middleSlope)
+{
+    float32x2 middleDerivative = ComputeWarpDerivative(middleSlope);
+    float32x2 cameraDerivative = ComputeWarpDerivative(cameraSlope);
+    float32x2 lightDerivative = ComputeWarpDerivative(lightSlope);
+    float32x2 determinant = cameraDerivative * lightDerivative + middleDerivative * (cameraDerivative + lightDerivative);
+    return determinant.x * determinant.y;
+}
+
+float32x3 EvaluatePair(in float32x2 firstWorld, in float32x2 secondWorld, in float32x2 receiverWorld)
+{
+    float32x2 cameraSlope = firstWorld - receiverWorld;
+    float32x2 lightSlope = secondWorld - ROUGH_PAIR_LIGHT_WORLD;
+    float32x2 middleSlope = firstWorld - secondWorld;
+    float32x2 middleWarped = WarpSlope(middleSlope);
+    float32 firstLobe = ComputeGaussian(WarpSlope(cameraSlope) + middleWarped);
+    float32 secondLobe = ComputeGaussian(WarpSlope(lightSlope) - middleWarped);
+    float32 cameraDensity = ComputeProjectedDensity(cameraSlope);
+    float32 lightDensity = ComputeProjectedDensity(lightSlope);
+    float32 middleDensity = ComputeProjectedDensity(middleSlope);
+    float32x2 middleDerivative = ComputeWarpDerivative(middleSlope);
+    float32 physical = firstLobe * secondLobe * cameraDensity * lightDensity * middleDensity * PI * PI * PI;
+    float32 sliceDensity = firstLobe * secondLobe * ComputePairJacobian(cameraSlope, lightSlope, middleSlope);
+    float32 bdptDensity = (cameraDensity * lightDensity + middleDerivative.x * middleDerivative.y *
+                                                            (cameraDensity * firstLobe + lightDensity * secondLobe)) /
+                        3;
+    return float32x3(physical, sliceDensity, bdptDensity);
+}
+
+PairResult SamplePair(in bool isSlice, in float32x4 uniforms, in float32 split, in float32x2 receiverWorld)
+{
+    PairResult result = 0;
+    if (isSlice == true)
+    {
+        if (SolvePair(DrawGaussian(uniforms.xy),
+                      DrawGaussian(uniforms.zw),
+                      receiverWorld,
+                      ROUGH_PAIR_LIGHT_WORLD,
+                      out result.FirstPositionWorld,
+                      out result.SecondPositionWorld) == false)
+        {
+            result.HasFailed = 1;
+            return result;
+        }
+    }
+    else if (split < 1.0 / 3)
+    {
+        result.FirstPositionWorld = receiverWorld + DrawCosineSlope(uniforms.xy);
+        result.SecondPositionWorld = ROUGH_PAIR_LIGHT_WORLD + DrawCosineSlope(uniforms.zw);
+    }
+    else if (split < 2.0 / 3)
+    {
+        result.FirstPositionWorld = receiverWorld + DrawCosineSlope(uniforms.xy);
+        result.SecondPositionWorld =
+            result.FirstPositionWorld -
+            UnwarpSlope(DrawGaussian(uniforms.zw) - WarpSlope(result.FirstPositionWorld - receiverWorld));
+    }
+    else
+    {
+        result.SecondPositionWorld = ROUGH_PAIR_LIGHT_WORLD + DrawCosineSlope(uniforms.zw);
+        result.FirstPositionWorld =
+            result.SecondPositionWorld -
+            UnwarpSlope(DrawGaussian(uniforms.xy) - WarpSlope(result.SecondPositionWorld - ROUGH_PAIR_LIGHT_WORLD));
+    }
+    if (IsOnPatch(result.FirstPositionWorld) == true && IsOnPatch(result.SecondPositionWorld) == true)
+    {
+        float32x3 values = EvaluatePair(result.FirstPositionWorld, result.SecondPositionWorld, receiverWorld);
+        result.Density = isSlice == true ? values.y : values.z;
+        result.Radiance = values.x / result.Density;
+    }
+    return result;
+}
+
+// Thanks to Lin et al., Generalized Resampled Importance Sampling:
+// Foundations of ReSTIR (SIGGRAPH 2022), for the partial-bijection support
+// contract. Here one source proposal is pushed forward explicitly and
+// combined with fresh target support by ordinary balance MIS.
+float32x4 ReplayPairSeed(in float32x2 firstWorld, in float32x2 secondWorld, in float32x2 receiverWorld)
+{
+    float32x2 middle = WarpSlope(firstWorld - secondWorld);
+    return float32x4(WarpSlope(firstWorld - receiverWorld) + middle,
+                  WarpSlope(secondWorld - ROUGH_PAIR_LIGHT_WORLD) - middle);
+}
+
+bool MapPair(in float32x2 firstWorld,
+             in float32x2 secondWorld,
+             in float32x2 sourceWorld,
+             in float32x2 targetWorld,
+             out float32x2 outFirstWorld,
+             out float32x2 outSecondWorld)
+{
+    float32x4 seed = ReplayPairSeed(firstWorld, secondWorld, sourceWorld);
+    return SolvePair(seed.xy, seed.zw, targetWorld, ROUGH_PAIR_LIGHT_WORLD, out outFirstWorld, out outSecondWorld);
+}
+
+PairResult ShiftPairSample(in PairResult source, in float32x2 sourceWorld, in float32x2 targetWorld)
+{
+    PairResult result = source;
+    if (source.HasFailed > 0 || source.Density == 0)
+    {
+        return result;
+    }
+
+    float32x2 firstWorld = float32x2(0.0);
+    float32x2 secondWorld = float32x2(0.0);
+    if (MapPair(source.FirstPositionWorld,
+                source.SecondPositionWorld,
+                sourceWorld,
+                targetWorld,
+                out firstWorld,
+                out secondWorld) == false)
+    {
+        result.HasFailed = 1;
+        return result;
+    }
+    if (IsOnPatch(firstWorld) == false || IsOnPatch(secondWorld) == false)
+    {
+        result.Density = 0;
+        result.Radiance = 0;
+        return result;
+    }
+    float32 sourceJacobian = ComputePairJacobian(source.FirstPositionWorld - sourceWorld,
+                                               source.SecondPositionWorld - ROUGH_PAIR_LIGHT_WORLD,
+                                               source.FirstPositionWorld - source.SecondPositionWorld);
+    float32 targetJacobian =
+        ComputePairJacobian(firstWorld - targetWorld, secondWorld - ROUGH_PAIR_LIGHT_WORLD, firstWorld - secondWorld);
+    result.ShiftJacobian = sourceJacobian / targetJacobian;
+    result.Density /= result.ShiftJacobian;
+    result.FirstPositionWorld = firstWorld;
+    result.SecondPositionWorld = secondWorld;
+    result.Radiance = EvaluatePair(firstWorld, secondWorld, targetWorld).x / result.Density;
+    return result;
+}
+
+float32 ComputeFreshMisWeight(in PairResult fresh, in float32x2 targetWorld, in float32x2 sourceWorld, out bool outHasFailed)
+{
+    outHasFailed = false;
+    if (fresh.HasFailed > 0 || fresh.Density == 0)
+    {
+        return 1;
+    }
+    float32x2 firstWorld = float32x2(0.0);
+    float32x2 secondWorld = float32x2(0.0);
+    outHasFailed = MapPair(fresh.FirstPositionWorld,
+                           fresh.SecondPositionWorld,
+                           targetWorld,
+                           sourceWorld,
+                           out firstWorld,
+                           out secondWorld) == false;
+    if (outHasFailed == true)
+    {
+        return 0;
+    }
+    return IsOnPatch(firstWorld) == true && IsOnPatch(secondWorld) == true ? 0.5 : 1.0;
+}
+
+float32x2 EvaluateSeparationResidual(in float32x4 seed, in float32x2 warpedSeparation, in float32x2 receiverWorld)
+{
+    float32x2 firstWorld = receiverWorld + UnwarpSlope(seed.xy - warpedSeparation);
+    float32x2 secondWorld = ROUGH_PAIR_LIGHT_WORLD + UnwarpSlope(seed.zw + warpedSeparation);
+    return UnwarpSlope(warpedSeparation) - (firstWorld - secondWorld);
+}
+
+float32 ComputeCachedFreshWeight(in PairResult fresh, in float32x2 targetWorld, in float32x2 sourceWorld, out bool outHasFailed)
+{
+    outHasFailed = false;
+    if (fresh.HasFailed > 0 || fresh.Density == 0)
+    {
+        return 1;
+    }
+    float32x4 seed = ReplayPairSeed(fresh.FirstPositionWorld, fresh.SecondPositionWorld, targetWorld);
+    float32x2 extent = float32x2(ROUGH_PAIR_HALF_EXTENT);
+    // In the source chart, the first vertex decreases as separation grows and
+    // the second increases. The four patch edges bound warped separation.
+    float32x2 lower =
+        max(seed.xy - WarpSlope(extent - sourceWorld), WarpSlope(-extent - ROUGH_PAIR_LIGHT_WORLD) - seed.zw);
+    float32x2 upper =
+        min(seed.xy - WarpSlope(-extent - sourceWorld), WarpSlope(extent - ROUGH_PAIR_LIGHT_WORLD) - seed.zw);
+    float32x2 lowerResidual = EvaluateSeparationResidual(seed, lower, sourceWorld);
+    float32x2 upperResidual = EvaluateSeparationResidual(seed, upper, sourceWorld);
+    // Use the ordinary inverse near a boundary, where FP32 roundoff can
+    // otherwise disagree with the sampled position's patch membership.
+    if (any(abs(upper - lower) <= float32x2(ROUGH_PAIR_SUPPORT_BOUNDARY_GUARD)) == true ||
+        any(abs(lowerResidual) <= float32x2(ROUGH_PAIR_SUPPORT_BOUNDARY_GUARD)) == true ||
+        any(abs(upperResidual) <= float32x2(ROUGH_PAIR_SUPPORT_BOUNDARY_GUARD)) == true)
+    {
+        return ComputeFreshMisWeight(fresh, targetWorld, sourceWorld, out outHasFailed);
+    }
+    return all(lower <= upper) == true && all(lowerResidual <= float32x2(0.0)) == true &&
+                   all(upperResidual >= float32x2(0.0)) == true
+               ? 0.5
+               : 1.0;
+}
+
+CachedPairSample CombineCachedRoughPair(in PairResult fresh, in PairResult source, in float32x2 receiverWorld, in float32x2 sourceWorld)
+{
+    CachedPairSample result = 0;
+    result.Fresh = fresh;
+    result.Shifted = ShiftPairSample(source, sourceWorld, receiverWorld);
+    bool hasFailed = false;
+    result.FreshWeight = ComputeCachedFreshWeight(fresh, receiverWorld, sourceWorld, out hasFailed);
+    result.HasFailed = max(fresh.HasFailed, max(result.Shifted.HasFailed, hasFailed == true ? 1 : 0));
+    result.Radiance = fresh.Radiance * result.FreshWeight + result.Shifted.Radiance * 0.5;
+    return result;
+}
