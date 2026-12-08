@@ -546,4 +546,16 @@ TEST_CASE("procedural water transmits opaque detail with depth tint", "[renderer
     CHECK(bright > opaque + 0.05F);
     CHECK(bright > dark + 0.05F);
     CHECK(bright < 0.75F);
+
+    camera.LightingView = renderer::DeferredLightingView::DirectLights;
+    camera.ShouldAllowOpaqueWaterFallback = true;
+    REQUIRE(UpdatePane(fixture, pool, camera, MATERIAL_COUNT, 3, 1) == Status::Ready);
+    CHECK(fixture.Graph.GetReport().HasUnrenderedRasterWater == true);
+    ReadAtmosphereFrame(fixture);
+
+    camera.LightingView = renderer::DeferredLightingView::Final;
+    REQUIRE(UpdatePane(fixture, pool, camera, MATERIAL_COUNT, 4, 1) == Status::Ready);
+    CHECK(fixture.Graph.GetReport().HasUnrenderedRasterWater == false);
+    ReadAtmosphereFrame(fixture);
+    CHECK(GetRasterChannel(fixture, brightColumn, GREEN) == bright);
 }

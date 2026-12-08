@@ -415,8 +415,11 @@ struct ViewDescription final
     /// Requires the direct, clear-and-store clustered deferred raster profile and an HDR-capable Metal or Vulkan
     /// device. An unsupported graph update leaves the last presented view available.
     bool ShouldRenderRasterWater = false;
-    /// Phase of the fine surface ripples, in turns [0,1]. Advance and wrap between view updates to animate them.
+    /// Optional phase of fine standing ripples, in turns [0,1]. Zero lets the mesh normals drive all water motion.
     ludus::foundation::float32 RasterWaterRipplePhase = 0;
+    /// Draw the assigned material when the view cannot use the water pass. RenderGraphReport signals the fallback.
+    /// This does not relax explicit clear-glass requests.
+    bool ShouldAllowOpaqueWaterFallback = false;
 };
 /// Packet counts and a diagnostic prefix, copied to caller storage; IDs follow draw/instance order.
 struct ViewReport final

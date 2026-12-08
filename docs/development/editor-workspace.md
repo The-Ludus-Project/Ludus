@@ -5344,20 +5344,23 @@ surface in the XZ plane. In **Properties**, choose **Add Component → Fluid
 Surface**. Leave the surface visible and remove **Static Collider** if present.
 Set **Resting depth**, **Initial ripple** and **Damping**, then choose **Play
 saved World** with **Engine Raster**. The initial ripple can be at most one
-quarter of the resting depth. Enable **Procedural Water** on the component
-and save the World to use the built-in water material. It reads the simulated
-mesh normals, adds fine ripples in the shader, and uses the current opaque
-scene color and depth for screen-space refraction, reflection and depth
-tint. You can also leave the option off to use the entity's assigned material.
+quarter of the resting depth. Enable **Procedural Water** to preview the
+built-in material on the mesh at rest in the editing viewport. The material
+uses the current scene color and depth for reflection, refraction and depth
+tint. Leaving the option clear uses the entity's assigned material.
 
-The edit viewport shows the authored mesh at rest. Play replaces that draw's
-mesh with a subdivided rectangle over its local XZ bounds and updates the
-surface heights and normals at the player's fixed tick rate. Procedural Water
-runs in Engine Raster Play on an HDR-capable Metal device. Atmosphere and
-skin diffusion cannot share the current transmission pass. Start with an
-unrotated rectangle and place it horizontally. Size the source mesh in metres
-for physically meaningful wave speed. Scaling the entity stretches the rendered
-result. Splash audio and ending logic belong to the gameplay event that handles
+Save before starting Play. The player subdivides the surface over its local XZ
+bounds and updates the heights and normals at its fixed tick rate. The basin
+has closed boundaries. The initial disturbance reflects off its walls and
+damping gradually settles the surface. A zero initial ripple starts at rest.
+
+Procedural Water uses the native clustered deferred Final view on HDR-capable
+Metal or Vulkan devices. When the edit viewport cannot use the water pass,
+it displays the assigned material and reports the fallback. Atmosphere and
+skin diffusion cannot share the transmission pass. Start with an unrotated
+horizontal rectangle and size the source mesh in metres for physically
+meaningful wave speed. Scaling the entity stretches the rendered result.
+Splash audio and ending logic belong to the gameplay event that handles
 entering the pool. [Shallow-water field contract](../architecture/fluid-field.md)
 
 ## S3 content browser

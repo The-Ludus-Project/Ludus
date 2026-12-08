@@ -82,6 +82,7 @@ struct RenderGraphExtraction final
     QVector<graphics::renderer::RenderGraphMesh> Meshes;
     QVector<graphics::renderer::RenderGraphItem> Items;
     QVector<graphics::renderer::SceneShaderMaterial> Materials;
+    bool HasProceduralWater = false;
     QVector<graphics::renderer::DirectLight> Lights;
     /// Scene.Luminaires, which ShaderInputs.Luminaires borrows.
     QVector<graphics::renderer::PanelLuminaire> Luminaires;
