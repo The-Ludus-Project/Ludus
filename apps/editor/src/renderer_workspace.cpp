@@ -6507,6 +6507,7 @@ void RendererWorkspace::SetPreviewSource(RenderPreview* sourceOrNull)
             mPreviewPump.Wake();
         };
         connect(mPreviewSourceOrNull, &RenderPreview::NavigationChanged, this, refreshView);
+        connect(mPreviewSourceOrNull, &RenderPreview::SequencePreviewChanged, this, refreshView);
         connect(mPreviewSourceOrNull, &RenderPreview::RasterExposureChanged, this, refreshView);
         connect(mPreviewSourceOrNull, &RenderPreview::LightingViewChanged, this, refreshView);
         connect(mPreviewSourceOrNull, &RenderPreview::Changed, this, [this]() {
@@ -6697,6 +6698,9 @@ void RendererWorkspace::ServicePreview()
         graphics::renderer::ViewDescription view;
         QString error;
         const RenderScene& scene = mPreviewSourceOrNull->Scene();
+        const uint64 sequenceRevision = mPreviewSourceOrNull->GetSequencePreviewRevision();
+        const bool hasChangedScene = scene.Identity != mPreviewSceneIdentity ||
+                                     sequenceRevision != mSequencePreviewRevision || surfaceBake != mPreviewSurfaceBake;
         if (scene.ShouldUseEmptyWorldView() == true)
         {
             // Nothing to extract, and no geometry to bound a finite projection. This is not a
@@ -6730,8 +6734,7 @@ void RendererWorkspace::ServicePreview()
             view.LightingView = lightingView;
             view.LightingViewSourceId = mPreviewSourceOrNull->GetLightingViewSourceId();
             if (hasView == true &&
-                (scene.Identity != mPreviewSceneIdentity || surfaceBake != mPreviewSurfaceBake ||
-                 AreMatricesEqual(view.WorldToClip, mPreviewWorldToClip) == false ||
+                (hasChangedScene == true || AreMatricesEqual(view.WorldToClip, mPreviewWorldToClip) == false ||
                  view.RasterExposureStops != mPreviewExposureStops || view.Exposure != mPreviewExposureMode ||
                  view.ExposureValue100 != mPreviewExposureValue100 || view.LightingView != mPreviewLightingView ||
                  view.ShouldShowWorkLight != mShouldShowPreviewWorkLight ||
@@ -6741,7 +6744,7 @@ void RendererWorkspace::ServicePreview()
             {
                 LUDUS_PROFILE_SCOPE(EditorGraphWorldExtraction);
                 bool hasUpdatedInputs = false;
-                if (scene.Identity == mPreviewSceneIdentity && surfaceBake == mPreviewSurfaceBake &&
+                if (hasChangedScene == false &&
                     (mPreviewDiffuseBounce == renderer::ScreenSpaceDiffuse::DynamicProbes) == shouldUseDynamicGi)
                 {
                     preview.SetCamera(view, ++mPreviewRevision);
@@ -6750,8 +6753,12 @@ void RendererWorkspace::ServicePreview()
                 else
                 {
                     RenderGraphExtraction extraction;
-                    if (MakeRenderGraphExtraction(scene, view, ++mPreviewRevision, extraction, error, surfaceBake) ==
-                        true)
+                    if (MakeRenderGraphExtraction(mPreviewSourceOrNull->MakeSequencePreviewScene(),
+                                                  view,
+                                                  ++mPreviewRevision,
+                                                  extraction,
+                                                  error,
+                                                  surfaceBake) == true)
                     {
                         setProblem(mExtractionProblem, {});
                         extraction.ContentRevision = mPreviewRevision;
@@ -6768,6 +6775,7 @@ void RendererWorkspace::ServicePreview()
                 {
                     mPreviewSceneIdentity = scene.Identity;
                     mPreviewSurfaceBake = surfaceBake;
+                    mSequencePreviewRevision = sequenceRevision;
                     mPreviewWorldToClip = view.WorldToClip;
                     mPreviewExposureStops = view.RasterExposureStops;
                     mPreviewExposureMode = view.Exposure;

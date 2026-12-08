@@ -518,6 +518,40 @@ WorldLightingFrame RenderPreview::GetPendingWorldLightingFrame() const
     return mHasPendingFrame == true ? mPendingWorldLighting : WorldLightingFrame{};
 }
 
+void RenderPreview::SetSequencePreviewTransforms(const QHash<QString, foundation::math::Affine3>& transforms)
+{
+    if (mSequencePreviewTransforms != transforms)
+    {
+        mSequencePreviewTransforms = transforms;
+        ++mSequencePreviewRevision;
+        Q_EMIT SequencePreviewChanged();
+    }
+}
+
+uint64 RenderPreview::GetSequencePreviewRevision() const noexcept
+{
+    return mSequencePreviewRevision;
+}
+
+RenderScene RenderPreview::MakeSequencePreviewScene() const
+{
+    RenderScene scene = Scene_;
+    if (mSequencePreviewTransforms.isEmpty() == false)
+    {
+        for (PreviewObject& object : scene.Objects)
+        {
+            object.Transform = GetObjectPreviewTransform(object);
+        }
+    }
+    return scene;
+}
+
+foundation::math::Affine3 RenderPreview::GetObjectPreviewTransform(const PreviewObject& object) const
+{
+    const QHash<QString, math::Affine3>::const_iterator transform = mSequencePreviewTransforms.constFind(object.Id);
+    return transform != mSequencePreviewTransforms.cend() ? *transform : object.Transform;
+}
+
 bool RenderPreview::SetScene(const RenderScene& scene)
 {
     bool isValid = scene.Identity.isEmpty()

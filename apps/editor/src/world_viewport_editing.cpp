@@ -7,6 +7,7 @@
 #include "internal/render_scene.h"
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_rotation_timeline.h"
 #include "internal/world_workspace.h"
 #include <ludus/gameplay/traversal/walking_controller.h>
 
@@ -15,6 +16,7 @@
 #include <ludus/gameplay/camera/camera.hpp>
 
 #include <QAction>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -26,6 +28,7 @@
 #include <QShortcut>
 #include <QString>
 #include <QTreeWidget>
+#include <QVBoxLayout>
 
 namespace ludus::editor
 {
@@ -49,6 +52,15 @@ void WorldWorkspace::bindViewportInteraction()
         viewport->EnableWorldContextMenu();
         connect(viewport, &PreviewViewport::WorldContextMenuRequested, this, &WorldWorkspace::showEntityMenu);
         ViewportObjectInteraction& interaction = viewport->GetObjectInteraction();
+        connect(&interaction,
+                &ViewportObjectInteraction::RotationGestureChanged,
+                this,
+                [this](const QString& id, const QJsonArray& degrees) {
+                    if (mRotationTimelineOrNull != nullptr)
+                    {
+                        mRotationTimelineOrNull->UpdateGesture(id, degrees);
+                    }
+                });
         connect(&interaction, &ViewportObjectInteraction::SelectionRequested, this, [this](const QString& id) {
             if (Pending_ == true || SceneBusy() == true)
             {
@@ -152,6 +164,45 @@ void WorldWorkspace::showEntityMenu(const QPoint& positionGlobal, const QString&
     }
     mEntityMenu->popup(positionGlobal);
 }
+void WorldWorkspace::initializeRotationTimeline(QHBoxLayout& inoutFiles, QVBoxLayout& inoutHeader)
+{
+    if (PreviewViewport::GetPresentation() == ViewportPresentation::BrowserCanvas ||
+        PreviewViewport::CanPresent() == false)
+    {
+        return;
+    }
+    mRotationTimelineOrNull = new WorldRotationTimeline(this);
+    QPushButton* toggle = new QPushButton(tr("Sequencer"), this);
+    toggle->setCheckable(true);
+    toggle->setObjectName(QStringLiteral("worldSequencerToggle"));
+    inoutFiles.addWidget(toggle);
+    inoutHeader.addWidget(mRotationTimelineOrNull);
+    mRotationTimelineOrNull->hide();
+    connect(toggle, &QPushButton::toggled, this, [this](bool isOpen) {
+        mRotationTimelineOrNull->setVisible(isOpen);
+        if (isOpen == false)
+        {
+            mRotationTimelineOrNull->StopPreview();
+        }
+    });
+}
+void WorldWorkspace::refreshRotationTimeline(bool canEdit)
+{
+    if (mRotationTimelineOrNull == nullptr)
+    {
+        return;
+    }
+    RenderPreview& preview = GetRenderPreview();
+    PreviewViewport& viewport =
+        &preview == &Scene_->GetRenderPreview() ? Scene_->GetViewport() : Render_->GetViewport();
+    mRotationTimelineOrNull->SetWorld(Document_,
+                                      Path_,
+                                      Root_,
+                                      viewport,
+                                      preview,
+                                      mSelectedEntities.size() == 1 ? Selected_ : QString{},
+                                      canEdit);
+}
 void WorldWorkspace::updateViewportInteraction()
 {
     if (isTerrainStrokeLive() == true)
@@ -164,6 +215,7 @@ void WorldWorkspace::updateViewportInteraction()
         Document_.Loaded() == true && Pending_ == false && SceneBusy() == false && mSelectedEntities.size() == 1;
     Render_->GetViewport().GetObjectInteraction().SetWorld(Document_, Selected_, canEdit);
     Scene_->GetViewport().GetObjectInteraction().SetWorld(Document_, Selected_, canEdit);
+    refreshRotationTimeline(canEdit);
     QAction& saveStartView = Scene_->GetViewport().GetStartViewSaveAction();
     saveStartView.setVisible(Document_.Loaded() == true && Document_.Draft().contains(QStringLiteral("scene")) == true);
     saveStartView.setEnabled(Pending_ == false && SceneBusy() == false);
@@ -329,6 +381,20 @@ const char* WorldWorkspace::getPlacementEditName() const
 }
 void WorldWorkspace::commitViewportPlacement(const QString& id, const QJsonObject& placement)
 {
+    if (mRotationTimelineOrNull != nullptr && mRotationTimelineOrNull->IsPreviewing() == true)
+    {
+        PreviewViewport& viewport =
+            &GetRenderPreview() == &Scene_->GetRenderPreview() ? Scene_->GetViewport() : Render_->GetViewport();
+        if (viewport.GetObjectInteraction().GetTool() == ViewportObjectInteraction::Tool::Rotate)
+        {
+            mRotationTimelineOrNull->StageRotation(id, placement);
+        }
+        else
+        {
+            Changed(tr("Stop Sequencer preview before moving or scaling World entities."));
+        }
+        return;
+    }
     if (tryPlaceTerrainDraft(id, placement) == true)
     {
         return;

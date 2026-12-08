@@ -36,6 +36,7 @@
 #include "internal/world_materials_panel.h"
 #include "internal/world_parent_conflict.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_rotation_timeline.h"
 #include "internal/world_surface_bake.h"
 #include "internal/world_workspace.h"
 #include "mouse_fixture.h"
@@ -92,6 +93,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
@@ -2807,6 +2809,115 @@ TEST_CASE("Rotation and axis scale drags show the angle in degrees and the facto
     CHECK(std::fmod(std::abs(degrees), 15) == Catch::Approx(0).margin(0.0001));
     CHECK(degrees != 0);
     interaction.Cancel();
+}
+TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly without editing the World",
+          "[editor][world][world-rotation-timeline]")
+{
+    namespace math = ludus::foundation::math;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    WorldDocument document = UnboundDocument();
+    RenderScene scene = MakeInteractionScene();
+    const QString hinge = scene.Objects[0].Id;
+    const QString leaf = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9701");
+    QJsonObject level = ImportedLevel();
+    QJsonArray objects = level.value(QStringLiteral("objects")).toArray();
+    QJsonObject child = objects[0].toObject();
+    child.insert(QStringLiteral("id"), leaf);
+    child.insert(QStringLiteral("parent"), hinge);
+    child.insert(QStringLiteral("transform"), QJsonArray{1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0});
+    objects.append(child);
+    level.insert(QStringLiteral("objects"), objects);
+    QString error;
+    REQUIRE(document.ImportScene(level, error) == true);
+    const QJsonObject authored = document.Draft();
+    const QString worldPath = directory.filePath(QStringLiteral("room.world.json"));
+    Write(worldPath, document.Encode());
+    const QByteArray savedWorld = Read(worldPath);
+
+    PreviewObject doorLeaf = scene.Objects[0];
+    doorLeaf.Id = leaf;
+    doorLeaf.Transform.Translation.X += 1;
+    scene.Objects.append(doorLeaf);
+    RenderPreview preview;
+    ConfigureInteractionPreview(preview, scene);
+    PreviewViewport viewport(&preview, nullptr, false);
+    ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();
+    interaction.SetWorld(document, hinge, true);
+    interaction.SetActive(true);
+    interaction.SetTool(ViewportObjectInteraction::Tool::Rotate);
+
+    WorldRotationTimeline timeline(nullptr);
+    timeline.SetWorld(document, worldPath, directory.path(), viewport, preview, hinge, true);
+    QObject::connect(&interaction,
+                     &ViewportObjectInteraction::PlacementCommitted,
+                     &timeline,
+                     &WorldRotationTimeline::StageRotation);
+    QObject::connect(&interaction,
+                     &ViewportObjectInteraction::RotationGestureChanged,
+                     &timeline,
+                     &WorldRotationTimeline::UpdateGesture);
+    QPushButton* createOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceNew"));
+    QPushButton* keyOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceKey"));
+    QSlider* scrubberOrNull = timeline.findChild<QSlider*>(QStringLiteral("worldSequenceScrubber"));
+    REQUIRE(createOrNull != nullptr);
+    REQUIRE(keyOrNull != nullptr);
+    REQUIRE(scrubberOrNull != nullptr);
+    createOrNull->click();
+    REQUIRE(timeline.IsPreviewing() == true);
+    REQUIRE(keyOrNull->isEnabled() == true);
+    keyOrNull->click();
+    scrubberOrNull->setValue(60);
+
+    const QRectF frame{0, 0, 800, 600};
+    const qreal diagonal = 80 * math::Sqrt(0.5);
+    const QPointF ring = frame.center() + QPointF(diagonal, -diagonal);
+    const QPointF open = ring + QPointF(-60, -60);
+    REQUIRE(interaction.Press(ring, frame) == true);
+    REQUIRE(interaction.Move(open, true) == true);
+    const math::Affine3 draggedLeafToWorld = preview.MakeSequencePreviewScene().Objects[1].Transform;
+    CHECK(draggedLeafToWorld != doorLeaf.Transform);
+    interaction.Cancel();
+    CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == doorLeaf.Transform);
+
+    REQUIRE(interaction.Press(ring, frame) == true);
+    REQUIRE(interaction.Move(open, true) == true);
+    REQUIRE(interaction.Release() == true);
+    const math::Affine3 openLeafToWorld = preview.MakeSequencePreviewScene().Objects[1].Transform;
+    CHECK(openLeafToWorld.Translation.Y == Catch::Approx(draggedLeafToWorld.Translation.Y));
+    CHECK(openLeafToWorld != doorLeaf.Transform);
+    keyOrNull->click();
+    CHECK(preview.Scene().Objects[1].Transform == doorLeaf.Transform);
+
+    const ludus::foundation::uint64 openRevision = preview.GetSequencePreviewRevision();
+    scrubberOrNull->setValue(30);
+    CHECK(preview.GetSequencePreviewRevision() > openRevision);
+    const RenderScene halfOpen = preview.MakeSequencePreviewScene();
+    CHECK(halfOpen.Objects[1].Transform != openLeafToWorld);
+    CHECK(halfOpen.Objects[1].Transform != doorLeaf.Transform);
+    CHECK(math::Length(halfOpen.Objects[1].Transform.Translation - doorLeaf.Transform.Translation) <
+          math::Length(openLeafToWorld.Translation - doorLeaf.Transform.Translation));
+    RenderGraphExtraction extraction;
+    REQUIRE(MakeRenderGraphExtraction(halfOpen, {}, 1, extraction, error) == true);
+    CHECK(extraction.Items[1].MeshToWorld == halfOpen.Objects[1].Transform);
+    QPushButton* undoOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceUndo"));
+    QPushButton* redoOrNull = timeline.findChild<QPushButton*>(QStringLiteral("worldSequenceRedo"));
+    REQUIRE(undoOrNull != nullptr);
+    REQUIRE(redoOrNull != nullptr);
+    undoOrNull->click();
+    CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == doorLeaf.Transform);
+    redoOrNull->click();
+    CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == halfOpen.Objects[1].Transform);
+
+    const QString path = directory.filePath(QStringLiteral("door.luseq.json"));
+    REQUIRE(timeline.SaveSequence(path) == true);
+    timeline.StopPreview();
+    CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == doorLeaf.Transform);
+    REQUIRE(timeline.OpenSequence(path) == true);
+    scrubberOrNull->setValue(30);
+    CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == halfOpen.Objects[1].Transform);
+    CHECK(document.Draft() == authored);
+    CHECK(Read(worldPath) == savedWorld);
 }
 TEST_CASE("Viewport move axes follow a rotated scaled parent and preserve parent-local placement",
           "[editor][world][object-interaction]")

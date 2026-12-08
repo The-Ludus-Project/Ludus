@@ -85,6 +85,10 @@ public:
     explicit ViewportObjectInteraction(RenderPreview& inoutPreview, QObject* parentOrNull);
     /// Refresh authoring permission/placement from the authoritative World. Cancels a stale gesture.
     void SetWorld(const WorldDocument& world, const QString& selected, bool canEdit);
+    [[nodiscard]] const QJsonObject& GetBasePlacement() const noexcept;
+    [[nodiscard]] const QJsonObject& GetCurrentPlacement() const noexcept;
+    void SetSequenceRotation(const QJsonArray& degrees);
+
     /// Draw the Add Terrain footprint and its X/Z resize handles for the current draft selection.
     /// An empty recipe removes the draft overlay.
     void SetTerrainFootprint(const QJsonObject& recipe);
@@ -211,6 +215,7 @@ public:
     [[nodiscard]] ReceiverHit
     PickReceiver(QPointF positionPixel, const QRectF& framePixel, QString& outObjectId, foundation::float32& outZWorld);
 Q_SIGNALS:
+    void RotationGestureChanged(const QString& id, const QJsonArray& degrees);
     void Changed();
     /// The selection outline the GPU should draw changed, possibly to none; read it with TryGetGpuOutlineRequest.
     void GpuOutlineChanged();
@@ -378,6 +383,7 @@ private:
     QPointer<RenderPreview> mPreviewOrNull;
     QString mSelected;
     QJsonObject mPlacement;
+    QJsonObject mBasePlacement;
     QJsonObject mCandidate;
     foundation::math::Affine3 mParentToWorld;
     foundation::math::Matrix4 mWorldToClip;
