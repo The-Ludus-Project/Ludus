@@ -55,40 +55,14 @@ extern slang "renderer_reference_optical_bindings.slang"
                                        in WaveConnectionOperator connectionOperator,
                                        out bool outIsAdmitted,
                                        inout float32x2 inoutField);
-    WaveQuery EvaluateUtdConnectionToReceiver(in SceneContext scene,
+    WaveQuery EvaluateReferenceWaveConnection(in bool hasFiniteEndpoint,
                                               in float32x3 sourceWorld,
                                               in float32x3 receiverWorld,
-                                              in float32x3 directionWorld,
+                                              in float32x3 towardLightWorld,
                                               in float32 distanceWorld,
                                               in float32 wavelengthWorld,
-                                              inout float32x2 inoutField);
-    WaveQuery EvaluateFraunhoferConnectionToReceiver(in SceneContext scene,
-                                                     in float32x3 sourceWorld,
-                                                     in float32x3 receiverWorld,
-                                                     in float32x3 directionWorld,
-                                                     in float32 distanceWorld,
-                                                     in float32 wavelengthWorld,
-                                                     inout float32x2 inoutField);
-    WaveQuery EvaluateWaveConnectionToReceiver(in SceneContext scene,
-                                               in float32x3 sourceWorld,
-                                               in float32x3 receiverWorld,
-                                               in float32x3 directionWorld,
-                                               in float32 distanceWorld,
-                                               in float32 wavelengthWorld,
-                                               inout float32x2 inoutField);
-    WaveQuery EvaluateUtdMultipleEdgeConnectionToReceiver(in SceneContext scene,
-                                                          in float32x3 sourceWorld,
-                                                          in float32x3 receiverWorld,
-                                                          in float32x3 directionWorld,
-                                                          in float32 distanceWorld,
-                                                          in float32 wavelengthWorld,
-                                                          inout float32x2 inoutField);
-    WaveQuery EvaluateDistantWaveConnection(in SceneContext scene,
-                                            in float32x3 receiverWorld,
-                                            in float32x3 towardLightWorld,
-                                            in float32 wavelengthWorld,
-                                            in WaveConnectionOperator connectionOperator,
-                                            inout float32x2 inoutField);
+                                              in WaveConnectionOperator distantOperator,
+                                              out float32x2 outField);
     float32 ComputeDistantCoherenceDeviation(in float32 coherenceWidthWorld, in float32 referenceWavelengthWorld);
     float32x3 SampleDistantCoherenceDirection(in float32x3 towardLightWorld,
                                               in float32 deviationRadians,

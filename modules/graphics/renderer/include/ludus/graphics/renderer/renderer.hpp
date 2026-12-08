@@ -309,7 +309,7 @@ enum class DeferredLightingView : foundation::uint8
     /// Cosine-weighted fraction of the sky the surface sees past the scene, black to white; magenta where the scene
     /// has no sky visibility maps.
     SkyVisibility = DEFERRED_LIGHTING_VIEW_SKY_VISIBILITY,
-    /// Screen-space diffuse bounce alone at the normal display exposure. Black when DiffuseBounce is off,
+    /// Selected diffuse bounce alone at the normal display exposure. Black when DiffuseBounce is off,
     /// the clustered deferred pass cannot run the trial, or the receiver has no bounce. Overlays are omitted.
     IndirectDiffuse = DEFERRED_LIGHTING_VIEW_INDIRECT_DIFFUSE,
 };
@@ -317,12 +317,13 @@ enum class DeferredLightingView : foundation::uint8
 /// DEFERRED_LIGHTING_VIEW_AREA_CATEGORY, or DEFERRED_LIGHTING_VIEW_FIRST_LIGHT_CATEGORY plus an analytic light's index
 /// among the scene's lights in ascending source ID order. Fully saturated, maximum channel one. For legends.
 [[nodiscard]] foundation::math::Vector3 GetDeferredLightingViewHue(foundation::uint32 category) noexcept;
-/// Experimental current-frame, screen-space diffuse bounce for the clustered deferred graph.
+/// Experimental indirect diffuse sources for the clustered deferred graph.
 enum class ScreenSpaceDiffuse : foundation::uint8
 {
-    Off,  ///< Draw the ordinary deferred resolve.
-    Half, ///< Trace at half width and height, reconstructing with depth and normals.
-    Full, ///< Full-resolution control for measuring reconstruction error and cost.
+    Off,           ///< Draw the ordinary deferred resolve.
+    Half,          ///< Trace at half width and height, reconstructing with depth and normals.
+    Full,          ///< Full-resolution control for measuring reconstruction error and cost.
+    DynamicProbes, ///< Native ray-query DDGI. Enabling requires a new scene submission. Camera changes reuse the field.
 };
 /// Finite canonical clip transform: XY [-1,1], Z [0,1], Y up.
 struct ViewDescription final
@@ -407,7 +408,7 @@ struct ViewDescription final
     /// single clear-and-store clustered deferred pass on Metal or Vulkan. Thin dielectrics use zero displacement.
     /// The graph rejects unsupported requests before replacing the displayed view. Standalone DrawView ignores it.
     ludus::foundation::float32 RasterClearGlassThicknessMetres = 0;
-    /// Opt-in screen-space diffuse for Final and IndirectDiffuse in a native clustered deferred view.
+    /// Opt-in indirect diffuse for Final and IndirectDiffuse in a native clustered deferred view.
     /// Admitted baked irradiance, Atmosphere, skin diffusion or clear glass suppress the trial.
     ScreenSpaceDiffuse DiffuseBounce = ScreenSpaceDiffuse::Off;
 };

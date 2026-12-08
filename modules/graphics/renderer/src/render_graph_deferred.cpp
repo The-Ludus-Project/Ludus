@@ -750,7 +750,7 @@ uint64 RenderGraphDeferredTargets::GetClearGlassAttachmentBytes() const noexcept
 
 uint64 RenderGraphDeferredTargets::GetScreenSpaceGiAttachmentBytes() const noexcept
 {
-    return mScreenSpaceGi.GetAttachmentBytes();
+    return mScreenSpaceGi.GetAttachmentBytes() + mDynamicGi.GetAttachmentBytes();
 }
 
 RenderGraphDeferredPass::~RenderGraphDeferredPass() noexcept
@@ -831,8 +831,10 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
                                   static_cast<float32>(meshLightCount),
                                   static_cast<float32>(meshLightGridWord)};
     mCamera = camera;
+    mDynamicProbes = lights.DynamicProbes;
     mShouldDrawScreenSpaceGi =
-        (camera.DiffuseBounce == ScreenSpaceDiffuse::Half || camera.DiffuseBounce == ScreenSpaceDiffuse::Full) &&
+        (camera.DiffuseBounce == ScreenSpaceDiffuse::Half || camera.DiffuseBounce == ScreenSpaceDiffuse::Full ||
+         (camera.DiffuseBounce == ScreenSpaceDiffuse::DynamicProbes && lights.DynamicProbes.Size != 0)) &&
         camera.Reference == false &&
         (camera.LightingView == DeferredLightingView::Final || shouldIsolateBounce == true) &&
         mMaterial.HasMaterial == true && mMaterial.HasBakedIrradiance == false && mMaterial.HasSkin == false &&
@@ -1135,8 +1137,9 @@ Status RenderGraphDeferredPass::pollScreenSpaceGi() noexcept
     RenderGraphDeferredTargets& targets = *mTargetsOrNull;
     RenderGraphDeferredProgram& program = *targets.mProgramOrNull;
     const ScreenSpaceGiExtent extent{ .Width = targets.mWidth, .Height = targets.mHeight };
-    const Status ready =
-        targets.mScreenSpaceGi.Prepare(program.mDevice, program.mVertex, extent, mCamera.DiffuseBounce);
+    RenderGraphScreenSpaceGi& resources =
+        mCamera.DiffuseBounce == ScreenSpaceDiffuse::DynamicProbes ? targets.mDynamicGi : targets.mScreenSpaceGi;
+    const Status ready = resources.Prepare(program.mDevice, program.mVertex, extent, mCamera.DiffuseBounce);
     if (ready == Status::Unsupported)
     {
         mShouldDrawScreenSpaceGi = false;
@@ -1153,7 +1156,7 @@ Status RenderGraphDeferredPass::pollScreenSpaceGi() noexcept
     }
     constexpr usize NORMAL_TARGET = 0;
     constexpr usize BASE_TARGET = 1;
-    return mScreenSpaceGi.Prepare(targets.mScreenSpaceGi,
+    return mScreenSpaceGi.Prepare(resources,
                                   mCamera,
                                   {
                                       .ClipToWorld = clipToWorld,
@@ -1164,6 +1167,7 @@ Status RenderGraphDeferredPass::pollScreenSpaceGi() noexcept
                                       .Normal = targets.mSampled[NORMAL_TARGET],
                                       .Base = targets.mSampled[BASE_TARGET],
                                       .Depth = targets.mDepth,
+                                      .DynamicProbes = mDynamicProbes,
                                   });
 }
 Status RenderGraphDeferredPass::pollSkin() noexcept
@@ -1379,7 +1383,13 @@ Status RenderGraphDeferredPass::drawSkyVisibility() noexcept
 }
 bool RenderGraphDeferredPass::ShouldDrawScreenSpaceGi() const noexcept
 {
-    return mStatus == Status::Ready && mShouldDrawScreenSpaceGi == true;
+    return mStatus == Status::Ready && mShouldDrawScreenSpaceGi == true &&
+           mCamera.DiffuseBounce != ScreenSpaceDiffuse::DynamicProbes;
+}
+bool RenderGraphDeferredPass::ShouldDrawDynamicGi() const noexcept
+{
+    return mStatus == Status::Ready && mShouldDrawScreenSpaceGi == true &&
+           mCamera.DiffuseBounce == ScreenSpaceDiffuse::DynamicProbes;
 }
 
 Status RenderGraphDeferredPass::Draw(Renderer& inoutRenderer,

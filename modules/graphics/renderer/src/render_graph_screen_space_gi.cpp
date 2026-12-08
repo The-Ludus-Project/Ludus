@@ -6,6 +6,8 @@
 #if defined(LUDUS_RENDERER_SCREEN_SPACE_GI)
 #    include <ludus/graphics/rhi/device.h>
 
+#    include "renderer_dynamic_diffuse_composite.h"
+#    include "renderer_dynamic_diffuse_composite_slots.h"
 #    include "renderer_screen_space_gi_composite.h"
 #    include "renderer_screen_space_gi_composite_slots.h"
 #    include "renderer_screen_space_gi_resolve.h"
@@ -78,6 +80,7 @@ Status RenderGraphScreenSpaceGi::Prepare([[maybe_unused]] rhi::DeviceHandle devi
             return mSetup = Status::Unsupported;
         }
         mDevice = device;
+        mIsDynamic = mode == ScreenSpaceDiffuse::DynamicProbes;
         constexpr uint64 DEFERRED_GI_SCOPE_OFFSET = 16;
         constexpr uint64 FIRST_SCOPE = content::render_graph_format::MAX_PASSES + DEFERRED_GI_SCOPE_OFFSET;
         constexpr char RESOLVE_NAME[] = "Deferred/GI Resolve";
@@ -95,7 +98,8 @@ Status RenderGraphScreenSpaceGi::Prepare([[maybe_unused]] rhi::DeviceHandle devi
         const StaticArray<rhi::RasterShaderDescription, StageCount> descriptions{
             {shaders::renderer_screen_space_gi_resolve::Fragment(),
              shaders::renderer_screen_space_gi_trace::Fragment(),
-             shaders::renderer_screen_space_gi_composite::Fragment()}};
+             mIsDynamic == true ? shaders::renderer_dynamic_diffuse_composite::Fragment()
+                                : shaders::renderer_screen_space_gi_composite::Fragment()}};
         mSetup = Status::Ready;
         for (usize stage = 0; stage < StageCount && IsAccepted(mSetup) == true; ++stage)
         {
@@ -167,7 +171,7 @@ Status RenderGraphScreenSpaceGi::Prepare([[maybe_unused]] rhi::DeviceHandle devi
     {
         status = prepareAttachment(mAttachments[Sender], extent);
     }
-    if (status == Status::Ready)
+    if (status == Status::Ready && mIsDynamic == false)
     {
         status = prepareAttachment(mAttachments[isHalf == true ? HalfTrace : FullTrace],
                                    {
@@ -301,41 +305,74 @@ Status RenderGraphScreenSpaceGiView::Prepare([[maybe_unused]] const RenderGraphS
         {
             return mStatus;
         }
-        const rhi::RasterBindingResource traceResources[]{
-            { .Binding = trace::GI_SENDER_TEXTURE, .Texture = resources.mAttachments[Targets::Sender].Sampled },
-            { .Binding = trace::GI_NORMAL_TEXTURE, .Texture = inputs.Normal },
-            { .Binding = trace::GI_DEPTH_TEXTURE, .Texture = inputs.Depth },
-            { .Binding = trace::GI_VIEW, .Buffer = mParameters, .Size = sizeof(ScreenSpaceGiParameters) },
-        };
-        mStatus = rhi::CreateBindingSet(resources.mDevice,
-                                        resources.mPrograms[Targets::Trace].Layout,
-                                        traceResources,
-                                        mBindings[Targets::Trace]);
-        if (IsAccepted(mStatus) == false)
+        if (resources.mIsDynamic == true)
         {
-            return mStatus;
+            namespace dynamic = shaders::renderer_dynamic_diffuse_composite::slots;
+            const rhi::RasterBindingResource dynamicResources[]{
+                { .Binding = dynamic::GI_NORMAL_TEXTURE, .Texture = inputs.Normal },
+                { .Binding = dynamic::GI_DEPTH_TEXTURE, .Texture = inputs.Depth },
+                {
+                    .Binding = dynamic::GI_RADIANCE_TEXTURE,
+                    .Texture = resources.mAttachments[Targets::Radiance].Sampled,
+                },
+                { .Binding = dynamic::GI_BASE_TEXTURE, .Texture = inputs.Base },
+                { .Binding = dynamic::GI_VIEW, .Buffer = mParameters, .Size = sizeof(ScreenSpaceGiParameters) },
+                {
+                    .Binding = dynamic::GI_DYNAMIC_PROBES,
+                    .Buffer = inputs.DynamicProbes.Buffer,
+                    .Size = inputs.DynamicProbes.Size,
+                },
+            };
+            mStatus = rhi::CreateBindingSet(resources.mDevice,
+                                            resources.mPrograms[Targets::Composite].Layout,
+                                            dynamicResources,
+                                            mBindings[Targets::Composite]);
         }
-        const rhi::RasterBindingResource compositeResources[]{
-            { .Binding = composite::GI_NORMAL_TEXTURE, .Texture = inputs.Normal },
-            { .Binding = composite::GI_DEPTH_TEXTURE, .Texture = inputs.Depth },
-            { .Binding = composite::GI_RADIANCE_TEXTURE, .Texture = resources.mAttachments[Targets::Radiance].Sampled },
-            { .Binding = composite::GI_BASE_TEXTURE, .Texture = inputs.Base },
-            { .Binding = composite::GI_TRACE_TEXTURE, .Texture = resources.mAttachments[mTraceImage].Sampled },
-            { .Binding = composite::GI_VIEW, .Buffer = mParameters, .Size = sizeof(ScreenSpaceGiParameters) },
-        };
-        mStatus = rhi::CreateBindingSet(resources.mDevice,
-                                        resources.mPrograms[Targets::Composite].Layout,
-                                        compositeResources,
-                                        mBindings[Targets::Composite]);
+        else
+        {
+            const rhi::RasterBindingResource traceResources[]{
+                { .Binding = trace::GI_SENDER_TEXTURE, .Texture = resources.mAttachments[Targets::Sender].Sampled },
+                { .Binding = trace::GI_NORMAL_TEXTURE, .Texture = inputs.Normal },
+                { .Binding = trace::GI_DEPTH_TEXTURE, .Texture = inputs.Depth },
+                { .Binding = trace::GI_VIEW, .Buffer = mParameters, .Size = sizeof(ScreenSpaceGiParameters) },
+            };
+            mStatus = rhi::CreateBindingSet(resources.mDevice,
+                                            resources.mPrograms[Targets::Trace].Layout,
+                                            traceResources,
+                                            mBindings[Targets::Trace]);
+            if (IsAccepted(mStatus) == false)
+            {
+                return mStatus;
+            }
+            const rhi::RasterBindingResource compositeResources[]{
+                { .Binding = composite::GI_NORMAL_TEXTURE, .Texture = inputs.Normal },
+                { .Binding = composite::GI_DEPTH_TEXTURE, .Texture = inputs.Depth },
+                {
+                    .Binding = composite::GI_RADIANCE_TEXTURE,
+                    .Texture = resources.mAttachments[Targets::Radiance].Sampled,
+                },
+                { .Binding = composite::GI_BASE_TEXTURE, .Texture = inputs.Base },
+                { .Binding = composite::GI_TRACE_TEXTURE, .Texture = resources.mAttachments[mTraceImage].Sampled },
+                { .Binding = composite::GI_VIEW, .Buffer = mParameters, .Size = sizeof(ScreenSpaceGiParameters) },
+            };
+            mStatus = rhi::CreateBindingSet(resources.mDevice,
+                                            resources.mPrograms[Targets::Composite].Layout,
+                                            compositeResources,
+                                            mBindings[Targets::Composite]);
+        }
         if (IsAccepted(mStatus) == false)
         {
             return mStatus;
         }
         mHasBindings = true;
     }
-    for (rhi::BindingSetHandle binding : mBindings)
+    for (usize stage = 0; stage < Targets::StageCount; ++stage)
     {
-        const Status status = rhi::GetStatus(resources.mDevice, binding);
+        if (stage == Targets::Trace && resources.mIsDynamic == true)
+        {
+            continue;
+        }
+        const Status status = rhi::GetStatus(resources.mDevice, mBindings[stage]);
         if (status != Status::Ready)
         {
             return status;
@@ -370,6 +407,10 @@ Status RenderGraphScreenSpaceGiView::Draw(const rhi::RasterVertexSlice& vertices
     traceColor.View = targets.mAttachments[mTraceImage].Color;
     for (usize stage = 0; stage < Targets::StageCount; ++stage)
     {
+        if (stage == Targets::Trace && targets.mIsDynamic == true)
+        {
+            continue;
+        }
         rhi::RasterPassDescription pass = output;
         if (stage != Targets::Composite)
         {

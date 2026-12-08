@@ -881,6 +881,7 @@ struct RenderGraphPreview::State final
     bool IsWorkLightEnabled = false;
     bool IsClearGlassEnabled = false;
     bool IsScreenSpaceGiEnabled = false;
+    bool IsDynamicGiEnabled = false;
     bool IsCopyingDisplay = false;
     bool HasGpuFrame = false;
     bool HasPendingPreparation = false;
@@ -985,6 +986,7 @@ struct RenderGraphPreview::State final
     renderer::ViewDescription RenderedView{};
     bool HasRenderedView = false;
     bool HasRenderedScreenSpaceDiffuse = false;
+    bool HasRenderedDynamicDiffuse = false;
     WorldLightingFrame RenderedLighting;
     WorldLightingFrame PublishedLighting;
     [[nodiscard]] WorldLightingFrame DescribeOutputLighting() const
@@ -1698,6 +1700,10 @@ void RenderGraphPreview::SetClearGlassEnabled(bool isEnabled)
     if (mState->IsClearGlassEnabled != isEnabled)
     {
         mState->IsClearGlassEnabled = isEnabled;
+        if (isEnabled == true)
+        {
+            mState->IsDynamicGiEnabled = false;
+        }
         Q_EMIT Changed();
     }
 }
@@ -1706,8 +1712,29 @@ void RenderGraphPreview::SetScreenSpaceGiEnabled(bool isEnabled)
     if (mState->IsScreenSpaceGiEnabled != isEnabled)
     {
         mState->IsScreenSpaceGiEnabled = isEnabled;
+        if (isEnabled == true)
+        {
+            mState->IsDynamicGiEnabled = false;
+        }
         Q_EMIT Changed();
     }
+}
+void RenderGraphPreview::SetDynamicGiEnabled(bool isEnabled)
+{
+    if (mState->IsDynamicGiEnabled != isEnabled)
+    {
+        mState->IsDynamicGiEnabled = isEnabled;
+        if (isEnabled == true)
+        {
+            mState->IsScreenSpaceGiEnabled = false;
+            mState->IsClearGlassEnabled = false;
+        }
+        Q_EMIT Changed();
+    }
+}
+bool RenderGraphPreview::IsDynamicGiEnabled() const noexcept
+{
+    return mState->IsDynamicGiEnabled;
 }
 bool RenderGraphPreview::IsScreenSpaceGiEnabled() const noexcept
 {
@@ -2170,7 +2197,14 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
         {
             status += QLatin1Char('\n');
         }
-        if (state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::Off)
+        if (state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::DynamicProbes)
+        {
+            status += state.HasRenderedDynamicDiffuse == true
+                          ? QStringLiteral("DDGI is active. Showing one diffuse bounce from world-space probes.")
+                          : QStringLiteral("DDGI unavailable. Use opaque geometry in the default raster graph with "
+                                           "Atmosphere and skin diffusion off.");
+        }
+        else if (state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::Off)
         {
             status += QStringLiteral("Screen-space GI is off. Enable Screen-space GI (trial) in the display controls.");
         }
@@ -2184,6 +2218,14 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
         {
             status += QStringLiteral("Screen-space diffuse GI is active. Black shows zero bounce.");
         }
+    }
+    if (state.OutputName.isEmpty() == true && state.HasRenderedView == true &&
+        state.RenderedView.LightingView == renderer::DeferredLightingView::Final &&
+        state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::DynamicProbes &&
+        state.HasRenderedDynamicDiffuse == false)
+    {
+        status += QStringLiteral(" DDGI unavailable. Use a native ray-query device and opaque geometry with Atmosphere "
+                                 "and skin diffusion off.");
     }
     setStatus(status);
     state.IsInspectionRequested = state.IsInspectionEnabled == true && state.InspectedName.isEmpty() == false;
@@ -2556,6 +2598,7 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
     }
     state.RenderedLighting.ProbeReceiverDraws =
         state.RenderedLighting.BakeKey.isEmpty() == false ? inoutGraph.GetReport().Resources.ProbeReceiverDraws : 0;
+    state.HasRenderedDynamicDiffuse = inoutGraph.HasDrawableDynamicDiffuse();
     state.HasRenderedScreenSpaceDiffuse =
         state.RenderedView.LightingView == renderer::DeferredLightingView::IndirectDiffuse &&
         inoutGraph.HasDrawableScreenSpaceDiffuse() == true;

@@ -17,3 +17,15 @@
 #define LUDUS_GI_PROBE_DEPTH_BIAS_CELLS (1.0F / 128.0F)
 // Suppress sub-footprint visibility that can dominate renormalized probe weights.
 #define LUDUS_GI_PROBE_MIN_VISIBLE_COVERAGE 0.75F
+
+// Live DDGI storage. Three float4s describe the grid, then two per octahedral bin.
+#define LUDUS_DDGI_GRID_WORDS 3
+#define LUDUS_DDGI_EDGE 8
+#define LUDUS_DDGI_BINS (LUDUS_DDGI_EDGE * LUDUS_DDGI_EDGE)
+#define LUDUS_DDGI_BIN_WORDS 2
+#define LUDUS_DDGI_LIGHT_WORDS 3
+#define LUDUS_DDGI_TRIANGLE_WORDS 4
+#define LUDUS_DDGI_RAYS 128
+#define LUDUS_DDGI_QUERY_SLOT 0
+#define LUDUS_DDGI_INPUT_SLOT 1
+#define LUDUS_DDGI_OUTPUT_SLOT 2

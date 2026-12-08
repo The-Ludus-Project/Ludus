@@ -206,3 +206,84 @@ ScreenSpaceGiOutput CompositeScreenSpaceDiffuseMain(in DeferredVarying value)
     ScreenSpaceGiOutput output = { .Color = float32x4(radiance, 1), .Depth = depth };
     return output;
 }
+
+#include "probe_volume_layout.luslh"
+StructuredBuffer<float32x4> giDynamicProbes;
+static const float32 DDGI_BIAS_METRES = 0.04;
+static const float32 DDGI_MIN_VARIANCE = 0.00001;
+static const float32 DDGI_MIN_WEIGHT = 0.00000001;
+static const float32 DDGI_WRAP = 0.02;
+static const float32 DDGI_CRUSH = 0.2;
+
+int32 GetProbeBin(float32x3 directionWorld)
+{
+    float32x2 uv = directionWorld.xy / max(dot(abs(directionWorld), float32x3(1)), DDGI_MIN_WEIGHT);
+    if (directionWorld.z < 0)
+        uv = (1 - abs(uv.yx)) * (step(float32x2(0), uv) * 2 - 1);
+    int32x2 cell = min(int32x2((uv * 0.5 + 0.5) * LUDUS_DDGI_EDGE), int32x2(LUDUS_DDGI_EDGE - 1));
+    return (cell.x + LUDUS_DDGI_EDGE * cell.y) * LUDUS_DDGI_BIN_WORDS;
+}
+
+// Thanks to Majercik et al., JCGT 2019, section 5, https://jcgt.org/published/0008/02/01/.
+// Cubed Chebyshev visibility suppresses probes behind walls before trilinear normalization.
+float32x3 ReadDynamicDiffuse(float32x3 positionWorld, float32x3 normalWorld)
+{
+    float32x3 lowerWorld = giDynamicProbes[0].xyz;
+    float32x3 spacingWorld = giDynamicProbes[1].xyz;
+    int32x3 counts = int32x3(giDynamicProbes[2].xyz);
+    float32x3 relativeWorld = positionWorld + normalWorld * DDGI_BIAS_METRES - lowerWorld;
+    float32x3 coordinate = clamp(relativeWorld / spacingWorld - 0.5, float32x3(0), float32x3(counts - 1));
+    int32x3 first = min(int32x3(coordinate), counts - 2);
+    float32x3 fraction = coordinate - float32x3(first);
+    int32 normalBin = GetProbeBin(normalWorld);
+    float32x3 sum = float32x3(0);
+    float32 total = 0;
+    for (int32 z = 0; z < 2; ++z)
+    {
+        for (int32 y = 0; y < 2; ++y)
+        {
+            for (int32 x = 0; x < 2; ++x)
+            {
+                int32x3 corner = int32x3(x, y, z);
+                int32x3 cell = first + corner;
+                int32 probe = cell.x + counts.x * (cell.y + counts.y * cell.z);
+                int32 address = LUDUS_DDGI_GRID_WORDS + probe * LUDUS_DDGI_BINS * LUDUS_DDGI_BIN_WORDS;
+                float32x3 deltaWorld = relativeWorld - (float32x3(cell) + 0.5) * spacingWorld;
+                float32 distanceWorld = length(deltaWorld);
+                float32x3 directionWorld = deltaWorld / max(distanceWorld, DDGI_MIN_WEIGHT);
+                float32x2 moments = giDynamicProbes[uint32(address + GetProbeBin(directionWorld) + 1)].xy;
+                float32 variance = max(moments.y - moments.x * moments.x, DDGI_MIN_VARIANCE);
+                float32 excess = max(distanceWorld - moments.x, 0);
+                float32 probability = variance / (variance + excess * excess);
+                float32 facing = saturate(0.5 - 0.5 * dot(normalWorld, directionWorld));
+                float32 weight = (facing * facing + DDGI_WRAP) * probability * probability * probability;
+                float32 crush = saturate(weight / DDGI_CRUSH);
+                float32x3 blend = lerp(1 - fraction, fraction, float32x3(corner));
+                weight *= crush * crush * blend.x * blend.y * blend.z;
+                sum += weight * giDynamicProbes[uint32(address + normalBin)].rgb;
+                total += weight;
+            }
+        }
+    }
+    return sum / max(total, DDGI_MIN_WEIGHT);
+}
+
+[stage(fragment)]
+ScreenSpaceGiOutput CompositeDynamicDiffuseMain(in DeferredVarying value)
+{
+    int32x2 positionPixel = int32x2(value.PositionClip.xy);
+    int32x3 addressPixel = int32x3(positionPixel, 0);
+    float32x4 resolved = giRadianceTexture.Load(addressPixel);
+    if (resolved.w == 0)
+        discard;
+    float32 depth = giDepthTexture.Load(addressPixel);
+    float32x4 baseMetallic = giBaseTexture.Load(addressPixel);
+    // The cosine-weighted estimator already cancels the Lambert cosine and reciprocal pi.
+    float32x3 diffuse = ReadDynamicDiffuse(ReconstructPositionWorld(positionPixel, depth), normalize(giNormalTexture.Load(addressPixel).xyz)) * baseMetallic.rgb *
+        (1 - saturate(baseMetallic.w)) * GI_DIELECTRIC_DIFFUSE_WEIGHT;
+    float32x3 radiance = giView.Display.z > 0 ? diffuse : resolved.rgb + diffuse;
+    if (giView.Display.x > 0)
+        radiance = MapSceneToDisplay(radiance, giView.Display.x, uint32(giView.Display.y));
+    ScreenSpaceGiOutput output = { .Color = float32x4(radiance, 1), .Depth = depth };
+    return output;
+}

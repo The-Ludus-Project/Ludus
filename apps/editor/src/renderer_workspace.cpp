@@ -6664,9 +6664,10 @@ void RendererWorkspace::ServicePreview()
         preview.SetReferenceSize(mPreviewSourceOrNull->GetDrawableSize());
     }
     const QSize target = preview.GetTargetSize();
-    const QSharedPointer<const WorldSurfaceBake> surfaceBake = mPreviewSourceOrNull != nullptr
-                                                                   ? mPreviewSourceOrNull->GetSurfaceBake()
-                                                                   : QSharedPointer<const WorldSurfaceBake>{};
+    const bool shouldUseDynamicGi = preview.IsDynamicGiEnabled() == true && preview.CanShowWorkLight() == true;
+    const QSharedPointer<const WorldSurfaceBake> surfaceBake =
+        mPreviewSourceOrNull != nullptr && shouldUseDynamicGi == false ? mPreviewSourceOrNull->GetSurfaceBake()
+                                                                       : QSharedPointer<const WorldSurfaceBake>{};
     const bool shouldShowWorkLight = preview.ShouldShowWorkLight();
     constexpr float32 TRIAL_GLASS_THICKNESS_METRES = 0.01F;
     const renderer::DeferredLightingView lightingView = mPreviewSourceOrNull != nullptr
@@ -6678,7 +6679,8 @@ void RendererWorkspace::ServicePreview()
                                              ? TRIAL_GLASS_THICKNESS_METRES
                                              : 0;
     const renderer::ScreenSpaceDiffuse diffuseBounce =
-        preview.IsScreenSpaceGiEnabled() == true && preview.CanShowWorkLight() == true
+        shouldUseDynamicGi == true ? renderer::ScreenSpaceDiffuse::DynamicProbes
+        : preview.IsScreenSpaceGiEnabled() == true && preview.CanShowWorkLight() == true
             ? renderer::ScreenSpaceDiffuse::Half
             : renderer::ScreenSpaceDiffuse::Off;
     mArePreviewInputsDirty = mArePreviewInputsDirty == true || target != mPreviewTargetSize ||
@@ -6742,7 +6744,8 @@ void RendererWorkspace::ServicePreview()
             {
                 LUDUS_PROFILE_SCOPE(EditorGraphWorldExtraction);
                 bool hasUpdatedInputs = false;
-                if (hasChangedScene == false)
+                if (hasChangedScene == false &&
+                    (mPreviewDiffuseBounce == renderer::ScreenSpaceDiffuse::DynamicProbes) == shouldUseDynamicGi)
                 {
                     preview.SetCamera(view, ++mPreviewRevision);
                     hasUpdatedInputs = true;
