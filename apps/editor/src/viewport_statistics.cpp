@@ -29,14 +29,14 @@ struct PassRow final
     usize Index = 0;
     float64 Milliseconds = 0;
 };
-/// Series with samples, slowest rolling average first; equal times keep first-appearance order.
+/// Scopes in the latest completed batch, ranked by rolling average in first-appearance order on ties.
 usize RankPasses(const ViewportPassStatistics& passes, StaticArray<PassRow, MAX_VIEWPORT_PASS_SERIES>& outRows)
 {
     usize count = 0;
     const Array<ViewportPassSeries>& series = passes.GetSeries();
     for (usize index = 0; index < series.GetSize() && count < outRows.GetSize(); ++index)
     {
-        if (series[index].Milliseconds.GetCount() == 0)
+        if (series[index].StaleBatches != 0 || series[index].Milliseconds.GetCount() == 0)
         {
             continue;
         }

@@ -542,6 +542,12 @@ TEST_CASE("Pass lines list the slowest scopes with bars scaled to the slowest",
     CHECK(bars.IsSlowestWarning == true);
     CHECK(FormatViewportStatistics(statistics)
               .startsWith(QStringLiteral("GPU: …\nEditor CPU per frame: …\nImage: 64×32 · 1 draw\nPasses: ")));
+
+    // An on-demand viewport may only submit one frame after its pass set changes.
+    statistics.Passes.AddSample(2, QStringLiteral("Viewport/Scene"), 2.0);
+    statistics.Passes.CommitBatch();
+    CHECK(FormatViewportPassLines(statistics) == QStringLiteral("Passes: 2.00 ms\nViewport/Scene: 2.00 ms"));
+    CHECK(MakeViewportPassBars(statistics).RowCount == 1);
 }
 
 TEST_CASE("Pass lines keep the slowest rows, sum the rest and shorten long names",
@@ -992,6 +998,69 @@ TEST_CASE("Viewport HUD text lays label: value lines out as a two-column grid", 
     CHECK(hasLabel == true);
     CHECK(hasValue == true);
     CHECK(hasMiddle == false);
+}
+
+TEST_CASE("Pass bars end before the value column so every timing keeps a plain background",
+          "[editor][viewport][statistics][hud][passes]")
+{
+    const QFont font = GetViewportHudFont();
+    const QFontMetricsF metrics(font);
+    const QString text = QStringLiteral("Editor CPU per frame: 3.91 ms\nImage: 1280x720 and 42 draws\nDeferred/GI "
+                                        "Trace: 8.12 ms\nDeferred/Lighting: 7.99 ms");
+    constexpr qsizetype FIRST_BARRED_LINE = 2;
+    constexpr qsizetype BARRED_LINES = 2;
+    const qreal valueWidth = metrics.horizontalAdvance(QStringLiteral("8.12 ms"));
+    const qreal lineHeight = metrics.lineSpacing();
+    const int height = static_cast<int>(std::ceil(lineHeight * 4));
+
+    // The widest value of the barred rows decides the edge, not the wider value of an unbarred row above.
+    const qreal gridWidth = MeasureViewportHudGrid(text, font).width();
+    for (const qreal extraWidth : {0.0, 120.0})
+    {
+        const QRectF area(4, 0, gridWidth + extraWidth, lineHeight * 4);
+        const QRectF barArea = GetViewportHudBarArea(area, text, font, FIRST_BARRED_LINE, BARRED_LINES);
+        CHECK(barArea.left() == Catch::Approx(area.left()));
+        CHECK(barArea.height() == Catch::Approx(area.height()));
+        CHECK(barArea.right() == Catch::Approx(area.right() - valueWidth - GetViewportHudColumnGap()));
+        CHECK(barArea.width() > 0);
+
+        // A full-length bar is painted into its own image so any pixel past the value column's edge is a bug.
+        ViewportPassBars bars;
+        bars.RowCount = 2;
+        bars.Fractions[0] = 1.0F;
+        bars.Fractions[1] = 1.0F;
+        QImage image(static_cast<int>(std::ceil(area.right())) + 1, height, QImage::Format_ARGB32_Premultiplied);
+        image.fill(qRgb(0, 0, 0));
+        {
+            QPainter painter(&image);
+            PaintViewportPassBars(painter, barArea, lineHeight, FIRST_BARRED_LINE, bars);
+        }
+        const qreal valueColumnLeft = area.right() - valueWidth;
+        int rightmostInk = -1;
+        for (int y = static_cast<int>(lineHeight * FIRST_BARRED_LINE); y < height; ++y)
+        {
+            for (int x = 0; x < image.width(); ++x)
+            {
+                if (image.pixel(x, y) != qRgb(0, 0, 0))
+                {
+                    rightmostInk = std::max(rightmostInk, x);
+                }
+            }
+        }
+        // The bar is drawn, reaches its area's edge, and stops a column gap short of the values.
+        CHECK(rightmostInk >= static_cast<int>(barArea.right()) - 1);
+        CHECK(static_cast<qreal>(rightmostInk) <= valueColumnLeft - GetViewportHudColumnGap() + 1);
+        for (int y = 0; y < static_cast<int>(lineHeight * FIRST_BARRED_LINE); ++y)
+        {
+            CHECK(image.pixel(static_cast<int>(barArea.right()) - 1, y) == qRgb(0, 0, 0));
+        }
+    }
+
+    // A panel narrower than the barred values leaves no bar area, and no barred lines means only the gap is kept.
+    CHECK(GetViewportHudBarArea(QRectF(0, 0, 10, lineHeight), text, font, FIRST_BARRED_LINE, BARRED_LINES).width() ==
+          Catch::Approx(0));
+    CHECK(GetViewportHudBarArea(QRectF(0, 0, 100, lineHeight), text, font, 0, 0).width() ==
+          Catch::Approx(100 - GetViewportHudColumnGap()));
 }
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)

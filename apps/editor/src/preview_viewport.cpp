@@ -381,8 +381,9 @@ QSizeF MeasureStatistics(const QString& text, OverlayKind kind = OverlayKind::St
     return {content.width() + GetOverlayLeftPadding(kind) + GetOverlayPadding(kind),
             content.height() + 2 * GetOverlayPadding(kind)};
 }
-/// Draw the pass bars behind the last lines of the text, which are the pass rows.
-void PaintPassBars(QPainter& inoutPainter, const QString& text, const QRectF& panel, const ViewportPassBars& bars)
+/// Draw the pass bars behind the last lines of the text, which are the pass rows, in the label area only:
+/// content is the grid's rectangle and a bar never reaches the value column.
+void PaintPassBars(QPainter& inoutPainter, const QString& text, const QRectF& content, const ViewportPassBars& bars)
 {
     if (bars.RowCount == 0)
     {
@@ -390,12 +391,10 @@ void PaintPassBars(QPainter& inoutPainter, const QString& text, const QRectF& pa
     }
     const qsizetype lineCount = text.count(QLatin1Char('\n')) + 1;
     const qsizetype firstRow = lineCount - static_cast<qsizetype>(bars.RowCount + bars.TrailingLines);
+    const QFont font = GetOverlayFont(OverlayKind::Statistics);
     PaintViewportPassBars(inoutPainter,
-                          panel.adjusted(VIEWPORT_STATISTICS_PADDING,
-                                         VIEWPORT_STATISTICS_PADDING,
-                                         -VIEWPORT_STATISTICS_PADDING,
-                                         -VIEWPORT_STATISTICS_PADDING),
-                          QFontMetricsF(GetOverlayFont(OverlayKind::Statistics)).lineSpacing(),
+                          GetViewportHudBarArea(content, text, font, firstRow, static_cast<qsizetype>(bars.RowCount)),
+                          QFontMetricsF(font).lineSpacing(),
                           firstRow,
                           bars);
 }
@@ -434,7 +433,7 @@ void PaintStatistics(QPainter& inoutPainter,
     }
     if (kind == OverlayKind::Statistics)
     {
-        PaintPassBars(inoutPainter, text, panel, bars);
+        PaintPassBars(inoutPainter, text, content, bars);
         PaintViewportHudGrid(inoutPainter, content, text, GetOverlayFont(kind), STATISTICS_LABEL, STATISTICS_TEXT);
     }
     else

@@ -933,6 +933,15 @@ contents, and fully staged files also receive the formatting in the working
 tree. Custom hook paths and existing hooks are preserved. CI checks the same
 formatter in a separate job before starting builds.
 
+The hook also stages the regenerated LUSL view of every staged
+[shared layout owner](../modules/tooling/shader-language.md#shared-layout-headers),
+rendered from the owner's staged bytes, so a commit that changes only
+`probe_volume_layout.h` also records its `probe_volume_layout.luslh`. The
+working-tree view is rewritten only when its owner is fully staged and the view
+has no unstaged edit. An owner the generator cannot read fails the commit with
+the generator's message. A staged hand edit of a generated view is left for the
+generated-source check to reject; edit the owner instead.
+
 Run only clang-tidy:
 
 ```bash

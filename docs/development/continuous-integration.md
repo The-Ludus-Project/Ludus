@@ -498,6 +498,7 @@ To submit a fix while develop is red:
    still needs the full dispatch, as do names the gate cannot map to one native
    job. Dispatch once per declared native job; scoped dispatches of different jobs
    queue in separate groups. The Windows Editor lanes use `-f editor_only=true`.
+   The MSVC source-runtime AddressSanitizer lane uses `-f runtime_asan_only=true`.
 
    The prefix selects the workflow: `native` is `ci.yml`, `sdk` is
    `project-sdk.yml`, `wiki` is `wiki.yml`, `browser` is `webgpu-probe.yml`,
@@ -996,7 +997,9 @@ suite, including renderer, content, text, worker, GameHost and Behavior. Its pos
 control requires both a clean startup and a specific fatal heap-buffer-overflow
 finding. The job archives the probe, control logs and exact CTest results.
 Sanitized WARP work is slow and varies with the hosted runner, so this job has
-a 90-minute limit instead of 60. CTest runs `ludus_render_graph_dxil_tests` as
+a 90-minute limit instead of 60. The qualification script allows 55 minutes
+for the ASan build after cold builds reached almost 44 minutes in batches
+47931290929 and 47969453767. CTest runs `ludus_render_graph_dxil_tests` as
 eight Catch2 shards, `ludus_render_graph_dxil_tests_0` to `_7`, each with a
 600-second deadline, or 1200 seconds under ASan/UBSan. The suite draws on the
 [packaged WARP](../architecture/windows-direct3d12.md#packaged-warp-for-tests),

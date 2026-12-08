@@ -15,6 +15,7 @@ static const uint32 GI_STEP_COUNT = 10;
 static const float32 GI_RAY_LENGTH_METRES = 1.5;
 static const float32 GI_ORIGIN_BIAS_METRES = 0.015;
 static const float32 GI_HIT_THICKNESS_METRES = GI_RAY_LENGTH_METRES / float32(GI_STEP_COUNT);
+static const float32 GI_RECONSTRUCTION_NEIGHBOR_WEIGHT = 0.25;
 static const float32 GI_GUIDE_PLANE_DISTANCE_METRES = 0.025;
 static const float32 GI_GUIDE_NORMAL_COSINE = 0.9;
 static const float32 GI_BASIS_AXIS_COSINE = 0.9;
@@ -116,10 +117,10 @@ float32x4 TraceScreenSpaceDiffuseMain(in DeferredVarying value)
     float32x3 axisWorld = abs(normalWorld.y) < GI_BASIS_AXIS_COSINE ? float32x3(0, 1, 0) : float32x3(1, 0, 0);
     float32x3 tangentWorld = normalize(cross(axisWorld, normalWorld));
     float32x3 bitangentWorld = cross(normalWorld, tangentWorld);
-    // Equal-area radial strata and a fixed pixel rotation. Full and half mode share rays at even coordinates.
+    // Keep the equal-area strata and vary their orientation by full-resolution pixel, without frame history.
+    // Address both coordinates independently so neighboring diagonals do not share the same rays.
     static const float32 GI_RADIAL_ROTATION = 0.6180339887;
-    static const float32 GI_PIXEL_ROTATION_Y = 0.3819660113;
-    float32 rotation = frac(dot(float32x2(positionPixel), float32x2(GI_RADIAL_ROTATION, GI_PIXEL_ROTATION_Y)));
+    float32 rotation = SampleRandomFloat01(uint32x2(0), MakeRandomAddress(uint32x2(positionPixel), 0, 0));
     float32x3 sum = float32x3(0);
     uint32 hits = 0;
     uint32 exhausted = 0;
@@ -149,20 +150,26 @@ float32x3 ReconstructDiffuseBounce(int32x2 positionPixel, float32 depth)
     int32x2 extentPixel = int32x2(giView.ExtentPixel.xy);
     int32x2 maximumTapPixel = (extentPixel - 1) / divisor;
     float32x2 positionTracePixel = float32x2(positionPixel) / float32(divisor);
-    int32x2 firstTapPixel = int32x2(floor(positionTracePixel));
+    int32x2 centerTapPixel = int32x2(positionTracePixel);
     float32x2 fraction = frac(positionTracePixel);
     float32x3 centerWorld = ReconstructPositionWorld(positionPixel, depth);
     float32x3 centerNormalWorld = normalize(giNormalTexture.Load(int32x3(positionPixel, 0)).xyz);
     float32x3 sum = float32x3(0);
     float32 totalWeight = 0;
-    for (int32 y = 0; y <= 1; ++y)
+    // At the trace sample itself, the bilinear footprint would pass a single noisy value through.
+    // Add its four axial neighbors there. Between trace samples, keep the bilinear footprint.
+    bool isTraceCenter = all(fraction == float32x2(0));
+    int32 firstOffset = isTraceCenter == true ? -1 : 0;
+    for (int32 y = firstOffset; y <= 1; ++y)
     {
-        for (int32 x = 0; x <= 1; ++x)
+        for (int32 x = firstOffset; x <= 1; ++x)
         {
             float32 weight = (x == 0 ? 1 - fraction.x : fraction.x) * (y == 0 ? 1 - fraction.y : fraction.y);
-            if (weight == 0)
+            if (isTraceCenter == true && abs(x) + abs(y) == 1)
+                weight = GI_RECONSTRUCTION_NEIGHBOR_WEIGHT;
+            int32x2 tapPixel = centerTapPixel + int32x2(x, y);
+            if (weight == 0 || any(tapPixel < int32x2(0)) == true || any(tapPixel > maximumTapPixel) == true)
                 continue;
-            int32x2 tapPixel = min(firstTapPixel + int32x2(x, y), maximumTapPixel);
             float32x4 tap = giTraceTexture.Load(int32x3(tapPixel, 0));
             if (tap.w == 0)
                 continue;

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import engine
 from formatting import format_source
+from lusl_layout_mirrors import check_layout_mirrors
 from lusl_migration import check_migration
 from source_policy import added_lines, check, check_formatting, violations
 
@@ -919,6 +920,88 @@ class LuslMigrationGateTests(unittest.TestCase):
 
     def test_repository_migration_list_is_valid(self):
         self.assertEqual(check_migration(ROOT), [])
+
+
+class LuslLayoutMirrorGateTests(unittest.TestCase):
+    """The layout mirror gate (lusl_layout_mirrors.py), through source_policy's check."""
+
+    OWNER = "modules/graphics/renderer/shaders/probe_volume_layout.h"
+    VIEW = "modules/graphics/renderer/shaders/probe_volume_layout.luslh"
+    GENERATED = "// Generated from probe_volume_layout.h by generate_lusl_layouts.py. Edit the owner.\n"
+
+    def make_repository(self, directory):
+        root = Path(directory)
+
+        def git(*arguments):
+            return subprocess.run(
+                ["git", *arguments], cwd=root, check=True, text=True, capture_output=True
+            ).stdout.strip()
+
+        git("init", "-q")
+        git("config", "user.name", "Policy test")
+        git("config", "user.email", "policy@example.invalid")
+        (root / "cmake/shaders").mkdir(parents=True)
+        shutil.copy(ROOT / "cmake/shaders/generate_lusl_layouts.py", root / "cmake/shaders")
+        (root / self.OWNER).parent.mkdir(parents=True)
+        (root / self.OWNER).write_text("#pragma once\n#define LUDUS_DDGI_RAYS 128\n")
+        (root / self.VIEW).write_text(self.GENERATED + "#pragma once\n\n#define LUDUS_DDGI_RAYS 128\n")
+        git("add", ".")
+        git("commit", "-qm", "fixture")
+        return root, git
+
+    def test_generated_views_of_registered_owners_are_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, git = self.make_repository(directory)
+            self.assertEqual(check_layout_mirrors(root), [])
+            self.assertEqual(check_layout_mirrors(root, git("rev-parse", "HEAD")), [])
+
+    def test_hand_written_copy_of_a_host_macro_is_rejected(self):
+        for owner_name in ["apps/game/layout.h", "apps/game/layout.slang", "apps/game/layout.inc"]:
+            with self.subTest(owner=owner_name), tempfile.TemporaryDirectory() as directory:
+                root, git = self.make_repository(directory)
+                base = git("rev-parse", "HEAD")
+                owner = root / owner_name
+                owner.parent.mkdir(parents=True, exist_ok=True)
+                owner.write_text("#pragma once\n#  define LUDUS_GAME_SLOTS 4\n")
+                (root / "apps/game/layout.luslh").write_text(
+                    "// LUSL view of the game layout.\n#pragma once\n#define LUDUS_GAME_SLOTS 4\n"
+                    "#define LUDUS_GAME_ONLY 1\n"
+                )
+                failures = check(root, base)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn(f"apps/game/layout.luslh:3: LUDUS_GAME_SLOTS copies the macro {owner_name} defines",
+                              failures[0])
+                self.assertIn("OWNERS", failures[0])
+                # The committed PR head is rejected the same way.
+                git("add", ".")
+                git("commit", "-qm", "copy")
+                self.assertEqual(len(check_layout_mirrors(root, git("rev-parse", "HEAD"))), 1)
+
+    def test_generated_view_without_a_registered_owner_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = self.make_repository(directory)
+            (root / "apps/game").mkdir(parents=True)
+            (root / "apps/game/layout.luslh").write_text(
+                "// Generated from layout.h by generate_lusl_layouts.py. Edit the owner.\n#pragma once\n"
+            )
+            failures = check_layout_mirrors(root)
+            self.assertEqual(len(failures), 1, failures)
+            self.assertIn("apps/game/layout.luslh:1: names generate_lusl_layouts.py as its source", failures[0])
+
+    def test_reflection_generated_and_unshared_definitions_are_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = self.make_repository(directory)
+            (root / "apps/game").mkdir(parents=True)
+            (root / "apps/game/layout.h").write_text("#define LUDUS_GAME_SLOTS 4\n")
+            # generate_luslh.py output is checked against Slang reflection, not copied by hand.
+            (root / "apps/game/reflected.luslh").write_text(
+                "// Generated from reflected.luslh.in by cmake/shaders/generate_luslh.py\n#define LUDUS_GAME_SLOTS 4\n"
+            )
+            (root / "apps/game/local.luslh").write_text("#pragma once\n#define LUDUS_GAME_LOCAL 2\n")
+            self.assertEqual(check_layout_mirrors(root), [])
+
+    def test_repository_has_no_layout_mirrors(self):
+        self.assertEqual(check_layout_mirrors(ROOT), [])
 
 
 if __name__ == "__main__":

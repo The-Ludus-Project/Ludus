@@ -12,6 +12,9 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 PRESET = "windows-msvc-runtime"
+COMMAND_TIMEOUT_SECONDS = 45 * 60
+# Passing MSVC ASan builds took almost 44 minutes in batches 47931290929 and 47969453767.
+MSVC_ASAN_BUILD_TIMEOUT_SECONDS = 55 * 60
 TARGET_TESTS = (
     "ludus_foundation_strings_tests", "ludus_foundation_math_tests", "ludus_gaussian_tests",
     "ludus_foundation_geometry_tests", "ludus_foundation_parsing_tests",
@@ -75,8 +78,8 @@ $update = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' 
 """
 
 
-def run(*command, environment=None, capture=False):
-    return subprocess.run(command, cwd=ROOT, env=environment, check=True, timeout=2700,
+def run(*command, environment=None, capture=False, timeout=COMMAND_TIMEOUT_SECONDS):
+    return subprocess.run(command, cwd=ROOT, env=environment, check=True, timeout=timeout,
                           stdout=subprocess.PIPE if capture else None, text=True,
                           encoding="utf-8", errors="replace").stdout
 
@@ -245,8 +248,9 @@ def qualify(args):
                                   + allocation_tests))
     if sanitizer_tests:
         targets += ("ludus_asan_control_child",)
+    build_timeout = MSVC_ASAN_BUILD_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
     run("cmake", "--build", "--preset", args.preset, "--target", *targets,
-        "--", "-k", "0", environment=environment)
+        "--", "-k", "0", environment=environment, timeout=build_timeout)
     expected = tuple(dict.fromkeys(TARGET_TESTS + OTHER_TESTS + sanitizer_tests + allocation_tests))
     if sanitizer_tests:
         expected += ("ludus_asan_control",)

@@ -3869,7 +3869,7 @@ output. That image comparison includes display quantization. The separate
 `[screen-space-gi]` reconstruction test checks the exact scanline controls at a
 depth edge, an in-plane light edge, and even- and odd-aligned one-pixel strips.
 
-Four Apple M5 Metal sweeps recorded these ranges. Timings are whole-frame
+Four Apple M5 Metal sweeps before the ray-rotation and reconstruction update recorded these ranges. Timings are whole-frame
 GPU milliseconds. Attachment sizes are the additional logical memory for
 a newly prepared mode at that extent.
 
@@ -4198,8 +4198,9 @@ timestamp is written and nothing is polled. Where the backend has no per-pass
 queries (Direct3D 12, WebGPU, WebGL and the browser canvas) the line reads
 `Passes: n/a` while frame GPU time, if the backend provides it, keeps working.
 Passes are summed per scope (per sub-pass within a graph pass), so a scope that
-issues several encoders shows one row, and a scope that stops rendering leaves the
-list after 30 batches.
+issues several encoders shows one row. The overlay lists scopes from the latest
+completed timing batch and retains their rolling history for up to 30 batches
+after they stop appearing.
 
 CPU and GPU times are the mean over the last 30 accepted samples
 (`VIEWPORT_STATISTICS_AVERAGE_FRAMES`); the full statistics text also carries the

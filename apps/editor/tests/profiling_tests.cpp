@@ -741,6 +741,61 @@ TEST_CASE("a flow layout that keeps natural widths wraps its buttons like words"
     CHECK(flow->heightForWidth(BUTTON_WIDTH * 3 + SPACING * 2) == BUTTON_HEIGHT);
 }
 
+TEST_CASE("a flow layout gives its flexible widget the spare room and keeps the others whole",
+          "[profiling][layout][editor]")
+{
+    constexpr int BUTTON_WIDTH = 100;
+    constexpr int BUTTON_HEIGHT = 30;
+    constexpr int TALL_HEIGHT = 40;
+    constexpr int LABEL_MINIMUM = 50;
+    constexpr int SPACING = 8;
+    constexpr int WIDE_WIDTH = 500;
+    constexpr int ROW_FITS_ONE_BUTTON_WIDTH = LABEL_MINIMUM + SPACING + BUTTON_WIDTH + 20;
+    QWidget host;
+    FlowLayout* flow = new FlowLayout(&host, SPACING);
+    flow->SetKeepsNaturalWidths(true);
+    flow->SetCentresItemsVertically(true);
+    QLabel* label = new QLabel(QStringLiteral("breadcrumb"), &host);
+    label->setMinimumWidth(LABEL_MINIMUM);
+    label->setFixedHeight(BUTTON_HEIGHT);
+    flow->addWidget(label);
+    flow->SetFlexibleWidget(label);
+    QPushButton* first = new QPushButton(QStringLiteral("One"), &host);
+    first->setFixedSize(BUTTON_WIDTH, BUTTON_HEIGHT);
+    flow->addWidget(first);
+    QPushButton* tall = new QPushButton(QStringLiteral("Two"), &host);
+    tall->setFixedSize(BUTTON_WIDTH, TALL_HEIGHT);
+    QPushButton* inserted = new QPushButton(QStringLiteral("Inserted"), &host);
+    inserted->setFixedSize(BUTTON_WIDTH, BUTTON_HEIGHT);
+    flow->InsertWidget(1, inserted);
+    flow->addWidget(tall);
+    CHECK(flow->IndexOfWidget(inserted) == 1);
+    CHECK(flow->IndexOfWidget(tall) == 3);
+    CHECK(flow->IndexOfWidget(&host) == -1);
+    // Everything fits: the label takes the room left, the buttons keep their widths at the far end, and the shorter
+    // items sit in the middle of the taller row.
+    host.resize(WIDE_WIDTH, flow->heightForWidth(WIDE_WIDTH));
+    host.show();
+    QApplication::processEvents();
+    CHECK(flow->heightForWidth(WIDE_WIDTH) == TALL_HEIGHT);
+    CHECK(label->width() == WIDE_WIDTH - 3 * (BUTTON_WIDTH + SPACING));
+    CHECK(tall->geometry().right() + 1 == WIDE_WIDTH);
+    CHECK(first->width() == BUTTON_WIDTH);
+    CHECK(tall->y() == 0);
+    CHECK(first->y() == (TALL_HEIGHT - BUTTON_HEIGHT) / 2);
+    // Narrow: the label keeps its minimum on the first row beside one button, the other buttons wrap whole.
+    host.resize(ROW_FITS_ONE_BUTTON_WIDTH, flow->heightForWidth(ROW_FITS_ONE_BUTTON_WIDTH));
+    QApplication::processEvents();
+    CHECK(label->width() == ROW_FITS_ONE_BUTTON_WIDTH - SPACING - BUTTON_WIDTH);
+    CHECK(label->width() >= LABEL_MINIMUM);
+    CHECK(inserted->geometry().right() + 1 == ROW_FITS_ONE_BUTTON_WIDTH);
+    CHECK(first->width() == BUTTON_WIDTH);
+    CHECK(tall->width() == BUTTON_WIDTH);
+    CHECK(first->y() > inserted->y());
+    CHECK(tall->y() > first->y());
+    CHECK(flow->heightForWidth(ROW_FITS_ONE_BUTTON_WIDTH) == BUTTON_HEIGHT + 2 * SPACING + BUTTON_HEIGHT + TALL_HEIGHT);
+}
+
 TEST_CASE("editor shell records through the shortcut and menu without changing the viewport layout",
           "[profiling][editor]")
 {
