@@ -62,7 +62,7 @@
 @macro uint32 SCENE_FAILURE_AUTHORED_FIRST = LUDUS_SCENE_FAILURE_AUTHORED_FIRST from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_REASON_COUNT = LUDUS_SCENE_FAILURE_REASON_COUNT from "scene_shader.slang"
 /// Line visibility capacity (scene_shader_layout.h).
-@macro uint32 SCENE_LINE_INTERVAL_CAPACITY = LUDUS_SCENE_LINE_INTERVAL_CAPACITY from "scene_shader_layout.h"
+@macro uint32 SCENE_LINE_INTERVAL_ARRAY_CAPACITY = LUDUS_SCENE_LINE_INTERVAL_CAPACITY from "scene_shader_layout.h"
 /// Geometry sampling layout constants (geometry_sampling_layout.h).
 @macro uint32 GEOMETRY_SAMPLING_STATISTIC_WORDS = LUDUS_GEOMETRY_SAMPLING_STATISTIC_WORDS from "geometry_sampling_layout.h"
 @macro uint32 GEOMETRY_SAMPLING_HEADER_WORDS = LUDUS_GEOMETRY_SAMPLING_HEADER_WORDS from "geometry_sampling_layout.h"
@@ -85,7 +85,7 @@
 @macro uint32 UTD_EDGE_FACE_CAPACITY = LUDUS_WAVE_UTD_MAX_EDGE_FACES from "wave_connection_layout.h"
 /// Wave connection legs and sampling terms (wave_connection_layout.h, wave_sampling_layout.h).
 @macro uint32 WAVE_CONNECTION_LEGS = LUDUS_WAVE_CONNECTION_LEGS from "wave_connection_layout.h"
-@macro uint32 WAVE_SAMPLING_TERMS = LUDUS_WAVE_SAMPLING_TERMS from "wave_sampling_layout.h"
+@macro uint32 WAVE_SAMPLING_TERM_CAPACITY = LUDUS_WAVE_SAMPLING_TERMS from "wave_sampling_layout.h"
 @macro uint32 WAVE_SAMPLING_DIMENSION_CAPACITY = LUDUS_WAVE_SAMPLING_DIMENSIONS from "wave_sampling_layout.h"
 /// Projected solid-angle polygon capacities and 3x3 LTC column count.
 static const uint32 LTC_COLUMN_COUNT = 3;
@@ -189,7 +189,7 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 @declare LineSegment
     struct LineVisibility
     {
-        float32x2 Intervals[SCENE_LINE_INTERVAL_CAPACITY];
+        float32x2 Intervals[SCENE_LINE_INTERVAL_ARRAY_CAPACITY];
         uint32 IntervalCount;
         float32 VisibleLengthWorld;
         bool HasMaskedOccluders;
@@ -307,15 +307,15 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
     };
     struct WaveSamplingTerms
     {
-        float32x2 Fields[WAVE_SAMPLING_TERMS];
-        float32x3 PointsWorld[WAVE_SAMPLING_TERMS];
+        float32x2 Fields[WAVE_SAMPLING_TERM_CAPACITY];
+        float32x3 PointsWorld[WAVE_SAMPLING_TERM_CAPACITY];
         uint32 Count;
     };
     struct WaveSamplingModel
     {
-        float32x2 Amplitudes[WAVE_SAMPLING_TERMS];
-        float32 Alpha[WAVE_SAMPLING_TERMS];
-        float32 Beta[WAVE_SAMPLING_TERMS];
+        float32x2 Amplitudes[WAVE_SAMPLING_TERM_CAPACITY];
+        float32 Alpha[WAVE_SAMPLING_TERM_CAPACITY];
+        float32 Beta[WAVE_SAMPLING_TERM_CAPACITY];
         uint32 Count;
         float32 Bound;
         float32 Acceptance;

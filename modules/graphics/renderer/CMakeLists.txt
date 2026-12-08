@@ -1749,16 +1749,20 @@ if(TARGET ludus_renderer_render_tests)
         opaque_resolve_slang_oracle_directory)
     target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
         "LUDUS_RG3_OPAQUE_MATERIAL_RESOLVE_SLANG_ORACLE_DIRECTORY=\"${opaque_resolve_slang_oracle_directory}\"")
-    # Slang differential oracle of the LUSL light_transformer template (L5d wave 3).
-    set(light_transformer_slang_oracle_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/light_transformer_slang_oracle")
-    ludus_stage_render_graph_fixture(
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/light_transformer_slang_oracle"
-        "${light_transformer_slang_oracle_staged}")
-    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_light_transformer_slang_oracle
-        MANIFEST "${light_transformer_slang_oracle_staged}/main.lushader.json" RUNTIME_PACKAGE)
-    cmake_path(GET rg2_light_transformer_slang_oracle_RUNTIME_PACKAGE PARENT_PATH light_transformer_slang_oracle_directory)
-    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
-        "LUDUS_RG3_LIGHT_TRANSFORMER_SLANG_ORACLE_DIRECTORY=\"${light_transformer_slang_oracle_directory}\"")
+    # Slang differential oracles of migrated LUSL render-graph templates (L5d wave 3).
+    foreach(oracle_template IN ITEMS light_transformer visibility_secondary_rays hybrid_shadows hybrid_reflections
+            hybrid_indirect_diffuse tiled_vbuffer_nee)
+        set(oracle_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${oracle_template}_slang_oracle")
+        ludus_stage_render_graph_fixture(
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/${oracle_template}_slang_oracle"
+            "${oracle_staged}")
+        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME "rg2_${oracle_template}_slang_oracle"
+            MANIFEST "${oracle_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        cmake_path(GET "rg2_${oracle_template}_slang_oracle_RUNTIME_PACKAGE" PARENT_PATH oracle_directory)
+        string(TOUPPER "${oracle_template}" oracle_macro)
+        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+            "LUDUS_RG3_${oracle_macro}_SLANG_ORACLE_DIRECTORY=\"${oracle_directory}\"")
+    endforeach()
     set(scene_ray_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_ray")
     set(scene_ray_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/scene_ray")
     ludus_stage_render_graph_fixture("${scene_ray_source}" "${scene_ray_staged}")

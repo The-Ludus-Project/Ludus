@@ -943,8 +943,20 @@ def scene_wrapper(selected, interface, snapshot, build, recipe, storage_source='
         # Declared before the split point so persistent wrappers keep it ahead of namespaced sources.
         wrapper += VISIBILITY_SHADE_DECLARATION
     wrapper += 'SceneQuery TraceAndShade(SceneContext scene, inout RayQueryContext queries, Ray ray, inout ScenePayload payload);\n'
-    for source in sorted({program['source'] for program in selected.values()} | set(compatibility['callbacks'])):
-        wrapper += '#include "' + source + '"\n'
+    callback_sources = sorted({program['source'] for program in selected.values()} | set(compatibility['callbacks']))
+    generated_sources = [source for source in callback_sources if source in snapshot.generated]
+    # Separate lowered LUSL modules each emit top-level constants from SDK headers; namespace them
+    # when scene_wrapper links them directly (persistent_wrapper already qualifies functions).
+    namespace_generated = len(generated_sources) > 1 and all('::' not in p['function'] for p in selected.values())
+    if namespace_generated:
+        selected = {stage: (dict(program, function=f'GraphSource{callback_sources.index(program["source"])}::' +
+                                 program['function']) if program['source'] in snapshot.generated else program)
+                    for stage, program in selected.items()}
+    for index, source in enumerate(callback_sources):
+        if namespace_generated and source in snapshot.generated:
+            wrapper += f'namespace GraphSource{index}\n{{\n#include "{source}"\n}}\n'
+        else:
+            wrapper += '#include "' + source + '"\n'
     callbacks, adapters = adapt_legacy_callbacks(selected)
     wrapper += adapters
     wrapper += '''SceneQuery TraceAndShade(SceneContext scene, inout RayQueryContext queries, Ray ray, inout ScenePayload payload)

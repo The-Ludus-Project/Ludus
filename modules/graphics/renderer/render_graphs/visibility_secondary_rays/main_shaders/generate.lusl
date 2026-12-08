@@ -1,0 +1,62 @@
+#include "scene_payload.luslh"
+
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    SurfaceHit hit = 0;
+    SceneQuery status = LoadVisibilitySurface(scene, launch, inout inoutQueries, out hit);
+    if (status == SceneQuery::Miss)
+    {
+        return EvaluateEnvironment(scene, launch.CameraRay.DirectionWorld);
+    }
+    if (status != SceneQuery::Surface)
+    {
+        return float32x3(0.0);
+    }
+
+    MaterialSample material = EvaluateMaterial(scene, hit);
+    if (material.IsValid == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return float32x3(0.0);
+    }
+    float32x3 emission = EvaluateEmission(scene, hit, -launch.CameraRay.DirectionWorld);
+    if (IsDielectricMaterial(material) == true)
+    {
+        // Glass reflects or refracts by its Fresnel probability; the weight carries 1/eta^2 across refraction.
+        float32 sampleLobe = SampleUniformFloat01(inout inoutQueries);
+        float32 sampleRadius = SampleUniformFloat01(inout inoutQueries);
+        float32 sampleAngle = SampleUniformFloat01(inout inoutQueries);
+        float32x3 samples = float32x3(sampleLobe, sampleRadius, sampleAngle);
+        StandardBsdfTransportSample sampled =
+            SampleDielectricTransport(material, -launch.CameraRay.DirectionWorld, samples);
+        if (sampled.HasSample == false)
+        {
+            return emission;
+        }
+        ScenePayload transmitted = 0;
+        TraceAndShade(scene,
+                      inout inoutQueries,
+                      SpawnSurfaceRay(hit, sampled.DirectionWorld, launch.CameraRay.MaxDistanceWorld),
+                      inout transmitted);
+        return emission + sampled.Weight * transmitted.Radiance;
+    }
+    // An editable, base-color-tinted ideal reflection; no roughness/metallic BRDF is evaluated.
+    float32x3 geometricNormalWorld =
+        dot(launch.CameraRay.DirectionWorld, hit.GeometricNormalWorld) < 0.0
+            ? hit.GeometricNormalWorld
+            : -hit.GeometricNormalWorld;
+    float32x3 shadingNormalWorld =
+        dot(launch.CameraRay.DirectionWorld, material.ShadingNormalWorld) < 0.0
+            ? material.ShadingNormalWorld
+            : -material.ShadingNormalWorld;
+    float32x3 directionWorld = reflect(launch.CameraRay.DirectionWorld, shadingNormalWorld);
+    if (dot(directionWorld, geometricNormalWorld) <= 0.0)
+    {
+        directionWorld = reflect(launch.CameraRay.DirectionWorld, geometricNormalWorld);
+    }
+
+    Ray secondary = SpawnSurfaceRay(hit, directionWorld, launch.CameraRay.MaxDistanceWorld);
+    ScenePayload payload = 0;
+    TraceAndShade(scene, inout inoutQueries, secondary, inout payload);
+    return emission + material.BaseColor * payload.Radiance;
+}

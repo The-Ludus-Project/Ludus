@@ -475,8 +475,7 @@ class VisibilityTemplateTests(unittest.TestCase):
             manifest = json.loads(files['main.lushader.json'])
             self.assertEqual(manifest['profiles'], ['spirv', 'wgsl'])
             build.validate_manifest(manifest)
-            color = 'main_shaders/color.slang' if identity == 'visibility-secondary-rays' else 'main_shaders/color.lusl'
-            self.assertIn('EncodeVisibility', files[color])
+            self.assertIn('EncodeVisibility', files['main_shaders/color.lusl'])
 
     def test_cli_exposes_both_template_choices(self):
         from ludus_tools.cli import build_parser
@@ -516,7 +515,7 @@ class HybridShadowsTemplateTests(unittest.TestCase):
         self.assertEqual(interface['surface_queries'], 1)
         # The shader's MAXIMUM_SHADOW_RAYS equals the technique budget, the interactive ceiling.
         self.assertEqual(interface['visibility_queries'], ray.SCENE_QUERY_LIMITS['MAX_VISIBILITY_QUERIES'])
-        shade = root.with_name('main_shaders') / 'shade.slang'
+        shade = root.with_name('main_shaders') / 'shade.lusl'
         self.assertIn(f"MAXIMUM_SHADOW_RAYS = {interface['visibility_queries']};", shade.read_text())
 
     def test_shadow_rays_require_a_native_target_and_create_nothing_otherwise(self):
@@ -563,7 +562,7 @@ class HybridReflectionsTemplateTests(unittest.TestCase):
         self.assertEqual(interface['surface_queries'], 1)
         # The first surface and the reflection hit share the interactive visibility ceiling equally.
         self.assertEqual(interface['visibility_queries'], ray.SCENE_QUERY_LIMITS['MAX_VISIBILITY_QUERIES'])
-        shade = root.with_name('main_shaders') / 'shade.slang'
+        shade = root.with_name('main_shaders') / 'shade.lusl'
         self.assertIn(f"MAXIMUM_SHADOW_RAYS_PER_SURFACE = {interface['visibility_queries'] // 2};", shade.read_text())
 
     def test_reflection_rays_require_a_native_target_and_create_nothing_otherwise(self):
@@ -654,8 +653,8 @@ class TiledVbufferNeeTemplateTests(unittest.TestCase):
     def test_every_tile_record_fits_the_table_at_common_render_sizes(self):
         import re
         root = self.create()
-        header = root.with_name('main_shaders').joinpath('tile_table.slang').read_text()
-        constant = lambda name: int(re.search(rf'static const uint {name} = (\d+);', header).group(1))
+        header = root.with_name('main_shaders').joinpath('tile_table.luslh').read_text()
+        constant = lambda name: int(re.search(rf'static const uint32 {name} = (\d+);', header).group(1))
         tile, words = constant('TILED_NEE_TILE_SIZE_PIXELS'), constant('TILED_NEE_TILE_WORDS')
         library = json.loads(root.with_name('library.lurender.json').read_text())
         table = next(node for node in library['configurations'][0]['nodes'] if node['kind'] == 'Buffer')
@@ -690,19 +689,16 @@ class TiledVbufferNeeTemplateTests(unittest.TestCase):
         self.assertEqual(manifest['profiles'], ['spirv'])
         build.validate_manifest(manifest)
         for callback in ('tiles', 'prefix', 'shade'):
-            self.assertIn('#include "tile_table.slang"', files[f'main_shaders/{callback}.slang'])
-        self.assertIn('EvaluateTileEmitterPmf', files['main_shaders/tile_table.slang'])
+            self.assertIn('#include "tile_table.luslh"', files[f'main_shaders/{callback}.lusl'])
+        self.assertIn('EvaluateTileEmitterPmf', files['main_shaders/tile_table.luslh'])
 
     def test_raster_producer_matches_the_visibility_buffer_template(self):
         from ludus_tools import render_graph_templates as templates
         tiled = templates.template_files('tiled-vbuffer-nee', ('metal',), graph)
         visibility = templates.template_files('visibility-buffer', ('metal',), graph)
         # The editor imports these raster sources from the shared visibility_buffer directory.
-        # visibility_buffer is migrated to LUSL while tiled_vbuffer_nee still awaits its wave-3 slice;
-        # both keep identical schemas and encode visibility through EncodeVisibility / TransformGeometry.
-        self.assertIn('#include "graph_schemas.luslh"', visibility['main_shaders/geometry.lusl'])
-        self.assertIn('EncodeVisibility', visibility['main_shaders/color.lusl'])
-        self.assertIn('EncodeVisibility', tiled['main_shaders/color.slang'])
+        for source in ('main_shaders/geometry.lusl', 'main_shaders/color.lusl', 'main_shaders/depth.lusl'):
+            self.assertEqual(tiled[source], visibility[source])
         self.assertEqual(json.loads(tiled['main.lushader.json'])['schemas'],
                          json.loads(visibility['main.lushader.json'])['schemas'])
 

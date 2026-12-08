@@ -94,7 +94,7 @@
     {
       "id": "Geometry",
       "stage": "vertex",
-      "source": "main_shaders/geometry.slang",
+      "source": "main_shaders/geometry.lusl",
       "function": "TransformGeometry",
       "input": "RendererStatic",
       "output": "VisibilityRasterVarying",
@@ -103,7 +103,7 @@
     {
       "id": "Color",
       "stage": "fragment",
-      "source": "main_shaders/color.slang",
+      "source": "main_shaders/color.lusl",
       "function": "ShadeColor",
       "input": "VisibilityRasterVarying",
       "output": "Color",
@@ -112,7 +112,7 @@
     {
       "id": "Depth",
       "stage": "fragment",
-      "source": "main_shaders/depth.slang",
+      "source": "main_shaders/depth.lusl",
       "function": "WriteDepth",
       "input": "VisibilityRasterVarying",
       "output": "Depth",
@@ -121,7 +121,7 @@
     {
       "id": "Shade",
       "stage": "ray_generation",
-      "source": "main_shaders/shade.slang",
+      "source": "main_shaders/shade.lusl",
       "function": "ShadeIndirectDiffuse",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -130,7 +130,7 @@
     {
       "id": "Miss",
       "stage": "miss",
-      "source": "main_shaders/miss.slang",
+      "source": "main_shaders/miss.lusl",
       "function": "ShadeMiss",
       "input": "Ray",
       "output": "ScenePayload",
@@ -139,7 +139,7 @@
     {
       "id": "Closest",
       "stage": "closest_hit",
-      "source": "main_shaders/closest.slang",
+      "source": "main_shaders/closest.lusl",
       "function": "ShadeClosest",
       "input": "SurfaceHit",
       "output": "ScenePayload",

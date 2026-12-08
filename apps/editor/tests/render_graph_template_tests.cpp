@@ -287,7 +287,7 @@ TEST_CASE("Visibility templates are created from the editor picker with Properti
     if (identity == QStringLiteral("tiled-vbuffer-nee"))
     {
         CHECK(graph.contains("bytes_per_pixel") == true);
-        CHECK(workspace.GetDocument().GetDraft(QStringLiteral("main_shaders/tile_table.slang")).isEmpty() == false);
+        CHECK(workspace.GetDocument().GetDraft(QStringLiteral("main_shaders/tile_table.luslh")).isEmpty() == false);
     }
     CHECK(graph.contains("visibility") == true);
     CHECK(graph.contains("depth") == true);
@@ -929,7 +929,7 @@ TEST_CASE("Visibility configurations apply from the canvas and preserve authored
     const QString manifest = QStringLiteral("main.lushader.json");
     const QByteArray beforeLibrary = document.GetDraft(library);
     const QByteArray beforeManifest = document.GetDraft(manifest);
-    const QByteArray beforeGeometry = document.GetDraft(QStringLiteral("main_shaders/geometry.slang"));
+    const QByteArray beforeGeometry = document.GetDraft(QStringLiteral("main_shaders/geometry.lusl"));
     const QStringList beforeFiles = document.GetFiles();
     QTimer::singleShot(0, &workspace, [&workspace, &identity]() {
         QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
@@ -991,7 +991,7 @@ TEST_CASE("Visibility configurations apply from the canvas and preserve authored
     CHECK(document.GetDraft(library).contains("VisibilitySecondaryGenerate") == hasSecondaryRays);
     CHECK(document.GetDraft(library).contains("TiledNeeShade") == hasTiledLighting);
     // The tiles, prefix and shade callbacks arrive with the table header they include.
-    CHECK(document.GetDraft(QStringLiteral("tiled_vbuffer_nee/main_shaders/tile_table.slang")).isEmpty() ==
+    CHECK(document.GetDraft(QStringLiteral("tiled_vbuffer_nee/main_shaders/tile_table.luslh")).isEmpty() ==
           (hasTiledLighting == false));
     if (hasTiledLighting == true)
     {
@@ -1006,7 +1006,7 @@ TEST_CASE("Visibility configurations apply from the canvas and preserve authored
         }
         CHECK(hasLightQuery == true);
     }
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/geometry.slang")) == beforeGeometry);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/geometry.lusl")) == beforeGeometry);
     CHECK(document.GetDraft(QStringLiteral("visibility_buffer/main_shaders/color.lusl")).contains("EncodeVisibility") ==
           true);
     const QByteArray afterLibrary = document.GetDraft(library);

@@ -1,0 +1,56 @@
+#include "tile_table.luslh"
+
+// Pass 2 of 3: the tile's first invocation turns the scored weights into an inclusive CDF
+// in place, applies the relative floor, fills the overflow bin and publishes the header.
+// Invalid weights publish an untagged header, so the shade pass selects uniformly.
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    TileLocation tile = GetTileLocation(launch);
+    if (tile.LocalIndex != 0 || HasTileCapacity(tile.Index) == false)
+    {
+        return float32x3(0.0);
+    }
+    uint32 emitterCount = GetEmitterCount(scene);
+    uint32 binCount = GetTileBinCount(emitterCount);
+    uint32 scoredBinCount = GetScoredBinCount(emitterCount);
+    uint32 wordCount = (binCount + TILED_NEE_BINS_PER_WORD - 1) / TILED_NEE_BINS_PER_WORD;
+    float32 sum = 0.0;
+    bool isValid = scoredBinCount > 0;
+    for (uint32 bin = 0; bin < scoredBinCount; ++bin)
+    {
+        float32 weight = LoadTileBin(tile.Index, bin);
+        isValid = isValid == true && IsFiniteBits(weight) == true && weight >= 0.0;
+        sum += weight;
+    }
+    isValid = isValid == true && IsFiniteBits(sum) == true && sum > 0.0;
+    float32 minimumWeight = isValid == true ? TILED_NEE_MINIMUM_BIN_FRACTION * sum / float32(scoredBinCount) : 0.0;
+    float32 cumulative = 0.0;
+    for (uint32 word = 0; isValid == true && word < wordCount; ++word)
+    {
+        uint32 address = GetTileWord(tile.Index, TILED_NEE_HEADER_WORDS + word);
+        uint32x4 bins = GraphBuffer0[address];
+        for (uint32 component = 0; component < TILED_NEE_BINS_PER_WORD; ++component)
+        {
+            uint32 bin = word * TILED_NEE_BINS_PER_WORD + component;
+            float32 weight = 0.0;
+            if (bin < scoredBinCount)
+            {
+                weight = asfloat(GetWordComponent(bins, component));
+                weight = weight > 0.0 ? max(weight, minimumWeight) : 0.0;
+            }
+            else if (bin < binCount)
+            {
+                // Overflow: the remaining emitters share one bin at the mean scored weight.
+                weight = cumulative / float32(scoredBinCount) * float32(emitterCount - scoredBinCount);
+            }
+            cumulative += weight;
+            SetWordComponent(inout bins, component, asuint(cumulative));
+        }
+        GraphBuffer0[address] = bins;
+    }
+    isValid = isValid == true && IsFiniteBits(cumulative) == true && cumulative > 0.0;
+    GraphBuffer0[GetTileWord(tile.Index, 1)] = uint32x4(scene.Generation, 0, 0);
+    GraphBuffer0[GetTileWord(tile.Index, 0)] =
+        uint32x4(binCount, emitterCount, asuint(cumulative), isValid == true ? TILED_NEE_LAYOUT_TAG : 0);
+    return float32x3(0.0);
+}
