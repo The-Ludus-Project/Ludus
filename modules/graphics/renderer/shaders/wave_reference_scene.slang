@@ -63,3 +63,36 @@ bool IsWaveTriangleCovered(SceneContext scene, uint triangleIndex, float2 baryce
     return IsBvhCandidateAccepted(triangleIndex, barycentric);
 }
 #include "wave_connection.slang"
+
+// Keep one optical dispatch per kernel to limit Metal compiler memory. A separate output lets Slang retain
+// this call boundary; the wave queries' inout field would force inlining.
+[noinline] WaveQuery EvaluateReferenceWaveConnection(bool hasFiniteEndpoint,
+                                                     float3 sourceWorld,
+                                                     float3 receiverWorld,
+                                                     float3 towardLightWorld,
+                                                     float distanceWorld,
+                                                     float wavelengthWorld,
+                                                     WaveConnectionOperator distantOperator,
+                                                     out float2 outField)
+{
+    outField = float2(0);
+    SceneContext scene = (SceneContext)0;
+    WaveConnectionChain chain;
+    WaveConnectionOperator connectionOperator = distantOperator;
+    if (hasFiniteEndpoint == true)
+    {
+        chain = MakeStraightWaveConnection(sourceWorld, receiverWorld, -towardLightWorld, distanceWorld);
+        if ((Sampling.z & LUDUS_REFERENCE_UTD_CONNECTION_FLAG) != 0)
+            connectionOperator = WaveConnectionOperator::UtdEdgeDiffraction;
+        else if ((Sampling.z & LUDUS_REFERENCE_UTD_MULTIPLE_EDGE_CONNECTION_FLAG) != 0)
+            connectionOperator = WaveConnectionOperator::UtdMultipleEdgeDiffraction;
+        else if ((Sampling.z & LUDUS_REFERENCE_FRAUNHOFER_CONNECTION_FLAG) != 0)
+            connectionOperator = WaveConnectionOperator::FraunhoferEdgeDiffraction;
+        else
+            connectionOperator = WaveConnectionOperator::AngularSpectrum;
+    }
+    else if (TryMakeDistantWaveConnection(scene, receiverWorld, towardLightWorld, wavelengthWorld, chain) == false)
+        return WaveQuery::Invalid;
+
+    return EvaluateWaveChain(scene, chain, wavelengthWorld, connectionOperator, outField);
+}

@@ -1752,54 +1752,22 @@ bool TraceProposal(inout PathSample inoutPath,
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
     if (HasOpticalConnections() == true)
     {
-        float2 field = float2(0);
-        // ReferenceOpticalConnection::UtdEdgeDiffraction, FraunhoferEdgeDiffraction or UtdMultipleEdgeDiffraction, else
-        // the angular-spectrum lattice. A directional or environment light connects from its virtual source plane
-        // (EvaluateOpticalDistantConnection in reference_path.cpp).
-        WaveQuery status;
+        float3 towardLightWorld = shadow.DirectionWorld;
         if (proposal.HasFiniteEndpoint == false)
-            status = EvaluateDistantWaveConnection((SceneContext)0,
-                                                   shadow.OriginWorld,
-                                                   SampleReferenceCoherenceDirection(pixel,
-                                                                                     sample,
-                                                                                     shadow.DirectionWorld,
-                                                                                     proposal.CoherenceWidthWorld,
-                                                                                     coherenceDimension),
-                                                   GetOpticalWavelengthWorld(inoutPath),
-                                                   GetWaveConnectionOperator(),
-                                                   field);
-        else if ((Sampling.z & UTD_CONNECTION_FLAG) != 0)
-            status = EvaluateUtdConnectionToReceiver((SceneContext)0,
-                                                     endWorld,
-                                                     shadow.OriginWorld,
-                                                     -shadow.DirectionWorld,
-                                                     shadow.MaximumDistanceWorld,
-                                                     GetOpticalWavelengthWorld(inoutPath),
-                                                     field);
-        else if ((Sampling.z & UTD_MULTIPLE_EDGE_CONNECTION_FLAG) != 0)
-            status = EvaluateUtdMultipleEdgeConnectionToReceiver((SceneContext)0,
-                                                                 endWorld,
-                                                                 shadow.OriginWorld,
-                                                                 -shadow.DirectionWorld,
-                                                                 shadow.MaximumDistanceWorld,
-                                                                 GetOpticalWavelengthWorld(inoutPath),
-                                                                 field);
-        else if ((Sampling.z & FRAUNHOFER_CONNECTION_FLAG) != 0)
-            status = EvaluateFraunhoferConnectionToReceiver((SceneContext)0,
-                                                            endWorld,
-                                                            shadow.OriginWorld,
-                                                            -shadow.DirectionWorld,
-                                                            shadow.MaximumDistanceWorld,
-                                                            GetOpticalWavelengthWorld(inoutPath),
-                                                            field);
-        else
-            status = EvaluateWaveConnectionToReceiver((SceneContext)0,
-                                                      endWorld,
-                                                      shadow.OriginWorld,
-                                                      -shadow.DirectionWorld,
-                                                      shadow.MaximumDistanceWorld,
-                                                      GetOpticalWavelengthWorld(inoutPath),
-                                                      field);
+            towardLightWorld = SampleReferenceCoherenceDirection(pixel,
+                                                                 sample,
+                                                                 towardLightWorld,
+                                                                 proposal.CoherenceWidthWorld,
+                                                                 coherenceDimension);
+        float2 field;
+        WaveQuery status = EvaluateReferenceWaveConnection(proposal.HasFiniteEndpoint,
+                                                           endWorld,
+                                                           shadow.OriginWorld,
+                                                           towardLightWorld,
+                                                           shadow.MaximumDistanceWorld,
+                                                           GetOpticalWavelengthWorld(inoutPath),
+                                                           GetWaveConnectionOperator(),
+                                                           field);
         if (status != WaveQuery::Ready)
         {
             if (status != WaveQuery::Invalid)
