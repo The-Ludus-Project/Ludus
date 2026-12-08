@@ -349,8 +349,9 @@ graphs, so its list stays empty.
 for a package Slang or LUSL shader, linked to the source line by line. Run it from the
 **Target Code** button above the shader, or from the command palette while the
 shader has focus. The **Target Code** window opens beside Used By. Its summary
-names the source, the shader context, the stage and entry function, and the
-target.
+names the source, the draft revision the code was compiled from (for example
+`draft r10`, the revision the shader tab's header shows), the shader context,
+the stage and entry function, and the target.
 
 Choose the target in the window's **Target** list:
 
@@ -379,7 +380,9 @@ context that never calls the shader's functions may show no lines from it.
   Lines from the generated wrapper or an SDK include say where they came from
   and open nothing.
 - **Stale code.** Editing the draft, or choosing another context or target,
-  turns the mapping off and says so, because the lines no longer match.
+  turns the mapping off and says so, because the lines no longer match. After
+  an edit the message names both revisions: the one the code came from and the
+  current draft.
   Choosing a target compiles it; **Refresh** compiles the current draft. A
   failed compile keeps the last code and names the failure and its repair. A
   compile still running for the previous context, target or draft is

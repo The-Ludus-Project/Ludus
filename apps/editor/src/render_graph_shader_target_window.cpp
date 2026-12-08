@@ -185,9 +185,11 @@ void RenderGraphShaderTargetWindow::showCode()
     }
     else
     {
+        // Name the draft revision the code came from, so a stale or retained result says which one it shows.
         mSummary->setText(
-            QStringLiteral("%1 · context %2 · %3 entry %4 · %5%6")
-                .arg(code.Source, code.Context, code.Stage, code.Entry, GetRenderGraphTargetLabel(code.Target))
+            QStringLiteral("%1 · draft r%2 · context %3 · %4 entry %5 · %6%7")
+                .arg(code.Source, QString::number(code.Revision), code.Context, code.Stage, code.Entry)
+                .arg(GetRenderGraphTargetLabel(code.Target))
                 .arg(isPending == true
                          ? QStringLiteral(" · compiling to %1…").arg(GetRenderGraphTargetLabel(GetTarget()))
                          : QString()));

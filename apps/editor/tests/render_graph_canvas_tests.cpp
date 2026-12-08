@@ -2443,6 +2443,9 @@ print(json.dumps({'schema': 1, 'version': 1, 'contexts': [{'id': context, 'stage
     CHECK(generated.toPlainText().startsWith(QStringLiteral("// Geometry")) == true);
     CHECK(window.GetSummary().contains(QStringLiteral("context Geometry")) == true);
     CHECK(window.GetSummary().contains(QStringLiteral("Metal")) == true);
+    // The summary names the draft revision the code was compiled from.
+    const uint64 compiledRevision = assistance->GetTargetCode().Revision;
+    CHECK(window.GetSummary().contains(QStringLiteral("draft r%1 ·").arg(compiledRevision)) == true);
     CHECK(window.GetTarget() == QStringLiteral("metal"));
     CHECK(generated.toPlainText().startsWith(QStringLiteral("// Geometry metal")) == true);
     CHECK(window.GetStatus().isEmpty() == true);
@@ -2484,12 +2487,18 @@ print(json.dumps({'schema': 1, 'version': 1, 'contexts': [{'id': context, 'stage
     end.insertText(QStringLiteral("\n// edited"));
     CHECK(assistance->IsTargetCodeCurrent() == false);
     QCoreApplication::processEvents();
-    CHECK(window.GetStatus().contains(QStringLiteral("changed since")) == true);
+    // The retained code still names its own revision, and the message names both.
+    CHECK(window.GetSummary().contains(QStringLiteral("draft r%1 ·").arg(compiledRevision)) == true);
+    CHECK(window.GetStatus().contains(
+              QStringLiteral("compiled from draft r%1 and the draft is now r").arg(compiledRevision)) == true);
     CHECK(window.GetLinkedLines().isEmpty() == true);
     CHECK(window.ActivateGeneratedLine(1) == false);
     REQUIRE(window.Refresh() == true);
     REQUIRE(waitForCompile() == true);
     CHECK(assistance->IsTargetCodeCurrent() == true);
+    CHECK(assistance->GetTargetCode().Revision > compiledRevision);
+    CHECK(window.GetSummary().contains(QStringLiteral("draft r%1 ·").arg(assistance->GetTargetCode().Revision)) ==
+          true);
     CHECK(window.GetStatus().isEmpty() == true);
 
     // A failed compile keeps the last code, names the failure and leaves the mapping off.
