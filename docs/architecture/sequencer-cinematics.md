@@ -314,6 +314,19 @@ installed runtime does not need it; the installed `ludus-sequence-capture`
 executable links it statically. The cooked decoder therefore stays beside the
 cooker rather than in `Resources` for now.
 
+### Rotation key editing
+
+The in-tree SequenceContent document provides shared commands to add an object
+rotation track, set its key at an authored tick, and move a key within its
+track. This is the command layer for the SQ2 Editor workflow. A command
+validates a candidate against the same rules as source read, cook and
+capture. A failed edit keeps the sequence and names the affected field.
+Setting a key at an occupied tick replaces its pose. Moving a key to an
+occupied tick reports the collision so the editor can ask the author to
+choose another time. Other tracks keep their own key times and poses.
+These edits apply only to the sequence document. Viewport gizmo integration
+and the timeline remain part of [the author workflow](#author-workflow).
+
 ## Author workflow
 
 1. Open a World and choose **Create sequence**. The sequence references that

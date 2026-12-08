@@ -190,6 +190,54 @@ private:
 [[nodiscard]] SequenceContentStatus TryValidateSequenceDocument(const SequenceDocument& document,
                                                                 SequenceContentError& outError) noexcept;
 
+/// Stable track identity and authored time identifying one object rotation key.
+struct SequenceRotationKeyAddress final
+{
+    /// The object rotation track's nonzero durable ID.
+    uint64 TrackId = 0;
+    /// The existing key's time in authored ticks.
+    uint64 Tick = 0;
+};
+
+/// Add an object rotation track for an existing World object binding with its initial pose.
+/// The track ID must be unused. The binding must accept object rotation and have no conflicting enabled writer.
+/// @param bindingId Existing World object binding in the sequence.
+/// @param trackId Stable ID to assign to the new track.
+/// @param key Initial parent-local rotation key in authored ticks.
+/// @param inoutDocument Replaced only on success.
+/// @param outError Replaced on every call and identifies the rejected track or key.
+/// @return Success, a validation error, or OutOfMemory. Cold authoring path.
+[[nodiscard]] SequenceContentStatus
+TryAddSequenceObjectRotationTrack(uint64 bindingId,
+                                  uint64 trackId,
+                                  const gameplay::sequencer::SequenceRotationKey& key,
+                                  SequenceDocument& inoutDocument,
+                                  SequenceContentError& outError) noexcept;
+
+/// Insert or replace the parent-local rotation key at its authored tick in the selected object track.
+/// Other tracks and their sampled values are preserved.
+/// @param trackId Stable object rotation track identity.
+/// @param key Parent-local rotation, outgoing interpolation and authored tick.
+/// @param inoutDocument Replaced only on success.
+/// @param outError Replaced on every call and identifies the rejected track or key.
+/// @return Success, a validation error, or OutOfMemory. Cold authoring path.
+[[nodiscard]] SequenceContentStatus TrySetSequenceObjectRotationKey(uint64 trackId,
+                                                                    const gameplay::sequencer::SequenceRotationKey& key,
+                                                                    SequenceDocument& inoutDocument,
+                                                                    SequenceContentError& outError) noexcept;
+
+/// Move an existing rotation key to a free authored tick, preserving its pose and outgoing interpolation.
+/// Occupied target ticks preserve the accepted document. Moving to the existing tick succeeds unchanged.
+/// @param address Identity and authored time of the existing object rotation key.
+/// @param destinationTick New authored tick.
+/// @param inoutDocument Replaced only on success.
+/// @param outError Replaced on every call and identifies the rejected track or key.
+/// @return Success, a validation error, or OutOfMemory. Cold authoring path.
+[[nodiscard]] SequenceContentStatus TryMoveSequenceObjectRotationKey(SequenceRotationKeyAddress address,
+                                                                     uint64 destinationTick,
+                                                                     SequenceDocument& inoutDocument,
+                                                                     SequenceContentError& outError) noexcept;
+
 /// Read and validate a `.luseq.json` source document.
 ///
 /// Strict: unknown or duplicate members, missing members, wrong types, unknown

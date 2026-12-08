@@ -3,7 +3,8 @@
 # (docs/architecture/sequencer-cinematics.md). In-tree only, like
 # ContentIdentity, whose version-1 entity-key rule it reuses; not installed
 # until an SDK consumer needs it.
-add_library(ludus_sequence_content STATIC src/sequence_document.cpp src/sequence_source.cpp src/sequence_cook.cpp)
+add_library(ludus_sequence_content STATIC src/sequence_document.cpp src/sequence_source.cpp src/sequence_cook.cpp
+    src/sequence_rotation_edit.cpp)
 add_library(Ludus::SequenceContent ALIAS ludus_sequence_content)
 target_sources(ludus_sequence_content PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES include/ludus/content/sequence_content/sequence_content.h)

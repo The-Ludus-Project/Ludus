@@ -500,3 +500,127 @@ TEST_CASE("A decoded sequence resolves and samples exact frame times", "[sequenc
             sequencer::SequenceStatus::Success);
     REQUIRE(crate.TransformLocal.Translation == math::Vector3{2, 0, 0});
 }
+
+TEST_CASE("Object rotation edits survive source and cooked round trips without changing other channels",
+          "[sequence_content]")
+{
+    constexpr uint64 CRATE_ROTATION_TRACK = 12;
+    constexpr uint64 GUARD_ROTATION_TRACK = 16;
+    constexpr uint64 SWING_TICK = TICKS_PER_SECOND;
+    constexpr uint64 RETIMED_TICK = SWING_TICK / 2;
+    SequenceDocument document = ReadFixture();
+    SequenceContentError error;
+    const sequencer::SequenceRotationKey guard{ .Tick = 0, .Value = {1, 0, 0, 0} };
+    REQUIRE(TryAddSequenceObjectRotationTrack(GUARD, GUARD_ROTATION_TRACK, guard, document, error) ==
+            SequenceContentStatus::Success);
+    const sequencer::SequenceRotationKey open
+    {
+        .Tick = SWING_TICK,
+        .Value = {0, 1, 0, 0},
+        .Interpolation = sequencer::SequenceInterpolation::Step,
+    };
+    REQUIRE(TrySetSequenceObjectRotationKey(CRATE_ROTATION_TRACK, open, document, error) ==
+            SequenceContentStatus::Success);
+    REQUIRE(TryMoveSequenceObjectRotationKey({CRATE_ROTATION_TRACK, SWING_TICK}, RETIMED_TICK, document, error) ==
+            SequenceContentStatus::Success);
+
+    Bytes source;
+    REQUIRE(TryWriteSequenceSource(document, source, error) == SequenceContentStatus::Success);
+    SequenceDocument reopened;
+    REQUIRE(TryReadSequenceSource(source.String(), reopened, error) == SequenceContentStatus::Success);
+    SequenceDocument cooked;
+    const Bytes package = Cook(reopened);
+    REQUIRE(TryDecodeSequence(package.Data(), cooked, error) == SequenceContentStatus::Success);
+    SequenceDefinitionView view;
+    REQUIRE(TryMakeSequenceDefinition(cooked, view) == SequenceContentStatus::Success);
+    const foundation::StaticArray<sequencer::SequenceSceneTarget, 2> targets{{
+        {
+            .Object = identity::SourceObjectId{ParseUuid(CRATE_OBJECT)},
+            .CanWriteLocalTransform = true,
+            .CanWriteVisibility = true,
+        },
+        {
+            .LegacyKey = "guard-a",
+            .CanWriteLocalTransform = true,
+            .CanWriteVisibility = true,
+        },
+    }};
+    const sequencer::SequenceSceneCatalog catalog
+    {
+        .WorldDocument = cooked.World.Document,
+        .ContentDigest = cooked.World.ContentDigest,
+        .HasContentDigest = true,
+        .Targets = targets.AsView(),
+    };
+    sequencer::PreparedSequencePlan plan;
+    sequencer::SequenceDiagnostic diagnostic;
+    REQUIRE(sequencer::TryPrepareSequencePlan(view.GetDefinition(),
+                                              catalog,
+                                              GetSequenceContentLimits(),
+                                              plan,
+                                              diagnostic) == sequencer::SequenceStatus::Success);
+
+    const sequencer::SequenceTime time{ .Tick = SWING_TICK };
+    sequencer::SequenceObjectSample crate;
+    REQUIRE(sequencer::TryEvaluateSequenceObject(plan.GetSequence(), CRATE, time, crate) ==
+            sequencer::SequenceStatus::Success);
+    CHECK(crate.TransformLocal.Translation == math::Vector3{1, 0, 0});
+    CHECK(crate.TransformLocal.Rotation == open.Value);
+    sequencer::SequenceObjectSample neighbor;
+    REQUIRE(sequencer::TryEvaluateSequenceObject(plan.GetSequence(), GUARD, time, neighbor) ==
+            sequencer::SequenceStatus::Success);
+    CHECK(neighbor.TransformLocal.Rotation == guard.Value);
+    CHECK(neighbor.IsVisible == true);
+}
+
+TEST_CASE("Rejected rotation edits report the field and preserve the accepted sequence", "[sequence_content]")
+{
+    constexpr uint64 CRATE_ROTATION_TRACK = 12;
+    constexpr uint64 APPROACH_TRACK = 10;
+    constexpr uint64 FREE_TICK = TICKS_PER_SECOND / 2;
+    SequenceDocument document = ReadFixture();
+    const uint64 authoredEnd = document.PlaybackEndTick;
+    SequenceContentError error;
+    const std::string before = CopyBytes(Cook(document));
+    const sequencer::SequenceRotationKey* savedKeys = document.RotationKeys.GetData();
+    const SequenceTrackRecord* savedTracks = document.Tracks.GetData();
+    CHECK(TryMoveSequenceObjectRotationKey({CRATE_ROTATION_TRACK, authoredEnd}, 0, document, error) ==
+          SequenceContentStatus::InvalidSequence);
+    CHECK(error.Field.View() == "tracks[2].keys[0].tick");
+    CHECK(error.Sequence.TrackId == CRATE_ROTATION_TRACK);
+    CHECK(TrySetSequenceObjectRotationKey(APPROACH_TRACK, { .Tick = FREE_TICK }, document, error) ==
+          SequenceContentStatus::Malformed);
+    CHECK(error.Field.View() == "tracks[0].channel");
+    const sequencer::SequenceRotationKey invalid{ .Tick = FREE_TICK, .Value = {0, 0, 0, 0} };
+    CHECK(TrySetSequenceObjectRotationKey(CRATE_ROTATION_TRACK, invalid, document, error) ==
+          SequenceContentStatus::InvalidSequence);
+    CHECK(TryMoveSequenceObjectRotationKey({CRATE_ROTATION_TRACK, FREE_TICK}, authoredEnd, document, error) ==
+          SequenceContentStatus::Malformed);
+    CHECK(document.RotationKeys.GetData() == savedKeys);
+    CHECK(document.Tracks.GetData() == savedTracks);
+    CHECK(CopyBytes(Cook(document)) == before);
+}
+
+TEST_CASE("Setting a shared in-memory rotation slot edits only the selected track", "[sequence_content]")
+{
+    constexpr uint64 CRATE_ROTATION_TRACK = 12;
+    constexpr uint64 GUARD_ROTATION_TRACK = 16;
+    constexpr usize CRATE_ROTATION_INDEX = 2;
+    SequenceDocument document = ReadFixture();
+    SequenceContentError error;
+    REQUIRE(TryAddSequenceObjectRotationTrack(GUARD, GUARD_ROTATION_TRACK, {}, document, error) ==
+            SequenceContentStatus::Success);
+    SequenceTrackRecord& sharedTrack = document.Tracks.GetLast();
+    sharedTrack.KeyOffset = document.Tracks[CRATE_ROTATION_INDEX].KeyOffset;
+    sharedTrack.KeyCount = document.Tracks[CRATE_ROTATION_INDEX].KeyCount;
+    const math::Quaternion original = document.RotationKeys[sharedTrack.KeyOffset].Value;
+
+    const sequencer::SequenceRotationKey replacement{ .Value = {0, 1, 0, 0} };
+    REQUIRE(TrySetSequenceObjectRotationKey(CRATE_ROTATION_TRACK, replacement, document, error) ==
+            SequenceContentStatus::Success);
+    const SequenceTrackRecord& crateTrack = document.Tracks[CRATE_ROTATION_INDEX];
+    const SequenceTrackRecord& guardTrack = document.Tracks.GetLast();
+    CHECK(crateTrack.KeyCount == guardTrack.KeyCount);
+    CHECK(document.RotationKeys[crateTrack.KeyOffset].Value == replacement.Value);
+    CHECK(document.RotationKeys[guardTrack.KeyOffset].Value == original);
+}
