@@ -2,6 +2,7 @@
 
 #include "playable_snapshot.h"
 
+#include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 namespace ludus::first_person
@@ -23,9 +24,7 @@ constexpr float64 FIXED_DELTA = 1.0 / format::PLAYABLE_WORLD_TICKS_PER_SECOND;
 constexpr float64 RIPPLE_BLEND = 0.5;
 constexpr usize MAX_ADVANCE_ATTEMPTS = 2;
 
-bool MeasurePlane(const resources::SceneMesh& mesh,
-                  math::Vector3& outMinimumMesh,
-                  math::Vector3& outMaximumMesh) noexcept
+bool TryMeasurePlane(const resources::SceneMesh& mesh, math::Aabb3& outBoundsMesh) noexcept
 {
     if (mesh.Positions.IsEmpty() == true)
     {
@@ -48,8 +47,7 @@ bool MeasurePlane(const resources::SceneMesh& mesh,
     {
         return false;
     }
-    outMinimumMesh = minimumMesh;
-    outMaximumMesh = maximumMesh;
+    outBoundsMesh = {minimumMesh, maximumMesh};
     return true;
 }
 } // namespace
@@ -72,9 +70,8 @@ bool PlayerFluidSurfaces::Open(const PlayableSnapshot& snapshot,
         const PlayerFluidSurface& settings = snapshot.FluidSurfaces[index];
         const resources::SceneObject& object = snapshot.Scene.Objects[settings.ObjectIndex];
         Surface& surface = mSurfaces[index];
-        math::Vector3 minimumMesh;
-        math::Vector3 maximumMesh;
-        if (MeasurePlane(snapshot.Scene.Meshes[object.Mesh], minimumMesh, maximumMesh) == false ||
+        math::Aabb3 boundsMesh;
+        if (TryMeasurePlane(snapshot.Scene.Meshes[object.Mesh], boundsMesh) == false ||
             surface.PositionsMesh.TryResize(CELL_COUNT) == false ||
             surface.NormalsMesh.TryResize(CELL_COUNT) == false ||
             surface.TextureCoordinates.TryResize(CELL_COUNT) == false ||
@@ -82,8 +79,8 @@ bool PlayerFluidSurfaces::Open(const PlayableSnapshot& snapshot,
         {
             return false;
         }
-        surface.RestHeightMesh = minimumMesh.Y;
-        const math::Vector3 spanMesh = maximumMesh - minimumMesh;
+        surface.RestHeightMesh = boundsMesh.Min.Y;
+        const math::Vector3 spanMesh = boundsMesh.Max - boundsMesh.Min;
         fluid::Config configuration;
         configuration.Width = GRID_WIDTH;
         configuration.Height = GRID_WIDTH;
@@ -108,7 +105,9 @@ bool PlayerFluidSurfaces::Open(const PlayableSnapshot& snapshot,
                 initial[vertex].Height = settings.InitialRipple * (modeX + modeZ) * RIPPLE_BLEND;
                 const float32 u = static_cast<float32>(gridX / LAST_CELL);
                 const float32 v = static_cast<float32>(gridZ / LAST_CELL);
-                surface.PositionsMesh[vertex] = {minimumMesh.X + u * spanMesh.X, 0, minimumMesh.Z + v * spanMesh.Z};
+                surface.PositionsMesh[vertex] = {boundsMesh.Min.X + u * spanMesh.X,
+                                                 0,
+                                                 boundsMesh.Min.Z + v * spanMesh.Z};
                 surface.TextureCoordinates[vertex] = {u, v};
             }
         }
