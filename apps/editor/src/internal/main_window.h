@@ -167,8 +167,11 @@ private:
     /// @return False with outProblem when the saved start no longer matches the project (Set Up Play then
     /// explains it); true when the game was requested or the author cancelled a confirmation.
     [[nodiscard]] bool playFromStart(const PlayStartSettings& settings, QString& outProblem);
-    /// Start the built-in player for the open World: from the given spawn, or from the selected or sole spawn
-    /// when spawn is empty.
+    /// Play the open World, asking for a spawn when the selection and World do not determine one.
+    void playOpenWorld(PlayMode mode);
+    /// Confirm saving changes for built-in Play, or launch immediately from the saved World.
+    void playOpenWorldFromSpawn(PlayMode mode, const QString& spawn, bool shouldWaitForViewport);
+    /// Start the built-in player for the open saved World from the given spawn.
     /// @param shouldWaitForViewport True when Play just opened the World: a game in the viewport starts once the
     /// viewport runs. Otherwise a viewport that is not running refuses at once with its separate-window offer.
     void launchBuiltInWorld(PlayMode mode, const QString& spawn, bool shouldWaitForViewport);

@@ -441,6 +441,7 @@ TEST_CASE("Play saved World waits for the imported scene to validate and save", 
     REQUIRE(workspace.Dirty() == true);
     QPushButton* playOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldPlay"));
     REQUIRE(playOrNull != nullptr);
+    QObject::connect(&workspace, &WorldWorkspace::PlayActionRequested, &workspace, &WorldWorkspace::SaveAndRequestPlay);
     QSignalSpy launches(&workspace, &WorldWorkspace::PlayRequested);
     playOrNull->click();
     CHECK(launches.isEmpty() == true);

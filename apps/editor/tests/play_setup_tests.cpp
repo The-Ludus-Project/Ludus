@@ -24,6 +24,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -951,6 +952,94 @@ TEST_CASE("Play without a custom game sets up the saved start, and Play opens it
     CHECK(transform.value(QStringLiteral("x")).toDouble() == MOVED_EYE_WORLD.X);
     CHECK(transform.value(QStringLiteral("z")).toDouble() == MOVED_EYE_WORLD.Z);
     world->StopPreview();
+#endif
+}
+
+TEST_CASE("Play saved World asks for a spawn before saving and launches the chosen spawn", "[editor][world][play]")
+{
+#if !defined(Q_OS_MACOS)
+    SKIP("The World workspace uses the built-in player on macOS.");
+#else
+    QTemporaryDir directory;
+    QTemporaryDir tools;
+    REQUIRE(directory.isValid() == true);
+    REQUIRE(tools.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString descriptor = QDir(root).filePath(QStringLiteral("ludus.project.json"));
+    const QString worldPath = QDir(root).filePath(ROOM_WORLD);
+    WriteProjectDescriptor(descriptor);
+    const PlayableRoom room = WritePlayableRoom(root, ROOM_WORLD);
+    EditorController controller(WritePlayAdapter(tools.path()), nullptr, tools.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, tools.filePath(QStringLiteral("workspace.json")));
+    controller.OpenProject(descriptor);
+    QAction* projectPlayOrNull = window.findChild<QAction*>(QStringLiteral("play.start"));
+    QPushButton* worldPlayOrNull = window.findChild<QPushButton*>(QStringLiteral("worldPlay"));
+    WorldWorkspace* worldOrNull = window.findChild<WorldWorkspace*>();
+    QAction* stopOrNull = FindStopAction(window);
+    REQUIRE(projectPlayOrNull != nullptr);
+    REQUIRE(worldPlayOrNull != nullptr);
+    REQUIRE(worldOrNull != nullptr);
+    REQUIRE(stopOrNull != nullptr);
+    REQUIRE(AwaitProjectReady(controller, *projectPlayOrNull) == true);
+    const PlayMode previousMode = worldOrNull->GetPlayMode();
+    worldOrNull->SetPlayMode(PlayMode::SeparateWindow);
+    const QScopeGuard restoreMode([worldOrNull, previousMode]() { worldOrNull->SetPlayMode(previousMode); });
+    REQUIRE(worldOrNull->Open(worldPath) == true);
+
+    REQUIRE(worldOrNull->MovePlayerSpawn(room.FirstSpawn, MOVED_FIRST_EYE_WORLD) == true);
+    REQUIRE(worldOrNull->SelectEntity(room.Floor) == true);
+    bool hasChoice = false;
+    const auto clickPlay = [&](bool shouldChooseSpawn) {
+        hasChoice = false;
+        QTimer::singleShot(0, &window, [&hasChoice, &room, shouldChooseSpawn]() {
+            QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (dialogOrNull == nullptr)
+            {
+                return;
+            }
+            QComboBox* choicesOrNull = dialogOrNull->findChild<QComboBox*>(QStringLiteral("worldPlaySpawn"));
+            QPushButton* playOrNull = dialogOrNull->findChild<QPushButton*>(QStringLiteral("worldPlayConfirmSpawn"));
+            hasChoice = choicesOrNull != nullptr && playOrNull != nullptr;
+            if (hasChoice == true)
+            {
+                CHECK(dialogOrNull->objectName() == QStringLiteral("worldPlayChooseSpawn"));
+                CHECK(choicesOrNull->count() == 2);
+                CHECK(choicesOrNull->currentIndex() == -1);
+                CHECK(playOrNull->isEnabled() == false);
+                if (shouldChooseSpawn == true)
+                {
+                    choicesOrNull->setCurrentIndex(choicesOrNull->findData(room.SecondSpawn));
+                    CHECK(playOrNull->isEnabled() == true);
+                    playOrNull->click();
+                }
+            }
+            if (dialogOrNull->isVisible() == true)
+            {
+                dialogOrNull->reject();
+            }
+        });
+        worldPlayOrNull->click();
+        CHECK(hasChoice == true);
+    };
+
+    clickPlay(false);
+    CHECK(worldOrNull->Dirty() == true);
+    CHECK(worldOrNull->GetSelectedEntity() == room.Floor);
+    CHECK(ReadLaunches(tools.path()).isEmpty() == true);
+    worldOrNull->Undo();
+    REQUIRE(worldOrNull->Dirty() == false);
+    REQUIRE(worldOrNull->SelectEntity(room.Floor) == true);
+
+    clickPlay(true);
+    REQUIRE(QTest::qWaitFor([&controller] { return controller.State().OperationPhase == Phase::Running; },
+                            SESSION_WAIT_MILLISECONDS) == true);
+    const QList<RecordedLaunch> launches = ReadLaunches(tools.path());
+    REQUIRE(launches.size() == 1);
+    CHECK(launches.front().Spawn == room.SecondSpawn);
+    CHECK(QFileInfo::exists(GetStartPath(root)) == false);
+    stopOrNull->trigger();
+    REQUIRE(QTest::qWaitFor([&controller] { return controller.State().OperationPhase == Phase::Idle; },
+                            SESSION_WAIT_MILLISECONDS) == true);
 #endif
 }
 

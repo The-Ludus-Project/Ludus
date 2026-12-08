@@ -257,7 +257,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     connect(World_, &WorldWorkspace::DocumentChanged, this, &MainWindow::RenderDocumentActions);
     // A game in the viewport becomes controllable when the viewport shows its first frame.
     connect(World_, &WorldWorkspace::PlayInViewportChanged, this, &MainWindow::renderPlayProgress);
-    connect(World_, &WorldWorkspace::PlayRequested, this, [this](PlayMode mode) {
+    connect(World_, &WorldWorkspace::PlayActionRequested, this, [this](PlayMode mode) {
         const auto& state = Controller_->State();
         const auto base = QFileInfo(state.DescriptorPath).absolutePath();
         const auto source = QDir(base).absoluteFilePath(state.Saved.SourceDir);
@@ -276,7 +276,7 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
 #if defined(Q_OS_MACOS)
         if (hasWorldArgument == false && World_->Document().HasBuiltInSchema() == true)
         {
-            launchBuiltInWorld(mode, {}, false);
+            playOpenWorld(mode);
             return;
         }
 #endif
@@ -287,6 +287,9 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
                                "arguments to --level and this World path, then save Project settings."));
             return;
         }
+        World_->SaveAndRequestPlay(mode);
+    });
+    connect(World_, &WorldWorkspace::PlayRequested, this, [this](PlayMode mode) {
         // The World workspace states a refusal and offers a separate window; Play never switches silently.
         QString address;
         const PlayWindow window = World_->PreparePlay(mode, address);
@@ -745,9 +748,7 @@ void MainWindow::BuildMenus()
                                                         "Player. The project's saved start does not change."));
     connect(mPlaySettingsAction, &QAction::triggered, this, [this]() { runPlaySetup(false, {}); });
     // Enabled only where the built-in player runs; launchBuiltInWorld reports anything else that blocks it.
-    connect(mPlaySelectedSpawnAction, &QAction::triggered, this, [this]() {
-        launchBuiltInWorld(World_->GetPlayMode(), {}, false);
-    });
+    connect(mPlaySelectedSpawnAction, &QAction::triggered, this, [this]() { playOpenWorld(World_->GetPlayMode()); });
     connect(BuildReloadAction_, &QAction::triggered, this, [this]() {
         if (Scripts_->ConfirmDiscard())
         {

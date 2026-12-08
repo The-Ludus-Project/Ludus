@@ -1022,7 +1022,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     PlayButton_ = compact(new QPushButton(QStringLiteral("Play saved World"), this));
     PlayButton_->setObjectName(QStringLiteral("worldPlay"));
     files->addWidget(PlayButton_);
-    connect(PlayButton_, &QPushButton::clicked, this, [this]() { requestPlayAfterSave(GetPlayMode()); });
+    connect(PlayButton_, &QPushButton::clicked, this, [this]() { Q_EMIT PlayActionRequested(GetPlayMode()); });
     mPlayModeBox = new QComboBox(this);
     mPlayModeBox->setObjectName(QStringLiteral("worldPlayMode"));
     mPlayModeBox->setAccessibleName(QStringLiteral("Play mode"));
@@ -1052,7 +1052,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mPlayElsewhereButton->hide();
     playNotice->addWidget(mPlayElsewhereButton);
     connect(mPlayElsewhereButton, &QPushButton::clicked, this, [this]() {
-        requestPlayAfterSave(PlayMode::SeparateWindow);
+        Q_EMIT PlayActionRequested(PlayMode::SeparateWindow);
     });
     mImportReportToggleOrNull = new QToolButton(this);
     mImportReportToggleOrNull->setObjectName(QStringLiteral("worldImportReportToggle"));
@@ -2466,7 +2466,7 @@ void WorldWorkspace::SceneVerified(bool accepted)
         completePlayAfterSave(Save());
     }
 }
-void WorldWorkspace::requestPlayAfterSave(PlayMode mode)
+void WorldWorkspace::SaveAndRequestPlay(PlayMode mode)
 {
     if (mRotationTimelineOrNull != nullptr)
     {
@@ -7087,37 +7087,6 @@ bool WorldWorkspace::PlacePlayerSpawn()
                            "start, save the World, then choose Play. Undo is available."));
     return true;
 }
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-bool WorldWorkspace::GetBuiltInPlaySelection(QString& outWorld, QString& outSpawn, QString& outError) const
-{
-    QString relative;
-    if (getSavedBuiltInPlayWorld(relative, outError) == false)
-    {
-        return false;
-    }
-    QStringList spawns;
-    for (const QJsonValueConstRef value : Document_.Draft().value(QStringLiteral("entities")).toArray())
-    {
-        const QString key = Document_.GetEntityKey(value.toObject());
-        if (HasWorldFirstPersonPlayer(Document_, key) == true)
-        {
-            spawns.append(key);
-        }
-    }
-    const QString spawn = spawns.contains(Selected_) == true ? Selected_
-                          : spawns.size() == 1               ? spawns.first()
-                                                             : QString();
-    if (spawn.isEmpty() == true)
-    {
-        outError = spawns.isEmpty() == true ? QStringLiteral("Add a First Person Player to the World and save it.")
-                                            : QStringLiteral("Select the First Person Player to use as the spawn.");
-        return false;
-    }
-    outWorld = foundation::Move(relative);
-    outSpawn = spawn;
-    return true;
-}
-
 QString WorldWorkspace::GetPlayUnavailableText() const
 {
     return mPlayUnavailableLabel->isHidden() == true ? QString() : mPlayUnavailableLabel->text();
