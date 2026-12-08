@@ -145,7 +145,10 @@ void AddMetrics(QVBoxLayout& inoutLayout, const QJsonObject& row)
     const QJsonObject metrics = row.value(QStringLiteral("metrics")).toObject();
     if (metrics.isEmpty() == true)
     {
-        AddText(inoutLayout, QStringLiteral("No comparison metrics were saved."));
+        // A graph-output baseline row explains itself in its summary.
+        const QString summary = row.value(QStringLiteral("summary")).toString();
+        AddText(inoutLayout,
+                summary.isEmpty() == false ? summary : QStringLiteral("No comparison metrics were saved."));
     }
     else
     {
@@ -269,12 +272,29 @@ QWidget* CreateSavedGraphComparisonView(const QString& manifestPath, QWidget* pa
     QHBoxLayout* body = new QHBoxLayout;
     QVBoxLayout* baselineLayout = new QVBoxLayout;
     const QJsonObject baseline = run.value(QStringLiteral("baseline")).toObject();
-    AddImage(*baselineLayout, directory, QStringLiteral("baseline.png"), QStringLiteral("Shared baseline"), extent);
     const QString source = baseline.value(QStringLiteral("source")).toString();
-    AddText(
-        *baselineLayout,
-        QStringLiteral("%1 · %2").arg(source.isEmpty() == true ? QStringLiteral("RT1") : QFileInfo(source).fileName(),
-                                      baseline.value(QStringLiteral("state")).toString()));
+    // Runs before baseline kinds were recorded used RT1 without a source and a display image with one.
+    const QString kind = baseline.value(QStringLiteral("kind"))
+                             .toString(source.isEmpty() == true ? QStringLiteral("rt1") : QStringLiteral("image"));
+    QString baselineName = QStringLiteral("RT1");
+    if (kind == QStringLiteral("image"))
+    {
+        baselineName = QFileInfo(source).fileName();
+    }
+    else if (kind == QStringLiteral("graph"))
+    {
+        baselineName = QStringLiteral("Graph output 1 · %1").arg(baseline.value(QStringLiteral("label")).toString());
+    }
+    if (kind == QStringLiteral("none"))
+    {
+        AddText(*baselineLayout, QStringLiteral("No baseline · outputs were rendered without differences or metrics."));
+    }
+    else
+    {
+        AddImage(*baselineLayout, directory, QStringLiteral("baseline.png"), QStringLiteral("Shared baseline"), extent);
+        AddText(*baselineLayout,
+                QStringLiteral("%1 · %2").arg(baselineName, baseline.value(QStringLiteral("state")).toString()));
+    }
     const QString traversal = baseline.value(QStringLiteral("traversal")).toString();
     if (traversal.isEmpty() == false)
     {

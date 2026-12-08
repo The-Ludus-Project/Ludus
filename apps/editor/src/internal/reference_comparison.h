@@ -116,6 +116,28 @@ CompareGraphCaptureWithReference(foundation::BorrowedView<const graphics::render
                                  QImage& outDifference,
                                  QString& outError);
 
+/// Compare two render graph captures of the same extent and camera in linear space: candidate minus baseline.
+/// A pixel without samples on either side is uncompared. The baseline's sample counts stand in for the reference's,
+/// so completion reports whether every baseline pixel reached baselineTargetSamples.
+/// @param baseline Width * Height top-left pixels of the capture measured against, borrowed for the call.
+/// @param baselineTargetSamples Invocations requested for the baseline; zero never reports completion.
+/// @param hasBaselineFailed Whether the baseline capture ended with an error; any metrics are then partial.
+/// @param candidate Width * Height top-left pixels of the capture being measured, borrowed for the call.
+/// @param display Display transform for the visible-difference test and difference image, as for
+/// CompareGraphCaptureWithReference.
+/// @return False with outError (outputs unchanged) for mismatched or empty extents, or no pixel compared.
+[[nodiscard]] bool
+CompareGraphCaptures(foundation::BorrowedView<const graphics::renderer::RenderGraphCapturePixel> baseline,
+                     foundation::uint32 baselineTargetSamples,
+                     bool hasBaselineFailed,
+                     foundation::BorrowedView<const graphics::renderer::RenderGraphCapturePixel> candidate,
+                     foundation::uint32 width,
+                     foundation::uint32 height,
+                     const ViewportDisplayTransform& display,
+                     ReferenceComparison& outComparison,
+                     QImage& outDifference,
+                     QString& outError);
+
 /// Compare equal-sized sRGB display images. A nonempty samples view masks uncommitted candidate pixels.
 [[nodiscard]] bool
 CompareDisplayImages(const QImage& reference,

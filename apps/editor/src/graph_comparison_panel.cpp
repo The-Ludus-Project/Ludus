@@ -15,6 +15,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QImageReader>
@@ -24,6 +26,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSpinBox>
 #include <QStandardItemModel>
@@ -40,10 +43,16 @@ using namespace foundation;
 constexpr int32 AUTOMATIC_MODE_INDEX = 0;
 constexpr int32 ACCUMULATE_MODE_INDEX = 1;
 constexpr int32 DISPLAY_FRAME_INDEX = 2;
-constexpr int32 RT1_BASELINE_INDEX = 0;
-constexpr int32 FILE_BASELINE_INDEX = 1;
 constexpr int32 SERVICE_INTERVAL_MILLISECONDS = 16;
 constexpr uint32 DEFAULT_DISPLAY_COMPARISON_SAMPLES = 16;
+/// Baseline chooser item roles: the GraphComparisonBaselineKind, and the row of a graph output baseline.
+constexpr int32 BASELINE_KIND_ROLE = Qt::UserRole;
+constexpr int32 BASELINE_ROW_ROLE = Qt::UserRole + 1;
+/// Characters the result chooser always shows, so a graph label and its state stay readable.
+constexpr int32 RESULT_CHOOSER_CHARACTERS = 32;
+constexpr int32 SIDE_BY_SIDE_TAB = 0;
+constexpr int32 DIFFERENCE_TAB = 1;
+constexpr int32 GRID_TAB = 2;
 
 QVector<RenderGraphCaptureTarget> GetComparisonTargets(RendererWorkspace& inoutWorkspace)
 {
@@ -138,7 +147,9 @@ GraphComparisonPanel::GraphComparisonPanel(QWidget& inoutParent)
       mBaselineName(new QLabel(this)), mCount(new QLabel(this)), mGraphSamples(new QSpinBox(this)),
       mGraphBounces(new QSpinBox(this)), mAdvancedToggle(new QPushButton(QStringLiteral("Graph settings"), this)),
       mAdvanced(new QWidget(this)), mResultView(new QWidget(&inoutParent)), mResult(new QComboBox(mResultView)),
-      mResultTabs(new QTabWidget(mResultView)), mDetails(new QLabel(mResultView)),
+      mResultChooser(new QWidget(mResultView)), mResultTabs(new QTabWidget(mResultView)),
+      mGrid(new QWidget(mResultTabs)), mGridLayout(new QGridLayout(mGrid)), mBaselineColumn(new QWidget(mResultTabs)),
+      mBaselineTitle(new QLabel(QStringLiteral("Baseline"), mBaselineColumn)), mDetails(new QLabel(mResultView)),
       mBaselineView(new CapturedImageView(QStringLiteral("baseline"), mResultView)),
       mCandidateView(new CapturedImageView(QStringLiteral("graph"), mResultView)),
       mDifferenceView(new CapturedImageView(QStringLiteral("difference"), mResultView))
@@ -152,7 +163,8 @@ GraphComparisonPanel::GraphComparisonPanel(QWidget& inoutParent)
     baselineLabel->setBuddy(mBaseline);
     layout->addWidget(baselineLabel);
     mBaseline->setObjectName(QStringLiteral("graphComparisonBaseline"));
-    mBaseline->addItems({QStringLiteral("RT1 reference"), QStringLiteral("Choose display image…")});
+    mBaseline->setToolTip(QStringLiteral("What every graph output is measured against. Choose a graph output to "
+                                         "compare graphs with each other, or None to render them only."));
     layout->addWidget(mBaseline);
     ConfigureCaption(*mBaselineName);
     layout->addWidget(mBaselineName);
@@ -200,23 +212,23 @@ GraphComparisonPanel::GraphComparisonPanel(QWidget& inoutParent)
         }
         addCandidate(0);
     });
-    connect(mBaseline, &QComboBox::activated, this, [this](int32 index) {
-        if (index == FILE_BASELINE_INDEX)
-        {
-            selectBaseline();
-            return;
-        }
-        mBaselinePath.clear();
-        updateConfiguration();
-    });
+    connect(mBaseline, &QComboBox::activated, this, &GraphComparisonPanel::selectBaseline);
 
     mResultView->setObjectName(QStringLiteral("graphComparisonResults"));
     ConfigureChooser(*mResult, QStringLiteral("Graph result"));
     mResult->setObjectName(QStringLiteral("graphComparisonResult"));
-    mResult->hide();
+    mResult->setMinimumContentsLength(RESULT_CHOOSER_CHARACTERS);
+    mResultChooser->setObjectName(QStringLiteral("graphComparisonResultChooser"));
+    QHBoxLayout* chooser = new QHBoxLayout(mResultChooser);
+    chooser->setContentsMargins(0, 0, 0, 0);
+    QLabel* chooserLabel = new QLabel(QStringLiteral("Graph output"), mResultChooser);
+    chooserLabel->setBuddy(mResult);
+    chooser->addWidget(chooserLabel);
+    chooser->addWidget(mResult, 1);
+    mResultChooser->hide();
     QVBoxLayout* results = new QVBoxLayout(mResultView);
     results->setContentsMargins(0, 0, 0, 0);
-    results->addWidget(mResult, 0, Qt::AlignLeft);
+    results->addWidget(mResultChooser);
     results->addWidget(mResultTabs, 1);
     ConfigureCaption(*mDetails);
     mDetails->hide();
@@ -236,17 +248,30 @@ GraphComparisonPanel::GraphComparisonPanel(QWidget& inoutParent)
     {
         connect(view, &CapturedImageView::SaveReported, this, &GraphComparisonPanel::ImageSaveReported);
     }
-    QVBoxLayout* baselineColumn = new QVBoxLayout;
-    baselineColumn->addWidget(new QLabel(QStringLiteral("Baseline"), pair));
+    mBaselineColumn->setParent(pair);
+    mBaselineColumn->setObjectName(QStringLiteral("graphComparisonBaselineColumn"));
+    QVBoxLayout* baselineColumn = new QVBoxLayout(mBaselineColumn);
+    baselineColumn->setContentsMargins(0, 0, 0, 0);
+    ConfigureCaption(*mBaselineTitle);
+    baselineColumn->addWidget(mBaselineTitle);
+    mBaselineView->setParent(mBaselineColumn);
     baselineColumn->addWidget(mBaselineView, 1);
-    images->addLayout(baselineColumn, 1);
+    images->addWidget(mBaselineColumn, 1);
     QVBoxLayout* outputColumn = new QVBoxLayout;
     outputColumn->addWidget(new QLabel(QStringLiteral("Graph output"), pair));
     outputColumn->addWidget(mCandidateView, 1);
     images->addLayout(outputColumn, 1);
     mResultTabs->addTab(pair, QStringLiteral("Side by side"));
     mResultTabs->addTab(mDifferenceView, QStringLiteral("Difference"));
+    mGrid->setObjectName(QStringLiteral("graphComparisonGrid"));
+    mGridLayout->setContentsMargins(0, 0, 0, 0);
+    mResultTabs->addTab(mGrid, QStringLiteral("Grid"));
+    mResultTabs->setTabToolTip(GRID_TAB, QStringLiteral("Every graph output of the run, with its metrics"));
     connect(mResult, &QComboBox::currentIndexChanged, this, &GraphComparisonPanel::showSelection);
+    // Grid tiles carry their own summaries; the line below the preview describes the selected output.
+    connect(mResultTabs, &QTabWidget::currentChanged, this, [this](int32 tab) {
+        mDetails->setVisible(tab != GRID_TAB && mDetails->text().isEmpty() == false);
+    });
     mTimer.setInterval(SERVICE_INTERVAL_MILLISECONDS);
     connect(&mTimer, &QTimer::timeout, this, [this]() {
         mRun.Service();
@@ -288,12 +313,22 @@ bool GraphComparisonPanel::IsConfigured() const noexcept
 
 bool GraphComparisonPanel::HasFileBaseline() const noexcept
 {
-    return mBaselinePath.isEmpty() == false;
+    return mBaselineKind == GraphComparisonBaselineKind::DisplayImage;
+}
+
+bool GraphComparisonPanel::UsesReferenceBaseline() const noexcept
+{
+    return mBaselineKind == GraphComparisonBaselineKind::Reference;
+}
+
+GraphComparisonBaselineKind GraphComparisonPanel::GetBaselineKind() const noexcept
+{
+    return mBaselineKind;
 }
 
 bool GraphComparisonPanel::UsesPairedCapture(const RenderGraphCaptureTarget* targetOrNull) const
 {
-    if (mCandidates.size() != 1 || HasFileBaseline() == true || mGraphSamples->value() != 0 ||
+    if (mCandidates.size() != 1 || UsesReferenceBaseline() == false || mGraphSamples->value() != 0 ||
         mGraphBounces->value() != 0)
     {
         return false;
@@ -369,7 +404,8 @@ void GraphComparisonPanel::addCandidate(int32 targetIndex)
     updateMode();
     connect(target, &QComboBox::currentIndexChanged, this, updateMode);
     connect(mode, &QComboBox::currentIndexChanged, this, updateMode);
-    connect(target, &QComboBox::currentIndexChanged, this, &GraphComparisonPanel::ConfigurationChanged);
+    // The baseline chooser and caption name each row's output.
+    connect(target, &QComboBox::currentIndexChanged, this, &GraphComparisonPanel::updateConfiguration);
     connect(mode, &QComboBox::currentIndexChanged, this, &GraphComparisonPanel::ConfigurationChanged);
     connect(samples, &QSpinBox::valueChanged, this, &GraphComparisonPanel::ConfigurationChanged);
     connect(bounces, &QSpinBox::valueChanged, this, &GraphComparisonPanel::ConfigurationChanged);
@@ -385,6 +421,11 @@ void GraphComparisonPanel::removeCandidate(QWidget* container)
     {
         if (mCandidates.at(index).Container == container)
         {
+            if (mBaselineRowOrNull == container)
+            {
+                mBaselineRowOrNull = nullptr;
+                mBaselineKind = GraphComparisonBaselineKind::Reference;
+            }
             mCandidates.removeAt(index);
             mCandidateLayout->removeWidget(container);
             container->hide();
@@ -395,6 +436,7 @@ void GraphComparisonPanel::removeCandidate(QWidget* container)
     if (mCandidates.isEmpty() == true)
     {
         mBaselinePath.clear();
+        mBaselineKind = GraphComparisonBaselineKind::Reference;
         mGraphSamples->setValue(0);
         mGraphBounces->setValue(0);
         mAdvancedToggle->setChecked(false);
@@ -406,7 +448,26 @@ void GraphComparisonPanel::removeCandidate(QWidget* container)
     }
 }
 
-void GraphComparisonPanel::selectBaseline()
+void GraphComparisonPanel::selectBaseline(int32 index)
+{
+    const GraphComparisonBaselineKind kind =
+        static_cast<GraphComparisonBaselineKind>(mBaseline->itemData(index, BASELINE_KIND_ROLE).toInt());
+    if (kind == GraphComparisonBaselineKind::DisplayImage)
+    {
+        chooseBaselineFile();
+        return;
+    }
+    mBaselineKind = kind;
+    mBaselineRowOrNull = nullptr;
+    if (kind == GraphComparisonBaselineKind::FirstCandidate)
+    {
+        const qsizetype row = mBaseline->itemData(index, BASELINE_ROW_ROLE).toLongLong();
+        mBaselineRowOrNull = mCandidates.at(row).Container;
+    }
+    updateConfiguration();
+}
+
+void GraphComparisonPanel::chooseBaselineFile()
 {
     const QString path = QFileDialog::getOpenFileName(this,
                                                       QStringLiteral("Choose display baseline"),
@@ -415,34 +476,128 @@ void GraphComparisonPanel::selectBaseline()
     if (path.isEmpty() == false)
     {
         mBaselinePath = path;
+        mBaselineKind = GraphComparisonBaselineKind::DisplayImage;
+        mBaselineRowOrNull = nullptr;
     }
     updateConfiguration();
+}
+
+void GraphComparisonPanel::updateBaselineChoices()
+{
+    const QSignalBlocker blocker(mBaseline);
+    mBaseline->clear();
+    const auto addChoice = [this](const QString& text, GraphComparisonBaselineKind kind, qsizetype row) {
+        mBaseline->addItem(text);
+        const int32 index = mBaseline->count() - 1;
+        mBaseline->setItemData(index, static_cast<int32>(kind), BASELINE_KIND_ROLE);
+        mBaseline->setItemData(index, static_cast<qlonglong>(row), BASELINE_ROW_ROLE);
+    };
+    addChoice(QStringLiteral("RT1 reference"), GraphComparisonBaselineKind::Reference, 0);
+    int32 selected = 0;
+    for (qsizetype row = 0; row < mCandidates.size(); ++row)
+    {
+        addChoice(QStringLiteral("Graph output %1").arg(row + 1), GraphComparisonBaselineKind::FirstCandidate, row);
+        mBaseline->setItemData(mBaseline->count() - 1, mCandidates.at(row).Target->currentText(), Qt::ToolTipRole);
+        if (mBaselineKind == GraphComparisonBaselineKind::FirstCandidate &&
+            mCandidates.at(row).Container == mBaselineRowOrNull)
+        {
+            selected = mBaseline->count() - 1;
+        }
+    }
+    addChoice(QStringLiteral("None"), GraphComparisonBaselineKind::None, 0);
+    if (mBaselineKind == GraphComparisonBaselineKind::None)
+    {
+        selected = mBaseline->count() - 1;
+    }
+    addChoice(QStringLiteral("Choose display image…"), GraphComparisonBaselineKind::DisplayImage, 0);
+    if (mBaselineKind == GraphComparisonBaselineKind::DisplayImage)
+    {
+        selected = mBaseline->count() - 1;
+    }
+    mBaseline->setCurrentIndex(selected);
 }
 
 void GraphComparisonPanel::updateConfiguration()
 {
     const bool isConfigured = IsConfigured();
-    const bool hasFileBaseline = HasFileBaseline();
+    if (mBaselineKind == GraphComparisonBaselineKind::FirstCandidate)
+    {
+        bool hasRow = false;
+        for (const CandidateControls& candidate : mCandidates)
+        {
+            hasRow = hasRow == true || candidate.Container == mBaselineRowOrNull;
+        }
+        if (hasRow == false)
+        {
+            mBaselineKind = GraphComparisonBaselineKind::Reference;
+            mBaselineRowOrNull = nullptr;
+        }
+    }
     setVisible(isConfigured);
-    mBaseline->setCurrentIndex(hasFileBaseline == true ? FILE_BASELINE_INDEX : RT1_BASELINE_INDEX);
-    mBaselineName->setText(QFileInfo(mBaselinePath).fileName());
-    mBaselineName->setToolTip(mBaselinePath);
-    mBaselineName->setVisible(hasFileBaseline);
-    mGraphSamples->setSpecialValueText(hasFileBaseline == true
+    updateBaselineChoices();
+    QString caption;
+    QString captionToolTip;
+    switch (mBaselineKind)
+    {
+        case GraphComparisonBaselineKind::Reference:
+            break;
+        case GraphComparisonBaselineKind::DisplayImage:
+            caption = QFileInfo(mBaselinePath).fileName();
+            captionToolTip = mBaselinePath;
+            break;
+        case GraphComparisonBaselineKind::FirstCandidate:
+            for (const CandidateControls& candidate : mCandidates)
+            {
+                if (candidate.Container == mBaselineRowOrNull)
+                {
+                    caption = QStringLiteral("%1 renders first; the other outputs are measured against it.")
+                                  .arg(candidate.Target->currentText());
+                }
+            }
+            break;
+        case GraphComparisonBaselineKind::None:
+            caption = QStringLiteral("Outputs render side by side without differences or metrics.");
+            break;
+    }
+    mBaselineName->setText(caption);
+    mBaselineName->setToolTip(captionToolTip);
+    mBaselineName->setVisible(caption.isEmpty() == false);
+    mGraphSamples->setSpecialValueText(mBaselineKind == GraphComparisonBaselineKind::DisplayImage
                                            ? QStringLiteral("%1 spp").arg(DEFAULT_DISPLAY_COMPARISON_SAMPLES)
-                                           : QStringLiteral("Match RT1"));
-    const qsizetype count = mCandidates.size() + (hasFileBaseline == true ? 0 : 1);
+                                           : (mBaselineKind == GraphComparisonBaselineKind::Reference
+                                                  ? QStringLiteral("Match RT1")
+                                                  : QStringLiteral("Match Samples")));
+    const qsizetype count = mCandidates.size() + (UsesReferenceBaseline() == true ? 1 : 0);
     mCount->setText(count == 1 ? QStringLiteral("Renders 1 image") : QStringLiteral("Renders %1 images").arg(count));
     mAdd->setEnabled(mCandidates.size() < MAXIMUM_GRAPH_COMPARISON_CANDIDATES);
     Q_EMIT ConfigurationChanged();
+}
+
+QVector<qsizetype> GraphComparisonPanel::getRunOrder() const
+{
+    QVector<qsizetype> order;
+    for (qsizetype row = 0; row < mCandidates.size(); ++row)
+    {
+        if (mBaselineKind == GraphComparisonBaselineKind::FirstCandidate &&
+            mCandidates.at(row).Container == mBaselineRowOrNull)
+        {
+            order.prepend(row);
+        }
+        else
+        {
+            order.append(row);
+        }
+    }
+    return order;
 }
 
 QVector<GraphComparisonCandidate> GraphComparisonPanel::readCandidates(const RenderGraphPreview* graphOrNull,
                                                                        uint32 defaultSamples) const
 {
     QVector<GraphComparisonCandidate> candidates;
-    for (const CandidateControls& controls : mCandidates)
+    for (const qsizetype row : getRunOrder())
     {
+        const CandidateControls& controls = mCandidates.at(row);
         const int32 index = controls.Target->currentIndex();
         const int32 mode = controls.Mode->currentIndex();
         GraphComparisonCandidate candidate;
@@ -471,14 +626,16 @@ bool GraphComparisonPanel::Start(RenderPreview& inoutPreview,
                                  const ViewportReferenceSettings& settings,
                                  QString& outError)
 {
-    QImage baseline;
+    GraphComparisonBaseline baseline;
+    baseline.Kind = mBaselineKind;
     if (HasFileBaseline() == true)
     {
-        baseline = ReadDisplayBaseline(mBaselinePath, outError);
-        if (baseline.isNull() == true)
+        baseline.DisplayImage = ReadDisplayBaseline(mBaselinePath, outError);
+        if (baseline.DisplayImage.isNull() == true)
         {
             return false;
         }
+        baseline.Source = mBaselinePath;
     }
     UniquePtr<QTemporaryDir> directory;
     directory.Reset(new (std::nothrow) QTemporaryDir(QDir::temp().filePath(QStringLiteral("ludus-comparison-XXXXXX"))));
@@ -488,34 +645,54 @@ bool GraphComparisonPanel::Start(RenderPreview& inoutPreview,
             QStringLiteral("Could not prepare temporary comparison storage. Free space on the system disk and retry.");
         return false;
     }
+    // RT1, graph-output and absent baselines use the window's Samples; a display image has no sample count.
     const uint32 defaultSamples = HasFileBaseline() == true ? DEFAULT_DISPLAY_COMPARISON_SAMPLES : settings.Samples;
     const QVector<GraphComparisonCandidate> candidates =
         readCandidates(inoutWorkspace.GetPreviewOrNull(), defaultSamples);
-    if (mRun.Start(inoutPreview,
-                   inoutWorkspace,
-                   settings,
-                   candidates,
-                   baseline,
-                   mBaselinePath,
-                   directory->path(),
-                   outError) == false)
+    if (mRun.Start(inoutPreview, inoutWorkspace, settings, candidates, baseline, directory->path(), outError) == false)
     {
         return false;
     }
     mResultsDirectory = Move(directory);
     mDisplayedResults = 0;
     mResult->clear();
-    for (const CandidateControls& candidate : mCandidates)
+    mResultImages.clear();
+    QString baselineLabel;
+    for (const qsizetype row : getRunOrder())
     {
-        mResult->addItem(QStringLiteral("%1 · Queued").arg(candidate.Target->currentText()),
-                         candidate.Target->currentText());
+        QString label = mCandidates.at(row).Target->currentText();
+        if (mBaselineKind == GraphComparisonBaselineKind::FirstCandidate && mResult->count() == 0)
+        {
+            baselineLabel = label;
+            label = QStringLiteral("%1 · Baseline").arg(label);
+        }
+        mResult->addItem(QStringLiteral("%1 · Queued").arg(label), label);
     }
-    mResult->setVisible(mResult->count() > 1);
+    switch (mBaselineKind)
+    {
+        case GraphComparisonBaselineKind::Reference:
+            baselineLabel = QStringLiteral("RT1 reference");
+            break;
+        case GraphComparisonBaselineKind::DisplayImage:
+            baselineLabel = QFileInfo(mBaselinePath).fileName();
+            break;
+        case GraphComparisonBaselineKind::FirstCandidate:
+        case GraphComparisonBaselineKind::None:
+            break;
+    }
+    mBaselineTitle->setText(QStringLiteral("Baseline · %1").arg(baselineLabel));
+    mBaselineColumn->setVisible(mBaselineKind != GraphComparisonBaselineKind::None);
+    mResultTabs->setTabEnabled(DIFFERENCE_TAB, mBaselineKind != GraphComparisonBaselineKind::None);
+    mResultTabs->setTabVisible(GRID_TAB, true);
+    mResultChooser->setVisible(mResult->count() > 1);
+    mDetails->clear();
     mDetails->hide();
-    mResultTabs->setCurrentIndex(0);
-    mBaselineView->SetImage(baseline);
+    // Several outputs open on the grid so every result is visible at once.
+    mResultTabs->setCurrentIndex(mResult->count() > 1 ? GRID_TAB : SIDE_BY_SIDE_TAB);
+    mBaselineView->SetImage(baseline.DisplayImage);
     mCandidateView->SetImage({});
     mDifferenceView->SetImage({});
+    updateGrid();
     mTimer.start();
     return true;
 }
@@ -575,8 +752,17 @@ bool GraphComparisonPanel::Save(const QString& parentDirectory, QString& outDire
 
 void GraphComparisonPanel::SetPairedImages(const QImage& baseline, const QImage& graph, const QImage& difference)
 {
-    mResult->hide();
+    mResultChooser->hide();
+    mDetails->clear();
     mDetails->hide();
+    mBaselineTitle->setText(QStringLiteral("Baseline · RT1 reference"));
+    mBaselineColumn->show();
+    mResultTabs->setTabEnabled(DIFFERENCE_TAB, true);
+    mResultTabs->setTabVisible(GRID_TAB, false);
+    if (mResultTabs->currentIndex() == GRID_TAB)
+    {
+        mResultTabs->setCurrentIndex(SIDE_BY_SIDE_TAB);
+    }
     mBaselineView->SetImage(baseline);
     mCandidateView->SetImage(graph);
     mDifferenceView->SetImage(difference);
@@ -590,17 +776,29 @@ QWidget* GraphComparisonPanel::GetResultView() const noexcept
 void GraphComparisonPanel::refresh()
 {
     const QJsonArray& results = mRun.GetResults();
-    if (mBaselineView->GetImage().isNull() == true)
+    const QDir directory(mRun.GetDirectory());
+    bool hasChanged = false;
+    if (mBaselineView->GetImage().isNull() == true && mRun.GetBaselineKind() != GraphComparisonBaselineKind::None &&
+        (mRun.GetBaselineKind() != GraphComparisonBaselineKind::FirstCandidate || results.isEmpty() == false))
     {
-        mBaselineView->SetImage(QImage(QDir(mRun.GetDirectory()).filePath(QStringLiteral("baseline.png"))));
+        mBaselineView->SetImage(QImage(directory.filePath(QStringLiteral("baseline.png"))));
+        hasChanged = mBaselineView->GetImage().isNull() == false;
     }
     while (mDisplayedResults < results.size())
     {
         const int32 index = static_cast<int32>(mDisplayedResults++);
         const QJsonObject result = results.at(index).toObject();
+        // The run names the graph a viewport row resolved to.
+        QString label = result.value(QStringLiteral("label")).toString();
+        if (result.value(QStringLiteral("isBaseline")).toBool() == true)
+        {
+            label = QStringLiteral("%1 · Baseline").arg(label);
+        }
         mResult->setItemText(index,
-                             QStringLiteral("%1 · %2").arg(result.value(QStringLiteral("label")).toString(),
-                                                           result.value(QStringLiteral("state")).toString()));
+                             QStringLiteral("%1 · %2").arg(label, result.value(QStringLiteral("state")).toString()));
+        const QString image = result.value(QStringLiteral("image")).toString();
+        mResultImages.append(image.isEmpty() == true ? QImage{} : QImage(directory.filePath(image)));
+        hasChanged = true;
         if (index == mResult->currentIndex())
         {
             showSelection();
@@ -618,6 +816,11 @@ void GraphComparisonPanel::refresh()
         {
             showSelection();
         }
+        hasChanged = true;
+    }
+    if (hasChanged == true)
+    {
+        updateGrid();
     }
     Q_EMIT RunChanged();
     if (isFinished == true)
@@ -634,14 +837,13 @@ void GraphComparisonPanel::showSelection()
         mCandidateView->SetImage({});
         mDifferenceView->SetImage({});
         mDetails->setText(mResult->currentText());
-        mDetails->setVisible(index >= 0);
+        mDetails->setVisible(index >= 0 && mResultTabs->currentIndex() != GRID_TAB);
         return;
     }
     const QDir directory(mRun.GetDirectory());
     const QJsonObject result = mRun.GetResults().at(index).toObject();
-    const QString image = result.value(QStringLiteral("image")).toString();
     const QString difference = result.value(QStringLiteral("difference")).toString();
-    mCandidateView->SetImage(image.isEmpty() == true ? QImage{} : QImage(directory.filePath(image)));
+    mCandidateView->SetImage(index < mResultImages.size() ? mResultImages.at(index) : QImage{});
     mDifferenceView->SetImage(difference.isEmpty() == true ? QImage{} : QImage(directory.filePath(difference)));
     QStringList detail;
     for (const QString& field : {QStringLiteral("summary"),
@@ -657,6 +859,99 @@ void GraphComparisonPanel::showSelection()
         }
     }
     mDetails->setText(detail.join(QLatin1Char('\n')));
-    mDetails->setVisible(detail.isEmpty() == false);
+    mDetails->setVisible(detail.isEmpty() == false && mResultTabs->currentIndex() != GRID_TAB);
+}
+
+void GraphComparisonPanel::updateGrid()
+{
+    while (QLayoutItem* itemOrNull = mGridLayout->takeAt(0))
+    {
+        delete itemOrNull->widget();
+        delete itemOrNull;
+    }
+    const QJsonArray& results = mRun.GetResults();
+    const auto addTile = [this](const QString& title, const QImage& image, const QString& caption, int32 row) {
+        QFrame* tile = new QFrame(mGrid);
+        tile->setObjectName(QStringLiteral("graphComparisonTile"));
+        tile->setFrameShape(QFrame::StyledPanel);
+        QVBoxLayout* tileLayout = new QVBoxLayout(tile);
+        tileLayout->setContentsMargins(design::SPACING_SMALL,
+                                       design::SPACING_SMALL,
+                                       design::SPACING_SMALL,
+                                       design::SPACING_SMALL);
+        tileLayout->setSpacing(design::SPACING_SMALL);
+        QLabel* heading = new QLabel(title, tile);
+        ConfigureCaption(*heading);
+        tileLayout->addWidget(heading);
+        CapturedImageView* view =
+            new CapturedImageView(row < 0 ? QStringLiteral("baseline") : QStringLiteral("graph-%1").arg(row + 1), tile);
+        view->setObjectName(QStringLiteral("graphComparisonTileImage"));
+        view->setAccessibleName(title);
+        view->SetImage(image);
+        connect(view, &CapturedImageView::SaveReported, this, &GraphComparisonPanel::ImageSaveReported);
+        tileLayout->addWidget(view, 1);
+        if (caption.isEmpty() == false)
+        {
+            QLabel* summary = new QLabel(caption, tile);
+            summary->setObjectName(QStringLiteral("graphComparisonTileSummary"));
+            ConfigureCaption(*summary);
+            summary->setProperty("visualRole", QStringLiteral("secondary"));
+            tileLayout->addWidget(summary);
+        }
+        if (row >= 0)
+        {
+            QPushButton* inspect = new QPushButton(QStringLiteral("Side by side"), tile);
+            inspect->setObjectName(QStringLiteral("graphComparisonTileInspect"));
+            inspect->setProperty("visualRole", QStringLiteral("ghost"));
+            inspect->setAccessibleName(QStringLiteral("Show %1 side by side").arg(title));
+            connect(inspect, &QPushButton::clicked, this, [this, row]() {
+                mResult->setCurrentIndex(row);
+                mResultTabs->setCurrentIndex(SIDE_BY_SIDE_TAB);
+            });
+            tileLayout->addWidget(inspect, 0, Qt::AlignLeft);
+        }
+        return tile;
+    };
+    QVector<QWidget*> tiles;
+    const GraphComparisonBaselineKind kind = mRun.GetBaselineKind();
+    if (kind == GraphComparisonBaselineKind::Reference || kind == GraphComparisonBaselineKind::DisplayImage)
+    {
+        tiles.append(addTile(mBaselineTitle->text(), mBaselineView->GetImage(), {}, -1));
+    }
+    for (int32 row = 0; row < mResult->count(); ++row)
+    {
+        QString caption;
+        if (row < results.size())
+        {
+            const QJsonObject result = results.at(row).toObject();
+            for (const QString& field : {QStringLiteral("summary"),
+                                         QStringLiteral("message"),
+                                         QStringLiteral("exportError"),
+                                         QStringLiteral("comparisonError")})
+            {
+                const QString message = result.value(field).toString();
+                if (caption.isEmpty() == true && message.isEmpty() == false)
+                {
+                    caption = message;
+                }
+            }
+        }
+        tiles.append(addTile(mResult->itemText(row),
+                             row < mResultImages.size() ? mResultImages.at(row) : QImage{},
+                             caption,
+                             row));
+    }
+    // The smallest square grid that holds every tile.
+    qsizetype columns = 1;
+    while (columns * columns < tiles.size())
+    {
+        ++columns;
+    }
+    for (qsizetype index = 0; index < tiles.size(); ++index)
+    {
+        mGridLayout->addWidget(tiles.at(index),
+                               static_cast<int32>(index / columns),
+                               static_cast<int32>(index % columns));
+    }
 }
 } // namespace ludus::editor
