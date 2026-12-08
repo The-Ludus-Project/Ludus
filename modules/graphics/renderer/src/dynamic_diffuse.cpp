@@ -296,7 +296,8 @@ Status DynamicDiffuse::Prepare([[maybe_unused]] rhi::DeviceHandle device,
     }
     return status;
 #else
-    return Status::Unsupported;
+    // Leave the field empty so builds without the shader still draw the ordinary resolve.
+    return Status::Ready;
 #endif
 }
 

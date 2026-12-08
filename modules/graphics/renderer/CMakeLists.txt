@@ -60,7 +60,8 @@ ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
     renderer_light_transformer_encoded_queries)
 # Minimal SDK builds can omit offline shader tools and reject explicit atmosphere requests.
 if(LUDUS_SLANG_COMPILER)
-    if(NOT EMSCRIPTEN)
+    # The GI preview prepares on Metal and Vulkan. The DDGI recipe also requires native ray-query compilation.
+    if(NOT EMSCRIPTEN AND NOT WIN32)
         ludus_compile_renderer_shaders(TARGET ludus_graphics_renderer SHADERS
             renderer_screen_space_gi_resolve renderer_screen_space_gi_trace renderer_screen_space_gi_composite
             renderer_dynamic_diffuse renderer_dynamic_diffuse_composite)

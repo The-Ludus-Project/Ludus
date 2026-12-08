@@ -7458,8 +7458,8 @@ same exposure. Return to **Final output** to see it added to direct light.
 Switch the trial off to restore the ordinary lighting path. The toggle affects
 this preview only and leaves the saved World and its lighting bake untouched.
 
-The trial uses hardware inline ray queries and HDR render targets. The
-default clustered deferred pass needs opaque geometry with Atmosphere and
+The trial runs on Metal and Vulkan with hardware inline ray queries and HDR
+render targets. The default clustered deferred pass needs opaque geometry with Atmosphere and
 skin diffusion off. Selecting DDGI disables trial glass and screen-space GI
 and bypasses baked lighting. The World needs no authored probe volume.
 Point, spot and directional lights illuminate diffuse hits. Try moving a
