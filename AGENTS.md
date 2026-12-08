@@ -312,6 +312,13 @@ rejects the explicit `== true`/`== false` style.
   derive serialized widths from their explicit field schema, never host padding.
   Numerical tolerances and algorithm coefficients need units/purpose in their
   owner; lexical checks cannot establish their meaning.
+- A layout header shared with LUSL has one owner: the C/C++ or Slang header.
+  LUSL includes the `.luslh` view that `cmake/shaders/generate_lusl_layouts.py`
+  renders from it. Never edit a generated view or copy an owner's macro into a
+  hand-written `.luslh`; register a new owner in the generator's `OWNERS`. The
+  pre-commit hook stages the view of a staged owner, the generated-source check
+  rejects a stale view and `source_policy.py` rejects a hand-written copy. See
+  [shared layout headers](docs/modules/tooling/shader-language.md#shared-layout-headers).
 - Built-in renderer shader recipes belong to the renderer manifest and installed
   `ludus_compile_renderer_shaders` helper. Consumers choose recipe names, not
   duplicated source paths/entry points or regex-based naming guesses. Custom

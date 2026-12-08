@@ -963,18 +963,27 @@ ludus_compile_shader(TARGET my_game NAME composite
   (`modules/graphics/renderer/shaders/renderer_composite.slang`), compares every pixel,
   and checks the slot constants against the reflected bindings.
 
-Renderer recipes can include `point_search_layout.luslh`,
-`scene_shader_layout.luslh`, `renderer_gpu_preview_layout.luslh`,
-`renderer_reference_layout.luslh`, `deferred_layout.luslh` (with its
-`deferred_binding_slots.luslh`), `skin_diffusion_layout.luslh`,
-`light_transformer_layout.luslh`, `light_transformer_encoder_layout.luslh`, `lighting_layout.luslh`,
-`renderer_atmosphere_layout.luslh`, `renderer_reference_sky_layout.luslh`, `ggx_albedo_table_layout.luslh` and
-`wave_connection_layout.luslh`. These headers
+<a id="shared-layout-headers"></a>
+Renderer recipes can include the generated LUSL view of each shared layout header, such as
+`point_search_layout.luslh`, `scene_shader_layout.luslh`, `deferred_layout.luslh` (with its
+`deferred_binding_slots.luslh`), `lighting_layout.luslh` and `probe_volume_layout.luslh`.
+`OWNERS` in `cmake/shaders/generate_lusl_layouts.py` lists every owner. These headers
 expose shared layout macros, function-like ones included, and `static const` layout constants from the
-corresponding C++ headers. After changing an owner, run
-`python3 cmake/shaders/generate_lusl_layouts.py` and commit the regenerated
-headers. The generated-source check rejects drift. The preview layout exposes
-the host header's default workgroup dimensions. The SDK ships the same
+corresponding C++ headers, without the `F` and `u` literal suffixes that LUSL rejects. The C/C++ or
+Slang header is the only source: never edit a generated view, and never copy an owner's macro into a
+hand-written `.luslh`.
+
+- The [pre-commit hook](../../development/building.md#checks) stages the regenerated
+  view of every staged owner. Without the hook, run `python3 cmake/shaders/generate_lusl_layouts.py`
+  and commit the regenerated headers.
+- The `lusl_layout_headers_current` generated-source check rejects a view that differs from its
+  owner, including a hand edit of the view.
+- `scripts/python/source_policy.py` rejects a hand-written `.luslh` that defines a `LUDUS_*` macro
+  a C, C++ or Slang header also defines, and a view that names the generator but is not one of its
+  `OWNERS`. To share a new layout header with LUSL, add it to `OWNERS` and generate its view. The
+  check is lexical: a value repeated under another name or as a literal still needs review.
+
+The preview layout exposes the host header's default workgroup dimensions. The SDK ships the same
 headers alongside its renderer recipes.
 
 - **Evidence:** `tests/shared_memory_tests.cpp` holds golden and diagnostic tests, and the target
