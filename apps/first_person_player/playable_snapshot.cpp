@@ -434,6 +434,22 @@ bool ReadLightFlickerBinding(JsonValue entity, uint64 version, PlayableSnapshot&
     return false;
 }
 
+bool ReadFluidSurface(JsonValue value, usize objectIndex, PlayableSnapshot& inoutSnapshot) noexcept
+{
+    PlayerFluidSurface surface;
+    surface.ObjectIndex = objectIndex;
+    return inoutSnapshot.FluidSurfaces.GetSize() < format::MAX_PLAYABLE_FLUID_SURFACES &&
+           value.Fields({"restingDepth", "initialRipple", "damping"}) == true &&
+           value.Get("restingDepth").Number(surface.RestingDepth) == true &&
+           surface.RestingDepth >= format::MIN_PLAYABLE_FLUID_DEPTH &&
+           surface.RestingDepth <= format::MAX_PLAYABLE_FLUID_DEPTH &&
+           value.Get("initialRipple").Number(surface.InitialRipple) == true && surface.InitialRipple >= 0 &&
+           surface.InitialRipple <= format::MAX_PLAYABLE_FLUID_RIPPLE_METRES &&
+           surface.InitialRipple <= surface.RestingDepth * format::MAX_PLAYABLE_FLUID_INITIAL_WAVE &&
+           value.Get("damping").Number(surface.Damping) == true && surface.Damping >= 0 &&
+           surface.Damping <= format::MAX_PLAYABLE_FLUID_DAMPING && inoutSnapshot.FluidSurfaces.TryAdd(surface) == true;
+}
+
 bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapshot) noexcept
 {
     const bool hasFlickerFormat = version >= format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
@@ -505,8 +521,12 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
         {
             return false;
         }
+        const JsonValue fluidSurface = objects.At(i).Get(format::PLAYABLE_FLUID_SURFACE);
         if (entitiesById.Contains(key) == false ||
-            (isCollider == true && inoutSnapshot.ColliderObjects.TryAdd(i) == false))
+            (isCollider == true && inoutSnapshot.ColliderObjects.TryAdd(i) == false) ||
+            (fluidSurface.Valid() == true &&
+             (version < format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION || isCollider == true ||
+              ReadFluidSurface(fluidSurface, i, inoutSnapshot) == false)))
         {
             return false;
         }
@@ -547,7 +567,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         (version != format::PLAYABLE_WORLD_VERSION && version != format::PLAYABLE_WORLD_BEHAVIOR_VERSION &&
          version != format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION &&
          version != format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION &&
-         version != format::PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION))
+         version != format::PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION &&
+         version != format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION))
     {
         return;
     }

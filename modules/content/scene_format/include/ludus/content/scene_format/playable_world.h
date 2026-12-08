@@ -24,6 +24,32 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_LIGHT_FLICKER_VERSION = 4;
 inline constexpr foundation::uint32 PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION = 5;
 /// Adds optional light flicker intensity distributions with directly authored brightness probabilities.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION = 6;
+/// Adds an optional shallow-water surface setting on a bound render object.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_FLUID_SURFACE_VERSION = 7;
+/// Built-in World component that drives a flat rectangular renderable during Raster Play.
+inline constexpr std::string_view PLAYABLE_FLUID_SURFACE = "fluidSurface";
+/// Maximum number of simultaneously simulated fluid surfaces in a Raster Play World.
+inline constexpr foundation::usize MAX_PLAYABLE_FLUID_SURFACES = 8;
+/// Smallest resting depth accepted by a playable fluid surface, in local metres.
+inline constexpr foundation::float64 MIN_PLAYABLE_FLUID_DEPTH = 0.05;
+/// Largest resting depth accepted by a playable fluid surface, in local metres.
+inline constexpr foundation::float64 MAX_PLAYABLE_FLUID_DEPTH = 10;
+/// Largest normalized starting wave amplitude, measured as a fraction of resting depth.
+inline constexpr foundation::float64 MAX_PLAYABLE_FLUID_INITIAL_WAVE = 0.25;
+/// Largest authored momentum damping in inverse seconds.
+inline constexpr foundation::float64 MAX_PLAYABLE_FLUID_DAMPING = 2;
+/// Largest initial ripple starting the surface motion, in local metres.
+inline constexpr foundation::float64 MAX_PLAYABLE_FLUID_RIPPLE_METRES = 0.25;
+/// Ordinary default resting depth, in local metres.
+inline constexpr foundation::float64 DEFAULT_PLAYABLE_FLUID_DEPTH = 0.5;
+/// Ordinary default initial ripple amplitude, in local metres.
+inline constexpr foundation::float64 DEFAULT_PLAYABLE_FLUID_RIPPLE_METRES = 0.03;
+/// Ordinary default momentum damping, in inverse seconds.
+inline constexpr foundation::float64 DEFAULT_PLAYABLE_FLUID_DAMPING = 0.06;
+/// Minimum playable rectangular pool width along local X or Z, in mesh-local metres.
+inline constexpr foundation::float32 MIN_PLAYABLE_FLUID_PLANE_SPAN = 0.2F;
+/// Maximum difference in mesh-local Y across a playable pool's source vertices, in metres.
+inline constexpr foundation::float32 PLAYABLE_FLUID_PLANE_TOLERANCE = 0.0001F;
 /// Largest saved Play or Release spawn key, in UTF-8 bytes.
 inline constexpr foundation::usize MAX_PLAYABLE_SPAWN_KEY_BYTES = 128;
 /// Built-in schema component for a project behavior dispatched by a reachable Interact press.

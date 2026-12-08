@@ -45,6 +45,15 @@ struct PlayerLightFlicker final
     gameplay::world::LightFlicker Settings;
 };
 
+/// Fluid settings applied to one object in the decoded scene.
+struct PlayerFluidSurface final
+{
+    foundation::usize ObjectIndex = 0;
+    foundation::float64 RestingDepth = 0;
+    foundation::float64 InitialRipple = 0;
+    foundation::float64 Damping = 0;
+};
+
 /// CPU-owned runtime content, independent of the editor, source files and asset cooker.
 /// Object records in Manifest are indexed in Scene.Objects order. Collider indices select that table.
 struct PlayableSnapshot final
@@ -59,6 +68,7 @@ struct PlayableSnapshot final
     /// Analytic sources whose authored light component disables raster shadow casting.
     foundation::Array<foundation::uint64> RasterUnshadowedLightIds;
     foundation::Array<PlayerLightFlicker> LightFlickers;
+    foundation::Array<PlayerFluidSurface> FluidSurfaces;
     /// The World's validated cooked climate; empty when the World authors no climate.
     gameplay::weather::Climate Climate;
 };

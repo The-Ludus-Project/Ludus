@@ -13,6 +13,7 @@ public:
     /// World does not fit the device's admission budgets (MakePlayerDeviceDescription); another status otherwise.
     [[nodiscard]] graphics::rhi::RasterStatus Update(const PlayerScene& scene,
                                                      const graphics::renderer::ViewDescription& view,
+                                                     foundation::uint64 geometryRevision,
                                                      bool hasChangedLights = false) noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus Present(graphics::rhi::SurfaceHandle surface) noexcept;
 

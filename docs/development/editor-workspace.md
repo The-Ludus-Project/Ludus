@@ -5336,6 +5336,24 @@ input or compositor behavior. Windows embedding, pointer gizmos, general project
 schemas, large-scene measurements and browser authoring remain explicit gates.
 See [rendering/platform obligations](../architecture/editor-gui-systems.md#rendering-and-platform-hosts).
 
+#### Author a fluid surface
+
+In a built-in World, add a **Plane** or select an imported flat rectangular
+surface in the XZ plane. In **Properties**, choose **Add Component → Fluid
+Surface**. Leave the surface visible and remove **Static Collider** if present.
+Set **Resting depth**, **Initial ripple** and **Damping**, then choose **Play
+saved World** with **Engine Raster**. The initial ripple can be at most one
+quarter of the resting depth. Use the entity's material controls to choose the
+water's color and finish.
+
+The edit viewport shows the authored mesh at rest. Play replaces that draw's
+mesh with a subdivided rectangle over its local XZ bounds. It retains the
+material, uses planar texture coordinates, and updates the surface heights
+and normals at the player's fixed tick rate. Start with an unrotated rectangle and place it horizontally. Size
+the source mesh in metres for physically meaningful wave speed. Scaling the
+entity stretches the rendered result. Splash audio and ending logic belong
+to the gameplay event that handles entering the pool. [Shallow-water field contract](../architecture/fluid-field.md)
+
 ## S3 content browser
 
 The **Content** work area projects the saved audio `content/catalog.json` and

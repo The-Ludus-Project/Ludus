@@ -124,16 +124,19 @@ bool PlayerRenderer::preparePresentation() noexcept
     return true;
 }
 
-Status PlayerRenderer::Update(const PlayerScene& scene, const rr::ViewDescription& view, bool hasChangedLights) noexcept
+Status PlayerRenderer::Update(const PlayerScene& scene,
+                              const rr::ViewDescription& view,
+                              uint64 geometryRevision,
+                              bool hasChangedLights) noexcept
 {
     if (hasChangedLights == true)
     {
         ++mLightRevision;
     }
-    // Play keeps its mounted geometry, instances, materials and environment for the whole session.
+    // Fluid surfaces are the only mutable geometry in the mounted World.
     const rr::RenderGraphSceneRevisions revisions
     {
-        .Geometry = 1,
+        .Geometry = geometryRevision,
         .Instances = 1,
         .Materials = 1,
         .Lights = mLightRevision,
