@@ -296,6 +296,28 @@ TEST_CASE("build diagnostics show a compact line and column", "[editor][diagnost
     CHECK(entries.at(1).Location == QStringLiteral("9"));
 }
 
+TEST_CASE("CMake diagnostics keep their whole message and repeats are one row", "[editor][diagnostics]")
+{
+    // A project's own SDK check, wrapped by CMake; the cause is only in its last line.
+    // The output holds two configure runs that both failed.
+    const QString run = QStringLiteral("CMake Error at CMakeLists.txt:23 (message):\n"
+                                       "  Select the arm64 macOS Development Ludus SDK at\n"
+                                       "  cbd847a.  Found\n"
+                                       "  3cbedee (arm64-apple-darwin, Development).\n"
+                                       "\n"
+                                       "  Second paragraph.\n"
+                                       "\n"
+                                       "\n"
+                                       "-- Configuring incomplete, errors occurred!\n");
+    const QList<ErrorListEntry> entries = ParseBuildErrorEntries(run + run);
+    REQUIRE(entries.size() == 1);
+    CHECK(entries.at(0).Description == QStringLiteral("Select the arm64 macOS Development Ludus SDK at cbd847a. Found "
+                                                      "3cbedee (arm64-apple-darwin, Development). Second paragraph."));
+    CHECK(entries.at(0).Count == 2);
+    CHECK(entries.at(0).SourceIndex == 0);
+    CHECK(entries.at(0).Location == QStringLiteral("23"));
+}
+
 TEST_CASE("Error List reports new errors and warnings once per changed result", "[editor][diagnostics]")
 {
     ErrorList list;

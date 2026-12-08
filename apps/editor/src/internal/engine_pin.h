@@ -45,11 +45,14 @@ struct EnginePinStatus
 /// A move of the project's CI pin (`config/ludus-tools-revision.txt`) to this editor's engine revision.
 ///
 /// The tooling (scripts/python/ludus_tools/ci_pin.py) reports it through the
-/// `ci_pin_offer` protocol event after "Use this editor's engine" succeeds, when
-/// the project's CI still builds another Ludus revision. The editor shows
-/// `Message` in a confirmation dialog and, when the user confirms, echoes
-/// `ToolsRef`, `ShouldRefresh` and `Files` in a `project_ci_pin` request, so the
-/// tooling changes exactly the files the dialog named or refuses with Conflict.
+/// `ci_pin_offer` protocol event when a repair moves the project to this editor's
+/// engine and its CI still builds another Ludus revision. It is also reported
+/// when that repair failed to configure a project that checks its engine against
+/// the pin (IsAfterFailedVerification); the project cannot build until the pin
+/// moves. The editor shows `Message` in a confirmation dialog and, when the user
+/// confirms, echoes `ToolsRef`, `ShouldRefresh` and `Files` in a `project_ci_pin`
+/// request, so the tooling changes exactly the files the dialog named or refuses
+/// with Conflict. After a failed verification, a moved pin repairs the project again.
 struct CiPinOffer
 {
     QString ToolsRef;           ///< 40-character Ludus commit CI would build; this editor's checkout.
@@ -57,6 +60,9 @@ struct CiPinOffer
     bool ShouldRefresh = false; ///< Also regenerate the unedited generated workflow.
     QStringList Files;          ///< Project-relative files the move writes; never empty in a valid offer.
     QString Message;            ///< What the move changes, including an edited workflow left as it is.
+    /// True when the repair that offers the move failed to configure the project because the
+    /// project checks its engine against the pin it would move.
+    bool IsAfterFailedVerification = false;
 };
 
 /// Map a protocol state string to its enum value.

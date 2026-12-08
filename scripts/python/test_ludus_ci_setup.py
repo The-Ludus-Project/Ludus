@@ -1086,6 +1086,54 @@ class CiPinTests(unittest.TestCase):
         self.assertEqual(self.pin.read_text(), TOOLS_REF + "\n")
         self.assertEqual(self.workflow.read_text(), legacy)
 
+    def test_moves_a_cmake_revision_check_with_the_pin(self):
+        cmake_lists = self.root / "CMakeLists.txt"
+        module = self.root / "cmake/engine.cmake"
+        module.parent.mkdir(exist_ok=True)
+        authored = (f'set(pinned "{TOOLS_REF}")\n'
+                    f'if(NOT Ludus_SOURCE_REVISION STREQUAL "{TOOLS_REF}")\n    message(FATAL_ERROR "pin")\nendif()\n')
+        cmake_lists.write_text("project(Game)\n" + authored)
+        module.write_text(authored)
+        unrelated = self.root / "cmake/other.cmake"
+        unrelated.write_text("# no revision here\n")
+        self.assertTrue(ci_pin.checks_engine_pin(self.root, TOOLS_REF))
+        plan = ci_pin.plan_ci_pin(self.root, OTHER_REF)
+        self.assertEqual(plan.revision_checks, ["CMakeLists.txt", "cmake/engine.cmake"])
+        self.assertEqual(plan.files, [workflow_steps.TOOLS_REVISION_RELPATH, "CMakeLists.txt", "cmake/engine.cmake"])
+        self.assertIn("- CMakeLists.txt (its engine revision check names aaaaaaaa)", plan.describe())
+        change = ci_pin.pin_ci(self.root, OTHER_REF, check=False, expected_files=plan.files)
+        self.assertEqual(change.files, plan.files)
+        self.assertEqual(cmake_lists.read_text(), "project(Game)\n" + authored.replace(TOOLS_REF, OTHER_REF))
+        self.assertEqual(module.read_text(), authored.replace(TOOLS_REF, OTHER_REF))
+        self.assertEqual(unrelated.read_text(), "# no revision here\n")
+        self.assertFalse(ci_pin.checks_engine_pin(self.root, TOOLS_REF))
+
+    def test_detects_the_sdk_pin_check_helper(self):
+        cmake_lists = self.root / "CMakeLists.txt"
+        cmake_lists.write_text("project(Game)\nfind_package(Ludus CONFIG REQUIRED)\n")
+        self.assertFalse(ci_pin.checks_engine_pin(self.root, TOOLS_REF))
+        cmake_lists.write_text("project(Game)\nfind_package(Ludus CONFIG REQUIRED)\nludus_check_engine_pin()\n")
+        self.assertTrue(ci_pin.checks_engine_pin(self.root, TOOLS_REF))
+        # The helper reads the pin file, so moving the pin rewrites no CMake file.
+        self.assertEqual(ci_pin.plan_ci_pin(self.root, OTHER_REF).files, [workflow_steps.TOOLS_REVISION_RELPATH])
+
+    def test_a_failed_revision_check_write_restores_the_pin(self):
+        cmake_lists = self.root / "CMakeLists.txt"
+        authored = f'set(pinned "{TOOLS_REF}")\n'
+        cmake_lists.write_text(authored)
+        real = ci_pin._replace
+
+        def fail_on_cmake(path, data):
+            if path.name == "CMakeLists.txt":
+                raise OSError("disk full")
+            real(path, data)
+
+        with mock.patch.object(ci_pin, "_replace", side_effect=fail_on_cmake), \
+                self.assertRaisesRegex(OSError, "disk full"):
+            ci_pin.pin_ci(self.root, OTHER_REF, check=False)
+        self.assertEqual(self.pin.read_text(), TOOLS_REF + "\n")
+        self.assertEqual(cmake_lists.read_text(), authored)
+
     def test_offer_names_the_files_and_skips_projects_without_ci(self):
         legacy = (Path(__file__).parent / "fixtures/ci_workflow_c1247c053_macos_development.yml").read_text()
         self.workflow.write_text(legacy)
