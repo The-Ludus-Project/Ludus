@@ -126,13 +126,22 @@ EditorController::EditorController(ToolingPaths tooling, QObject* parent, const 
             }
             std::optional<CiPinOffer> ciPinOffer;
             ciPinOffer.swap(mPendingCiPinOffer);
+            bool shouldRepairAgain = false;
             if (mCiPinJob != 0)
             {
                 const bool isSuccessful = State_.Result.Kind == Outcome::Success;
-                const QString text = isSuccessful == true ? mPendingCiPinDetails : State_.Result.Message;
+                QString text = isSuccessful == true ? mPendingCiPinDetails : State_.Result.Message;
+                text = text.isEmpty() == true ? State_.Result.Message : text;
+                // The project checks its engine against the pin, so its failed repair can now succeed.
+                shouldRepairAgain = isSuccessful == true && mShouldRepairAfterCiPin == true;
+                if (shouldRepairAgain == true)
+                {
+                    text += QStringLiteral("\nRepairing the project again with this engine.");
+                }
                 mCiPinJob = 0;
+                mShouldRepairAfterCiPin = false;
                 mPendingCiPinDetails.clear();
-                Q_EMIT CiPinFinished(isSuccessful, text.isEmpty() == true ? State_.Result.Message : text);
+                Q_EMIT CiPinFinished(isSuccessful, text);
             }
             if (mPlatformsJob != 0)
             {
@@ -146,9 +155,16 @@ EditorController::EditorController(ToolingPaths tooling, QObject* parent, const 
             const bool prompt = PendingDebuggerPrompt_;
             PendingDebuggerPrompt_ = false;
             Publish();
-            if (ciPinOffer.has_value() == true && State_.Result.Kind == Outcome::Success)
+            // A failed repair offers the move only when the project's pin check caused the failure.
+            if (ciPinOffer.has_value() == true &&
+                (State_.Result.Kind == Outcome::Success ||
+                 (ciPinOffer->IsAfterFailedVerification == true && State_.Result.Code == ResultCode::ConfigureFailed)))
             {
                 Q_EMIT CiPinOffered(ciPinOffer.value());
+            }
+            if (shouldRepairAgain == true)
+            {
+                SetupProject(QString(), QString(), false, false);
             }
             if (prompt && Caps().CanBuildDebug && State_.Result.Code == ResultCode::MissingDebugger)
             {
@@ -591,6 +607,7 @@ void EditorController::PinCi(const CiPinOffer& offer)
     if (State_.ActiveAction == ActionKind::ProjectCiPin && State_.ActiveJob != 0)
     {
         mCiPinJob = State_.ActiveJob;
+        mShouldRepairAfterCiPin = offer.IsAfterFailedVerification;
         mPendingCiPinDetails.clear();
         return;
     }

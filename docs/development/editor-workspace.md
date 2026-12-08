@@ -3869,7 +3869,7 @@ output. That image comparison includes display quantization. The separate
 `[screen-space-gi]` reconstruction test checks the exact scanline controls at a
 depth edge, an in-plane light edge, and even- and odd-aligned one-pixel strips.
 
-Four Apple M5 Metal sweeps recorded these ranges. Timings are whole-frame
+Four Apple M5 Metal sweeps before the ray-rotation and reconstruction update recorded these ranges. Timings are whole-frame
 GPU milliseconds. Attachment sizes are the additional logical memory for
 a newly prepared mode at that extent.
 
@@ -4198,8 +4198,9 @@ timestamp is written and nothing is polled. Where the backend has no per-pass
 queries (Direct3D 12, WebGPU, WebGL and the browser canvas) the line reads
 `Passes: n/a` while frame GPU time, if the backend provides it, keeps working.
 Passes are summed per scope (per sub-pass within a graph pass), so a scope that
-issues several encoders shows one row, and a scope that stops rendering leaves the
-list after 30 batches.
+issues several encoders shows one row. The overlay lists scopes from the latest
+completed timing batch and retains their rolling history for up to 30 batches
+after they stop appearing.
 
 CPU and GPU times are the mean over the last 30 accepted samples
 (`VIEWPORT_STATISTICS_AVERAGE_FRAMES`); the full statistics text also carries the
@@ -5343,16 +5344,21 @@ surface in the XZ plane. In **Properties**, choose **Add Component → Fluid
 Surface**. Leave the surface visible and remove **Static Collider** if present.
 Set **Resting depth**, **Initial ripple** and **Damping**, then choose **Play
 saved World** with **Engine Raster**. The initial ripple can be at most one
-quarter of the resting depth. Use the entity's material controls to choose the
-water's color and finish.
+quarter of the resting depth. Enable **Procedural Water** on the component
+and save the World to use the built-in water material. It reads the simulated
+mesh normals, adds fine ripples in the shader, and uses the current opaque
+scene color and depth for screen-space refraction, reflection and depth
+tint. You can also leave the option off to use the entity's assigned material.
 
 The edit viewport shows the authored mesh at rest. Play replaces that draw's
-mesh with a subdivided rectangle over its local XZ bounds. It retains the
-material, uses planar texture coordinates, and updates the surface heights
-and normals at the player's fixed tick rate. Start with an unrotated rectangle and place it horizontally. Size
-the source mesh in metres for physically meaningful wave speed. Scaling the
-entity stretches the rendered result. Splash audio and ending logic belong
-to the gameplay event that handles entering the pool. [Shallow-water field contract](../architecture/fluid-field.md)
+mesh with a subdivided rectangle over its local XZ bounds and updates the
+surface heights and normals at the player's fixed tick rate. Procedural Water
+runs in Engine Raster Play on an HDR-capable Metal device. Atmosphere and
+skin diffusion cannot share the current transmission pass. Start with an
+unrotated rectangle and place it horizontally. Size the source mesh in metres
+for physically meaningful wave speed. Scaling the entity stretches the rendered
+result. Splash audio and ending logic belong to the gameplay event that handles
+entering the pool. [Shallow-water field contract](../architecture/fluid-field.md)
 
 ## S3 content browser
 

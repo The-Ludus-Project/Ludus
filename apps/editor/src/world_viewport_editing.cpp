@@ -164,7 +164,7 @@ void WorldWorkspace::showEntityMenu(const QPoint& positionGlobal, const QString&
     }
     mEntityMenu->popup(positionGlobal);
 }
-void WorldWorkspace::initializeRotationTimeline(QHBoxLayout& inoutFiles, QVBoxLayout& inoutHeader)
+void WorldWorkspace::initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader)
 {
     if (PreviewViewport::GetPresentation() == ViewportPresentation::BrowserCanvas ||
         PreviewViewport::CanPresent() == false)

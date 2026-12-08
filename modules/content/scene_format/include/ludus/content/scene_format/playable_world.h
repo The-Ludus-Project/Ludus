@@ -26,8 +26,10 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION = 5;
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION = 6;
 /// Adds an optional shallow-water surface setting on a bound render object.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLUID_SURFACE_VERSION = 7;
-/// Built-in World component that starts a saved rotation clip on a reachable fresh Interact press.
-inline constexpr std::string_view PLAYABLE_INTERACT_SEQUENCE = "interactSequence";
+/// Adds a per-surface opt-in to the texture-free Raster Play water material.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION = 8;
+/// Shared authored and prepared field for the optional procedural water material.
+inline constexpr char PLAYABLE_FLUID_PROCEDURAL_WATER[] = "proceduralWater";
 /// Built-in World component that drives a flat rectangular renderable during Raster Play.
 inline constexpr std::string_view PLAYABLE_FLUID_SURFACE = "fluidSurface";
 /// Maximum number of simultaneously simulated fluid surfaces in a Raster Play World.
@@ -56,6 +58,8 @@ inline constexpr foundation::float32 PLAYABLE_FLUID_PLANE_TOLERANCE = 0.0001F;
 inline constexpr foundation::usize MAX_PLAYABLE_SPAWN_KEY_BYTES = 128;
 /// Built-in schema component for a project behavior dispatched by a reachable Interact press.
 inline constexpr std::string_view PLAYABLE_INTERACT_BEHAVIOR = "interactBehavior";
+/// Built-in World component that starts a saved rotation clip on a reachable fresh Interact press.
+inline constexpr std::string_view PLAYABLE_INTERACT_SEQUENCE = "interactSequence";
 /// Smallest accepted distance in metres from the player eye to an interaction origin.
 inline constexpr foundation::float32 MIN_PLAYABLE_INTERACT_REACH_METRES = 0.1F;
 /// Largest accepted distance in metres from the player eye to an interaction origin.

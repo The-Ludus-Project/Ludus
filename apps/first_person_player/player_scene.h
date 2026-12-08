@@ -14,6 +14,7 @@ struct PlayerScene final
     foundation::Array<graphics::renderer::DirectLight> Lights;
     foundation::Array<foundation::uint32> MaterialBindings;
     graphics::renderer::SceneShaderInputs Inputs;
+    bool HasProceduralWater = false;
     struct LightFlickerBinding final
     {
         foundation::usize LightIndex = 0;

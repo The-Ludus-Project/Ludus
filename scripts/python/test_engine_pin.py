@@ -7,6 +7,8 @@ this checkout's own installs). No engine is built; preparation is faked.
 import contextlib
 import io
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -438,6 +440,65 @@ class InitRefreshTests(EnginePinTestCase):
         write_install(self.owned, NEW)
         self.assertEqual([], self.refresh(calls))
         self.assertEqual([], calls)
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+CMAKE_TIMEOUT_SECONDS = 60
+
+
+def sdk_function(name: str) -> str:
+    """Return one helper's ``if(NOT COMMAND name) ... endif()`` block from the SDK package config."""
+    text = (REPOSITORY_ROOT / "cmake/LudusConfig.cmake.in").read_text()
+    start = text.index(f"if(NOT COMMAND {name})")
+    end = text.index("\nendif()\n", start) + len("\nendif()\n")
+    return text[start:end]
+
+
+@unittest.skipIf(shutil.which("cmake") is None, "needs cmake")
+class EnginePinCheckHelperTests(unittest.TestCase):
+    """The SDK's ludus_check_engine_pin() compares the selected engine with the project's CI pin."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.project = Path(self.temp.name) / "game"
+        (self.project / "config").mkdir(parents=True)
+        (self.project / "ludus_check.cmake").write_text(sdk_function("ludus_check_engine_pin"))
+
+    def configure(self, engine_revision: str, call: str = "ludus_check_engine_pin()") -> subprocess.CompletedProcess:
+        (self.project / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.29)\nproject(Game NONE)\n"
+            f'set(Ludus_SOURCE_REVISION "{engine_revision}")\ninclude(ludus_check.cmake)\n{call}\n')
+        build = Path(self.temp.name) / "build"
+        shutil.rmtree(build, ignore_errors=True)
+        return subprocess.run(["cmake", "-S", str(self.project), "-B", str(build)], capture_output=True, text=True,
+                              check=False, timeout=CMAKE_TIMEOUT_SECONDS)
+
+    def test_passes_for_the_pinned_engine_and_names_both_repairs_otherwise(self) -> None:
+        (self.project / "config/ludus-tools-revision.txt").write_text(OLD + "\n")
+        self.assertEqual(self.configure(OLD).returncode, 0)
+        failed = self.configure(NEW)
+        self.assertNotEqual(failed.returncode, 0)
+        message = " ".join(failed.stderr.split())
+        self.assertIn(f"This project pins Ludus {OLD}", message)
+        self.assertIn(f"built from {NEW}", message)
+        self.assertIn("Move CI pin and repair", message)
+        self.assertIn(f"--tools-ref {NEW}", message)
+        self.assertIn("ludus project engine", message)
+        # Another pin file can be named relative to the project.
+        (self.project / "config/engine.txt").write_text(NEW + "\n")
+        self.assertEqual(self.configure(NEW, "ludus_check_engine_pin(PIN_FILE config/engine.txt)").returncode, 0)
+
+    def test_a_missing_or_malformed_pin_names_the_pin_command(self) -> None:
+        missing = self.configure(OLD)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("does not exist", missing.stderr)
+        for text in ("main\n", OLD[:12] + "\n", OLD.upper() + "\n"):
+            with self.subTest(text=text):
+                (self.project / "config/ludus-tools-revision.txt").write_text(text)
+                failed = self.configure(OLD)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("40-character Ludus commit", " ".join(failed.stderr.split()))
 
 
 if __name__ == "__main__":

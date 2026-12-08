@@ -64,6 +64,7 @@ struct PlayerFluidSurface final
     foundation::float64 RestingDepth = 0;
     foundation::float64 InitialRipple = 0;
     foundation::float64 Damping = 0;
+    bool ShouldUseProceduralWater = false;
 };
 
 /// CPU-owned runtime content, independent of the editor, source files and asset cooker.

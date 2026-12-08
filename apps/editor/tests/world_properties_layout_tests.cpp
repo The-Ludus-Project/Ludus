@@ -1160,6 +1160,10 @@ TEST_CASE("Properties authors a Fluid Surface and saves its settings", "[editor]
     const QString component = QStringLiteral("fluidSurface");
     AttachComponent(workspace, component);
     TypeInto(workspace, QStringLiteral("fluidSurface/restingDepth"), QStringLiteral("0.75"));
+    QCheckBox* waterOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:fluidSurface/proceduralWater"));
+    REQUIRE(waterOrNull != nullptr);
+    CHECK(waterOrNull->isChecked() == false);
+    waterOrNull->click();
     ApplyChanges(workspace, workspace);
     WaitForWorld(workspace);
     REQUIRE(workspace.Save() == true);
@@ -1169,5 +1173,6 @@ TEST_CASE("Properties authors a Fluid Surface and saves its settings", "[editor]
         workspace.Document().Entity(pool).value(QStringLiteral("components")).toObject().value(component).toObject();
     CHECK(settings.value(QStringLiteral("restingDepth")).toDouble() == 0.75);
     CHECK(settings.value(QStringLiteral("initialRipple")).toDouble() == 0.03);
+    CHECK(settings.value(QStringLiteral("proceduralWater")).toBool() == true);
     workspace.StopPreview();
 }

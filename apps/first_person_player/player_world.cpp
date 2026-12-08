@@ -246,6 +246,14 @@ bool PlayerWorld::BuildView(const rhi::FrameTarget& target, float64 elapsed, rr:
     view.Depth = rr::DepthConvention::ReverseZ;
     view.WorldToClip = viewToClip * worldToView;
     view.Atmosphere = Snapshot.Atmosphere;
+    view.ShouldRenderRasterWater = Scene.HasProceduralWater;
+    if (view.ShouldRenderRasterWater == true)
+    {
+        constexpr float64 RIPPLE_TURNS_PER_SECOND = 0.7;
+        mWaterRippleTurns += elapsed * RIPPLE_TURNS_PER_SECOND;
+        mWaterRippleTurns -= math::Floor(mWaterRippleTurns);
+        view.RasterWaterRipplePhase = static_cast<float32>(mWaterRippleTurns);
+    }
     mCloudWeather.Apply(view.Atmosphere);
     if (mShouldAnimateAurora == true)
     {

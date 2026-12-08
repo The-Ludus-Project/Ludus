@@ -296,7 +296,8 @@ Status DynamicDiffuse::Prepare([[maybe_unused]] rhi::DeviceHandle device,
     }
     return status;
 #else
-    return Status::Unsupported;
+    // Keep ordinary lighting drawable when the build has no probe shaders.
+    return Status::Ready;
 #endif
 }
 

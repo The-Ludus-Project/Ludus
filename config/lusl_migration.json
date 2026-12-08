@@ -29,6 +29,10 @@
       "issue": 1737
     },
     {
+      "path": "modules/graphics/renderer/render_graphs/visibility_buffer",
+      "issue": 1737
+    },
+    {
       "path": "tests/sdk_consumer/shaders",
       "issue": 1735
     },

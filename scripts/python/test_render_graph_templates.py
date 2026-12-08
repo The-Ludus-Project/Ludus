@@ -475,7 +475,8 @@ class VisibilityTemplateTests(unittest.TestCase):
             manifest = json.loads(files['main.lushader.json'])
             self.assertEqual(manifest['profiles'], ['spirv', 'wgsl'])
             build.validate_manifest(manifest)
-            self.assertIn('EncodeVisibility', files['main_shaders/color.slang'])
+            color = 'main_shaders/color.slang' if identity == 'visibility-secondary-rays' else 'main_shaders/color.lusl'
+            self.assertIn('EncodeVisibility', files[color])
 
     def test_cli_exposes_both_template_choices(self):
         from ludus_tools.cli import build_parser
@@ -697,8 +698,11 @@ class TiledVbufferNeeTemplateTests(unittest.TestCase):
         tiled = templates.template_files('tiled-vbuffer-nee', ('metal',), graph)
         visibility = templates.template_files('visibility-buffer', ('metal',), graph)
         # The editor imports these raster sources from the shared visibility_buffer directory.
-        for relative in ('main_shaders/geometry.slang', 'main_shaders/color.slang'):
-            self.assertEqual(tiled[relative], visibility[relative])
+        # visibility_buffer is migrated to LUSL while tiled_vbuffer_nee still awaits its wave-3 slice;
+        # both keep identical schemas and encode visibility through EncodeVisibility / TransformGeometry.
+        self.assertIn('#include "graph_schemas.luslh"', visibility['main_shaders/geometry.lusl'])
+        self.assertIn('EncodeVisibility', visibility['main_shaders/color.lusl'])
+        self.assertIn('EncodeVisibility', tiled['main_shaders/color.slang'])
         self.assertEqual(json.loads(tiled['main.lushader.json'])['schemas'],
                          json.loads(visibility['main.lushader.json'])['schemas'])
 

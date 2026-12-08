@@ -2190,33 +2190,34 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
     mHasPresentedView = state.HasRenderedView;
     mPresentedSession = state.Session;
     QString status = mPresentedRevision == state.MaterialStatusRevision ? state.MaterialStatus : QString{};
+    mPresentedIndirectDiffuseStatus.clear();
     if (state.OutputName.isEmpty() == true && state.HasRenderedView == true &&
         state.RenderedView.LightingView == renderer::DeferredLightingView::IndirectDiffuse)
     {
-        if (status.isEmpty() == false)
-        {
-            status += QLatin1Char('\n');
-        }
         if (state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::DynamicProbes)
         {
-            status += state.HasRenderedDynamicDiffuse == true
-                          ? QStringLiteral("DDGI is active. Showing one diffuse bounce from world-space probes.")
-                          : QStringLiteral("DDGI unavailable. Use opaque geometry in the default raster graph with "
-                                           "Atmosphere and skin diffusion off.");
+            mPresentedIndirectDiffuseStatus =
+                state.HasRenderedDynamicDiffuse == true
+                    ? QStringLiteral("DDGI is active. Showing one diffuse bounce from world-space probes.")
+                    : QStringLiteral("DDGI unavailable. Use opaque geometry in the default raster graph with "
+                                     "Atmosphere and skin diffusion off.");
         }
         else if (state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::Off)
         {
-            status += QStringLiteral("Screen-space GI is off. Enable Screen-space GI (trial) in the display controls.");
+            mPresentedIndirectDiffuseStatus =
+                QStringLiteral("Screen-space GI is off. Enable Screen-space GI (trial) in the display controls.");
         }
         else if (state.HasRenderedScreenSpaceDiffuse == false)
         {
-            status += QStringLiteral("Screen-space GI is unavailable in this view. Use Metal or Vulkan with visible "
-                                     "opaque geometry, and turn off baked GI, Atmosphere, skin diffusion, and trial "
-                                     "glass refraction.");
+            mPresentedIndirectDiffuseStatus =
+                QStringLiteral("Screen-space GI is unavailable in this view. Use Metal or Vulkan with visible "
+                               "opaque geometry, and turn off baked GI, Atmosphere, skin diffusion, and trial "
+                               "glass refraction.");
         }
         else
         {
-            status += QStringLiteral("Screen-space diffuse GI is active. Black shows zero bounce.");
+            mPresentedIndirectDiffuseStatus =
+                QStringLiteral("Screen-space diffuse GI is active. Black shows zero bounce.");
         }
     }
     if (state.OutputName.isEmpty() == true && state.HasRenderedView == true &&
@@ -2978,6 +2979,12 @@ bool RenderGraphPreview::GetWorldFeatureSupport(renderer::WorldFeature feature,
     }
     outSupport = activeOrNull->GetWorldFeatureSupport(feature);
     return true;
+}
+
+QString RenderGraphPreview::GetPresentedIndirectDiffuseStatus() const
+{
+    return mState->IsAttached == true && mPresentedSession == mState->Session ? mPresentedIndirectDiffuseStatus
+                                                                              : QString{};
 }
 
 QString RenderGraphPreview::GetDisplayStatus() const

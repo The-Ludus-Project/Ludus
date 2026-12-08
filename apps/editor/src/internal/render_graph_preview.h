@@ -432,6 +432,8 @@ public:
     /// graph's failure colour, it names the pass, the pixel count and the main failure reason, after any progress
     /// text (the active graph keeps drawing while its first frame is presented or a replacement prepares).
     [[nodiscard]] QString GetDisplayStatus() const;
+    /// Explanation of the last presented indirect-diffuse view, empty for other graph outputs.
+    [[nodiscard]] QString GetPresentedIndirectDiffuseStatus() const;
     [[nodiscard]] foundation::usize GetSurfaceChartDrawCount() const noexcept;
     /// Draws of the active graph sampling the baked probe volume; zero without a deferred Baked Lighting pass.
     [[nodiscard]] foundation::usize GetProbeReceiverDrawCount() const noexcept;
@@ -498,6 +500,7 @@ private:
     bool mHasPresentedView = false;
     foundation::uint64 mPresentedSession = 0;
     QString mStatus;
+    QString mPresentedIndirectDiffuseStatus;
     /// GetFailureText: the main latched failure of the active generation, or empty.
     QString mFailureText;
     InspectedTexture mInspected;

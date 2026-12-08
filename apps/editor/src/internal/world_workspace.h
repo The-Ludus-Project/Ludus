@@ -33,6 +33,7 @@ class QTreeWidget;
 class QPlainTextEdit;
 class QPushButton;
 class QHBoxLayout;
+class QLayout;
 class QVBoxLayout;
 class QResizeEvent;
 class QSplitter;
@@ -483,7 +484,7 @@ private:
     void frameEntity(const QString& id);
     void showEntityMenu(const QPoint& positionGlobal, const QString& entityId);
     void updateViewportInteraction();
-    void initializeRotationTimeline(QHBoxLayout& inoutFiles, QVBoxLayout& inoutHeader);
+    void initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
     void refreshRotationTimeline(bool canEdit);
     void exploreFirstPerson();
     void commitViewportPlacement(const QString& id, const QJsonObject& placement);

@@ -13,7 +13,7 @@ struct ClearGlassView
     float32x4 WorldToClipRows[TRANSFORM_ROW_COUNT];
     float32x4 EyeWorld; // xyz: position for perspective or direction to eye for orthographic, w: orthographic flag
     float32x4 TargetSizePixel; // xy: extent, z: clear depth
-    float32x4 Output; // x: exposure, y: curve
+    float32x4 Output; // x: exposure, y: curve, z: water ripple phase in turns
     float32x4 ReflectionRadiance;
 };
 

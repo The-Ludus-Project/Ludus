@@ -5862,7 +5862,7 @@ library configuration in `resolve_library.lurender.json`. Its inputs are Scene,
 View and a color target. The nested `VisibilityBuffer` uses that target's size.
 The compute node loads the raster hit and evaluates its material, emission and
 unshadowed directional, point and spot lights. Clear pixels show the World
-environment. Edit `main_shaders/resolve.slang` to change the shading, or wire
+environment. Edit `main_shaders/resolve.lusl` to change the shading, or wire
 another pass to the library's color, visibility or depth output. Color is linear
 RGBA8Unorm and clamps at one. The template's producer draws single-sample opaque
 static triangles; to add masked coverage, see
@@ -7458,9 +7458,9 @@ same exposure. Return to **Final output** to see it added to direct light.
 Switch the trial off to restore the ordinary lighting path. The toggle affects
 this preview only and leaves the saved World and its lighting bake untouched.
 
-The trial uses hardware inline ray queries and HDR render targets. The
-default clustered deferred pass needs opaque geometry with Atmosphere and
-skin diffusion off. Selecting DDGI disables trial glass and screen-space GI
+The trial uses hardware inline ray queries and HDR render targets on Metal
+and Vulkan. The default clustered deferred pass needs opaque geometry with
+Atmosphere and skin diffusion off. Selecting DDGI disables trial glass and screen-space GI
 and bypasses baked lighting. The World needs no authored probe volume.
 Point, spot and directional lights illuminate diffuse hits. Try moving a
 blocker between a bright floor and a wall, or changing a light's intensity.
@@ -7470,7 +7470,10 @@ The field spans the submitted geometry's world bounds. Each scene revision
 traces 128 directions at each of 24 × 6 × 16 probe centers, plus shadow rays.
 A probe stores cosine-filtered radiance and two distance moments in 8 × 8
 octahedral bins. Eight neighboring probes contribute to each receiver with
-visibility and normal weighting. Camera-only changes reuse the same field.
+visibility and normal weighting. The resolve filters directional radiance and
+compares each distance sample before filtering visibility across adjacent bins.
+Where all neighboring probes have weak visibility, the contribution fades
+toward zero. Camera-only changes reuse the same field.
 A scene edit rebuilds the acceleration structures and refreshes the whole
 field before its first draw. This can stall interactive edits on large Worlds.
 There is no rotating refresh or temporal accumulation in this trial.
@@ -7487,13 +7490,14 @@ SDK callers set `ViewDescription::DiffuseBounce` to
 `DeferredLightingView::IndirectDiffuse` to inspect the result and
 `RenderGraph::HasDrawableDynamicDiffuse()` to check availability. Missing
 ray support leaves the regular resolve active with zero isolated bounce.
-To capture a disposable copy of a lit room whose first light is enabled and
-contributes visible bounce, set `LUDUS_DDGI_PROJECT` to the
-project root, `LUDUS_DDGI_WORLD` to the relative World file and
-`LUDUS_DDGI_OUTPUT` to an existing output directory. Run
+To capture a disposable copy of a lit room, set `LUDUS_DDGI_PROJECT` to
+the project root, `LUDUS_DDGI_WORLD` to the relative World file and
+`LUDUS_DDGI_OUTPUT` to an existing output directory. The first listed light
+must be enabled and contribute visible bounce in the saved view. Set
+`LUDUS_DDGI_LIGHT` to use a different light by name. Run
 `ludus_editor_tests "DDGI presents*"` with the offscreen Qt platform.
 The test captures the baseline, combined and indirect views, switches the
-first light off and back on, restores the baseline and orbits the camera.
+selected light off and back on, restores the baseline and orbits the camera.
 It writes eight PNG files to that directory.
 
 ### Try screen-space diffuse GI
@@ -7520,8 +7524,9 @@ buffer. Work-light radiance and display-only emission stay out of the sender
 buffer. Raster area lights own direct emission when the area-light list is
 active, so the trace gathers reflected diffuse radiance in those views.
 Each trace pixel tests four cosine-weighted directions against the current
-frame's opaque depth, up to ten steps and 1.5 metres. The composite filters the
-half-resolution result using the receiver's normal and reconstructed surface
+frame's opaque depth, up to ten steps and 1.5 metres. A stable per-pixel random
+rotation varies the ray directions between pixels. The composite blends nearby
+half-resolution samples using the receiver's normal and reconstructed surface
 plane, then adds diffuse bounce before exposure and tone mapping. A receiver
 without a compatible tap adds zero. Offscreen and obscured reflectors can lose
 their bounce as the view changes. The pass keeps no temporal history.

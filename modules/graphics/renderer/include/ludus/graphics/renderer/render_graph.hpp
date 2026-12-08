@@ -561,7 +561,7 @@ enum class RenderGraphSceneRejection : foundation::uint8
     CameraDepth,        ///< A camera has an infinite far plane or an unknown depth convention.
     Coverage,           ///< Conflicting coverage, or incomplete coverage under RejectIncomplete.
     MaskedDepthPrepass, ///< Legacy rejection value; current clustered depth prepasses support masked coverage.
-    ClearGlassProfile,  ///< The requested clear-glass trial cannot run with the graph, view or device profile.
+    ClearGlassProfile,  ///< The requested raster transmission cannot run with the graph, view or device profile.
     /// A bound technique needs more than content::render_graph_format::MAX_UNIFORM_SETS distinct per-draw value sets;
     /// RenderGraphReport::UniformSetTechnique, UniformSetSourceId and UniformSetExcessItems name the overflow.
     UniformSets,

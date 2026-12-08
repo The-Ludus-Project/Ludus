@@ -52,6 +52,7 @@ public:
 private:
     PlayerCloudWeather mCloudWeather;
     foundation::float64 mAuroraTimeSeconds = 0;
+    foundation::float64 mWaterRippleTurns = 0;
     bool mShouldAnimateAurora = false;
     bool mShouldAnimateClouds = false;
     bool mHasReportedCloudWeather = false;

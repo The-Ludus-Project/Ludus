@@ -476,11 +476,19 @@ bool PreparePlayableWorld(const QString& root,
                 return false;
             }
             const float64 damping = settings.value("damping"_L1).toDouble(format::DEFAULT_PLAYABLE_FLUID_DAMPING);
-            record.insert(
-                fluidComponent,
-                QJsonObject{{"restingDepth"_L1, depth}, {"initialRipple"_L1, ripple}, {"damping"_L1, damping}});
+            QJsonObject fluid{{"restingDepth"_L1, depth}, {"initialRipple"_L1, ripple}, {"damping"_L1, damping}};
+            const QString waterProperty = QString::fromLatin1(format::PLAYABLE_FLUID_PROCEDURAL_WATER);
+            if (settings.value(waterProperty).toBool() == true)
+            {
+                fluid.insert(waterProperty, true);
+                manifestVersion = format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION;
+            }
+            else if (manifestVersion < format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION)
+            {
+                manifestVersion = format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION;
+            }
+            record.insert(fluidComponent, fluid);
             matchedFluids.insert(owner);
-            manifestVersion = format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION;
         }
         objects.append(record);
         if (composed.Surfaces[object.Surface].HasUnresolvedMaterial == true)
