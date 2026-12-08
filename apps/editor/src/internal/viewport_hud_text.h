@@ -40,6 +40,15 @@ inline constexpr int VIEWPORT_STATISTICS_PADDING = design::SPACING_EXTRA_SMALL;
 /// Space between the label and value columns, in logical pixels.
 [[nodiscard]] qreal GetViewportHudColumnGap();
 
+/// The part of area that bars behind rows may fill: the label side of the grid, ending one column gap before the
+/// widest value of the lineCount lines from firstLine, so no bar runs under a value and every value keeps the plain
+/// panel behind it. Lines without a label are ignored; the result is as tall as area and at most as wide.
+[[nodiscard]] QRectF GetViewportHudBarArea(const QRectF& area,
+                                           const QString& text,
+                                           const QFont& font,
+                                           qsizetype firstLine,
+                                           qsizetype lineCount);
+
 /// Size of text laid out as the grid in font, without padding; empty text is empty.
 [[nodiscard]] QSizeF MeasureViewportHudGrid(const QString& text, const QFont& font);
 

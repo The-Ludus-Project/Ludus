@@ -376,8 +376,18 @@ TEST_CASE("The World breadcrumb keeps its name and a readable minimum when the h
     host.setFixedSize(WIDE_HEADER_WIDTH, HEADER_HOST_HEIGHT);
     QApplication::processEvents();
     CHECK(labelOrNull->IsElided() == false);
+    // The commands wrap onto a second row instead of shrinking, so the breadcrumb has its row to itself in a narrow
+    // window. A World whose name is longer than that row is still shortened at its end.
+    const QString longPath = QDir(fixture.Root)
+                                 .filePath(QStringLiteral("authoring/opening-room-walkthrough-with-a-long-descriptive-"
+                                                          "name-for-the-whole-first-level.world.json"));
+    REQUIRE(workspaceOrNull->Save() == true);
+    REQUIRE(workspaceOrNull->Create(longPath) == true);
+    WaitForWorld(*workspaceOrNull);
     host.setFixedSize(narrowHeaderWidth, HEADER_HOST_HEIGHT);
     QApplication::processEvents();
     CHECK(labelOrNull->IsElided() == true);
+    CHECK(labelOrNull->GetShownText().endsWith(QStringLiteral("level")) == true);
+    CHECK(labelOrNull->width() >= labelOrNull->minimumSizeHint().width());
     workspaceOrNull->StopPreview();
 }

@@ -238,7 +238,7 @@ void WorldWorkspace::updateEntityVisibilityAction()
                                               : QStringLiteral("Only meshes can be hidden. Switch lights in the "
                                                                "Lights list."));
 }
-void WorldWorkspace::initializeRotationTimeline(QHBoxLayout& inoutFiles, QVBoxLayout& inoutHeader)
+void WorldWorkspace::initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader)
 {
     if (PreviewViewport::GetPresentation() == ViewportPresentation::BrowserCanvas ||
         PreviewViewport::CanPresent() == false)

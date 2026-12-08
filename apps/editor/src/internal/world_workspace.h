@@ -33,6 +33,7 @@ class QTreeWidget;
 class QPlainTextEdit;
 class QPushButton;
 class QHBoxLayout;
+class QLayout;
 class QVBoxLayout;
 class QResizeEvent;
 class QSplitter;
@@ -492,7 +493,7 @@ private:
     /// The World's Renderable binding from the shown preview (RenderScene::RenderableBinding).
     [[nodiscard]] QJsonObject getRenderableBinding();
     void updateViewportInteraction();
-    void initializeRotationTimeline(QHBoxLayout& inoutFiles, QVBoxLayout& inoutHeader);
+    void initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
     void refreshRotationTimeline(bool canEdit);
     void exploreFirstPerson();
     void commitViewportPlacement(const QString& id, const QJsonObject& placement);

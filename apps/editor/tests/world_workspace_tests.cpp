@@ -816,6 +816,108 @@ TEST_CASE("World layout remains usable in a compact desktop window", "[editor][w
     }
 }
 
+TEST_CASE("World command row keeps every command label whole when the window narrows", "[editor][world][layout]")
+{
+    const QStringList commandNames{QStringLiteral("worldViewportMenu"),
+                                   QStringLiteral("worldNew"),
+                                   QStringLiteral("worldOpen"),
+                                   QStringLiteral("worldImportScene"),
+                                   QStringLiteral("worldPlay"),
+                                   QStringLiteral("worldPlayMode"),
+                                   QStringLiteral("worldImportReportToggle"),
+                                   QStringLiteral("worldSequencerToggle")};
+    constexpr int WIDE_WIDTH = 1280;
+    constexpr int HEIGHT = 640;
+    // A workspace hosted in the document well is not held to its minimum size, so a narrow window squeezes its rows.
+    for (const int width : {WIDE_WIDTH, 900, 700, 620, 480, 360})
+    {
+        INFO("window width " << width);
+        QTemporaryDir dir;
+        const QString path = Fixture(dir);
+        QWidget host;
+        WorldWorkspace view;
+        view.setParent(&host);
+        view.SetProject(dir.path(), 1);
+        REQUIRE(view.Open(path));
+        ApplyWorkspaceStyle(&view);
+        host.resize(width, HEIGHT);
+        view.setGeometry(0, 0, width, HEIGHT);
+        host.show();
+        view.show();
+        // The commands that only appear for a playable World or an import report take part in the row too.
+        for (const char* name : {"worldPlay", "worldPlayMode", "worldImportReportToggle"})
+        {
+            QWidget* hiddenOrNull = view.findChild<QWidget*>(QString::fromLatin1(name));
+            REQUIRE(hiddenOrNull != nullptr);
+            hiddenOrNull->show();
+        }
+        QApplication::processEvents();
+        view.setGeometry(0, 0, width, HEIGHT);
+        QApplication::processEvents();
+        const QWidget* pathOrNull = view.findChild<QWidget*>(QStringLiteral("worldPath"));
+        REQUIRE(pathOrNull != nullptr);
+        // The breadcrumb keeps the readable minimum from the earlier breadcrumb change.
+        CHECK(pathOrNull->width() >= pathOrNull->minimumSizeHint().width());
+        QList<QRect> rectangles;
+        QList<const QWidget*> row;
+        row.append(pathOrNull);
+        rectangles.append(QRect(pathOrNull->mapTo(&view, QPoint(0, 0)), pathOrNull->size()));
+        for (const QString& name : commandNames)
+        {
+            const QWidget* widgetOrNull = view.findChild<QWidget*>(name);
+            if (widgetOrNull == nullptr || widgetOrNull->isHidden() == true)
+            {
+                continue;
+            }
+            INFO(name.toStdString());
+            // Each command is as wide as its whole label asks for: nothing is clipped or elided.
+            CHECK(widgetOrNull->width() >= widgetOrNull->sizeHint().width());
+            CHECK(widgetOrNull->height() >= widgetOrNull->minimumSizeHint().height());
+            const QAbstractButton* buttonOrNull = qobject_cast<const QAbstractButton*>(widgetOrNull);
+            if (buttonOrNull != nullptr)
+            {
+                CHECK(widgetOrNull->fontMetrics().horizontalAdvance(buttonOrNull->text()) <= widgetOrNull->width());
+            }
+            const QComboBox* comboOrNull = qobject_cast<const QComboBox*>(widgetOrNull);
+            if (comboOrNull != nullptr)
+            {
+                CHECK(widgetOrNull->fontMetrics().horizontalAdvance(comboOrNull->currentText()) <=
+                      widgetOrNull->width());
+            }
+            const QRect rectangle(widgetOrNull->mapTo(&view, QPoint(0, 0)), widgetOrNull->size());
+            // Inside the workspace.
+            CHECK(rectangle.left() >= 0);
+            CHECK(rectangle.right() <= view.width());
+            for (const QRect& other : std::as_const(rectangles))
+            {
+                CHECK(rectangle.intersects(other) == false);
+            }
+            rectangles.append(rectangle);
+            row.append(widgetOrNull);
+        }
+        const QWidget* lastOrNull = row.last();
+        const bool isOneRow = rectangles.first().top() < rectangles.last().bottom() &&
+                              rectangles.last().top() < rectangles.first().bottom();
+        if (width == WIDE_WIDTH)
+        {
+            // Wide: the same single row as before, in the same order, with the commands at the far end.
+            CHECK(isOneRow == true);
+            for (qsizetype index = 1; index < rectangles.size(); ++index)
+            {
+                CHECK(rectangles.at(index).left() > rectangles.at(index - 1).right());
+            }
+            CHECK(lastOrNull->mapTo(&view, QPoint(0, 0)).x() + lastOrNull->width() >=
+                  view.width() - 2 * design::SPACING_LARGE);
+        }
+        else if (width <= 480)
+        {
+            // Narrow: the commands wrap onto more rows instead of shrinking.
+            CHECK(isOneRow == false);
+            CHECK(view.findChild<QWidget*>(QStringLiteral("worldPath"))->isVisible() == true);
+        }
+    }
+}
+
 TEST_CASE("World failed replacement keeps pending fields and a cancelled close preserves work", "[editor][world]")
 {
     QTemporaryDir dir;

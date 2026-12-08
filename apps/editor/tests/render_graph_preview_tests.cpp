@@ -4857,8 +4857,15 @@ TEST_CASE("Graph output menu offers the deferred resolve's lighting views", "[ed
                 return status.contains(QStringLiteral("Screen-space diffuse GI is active")) ||
                        status.contains(QStringLiteral("Screen-space GI is unavailable"));
             }) == true);
+    const int32 lightCount =
+        targets->findText(QStringLiteral("Debug: %1").arg(GetPreviewShadingName(PreviewShading::LightCount)));
+    REQUIRE(lightCount >= 0);
+    targets->setCurrentIndex(lightCount);
+    CHECK(preview.IsBuiltInViewShown() == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Screen-space")) == false);
     targets->setCurrentIndex(0);
     CHECK(trialOrNull->isChecked() == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Screen-space")) == false);
     CHECK(preview.GetLightingView() == renderer::DeferredLightingView::Final);
     QAction* dynamicOrNull = viewport->findChild<QAction*>(QStringLiteral("viewportDynamicGiAction"));
     REQUIRE(dynamicOrNull != nullptr);

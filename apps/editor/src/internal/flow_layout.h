@@ -22,6 +22,17 @@ public:
     /// Whether wrapped items keep their own widths (a row ends where the next item no longer fits) instead of
     /// forming a grid of equal cells stretched to the row. Off by default.
     void SetKeepsNaturalWidths(bool shouldKeep);
+    /// Whether an item shorter than its row sits in the middle of the row's height instead of at its top. Off by
+    /// default.
+    void SetCentresItemsVertically(bool shouldCentre);
+    /// A widget that starts at its minimum width and takes the room left at the end of its row, so a label that can
+    /// shorten itself gives way before the other items wrap, and the items after it stay at the row's far end. Null
+    /// for none.
+    void SetFlexibleWidget(QWidget* widgetOrNull);
+    /// Adds widget before the item at index (the end when index is past the last), as QBoxLayout::insertWidget does.
+    void InsertWidget(foundation::int32 index, QWidget* widget);
+    /// The position of the item that holds widget, or -1.
+    [[nodiscard]] foundation::int32 IndexOfWidget(const QWidget* widget) const;
     FlowLayout(const FlowLayout&) = delete;
     FlowLayout& operator=(const FlowLayout&) = delete;
 
@@ -41,8 +52,18 @@ public:
 private:
     /// Places the items in area (when shouldPlace) and returns the height they need.
     [[nodiscard]] foundation::int32 arrange(const QRect& area, bool shouldPlace) const;
+    /// How far down a row an item of itemHeight sits when items are centred, else 0.
+    [[nodiscard]] foundation::int32 centringOffset(foundation::int32 rowHeight, foundation::int32 itemHeight) const;
+    /// The width an item asks for before any spare room is shared.
+    [[nodiscard]] foundation::int32 basisWidth(const QLayoutItem& item) const;
+    [[nodiscard]] bool isFlexible(const QLayoutItem& item) const
+    {
+        return mFlexibleWidgetOrNull != nullptr && item.widget() == mFlexibleWidgetOrNull;
+    }
 
     QList<QLayoutItem*> mItems;
     bool mShouldKeepNaturalWidths = false;
+    bool mShouldCentreVertically = false;
+    QWidget* mFlexibleWidgetOrNull = nullptr;
 };
 } // namespace ludus::editor

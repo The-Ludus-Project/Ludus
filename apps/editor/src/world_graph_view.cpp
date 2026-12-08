@@ -826,6 +826,19 @@ void WorldGraphView::refreshStatus()
     else
     {
         text = mPreview.GetDisplayStatus();
+        if (static_cast<DeferredLightingView>(mTargets->currentData(LIGHTING_VIEW_ROLE).toInt()) ==
+            DeferredLightingView::IndirectDiffuse)
+        {
+            const QString diffuseStatus = mPreview.GetPresentedIndirectDiffuseStatus();
+            if (diffuseStatus.isEmpty() == false)
+            {
+                if (text.isEmpty() == false)
+                {
+                    text += QLatin1Char('\n');
+                }
+                text += diffuseStatus;
+            }
+        }
     }
     if (mDebugViewProblem.isEmpty() == false)
     {
