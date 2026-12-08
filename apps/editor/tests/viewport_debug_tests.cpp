@@ -542,6 +542,12 @@ TEST_CASE("Pass lines list the slowest scopes with bars scaled to the slowest",
     CHECK(bars.IsSlowestWarning == true);
     CHECK(FormatViewportStatistics(statistics)
               .startsWith(QStringLiteral("GPU: …\nEditor CPU per frame: …\nImage: 64×32 · 1 draw\nPasses: ")));
+
+    // An on-demand viewport may only submit one frame after its pass set changes.
+    statistics.Passes.AddSample(2, QStringLiteral("Viewport/Scene"), 2.0);
+    statistics.Passes.CommitBatch();
+    CHECK(FormatViewportPassLines(statistics) == QStringLiteral("Passes: 2.00 ms\nViewport/Scene: 2.00 ms"));
+    CHECK(MakeViewportPassBars(statistics).RowCount == 1);
 }
 
 TEST_CASE("Pass lines keep the slowest rows, sum the rest and shorten long names",
