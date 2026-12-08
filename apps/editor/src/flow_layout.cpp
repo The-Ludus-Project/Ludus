@@ -28,10 +28,53 @@ void FlowLayout::SetKeepsNaturalWidths(bool shouldKeep)
     invalidate();
 }
 
+void FlowLayout::SetCentresItemsVertically(bool shouldCentre)
+{
+    mShouldCentreVertically = shouldCentre;
+    invalidate();
+}
+
+void FlowLayout::SetFlexibleWidget(QWidget* widgetOrNull)
+{
+    mFlexibleWidgetOrNull = widgetOrNull;
+    invalidate();
+}
+
+void FlowLayout::InsertWidget(int32 index, QWidget* widget)
+{
+    addChildWidget(widget);
+    mItems.insert(std::clamp<qsizetype>(index, 0, mItems.size()), new QWidgetItem(widget));
+    invalidate();
+}
+
+int32 FlowLayout::IndexOfWidget(const QWidget* widget) const
+{
+    for (qsizetype index = 0; index < mItems.size(); ++index)
+    {
+        if (mItems.at(index)->widget() == widget)
+        {
+            return static_cast<int32>(index);
+        }
+    }
+    return -1;
+}
+
 void FlowLayout::addItem(QLayoutItem* item)
 {
     mItems.append(item);
     invalidate();
+}
+
+int32 FlowLayout::centringOffset(int32 rowHeight, int32 itemHeight) const
+{
+    return mShouldCentreVertically == true ? std::max(rowHeight - itemHeight, 0) / 2 : 0;
+}
+
+int32 FlowLayout::basisWidth(const QLayoutItem& item) const
+{
+    // A flexible widget starts at its minimum so the others keep their full widths; it takes the spare room of its row.
+    return mFlexibleWidgetOrNull != nullptr && item.widget() == mFlexibleWidgetOrNull ? item.minimumSize().width()
+                                                                                      : item.sizeHint().width();
 }
 
 int FlowLayout::count() const
@@ -87,9 +130,8 @@ QSize FlowLayout::sizeHint() const
         {
             continue;
         }
-        const QSize hint = item->sizeHint();
-        width += hint.width() + (shown > 0 ? spacing() : 0);
-        height = std::max(height, hint.height());
+        width += basisWidth(*item) + (shown > 0 ? spacing() : 0);
+        height = std::max(height, item->sizeHint().height());
         ++shown;
     }
     const QMargins margins = contentsMargins();
@@ -124,7 +166,7 @@ int32 FlowLayout::arrange(const QRect& area, bool shouldPlace) const
         {
             continue;
         }
-        const int32 width = item->sizeHint().width();
+        const int32 width = basisWidth(*item);
         rowWidth += width + (shown.isEmpty() == false ? spacing() : 0);
         cellWidth = std::max(cellWidth, width);
         shown.append(item);
@@ -136,44 +178,64 @@ int32 FlowLayout::arrange(const QRect& area, bool shouldPlace) const
     // Everything fits: one row at the items' own widths.
     if (rowWidth <= available)
     {
-        int32 x = inner.x();
+        const int32 spare = available - rowWidth;
         int32 rowHeight = 0;
+        for (const QLayoutItem* item : std::as_const(shown))
+        {
+            rowHeight = std::max(rowHeight, item->sizeHint().height());
+        }
+        int32 x = inner.x();
         for (QLayoutItem* item : std::as_const(shown))
         {
             const QSize hint = item->sizeHint();
+            const int32 width = basisWidth(*item) + (isFlexible(*item) == true ? spare : 0);
             if (shouldPlace == true)
             {
-                item->setGeometry(QRect(QPoint(x, inner.y()), hint));
+                item->setGeometry(QRect(QPoint(x, inner.y() + centringOffset(rowHeight, hint.height())),
+                                        QSize(width, hint.height())));
             }
-            x += hint.width() + spacing();
-            rowHeight = std::max(rowHeight, hint.height());
+            x += width + spacing();
         }
         return inner.y() + rowHeight - area.y() + margins.bottom();
     }
-    // Items that keep their own widths flow like words: a row ends where the next item no longer fits.
+    // Items that keep their own widths flow like words: a row ends where the next item no longer fits. A flexible
+    // widget takes the room left at the end of its row.
     if (mShouldKeepNaturalWidths == true)
     {
-        int32 x = inner.x();
-        int32 y = inner.y();
-        int32 rowHeight = 0;
-        for (QLayoutItem* item : std::as_const(shown))
+        QList<int32> widths;
+        for (const QLayoutItem* item : std::as_const(shown))
         {
-            const QSize hint = item->sizeHint();
-            const int32 width = std::min(hint.width(), available);
-            if (x > inner.x() && x + width > inner.x() + available)
-            {
-                x = inner.x();
-                y += rowHeight + spacing();
-                rowHeight = 0;
-            }
-            if (shouldPlace == true)
-            {
-                item->setGeometry(QRect(x, y, width, hint.height()));
-            }
-            x += width + spacing();
-            rowHeight = std::max(rowHeight, hint.height());
+            widths.append(std::min(basisWidth(*item), available));
         }
-        return y + rowHeight - area.y() + margins.bottom();
+        int32 y = inner.y();
+        qsizetype first = 0;
+        while (first < shown.size())
+        {
+            qsizetype end = first;
+            int32 usedWidth = 0;
+            int32 rowHeight = 0;
+            while (end < shown.size() && (end == first || usedWidth + spacing() + widths.at(end) <= available))
+            {
+                usedWidth += widths.at(end) + (end > first ? spacing() : 0);
+                rowHeight = std::max(rowHeight, shown.at(end)->sizeHint().height());
+                ++end;
+            }
+            int32 x = inner.x();
+            for (qsizetype index = first; index < end; ++index)
+            {
+                const int32 width =
+                    widths.at(index) + (isFlexible(*shown.at(index)) == true ? available - usedWidth : 0);
+                if (shouldPlace == true)
+                {
+                    const int32 height = shown.at(index)->sizeHint().height();
+                    shown.at(index)->setGeometry(QRect(x, y + centringOffset(rowHeight, height), width, height));
+                }
+                x += width + spacing();
+            }
+            y += rowHeight + spacing();
+            first = end;
+        }
+        return y - spacing() - area.y() + margins.bottom();
     }
     // Otherwise a grid of equal cells as wide as the widest item, stretched to fill each row, so wrapped buttons
     // line up instead of leaving a ragged edge.
