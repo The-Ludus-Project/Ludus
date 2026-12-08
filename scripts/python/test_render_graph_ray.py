@@ -1775,7 +1775,7 @@ class RayCompilerAcceptance(unittest.TestCase):
                         self.assertTrue(raster_inputs)
                         self.assertEqual({len(execution.VISIBILITY_INPUTS)}, set(raster_inputs))
             self.assertEqual(1, len(set(interfaces)))
-            self.assertEqual('7c90fffb376e45500932936927e1dbe7eebab7e2e0b975108253787e93ace25b', interfaces[0])
+            self.assertEqual('163ffd399e39959e1c282a904a1cfdf1bc8cebc125fad10babb502c7cc8ccf5f', interfaces[0])
 
     def test_visibility_and_ordinary_configurations_compile_and_cook_independently(self):
         from ludus_tools import render_graph_templates as templates, render_graph_execution as execution

@@ -217,6 +217,25 @@ QString WriteBytes(const QTemporaryDir& directory, const QString& name, const QB
     return path;
 }
 
+/// Bits flipped in an identity byte so a package's interface matches no host.
+constexpr char FOREIGN_IDENTITY_MASK = 0x5A;
+
+/// Changes a runtime package's interface identity and, from version 49, its vertex interface identity, so neither
+/// the compiled host interface nor by-name uniform admission accepts it.
+void MakeVertexInterfaceForeign(QByteArray& inoutBytes)
+{
+    REQUIRE(inoutBytes.size() >= static_cast<qsizetype>(format::HEADER_BYTES + format::IDENTITY_BYTES));
+    uint32 version = 0;
+    // The version word follows the magic word.
+    std::memcpy(&version, inoutBytes.constData() + sizeof(uint32), sizeof(version));
+    inoutBytes[INTERFACE_OFFSET] = static_cast<char>(inoutBytes.at(INTERFACE_OFFSET) ^ FOREIGN_IDENTITY_MASK);
+    if (version >= format::NAMED_UNIFORM_PACKAGE_VERSION)
+    {
+        const qsizetype vertexOffset = static_cast<qsizetype>(format::HEADER_BYTES);
+        inoutBytes[vertexOffset] = static_cast<char>(inoutBytes.at(vertexOffset) ^ FOREIGN_IDENTITY_MASK);
+    }
+}
+
 /// One headless device per test; RHI is a process-wide session.
 struct DeviceFixture final
 {
@@ -1286,13 +1305,15 @@ TEST_CASE("RG3b failed and pending candidates keep the last drawable view",
     CHECK(preview.GetStatus().contains(QStringLiteral("rejected")) == true);
     expectKept();
 
-    // A foreign CPU interface needs a restart and never replaces the drawing generation.
+    // A foreign CPU interface is refused and never replaces the drawing generation.
     QByteArray foreign = bytes;
-    foreign[INTERFACE_OFFSET] = static_cast<char>(foreign.at(INTERFACE_OFFSET) ^ 0x5A);
+    MakeVertexInterfaceForeign(foreign);
     CHECK(preview.Load(WriteBytes(directory, QStringLiteral("foreign.lurgrt"), foreign)) ==
           RenderGraphPreviewLoad::RestartRequired);
     CHECK(preview.GetReport().Candidate == renderer::RenderGraphCandidateState::RestartRequired);
-    CHECK(preview.GetStatus().contains(QStringLiteral("restart")) == true);
+    // The status names the cause and the repair; restarting never changes the editor's compiled interface.
+    CHECK(preview.GetStatus().contains(QStringLiteral("vertex interface differs")) == true);
+    CHECK(preview.GetStatus().contains(QStringLiteral("Restarting the editor does not change this")) == true);
     expectKept();
 
     // A missing file is reported without touching the active generation.
@@ -1538,6 +1559,22 @@ TEST_CASE("asynchronous activation failure reaches the shell Error List and reco
     CHECK(workspaceOrNull->GetViewportRenderRecovery().Message.isEmpty() == true);
     CHECK(preview.GetDisplayStatus().isEmpty() == true);
     CHECK(errorsOrNull->GetCount(ErrorListSeverity::Message) == 1);
+
+    // A generation whose vertex interface differs from the editor's offers Build & Preview, not a restart.
+    const uint64 recoveredGeneration = preview.GetPresentedGeneration();
+    QFile defaultRuntime(GetDefaultRenderGraphRuntime());
+    REQUIRE(defaultRuntime.open(QIODevice::ReadOnly) == true);
+    QByteArray foreign = defaultRuntime.readAll();
+    MakeVertexInterfaceForeign(foreign);
+    CHECK(preview.Load(WriteBytes(project, QStringLiteral("foreign.lurgrt"), foreign)) ==
+          RenderGraphPreviewLoad::RestartRequired);
+    CHECK(preview.GetReport().Candidate == renderer::RenderGraphCandidateState::RestartRequired);
+    CHECK(preview.GetPresentedGeneration() == recoveredGeneration);
+    CHECK(workspaceOrNull->GetActivationProblem().contains(QStringLiteral("vertex interface differs")) == true);
+    const ViewportRenderRecovery foreignRecovery = workspaceOrNull->GetViewportRenderRecovery();
+    CHECK(foreignRecovery.Message.contains(QStringLiteral("vertex interface differs")) == true);
+    CHECK(foreignRecovery.Guidance.contains(QStringLiteral("Restarting Ludus does not change this.")) == true);
+    CHECK(foreignRecovery.Guidance.contains(QStringLiteral("Close and reopen")) == false);
     workspaceOrNull->SetProject({}, 2);
     CHECK(errorsOrNull->GetEntries().isEmpty() == true);
     preview.Detach();
@@ -1756,11 +1793,18 @@ TEST_CASE("a failed candidate names the World input it cannot draw and the repai
     sets.UniformSetExcessItems = 1;
     CHECK(DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection::UniformSets, sets)
               .contains(QStringLiteral("Object source 17 uses another set.")) == true);
-    // Activation reports a restart with Unsupported.
+    // A foreign vertex interface reports Unsupported with its cause and repair, not an editor restart that cannot
+    // change the editor's compiled interface.
     report.Candidate = renderer::RenderGraphCandidateState::RestartRequired;
     report.LastFailure = rhi::RasterStatus::Unsupported;
-    CHECK(DescribeRenderGraphActivationFailure(report).startsWith(
-              QStringLiteral("Renderer activation requires an editor restart (Unsupported) for generation 3")) == true);
+    const QString foreign = DescribeRenderGraphActivationFailure(report);
+    CHECK(foreign.startsWith(QStringLiteral("Renderer generation 3 cannot draw in this editor (Unsupported): its "
+                                            "vertex interface differs from the one this editor supplies.")) == true);
+    CHECK(foreign.contains(QStringLiteral("RendererStatic vertex schema or vertex shader inputs")) == true);
+    CHECK(foreign.contains(QStringLiteral("Restarting the editor does not change this.")) == true);
+    CHECK(foreign.contains(QStringLiteral("Build & Preview again")) == true);
+    CHECK(foreign.contains(QStringLiteral("requires an editor restart")) == false);
+    CHECK(foreign.endsWith(QStringLiteral("The last good scene is kept.")) == true);
 }
 
 TEST_CASE("RG3b Renderer workspace previews only explicitly requested generations", "[editor][render-graph][preview]")

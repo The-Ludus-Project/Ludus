@@ -1312,7 +1312,9 @@ visibility extension (`Primitive` and `DrawInstance`, both `Float2` at locations
 6/7 with semantics `TEXCOORD4`/`TEXCOORD5`) shares the static host contract: the
 renderer already owns and fills both vertex stream layouts. Cooking retains the
 base schema verbatim, normalizes only that complete suffix, and counts identical
-vertex inputs once per target rather than once per shader pair. Shader artifacts
+vertex inputs once, whatever the shader pair or target: the host packs one stream
+for every target, so a manifest's `profiles` list does not change the identity
+and a Metal-only graph matches a Metal/WGSL host. Shader artifacts
 and serialized input records retain all eight visibility locations. Other field
 names, types, semantics, locations, order and extensions remain distinct; uniform
 schemas, bindings and target layouts are still included without normalization.
