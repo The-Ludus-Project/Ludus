@@ -467,9 +467,16 @@ for unsupported graph profiles.
 Distant coverage loss can supply evidence for
 [#1489](https://github.com/The-Ludus-Project/Ludus/issues/1489) and
 [#1490](https://github.com/The-Ludus-Project/Ludus/issues/1490). Thin-leaf
-transmission needs a separate material qualification. A later RT1 foliage
-profile must admit the same frozen placements, geometry, deformation time and
-coverage on the CPU and GPU and satisfy the [reference parity contract](renderer-systems.md#cpu-and-gpu-reference-implementation-requirement).
+transmission needs a separate material qualification
+([#1954](https://github.com/The-Ludus-Project/Ludus/issues/1954)). A later RT1
+foliage profile ([#3027](https://github.com/The-Ludus-Project/Ludus/issues/3027))
+must admit the same frozen placements, geometry, deformation time and coverage
+on the CPU and GPU and satisfy the
+[reference parity contract](renderer-systems.md#cpu-and-gpu-reference-implementation-requirement).
+Expanding dense `LUFOL` pages into world-space `ReferenceTriangle` records would
+exceed the [6 GiB ray-scene ceiling](renderer-systems.md#render-graph-ray-scene-capacity),
+so both the CPU oracle and `ReferenceTraversal::GpuCompute` must share local
+species-variant BLASes across per-placement transforms in a two-level hierarchy.
 
 Consume the [World environment wind snapshot](world-environment.md#clocks-positions-and-wind)
 at the accepted presentation time. Foliage owns deformation and conservative
@@ -530,6 +537,7 @@ declared hardware.
 | [F3 — Wind](https://github.com/The-Ludus-Project/Ludus/issues/1697) | Verify exact calm, bounded gusts, roots, pass agreement, rebases, long clocks and measured deformation cost. |
 | [F4 — Interactive trees](https://github.com/The-Ludus-Project/Ludus/issues/1698) | Qualify one harvestable tree, matching collision, persistent promotion, failure rollback and independent collision residency. |
 | [Conditional GPU visibility](https://github.com/The-Ludus-Project/Ludus/issues/1699) | Prototype only if CPU visibility or submission misses the budget. Compare same-scene visibility and LOD with bounded compaction, explicit overflow and direct fallback. Qualify compute-to-draw hazards and avoid synchronous count readback. Review indirect capabilities under [#1237](https://github.com/The-Ludus-Project/Ludus/issues/1237). |
+| [RT1 instanced reference](https://github.com/The-Ludus-Project/Ludus/issues/3027) | Traverse shared species-variant BLASes through per-placement `LUFOL` transforms in both the CPU oracle and `ReferenceTraversal::GpuCompute`. Verify parity against expanded triangles on a small control and memory/trace budgets on the 250,000-placement fixture in World and the installed SDK. |
 
 ## Reference decisions
 
@@ -562,3 +570,17 @@ contracts. Its performance targets require new measurements.
   synchronization cost. Benchmark it if repeated vertex work dominates in a
   named dense near-field workload.
   [Kandar slides](https://media.gdcvault.com/gdc2024/Slides/GDC%2Bslide%2Bpresentations/Kandar_Kiyavash_Large_Scale_GPU.pdf).
+- Thanks to **Rense de Boer** (*Art by Rens*), *Exploring the limits of real
+  time rendering*, YouTube showcase, February 6, 2018, 0:05–1:16. Its forest
+  floor, fern carpet and backlit canopy shots motivate keeping compacted litter
+  in terrain surface materials ([#2339](https://github.com/The-Ludus-Project/Ludus/issues/2339)),
+  authoring 3D litter as terrain-aligned clump variants whose obstacle keep-out
+  uses a separate exclusion class so clumps can overlap without clipping into
+  trunks ([#2492](https://github.com/The-Ludus-Project/Ludus/issues/2492) for
+  optional GPU detail expansion), benchmarking backlit leaf transmission
+  separately ([#1954](https://github.com/The-Ludus-Project/Ludus/issues/1954)),
+  and requiring two-level instanced `LUFOL` traversal in RT1
+  ([#3027](https://github.com/The-Ludus-Project/Ludus/issues/3027)). The video
+  publishes no frame times or memory counts, so Ludus budgets remain governed by
+  the measured targets above.
+  [Showcase video](https://www.youtube.com/watch?v=qlyzo9ll9Vw).
