@@ -169,7 +169,8 @@ std::string_view PlayerWorld::GetSource() const noexcept
 
 bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture) noexcept
 {
-    if (Scene.Build(Snapshot) == false || Behavior.Open(Snapshot, Scene) == false || Renderer.Open(device) == false)
+    if (Scene.Build(Snapshot) == false || Fluids.Open(Snapshot, Scene.Meshes, Scene.Items) == false ||
+        Behavior.Open(Snapshot, Scene) == false || Renderer.Open(device) == false)
     {
         return false;
     }

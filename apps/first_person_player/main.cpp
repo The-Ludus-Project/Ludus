@@ -257,7 +257,7 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
         return {};
     }
     static_cast<void>(candidate->Scene.SampleLightFlicker(0));
-    if (candidate->Renderer.Update(candidate->Scene, view) != rhi::RasterStatus::Ready)
+    if (candidate->Renderer.Update(candidate->Scene, view, candidate->Fluids.GetRevision()) != rhi::RasterStatus::Ready)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
                         "Raster rejected World {}. Check its materials, lights, and GPU budget, then prepare it again.",
@@ -319,6 +319,15 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         previous = now;
         PlayerWorld& world = *inoutActive;
         world.AdvanceWeather(elapsed);
+        const uint64 previousFluidRevision = world.Fluids.GetRevision();
+        if (world.Fluids.Advance({now}, native.Width != 0 && native.Height != 0) == false)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER,
+                            "Fluid simulation could not finish its fixed tick. Reduce the pool depth "
+                            "or increase its surface dimensions and prepare the World again.");
+            return false;
+        }
+        const bool hasFluidChange = previousFluidRevision != world.Fluids.GetRevision();
         if (native.Width == 0 || native.Height == 0)
         {
             threading::SleepFor(time::Milliseconds(1));
@@ -492,24 +501,26 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const float64 simulationSeconds =
             shouldVerifyFixture == true ? (frames - firstWorldFrame) * FIXTURE_TICK_SECONDS : worldSeconds;
         const bool hasFlickerChange = world.Scene.SampleLightFlicker(simulationSeconds);
-        if (hasBehaviorChange == true || hasFlickerChange == true || isResized == true || hasPresented == false ||
-            world.EyeWorld != priorEyeWorld || motion.Horizontal != 0 || motion.Vertical != 0 ||
-            world.HasAnimatedAtmosphere() == true)
+        if (hasBehaviorChange == true || hasFlickerChange == true || hasFluidChange == true || isResized == true ||
+            hasPresented == false || world.EyeWorld != priorEyeWorld || motion.Horizontal != 0 ||
+            motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)
         {
             rr::ViewDescription view;
             if (world.BuildView({ .Width = width, .Height = height }, elapsed, view) == false)
             {
                 return false;
             }
-            rhi::RasterStatus updated =
-                world.Renderer.Update(world.Scene, view, hasBehaviorChange == true || hasFlickerChange == true);
+            rhi::RasterStatus updated = world.Renderer.Update(world.Scene,
+                                                              view,
+                                                              world.Fluids.GetRevision(),
+                                                              hasBehaviorChange == true || hasFlickerChange == true);
             if (hasBehaviorChange == true)
             {
                 world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
                 if (updated != rhi::RasterStatus::Ready)
                 {
                     static_cast<void>(world.Scene.SampleLightFlicker(simulationSeconds));
-                    updated = world.Renderer.Update(world.Scene, view, true);
+                    updated = world.Renderer.Update(world.Scene, view, world.Fluids.GetRevision(), true);
                 }
             }
             if (updated == rhi::RasterStatus::CapacityExceeded)

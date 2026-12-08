@@ -98,7 +98,8 @@ inline bool PrepareImportedLevel(const QString& root,
                                  const QString& relative,
                                  const QString& source,
                                  QString& outError,
-                                 std::string_view sourceEntry = {})
+                                 std::string_view sourceEntry = {},
+                                 std::string_view sourceOrigin = {})
 {
     namespace cook = ludus::content::scene_cook;
     if (QDir().mkpath(root) == false)
@@ -119,6 +120,7 @@ inline bool PrepareImportedLevel(const QString& root,
     cook::AssetOptions options;
     options.CookOrNull = sourceEntry.empty() == true ? &CookFixture : nullptr;
     options.SourceEntry = sourceEntry;
+    options.SourceOrigin = sourceOrigin;
     options.EntropyOrNull = &entropy;
     cook::AssetError error;
     foundation::Array<foundation::uint8> level;

@@ -37,6 +37,7 @@ ludus_filesystem_watch_fault_tests
 ludus_first_person_device_tests
 ludus_first_person_view_tests
 ludus_first_person_walking_tests
+ludus_player_fluid_surface_tests
 ludus_foliage_cook_tests
 ludus_foliage_format_tests
 ludus_foliage_pages_tests

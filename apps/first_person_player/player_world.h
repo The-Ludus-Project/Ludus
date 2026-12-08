@@ -2,6 +2,7 @@
 
 #include "player_behavior.h"
 #include "player_cloud_weather.h"
+#include "player_fluid_surface.h"
 #include "player_renderer.h"
 
 #include <ludus/foundation/containers/array.hpp>
@@ -39,6 +40,7 @@ public:
     PlayerSpawn Spawn;
     gameplay::traversal::WalkingController Walk;
     gameplay::weather::WeatherSimulation Weather;
+    PlayerFluidSurfaces Fluids;
     PlayerScene Scene;
     PlayerBehavior Behavior;
     PlayerRenderer Renderer;

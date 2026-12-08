@@ -482,4 +482,62 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
     }
     CHECK(ReadBytes(output) == acceptedBytes);
 }
+TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable project",
+          "[world][playable-world][fluid-surface]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QString root = temporary.path();
+    const QString source = temporary.filePath("assets/source/maps"_L1);
+    const QString levelPath = QStringLiteral("scenes/import.lulevel");
+    const QString relative = QStringLiteral("pool.world.json");
+    const QString output = temporary.filePath("pool.luplay"_L1);
+    QString error;
+    REQUIRE(CopyTree(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/content/scene_cook/tests/fixtures/gltf/maps"),
+                     source) == true);
+    REQUIRE(PrepareImportedLevel(root, levelPath, source, error, "scene.gltf", "assets/source/maps/scene.gltf") ==
+            true);
+    const QJsonObject level = QJsonDocument::fromJson(ReadBytes(QDir(root).filePath(levelPath))).object();
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    REQUIRE(world.ImportScene(level, error) == true);
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    QString spawn;
+    QString pool;
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("First Person Player"), spawn, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Plane"), pool, error) == true);
+    const QString component = QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data());
+    REQUIRE(world.Attach(pool, error, component) == true);
+    REQUIRE(CollectRasterPlayOmissions(world).isEmpty() == true);
+    REQUIRE(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), output, nullptr, error) == true);
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(Decode(ReadBytes(output), snapshot) == true);
+    REQUIRE(snapshot.FluidSurfaces.GetSize() == 1);
+    const first_person::PlayerFluidSurface& fluid = snapshot.FluidSurfaces[0];
+    CHECK(snapshot.Scene.Objects[fluid.ObjectIndex].SourceId == ComputeRenderSceneSourceId(pool));
+    CHECK(fluid.RestingDepth == content::scene_format::DEFAULT_PLAYABLE_FLUID_DEPTH);
+    CHECK(fluid.InitialRipple == content::scene_format::DEFAULT_PLAYABLE_FLUID_RIPPLE_METRES);
+    CHECK(fluid.Damping == content::scene_format::DEFAULT_PLAYABLE_FLUID_DAMPING);
+
+    SECTION("Reject a stale portable import and preserve the previous snapshot")
+    {
+        const QByteArray prepared = ReadBytes(output);
+        QFile sourceEntry(QDir(source).filePath(QStringLiteral("scene.gltf")));
+        REQUIRE(sourceEntry.open(QIODevice::WriteOnly | QIODevice::Append) == true);
+        REQUIRE(sourceEntry.write(" ") == 1);
+        sourceEntry.close();
+        CHECK(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), output, nullptr, error) == false);
+        CHECK(error.contains(QStringLiteral("missing or changed source")) == true);
+        CHECK(ReadBytes(output) == prepared);
+    }
+    SECTION("Reject a solid collider on the fluid surface")
+    {
+        REQUIRE(world.Attach(pool, error, GetStaticColliderComponentId()) == true);
+        CHECK(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), output, nullptr, error) == false);
+        CHECK(error.contains(QStringLiteral("remove Static Collider")) == true);
+    }
+}
 } // namespace ludus::editor::tests

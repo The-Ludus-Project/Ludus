@@ -18,6 +18,7 @@
 #include <ludus/content/identity_records/migration_manifest.h>
 #include <ludus/content/identity_records/world_records.h>
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/parse_number.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -752,6 +753,54 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 {QStringLiteral("required"), false},
                 {QStringLiteral("properties"), QJsonArray{}},
             });
+            namespace format = content::scene_format;
+            const auto fluidNumber = [](const QString& id,
+                                        const QString& label,
+                                        const QString& help,
+                                        const QString& unit,
+                                        foundation::float64 initial,
+                                        foundation::float64 minimum,
+                                        foundation::float64 maximum) {
+                return QJsonObject{{QStringLiteral("id"), id},
+                                   {QStringLiteral("label"), label},
+                                   {QStringLiteral("help"), help},
+                                   {QStringLiteral("type"), QStringLiteral("number")},
+                                   {QStringLiteral("unit"), unit},
+                                   {QStringLiteral("default"), initial},
+                                   {QStringLiteral("min"), minimum},
+                                   {QStringLiteral("max"), maximum}};
+            };
+            components.append(QJsonObject{
+                {QStringLiteral("id"), QString::fromLatin1(format::PLAYABLE_FLUID_SURFACE.data())},
+                {QStringLiteral("label"), QStringLiteral("Fluid Surface")},
+                {QStringLiteral("help"),
+                 QStringLiteral("Attach to a flat rectangular XZ mesh, such as Plane. "
+                                "Raster Play simulates waves across its surface. "
+                                "Keep Static Collider off the water.")},
+                {QStringLiteral("required"), false},
+                {QStringLiteral("properties"),
+                 QJsonArray{
+                     fluidNumber(QStringLiteral("restingDepth"),
+                                 QStringLiteral("Resting depth"),
+                                 QStringLiteral("Depth of the shallow-water model. Depth affects wave speed."),
+                                 QStringLiteral("m"),
+                                 format::DEFAULT_PLAYABLE_FLUID_DEPTH,
+                                 format::MIN_PLAYABLE_FLUID_DEPTH,
+                                 format::MAX_PLAYABLE_FLUID_DEPTH),
+                     fluidNumber(QStringLiteral("initialRipple"),
+                                 QStringLiteral("Initial ripple"),
+                                 QStringLiteral("Initial wave amplitude. Use at most one quarter of resting depth."),
+                                 QStringLiteral("m"),
+                                 format::DEFAULT_PLAYABLE_FLUID_RIPPLE_METRES,
+                                 0,
+                                 format::MAX_PLAYABLE_FLUID_RIPPLE_METRES),
+                     fluidNumber(QStringLiteral("damping"),
+                                 QStringLiteral("Damping"),
+                                 QStringLiteral("Rate at which wave motion fades."),
+                                 QStringLiteral("1/s"),
+                                 format::DEFAULT_PLAYABLE_FLUID_DAMPING,
+                                 0,
+                                 format::MAX_PLAYABLE_FLUID_DAMPING)}}});
             schema.insert(QStringLiteral("components"), components);
             isBuiltInSchema = true;
         }

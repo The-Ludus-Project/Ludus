@@ -1,8 +1,11 @@
 # CPU shallow-water field
 
 Status: Ludus exercises the field through native tests, the installed SDK
-consumer and the Wasm probe. The planned World Demo consumer advances it during
-[Motion](frame-update.md#simulation-phase-contract) using the fixed tick duration.
+consumer and the Wasm probe. Native Raster Play advances each authored
+[Fluid Surface](../development/editor-workspace.md#author-a-fluid-surface)
+at fixed World ticks before submitting its updated geometry. The planned World
+Demo consumer advances it during [Motion](frame-update.md#simulation-phase-contract)
+using the fixed tick duration.
 
 `Ludus::PhysicsFluid` exports `<ludus/physics/fluid/field.h>` on native and
 Emscripten targets. It extracts the reusable numerical core used by

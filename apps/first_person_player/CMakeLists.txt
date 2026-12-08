@@ -6,6 +6,13 @@ target_link_libraries(ludus_playable_snapshot
     PRIVATE Ludus::SceneFormat Ludus::Content)
 ludus_apply_project_defaults(ludus_playable_snapshot)
 
+add_library(ludus_player_fluid_surface STATIC player_fluid_surface.cpp)
+target_include_directories(ludus_player_fluid_surface PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_fluid_surface PUBLIC Ludus::FoundationTime Ludus::GameplayWorld
+    Ludus::FoundationMath "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" Ludus::PhysicsFluid
+    PRIVATE ludus_playable_snapshot)
+ludus_apply_project_defaults(ludus_player_fluid_surface)
+
 # Play's climate-driven cloud layer: advances the mounted climate and moves the coverage map with the wind.
 add_library(ludus_player_cloud_weather STATIC player_cloud_weather.cpp)
 target_include_directories(ludus_player_cloud_weather PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -15,6 +22,14 @@ ludus_apply_project_defaults(ludus_player_cloud_weather)
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+    add_executable(ludus_player_fluid_surface_tests tests/player_fluid_surface_tests.cpp)
+    target_link_libraries(ludus_player_fluid_surface_tests PRIVATE ludus_player_fluid_surface ludus_playable_snapshot
+        Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_player_fluid_surface_tests)
+    ludus_enable_test_exceptions(ludus_player_fluid_surface_tests)
+    add_test(NAME ludus_player_fluid_surface_tests COMMAND ludus_player_fluid_surface_tests)
+    set_tests_properties(ludus_player_fluid_surface_tests PROPERTIES LABELS "unit;world;fluid" TIMEOUT 30)
+
     add_executable(ludus_first_person_walking_tests tests/walking_controller_tests.cpp)
     target_include_directories(ludus_first_person_walking_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/traversal")
     target_link_libraries(ludus_first_person_walking_tests PRIVATE Ludus::GameplayTraversal Catch2::Catch2WithMain)
@@ -55,7 +70,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_route.h player_world.h
         route_hitch.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
-        ludus_player_cloud_weather
+        ludus_player_cloud_weather ludus_player_fluid_surface
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)

@@ -1142,3 +1142,32 @@ TEST_CASE("Every entity kind's Transform uses the same compact vector rows", "[e
     }
     workspace.StopPreview();
 }
+
+TEST_CASE("Properties authors a Fluid Surface and saves its settings", "[editor][world][fluid-surface]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    WorldWorkspace workspace(MakeSceneTools(), nullptr);
+    const QString root = QFileInfo(temporary.path()).canonicalFilePath();
+    workspace.SetProject(root, 1);
+    const QString path = QDir(root).filePath(QStringLiteral("pool.world.json"));
+    REQUIRE(workspace.Create(path) == true);
+    QAction* planeOrNull = workspace.findChild<QAction*>(QStringLiteral("worldCreatePlane"));
+    REQUIRE(planeOrNull != nullptr);
+    planeOrNull->trigger();
+    const QString pool = workspace.GetSelectedEntity();
+    REQUIRE(pool.isEmpty() == false);
+    const QString component = QStringLiteral("fluidSurface");
+    AttachComponent(workspace, component);
+    TypeInto(workspace, QStringLiteral("fluidSurface/restingDepth"), QStringLiteral("0.75"));
+    ApplyChanges(workspace, workspace);
+    WaitForWorld(workspace);
+    REQUIRE(workspace.Save() == true);
+    WaitForWorld(workspace);
+    REQUIRE(workspace.Open(path) == true);
+    const QJsonObject settings =
+        workspace.Document().Entity(pool).value(QStringLiteral("components")).toObject().value(component).toObject();
+    CHECK(settings.value(QStringLiteral("restingDepth")).toDouble() == 0.75);
+    CHECK(settings.value(QStringLiteral("initialRipple")).toDouble() == 0.03);
+    workspace.StopPreview();
+}

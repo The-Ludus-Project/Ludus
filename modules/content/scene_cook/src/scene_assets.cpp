@@ -6493,19 +6493,31 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
     return true;
 }
 
-[[nodiscard]] bool VerifyPlayableImport(const Document& manifest,
+[[nodiscard]] bool VerifyPlayableImport(std::string_view projectRoot,
+                                        const Document& manifest,
                                         std::string_view importId,
                                         const AssetOptions& options,
                                         Failure& inoutFailure) noexcept
 {
     const JsonIndex originNode = manifest.Tree.GetMember(manifest.Root, "source_origin");
-    const std::string_view origin = originNode == NO_JSON_NODE ? std::string_view{} : manifest.Tree.GetText(originNode);
+    std::string_view origin = originNode == NO_JSON_NODE ? std::string_view{} : manifest.Tree.GetText(originNode);
     const JsonIndex inputs = manifest.Tree.GetMember(manifest.Root, "inputs");
-    if (GetRootLength(origin) == 0 || inputs == NO_JSON_NODE || manifest.Tree.GetKind(inputs) != JsonKind::Object ||
+    if (origin.empty() == true || inputs == NO_JSON_NODE || manifest.Tree.GetKind(inputs) != JsonKind::Object ||
         manifest.Tree.GetCount(inputs) == 0)
     {
         return inoutFailure.Fail(AssetErrorCode::InvalidScene,
                                  {"Reimport ", importId, " from its local source to record the input identities."});
+    }
+    String projectOrigin;
+    if (GetRootLength(origin) == 0)
+    {
+        if (ResolveInside(projectRoot, origin, projectOrigin, inoutFailure) == false)
+        {
+            inoutFailure.Replace(AssetErrorCode::Conflict,
+                                 {"Restore or reimport ", importId, " from a source inside the project: ", origin});
+            return false;
+        }
+        origin = projectOrigin.GetView();
     }
     if (DoesPathExist(origin) == false)
     {
@@ -6567,8 +6579,11 @@ void ReportStage(const EditorSceneRequest& request, std::string_view stage) noex
             return false;
         }
         if (request.ShouldVerifySourceInputs == true &&
-            VerifyPlayableImport(manifest, level.Tree.GetText(level.Tree.GetItem(imports, i)), options, inoutFailure) ==
-                false)
+            VerifyPlayableImport(root,
+                                 manifest,
+                                 level.Tree.GetText(level.Tree.GetItem(imports, i)),
+                                 options,
+                                 inoutFailure) == false)
         {
             return false;
         }

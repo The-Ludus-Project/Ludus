@@ -15,6 +15,7 @@
 #include <ludus/content/scene_cook/scene_assets.h>
 
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 
 #include <QCryptographicHash>
@@ -155,6 +156,29 @@ bool EncodeClimate(const WorldDocument& world, const QString& relativeWorld, QJs
     return true;
 }
 
+bool IsPlayableFluidPlane(BorrowedView<const math::Vector3> positionsMesh)
+{
+    if (positionsMesh.IsEmpty() == true)
+    {
+        return false;
+    }
+    math::Vector3 minimumMesh = positionsMesh[0];
+    math::Vector3 maximumMesh = minimumMesh;
+    for (const math::Vector3 positionMesh : positionsMesh)
+    {
+        minimumMesh = {math::Min(minimumMesh.X, positionMesh.X),
+                       math::Min(minimumMesh.Y, positionMesh.Y),
+                       math::Min(minimumMesh.Z, positionMesh.Z)};
+        maximumMesh = {math::Max(maximumMesh.X, positionMesh.X),
+                       math::Max(maximumMesh.Y, positionMesh.Y),
+                       math::Max(maximumMesh.Z, positionMesh.Z)};
+    }
+    namespace format = content::scene_format;
+    const math::Vector3 spanMesh = maximumMesh - minimumMesh;
+    return spanMesh.Y <= format::PLAYABLE_FLUID_PLANE_TOLERANCE &&
+           spanMesh.X >= format::MIN_PLAYABLE_FLUID_PLANE_SPAN && spanMesh.Z >= format::MIN_PLAYABLE_FLUID_PLANE_SPAN;
+}
+
 bool ExtractEntities(const WorldDocument& world,
                      QJsonArray& outEntities,
                      QJsonArray& outWarnings,
@@ -239,6 +263,7 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   "renderable"_L1,
                                   "firstPersonPlayer"_L1,
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data()),
+                                  QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data()),
                                   GetStaticColliderComponentId(),
                                   GetWorldAtmosphereComponentId()};
     QHash<QString, QString> labels;
@@ -387,6 +412,26 @@ bool PreparePlayableWorld(const QString& root,
             objectOwners.insert(GetTerrainWaterObjectId(key), key);
         }
     }
+    namespace format = content::scene_format;
+    const QString fluidComponent = QString::fromLatin1(format::PLAYABLE_FLUID_SURFACE.data());
+    QHash<QString, QJsonObject> fluidSurfaces;
+    for (const QJsonValue entry : world.Draft().value("entities"_L1).toArray())
+    {
+        const QJsonObject entity = entry.toObject();
+        const QJsonValue settings = entity.value("components"_L1).toObject().value(fluidComponent);
+        if (settings.isObject() == true)
+        {
+            fluidSurfaces.insert(world.GetEntityKey(entity), settings.toObject());
+        }
+    }
+    if (fluidSurfaces.size() > static_cast<qsizetype>(format::MAX_PLAYABLE_FLUID_SURFACES))
+    {
+        outError = QStringLiteral("%1: reduce the number of Fluid Surface components to %2.")
+                       .arg(relativeWorld)
+                       .arg(format::MAX_PLAYABLE_FLUID_SURFACES);
+        return false;
+    }
+    QSet<QString> matchedFluids;
     QJsonArray objects;
     QSet<QString> colliders = GetWorldStaticColliderEntityIds(world);
     for (qsizetype i = 0; i < composed.Objects.size(); ++i)
@@ -400,12 +445,54 @@ bool PreparePlayableWorld(const QString& root,
             return false;
         }
         const uint64 sourceId = composed.Definition->Objects[static_cast<usize>(i)].SourceId;
-        objects.append(QJsonObject{{"entity"_L1, owner},
-                                   {"sourceId"_L1, QString::number(sourceId)},
-                                   {"staticCollider"_L1, colliders.remove(object.Id) == true}});
+        const bool isCollider = colliders.remove(object.Id) == true;
+        QJsonObject record{{"entity"_L1, owner},
+                           {"sourceId"_L1, QString::number(sourceId)},
+                           {"staticCollider"_L1, isCollider}};
+        if (fluidSurfaces.contains(owner) == true)
+        {
+            const QJsonObject settings = fluidSurfaces.value(owner);
+            if (matchedFluids.contains(owner) == true || isCollider == true)
+            {
+                outError = QStringLiteral("%1: attach Fluid Surface to one visible plane and remove Static Collider.")
+                               .arg(owner);
+                return false;
+            }
+            if (IsPlayableFluidPlane(GetRenderSceneMeshPositions(composed, object.Mesh)) == false)
+            {
+                outError = QStringLiteral("%1: choose a flat rectangular XZ mesh at least %2 m wide and long.")
+                               .arg(owner)
+                               .arg(static_cast<float64>(format::MIN_PLAYABLE_FLUID_PLANE_SPAN));
+                return false;
+            }
+            const float64 depth = settings.value("restingDepth"_L1).toDouble(format::DEFAULT_PLAYABLE_FLUID_DEPTH);
+            const float64 ripple =
+                settings.value("initialRipple"_L1).toDouble(format::DEFAULT_PLAYABLE_FLUID_RIPPLE_METRES);
+            if (ripple > depth * format::MAX_PLAYABLE_FLUID_INITIAL_WAVE)
+            {
+                outError = QStringLiteral("%1: set Initial ripple to at most one quarter of Resting depth.").arg(owner);
+                return false;
+            }
+            const float64 damping = settings.value("damping"_L1).toDouble(format::DEFAULT_PLAYABLE_FLUID_DAMPING);
+            record.insert(
+                fluidComponent,
+                QJsonObject{{"restingDepth"_L1, depth}, {"initialRipple"_L1, ripple}, {"damping"_L1, damping}});
+            matchedFluids.insert(owner);
+            manifestVersion = format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION;
+        }
+        objects.append(record);
         if (composed.Surfaces[object.Surface].HasUnresolvedMaterial == true)
         {
             outError = QStringLiteral("%1: map the unresolved material before preparing Play.").arg(object.Id);
+            return false;
+        }
+    }
+    for (const QString& owner : fluidSurfaces.keys())
+    {
+        if (matchedFluids.contains(owner) == false)
+        {
+            outError =
+                QStringLiteral("%1: attach Fluid Surface to a visible Plane or a flat rectangular mesh.").arg(owner);
             return false;
         }
     }
