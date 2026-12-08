@@ -389,12 +389,14 @@ def stage_inputs(item):
     return [{k: v for k, v in x.items() if k != 'name'} for x in item['descriptor']['interface']['inputs']]
 
 
-def _cpu_vertex_interface(schema, stages, *, share_native_targets=False):
-    """Describe host-owned inputs without counting shader-pair copies of that contract.
+def _cpu_vertex_interface(schema, stages):
+    """Describe host-owned inputs without counting shader-pair or shader-target copies of that contract.
 
     Renderer already packs both static and visibility vertex streams. Only the exact
     built-in identity-field suffix is optional for compatibility; retain the base
     schema verbatim so renamed, retyped, reordered or relocated fields still differ.
+    The host packs one stream whatever the shader targets, so a manifest's profile
+    list does not change the identity: a Metal-only graph matches a Metal/WGSL host.
     Shader descriptors/serialized inputs are not changed by this normalization.
     """
     visibility_fields = [
@@ -407,18 +409,16 @@ def _cpu_vertex_interface(schema, stages, *, share_native_targets=False):
     if has_visibility:
         schema = {**schema, 'fields': fields[:len(STATIC_INPUTS)]}
     inputs, seen = [], set()
-    for (name, stage, target), record in stages.items():
+    for (name, stage, _), record in stages.items():
         if stage != 'vertex' or name in RAY_STAGE_PROGRAMS or (name, stage) in forward.ROLE_KEYS:
             continue
         stage_interface = stage_inputs(record)
         if has_visibility and stage_interface == VISIBILITY_INPUTS:
             stage_interface = STATIC_INPUTS
-        # Extra shader pairs do not change what the host supplies for a target.
-        # Keep different target interfaces distinct, including their existing order.
-        # A portable record package may carry both native desktop targets.
-        # They consume the same CPU layout when their cooked inputs match.
-        cpu_target = 'desktop' if share_native_targets and target in ('metal', 'spirv') else target
-        key = cpu_target, build.encoded(stage_interface)
+        # Extra shader pairs and extra targets do not change what the host supplies:
+        # every target consumes the same CPU stream when their cooked inputs match.
+        # Keep different input contracts distinct, in their first-seen order.
+        key = build.encoded(stage_interface)
         if key not in seen:
             seen.add(key)
             inputs.append(stage_interface)
@@ -754,7 +754,7 @@ def _runtime_contents(path, configuration):
                   'per-program kernels differ between target artifacts')
     program_compute_mask = next(iter(program_masks), 0)
     interface = {'version': 2, 'scene_shader': 'SceneShaderInputsV1',
-                 **_cpu_vertex_interface(vertex_schemas[0], stages, share_native_targets=bool(reader_mask)),
+                 **_cpu_vertex_interface(vertex_schemas[0], stages),
                  'uniform_schemas': uniform_interface}
     scene_versions = {r.get('scene_interface_version', 0) for r in ray_recipes}
     build.require(all(type(version) is int for version in scene_versions) and scene_versions <= {0, 1} and len(scene_versions) <= 1, 'Package', 'ray interface', 'inconsistent scene callback profile')

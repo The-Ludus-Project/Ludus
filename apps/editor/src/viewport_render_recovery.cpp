@@ -186,7 +186,17 @@ ViewportRenderRecovery RendererWorkspace::GetViewportRenderRecovery() const
     }
     else if (isActivationFailure == true && report.Candidate == RenderGraphCandidateState::RestartRequired)
     {
-        recovery.Guidance = QStringLiteral("Close and reopen Ludus, then open this World again.");
+        // The editor's compiled vertex interface is fixed, so a restart never admits this generation.
+        recovery.Message = QStringLiteral("This render graph's vertex interface differs from the one the editor "
+                                          "supplies.");
+        recovery.Guidance = QStringLiteral("Restarting Ludus does not change this. If the graph's RendererStatic "
+                                           "vertex schema or vertex shader inputs were edited, restore them from a "
+                                           "render graph template.");
+        if (CanBuild() == true)
+        {
+            recovery.Action = ViewportRenderAction::RebuildGraph;
+            recovery.Guidance.prepend(QStringLiteral("Build & Preview recooks the graph with this editor's tools. "));
+        }
     }
     else if (isActivationFailure == true && report.CandidateFailureStage == RenderGraphFailureStage::Resize)
     {

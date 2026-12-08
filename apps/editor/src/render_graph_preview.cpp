@@ -328,15 +328,27 @@ QString DescribeRenderGraphFailureStage(renderer::RenderGraphFailureStage stage)
     return {};
 }
 
+QString DescribeRenderGraphInterfaceMismatch()
+{
+    // Activation compares only the host vertex interface digest; the editor admits per-draw uniforms by name.
+    // Its compiled identity never changes at run time, so restarting the editor cannot admit the generation.
+    return QStringLiteral("its vertex interface differs from the one this editor supplies. Either the graph's "
+                          "RendererStatic vertex schema or vertex shader inputs differ from the engine's, or another "
+                          "engine version cooked it. Restarting the editor does not change this. Build & Preview "
+                          "again to recook it with this editor's tools; if the message remains, restore the "
+                          "RendererStatic vertex schema and vertex inputs from a render graph template.");
+}
+
 QString DescribeRenderGraphActivationFailure(const renderer::RenderGraphActivationReport& report,
                                              const QString& sourceName)
 {
     if (report.Candidate == renderer::RenderGraphCandidateState::RestartRequired)
     {
-        return QStringLiteral("Renderer activation requires an editor restart (%1) for generation %2; "
-                              "the last good scene is kept.")
+        return QStringLiteral("Renderer generation %1 cannot draw in this editor (%2): %3 The last good scene is "
+                              "kept.")
+            .arg(report.CandidateGeneration)
             .arg(DescribeRasterStatus(report.LastFailure))
-            .arg(report.CandidateGeneration);
+            .arg(DescribeRenderGraphInterfaceMismatch());
     }
     if (report.Candidate != renderer::RenderGraphCandidateState::Failed)
     {
@@ -3092,9 +3104,9 @@ QString RenderGraphPreview::GetStatus() const
                 break;
             }
             case renderer::RenderGraphCandidateState::RestartRequired:
-                parts.append(QStringLiteral("Candidate generation %1 needs a restart: its CPU interface differs from "
-                                            "this editor's compiled interface. Nothing was staged.")
-                                 .arg(report.CandidateGeneration));
+                parts.append(QStringLiteral("Candidate generation %1 was not staged: %2")
+                                 .arg(report.CandidateGeneration)
+                                 .arg(DescribeRenderGraphInterfaceMismatch()));
                 break;
         }
     }

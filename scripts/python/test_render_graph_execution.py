@@ -546,7 +546,7 @@ class ExecutionTests(unittest.TestCase):
         self.run_build()
         original_interface = execution._runtime_contents(self.output, 'Default')['interface_identity']
         # This is the fingerprint already compiled into the stock Metal/WGSL editor.
-        self.assertEqual('7c90fffb376e45500932936927e1dbe7eebab7e2e0b975108253787e93ace25b', original_interface)
+        self.assertEqual('163ffd399e39959e1c282a904a1cfdf1bc8cebc125fad10babb502c7cc8ccf5f', original_interface)
         fields = self.visibility_fields()
         self.edit(lambda manifest: manifest['schemas'][0].update(fields=fields))
         self.has_visibility = True
@@ -558,11 +558,29 @@ class ExecutionTests(unittest.TestCase):
         self.assertTrue(all(len(inputs) == len(fields) for inputs in vertex_inputs))
         destination = self.root / 'visibility.h'
         execution.emit_runtime(self.output, destination)
-        self.assertIn('0x7c, 0x90, 0xff, 0xfb', destination.read_text())
+        self.assertIn('0x16, 0x3f, 0xfd, 0x39', destination.read_text())
         # The runtime and compiled-header emitters share the compatibility identity;
         # neither rewrites the real eight-location shader inputs.
         runtime = execution.cook_runtime(self.output, self.root / 'visibility.lurgrt')
         self.assertEqual(original_interface, runtime['interface_identity'])
+
+    def test_profile_list_does_not_change_the_host_vertex_interface(self):
+        # The editor admits one compiled Metal/WGSL host identity. A project graph that cooks only
+        # Metal supplies the same CPU stream, so it must not be refused as a foreign interface.
+        self.run_build()
+        both = execution._runtime_contents(self.output, 'Default')
+        self.assertEqual({'metal', 'wgsl'}, {key[2] for key in both['artifacts']})
+        for profiles in (['metal'], ['wgsl'], ['wgsl', 'metal']):
+            with self.subTest(profiles=profiles):
+                self.edit(lambda manifest: manifest.update(profiles=profiles))
+                self.output = self.root / ('build-' + '-'.join(profiles))
+                self.run_build()
+                contents = execution._runtime_contents(self.output, 'Default')
+                self.assertEqual(set(profiles), {key[2] for key in contents['artifacts']})
+                self.assertEqual(both['interface_identity'], contents['interface_identity'])
+                self.assertEqual(both['vertex_interface_identity'], contents['vertex_interface_identity'])
+                runtime = execution.cook_runtime(self.output, self.root / ('-'.join(profiles) + '.lurgrt'))
+                self.assertEqual(both['interface_identity'], runtime['interface_identity'])
 
     def test_incompatible_visibility_or_base_fields_do_not_match_the_static_host(self):
         self.run_build()

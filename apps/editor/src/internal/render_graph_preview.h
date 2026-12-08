@@ -63,6 +63,10 @@ DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus status,
 /// The step a rejected generation failed at and its repair, as a clause that continues "Renderer generation N was
 /// rejected (Status) ...", for example "while resizing its targets to the viewport. Reduce ...". Empty for None.
 [[nodiscard]] QString DescribeRenderGraphFailureStage(graphics::renderer::RenderGraphFailureStage stage);
+/// Cause and repair for a candidate whose host vertex interface differs from the editor's compiled one
+/// (RenderGraphCandidateState::RestartRequired), as a clause that continues "Renderer generation N ...: ". It names
+/// the vertex schema/inputs and a recook as the repairs, because restarting the editor never changes its identity.
+[[nodiscard]] QString DescribeRenderGraphInterfaceMismatch();
 /// Viewport status for a failed or restart-requiring candidate. It names the scene-level cause when the renderer
 /// attributed one, otherwise the failing stage and its repair, otherwise only the raw status; empty while the
 /// candidate is neither Failed nor RestartRequired. sourceName is passed to DescribeRenderGraphSceneRejection.

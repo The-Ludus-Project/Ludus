@@ -972,6 +972,16 @@ selects the node identified by the current build report. **Show diagnostics**
 explains the next step and lets you expand **Technical details** or use **Copy
 diagnostics** to share the report.
 
+If the viewport says the graph's vertex interface differs from the one the
+editor supplies, the editor cannot draw that runtime package, and restarting
+Ludus does not change it: the editor's vertex interface is compiled in. The
+shader targets in the manifest's `profiles` list do not matter. Either the
+graph's `RendererStatic` vertex schema or vertex shader inputs differ from the
+engine's, or another engine version cooked the package. **Build & Preview**
+recooks it with the editor's own tools; if the message remains, restore the
+`RendererStatic` schema and vertex inputs from a render graph template. The last
+completed image stays visible meanwhile.
+
 If the graphics processor stops drawing, **Restore preview** starts a new
 graphics session and uses the standard raster renderer when available. The view
 may briefly go blank during this reset. If the graphics session still works,
