@@ -292,7 +292,23 @@ def lower_payload(snapshot, techniques, helper, build, *, luslc=None, style='str
                   'the generated module of ' + payload + ' would replace an authored file; rename one of them')
     files = _collect(snapshot, helper, build, payload)
     data, _ = _lower(files, build, tool, payload, style, None, [SDK_DIRECTORY], {}, False)
-    snapshot.capture(generated, data, generated=True)
+    # Strip lowered declarations contributed by SDK headers (e.g. scene_shader.luslh) so the
+    # generated payload module contains only the authored ScenePayload struct and nothing else.
+    filtered = []
+    in_sdk = False
+    for line in data.decode('utf-8').splitlines(True):
+        line_match = re.match(r'^\s*#\s*line\s+[0-9]+\s+"([^"]+)"', line)
+        if line_match is not None:
+            in_sdk = line_match.group(1).startswith(SDK_DIRECTORY + '/')
+            if not in_sdk:
+                filtered.append(line)
+            continue
+        if in_sdk:
+            continue
+        if re.match(r'^\s*#\s*include\s+"[^"]*(?:_ludus_sdk|math\.slang)"', line):
+            continue
+        filtered.append(line)
+    snapshot.capture(generated, ''.join(filtered).encode('utf-8'), generated=True)
     interface['language_payload'] = payload
     interface['payload'] = generated
     return tool

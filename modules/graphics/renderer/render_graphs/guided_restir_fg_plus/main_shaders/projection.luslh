@@ -1,0 +1,55 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "core.luslh"
+
+// Backprojection and the pinhole camera surface-to-pixel Jacobian (section 4.2.1).
+// Recover the near-plane basis from the public inverse camera transform, avoiding
+// assumptions about FOV/aspect, perspective skew or an engine-private uniform layout.
+bool TryProjectFgPhoton(in RayLaunch launch,
+                        in float32x3 positionWorld,
+                        in float32x3 normalWorld,
+                        out uint32 outPixel,
+                        out float32 outJacobian)
+{
+    outPixel = 0;
+    outJacobian = 0;
+    float32x4 centerH = launch.CameraClipToWorld * float32x4(0, 0, 0, 1);
+    float32x4 rightH = launch.CameraClipToWorld * float32x4(1, 0, 0, 1);
+    float32x4 upH = launch.CameraClipToWorld * float32x4(0, 1, 0, 1);
+    if (centerH.w == 0 || rightH.w == 0 || upH.w == 0)
+        return false;
+    float32x3 centerWorld = centerH.xyz / centerH.w;
+    float32x3 rightWorld = rightH.xyz / rightH.w - centerWorld;
+    float32x3 upWorld = upH.xyz / upH.w - centerWorld;
+    float32x3 planeNormalWorld = normalize(cross(rightWorld, upWorld));
+    float32x3 offsetWorld = positionWorld - launch.CameraPositionWorld;
+    float32x3 planeOffsetWorld = centerWorld - launch.CameraPositionWorld;
+    float32 planeDistanceWorld = abs(dot(planeOffsetWorld, planeNormalWorld));
+    float32 distanceWorld = length(offsetWorld);
+    float32 denominator = dot(offsetWorld, planeNormalWorld);
+    float32 planeRatio = dot(planeOffsetWorld, planeNormalWorld) / denominator;
+    if (launch.IsOrthographic == true || distanceWorld <= 0 || planeRatio <= 0 || planeRatio > 1)
+        return false;
+    float32x3 projectedWorld = launch.CameraPositionWorld + planeRatio * offsetWorld - centerWorld;
+    float32 rr = dot(rightWorld, rightWorld);
+    float32 uu = dot(upWorld, upWorld);
+    float32 ru = dot(rightWorld, upWorld);
+    float32 determinant = rr * uu - ru * ru;
+    if (determinant <= 0)
+        return false;
+    float32x2 positionClip = float32x2(dot(projectedWorld, rightWorld) * uu - dot(projectedWorld, upWorld) * ru,
+                                 dot(projectedWorld, upWorld) * rr - dot(projectedWorld, rightWorld) * ru) /
+                          determinant;
+    if (any(positionClip < float32x2(-1.0)) == true || any(positionClip >= float32x2(1.0)) == true)
+        return false;
+    float32x2 positionUv = float32x2(positionClip.x + 1, 1 - positionClip.y) * 0.5;
+    uint32x2 positionPixel = min(uint32x2(positionUv * float32x2(launch.ExtentPixel)), launch.ExtentPixel - 1);
+    outPixel = positionPixel.y * launch.ExtentPixel.x + positionPixel.x;
+    float32 cosine = abs(denominator) / distanceWorld;
+    float32 pixelAreaWorld = 4 * length(cross(rightWorld, upWorld)) / float32(GetFgPixelCount(launch));
+    float32 pixelSolidAngle = pixelAreaWorld * cosine * cosine * cosine / (planeDistanceWorld * planeDistanceWorld);
+    outJacobian =
+        max(0, dot(normalWorld, -offsetWorld / distanceWorld)) / (distanceWorld * distanceWorld * pixelSolidAngle);
+    return IsFiniteBits(outJacobian) == true && outJacobian > 0;
+}

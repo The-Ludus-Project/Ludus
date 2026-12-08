@@ -25,11 +25,19 @@
       "issue": 1737
     },
     {
+      "path": "modules/graphics/renderer/render_graphs/conditional_restir",
+      "issue": 1737
+    },
+    {
       "path": "modules/graphics/renderer/render_graphs/default",
       "issue": 1737
     },
     {
       "path": "modules/graphics/renderer/render_graphs/forward_lit",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/guided_restir_fg_plus",
       "issue": 1737
     },
     {
@@ -62,6 +70,14 @@
     },
     {
       "path": "modules/graphics/renderer/render_graphs/rao_blackwell_mh",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/restir_di",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/restir_gi",
       "issue": 1737
     },
     {

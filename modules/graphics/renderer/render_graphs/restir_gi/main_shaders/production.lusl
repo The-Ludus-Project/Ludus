@@ -1,0 +1,199 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "initial_sampling.luslh"
+#include "shading.luslh"
+
+// Thanks to Chris Wyman and Alexey Panteleev, "Rearchitecting Spatiotemporal Resampling for Production",
+// High-Performance Graphics 2021, sections 6.2 and 7.1, https://doi.org/10.2312/hpg.20211281 .
+// Adapted previous-frame neighbour reuse and decoupled shading to Ouyang et al.'s GI estimator. Light-pool
+// presampling and approximate DI visibility do not transfer to receiver-dependent GI paths. Each candidate retains
+// the GI Jacobian and, in unbiased mode, its own Algorithm 4 count Z. Shading evaluates the conditional expectation
+// of the same reservoir estimator instead of applying DI's sum(M) shortcut to GI's visibility-dependent Z.
+static const uint32 PRODUCTION_HISTORY_BANK_COUNT = 2;
+static const uint32 PRODUCTION_CANDIDATE_COUNT = 3;
+static const uint32 PRODUCTION_INITIAL_CANDIDATE = 0;
+static const uint32 PRODUCTION_TEMPORAL_CANDIDATE = 1;
+static const uint32 PRODUCTION_SPATIAL_CANDIDATE = 2;
+// The inline path, reservoir coins, neighbour offset and direct lighting use disjoint random dimensions.
+static const uint32 PRODUCTION_RESAMPLING_DIMENSION_FIRST =
+    INITIAL_PATH_DIMENSION_FIRST + (RESTIR_GI_PATH_BOUNCES + 1) * VERTEX_DIMENSION_COUNT;
+static const uint32 PRODUCTION_OFFSET_DIMENSION_FIRST =
+    PRODUCTION_RESAMPLING_DIMENSION_FIRST + PRODUCTION_CANDIDATE_COUNT;
+
+uint32 GetProductionGiAddress(in RayLaunch launch, in uint32 pixel, in bool isPrevious)
+{
+    uint32 bank = (launch.SampleIndex + (isPrevious == true ? 1 : 0)) % PRODUCTION_HISTORY_BANK_COUNT;
+    return bank * launch.ExtentPixel.x * launch.ExtentPixel.y + pixel;
+}
+
+Reservoir LoadProductionGiHistory(in SceneContext scene, in RayLaunch launch, in uint32 pixel)
+{
+    Reservoir source = LoadReservoir(FIRST_BUFFER, GetProductionGiAddress(launch, pixel, true));
+    if (launch.SampleIndex == 0 || source.SampleIndex != launch.SampleIndex - 1 ||
+        HasMatchingIdentity(source, scene, launch, RESTIR_GI_SPATIAL_MAX_M) == false)
+    {
+        return MakeEmptyReservoir(scene, launch);
+    }
+    // One history now feeds both temporal and spatial reuse. Bound each borrowed reservoir to the temporal M
+    // without rescaling W, as in the existing GI policy. The newly combined reservoir keeps the spatial cap.
+    source.CandidateCount = min(source.CandidateCount, RESTIR_GI_TEMPORAL_MAX_M);
+    return source;
+}
+
+void StoreProductionGiHistory(in RayLaunch launch, in Reservoir reservoir, in RayQueryContext queries)
+{
+    reservoir.HasFailed = queries.HasFailed;
+    reservoir.FailureReason = queries.FailureReason;
+    if (reservoir.HasFailed == true)
+    {
+        reservoir.Sample.TriangleIndex = SCENE_INVALID_INDEX;
+        reservoir.Weight = 0;
+        reservoir.CandidateCount = 0;
+    }
+    StoreReservoir(FIRST_BUFFER, GetProductionGiAddress(launch, GetRayLaunchPixelIndex(launch), false), reservoir);
+}
+
+Reservoir LoadProductionGiNeighbor(in SceneContext scene, in RayLaunch launch, in Receiver receiver)
+{
+    Reservoir empty = MakeEmptyReservoir(scene, launch);
+    if (IS_RESTIR_GI_SPATIAL_ENABLED == false)
+        return empty;
+    // Section 6.4's one spatiotemporal tap; retain GI's disk and geometric similarity test. Reading the previous
+    // bank removes the dependency on the current frame's temporal pass, including at disocclusions.
+    float32 radiusPixels =
+        max(SPATIAL_INITIAL_RADIUS_FRACTION * float32(max(launch.ExtentPixel.x, launch.ExtentPixel.y)),
+            SPATIAL_MINIMUM_RADIUS_PIXELS);
+    float32 distancePixels = radiusPixels * sqrt(SampleGiRandom(launch, PRODUCTION_OFFSET_DIMENSION_FIRST));
+    float32 angle = 2 * PI * SampleGiRandom(launch, PRODUCTION_OFFSET_DIMENSION_FIRST + 1);
+    const int32x2 offsetPixel = int32x2(round(float32x2(cos(angle), sin(angle)) * distancePixels));
+    const int32x2 positionPixel = int32x2(launch.PositionPixel) + offsetPixel;
+    if (all(offsetPixel == int32x2(0)) == true || any(positionPixel < int32x2(0)) == true ||
+        any(positionPixel >= int32x2(launch.ExtentPixel)) == true)
+        return empty;
+    Reservoir source =
+        LoadProductionGiHistory(scene, launch, uint32(positionPixel.y) * launch.ExtentPixel.x + uint32(positionPixel.x));
+    Receiver sourceReceiver = LoadReceiver(scene, source.ReceiverTriangleIndex, source.ReceiverBarycentric);
+    return AreReceiversSimilar(launch, receiver, sourceReceiver) == true ? source : empty;
+}
+
+float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasRecordCapacity(launch, RESERVOIR_RECORD_WORDS * PRODUCTION_HISTORY_BANK_COUNT, 0) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    Reservoir result = MakeEmptyReservoir(scene, launch);
+    float32x3 radiance = float32x3(0);
+    Receiver receiver = 0;
+    if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == true)
+    {
+        ShadingPoint shading = 0;
+        TargetContext target = 0;
+        if (TryMakeShadingPoint(scene, receiver.Hit, -receiver.Hit.IncomingRay.DirectionWorld, inout inoutQueries, out shading) ==
+                true &&
+            TryMakeTargetContext(scene, receiver, inout inoutQueries, out target) == true)
+        {
+            SampleRecord initial = MakeInitialGiSample(scene, launch, receiver, inout inoutQueries);
+            result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
+            result.ReceiverBarycentric = receiver.Hit.Barycentric;
+            radiance = EvaluateEmission(scene, receiver.Hit, shading.ViewDirectionWorld) +
+                       EstimateDirectLighting(scene, launch, shading, PRODUCTION_OFFSET_DIMENSION_FIRST + 2, inout inoutQueries);
+            Reservoir candidates[PRODUCTION_CANDIDATE_COUNT] = void;
+            Receiver receivers[PRODUCTION_CANDIDATE_COUNT] = void;
+            for (uint32 i = 0; i < PRODUCTION_CANDIDATE_COUNT; ++i)
+            {
+                candidates[i] = MakeEmptyReservoir(scene, launch);
+                receivers[i] = receiver;
+            }
+            candidates[PRODUCTION_INITIAL_CANDIDATE] = result;
+            candidates[PRODUCTION_INITIAL_CANDIDATE].Sample = initial.Sample;
+            candidates[PRODUCTION_INITIAL_CANDIDATE].CandidateCount = 1;
+            if (initial.Sample.TriangleIndex != SCENE_INVALID_INDEX)
+            {
+                if (IsFiniteBits(initial.SourcePdf) == false || initial.SourcePdf <= 0)
+                    FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                else
+                    candidates[PRODUCTION_INITIAL_CANDIDATE].Weight = 1 / initial.SourcePdf;
+            }
+            if (IS_RESTIR_GI_TEMPORAL_ENABLED == true)
+            {
+                Reservoir temporal = LoadProductionGiHistory(scene, launch, GetRayLaunchPixelIndex(launch));
+                Receiver previousReceiver =
+                    LoadReceiver(scene, temporal.ReceiverTriangleIndex, temporal.ReceiverBarycentric);
+                if (AreReceiversSimilar(launch, receiver, previousReceiver) == true)
+                {
+                    candidates[PRODUCTION_TEMPORAL_CANDIDATE] = temporal;
+                    receivers[PRODUCTION_TEMPORAL_CANDIDATE] = previousReceiver;
+                }
+            }
+            candidates[PRODUCTION_SPATIAL_CANDIDATE] = LoadProductionGiNeighbor(scene, launch, receiver);
+            receivers[PRODUCTION_SPATIAL_CANDIDATE] =
+                LoadReceiver(scene,
+                             candidates[PRODUCTION_SPATIAL_CANDIDATE].ReceiverTriangleIndex,
+                             candidates[PRODUCTION_SPATIAL_CANDIDATE].ReceiverBarycentric);
+            float32 weightSum = 0;
+            uint32 selected = CANDIDATE_NONE;
+            float32 weights[PRODUCTION_CANDIDATE_COUNT] = void;
+            uint32 counts[PRODUCTION_CANDIDATE_COUNT] = void;
+            for (uint32 i = 0; i < PRODUCTION_CANDIDATE_COUNT; ++i)
+            {
+                weights[i] = ComputeShiftedWeight(scene,
+                                                  target,
+                                                  receivers[i],
+                                                  candidates[i],
+                                                  AreSameReceiver(candidates[i], receiver),
+                                                  inout inoutQueries);
+                StreamCandidate(candidates[i].Sample,
+                                weights[i],
+                                candidates[i].CandidateCount,
+                                i,
+                                SampleGiRandom(launch, PRODUCTION_RESAMPLING_DIMENSION_FIRST + i),
+                                inout result,
+                                inout weightSum,
+                                inout selected,
+                                inout inoutQueries);
+                counts[i] = 0;
+            }
+            // Rao-Blackwellize the selection coin: each candidate is shaded using its own visibility-dependent Z.
+            // Reuse still selects exactly one sample. Rejected/zero-weight candidates retain their M in Z wherever
+            // their source receiver could have generated the shaded sample, just as Algorithm 4 requires.
+            for (uint32 i = 0; i < PRODUCTION_CANDIDATE_COUNT; ++i)
+            {
+                if (weights[i] <= 0)
+                    continue;
+                SurfaceHit samplePoint =
+                    GetSurfaceHit(scene, candidates[i].Sample.TriangleIndex, candidates[i].Sample.Barycentric);
+                for (uint32 j = 0; j < PRODUCTION_CANDIDATE_COUNT; ++j)
+                {
+                    if (candidates[j].CandidateCount == 0)
+                        continue;
+                    if (IS_RESTIR_GI_UNBIASED == false || j == i || AreSameReceiver(candidates[j], receiver) == true ||
+                        CanGenerateSample(scene, receivers[j], samplePoint, true, inout inoutQueries) == true)
+                    {
+                        counts[i] += candidates[j].CandidateCount;
+                    }
+                }
+                float32 targetValue = EvaluateTarget(target, candidates[i].Sample, samplePoint);
+                if (counts[i] > 0 && targetValue > 0)
+                {
+                    radiance += EvaluateGiIndirectContribution(scene, shading, candidates[i].Sample, inout inoutQueries) *
+                                (weights[i] / (float32(counts[i]) * targetValue));
+                }
+            }
+            uint32 normalizationCount = 0;
+            if (selected < PRODUCTION_CANDIDATE_COUNT)
+                normalizationCount = counts[selected];
+            FinalizeReservoir(scene, target, weightSum, normalizationCount, RESTIR_GI_SPATIAL_MAX_M, inout result, inout inoutQueries);
+            radiance = receiver.Radiance + receiver.Throughput * radiance;
+        }
+    }
+    else if (inoutQueries.HasFailed == false)
+    {
+        radiance = receiver.Radiance;
+    }
+    if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    StoreProductionGiHistory(launch, result, inoutQueries);
+    return radiance;
+}

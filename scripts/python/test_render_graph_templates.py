@@ -178,8 +178,10 @@ class StochasticPairwiseTemplateTests(unittest.TestCase):
                 buffers = [r for r in plan['resources'].values() if r['type'] == 'Buffer']
                 self.assertEqual(sorted(r['extent'][0] for r in buffers), [13 * 9 * 64, 13 * 9 * 80])
                 files = render_graph_templates.template_files('restir-di', (profile,), graph)
-                for source in ('pairwise_weights', 'pairwise_distribution', 'pairwise_cells', 'pairwise_spatial', 'pairwise_initial', 'pairwise_common', 'initial_reservoir'):
-                    self.assertIn('main_shaders/' + source + '.slang', files)
+                for source in ('pairwise_weights.luslh', 'pairwise_distribution.luslh', 'pairwise_cells.lusl',
+                               'pairwise_spatial.lusl', 'pairwise_initial.lusl', 'pairwise_common.luslh',
+                               'initial_reservoir.luslh'):
+                    self.assertIn('main_shaders/' + source, files)
                 manifest = json.loads(files['main.lushader.json'])
                 values = {s['id']: s for s in manifest['settings']}
                 self.assertEqual(values['RESTIR_PAIRWISE_SAMPLES']['value'], 3)
@@ -251,19 +253,19 @@ class RestirProductionTemplateTests(unittest.TestCase):
                 self.assertLessEqual(len(variants), ray.MAX_RAY_PROGRAMS)
                 files = render_graph_templates.template_files("restir-" + kind, ("metal",), graph)
                 # Graph allocation and shader addressing must agree on both banks and the explicit word layout.
-                history_source = files["main_shaders/production_reservoir.slang" if kind == "di" else "main_shaders/production.slang"]
+                history_source = files["main_shaders/production_reservoir.luslh" if kind == "di" else "main_shaders/production.lusl"]
                 banks = int(re.search(r"PRODUCTION_HISTORY_BANK_COUNT = (\d+);", history_source).group(1))
                 word_name = "RESERVOIR_WORD_COUNT" if kind == "di" else "RESERVOIR_RECORD_WORDS"
-                words = int(re.search(word_name + r" = (\d+);", files["main_shaders/reservoir.slang"]).group(1))
+                words = int(re.search(word_name + r" = (\d+);", files["main_shaders/reservoir.luslh"]).group(1))
                 self.assertEqual(history["bytes_per_pixel"], banks * words * ray.BUFFER_WORD_BYTES)
                 if kind == "di":
                     pools = int(re.search(r"PRODUCTION_POOL_COUNT = (\d+);", history_source).group(1))
                     samples = int(re.search(r"PRODUCTION_POOL_SAMPLES = (\d+);", history_source).group(1))
                     pool = next(resource for resource in buffers if resource.get("bytes_per_pixel", 0) == 0)
                     self.assertEqual(pool["extent"], [pools * samples * ray.BUFFER_WORD_BYTES, 1])
-                self.assertIn("main_shaders/production.slang", files)
-                self.assertIn("10.2312/hpg.20211281", files["main_shaders/production.slang"]
-                              + files.get("main_shaders/production_reservoir.slang", ""))
+                self.assertIn("main_shaders/production.lusl", files)
+                self.assertIn("10.2312/hpg.20211281", files["main_shaders/production.lusl"]
+                              + files.get("main_shaders/production_reservoir.luslh", ""))
 
     def test_callback_overflow_names_the_count_and_a_repair(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -302,7 +304,8 @@ class RestirProductionTemplateTests(unittest.TestCase):
             root.write_text(json.dumps(asset))
             library_path.write_text(json.dumps(library))
             manifest_path.write_text(json.dumps(manifest))
-            with self.assertRaises(ToolingError) as failure:
+            with patch.object(build.language, 'lower_sources', return_value=(None, {})), \
+                    self.assertRaises(ToolingError) as failure:
                 build.prepare_sources(manifest_path, Path(temporary))
             self.assertIn(f"{ray.MAX_RAY_PROGRAMS + 1} distinct ray callback sets", str(failure.exception))
             self.assertIn("move configurations into another graph package", str(failure.exception))
@@ -1217,8 +1220,8 @@ class RestirGiTemplateTests(unittest.TestCase):
         self.assertIs(values['IS_RESTIR_GI_TARGET_SCATTERED']['value'], False)
         self.assertIs(values['IS_RESTIR_GI_UNBIASED']['value'], True)
         self.assertEqual(values['RESTIR_GI_SPATIAL_NEIGHBORS']['value'], 3)
-        reservoir = shaders.joinpath('reservoir.slang').read_text()
-        capacity = int(re.search(r'static const uint SPATIAL_NEIGHBOR_CAPACITY = (\d+);', reservoir).group(1))
+        reservoir = shaders.joinpath('reservoir.luslh').read_text()
+        capacity = int(re.search(r'static const uint32 SPATIAL_NEIGHBOR_CAPACITY = (\d+);', reservoir).group(1))
         for identity in ('RESTIR_GI_SPATIAL_NEIGHBORS', 'RESTIR_GI_SPATIAL_SPARSE_NEIGHBORS'):
             self.assertEqual(values[identity]['maximum'], capacity)
         technique = next(technique for technique in manifest['techniques'] if technique['id'] == ray.TECHNIQUE)
@@ -1227,16 +1230,17 @@ class RestirGiTemplateTests(unittest.TestCase):
                              ray.SCENE_QUERY_LIMITS['MAX_VISIBILITY_QUERIES'])
         self.assertEqual(technique['scene_interface']['surface_queries'],
                          3 + values['RESTIR_GI_PATH_BOUNCES']['maximum'] + SPECULAR_CHAIN_EVENTS)
-        self.assertIn('0.906307787f', reservoir)
-        self.assertIn('SIMILARITY_DEPTH_FRACTION = 0.05f', reservoir)
-        for source in ('reservoir.slang', 'transport.slang'):
+        self.assertIn('0.906307787', reservoir)
+        self.assertIn('SIMILARITY_DEPTH_FRACTION = 0.05', reservoir)
+        for source in ('reservoir.luslh', 'transport.luslh'):
             text = shaders.joinpath(source).read_text()
             for name in ('Yaobin Ouyang', 'Shiqiu Liu', 'Markus Kettunen', 'Matt Pharr', 'Jacopo Pantaleoni',
                          '10.1111/cgf.14378'):
                 self.assertIn(name, text)
         # Every pass draws from its own addressed scope, never from the automatic stream that all passes share.
-        for kernel in ('initial', 'temporal', 'spatial', 'shade', 'transport', 'reservoir'):
-            source = shaders.joinpath(f'{kernel}.slang').read_text()
+        for kernel in ('initial.lusl', 'temporal.lusl', 'spatial.lusl', 'shade.lusl', 'transport.luslh',
+                       'reservoir.luslh'):
+            source = shaders.joinpath(kernel).read_text()
             self.assertNotIn('SampleUniformFloat01(queries', source)
             self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
@@ -1265,11 +1269,12 @@ class RestirGiTemplateTests(unittest.TestCase):
         with patch.object(render_graph_templates, '__file__', str(module)):
             files = render_graph_templates.template_files('restir-gi', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
-        self.assertIn('ComputeReconnectionJacobian', files['main_shaders/reservoir.slang'])
+        self.assertIn('ComputeReconnectionJacobian', files['main_shaders/reservoir.luslh'])
         # The hemisphere sampling frame is FoundationMath's, not a package copy.
-        self.assertIn('MakeOrthonormalBasis', files['main_shaders/reservoir.slang'])
+        self.assertIn('MakeOrthonormalBasis', files['main_shaders/reservoir.luslh'])
         self.assertNotIn('main_shaders/sampling_frame.slang', files)
-        self.assertIn('EstimateRadianceOut', files['main_shaders/transport.slang'])
+        self.assertNotIn('main_shaders/sampling_frame.luslh', files)
+        self.assertIn('EstimateRadianceOut', files['main_shaders/transport.luslh'])
         arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Indirect', '--template', 'restir-gi',
                                                '--output', 'offscreen', '--renderer-static', '--profiles', 'metal'])
         self.assertEqual(arguments.template, 'restir-gi')

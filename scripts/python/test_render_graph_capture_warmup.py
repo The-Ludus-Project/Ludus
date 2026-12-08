@@ -68,8 +68,12 @@ class CaptureWarmupTests(unittest.TestCase):
                     if setting['id'] == 'MH_BURN_IN':
                         setting['value'] = 7
                 if is_legacy:
+                    oracle_shaders = ROOT / 'modules/graphics/renderer/tests/fixtures/rao_blackwell_mh_slang_oracle/main_shaders'
+                    for shader in oracle_shaders.glob('*.slang'):
+                        (manifest.parent / 'main_shaders' / shader.name).write_bytes(shader.read_bytes())
                     for program in value['programs']:
                         if program.pop('capture_warmup_setting', None) is not None:
+                            program['source'] = 'main_shaders/chain.slang'
                             (manifest.parent / program['source']).write_bytes(LEGACY_CHAIN.read_bytes())
                 manifest.write_text(json.dumps(value))
                 helper = stage_helper(root / 'helper')

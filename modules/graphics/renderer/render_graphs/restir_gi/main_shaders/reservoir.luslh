@@ -1,0 +1,586 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "transport.luslh"
+
+// Samples, reservoirs and their resampling for the ReSTIR GI template.
+//
+// Thanks to Yaobin Ouyang, Shiqiu Liu, Markus Kettunen, Matt Pharr and Jacopo Pantaleoni, "ReSTIR GI: Path
+// Resampling for Real-Time Path Tracing", Computer Graphics Forum 40(8) (High-Performance Graphics 2021), pp. 17-29,
+// https://doi.org/10.1111/cgf.14378 . Adopted from the paper:
+// - the three image-sized buffers of section 4 (initial samples, temporal reservoirs, spatial reservoirs), each
+//   sample identified by its visible point and its sample point together with the sample point's radiance;
+// - weighted reservoir sampling and reservoir merging (their Algorithm 1, after Bitterli et al.);
+// - the target function of Equation 10 (outgoing radiance) or, as a Graph setting, Equation 9;
+// - the reconnection Jacobian of Equation 11 when a sample moves to another visible point;
+// - Algorithm 4's spatial reuse with the geometric similarity test (25 degrees, 5% depth) and its unbiased count Z,
+//   the M limits of section 5 (30 temporal, 500 spatial), its adaptive search radius (10% of the image, halved on a
+//   rejected neighbour down to 3 pixels) and its neighbour counts for sparse and well-sampled spatial reservoirs.
+// Departures, all documented in docs/development/render-graph-authoring.md#use-the-built-in-restir-gi-template:
+// - Algorithm 4 writes p'_q = p_q / |J|, while the text divides the source PDF by |J|. The merge here multiplies
+//   the resampling weight by |J_{q->r}| = dw_r / dw_q, which is what dividing the source PDF by it means.
+// - The target function is zero where the sample point lies below the receiver's hemisphere, so a receiver only
+//   selects samples that its own source distribution can generate.
+// - There are no motion vectors: temporal history is the same pixel's reservoir, accepted when its visible point
+//   passes the spatial similarity test and shifted to this frame's visible point with the Jacobian.
+// - Spatial reuse merges the pixel's previous spatial reservoir, its own temporal reservoir, then neighbours'
+//   temporal reservoirs. Reusing neighbours' spatial reservoirs (their Figure 10) would race with their writers.
+// - Static scenes only: World edits start a new scene generation, which empties every reservoir, so the periodic
+//   sample validation of section 4.3 is not needed and not implemented.
+//
+// Thanks to Benedikt Bitterli, Chris Wyman, Matt Pharr, Peter Shirley, Aaron Lefohn and Wojciech Jarosz,
+// "Spatiotemporal reservoir resampling for real-time ray tracing with dynamic direct lighting", ACM TOG 39(4), 2020,
+// https://doi.org/10.1145/3386569.3392481 , for the reservoir algorithms the paper builds on.
+
+// Two uint4 words per pixel in the `samples` Buffer (32 bytes per pixel), written by the initial pass and read by
+// the temporal pass of the same frame:
+//   word 0: sample triangle (SCENE_INVALID_INDEX without a sample), asuint(barycentric.xy), asuint(source PDF);
+//           a pixel whose initial pass failed stores SCENE_INVALID_INDEX, its failure reason, 0, SAMPLE_FAILED_WORD
+//   word 1: asuint(L_o.rgb), the frame's SampleIndex
+static const uint32 SAMPLE_RECORD_WORDS = 2;
+static const uint32 SAMPLE_FAILED_WORD = 0xffffffff;
+
+// Four uint4 words per pixel in the `temporal` and `spatial` Buffers (64 bytes per pixel):
+//   word 0: sample triangle, asuint(sample barycentric.xy), asuint(W)
+//   word 1: asuint(L_o.rgb), M
+//   word 2: visible-point triangle (SCENE_INVALID_INDEX for a camera miss), asuint(visible-point barycentric.xy),
+//           the SampleIndex of the frame that wrote it
+//   word 3: scene generation, packed extent (x | y << 16), layout version << 8 | failure, where failure is zero or one
+//           more than the LUDUS_SCENE_FAILURE_* reason of a pass that failed
+// Zeroed memory (a new or resized buffer) decodes as an empty reservoir of version 0, which no pass accepts.
+static const uint32 RESERVOIR_RECORD_WORDS = 4;
+static const uint32 RESERVOIR_LAYOUT_VERSION = 1;
+static const uint32 RESERVOIR_FAILURE_MASK = 0xff;
+static const uint32 MAXIMUM_EXTENT_PIXELS = 0xffff;
+
+// GraphBuffer slots, in the order each pass lists its Buffer inputs.
+static const bool FIRST_BUFFER = false;
+static const bool SECOND_BUFFER = true;
+
+/// The RESTIR_GI_SOURCE_DISTRIBUTION Graph setting's values (section 4.1's source distribution).
+enum class GiSourceDistribution : uint32
+{
+    UniformHemisphere = 0, ///< Uniform over the hemisphere around the interpolated normal.
+    CosineHemisphere = 1,  ///< Cosine-weighted over that hemisphere.
+};
+
+// Section 4.2: normals within 25 degrees and normalized depths within 0.05, following Bitterli et al.
+static const float32 SIMILARITY_NORMAL_COSINE = 0.906307787;
+static const float32 SIMILARITY_DEPTH_FRACTION = 0.05;
+// Section 5: the first search radius is 10% of the image resolution (here its larger dimension), halved after each
+// rejected neighbour down to 3 pixels.
+static const float32 SPATIAL_INITIAL_RADIUS_FRACTION = 0.1;
+static const float32 SPATIAL_MINIMUM_RADIUS_PIXELS = 3;
+// Spatial reuse traces up to one visibility ray per neighbour for its merge and one for its count Z, plus two for the
+// previous spatial reservoir: 2 * 7 + 2 = 16, the scene interface's visibility budget.
+static const uint32 SPATIAL_NEIGHBOR_CAPACITY = 7;
+
+// Candidates of one resampling, identified so that the count Z can skip the candidate that supplied the sample.
+static const uint32 CANDIDATE_NONE = 0xffffffff;
+static const uint32 CANDIDATE_INITIAL = 0;
+static const uint32 CANDIDATE_HISTORY = 1;
+static const uint32 CANDIDATE_OWN_TEMPORAL = 2;
+static const uint32 CANDIDATE_FIRST_NEIGHBOR = 3;
+
+// Initial pass random dimensions: the source direction, then one VERTEX_DIMENSION_COUNT range per path vertex.
+static const uint32 INITIAL_SOURCE_DIMENSION_FIRST = 0;
+static const uint32 INITIAL_PATH_DIMENSION_FIRST = INITIAL_SOURCE_DIMENSION_FIRST + 2;
+// Resampling passes: one reservoir coin per candidate, then the neighbour offsets (two per neighbour).
+static const uint32 RESAMPLING_COIN_DIMENSION_FIRST = 0;
+static const uint32 SPATIAL_OFFSET_DIMENSION_FIRST =
+    RESAMPLING_COIN_DIMENSION_FIRST + CANDIDATE_FIRST_NEIGHBOR + SPATIAL_NEIGHBOR_CAPACITY;
+// Shade pass: one direct-lighting vertex.
+static const uint32 SHADE_DIRECT_DIMENSION_FIRST = 0;
+
+/// A sample point and the radiance it scatters toward the visible point that generated it (the paper's SAMPLE, whose
+/// visible point is the reservoir's receiver). Positions and normals are rebuilt from the triangle.
+struct GiSample
+{
+    uint32 TriangleIndex; ///< SCENE_INVALID_INDEX without a sample.
+    float32x2 Barycentric;
+    float32x3 RadianceOut; ///< L_o(x_s, w_o) in linear RGB.
+};
+
+/// An initial sample with its source PDF in solid angle at the visible point.
+struct SampleRecord
+{
+    GiSample Sample;
+    float32 SourcePdf;
+    uint32 SampleIndex;
+    bool HasFailed;
+    uint32 FailureReason; ///< The initial pass's LUDUS_SCENE_FAILURE_* reason when HasFailed.
+};
+
+/// A reservoir of the paper's Algorithm 1 with its finalized weight W (Equation 7) and the visible point it belongs to.
+struct Reservoir
+{
+    GiSample Sample;
+    float32 Weight;
+    uint32 CandidateCount;
+    uint32 ReceiverTriangleIndex; ///< SCENE_INVALID_INDEX when the camera ray missed.
+    float32x2 ReceiverBarycentric;
+    uint32 SampleIndex;
+    uint32x2 SceneGeneration;
+    uint32x2 ExtentPixel;
+    uint32 LayoutVersion;
+    bool HasFailed;
+    uint32 FailureReason; ///< The writing pass's LUDUS_SCENE_FAILURE_* reason when HasFailed.
+};
+
+/// A visible point: where a pixel's camera ray hits, with the interpolated normal around which it samples directions.
+/// A traced receiver behind smooth glass is the first surface past it; Hit.IncomingRay is then the chain's last ray.
+struct Receiver
+{
+    SurfaceHit Hit;
+    float32x3 NormalWorld;
+    bool IsValid;
+    float32x3 Throughput; ///< Smooth-glass chain weight from the camera to Hit; zero for a stored receiver.
+    float32x3 Radiance;   ///< What the camera path reached before Hit: glass emission, or the environment of a miss.
+};
+
+/// The current visible point and what its target function needs.
+struct TargetContext
+{
+    Receiver Point;
+    ShadingPoint Shading;
+};
+
+uint32 GetBufferWords(in bool isSecond)
+{
+    if (isSecond == true)
+        return GraphBuffer1.GetDimensions();
+    return GraphBuffer0.GetDimensions();
+}
+
+/// True when GraphBuffer0 holds firstWords and GraphBuffer1 holds secondWords (zero: unused) per pixel of the launch.
+bool HasRecordCapacity(in RayLaunch launch, in uint32 firstWords, in uint32 secondWords)
+{
+    if (launch.ExtentPixel.x == 0 || launch.ExtentPixel.y == 0 || launch.ExtentPixel.x > MAXIMUM_EXTENT_PIXELS ||
+        launch.ExtentPixel.y > MAXIMUM_EXTENT_PIXELS)
+        return false;
+    bool hasFirst = launch.ExtentPixel.x <= GetBufferWords(FIRST_BUFFER) / firstWords / launch.ExtentPixel.y;
+    bool hasSecond =
+        secondWords == 0 || launch.ExtentPixel.x <= GetBufferWords(SECOND_BUFFER) / secondWords / launch.ExtentPixel.y;
+    return hasFirst == true && hasSecond == true;
+}
+
+uint32x4 LoadWord(in bool isSecond, in uint32 address)
+{
+    return isSecond == true ? GraphBuffer1[address] : GraphBuffer0[address];
+}
+
+void StoreWord(in bool isSecond, in uint32 address, in uint32x4 value)
+{
+    if (isSecond == true)
+        GraphBuffer1[address] = value;
+    else
+        GraphBuffer0[address] = value;
+}
+
+/// The `samples` Buffer is always the first Buffer input of the passes that use it.
+SampleRecord LoadSampleRecord(in uint32 pixel)
+{
+    uint32 address = pixel * SAMPLE_RECORD_WORDS;
+    uint32x4 sampleWord = GraphBuffer0[address];
+    uint32x4 radianceWord = GraphBuffer0[address + 1];
+    SampleRecord result = 0;
+    result.Sample.TriangleIndex = sampleWord.x;
+    result.Sample.Barycentric = asfloat(sampleWord.yz);
+    result.Sample.RadianceOut = asfloat(radianceWord.xyz);
+    result.HasFailed = sampleWord.x == SCENE_INVALID_INDEX && sampleWord.w == SAMPLE_FAILED_WORD;
+    result.FailureReason = result.HasFailed == true ? sampleWord.y : 0;
+    result.SourcePdf = result.HasFailed == true ? 0 : asfloat(sampleWord.w);
+    result.SampleIndex = radianceWord.w;
+    return result;
+}
+
+void StoreSampleRecord(in uint32 pixel, in SampleRecord record)
+{
+    uint32 address = pixel * SAMPLE_RECORD_WORDS;
+    bool hasSample = record.HasFailed == false && record.Sample.TriangleIndex != SCENE_INVALID_INDEX;
+    if (record.HasFailed == true)
+        GraphBuffer0[address] = uint32x4(SCENE_INVALID_INDEX, record.FailureReason, 0, SAMPLE_FAILED_WORD);
+    else
+        GraphBuffer0[address] = uint32x4(hasSample == true ? record.Sample.TriangleIndex : SCENE_INVALID_INDEX,
+                                      asuint(record.Sample.Barycentric),
+                                      hasSample == true ? asuint(record.SourcePdf) : 0);
+    GraphBuffer0[address + 1] = uint32x4(asuint(record.Sample.RadianceOut), record.SampleIndex);
+}
+
+/// An empty reservoir of this frame, scene and extent, without a visible point.
+Reservoir MakeEmptyReservoir(in SceneContext scene, in RayLaunch launch)
+{
+    Reservoir result = 0;
+    result.Sample.TriangleIndex = SCENE_INVALID_INDEX;
+    result.ReceiverTriangleIndex = SCENE_INVALID_INDEX;
+    result.SampleIndex = launch.SampleIndex;
+    result.SceneGeneration = scene.Generation;
+    result.ExtentPixel = launch.ExtentPixel;
+    result.LayoutVersion = RESERVOIR_LAYOUT_VERSION;
+    return result;
+}
+
+Reservoir LoadReservoir(in bool isSecond, in uint32 pixel)
+{
+    uint32 address = pixel * RESERVOIR_RECORD_WORDS;
+    uint32x4 sampleWord = LoadWord(isSecond, address);
+    uint32x4 radianceWord = LoadWord(isSecond, address + 1);
+    uint32x4 receiverWord = LoadWord(isSecond, address + 2);
+    uint32 identityWordIndex = 3;
+    uint32x4 identityWord = LoadWord(isSecond, address + identityWordIndex);
+    Reservoir result = 0;
+    result.Sample.TriangleIndex = sampleWord.x;
+    result.Sample.Barycentric = asfloat(sampleWord.yz);
+    result.Weight = asfloat(sampleWord.w);
+    result.Sample.RadianceOut = asfloat(radianceWord.xyz);
+    result.CandidateCount = radianceWord.w;
+    result.ReceiverTriangleIndex = receiverWord.x;
+    result.ReceiverBarycentric = asfloat(receiverWord.yz);
+    result.SampleIndex = receiverWord.w;
+    result.SceneGeneration = identityWord.xy;
+    result.ExtentPixel = uint32x2(identityWord.z & MAXIMUM_EXTENT_PIXELS, identityWord.z >> 16);
+    result.LayoutVersion = identityWord.w >> 8;
+    uint32 failure = identityWord.w & RESERVOIR_FAILURE_MASK;
+    result.HasFailed = failure != 0;
+    result.FailureReason = failure != 0 ? failure - 1 : 0;
+    return result;
+}
+
+void StoreReservoir(in bool isSecond, in uint32 pixel, in Reservoir reservoir)
+{
+    uint32 address = pixel * RESERVOIR_RECORD_WORDS;
+    StoreWord(isSecond,
+              address,
+              uint32x4(reservoir.Sample.TriangleIndex, asuint(reservoir.Sample.Barycentric), asuint(reservoir.Weight)));
+    StoreWord(isSecond, address + 1, uint32x4(asuint(reservoir.Sample.RadianceOut), reservoir.CandidateCount));
+    StoreWord(isSecond,
+              address + 2,
+              uint32x4(reservoir.ReceiverTriangleIndex, asuint(reservoir.ReceiverBarycentric), reservoir.SampleIndex));
+    uint32 identityWordIndex = 3;
+    uint32 failure = reservoir.HasFailed == true ? reservoir.FailureReason + 1 : 0;
+    StoreWord(isSecond,
+              address + identityWordIndex,
+              uint32x4(reservoir.SceneGeneration,
+                    (reservoir.ExtentPixel.x & MAXIMUM_EXTENT_PIXELS) | (reservoir.ExtentPixel.y << 16),
+                    (reservoir.LayoutVersion << 8) | (failure & RESERVOIR_FAILURE_MASK)));
+}
+
+/// A reservoir that this scene, extent and layout can read, with a finite weight and an M within maxCandidates.
+bool HasMatchingIdentity(in Reservoir source, in SceneContext scene, in RayLaunch launch, in uint32 maxCandidates)
+{
+    return source.LayoutVersion == RESERVOIR_LAYOUT_VERSION && source.HasFailed == false &&
+           all(source.SceneGeneration == scene.Generation) == true &&
+           all(source.ExtentPixel == launch.ExtentPixel) == true && source.CandidateCount <= maxCandidates &&
+           IsFiniteBits(source.Weight) == true && source.Weight >= 0 && IsFiniteBits(source.Sample.RadianceOut) == true &&
+           any(source.Sample.RadianceOut < float32x3(0.0)) == false;
+}
+
+/// A reservoir that this frame's earlier pass wrote for its pixel: same frame, not failed, readable.
+bool IsWrittenThisFrame(in Reservoir source, in SceneContext scene, in RayLaunch launch, in uint32 maxCandidates)
+{
+    return source.SampleIndex == launch.SampleIndex && HasMatchingIdentity(source, scene, launch, maxCandidates) == true;
+}
+
+Receiver MakeReceiver(in SurfaceHit hit)
+{
+    Receiver result = 0;
+    result.Hit = hit;
+    result.NormalWorld = NormalizeOrZero(hit.ShadingNormalWorld);
+    result.IsValid = hit.IsValid == true && any(result.NormalWorld != float32x3(0.0)) == true;
+    return result;
+}
+
+/// Rebuild a stored visible point without tracing a ray.
+Receiver LoadReceiver(in SceneContext scene, in uint32 triangleIndex, in float32x2 barycentric)
+{
+    if (triangleIndex == SCENE_INVALID_INDEX)
+    {
+        Receiver empty = 0;
+        return empty;
+    }
+    return MakeReceiver(GetSurfaceHit(scene, triangleIndex, barycentric));
+}
+
+bool AreSameReceiver(in Reservoir source, in Receiver current)
+{
+    return source.ReceiverTriangleIndex == current.Hit.TriangleIndex &&
+           all(source.ReceiverBarycentric == current.Hit.Barycentric) == true;
+}
+
+/// Camera-relative depth: the distance from the eye, or along the view direction for orthographic cameras.
+float32 ComputeViewDepth(in RayLaunch launch, in float32x3 positionWorld)
+{
+    float32x3 offsetWorld = positionWorld - launch.CameraPositionWorld;
+    return launch.IsOrthographic == true ? abs(dot(offsetWorld, launch.CameraRay.DirectionWorld)) : length(offsetWorld);
+}
+
+/// Section 4.2's geometric similarity test between this pixel's visible point and another one.
+bool AreReceiversSimilar(in RayLaunch launch, in Receiver current, in Receiver other)
+{
+    if (current.IsValid == false || other.IsValid == false)
+        return false;
+    float32 currentDepth = ComputeViewDepth(launch, current.Hit.PositionWorld);
+    float32 otherDepth = ComputeViewDepth(launch, other.Hit.PositionWorld);
+    return dot(current.NormalWorld, other.NormalWorld) >= SIMILARITY_NORMAL_COSINE &&
+           abs(otherDepth - currentDepth) <= SIMILARITY_DEPTH_FRACTION * currentDepth;
+}
+
+/// Section 4.1's source distribution at a visible point: the uniform or cosine-weighted hemisphere around its
+/// interpolated normal (RESTIR_GI_SOURCE_DISTRIBUTION). Returns the solid-angle PDF; zero rejects the sample.
+float32 SampleSourceDirection(in Receiver receiver, in float32x2 random, out float32x3 outDirectionWorld)
+{
+    float32x3 tangentWorld = float32x3(0.0);
+    float32x3 bitangentWorld = float32x3(0.0);
+    MakeOrthonormalBasis(receiver.NormalWorld, out tangentWorld, out bitangentWorld);
+    bool isCosineWeighted =
+        GiSourceDistribution(RESTIR_GI_SOURCE_DISTRIBUTION) == GiSourceDistribution::CosineHemisphere;
+    float32 cosTheta = isCosineWeighted == true ? sqrt(1 - random.x) : random.x;
+    float32 sinTheta = sqrt(max(1 - cosTheta * cosTheta, 0));
+    float32 phi = 2 * PI * random.y;
+    outDirectionWorld = NormalizeOrZero(tangentWorld * (sinTheta * cos(phi)) + bitangentWorld * (sinTheta * sin(phi)) +
+                                        receiver.NormalWorld * cosTheta);
+    if (cosTheta <= 0 || any(outDirectionWorld != float32x3(0.0)) == false)
+        return 0;
+    return isCosineWeighted == true ? cosTheta / PI : 1 / (2 * PI);
+}
+
+/// Whether the visible point's source distribution can propose the sample point: in its hemisphere and, for the
+/// unbiased variant, visible from it. This is the test of Algorithm 4 line 18, which decides the count Z.
+bool CanGenerateSample(in SceneContext scene,
+                       in Receiver receiver,
+                       in SurfaceHit samplePoint,
+                       in bool shouldTestVisibility,
+                       inout RayQueryContext inoutQueries)
+{
+    float32x3 offsetWorld = samplePoint.PositionWorld - receiver.Hit.PositionWorld;
+    float32 distanceWorld = length(offsetWorld);
+    if (receiver.IsValid == false || samplePoint.IsValid == false || distanceWorld <= 0 ||
+        dot(receiver.NormalWorld, offsetWorld) <= 0)
+        return false;
+    if (shouldTestVisibility == false)
+        return true;
+    IncidentLightSample connection = 0;
+    connection.TriangleIndex = samplePoint.TriangleIndex;
+    connection.Barycentric = samplePoint.Barycentric;
+    connection.PositionWorld = samplePoint.PositionWorld;
+    connection.DirectionWorld = offsetWorld / distanceWorld;
+    connection.DistanceWorld = distanceWorld;
+    connection.HasFiniteEndpoint = true;
+    connection.HasSample = true;
+    return TestVisibility(scene, inout inoutQueries, receiver.Hit, connection) == SceneQuery::Miss;
+}
+
+/// Equation 11, |J_{q->r}| = (|cos phi_2^r| / |cos phi_2^q|) * (|x_1^q - x_2^q|^2 / |x_1^r - x_2^q|^2): the ratio of
+/// the destination's solid angle to the source's for the same sample point. Zero for a degenerate connection.
+float32 ComputeReconnectionJacobian(in float32x3 sourceReceiverWorld, in float32x3 destinationReceiverWorld, in SurfaceHit samplePoint)
+{
+    float32x3 normalWorld = NormalizeOrZero(samplePoint.GeometricNormalWorld);
+    float32x3 sourceOffsetWorld = sourceReceiverWorld - samplePoint.PositionWorld;
+    float32x3 destinationOffsetWorld = destinationReceiverWorld - samplePoint.PositionWorld;
+    float32 sourceDistanceSquared = dot(sourceOffsetWorld, sourceOffsetWorld);
+    float32 destinationDistanceSquared = dot(destinationOffsetWorld, destinationOffsetWorld);
+    if (sourceDistanceSquared <= 0 || destinationDistanceSquared <= 0)
+        return 0;
+    float32 sourceCosine = abs(dot(normalWorld, sourceOffsetWorld)) * rsqrt(sourceDistanceSquared);
+    float32 destinationCosine = abs(dot(normalWorld, destinationOffsetWorld)) * rsqrt(destinationDistanceSquared);
+    if (sourceCosine <= 0)
+        return 0;
+    float32 jacobian = (destinationCosine / sourceCosine) * (sourceDistanceSquared / destinationDistanceSquared);
+    return IsFiniteBits(jacobian) == true ? jacobian : 0;
+}
+
+// Share the scattered target's BSDF evaluation without changing the original
+// unscattered target arithmetic in the Default and Production configurations.
+float32 EvaluateScatteredGiTarget(in TargetContext target, in GiSample sample, in float32x3 offsetWorld, in float32 distanceSquared)
+{
+    float32x3 directionWorld = offsetWorld * rsqrt(distanceSquared);
+    float32 cosSurface = dot(target.Shading.ShadingNormalWorld, directionWorld);
+    float32x3 bsdfValue = float32x3(0.0);
+    float32 bsdfDensity = 0.0;
+    EvaluateStandardBsdf(target.Shading.Material,
+                         target.Shading.ViewDirectionWorld,
+                         directionWorld,
+                         out bsdfValue,
+                         out bsdfDensity);
+    return cosSurface > 0 ? max(ComputeLuminance(sample.RadianceOut * bsdfValue * cosSurface), 0) : 0;
+}
+
+/// Target function p_q at this pixel's visible point (section 4.2): the luminance of L_o (Equation 10) or, with
+/// IS_RESTIR_GI_TARGET_SCATTERED, of L_o f cos (Equation 9). Zero below the visible point's hemisphere.
+float32 EvaluateTarget(in TargetContext target, in GiSample sample, in SurfaceHit samplePoint)
+{
+    if (sample.TriangleIndex == SCENE_INVALID_INDEX || samplePoint.IsValid == false)
+        return 0;
+    float32x3 offsetWorld = samplePoint.PositionWorld - target.Point.Hit.PositionWorld;
+    float32 distanceSquared = dot(offsetWorld, offsetWorld);
+    if (distanceSquared <= 0 || dot(target.Point.NormalWorld, offsetWorld) <= 0)
+        return 0;
+    if (IS_RESTIR_GI_TARGET_SCATTERED == false)
+        return max(ComputeLuminance(sample.RadianceOut), 0);
+    return EvaluateScatteredGiTarget(target, sample, offsetWorld, distanceSquared);
+}
+
+/// Algorithm 1's UPDATE with a candidate that represents candidateCount samples. Zero-weight candidates still count.
+void StreamCandidate(in GiSample sample,
+                     in float32 weight,
+                     in uint32 candidateCount,
+                     in uint32 candidate,
+                     in float32 randomValue,
+                     inout Reservoir inoutReservoir,
+                     inout float32 inoutWeightSum,
+                     inout uint32 inoutSelectedCandidate,
+                     inout RayQueryContext inoutQueries)
+{
+    inoutReservoir.CandidateCount += candidateCount;
+    if (IsFiniteBits(weight) == false || weight < 0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        return;
+    }
+    if (weight == 0)
+        return;
+    inoutWeightSum += weight;
+    if (IsFiniteBits(inoutWeightSum) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        return;
+    }
+    if (randomValue < weight / inoutWeightSum)
+    {
+        inoutReservoir.Sample = sample;
+        inoutSelectedCandidate = candidate;
+    }
+}
+
+/// Algorithm 1's MERGE of a reservoir from another visible point: its resampling weight p_q(z) |J| W M, zero when the
+/// shifted sample has no target here or, for the unbiased variant, is occluded from this visible point.
+float32 ComputeShiftedWeight(in SceneContext scene,
+                           in TargetContext target,
+                           in Receiver sourceReceiver,
+                           in Reservoir source,
+                           in bool isSameReceiver,
+                           inout RayQueryContext inoutQueries)
+{
+    if (source.Sample.TriangleIndex == SCENE_INVALID_INDEX || source.CandidateCount == 0 || source.Weight <= 0)
+        return 0;
+    SurfaceHit samplePoint = GetSurfaceHit(scene, source.Sample.TriangleIndex, source.Sample.Barycentric);
+    float32 targetValue = EvaluateTarget(target, source.Sample, samplePoint);
+    if (targetValue <= 0)
+        return 0;
+    float32 jacobian = isSameReceiver == true ? 1
+                                            : ComputeReconnectionJacobian(sourceReceiver.Hit.PositionWorld,
+                                                                          target.Point.Hit.PositionWorld,
+                                                                          samplePoint);
+    if (jacobian <= 0)
+        return 0;
+    // Algorithm 4 lines 12-13. A sample from this very visible point was visible when it was traced or merged.
+    if (isSameReceiver == false && IS_RESTIR_GI_UNBIASED == true &&
+        CanGenerateSample(scene, target.Point, samplePoint, true, inout inoutQueries) == false)
+        return 0;
+    return targetValue * jacobian * source.Weight * float32(source.CandidateCount);
+}
+
+/// Equation 7 with the count Z of Algorithm 4: W = w / (Z p_q(z)). Zero without a sample or a positive target.
+void FinalizeReservoir(in SceneContext scene,
+                       in TargetContext target,
+                       in float32 weightSum,
+                       in uint32 normalizationCount,
+                       in uint32 maxCandidates,
+                       inout Reservoir inoutReservoir,
+                       inout RayQueryContext inoutQueries)
+{
+    float32 targetValue = 0;
+    if (inoutReservoir.Sample.TriangleIndex != SCENE_INVALID_INDEX)
+    {
+        SurfaceHit samplePoint =
+            GetSurfaceHit(scene, inoutReservoir.Sample.TriangleIndex, inoutReservoir.Sample.Barycentric);
+        targetValue = EvaluateTarget(target, inoutReservoir.Sample, samplePoint);
+    }
+    if (normalizationCount == 0 || targetValue <= 0 || weightSum <= 0)
+    {
+        inoutReservoir.Sample.TriangleIndex = SCENE_INVALID_INDEX;
+        inoutReservoir.Weight = 0;
+    }
+    else
+    {
+        inoutReservoir.Weight = weightSum / (float32(normalizationCount) * targetValue);
+    }
+    // Section 5 limits M after normalization, so W keeps its finalized scale.
+    inoutReservoir.CandidateCount = min(inoutReservoir.CandidateCount, maxCandidates);
+    if (IsFiniteBits(inoutReservoir.Weight) == false || inoutReservoir.Weight < 0)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+}
+
+/// Trace this pixel's camera ray to its visible point, following smooth glass to the first surface past it
+/// (FollowSpecularChain, up to SCENE_SPECULAR_CHAIN_EVENTS more surface queries). Every pass draws the same chain from
+/// the default dimensions, which SampleGiRandom's pass scopes never reach. Returns false for a miss (no failure;
+/// outReceiver.Radiance holds what the camera path reached) or a failed query.
+bool TryTraceReceiver(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, out Receiver outReceiver)
+{
+    outReceiver = 0;
+    SurfaceHit hit = 0;
+    SceneQuery status = TraceClosest(scene, inout inoutQueries, launch.CameraRay, out hit);
+    if (status == SceneQuery::Miss)
+        outReceiver.Radiance = EvaluateEnvironment(scene, launch.CameraRay.DirectionWorld);
+    if (status != SceneQuery::Surface)
+        return false;
+    SpecularChain chain =
+        FollowSpecularChain(scene, launch, inout inoutQueries, hit, SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
+    outReceiver.Radiance = chain.Radiance;
+    if (chain.IsSurface == false)
+        return false;
+    float32x3 radiance = outReceiver.Radiance;
+    outReceiver = MakeReceiver(chain.Hit);
+    outReceiver.Throughput = chain.Throughput;
+    outReceiver.Radiance = radiance;
+    if (outReceiver.IsValid == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return false;
+    }
+    return true;
+}
+
+/// The receiver's material, which the scattered target function (Equation 9) evaluates.
+bool TryMakeTargetContext(in SceneContext scene,
+                          in Receiver receiver,
+                          inout RayQueryContext inoutQueries,
+                          out TargetContext outTarget)
+{
+    outTarget = 0;
+    outTarget.Point = receiver;
+    if (IS_RESTIR_GI_TARGET_SCATTERED == false)
+        return true;
+    return TryMakeShadingPoint(scene,
+                               receiver.Hit,
+                               -receiver.Hit.IncomingRay.DirectionWorld,
+                               inout inoutQueries,
+                               out outTarget.Shading);
+}
+
+/// Latch the failure that an earlier pass of this frame recorded for this pixel under that pass's own reason, or a
+/// stored-record failure when no earlier pass wrote this pixel's record for this frame.
+void FailFromStoredRecord(in RayLaunch launch,
+                          in uint32 sampleIndex,
+                          in bool hasFailed,
+                          in uint32 failureReason,
+                          inout RayQueryContext inoutQueries)
+{
+    FailSceneQuery(inout inoutQueries,
+                   sampleIndex == launch.SampleIndex && hasFailed == true ? failureReason
+                                                                          : SCENE_FAILURE_STORED_RECORD);
+}
+
+/// Write this pixel's reservoir, marking it failed when the pass latched a failure, so later passes report it.
+void FinishReservoir(in bool isSecond, in RayLaunch launch, in Reservoir reservoir, in RayQueryContext queries)
+{
+    reservoir.HasFailed = queries.HasFailed;
+    reservoir.FailureReason = queries.FailureReason;
+    if (reservoir.HasFailed == true)
+    {
+        reservoir.Sample.TriangleIndex = SCENE_INVALID_INDEX;
+        reservoir.Weight = 0;
+        reservoir.CandidateCount = 0;
+    }
+    StoreReservoir(isSecond, GetRayLaunchPixelIndex(launch), reservoir);
+}

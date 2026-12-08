@@ -68,7 +68,7 @@
     {
       "id": "Geometry",
       "stage": "vertex",
-      "source": "main_shaders/geometry.slang",
+      "source": "main_shaders/geometry.lusl",
       "function": "TransformGeometry",
       "input": "RendererStatic",
       "output": "RasterVarying",
@@ -77,7 +77,7 @@
     {
       "id": "Color",
       "stage": "fragment",
-      "source": "main_shaders/color.slang",
+      "source": "main_shaders/color.lusl",
       "function": "ShadeColor",
       "input": "RasterVarying",
       "output": "Color",
@@ -86,7 +86,7 @@
     {
       "id": "Depth",
       "stage": "fragment",
-      "source": "main_shaders/depth.slang",
+      "source": "main_shaders/depth.lusl",
       "function": "WriteDepth",
       "input": "RasterVarying",
       "output": "Depth",
@@ -95,7 +95,7 @@
     {
       "id": "UpdateGuideDirections",
       "stage": "compute",
-      "source": "main_shaders/guiding.slang",
+      "source": "main_shaders/guiding.lusl",
       "function": "UpdateGuideDirections",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -104,7 +104,7 @@
     {
       "id": "UpdateGuideLights",
       "stage": "compute",
-      "source": "main_shaders/guiding.slang",
+      "source": "main_shaders/guiding.lusl",
       "function": "UpdateGuideLights",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -113,7 +113,7 @@
     {
       "id": "ResetPhotonMap",
       "stage": "compute",
-      "source": "main_shaders/photons.slang",
+      "source": "main_shaders/photons.lusl",
       "function": "ResetPhotonMap",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -122,7 +122,7 @@
     {
       "id": "TracePhotons",
       "stage": "compute",
-      "source": "main_shaders/photons.slang",
+      "source": "main_shaders/photons.lusl",
       "function": "TracePhotons",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -131,7 +131,7 @@
     {
       "id": "GeneratePathSamples",
       "stage": "compute",
-      "source": "main_shaders/path.slang",
+      "source": "main_shaders/path.lusl",
       "function": "GeneratePathSamples",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -140,7 +140,7 @@
     {
       "id": "ResamplePathTemporal",
       "stage": "compute",
-      "source": "main_shaders/resample.slang",
+      "source": "main_shaders/resample.lusl",
       "function": "ResamplePathTemporal",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -149,7 +149,7 @@
     {
       "id": "ResamplePathSpatial",
       "stage": "compute",
-      "source": "main_shaders/resample.slang",
+      "source": "main_shaders/resample.lusl",
       "function": "ResamplePathSpatial",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -158,7 +158,7 @@
     {
       "id": "ResampleCaustics",
       "stage": "compute",
-      "source": "main_shaders/caustics.slang",
+      "source": "main_shaders/caustics.lusl",
       "function": "ResampleCaustics",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -167,7 +167,7 @@
     {
       "id": "RecordPathGuiding",
       "stage": "compute",
-      "source": "main_shaders/guiding_record.slang",
+      "source": "main_shaders/guiding_record.lusl",
       "function": "RecordPathGuiding",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -176,7 +176,7 @@
     {
       "id": "ShadeGuidedFg",
       "stage": "compute",
-      "source": "main_shaders/shade.slang",
+      "source": "main_shaders/shade.lusl",
       "function": "ShadeGuidedFg",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -235,7 +235,8 @@
       "scene_interface": {
         "version": 1,
         "surface_queries": 8,
-        "visibility_queries": 16
+        "visibility_queries": 16,
+        "kernel_linking": "PerProgram"
       }
     }
   ],

@@ -1,0 +1,17 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "graph_payload.luslh"
+#include "reservoir.luslh"
+
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasReservoirCapacity(launch) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    ScenePayload payload = 0;
+    payload.Launch = launch;
+    TraceAndShade(scene, inout inoutQueries, launch.CameraRay, inout payload);
+    return payload.Radiance;
+}

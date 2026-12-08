@@ -1,0 +1,81 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "tail.luslh"
+
+float32x3 GenerateConditionalSample(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasCapacity(launch, false) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    Reservoir result = MakeEmptyReservoir(scene, launch);
+    SurfaceHit primary = 0;
+    Prefix support = 0;
+    if (TraceClosest(scene, inout inoutQueries, launch.CameraRay, out primary) == SceneQuery::Surface)
+    {
+        // Smooth glass is followed to the first surface a prefix can scatter from; the shade pass draws the same
+        // chain from the same default dimensions.
+        SpecularChain chain =
+            FollowSpecularChain(scene, launch, inout inoutQueries, primary, SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
+        if (chain.IsSurface == true)
+            support = TracePrefix(scene, launch, chain.Hit, inout inoutQueries);
+    }
+    if (support.IsValid == true)
+    {
+        result.SupportTriangleIndex = support.Hit.TriangleIndex;
+        result.SupportBarycentric = support.Hit.Barycentric;
+        result.SupportViewWorld = support.ViewWorld;
+    }
+    // One canonical suffix samples a uniformly chosen term of the scattering series. Conditional
+    // on length zero, endpoint RIS reduces light-sampling noise. Other lengths trace one tail only,
+    // keeping the worst-case query budget independent of the endpoint candidate count.
+    uint32 suffixBounces = SamplePassIndex(launch, SUFFIX_DEPTH_DIMENSION, CRIS_SUFFIX_BOUNCES + 1, inout inoutQueries);
+    float32 massSum = 0;
+    if (suffixBounces == 0)
+    {
+        for (uint32 candidate = 0; candidate < CRIS_INITIAL_CANDIDATES; ++candidate)
+        {
+            ++result.CandidateCount;
+            uint32 dimension = SUFFIX_DIMENSION_FIRST + candidate * CANDIDATE_DIMENSIONS;
+            SurfaceHit endpoint = 0;
+            float32 inverseDensityArea = 0.0;
+            if (TrySampleMeshEndpoint(scene, launch, dimension, inout inoutQueries, out endpoint, out inverseDensityArea) == false)
+                continue;
+            Reservoir suffix = MakeEmptyReservoir(scene, launch);
+            suffix.TriangleIndex = endpoint.TriangleIndex;
+            suffix.Barycentric = endpoint.Barycentric;
+            float32 target = EvaluateTarget(scene, support, suffix, inout inoutQueries);
+            uint32 coinDimensionOffset = 4;
+            StreamCandidate(suffix,
+                            ComputeConditionalMass(target, inverseDensityArea, 1),
+                            0,
+                            SamplePassRandom(launch, dimension + coinDimensionOffset),
+                            inout result,
+                            inout massSum,
+                            inout inoutQueries);
+        }
+    }
+    else
+    {
+        float32 inverseDensityArea = 0.0;
+        Reservoir suffix = GenerateScatteringSuffix(scene, launch, suffixBounces, inout inoutQueries, out inverseDensityArea);
+        result.CandidateCount = 1;
+        if (IsFiniteBits(suffix.TailCoefficient) == false || any(suffix.TailCoefficient < float32x3(0.0)) == true)
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        if (suffix.TriangleIndex != SCENE_INVALID_INDEX)
+        {
+            float32 target = EvaluateTarget(scene, support, suffix, inout inoutQueries);
+            StreamCandidate(suffix, target * inverseDensityArea, 0, 0, inout result, inout massSum, inout inoutQueries);
+        }
+    }
+    FinalizeReservoir(scene, support, massSum, inout result, inout inoutQueries);
+    result.Weight *= float32(CRIS_SUFFIX_BOUNCES + 1); // Inverse discrete path-length PMF.
+    if (IsFiniteBits(result.Weight) == false || result.Weight < 0)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    // The internal endpoint RIS is ONE canonical mixture sample. Its confidence must not depend on
+    // the random length, or later M-weighted averages would preferentially weight shorter paths.
+    result.CandidateCount = 1;
+    StoreReservoir(launch, false, result, inoutQueries);
+    return float32x3(0);
+}

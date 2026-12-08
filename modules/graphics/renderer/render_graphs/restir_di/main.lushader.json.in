@@ -68,7 +68,7 @@
     {
       "id": "Geometry",
       "stage": "vertex",
-      "source": "main_shaders/geometry.slang",
+      "source": "main_shaders/geometry.lusl",
       "function": "TransformGeometry",
       "input": "RendererStatic",
       "output": "RasterVarying",
@@ -77,7 +77,7 @@
     {
       "id": "Color",
       "stage": "fragment",
-      "source": "main_shaders/color.slang",
+      "source": "main_shaders/color.lusl",
       "function": "ShadeColor",
       "input": "RasterVarying",
       "output": "Color",
@@ -86,7 +86,7 @@
     {
       "id": "Depth",
       "stage": "fragment",
-      "source": "main_shaders/depth.slang",
+      "source": "main_shaders/depth.lusl",
       "function": "WriteDepth",
       "input": "RasterVarying",
       "output": "Depth",
@@ -95,7 +95,7 @@
     {
       "id": "Miss",
       "stage": "miss",
-      "source": "main_shaders/miss.slang",
+      "source": "main_shaders/miss.lusl",
       "function": "ShadeMiss",
       "input": "Ray",
       "output": "ScenePayload",
@@ -104,7 +104,7 @@
     {
       "id": "Generate",
       "stage": "ray_generation",
-      "source": "main_shaders/generate.slang",
+      "source": "main_shaders/generate.lusl",
       "function": "GenerateRay",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -113,7 +113,7 @@
     {
       "id": "InitialClosest",
       "stage": "closest_hit",
-      "source": "main_shaders/initial.slang",
+      "source": "main_shaders/initial.lusl",
       "function": "ShadeClosest",
       "input": "SurfaceHit",
       "output": "ScenePayload",
@@ -122,7 +122,7 @@
     {
       "id": "TemporalClosest",
       "stage": "closest_hit",
-      "source": "main_shaders/temporal.slang",
+      "source": "main_shaders/temporal.lusl",
       "function": "ShadeClosest",
       "input": "SurfaceHit",
       "output": "ScenePayload",
@@ -131,7 +131,7 @@
     {
       "id": "SpatialClosest",
       "stage": "closest_hit",
-      "source": "main_shaders/spatial.slang",
+      "source": "main_shaders/spatial.lusl",
       "function": "ShadeClosest",
       "input": "SurfaceHit",
       "output": "ScenePayload",
@@ -140,7 +140,7 @@
     {
       "id": "ProductionPresample",
       "stage": "compute",
-      "source": "main_shaders/production_presample.slang",
+      "source": "main_shaders/production_presample.lusl",
       "function": "PresampleProductionLights",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -149,7 +149,7 @@
     {
       "id": "ProductionShade",
       "stage": "compute",
-      "source": "main_shaders/production.slang",
+      "source": "main_shaders/production.lusl",
       "function": "ShadeProductionDi",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -158,7 +158,7 @@
     {
       "id": "BuildPairwiseCells",
       "stage": "compute",
-      "source": "main_shaders/pairwise_cells.slang",
+      "source": "main_shaders/pairwise_cells.lusl",
       "function": "BuildPairwiseCells",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -167,7 +167,7 @@
     {
       "id": "PairwiseInitial",
       "stage": "compute",
-      "source": "main_shaders/pairwise_initial.slang",
+      "source": "main_shaders/pairwise_initial.lusl",
       "function": "InitializePairwiseReservoir",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -176,7 +176,7 @@
     {
       "id": "StochasticShade",
       "stage": "compute",
-      "source": "main_shaders/pairwise_spatial.slang",
+      "source": "main_shaders/pairwise_spatial.lusl",
       "function": "ShadeStochasticReservoir",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -237,9 +237,10 @@
       ],
       "scene_interface": {
         "version": 1,
-        "payload": "main_shaders/payload.slang",
+        "payload": "main_shaders/payload.lusl",
         "surface_queries": 9,
-        "visibility_queries": 2
+        "visibility_queries": 2,
+        "kernel_linking": "PerProgram"
       }
     }
   ],

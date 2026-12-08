@@ -1,0 +1,229 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "projection.luslh"
+#include "storage.luslh"
+
+// Slang's pinned SPIR-V 1.3 backend crashes on vector-element InterlockedExchange.
+// Compare/exchange implements the same atomic prepend without changing the target profile.
+uint32 ExchangeFgHead(in uint32 address, in bool isCaustic, in uint32 value)
+{
+    uint32 expected = FG_INVALID;
+    while (true)
+    {
+        uint32 observed = 0;
+        if (isCaustic == true)
+            InterlockedCompareExchange(GraphBuffer0[address].y, expected, value, out observed);
+        else
+            InterlockedCompareExchange(GraphBuffer0[address].x, expected, value, out observed);
+        if (observed == expected)
+            return observed;
+        expected = observed;
+    }
+}
+float32x3 ResetPhotonMap(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasCurrentFgPool(scene, launch, inout inoutQueries) == false)
+        return float32x3(0);
+    GraphBuffer0[FG_HEAD_OFFSET + GetFgPixel(launch)] = uint32x4(FG_INVALID, FG_INVALID, 0, 0);
+    return float32x3(0);
+}
+// Mesh photons are uniform in area and cosine-weighted in direction, including both
+// emission faces. Point/spot photons use a uniform sphere; the analytic light's range
+// window is applied segment-by-segment as in SampleIncidentLight at its first hit.
+bool TryEmitFgPhoton(in SceneContext scene,
+                                in uint32 lightIndex,
+                                in uint32x4 key,
+                                in float32x2 directionUv,
+                                in float32 fluxScale,
+                                inout RayQueryContext inoutQueries,
+                                out Ray outRay,
+                                out float32x3 outFlux)
+{
+    outRay = 0;
+    outFlux = float32x3(0);
+    LightInfo light = GetLightInfo(scene, lightIndex);
+    outRay.MaxDistanceWorld = FG_MAXIMUM_DISTANCE_WORLD;
+    if (light.Kind == SceneLightKind::Mesh)
+    {
+        float32x3 shape = SampleFgRandomTriple(key.xy, key.w, key.z, FG_SOURCE_FIRST_DIMENSION);
+        float32 area = GetEmitter(scene, light.EmitterIndex).z;
+        float32 target = shape.x * area;
+        TriangleData triangle = 0;
+        uint32 triangleCount = uint32(GetEmitter(scene, light.EmitterIndex).y);
+        for (uint32 i = 0; i < triangleCount; ++i)
+        {
+            triangle = GetEmitterTriangle(scene, light.EmitterIndex, i);
+            target -= triangle.AreaWorld;
+            if (target <= 0)
+                break;
+        }
+        if (triangle.IsValid == false || area <= 0)
+            return false;
+        float32 root = sqrt(shape.y);
+        SurfaceHit hit = GetSurfaceHit(scene, triangle.TriangleIndex, float32x2(root * (1 - shape.z), root * shape.z));
+        MaterialSample material = EvaluateMaterial(scene, hit);
+        float32x3 normalWorld = hit.GeometricNormalWorld;
+        float32 faceScale = 1;
+        if (material.IsEmissionTwoSided == true)
+        {
+            faceScale = 2;
+            if (SampleFgRandom(key.xy, key.w, key.z, FG_SOURCE_FIRST_DIMENSION + FG_VERTEX_DIMENSIONS) < 0.5)
+                normalWorld = -normalWorld;
+        }
+        // The engine's zero-specular-probability proposal is exactly a cosine hemisphere.
+        float32x3 directionWorld = SampleScatteringBsdf(normalWorld, normalWorld, 1, 0, float32x3(0, directionUv));
+        outRay = SpawnSurfaceRay(hit, directionWorld, FG_MAXIMUM_DISTANCE_WORLD);
+        outFlux = EvaluateEmission(scene, hit, directionWorld) * (area * PI * faceScale * fluxScale);
+    }
+    else if (light.Kind == SceneLightKind::Point || light.Kind == SceneLightKind::Spot)
+    {
+        float32 cosine = 1 - 2 * directionUv.x;
+        float32 radius = sqrt(max(0, 1 - cosine * cosine));
+        float32 angle = 2 * PI * directionUv.y;
+        outRay.OriginWorld = light.PositionWorld;
+        outRay.DirectionWorld = float32x3(radius * cos(angle), cosine, radius * sin(angle));
+        float32 cone = 1;
+        if (light.Kind == SceneLightKind::Spot)
+        {
+            cone = saturate((dot(outRay.DirectionWorld, light.DirectionWorld) - light.OuterCos) /
+                            (light.InnerCos - light.OuterCos));
+            cone *= cone;
+        }
+        outFlux = light.Intensity * (4 * PI * cone * fluxScale);
+    }
+    return any(outFlux > float32x3(0.0)) == true;
+}
+float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasCurrentFgPool(scene, launch, inout inoutQueries) == false)
+        return float32x3(0);
+    uint32 path = GetFgPixel(launch);
+    if (path >= GraphBuffer0[2].y)
+        return float32x3(0);
+    uint32 lightCount = GraphBuffer0[2].x;
+    uint32 begin = 0;
+    uint32 end = lightCount;
+    while (begin < end)
+    {
+        uint32 middle = begin + (end - begin) / 2;
+        if (GraphBuffer0[GetFgLightAddress(middle)].y <= path)
+            begin = middle + 1;
+        else
+            end = middle;
+    }
+    uint32 light = begin;
+    uint32 address = GetFgLightAddress(light);
+    uint32 lightPaths = GraphBuffer0[address].z;
+    uint32 localPath = path - (GraphBuffer0[address].y - lightPaths);
+    uint32x4 key = uint32x4(launch.Seed, launch.SampleIndex, path);
+    float32x2 directionUv = SampleFgRandomPair(key.xy, path, key.z, 0);
+    uint32 assigned = 0;
+    uint32 chosenCell = FG_INVALID;
+    uint32 counts[FG_DIRECTION_CELLS] = void;
+    for (uint32 cell = 0; cell < FG_DIRECTION_CELLS; ++cell)
+    {
+        counts[cell] = 0;
+        if (IS_FG_GUIDING_ENABLED == true)
+        {
+            float32 probability = asfloat(GraphBuffer0[address + 1 + cell].x);
+            counts[cell] = AssignFgDirectionQuota(probability, lightPaths, localPath, cell, inout assigned, inout chosenCell);
+        }
+    }
+    uint32 residual = lightPaths - assigned;
+    directionUv = SampleFgDirectionUv(chosenCell, directionUv);
+    uint32 cell = GetFgDirectionCell(directionUv);
+    float32 fluxScale = ComputeFgFluxScale(counts[cell], residual);
+    Ray ray = 0;
+    float32x3 flux = float32x3(0.0);
+    bool hasRay = TryEmitFgPhoton(scene, light, key, directionUv, fluxScale, inout inoutQueries, out ray, out flux);
+    bool isCaustic = false;
+    LightInfo source = GetLightInfo(scene, light);
+    for (uint32 depth = 0; depth < FG_MAXIMUM_PHOTON_DEPTH; ++depth)
+    {
+        uint32 index = path * FG_MAXIMUM_PHOTON_DEPTH + depth;
+        FgPhoton photon = 0;
+        photon.Triangle = FG_INVALID;
+        photon.NextGrid = FG_INVALID;
+        photon.NextCaustic = FG_INVALID;
+        if (hasRay == true && depth < FG_PHOTON_BOUNCES)
+        {
+            SurfaceHit hit = 0;
+            hasRay = TraceClosest(scene, inout inoutQueries, ray, out hit) == SceneQuery::Surface;
+            FgPoint point = 0;
+            if (hasRay == true)
+                hasRay = TryMakeFgPoint(scene, hit, -ray.DirectionWorld, inout inoutQueries, out point);
+            if (hasRay == true)
+            {
+                if (depth == 0 && source.Kind != SceneLightKind::Mesh)
+                {
+                    float32 ratio = hit.DistanceWorld / source.RangeWorld;
+                    float32 square = ratio * ratio;
+                    float32 window = max(0, 1 - square * square);
+                    flux *= window * window;
+                }
+                bool isDiffuse = IsFgDiffuse(point.Material);
+                if (isDiffuse == true)
+                {
+                    photon.Triangle = hit.TriangleIndex;
+                    photon.Barycentric = hit.Barycentric;
+                    photon.Flags = depth | (isCaustic == true ? FG_CAUSTIC_FLAG : 0);
+                    photon.Flux = flux;
+                    photon.IncomingWorld = -ray.DirectionWorld;
+                    photon.RandomKey = key;
+                    photon.DirectionUv = directionUv;
+                    photon.FluxScale = fluxScale;
+                    photon.Light = light;
+                    photon.Cell = cell;
+                    uint32 bucket = ComputeFgBucket(int32x3(floor(hit.PositionWorld / FG_GATHER_RADIUS_WORLD)),
+                                                  GetFgPixelCount(launch));
+                    photon.NextGrid = ExchangeFgHead(FG_HEAD_OFFSET + bucket, false, index);
+                    uint32 pixel = 0;
+                    float32 jacobian = 0.0;
+                    if (isCaustic == true && TryProjectFgPhoton(launch,
+                                                                hit.PositionWorld,
+                                                                point.Material.ShadingNormalWorld,
+                                                                out pixel,
+                                                                out jacobian) == true)
+                    {
+                        IncidentLightSample camera = 0;
+                        camera.DirectionWorld = normalize(launch.CameraPositionWorld - hit.PositionWorld);
+                        camera.PositionWorld = launch.CameraPositionWorld;
+                        camera.DistanceWorld = length(launch.CameraPositionWorld - hit.PositionWorld);
+                        camera.TriangleIndex = FG_INVALID;
+                        camera.HasFiniteEndpoint = true;
+                        camera.HasSample = true;
+                        if (TestVisibility(scene, inout inoutQueries, hit, camera) == SceneQuery::Miss)
+                        {
+                            photon.NextCaustic = ExchangeFgHead(FG_HEAD_OFFSET + pixel, true, index);
+                        }
+                    }
+                }
+                isCaustic = isDiffuse == false;
+                float32x3 directionWorld = float32x3(0.0);
+                float32x3 weight = float32x3(0.0);
+                hasRay = depth + 1 < FG_PHOTON_BOUNCES &&
+                         TrySampleFgBsdf(point,
+                                         SampleFgRandomTriple(key.xy,
+                                                              path,
+                                                              key.z,
+                                                              FG_SOURCE_FIRST_DIMENSION + FG_VERTEX_DIMENSIONS + 1 +
+                                                                  depth * FG_VERTEX_DIMENSIONS),
+                                         out directionWorld,
+                                         out weight) == true;
+                if (hasRay == true)
+                {
+                    flux *= weight;
+                    ray = SpawnSurfaceRay(hit, directionWorld, FG_MAXIMUM_DISTANCE_WORLD);
+                }
+            }
+        }
+        if (IsFiniteBits(flux) == false || any(flux < float32x3(0.0)) == true)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+            hasRay = false;
+        }
+        StoreFgPhoton(false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS, photon);
+    }
+    RecordFgPoolFailure(inoutQueries);
+    return float32x3(0);
+}

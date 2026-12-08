@@ -51,7 +51,11 @@ bool MergePayload(RenderGraphSnapshot& inoutSnapshot,
     {
         templatePayload = ReadTemplate(templatePayloadPath, templateRoot);
     }
-    const QString destination = inoutInstance.Directory + templatePayloadPath;
+    const QString destinationPayloadPath =
+        (previous.isEmpty() == false && previous.endsWith(QStringLiteral(".slang")) == true)
+            ? QStringLiteral("main_shaders/payload.slang")
+            : templatePayloadPath;
+    const QString destination = inoutInstance.Directory + destinationPayloadPath;
     QByteArray payload = previous.isEmpty() == true ? templatePayload : inoutSnapshot.Files.value(previous);
     QString text = QString::fromUtf8(payload);
     // The build owns full payload grammar and byte-budget validation. Only extend a flat

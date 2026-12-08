@@ -1,0 +1,81 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "reservoir.luslh"
+
+// Thanks to Hedstrom, Kettunen, Lin, Wyman and Li, "Stochastic Pairwise MIS for
+// Unbiased Large-Kernel Reuse in Real-Time", CGF 45(2), 2026, equations 10/14/16/18/19:
+// https://doi.org/10.1111/cgf.70391 . Scalar MIS and CDF sampling are engine shader
+// APIs. GI owns solid-angle targets, inverse-proposal visibility and reconnection.
+static const uint32 PAIRWISE_GI_OUTPUT_WORDS = RESERVOIR_RECORD_WORDS + 1;
+
+bool HasGiPairwiseCapacity(in RayLaunch launch)
+{
+    return HasRecordCapacity(launch, RESERVOIR_RECORD_WORDS, PAIRWISE_GI_OUTPUT_WORDS);
+}
+uint32 GetGiPairwiseCellOffset(in RayLaunch launch)
+{
+    return launch.ExtentPixel.x * launch.ExtentPixel.y * RESERVOIR_RECORD_WORDS;
+}
+uint32x4 LoadGiPairwiseCell(in RayLaunch launch, in uint32 pixel)
+{
+    return GraphBuffer1[GetGiPairwiseCellOffset(launch) + pixel];
+}
+void StoreGiPairwiseCell(in RayLaunch launch, in uint32 pixel, in uint32x4 value)
+{
+    GraphBuffer1[GetGiPairwiseCellOffset(launch) + pixel] = value;
+}
+// Native intersection barycentrics can lie a few FP32 ulps outside a triangle
+// edge. Reconstructed receivers/endpoints use the same bounded projection. Leave
+// larger/nonfinite errors unchanged so GetSurfaceHit rejects corrupted records.
+static const float32 PAIRWISE_BARYCENTRIC_ROUNDING_TOLERANCE = 1e-6;
+float32x2 ClampGiPairwiseBarycentric(in float32x2 barycentric)
+{
+    if (IsFiniteBits(barycentric.x) == false || IsFiniteBits(barycentric.y) == false ||
+        any(barycentric < float32x2(-PAIRWISE_BARYCENTRIC_ROUNDING_TOLERANCE)) == true ||
+        barycentric.x + barycentric.y > 1 + PAIRWISE_BARYCENTRIC_ROUNDING_TOLERANCE)
+        return barycentric;
+    float32x2 bounded = saturate(barycentric);
+    bounded.y = min(bounded.y, 1 - bounded.x);
+    return bounded;
+}
+Receiver LoadGiPairwiseReceiver(in SceneContext scene, in RayLaunch launch, in Reservoir source)
+{
+    Receiver receiver =
+        LoadReceiver(scene, source.ReceiverTriangleIndex, ClampGiPairwiseBarycentric(source.ReceiverBarycentric));
+    if (receiver.IsValid == true)
+        receiver.Hit.IncomingRay.DirectionWorld =
+            launch.IsOrthographic == true ? launch.CameraRay.DirectionWorld
+                                          : NormalizeOrZero(receiver.Hit.PositionWorld - launch.CameraPositionWorld);
+    return receiver;
+}
+// At a canonical sample, a neighbor's proxy is zero when its original hemisphere
+// and first-hit source distribution could not have proposed that point. Merely
+// testing the forward connection cannot establish this inverse support.
+float32 EvaluateGiPairwiseTarget(in TargetContext target, in GiSample sample, in SurfaceHit samplePoint)
+{
+    return EvaluateTarget(target, sample, samplePoint);
+}
+float32 ComputeGiPairwiseProxy(in SceneContext scene,
+                             in TargetContext source,
+                             in Receiver destination,
+                             in GiSample sample,
+                             in SurfaceHit samplePoint,
+                             inout RayQueryContext inoutQueries)
+{
+    float32 jacobian =
+        ComputeReconnectionJacobian(source.Point.Hit.PositionWorld, destination.Hit.PositionWorld, samplePoint);
+    if (jacobian <= 0 || CanGenerateSample(scene, source.Point, samplePoint, true, inout inoutQueries) == false)
+        return 0;
+    float32 proxy = 0;
+    if (TryComputePairwiseShiftedTarget(EvaluateGiPairwiseTarget(source, sample, samplePoint), jacobian, inout proxy) ==
+        false)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    return proxy;
+}
+
+// Keep repeated endpoint reconstruction below the shared shader artifact budget.
+SurfaceHit LoadGiPairwiseSamplePoint(in SceneContext scene, in GiSample sample)
+{
+    return GetSurfaceHit(scene, sample.TriangleIndex, ClampGiPairwiseBarycentric(sample.Barycentric));
+}

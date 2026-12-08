@@ -1,0 +1,89 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "caustic_evaluation.luslh"
+
+// Directly visible caustics use photon-to-camera splats, not a radius estimate.
+// Their reservoir is temporal only. Under the admitted static history, the camera
+// reprojection is identity and the confidence interpolation reduces to this pixel's
+// previous confidence, independently of how many photons reached its linked list.
+float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasFgCausticCapacity(launch) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    FgCausticReservoir result = 0;
+    result.Photon.Triangle = FG_INVALID;
+    result.Confidence = 1;
+    result.SampleIndex = launch.SampleIndex + 1;
+    result.Version = FG_VERSION;
+    result.Identity = uint32x4(scene.Generation, launch.ExtentPixel);
+    if (HasCurrentFgPool(scene, launch, inout inoutQueries) == true)
+    {
+        uint32 index = GraphBuffer0[FG_HEAD_OFFSET + GetFgPixel(launch)].y;
+        float32 weightSum = 0;
+        float32 selectedTarget = 0;
+        uint32 visits = 0;
+        while (index != FG_INVALID)
+        {
+            if (index >= FG_PHOTON_CAPACITY || visits >= FG_PHOTON_CAPACITY)
+            {
+                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+                break;
+            }
+            visits += 1;
+            uint32 photonIndex = index;
+            FgPhoton photon = LoadFgPhoton(false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
+            index = photon.NextCaustic;
+            float32 target = ComputeFgLuminance(EvaluateFgCaustic(scene, launch, photon, inout inoutQueries));
+            if (IsFiniteBits(target) == false || target < 0)
+            {
+                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+                break;
+            }
+            weightSum += target;
+            if (target > 0 && SampleRandomFloat01(launch.Seed,
+                                                  MakeRandomAddress(uint32x2(GetFgPixel(launch), photonIndex + 1),
+                                                                    launch.SampleIndex,
+                                                                    FG_RESAMPLE_FIRST_DIMENSION + 2)) *
+                                      weightSum <
+                                  target)
+            {
+                result.Photon = photon;
+                selectedTarget = target;
+            }
+        }
+        result.Weight = selectedTarget > 0 ? weightSum / selectedTarget : 0;
+        FgCausticReservoir history = LoadFgCaustic(launch, true);
+        if (IS_FG_TEMPORAL_ENABLED == true && launch.SampleIndex > 0 && history.Version == FG_VERSION &&
+            history.SampleIndex == launch.SampleIndex && all(history.Identity == result.Identity) == true &&
+            (history.Photon.Triangle == FG_INVALID || all(history.Photon.RandomKey.xy == launch.Seed) == true))
+        {
+            uint32 confidence = min(history.Confidence, FG_HISTORY_LIMIT);
+            float32 historyTarget = ComputeFgLuminance(EvaluateFgCaustic(scene, launch, history.Photon, inout inoutQueries));
+            float32 totalConfidence = float32(confidence + 1);
+            float32 currentWeight = selectedTarget * result.Weight / totalConfidence;
+            float32 historyWeight = historyTarget * history.Weight * float32(confidence) / totalConfidence;
+            float32 sum = currentWeight + historyWeight;
+            if (historyWeight > 0 && SampleFgRandom(launch, FG_RESAMPLE_FIRST_DIMENSION) * sum < historyWeight)
+            {
+                result.Photon = history.Photon;
+                selectedTarget = historyTarget;
+            }
+            result.Weight = selectedTarget > 0 ? sum / selectedTarget : 0;
+            result.Confidence = min(confidence + 1, FG_HISTORY_LIMIT);
+        }
+        RecordFgGuiding(result.Photon, EvaluateFgCaustic(scene, launch, result.Photon, inout inoutQueries) * result.Weight);
+    }
+    if (IsFiniteBits(result.Weight) == false || result.Weight < 0)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    if (inoutQueries.HasFailed == true)
+    {
+        result.Version = 0;
+        result.Weight = 0;
+        result.Confidence = inoutQueries.FailureReason;
+    }
+    StoreFgCaustic(launch, result);
+    return float32x3(0);
+}

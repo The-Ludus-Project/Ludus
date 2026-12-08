@@ -1,0 +1,68 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+
+// DI adapter: immutable CDF tail follows four history words per pixel.
+static const uint32 PAIRWISE_TILE_WIDTH = REUSE_CELL_WIDTH;
+bool HasPairwiseCellCapacity(in RayLaunch launch)
+{
+    uint32 words = GraphBuffer0.GetDimensions();
+    uint32 wordsPerPixel = RESERVOIR_WORD_COUNT + 1;
+    return launch.ExtentPixel.y > 0 && launch.ExtentPixel.x <= words / wordsPerPixel / launch.ExtentPixel.y;
+}
+
+// Cell records follow the packed 64-byte history region. Reuse only writes
+// that history region; the CDF tail stays immutable throughout the shade pass.
+uint32x4 LoadPairwiseCell(in RayLaunch launch, in uint32 pixel)
+{
+    uint32 offset = launch.ExtentPixel.x * launch.ExtentPixel.y * RESERVOIR_WORD_COUNT;
+    return GraphBuffer0[offset + pixel];
+}
+
+void StorePairwiseCell(in RayLaunch launch, in uint32 pixel, in uint32x4 record)
+{
+    uint32 offset = launch.ExtentPixel.x * launch.ExtentPixel.y * RESERVOIR_WORD_COUNT;
+    GraphBuffer0[offset + pixel] = record;
+}
+
+uint32 GetPairwiseCellOffset(in RayLaunch launch)
+{
+    return launch.ExtentPixel.x * launch.ExtentPixel.y * RESERVOIR_WORD_COUNT;
+}
+uint32x2 GetPairwiseTileExtent(in RayLaunch launch)
+{
+    return GetReuseCellExtent(launch);
+}
+uint32 GetPairwisePixel(in RayLaunch launch, in uint32 slot)
+{
+    return GetReuseCellPixel(launch, slot);
+}
+uint32 GetPairwiseCanonicalSlot(in RayLaunch launch)
+{
+    return GetReuseCanonicalSlot(launch);
+}
+float32 GetPairwiseMass(in RayLaunch launch, in uint32 slot)
+{
+    return ComputeBufferReuseCellMass(launch, GraphBuffer0, GetPairwiseCellOffset(launch), slot);
+}
+uint32 SamplePairwiseIndex(in RayLaunch launch, in uint32 dimension, in uint32 bound, inout RayQueryContext inoutQueries)
+{
+    return SampleReuseCellIndex(launch, GetGraphPassIndex(), dimension, bound, inout inoutQueries);
+}
+uint32 SamplePairwiseNeighbor(in RayLaunch launch,
+                            in uint32 dimension,
+                            in uint32 canonicalSlot,
+                            in float32 totalMass,
+                            out float32 outProbability,
+                            inout RayQueryContext inoutQueries)
+{
+    return SampleBufferReuseCellNeighbor(launch,
+                                         GraphBuffer0,
+                                         GetPairwiseCellOffset(launch),
+                                         GetGraphPassIndex(),
+                                         dimension,
+                                         canonicalSlot,
+                                         totalMass,
+                                         out outProbability,
+                                         inout inoutQueries);
+}

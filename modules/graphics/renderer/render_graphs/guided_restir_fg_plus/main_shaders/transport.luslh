@@ -1,0 +1,176 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "core.luslh"
+
+struct FgPoint
+{
+    SurfaceHit Hit;
+    MaterialSample Material;
+    float32x3 ViewDirectionWorld;
+    float32x3 Throughput;
+    uint32 Depth;
+    bool IsValid;
+};
+bool IsFgDiffuse(in MaterialSample material)
+{
+    return (material.Model != MaterialModel::Conductor && material.Metallic < 1) ||
+           sqrt(ComputeMaterialAlpha(material.Model, material.Roughness, material.AlphaU)) >= FG_SPECULAR_ROUGHNESS;
+}
+bool TryMakeFgPoint(in SceneContext scene,
+                               in SurfaceHit hit,
+                               in float32x3 viewDirectionWorld,
+                               inout RayQueryContext inoutQueries,
+                               out FgPoint outPoint)
+{
+    outPoint = 0;
+    outPoint.Hit = hit;
+    outPoint.Material = EvaluateMaterial(scene, hit);
+    outPoint.ViewDirectionWorld = viewDirectionWorld;
+    outPoint.Throughput = float32x3(1);
+    if (outPoint.Material.IsValid == false || IsCoatedModel(outPoint.Material.Model) == true)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_PRIMARY_MATERIAL);
+        return false;
+    }
+    outPoint.IsValid = true;
+    return true;
+}
+float32x3 EvaluateFgBsdf(in FgPoint point, in float32x3 incomingWorld)
+{
+    float32x3 value = float32x3(0.0);
+    float32 density = 0.0;
+    EvaluateStandardBsdf(point.Material, point.ViewDirectionWorld, incomingWorld, out value, out density);
+    return value;
+}
+bool TrySampleFgBsdf(in FgPoint point, in float32x3 samples, out float32x3 outDirectionWorld, out float32x3 outWeight)
+{
+    outDirectionWorld = SampleStandardBsdf(point.Material, point.ViewDirectionWorld, samples);
+    float32x3 value = float32x3(0.0);
+    float32 density = 0.0;
+    EvaluateStandardBsdf(point.Material, point.ViewDirectionWorld, outDirectionWorld, out value, out density);
+    float32 cosine = dot(point.Material.ShadingNormalWorld, outDirectionWorld);
+    outWeight = density > 0 && cosine > 0 ? value * (cosine / density) : float32x3(0);
+    return any(outWeight > float32x3(0.0)) == true && IsFiniteBits(outWeight) == true;
+}
+Ray MakeFgCameraRay(in RayLaunch launch)
+{
+    float32x2 positionUv = (float32x2(launch.PositionPixel) + 0.5) / float32x2(launch.ExtentPixel);
+    float32x4 nearH = launch.CameraClipToWorld * float32x4(positionUv.x * 2 - 1, 1 - positionUv.y * 2, 0, 1);
+    float32x4 farH = launch.CameraClipToWorld * float32x4(positionUv.x * 2 - 1, 1 - positionUv.y * 2, 1, 1);
+    float32x3 nearWorld = nearH.xyz / nearH.w;
+    float32x3 farWorld = farH.xyz / farH.w;
+    Ray ray = 0;
+    ray.OriginWorld = launch.IsOrthographic == true ? nearWorld : launch.CameraPositionWorld;
+    ray.DirectionWorld = normalize(farWorld - ray.OriginWorld);
+    ray.MaxDistanceWorld = FG_MAXIMUM_DISTANCE_WORLD;
+    return ray;
+}
+// Replay only the glossy camera prefix; diffuse reconnection happens in resample.slang.
+// Scene/camera edits reset the estimator, so previous-geometry photon replay is unnecessary here.
+// Inlined at each caller: out of line in the merged Metal kernel, this tracer corrupted its
+// callers' live state on an Apple M5 (garbage failure counters and accumulated sample counts).
+FgPoint TraceFgCamera(in SceneContext scene,
+                      in RayLaunch launch,
+                      in uint32x4 randomKey,
+                      inout RayQueryContext inoutQueries,
+                      out float32x3 outEmission)
+{
+    outEmission = float32x3(0);
+    float32x3 throughput = float32x3(1);
+    Ray ray = MakeFgCameraRay(launch);
+    FgPoint result = 0;
+    for (uint32 depth = 0; depth <= FG_CAMERA_BOUNCES; ++depth)
+    {
+        SurfaceHit hit = 0;
+        SceneQuery status = TraceClosest(scene, inout inoutQueries, ray, out hit);
+        if (status == SceneQuery::Miss)
+        {
+            outEmission += throughput * EvaluateEnvironment(scene, ray.DirectionWorld);
+            return result;
+        }
+        if (status != SceneQuery::Surface)
+            return result;
+        outEmission += throughput * EvaluateEmission(scene, hit, -ray.DirectionWorld);
+        FgPoint point = 0;
+        if (TryMakeFgPoint(scene, hit, -ray.DirectionWorld, inout inoutQueries, out point) == false)
+            return result;
+        if (IsFgDiffuse(point.Material) == true)
+        {
+            point.Depth = depth;
+            point.Throughput = throughput;
+            return point;
+        }
+        if (depth == FG_CAMERA_BOUNCES)
+            return result;
+        float32x3 directionWorld = float32x3(0.0);
+        float32x3 weight = float32x3(0.0);
+        if (TrySampleFgBsdf(point,
+                            SampleFgRandomTriple(randomKey.xy,
+                                                 randomKey.w,
+                                                 randomKey.z,
+                                                 FG_CAMERA_FIRST_DIMENSION + depth * FG_VERTEX_DIMENSIONS),
+                            out directionWorld,
+                            out weight) == false)
+            return result;
+        throughput *= weight;
+        ray = SpawnSurfaceRay(hit, directionWorld, FG_MAXIMUM_DISTANCE_WORLD);
+    }
+    return result;
+}
+
+float32x3 EstimateFgDirect(in SceneContext scene, in RayLaunch launch, in FgPoint point, inout RayQueryContext inoutQueries)
+{
+    float32x3 radiance = float32x3(0);
+    uint32 count = GetLightCount(scene);
+    if (count > 0)
+    {
+        SelectedLight selected = 0;
+        selected.LightIndex = min(uint32(SampleFgRandom(launch, FG_DIRECT_FIRST_DIMENSION) * float32(count)), count - 1);
+        selected.SelectionPmf = EvaluateLightSelectionPmf(scene, selected.LightIndex);
+        selected.HasSample = true;
+        RandomAddress address =
+            MakeFgRandomAddress(GetFgPixel(launch), launch.SampleIndex, FG_DIRECT_FIRST_DIMENSION + 1);
+        IncidentLightSample light =
+            SampleIncidentLight(scene, selected.LightIndex, point.Hit, launch.Seed, address, inout inoutQueries);
+        float32x3 value = float32x3(0.0);
+        float32 density = 0.0;
+        EvaluateStandardBsdf(point.Material, point.ViewDirectionWorld, light.DirectionWorld, out value, out density);
+        float32 lightDensity = selected.SelectionPmf * light.ConditionalProbability;
+        float32 cosine = dot(point.Material.ShadingNormalWorld, light.DirectionWorld);
+        if (light.HasSample == true && lightDensity > 0 && cosine > 0 && any(value > float32x3(0.0)) == true &&
+            TestVisibility(scene, inout inoutQueries, point.Hit, light) == SceneQuery::Miss)
+        {
+            float32 weight =
+                light.Measure == IncidentLightMeasure::Discrete ? 1 : ComputeFgPowerWeight(lightDensity, density);
+            radiance += value * light.IncidentCoefficient * (cosine * weight / lightDensity);
+        }
+    }
+    float32x3 directionWorld = float32x3(0.0);
+    float32x3 bsdfWeight = float32x3(0.0);
+    if (TrySampleFgBsdf(point,
+                        SampleFgRandomTriple(launch.Seed,
+                                             GetFgPixel(launch),
+                                             launch.SampleIndex,
+                                             FG_DIRECT_FIRST_DIMENSION + FG_VERTEX_DIMENSIONS + 1),
+                        out directionWorld,
+                        out bsdfWeight) == true)
+    {
+        SurfaceHit hit = 0;
+        SceneQuery status =
+            TraceClosest(scene, inout inoutQueries, SpawnSurfaceRay(point.Hit, directionWorld, FG_MAXIMUM_DISTANCE_WORLD), out hit);
+        RayLightEvaluation light = EvaluateLightAlongRay(scene,
+                                                         point.Hit.PositionWorld,
+                                                         directionWorld,
+                                                         status,
+                                                         hit,
+                                                         LightSelectionPolicy::Uniform);
+        float32x3 emission = light.Radiance;
+        float32 lightDensity = light.SelectionPmf * light.ConditionalPdfSolidAngle;
+        float32x3 value = float32x3(0.0);
+        float32 density = 0.0;
+        EvaluateStandardBsdf(point.Material, point.ViewDirectionWorld, directionWorld, out value, out density);
+        radiance += bsdfWeight * emission * ComputeFgPowerWeight(density, lightDensity);
+    }
+    return point.Throughput * radiance;
+}

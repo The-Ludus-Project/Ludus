@@ -1,0 +1,58 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "caustic_evaluation.luslh"
+
+enum class FgRadianceComponent : uint32
+{
+    Combined = 0,
+    Direct = 1,
+    FinalGather = 2,
+    VisibleCaustics = 3,
+    GlossyCameraCaustics = 4,
+};
+
+// Raw linear radiance: current emission/direct lighting, the resampled final gather
+// and the separately resampled backprojected caustics. Accumulate and ToneMap are
+// ordinary editable graph nodes; no denoiser is used to establish correctness.
+float32x3 ShadeGuidedFg(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasFgCausticCapacity(launch) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    FgPathReservoir reservoir = LoadFgPath(false, GetFgPixel(launch));
+    if (IsCurrentFgPath(reservoir, scene, launch, inout inoutQueries) == false)
+        return float32x3(0);
+    FgCausticReservoir caustic = LoadFgCaustic(launch, false);
+    if (caustic.Version != FG_VERSION)
+    {
+        FailSceneQuery(inout inoutQueries, caustic.Confidence);
+        return float32x3(0);
+    }
+    float32x3 emission = float32x3(0.0);
+    uint32x4 key = uint32x4(launch.Seed, launch.SampleIndex, GetFgPixel(launch));
+    FgPoint receiver = TraceFgCamera(scene, launch, key, inout inoutQueries, out emission);
+    float32x3 direct = emission;
+    if (receiver.IsValid == true)
+        direct += EstimateFgDirect(scene, launch, receiver, inout inoutQueries);
+    FgPoint reservoirReceiver = LoadFgReceiver(scene, reservoir, inout inoutQueries);
+    float32x3 indirect = EvaluateFgPath(scene, reservoir, reservoirReceiver, false, inout inoutQueries) * reservoir.Weight;
+    float32x3 causticRadiance = EvaluateFgCaustic(scene, launch, caustic.Photon, inout inoutQueries) * caustic.Weight;
+    float32x3 radiance = direct + indirect + causticRadiance;
+    if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    switch (FgRadianceComponent(FG_RADIANCE_COMPONENT))
+    {
+        case FgRadianceComponent::Direct:
+            return direct;
+        case FgRadianceComponent::FinalGather:
+            return indirect;
+        case FgRadianceComponent::VisibleCaustics:
+            return causticRadiance;
+        case FgRadianceComponent::GlossyCameraCaustics:
+            return (reservoir.Flags & FG_RADIANCE_FLAG) != 0 ? indirect : float32x3(0);
+        default:
+            return radiance;
+    }
+}

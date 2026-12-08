@@ -1,0 +1,30 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "initial_reservoir.luslh"
+
+float32x3 InitializePairwiseReservoir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasReservoirCapacity(launch) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    SurfaceHit hit = 0;
+    SceneQuery status = TraceClosest(scene, inout inoutQueries, launch.CameraRay, out hit);
+    if (status == SceneQuery::Surface)
+    {
+        SpecularChain chain = FollowReceiverGlass(scene, launch, inout inoutQueries, hit);
+        hit = chain.Hit;
+        status = chain.IsSurface == true     ? SceneQuery::Surface
+                 : inoutQueries.HasFailed == true ? SceneQuery::Failure
+                                             : SceneQuery::Miss;
+    }
+    if (status == SceneQuery::Surface)
+        GenerateInitialReservoir(scene, hit, launch, inout inoutQueries);
+    else if (status == SceneQuery::Miss)
+    {
+        Reservoir empty = 0;
+        StoreReservoir(inoutQueries.RandomPixel, false, empty);
+    }
+    return float32x3(0);
+}

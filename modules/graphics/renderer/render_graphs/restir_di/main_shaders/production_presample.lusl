@@ -1,0 +1,54 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "production_reservoir.luslh"
+
+// Section 5.2: generate 128 independent pools of 1024 light points, once per frame. Uniform emitter/triangle
+// proposals replace the paper's power proposal; every record retains its complete area PDF. Pixels in an 8x8 tile
+// later draw uniformly from one shared pool. No receiver-dependent emitter scan occurs in the pixel loop.
+float32x3 PresampleProductionLights(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    uint32 words = GraphBuffer0.GetDimensions();
+    if (words < PRODUCTION_POOL_RECORD_COUNT)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    uint32 pixelCount = launch.ExtentPixel.x * launch.ExtentPixel.y;
+    uint32 emitterCount = GetEmitterCount(scene);
+    uint32 pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
+    for (uint32 record = pixel; record < PRODUCTION_POOL_RECORD_COUNT; record += pixelCount)
+    {
+        uint32x4 encoded = uint32x4(SCENE_INVALID_INDEX, 0, 0, 0);
+        if (emitterCount > 0)
+        {
+            RandomAddress address = MakeRandomAddress(uint32x2(record, GetGraphPassIndex()), launch.SampleIndex, 0);
+            uint32 emitter = SampleProductionIndex(launch, address, emitterCount, inout inoutQueries);
+            uint32 triangleCount = uint32(GetEmitter(scene, emitter).y);
+            if (triangleCount == 0)
+            {
+                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_LIGHT_SAMPLE);
+            }
+            else
+            {
+                address.Dimension = 1;
+                uint32 triangleOffset = SampleProductionIndex(launch, address, triangleCount, inout inoutQueries);
+                TriangleData triangle = GetEmitterTriangle(scene, emitter, triangleOffset);
+                address.Dimension = 2;
+                float32 root = sqrt(SampleRandomFloat01(launch.Seed, address));
+                uint32 barycentricSecondDimension = 3;
+                address.Dimension = barycentricSecondDimension;
+                float32 v = SampleRandomFloat01(launch.Seed, address);
+                const float32x2 barycentric = float32x2(root * (1 - v), root * v);
+                float32 inversePdfArea = float32(emitterCount) * float32(triangleCount) * triangle.AreaWorld;
+                if (triangle.IsValid == false || IsFiniteBits(inversePdfArea) == false || inversePdfArea <= 0)
+                    FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                else
+                    encoded = uint32x4(triangle.TriangleIndex, asuint(barycentric), asuint(inversePdfArea));
+            }
+        }
+        if (inoutQueries.HasFailed == true)
+            encoded = uint32x4(SCENE_INVALID_INDEX, 0, 0, asuint(-1.0));
+        GraphBuffer0[record] = encoded;
+    }
+    return float32x3(0);
+}

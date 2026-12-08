@@ -1,0 +1,18 @@
+#pragma once
+// Only the test's copied guide pass includes this histogram. Path assignment and
+// flux evaluation still run in the template's TracePhotons callback.
+float32 GetFgFrozenTestProbability(in uint32 cell)
+{
+    uint32 lowScoreCell = 14;
+    float32 firstCellWeight = 25;
+    float32 secondCellWeight = 13;
+    float32 weightSum = 64;
+    float32 weight = 2;
+    if (cell == 0)
+        weight = firstCellWeight;
+    if (cell == 1)
+        weight = secondCellWeight;
+    if (cell == lowScoreCell)
+        weight = 0;
+    return weight / weightSum;
+}

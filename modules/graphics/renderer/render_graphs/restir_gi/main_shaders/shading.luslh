@@ -1,0 +1,33 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "reservoir.luslh"
+
+// The common linear indirect-light integrand at a visible point. Visibility, the reconnection Jacobian and
+// normalization belong to resampling; both the original and decoupled shade paths use this same f(z).
+float32x3 EvaluateGiIndirectContribution(in SceneContext scene,
+                                      in ShadingPoint shadingPoint,
+                                      in GiSample sample,
+                                      inout RayQueryContext inoutQueries)
+{
+    if (sample.TriangleIndex == SCENE_INVALID_INDEX)
+        return float32x3(0);
+    SurfaceHit samplePoint = GetSurfaceHit(scene, sample.TriangleIndex, sample.Barycentric);
+    const float32x3 offsetWorld = samplePoint.PositionWorld - shadingPoint.Hit.PositionWorld;
+    float32 distanceSquared = dot(offsetWorld, offsetWorld);
+    if (samplePoint.IsValid == false || distanceSquared <= 0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return float32x3(0);
+    }
+    const float32x3 directionWorld = offsetWorld * rsqrt(distanceSquared);
+    float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, directionWorld);
+    float32x3 bsdfValue = float32x3(0.0);
+    float32 bsdfDensity = 0.0;
+    EvaluateStandardBsdf(shadingPoint.Material,
+                         shadingPoint.ViewDirectionWorld,
+                         directionWorld,
+                         out bsdfValue,
+                         out bsdfDensity);
+    return cosSurface > 0 ? bsdfValue * sample.RadianceOut * cosSurface : float32x3(0);
+}

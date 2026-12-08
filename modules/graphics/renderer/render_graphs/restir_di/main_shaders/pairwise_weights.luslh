@@ -1,0 +1,36 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+
+// Compatibility names for project-owned DI shaders. The engine-owned CPU/shader
+// implementation and contracts live in FoundationMath's stochastic_pairwise_mis.
+float32 EvaluatePairwiseNeighborMis(in float32 neighborConfidence,
+                                  in float32 confidenceSum,
+                                  in float32 canonicalConfidence,
+                                  in float32 sourceTarget,
+                                  in float32 destinationTarget)
+{
+    float32 weight = 0;
+    TryComputePairwiseNeighborMis(neighborConfidence,
+                                  confidenceSum,
+                                  canonicalConfidence,
+                                  sourceTarget,
+                                  destinationTarget,
+                                  inout weight);
+    return weight;
+}
+float32 EvaluatePairwiseCanonicalBeta(in float32 neighborConfidence,
+                                    in float32 confidenceSum,
+                                    in float32 canonicalConfidence,
+                                    in float32 neighborTarget,
+                                    in float32 canonicalTarget)
+{
+    float32 weight = 0;
+    TryComputePairwiseCanonicalTerm(neighborConfidence,
+                                    confidenceSum,
+                                    canonicalConfidence,
+                                    neighborTarget,
+                                    canonicalTarget,
+                                    inout weight);
+    return weight;
+}
