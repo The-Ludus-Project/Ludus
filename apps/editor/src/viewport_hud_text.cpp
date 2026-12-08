@@ -98,7 +98,30 @@ QString GetStatisticsOverlayHint()
 
 qreal GetViewportHudColumnGap()
 {
-    return design::SPACING_MEDIUM;
+    return design::SPACING_LARGE;
+}
+
+QRectF GetViewportHudBarArea(const QRectF& area,
+                             const QString& text,
+                             const QFont& font,
+                             qsizetype firstLine,
+                             qsizetype lineCount)
+{
+    const QFontMetricsF metrics(font);
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    qreal valueWidth = 0;
+    for (qsizetype line = std::max<qsizetype>(firstLine, 0);
+         line < std::min<qsizetype>(firstLine + lineCount, lines.size());
+         ++line)
+    {
+        const HudRow row = SplitRow(lines[line]);
+        if (row.Label.isEmpty() == false)
+        {
+            valueWidth = std::max(valueWidth, metrics.horizontalAdvance(row.Value));
+        }
+    }
+    const qreal width = std::max<qreal>(0, area.width() - valueWidth - GetViewportHudColumnGap());
+    return {area.left(), area.top(), width, area.height()};
 }
 
 QSizeF MeasureViewportHudGrid(const QString& text, const QFont& font)
