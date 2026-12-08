@@ -487,6 +487,97 @@ else:
     resultOrNull->close();
 }
 
+TEST_CASE("A repair that fails on the project's pin check offers the move and repairs again", "[editor][setup][engine]")
+{
+    QTemporaryDir dir;
+    QFile fixture(QStringLiteral(LUDUS_EDITOR_SOURCE_DIR) + QStringLiteral("/tests/fixtures/valid_v2_cmake.json"));
+    REQUIRE(fixture.open(QIODevice::ReadOnly));
+    const QString descriptor = dir.filePath(QStringLiteral("ludus.project.json"));
+    WriteFile(descriptor, fixture.readAll());
+    WriteFile(dir.filePath(QStringLiteral("CMakeLists.txt")),
+              QByteArrayLiteral("cmake_minimum_required(VERSION 3.29)\n"));
+    // The first Automatic repair fails to configure because the project checks the CI pin; the
+    // adapter offers the move. After the pin moves, the repair that follows succeeds.
+    const QString adapter = dir.filePath(QStringLiteral("pin_check_adapter.py"));
+    WriteFile(adapter, QByteArrayLiteral(R"py(import json, sys
+from pathlib import Path
+def send(kind, **fields):
+    fields.update(protocol=1, type=kind)
+    if kind != 'ready': fields['job'] = request['job']
+    print(json.dumps(fields), flush=True)
+send('ready')
+request = json.loads(sys.stdin.readline())
+root = Path(request['project']).parent
+if request['operation'] == 'project_setup':
+    repairs = root / 'repairs.txt'
+    count = int(repairs.read_text()) + 1 if repairs.exists() else 1
+    repairs.write_text(str(count))
+    if (root / 'pin_moved.txt').exists():
+        send('result', outcome='success', stage='configuring', code='Ok', message='Project setup verified',
+             cleanup_confirmed=True, exit_code=None, signal=None)
+    else:
+        send('ci_pin_offer', tools_ref='c' * 40, previous='a' * 40, refresh=False, verification_failed=True,
+             files=['config/ludus-tools-revision.txt', 'CMakeLists.txt'],
+             message='CI builds Ludus aaaaaaaa. Moving it to cccccccc changes:\n- config/ludus-tools-revision.txt'
+                     '\n- CMakeLists.txt (its engine revision check names aaaaaaaa)')
+        send('result', outcome='failed', stage='configuring', code='ConfigureFailed',
+             message='configuring failed: the project checks its engine against the CI pin aaaaaaaa',
+             cleanup_confirmed=True, exit_code=1, signal=None)
+elif request['operation'] == 'project_ci_pin':
+    (root / 'pin_moved.txt').write_text(json.dumps(request))
+    send('setup_details', text='Moved the CI pin to Ludus cccccccc.')
+    send('result', outcome='success', stage='configuring', code='Ok', message='Moved the CI pin to Ludus cccccccc',
+         cleanup_confirmed=True, exit_code=None, signal=None)
+else:
+    send('result', outcome='success', stage='configuring', code='Ok', message='Setup checked',
+         cleanup_confirmed=True, exit_code=None, signal=None)
+)py"));
+    ToolingPaths tooling;
+    tooling.PythonPath = QString::fromUtf8(LUDUS_TEST_PYTHON);
+    tooling.AdapterPath = adapter;
+    tooling.ToolingRoot = dir.path();
+    EditorController controller(tooling);
+    MainWindow window(&controller);
+    controller.OpenProject(descriptor);
+    QTRY_VERIFY_WITH_TIMEOUT(controller.Caps().CanProjectSetup, SETUP_CHECK_TIMEOUT_MILLISECONDS);
+
+    controller.SetupProject(QString(), QString(), false, false);
+    QMessageBox* dialogOrNull = nullptr;
+    const bool hasOffer = QTest::qWaitFor(
+        [&]() {
+            dialogOrNull = window.findChild<QMessageBox*>(QStringLiteral("ciPinDialog"));
+            return dialogOrNull != nullptr && dialogOrNull->isVisible();
+        },
+        SETUP_CHECK_TIMEOUT_MILLISECONDS);
+    INFO(controller.State().Result.Message.toStdString());
+    REQUIRE(hasOffer == true);
+    CHECK(controller.State().Result.Code == ResultCode::ConfigureFailed);
+    CHECK(dialogOrNull->text().contains(QStringLiteral("- CMakeLists.txt (its engine revision check names")));
+    CHECK(dialogOrNull->informativeText().contains(QStringLiteral("checks its engine against the CI pin (aaaaaaaa)")));
+    CHECK(dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel));
+    QPushButton* move = dialogOrNull->findChild<QPushButton*>(QStringLiteral("ciPinMoveButton"));
+    REQUIRE(move != nullptr);
+    CHECK(move->text() == QStringLiteral("Move CI pin and repair"));
+    move->click();
+
+    // The confirmed move runs, then Automatic repair runs again and verifies the project.
+    const QString repairsPath = dir.filePath(QStringLiteral("repairs.txt"));
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir.filePath(QStringLiteral("pin_moved.txt"))),
+                             SETUP_CHECK_TIMEOUT_MILLISECONDS);
+    const auto readRepairs = [&repairsPath]() {
+        QFile file(repairsPath);
+        return file.open(QIODevice::ReadOnly) == true ? file.readAll().trimmed() : QByteArray();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(readRepairs() == QByteArrayLiteral("2") &&
+                                 controller.State().Result.Code == ResultCode::Ok &&
+                                 controller.Caps().CanProjectSetup == true,
+                             SETUP_CHECK_TIMEOUT_MILLISECONDS);
+    QMessageBox* resultOrNull = window.findChild<QMessageBox*>(QStringLiteral("ciPinResultDialog"));
+    REQUIRE(resultOrNull != nullptr);
+    CHECK(resultOrNull->text().contains(QStringLiteral("Repairing the project again")));
+    resultOrNull->close();
+}
+
 TEST_CASE("Project setup failures stay actionable above World until verified", "[editor][setup][notice]")
 {
     QTemporaryDir directory;

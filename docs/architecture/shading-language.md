@@ -1336,6 +1336,22 @@ bytes and FNV-1a 64-bit hashes on one device (`0xab91466ca49304a7` on Metal); 10
 control +0.1 µs). Against the installed wave-3 SDK, Sample's `SimpleComputeRayTrace` (`trace.lusl`) builds, cooks
 cleanly alongside `UtdRgb`, and matches pre-migration Slang `SimpleComputeRt` bit-for-bit on Metal (`0x9b1bb50dcc545bab`).
 
+`visibility_buffer` (`modules/graphics/renderer/render_graphs/visibility_buffer`, covering both the `visibility-buffer`
+and `opaque-material-resolve` starters) is migrated as the third wave-3 template slice: its four shaders
+(`geometry.lusl`, `color.lusl`, `depth.lusl` and `resolve.lusl`) are LUSL, its Slang originals move to a test-only
+differential oracle (`modules/graphics/renderer/tests/fixtures/visibility_buffer_slang_oracle`), and the directory is in
+`config/lusl_migration.json`'s `migrated` list. `render_graph_language.py` emits `GetRasterPrimitiveIndex` and
+`EncodeVisibility` in `graph_schemas.luslh` for raster programs using the 8-field visibility `RendererStatic` schema,
+`scene_shader.luslh.in` adds `LoadVisibilitySurface`, and the Editor's visibility template copier skips SDK-provided
+`.luslh` headers while sharing `visibility_buffer`'s LUSL raster producer across still-Slang visibility ray templates.
+In `ludus_render_graph_ray_tests "[visibility-buffer][lusl-parity]"`, both starters match their Slang oracles byte for
+byte on one device (`visibility_buffer` `0x6601d8cfbfef2b7b`, `opaque_material_resolve` `0x3149c5bd0d36d6bd` on Metal);
+1080p in-process A/B GPU timing of `opaque_material_resolve` on Metal (12 blocks of 20 frames) measured a median
+difference of −4.9 µs (Slang 191.6 µs, LUSL 182.5 µs; Slang-vs-Slang control −21.0 µs). Against the installed wave-3
+SDK, Sample's `VisibilityGeometry` and `VisibilityColor` (`geometry.lusl`, `color.lusl`) build, cook with 19/19 warm
+cache hits, and match pre-migration Slang `vbufferRt` bit-for-bit on Metal (`0xd94d94030b6a6dfa`) while feeding Sample's
+retained Slang secondary-ray pass.
+
 ### Acceptance
 
 For every migrated program:

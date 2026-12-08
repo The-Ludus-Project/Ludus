@@ -296,7 +296,7 @@ Status DynamicDiffuse::Prepare([[maybe_unused]] rhi::DeviceHandle device,
     }
     return status;
 #else
-    // Leave the field empty so builds without the shader still draw the ordinary resolve.
+    // Keep ordinary lighting drawable when the build has no probe shaders.
     return Status::Ready;
 #endif
 }

@@ -104,6 +104,12 @@
 /// World-space triangle reads for kernels that traverse the scene themselves.
 @declare TriangleData GetTriangle
 
+    /// Reconstruct the rasterized visibility-buffer first hit (visibility_buffer.slang).
+    SceneQuery LoadVisibilitySurface(in SceneContext scene,
+                                     in RayLaunch launch,
+                                     inout RayQueryContext inoutQueries,
+                                     out SurfaceHit outHit);
+
 /// Per-pixel primary hit records (primary_hit_record.slang) and persistent render-graph buffers.
 @declare PRIMARY_HIT_RECORD_WORDS PRIMARY_HIT_RECORD_WORD_BYTES PRIMARY_HIT_RECORD_BYTES PRIMARY_HIT_RANDOM_DIMENSION_COUNT
 @declare PrimaryHitRecord GetPrimaryHitRecordBase PrimaryShadingPoint

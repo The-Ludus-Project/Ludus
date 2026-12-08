@@ -629,26 +629,51 @@ TEST_CASE("Engine pin reports are bounded, typed and belong to a setup check", "
     }
 }
 
-TEST_CASE("CI pin offers belong to an engine repair", "[editor][project][protocol]")
+TEST_CASE("CI pin offers belong to a project repair", "[editor][project][protocol]")
 {
-    // Valid offers are covered through the controller in engine_pin_tests.cpp, which launches
-    // ProjectSetup with PrepareEngine. A check, or a repair that keeps its engine, may not offer one.
-    const QString body = QStringLiteral(
-        "import json, sys\n"
-        "print(json.dumps({'protocol':1,'type':'ready'}), flush=True)\n"
-        "r=json.loads(sys.stdin.readline())\n"
-        "print(json.dumps({'protocol':1,'job':r['job'],'type':'ci_pin_offer','tools_ref':'c'*40,'previous':'',"
-        "'refresh':False,'files':['config/ludus-tools-revision.txt'],'message':'move'}), flush=True)\n"
-        "print(json.dumps({'protocol':1,'job':r['job'],'type':'result','outcome':'success','code':'Ok',"
-        "'message':'done','cleanup_confirmed':True}), flush=True)\n");
-    for (const ToolOperation operation : {ToolOperation::ProjectCheck, ToolOperation::ProjectSetup})
+    // Any repair may offer to move CI to the engine it selected: Use this editor's engine, or an
+    // Automatic repair that moved the engine or failed on the project's pin check. A read-only
+    // check may not, and verification_failed must be a boolean when present.
+    const auto makeBody = [](const QString& extra) {
+        return QStringLiteral("import json, sys\n"
+                              "print(json.dumps({'protocol':1,'type':'ready'}), flush=True)\n"
+                              "r=json.loads(sys.stdin.readline())\n"
+                              "print(json.dumps({'protocol':1,'job':r['job'],'type':'ci_pin_offer','tools_ref':'c'*40,"
+                              "'previous':'a'*40,'refresh':False,'files':['config/ludus-tools-revision.txt'],"
+                              "'message':'move'%1}), flush=True)\n"
+                              "print(json.dumps({'protocol':1,'job':r['job'],'type':'result','outcome':'failed',"
+                              "'code':'ConfigureFailed','message':'configuring failed','cleanup_confirmed':True}), "
+                              "flush=True)\n")
+            .arg(extra);
+    };
+    bool hasOffer = false;
+    for (const ProtocolEvent& event :
+         RunAdapter(makeBody(QStringLiteral(",'verification_failed':True")), ToolOperation::ProjectSetup))
+    {
+        if (event.Kind == ProtocolEvent::Type::CiPinOffer)
+        {
+            hasOffer = true;
+            CHECK(event.CiPin.IsAfterFailedVerification == true);
+            CHECK(event.CiPin.Previous == QString(40, QLatin1Char('a')));
+        }
+        CHECK(event.Kind != ProtocolEvent::Type::Error);
+    }
+    CHECK(hasOffer == true);
+    struct RejectedOffer
+    {
+        QString Extra;
+        ToolOperation Operation;
+    };
+    for (const RejectedOffer& rejectedOffer :
+         {RejectedOffer{QString(), ToolOperation::ProjectCheck},
+          RejectedOffer{QStringLiteral(",'verification_failed':'yes'"), ToolOperation::ProjectSetup}})
     {
         bool hasSeenError = false;
-        for (const ProtocolEvent& event : RunAdapter(body, operation))
+        for (const ProtocolEvent& event : RunAdapter(makeBody(rejectedOffer.Extra), rejectedOffer.Operation))
         {
             CHECK(event.Kind != ProtocolEvent::Type::CiPinOffer);
             hasSeenError = hasSeenError || event.Kind == ProtocolEvent::Type::Error;
         }
-        CHECK(hasSeenError);
+        CHECK(hasSeenError == true);
     }
 }

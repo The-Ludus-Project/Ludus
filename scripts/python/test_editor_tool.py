@@ -1392,12 +1392,91 @@ class CiPinOperationTests(unittest.TestCase):
         self.assertEqual(offer["type"], "ci_pin_offer")
         self.assertEqual((offer["tools_ref"], offer["previous"], offer["refresh"], offer["files"]),
                          (self.EDITOR_REF, self.TOOLS_REF, False, ["config/ludus-tools-revision.txt"]))
+        self.assertFalse(offer["verification_failed"])
         self.assertIn("- config/ludus-tools-revision.txt", offer["message"])
         # Nothing is offered once CI already builds this editor's engine.
         self.pin.write_text(self.EDITOR_REF + "\n")
         lines.clear()
         operation._offer_ci_pin()
         self.assertEqual(lines, [])
+
+    def setup_operation(self, lines: list[bytes]) -> editor_tool.Operation:
+        writer = editor_tool.ProtocolWriter("0000000000000001", lines.append)
+        return editor_tool.Operation(
+            editor_tool.ToolContext(tooling_root=Path(self.temp.name), engine=Mock(), cmake_targets=Mock()),
+            writer, "0000000000000001", "project_setup", self.project / "ludus.project.json", "", -1,
+            {"sdk": None, "web_sdk": None, "prepare_engine": False, "disable_web": False})
+
+    def run_failed_repair(self, engine_revision: str) -> tuple[list[dict], editor_tool.OperationResult]:
+        """Automatic repair selects an engine built from engine_revision, and the project fails to configure."""
+        lines: list[bytes] = []
+        operation = self.setup_operation(lines)
+        failure = editor_tool._StageFailed("configuring", "ConfigureFailed", None)
+        with patch("ludus_tools.project_setup.supported_project"), \
+                patch.object(editor_tool.Operation, "_check_release_cancel"), \
+                patch("ludus_tools.project_setup.select_repair_sdk", return_value=Path(self.temp.name) / "sdk"), \
+                patch("ludus_tools.project_setup.repair_project", side_effect=failure), \
+                patch("ludus_tools.engine_pin.diagnose_engine_pin", return_value=None), \
+                patch.object(editor_tool.Operation, "_engine_revision", return_value=engine_revision):
+            result = operation.execute()
+        return [json.loads(line) for line in lines], result
+
+    def test_a_configure_failure_from_a_pin_check_offers_the_move(self) -> None:
+        cmake_lists = self.project / "CMakeLists.txt"
+        original = cmake_lists.read_text()
+        # Without a revision check, the failure has another cause: nothing is offered.
+        frames, result = self.run_failed_repair(self.EDITOR_REF)
+        self.assertEqual((result.outcome, result.code, result.message), ("failed", "ConfigureFailed",
+                                                                         "configuring failed"))
+        self.assertEqual([frame for frame in frames if frame["type"] == "ci_pin_offer"], [])
+        # A check that spells the pinned commit is the cause; the offer also rewrites it.
+        cmake_lists.write_text(original + f'if(NOT Ludus_SOURCE_REVISION STREQUAL "{self.TOOLS_REF}")\nendif()\n')
+        frames, result = self.run_failed_repair(self.EDITOR_REF)
+        self.assertEqual(result.code, "ConfigureFailed")
+        self.assertIn("checks its engine against the CI pin aaaaaaaa", result.message)
+        self.assertIn("Move CI to this engine", result.message)
+        offers = [frame for frame in frames if frame["type"] == "ci_pin_offer"]
+        self.assertEqual(len(offers), 1)
+        self.assertTrue(offers[0]["verification_failed"])
+        self.assertEqual(offers[0]["files"], ["config/ludus-tools-revision.txt", "CMakeLists.txt"])
+        self.assertIn("- CMakeLists.txt (its engine revision check names aaaaaaaa)", offers[0]["message"])
+        # The SDK helper reads the pin file, so only the pin moves.
+        cmake_lists.write_text(original + "ludus_check_engine_pin()\n")
+        frames, result = self.run_failed_repair(self.EDITOR_REF)
+        offers = [frame for frame in frames if frame["type"] == "ci_pin_offer"]
+        self.assertEqual(offers[0]["files"], ["config/ludus-tools-revision.txt"])
+        # Repair kept another engine (an explicit selection): CI does not follow it.
+        frames, result = self.run_failed_repair("d" * 40)
+        self.assertEqual(result.message, "configuring failed")
+        self.assertEqual([frame for frame in frames if frame["type"] == "ci_pin_offer"], [])
+        self.assertEqual(self.pin.read_text(), self.TOOLS_REF + "\n")
+
+    def test_automatic_repair_that_moves_the_engine_offers_the_move(self) -> None:
+        lines: list[bytes] = []
+        operation = self.setup_operation(lines)
+        before = Mock(pinned_revision=self.TOOLS_REF)
+        with patch("ludus_tools.project_setup.supported_project"), \
+                patch.object(editor_tool.Operation, "_check_release_cancel"), \
+                patch("ludus_tools.project_setup.select_repair_sdk", return_value=Path(self.temp.name) / "sdk"), \
+                patch("ludus_tools.project_setup.repair_project", return_value="Project setup verified"), \
+                patch("ludus_tools.engine_pin.diagnose_engine_pin", return_value=before), \
+                patch.object(editor_tool.Operation, "_engine_revision", return_value=self.EDITOR_REF):
+            result = operation.execute()
+        self.assertEqual(result.code, "Ok")
+        offers = [json.loads(line) for line in lines if json.loads(line)["type"] == "ci_pin_offer"]
+        self.assertEqual(len(offers), 1)
+        self.assertFalse(offers[0]["verification_failed"])
+        # A repair that kept the same engine offers nothing.
+        lines.clear()
+        before = Mock(pinned_revision=self.EDITOR_REF)
+        with patch("ludus_tools.project_setup.supported_project"), \
+                patch.object(editor_tool.Operation, "_check_release_cancel"), \
+                patch("ludus_tools.project_setup.select_repair_sdk", return_value=Path(self.temp.name) / "sdk"), \
+                patch("ludus_tools.project_setup.repair_project", return_value="Project setup verified"), \
+                patch("ludus_tools.engine_pin.diagnose_engine_pin", return_value=before), \
+                patch.object(editor_tool.Operation, "_engine_revision", return_value=self.EDITOR_REF):
+            self.assertEqual(self.setup_operation(lines).execute().code, "Ok")
+        self.assertEqual([line for line in lines if json.loads(line)["type"] == "ci_pin_offer"], [])
 
     def test_moves_the_pin_and_reports_the_sdk_source(self) -> None:
         events = self.run_pin()

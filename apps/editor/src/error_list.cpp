@@ -55,6 +55,42 @@ constexpr foundation::int32 LOCATION_COLUMN_WIDTH = 64;
 constexpr foundation::int32 ORIGIN_COLUMN_WIDTH = 150;
 constexpr foundation::int32 MINIMUM_TABLE_ROWS = 2;
 
+// CMake indents a diagnostic's message under its `CMake Error at` header, wraps it at
+// about 80 columns and separates paragraphs with blank lines. Joins every indented
+// line from start into one description, so the whole message (often the cause and
+// the repair in its last sentence) reaches the Error List rather than its first line.
+[[nodiscard]] QString ReadIndentedMessage(const QStringList& lines, qsizetype start)
+{
+    QString message;
+    for (qsizetype index = start; index < lines.size(); ++index)
+    {
+        const QString& line = lines.at(index);
+        const QString text = line.trimmed();
+        if (text.isEmpty() == true)
+        {
+            // A blank line ends the message unless another indented paragraph follows.
+            const bool hasParagraph = index + 1 < lines.size() && lines.at(index + 1).startsWith(QLatin1Char(' ')) &&
+                                      lines.at(index + 1).trimmed().isEmpty() == false;
+            if (hasParagraph == false)
+            {
+                break;
+            }
+            continue;
+        }
+        if (line.startsWith(QLatin1Char(' ')) == false ||
+            message.size() + text.size() >= MAX_DIAGNOSTIC_LINE_CHARACTERS)
+        {
+            break;
+        }
+        if (message.isEmpty() == false)
+        {
+            message += QLatin1Char(' ');
+        }
+        message += text;
+    }
+    return message.simplified();
+}
+
 [[nodiscard]] bool AreEntriesEqual(const ErrorListEntry& left, const ErrorListEntry& right)
 {
     return left.Severity == right.Severity && left.Producer == right.Producer && left.Code == right.Code &&
@@ -398,11 +434,11 @@ QList<ErrorListEntry> ParseBuildErrorEntries(const QString& output)
             continue;
         }
         QString message = match.captured(QStringLiteral("message"));
-        if (message.isEmpty() == true && index + 1 < lines.size())
+        if (message.isEmpty() == true)
         {
-            message = lines.at(index + 1).trimmed();
+            message = ReadIndentedMessage(lines, index + 1);
         }
-        entries.append(
+        ErrorListEntry entry =
         {
             .Severity = ParseSeverity(match.captured(QStringLiteral("severity"))),
             .Producer = ErrorListProducer::Build,
@@ -416,7 +452,23 @@ QList<ErrorListEntry> ParseBuildErrorEntries(const QString& output)
             .Details = {},
             .Backends = {},
             .Count = 1,
-        });
+        };
+        // Output that holds several configure or build runs repeats a diagnostic: one row, counted.
+        bool isDuplicate = false;
+        for (ErrorListEntry& existing : entries)
+        {
+            if (existing.Severity == entry.Severity && existing.File == entry.File &&
+                existing.Location == entry.Location && existing.Description == entry.Description)
+            {
+                ++existing.Count;
+                isDuplicate = true;
+                break;
+            }
+        }
+        if (isDuplicate == false)
+        {
+            entries.append(foundation::Move(entry));
+        }
     }
     return entries;
 }
