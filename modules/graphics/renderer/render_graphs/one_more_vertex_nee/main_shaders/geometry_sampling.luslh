@@ -1,0 +1,218 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "statistics.luslh"
+
+static const uint32 OMV_NORMAL_QUADRATURE_COUNT = 12;
+static const float32 OMV_QUADRATURE_AZIMUTH_STEP = 2.399963229728653;
+static const float32 OMV_MAXIMUM_CONCENTRATION = 10000;
+static const float32 OMV_DIRECTION_TOLERANCE = 0.000001;
+static const float32 OMV_GAUSSIAN_OFFSET_WEIGHT = 0.606530659712633;
+static const float32 OMV_MINIMUM_BRANCH_PROBABILITY = 0.000001;
+static const float32 OMV_MAXIMUM_IMPORTANCE = 1e30;
+static const uint32 OMV_SPATIAL_AXIS_COUNT = 3;
+static const float32 OMV_NORMAL_SPHERE_SOLID_ANGLE = 4 * PI;
+static const float32 OMV_SPECULAR_GEOMETRY_FACTOR = 0.25;
+static const float32 OMV_BOUND_RADIUS_SQUARED_FACTOR = 0.25;
+static const uint32 OMV_SCHLICK_EXPONENT = 5;
+static const float32 OMV_MAXIMUM_UNIT_SAMPLE = 0.9999999403953552;
+
+struct GeometrySamplingContext
+{
+    SurfaceHit Receiver;
+    MaterialSample Material;
+    float32x3 ViewDirectionWorld;
+    SurfaceHit Emitter;
+};
+struct GeometrySample
+{
+    SurfaceHit Hit;
+    float32 PdfArea;
+    bool HasSample;
+};
+float32 ComputeNormalConcentration(in float32 meanLength)
+{
+    float32 r = min(meanLength, 1 - OMV_DIRECTION_TOLERANCE);
+    // Rational inverse of A3(kappa); the cap also represents the exactly aligned limit.
+    return min(OMV_MAXIMUM_CONCENTRATION,
+               r * (float32(OMV_SPATIAL_AXIS_COUNT) - r * r) / max(1.0 - r * r, OMV_DIRECTION_TOLERANCE));
+}
+float32 EvaluateVmfDensity(in float32 cosine, in float32 concentration)
+{
+    if (concentration < OMV_DIRECTION_TOLERANCE)
+        return 1 / OMV_NORMAL_SPHERE_SOLID_ANGLE;
+    return concentration * exp(concentration * (cosine - 1)) / (2 * PI * (1 - exp(-2 * concentration)));
+}
+float32 EvaluateDiffuseNormalIntegral(in float32x3 normalAxisWorld,
+                                    in float32 concentration,
+                                    in float32x3 directionSensorWorld,
+                                    in float32x3 directionEmitterWorld)
+{
+    float32x3 tangentWorld =
+        NormalizeOrZero(cross(abs(normalAxisWorld.z) < 0.5 ? float32x3(0, 0, 1) : float32x3(0, 1, 0), normalAxisWorld));
+    float32x3 bitangentWorld = cross(normalAxisWorld, tangentWorld);
+    float32 result = 0;
+    for (uint32 index = 0; index < OMV_NORMAL_QUADRATURE_COUNT; ++index)
+    {
+        float32 u = (float32(index) + 0.5) / float32(OMV_NORMAL_QUADRATURE_COUNT);
+        float32 z = concentration < OMV_DIRECTION_TOLERANCE
+                      ? 2 * u - 1
+                      : 1 + log(u + (1 - u) * exp(-2 * concentration)) / concentration;
+        float32 radius = sqrt(max(0, 1 - z * z));
+        float32 angle = float32(index) * OMV_QUADRATURE_AZIMUTH_STEP;
+        float32x3 normalWorld = z * normalAxisWorld + radius * (cos(angle) * tangentWorld + sin(angle) * bitangentWorld);
+        result += max(0, dot(normalWorld, directionSensorWorld)) * max(0, dot(normalWorld, directionEmitterWorld));
+    }
+    return result / float32(OMV_NORMAL_QUADRATURE_COUNT);
+}
+float32 EvaluateProxyMasking(in float32 cosine, in float32 alphaSquared)
+{
+    cosine = abs(cosine);
+    return 2 * cosine /
+           max(cosine + sqrt(alphaSquared + (1 - alphaSquared) * cosine * cosine), OMV_DIRECTION_TOLERANCE);
+}
+float32x3
+EvaluateDirectionalProxy(in GeometryStatistics statistics, in float32x3 directionSensorWorld, in float32x3 directionEmitterWorld)
+{
+    float32 inverseArea = 1 / statistics.AreaWorld;
+    float32x3 color = statistics.ColorSum * inverseArea;
+    float32 metallic = statistics.MetallicSum * inverseArea;
+    float32 normalLength = length(statistics.NormalSumWorld);
+    float32x3 normalAxisWorld = normalLength > 0 ? statistics.NormalSumWorld / normalLength : float32x3(0, 0, 1);
+    float32 concentration = ComputeNormalConcentration(normalLength * inverseArea);
+    float32 diffuse =
+        EvaluateDiffuseNormalIntegral(normalAxisWorld, concentration, directionSensorWorld, directionEmitterWorld);
+    float32x3 result = (1 - metallic) * color * (diffuse / PI);
+    float32x3 halfWorld = NormalizeOrZero(directionSensorWorld + directionEmitterWorld);
+    float32 alphaSquared = max(statistics.AlphaSquaredSum * inverseArea, OMV_DIRECTION_TOLERANCE);
+    float32 materialConcentration = 2 / alphaSquared;
+    float32 convolvedConcentration = concentration * materialConcentration / (concentration + materialConcentration);
+    float32 fresnel = pow(1.0 - max(0.0, dot(halfWorld, directionSensorWorld)), float32(OMV_SCHLICK_EXPONENT));
+    float32x3 reflectance = metallic * color + (1 - metallic) * statistics.SpecularitySum * inverseArea;
+    float32x3 specularAlbedo = ((1 - fresnel) * reflectance + fresnel) * OMV_SPECULAR_GEOMETRY_FACTOR;
+    // A purely diffuse node has no specular component, even at grazing angles.
+    if (statistics.SpecularitySum > 0 || metallic > 0)
+        result += specularAlbedo * EvaluateProxyMasking(dot(normalAxisWorld, directionSensorWorld), alphaSquared) *
+                  EvaluateProxyMasking(dot(normalAxisWorld, directionEmitterWorld), alphaSquared) *
+                  EvaluateVmfDensity(dot(normalAxisWorld, halfWorld), convolvedConcentration);
+    return result;
+}
+float32x3 EvaluateSpatialProxy(in GeometryStatistics statistics, in float32x3 positionWorld, in GeometrySamplingContext context)
+{
+    float32x3 offsetSensorWorld = context.Receiver.PositionWorld - positionWorld;
+    float32x3 offsetEmitterWorld = context.Emitter.PositionWorld - positionWorld;
+    float32 sensorDistanceSquaredWorld = dot(offsetSensorWorld, offsetSensorWorld);
+    float32 emitterDistanceSquaredWorld = dot(offsetEmitterWorld, offsetEmitterWorld);
+    if (sensorDistanceSquaredWorld <= 0 || emitterDistanceSquaredWorld <= 0)
+        return float32x3(0);
+    float32x3 directionSensorWorld = offsetSensorWorld * rsqrt(sensorDistanceSquaredWorld);
+    float32x3 directionEmitterWorld = offsetEmitterWorld * rsqrt(emitterDistanceSquaredWorld);
+    float32x3 sensorValue = float32x3(0.0);
+    float32 sensorPdf = 0.0;
+    EvaluateStandardBsdf(context.Material, context.ViewDirectionWorld, -directionSensorWorld, out sensorValue, out sensorPdf);
+    float32 sensorCosine = max(0, dot(context.Material.ShadingNormalWorld, -directionSensorWorld));
+    float32 emitterCosine = abs(dot(context.Emitter.GeometricNormalWorld, -directionEmitterWorld));
+    return sensorValue * sensorCosine * emitterCosine *
+           EvaluateDirectionalProxy(statistics, directionSensorWorld, directionEmitterWorld) /
+           sensorDistanceSquaredWorld / emitterDistanceSquaredWorld;
+}
+float32 EvaluateNodeImportance(in SceneContext scene, in uint32 nodeIndex, in GeometrySamplingContext context)
+{
+    GeometryStatistics statistics = LoadGeometryStatistics(nodeIndex);
+    GeometryHierarchyNode root = GetGeometryHierarchyNode(scene, 0);
+    float32x3 originWorld = (root.MinimumWorld + root.MaximumWorld) * 0.5;
+    float32x3 meanWorld = originWorld + statistics.PositionSumWorld / statistics.AreaWorld;
+    float32x3 value = EvaluateSpatialProxy(statistics, meanWorld, context) *
+                   EvaluateEmission(scene, context.Emitter, NormalizeOrZero(meanWorld - context.Emitter.PositionWorld));
+    GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, nodeIndex);
+    float32x3 extentWorld = node.MaximumWorld - node.MinimumWorld;
+    float32 radiusSquaredWorld = dot(extentWorld, extentWorld) * OMV_BOUND_RADIUS_SQUARED_FACTOR;
+    float32x3 toSensorWorld = context.Receiver.PositionWorld - meanWorld;
+    float32x3 toEmitterWorld = context.Emitter.PositionWorld - meanWorld;
+    float32 minimumDistanceSquaredWorld = min(dot(toSensorWorld, toSensorWorld), dot(toEmitterWorld, toEmitterWorld));
+    bool isFar = OMV_FAR_SOLID_ANGLE > 0 && minimumDistanceSquaredWorld > 0 &&
+                 PI * radiusSquaredWorld < OMV_FAR_SOLID_ANGLE * minimumDistanceSquaredWorld;
+    if (isFar == false)
+    {
+        for (uint32 axis = 0; axis < OMV_SPATIAL_AXIS_COUNT; ++axis)
+        {
+            float32x3 offsetWorld = axis == 0 ? statistics.AxesWorld.Axis0
+                                           : (axis == 1 ? statistics.AxesWorld.Axis1 : statistics.AxesWorld.Axis2);
+            float32x3 lowerWorld = meanWorld - offsetWorld;
+            float32x3 upperWorld = meanWorld + offsetWorld;
+            value += OMV_GAUSSIAN_OFFSET_WEIGHT *
+                     (EvaluateSpatialProxy(statistics, lowerWorld, context) *
+                          EvaluateEmission(scene,
+                                           context.Emitter,
+                                           NormalizeOrZero(lowerWorld - context.Emitter.PositionWorld)) +
+                      EvaluateSpatialProxy(statistics, upperWorld, context) *
+                          EvaluateEmission(scene,
+                                           context.Emitter,
+                                           NormalizeOrZero(upperWorld - context.Emitter.PositionWorld)));
+        }
+        value /= 1.0 + 2.0 * float32(OMV_SPATIAL_AXIS_COUNT) * OMV_GAUSSIAN_OFFSET_WEIGHT;
+    }
+    float32 importance = dot(value, OMV_LUMINANCE_WEIGHTS);
+    // A singular/overflowing proxy is not transport: bound it without removing proposal support.
+    importance = IsFiniteBits(importance) == true ? clamp(importance, 0, OMV_MAXIMUM_IMPORTANCE) : OMV_MAXIMUM_IMPORTANCE;
+    return min(statistics.AreaWorld * (importance + OMV_DEFENSIVE_WEIGHT), OMV_MAXIMUM_IMPORTANCE);
+}
+float32 ComputeLeftProbability(in SceneContext scene, in GeometryHierarchyNode node, in GeometrySamplingContext context)
+{
+    float32 left = EvaluateNodeImportance(scene, node.Left, context);
+    float32 right = EvaluateNodeImportance(scene, node.Right, context);
+    float32 scale = max(left, right);
+    float32 probability = scale > 0 ? (left / scale) / (left / scale + right / scale) : 0.5;
+    return clamp(probability, OMV_MINIMUM_BRANCH_PROBABILITY, 1 - OMV_MINIMUM_BRANCH_PROBABILITY);
+}
+GeometrySample SampleGeometry(in SceneContext scene, in GeometrySamplingContext context, in float32x3 random)
+{
+    GeometrySample result = 0;
+    if (GetGeometryHierarchyNodeCount(scene) == 0)
+        return result;
+    uint32 index = 0;
+    float32 probability = 1;
+    GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, index);
+    while (node.TriangleCount == 0)
+    {
+        float32 left = ComputeLeftProbability(scene, node, context);
+        bool isLeft = random.x < left;
+        probability *= isLeft == true ? left : 1 - left;
+        random.x = isLeft == true ? random.x / left : (random.x - left) / (1 - left);
+        index = isLeft == true ? node.Left : node.Right;
+        node = GetGeometryHierarchyNode(scene, index);
+    }
+    GeometryStatistics statistics = LoadGeometryStatistics(index);
+    float32 targetArea = min(random.x, OMV_MAXIMUM_UNIT_SAMPLE) * statistics.AreaWorld;
+    uint32 triangleIndex = SCENE_INVALID_INDEX;
+    for (uint32 primitive = 0; primitive < node.TriangleCount; ++primitive)
+    {
+        triangleIndex = GetGeometryHierarchyTriangle(scene, node.FirstTriangle + primitive);
+        targetArea -= GetTriangle(scene, triangleIndex).AreaWorld;
+        if (targetArea <= 0)
+            break;
+    }
+    float32 root = sqrt(random.y);
+    result.Hit = GetSurfaceHit(scene, triangleIndex, float32x2(root * (1 - random.z), root * random.z));
+    result.PdfArea = probability / statistics.AreaWorld;
+    result.HasSample = result.Hit.IsValid == true && result.PdfArea > 0 && IsFiniteBits(result.PdfArea) == true;
+    return result;
+}
+float32 EvaluateGeometryPdfArea(in SceneContext scene, in GeometrySamplingContext context, in uint32 triangleIndex)
+{
+    uint32 count = GetGeometryHierarchyNodeCount(scene);
+    uint32 mapBase = OMV_HEADER_WORDS + count * OMV_STATISTIC_WORDS;
+    uint32 leaf = GraphBuffer0[mapBase + triangleIndex].x;
+    uint32 index = 0;
+    float32 probability = 1;
+    GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, index);
+    while (node.TriangleCount == 0)
+    {
+        float32 left = ComputeLeftProbability(scene, node, context);
+        bool isLeft = leaf < node.Right;
+        probability *= isLeft == true ? left : 1 - left;
+        index = isLeft == true ? node.Left : node.Right;
+        node = GetGeometryHierarchyNode(scene, index);
+    }
+    return index == leaf ? probability / LoadGeometryStatistics(index).AreaWorld : 0;
+}

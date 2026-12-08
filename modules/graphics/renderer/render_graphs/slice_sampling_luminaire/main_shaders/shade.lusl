@@ -1,0 +1,179 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "hit_record.luslh"
+#include "slice_sampling.luslh"
+
+// Passes 1 to 3 (scene compute): first-hit direct lighting from the World's panel luminaires (luminaire.slang), one
+// output per proposal of Shlomi Steinberg, "Slice Sampling: Importance sampling with an auxiliary map" (draft,
+// University of Waterloo), section 6 (slice_sampling.slang names the equations):
+// - ShadeDefensiveSliceSampling: the defensive mixture of Eq. (15), slice sampling with probability
+//   1 - SLICE_DEFENSIVE_FRACTION and uniform panel area otherwise. The graph's color output. This pass also traces the
+//   camera ray and records the hit for the other two.
+// - ShadeSliceSampling: uniform-seed slice sampling alone (Algorithm 1). Receivers whose seeds are unattainable get
+//   no light, which is the support failure that section 6.4 reports for far Gaussian tails.
+// - ShadeUniformArea: uniform panel-area sampling alone, the baseline of section 6.4.
+// Each pass returns the surface's own emission plus one luminaire sample with one shadow ray; a primary miss returns
+// the environment. With several World luminaires each sample chooses one uniformly and divides by that probability.
+// A World without a luminaire leaves surfaces unlit; the editor reports it and offers to add one. Scene lights, mesh
+// emitters and the environment do not light surfaces: the template evaluates the direct-light estimator of Eq. (19)
+// for its analytic luminaires only. There is no indirect bounce. At most one surface and one visibility query per pass.
+
+/// The template's view of a scene panel luminaire (GetLuminaireInfo); the frame is orthonormal on admission.
+Luminaire MakeLuminaire(in LuminaireInfo info)
+{
+    Luminaire luminaire = 0;
+    luminaire.CenterWorld = info.CenterWorld;
+    luminaire.HalfExtentWorld = info.HalfExtentWorld;
+    luminaire.TangentWorld = info.TangentWorld;
+    luminaire.BitangentWorld = info.BitangentWorld;
+    luminaire.NormalWorld = info.NormalWorld;
+    luminaire.RadianceScale = info.RadianceScale;
+    luminaire.BeamWidth = info.BeamWidth;
+    luminaire.BeamSteering = info.BeamSteering;
+    luminaire.BeamSpread = info.BeamSpread;
+    luminaire.BeamTwist = info.BeamTwist;
+    return luminaire;
+}
+
+/// True when no channel is infinite or NaN, tested on the bits: Metal compiles with fast math, which may fold isfinite.
+bool IsRadianceFinite(in float32x3 radiance)
+{
+    static const uint32 EXPONENT_BITS = 0x7f800000;
+    return all((asuint(radiance) & uint32x3(EXPONENT_BITS)) != uint32x3(EXPONENT_BITS));
+}
+
+/// The template's estimators, one per pass and output, in output order.
+enum class SliceSamplingEstimator : uint32
+{
+    DefensiveSlice = 0, ///< Slice sampling mixed with uniform panel-area sampling (section 6.2).
+    Slice = 1,          ///< Slice sampling alone.
+    UniformArea = 2,    ///< Uniform panel-area sampling alone, the baseline of section 6.4.
+};
+
+/// One luminaire proposal of the estimator, with its BSDF, receiver cosine and shadow ray; zero for a null outcome,
+/// a direction below the surface or an occluded panel point.
+float32x3 SampleLuminaire(in SceneContext scene,
+                       in RayLaunch launch,
+                       in PrimaryShadingPoint shadingPoint,
+                       in SliceSamplingEstimator estimator,
+                       inout RayQueryContext inoutQueries)
+{
+    uint32 luminaireCount = GetLuminaireCount(scene);
+    if (luminaireCount == 0)
+        return float32x3(0);
+    uint32 luminaireIndex = 0;
+    if (luminaireCount > 1)
+    {
+        float32 selectionSample = SampleUniformFloat01(launch, LUMINAIRE_SELECTION_DIMENSION);
+        luminaireIndex = min(uint32(selectionSample * float32(luminaireCount)), luminaireCount - 1);
+    }
+    LuminaireInfo info = GetLuminaireInfo(scene, luminaireIndex);
+    if (info.IsValid == false)
+        return float32x3(0);
+    Luminaire luminaire = MakeLuminaire(info);
+    LuminaireReceiver receiver = MakeLuminaireReceiver(luminaire, shadingPoint.Hit.PositionWorld);
+    float32x2 seedSample = float32x2(SampleUniformFloat01(launch, SLICE_SEED_DIMENSION_FIRST),
+                               SampleUniformFloat01(launch, SLICE_SEED_DIMENSION_FIRST + 1));
+    float32 branchSample = SampleUniformFloat01(launch, SLICE_BRANCH_DIMENSION);
+    float32x2 areaSample = float32x2(SampleUniformFloat01(launch, PANEL_AREA_DIMENSION_FIRST),
+                               SampleUniformFloat01(launch, PANEL_AREA_DIMENSION_FIRST + 1));
+    LuminaireLightSample light = 0;
+    if (estimator == SliceSamplingEstimator::DefensiveSlice)
+    {
+        light = SampleLuminaireDefensive(luminaire,
+                                         receiver,
+                                         SLICE_DEFENSIVE_FRACTION,
+                                         SampleUniformFloat01(launch, MIXTURE_COMPONENT_DIMENSION),
+                                         seedSample,
+                                         branchSample,
+                                         areaSample);
+    }
+    else if (estimator == SliceSamplingEstimator::Slice)
+    {
+        float32 seedWeight = 0.0;
+        float32 guideDensity = 0.0;
+        light = SampleLuminaireSlice(luminaire, receiver, seedSample, branchSample, out seedWeight, out guideDensity);
+    }
+    else
+    {
+        light = SampleLuminaireArea(luminaire, receiver, areaSample);
+    }
+    if (light.HasSample == false || any(light.RadianceOverDensity > float32x3(0.0)) == false)
+        return float32x3(0);
+    float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, light.DirectionWorld);
+    float32x3 bsdfValue = float32x3(0.0);
+    float32 bsdfDensity = 0.0;
+    EvaluateStandardBsdf(shadingPoint.Material,
+                         shadingPoint.ViewDirectionWorld,
+                         light.DirectionWorld,
+                         out bsdfValue,
+                         out bsdfDensity);
+    if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
+        return float32x3(0);
+    // The panel is not scene geometry: trace to the exact panel point, which TestVisibility does not offset.
+    IncidentLightSample shadowRay = 0;
+    shadowRay.TriangleIndex = SCENE_INVALID_INDEX;
+    shadowRay.PositionWorld = light.PositionWorld;
+    shadowRay.DirectionWorld = light.DirectionWorld;
+    shadowRay.DistanceWorld = length(light.PositionWorld - shadingPoint.Hit.PositionWorld);
+    shadowRay.HasFiniteEndpoint = true;
+    shadowRay.HasSample = true;
+    // An occluded or failed query adds nothing; a failure has latched queries.HasFailed.
+    if (TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, shadowRay) != SceneQuery::Miss)
+        return float32x3(0);
+    // Uniform luminaire selection: divide by its probability 1 / luminaireCount.
+    return bsdfValue * light.RadianceOverDensity * (cosSurface * float32(luminaireCount));
+}
+
+/// Emission plus the estimator's luminaire sample; a nonfinite or negative estimate is a shader failure. Each pass
+/// works on a copy of queries and writes it back, as the other templates' passes do.
+float32x3 ShadeEstimator(in SceneContext scene,
+                         in RayLaunch launch,
+                         in SliceSamplingEstimator estimator,
+                         inout RayQueryContext inoutQueries)
+{
+    RayQueryContext passQueries = inoutQueries;
+    PrimaryShadingPoint shadingPoint = 0;
+    float32x3 radiance = float32x3(0.0);
+    // The first pass traces and records the camera ray. A failed primary query is recorded too, so every comparison
+    // pass shows the error color for this sample.
+    bool isPrimary = estimator == SliceSamplingEstimator::DefensiveSlice;
+    bool hasRecord =
+        isPrimary == false ||
+        TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, inout passQueries, PRIMARY_RANDOM_DIMENSION_FIRST) !=
+            SceneQuery::Failure;
+    // Returns false for a primary miss (radiance is the environment) or a failure (radiance is 0); on success radiance
+    // is the surface's emission.
+    if (hasRecord == true && TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                                        scene,
+                                                        launch,
+                                                        SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                                        inout passQueries,
+                                                        out shadingPoint,
+                                                        out radiance) == true)
+    {
+        radiance += shadingPoint.Throughput * SampleLuminaire(scene, launch, shadingPoint, estimator, inout passQueries);
+        if (IsRadianceFinite(radiance) == false || any(radiance < float32x3(0.0)) == true)
+        {
+            FailSceneQuery(inout passQueries, SCENE_FAILURE_INVALID_RADIANCE);
+            radiance = float32x3(0.0);
+        }
+    }
+    inoutQueries = passQueries;
+    return radiance;
+}
+
+float32x3 ShadeDefensiveSliceSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    return ShadeEstimator(scene, launch, SliceSamplingEstimator::DefensiveSlice, inout inoutQueries);
+}
+
+float32x3 ShadeSliceSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    return ShadeEstimator(scene, launch, SliceSamplingEstimator::Slice, inout inoutQueries);
+}
+
+float32x3 ShadeUniformArea(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    return ShadeEstimator(scene, launch, SliceSamplingEstimator::UniformArea, inout inoutQueries);
+}

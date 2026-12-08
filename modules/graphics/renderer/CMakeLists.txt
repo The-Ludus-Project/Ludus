@@ -594,7 +594,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         DEPENDS "${renderer_shader_directory}/renderer_gpu_preview.slang" "${renderer_shader_directory}/scene_shader.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/power_cdf_parity_layout.h")
     # Test-only kernel running the ris-projected-solid-angle template's scene-independent MIS weights.
-    set(ris_projected_solid_angle_shaders "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/ris_projected_solid_angle/main_shaders")
+    set(ris_projected_solid_angle_shaders
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ris_projected_solid_angle_slang_oracle/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME ris_projected_solid_angle_weights
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/ris_projected_solid_angle_weights.slang" COMPUTE ComputeMain
         INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
@@ -622,7 +623,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/renderer_reference_layout.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ltc_table.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ltc_table_layout.h")
     # Test-only kernel running the polygonal-light-sampling template's estimators against the CPU oracle.
-    set(polygonal_light_sampling_shaders "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/polygonal_light_sampling/main_shaders")
+    set(polygonal_light_sampling_shaders
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/polygonal_light_sampling_slang_oracle/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME polygonal_light_sampling_estimators
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/polygonal_light_sampling_estimators.slang" COMPUTE PolygonalLightEstimatorsMain
         INCLUDES "${renderer_shader_directory}" ${renderer_shader_includes} "${polygonal_light_sampling_shaders}"
@@ -640,7 +642,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/rao_blackwell_mh/main_shaders/path.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/metropolis.slang")
     # Test-only kernel running the slice-sampling-luminaire template's proposals at fixed receivers.
-    set(slice_sampling_luminaire_shaders "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/slice_sampling_luminaire/main_shaders")
+    set(slice_sampling_luminaire_shaders
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/slice_sampling_luminaire_slang_oracle/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME slice_sampling_luminaire_estimators
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/slice_sampling_luminaire_estimators.slang" COMPUTE SliceSamplingEstimatorsMain
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders" "${slice_sampling_luminaire_shaders}"
@@ -1751,7 +1754,8 @@ if(TARGET ludus_renderer_render_tests)
         "LUDUS_RG3_OPAQUE_MATERIAL_RESOLVE_SLANG_ORACLE_DIRECTORY=\"${opaque_resolve_slang_oracle_directory}\"")
     # Slang differential oracles of migrated LUSL render-graph templates (L5d wave 3).
     foreach(oracle_template IN ITEMS light_transformer visibility_secondary_rays hybrid_shadows hybrid_reflections
-            hybrid_indirect_diffuse tiled_vbuffer_nee)
+            hybrid_indirect_diffuse tiled_vbuffer_nee veach_guibas_mis line_sampling salesin_jarosz_lines
+            polygonal_light_sampling slice_sampling_luminaire one_more_vertex_nee ris_projected_solid_angle)
         set(oracle_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${oracle_template}_slang_oracle")
         ludus_stage_render_graph_fixture(
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/${oracle_template}_slang_oracle"
@@ -2370,7 +2374,7 @@ if(TARGET ludus_renderer_render_tests)
     set(point_line_densities_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/point_line_densities")
     file(COPY "${point_line_densities_source}/" DESTINATION "${point_line_densities_staged}" PATTERN "*.in" EXCLUDE)
     foreach(point_line_source IN ITEMS line_sampling.slang multiple_importance.slang)
-        file(COPY_FILE "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/salesin_jarosz_lines/main_shaders/${point_line_source}"
+        file(COPY_FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/salesin_jarosz_lines_slang_oracle/main_shaders/${point_line_source}"
             "${point_line_densities_staged}/main_shaders/${point_line_source}" ONLY_IF_DIFFERENT)
     endforeach()
     configure_file("${point_line_densities_source}/main.lushader.json.in"

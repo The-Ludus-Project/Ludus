@@ -23,7 +23,7 @@ PRIMARY_HIT_RECORD = (Path(__file__).resolve().parents[2] /
 def read_dimension_definitions(header):
     """Random-dimension constants of a template header, with the engine's primary hit constants they name."""
     import re
-    pattern = r'static const uint ([A-Z0-9_]+) =\s*([^;]+);'
+    pattern = r'static const uint(?:32)? ([A-Z0-9_]+) =\s*([^;]+);'
     definitions = dict(re.findall(pattern, PRIMARY_HIT_RECORD.read_text()))
     definitions.update(re.findall(pattern, header))
     return definitions
@@ -889,19 +889,19 @@ class VeachGuibasMisTemplateTests(unittest.TestCase):
         import re
         root = self.create()
         shaders = root.with_name('main_shaders')
-        shade = shaders.joinpath('shade.slang').read_text()
-        weights = shaders.joinpath('multiple_importance.slang').read_text()
-        self.assertIn('#include "multiple_importance.slang"', shade)
+        shade = shaders.joinpath('shade.lusl').read_text()
+        weights = shaders.joinpath('multiple_importance.luslh').read_text()
+        self.assertIn('#include "multiple_importance.luslh"', shade)
         for call in ('SampleStandardBsdf', 'TraceClosest', 'TestVisibility', 'ComputeMisWeight'):
             self.assertRegex(shade, rf'\b{call}\(')
         # Light sampling and the competing BSDF density must use the same selection policy.
         for call in ('SampleLight', 'EvaluateLightAlongRay'):
             self.assertRegex(shade, rf'\b{call}\([^;]*\bVEACH_LIGHT_SELECTION_POLICY\b')
         # Only the MIS pass weights its strategies; each single-strategy pass keeps weight one.
-        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, true, queries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, true, queries)', shade)
-        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, false, queries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, queries)', shade)
+        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, true, inout inoutQueries)', shade)
+        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, true, inout inoutQueries)', shade)
+        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, false, inout inoutQueries)', shade)
+        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, inout inoutQueries)', shade)
         for name in ('Veach', 'Guibas', 'SIGGRAPH 1995', '10.1145/218380.218498'):
             self.assertIn(name, weights)
         # The heuristics are FoundationMath's, not a package copy.
@@ -920,15 +920,15 @@ class VeachGuibasMisTemplateTests(unittest.TestCase):
         self.assertEqual(settings['MIS_CUTOFF_THRESHOLD']['value'], 0.1)
         self.assertIs(settings['IS_MESH_POWER_SELECTION_ENABLED']['value'], False)
         # All three shade passes read one disjoint random range: light selection, shape, BSDF direction.
-        header = shaders.joinpath('hit_record.slang').read_text()
-        constant = lambda name: int(re.search(rf'static const uint {name} = (\d+);', header).group(1))
+        header = shaders.joinpath('hit_record.luslh').read_text()
+        constant = lambda name: int(re.search(rf'static const uint32 {name} = (\d+);', header).group(1))
         self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertEqual(constant('SHADE_RANDOM_DIMENSION_COUNT'), 7)
         self.assertIn('SHADE_LIGHT_SELECTION_DIMENSION = SHADE_RANDOM_DIMENSION_FIRST;', header)
         self.assertIn('SHADE_LIGHT_SHAPE_DIMENSION_FIRST = SHADE_LIGHT_SELECTION_DIMENSION + 1;', header)
         self.assertIn('SHADE_BSDF_DIMENSION_FIRST = SHADE_LIGHT_SHAPE_DIMENSION_FIRST + 3;', header)
         for kernel in ('primary', 'shade'):
-            source = shaders.joinpath(f'{kernel}.slang').read_text()
+            source = (shaders / f'{kernel}.luslh' if (shaders / f'{kernel}.luslh').is_file() else shaders / f'{kernel}.lusl').read_text()
             self.assertNotIn('SampleUniformFloat01(queries', source)
             self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
@@ -949,7 +949,7 @@ class VeachGuibasMisTemplateTests(unittest.TestCase):
         with patch.object(render_graph_templates, '__file__', str(module)):
             files = render_graph_templates.template_files('veach-guibas-mis', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
-        self.assertIn('ComputeMisWeight', files['main_shaders/multiple_importance.slang'])
+        self.assertIn('ComputeMisWeight', files['main_shaders/multiple_importance.luslh'])
         arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Mis', '--template', 'veach-guibas-mis',
                                                '--output', 'offscreen', '--renderer-static', '--profiles', 'metal'])
         self.assertEqual(arguments.template, 'veach-guibas-mis')
@@ -1326,20 +1326,20 @@ class LineSamplingTemplateTests(unittest.TestCase):
                          [('Primary', 'TracePrimaryHit'), ('ShadeLineSampling', 'ShadeLineSampling'),
                           ('ShadeVisibleFraction', 'ShadeVisibleFraction')])
         shaders = root.with_name('main_shaders')
-        strategy = shaders.joinpath('line_sampling.slang').read_text()
+        strategy = shaders.joinpath('line_sampling.luslh').read_text()
         for call in ('SampleIncidentLight', 'FindVisibleLineIntervals', 'TestVisibility', 'HasMaskedOccluders',
                      'EvaluateEmission'):
             self.assertIn(call, strategy)
         for name in ('Billen', 'Dutre', '10/f84z2h', 'Salesin', 'Jarosz', '10.1111/cgf.13779'):
             self.assertIn(name, strategy)
         # Both shade passes read the line U layout: selection, three shape coordinates, position.
-        header = shaders.joinpath('hit_record.slang').read_text()
-        constant = lambda name: int(re.search(rf'static const uint {name} = (\d+);', header).group(1))
+        header = shaders.joinpath('hit_record.luslh').read_text()
+        constant = lambda name: int(re.search(rf'static const uint32 {name} = (\d+);', header).group(1))
         self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertEqual(constant('SHADE_RANDOM_DIMENSION_COUNT'), 5)
         self.assertIn('SHADE_LINE_U_POSITION_DIMENSION = SHADE_LINE_U_DIMENSION_FIRST + 4;', header)
         for kernel in ('primary', 'shade', 'line_sampling'):
-            source = shaders.joinpath(f'{kernel}.slang').read_text()
+            source = (shaders / f'{kernel}.luslh' if (shaders / f'{kernel}.luslh').is_file() else shaders / f'{kernel}.lusl').read_text()
             self.assertNotIn('SampleUniformFloat01(queries', source)
             self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
@@ -1363,7 +1363,7 @@ class LineSamplingTemplateTests(unittest.TestCase):
         with patch.object(render_graph_templates, '__file__', str(module)):
             files = render_graph_templates.template_files('line-sampling', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
-        self.assertIn('FindVisibleLineIntervals', files['main_shaders/line_sampling.slang'])
+        self.assertIn('FindVisibleLineIntervals', files['main_shaders/line_sampling.luslh'])
         for profile in ('metal', 'spirv'):
             arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Lines', '--template', 'line-sampling',
                                                    '--output', 'offscreen', '--renderer-static', '--profiles', profile])
@@ -1431,9 +1431,9 @@ class RisProjectedSolidAngleTemplateTests(unittest.TestCase):
     def test_shaders_use_the_shared_primitives_and_credit_their_sources(self):
         root = self.create()
         shaders = root.with_name('main_shaders')
-        shade = shaders.joinpath('shade.slang').read_text()
-        resampled = shaders.joinpath('resampled_light.slang').read_text()
-        light = shaders.joinpath('projected_solid_angle_light.slang').read_text()
+        shade = shaders.joinpath('shade.lusl').read_text()
+        resampled = shaders.joinpath('resampled_light.luslh').read_text()
+        light = shaders.joinpath('projected_solid_angle_light.luslh').read_text()
         for call in ('SelectLight', 'SampleIncidentLight', 'SampleStandardBsdf', 'TraceClosest', 'TestVisibility',
                      'EvaluateEmission', 'GetSurfaceHit', 'EvaluateIncidentEnvironmentPdfSolidAngle',
                      'EvaluateEmissiveTriangleSelectionPmf', 'TrySampleProjectedSolidAnglePolygon',
@@ -1452,8 +1452,8 @@ class RisProjectedSolidAngleTemplateTests(unittest.TestCase):
             self.assertIn(name, light)
         # The helpers come from the wrapper, never from copies inside the package.
         self.assertEqual(sorted(path.name for path in shaders.iterdir()),
-                         ['color.slang', 'depth.slang', 'geometry.slang', 'hit_record.slang', 'primary.slang',
-                          'projected_solid_angle_light.slang', 'resampled_light.slang', 'shade.slang'])
+                         ['color.lusl', 'depth.lusl', 'geometry.lusl', 'hit_record.luslh', 'primary.lusl',
+                          'projected_solid_angle_light.luslh', 'resampled_light.luslh', 'shade.lusl'])
         for name in ('Shah', 'Narayanan', '10.1145/3610543.3626165'):
             self.assertIn(name, light)
             self.assertIn(name, resampled)
@@ -1462,16 +1462,16 @@ class RisProjectedSolidAngleTemplateTests(unittest.TestCase):
         for name in ('Wyman', 'Ray Tracing Gems II', 'chapter 22'):
             self.assertIn(name, resampled)
         # Only the combined pass weights its strategies; each single-strategy pass keeps weight one.
-        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, true, context, passQueries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, true, context, passQueries)', shade)
-        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, false, context, passQueries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, context, passQueries)', shade)
+        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, true, inout context, inout passQueries)', shade)
+        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, true, inout context, inout passQueries)', shade)
+        self.assertIn('SampleLightStrategy(scene, launch, shadingPoint, false, inout context, inout passQueries)', shade)
+        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, inout context, inout passQueries)', shade)
 
     def test_random_dimensions_follow_the_review_table(self):
         import re
         root = self.create()
         shaders = root.with_name('main_shaders')
-        header = shaders.joinpath('hit_record.slang').read_text()
+        header = shaders.joinpath('hit_record.luslh').read_text()
         definitions = read_dimension_definitions(header)
 
         def evaluate(name):
@@ -1503,7 +1503,7 @@ class RisProjectedSolidAngleTemplateTests(unittest.TestCase):
                          evaluate('RIS_MAX_NORMALIZATION_CANDIDATE_COUNT'))
         # Every pass reads explicit addresses, never the automatic stream.
         for kernel in ('primary', 'shade', 'resampled_light'):
-            source = shaders.joinpath(f'{kernel}.slang').read_text()
+            source = (shaders / f'{kernel}.luslh' if (shaders / f'{kernel}.luslh').is_file() else shaders / f'{kernel}.lusl').read_text()
             self.assertNotIn('SampleUniformFloat01(queries', source)
             self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
@@ -1611,7 +1611,7 @@ class RisProjectedSolidAngleTemplateTests(unittest.TestCase):
         with patch.object(render_graph_templates, '__file__', str(module)):
             files = render_graph_templates.template_files('ris-projected-solid-angle', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
-        self.assertIn('ComputeClampedOptimalMisWeights', files['main_shaders/projected_solid_angle_light.slang'])
+        self.assertIn('ComputeClampedOptimalMisWeights', files['main_shaders/projected_solid_angle_light.luslh'])
         for profile in ('metal', 'spirv'):
             arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Ris', '--template',
                                                    'ris-projected-solid-angle', '--output', 'offscreen',
@@ -1679,8 +1679,8 @@ class SalesinJaroszLinesTemplateTests(unittest.TestCase):
         self.assertEqual((values['POINT_LINE_MIS_HEURISTIC']['minimum'], values['POINT_LINE_MIS_HEURISTIC']['maximum']), (0, 1))
         self.assertEqual(values['POINT_LINE_MIS_POWER_EXPONENT']['value'], 2)
         shaders = root.with_name('main_shaders')
-        header = shaders.joinpath('hit_record.slang').read_text()
-        constant = lambda name: int(re.search(rf'static const uint {name} = (\d+);', header).group(1))
+        header = shaders.joinpath('hit_record.luslh').read_text()
+        constant = lambda name: int(re.search(rf'static const uint32 {name} = (\d+);', header).group(1))
         self.assertIn('PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;', header)
         self.assertEqual(constant('SHADE_RANDOM_DIMENSION_COUNT'), 13)
         # Dimensions 2-6 line U, 7-11 line V, 12-14 BSDF; the area point reuses line U's 2-5.
@@ -1692,7 +1692,8 @@ class SalesinJaroszLinesTemplateTests(unittest.TestCase):
                      'SHADE_POINT_DIMENSION_FIRST = SHADE_LINE_U_DIMENSION_FIRST;'):
             self.assertIn(line, header)
         for kernel in ('primary', 'shade', 'line_sampling', 'multiple_importance'):
-            source = shaders.joinpath(f'{kernel}.slang').read_text()
+            suffix = '.luslh' if kernel in ('line_sampling', 'multiple_importance') else '.lusl'
+            source = shaders.joinpath(f'{kernel}{suffix}').read_text()
             self.assertNotIn('SampleUniformFloat01(queries', source)
             self.assertNotIn('SampleUniformUInt(', source)
             self.assertNotIn('SelectLight(scene, queries', source)
@@ -1700,9 +1701,9 @@ class SalesinJaroszLinesTemplateTests(unittest.TestCase):
     def test_shade_passes_combine_three_strategies_with_attribution(self):
         root = self.create()
         shaders = root.with_name('main_shaders')
-        shade = shaders.joinpath('shade.slang').read_text()
-        strategy = shaders.joinpath('line_sampling.slang').read_text()
-        weights = shaders.joinpath('multiple_importance.slang').read_text()
+        shade = shaders.joinpath('shade.lusl').read_text()
+        strategy = shaders.joinpath('line_sampling.luslh').read_text()
+        weights = shaders.joinpath('multiple_importance.luslh').read_text()
         for call in ('SampleStandardBsdf', 'TraceClosest', 'TestVisibility', 'EvaluateIncidentLightPdfSolidAngle',
                      'EvaluateIncidentEnvironmentPdfSolidAngle', 'EvaluateLineDensity', 'ComputeMisWeight'):
             self.assertIn(call, shade)
@@ -1710,11 +1711,11 @@ class SalesinJaroszLinesTemplateTests(unittest.TestCase):
                      'LineDirection::V', 'EvaluateLineDensity'):
             self.assertIn(call, strategy)
         # MIS weights all three strategies in shade; shadeLines drops BSDF sampling.
-        self.assertIn('SampleLineStrategy(scene, launch, shadingPoint, LineDirection::U, true, queries)', shade)
-        self.assertIn('SampleLineStrategy(scene, launch, shadingPoint, LineDirection::V, false, queries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, true, queries)', shade)
-        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, queries)', shade)
-        self.assertIn('float ComputeMisWeight(float sampledDensity, float otherDensity0, float otherDensity1)', weights)
+        self.assertIn('SampleLineStrategy(scene, launch, shadingPoint, LineDirection::U, true, inout inoutQueries)', shade)
+        self.assertIn('SampleLineStrategy(scene, launch, shadingPoint, LineDirection::V, false, inout inoutQueries)', shade)
+        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, true, inout inoutQueries)', shade)
+        self.assertIn('SampleBsdfStrategy(scene, launch, shadingPoint, false, inout inoutQueries)', shade)
+        self.assertIn('float32 ComputeMisWeight(in float32 sampledDensity, in float32 otherDensity0, in float32 otherDensity1)', weights)
         # The heuristics are FoundationMath's, not a package copy.
         self.assertIn('ComputeMultipleImportanceWeight', weights)
         self.assertNotIn('enum MisHeuristic', weights)
@@ -1763,8 +1764,8 @@ class SalesinJaroszLinesTemplateTests(unittest.TestCase):
         with patch.object(render_graph_templates, '__file__', str(module)):
             files = render_graph_templates.template_files('salesin-jarosz-lines', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
-        self.assertIn('EvaluateLineDensity', files['main_shaders/line_sampling.slang'])
-        self.assertIn('ComputeMisWeight', files['main_shaders/multiple_importance.slang'])
+        self.assertIn('EvaluateLineDensity', files['main_shaders/line_sampling.luslh'])
+        self.assertIn('ComputeMisWeight', files['main_shaders/multiple_importance.luslh'])
         self.assertEqual(render_graph_templates.TEMPLATES['salesin-jarosz-lines'][2], 'compute-ray-tracing')
         for profile in ('metal', 'spirv'):
             arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/PointLine', '--template',
@@ -1781,7 +1782,7 @@ class SalesinJaroszLinesTemplateTests(unittest.TestCase):
                     status = main(['render-graph', 'new', str(destination), '--template', 'salesin-jarosz-lines',
                                    '--output', 'offscreen', '--renderer-static', '--profiles', profile])
                 self.assertEqual(status, 0)
-                self.assertTrue((destination / 'main_shaders/multiple_importance.slang').is_file())
+                self.assertTrue((destination / 'main_shaders/multiple_importance.luslh').is_file())
                 plan = graph.compile_graph(destination / 'main.lurender.json')
                 self.assertEqual(len([operation for operation in plan['passes']
                                       if operation['kind'] == 'RayTracing']), 4)
@@ -1851,8 +1852,8 @@ class PolygonalLightSamplingTemplateTests(unittest.TestCase):
     def test_shaders_use_the_shared_primitives_and_credit_the_paper_by_section(self):
         root = self.create()
         shaders = root.with_name('main_shaders')
-        shade = shaders.joinpath('shade.slang').read_text()
-        light = shaders.joinpath('polygonal_light.slang').read_text()
+        shade = shaders.joinpath('shade.lusl').read_text()
+        light = shaders.joinpath('polygonal_light.luslh').read_text()
         for call in ('GetLightCount', 'GetLightInfo', 'SampleIncidentLight', 'GetEmitterTriangle', 'GetMaterial',
                      'GetSurfaceHit', 'EvaluateEmission', 'TestVisibility', 'TraceAndStorePrimaryHit',
                      'LoadPrimaryHitSurface'):
@@ -1865,20 +1866,20 @@ class PolygonalLightSamplingTemplateTests(unittest.TestCase):
             self.assertIn(call, light)
         # The helpers come from the wrapper, never from copies inside the package.
         self.assertEqual(sorted(path.name for path in shaders.iterdir()),
-                         ['color.slang', 'depth.slang', 'geometry.slang', 'hit_record.slang', 'polygonal_light.slang',
-                          'shade.slang'])
+                         ['color.lusl', 'depth.lusl', 'geometry.lusl', 'hit_record.luslh', 'polygonal_light.luslh',
+                          'shade.lusl'])
         for citation in ('Peters', '10.1145/3450626.3459672', '4.1', '4.2', '4.3', 'Departures'):
             self.assertIn(citation, light)
         # One pass per estimator, in output order.
         for estimator in ('CLAMPED_OPTIMAL_MIS_ESTIMATOR', 'BALANCE_HEURISTIC_ESTIMATOR',
                           'PROJECTED_SOLID_ANGLE_ESTIMATOR', 'LTC_ESTIMATOR'):
-            self.assertIn(f'ShadeEstimator(scene, launch, {estimator}, queries)', shade)
+            self.assertIn(f'ShadeEstimator(scene, launch, {estimator}, inout inoutQueries)', shade)
 
     def test_random_dimensions_follow_the_documented_table(self):
         import re
         root = self.create()
         shaders = root.with_name('main_shaders')
-        header = shaders.joinpath('hit_record.slang').read_text()
+        header = shaders.joinpath('hit_record.luslh').read_text()
         definitions = read_dimension_definitions(header)
 
         def evaluate(name):
@@ -1900,13 +1901,13 @@ class PolygonalLightSamplingTemplateTests(unittest.TestCase):
         technique = next(technique for technique in manifest['techniques'] if technique['id'] == ray.TECHNIQUE)
         self.assertEqual(evaluate('SHADOW_QUERIES_PER_MIS_LIGHT') * evaluate('MAX_LIGHT_SAMPLE_SLOTS'),
                          technique['scene_interface']['capture_visibility_queries'])
-        shade = shaders.joinpath('shade.slang').read_text()
+        shade = shaders.joinpath('shade.lusl').read_text()
         self.assertIn('triangleCount + otherCount > MAX_LIGHT_SAMPLE_SLOTS', shade)
-        self.assertIn('triangleCount * SHADOW_QUERIES_PER_MIS_LIGHT + otherCount > queries.MaximumVisibilityQueries',
+        self.assertIn('triangleCount * SHADOW_QUERIES_PER_MIS_LIGHT + otherCount > inoutQueries.MaximumVisibilityQueries',
                       shade)
         # Every pass reads explicit addresses, never the automatic stream.
         for kernel in ('shade', 'hit_record', 'polygonal_light'):
-            source = shaders.joinpath(f'{kernel}.slang').read_text()
+            source = (shaders / f'{kernel}.luslh' if (shaders / f'{kernel}.luslh').is_file() else shaders / f'{kernel}.lusl').read_text()
             self.assertNotIn('SampleUniformFloat01(queries', source)
             self.assertNotIn('SampleUniformUInt(', source)
 
@@ -1928,7 +1929,7 @@ class PolygonalLightSamplingTemplateTests(unittest.TestCase):
         with patch.object(render_graph_templates, '__file__', str(module)):
             files = render_graph_templates.template_files('polygonal-light-sampling', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
-        self.assertIn('ComputePolygonalLightWeight', files['main_shaders/polygonal_light.slang'])
+        self.assertIn('ComputePolygonalLightWeight', files['main_shaders/polygonal_light.luslh'])
         self.assertEqual(render_graph_templates.TEMPLATES['polygonal-light-sampling'][2], 'compute-ray-tracing')
         for profile in ('metal', 'spirv'):
             arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Polygonal', '--template',
@@ -2013,10 +2014,10 @@ class SliceSamplingLuminaireTemplateTests(unittest.TestCase):
     def test_shaders_use_the_shared_primitives_and_credit_the_paper_by_section(self):
         root = self.create()
         shaders = root.with_name('main_shaders')
-        shade = shaders.joinpath('shade.slang').read_text()
-        sampling = shaders.joinpath('slice_sampling.slang').read_text()
-        luminaire = shaders.joinpath('luminaire.slang').read_text()
-        # TryLoadPrimaryShadingPoint (primary_hit_record.slang) evaluates the recorded surface's material and emission.
+        shade = shaders.joinpath('shade.lusl').read_text()
+        sampling = shaders.joinpath('slice_sampling.luslh').read_text()
+        luminaire = shaders.joinpath('luminaire.luslh').read_text()
+        # TryLoadPrimaryShadingPoint (primary_hit_record.luslh) evaluates the recorded surface's material and emission.
         for call in ('EvaluateStandardBsdf', 'TestVisibility', 'TraceAndStorePrimaryHit', 'TryLoadPrimaryShadingPoint',
                      'GetLuminaireCount', 'GetLuminaireInfo'):
             self.assertIn(call, shade)
@@ -2027,21 +2028,21 @@ class SliceSamplingLuminaireTemplateTests(unittest.TestCase):
         self.assertIn('ComputeStandardNormalQuantile', sampling)
         self.assertNotIn('float ComputeStandardNormalQuantile', sampling)
         self.assertEqual(sorted(path.name for path in shaders.iterdir()),
-                         ['color.slang', 'depth.slang', 'geometry.slang', 'hit_record.slang', 'luminaire.slang',
-                          'shade.slang', 'slice_sampling.slang'])
+                         ['color.lusl', 'depth.lusl', 'geometry.lusl', 'hit_record.luslh', 'luminaire.luslh',
+                          'shade.lusl', 'slice_sampling.luslh'])
         for citation in ('Steinberg', 'Eq. (9)', 'Eq. 13', 'Eq. (15)', 'Eq. (20)', 'section 6.2', 'Departures'):
             self.assertIn(citation, sampling)
         for citation in ('Steinberg', '6.2', '6.4'):
             self.assertIn(citation, luminaire)
         # One pass per estimator, in output order.
         for estimator in ('DefensiveSlice', 'Slice', 'UniformArea'):
-            self.assertIn(f'ShadeEstimator(scene, launch, SliceSamplingEstimator::{estimator}, queries)', shade)
+            self.assertIn(f'ShadeEstimator(scene, launch, SliceSamplingEstimator::{estimator}, inout inoutQueries)', shade)
 
     def test_random_dimensions_follow_the_documented_table(self):
         import re
         root = self.create()
         shaders = root.with_name('main_shaders')
-        header = shaders.joinpath('hit_record.slang').read_text()
+        header = shaders.joinpath('hit_record.luslh').read_text()
         definitions = read_dimension_definitions(header)
 
         def evaluate(name):
@@ -2058,7 +2059,7 @@ class SliceSamplingLuminaireTemplateTests(unittest.TestCase):
                          [0, 2, 2, 3, 5, 6, 8])
         # Every pass reads explicit addresses, never the automatic stream.
         for kernel in ('shade', 'hit_record', 'slice_sampling', 'luminaire'):
-            source = shaders.joinpath(f'{kernel}.slang').read_text()
+            source = (shaders / f'{kernel}.luslh' if (shaders / f'{kernel}.luslh').is_file() else shaders / f'{kernel}.lusl').read_text()
             self.assertNotIn('SampleUniformFloat01(queries', source)
             self.assertNotIn('SampleUniformUInt(', source)
 
@@ -2080,7 +2081,7 @@ class SliceSamplingLuminaireTemplateTests(unittest.TestCase):
         with patch.object(render_graph_templates, '__file__', str(module)):
             files = render_graph_templates.template_files('slice-sampling-luminaire', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
-        self.assertIn('TrySolveSeedEquation', files['main_shaders/slice_sampling.slang'])
+        self.assertIn('TrySolveSeedEquation', files['main_shaders/slice_sampling.luslh'])
         self.assertEqual(render_graph_templates.TEMPLATES['slice-sampling-luminaire'][2], 'compute-ray-tracing')
         for profile in ('metal', 'spirv'):
             arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Luminaire', '--template',
@@ -2434,10 +2435,10 @@ class OneMoreVertexNeeTemplateTests(unittest.TestCase):
             shutil.copytree(source, installed / 'templates/one_more_vertex_nee')
             with patch.object(render_graph_templates, '__file__', str(module)):
                 files = render_graph_templates.template_files('one-more-vertex-nee', ('spirv',), graph)
-            self.assertIn('main_shaders/prepare.slang', files)
-            self.assertIn('main_shaders/geometry_sampling.slang', files)
-            self.assertIn('main_shaders/statistics.slang', files)
-            self.assertIn('main_shaders/shade.slang', files)
+            self.assertIn('main_shaders/prepare.lusl', files)
+            self.assertIn('main_shaders/geometry_sampling.luslh', files)
+            self.assertIn('main_shaders/statistics.luslh', files)
+            self.assertIn('main_shaders/shade.lusl', files)
 
     def test_sdk_install_inventory_contains_every_creatable_template(self):
         from ludus_tools.render_graph_templates import TEMPLATES

@@ -1,0 +1,246 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "geometry_sampling.luslh"
+
+// Section 5's two competing constructions of the same three-vertex path, in area measure.
+// The selected emitter is shared by both strategies, so its PDF cancels in the MIS weights.
+// The camera integral is bounded to emission, one-scattering direct and two-scattering indirect
+// mesh-emitter paths. No indirect term is counted again as a continuation's emission.
+/// The OMV_OUTPUT_COMPONENT Graph setting's values: which terms the exports carry.
+enum class OmvComponent : uint32
+{
+    Total = 0,    ///< Emission, direct and indirect together.
+    Emission = 1, ///< Visible emission alone.
+    Direct = 2,   ///< One-scattering direct lighting alone.
+    Indirect = 3, ///< Two-scattering indirect lighting alone.
+};
+static const uint32 OMV_CAMERA_DIMENSION = 0;
+static const uint32 OMV_EMITTER_DIMENSION = 2;
+static const uint32 OMV_EMITTER_SHAPE_DIMENSION = 3;
+static const uint32 OMV_GEOMETRY_DIMENSION = 6;
+static const uint32 OMV_BSDF_DIMENSION = 9;
+static const float32 OMV_MAXIMUM_DISTANCE_WORLD = 3.402823466e38;
+
+float32x3 SampleOmvRandom3(in RayLaunch launch, in uint32 firstDimension)
+{
+    return float32x3(SampleUniformFloat01(launch, firstDimension),
+                  SampleUniformFloat01(launch, firstDimension + 1),
+                  SampleUniformFloat01(launch, firstDimension + 2));
+}
+
+bool TryLoadOmvMaterial(in SceneContext scene,
+                        in SurfaceHit hit,
+                        inout RayQueryContext inoutQueries,
+                        out MaterialSample outMaterial)
+{
+    outMaterial = EvaluateMaterial(scene, hit);
+    if (outMaterial.IsValid == false || IsCoatedModel(outMaterial.Model) == true)
+    {
+        FailSceneQuery(inout inoutQueries,
+                       outMaterial.IsValid == false ? SCENE_FAILURE_SCENE_DATA
+                                                    : SCENE_FAILURE_PRIMARY_MATERIAL);
+        return false;
+    }
+    return true;
+}
+bool TrySampleOmvEmitter(in SceneContext scene, in RayLaunch launch, out SurfaceHit outEmitter, out float32 outPdfArea)
+{
+    outEmitter = 0;
+    outPdfArea = 0;
+    uint32 count = GetEmitterCount(scene);
+    if (count == 0)
+        return false;
+    uint32 emitterIndex = min(uint32(SampleUniformFloat01(launch, OMV_EMITTER_DIMENSION) * float32(count)), count - 1);
+    float32x4 emitter = GetEmitter(scene, emitterIndex);
+    float32x3 random = SampleOmvRandom3(launch, OMV_EMITTER_SHAPE_DIMENSION);
+    float32 targetArea = random.x * emitter.z;
+    TriangleData triangle = 0;
+    for (uint32 primitive = 0; primitive < uint32(emitter.y); ++primitive)
+    {
+        triangle = GetEmitterTriangle(scene, emitterIndex, primitive);
+        targetArea -= triangle.AreaWorld;
+        if (targetArea <= 0)
+            break;
+    }
+    if (triangle.IsValid == false || emitter.z <= 0)
+        return false;
+    float32 root = sqrt(random.y);
+    outEmitter = GetSurfaceHit(scene, triangle.TriangleIndex, float32x2(root * (1 - random.z), root * random.z));
+    outPdfArea = 1 / (float32(count) * emitter.z);
+    return outEmitter.IsValid == true && IsSurfaceCovered(scene, outEmitter) == true;
+}
+IncidentLightSample MakeOmvConnection(in SurfaceHit from, in SurfaceHit to)
+{
+    IncidentLightSample result = 0;
+    float32x3 offsetWorld = to.PositionWorld - from.PositionWorld;
+    result.DistanceWorld = length(offsetWorld);
+    result.DirectionWorld = result.DistanceWorld > 0 ? offsetWorld / result.DistanceWorld : float32x3(0);
+    result.PositionWorld = to.PositionWorld;
+    result.TriangleIndex = to.TriangleIndex;
+    result.Barycentric = to.Barycentric;
+    result.HasFiniteEndpoint = true;
+    result.HasSample = result.DistanceWorld > 0;
+    return result;
+}
+float32x3 EvaluateOmvDirect(in SceneContext scene, in GeometrySamplingContext context, inout RayQueryContext inoutQueries)
+{
+    IncidentLightSample light = MakeOmvConnection(context.Receiver, context.Emitter);
+    if (light.HasSample == false || dot(context.Receiver.GeometricNormalWorld, light.DirectionWorld) <= 0)
+        return float32x3(0);
+    float32x3 value = float32x3(0.0);
+    float32 pdf = 0.0;
+    EvaluateStandardBsdf(context.Material, context.ViewDirectionWorld, light.DirectionWorld, out value, out pdf);
+    float32x3 emission = EvaluateEmission(scene, context.Emitter, -light.DirectionWorld);
+    float32 cosineReceiver = max(0, dot(context.Material.ShadingNormalWorld, light.DirectionWorld));
+    float32 cosineEmitter = abs(dot(context.Emitter.GeometricNormalWorld, -light.DirectionWorld));
+    float32x3 contribution = value * emission * cosineReceiver * cosineEmitter / light.DistanceWorld / light.DistanceWorld;
+    if (any(contribution > float32x3(0.0)) == false || TestVisibility(scene, inout inoutQueries, context.Receiver, light) != SceneQuery::Miss)
+        return float32x3(0);
+    return contribution;
+}
+float32x3 EvaluateOmvConnection(in SceneContext scene,
+                             in GeometrySamplingContext context,
+                             in SurfaceHit middle,
+                             in bool shouldTestFirstVisibility,
+                             inout RayQueryContext inoutQueries,
+                             out float32 outBsdfPdfArea)
+{
+    outBsdfPdfArea = 0;
+    if (IsSurfaceCovered(scene, middle) == false)
+        return float32x3(0);
+    IncidentLightSample first = MakeOmvConnection(context.Receiver, middle);
+    IncidentLightSample second = MakeOmvConnection(middle, context.Emitter);
+    if (first.HasSample == false || second.HasSample == false ||
+        dot(context.Receiver.GeometricNormalWorld, first.DirectionWorld) <= 0 ||
+        dot(middle.GeometricNormalWorld, -first.DirectionWorld) <= 0 ||
+        dot(middle.GeometricNormalWorld, second.DirectionWorld) <= 0)
+        return float32x3(0);
+    float32x3 sensorValue = float32x3(0.0);
+    float32 sensorPdf = 0.0;
+    EvaluateStandardBsdf(context.Material, context.ViewDirectionWorld, first.DirectionWorld, out sensorValue, out sensorPdf);
+    float32 firstJacobian =
+        abs(dot(middle.GeometricNormalWorld, -first.DirectionWorld)) / first.DistanceWorld / first.DistanceWorld;
+    outBsdfPdfArea = sensorPdf * firstJacobian;
+    MaterialSample material = 0;
+    if (TryLoadOmvMaterial(scene, middle, inout inoutQueries, out material) == false)
+        return float32x3(0);
+    float32x3 middleValue = float32x3(0.0);
+    float32 middlePdf = 0.0;
+    EvaluateStandardBsdf(material, -first.DirectionWorld, second.DirectionWorld, out middleValue, out middlePdf);
+    float32x3 emission = EvaluateEmission(scene, context.Emitter, -second.DirectionWorld);
+    float32 secondGeometry = max(0, dot(material.ShadingNormalWorld, second.DirectionWorld)) *
+                           abs(dot(context.Emitter.GeometricNormalWorld, -second.DirectionWorld)) /
+                           second.DistanceWorld / second.DistanceWorld;
+    float32x3 contribution = sensorValue * max(0, dot(context.Material.ShadingNormalWorld, first.DirectionWorld)) *
+                          firstJacobian * middleValue * secondGeometry * emission;
+    if (any(contribution > float32x3(0.0)) == false)
+        return float32x3(0);
+    if (shouldTestFirstVisibility == true &&
+        TestVisibility(scene, inout inoutQueries, context.Receiver, first) != SceneQuery::Miss)
+        return float32x3(0);
+    if (TestVisibility(scene, inout inoutQueries, middle, second) != SceneQuery::Miss)
+        return float32x3(0);
+    return contribution;
+}
+float32x3 SelectOmvComponent(in float32x3 emission, in float32x3 direct, in float32x3 indirect)
+{
+    OmvComponent component = OmvComponent(OMV_OUTPUT_COMPONENT);
+    if (component == OmvComponent::Emission)
+        return emission;
+    if (component == OmvComponent::Direct)
+        return direct;
+    if (component == OmvComponent::Indirect)
+        return indirect;
+    return emission + direct + indirect;
+}
+struct OmvTransport
+{
+    float32x3 Emission;
+    float32x3 Direct;
+    float32x3 IndirectMis;
+    float32x3 IndirectGeometry;
+    float32x3 IndirectBsdf;
+};
+OmvTransport EvaluateOmvTransport(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    OmvTransport result = 0;
+    if (HasGeometryStatistics(scene) == false || GetLightCount(scene) != GetEmitterCount(scene))
+    {
+        FailSceneQuery(inout inoutQueries,
+                       HasGeometryStatistics(scene) == false ? SCENE_FAILURE_GEOMETRY_STATISTICS_CAPACITY
+                                                             : SCENE_FAILURE_GEOMETRY_SAMPLING_LIGHTS);
+        return result;
+    }
+    float32x2 jitterPixel = float32x2(SampleUniformFloat01(launch, OMV_CAMERA_DIMENSION),
+                                SampleUniformFloat01(launch, OMV_CAMERA_DIMENSION + 1));
+    Ray cameraRay = MakeCameraRay(launch, jitterPixel);
+    GeometrySamplingContext context = 0;
+    SceneQuery status = TraceClosest(scene, inout inoutQueries, cameraRay, out context.Receiver);
+    if (status != SceneQuery::Surface)
+        return result;
+    context.ViewDirectionWorld = -cameraRay.DirectionWorld;
+    if (TryLoadOmvMaterial(scene, context.Receiver, inout inoutQueries, out context.Material) == false)
+        return result;
+    result.Emission = EvaluateEmission(scene, context.Receiver, context.ViewDirectionWorld);
+    if (dot(context.Receiver.GeometricNormalWorld, context.ViewDirectionWorld) <= 0)
+        return result;
+    float32 emitterPdfArea = 0.0;
+    if (TrySampleOmvEmitter(scene, launch, out context.Emitter, out emitterPdfArea) == false)
+        return result;
+    result.Direct = EvaluateOmvDirect(scene, context, inout inoutQueries) / emitterPdfArea;
+    GeometrySample geometry = SampleGeometry(scene, context, SampleOmvRandom3(launch, OMV_GEOMETRY_DIMENSION));
+    if (geometry.HasSample == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        return result;
+    }
+    float32 bsdfPdfArea = 0.0;
+    float32x3 contribution = EvaluateOmvConnection(scene, context, geometry.Hit, true, inout inoutQueries, out bsdfPdfArea);
+    result.IndirectMis = contribution / (geometry.PdfArea + bsdfPdfArea) / emitterPdfArea;
+    result.IndirectGeometry = contribution / geometry.PdfArea / emitterPdfArea;
+    float32x3 directionWorld =
+        SampleStandardBsdf(context.Material, context.ViewDirectionWorld, SampleOmvRandom3(launch, OMV_BSDF_DIMENSION));
+    if (dot(context.Receiver.GeometricNormalWorld, directionWorld) > 0)
+    {
+        SurfaceHit middle = 0;
+        Ray ray = SpawnSurfaceRay(context.Receiver, directionWorld, OMV_MAXIMUM_DISTANCE_WORLD);
+        if (TraceClosest(scene, inout inoutQueries, ray, out middle) == SceneQuery::Surface)
+        {
+            contribution = EvaluateOmvConnection(scene, context, middle, false, inout inoutQueries, out bsdfPdfArea);
+            if (bsdfPdfArea > 0)
+            {
+                float32 geometryPdfArea = EvaluateGeometryPdfArea(scene, context, middle.TriangleIndex);
+                result.IndirectMis += contribution / (bsdfPdfArea + geometryPdfArea) / emitterPdfArea;
+                result.IndirectBsdf = contribution / bsdfPdfArea / emitterPdfArea;
+            }
+        }
+    }
+    return result;
+}
+
+#include "comparison.luslh"
+float32x3 ShadeOneMoreVertex(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasOmvComparisonCapacity(launch) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    OmvTransport transport = EvaluateOmvTransport(scene, launch, inout inoutQueries);
+    float32x3 radiance = SelectOmvComponent(transport.Emission, transport.Direct, transport.IndirectMis);
+    float32x3 geometry = SelectOmvComponent(transport.Emission, transport.Direct, transport.IndirectGeometry);
+    float32x3 bsdf = SelectOmvComponent(transport.Emission, transport.Direct, transport.IndirectBsdf);
+    if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true || IsFiniteBits(geometry) == false ||
+        any(geometry < float32x3(0.0)) == true || IsFiniteBits(bsdf) == false || any(bsdf < float32x3(0.0)) == true)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    StoreOmvComparisons(scene, launch, geometry, bsdf, inoutQueries);
+    return radiance;
+}
+float32x3 ShadeGeometryOnly(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    return LoadOmvComparison(scene, launch, true, inout inoutQueries);
+}
+float32x3 ShadeBsdfOnly(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    return LoadOmvComparison(scene, launch, false, inout inoutQueries);
+}
