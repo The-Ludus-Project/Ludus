@@ -4507,6 +4507,84 @@ TEST_CASE("LUSL simple compute ray-tracing template matches its Slang original",
     }
 }
 
+TEST_CASE("LUSL visibility-buffer and opaque material resolve templates match their Slang originals",
+          "[render-graph][gpu][visibility-buffer][opaque-material-resolve][template][lusl-parity]")
+{
+    bool isOpaqueResolve = false;
+    SECTION("visibility_buffer") {}
+    SECTION("opaque_material_resolve")
+    {
+        isOpaqueResolve = true;
+    }
+    const bool isBenchmark = isOpaqueResolve == true && testing::IsRecipeBenchmark() == true;
+    constexpr uint64 BENCHMARK_RESOURCE_BYTES = uint64{512} * 1024 * 1024;
+    GraphGpuFixture fixture(isBenchmark, false, isBenchmark == true ? BENCHMARK_RESOURCE_BYTES : 0);
+    const PackageLocation luslLocation =
+        isOpaqueResolve == true
+            ? PackageLocation{LUDUS_RG3_OPAQUE_MATERIAL_RESOLVE_DIRECTORY, "rg2_opaque_material_resolve.lurgrt"}
+            : PackageLocation{LUDUS_RG3_VISIBILITY_BUFFER_TEMPLATE_DIRECTORY, "rg2_visibility_buffer_template.lurgrt"};
+    const PackageLocation slangLocation =
+        isOpaqueResolve == true ? PackageLocation{LUDUS_RG3_OPAQUE_MATERIAL_RESOLVE_SLANG_ORACLE_DIRECTORY,
+                                                  "rg2_opaque_material_resolve_slang_oracle.lurgrt"}
+                                : PackageLocation{LUDUS_RG3_VISIBILITY_BUFFER_SLANG_ORACLE_DIRECTORY,
+                                                  "rg2_visibility_buffer_slang_oracle.lurgrt"};
+    const core::UniquePtr<renderer::RenderGraphPackage> slangPackage = LoadPackage(slangLocation);
+    const core::UniquePtr<renderer::RenderGraphPackage> luslPackage =
+        testing::IsRecipeAbControl() == true ? LoadPackage(slangLocation) : LoadPackage(luslLocation);
+    const CornellBox room;
+    const StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> items = MakeTraversalItems(room);
+    renderer::RenderGraph slangGraph;
+    static_cast<void>(PrepareRoomGraph(fixture.Graph, fixture, *luslPackage, room, items, TRAVERSAL_ITEM_COUNT));
+    static_cast<void>(PrepareRoomGraph(slangGraph, fixture, *slangPackage, room, items, TRAVERSAL_ITEM_COUNT));
+    const renderer::RenderGraphPlan luslPlan = luslPackage->GetPlan();
+    const renderer::RenderGraphPlan slangPlan = slangPackage->GetPlan();
+    const usize passIndex = isOpaqueResolve == true ? 1 : 0;
+    REQUIRE(luslPlan.Passes.GetSize() > passIndex);
+    REQUIRE(slangPlan.Passes.GetSize() > passIndex);
+    const uint32 luslOutput = luslPlan.Passes[passIndex].Color;
+    const uint32 slangOutput = slangPlan.Passes[passIndex].Color;
+    constexpr usize FRAME_COUNT = 2;
+    Array<uint8> luslPixels;
+    Array<uint8> slangPixels;
+    for (usize frame = 0; frame < FRAME_COUNT; ++frame)
+    {
+        RenderExport(fixture.Graph, fixture, luslOutput, {}, luslPixels);
+        RenderExport(slangGraph, fixture, slangOutput, {}, slangPixels);
+        if (isOpaqueResolve == true)
+        {
+            REQUIRE(CountFailurePixels(luslPixels) == 0);
+            REQUIRE(CountFailurePixels(slangPixels) == 0);
+        }
+    }
+    const uint64 luslHash = HashRenderedPixels(luslPixels);
+    const uint64 slangHash = HashRenderedPixels(slangPixels);
+    INFO((isOpaqueResolve == true ? "opaque_material_resolve" : "visibility_buffer")
+         << " lusl_hash=0x" << std::hex << luslHash << " slang_hash=0x" << slangHash << std::dec);
+    REQUIRE(luslPixels.GetSize() == slangPixels.GetSize());
+    // Verify non-empty output at the center pixel (encoded visibility ID or resolved radiance).
+    const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);
+    CHECK((slangPixels[center] != 0 || slangPixels[center + 1] != 0 || slangPixels[center + 2] != 0 ||
+           slangPixels[center + 3] != 0));
+    CHECK(CountDifferentPixels(luslPixels, slangPixels, 0) == 0);
+    CHECK(luslHash == slangHash);
+    if (isBenchmark == true)
+    {
+        constexpr uint32 BENCHMARK_WIDTH = 1920;
+        constexpr uint32 BENCHMARK_HEIGHT = 1080;
+        WaitForGraph(fixture.Graph, fixture.Graph.Resize(BENCHMARK_WIDTH, BENCHMARK_HEIGHT));
+        WaitForGraph(slangGraph, slangGraph.Resize(BENCHMARK_WIDTH, BENCHMARK_HEIGHT));
+        testing::RunRecipeAbTiming(fixture.Device,
+                                   "opaque_material_resolve",
+                                   BENCHMARK_WIDTH,
+                                   BENCHMARK_HEIGHT,
+                                   [&fixture, &slangGraph](usize variant) {
+                                       renderer::RenderGraph& graph =
+                                           variant == testing::RECIPE_AB_SLANG ? slangGraph : fixture.Graph;
+                                       RenderFrame(graph, fixture, {BENCHMARK_WIDTH, BENCHMARK_HEIGHT});
+                                   });
+    }
+}
+
 namespace
 {
 // Veach and Guibas MIS template tests. Thanks to Eric Veach and Leonidas J. Guibas, "Optimally

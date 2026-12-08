@@ -161,6 +161,11 @@ def schema_header(source, programs, schemas, build):
         lines.append('')
     for binding_id, declared in sorted(bindings.items()):
         lines += [f'    /// Binding {binding_id}: {declared}.', f'    {declared} {binding_id};']
+    if any(program['stage'] in RASTER_STAGES for program in users) and \
+            len(schemas.get('RendererStatic', {}).get('fields', [])) == 8:
+        lines += ['', '    /// Visibility-buffer encoding helpers injected from _ludus_visibility.slang.',
+                  '    uint32 GetRasterPrimitiveIndex(in float32x2 primitive);',
+                  '    float32x4 EncodeVisibility(in uint32 instanceIndex, in uint32 primitiveIndex);']
     lines += ['};', '']
     return '\n'.join(lines).encode('utf-8')
 

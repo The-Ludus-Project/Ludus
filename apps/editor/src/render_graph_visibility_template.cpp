@@ -1,5 +1,6 @@
 #include "internal/render_graph_configuration_template.h"
 #include "internal/render_graph_shader_creation.h"
+#include "internal/render_graph_shader_includes.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -152,7 +153,12 @@ bool CopyVisibilitySources(RenderGraphSnapshot& inoutSnapshot,
         QRegularExpressionMatchIterator includes = INCLUDE.globalMatch(QString::fromUtf8(bytes));
         while (includes.hasNext() == true)
         {
-            pending.append(QDir(QFileInfo(relative).path()).filePath(includes.next().captured(1)));
+            const QString included = includes.next().captured(1);
+            if (IsProvidedRenderGraphLuslHeader(included) == true)
+            {
+                continue;
+            }
+            pending.append(QDir(QFileInfo(relative).path()).filePath(included));
         }
     }
     return true;
@@ -282,7 +288,24 @@ bool MergeVisibilityPrograms(RenderGraphSnapshot& inoutSnapshot,
         }
         const VisibilityTemplate owner =
             IsRasterProgram(identity) == true ? GetInstanceTemplate(GetRasterTemplate(), inoutInstance) : selected;
-        const QString relative = incoming.value(QStringLiteral("source")).toString();
+        QString relative = incoming.value(QStringLiteral("source")).toString();
+        if (IsRasterProgram(identity) == true)
+        {
+            // Every visibility template shares visibility_buffer's raster producer; read its source path from the
+            // shared producer manifest so Slang ray templates keep sharing LUSL raster sources during wave 3.
+            QByteArray rasterManifestBytes = ReadVisibilityTemplate(owner.Identity, owner.ManifestFile);
+            rasterManifestBytes.replace("@LUDUS_DEFAULT_RENDER_GRAPH_PROFILES@", "[]");
+            const QJsonObject rasterManifest = QJsonDocument::fromJson(rasterManifestBytes).object();
+            for (const QJsonValueConstRef rasterEntry : rasterManifest.value(QStringLiteral("programs")).toArray())
+            {
+                const QJsonObject rasterProgram = rasterEntry.toObject();
+                if (rasterProgram.value(QStringLiteral("id")).toString() == identity)
+                {
+                    relative = rasterProgram.value(QStringLiteral("source")).toString();
+                    break;
+                }
+            }
+        }
         if (CopyVisibilitySources(inoutSnapshot, owner, relative, inoutInstance, outError) == false)
         {
             return false;

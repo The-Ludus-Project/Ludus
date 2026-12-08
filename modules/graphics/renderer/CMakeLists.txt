@@ -1728,6 +1728,27 @@ if(TARGET ludus_renderer_render_tests)
         simple_compute_slang_oracle_directory)
     target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
         "LUDUS_RG3_SIMPLE_COMPUTE_RAY_TRACING_SLANG_ORACLE_DIRECTORY=\"${simple_compute_slang_oracle_directory}\"")
+    # Slang differential oracles of the LUSL visibility_buffer and opaque_material_resolve templates (L5d wave 3).
+    set(visibility_slang_oracle_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/visibility_buffer_slang_oracle")
+    ludus_stage_render_graph_fixture(
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/visibility_buffer_slang_oracle"
+        "${visibility_slang_oracle_staged}")
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_visibility_buffer_slang_oracle
+        MANIFEST "${visibility_slang_oracle_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_visibility_buffer_slang_oracle_RUNTIME_PACKAGE PARENT_PATH visibility_slang_oracle_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        "LUDUS_RG3_VISIBILITY_BUFFER_SLANG_ORACLE_DIRECTORY=\"${visibility_slang_oracle_directory}\"")
+    set(opaque_resolve_slang_oracle_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/opaque_material_resolve_slang_oracle")
+    ludus_stage_render_graph_inputs("${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/visibility_buffer_slang_oracle"
+        "${opaque_resolve_slang_oracle_staged}" main.lurender.json)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/visibility_buffer_slang_oracle/resolve.lushader.json.in"
+        "${opaque_resolve_slang_oracle_staged}/resolve.lushader.json" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_opaque_material_resolve_slang_oracle
+        MANIFEST "${opaque_resolve_slang_oracle_staged}/resolve.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_opaque_material_resolve_slang_oracle_RUNTIME_PACKAGE PARENT_PATH
+        opaque_resolve_slang_oracle_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        "LUDUS_RG3_OPAQUE_MATERIAL_RESOLVE_SLANG_ORACLE_DIRECTORY=\"${opaque_resolve_slang_oracle_directory}\"")
     set(scene_ray_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_ray")
     set(scene_ray_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/scene_ray")
     ludus_stage_render_graph_fixture("${scene_ray_source}" "${scene_ray_staged}")
