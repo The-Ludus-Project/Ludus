@@ -45,7 +45,7 @@ ClearGlassVarying TransformClearGlass(in ClearGlassInput input)
                                  dot(input.NormalMeshToWorldRow1.xyz, input.NormalMesh),
                                  dot(input.NormalMeshToWorldRow2.xyz, input.NormalMesh)),
         .Optics = float32x3(input.NormalMeshToWorldRow0.w, input.NormalMeshToWorldRow1.w,
-                             input.NormalMeshToWorldRow2.w),
+                            input.NormalMeshToWorldRow2.w),
     };
     return result;
 }
@@ -130,15 +130,15 @@ bool TryProjectWaterPixel(in float32x3 positionWorld, out int32x3 outPixel, out 
     outPixel = int32x3(int32x2(uv * glassView.TargetSizePixel.xy), 0);
     outDepth = positionNdc.z;
     return positionClip.w > 0 && outDepth > 0 && outDepth < 1 &&
-           uv.x >= 0 && uv.x < 1 && uv.y >= 0 && uv.y < 1;
+        uv.x >= 0 && uv.x < 1 && uv.y >= 0 && uv.y < 1;
 }
 
 float32x3 SampleWaterTransmission(in ClearGlassVarying input, in float32x3 positionWorld,
-                                   in float32x3 incidentWorld, in float32x3 normalWorld, float32 cosine)
+                                  in float32x3 incidentWorld, in float32x3 normalWorld, float32 cosine)
 {
     float32 cosineInside = sqrt(1 - (1 - cosine * cosine) / (WATER_REFRACTIVE_INDEX * WATER_REFRACTIVE_INDEX));
     float32x3 insideWorld = incidentWorld / WATER_REFRACTIVE_INDEX +
-                           (cosine / WATER_REFRACTIVE_INDEX - cosineInside) * normalWorld;
+        (cosine / WATER_REFRACTIVE_INDEX - cosineInside) * normalWorld;
     int32x3 pixel = int32x3(int32x2(input.PositionClip.xy), 0);
     float32 opaqueDepth = sceneDepth.Load(pixel);
     float32 pathMetres = WATER_MAXIMUM_PATH_METRES;
@@ -172,7 +172,7 @@ float32x3 SampleWaterTransmission(in ClearGlassVarying input, in float32x3 posit
 }
 
 float32x3 SampleWaterReflection(in float32x3 positionWorld, in float32x3 directionWorld,
-                                 in float32x3 normalWorld)
+                                in float32x3 normalWorld)
 {
     // Use nearby opaque geometry when it is on screen. Offscreen rays see the environment.
     for (int32 step = 1; step <= WATER_REFLECTION_STEP_COUNT; step += 1)
@@ -202,7 +202,7 @@ float32x3 ShadeProceduralWater(in ClearGlassVarying input, in float32x3 position
     float32 phaseRadians = 2 * PI * glassView.Output.z;
     float32x2 phase = WATER_RIPPLE_WAVE_VECTOR_PER_METRE * float32x2(positionWorld.x + positionWorld.z,
                                                                      positionWorld.z - positionWorld.x) +
-                      float32x2(phaseRadians, -2 * phaseRadians);
+        float32x2(phaseRadians, -2 * phaseRadians);
     float32x2 slope = WATER_RIPPLE_SLOPE * cos(phase);
     normalWorld = NormalizeOrZero(normalWorld + float32x3(slope.x - slope.y, 0, slope.x + slope.y));
     float32 cosine = saturate(dot(viewWorld, normalWorld));

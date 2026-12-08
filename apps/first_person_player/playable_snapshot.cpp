@@ -434,14 +434,14 @@ bool ReadLightFlickerBinding(JsonValue entity, uint64 version, PlayableSnapshot&
     return false;
 }
 
-bool ReadFluidSurface(JsonValue value, usize objectIndex, uint64 version, PlayableSnapshot& inoutSnapshot) noexcept
+bool ReadFluidSurface(JsonValue value, usize objectIndex, PlayableSnapshot& inoutSnapshot, bool hasWaterFormat) noexcept
 {
     PlayerFluidSurface surface;
     surface.ObjectIndex = objectIndex;
     const JsonValue water = value.Get(format::PLAYABLE_FLUID_PROCEDURAL_WATER);
     const bool hasValidFields =
         water.Valid() == true
-            ? version >= format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION &&
+            ? hasWaterFormat == true &&
                   value.Fields({"restingDepth", "initialRipple", "damping", format::PLAYABLE_FLUID_PROCEDURAL_WATER}) ==
                       true &&
                   water.Boolean(surface.ShouldUseProceduralWater) == true
@@ -460,6 +460,7 @@ bool ReadFluidSurface(JsonValue value, usize objectIndex, uint64 version, Playab
 bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapshot) noexcept
 {
     const bool hasFlickerFormat = version >= format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
+    const bool hasWaterFormat = version >= format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION;
     const JsonValue entities = root.Get("entities");
     const JsonValue objects = root.Get("objects");
     if (entities.Array() == false || entities.Count() > static_cast<usize>(format::MAX_WORLD_ENTITIES) ||
@@ -533,7 +534,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             (isCollider == true && inoutSnapshot.ColliderObjects.TryAdd(i) == false) ||
             (fluidSurface.Valid() == true &&
              (version < format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION || isCollider == true ||
-              ReadFluidSurface(fluidSurface, i, version, inoutSnapshot) == false)))
+              ReadFluidSurface(fluidSurface, i, inoutSnapshot, hasWaterFormat) == false)))
         {
             return false;
         }
