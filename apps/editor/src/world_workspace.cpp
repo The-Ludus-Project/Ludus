@@ -6,6 +6,7 @@
 
 #include "design_tokens.h"
 #include "internal/builtin_world.h"
+#include "internal/flow_layout.h"
 #include "internal/import_report.h"
 #include "internal/inspector_fields.h"
 #include "internal/inspector_section.h"
@@ -951,9 +952,12 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
 #endif
     // One row: the open document's path, then its commands. Rarely available commands
     // (Restore Recovery, Cancel scene operation, Play) appear only while they apply.
-    QHBoxLayout* files = new QHBoxLayout;
     // A narrow row shortens the breadcrumb's folders first and keeps the name at its end, and the label keeps a
-    // readable minimum before the commands beside it shrink.
+    // readable minimum. The commands then keep their whole labels and wrap onto a second row instead of shrinking
+    // until a label is clipped; the row only grows taller.
+    FlowLayout* files = new FlowLayout(nullptr, design::SPACING_SMALL);
+    files->SetKeepsNaturalWidths(true);
+    files->SetCentresItemsVertically(true);
     ElidedLabel* breadcrumb = new ElidedLabel(QString(), this);
     breadcrumb->SetIsFlexibleWidth(true);
     breadcrumb->SetBreadcrumb(WORLD_BREADCRUMB_SEPARATOR.toString(), WORLD_UNSAVED_MARK.toString());
@@ -961,7 +965,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     PathLabel_->setObjectName(QStringLiteral("worldPath"));
     PathLabel_->setTextFormat(Qt::PlainText);
     PathLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    files->addWidget(PathLabel_, 1);
+    files->addWidget(PathLabel_);
+    files->SetFlexibleWidget(PathLabel_);
     const auto compact = [](QPushButton* button) {
         button->setProperty("density", QStringLiteral("compact"));
         return button;
@@ -1133,8 +1138,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     Render_ = new RenderPanel(this);
     header->addWidget(Render_);
     // The viewport's command menu reads after the World's breadcrumb, on the row that already holds its commands.
-    files->insertWidget(files->indexOf(PathLabel_) + 1, &Render_->GetViewportMenuButton());
-    files->insertWidget(files->indexOf(PathLabel_) + 2, mExploreFirstPersonButton);
+    files->InsertWidget(files->IndexOfWidget(PathLabel_) + 1, &Render_->GetViewportMenuButton());
+    files->InsertWidget(files->IndexOfWidget(PathLabel_) + 2, mExploreFirstPersonButton);
     connect(Render_, &RenderPanel::Starting, this, [this]() {
         updateShownRenderPreview(false);
         Q_EMIT PreviewStarting();
