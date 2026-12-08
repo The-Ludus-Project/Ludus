@@ -577,14 +577,14 @@ TEST_CASE("Rejected rotation edits report the field and preserve the accepted se
 {
     constexpr uint64 CRATE_ROTATION_TRACK = 12;
     constexpr uint64 APPROACH_TRACK = 10;
-    constexpr uint64 AUTHORED_END = TICKS_PER_SECOND * 4;
     constexpr uint64 FREE_TICK = TICKS_PER_SECOND / 2;
     SequenceDocument document = ReadFixture();
+    const uint64 authoredEnd = document.PlaybackEndTick;
     SequenceContentError error;
     const std::string before = CopyBytes(Cook(document));
     const sequencer::SequenceRotationKey* savedKeys = document.RotationKeys.GetData();
     const SequenceTrackRecord* savedTracks = document.Tracks.GetData();
-    CHECK(TryMoveSequenceObjectRotationKey({CRATE_ROTATION_TRACK, AUTHORED_END}, 0, document, error) ==
+    CHECK(TryMoveSequenceObjectRotationKey({CRATE_ROTATION_TRACK, authoredEnd}, 0, document, error) ==
           SequenceContentStatus::InvalidSequence);
     CHECK(error.Field.View() == "tracks[2].keys[0].tick");
     CHECK(error.Sequence.TrackId == CRATE_ROTATION_TRACK);
@@ -594,7 +594,7 @@ TEST_CASE("Rejected rotation edits report the field and preserve the accepted se
     const sequencer::SequenceRotationKey invalid{ .Tick = FREE_TICK, .Value = {0, 0, 0, 0} };
     CHECK(TrySetSequenceObjectRotationKey(CRATE_ROTATION_TRACK, invalid, document, error) ==
           SequenceContentStatus::InvalidSequence);
-    CHECK(TryMoveSequenceObjectRotationKey({CRATE_ROTATION_TRACK, FREE_TICK}, AUTHORED_END, document, error) ==
+    CHECK(TryMoveSequenceObjectRotationKey({CRATE_ROTATION_TRACK, FREE_TICK}, authoredEnd, document, error) ==
           SequenceContentStatus::Malformed);
     CHECK(document.RotationKeys.GetData() == savedKeys);
     CHECK(document.Tracks.GetData() == savedTracks);
