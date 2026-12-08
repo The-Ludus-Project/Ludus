@@ -345,6 +345,8 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(command("native", job), full)
         self.assertEqual(command("windows", "MSVC host and D3D12 / Editor ASan"),
                          "gh workflow run windows-direct3d12.yml --ref codex/fix -f editor_only=true")
+        self.assertEqual(command("windows", "MSVC host and D3D12 / MSVC ASan"),
+                         "gh workflow run windows-direct3d12.yml --ref codex/fix -f runtime_asan_only=true")
         self.assertEqual(command("windows", "Windows Direct3D 12 bring-up"),
                          "gh workflow run windows-direct3d12.yml --ref codex/fix")
         self.assertEqual(command("sdk", "Host tooling (ludus_tools) unit tests"),
