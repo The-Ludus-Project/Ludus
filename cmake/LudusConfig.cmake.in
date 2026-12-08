@@ -215,6 +215,55 @@ if(NOT COMMAND ludus_apply_app_policy)
     endfunction()
 endif()
 
+# Require the engine a project's CI pins. A project that builds only with the
+# Ludus revision in its CI pin calls this after find_package(Ludus), instead of
+# spelling the commit in CMake: the check then follows the pin when the Editor's
+# Move CI pin (or `ludus project ci pin`) moves it, and Repair recognises it.
+# See docs/development/project-sdk-workflow.md#require-the-pinned-engine.
+#   ludus_check_engine_pin([PIN_FILE <file>])
+# PIN_FILE defaults to ${PROJECT_SOURCE_DIR}/config/ludus-tools-revision.txt and
+# holds one 40-character commit. A change to it reconfigures the project.
+if(NOT COMMAND ludus_check_engine_pin)
+    function(ludus_check_engine_pin)
+        cmake_parse_arguments(PARSE_ARGV 0 _ludus_pin "" "PIN_FILE" "")
+        if(_ludus_pin_UNPARSED_ARGUMENTS)
+            message(FATAL_ERROR "ludus_check_engine_pin: unknown arguments: ${_ludus_pin_UNPARSED_ARGUMENTS}")
+        endif()
+        if(NOT _ludus_pin_PIN_FILE)
+            set(_ludus_pin_PIN_FILE "${PROJECT_SOURCE_DIR}/config/ludus-tools-revision.txt")
+        endif()
+        cmake_path(ABSOLUTE_PATH _ludus_pin_PIN_FILE BASE_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        if(NOT EXISTS "${_ludus_pin_PIN_FILE}")
+            message(FATAL_ERROR
+                "ludus_check_engine_pin: ${_ludus_pin_PIN_FILE} does not exist. Pin the Ludus commit this "
+                "project builds with: ludus project ci pin \"${PROJECT_SOURCE_DIR}\" --tools-ref <commit>.")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ludus_pin_PIN_FILE}")
+        file(READ "${_ludus_pin_PIN_FILE}" _ludus_pinned_revision LIMIT 128)
+        string(STRIP "${_ludus_pinned_revision}" _ludus_pinned_revision)
+        if(NOT _ludus_pinned_revision MATCHES "^[0-9a-f]+$")
+            message(FATAL_ERROR
+                "ludus_check_engine_pin: ${_ludus_pin_PIN_FILE} must hold one 40-character Ludus commit. "
+                "Rewrite it with: ludus project ci pin \"${PROJECT_SOURCE_DIR}\" --tools-ref <commit>.")
+        endif()
+        string(LENGTH "${_ludus_pinned_revision}" _ludus_pinned_length)
+        if(NOT _ludus_pinned_length EQUAL 40)
+            message(FATAL_ERROR
+                "ludus_check_engine_pin: ${_ludus_pin_PIN_FILE} must hold one 40-character Ludus commit. "
+                "Rewrite it with: ludus project ci pin \"${PROJECT_SOURCE_DIR}\" --tools-ref <commit>.")
+        endif()
+        if(NOT Ludus_SOURCE_REVISION STREQUAL _ludus_pinned_revision)
+            message(FATAL_ERROR
+                "This project pins Ludus ${_ludus_pinned_revision} in ${_ludus_pin_PIN_FILE}, but the "
+                "selected engine was built from ${Ludus_SOURCE_REVISION}. To build with this engine, move "
+                "the pin: in the Editor choose Project > Repair Project Setup, which offers Move CI pin and "
+                "repair, or run: ludus project ci pin \"${PROJECT_SOURCE_DIR}\" --tools-ref "
+                "${Ludus_SOURCE_REVISION}. To keep the pin, select an engine built from "
+                "${_ludus_pinned_revision}: ludus project engine \"${PROJECT_SOURCE_DIR}\" --sdk <install>.")
+        endif()
+    endfunction()
+endif()
+
 # Install the SDK's OIDN runtime libraries and device modules for a packaged
 # executable that links them (Ludus::GraphicsRenderer and its dependents). The
 # check runs at install time, so a game that does not link the renderer, or an SDK

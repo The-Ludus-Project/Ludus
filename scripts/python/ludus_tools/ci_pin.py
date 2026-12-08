@@ -16,12 +16,18 @@ Editor's follow-up offer share this operation:
   generated workflow (``ci_setup.is_unmodified_workflow``). An edited workflow
   is never rewritten: with ``refresh`` it is a ``Conflict`` that changes nothing
   and names the manual adoption steps.
+- A project may also check the engine it builds against during configuration,
+  either with the SDK's ``ludus_check_engine_pin()``, which reads the pin file,
+  or with a check that spells the pinned commit. ``pin_ci`` rewrites that
+  commit in the project's CMake files (``REVISION_CHECK_PATTERNS``) too, so a
+  local configure keeps agreeing with CI; the plan lists each such file.
 
 See docs/development/project-sdk-workflow.md#update-a-project-to-a-new-engine-revision.
 """
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -38,6 +44,14 @@ PUBLICATION_UNPUBLISHED = "unpublished"  # No release: not a promoted main commi
 PUBLICATION_UNREACHABLE = "unreachable"  # The release could not be read; CI decides on its own run.
 PUBLICATION_INVALID = "invalid"          # A manifest generated CI would refuse, failing the job.
 PUBLICATION_NOT_CHECKED = "not_checked"
+
+# The project's CMake files that may check its engine revision during configuration.
+REVISION_CHECK_PATTERNS = ("CMakeLists.txt", "cmake/*.cmake")
+# A larger CMake file is not read for a revision check.
+MAX_REVISION_CHECK_FILE_BYTES = 1024 * 1024
+# The SDK's CMake helper that compares the selected engine with the pin (LudusConfig.cmake.in).
+ENGINE_PIN_CHECK_COMMAND = "ludus_check_engine_pin"
+_FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 # Seconds to wait for the release manifest before reporting it unreachable.
 MANIFEST_TIMEOUT_SECONDS = 20
@@ -145,6 +159,8 @@ class CiPinPlan:
     is_workflow_stale: bool = False
     # The regenerated workflow text when ``refresh`` is set.
     workflow_text: Optional[str] = field(default=None, repr=False)
+    # Project CMake files whose engine revision check spells ``previous``; the move rewrites it.
+    revision_checks: list[str] = field(default_factory=list)
 
     @property
     def is_needed(self) -> bool:
@@ -163,7 +179,8 @@ class CiPinPlan:
             lines = [f"CI builds Ludus {self.previous[:8]}. Moving it to {short} changes:"]
         else:
             lines = [f"The project has no CI pin yet. Pinning Ludus {short} changes:"]
-        lines += [f"- {relpath}" for relpath in self.files]
+        lines += [f"- {relpath} (its engine revision check names {self.previous[:8]})"
+                  if relpath in self.revision_checks else f"- {relpath}" for relpath in self.files]
         if self.workflow == WORKFLOW_EDITED:
             lines.append(f"{_workflow()} has been edited, so it is left unchanged. If it lacks the published-SDK "
                          f"steps, adopt them by hand ({ADOPTION_GUIDE}).")
@@ -214,6 +231,40 @@ def _read_text(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ""
+
+
+def _revision_check_files(root: Path) -> list[Path]:
+    """Return the project's regular CMake files that may hold an engine revision check, in a stable order."""
+    found: list[Path] = []
+    for pattern in REVISION_CHECK_PATTERNS:
+        for path in sorted(root.glob(pattern)):
+            try:
+                if path.is_symlink() or path.is_file() is False or path.stat().st_size > MAX_REVISION_CHECK_FILE_BYTES:
+                    continue
+            except OSError:
+                continue
+            found.append(path)
+    return found
+
+
+def find_revision_checks(root: Path, previous: str) -> list[str]:
+    """Return the project-relative CMake files that spell the pinned commit ``previous``."""
+    if _FULL_COMMIT.fullmatch(previous) is None:
+        return []
+    return [path.relative_to(root).as_posix() for path in _revision_check_files(root) if previous in _read_text(path)]
+
+
+def checks_engine_pin(project_dir: Path, previous: str) -> bool:
+    """Return whether the project's configuration compares its engine with the CI pin ``previous``.
+
+    True when a project CMake file calls ``ludus_check_engine_pin`` or spells
+    the pinned commit. Such a project fails to configure with any other engine
+    until the pin moves too. Reads files only.
+    """
+    root = Path(project_dir).resolve()
+    if find_revision_checks(root, previous):
+        return True
+    return any(ENGINE_PIN_CHECK_COMMAND in _read_text(path) for path in _revision_check_files(root))
 
 
 def plan_ci_pin(project: Path, tools_ref: Optional[str], *, refresh: bool = False) -> CiPinPlan:
@@ -277,13 +328,16 @@ def plan_ci_pin(project: Path, tools_ref: Optional[str], *, refresh: bool = Fals
                     f"and copy Choose the Ludus SDK source, Restore the pinned LLVM archive, Install the pinned "
                     f"LLVM and Install the published SDK steps ({ADOPTION_GUIDE})")
     files = []
+    revision_checks: list[str] = []
     if previous != tools_ref:
         files.append(workflow_steps.TOOLS_REVISION_RELPATH)
+        revision_checks = find_revision_checks(root, previous)
+        files += revision_checks
     if regenerated is not None:
         files.append(WORKFLOW_RELPATH)
     return CiPinPlan(tools_ref=tools_ref, previous=previous, workflow=state, refresh=regenerated is not None,
                      files=files, platforms=platforms, flavor=flavor, is_workflow_stale=stale,
-                     workflow_text=regenerated)
+                     workflow_text=regenerated, revision_checks=revision_checks)
 
 
 def pin_ci(project: Path, tools_ref: Optional[str], *, refresh: bool = False,
@@ -311,8 +365,12 @@ def pin_ci(project: Path, tools_ref: Optional[str], *, refresh: bool = False,
         for relpath in plan.files:
             path = root / relpath
             original = path.read_bytes() if path.exists() else None
-            content = (plan.tools_ref + "\n" if relpath == workflow_steps.TOOLS_REVISION_RELPATH
-                       else plan.workflow_text or "")
+            if relpath == workflow_steps.TOOLS_REVISION_RELPATH:
+                content = plan.tools_ref + "\n"
+            elif relpath in plan.revision_checks:
+                content = (original or b"").decode("utf-8").replace(plan.previous, plan.tools_ref)
+            else:
+                content = plan.workflow_text or ""
             path.parent.mkdir(parents=True, exist_ok=True)
             _replace(path, content.encode("utf-8"))
             written.append((path, original))
@@ -329,7 +387,9 @@ def pin_ci(project: Path, tools_ref: Optional[str], *, refresh: bool = False,
 def offer_ci_pin(project: Path, tools_ref: str) -> Optional[CiPinPlan]:
     """Return the CI pin move to offer after the project's engine moved to ``tools_ref``, or ``None``.
 
-    The Editor asks this after **Use this editor's engine**. An unedited
+    The Editor asks this after a repair moves the project to this editor's
+    engine (**Use this editor's engine** or Automatic repair), and after such a
+    repair fails to configure a project that ``checks_engine_pin``. An unedited
     generated workflow is regenerated with the pin; an edited one is left
     unchanged. ``None`` means nothing to offer: the project has no CI pin or
     workflow, it already pins ``tools_ref`` with a current workflow, or its CI

@@ -305,6 +305,8 @@ private:
     QString mPendingPlatformDetails;
     std::optional<CiPinOffer> mPendingCiPinOffer;
     foundation::uint64 mCiPinJob = 0;
+    // The confirmed move followed a repair that failed on the project's pin check: repair again after it.
+    bool mShouldRepairAfterCiPin = false;
     QString mPendingCiPinDetails;
     bool SetupCheckPending_ = false;
     PlaySnapshot PlayState_;

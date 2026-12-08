@@ -332,11 +332,12 @@ class ProtocolWriter:
             raise ProtocolError("engine pin exceeded its bound")
         self.control(frame)
 
-    def ci_pin_offer(self, plan: dict, message: str) -> None:
-        # After "Use this editor's engine" succeeds: the CI pin move the Editor may
-        # offer (ludus_tools.ci_pin.offer_ci_pin). The Editor echoes tools_ref,
-        # refresh and files in a project_ci_pin request when the user confirms.
-        frame = {"type": "ci_pin_offer", "message": message,
+    def ci_pin_offer(self, plan: dict, message: str, is_after_failed_verification: bool = False) -> None:
+        # After a repair moves the project to this editor's engine, or after its configure failed
+        # because the project checks the CI pin: the CI pin move the Editor may offer
+        # (ludus_tools.ci_pin.offer_ci_pin). The Editor echoes tools_ref, refresh and files in
+        # a project_ci_pin request when the user confirms, then repairs again after a failure.
+        frame = {"type": "ci_pin_offer", "message": message, "verification_failed": is_after_failed_verification,
                  **{key: plan[key] for key in ("tools_ref", "previous", "refresh", "files")}}
         if len(json.dumps(frame, ensure_ascii=False).encode("utf-8")) > CI_PIN_OFFER_MAX_BYTES:
             raise ProtocolError("CI pin offer exceeded its bound")
@@ -1222,6 +1223,7 @@ class Operation:
         elif self._project_path.exists():
             raise ToolingError("DestinationExists", "New Project destination already exists")
         ci, tools_ref = None, None
+        is_engine_moved = False
         platforms = self._options.get("platforms") or None
         if self._operation == "project_create" and self._options.get("github_ci", False) is True:
             # Refuse a nested destination or a platform without a hosted toolchain before any
@@ -1299,6 +1301,9 @@ class Operation:
                 if ci is not None:
                     message += "\nAdded .github/workflows/ci.yml; push the project to its own GitHub repository to run it"
             else:
+                from ludus_tools.engine_pin import are_revisions_equal, diagnose_engine_pin
+                before = diagnose_engine_pin(self._project_path, tooling_root=self._context.tooling_root)
+                previous_engine = before.pinned_revision if before is not None else ""
                 if sdk is None:
                     from ludus_tools.creation_engine import prepare_creation_sdk
                     root = self._context.tooling_root
@@ -1307,25 +1312,63 @@ class Operation:
                             environ=engine_setup_environment(root, self._context.engine),
                             cancel_check=self._check_release_cancel, profile=descriptor.preset))
                     self._writer.output(self._stage, "stdout", f"Selected engine: {sdk}\n")
-                message = repair_project(self._project_path, sdk=sdk, web_sdk=web, **options)
+                try:
+                    message = repair_project(self._project_path, sdk=sdk, web_sdk=web, **options)
+                except _StageFailed as failure:
+                    # A project that checks its engine against the CI pin cannot configure with the
+                    # engine repair selected until the pin moves too: name the cause and offer the move.
+                    if failure.code == "ConfigureFailed":
+                        plan = self._offer_ci_pin(sdk, is_after_failed_verification=True)
+                        if plan is not None:
+                            failure.message = (f"configuring failed: the project checks its engine against the CI "
+                                               f"pin {plan.previous[:8]}, and repair selected this editor's engine "
+                                               f"{plan.tools_ref[:8]}. Move CI to this engine to continue")
+                    raise
+                is_engine_moved = self._options.get("prepare_engine") or not are_revisions_equal(
+                    previous_engine, self._engine_revision(sdk))
         self._writer.output(self._stage, "stdout", message + "\n")
         if self._operation in ("project_check", "project_setup"):
             self._writer.setup_details(message)
-        if self._operation == "project_setup" and self._options.get("prepare_engine"):
-            self._offer_ci_pin()
+        if self._operation == "project_setup" and is_engine_moved:
+            self._offer_ci_pin(sdk)
         return OperationResult("success", self._stage, "Ok", message.split("\n", 1)[0])
 
-    def _offer_ci_pin(self) -> None:
-        """Offer to move the project's CI to the engine just selected; the Editor asks the user first."""
-        from ludus_tools.ci_pin import offer_ci_pin
+    @staticmethod
+    def _engine_revision(sdk: Optional[Path]) -> str:
+        """Return the source revision an engine install was built from, or "" when unknown."""
+        from ludus_tools.identity import load_prefix_manifest
+        if sdk is None:
+            return ""
+        try:
+            return load_prefix_manifest(Path(sdk)).source_revision
+        except (ToolingError, OSError):
+            return ""
+
+    def _offer_ci_pin(self, sdk: Optional[Path] = None, *, is_after_failed_verification: bool = False):
+        """Offer to move the project's CI to the engine just selected; the Editor asks the user first.
+
+        Offered only when the selected engine is this editor's (``sdk`` None means the caller built it
+        from this checkout). After a failed project configure, offered only when the project checks
+        its engine against the pin (``ci_pin.checks_engine_pin``): that check is the failure's cause.
+        Returns the offered plan, or None.
+        """
+        from ludus_tools.ci_pin import checks_engine_pin, offer_ci_pin
         from ludus_tools.ci_setup import tooling_checkout_ref
+        from ludus_tools.engine_pin import are_revisions_equal
         try:
             tools_ref = tooling_checkout_ref(self._context.tooling_root)
         except ToolingError:
-            return  # No commit to pin; the engine itself is selected and verified.
-        plan = offer_ci_pin(self._project_path.parent, tools_ref)
-        if plan is not None:
-            self._writer.ci_pin_offer(plan.to_json(), plan.describe())
+            return None  # No commit to pin; the engine itself is selected and verified.
+        if sdk is not None and not are_revisions_equal(self._engine_revision(sdk), tools_ref):
+            return None  # Another engine was kept; CI follows only this editor's engine.
+        project_dir = self._project_path.parent
+        plan = offer_ci_pin(project_dir, tools_ref)
+        if plan is None:
+            return None
+        if is_after_failed_verification and (not plan.previous or not checks_engine_pin(project_dir, plan.previous)):
+            return None
+        self._writer.ci_pin_offer(plan.to_json(), plan.describe(), is_after_failed_verification)
+        return plan
 
     def _execute_ci_pin(self) -> OperationResult:
         """Move the CI pin to this editor's engine revision, as the user confirmed in the Editor."""

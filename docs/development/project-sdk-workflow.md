@@ -400,10 +400,11 @@ well. Otherwise CI keeps building the old engine.
 
 In the Editor, **Use this editor's engine** (see
 [when the project's engine is older than the Editor](#when-the-projects-engine-is-older-than-the-editor))
-selects this checkout's engine. When the project has a CI pin or a generated
-workflow that builds another revision, the Editor then asks **Move CI to This
-Engine?**. The dialog names each file it changes. **Cancel** is the default and
-leaves CI unchanged. **Move CI pin** writes the pin and regenerates an unedited
+selects this checkout's engine, and **Automatic** repair does the same for an
+engine the tooling manages. When a repair moves the project to this checkout's
+engine and the project has a CI pin or a generated workflow that builds another
+revision, the Editor then asks **Move CI to This Engine?**. The dialog names
+each file it changes. **Cancel** is the default and leaves CI unchanged. **Move CI pin** writes the pin and regenerates an unedited
 generated workflow. It leaves an edited workflow unchanged, and the dialog says so.
 The result explains whether CI will install published SDKs or build the SDK from
 source.
@@ -428,6 +429,10 @@ The command:
   also reported. `--offline` skips the check.
 - **Writes the pin.** It writes `config/ludus-tools-revision.txt`, which the
   release workflow shares.
+- **Moves revision checks with the pin.** A project CMake file
+  (`CMakeLists.txt` or `cmake/*.cmake`) that spells the old pinned commit,
+  for example in its own engine check, gets the new commit too. The dialog and
+  the summary name each such file.
 - **Refreshes only unedited workflows.** With `--refresh`, an unedited generated
   workflow is regenerated as `ludus project ci init --refresh` would. An edited
   workflow is a `Conflict` that changes nothing. The message tells you to rerun
@@ -439,6 +444,33 @@ The command:
 A project with neither a pin nor a workflow has no CI to move; add CI with
 `ludus project ci init`. Review the changed files, then commit and push them.
 CI uses the new pin from the next run.
+
+### Require the pinned engine
+
+By default a project builds locally with whatever engine `.ludus/local.json`
+selects, even when CI pins another revision. A project that must build only
+with the engine its CI pins calls the SDK helper after `find_package`:
+
+```cmake
+find_package(Ludus CONFIG REQUIRED)
+ludus_check_engine_pin()  # or ludus_check_engine_pin(PIN_FILE <file>)
+```
+
+`ludus_check_engine_pin()` reads `config/ludus-tools-revision.txt` (or
+`PIN_FILE`, relative to the project) and stops configuration when the selected
+engine was built from another commit. The message names both commits and both
+repairs: move the pin to the selected engine, or select an engine built from
+the pinned commit with `ludus project engine <project> --sdk <install>`. A
+change to the pin file reconfigures the project. Prefer the helper to a check
+that spells the commit in CMake: the helper follows the pin wherever it moves.
+
+When a repair moves such a project to this editor's engine, configuring fails
+until the pin moves too. The repair then reports that cause, and the Editor asks
+**Move CI to This Engine?** even though verification failed. The dialog names
+both commits and each file the move changes, including a CMake file that spells
+the old commit. **Move CI pin and repair** moves the pin and runs Automatic
+repair again; **Cancel** keeps the pin, and the project then builds only with
+an engine built from it.
 
 ### Runners and repository placement
 
@@ -764,9 +796,9 @@ changes only the local engine. When the project's CI still builds another
 revision, the Editor then offers to
 [move the CI pin](#update-a-project-to-a-new-engine-revision) as well.
 
-**Automatic** repair does the same for engines the tooling manages: store
-entries it published, and older selections below `<checkout>/out/install` (or a
-broken selection inside `<checkout>/out`). It also replaces a selection whose
+**Automatic** repair does the same for engines the tooling manages, and then
+offers to move the CI pin in the same way: store entries it published, and
+older selections below `<checkout>/out/install` (or a broken selection inside `<checkout>/out`). It also replaces a selection whose
 folder no longer exists, for example after the checkout that held it was
 deleted: Check Setup reports *Engine install folder does not exist* and names
 this repair (`ludus project repair <project> --tools <checkout>`). Any other

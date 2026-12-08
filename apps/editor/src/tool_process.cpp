@@ -517,7 +517,9 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
     }
     if (type == QStringLiteral("ci_pin_offer"))
     {
-        // Only a repair that moved the engine may offer to move CI, before its terminal result.
+        // Only a repair may offer to move CI to the engine it selected, before its terminal result.
+        const QJsonValue verificationFailed = object.value(QStringLiteral("verification_failed"));
+        event.CiPin.IsAfterFailedVerification = verificationFailed.toBool();
         event.CiPin.ToolsRef = object.value(QStringLiteral("tools_ref")).toString();
         event.CiPin.Previous = object.value(QStringLiteral("previous")).toString();
         event.CiPin.ShouldRefresh = object.value(QStringLiteral("refresh")).toBool();
@@ -532,7 +534,8 @@ bool ToolProcess::DispatchFrame(const QByteArray& line)
             event.CiPin.Files.append(file.toString());
             textBytes += static_cast<usize>(file.toString().toUtf8().size());
         }
-        if (Launch_.Operation != ToolOperation::ProjectSetup || Launch_.PrepareEngine == false ||
+        if (Launch_.Operation != ToolOperation::ProjectSetup ||
+            (verificationFailed.isUndefined() == false && verificationFailed.isBool() == false) ||
             IsFullCommit(event.CiPin.ToolsRef) == false || event.CiPin.Message.isEmpty() == true ||
             object.value(QStringLiteral("refresh")).isBool() == false || areFilesValid == false ||
             textBytes > MAX_CI_PIN_OFFER_TEXT_BYTES || TerminalDelivered_)
