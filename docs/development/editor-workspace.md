@@ -5351,7 +5351,7 @@ tint. Leaving the option clear uses the entity's assigned material.
 
 Save before starting Play. The player subdivides the surface over its local XZ
 bounds and updates the heights and normals at its fixed tick rate. The basin
-has closed boundaries. The initial disturbance reflects off its walls and
+has closed boundaries. A centered disturbance reflects off its walls, and
 damping gradually settles the surface. A zero initial ripple starts at rest.
 
 Procedural Water uses the native clustered deferred Final view on HDR-capable
