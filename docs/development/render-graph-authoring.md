@@ -7470,7 +7470,10 @@ The field spans the submitted geometry's world bounds. Each scene revision
 traces 128 directions at each of 24 × 6 × 16 probe centers, plus shadow rays.
 A probe stores cosine-filtered radiance and two distance moments in 8 × 8
 octahedral bins. Eight neighboring probes contribute to each receiver with
-visibility and normal weighting. Camera-only changes reuse the same field.
+visibility and normal weighting. The resolve filters directional radiance and
+compares each distance sample before filtering visibility across adjacent bins.
+Where all neighboring probes have weak visibility, the contribution fades
+toward zero. Camera-only changes reuse the same field.
 A scene edit rebuilds the acceleration structures and refreshes the whole
 field before its first draw. This can stall interactive edits on large Worlds.
 There is no rotating refresh or temporal accumulation in this trial.
@@ -7487,13 +7490,14 @@ SDK callers set `ViewDescription::DiffuseBounce` to
 `DeferredLightingView::IndirectDiffuse` to inspect the result and
 `RenderGraph::HasDrawableDynamicDiffuse()` to check availability. Missing
 ray support leaves the regular resolve active with zero isolated bounce.
-To capture a disposable copy of a lit room whose first light is enabled and
-contributes visible bounce, set `LUDUS_DDGI_PROJECT` to the
-project root, `LUDUS_DDGI_WORLD` to the relative World file and
-`LUDUS_DDGI_OUTPUT` to an existing output directory. Run
+To capture a disposable copy of a lit room, set `LUDUS_DDGI_PROJECT` to
+the project root, `LUDUS_DDGI_WORLD` to the relative World file and
+`LUDUS_DDGI_OUTPUT` to an existing output directory. The first listed light
+must be enabled and contribute visible bounce in the saved view. Set
+`LUDUS_DDGI_LIGHT` to use a different light by name. Run
 `ludus_editor_tests "DDGI presents*"` with the offscreen Qt platform.
 The test captures the baseline, combined and indirect views, switches the
-first light off and back on, restores the baseline and orbits the camera.
+selected light off and back on, restores the baseline and orbits the camera.
 It writes eight PNG files to that directory.
 
 ### Try screen-space diffuse GI
