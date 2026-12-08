@@ -630,5 +630,10 @@
     "fragment_storage": true,
     "vertex": "DeferredVertexMain",
     "fragment": "CompositeDynamicDiffuseMain"
+  },
+  "renderer_terrain_static": {
+    "source": "renderer_terrain_static.lusl",
+    "vertex": "TerrainVertexMain",
+    "fragment": "TerrainFragmentMain"
   }
 }

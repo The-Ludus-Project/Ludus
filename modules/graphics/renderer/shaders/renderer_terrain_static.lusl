@@ -1,0 +1,83 @@
+// Terrain slice T2 static patches (Ludus::GraphicsTerrain, docs/modules/graphics/terrain.md). The CPU
+// prepares each patch's vertices relative to a render anchor, so the vertex stage applies one narrowed
+// AnchorToClip matrix to small coordinates. The fragment stage blends a four-channel ordinary-texture
+// palette by the interpolated vertex weights and lights it with one sun and an ambient term. The
+// adapter binds the resources and vertex inputs by the generated renderer_terrain_static_slots.h.
+//
+// ABI (TerrainVertex, 48 bytes per vertex):
+//   PositionAnchor    metres from the render anchor, +Y up
+//   NormalWorld       unit smooth shading normal from central height differences
+//   MaterialMetres    persistent material coordinate in metres, wrapped at the material phase period
+//   Weights           palette channel weights, summing to one
+struct TerrainView
+{
+    float32x4x4 AnchorToClip;
+    // xyz: unit direction toward the sun.
+    float32x4 SunDirection;
+    // rgb: sun irradiance scale applied to albedo.
+    float32x4 SunColor;
+    // rgb: ambient irradiance scale applied to albedo.
+    float32x4 AmbientColor;
+};
+
+struct TerrainPalette
+{
+    // One over each channel's texture repeat length in metres.
+    float32x4 InverseRepeatMetres;
+};
+
+ConstantBuffer<TerrainView> view;
+ConstantBuffer<TerrainPalette> palette;
+Texture2D<float32x4> channel0;
+Texture2D<float32x4> channel1;
+Texture2D<float32x4> channel2;
+Texture2D<float32x4> channel3;
+SamplerState materialSampler;
+
+struct TerrainInput
+{
+    float32x3 PositionAnchor;
+    float32x3 NormalWorld;
+    float32x2 MaterialMetres;
+    float32x4 Weights;
+};
+
+struct TerrainVarying
+{
+    float32x4 PositionClip : ClipPosition;
+    float32x3 NormalWorld;
+    float32x2 MaterialMetres;
+    float32x4 Weights;
+};
+
+[stage(vertex)]
+TerrainVarying TerrainVertexMain(in TerrainInput input)
+{
+    TerrainVarying output =
+    {
+        .PositionClip = view.AnchorToClip * float32x4(input.PositionAnchor, 1.0),
+        .NormalWorld = input.NormalWorld,
+        .MaterialMetres = input.MaterialMetres,
+        .Weights = input.Weights,
+    };
+    return output;
+}
+
+float32x3 SampleChannel(in Texture2D<float32x4> image, in float32x2 materialMetres, in float32 inverseRepeat)
+{
+    return image.Sample(materialSampler, materialMetres * float32x2(inverseRepeat)).xyz;
+}
+
+[stage(fragment)]
+float32x4 TerrainFragmentMain(in TerrainVarying input)
+{
+    float32x4 inverse = palette.InverseRepeatMetres;
+    float32x3 albedo = SampleChannel(channel0, input.MaterialMetres, inverse.x) * float32x3(input.Weights.x) +
+                       SampleChannel(channel1, input.MaterialMetres, inverse.y) * float32x3(input.Weights.y) +
+                       SampleChannel(channel2, input.MaterialMetres, inverse.z) * float32x3(input.Weights.z) +
+                       SampleChannel(channel3, input.MaterialMetres, inverse.w) * float32x3(input.Weights.w);
+    float32x3 normalWorld = normalize(input.NormalWorld);
+    float32 sun = max(dot(normalWorld, view.SunDirection.xyz), 0.0);
+    float32x3 irradiance = view.AmbientColor.xyz + view.SunColor.xyz * float32x3(sun);
+    return float32x4(albedo * irradiance, 1.0);
+}
