@@ -7449,6 +7449,53 @@ Polygons entirely below the receiver horizon contribute zero; crossing polygons
 are clipped before the LTC transform. This preserves emitter geometry and the
 lighting integral without sampling lights.
 
+### Try dynamic diffuse global illumination (DDGI)
+
+Open a World in the native editor, choose **Default** and **Final output**, and
+turn on **DDGI (trial)** in the viewport toolbar. On a narrow viewport, open the
+**»** overflow menu. Choose **Lighting: DDGI** to isolate indirect light at the
+same exposure. Return to **Final output** to see it added to direct light.
+Switch the trial off to restore the ordinary lighting path. The toggle affects
+this preview only and leaves the saved World and its lighting bake untouched.
+
+The trial uses hardware inline ray queries and HDR render targets. The
+default clustered deferred pass needs opaque geometry with Atmosphere and
+skin diffusion off. Selecting DDGI disables trial glass and screen-space GI
+and bypasses baked lighting. The World needs no authored probe volume.
+Point, spot and directional lights illuminate diffuse hits. Try moving a
+blocker between a bright floor and a wall, or changing a light's intensity.
+A lit surface outside the camera frame can still contribute.
+
+The field spans the submitted geometry's world bounds. Each scene revision
+traces 128 directions at each of 24 × 6 × 16 probe centers, plus shadow rays.
+A probe stores cosine-filtered radiance and two distance moments in 8 × 8
+octahedral bins. Eight neighboring probes contribute to each receiver with
+visibility and normal weighting. Camera-only changes reuse the same field.
+A scene edit rebuilds the acceleration structures and refreshes the whole
+field before its first draw. This can stall interactive edits on large Worlds.
+There is no rotating refresh or temporal accumulation in this trial.
+
+The trial approximates sender materials with geometric normals, a repeating
+64 × 64 point-sampled base-color map and constant metallic weight. It omits
+mesh emitters, sky illumination and secondary specular transport. Thin
+partitions can leak and large exterior geometry can make probe spacing too
+coarse. The trial admits up to 262,144 opaque triangles and 64 MiB of packed
+lighting, triangle and texture data.
+
+SDK callers set `ViewDescription::DiffuseBounce` to
+`ScreenSpaceDiffuse::DynamicProbes` on a new scene submission. Use
+`DeferredLightingView::IndirectDiffuse` to inspect the result and
+`RenderGraph::HasDrawableDynamicDiffuse()` to check availability. Missing
+ray support leaves the regular resolve active with zero isolated bounce.
+To capture a disposable copy of a lit room whose first light is enabled and
+contributes visible bounce, set `LUDUS_DDGI_PROJECT` to the
+project root, `LUDUS_DDGI_WORLD` to the relative World file and
+`LUDUS_DDGI_OUTPUT` to an existing output directory. Run
+`ludus_editor_tests "DDGI presents*"` with the offscreen Qt platform.
+The test captures the baseline, combined and indirect views, switches the
+first light off and back on, restores the baseline and orbits the camera.
+It writes eight PNG files to that directory.
+
 ### Try screen-space diffuse GI
 
 In the native World viewport, select the **Default** render graph and turn on

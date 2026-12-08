@@ -4622,6 +4622,110 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
     rhi::Shutdown();
 }
 
+TEST_CASE("DDGI presents a selected World through the editor viewport", "[.ddgi-room]")
+{
+    const QString root = qEnvironmentVariable("LUDUS_DDGI_PROJECT");
+    const QString path = QDir(root).filePath(qEnvironmentVariable("LUDUS_DDGI_WORLD"));
+    const QDir output(qEnvironmentVariable("LUDUS_DDGI_OUTPUT"));
+    REQUIRE(root.isEmpty() == false);
+    REQUIRE(QFileInfo(path).isFile() == true);
+    REQUIRE(qEnvironmentVariableIsSet("LUDUS_DDGI_OUTPUT") == true);
+    REQUIRE(output.exists() == true);
+    rhi::Shutdown();
+    RendererWorkspace workspace({});
+    WorldWorkspace world;
+    world.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&world.GetRenderPreview());
+    QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &workspace, [&]() {
+        workspace.SetPreviewSource(&world.GetRenderPreview());
+    });
+    workspace.EnableWorldRendering();
+    workspace.SetProject(root, 1);
+    world.SetProject(root, 1);
+    world.resize(1600, 960);
+    world.show();
+    REQUIRE(world.Open(path) == true);
+    world.ResumePreview();
+    RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    QComboBox* targetsOrNull = world.findChild<QComboBox*>(QStringLiteral("worldGraphTargets"));
+    QAction* trialOrNull = world.findChild<QAction*>(QStringLiteral("viewportDynamicGiAction"));
+    REQUIRE(targetsOrNull != nullptr);
+    REQUIRE(trialOrNull != nullptr);
+    uint64 revision = 0;
+    const auto capture =
+        [&](const QString& name, renderer::ScreenSpaceDiffuse bounce, renderer::DeferredLightingView view) {
+            QElapsedTimer timer;
+            timer.start();
+            constexpr int32 TIMEOUT_MILLISECONDS = 60000;
+            renderer::ViewDescription presented;
+            while (timer.elapsed() < TIMEOUT_MILLISECONDS)
+            {
+                QTest::qWait(1);
+                workspace.ServicePreview();
+                if (previewOrNull->GetPresentedRevision() > revision &&
+                    previewOrNull->TryGetPresentedView(presented) == true && presented.DiffuseBounce == bounce &&
+                    presented.LightingView == view && previewOrNull->GetImage().isNull() == false)
+                {
+                    break;
+                }
+            }
+            INFO(previewOrNull->GetStatus().toStdString());
+            REQUIRE(timer.elapsed() < TIMEOUT_MILLISECONDS);
+            revision = previewOrNull->GetPresentedRevision();
+            const QImage image = previewOrNull->GetImage();
+            REQUIRE(image.save(output.filePath(name + QStringLiteral(".png"))) == true);
+            return image;
+        };
+    const QImage baseline =
+        capture(QStringLiteral("baseline"), renderer::ScreenSpaceDiffuse::Off, renderer::DeferredLightingView::Final);
+    REQUIRE(trialOrNull->isEnabled() == true);
+    trialOrNull->trigger();
+    const QImage combined = capture(QStringLiteral("combined"),
+                                    renderer::ScreenSpaceDiffuse::DynamicProbes,
+                                    renderer::DeferredLightingView::Final);
+    REQUIRE(combined != baseline);
+    const int32 indirect = targetsOrNull->findText(QStringLiteral("Lighting: DDGI"));
+    REQUIRE(indirect >= 0);
+    targetsOrNull->setCurrentIndex(indirect);
+    const QImage bounce = capture(QStringLiteral("indirect"),
+                                  renderer::ScreenSpaceDiffuse::DynamicProbes,
+                                  renderer::DeferredLightingView::IndirectDiffuse);
+    REQUIRE(previewOrNull->GetStatus().contains(QStringLiteral("DDGI is active")) == true);
+    REQUIRE(bounce != combined);
+    QTreeWidget* lightsOrNull = world.findChild<QTreeWidget*>(QStringLiteral("worldLights"));
+    REQUIRE(lightsOrNull != nullptr);
+    REQUIRE(lightsOrNull->topLevelItemCount() > 0);
+    REQUIRE(lightsOrNull->topLevelItem(0)->checkState(0) == Qt::Checked);
+    lightsOrNull->topLevelItem(0)->setCheckState(0, Qt::Unchecked);
+    const QImage dark = capture(QStringLiteral("key-off"),
+                                renderer::ScreenSpaceDiffuse::DynamicProbes,
+                                renderer::DeferredLightingView::IndirectDiffuse);
+    REQUIRE(dark != bounce);
+    REQUIRE(lightsOrNull->topLevelItemCount() > 0);
+    lightsOrNull->topLevelItem(0)->setCheckState(0, Qt::Checked);
+    const QImage relit = capture(QStringLiteral("key-on"),
+                                 renderer::ScreenSpaceDiffuse::DynamicProbes,
+                                 renderer::DeferredLightingView::IndirectDiffuse);
+    REQUIRE(relit == bounce);
+    targetsOrNull->setCurrentIndex(0);
+    trialOrNull->trigger();
+    const QImage restored =
+        capture(QStringLiteral("restored"), renderer::ScreenSpaceDiffuse::Off, renderer::DeferredLightingView::Final);
+    CHECK(restored == baseline);
+    trialOrNull->trigger();
+    REQUIRE(capture(QStringLiteral("reenabled"),
+                    renderer::ScreenSpaceDiffuse::DynamicProbes,
+                    renderer::DeferredLightingView::Final) == combined);
+    world.GetRenderPreview().Orbit(20, 0);
+    REQUIRE(capture(QStringLiteral("orbit"),
+                    renderer::ScreenSpaceDiffuse::DynamicProbes,
+                    renderer::DeferredLightingView::Final) != combined);
+    world.StopPreview();
+    workspace.SetPreviewSource(nullptr);
+    rhi::Shutdown();
+}
+
 TEST_CASE("Graph output menu offers the deferred resolve's lighting views", "[editor][render-graph][world-graph]")
 {
     constexpr int32 TIMEOUT_MILLISECONDS = 30000;
@@ -4756,6 +4860,17 @@ TEST_CASE("Graph output menu offers the deferred resolve's lighting views", "[ed
     targets->setCurrentIndex(0);
     CHECK(trialOrNull->isChecked() == true);
     CHECK(preview.GetLightingView() == renderer::DeferredLightingView::Final);
+    QAction* dynamicOrNull = viewport->findChild<QAction*>(QStringLiteral("viewportDynamicGiAction"));
+    REQUIRE(dynamicOrNull != nullptr);
+    REQUIRE(dynamicOrNull->isEnabled() == true);
+    dynamicOrNull->trigger();
+    CHECK(dynamicOrNull->isChecked() == true);
+    CHECK(trialOrNull->isChecked() == false);
+    CHECK(targets->findText(QStringLiteral("Lighting: DDGI")) == diffuse);
+    trialOrNull->trigger();
+    CHECK(dynamicOrNull->isChecked() == false);
+    CHECK(trialOrNull->isChecked() == true);
+    CHECK(targets->findText(QStringLiteral("Lighting: Screen-space diffuse GI")) == diffuse);
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
