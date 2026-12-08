@@ -2107,11 +2107,11 @@ class SimpleComputeRayTracingTemplateTests(unittest.TestCase):
                 build.validate_manifest(manifest)
                 compute = [program for program in manifest['programs'] if program['stage'] == 'compute']
                 self.assertEqual([program['function'] for program in compute], ['TracePixel'])
-                source = root.with_name('main_shaders').joinpath('trace.slang').read_text()
+                source = root.with_name('main_shaders').joinpath('trace.lusl').read_text()
                 self.assertIn('triangleIndex < triangleCount', source)
                 for native_query in ('TraceClosest(', 'TestVisibility(', 'TraceAndShade('):
                     self.assertNotIn(native_query, source)
-                build.Snapshot(root.parent).shader_closure('main_shaders/trace.slang')
+                build.Snapshot(root.parent).shader_closure('main_shaders/trace.lusl')
 
     def test_relocated_sdk_and_cli_expose_the_same_template(self):
         from ludus_tools import render_graph_templates
@@ -2124,7 +2124,7 @@ class SimpleComputeRayTracingTemplateTests(unittest.TestCase):
             shutil.copytree(source, installed / 'templates/simple_compute_ray_tracing')
             with patch.object(render_graph_templates, '__file__', str(module)):
                 files = render_graph_templates.template_files('simple-compute-ray-tracing', ('spirv',), graph)
-            self.assertIn('main_shaders/trace.slang', files)
+            self.assertIn('main_shaders/trace.lusl', files)
             with self.assertRaises(ToolingError):
                 graph.new_workspace(Path(directory) / 'Browser', output='offscreen', renderer_static=True,
                                     profiles=('wgsl',), template='simple-compute-ray-tracing')

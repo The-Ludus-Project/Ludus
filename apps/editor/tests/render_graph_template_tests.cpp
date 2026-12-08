@@ -1889,7 +1889,7 @@ TEST_CASE("Simple triangle-loop configuration imports one kernel and numbers aro
     CustomizeTemplateBase(workspace);
     RenderGraphDocument& document = workspace.GetDocument();
     const QString identity = QStringLiteral("simple-compute-ray-tracing");
-    const QString source = QStringLiteral("simple_compute_ray_tracing/main_shaders/trace.slang");
+    const QString source = QStringLiteral("simple_compute_ray_tracing/main_shaders/trace.lusl");
     const QByteArray beforeRoot = document.GetDraft(ROOT_GRAPH);
     const QByteArray beforeManifest = document.GetDraft(COMPUTE_MANIFEST);
     const QStringList beforeFiles = document.GetFiles();
@@ -1927,7 +1927,7 @@ TEST_CASE("Simple triangle-loop configuration imports one kernel and numbers aro
             CHECK(document.GetDraft(file).isEmpty() == false);
         }
     }
-    CHECK(document.GetDraft(QStringLiteral("simple_compute_ray_tracing_2/main_shaders/trace.slang"))
+    CHECK(document.GetDraft(QStringLiteral("simple_compute_ray_tracing_2/main_shaders/trace.lusl"))
               .contains("TryIntersectTriangle") == true);
     CHECK(document.GetDraft(QStringLiteral("Another.lurender.json")).contains("SimpleComputeRay2Trace") == true);
     CHECK(notice.contains(QStringLiteral("simple_compute_ray_tracing_2/")) == true);
