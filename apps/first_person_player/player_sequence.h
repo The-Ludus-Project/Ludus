@@ -6,6 +6,14 @@
 
 namespace ludus::first_person
 {
+/// Player state at a fresh Interact press.
+struct SequenceInteraction final
+{
+    foundation::math::Vector3d EyeWorld;
+    foundation::float64 SimulationSeconds;
+    foundation::float64 OtherDistanceSquared;
+};
+
 /// Evaluates saved Interact rotation clips against one mounted Raster World.
 class PlayerSequences final
 {
@@ -17,9 +25,7 @@ public:
     [[nodiscard]] bool Open(const PlayableSnapshot& snapshot, const PlayerScene& scene) noexcept;
     /// Claim the closest unfinished sequence within reach when closer than another interaction.
     /// A running sequence claims the press without restarting.
-    [[nodiscard]] bool Interact(foundation::math::Vector3d eyeWorld,
-                                foundation::float64 simulationSeconds,
-                                foundation::float64 otherDistanceSquared) noexcept;
+    [[nodiscard]] bool Interact(const SequenceInteraction& interaction) noexcept;
     /// Evaluate the World clock and stage changed draw transforms for Raster.
     [[nodiscard]] bool Stage(foundation::float64 simulationSeconds, PlayerScene& inoutScene) noexcept;
     /// True after any clip has reached its accepted final pose.

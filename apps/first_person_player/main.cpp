@@ -518,9 +518,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const bool hasPressedInteract = hasPresented == true && interact.Pressed == true && doorwayOrNull == nullptr;
         const bool hasSequenceInteraction =
             hasPressedInteract == true &&
-            world.Sequences.Interact(world.EyeWorld,
-                                     simulationSeconds,
-                                     world.Behavior.GetReachableDistanceSquared(world.EyeWorld)) == true;
+            world.Sequences.Interact(
+            {
+                .EyeWorld = world.EyeWorld,
+                .SimulationSeconds = simulationSeconds,
+                .OtherDistanceSquared = world.Behavior.GetReachableDistanceSquared(world.EyeWorld),
+            }) == true;
         const bool hasBehaviorChange = hasPressedInteract == true && hasSequenceInteraction == false &&
                                        world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
         const bool hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene);

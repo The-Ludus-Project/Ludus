@@ -124,16 +124,14 @@ bool PlayerSequences::Open(const PlayableSnapshot& snapshot, const PlayerScene& 
     return true;
 }
 
-bool PlayerSequences::Interact(math::Vector3d eyeWorld,
-                               float64 simulationSeconds,
-                               float64 otherDistanceSquared) noexcept
+bool PlayerSequences::Interact(const SequenceInteraction& interaction) noexcept
 {
-    if (mState.Get() == nullptr || math::IsFinite(simulationSeconds) == false)
+    if (mState.Get() == nullptr || math::IsFinite(interaction.SimulationSeconds) == false)
     {
         return false;
     }
     State::Clip* closestOrNull = nullptr;
-    float64 bestDistanceSquared = otherDistanceSquared;
+    float64 bestDistanceSquared = interaction.OtherDistanceSquared;
     for (State::Clip& clip : mState->Clips)
     {
         if (clip.IsFinished == true)
@@ -141,9 +139,9 @@ bool PlayerSequences::Interact(math::Vector3d eyeWorld,
             continue;
         }
         const math::Vector3 originWorld = clip.Source->PivotToWorld.Translation;
-        const math::Vector3d offsetWorld = eyeWorld - math::Vector3d{static_cast<float64>(originWorld.X),
-                                                                     static_cast<float64>(originWorld.Y),
-                                                                     static_cast<float64>(originWorld.Z)};
+        const math::Vector3d offsetWorld = interaction.EyeWorld - math::Vector3d{static_cast<float64>(originWorld.X),
+                                                                                 static_cast<float64>(originWorld.Y),
+                                                                                 static_cast<float64>(originWorld.Z)};
         const float64 distanceSquared = math::Dot(offsetWorld, offsetWorld);
         const float64 reach = static_cast<float64>(clip.Source->ReachMetres);
         if (distanceSquared <= reach * reach && distanceSquared < bestDistanceSquared)
@@ -158,7 +156,7 @@ bool PlayerSequences::Interact(math::Vector3d eyeWorld,
     }
     if (closestOrNull->IsRunning == false)
     {
-        closestOrNull->StartedSeconds = simulationSeconds;
+        closestOrNull->StartedSeconds = interaction.SimulationSeconds;
         closestOrNull->IsRunning = true;
         LUDUS_LOG_INFO(LOG_SEQUENCE, "{} / Interact Sequence started.", closestOrNull->Source->Entity);
     }

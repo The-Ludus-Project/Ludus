@@ -71,10 +71,21 @@ TEST_CASE("Raster Interact samples and retains one saved rotation with its child
     REQUIRE(player.Open(snapshot, scene) == true);
     const math::Affine3 restHandle = scene.Items[1].MeshToWorld;
 
-    CHECK(player.Interact({0, 0, 0}, 0, 100) == false);
-    CHECK(player.Interact({5, 0, 0}, 0, 0.5) == false);
+    constexpr float64 NO_CLOSER_INTERACTION = 100;
+    SequenceInteraction interaction
+    {
+        .EyeWorld = {0, 0, 0},
+        .SimulationSeconds = 0,
+        .OtherDistanceSquared = NO_CLOSER_INTERACTION,
+    };
+    CHECK(player.Interact(interaction) == false);
+    interaction.EyeWorld = {5, 0, 0};
+    interaction.OtherDistanceSquared = 0.5;
+    CHECK(player.Interact(interaction) == false);
     CHECK(player.Stage(0.5, scene) == false);
-    REQUIRE(player.Interact({5, 0, 0}, 1, 100) == true);
+    interaction.SimulationSeconds = 1;
+    interaction.OtherDistanceSquared = NO_CLOSER_INTERACTION;
+    REQUIRE(player.Interact(interaction) == true);
     CHECK(player.Stage(1, scene) == false);
     REQUIRE(player.Stage(1.5, scene) == true);
     const math::Affine3 halfway = scene.Items[1].MeshToWorld;
@@ -86,13 +97,15 @@ TEST_CASE("Raster Interact samples and retains one saved rotation with its child
     CHECK(halfway.Columns[0] == scene.Items[0].MeshToWorld.Columns[0]);
     player.Finish(true, scene);
 
-    REQUIRE(player.Interact({5, 0, 0}, 1.5, 100) == true);
+    interaction.SimulationSeconds = 1.5;
+    REQUIRE(player.Interact(interaction) == true);
     REQUIRE(player.Stage(2, scene) == true);
     CHECK(scene.Items[1].MeshToWorld != halfway);
     player.Finish(false, scene);
     CHECK(scene.Items[1].MeshToWorld == halfway);
     CHECK(player.Stage(2.5, scene) == false);
-    REQUIRE(player.Interact({5, 0, 0}, 3, 100) == true);
+    interaction.SimulationSeconds = 3;
+    REQUIRE(player.Interact(interaction) == true);
     REQUIRE(player.Stage(3, scene) == true);
     CHECK(scene.Items[1].MeshToWorld == restHandle);
     player.Finish(true, scene);
@@ -101,7 +114,8 @@ TEST_CASE("Raster Interact samples and retains one saved rotation with its child
     player.Finish(true, scene);
     const math::Affine3 opened = scene.Items[1].MeshToWorld;
     CHECK(opened.Translation.Z == Catch::Approx(-math::Sin(math::DegreesToRadians(OPEN_ANGLE_DEGREES))));
-    CHECK(player.Interact({5, 0, 0}, 5, 100) == false);
+    interaction.SimulationSeconds = 5;
+    CHECK(player.Interact(interaction) == false);
     CHECK(player.Stage(5, scene) == false);
     CHECK(scene.Items[1].MeshToWorld == opened);
 }
