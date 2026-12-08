@@ -7520,8 +7520,9 @@ buffer. Work-light radiance and display-only emission stay out of the sender
 buffer. Raster area lights own direct emission when the area-light list is
 active, so the trace gathers reflected diffuse radiance in those views.
 Each trace pixel tests four cosine-weighted directions against the current
-frame's opaque depth, up to ten steps and 1.5 metres. The composite filters the
-half-resolution result using the receiver's normal and reconstructed surface
+frame's opaque depth, up to ten steps and 1.5 metres. A stable per-pixel random
+rotation varies the ray directions between pixels. The composite blends nearby
+half-resolution samples using the receiver's normal and reconstructed surface
 plane, then adds diffuse bounce before exposure and tone mapping. A receiver
 without a compatible tap adds zero. Offscreen and obscured reflectors can lose
 their bounce as the view changes. The pass keeps no temporal history.
