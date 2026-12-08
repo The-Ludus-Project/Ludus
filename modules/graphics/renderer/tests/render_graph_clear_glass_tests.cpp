@@ -501,3 +501,49 @@ TEST_CASE("clear glass raster moves a backplate feature through a closed pane",
     ReadAtmosphereFrame(fixture);
     CHECK(GetRasterChannel(fixture, MID_COLUMN, RED) == missingBackgroundReflection);
 }
+
+TEST_CASE("procedural water transmits opaque detail with depth tint", "[renderer][gpu][clear-glass][procedural-water]")
+{
+    GraphGpuFixture fixture({}, { .Width = WIDTH, .Height = HEIGHT }, true, true);
+    rhi::DeviceInfo device;
+    REQUIRE(rhi::GetDeviceInfo(fixture.Device, device) == rhi::DeviceStatus::Ready);
+    rhi::RasterCapabilities capabilities;
+    REQUIRE(rhi::GetRasterCapabilities(fixture.Device, capabilities) == Status::Ready);
+    if ((device.Startup.SelectedBackend != rhi::Backend::Vulkan &&
+         device.Startup.SelectedBackend != rhi::Backend::Metal) ||
+        capabilities.HdrColor == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] Water transmission requires Metal or Vulkan with HDR color");
+    }
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    const renderer::RenderGraphPlan plan = package->GetPlan();
+    REQUIRE(PollAtmosphereGraph(fixture,
+                                fixture.Graph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT)) ==
+            Status::Ready);
+
+    PaneScene pool(THICK_SLAB_METRES);
+    pool.Materials[0] = {};
+    pool.Materials[0].BaseColor = {};
+    pool.Materials[0].IsRasterWater = true;
+    renderer::ViewDescription camera = MakePaneCamera({ .IncidentCosine = 1 });
+    REQUIRE(UpdatePane(fixture, pool, camera, MATERIAL_COUNT, 1, 1) == Status::Ready);
+    ReadAtmosphereFrame(fixture);
+    constexpr usize GREEN = 1;
+    const uint32 brightColumn = MID_COLUMN + WIDTH / 6;
+    const uint32 darkColumn = MID_COLUMN - WIDTH / 6;
+    const float32 opaque = GetRasterChannel(fixture, brightColumn, GREEN);
+    CHECK(fixture.Graph.GetAllocationReport().ClearGlassAttachmentBytes == 0);
+
+    camera.ShouldRenderRasterWater = true;
+    REQUIRE(UpdatePane(fixture, pool, camera, MATERIAL_COUNT, 2, 1) == Status::Ready);
+    ReadAtmosphereFrame(fixture);
+    const float32 bright = GetRasterChannel(fixture, brightColumn, GREEN);
+    const float32 dark = GetRasterChannel(fixture, darkColumn, GREEN);
+    CHECK(fixture.Graph.GetAllocationReport().ClearGlassAttachmentBytes > 0);
+    CHECK(bright > opaque + 0.05F);
+    CHECK(bright > dark + 0.05F);
+    CHECK(bright < 0.75F);
+}

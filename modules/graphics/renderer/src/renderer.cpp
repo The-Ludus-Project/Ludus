@@ -668,6 +668,8 @@ struct Renderer::State final
         bool HasRetry = false;
         usize SnapshotSlot = 0, Visible = 0, DrawCount = 0;
         DepthConvention Depth = DepthConvention::Conventional;
+        bool ShouldRenderWater = false;
+        bool ShouldRenderGlass = false;
         Array<Packet> Packets;
     };
     struct PresentationRecord final : SlotIdentity
@@ -746,6 +748,13 @@ struct Renderer::State final
         uint32 SkinProfile = 0;
         float32 ClearGlassIndex = 0;
         bool IsThinGlass = false;
+        bool IsRasterWater = false;
+
+        [[nodiscard]] bool ShouldDrawTransmission(const ViewRecord& view) const noexcept
+        {
+            return IsRasterWater == true ? view.ShouldRenderWater
+                                         : view.ShouldRenderGlass == true && ClearGlassIndex > 0;
+        }
         math::Vector3 GlassReflectionRadiance{};
         bool ClusterViewCreated = false;
         rhi::TextureHandle ClusterTexture{};
@@ -2062,7 +2071,7 @@ Status Renderer::getDeferredMaterial(PreparedView handle, internal::DeferredMate
             outBindings.HasSkin = outBindings.HasSkin == true || material.SkinProfile != 0;
             outBindings.HasBakedIrradiance =
                 outBindings.HasBakedIrradiance == true || material.HasBake == true || material.HasProbeVolume == true;
-            if (material.ClearGlassIndex > 0)
+            if (material.ShouldDrawTransmission(view) == true)
             {
                 outBindings.HasClearGlass = true;
                 outBindings.GlassReflectionRadiance = material.GlassReflectionRadiance;
@@ -2128,7 +2137,7 @@ Status Renderer::drawClearGlass(PreparedView handle,
     {
         const State::Packet& packet = view.Packets[index];
         if (packet.Pass == Layer::Opaque && packet.MaterialSlot != NO_MATERIAL &&
-            state.Materials[packet.MaterialSlot].ClearGlassIndex > 0)
+            state.Materials[packet.MaterialSlot].ShouldDrawTransmission(view) == true)
         {
             const State::MeshRecord& mesh = state.MeshRecords[packet.MeshSlot];
             const rhi::RasterVertexSlice slices[]{
@@ -2299,7 +2308,7 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
                 continue;
             }
             if (shouldOmitGlass == true && packet.MaterialSlot != NO_MATERIAL &&
-                s.Materials[packet.MaterialSlot].ClearGlassIndex > 0)
+                s.Materials[packet.MaterialSlot].ShouldDrawTransmission(view) == true)
             {
                 continue;
             }
@@ -3556,8 +3565,9 @@ Status Renderer::CreateMaterialData(MaterialProgram program,
     m.SkinProfile = lighting != nullptr ? s.FindSkinProfile(lighting->Scattering) : 0;
     m.ClearGlassIndex = 0;
     m.IsThinGlass = false;
-    m.GlassReflectionRadiance = {};
-    if (lighting != nullptr && m.Alpha == MaterialAlpha::Opaque &&
+    m.IsRasterWater = lighting != nullptr && m.Alpha == MaterialAlpha::Opaque && lighting->IsRasterWater == true;
+    m.GlassReflectionRadiance = m.IsRasterWater == true ? lighting->EnvironmentRadiance : math::Vector3{};
+    if (lighting != nullptr && m.IsRasterWater == false && m.Alpha == MaterialAlpha::Opaque &&
         content::scene_format::IsDielectricModel(lighting->Scattering.Model) == true)
     {
         m.ClearGlassIndex = lighting->Scattering.Eta[0];
@@ -4547,7 +4557,10 @@ Status Renderer::PrepareView(Snapshot handle,
         for (usize i = 0; i < snapshot->Count; ++i)
         {
             const auto& item = snapshot->Items[i];
-            if (item.Input.Pass != pass || (description.ShadowCasters && pass == Layer::Overlay))
+            const bool isWaterCaster =
+                item.MaterialSlot != NO_MATERIAL && mState->Materials[item.MaterialSlot].IsRasterWater == true;
+            if (item.Input.Pass != pass ||
+                (description.ShadowCasters == true && (pass == Layer::Overlay || isWaterCaster == true)))
             {
                 continue;
             }
@@ -4618,9 +4631,13 @@ Status Renderer::PrepareView(Snapshot handle,
                 {
                     candidate.Data.NormalRows[row] = {normal.At(row, 0), normal.At(row, 1), normal.At(row, 2), 0};
                 }
-                if (description.RasterClearGlassThicknessMetres > 0 && material.ClearGlassIndex > 0)
+                // The transmission vertex layout carries optical parameters in the normal rows' spare components.
+                if (material.IsRasterWater == true && description.ShouldRenderRasterWater == true)
                 {
-                    // The glass vertex layout reads the unused homogeneous components of these normal rows.
+                    candidate.Data.NormalRows[2].W = 1;
+                }
+                else if (description.RasterClearGlassThicknessMetres > 0 && material.ClearGlassIndex > 0)
+                {
                     candidate.Data.NormalRows[0].W = material.ClearGlassIndex;
                     candidate.Data.NormalRows[1].W =
                         material.IsThinGlass == true ? 0 : description.RasterClearGlassThicknessMetres;
@@ -4809,6 +4826,8 @@ Status Renderer::PrepareView(Snapshot handle,
         view.Grid->PipelineCount = mState->Hdr == true ? WORLD_GRID_PIPELINE_COUNT : WORLD_GRID_HDR_PIPELINE;
     }
     view.Depth = description.Depth;
+    view.ShouldRenderWater = description.ShouldRenderRasterWater;
+    view.ShouldRenderGlass = description.RasterClearGlassThicknessMetres > 0;
     view.Visible = count;
     view.SnapshotSlot = Access::Slot(handle);
     ++mState->SnapshotRecords[view.SnapshotSlot].References;

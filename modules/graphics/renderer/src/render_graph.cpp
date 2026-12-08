@@ -1447,7 +1447,8 @@ struct RenderGraph::State final
                 });
             if (IsAccepted(status) == false)
             {
-                if (status == Status::Unsupported && camera.RasterClearGlassThicknessMetres > 0)
+                if (status == Status::Unsupported &&
+                    (camera.RasterClearGlassThicknessMetres > 0 || camera.ShouldRenderRasterWater == true))
                 {
                     LastRejection = RenderGraphSceneRejection::ClearGlassProfile;
                 }
@@ -4076,7 +4077,14 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         {
             return Status::InvalidDescription;
         }
-        if (thicknessMetres > 0 && camera.LightingView != DeferredLightingView::IndirectDiffuse &&
+        if (camera.ShouldRenderRasterWater == true &&
+            (math::IsFinite(camera.RasterWaterRipplePhase) == false || camera.RasterWaterRipplePhase < 0 ||
+             camera.RasterWaterRipplePhase > 1))
+        {
+            return Status::InvalidDescription;
+        }
+        if (((thicknessMetres > 0 && camera.LightingView != DeferredLightingView::IndirectDiffuse) ||
+             camera.ShouldRenderRasterWater == true) &&
             (state.Programs.HasClusteredDeferred == false || state.Execution != RenderGraphExecution::Direct ||
              state.Header.PassCount != 1 || state.Passes[0].Program != format::Technique::ColorAndDepth ||
              state.Passes[0].ColorLoad != format::Load::Clear || state.Passes[0].DepthLoad != format::Load::Clear ||
@@ -4393,6 +4401,12 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         bool canReuseGeometry = false;
         if (hasRevisions == true && state.Current.Get() != nullptr && state.Current->CoveragePolicy == policy)
         {
+            if (state.Current->Revisions.Geometry != revisions.Geometry)
+            {
+                // Animated meshes produce new byte identities continuously. Keep the published scene's pins
+                // for exact reuse and retire older versions before they consume the device's resource slots.
+                state.ForwardResources.EvictIdleMeshes();
+            }
             RenderGraphSceneRevisions previous = state.Current->Revisions;
             previous.Lights = revisions.Lights;
             canReuseGeometry = previous == revisions;

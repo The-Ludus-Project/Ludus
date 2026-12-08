@@ -780,6 +780,16 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& error)
                 {QStringLiteral("required"), false},
                 {QStringLiteral("properties"),
                  QJsonArray{
+                     QJsonObject{
+                         {QStringLiteral("id"), QString::fromLatin1(format::PLAYABLE_FLUID_PROCEDURAL_WATER)},
+                         {QStringLiteral("label"), QStringLiteral("Procedural Water")},
+                         {QStringLiteral("help"),
+                          QStringLiteral("Use texture-free water optics in Raster Play. Leave unchecked to use the "
+                                         "entity's assigned material.")},
+                         {QStringLiteral("type"), QStringLiteral("boolean")},
+                         {QStringLiteral("default"), false},
+                         {QStringLiteral("unit"), QString()},
+                     },
                      fluidNumber(QStringLiteral("restingDepth"),
                                  QStringLiteral("Resting depth"),
                                  QStringLiteral("Depth of the shallow-water model. Depth affects wave speed."),
@@ -1331,11 +1341,15 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     const bool isNewProbeVolumeField = HasBuiltInSchema() == true &&
                                                        c.key() == GetGiProbeVolumeComponentId() &&
                                                        property == GetGiProbeLayoutKey();
+                    const bool isOptionalProceduralWater =
+                        HasBuiltInSchema() == true &&
+                        c.key() == QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data()) &&
+                        property == QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_PROCEDURAL_WATER);
                     // Coverage is optional; an absent value is opaque without per-draw values.
                     const bool isOptionalCoverage =
                         p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType();
                     if (isOptionalCoverage == true || isNewAtmosphereField == true || isNewTerrainField == true ||
-                        isNewProbeVolumeField == true ||
+                        isNewProbeVolumeField == true || isOptionalProceduralWater == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS ||

@@ -26,6 +26,10 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION = 5;
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION = 6;
 /// Adds an optional shallow-water surface setting on a bound render object.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLUID_SURFACE_VERSION = 7;
+/// Adds a per-surface opt-in to the texture-free Raster Play water material.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION = 8;
+/// Shared authored and prepared field for the optional procedural water material.
+inline constexpr char PLAYABLE_FLUID_PROCEDURAL_WATER[] = "proceduralWater";
 /// Built-in World component that drives a flat rectangular renderable during Raster Play.
 inline constexpr std::string_view PLAYABLE_FLUID_SURFACE = "fluidSurface";
 /// Maximum number of simultaneously simulated fluid surfaces in a Raster Play World.

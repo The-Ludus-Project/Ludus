@@ -30,7 +30,7 @@ struct ClearGlassVarying
 {
     float32x4 PositionClip : ClipPosition;
     float32x3 NormalWorld;
-    float32x2 Optics;
+    float32x3 Optics;
 };
 
 [stage(vertex)]
@@ -44,7 +44,8 @@ ClearGlassVarying TransformClearGlass(in ClearGlassInput input)
         .NormalWorld = float32x3(dot(input.NormalMeshToWorldRow0.xyz, input.NormalMesh),
                                  dot(input.NormalMeshToWorldRow1.xyz, input.NormalMesh),
                                  dot(input.NormalMeshToWorldRow2.xyz, input.NormalMesh)),
-        .Optics = float32x2(input.NormalMeshToWorldRow0.w, input.NormalMeshToWorldRow1.w),
+        .Optics = float32x3(input.NormalMeshToWorldRow0.w, input.NormalMeshToWorldRow1.w,
+                            input.NormalMeshToWorldRow2.w),
     };
     return result;
 }
@@ -108,6 +109,110 @@ float32x3 SampleClearGlassTransmission(in ClearGlassVarying input, in float32x3 
     return sceneColor.Load(targetPixel).rgb;
 }
 
+static const float32 WATER_REFRACTIVE_INDEX = 1.333;
+static const float32 WATER_MAXIMUM_PATH_METRES = 5;
+static const float32x3 WATER_EXTINCTION_PER_METRE = float32x3(0.95, 0.46, 0.38);
+static const float32x3 WATER_BODY_RADIANCE = float32x3(0.012, 0.046, 0.041);
+static const float32 WATER_RIPPLE_SLOPE = 0.035;
+static const float32x2 WATER_RIPPLE_WAVE_VECTOR_PER_METRE = float32x2(17, 24);
+static const float32 WATER_REFLECTION_STEP_METRES = 0.35;
+static const int32 WATER_REFLECTION_STEP_COUNT = 8;
+
+bool TryProjectWaterPixel(in float32x3 positionWorld, out int32x3 outPixel, out float32 outDepth)
+{
+    float32x4 positionHomogeneousWorld = float32x4(positionWorld, 1);
+    float32x4 positionClip = float32x4(dot(glassView.WorldToClipRows[0], positionHomogeneousWorld),
+                                       dot(glassView.WorldToClipRows[1], positionHomogeneousWorld),
+                                       dot(glassView.WorldToClipRows[2], positionHomogeneousWorld),
+                                       dot(glassView.WorldToClipRows[3], positionHomogeneousWorld));
+    float32x3 positionNdc = positionClip.xyz / max(positionClip.w, MINIMUM_EXIT_COSINE);
+    float32x2 uv = positionNdc.xy * float32x2(0.5, -0.5) + float32x2(0.5);
+    outPixel = int32x3(int32x2(uv * glassView.TargetSizePixel.xy), 0);
+    outDepth = positionNdc.z;
+    return positionClip.w > 0 && outDepth > 0 && outDepth < 1 &&
+        uv.x >= 0 && uv.x < 1 && uv.y >= 0 && uv.y < 1;
+}
+
+float32x3 SampleWaterTransmission(in ClearGlassVarying input, in float32x3 positionWorld,
+                                  in float32x3 incidentWorld, in float32x3 normalWorld, float32 cosine)
+{
+    float32 cosineInside = sqrt(1 - (1 - cosine * cosine) / (WATER_REFRACTIVE_INDEX * WATER_REFRACTIVE_INDEX));
+    float32x3 insideWorld = incidentWorld / WATER_REFRACTIVE_INDEX +
+        (cosine / WATER_REFRACTIVE_INDEX - cosineInside) * normalWorld;
+    int32x3 pixel = int32x3(int32x2(input.PositionClip.xy), 0);
+    float32 opaqueDepth = sceneDepth.Load(pixel);
+    float32 pathMetres = WATER_MAXIMUM_PATH_METRES;
+    if (opaqueDepth != glassView.TargetSizePixel.z)
+    {
+        float32x3 backgroundWorld = ReconstructClearGlassPositionWorld(input.PositionClip.xy, opaqueDepth);
+        // Estimate the first underwater hit by a plane through the scene point behind this fragment.
+        float32 normalDepthMetres = max(0, dot(positionWorld - backgroundWorld, normalWorld));
+        pathMetres = min(normalDepthMetres / cosineInside, WATER_MAXIMUM_PATH_METRES);
+        int32x3 refractedPixel;
+        float32 probeDepth;
+        if (TryProjectWaterPixel(positionWorld + insideWorld * pathMetres, out refractedPixel, out probeDepth) == true)
+        {
+            float32 refractedDepth = sceneDepth.Load(refractedPixel);
+            if (refractedDepth != glassView.TargetSizePixel.z)
+            {
+                float32x2 samplePixel = float32x2(refractedPixel.xy) + 0.5;
+                float32x3 refractedWorld = ReconstructClearGlassPositionWorld(samplePixel, refractedDepth);
+                // Reject foreground samples, such as a grate above the water.
+                float32 refractedNormalDepthMetres = dot(positionWorld - refractedWorld, normalWorld);
+                if (refractedNormalDepthMetres > 0)
+                {
+                    pixel = refractedPixel;
+                    pathMetres = min(refractedNormalDepthMetres / cosineInside, WATER_MAXIMUM_PATH_METRES);
+                }
+            }
+        }
+    }
+    float32x3 transmittedFraction = exp(-WATER_EXTINCTION_PER_METRE * pathMetres);
+    return lerp(WATER_BODY_RADIANCE, sceneColor.Load(pixel).rgb, transmittedFraction);
+}
+
+float32x3 SampleWaterReflection(in float32x3 positionWorld, in float32x3 directionWorld,
+                                in float32x3 normalWorld)
+{
+    // Use nearby opaque geometry when it is on screen. Offscreen rays see the environment.
+    for (int32 step = 1; step <= WATER_REFLECTION_STEP_COUNT; step += 1)
+    {
+        float32x3 probeWorld = positionWorld + directionWorld * (float32(step) * WATER_REFLECTION_STEP_METRES);
+        int32x3 pixel;
+        float32 probeDepth;
+        if (TryProjectWaterPixel(probeWorld, out pixel, out probeDepth) == false)
+            break;
+
+        float32 opaqueDepth = sceneDepth.Load(pixel);
+        if (opaqueDepth == glassView.TargetSizePixel.z || IsClearGlassBackgroundBehind(probeDepth, opaqueDepth) == false)
+            continue;
+
+        float32x3 hitWorld = ReconstructClearGlassPositionWorld(float32x2(pixel.xy) + 0.5, opaqueDepth);
+        if (dot(hitWorld - positionWorld, normalWorld) > 0 &&
+            length(hitWorld - probeWorld) < 2 * WATER_REFLECTION_STEP_METRES)
+            return sceneColor.Load(pixel).rgb;
+    }
+    return glassView.ReflectionRadiance.xyz;
+}
+
+float32x3 ShadeProceduralWater(in ClearGlassVarying input, in float32x3 positionWorld,
+                               in float32x3 viewWorld, in float32x3 normalWorld)
+{
+    // Fine waves add slope in world metres. The simulated surface supplies the underlying shape and motion.
+    float32 phaseRadians = 2 * PI * glassView.Output.z;
+    float32x2 phase = WATER_RIPPLE_WAVE_VECTOR_PER_METRE * float32x2(positionWorld.x + positionWorld.z,
+                                                                     positionWorld.z - positionWorld.x) +
+        float32x2(phaseRadians, -2 * phaseRadians);
+    float32x2 slope = WATER_RIPPLE_SLOPE * cos(phase);
+    normalWorld = NormalizeOrZero(normalWorld + float32x3(slope.x - slope.y, 0, slope.x + slope.y));
+    float32 cosine = saturate(dot(viewWorld, normalWorld));
+    float32 reflectance = ComputeDielectricFresnel(cosine, WATER_REFRACTIVE_INDEX);
+    float32x3 reflectedWorld = -viewWorld + 2 * cosine * normalWorld;
+    float32x3 reflection = SampleWaterReflection(positionWorld, reflectedWorld, normalWorld);
+    float32x3 transmission = SampleWaterTransmission(input, positionWorld, -viewWorld, normalWorld, cosine);
+    return lerp(transmission, reflection, reflectance);
+}
+
 [stage(fragment)]
 float32x4 DrawClearGlass(in ClearGlassVarying input)
 {
@@ -116,6 +221,9 @@ float32x4 DrawClearGlass(in ClearGlassVarying input)
                                           : glassView.EyeWorld.xyz);
     float32x3 normalWorld = NormalizeOrZero(input.NormalWorld);
     normalWorld = dot(normalWorld, viewWorld) < 0 ? -normalWorld : normalWorld;
+    if (input.Optics.z > 0)
+        return float32x4(MapClearGlassOutput(ShadeProceduralWater(input, positionWorld, viewWorld, normalWorld)), 1);
+
     float32 cosine = saturate(dot(viewWorld, normalWorld));
     float32 eta = input.Optics.x;
     float32 interfaceReflectance = eta == 1 ? 0 : ComputeDielectricFresnel(cosine, eta);
