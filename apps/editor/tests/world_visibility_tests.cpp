@@ -1,0 +1,413 @@
+#include "internal/builtin_world.h"
+#include "internal/level_workspace.h"
+#include "internal/render_scene.h"
+#include "internal/world_document.h"
+#include "internal/world_entity_search.h"
+#include "internal/world_visibility.h"
+#include "internal/world_workspace.h"
+
+#include <ludus/foundation/base/types.h>
+#include <ludus/platform/entropy.h>
+
+#include <QAction>
+#include <QByteArray>
+#include <QCheckBox>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSet>
+#include <QString>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
+
+#include <catch2/catch_test_macros.hpp>
+
+namespace
+{
+using namespace ludus::editor;
+using namespace ludus::foundation;
+
+constexpr int32 SETTLE_TIMEOUT_MILLISECONDS = 10000;
+
+/// A level of three imported instances: a shaft with a grate parented to it, and a separate floor.
+QJsonObject MakeShaftLevel()
+{
+    const auto makeObject = [](const QString& id, const QString& name, const QString& parent, int32 index) {
+        return QJsonObject{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("name"), name},
+            {QStringLiteral("parent"), parent},
+            {QStringLiteral("mesh"), QStringLiteral("mesh/00000000-0000-4000-8000-00000000000%1").arg(index)},
+            {QStringLiteral("material"), QStringLiteral("material/00000000-0000-4000-8000-00000000000%1").arg(index)},
+            {QStringLiteral("transform"), QJsonArray{1, 0, 0, 0, 1, 0, 0, 0, 1, index, 0, 0}},
+        };
+    };
+    QJsonObject level = QJsonDocument::fromJson(QByteArrayLiteral(R"({
+      "version":1,"id":"a8517f65-8127-4bf4-99c2-e53b1a6d9700","name":"Shaft",
+      "profile":"resident-reference-v1","imports":[],"camera":{"eye":[0,0,3],"target":[0,0,0],"up":[0,1,0],"fov":1}
+    })"))
+                            .object();
+    level.insert(QStringLiteral("objects"),
+                 QJsonArray{makeObject(QStringLiteral("shaft"), QStringLiteral("Shaft walls"), QString(), 1),
+                            makeObject(QStringLiteral("grate"), QStringLiteral("Grate"), QStringLiteral("shaft"), 2),
+                            makeObject(QStringLiteral("floor"), QStringLiteral("Shaft floor"), QString(), 3)});
+    return level;
+}
+
+void LoadShaftWorld(WorldDocument& outDocument)
+{
+    QString error;
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    REQUIRE(outDocument.LoadSchema(schema, error) == true);
+    REQUIRE(outDocument.New(error) == true);
+    INFO(error.toStdString());
+    REQUIRE(outDocument.ImportScene(MakeShaftLevel(), error) == true);
+}
+
+QStringList GetLevelObjectIds(const WorldDocument& document)
+{
+    QStringList ids;
+    for (const QJsonValue object : document.SceneLevel().value(QStringLiteral("objects")).toArray())
+    {
+        ids.append(object.toObject().value(QStringLiteral("id")).toString());
+    }
+    return ids;
+}
+
+WorldEntityVisibility GetVisibility(const WorldDocument& document, const QString& key)
+{
+    return GetWorldEntityVisibility(document, document.Entity(key), {}, GetHiddenSceneEntityKeys(document.Draft()));
+}
+
+ToolingPaths MakeSceneTools()
+{
+    ToolingPaths tools;
+    tools.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    return tools;
+}
+
+void WaitForWorld(WorldWorkspace& inoutWorkspace)
+{
+    REQUIRE(QTest::qWaitFor([&inoutWorkspace]() { return inoutWorkspace.CanSave() == true; },
+                            SETTLE_TIMEOUT_MILLISECONDS) == true);
+}
+
+void WriteFixtureFile(const QString& path, const QByteArray& bytes)
+{
+    REQUIRE(QDir().mkpath(QFileInfo(path).absolutePath()) == true);
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(bytes) == bytes.size());
+}
+
+/// Two separate quads with different materials, so the import makes two instances.
+void WriteTwoQuadSource(const QString& path)
+{
+    WriteFixtureFile(path,
+                     QByteArrayLiteral("LookAt 0 2 5  0 0 0  0 1 0\n"
+                                       "Camera \"perspective\" \"float fov\" [45]\nWorldBegin\n"
+                                       "LightSource \"point\" \"rgb I\" [3 3 3] \"point3 from\" [0 2 0]\n"
+                                       "AttributeBegin\n"
+                                       "Material \"diffuse\" \"rgb reflectance\" [.6 .5 .4]\n"
+                                       "Shape \"trianglemesh\" \"point3 P\" [-3 0 -3  3 0 -3  3 0 3  -3 0 3]\n"
+                                       "\"integer indices\" [0 1 2  0 2 3]\n"
+                                       "AttributeEnd\n"
+                                       "AttributeBegin\n"
+                                       "Material \"diffuse\" \"rgb reflectance\" [.2 .3 .7]\n"
+                                       "Shape \"trianglemesh\" \"point3 P\" [-1 1 -1  1 1 -1  1 1 1  -1 1 1]\n"
+                                       "\"integer indices\" [0 1 2  0 2 3]\n"
+                                       "AttributeEnd\n"));
+    WriteFixtureFile(QDir(QFileInfo(path).absolutePath()).filePath(QStringLiteral("LICENSE.txt")),
+                     QByteArrayLiteral("CC0 synthetic fixture\n"));
+}
+
+QTreeWidgetItem* FindRow(QTreeWidget& inoutTree, const QString& key)
+{
+    for (QTreeWidgetItemIterator iterator(&inoutTree); *iterator != nullptr; ++iterator)
+    {
+        if ((*iterator)->data(WORLD_ENTITY_NAME_COLUMN, Qt::UserRole).toString() == key)
+        {
+            return *iterator;
+        }
+    }
+    return nullptr;
+}
+
+WorldEntityVisibility GetRowVisibility(const QTreeWidgetItem& item)
+{
+    return static_cast<WorldEntityVisibility>(item.data(WORLD_ENTITY_VISIBILITY_COLUMN, Qt::UserRole).toInt());
+}
+
+void ClickEye(QTreeWidget& inoutTree, const QString& key)
+{
+    QTreeWidgetItem* itemOrNull = FindRow(inoutTree, key);
+    REQUIRE(itemOrNull != nullptr);
+    const QRect eye = inoutTree.visualItemRect(itemOrNull);
+    const int32 x = inoutTree.header()->sectionViewportPosition(WORLD_ENTITY_VISIBILITY_COLUMN) +
+                    inoutTree.header()->sectionSize(WORLD_ENTITY_VISIBILITY_COLUMN) / 2;
+    QTest::mouseClick(inoutTree.viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(x, eye.center().y()));
+}
+
+bool PresentsObject(const RenderScene& scene, const QString& id)
+{
+    for (const PreviewObject& object : scene.Objects)
+    {
+        if (object.Id == id)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+TEST_CASE("Hiding an imported instance hides its scene children and keeps the World's bytes when shown",
+          "[editor][world][visibility]")
+{
+    WorldDocument document;
+    LoadShaftWorld(document);
+    const QJsonObject original = document.Draft();
+    QString error;
+    CHECK(GetHiddenSceneEntityKeys(document.Draft()).isEmpty() == true);
+    CHECK(GetLevelObjectIds(document) ==
+          QStringList{QStringLiteral("shaft"), QStringLiteral("grate"), QStringLiteral("floor")});
+    CHECK(GetVisibility(document, QStringLiteral("grate")) == WorldEntityVisibility::Visible);
+
+    // Hiding the parent leaves it and its child out of the cooked level, as one undo step.
+    REQUIRE(SetWorldEntitiesVisible(document, {QStringLiteral("shaft")}, false, {}, error) == true);
+    CHECK(document.Entity(QStringLiteral("shaft")).value(WORLD_ENTITY_VISIBLE) == QJsonValue(false));
+    CHECK(document.Entity(QStringLiteral("grate")).contains(WORLD_ENTITY_VISIBLE) == false);
+    CHECK(GetHiddenSceneEntityKeys(document.Draft()) ==
+          QSet<QString>{QStringLiteral("shaft"), QStringLiteral("grate")});
+    CHECK(GetLevelObjectIds(document) == QStringList{QStringLiteral("floor")});
+    CHECK(GetVisibility(document, QStringLiteral("shaft")) == WorldEntityVisibility::Hidden);
+    CHECK(GetVisibility(document, QStringLiteral("grate")) == WorldEntityVisibility::HiddenByParent);
+    CHECK(GetVisibility(document, QStringLiteral("floor")) == WorldEntityVisibility::Visible);
+    REQUIRE(document.GetHistory().GetUndoNameOrNull() != nullptr);
+    CHECK(QString::fromUtf8(document.GetHistory().GetUndoNameOrNull()) == QStringLiteral("Hide Entities"));
+
+    // Hiding again changes nothing and adds no history.
+    const usize cursor = document.GetHistory().GetCursor();
+    REQUIRE(SetWorldEntitiesVisible(document, {QStringLiteral("shaft")}, false, {}, error) == true);
+    CHECK(document.GetHistory().GetCursor() == cursor);
+
+    // The setting round-trips through the saved bytes.
+    WorldDocument reloaded;
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    REQUIRE(reloaded.LoadSchema(schema, error) == true);
+    REQUIRE(reloaded.Load(document.Encode(), error) == true);
+    CHECK(GetLevelObjectIds(reloaded) == QStringList{QStringLiteral("floor")});
+
+    // Showing removes the member, so the World is byte for byte what it was.
+    REQUIRE(SetWorldEntitiesVisible(document, {QStringLiteral("shaft")}, true, {}, error) == true);
+    CHECK(document.Draft() == original);
+    REQUIRE(document.Undo() == true);
+    CHECK(GetLevelObjectIds(document) == QStringList{QStringLiteral("floor")});
+    REQUIRE(document.Redo() == true);
+    CHECK(GetLevelObjectIds(document).size() == 3);
+
+    // Validation admits only `false`, and only on an imported instance.
+    QJsonObject candidate = document.Draft();
+    QJsonArray entities = candidate.value(QStringLiteral("entities")).toArray();
+    QJsonObject shaft = entities[0].toObject();
+    shaft.insert(WORLD_ENTITY_VISIBLE, true);
+    entities[0] = shaft;
+    candidate.insert(QStringLiteral("entities"), entities);
+    CHECK(document.Validate(candidate, error) == false);
+    CHECK(error.contains(QStringLiteral("only as false")) == true);
+}
+
+TEST_CASE("Hiding an authored mesh writes its Renderable Visible and refuses entities without a mesh",
+          "[editor][world][visibility]")
+{
+    WorldDocument document;
+    LoadShaftWorld(document);
+    QString error;
+    QString cube;
+    QString light;
+    REQUIRE(
+        CreateWorldObject(document, ludus::platform::GetSystemEntropySource(), QStringLiteral("Cube"), cube, error) ==
+        true);
+    REQUIRE(CreateWorldObject(document,
+                              ludus::platform::GetSystemEntropySource(),
+                              QStringLiteral("Point Light"),
+                              light,
+                              error) == true);
+    CHECK(GetVisibility(document, cube) == WorldEntityVisibility::Visible);
+    CHECK(GetVisibility(document, light) == WorldEntityVisibility::NotApplicable);
+
+    REQUIRE(SetWorldEntitiesVisible(document, {cube, QStringLiteral("floor")}, false, {}, error) == true);
+    CHECK(document.Entity(cube)
+              .value(QStringLiteral("components"))
+              .toObject()
+              .value(QStringLiteral("renderable"))
+              .toObject()
+              .value(QStringLiteral("visible")) == QJsonValue(false));
+    CHECK(document.Entity(cube).contains(WORLD_ENTITY_VISIBLE) == false);
+    CHECK(GetVisibility(document, cube) == WorldEntityVisibility::Hidden);
+    CHECK(GetVisibility(document, QStringLiteral("floor")) == WorldEntityVisibility::Hidden);
+
+    // An entity without a mesh refuses the whole edit and names itself.
+    const QJsonObject before = document.Draft();
+    CHECK(SetWorldEntitiesVisible(document, {QStringLiteral("shaft"), light}, false, {}, error) == false);
+    CHECK(error.contains(QStringLiteral("has no mesh to hide")) == true);
+    CHECK(document.Draft() == before);
+
+    // An entity-level member on an authored entity is not valid.
+    QJsonObject candidate = document.Draft();
+    QJsonArray entities = candidate.value(QStringLiteral("entities")).toArray();
+    for (qsizetype i = 0; i < entities.size(); ++i)
+    {
+        QJsonObject entity = entities[i].toObject();
+        if (document.GetEntityKey(entity) == cube)
+        {
+            entity.insert(WORLD_ENTITY_VISIBLE, false);
+            entities[i] = entity;
+        }
+    }
+    candidate.insert(QStringLiteral("entities"), entities);
+    CHECK(document.Validate(candidate, error) == false);
+    CHECK(error.contains(QStringLiteral("Only an imported scene instance")) == true);
+}
+
+TEST_CASE("A hidden mesh takes its collider and attached fixture light with it", "[editor][world][visibility]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    WorldDocument document;
+    LoadShaftWorld(document);
+    QString error;
+    REQUIRE(document.Attach(QStringLiteral("floor"), error, GetStaticColliderComponentId()) == true);
+    REQUIRE(document.Attach(QStringLiteral("grate"), error, GetStaticColliderComponentId()) == true);
+    CHECK(GetWorldStaticColliderEntityIds(document) == QSet<QString>{QStringLiteral("floor"), QStringLiteral("grate")});
+
+    // A Display-only shaft carries a point light in its fixture-local frame.
+    const QJsonObject shaft = document.Entity(QStringLiteral("shaft"));
+    QJsonObject placement = shaft.value(QStringLiteral("scene")).toObject();
+    placement.insert(QStringLiteral("emission_mode"), QStringLiteral("display_only"));
+    REQUIRE(document.Edit(QStringLiteral("shaft"),
+                          shaft.value(QStringLiteral("components")).toObject(),
+                          shaft.value(QStringLiteral("name")).toString(),
+                          error,
+                          &placement) == true);
+    QString light;
+    REQUIRE(CreateWorldObject(document,
+                              ludus::platform::GetSystemEntropySource(),
+                              QStringLiteral("Point Light"),
+                              light,
+                              error) == true);
+    QJsonObject lightComponents = document.Entity(light).value(QStringLiteral("components")).toObject();
+    QJsonObject lightValues = lightComponents.value(QStringLiteral("light")).toObject();
+    lightValues.insert(WORLD_LIGHT_FIXTURE_MESH, QStringLiteral("shaft"));
+    lightComponents.insert(QStringLiteral("light"), lightValues);
+    INFO(error.toStdString());
+    REQUIRE(
+        document.Edit(light, lightComponents, document.Entity(light).value(QStringLiteral("name")).toString(), error) ==
+        true);
+    RenderScene shown;
+    REQUIRE(RenderScene::Load(directory.path(), document, shown, error, false) == true);
+    CHECK(shown.AuthoredLights.Count == 1);
+    CHECK(shown.LightFixtures.isEmpty() == false);
+
+    REQUIRE(SetWorldEntitiesVisible(document, {QStringLiteral("shaft")}, false, {}, error) == true);
+    CHECK(GetWorldStaticColliderEntityIds(document) == QSet<QString>{QStringLiteral("floor")});
+    RenderScene hidden;
+    REQUIRE(RenderScene::Load(directory.path(), document, hidden, error, false) == true);
+    CHECK(hidden.AuthoredLights.Count == 0);
+    CHECK(hidden.LightFixtures.isEmpty() == true);
+}
+
+TEST_CASE("The entity list eye and context menu hide an imported mesh from the World viewport",
+          "[editor][world][visibility]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString projectPath = QDir(directory.path()).filePath(QStringLiteral("project"));
+    REQUIRE(QDir().mkpath(projectPath) == true);
+    const QString root = QFileInfo(projectPath).canonicalFilePath();
+    const QString source = directory.filePath(QStringLiteral("source/scene.pbrt"));
+    WriteTwoQuadSource(source);
+    const QString path = QDir(root).filePath(QStringLiteral("visibility.world.json"));
+
+    WorldWorkspace workspace(MakeSceneTools(), nullptr);
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Create(path) == true);
+    REQUIRE(workspace.ImportScene(source) == true);
+    WaitForWorld(workspace);
+    LevelWorkspace* levelOrNull = workspace.findChild<LevelWorkspace*>();
+    QTreeWidget* treeOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    QAction* toggleOrNull = workspace.findChild<QAction*>(QStringLiteral("worldToggleVisibility"));
+    REQUIRE(levelOrNull != nullptr);
+    REQUIRE(treeOrNull != nullptr);
+    REQUIRE(toggleOrNull != nullptr);
+    INFO(levelOrNull->StatusText().toStdString());
+
+    QStringList meshes;
+    for (const PreviewObject& object : levelOrNull->PreviewScene().Objects)
+    {
+        meshes.append(object.Id);
+    }
+    REQUIRE(meshes.size() == 2);
+    const QString hiddenMesh = meshes[0];
+    const QString keptMesh = meshes[1];
+    treeOrNull->resize(320, 240);
+    QTreeWidgetItem* rowOrNull = FindRow(*treeOrNull, hiddenMesh);
+    REQUIRE(rowOrNull != nullptr);
+    CHECK(GetRowVisibility(*rowOrNull) == WorldEntityVisibility::Visible);
+    CHECK(rowOrNull->icon(WORLD_ENTITY_VISIBILITY_COLUMN).isNull() == false);
+
+    // The eye hides the mesh without selecting the row, and the viewport assembles without it.
+    REQUIRE(workspace.SelectEntity(keptMesh) == true);
+    ClickEye(*treeOrNull, hiddenMesh);
+    WaitForWorld(workspace);
+    CHECK(workspace.Document().Entity(hiddenMesh).value(WORLD_ENTITY_VISIBLE) == QJsonValue(false));
+    CHECK(PresentsObject(levelOrNull->PreviewScene(), hiddenMesh) == false);
+    CHECK(PresentsObject(levelOrNull->PreviewScene(), keptMesh) == true);
+    rowOrNull = FindRow(*treeOrNull, hiddenMesh);
+    REQUIRE(rowOrNull != nullptr);
+    CHECK(GetRowVisibility(*rowOrNull) == WorldEntityVisibility::Hidden);
+    CHECK(rowOrNull->isSelected() == false);
+    CHECK(workspace.Dirty() == true);
+
+    // The inspector of a hidden mesh shows Visible unchecked; checking it shows the mesh again.
+    REQUIRE(workspace.SelectEntity(hiddenMesh) == true);
+    QCheckBox* visibleOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldEntityVisible"));
+    REQUIRE(visibleOrNull != nullptr);
+    CHECK(visibleOrNull->isChecked() == false);
+    visibleOrNull->setChecked(true);
+    REQUIRE(QTest::qWaitFor([&workspace, &hiddenMesh]() {
+                return workspace.Document().Entity(hiddenMesh).contains(WORLD_ENTITY_VISIBLE) == false;
+            }) == true);
+    WaitForWorld(workspace);
+    CHECK(PresentsObject(levelOrNull->PreviewScene(), hiddenMesh) == true);
+
+    // The context menu offers Hide for a visible selection, then Show once it is hidden; Undo restores it.
+    CHECK(toggleOrNull->text() == QStringLiteral("Hide"));
+    CHECK(toggleOrNull->isEnabled() == true);
+    toggleOrNull->trigger();
+    WaitForWorld(workspace);
+    CHECK(PresentsObject(levelOrNull->PreviewScene(), hiddenMesh) == false);
+    CHECK(toggleOrNull->text() == QStringLiteral("Show"));
+    workspace.Undo();
+    WaitForWorld(workspace);
+    CHECK(PresentsObject(levelOrNull->PreviewScene(), hiddenMesh) == true);
+
+    // Hiding every imported mesh leaves an empty level that still assembles, and the World can be saved.
+    ClickEye(*treeOrNull, hiddenMesh);
+    WaitForWorld(workspace);
+    ClickEye(*treeOrNull, keptMesh);
+    WaitForWorld(workspace);
+    CHECK(workspace.Document().SceneLevel().value(QStringLiteral("objects")).toArray().isEmpty() == true);
+    CHECK(PresentsObject(levelOrNull->PreviewScene(), hiddenMesh) == false);
+    CHECK(PresentsObject(levelOrNull->PreviewScene(), keptMesh) == false);
+    CHECK(workspace.Save() == true);
+    workspace.StopPreview();
+}

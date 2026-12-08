@@ -483,6 +483,15 @@ private:
     void bindViewportInteraction();
     void frameEntity(const QString& id);
     void showEntityMenu(const QPoint& positionGlobal, const QString& entityId);
+    /// Hide or show entities as one undo step (SetWorldEntitiesVisible) and say what changed in the status line.
+    /// Refused while inspector edits are pending.
+    bool setEntitiesVisible(const QStringList& keys, bool isVisible);
+    /// Hide or show one entity from its eye in the entity list; a row hidden by its parent names that parent.
+    void toggleEntityVisibility(const QString& key);
+    /// Name the Hide/Show command for the selection and enable it when every selected entity has a mesh.
+    void updateEntityVisibilityAction();
+    /// The World's Renderable binding from the shown preview (RenderScene::RenderableBinding).
+    [[nodiscard]] QJsonObject getRenderableBinding();
     void updateViewportInteraction();
     void initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
     void refreshRotationTimeline(bool canEdit);
@@ -680,6 +689,8 @@ private:
     QMenu* mEntityMenu;
     QAction* mAddEntity;
     QAction* mDuplicateEntities;
+    /// Hide or Show for the selected entities; its data is the visibility it applies.
+    QAction* mToggleEntityVisibility;
     QAction* mDeleteEntities;
     QPushButton* Apply_;
     QPushButton* Reset_;

@@ -44,6 +44,7 @@
 #include "internal/world_materials_panel.h"
 #include "internal/world_scatter_panel.h"
 #include "internal/world_terrain.h"
+#include "internal/world_visibility.h"
 
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/base/compiler.h>
@@ -1198,6 +1199,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mAddEntity->setObjectName(QStringLiteral("worldAdd"));
     mDuplicateEntities = mEntityMenu->addAction(QStringLiteral("Duplicate"));
     mDuplicateEntities->setObjectName(QStringLiteral("worldDuplicate"));
+    mToggleEntityVisibility = mEntityMenu->addAction(QStringLiteral("Hide"));
+    mToggleEntityVisibility->setObjectName(QStringLiteral("worldToggleVisibility"));
     mDeleteEntities = mEntityMenu->addAction(QStringLiteral("Delete"));
     mDeleteEntities->setObjectName(QStringLiteral("worldDelete"));
     mEntities->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1592,6 +1595,13 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         Snapshot();
         Changed(QStringLiteral("Selected entities duplicated with new stable IDs. Undo is available."));
     });
+    connect(mToggleEntityVisibility, &QAction::triggered, this, [this]() {
+        static_cast<void>(setEntitiesVisible(mSelectedEntities, mToggleEntityVisibility->data().toBool()));
+    });
+    connect(mEntitySearch,
+            &WorldEntitySearch::VisibilityToggleRequested,
+            this,
+            &WorldWorkspace::toggleEntityVisibility);
     connect(mDeleteEntities, &QAction::triggered, this, [this]() {
         const QMessageBox::StandardButton answer =
             QMessageBox::question(this,
@@ -2498,7 +2508,7 @@ void WorldWorkspace::completePlayAfterSave(bool isSaved)
 void WorldWorkspace::Render()
 {
     Rendering_ = true;
-    mEntitySearch->Rebuild(Document_, mSelectedEntities, Selected_);
+    mEntitySearch->Rebuild(Document_, mSelectedEntities, Selected_, getRenderableBinding());
     QStringList retained;
     for (const QTreeWidgetItem* item : mEntities->selectedItems())
     {
@@ -4501,6 +4511,35 @@ void WorldWorkspace::addImportedRenderableRows(InspectorSection& inoutSection,
     const QJsonObject& scene = meshSlot.Properties;
     inoutSection.SetHelp(QStringLiteral("Position is local to the parent. Rotation (X, Y, Z) and scale adjust the "
                                         "imported basis; zero rotation and unit scale preserve the source geometry."));
+    // Visibility is its own undoable edit, like the entity list's eye, rather than a pending inspector field.
+    QCheckBox* visible = new QCheckBox(group);
+    visible->setObjectName(QStringLiteral("worldEntityVisible"));
+    visible->setAccessibleName(QStringLiteral("Visible"));
+    const WorldEntityVisibility visibility = GetWorldEntityVisibility(Document_,
+                                                                      Document_.Entity(Selected_),
+                                                                      {},
+                                                                      GetHiddenSceneEntityKeys(Document_.Draft()));
+    visible->setChecked(visibility != WorldEntityVisibility::Hidden);
+    visible->setToolTip(visibility == WorldEntityVisibility::HiddenByParent
+                            ? QStringLiteral("A hidden parent hides this mesh. Show the parent to show it.")
+                            : QStringLiteral("Draw this mesh in the viewport and in Play. A hidden mesh, and every "
+                                             "mesh parented to it, neither draws nor collides."));
+    connect(visible, &QCheckBox::toggled, this, [this, visible, key = Selected_](bool isChecked) {
+        if (Pending_ == true)
+        {
+            // Unapplied fields stay as typed; the box returns to the World's setting.
+            const QSignalBlocker blocker(visible);
+            visible->setChecked(isChecked == false);
+            Changed(QStringLiteral("Apply or reset the inspector edits before hiding or showing this mesh."));
+            return;
+        }
+        // Queued: the edit rebuilds the inspector, which deletes this box.
+        QMetaObject::invokeMethod(
+            this,
+            [this, key, isChecked]() { static_cast<void>(setEntitiesVisible({key}, isChecked)); },
+            Qt::QueuedConnection);
+    });
+    AddInspectorRow(inoutRows, QStringLiteral("Visible"), *visible);
     if (Document_.Schema().contains(QStringLiteral("scene_transform")) == false)
     {
         struct SceneVector final
@@ -5567,6 +5606,7 @@ void WorldWorkspace::Changed(const QString& message)
                                    entityCount + mSelectedEntities.size() <= WorldDocument::MAX_ENTITIES &&
                                    isBusy == false);
     mDeleteEntities->setEnabled(Selected_.isEmpty() == false && Pending_ == false && isBusy == false);
+    updateEntityVisibilityAction();
     // World presets exist only in a default World; a project schema never offers a menu of disabled items.
     const bool hasPresets = Document_.Loaded() == false || IsBuiltInWorld(Document_) == true;
     mAddObjectButton->setVisible(hasPresets);

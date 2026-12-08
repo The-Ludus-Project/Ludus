@@ -14,6 +14,7 @@
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
+#include "internal/world_visibility.h"
 
 #include <ludus/content/identity_records/migration_manifest.h>
 #include <ludus/content/identity_records/world_records.h>
@@ -322,6 +323,14 @@ void AddBuiltInDisplayHints(QJsonArray& inoutComponents)
             else if (componentId == QStringLiteral("renderable") && propertyId == QStringLiteral("texture"))
             {
                 property.insert(QStringLiteral("label"), QStringLiteral("Colour texture"));
+            }
+            else if (componentId == QStringLiteral("renderable") && propertyId == QStringLiteral("visible"))
+            {
+                // The bundled schema's bytes stay fixed; Play honours this property as well as the viewport.
+                property.insert(QStringLiteral("label"), QStringLiteral("Visible"));
+                property.insert(QStringLiteral("help"),
+                                QStringLiteral("Hidden meshes are left out of the viewport and Play, and do not "
+                                               "collide. The entity list's eye sets this too."));
             }
             properties[j] = property;
         }
@@ -1192,7 +1201,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                                               {QStringLiteral("id"),
                                                QStringLiteral("name"),
                                                QStringLiteral("components"),
-                                               QStringLiteral("scene")}) == true &&
+                                               QStringLiteral("scene"),
+                                               QString(WORLD_ENTITY_VISIBLE)}) == true &&
                                            Id(id) == true;
         if (value.isObject() == false || hasIdentity == false || ids.contains(id) == true ||
             Text(e.value(QStringLiteral("name")), WorldDocument::MAX_NAME_BYTES) == false ||
@@ -1204,6 +1214,10 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                 hasUuidRecords == true
                     ? QStringLiteral("Every entity needs a unique UUID and label, a name and components object.")
                     : QStringLiteral("Every entity needs a unique stable ID, name and components object."));
+        }
+        if (IsWorldEntityVisibleMemberValid(e, error) == false)
+        {
+            return false;
         }
         ids.insert(id);
         labels.insert(label);
@@ -2641,12 +2655,15 @@ QJsonObject WorldDocument::SceneLevel() const
         return {};
     }
     namespace math = foundation::math;
+    // Hidden instances and their scene descendants are not part of the cooked level, so the viewport and Play
+    // neither draw nor collide with them; their entities and edits stay in the World.
+    const QSet<QString> hidden = GetHiddenSceneEntityKeys(Draft_);
     QJsonArray objects;
     for (const auto value : Draft_.value(QStringLiteral("entities")).toArray())
     {
         const auto entity = value.toObject();
         const auto scene = ScenePlacement(entity);
-        if (scene.isEmpty())
+        if (scene.isEmpty() || hidden.contains(entity.value(QStringLiteral("id")).toString()) == true)
         {
             continue;
         }

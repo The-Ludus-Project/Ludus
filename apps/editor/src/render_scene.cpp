@@ -11,6 +11,7 @@
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
+#include "internal/world_visibility.h"
 
 #include <ludus/content/scene_format/limits.h>
 #include <ludus/content/scene_format/luscn.h>
@@ -1318,6 +1319,8 @@ bool RenderScene::Load(const QString& root,
     const QString terrainComponent = GetTerrainComponentId();
     const bool canGenerateApertures = world.HasBuiltInAperture();
     const QString apertureComponent = GetApertureComponentId();
+    // Imported instances WorldDocument::SceneLevel leaves out of the cooked level.
+    const QSet<QString> hiddenSceneEntities = GetHiddenSceneEntityKeys(world.Draft());
     const bool canGenerateMedium = world.HasBuiltInSchema();
     const QString mediumComponent = GetAbsorbingMediumComponentId();
     math::Vector3 low{}, high{};
@@ -1328,7 +1331,7 @@ bool RenderScene::Load(const QString& root,
         const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
         const WorldRenderable meshSlot = ReadWorldRenderable(entity, renderable);
         if (IsBuiltInWorld(world) == true && meshSlot.IsVisible() == true &&
-            components.contains(GetGiProbeReceiverComponentId()) == true)
+            hiddenSceneEntities.contains(id) == false && components.contains(GetGiProbeReceiverComponentId()) == true)
         {
             candidate.GiProbeReceiverEntityIds.insert(id);
         }
@@ -1399,7 +1402,10 @@ bool RenderScene::Load(const QString& root,
         {
             hasAuthoredLighting = true;
             const QJsonObject values = Values(entity, lightBinding);
-            if (values.value(QStringLiteral("enabled")).toBool() == true)
+            // A light attached to a hidden fixture mesh is hidden with it; the fixture has no cooked placement.
+            const bool isFixtureHidden = hiddenSceneEntities.contains(
+                components.value(QStringLiteral("light")).toObject().value(WORLD_LIGHT_FIXTURE_MESH).toString());
+            if (values.value(QStringLiteral("enabled")).toBool() == true && isFixtureHidden == false)
             {
                 rr::DirectLight light;
                 const QString kind = values.value(QStringLiteral("kind")).toString();
