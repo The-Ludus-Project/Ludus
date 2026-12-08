@@ -10,6 +10,7 @@ from pathlib import Path
 
 from authored_lines import authored_lines
 from formatting import TOKENS, format_source
+from lusl_layout_mirrors import check_layout_mirrors
 from lusl_migration import check_migration
 from render_graph_duplicates import check_duplicates
 from naming_rules import (
@@ -630,6 +631,8 @@ def check(
     failures += check_migration(root, head)
     # Template render graphs share engine shader functions instead of copying them (render_graph_duplicates.py).
     failures += check_duplicates(root, head)
+    # A shared layout macro has one owner; LUSL reads a generated view of it (lusl_layout_mirrors.py).
+    failures += check_layout_mirrors(root, head)
     return failures
 
 

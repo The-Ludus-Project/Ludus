@@ -214,5 +214,85 @@ Pair Choose(bool isFirst, int a, int b) noexcept
                 self.assertEqual(path.read_text(), working if partially_staged else expected)
 
 
+class LayoutRegenerationHookTests(unittest.TestCase):
+    """The hook stages the generated LUSL view of a staged layout owner (generate_lusl_layouts.py)."""
+
+    OWNER = 'modules/graphics/renderer/shaders/probe_volume_layout.h'
+    VIEW = 'modules/graphics/renderer/shaders/probe_volume_layout.luslh'
+
+    def run_hook(self, root):
+        previous = Path.cwd()
+        try:
+            os.chdir(root)
+            with patch.object(pre_commit, 'repo_root', return_value=root), \
+                    patch.object(pre_commit, 'format_staged'):
+                pre_commit.main()
+        finally:
+            os.chdir(previous)
+
+    def make_repository(self, directory):
+        root = Path(directory)
+
+        def git(*args):
+            return subprocess.run(['git', *args], cwd=root, check=True, capture_output=True).stdout.decode()
+
+        git('init', '-q')
+        git('config', 'user.name', 'Hook test')
+        git('config', 'user.email', 'hook@example.invalid')
+        (root / 'cmake/shaders').mkdir(parents=True)
+        shutil.copy(ROOT / pre_commit.LAYOUT_GENERATOR, root / pre_commit.LAYOUT_GENERATOR)
+        (root / self.OWNER).parent.mkdir(parents=True)
+        (root / self.OWNER).write_text('#pragma once\n#define LUDUS_DDGI_RAYS 128\n')
+        generator = pre_commit.load_layout_generator(root)
+        (root / self.VIEW).write_text(generator.render((root / self.OWNER).read_text(), Path(self.OWNER), ()))
+        git('add', '.')
+        git('commit', '-qm', 'fixture')
+        return root, git
+
+    def test_staged_owner_change_stages_its_regenerated_view(self):
+        for case in ('synced', 'unstaged owner edit', 'unstaged view edit'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root, git = self.make_repository(directory)
+                owner = root / self.OWNER
+                view = root / self.VIEW
+                original_view = view.read_text()
+                owner.write_text('#pragma once\n#define LUDUS_DDGI_RAYS 256.0F\n')
+                git('add', self.OWNER)
+                if case == 'unstaged owner edit':
+                    owner.write_text(owner.read_text() + '#define LUDUS_DDGI_EXTRA 1\n')
+                if case == 'unstaged view edit':
+                    view.write_text(original_view + '// local note\n')
+                working_view = view.read_text()
+                self.run_hook(root)
+                staged_view = git('show', f':{self.VIEW}')
+                self.assertIn('#define LUDUS_DDGI_RAYS 256.0\n', staged_view)
+                self.assertNotIn('LUDUS_DDGI_EXTRA', staged_view)
+                # The work tree follows only when that loses no unstaged work.
+                self.assertEqual(view.read_text(), staged_view if case == 'synced' else working_view)
+
+    def test_unchanged_owners_and_trees_without_the_generator_are_left_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, git = self.make_repository(directory)
+            view = root / self.VIEW
+            view.write_text(view.read_text() + '// hand edit\n')
+            git('add', self.VIEW)
+            self.run_hook(root)
+            # A hand edit of the view alone is the generated-source check's to reject, not the hook's to revert.
+            self.assertIn('// hand edit', git('show', f':{self.VIEW}'))
+            (root / pre_commit.LAYOUT_GENERATOR).unlink()
+            (root / self.OWNER).write_text('#define LUDUS_DDGI_RAYS 64\n')
+            git('add', self.OWNER)
+            self.run_hook(root)
+            self.assertIn('// hand edit', git('show', f':{self.VIEW}'))
+
+    def test_owner_outside_the_generated_forms_fails_the_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, git = self.make_repository(directory)
+            (root / self.OWNER).write_text('#pragma once\nstruct NotALayout {};\n')
+            git('add', self.OWNER)
+            with self.assertRaises(engine.EngineError):
+                self.run_hook(root)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -104,6 +104,11 @@ def render(source, owner, includes):
     return '\n'.join([*lines, ''])
 
 
+def output_path(owner):
+    """Return the generated LUSL view of an owner: the owner's path with the .luslh suffix."""
+    return owner.with_suffix('.luslh')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
@@ -112,7 +117,7 @@ def main():
     stale = []
     for owner, includes in OWNERS:
         path = args.root / owner
-        output = path.with_suffix('.luslh')
+        output = output_path(path)
         try:
             expected = render(path.read_text(encoding='utf-8'), owner, includes).encode()
             if args.check:
