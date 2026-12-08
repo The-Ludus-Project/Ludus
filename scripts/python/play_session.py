@@ -58,6 +58,10 @@ AGILITY_PAYLOADS = ("D3D12/D3D12Core.dll", "D3D12/d3d12SDKLayers.dll", "D3D12/LI
 # Default retention: active, candidate and previous generation (design 5).
 DEFAULT_RETENTION = 3
 
+# Windows can deny a directory move while another handle to its files is closing.
+WINDOWS_RENAME_RETRY_ERRORS = frozenset({5, 32})  # ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION
+WINDOWS_RENAME_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
+
 
 class PublishError(Exception):
     """A build generation could not be published; the old active stays current."""
@@ -163,6 +167,22 @@ def publish_generation(**kwargs: Any) -> Path:
         sequence_file.write_text(str(sequence), encoding="ascii")
         generation_id = f"{sequence:016x}-{os.urandom(8).hex()}"
         return _publish_generation_locked(**kwargs, generation_id=generation_id, publication_fd=lock.fileno())
+
+
+def _rename_staged_generation(staging: Path, final: Path, source_inputs: list[Path], expected_digest: str) -> None:
+    """Move the staging directory under the publication lock, with bounded sharing retries on Windows."""
+    retry_delays = WINDOWS_RENAME_RETRY_DELAYS if sys.platform == "win32" else ()
+    for delay in (*retry_delays, None):
+        if source_input_digest(source_inputs) != expected_digest:
+            raise PublishError("source inputs changed during publication; result is Superseded")
+        try:
+            os.rename(staging, final)
+        except OSError as error:
+            if delay is None or getattr(error, "winerror", None) not in WINDOWS_RENAME_RETRY_ERRORS or final.exists():
+                raise
+            time.sleep(delay)
+        else:
+            return
 
 
 def _publish_generation_locked(
@@ -308,8 +328,6 @@ def _publish_generation_locked(
         # Validate the closed manifest before exposure and check sources again
         # after all copies/hashes. A copy-time edit must not publish stale code.
         _validate_manifest(staging, json.loads(manifest_text), gen_id)
-        if source_input_digest(declared_source_inputs) != current_digest:
-            raise PublishError("source inputs changed during publication; result is Superseded")
         for name in (*payload_files, "manifest.json"):
             child = staging / name
             os.chmod(child, 0o444 | (child.stat().st_mode & 0o111))
@@ -323,7 +341,7 @@ def _publish_generation_locked(
         # and GC share our publication lock; no consumer receives this path until
         # sealing completes. Rebind staging so a sealing failure removes the moved
         # directory rather than leaving a writable generation behind.
-        os.rename(staging, final)
+        _rename_staged_generation(staging, final, declared_source_inputs, current_digest)
         staging = final
         if sys.platform == "darwin":
             os.chmod(final, 0o555)

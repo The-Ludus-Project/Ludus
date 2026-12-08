@@ -275,6 +275,72 @@ class GenerationPublishTests(unittest.TestCase):
                     play_session.publish_generation(**fields)
                 self.assertEqual([gen], [p for p in gens.iterdir() if p.is_dir()])
 
+    def test_windows_publication_retries_temporary_rename_denials(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            module, host, _ = self._artifacts(root)
+            gens = root / "generations"
+            rename = os.rename
+            errors = [PermissionError("access denied"), PermissionError("sharing violation")]
+            for error, winerror in zip(errors, (5, 32)):
+                error.winerror = winerror
+
+            def rename_after_denials(source, destination):
+                if errors:
+                    self.assertFalse(destination.exists())
+                    raise errors.pop(0)
+                rename(source, destination)
+
+            with mock.patch.object(play_session.sys, "platform", "win32"), \
+                 mock.patch.object(play_session.os, "rename", side_effect=rename_after_denials) as move, \
+                 mock.patch.object(play_session.time, "sleep") as wait:
+                generation = play_session.publish_generation(
+                    generations_root=gens, module_artifact=module, host_artifact=host, symbol_artifact=None,
+                    manifest_fields=self._fields(), declared_source_inputs=[module])
+            self.assertEqual(move.call_count, 3)
+            self.assertEqual(wait.call_count, 2)
+            self.assertEqual(play_session.read_manifest(generation)["generation_id"], generation.name)
+            self.assertEqual([p for p in gens.iterdir() if p.is_dir()], [generation])
+
+    def test_windows_publication_stops_after_bounded_rename_retries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            module, host, _ = self._artifacts(root)
+            gens = root / "generations"
+            error = PermissionError("access denied")
+            error.winerror = 5
+
+            with mock.patch.object(play_session.sys, "platform", "win32"), \
+                 mock.patch.object(play_session.os, "rename", side_effect=error) as move, \
+                 mock.patch.object(play_session.time, "sleep") as wait, \
+                 self.assertRaises(PermissionError):
+                play_session.publish_generation(
+                    generations_root=gens, module_artifact=module, host_artifact=host, symbol_artifact=None,
+                    manifest_fields=self._fields(), declared_source_inputs=[module])
+            self.assertEqual(move.call_count, len(play_session.WINDOWS_RENAME_RETRY_DELAYS) + 1)
+            self.assertEqual(wait.call_count, len(play_session.WINDOWS_RENAME_RETRY_DELAYS))
+            self.assertEqual([p for p in gens.iterdir() if p.is_dir()], [])
+
+    def test_windows_publication_rechecks_sources_after_rename_denial(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            module, host, _ = self._artifacts(root)
+            gens = root / "generations"
+            arguments = dict(generations_root=gens, module_artifact=module, host_artifact=host,
+                             symbol_artifact=None, manifest_fields=self._fields(), declared_source_inputs=[module])
+            previous = play_session.publish_generation(**arguments)
+            error = PermissionError("access denied")
+            error.winerror = 5
+
+            with mock.patch.object(play_session.sys, "platform", "win32"), \
+                 mock.patch.object(play_session.os, "rename", side_effect=error) as move, \
+                 mock.patch.object(play_session.time, "sleep", side_effect=lambda _: module.write_bytes(b"new")), \
+                 self.assertRaisesRegex(play_session.PublishError, "Superseded"):
+                play_session.publish_generation(**arguments)
+            move.assert_called_once()
+            self.assertEqual([p for p in gens.iterdir() if p.is_dir()], [previous])
+            self.assertEqual(play_session.read_manifest(previous)["generation_id"], previous.name)
+
     def test_publish_is_atomic_and_immutable(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

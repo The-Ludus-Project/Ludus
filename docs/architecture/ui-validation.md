@@ -377,10 +377,11 @@ batch (2026-12-07 UTC).
 The installed-SDK UiText fixture (`tests/sdk_consumer/ui_phase_sweep.cpp`) draws a
 six-glyph run, a capital stem, two narrow stems, flat-bottomed `E` and rounded
 `O` and `o`, ten times in one frame. Each copy moves the run's whole pen origin
-from 0 through 0.9 physical pixels in 0.1-pixel steps on one axis: to the right
-for the horizontal-origin sweep, down for the baseline-phase sweep. Glyph
-quads, advances and raster size stay fixed; only the label's logical origin
-changes, and UiText maps it with the surface scale without snapping. Each copy is
+along one axis using ten tenth-pixel positions rounded to the nearest
+sixteenth of a physical pixel. It moves right for the horizontal-origin sweep
+and down for the baseline-phase sweep. The glyph quads, advances and raster size
+stay fixed across phases. UiText maps each label's logical origin with the
+surface scale. Each copy is
 one label on one transparent element, in its own 48 x 22 physical-pixel cell of a
 96 x 112 target. Each sweep runs at 8 physical pixels at scale 1, the
 integer-scale control, and at 12 physical pixels at scale 1.5.
@@ -388,9 +389,12 @@ integer-scale control, and at 12 physical pixels at scale 1.5.
 The run comes from two sources:
 
 - **Fixture outlines**, on every backend: `IllEOo`-shaped boxes and elliptical
-  rings in em units, rasterized for the atlas with 16 x 16 supersampling at
-  26.6 pen positions. The reference samples the same analytic shapes on a 20 x 20
-  lattice per pixel.
+  rings in em units, rasterized for the atlas with 16 x 16 supersampling.
+  The fixture rounds its 26.6 pen positions to the same sixteenth-pixel grid as
+  the phases. This matches the raster coordinate precision measured on
+  Chromium's software backends, so the renderer and the two-byte coverage
+  comparison use the same physical positions. The reference samples the same
+  analytic shapes on a 20 x 20 lattice per pixel.
 - **Noto Sans `IllEOo`**, native only: shaped and rasterized through
   `LabelCache` with the shipped hinting. The reference is the same glyphs
   rasterized by the Text module at 240 pixels, 30 and 20 samples per pixel at the
@@ -426,8 +430,8 @@ inform the 8-pixel raster decision.
 
 All 16 native cases passed on Metal (`Backend::Metal`) on an Apple silicon Mac,
 with the installed Development SDK built from the gutter-geometry head
-`140b0d3c6` and the fixture from this change (2026-12-07). Each sweep had 60 glyph
-quads in one run with no culled glyphs and zero pixel mismatches.
+`140b0d3c6` and the original tenth-pixel fixture (2026-12-07). Each sweep had
+60 glyph quads in one run with no culled glyphs and zero pixel mismatches.
 
 | Run | Size | Axis | Inked pixels per cell | Ink range (composite) | Movement error (px) | Lower-contour error (px) | Drift (px) | Static offset (px) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -448,8 +452,10 @@ bitmaps are hinted at those sizes; neither is gated. The
 largest Noto Sans static offset, 0.218 px, is the hinted 8-pixel baseline sweep.
 
 The browser build runs the four fixture sweeps on WebGPU and WebGL 2 and gates
-them in Wasm; the harness records their metrics in `report.json`. Batch Vulkan,
-WebGPU and WebGL 2 results are pending.
+them in Wasm. Chromium 140.0.7339.186 passed all eight UiText cases on each
+software backend with the sixteenth-pixel fixture. The largest centroid movement
+error was 0.0057 px on both. The harness records the measurements in
+`report.json`. Batch Vulkan, WebGPU and WebGL 2 results are pending.
 
 At 8 px the horizontal composite ink range exceeds the separated range because
 neighbouring glyphs' footprints overlap and the overlay blend composites them:
