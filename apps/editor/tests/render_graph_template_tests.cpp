@@ -4141,7 +4141,7 @@ TEST_CASE("Light Transformer snippet applies from Quick Add on the canvas with P
     CHECK(afterManifest.contains("LightTransformerDecodeIrradiance") == true);
     CHECK(afterManifest.contains("\"light_transformer\": true") == true);
     CHECK(document.GetDraft(QStringLiteral("light_transformer/model.json")).isEmpty() == false);
-    CHECK(document.GetDraft(QStringLiteral("light_transformer/main_shaders/query.slang")).isEmpty() == false);
+    CHECK(document.GetDraft(QStringLiteral("light_transformer/main_shaders/query.lusl")).isEmpty() == false);
     workspace.Undo();
     CHECK(document.GetDraft(ROOT_GRAPH) == beforeRoot);
     CHECK(document.GetDraft(COMPUTE_MANIFEST) == beforeManifest);

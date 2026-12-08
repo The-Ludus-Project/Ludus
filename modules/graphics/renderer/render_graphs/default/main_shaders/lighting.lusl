@@ -1,0 +1,6 @@
+#include "graph_schemas.luslh"
+
+DeferredLightingOutput LightingMain(in DeferredVarying value)
+{
+    return ResolveDeferredLighting(value);
+}

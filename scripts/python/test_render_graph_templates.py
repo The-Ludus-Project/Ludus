@@ -2257,7 +2257,7 @@ class RasterTemplateTests(unittest.TestCase):
             module = installed / 'ludus_tools/render_graph_templates.py'
             module.parent.mkdir(parents=True)
             shutil.copytree(source, installed / 'templates/default')
-            (installed / 'templates/default/main_shaders/color.slang').unlink()
+            (installed / 'templates/default/main_shaders/color.lusl').unlink()
             destination = Path(directory) / 'Raster'
             with patch.object(render_graph_templates, '__file__', str(module)):
                 with self.assertRaises(ToolingError):

@@ -25,6 +25,18 @@
       "issue": 1737
     },
     {
+      "path": "modules/graphics/renderer/render_graphs/default",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/forward_lit",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/light_transformer",
+      "issue": 1737
+    },
+    {
       "path": "modules/graphics/renderer/render_graphs/simple_compute_ray_tracing",
       "issue": 1737
     },

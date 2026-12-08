@@ -304,10 +304,10 @@ set(default_render_graph_files
     main.lurender.json
     rasterize.lurender.json
     main.lushader.json
-    main_shaders/color.slang
-    main_shaders/lighting.slang
-    main_shaders/depth.slang
-    main_shaders/geometry.slang)
+    main_shaders/color.lusl
+    main_shaders/lighting.lusl
+    main_shaders/depth.lusl
+    main_shaders/geometry.lusl)
 if(EMSCRIPTEN)
     set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "[\"wgsl\"]")
 elseif(APPLE)
@@ -943,7 +943,7 @@ endfunction()
 function(ludus_add_default_render_graph_fixtures target)
     set(forward_source "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/forward_lit")
     set(forward_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/forward_lit")
-    foreach(file main.lurender.json rasterize.lurender.json main_shaders/geometry.slang main_shaders/color.slang)
+    foreach(file main.lurender.json rasterize.lurender.json main_shaders/geometry.lusl main_shaders/color.lusl)
         configure_file("${forward_source}/${file}" "${forward_staged}/${file}" COPYONLY)
     endforeach()
     set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "${RG2_TEST_PROFILES}")
@@ -1749,6 +1749,16 @@ if(TARGET ludus_renderer_render_tests)
         opaque_resolve_slang_oracle_directory)
     target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
         "LUDUS_RG3_OPAQUE_MATERIAL_RESOLVE_SLANG_ORACLE_DIRECTORY=\"${opaque_resolve_slang_oracle_directory}\"")
+    # Slang differential oracle of the LUSL light_transformer template (L5d wave 3).
+    set(light_transformer_slang_oracle_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/light_transformer_slang_oracle")
+    ludus_stage_render_graph_fixture(
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/light_transformer_slang_oracle"
+        "${light_transformer_slang_oracle_staged}")
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_light_transformer_slang_oracle
+        MANIFEST "${light_transformer_slang_oracle_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_light_transformer_slang_oracle_RUNTIME_PACKAGE PARENT_PATH light_transformer_slang_oracle_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        "LUDUS_RG3_LIGHT_TRANSFORMER_SLANG_ORACLE_DIRECTORY=\"${light_transformer_slang_oracle_directory}\"")
     set(scene_ray_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_ray")
     set(scene_ray_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/scene_ray")
     ludus_stage_render_graph_fixture("${scene_ray_source}" "${scene_ray_staged}")

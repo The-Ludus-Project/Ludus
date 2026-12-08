@@ -1,0 +1,11 @@
+#include "graph_schemas.luslh"
+
+SurfaceSample MaterialMain(in Varying value)
+{
+    return SampleMaterial(value);
+}
+
+float32x4 ForwardMain(in Varying value)
+{
+    return ShadeMaterial(MaterialMain(value), value);
+}

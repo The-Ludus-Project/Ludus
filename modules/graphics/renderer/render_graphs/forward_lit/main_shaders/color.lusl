@@ -1,0 +1,6 @@
+#include "graph_schemas.luslh"
+
+float32x4 PSMain(in Varying value)
+{
+    return FragmentMain(value);
+}
