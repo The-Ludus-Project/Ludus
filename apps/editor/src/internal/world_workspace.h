@@ -120,6 +120,10 @@ public:
     void UseProjectGraph(RendererWorkspace& inoutWorkspace);
     void SetProject(const QString& root, foundation::uint64 epoch);
     [[nodiscard]] bool Open(const QString& path);
+    /// Open a saved sequence in the timeline, switching to its authored World if necessary.
+    void OpenProjectSequence(const QString& path);
+    /// Start a new sequence for the current World.
+    void CreateProjectSequence();
     /// Move keyboard focus to the failed open's recovery action, if a failure is shown.
     void FocusOpenProblem();
     [[nodiscard]] bool Create(const QString& path);
@@ -290,6 +294,8 @@ public:
     void SetEntropySource(const foundation::identity::EntropySource& entropy) noexcept;
 Q_SIGNALS:
     void DocumentChanged();
+    void BrowseSequencesRequested();
+    void SequenceSaved(const QString& path);
     void BehaviorScriptRequested(const QString& asset);
     void BehaviorResultRequested(const QString& entity);
     void MaterialPropertiesRequested();
@@ -645,6 +651,7 @@ private:
     foundation::uint64 SceneGeneration_ = 0;
 
     WorldRotationTimeline* mRotationTimelineOrNull = nullptr;
+    QPushButton* mSequencerToggleOrNull = nullptr;
     QString Root_;
     QString Path_;
     WorldPropertyEditor* mPropertyEditorOrNull = nullptr;

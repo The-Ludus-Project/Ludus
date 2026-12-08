@@ -582,7 +582,7 @@ the baseline; they must reuse addressed randomness and stable object identities.
 1. Select the hinge in the World hierarchy. Position the door mesh around its
    authored pivot. For an imported assembly, parent parts such as the handle
    to the hinge before creating the sequence.
-2. Open **Sequencer** in the World toolbar and select **New**. At tick zero,
+2. Open **Sequencer** in the World toolbar and select **New Sequence**. At tick zero,
    select **Set Rotation Key** to capture the closed pose.
 3. Move the playhead to the opening time. A new clip spans two seconds on
    the flick timebase. Its slider steps through 60 frames per second.
@@ -592,8 +592,13 @@ the baseline; they must reuse addressed randomness and stable object identities.
 4. Drag the playhead or use the tick field to inspect the swing. **Go to
    key** jumps to an authored key. **Undo Key** and **Redo Key** edit the
    sequence history. **Stop Preview** restores the authored World pose.
-5. Use **Save** in Sequencer to write a separate `.luseq.json` asset. Open
-   that asset again from Sequencer with its World loaded.
+5. Use **Save** and enter a sequence name. The Editor saves the sequence
+   beside its World and lists it under **Sequences** in Project Explorer.
+
+Open a saved sequence from Project Explorer to bring up its World and
+timeline. **Browse Sequences** in the timeline takes you to the same list,
+where you can search by name. Drag the playhead to preview the clip in the
+viewport. The current timeline supports an object rotation track.
 
 This timeline edits one enabled object rotation track in the native World
 render-graph viewport. It samples the existing Sequencer quaternion track

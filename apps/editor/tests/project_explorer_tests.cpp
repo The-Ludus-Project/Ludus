@@ -230,7 +230,8 @@ TEST_CASE("Explorer rows show document names, tell shared names apart by folder 
     WriteExplorerFile(QDir(root).filePath(QStringLiteral("shaders/sky.slang")));
     WriteExplorerFile(QDir(root).filePath(QStringLiteral("shaders/water.slang")));
     WriteExplorerFile(QDir(root).filePath(QStringLiteral("scripts/door.luau")));
-    WriteExplorerFile(QDir(root).filePath(QStringLiteral("scripts/intro.luseq.json")));
+    const QString introPath = QDir(root).filePath(QStringLiteral("authoring/intro.luseq.json"));
+    WriteExplorerFile(introPath);
     ProjectExplorer explorer;
     explorer.SetProject(root, QStringLiteral("Test"));
     QTreeWidget* tree = explorer.findChild<QTreeWidget*>(QStringLiteral("projectExplorerTree"));
@@ -298,7 +299,12 @@ TEST_CASE("Explorer rows show document names, tell shared names apart by folder 
     CHECK(water->data(0, DOCUMENT_QUALIFIER_ROLE).toString().isEmpty() == true);
     CHECK(water->toolTip(0) == QDir::toNativeSeparators(QStringLiteral("shaders/water.slang")));
     CHECK(FindExplorerItem(scripts, QStringLiteral("door")) != nullptr);
-    CHECK(FindExplorerItem(scripts, QStringLiteral("intro")) != nullptr);
+    CHECK(FindExplorerItem(scripts, QStringLiteral("intro")) == nullptr);
+    QTreeWidgetItem* sequencesOrNull = FindExplorerItem(tree->topLevelItem(0), QStringLiteral("Sequences"));
+    REQUIRE(sequencesOrNull != nullptr);
+    REQUIRE(sequencesOrNull->childCount() == 1);
+    CHECK(sequencesOrNull->child(0)->text(0) == QStringLiteral("intro"));
+    CHECK(explorer.GetFiles(ProjectItemKind::Sequence) == QStringList{introPath});
 
     // Every row, groups and the project included, is a name that elides at its end ("main · Hybrid…") rather than
     // a path that elides in its middle, and has its whole text in a tooltip.
@@ -330,6 +336,15 @@ TEST_CASE("Explorer rows show document names, tell shared names apart by folder 
                                   QDir(root).filePath(QStringLiteral("assets/cornell-box.world.json"))) == true);
     REQUIRE(opens.size() == 1);
     CHECK(opens.first().at(1).toString() == QDir(root).filePath(QStringLiteral("assets/cornell-box.world.json")));
+    filter->setText(QStringLiteral("cornell"));
+    CHECK(sequencesOrNull->child(0)->isHidden() == true);
+    explorer.RevealCategory(ProjectItemKind::Sequence);
+    CHECK(sequencesOrNull->isExpanded() == true);
+    CHECK(sequencesOrNull->child(0)->isHidden() == false);
+    REQUIRE(explorer.ActivateItem(ProjectItemKind::Sequence, introPath) == true);
+    REQUIRE(opens.size() == 2);
+    CHECK(opens.last().at(0).value<ProjectItemKind>() == ProjectItemKind::Sequence);
+    CHECK(opens.last().at(1).toString() == introPath);
 }
 
 TEST_CASE("Explorer Add and Refresh are named icon buttons beside the search field", "[editor][project-explorer]")

@@ -16,6 +16,8 @@
 #include <ludus/gameplay/camera/camera.hpp>
 
 #include <QAction>
+#include <QDir>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QKeyEvent>
@@ -172,13 +174,18 @@ void WorldWorkspace::initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout
         return;
     }
     mRotationTimelineOrNull = new WorldRotationTimeline(this);
-    QPushButton* toggle = new QPushButton(tr("Sequencer"), this);
-    toggle->setCheckable(true);
-    toggle->setObjectName(QStringLiteral("worldSequencerToggle"));
-    inoutFiles.addWidget(toggle);
+    mSequencerToggleOrNull = new QPushButton(tr("Sequencer"), this);
+    mSequencerToggleOrNull->setCheckable(true);
+    mSequencerToggleOrNull->setObjectName(QStringLiteral("worldSequencerToggle"));
+    inoutFiles.addWidget(mSequencerToggleOrNull);
     inoutHeader.addWidget(mRotationTimelineOrNull);
     mRotationTimelineOrNull->hide();
-    connect(toggle, &QPushButton::toggled, this, [this](bool isOpen) {
+    connect(mRotationTimelineOrNull,
+            &WorldRotationTimeline::BrowseSequencesRequested,
+            this,
+            &WorldWorkspace::BrowseSequencesRequested);
+    connect(mRotationTimelineOrNull, &WorldRotationTimeline::SequenceSaved, this, &WorldWorkspace::SequenceSaved);
+    connect(mSequencerToggleOrNull, &QPushButton::toggled, this, [this](bool isOpen) {
         mRotationTimelineOrNull->setVisible(isOpen);
         if (isOpen == false)
         {
@@ -186,6 +193,54 @@ void WorldWorkspace::initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout
         }
     });
 }
+void WorldWorkspace::OpenProjectSequence(const QString& path)
+{
+    if (mRotationTimelineOrNull == nullptr)
+    {
+        Q_EMIT StatusMessage(tr("Open this project in the native Editor to preview sequences."), true);
+        return;
+    }
+    EditorSequenceSource source;
+    QString error;
+    if (WorldRotationTimeline::ReadProjectSequence(Root_, path, source, error) == false)
+    {
+        Q_EMIT StatusMessage(tr("%1 — %2").arg(QFileInfo(path).completeBaseName(), error), true);
+        return;
+    }
+    if (mRotationTimelineOrNull->IsForCurrentWorld(source) == false)
+    {
+        const std::string_view locator = source.Document.WorldPath.View();
+        if (locator.empty() == false)
+        {
+            const QString relativeWorld = QString::fromUtf8(locator.data(), static_cast<qsizetype>(locator.size()));
+            const QString worldPath = QDir(Root_).filePath(relativeWorld);
+            if (worldPath != Path_ && Open(worldPath) == false)
+            {
+                return;
+            }
+        }
+        else if (Document_.Loaded() == false)
+        {
+            Q_EMIT StatusMessage(tr("Open the World this sequence was authored against, then open the sequence."),
+                                 true);
+            return;
+        }
+    }
+    mSequencerToggleOrNull->setChecked(true);
+    static_cast<void>(mRotationTimelineOrNull->OpenSequence(path, source));
+}
+
+void WorldWorkspace::CreateProjectSequence()
+{
+    if (mRotationTimelineOrNull == nullptr || Document_.Loaded() == false)
+    {
+        Q_EMIT StatusMessage(tr("Open a World in the native Editor before creating a sequence."), true);
+        return;
+    }
+    mSequencerToggleOrNull->setChecked(true);
+    mRotationTimelineOrNull->CreateSequence();
+}
+
 void WorldWorkspace::refreshRotationTimeline(bool canEdit)
 {
     if (mRotationTimelineOrNull == nullptr)

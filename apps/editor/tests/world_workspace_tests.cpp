@@ -2913,6 +2913,37 @@ TEST_CASE("Rotation and axis scale drags show the angle in degrees and the facto
     CHECK(degrees != 0);
     interaction.Cancel();
 }
+TEST_CASE("A project sequence opens its World and enters preview", "[editor][world][world-rotation-timeline]")
+{
+    if (PreviewViewport::CanPresent() == false ||
+        PreviewViewport::GetPresentation() == ViewportPresentation::BrowserCanvas)
+    {
+        SKIP("This Editor configuration has no native Sequencer viewport.");
+    }
+
+    QTemporaryDir directory;
+    const QString worldPath = Fixture(directory);
+    const QString sequencePath = QFileInfo(worldPath).dir().filePath(QStringLiteral("Door swing.luseq.json"));
+
+    WorldWorkspace author;
+    author.SetProject(directory.path(), 1);
+    REQUIRE(author.Open(worldPath) == true);
+    author.CreateProjectSequence();
+    WorldRotationTimeline* authorTimelineOrNull = author.findChild<WorldRotationTimeline*>();
+    REQUIRE(authorTimelineOrNull != nullptr);
+    REQUIRE(authorTimelineOrNull->SaveSequence(sequencePath) == true);
+
+    WorldWorkspace reopened;
+    reopened.SetProject(directory.path(), 1);
+    CHECK(reopened.Path().isEmpty() == true);
+    reopened.OpenProjectSequence(sequencePath);
+    REQUIRE(reopened.Path() == worldPath);
+    WorldRotationTimeline* reopenedTimelineOrNull = reopened.findChild<WorldRotationTimeline*>();
+    REQUIRE(reopenedTimelineOrNull != nullptr);
+    CHECK(reopenedTimelineOrNull->isHidden() == false);
+    CHECK(reopenedTimelineOrNull->IsPreviewing() == true);
+}
+
 TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly without editing the World",
           "[editor][world][world-rotation-timeline]")
 {
@@ -3013,10 +3044,16 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == halfOpen.Objects[1].Transform);
 
     const QString path = directory.filePath(QStringLiteral("door.luseq.json"));
+    QSignalSpy saves(&timeline, &WorldRotationTimeline::SequenceSaved);
     REQUIRE(timeline.SaveSequence(path) == true);
+    REQUIRE(saves.size() == 1);
+    EditorSequenceSource saved;
+    REQUIRE(WorldRotationTimeline::ReadProjectSequence(directory.path(), path, saved, error) == true);
+    CHECK(timeline.IsForCurrentWorld(saved) == true);
+    CHECK(saved.Document.WorldPath.View() == "room.world.json");
     timeline.StopPreview();
     CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == doorLeaf.Transform);
-    REQUIRE(timeline.OpenSequence(path) == true);
+    REQUIRE(timeline.OpenSequence(path, saved) == true);
     scrubberOrNull->setValue(30);
     CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == halfOpen.Objects[1].Transform);
     CHECK(document.Draft() == authored);

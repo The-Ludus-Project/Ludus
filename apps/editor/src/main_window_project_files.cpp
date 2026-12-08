@@ -81,6 +81,12 @@ void MainWindow::changeProjectItem(ProjectItemAction action, ProjectItemKind kin
         // Graph creation is asynchronous; DocumentChanged refreshes the tree on publication.
         return;
     }
+    if (action == ProjectItemAction::Create && kind == ProjectItemKind::Sequence)
+    {
+        static_cast<void>(mDocuments->OpenDocument(World_));
+        World_->CreateProjectSequence();
+        return;
+    }
     if (action == ProjectItemAction::AddExisting)
     {
         QString filter;
@@ -96,7 +102,10 @@ void MainWindow::changeProjectItem(ProjectItemAction action, ProjectItemKind kin
                 filter = QStringLiteral("Shaders (*.slang *.lushader.json)");
                 break;
             case ProjectItemKind::Scripts:
-                filter = QStringLiteral("Scripts (*.luau *.lua *.luseq.json)");
+                filter = QStringLiteral("Scripts (*.luau *.lua)");
+                break;
+            case ProjectItemKind::Sequence:
+                filter = QStringLiteral("Sequences (*.luseq.json)");
                 break;
             default:
                 return;

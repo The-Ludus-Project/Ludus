@@ -186,6 +186,16 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         openCodeFile(path, false);
     });
     connect(mProjectExplorer, &ProjectExplorer::RemoveRequested, this, &MainWindow::removeProjectItems);
+    connect(World_, &WorldWorkspace::BrowseSequencesRequested, this, [this]() {
+        showToolWindow(mProjectExplorerDock);
+        mProjectExplorer->RevealCategory(ProjectItemKind::Sequence);
+    });
+    connect(World_, &WorldWorkspace::SequenceSaved, this, [this](const QString& path) {
+        if (mProjectExplorer->GetFiles(ProjectItemKind::Sequence).contains(path) == false)
+        {
+            mProjectExplorer->Refresh();
+        }
+    });
     connect(Renderer_, &RendererWorkspace::DocumentChanged, this, [this]() {
         const RenderGraphDocument& graph = Renderer_->GetDocument();
         const QString path = QDir(graph.GetPackageRoot()).filePath(graph.GetRootGraph());
