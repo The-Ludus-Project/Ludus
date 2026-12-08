@@ -1,12 +1,13 @@
 # Ludus scene source format (`.luscene.json`)
 
-Status: version 1, November 3, 2026. Reader `Ludus::SceneSource`
+Status: version 1, November 3, 2026; [point lights](#light) added December 7, 2026.
+Reader `Ludus::SceneSource`
 (`modules/content/scene_source`), importer profile `ludus-scene-v1` in
 `Ludus::SceneCook`.
 
 A Ludus scene source is a scene description that Ludus owns and that people can
 read and edit by hand. It holds world-space convex polygons, parametric
-[aperture screens](#aperture), materials with emission and an optional camera. The engine's test scenes are written in it, so
+[aperture screens](#aperture), materials with emission, [point lights](#light) and an optional camera. The engine's test scenes are written in it, so
 the scenes the GPU tests render are files you can import into any project's World.
 
 It is a source format, like pbrt-v4, glTF and OBJ: World **Import scene…** cooks it
@@ -54,10 +55,10 @@ MIT license), which the import records like any other source license.
 | `many_lights/many-emitter-room.luscene.json` | The Cornell room with its ceiling light replaced by a 4 × 4 grid of small emitters, each its own material, whose radiance spans a factor of 64. | The many-emitter room of the [RIS projected-solid-angle template](../development/render-graph-authoring.md#resample-many-area-lights-with-projected-solid-angle-sampling) and the polygonal-light-sampling template's triangle-budget check |
 | `many_lights/emitter-field-diffuse.luscene.json` | The Cornell room with a 40 × 40 field of small emitters (3200 emissive triangles) in four radiance levels and three tints; one object per level and tint; rough dielectric walls. | The diffuse variant of the hidden `[.ris-projected-solid-angle-benchmark]` |
 | `many_lights/emitter-field-specular.luscene.json` | The same field over glossy metal (roughness 0.2), which mirrors the emitters. | The specular variant of `[.ris-projected-solid-angle-benchmark]` |
-| `diffraction/single-slit.luscene.json` | A single slit for edge diffraction, such as the Uniform Theory of Diffraction (UTD): a 3 cm one-sided square light 0.5 m in front of an opaque black screen, an [aperture](#aperture) whose vertical slit is 80 cm long with a 5 cm opening, and a white Lambertian wall 1 m behind the screen. The slit's long edges are knife edges; in a default World its opening is an editable entity field. The camera stands between the screen and the wall. At a design wavelength of 5 mm and the 5 cm opening, the Fresnel number is 1.5 and the light's transverse coherence width at the slit is 1.7 slit widths; scale every length with the wavelength. | The import and aperture-deferral checks of `ludus_scene_import_tests` and the `[aperture]` import test of `ludus_editor_tests`; no renderer test yet |
-| `diffraction/knife-edge.luscene.json` | A thin half-plane with one central straight edge. The receiver crosses the geometric shadow boundary at x = 0. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
-| `diffraction/right-angle-wedge.luscene.json` | Two perpendicular faces with a shared vertical edge. The receiver crosses the geometric shadow boundary at x = 1 m. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
-| `diffraction/double-slit.luscene.json` | A thin screen with two fixed vertical openings, each 4 cm wide and 1 m tall, with their centres 20 cm apart. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
+| `diffraction/single-slit.luscene.json` | A single slit for edge diffraction, such as the Uniform Theory of Diffraction (UTD): a [point light](#light) 0.5 m in front of an opaque black screen, an [aperture](#aperture) whose vertical slit is 80 cm long with a 5 cm opening, and a white Lambertian wall 1 m behind the screen. The slit's long edges are knife edges; in a default World its opening is an editable entity field. The camera stands between the screen and the wall. At a design wavelength of 5 mm and the 5 cm opening, the Fresnel number is 1.5; scale every length with the wavelength. | The import and aperture-deferral checks of `ludus_scene_import_tests` and the `[aperture]` import test of `ludus_editor_tests`; no renderer test yet |
+| `diffraction/knife-edge.luscene.json` | A thin half-plane with one central straight edge, under a point light. The receiver crosses the geometric shadow boundary at x = 0. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
+| `diffraction/right-angle-wedge.luscene.json` | Two perpendicular faces with a shared vertical edge, under a point light. The receiver crosses the geometric shadow boundary at x = 1 m. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
+| `diffraction/double-slit.luscene.json` | A thin screen with two fixed vertical openings, each 4 cm wide and 1 m tall, with their centres 20 cm apart, under a point light. | Scene cook and the [diffraction reference setup](#diffraction-reference-scenes) |
 | `materials/closure-program-block.luscene.json` | A weathered gold block on a grey floor under a square one-sided ceiling light. The block's [closure program](#closure-program) mixes a rust diffuse lobe, a gold conductor and a cosine-power sheen whose weights read the metallic and base colour inputs. | The closure-program cook check of `ludus_scene_import_tests` and the `[program]` World import test of `ludus_editor_tests` |
 | `materials/skin-diffusion-bench.luscene.json` | A head-sized bench for [skin](#skin): a skin block beside a glossy white non-skin block at the same depth, a dark bar floating in front that casts a sharp shadow band across both faces, and a small one-sided light in front of them. The bar's silhouette is a depth edge over the skin and the white block a material edge at equal depth. Its scattering distances are exaggerated so the spread covers several pixels of the test image. | The skin cook and decode check of `ludus_scene_import_tests` |
 | `materials/grain-mix-board.luscene.json` | A board leaning back on a grey floor under a square one-sided ceiling light. Its [closure program](#closure-program) reads a scalar grain mask from the base colour input: a white diffuse lobe takes the complement and a glossy gold conductor takes the mask. The authored base colour is an interior mask; a base texture supplies the grain. | The `[scene-source]` check of `ludus_render_graph_ray_tests`, which requires the file to compile to the [texture-weighted mixing](renderer-systems.md#texture-weighted-mixing-of-distinct-lobes) tests' program record, and the grain-mix cook check of `ludus_scene_import_tests` |
@@ -81,8 +82,8 @@ of the scene. The skin bench's camera stands at (0, 0.02, 0.45) and looks at
 
 Some test rooms need what version 1 cannot describe, so they stay in the test code:
 
-- the grating room of the Steinberg PLT tests, lit only by a point or directional
-  light;
+- the grating room of the Steinberg PLT tests, whose cases also light it with a
+  directional light, which the format does not describe;
 - the glossy Cornell room under a grey sky (an environment light), and the Cornell
   light with a 4 × 4 emission map (a texture);
 - the line-visibility scenes, whose line light is the test kernel's segment and whose
@@ -184,32 +185,40 @@ value.
 
 Import these files into World to see the setup from behind the screen, or cook them with
 `ludus-cook import`. The three fixtures use original Ludus meshes. Each has a single
-5 mm square emitter at z = 0.5 m facing −z, a diffracting edge or screen at z = 0, and a
-Lambertian receiver at z = −1 m. Use a design wavelength of 5 mm. The scene sources store
-the geometry and preview materials. Set the wavelength and physical boundary conditions
-in the reference calculation.
+[point light](#light) at z = 0.5 m, a diffracting edge or screen at z = 0, and a
+Lambertian receiver at z = −1 m, like the single slit. Use a design wavelength of 5 mm.
+The scene sources store the geometry and preview materials. Set the wavelength and
+physical boundary conditions in the reference calculation.
+
+The light is a point so that it is spatially coherent and the fringes keep their full
+contrast. The wave-tracing template treats an area light as an incoherent source: it
+squares each light sample's field before adding the samples (see
+[fields, phases and wavelengths](../development/render-graph-authoring.md#fields-phases-and-wavelengths)),
+so the fringes from different points on the light shift against each other. They blur
+once the light's image on the receiver, its width times the screen-to-receiver distance
+divided by the light-to-screen distance, approaches the fringe spacing. The 3 cm square
+light the single slit had before cast a 6 cm image against fringes about 10 cm apart.
 
 - **Knife edge.** Sweep the receiver along x at y = 0 through x = 0. The screen covers
   the negative-x side. [Sommerfeld's half-plane solution](https://pmc.ncbi.nlm.nih.gov/articles/PMC4844525/)
   gives an independent reference for the ideal conducting half-plane with plane-wave
-  illumination. Use matched illumination when comparing the fixture's finite source.
+  illumination. The fixture's point light sends a spherical wave; match it in the
+  comparison.
 - **Right-angle wedge.** The faces border the x ≤ 0, z ≤ 0 quadrant, leaving a 270°
-  exterior (UTD wedge index 3/2). The source centre is at (−0.5, 0, 0.5) m. The wall
+  exterior (UTD wedge index 3/2). The point light is at (−0.5, 0, 0.5) m. The wall
   sweep at y = 0 crosses the direct shadow boundary at x = 1 m. To test both the direct
   and reflected shadow boundaries, sweep virtual receivers on an arc centred on the
   edge in the xz plane. With angles measured from +z toward +x, the reflected and
-  direct boundaries are at 45° and 135° respectively for the source centre.
+  direct boundaries are at 45° and 135° respectively.
   The smooth metal material is a preview proxy. Use the conducting boundary conditions
   and polarization of the chosen analytic comparison.
   [Kouyoumjian and Pathak's conducting wedge](https://ntrs.nasa.gov/citations/19750029381)
   and [ITU-R P.526-16 §6](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.526-16-202511-I%21%21PDF-E.pdf#page=42)
   describe the perfect and finite conductor cases, respectively.
 - **Double slit.** Sweep the wall along x at y = 0 through the central fringe.
-  Under the centred point-source approximation, the paraxial fringe spacing near
-  the centre is λ times the screen-to-wall distance divided by the slit-centre
-  separation, or about 25 mm. For a quantitative reference, sum the fields from the
-  two openings before computing intensity, then integrate intensity over the
-  area source for spatially incoherent emission. The geometry is a symmetric
+  The paraxial fringe spacing near the centre is λ times the screen-to-wall distance
+  divided by the slit-centre separation, or about 25 mm. For a quantitative reference,
+  sum the fields from the two openings before computing intensity. The geometry is a symmetric
   slit-only case inspired by
   [Steinberg and Pharr, *Wave Tracing*, Figure 3](https://doi.org/10.1111/cgf.70322),
   which compares UTD and Fraunhofer predictions and also studies a setup with reflectors.
@@ -277,6 +286,7 @@ against the Kirchhoff area integral of the connection's Gaussian beam.
 | `camera` | no | Becomes the imported World's start view. Without it the import frames the scene's bounds. |
 | `materials` | yes | 1–256 materials. |
 | `objects` | yes | 1–4096 objects. |
+| `lights` | no | 0–128 [point lights](#light). |
 
 ### Camera
 
@@ -648,6 +658,25 @@ count towards the position and corner limits, must stay within ±1,000,000 m, an
 exactly the corners you would write by hand: the single slit cooks to the same
 triangles as when its screen was written as polygons.
 
+### Light
+
+A light is an analytic point light. All of its light leaves one point, so it is
+spatially coherent; use it where diffraction fringes must keep their contrast. For an
+area light, give a polygon object a material with `emission`.
+
+```json
+"lights": [
+  {"name": "Point light", "type": "point", "position": [0, 0, 0.5], "intensity": [9, 9, 9]}
+]
+```
+
+| Member | Meaning |
+| --- | --- |
+| `name` | Unique, nonempty name among the lights. The cooked scene keeps no light names. |
+| `type` | `"point"`: isotropic emission from `position`. |
+| `position` | World-space position in metres, each coordinate within ±1,000,000. |
+| `intensity` | Linear Rec. 709 intensity in W/sr per channel, in [0, 1,000,000], on the scale of `emission.radiance`: a small polygon of radiance L and area A has intensity L × A along its normal. The single slit's 9 W/sr matches the 3 cm square of radiance 10,000 it replaced. |
+
 ## Conventions
 
 - Space is the engine's world space: right-handed, +y up, metres. There are no
@@ -678,6 +707,7 @@ added in a later version cannot be silently ignored by an older reader.
 | Names and description | 1024 bytes |
 | Materials | 256 |
 | Objects | 4096 |
+| Lights | 128 |
 | Corners per polygon | 64 |
 | Positions in the document | 2²⁰ |
 | Polygon corners in the document | 2²² |
@@ -693,6 +723,9 @@ whose emission and capacity limits the cook enforces.
   Positions narrow to float32.
 - An untextured base colour is kept exactly, as the linear reflectance factor over
   a white swatch, not as an 8-bit sRGB swatch.
+- Each light becomes an analytic point light of the cooked scene with its exact
+  intensity and the range the cook derives from the scene extent. The World lists it
+  as an imported light.
 - Emitting materials become required area lights with their exact radiance. Like
   pbrt area lights, their surfaces reflect as white rough `metallic_roughness` in
   LUSCN; the report records `MATERIAL_APPROXIMATED` when the authored surface

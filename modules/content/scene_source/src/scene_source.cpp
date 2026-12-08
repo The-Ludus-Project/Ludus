@@ -62,6 +62,8 @@ constexpr std::string_view SKIN_MODEL = "skin";
 constexpr std::string_view COATED_CONDUCTOR_MODEL = "coated_conductor";
 /// The one supported medium type: constant absorption without scattering or emission.
 constexpr std::string_view HOMOGENEOUS_MEDIUM_TYPE = "homogeneous";
+/// The one supported light type: an isotropic point emitter.
+constexpr std::string_view POINT_LIGHT_TYPE = "point";
 
 /// @brief Bounded JSON path of the member being read, for diagnostics.
 class JsonPath final
@@ -1765,6 +1767,51 @@ ReadAperture(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
     return status;
 }
 
+/// Read one `lights` entry: a named point light with its position and intensity.
+[[nodiscard]] SceneSourceStatus
+ReadLight(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceLight& outLight) noexcept
+{
+    SceneSourceStatus status = CheckMembers(value, {"name", "type", "position", "intensity"}, {}, path, inoutFailure);
+    if (status == SceneSourceStatus::Success)
+    {
+        status = ReadText(value.Get("name"), false, JsonPath(path, "name"), inoutFailure, outLight.Name);
+    }
+    if (status != SceneSourceStatus::Success)
+    {
+        return status;
+    }
+    std::string_view type;
+    if (value.Get("type").String(type) == false)
+    {
+        return inoutFailure.Fail(SceneSourceStatus::Malformed, "must be a string", JsonPath(path, "type"));
+    }
+    if (type != POINT_LIGHT_TYPE)
+    {
+        return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
+                                 "must be \"point\"; for an area light, give a polygon object an emitting material",
+                                 JsonPath(path, "type"));
+    }
+    outLight.Kind = SourceLightKind::Point;
+    const float64 limit = MAX_SCENE_SOURCE_COORDINATE_METRES;
+    status = ReadVector(value.Get("position"),
+                        -limit,
+                        limit,
+                        JsonPath(path, "position"),
+                        inoutFailure,
+                        outLight.PositionWorld);
+    if (status == SceneSourceStatus::Success)
+    {
+        status = ReadVector(value.Get("intensity"),
+                            0.0,
+                            static_cast<float64>(scene_format::MAX_LIGHT_INTENSITY),
+                            JsonPath(path, "intensity"),
+                            inoutFailure,
+                            outLight.IntensityRgb,
+                            "must be in [0, 1000000] per channel; lower the intensity and raise the camera exposure");
+    }
+    return status;
+}
+
 /// Reject a name that an earlier entry of the same table already uses.
 template <typename Entry>
 [[nodiscard]] bool IsNameRepeated(const Array<Entry>& entries, usize count, std::string_view name) noexcept
@@ -1784,7 +1831,7 @@ template <typename Entry>
     const JsonPath rootPath;
     SceneSourceStatus status = CheckMembers(root,
                                             {"format", "version", "name", "materials", "objects"},
-                                            {"description", "camera"},
+                                            {"description", "camera", "lights"},
                                             rootPath,
                                             inoutFailure);
     if (status != SceneSourceStatus::Success)
@@ -1891,6 +1938,38 @@ template <typename Entry>
         if (IsNameRepeated(outScene.Objects, i, outScene.Objects[i].Name.GetView()) == true)
         {
             return inoutFailure.Fail(SceneSourceStatus::InvalidValue, "repeats an object name", JsonPath(path, "name"));
+        }
+    }
+
+    const JsonPath lightsPath(rootPath, "lights");
+    const JsonValue lights = root.Get("lights");
+    if (lights.Valid() == false)
+    {
+        return SceneSourceStatus::Success;
+    }
+    if (lights.Array() == false)
+    {
+        return inoutFailure.Fail(SceneSourceStatus::Malformed, "must be an array", lightsPath);
+    }
+    if (lights.Count() > MAX_SCENE_SOURCE_LIGHTS)
+    {
+        return inoutFailure.Fail(SceneSourceStatus::Limit, "has more than 128 lights", lightsPath);
+    }
+    if (outScene.Lights.TryResize(lights.Count()) == false)
+    {
+        return inoutFailure.Fail(SceneSourceStatus::OutOfMemory, "cannot allocate the lights", lightsPath);
+    }
+    for (usize i = 0; i < lights.Count(); ++i)
+    {
+        const JsonPath path(lightsPath, i);
+        status = ReadLight(lights.At(i), path, inoutFailure, outScene.Lights[i]);
+        if (status != SceneSourceStatus::Success)
+        {
+            return status;
+        }
+        if (IsNameRepeated(outScene.Lights, i, outScene.Lights[i].Name.GetView()) == true)
+        {
+            return inoutFailure.Fail(SceneSourceStatus::InvalidValue, "repeats a light name", JsonPath(path, "name"));
         }
     }
     return SceneSourceStatus::Success;

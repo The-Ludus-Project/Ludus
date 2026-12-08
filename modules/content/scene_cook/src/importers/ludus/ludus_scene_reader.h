@@ -2,7 +2,7 @@
 
 // Ludus scene source (.luscene.json) reader into SceneIR (ludus-scene-v1). The
 // document is parsed and validated by Ludus::SceneSource; this front-end only maps
-// its convex polygons, materials, emitters and camera onto the IR. The format is
+// its convex polygons, materials, emitters, point lights and camera onto the IR. The format is
 // documented in docs/architecture/scene-source-format.md.
 
 #include "../import_diagnostics.h"

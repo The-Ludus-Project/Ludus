@@ -100,14 +100,15 @@ QJsonObject GetAperture(const WorldDocument& world, const QString& key)
     return world.Entity(key).value(QStringLiteral("components")).toObject().value(GetApertureComponentId()).toObject();
 }
 
-LevelWorkspace& ImportSingleSlitWorld(WorldWorkspace& inoutWorkspace, const QString& root)
+/// Import `bytes`, by default the engine's single slit, into a new World of the project at `root`.
+LevelWorkspace&
+ImportSingleSlitWorld(WorldWorkspace& inoutWorkspace, const QString& root, const QByteArray& bytes = ReadSingleSlit())
 {
     const QString sourceDirectory = QDir(root).filePath(QStringLiteral("source"));
     REQUIRE(QDir().mkpath(sourceDirectory) == true);
     const QString source = QDir(sourceDirectory).filePath(QStringLiteral("single-slit.luscene.json"));
     QFile file(source);
     REQUIRE(file.open(QIODevice::WriteOnly) == true);
-    const QByteArray bytes = ReadSingleSlit();
     REQUIRE(file.write(bytes) == bytes.size());
     file.close();
 
@@ -293,7 +294,15 @@ TEST_CASE("Importing the single slit makes its opening editable in the World", "
     WorldWorkspace workspace(tooling, nullptr);
     LevelWorkspace& level = ImportSingleSlitWorld(workspace, root);
 
-    // The wall and light are cooked; the screen is an aperture entity, not cooked geometry.
+    // The point light reaches the World as an imported analytic light, so diffraction fringes keep their contrast.
+    const graphics::renderer::LightSelection& lights = level.PreviewScene().AuthoredLights;
+    REQUIRE(lights.Count == 1);
+    CHECK(lights.Lights[0].Kind == graphics::renderer::LightKind::Point);
+    CHECK(lights.Lights[0].Position == math::Vector3{0, 0, 0.5F});
+    CHECK(lights.Lights[0].Intensity == 9);
+    CHECK(lights.Lights[0].Color == math::Vector3{1, 1, 1});
+
+    // The wall and point light are cooked; the screen is an aperture entity, not cooked geometry.
     QString key;
     for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
     {
@@ -379,7 +388,25 @@ TEST_CASE("World power measures the imported single slit with both reference tra
     ToolingPaths tooling;
     tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
     WorldWorkspace workspace(tooling, nullptr);
-    LevelWorkspace& imported = ImportSingleSlitWorld(workspace, root);
+    // World power takes its emission from meshes, so this slit keeps a 3 cm one-sided square light where the engine's
+    // single slit has a point light.
+    const QByteArray areaLitSlit = R"({"format": "ludus.scene", "version": 1, "name": "Area-lit single slit",
+        "materials": [
+          {"name": "White wall", "model": "diffuse", "base_color": [0.8, 0.8, 0.8]},
+          {"name": "Black screen", "model": "diffuse", "base_color": [0, 0, 0]},
+          {"name": "Light", "model": "diffuse", "base_color": [0, 0, 0],
+           "emission": {"radiance": [10000, 10000, 10000], "two_sided": false}}],
+        "objects": [
+          {"name": "Wall", "material": "White wall",
+           "positions": [[-1.5, -1.5, -1], [1.5, -1.5, -1], [1.5, 1.5, -1], [-1.5, 1.5, -1]],
+           "polygons": [[0, 1, 2, 3]]},
+          {"name": "Slit screen", "material": "Black screen",
+           "aperture": {"center": [0, 0, 0], "normal": [0, 0, 1], "up": [0, 1, 0], "screen_width": 3,
+                        "screen_height": 3, "slit_length": 0.8, "opening": 0.05}},
+          {"name": "Light", "material": "Light",
+           "positions": [[-0.015, -0.015, 0.5], [-0.015, 0.015, 0.5], [0.015, 0.015, 0.5], [0.015, -0.015, 0.5]],
+           "polygons": [[0, 1, 2, 3]]}]})";
+    LevelWorkspace& imported = ImportSingleSlitWorld(workspace, root, areaLitSlit);
     WorldDocument world = workspace.Document();
     QString emitterMaterial;
     const RenderScene& importedScene = imported.PreviewScene();

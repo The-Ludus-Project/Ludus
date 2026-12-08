@@ -143,9 +143,9 @@ TEST_CASE("Ludus scene import cooks the engine's single-slit diffraction scene",
     REQUIRE(ImportSceneBestEffort(entry, {}, result, error) == true);
     CHECK(result.Format == SceneSourceFormat::LudusScene);
     CHECK(result.Summary.Errors == 0);
-    CHECK(result.Summary.SourceAreaLights == 1);
-    // The light's black surface becomes LUSCN's white rough emitter surface.
-    CHECK(ReportHasCode(result, codes::MATERIAL_APPROXIMATED) == true);
+    // One point light and no area light: a finite source's incoherent points would blur the fringes.
+    CHECK(result.Summary.SourceAreaLights == 0);
+    CHECK(ReportHasCode(result, codes::MATERIAL_APPROXIMATED) == false);
 
     ludus::resources::SceneDefinition decoded;
     REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), decoded) ==
@@ -154,30 +154,22 @@ TEST_CASE("Ludus scene import cooks the engine's single-slit diffraction scene",
     CHECK(decoded.Eye == math::Vector3{0, 0, -0.1F});
     CHECK(decoded.Target == math::Vector3{0, 0, -1});
 
-    usize emitters = 0;
+    REQUIRE(decoded.Lights.GetSize() == 1);
+    const ludus::resources::SceneLight& light = decoded.Lights[0];
+    CHECK(light.Kind == ludus::resources::SceneLightKind::Point);
+    CHECK(light.IsEnabled == true);
+    CHECK(light.PositionWorld == math::Vector3{0, 0, 0.5F});
+    // The 3 cm square of radiance 10,000 it replaces had the same intensity along its normal.
+    CHECK(light.IntensityRgb == math::Vector3{9, 9, 9});
+
     usize triangles = 0;
     for (const ludus::resources::SceneObject& object : decoded.Objects)
     {
-        const ludus::resources::SceneMesh& mesh = decoded.Meshes[object.Mesh];
-        triangles += mesh.Indices.GetSize() / 3;
-        const ludus::resources::SceneMaterial& material = decoded.Materials[object.Material];
-        if (material.Emission.X == 0.0F)
-        {
-            continue;
-        }
-        ++emitters;
-        // The cooked format's largest radiance, so the small coherent-enough light still lights the wall.
-        CHECK(material.Emission == math::Vector3{10000, 10000, 10000});
-        CHECK(material.IsEmissionTwoSided == false);
-        // The one-sided light faces the screen and the wall behind it, towards -z.
-        for (const math::Vector3& normal : mesh.Normals)
-        {
-            CHECK(normal == math::Vector3{0, 0, -1});
-        }
+        triangles += decoded.Meshes[object.Mesh].Indices.GetSize() / 3;
+        CHECK(decoded.Materials[object.Material].Emission == math::Vector3{});
     }
-    CHECK(emitters == 1);
-    // Wall and light quads plus the four screen quads around the slit.
-    CHECK(triangles == 12);
+    // The wall quad plus the four screen quads around the slit.
+    CHECK(triangles == 10);
 }
 
 TEST_CASE("Ludus scene import cooks the edge diffraction reference scenes", "[scene_cook][ludus-scene][diffraction]")
@@ -185,12 +177,20 @@ TEST_CASE("Ludus scene import cooks the edge diffraction reference scenes", "[sc
     // See the scene source guide for the Sommerfeld, conducting wedge and double-slit references.
     constexpr usize SCENE_COUNT = 3;
     constexpr usize QUAD_TRIANGLES = 2;
-    constexpr ludus::foundation::StaticArray<ExpectedScene, SCENE_COUNT> SCENES{{
-        { .File = "diffraction/knife-edge.luscene.json", .Triangles = 6 },
-        { .File = "diffraction/right-angle-wedge.luscene.json", .Triangles = 8 },
-        { .File = "diffraction/double-slit.luscene.json", .Triangles = 30 },
+    /// Intensity of each fixture's point light: a 5 mm square of radiance 10,000 seen along its normal.
+    constexpr float32 SOURCE_INTENSITY = 0.25F;
+    struct ExpectedDiffractionScene final
+    {
+        std::string_view File;
+        usize Triangles = 0;
+        float32 SourceX = 0;
+    };
+    constexpr ludus::foundation::StaticArray<ExpectedDiffractionScene, SCENE_COUNT> SCENES{{
+        { .File = "diffraction/knife-edge.luscene.json", .Triangles = 4, .SourceX = 0 },
+        { .File = "diffraction/right-angle-wedge.luscene.json", .Triangles = 6, .SourceX = -0.5F },
+        { .File = "diffraction/double-slit.luscene.json", .Triangles = 28, .SourceX = 0 },
     }};
-    for (const ExpectedScene& expected : SCENES)
+    for (const ExpectedDiffractionScene& expected : SCENES)
     {
         INFO(expected.File);
         const std::string entry = GetTestScene(expected.File);
@@ -198,14 +198,18 @@ TEST_CASE("Ludus scene import cooks the edge diffraction reference scenes", "[sc
         CookError error;
         REQUIRE(ImportSceneBestEffort(entry, {}, result, error) == true);
         CHECK(result.Summary.Errors == 0);
-        CHECK(result.Summary.SourceAreaLights == 1);
+        CHECK(result.Summary.SourceAreaLights == 0);
 
         ludus::resources::SceneDefinition decoded;
         REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), decoded) ==
                 ludus::resources::Status::Ok);
-        REQUIRE(decoded.Objects.GetSize() == 3);
+        // A single point light keeps the light spatially coherent, so the fringes keep full contrast.
+        REQUIRE(decoded.Lights.GetSize() == 1);
+        CHECK(decoded.Lights[0].Kind == ludus::resources::SceneLightKind::Point);
+        CHECK(decoded.Lights[0].PositionWorld == math::Vector3{expected.SourceX, 0, 0.5F});
+        CHECK(decoded.Lights[0].IntensityRgb == math::Vector3{SOURCE_INTENSITY, SOURCE_INTENSITY, SOURCE_INTENSITY});
+        REQUIRE(decoded.Objects.GetSize() == 2);
         usize triangles = 0;
-        usize emitters = 0;
         usize receivers = 0;
         for (const ludus::resources::SceneObject& object : decoded.Objects)
         {
@@ -213,22 +217,8 @@ TEST_CASE("Ludus scene import cooks the edge diffraction reference scenes", "[sc
             REQUIRE(mesh.Positions.IsEmpty() == false);
             const usize meshTriangles = mesh.Indices.GetSize() / 3;
             triangles += meshTriangles;
-            const ludus::resources::SceneMaterial& material = decoded.Materials[object.Material];
-            if (material.Emission.X > 0)
-            {
-                ++emitters;
-                CHECK(meshTriangles == QUAD_TRIANGLES);
-                CHECK(material.IsEmissionTwoSided == false);
-                for (const math::Vector3& normal : mesh.Normals)
-                {
-                    CHECK(normal == math::Vector3{0, 0, -1});
-                }
-                for (const math::Vector3& position : mesh.Positions)
-                {
-                    CHECK(position.Z == 0.5F);
-                }
-            }
-            else if (mesh.Positions[0].Z == -1)
+            CHECK(decoded.Materials[object.Material].Emission == math::Vector3{});
+            if (mesh.Positions[0].Z == -1)
             {
                 ++receivers;
                 CHECK(meshTriangles == QUAD_TRIANGLES);
@@ -242,7 +232,6 @@ TEST_CASE("Ludus scene import cooks the edge diffraction reference scenes", "[sc
                 }
             }
         }
-        CHECK(emitters == 1);
         CHECK(receivers == 1);
         CHECK(triangles == expected.Triangles);
     }
@@ -266,8 +255,9 @@ TEST_CASE("Ludus scene import can leave the slit's aperture to the importing Wor
     {
         triangles += decoded.Meshes[object.Mesh].Indices.GetSize() / 3;
     }
-    // Only the wall and light quads remain; the editor generates the screen from its parameters.
-    CHECK(triangles == 4);
+    // Only the wall quad remains; the editor generates the screen from its parameters.
+    CHECK(triangles == 2);
+    CHECK(decoded.Lights.GetSize() == 1);
 
     // Without the option the same file cooks its screen, and reports no deferral.
     BestEffortResult cooked;
