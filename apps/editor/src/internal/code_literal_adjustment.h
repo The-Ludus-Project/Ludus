@@ -82,6 +82,8 @@ private:
     foundation::int32 mScrubOrigin = 0;
     Qt::KeyboardModifiers mScrubModifiers;
     QPointer<QColorDialog> mPicker;
+    /// The picker reported an accepted color; its finished signal then keeps the edit.
+    bool mHasSelectedColor = false;
     QString mColorLine;
     CodeColorLiteral mColor;
     foundation::float64 mIntensity = 1;

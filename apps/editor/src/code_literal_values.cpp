@@ -36,6 +36,17 @@ constexpr StaticArray<QStringView, COLOR_TYPE_COUNT> COLOR_TYPES = {
     QStringView(u"float16x4"),
 };
 
+/// The Slang color aliases of FoundationMath's math.slang, with their component counts: their
+/// constructors and the values declared with them are colors whatever their names.
+constexpr usize COLOR_ALIAS_COUNT = 2;
+constexpr StaticArray<QStringView, COLOR_ALIAS_COUNT> COLOR_ALIASES = {
+    QStringView(u"ColorRgb"),
+    QStringView(u"ColorRgba"),
+};
+constexpr StaticArray<int32, COLOR_ALIAS_COUNT> COLOR_ALIAS_COMPONENTS = {3, 4};
+/// The LUSL space that tags a color (`float32x3<LinearRgb>`), declared in math.luslh.
+constexpr QStringView COLOR_SPACE = u"LinearRgb";
+
 enum class TokenKind : uint8
 {
     Identifier,
@@ -269,10 +280,52 @@ int32 GetColorComponentCount(QStringView name)
     return 0;
 }
 
+int32 GetColorAliasComponentCount(QStringView name)
+{
+    for (usize i = 0; i < COLOR_ALIAS_COUNT; ++i)
+    {
+        if (name == COLOR_ALIASES[i])
+        {
+            return COLOR_ALIAS_COMPONENTS[i];
+        }
+    }
+    return 0;
+}
+
 bool IsColorName(QStringView name)
 {
     return name.endsWith(QStringView(u"color"), Qt::CaseInsensitive) == true ||
            name.endsWith(QStringView(u"colour"), Qt::CaseInsensitive) == true;
+}
+
+QStringView GetTokenText(QStringView line, const Token& token)
+{
+    return line.mid(token.Start, token.End - token.Start);
+}
+
+/// Whether the declaration whose name is token `name` declares a color: its type is a Slang color
+/// alias (`ColorRgb name`) or a vector tagged with the LUSL color space (`float32x3<LinearRgb> name`).
+bool IsColorDeclaration(QStringView line, const QList<Token>& tokens, qsizetype name)
+{
+    if (name >= 1 && tokens.at(name - 1).Kind == TokenKind::Identifier &&
+        GetColorAliasComponentCount(GetTokenText(line, tokens.at(name - 1))) != 0)
+    {
+        return true;
+    }
+    // The tokens before the name: vector `<` space `>`.
+    constexpr qsizetype CLOSE_BEFORE_NAME = 1;
+    constexpr qsizetype SPACE_BEFORE_NAME = 2;
+    constexpr qsizetype OPEN_BEFORE_NAME = 3;
+    constexpr qsizetype VECTOR_BEFORE_NAME = 4;
+    if (name < VECTOR_BEFORE_NAME)
+    {
+        return false;
+    }
+    const Token& vector = tokens.at(name - VECTOR_BEFORE_NAME);
+    const Token& space = tokens.at(name - SPACE_BEFORE_NAME);
+    return vector.Kind == TokenKind::Identifier && GetColorComponentCount(GetTokenText(line, vector)) != 0 &&
+           IsPunctuation(tokens.at(name - OPEN_BEFORE_NAME), '<') == true && space.Kind == TokenKind::Identifier &&
+           GetTokenText(line, space) == COLOR_SPACE && IsPunctuation(tokens.at(name - CLOSE_BEFORE_NAME), '>') == true;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): units, then their decimals, as CodeNumberLiteral stores them.
@@ -331,18 +384,24 @@ QList<CodeColorLiteral> FindCodeColorLiterals(QStringView line)
     QList<CodeColorLiteral> colors;
     const QList<Token> tokens = LexLine(line);
     const qsizetype count = tokens.size();
-    // The type name needs `name =` before it and `(` after it.
+    // A color alias constructor is a color anywhere. A vector constructor is one when it is
+    // assigned (`name =` before it) to a color declaration or to a name ending in Color/Colour.
     constexpr qsizetype NAME_AND_ASSIGNMENT = 2;
-    for (qsizetype k = NAME_AND_ASSIGNMENT; k + 1 < count; ++k)
+    for (qsizetype k = 0; k + 1 < count; ++k)
     {
         const Token& type = tokens.at(k);
-        if (type.Kind != TokenKind::Identifier || IsPunctuation(tokens.at(k + 1), '(') == false ||
-            IsPunctuation(tokens.at(k - 1), '=') == false || tokens.at(k - 2).Kind != TokenKind::Identifier ||
-            IsColorName(line.mid(tokens.at(k - 2).Start, tokens.at(k - 2).End - tokens.at(k - 2).Start)) == false)
+        if (type.Kind != TokenKind::Identifier || IsPunctuation(tokens.at(k + 1), '(') == false)
         {
             continue;
         }
-        const int32 components = GetColorComponentCount(line.mid(type.Start, type.End - type.Start));
+        int32 components = GetColorAliasComponentCount(GetTokenText(line, type));
+        if (components == 0 && k >= NAME_AND_ASSIGNMENT && IsPunctuation(tokens.at(k - 1), '=') == true &&
+            tokens.at(k - 2).Kind == TokenKind::Identifier &&
+            (IsColorName(GetTokenText(line, tokens.at(k - 2))) == true ||
+             IsColorDeclaration(line, tokens, k - 2) == true))
+        {
+            components = GetColorComponentCount(GetTokenText(line, type));
+        }
         if (components == 0)
         {
             continue;

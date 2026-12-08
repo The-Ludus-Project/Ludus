@@ -397,17 +397,26 @@ shaders; there the window says Target Code needs the native editor.
 
 ### Color swatches and scrubbing
 
-In Slang and LUSL sources, a color constructor whose value is assigned to a
-name ending in `Color` or `Colour` shows a small swatch before it:
+In Slang and LUSL sources, a color constructor shows a small swatch before it.
+Mark a value as a color with its type: the Slang aliases `ColorRgb` and
+`ColorRgba` from `math.slang`, or the LUSL [`LinearRgb` space](../modules/tooling/shader-language.md#colors)
+from `math.luslh`:
 
 ```slang
-float3 baseColor = float3(0.8, 0.1, 0.1);
-material.SkyColour = float32x4(0.2, 0.4, 0.9, 1.0);
+ColorRgb tint = float3(0.8, 0.1, 0.1);
+return ColorRgba(0.2, 0.4, 0.9, 1.0);
 ```
 
-The constructor can be `float3`, `float4`, `half3`, `half4` or their LUSL
-spellings (`float32x3`, `float32x4`, `float16x3`, `float16x4`), and each
-argument must be a number literal. The swatch treats the components as linear
+```c
+float32x3<LinearRgb> tint = float32x3(0.8, 0.1, 0.1);
+```
+
+A vector constructor assigned to a name ending in `Color` or `Colour` shows
+one too (`material.SkyColour = float32x4(0.2, 0.4, 0.9, 1.0);`). An identical
+vector with another type or name, such as `float4 offset = float4(...)`, does
+not. The constructor can be `ColorRgb`, `ColorRgba`, `float3`, `float4`,
+`half3`, `half4` or their LUSL spellings (`float32x3`, `float32x4`,
+`float16x3`, `float16x4`), and each argument must be a number literal. The swatch treats the components as linear
 RGB, as the renderer reads them, and shows them as display (sRGB) colors, like
 the World inspector's tint swatches. The fourth component is the alpha.
 
@@ -617,7 +626,8 @@ the Render Preview follows your unsaved shader text:
    build fails, the last drawable image stays. A failure lists its diagnostic in
    the Error List at the draft line; fix the line and pause again.
 
-Undo and Redo of shader text rebuild in the same way. Keystrokes during a build
+Undo and Redo of shader text rebuild in the same way, including an Undo back to
+the saved text after Live Preview showed a draft. Keystrokes during a build
 wait for it to end, then the newest draft builds once. A
 [scrub or color pick](#color-swatches-and-scrubbing) does not wait for a pause:
 its first change builds after 100 ms, and while a build runs the newest value
@@ -769,9 +779,8 @@ are not available yet:
   ([#3012](https://github.com/The-Ludus-Project/Ludus/issues/3012)); the editor
   work follows in
   [#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013);
-- type-directed completion ranking, Target Code for the DXIL and GLSL
-  targets, and a shader color annotation for swatches (the rest of
-  M7);
+- type-directed completion ranking and Target Code for the DXIL and GLSL
+  targets;
 - the debugger (M8).
 
 The [architecture](../architecture/code-editor.md) and the

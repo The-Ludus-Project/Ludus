@@ -214,11 +214,16 @@ TEST_CASE("A pending shader draft supersedes the saved lane and covers a later s
     CHECK(live.IsRequested(QByteArrayLiteral("older saved")) == true);
     CHECK(live.IsRequested(QByteArrayLiteral("other")) == false);
     CHECK(live.IsRequested({}) == false);
+    // Only the draft is the latest request: an Undo back to the older saved bytes builds them.
+    CHECK(live.IsLatestRequest(QByteArrayLiteral("draft")) == true);
+    CHECK(live.IsLatestRequest(QByteArrayLiteral("older saved")) == false);
+    CHECK(live.IsLatestRequest({}) == false);
     // Saving the built draft does not build the same bytes again.
     live.Schedule(QByteArrayLiteral("draft"));
     CHECK(saved.wait(WAIT_MILLISECONDS) == false);
     live.Reset();
     CHECK(live.IsRequested(QByteArrayLiteral("draft")) == false);
+    CHECK(live.IsLatestRequest(QByteArrayLiteral("draft")) == false);
     live.ScheduleDraft();
     live.Reset();
     CHECK(drafts.wait(WAIT_MILLISECONDS) == false);

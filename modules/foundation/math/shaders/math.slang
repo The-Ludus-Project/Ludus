@@ -32,6 +32,13 @@ static const float SQRT_2 = 1.41421356237309504880;
 /// Reciprocal of the positive square root of two.
 static const float INV_SQRT_2 = 0.70710678118654752440;
 
+/// A linear RGB color. The alias names a float3 value as a color: the code editor shows a color
+/// swatch and picker for its literals (`ColorRgb tint = float3(1, 0.5, 0.25);`). LUSL tags the
+/// same values `float32x3<LinearRgb>` (math.luslh).
+typealias ColorRgb = float3;
+/// A linear RGB color with alpha in w, as ColorRgb; LUSL writes `float32x4<LinearRgb>`.
+typealias ColorRgba = float4;
+
 /// Ratio of a circle's circumference to its diameter in binary64.
 static const double PI_F64 = 3.141592653589793238462643383279502884l;
 /// Full turn in radians in binary64.

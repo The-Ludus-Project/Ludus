@@ -9,6 +9,10 @@
 #include "editor_renderer_static.h"
 #include "internal/builtin_world.h"
 #include "internal/captured_image_view.h"
+#include "internal/code_document_tab.h"
+#include "internal/code_editor.h"
+#include "internal/code_editor_area.h"
+#include "internal/code_literal_adjustment.h"
 #include "internal/controller.h"
 #include "internal/error_list.h"
 #include "internal/graph_comparison_panel.h"
@@ -98,6 +102,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QColor>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -3259,6 +3264,155 @@ QQuickWindow* FindLiveViewportWindowOrNull()
     }
     return nullptr;
 }
+
+/// Sampled pixels of `image` that show the default graph's mapped green or blue emission.
+usize CountEmissionSamples(const QImage& image, bool isBlue)
+{
+    constexpr int32 PRIMARY_MARGIN = 55;
+    constexpr int32 DARK_MARGIN = 10;
+    constexpr int32 SAMPLE_STRIDE = 4;
+    const QColor expected = MapDefaultGraphColor(isBlue == true ? math::Vector3{0, 0, 1} : math::Vector3{0, 1, 0});
+    const int32 expectedPrimary = isBlue == true ? expected.blue() : expected.green();
+    usize count = 0;
+    for (int32 y = 0; y < image.height(); y += SAMPLE_STRIDE)
+    {
+        for (int32 x = 0; x < image.width(); x += SAMPLE_STRIDE)
+        {
+            const QColor pixel = image.pixelColor(x, y);
+            const int32 primary = isBlue == true ? pixel.blue() : pixel.green();
+            if (primary > expectedPrimary - PRIMARY_MARGIN && pixel.red() < expected.red() + DARK_MARGIN)
+            {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+QByteArray ReadLiveShaderFile(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) == true ? file.readAll() : QByteArray();
+}
+
+/// A temporary project whose customized engine default renderer draws a fixed one-triangle World
+/// in a shown shared-device viewport (native macOS/Metal), with the pinned Slang and this
+/// checkout's tooling, as an author edits it. Construct it after rhi::Shutdown().
+struct LiveShaderViewport final
+{
+    static constexpr int32 TIMEOUT_MILLISECONDS = 120000;
+    /// Sampled pixels that show an emission color.
+    static constexpr usize COLORED_SAMPLE_MINIMUM = 100;
+    QTemporaryDir Project;
+    RendererWorkspace Workspace{{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)}};
+    RenderPreview Source;
+    PreviewViewport Viewport{&Source};
+    const QString ShaderFile = QStringLiteral("main_shaders/color.slang");
+    QString ShaderPath;
+    /// The saved color.slang after Start.
+    QByteArray Shader;
+
+    /// Why the run cannot happen here, or empty.
+    [[nodiscard]] static QString GetUnavailableReason()
+    {
+        if (QFileInfo(getCompiler()).isExecutable() == false ||
+            QFileInfo(QString::fromUtf8(LUDUS_TEST_PYTHON)).isExecutable() == false)
+        {
+            return QStringLiteral("pinned shader tools are required");
+        }
+        if (PreviewViewport::GetPresentation() != ViewportPresentation::SharedDevice)
+        {
+            return QStringLiteral("native shared-device presentation (macOS/Metal) is required");
+        }
+        return {};
+    }
+
+    /// Service the preview until `isReady`, at most TIMEOUT_MILLISECONDS.
+    template <typename Predicate>
+    [[nodiscard]] bool WaitFor(const Predicate& isReady)
+    {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            Workspace.ServicePreview();
+        }
+        return isReady();
+    }
+
+    /// The presented pixels of the viewport window.
+    [[nodiscard]] static QImage Grab()
+    {
+        QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
+        return windowOrNull == nullptr ? QImage() : windowOrNull->grabWindow();
+    }
+
+    [[nodiscard]] bool IsShowing(bool isBlue) const
+    {
+        return CountEmissionSamples(Grab(), isBlue) >= COLORED_SAMPLE_MINIMUM;
+    }
+
+    [[nodiscard]] uint64 GetGeneration()
+    {
+        const RenderGraphPreview* previewOrNull = Workspace.GetPreviewOrNull();
+        return previewOrNull == nullptr ? 0 : previewOrNull->GetPresentedGeneration();
+    }
+
+    /// Show the World, customize the default, and save color.slang with its material callback
+    /// replaced by `material` (which returns `sample`); returns once the green emission it must
+    /// set draws.
+    void Start(const QByteArray& material, CodeEditorArea* codeAreaOrNull)
+    {
+        REQUIRE(Project.isValid() == true);
+        Viewport.resize(800, 600);
+        Viewport.show();
+        Viewport.raise();
+        Viewport.activateWindow();
+        REQUIRE(QTest::qWaitForWindowExposed(&Viewport) == true);
+        Viewport.UseProjectGraph(Workspace);
+        Workspace.SetPreviewSource(&Source);
+        Workspace.EnableWorldRendering();
+        if (codeAreaOrNull != nullptr)
+        {
+            Workspace.SetCodeEditorArea(*codeAreaOrNull);
+        }
+        Workspace.SetProject(Project.path(), 1);
+        REQUIRE(Source.SetScene(MakeScene({1, 1, 1, 1})) == true);
+        REQUIRE(Source.Start() == true);
+        const bool hasFirstFrame = WaitFor([this]() { return Viewport.PresentedFrames() > 0; });
+        INFO("status: " << Workspace.GetStatusText().toStdString());
+        // macOS does not draw a covered window.
+        INFO("viewport window exposed: " << (FindLiveViewportWindowOrNull() != nullptr &&
+                                             FindLiveViewportWindowOrNull()->isExposed() == true));
+        REQUIRE(hasFirstFrame == true);
+        REQUIRE(Workspace.CustomizeBuiltIn() == true);
+        Workspace.SetBuildTools(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
+                                    .filePath(QStringLiteral("helper")),
+                                getCompiler());
+        ShaderPath = QDir(Workspace.GetDocument().GetPackageRoot()).filePath(ShaderFile);
+        // The default's material callback feeds both its forward and deferred profiles.
+        Shader = ReadLiveShaderFile(ShaderPath);
+        REQUIRE(Shader.contains("return SampleMaterial(value);") == true);
+        Shader.replace("return SampleMaterial(value);", material);
+        QSaveFile output(ShaderPath);
+        REQUIRE(output.open(QIODevice::WriteOnly) == true);
+        REQUIRE(output.write(Shader) == Shader.size());
+        REQUIRE(output.commit() == true);
+        const bool isDrawn = WaitFor([this]() {
+            return Workspace.GetDocument().GetDraft(ShaderFile) == Shader && Workspace.IsJobActive() == false &&
+                   IsShowing(false) == true;
+        });
+        INFO("problem: " << Workspace.GetRenderProblem().toStdString());
+        REQUIRE(isDrawn == true);
+    }
+
+private:
+    [[nodiscard]] static QString getCompiler()
+    {
+        return QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/out/shader-tools/slang/bin/slangc");
+    }
+};
 } // namespace
 
 // Recorded run for code editor M7 (CE15): an unsaved one-line color edit with Live Preview, timed
@@ -3268,129 +3422,37 @@ QQuickWindow* FindLiveViewportWindowOrNull()
 // docs/development/code-editor.md#live-preview-timing.
 TEST_CASE("Live Preview times an unsaved shader edit to its first presented frame", "[.live-preview-timing]")
 {
-    constexpr int32 TIMEOUT_MILLISECONDS = 120000;
     // Longer than the draft idle delay, so a build Live Preview would start has started.
     constexpr int32 DISABLED_SETTLE_MILLISECONDS = 2000;
     constexpr int32 WARMUP_EDITS = 2;
     constexpr int32 MEASURED_EDITS = 8;
-    constexpr int32 PRIMARY_MARGIN = 55;
-    constexpr int32 DARK_MARGIN = 10;
-    constexpr int32 SAMPLE_STRIDE = 4;
-    constexpr usize COLORED_SAMPLE_MINIMUM = 100;
-    const QString compiler = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/out/shader-tools/slang/bin/slangc");
-    const QString python = QString::fromUtf8(LUDUS_TEST_PYTHON);
-    if (QFileInfo(compiler).isExecutable() == false || QFileInfo(python).isExecutable() == false)
+    const QString unavailable = LiveShaderViewport::GetUnavailableReason();
+    if (unavailable.isEmpty() == false)
     {
-        SKIP("pinned shader tools are required for the Live Preview timing run");
+        SKIP(unavailable.toStdString());
     }
-    if (PreviewViewport::GetPresentation() != ViewportPresentation::SharedDevice)
-    {
-        SKIP("the Live Preview timing run needs native shared-device presentation (macOS/Metal)");
-    }
-    const auto countPrimarySamples = [](const QImage& image, bool isBlue) {
-        const QColor expected = MapDefaultGraphColor(isBlue == true ? math::Vector3{0, 0, 1} : math::Vector3{0, 1, 0});
-        const int32 expectedPrimary = isBlue == true ? expected.blue() : expected.green();
-        usize count = 0;
-        for (int32 y = 0; y < image.height(); y += SAMPLE_STRIDE)
-        {
-            for (int32 x = 0; x < image.width(); x += SAMPLE_STRIDE)
-            {
-                const QColor pixel = image.pixelColor(x, y);
-                const int32 primary = isBlue == true ? pixel.blue() : pixel.green();
-                if (primary > expectedPrimary - PRIMARY_MARGIN && pixel.red() < expected.red() + DARK_MARGIN)
-                {
-                    ++count;
-                }
-            }
-        }
-        return count;
-    };
     rhi::Shutdown();
-    QTemporaryDir project;
-    REQUIRE(project.isValid() == true);
-    RendererWorkspace workspace({python, {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
-    RenderPreview source;
-    PreviewViewport viewport(&source);
-    viewport.resize(800, 600);
-    viewport.show();
-    viewport.raise();
-    viewport.activateWindow();
-    REQUIRE(QTest::qWaitForWindowExposed(&viewport) == true);
-    viewport.UseProjectGraph(workspace);
-    workspace.SetPreviewSource(&source);
-    workspace.EnableWorldRendering();
-    workspace.SetProject(project.path(), 1);
-    REQUIRE(source.SetScene(MakeScene({1, 1, 1, 1})) == true);
-    REQUIRE(source.Start() == true);
+    LiveShaderViewport live;
     QElapsedTimer clock;
     clock.start();
     // The first frame that reaches presentation with each preview generation.
     QHash<uint64, int64> firstPresented;
     const QMetaObject::Connection presentedConnection =
-        QObject::connect(&viewport, &PreviewViewport::ImagePresented, &viewport, [&](uint64) {
-            const RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
-            const uint64 generation = previewOrNull == nullptr ? 0 : previewOrNull->GetPresentedGeneration();
+        QObject::connect(&live.Viewport, &PreviewViewport::ImagePresented, &live.Viewport, [&](uint64) {
+            const uint64 generation = live.GetGeneration();
             if (firstPresented.contains(generation) == false)
             {
                 firstPresented.insert(generation, clock.nsecsElapsed());
             }
         });
-    const auto waitFor = [&](const auto& isReady) {
-        QElapsedTimer timer;
-        timer.start();
-        while (isReady() == false && timer.elapsed() < TIMEOUT_MILLISECONDS)
-        {
-            QTest::qWait(1);
-            workspace.ServicePreview();
-        }
-        INFO(workspace.GetStatusText().toStdString());
-        return isReady();
-    };
-    const auto grab = []() {
-        QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
-        return windowOrNull == nullptr ? QImage() : windowOrNull->grabWindow();
-    };
-    const bool hasFirstFrame = waitFor([&]() { return viewport.PresentedFrames() > 0; });
-    WorldGraphView* graphViewOrNull = viewport.findChild<WorldGraphView*>();
-    INFO("status: " << workspace.GetStatusText().toStdString());
-    INFO("preview: " << (workspace.GetPreviewOrNull() == nullptr
-                             ? std::string("none")
-                             : workspace.GetPreviewOrNull()->GetStatus().toStdString()));
-    INFO("source frames: " << source.Frames() << ", graph view frames: "
-                           << (graphViewOrNull == nullptr ? 0 : graphViewOrNull->GetPresentedFrames())
-                           << ", generation: "
-                           << (workspace.GetPreviewOrNull() == nullptr
-                                   ? 0
-                                   : workspace.GetPreviewOrNull()->GetPresentedGeneration())
-                           << ", first presented: " << firstPresented.size());
-    REQUIRE(hasFirstFrame == true);
-    REQUIRE(workspace.CustomizeBuiltIn() == true);
-    workspace.SetBuildTools(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
-                                .filePath(QStringLiteral("helper")),
-                            compiler);
-    const QString shaderFile = QStringLiteral("main_shaders/color.slang");
-    const QString shaderPath = QDir(workspace.GetDocument().GetPackageRoot()).filePath(shaderFile);
-    const auto readFile = [](const QString& path) {
-        QFile file(path);
-        return file.open(QIODevice::ReadOnly) == true ? file.readAll() : QByteArray();
-    };
-    // The default's material callback feeds both its forward and deferred profiles; the edited
-    // line is the emission, which the timed edits switch between green and blue.
-    QByteArray shader = readFile(shaderPath);
-    REQUIRE(shader.contains("return SampleMaterial(value);") == true);
-    shader.replace("return SampleMaterial(value);",
-                   "SurfaceSample sample = SampleMaterial(value);\n"
-                   "    sample.BaseColor = float4(0, 0, 0, 1);\n"
-                   "    sample.Emission = float3(0, 1, 0);\n"
-                   "    return sample;");
-    QSaveFile output(shaderPath);
-    REQUIRE(output.open(QIODevice::WriteOnly) == true);
-    REQUIRE(output.write(shader) == shader.size());
-    REQUIRE(output.commit() == true);
-    REQUIRE(waitFor([&]() {
-                return workspace.GetDocument().GetDraft(shaderFile) == shader && workspace.IsJobActive() == false &&
-                       countPrimarySamples(grab(), false) >= COLORED_SAMPLE_MINIMUM;
-            }) == true);
+    live.Start("SurfaceSample sample = SampleMaterial(value);\n"
+               "    sample.BaseColor = float4(0, 0, 0, 1);\n"
+               "    sample.Emission = float3(0, 1, 0);\n"
+               "    return sample;",
+               nullptr);
+    RendererWorkspace& workspace = live.Workspace;
+    const QString& shaderFile = live.ShaderFile;
+    const QByteArray& shader = live.Shader;
     QComboBox* sourceFiles = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphSourceFile"));
     QPlainTextEdit* sourceText = workspace.findChild<QPlainTextEdit*>(QStringLiteral("renderGraphSource"));
     REQUIRE(sourceFiles != nullptr);
@@ -3412,7 +3474,7 @@ TEST_CASE("Live Preview times an unsaved shader edit to its first presented fram
     QTextStream report(stdout);
     // Time one edit through the build to its first presented frame and check its pixels.
     const auto measure = [&](const char* path, int32 sample, bool isBlue, bool shouldSaveAndBuild) {
-        const uint64 generation = workspace.GetPreviewOrNull()->GetPresentedGeneration();
+        const uint64 generation = live.GetGeneration();
         // Green is spelled differently from the saved line, so no edit restores the saved bytes,
         // whose generation Live Preview would not build again.
         const int64 edited = editEmission(isBlue == true ? QStringLiteral("float3(0, 0, 1);")
@@ -3422,7 +3484,7 @@ TEST_CASE("Live Preview times an unsaved shader edit to its first presented fram
             REQUIRE(workspace.Save() == true);
             REQUIRE(workspace.BuildAndPreview() == true);
         }
-        const bool hasStarted = waitFor([&]() { return workspace.IsJobActive() == true; });
+        const bool hasStarted = live.WaitFor([&]() { return workspace.IsJobActive() == true; });
         INFO(path << ' ' << sample << " status: " << workspace.GetStatusText().toStdString());
         // macOS does not draw a covered window, so a missing frame there is not a Live Preview delay.
         INFO("viewport window exposed: " << (FindLiveViewportWindowOrNull() != nullptr &&
@@ -3430,15 +3492,15 @@ TEST_CASE("Live Preview times an unsaved shader edit to its first presented fram
         INFO("problem: " << workspace.GetRenderProblem().toStdString());
         REQUIRE(hasStarted == true);
         const int64 requested = clock.nsecsElapsed();
-        REQUIRE(waitFor([&]() { return workspace.IsJobActive() == false; }) == true);
+        REQUIRE(live.WaitFor([&]() { return workspace.IsJobActive() == false; }) == true);
         const int64 built = clock.nsecsElapsed();
         REQUIRE(workspace.GetLastResult().IsSuccessful == true);
-        REQUIRE(waitFor([&]() { return workspace.GetPreviewOrNull()->GetPresentedGeneration() > generation; }) == true);
-        const uint64 published = workspace.GetPreviewOrNull()->GetPresentedGeneration();
+        REQUIRE(live.WaitFor([&]() { return live.GetGeneration() > generation; }) == true);
+        const uint64 published = live.GetGeneration();
         const int64 publishedAt = clock.nsecsElapsed();
-        REQUIRE(waitFor([&]() { return firstPresented.contains(published) == true; }) == true);
+        REQUIRE(live.WaitFor([&]() { return firstPresented.contains(published) == true; }) == true);
         const int64 presented = firstPresented.value(published);
-        CHECK(countPrimarySamples(grab(), isBlue) >= COLORED_SAMPLE_MINIMUM);
+        CHECK(live.IsShowing(isBlue) == true);
         report << "EDLIVEPREVIEW," << path << ',' << sample << ',' << (requested - edited) << ',' << (built - requested)
                << ',' << (publishedAt - built) << ',' << (presented - publishedAt) << ',' << (presented - edited)
                << '\n';
@@ -3452,21 +3514,20 @@ TEST_CASE("Live Preview times an unsaved shader edit to its first presented fram
     {
         measure(sample < WARMUP_EDITS ? "draft-warmup" : "draft", sample, sample % 2 == 0, false);
     }
-    CHECK(readFile(shaderPath) == shader);
+    CHECK(ReadLiveShaderFile(live.ShaderPath) == shader);
 
     // An unsaved syntax error points at the draft line, and the last image stays presented.
     const QString runtimePackage = workspace.GetRuntimePackagePath();
     REQUIRE(runtimePackage.isEmpty() == false);
-    const QByteArray lastPackage = readFile(runtimePackage);
+    const QByteArray lastPackage = ReadLiveShaderFile(runtimePackage);
     REQUIRE(lastPackage.isEmpty() == false);
-    const QImage lastImage = grab();
-    const bool isLastBlue = countPrimarySamples(lastImage, true) >= COLORED_SAMPLE_MINIMUM;
-    const uint64 lastGeneration = workspace.GetPreviewOrNull()->GetPresentedGeneration();
+    const bool isLastBlue = live.IsShowing(true);
+    const uint64 lastGeneration = live.GetGeneration();
     const uint64 beforeError = workspace.GetLastResult().Request.Request;
     static_cast<void>(editEmission(QStringLiteral("float3(0, 1, 0;")));
-    REQUIRE(waitFor([&]() {
-                return workspace.IsJobActive() == false && workspace.GetLastResult().Request.Request > beforeError;
-            }) == true);
+    REQUIRE(live.WaitFor([&]() {
+        return workspace.IsJobActive() == false && workspace.GetLastResult().Request.Request > beforeError;
+    }) == true);
     REQUIRE(workspace.GetLastResult().IsSuccessful == false);
     CHECK(workspace.GetLastResult().Request.Source == RenderGraphSource::Draft);
     bool hasLineDiagnostic = false;
@@ -3480,15 +3541,15 @@ TEST_CASE("Live Preview times an unsaved shader edit to its first presented fram
     }
     CHECK(hasLineDiagnostic == true);
     CHECK(workspace.GetRenderProblem().isEmpty() == false);
-    CHECK(workspace.GetPreviewOrNull()->GetPresentedGeneration() == lastGeneration);
-    CHECK(countPrimarySamples(grab(), isLastBlue) >= COLORED_SAMPLE_MINIMUM);
-    CHECK(readFile(shaderPath) == shader);
-    CHECK(readFile(runtimePackage) == lastPackage);
+    CHECK(live.GetGeneration() == lastGeneration);
+    CHECK(live.IsShowing(isLastBlue) == true);
+    CHECK(ReadLiveShaderFile(live.ShaderPath) == shader);
+    CHECK(ReadLiveShaderFile(runtimePackage) == lastPackage);
 
     // The repaired line clears the diagnostic and presents the expected pixels.
     measure("draft-repair", 0, isLastBlue == false, false);
     CHECK(workspace.GetRenderProblem().isEmpty() == true);
-    CHECK(readFile(shaderPath) == shader);
+    CHECK(ReadLiveShaderFile(live.ShaderPath) == shader);
 
     // Live Preview off: the same unsaved edit builds nothing by itself.
     workspace.SetLivePreview(false);
@@ -3505,6 +3566,124 @@ TEST_CASE("Live Preview times an unsaved shader edit to its first presented fram
         measure(sample < WARMUP_EDITS ? "saved-warmup" : "saved", sample, sample % 2 == 1, true);
     }
     QObject::disconnect(presentedConnection);
+    rhi::Shutdown();
+}
+
+// Code editor M7 (CE15): the color picker on an annotated shader color, as the PLDI '21 fixture of
+// #1266 asks. The picker edits the ColorRgb literal in a shader Code tab; Live Preview presents the
+// picked color; one Undo restores the source and the matching image; an Undo during the picked
+// color's build never publishes it; a rejected compile keeps the image; Save and Build & Preview
+// cook the accepted shader through the SDK helper as the round-trip control. The literal-level
+// half (two identical literals, the exact range, a stale picker) is in code_literal_tests.cpp.
+// Native macOS/Metal only, like the timing run above.
+TEST_CASE("The color picker edits an annotated shader color and Live Preview follows it and one Undo",
+          "[.color-annotation-preview]")
+{
+    // Longer than the 100 ms gesture delay and a build, so a result that would still publish has.
+    constexpr int32 SETTLE_MILLISECONDS = 3000;
+    const QString unavailable = LiveShaderViewport::GetUnavailableReason();
+    if (unavailable.isEmpty() == false)
+    {
+        SKIP(unavailable.toStdString());
+    }
+    rhi::Shutdown();
+    CodeEditorArea codeArea;
+    LiveShaderViewport live;
+    // The scene interface includes math.slang, which declares ColorRgb.
+    live.Start("SurfaceSample sample = SampleMaterial(value);\n"
+               "    sample.BaseColor = float4(0, 0, 0, 1);\n"
+               "    ColorRgb emission = float3(0.0, 1.0, 0.0);\n"
+               "    sample.Emission = emission;\n"
+               "    return sample;",
+               &codeArea);
+    RendererWorkspace& workspace = live.Workspace;
+    workspace.SetLivePreview(true);
+    REQUIRE(workspace.OpenGraphSource(live.ShaderFile) == true);
+    CodeDocumentTab* tabOrNull = codeArea.GetActiveTabOrNull();
+    REQUIRE(tabOrNull != nullptr);
+    CodeEditor& editor = tabOrNull->GetEditor();
+    const QString saved = QString::fromUtf8(live.Shader);
+    REQUIRE(editor.toPlainText() == saved);
+    const QString green = QStringLiteral("float3(0.0, 1.0, 0.0)");
+    const int32 constructor = static_cast<int32>(saved.indexOf(green));
+    REQUIRE(constructor > 0);
+    REQUIRE(live.WaitFor([&]() { return editor.GetColorSwatchRect(constructor).isEmpty() == false; }) == true);
+    // The independent text edit the picker must match.
+    QString typed = saved;
+    typed.replace(constructor, green.size(), QStringLiteral("float3(0.0, 0.0, 1.0)"));
+    const auto pickBlue = [&]() {
+        REQUIRE(editor.PickColor(constructor) == true);
+        QColorDialog* picker = editor.GetLiteralAdjustment().GetPickerOrNull();
+        REQUIRE(picker != nullptr);
+        picker->setCurrentColor(QColor(Qt::blue));
+        picker->accept();
+        CHECK(editor.toPlainText().toStdString() == typed.toStdString());
+    };
+    const auto isSettledOn = [&](bool isBlue, uint64 after) {
+        return workspace.IsJobActive() == false && live.GetGeneration() > after && live.IsShowing(isBlue) == true;
+    };
+
+    // The picked color reaches the preview from the unsaved draft.
+    const uint64 greenGeneration = live.GetGeneration();
+    pickBlue();
+    REQUIRE(live.WaitFor([&]() { return isSettledOn(true, greenGeneration); }) == true);
+    CHECK(workspace.GetDocument().GetDraft(live.ShaderFile) == typed.toUtf8());
+    CHECK(ReadLiveShaderFile(live.ShaderPath) == live.Shader);
+
+    // One Undo restores the source and the image that matches it.
+    const uint64 blueGeneration = live.GetGeneration();
+    editor.Undo();
+    CHECK(editor.toPlainText().toStdString() == saved.toStdString());
+    CHECK(workspace.GetDocument().GetDraft(live.ShaderFile) == live.Shader);
+    INFO("status: " << workspace.GetStatusText().toStdString());
+    REQUIRE(live.WaitFor([&]() { return isSettledOn(false, blueGeneration); }) == true);
+
+    // An Undo while the picked color builds: that build's result never reaches the screen.
+    pickBlue();
+    REQUIRE(live.WaitFor([&]() { return workspace.IsJobActive() == true; }) == true);
+    editor.Undo();
+    CHECK(editor.toPlainText().toStdString() == saved.toStdString());
+    QElapsedTimer settle;
+    settle.start();
+    uint64 checkedGeneration = live.GetGeneration();
+    while (settle.elapsed() < SETTLE_MILLISECONDS || workspace.IsJobActive() == true)
+    {
+        QTest::qWait(1);
+        workspace.ServicePreview();
+        if (live.GetGeneration() != checkedGeneration)
+        {
+            checkedGeneration = live.GetGeneration();
+            CHECK(live.IsShowing(true) == false);
+        }
+    }
+    CHECK(live.IsShowing(false) == true);
+
+    // A rejected compile keeps the last image.
+    const uint64 beforeError = workspace.GetLastResult().Request.Request;
+    const uint64 keptGeneration = live.GetGeneration();
+    QTextCursor cursor(editor.document());
+    cursor.setPosition(constructor + static_cast<int32>(green.size()) - 1);
+    cursor.deleteChar();
+    REQUIRE(live.WaitFor([&]() {
+        return workspace.IsJobActive() == false && workspace.GetLastResult().Request.Request > beforeError;
+    }) == true);
+    CHECK(workspace.GetLastResult().IsSuccessful == false);
+    CHECK(live.GetGeneration() == keptGeneration);
+    CHECK(live.IsShowing(false) == true);
+    editor.Undo();
+    CHECK(editor.toPlainText().toStdString() == saved.toStdString());
+
+    // The round-trip control: the saved shader through Save and Build & Preview.
+    const uint64 beforeSaved = live.GetGeneration();
+    pickBlue();
+    REQUIRE(live.WaitFor([&]() { return isSettledOn(true, beforeSaved); }) == true);
+    const uint64 draftGeneration = live.GetGeneration();
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.Save() == true);
+    CHECK(ReadLiveShaderFile(live.ShaderPath) == typed.toUtf8());
+    REQUIRE(workspace.BuildAndPreview() == true);
+    REQUIRE(live.WaitFor([&]() { return isSettledOn(true, draftGeneration); }) == true);
+    CHECK(workspace.GetLastResult().IsSuccessful == true);
     rhi::Shutdown();
 }
 

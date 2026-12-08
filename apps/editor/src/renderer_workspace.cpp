@@ -2920,8 +2920,9 @@ void RendererWorkspace::buildLiveDraft()
         mLiveBuild.ScheduleDraft();
         return;
     }
-    // A Build & Preview or a saved build of the same bytes already covers this draft.
-    if (mLiveBuild.IsRequested(getBuildIdentity(RenderGraphSource::Draft)) == true)
+    // The latest Build & Preview or saved build of the same bytes already covers this draft. An
+    // older one does not: after an Undo to them, the preview shows the edit that was undone.
+    if (mLiveBuild.IsLatestRequest(getBuildIdentity(RenderGraphSource::Draft)) == true)
     {
         return;
     }

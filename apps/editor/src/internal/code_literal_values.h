@@ -48,9 +48,13 @@ constexpr foundation::int32 CODE_SCRUB_PIXELS_PER_STEP = 4;
 /// outLiteral unchanged, when there is none.
 [[nodiscard]] bool FindCodeNumberLiteral(QStringView line, foundation::int32 column, CodeNumberLiteral& outLiteral);
 
-/// The color constructors of `line`, in order. Slang (`float3`, `float4`, `half3`, `half4`)
-/// and LUSL (`float32x3`, `float32x4`, `float16x3`, `float16x4`) spellings are recognized; the
-/// arguments must be exactly one number literal per component.
+/// The color constructors of `line`, in order. A constructor is a color when it names a Slang
+/// color alias (`ColorRgb(...)`, `ColorRgba(...)`), or when it is a vector constructor assigned
+/// to a color declaration (`ColorRgb tint = float3(...)`, LUSL
+/// `float32x3<LinearRgb> tint = float32x3(...)`) or to a name ending in Color or Colour. Slang
+/// (`float3`, `float4`, `half3`, `half4`) and LUSL (`float32x3`, `float32x4`, `float16x3`,
+/// `float16x4`) vector spellings are recognized; the arguments must be exactly one number literal
+/// per component.
 [[nodiscard]] QList<CodeColorLiteral> FindCodeColorLiterals(QStringView line);
 
 /// The text that replaces `literal` after a scrub of `deltaPixels` (positive to the right):

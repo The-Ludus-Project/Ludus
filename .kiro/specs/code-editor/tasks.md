@@ -399,7 +399,9 @@ Requirements: CE14, CE15, CE12 (references). Prerequisite: M4; M5 for Luau refer
   scrubbing as one `Adjust` history step, and Live Preview builds that follow
   the gesture; see the
   [M7 batch 5 decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-batch-5-color-swatches-and-numeric-scrubbing-ce15-2026-12-06).
-  A color annotation remains for when shaders gain one.)*
+  The color annotation: `ColorRgb`/`ColorRgba` in Slang and the `LinearRgb`
+  space in LUSL; see the
+  [shader color type decision-log entry](../../../docs/architecture/code-editor-decision-log.md#m7-a-shader-color-type-ce15-2026-12-07).)*
 - [x] Add asset reference hover previews, Open, and Used By. *(Batch 1: Used By
   for package shader sources, with the graphs, nodes, programs and variants that
   compile them, identity-checked activation and Return to Source; see the

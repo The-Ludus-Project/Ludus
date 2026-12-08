@@ -138,6 +138,7 @@ void RenderGraphLiveBuild::Schedule(const QByteArray& identity, bool hasDebounce
 void RenderGraphLiveBuild::MarkRequested(const QByteArray& identity)
 {
     mLastRequestedIdentity = identity;
+    mLatestRequestedIdentity = identity;
 }
 void RenderGraphLiveBuild::ScheduleDraft(RenderGraphDraftTiming timing)
 {
@@ -160,11 +161,16 @@ void RenderGraphLiveBuild::ScheduleDraft(RenderGraphDraftTiming timing)
 void RenderGraphLiveBuild::MarkDraftRequested(const QByteArray& identity)
 {
     mLastRequestedDraftIdentity = identity;
+    mLatestRequestedIdentity = identity;
 }
 bool RenderGraphLiveBuild::IsRequested(const QByteArray& identity) const
 {
     return identity.isEmpty() == false &&
            (identity == mLastRequestedIdentity || identity == mLastRequestedDraftIdentity);
+}
+bool RenderGraphLiveBuild::IsLatestRequest(const QByteArray& identity) const
+{
+    return identity.isEmpty() == false && identity == mLatestRequestedIdentity;
 }
 foundation::int32 RenderGraphLiveBuild::GetDraftIdleMilliseconds() noexcept
 {
@@ -181,6 +187,7 @@ void RenderGraphLiveBuild::Reset()
     mCurrentIdentity.clear();
     mLastRequestedIdentity.clear();
     mLastRequestedDraftIdentity.clear();
+    mLatestRequestedIdentity.clear();
     mHasDebouncedSource = false;
     mIsDraftDue = false;
 }

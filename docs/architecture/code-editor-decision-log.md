@@ -1821,3 +1821,70 @@ median of 807 ms. The build cooks the whole deferred default package, so it is
 the cost to reduce next. Per-program builds remain out of scope, as in batch 3.
 The full table is in the
 [developer guide](../development/code-editor.md#live-preview-timing).
+
+### M7: a shader color type (CE15, 2026-12-07)
+
+Batch 5 showed a swatch only for a constructor assigned to a name ending in
+`Color` or `Colour`, and recorded a color annotation for when shaders gained
+one. The PLDI '21 fixture of #1266 needs one: two identical `float4` literals,
+only one of them a color. Omar et al. tie a graphical editor to the *type* of a
+source expression ([*Filling Typed Holes with Live GUIs*, §§1–2](https://hazel.org/papers/livelits-pldi2021.pdf)),
+so the annotation is a type, not a comment.
+
+- **LUSL: a coordinate space.** LUSL has no user type aliases, but it has
+  [coordinate-space types](shading-language.md#matrices-and-coordinate-spaces).
+  A linear RGB color is a value in a space in exactly that sense, so
+  `math.luslh` declares `space LinearRgb;`. Colors are written
+  `float32x3<LinearRgb>` or `float32x4<LinearRgb>`. The compiler rejects a
+  color meeting a value in another space (`LUSL0555 space-mismatch` for a
+  color plus a `World` position), and lowering erases the tag. No compiler
+  change: the declaration is a hand-written line of `math.luslh.in`, which the
+  generator copies.
+- **Slang: an alias.** Slang has no spaces, so `math.slang` declares
+  `typealias ColorRgb = float3;` and `ColorRgba = float4;`. Slang does not
+  check them, but they name the value for the reader and the editor. LUSL
+  cannot name a tagged constructor (`float32x3<LinearRgb>(...)` does not
+  parse), so a LUSL color literal is a tagged declaration's initializer. In
+  Slang the alias may also be the constructor (`ColorRgb(1, 0, 0)`).
+- **The editor reads the declaration.** `FindCodeColorLiterals` accepts a
+  constructor that names a Slang color alias anywhere, and a vector constructor
+  assigned to a name declared `ColorRgb`/`ColorRgba` or
+  `<vector><LinearRgb>`. The name rule stays. The lexical rule sees one line,
+  as before, so a color assigned on a later line still needs the name rule.
+- **Ownership.** Shading colors are shared by every graph, so FoundationMath
+  owns both declarations beside `DecodeSrgb`. They are types only, with no
+  C++ mirror or parity case. The scene interface already includes
+  `math.slang`, so a scene program uses `ColorRgb` without an include.
+- **The fixture.** `code_literal_tests.cpp` checks the literal-level half in
+  both languages:
+  - only the annotated literal of two identical ones has a swatch;
+  - the picker changes exactly its green component, matching the text edit an
+    author would type;
+  - one Undo restores the text;
+  - a picker left open while a text edit replaces the literal writes nothing.
+
+  The hidden `[.color-annotation-preview]` case covers the preview half on
+  native Metal, with the customized default renderer:
+  - the picked color reaches the preview from the unsaved draft, and the
+    saved file stays unchanged;
+  - one Undo restores the source and the matching image;
+  - a build the Undo makes stale never shows;
+  - a syntax error keeps the last image;
+  - Save and **Build & Preview** reproduce the picked image from the file.
+
+  It passed on an Apple M5 (macOS 26.6, debug). It is report-only and hidden,
+  like the timing case, so it adds no CI job.
+- **Two fixes the native case found.**
+  - **The macOS color panel lost OK.** On macOS `QColorDialog` is the native
+    color panel. Accepting it emits `colorSelected`, then `finished(Rejected)`
+    while the panel hides, then `finished(Accepted)`. The adjustment acted on
+    the first `finished`, so it put the original text back. It now takes the
+    color from `colorSelected` and acts on the first `finished` only. An
+    offscreen case replays that signal order.
+  - **Undo to built bytes skipped Live Preview.** A draft build also marks
+    the saved bytes as requested, so the saved lane does not replace it. An
+    Undo back to the saved text then looked covered, and the preview kept
+    showing the undone edit. The draft lane now skips only the latest
+    submitted build (`RenderGraphLiveBuild::IsLatestRequest`). A draft equal
+    to the build the preview shows, or is about to show, still starts nothing.
+
