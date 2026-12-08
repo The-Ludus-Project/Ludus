@@ -801,10 +801,10 @@ quantity, because an edit to one would leave the other silently stale.
 
 The world unit scale (metres per world unit) converts the millimetre lens and
 sensor values to scene distances. Validation rejects a nonfinite or nonpositive
-value, a focus distance at or inside the focal length, and a combination whose
-EV100 falls outside `MIN_EXPOSURE_VALUE_100`..`MAX_EXPOSURE_VALUE_100`. Each
-failure names the setting to change and the range that would be accepted; a
-metered camera that hits a limit reports which setting saturated.
+value and a combination whose EV100 falls outside
+`MIN_EXPOSURE_VALUE_100`..`MAX_EXPOSURE_VALUE_100`. Each failure names the
+setting to change and the range that would be accepted; a metered camera that
+hits a limit reports which setting saturated.
 
 ### Derivations
 
@@ -816,8 +816,8 @@ exposure time `t`, ISO `S` and exposure compensation `E_c`:
 | Effective sensor extent | Gate fit against the drawable viewport aspect selects the sensor height `h` used for projection; squeeze multiplies sensor width before the fit |
 | Vertical field of view | `2 atan(h / (2 f))`; 36 × 24 mm with a 50 mm lens gives about 26.99° |
 | Aperture diameter | `D = f / N`, converted to world units for the lens sample domain |
-| Blur circle on the sensor | `c = D · abs(d - d_f) / d · f / (d_f - f)`, converted to pixels through `h` and the viewport height |
-| Hyperfocal distance | `H = f² / (N c_max) + f` for a declared acceptable blur `c_max`; displayed, never authored |
+| Blur circle on the sensor | `c = D · abs(d - d_f) / d · f / d_f`, converted to pixels through `h` and the viewport height |
+| Hyperfocal distance | `H = f² / (N c_max)` for a declared acceptable blur `c_max`; displayed, never authored |
 | Exposure time from angle | `t = (angle / 360°) / frameRate`; 180° at 24 fps gives 1/48 s |
 | EV100 | `log2(N_e² / t) - log2(S / 100) - E_c`, where `N_e` is the T-stop when given and otherwise `N`; f/2.8, 1/50 s, ISO 100 gives about 8.61 |
 | Metered aperture priority | `t = N_e² · 100 / (S · 2^EV100)` from the meter's EV100 |
@@ -829,10 +829,20 @@ Rousiers, so physical exposure and the incident-light meter
 exposure is meaningful only for scenes in physical light units; a scene authored
 for the graph's unit multiplier keeps `ExposureMode::Graph`.
 
-The baseline lens is an ideal thin lens: focusing changes neither the field of
-view nor the image scale, and the image-plane distance `f d_f / (d_f - f)` is
-used only for the blur circle. Focus breathing, vignetting, distortion and
-off-axis blur structure belong to the compound-lens trial (issue [#2517](https://github.com/The-Ludus-Project/Ludus/issues/2517)), not to
+The baseline lens is a non-breathing thin lens: the sensor stays at `f`, so
+focusing changes neither the field of view nor the image scale, and the blur
+circle projects the focus-plane cone `D · abs(d - d_f) / d` onto the sensor by
+`f / d_f` rather than the Gaussian conjugate `f / (d_f - f)`. That keeps raster
+defocus ([#1474](https://github.com/The-Ludus-Project/Ludus/issues/1474))
+matched to reference thin-lens rays
+([#1423](https://github.com/The-Ludus-Project/Ludus/issues/1423)) and admits
+close macro focus at and inside `f` (where `2 atan(h / (2 f))` reaches 1:1
+sensor framing), as in the macro leaf and forest-floor shots of Rense de Boer,
+[*Exploring the limits of real time rendering*](https://www.youtube.com/watch?v=qlyzo9ll9Vw)
+(February 6, 2018, 0:05, 0:53 and 1:11). Conjugate lens extension, focus
+breathing, effective-aperture bellows loss, vignetting, distortion and off-axis
+blur structure belong to the compound-lens trial
+(issue [#2517](https://github.com/The-Ludus-Project/Ludus/issues/2517)), not to
 this model. The thin-lens ray construction follows Matt Pharr, Wenzel Jakob and
 Greg Humphreys, *Physically Based Rendering: From Theory to Implementation*, 4th
 edition, section 5.2.3, [The Thin Lens Model and Depth of Field](https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models#TheThinLensModelandDepthofField):
