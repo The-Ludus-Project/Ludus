@@ -13,15 +13,64 @@
 static const uint32 SCENE_FAILURE_UNSPECIFIED = 0;
 static const uint32 SCENE_FAILURE_INVALID_RADIANCE = 1;
 static const uint32 SCENE_FAILURE_INTERFACE_VERSION = 2;
+static const uint32 SCENE_FAILURE_SURFACE_BUDGET = 3;
+static const uint32 SCENE_FAILURE_VISIBILITY_BUDGET = 4;
+static const uint32 SCENE_FAILURE_LINE_BUDGET = 5;
+static const uint32 SCENE_FAILURE_INVALID_RAY = 6;
+static const uint32 SCENE_FAILURE_TRAVERSAL = 7;
 static const uint32 SCENE_FAILURE_RANDOM_EXHAUSTED = 8;
+static const uint32 SCENE_FAILURE_INVALID_ARGUMENT = 9;
+static const uint32 SCENE_FAILURE_LIGHT_SAMPLE = 10;
 static const uint32 SCENE_FAILURE_STORAGE_CAPACITY = 11;
 static const uint32 SCENE_FAILURE_STORED_RECORD = 12;
 static const uint32 SCENE_FAILURE_SCENE_DATA = 13;
 static const uint32 SCENE_FAILURE_INVALID_WEIGHT = 14;
+static const uint32 SCENE_FAILURE_BSDF_ONLY_LIGHTS = 15;
+static const uint32 SCENE_FAILURE_PRIMARY_MATERIAL = 16;
+static const uint32 SCENE_FAILURE_PHOTON_CAMERA = 17;
+static const uint32 SCENE_FAILURE_PHOTON_CAPACITY = 18;
+static const uint32 SCENE_FAILURE_PHOTON_DISPATCH = 19;
+static const uint32 SCENE_FAILURE_GEOMETRY_SAMPLING_LIGHTS = 20;
+static const uint32 SCENE_FAILURE_GEOMETRY_STATISTICS_CAPACITY = 21;
+static const uint32 SCENE_FAILURE_WAVE_DIRECTION = 22;
+static const uint32 SCENE_FAILURE_WAVE_RESOLUTION = 23;
+static const uint32 SCENE_FAILURE_WAVE_CAPACITY = 24;
+static const uint32 SCENE_FAILURE_WAVE_CONNECTION = 25;
+static const uint32 SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY = 26;
+static const uint32 SCENE_FAILURE_WAVE_INTERFACE = 29;
+static const uint32 SCENE_FAILURE_WAVE_OPERATOR_SETTINGS = 30;
 static const uint32 SCENE_FAILURE_AUTHORED_FIRST = 32;
 static const uint32 SCENE_FAILURE_REASON_COUNT = 64;
+/// Line visibility capacity (scene_shader_layout.h).
+static const uint32 SCENE_LINE_INTERVAL_CAPACITY = 32;
+/// Geometry sampling layout constants (geometry_sampling_layout.h).
+static const uint32 GEOMETRY_SAMPLING_STATISTIC_WORDS = 8;
+static const uint32 GEOMETRY_SAMPLING_HEADER_WORDS = 1;
+static const uint32 GEOMETRY_COMPARISON_WORDS = 4;
+/// Metropolis-Hastings layout constants (metropolis_layout.h).
+static const uint32 MH_MAXIMUM_SCATTERING_DEPTH = 3;
+static const uint32 MH_CAMERA_DIMENSIONS = 2;
+static const uint32 MH_BSDF_DIMENSIONS = 3;
+static const uint32 MH_COMPONENTS_PER_WORD = 4;
+static const uint32 MH_GENERATION_WORD = 5;
+static const uint32 MH_ESTIMATOR_COUNT = 3;
+static const uint32 MH_ACCUMULATOR_WORDS = 2;
+static const uint32 MH_FILM_WORDS = 6;
+static const uint32 MH_RECORD_VERSION = 3;
+/// Prepared categorical table constants (prepared_categorical_layout.h).
+static const uint32 PREPARED_CATEGORICAL_CAPACITY = 16;
+static const uint32 PREPARED_CATEGORICAL_TICKET_COUNT = 16777216;
+static const uint32 PREPARED_CATEGORICAL_WORD_COUNT = 18;
 /// Most faces that meet at a UtdEdge: one for a half-plane, two for a wedge.
 static const uint32 UTD_EDGE_FACE_CAPACITY = 2;
+/// Wave connection legs and sampling terms (wave_connection_layout.h, wave_sampling_layout.h).
+static const uint32 WAVE_CONNECTION_LEGS = 9;
+static const uint32 WAVE_SAMPLING_TERMS = 8;
+static const uint32 WAVE_SAMPLING_DIMENSION_CAPACITY = 22;
+/// Projected solid-angle polygon capacities and 3x3 LTC column count.
+static const uint32 LTC_COLUMN_COUNT = 3;
+static const uint32 PROJECTED_POLYGON_INPUT_VERTEX_CAPACITY = 7;
+static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 
 extern slang
 {
@@ -421,7 +470,90 @@ extern slang
     /// Pass a fixed float32 array. Slang deduces its length from the argument.
     uint32 SampleSceneWeightedIndex(inout RayQueryContext queries, in float32 weights[]);
 
-    /// Standard BSDF evaluation and smooth-glass chain traversal (scene_shader.slang).
+    /// Standard BSDF evaluation, sampling, material helpers and smooth-glass chain traversal (scene_shader.slang).
+    static const uint32 SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST;
+    static const float32 SCENE_UNIT_TOLERANCE;
+    struct TriangleData
+    {
+        uint32 TriangleIndex;
+        float32x3 Position0World;
+        float32x3 Position1World;
+        float32x3 Position2World;
+        float32x3 GeometricNormalWorld;
+        float32 AreaWorld;
+        float32x2 Texcoord0Uv;
+        float32x2 Texcoord1Uv;
+        float32x2 Texcoord2Uv;
+        uint32 MaterialIndex;
+        uint32 Primitive;
+        bool IsValid;
+    };
+    enum class SceneBsdfRequirement : uint32
+    {
+        Transport = 0,
+        FixedDimensionReflection = 1,
+    };
+    struct StandardBsdfTransportSample
+    {
+        float32x3 DirectionWorld;
+        float32x3 Weight;
+        float32 Pdf;
+        bool HasSample;
+        bool IsSpecular;
+        bool IsTransmission;
+    };
+    struct RayLightEvaluation
+    {
+        float32x3 Radiance;
+        float32 SelectionPmf;
+        float32 ConditionalPdfSolidAngle;
+    };
+    struct EmitterBounds
+    {
+        float32x3 CenterWorld;
+        float32 RadiusWorld;
+        float32x3 NormalAxisWorld;
+        float32 CosConeHalfAngle;
+        bool IsEmissionTwoSided;
+        bool IsValid;
+    };
+    struct LuminaireInfo
+    {
+        float32x3 CenterWorld;
+        float32 HalfExtentWorld;
+        float32x3 TangentWorld;
+        float32x3 BitangentWorld;
+        float32x3 NormalWorld;
+        float32 RadianceScale;
+        float32 BeamWidth;
+        float32 BeamSteering;
+        float32 BeamSpread;
+        float32 BeamTwist;
+        bool IsValid;
+    };
+    struct EmissiveTriangleSelection
+    {
+        uint32 TriangleIndex;
+        float32 SelectionPmf;
+        bool HasSample;
+    };
+    struct GeometryHierarchyNode
+    {
+        float32x3 MinimumWorld;
+        float32x3 MaximumWorld;
+        uint32 Left;
+        uint32 Right;
+        uint32 FirstTriangle;
+        uint32 TriangleCount;
+        bool IsValid;
+    };
+    struct GgxReflectionTerms
+    {
+        float32x3 Fresnel;
+        float32 Distribution;
+        float32 Visibility;
+        float32 ViewLambda;
+    };
     struct CoatingRandomContext
     {
         uint32x2 Key;
@@ -456,24 +588,509 @@ extern slang
                                       inout RayQueryContext queries,
                                       in SurfaceHit hit,
                                       in uint32 firstDimension);
+    RayLightEvaluation EvaluateLightAlongRay(in SceneContext scene,
+                                             in float32x3 receiverPositionWorld,
+                                             in float32x3 directionWorld,
+                                             in SceneQuery status,
+                                             in SurfaceHit endpoint,
+                                             in LightSelectionPolicy policy);
+    void EvaluateStandardSpecularLobe(in MaterialSample material,
+                                      in float32x3 viewDirectionWorld,
+                                      in float32x3 lightDirectionWorld,
+                                      out float32x3 outValue,
+                                      out float32 outPdf);
+    float32x3 SampleStandardSpecularLobe(in MaterialSample material,
+                                         in float32x3 viewDirectionWorld,
+                                         in float32x2 samples);
+    float32x3 SampleStandardBsdf(in MaterialSample material, in float32x3 viewDirectionWorld, in float32x3 samples);
+    StandardBsdfTransportSample SampleStandardBsdfTransport(in MaterialSample material,
+                                                            in float32x3 viewDirectionWorld,
+                                                            in float32x3 samples,
+                                                            in CoatingRandomContext random,
+                                                            in float32 wavelengthNanometers);
+    StandardBsdfTransportSample SampleStandardBsdfTransport(in MaterialSample material,
+                                                            in float32x3 viewDirectionWorld,
+                                                            in float32x3 samples,
+                                                            in CoatingRandomContext random);
+    StandardBsdfTransportSample SampleDielectricTransport(in MaterialSample material,
+                                                          in float32x3 viewDirectionWorld,
+                                                          in float32x3 samples,
+                                                          in bool isViewerInside,
+                                                          in float32 wavelengthNanometers);
+    StandardBsdfTransportSample SampleDielectricTransport(in MaterialSample material,
+                                                          in float32x3 viewDirectionWorld,
+                                                          in float32x3 samples,
+                                                          in bool isViewerInside);
+    StandardBsdfTransportSample SampleDielectricTransport(in MaterialSample material,
+                                                          in float32x3 viewDirectionWorld,
+                                                          in float32x3 samples);
+    float32x3 SampleScatteringBsdf(in float32x3 normalWorld,
+                                   in float32x3 viewDirectionWorld,
+                                   in float32 alpha,
+                                   in float32 probability,
+                                   in float32x3 u);
+    GgxReflectionTerms EvaluateGgxReflectionTerms(in float32x3 color,
+                                                  in float32 metallic,
+                                                  in MaterialModel model,
+                                                  in float32x3 eta,
+                                                  in float32x3 extinction,
+                                                  in float32 alpha,
+                                                  in float32x3 normalWorld,
+                                                  in float32x3 v,
+                                                  in float32x3 l,
+                                                  in float32 nv,
+                                                  in float32 nl);
+    float32x3 OffsetPositionWorld(in float32x3 positionWorld, in uint32 t, in float32x3 directionWorld);
+    float32 ComputeMaterialAlpha(in MaterialModel model, in float32 roughness, in float32 conductorAlpha);
+    float32 ComputeMaterialSpecularProbability(in MaterialModel model, in float32 metallic);
+    float32x3 ComputeConductorFresnelRgb(in float32 cosine, in float32x3 eta, in float32x3 extinction);
+    bool IsCoatedModel(in MaterialModel model);
+    bool IsDielectricModel(in MaterialModel model);
+    bool IsDielectricMaterial(in MaterialSample material);
+    float32 GetDielectricIndex(in MaterialSample material, in float32 wavelengthNanometers);
+    bool IsSceneAnalyticLight(in LightInfo light);
+    bool IsSurfaceCovered(in SceneContext scene, in SurfaceHit hit);
+    bool RequireSceneBsdf(in SceneContext scene, in SceneBsdfRequirement requirement, inout RayQueryContext queries);
+    float32x3 ValidateSceneRadiance(in float32x3 radiance, inout RayQueryContext inoutQueries);
+    float32x3 ResolveGraphRadiance(in float32x3 radiance);
+    uint32 GetEmitterCount(in SceneContext scene);
+    float32x4 GetEmitter(in SceneContext scene, in uint32 emitterIndex);
+    EmitterBounds GetEmitterBounds(in SceneContext scene, in uint32 emitterIndex);
+    TriangleData GetEmitterTriangle(in SceneContext scene, in uint32 emitterIndex, in uint32 primitiveInEmitter);
+    MaterialSample GetMaterial(in SceneContext scene, in uint32 materialIndex);
+    uint32 GetLuminaireCount(in SceneContext scene);
+    LuminaireInfo GetLuminaireInfo(in SceneContext scene, in uint32 luminaireIndex);
+    EmissiveTriangleSelection SelectEmissiveTriangle(in SceneContext scene, in RayLaunch launch, in uint32 dimension);
+    float32 EvaluateEmissiveTriangleSelectionPmf(in SceneContext scene, in uint32 triangleIndex);
+    uint32 GetGeometryHierarchyNodeCount(in SceneContext scene);
+    GeometryHierarchyNode GetGeometryHierarchyNode(in SceneContext scene, in uint32 nodeIndex);
+    uint32 GetGeometryHierarchyTriangle(in SceneContext scene, in uint32 slot);
+    uint32 GetRayLaunchPixelIndex(in RayLaunch launch);
 
-    /// World-space triangle reads for kernels that traverse the scene themselves.
-    struct TriangleData
-    {
-        uint32 TriangleIndex;
-        float32x3 Position0World;
-        float32x3 Position1World;
-        float32x3 Position2World;
-        float32x3 GeometricNormalWorld;
-        float32 AreaWorld;
-        float32x2 Texcoord0Uv;
-        float32x2 Texcoord1Uv;
-        float32x2 Texcoord2Uv;
-        uint32 MaterialIndex;
-        uint32 Primitive;
-        bool IsValid;
-    };
+    /// World-space triangle and intersection reads (scene_shader.slang, ray_triangle.slang).
     TriangleData GetTriangle(in SceneContext scene, in uint32 triangleIndex);
+    bool TryIntersectRayTriangle(in float32x3 origin,
+                                 in float32x3 direction,
+                                 in float32x3 position0,
+                                 in float32x3 position1,
+                                 in float32x3 position2,
+                                 out float32 outDistance,
+                                 out float32x2 outBarycentric);
+
+    /// Orthonormal basis, Gaussian axes and multiple importance sampling helpers.
+    void MakeOrthonormalBasis(in float32x3 normal, out float32x3 outTangent, out float32x3 outBitangent);
+    struct GaussianAxes
+    {
+        float32x3 Axis0;
+        float32x3 Axis1;
+        float32x3 Axis2;
+    };
+    bool TryComputeGaussianAxes(in float32x3 diagonal, in float32x3 cross, out GaussianAxes outAxes);
+    enum class MultipleImportanceHeuristic : uint32
+    {
+        Balance = 0,
+        Power = 1,
+        Cutoff = 2,
+        Maximum = 3,
+    };
+    struct MultipleImportanceRule
+    {
+        MultipleImportanceHeuristic Heuristic;
+        float32 Exponent;
+        float32 CutoffThreshold;
+    };
+    MultipleImportanceRule MakeMultipleImportanceRule(in MultipleImportanceHeuristic heuristic);
+    MultipleImportanceRule MakeMultipleImportanceRule(in MultipleImportanceHeuristic heuristic,
+                                                      in float32 exponent,
+                                                      in float32 cutoffThreshold);
+    float32 ComputeMultipleImportanceWeight(in MultipleImportanceRule rule,
+                                            in float32 sampledDensity,
+                                            in float32 otherDensity0,
+                                            in float32 otherDensity1);
+    float32 ComputeMultipleImportanceWeight(in MultipleImportanceRule rule,
+                                            in float32 sampledDensity,
+                                            in float32 otherDensity);
+    float32 ComputeMultipleImportancePowerWeight(in float32 sampledDensity, in float32 otherDensity);
+
+    /// Spectral constants (spectral_sensor.slang).
+    static const float32 SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS;
+    static const float32 SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS;
+    static const float32 SPECTRUM_WAVELENGTH_RANGE_NANOMETERS;
+    static const float32 SPECTRUM_GREEN_BAND_MINIMUM_NANOMETERS;
+    static const float32 SPECTRUM_RED_BAND_MINIMUM_NANOMETERS;
+    static const uint32 SPECTRUM_HERO_WAVELENGTH_COUNT;
+
+    /// Line visibility and emitter chord helpers (scene_shader.slang, emitter_chord.slang).
+    struct LineSegment
+    {
+        float32x3 StartWorld;
+        float32x3 EndWorld;
+        uint32 TriangleIndex;
+    };
+    struct LineVisibility
+    {
+        float32x2 Intervals[SCENE_LINE_INTERVAL_CAPACITY];
+        uint32 IntervalCount;
+        float32 VisibleLengthWorld;
+        bool HasMaskedOccluders;
+    };
+    SceneQuery FindVisibleLineIntervals(in SceneContext scene,
+                                        inout RayQueryContext queries,
+                                        in SurfaceHit receiver,
+                                        in LineSegment segment,
+                                        out LineVisibility outVisibility);
+    struct SceneEmitterChord
+    {
+        LineSegment Segment;
+        float32x2 StartBarycentric;
+        float32x2 EndBarycentric;
+        float32 LengthWorld;
+    };
+    struct EmitterLineProposal
+    {
+        IncidentLightSample PointSample;
+        float32 SelectionPmf;
+        SceneEmitterChord Chord;
+        float32 EmitterAreaWorld;
+        float32 VisibleLengthWorld;
+        float32 DrawnParameter;
+        bool HasMaskedOccluders;
+        bool IsMeshChord;
+        bool HasProposal;
+    };
+    bool IsSceneEmitterChordQueryable(in SceneEmitterChord chord);
+    bool TryMakeSceneEmitterChord(in TriangleData triangle,
+                                  in float32x2 barycentric,
+                                  in float32x3 alongWorld,
+                                  out SceneEmitterChord outChord);
+    float32x2 GetSceneEmitterChordBarycentric(in SceneEmitterChord chord, in float32 t);
+
+    /// Stochastic reuse and pairwise MIS helpers (stochastic_reuse.slang, stochastic_pairwise_mis.slang).
+    float32 ComputeBufferReuseCellMass(in RayLaunch launch,
+                                       in RWStructuredBuffer<uint32x4> records,
+                                       in uint32 offset,
+                                       in uint32 slot);
+    uint32 SampleBufferReuseCellNeighbor(in RayLaunch launch,
+                                         in RWStructuredBuffer<uint32x4> records,
+                                         in uint32 offset,
+                                         in uint32 scope,
+                                         in uint32 dimension,
+                                         in uint32 canonicalSlot,
+                                         in float32 totalMass,
+                                         out float32 outProbability,
+                                         inout RayQueryContext queries);
+    static const uint32 REUSE_CELL_WIDTH;
+    uint32 GetReuseCanonicalSlot(in RayLaunch launch);
+    uint32x2 GetReuseCellExtent(in RayLaunch launch);
+    uint32 GetReuseCellPixel(in RayLaunch launch, in uint32 slot);
+    uint32 SampleReuseCellIndex(in RayLaunch launch,
+                                in uint32 scope,
+                                in uint32 dimension,
+                                in uint32 bound,
+                                inout RayQueryContext queries);
+    float32 SampleReuseCellRandom(in RayLaunch launch, in uint32 scope, in uint32 dimension);
+    bool IsPairwiseFinite(in float32 value);
+    bool TryComputePairwiseCanonicalBase(in float32 confidenceSum,
+                                         in float32 canonicalConfidence,
+                                         inout float32 inoutWeight);
+    bool TryComputePairwiseCanonicalTerm(in float32 neighborConfidence,
+                                         in float32 confidenceSum,
+                                         in float32 canonicalConfidence,
+                                         in float32 sourceTargetInDestinationMeasure,
+                                         in float32 destinationTarget,
+                                         inout float32 inoutWeight);
+    bool TryComputePairwiseConfidenceScale(in uint32 drawCount, in uint32 neighborCount, inout float32 inoutScale);
+    bool TryComputePairwiseContributionWeight(in float32 weightSum,
+                                              in float32 selectedTarget,
+                                              inout float32 inoutWeight);
+    bool TryComputePairwiseNeighborMis(in float32 neighborConfidence,
+                                       in float32 confidenceSum,
+                                       in float32 canonicalConfidence,
+                                       in float32 sourceTargetInDestinationMeasure,
+                                       in float32 destinationTarget,
+                                       inout float32 inoutWeight);
+    bool TryComputePairwiseResamplingWeight(in float32 misWeight,
+                                            in float32 destinationTarget,
+                                            in float32 sourceContributionWeight,
+                                            in float32 forwardJacobian,
+                                            inout float32 inoutWeight);
+    bool TryComputePairwiseShiftedTarget(in float32 sourceTarget,
+                                         in float32 forwardJacobian,
+                                         inout float32 inoutTarget);
+    bool TryComputeStochasticMisWeight(in float32 misWeight,
+                                       in float32 selectionPmf,
+                                       in uint32 drawCount,
+                                       inout float32 inoutWeight);
+
+    /// Prepared categorical sampling (prepared_categorical.slang).
+    enum class PreparedCategoricalStatus : uint32
+    {
+        Ready = 0,
+        Empty = 1,
+        Invalid = 2,
+    };
+    struct PreparedCategoricalTable
+    {
+        uint32 Words[PREPARED_CATEGORICAL_WORD_COUNT];
+    };
+    PreparedCategoricalStatus TryPrepareCategorical(in float32 weights[PREPARED_CATEGORICAL_CAPACITY],
+                                                    in uint32 count,
+                                                    out PreparedCategoricalTable outTable);
+    bool TrySelectPreparedCategorical(in PreparedCategoricalTable table, in uint32 ticket, inout uint32 inoutIndex);
+    float32 EvaluatePreparedCategoricalPmf(in PreparedCategoricalTable table, in uint32 index);
+
+    /// Metropolis-Hastings helpers (metropolis.slang).
+    struct JumpRestoreRates
+    {
+        float32 RestoreProbability;
+        float32 MeanHoldingTime;
+    };
+    struct MetropolisTour
+    {
+        float32 RejectionProduct;
+        float32 HoldingWeight;
+    };
+    struct WeightedRadiance
+    {
+        float32x4 Sum;
+        float32x4 Compensation;
+    };
+    bool TryAddWeightedRadiance(in float32x3 radiance, in float32 weight, inout WeightedRadiance inoutAccumulation);
+    bool TryResolveWeightedRadiance(in WeightedRadiance accumulation, out float32x3 outRadiance);
+    bool TryMutateMetropolisPrimary(in float32 current,
+                                    in float32 ticket,
+                                    in float32 radius,
+                                    in bool isLargeStep,
+                                    out float32 outSample);
+    bool TryComputeSymmetricMetropolisAcceptance(in float32 currentTarget,
+                                                 in float32 proposedTarget,
+                                                 out float32 outAcceptance);
+    bool TryAdvanceMetropolisTour(in float32 acceptance, inout MetropolisTour inoutTour);
+    bool TryComputeJumpRestoreRates(in float32 target, in float32 restorationScale, out JumpRestoreRates outRates);
+    bool TrySampleJumpRestoreHoldingTime(in float32 ticket, in float32 meanHoldingTime, out float32 outTime);
+
+    /// Polygonal light sampling and LTC helpers (enabled by scene_interface.polygonal_light_sampling).
+    static const uint32 MAX_PROJECTED_POLYGON_INPUT_VERTICES;
+    struct ProjectedPolygonInput
+    {
+        float32x3 PositionsTangent[PROJECTED_POLYGON_INPUT_VERTEX_CAPACITY];
+        uint32 VertexCount;
+    };
+    struct ProjectedSolidAnglePolygon
+    {
+        float32x2 VerticesXy[PROJECTED_POLYGON_VERTEX_CAPACITY];
+        float32x2 Ellipses[PROJECTED_POLYGON_VERTEX_CAPACITY];
+        uint32 EllipseKinds[PROJECTED_POLYGON_VERTEX_CAPACITY];
+        float32x2 InnerEllipse0;
+        bool IsCentralCase;
+        float32 SectorProjectedSolidAngles[PROJECTED_POLYGON_VERTEX_CAPACITY];
+        float32 ProjectedSolidAngle;
+        uint32 VertexCount;
+        bool IsMirrored;
+    };
+    ProjectedSolidAnglePolygon MakeEmptyProjectedSolidAnglePolygon(in bool isMirrored);
+    bool TryPrepareProjectedSolidAnglePolygon(in ProjectedPolygonInput polygon,
+                                              out ProjectedSolidAnglePolygon outPolygon);
+    bool TrySampleProjectedSolidAnglePolygon(in ProjectedSolidAnglePolygon polygon,
+                                             in float32x2 randomNumbers,
+                                             out float32x3 outDirectionTangent);
+    float32 EvaluateProjectedSolidAnglePolygonDensity(in ProjectedSolidAnglePolygon polygon,
+                                                      in float32x3 directionTangent);
+    struct SpecularLtc
+    {
+        float32x3 InverseTransform[LTC_COLUMN_COUNT];
+        float32 Norm;
+        float32 FresnelNorm;
+    };
+    SpecularLtc LookupSpecularLtc(in float32 roughness, in float32x3 viewTangent, in float32x3 f0);
+    float32x3 ComputeSpecularLtcAlbedo(in SpecularLtc ltc, in float32x3 f0);
+    struct ApproximatePolygonIntegral
+    {
+        float32x3 VectorFormFactor;
+        float32 Integral;
+        float32 UnitTripleProduct;
+    };
+    struct LinearlyTransformedCosine
+    {
+        float32x3 InverseTransform[LTC_COLUMN_COUNT];
+        float32x3 Transform[LTC_COLUMN_COUNT];
+        float32 InverseDeterminant;
+    };
+    bool TryMakeLinearlyTransformedCosine(in float32x3 inverseTransform[LTC_COLUMN_COUNT],
+                                          out LinearlyTransformedCosine outDistribution);
+    struct LinearlyTransformedCosinePolygon
+    {
+        ProjectedSolidAnglePolygon TransformedPolygon;
+        LinearlyTransformedCosine Distribution;
+    };
+    bool TryPrepareLinearlyTransformedCosinePolygon(in ProjectedPolygonInput polygon,
+                                                    in LinearlyTransformedCosine distribution,
+                                                    out LinearlyTransformedCosinePolygon outPolygon);
+    bool TrySampleLinearlyTransformedCosinePolygon(in LinearlyTransformedCosinePolygon polygon,
+                                                   in float32x2 randomNumbers,
+                                                   out float32x3 outDirectionTangent);
+    float32 EvaluateLinearlyTransformedCosinePolygonDensity(in LinearlyTransformedCosinePolygon polygon,
+                                                            in float32x3 directionTangent);
+    float32 GetLinearlyTransformedCosinePolygonIntegral(in LinearlyTransformedCosinePolygon polygon);
+    bool TryApproximateClampedCosinePolygonIntegral(in ProjectedPolygonInput polygon,
+                                                    out ApproximatePolygonIntegral outIntegral);
+    bool TryApproximateLinearlyTransformedCosinePolygonIntegral(in ProjectedPolygonInput polygon,
+                                                                in LinearlyTransformedCosine distribution,
+                                                                out ApproximatePolygonIntegral outIntegral);
+    struct WeightedReservoir
+    {
+        float32 WeightSum;
+        uint32 CandidateCount;
+        uint32 SelectedIndex;
+    };
+    WeightedReservoir MakeWeightedReservoir();
+    bool HasReservoirSelection(in WeightedReservoir reservoir);
+    bool TryAddReservoirCandidate(inout WeightedReservoir inoutReservoir,
+                                  in float32 weight,
+                                  in float32 ticket,
+                                  out bool outIsSelected);
+    bool TryComputeReservoirContributionWeight(in WeightedReservoir reservoir,
+                                               in float32 selectedTarget,
+                                               out float32 outWeight);
+    float32x3 ClipShadingNormalToOutgoingHemisphere(in float32x3 normalWorld, in float32x3 outgoingDirectionWorld);
+
+    /// Wave polarization, relay, connection and sampling helpers (wave_*.slang).
+    enum class WaveQuery : uint32
+    {
+        Ready = 0,
+        Invalid = 1,
+        Capacity = 2,
+        PropagationCapacity = 3,
+        EscapeCapacity = 4,
+        Unsupported = 5,
+    };
+    struct WavePolarization
+    {
+        float32x4 Covector;
+        float32x3 AxisWorld;
+        float32x3 PropagationWorld;
+    };
+    WavePolarization MakeWaveSensorPolarization(in float32x3 propagationWorld,
+                                                in float32x3 analyzerAxisWorld,
+                                                in bool hasAnalyzer);
+    float32x4 ApplyWaveFresnelMueller(in float32x4 coefficients, in float32x4 stokes);
+    float32 ApplyWaveLinearPolarizer(in float32x4 stokes, in float32 angle);
+    float32x4 ComputeWaveFresnelCoefficients(in float32 cosine, in float32x2 eta);
+    float32x2 ConvertWaveReflectanceToIndex(in float32 reflectance);
+    float32 MeasureWaveLinearPolarizer(in WavePolarization state, in float32x3 axisWorld);
+    float32 MeasureWaveUnpolarized(in WavePolarization state);
+    float32x4 RotateWaveStokes(in float32x4 stokes, in float32 angle);
+    void ScatterStandardBsdfPolarization(inout WavePolarization inoutState,
+                                         in MaterialSample material,
+                                         in float32x3 viewDirectionWorld,
+                                         in float32x3 lightDirectionWorld,
+                                         in float32x3 value);
+    void ScatterDielectricPolarization(inout WavePolarization inoutState,
+                                       in MaterialSample material,
+                                       in float32x3 viewDirectionWorld,
+                                       in float32x3 sampledDirectionWorld,
+                                       in float32 wavelengthNanometers);
+    enum class WaveConnectionOperator : uint32
+    {
+        AngularSpectrum = 0,
+        UtdEdgeDiffraction = 1,
+        FraunhoferEdgeDiffraction = 2,
+        UtdMultipleEdgeDiffraction = 3,
+    };
+    struct WaveRelay
+    {
+        float32x3 OriginsWorld[WAVE_CONNECTION_LEGS];
+        float32 RefractiveIndices[WAVE_CONNECTION_LEGS];
+        uint32 ReflectionMask;
+        uint32 SegmentCount;
+        bool HasConflict;
+    };
+    struct WaveConnectionChain
+    {
+        float32x3 BeginWorld[WAVE_CONNECTION_LEGS];
+        float32x3 EndWorld[WAVE_CONNECTION_LEGS];
+        float32x3 DirectionWorld[WAVE_CONNECTION_LEGS];
+        float32 LengthWorld[WAVE_CONNECTION_LEGS];
+        float32 RefractiveIndex[WAVE_CONNECTION_LEGS];
+        uint32 ReflectedEntryMask;
+        uint32 LegCount;
+        bool IsDistantSource;
+    };
+    struct WaveSamplingTerms
+    {
+        float32x2 Fields[WAVE_SAMPLING_TERMS];
+        float32x3 PointsWorld[WAVE_SAMPLING_TERMS];
+        uint32 Count;
+    };
+    struct WaveSamplingModel
+    {
+        float32x2 Amplitudes[WAVE_SAMPLING_TERMS];
+        float32 Alpha[WAVE_SAMPLING_TERMS];
+        float32 Beta[WAVE_SAMPLING_TERMS];
+        uint32 Count;
+        float32 Bound;
+        float32 Acceptance;
+        bool IsRejecting;
+    };
+    WaveRelay BeginWaveRelay(in float32x3 originWorld);
+    void AppendWaveRelayEvent(inout WaveRelay inoutRelay,
+                              in bool isSolid,
+                              in float32 eta,
+                              in bool isViewerInside,
+                              in bool isReflected,
+                              in float32x3 nextOriginWorld);
+    bool TryMakeWaveRelayChain(in WaveRelay relay, in float32x3 sourceWorld, out WaveConnectionChain outChain);
+    bool TryMakeDistantWaveRelayChain(in SceneContext scene,
+                                      in WaveRelay relay,
+                                      in float32x3 towardLightWorld,
+                                      in float32 wavelengthWorld,
+                                      out WaveConnectionChain outChain);
+    WaveQuery EvaluateWaveEdgeChain(in SceneContext scene,
+                                    in WaveConnectionChain chain,
+                                    in float32 wavelengthWorld,
+                                    in WaveConnectionOperator connectionOperator,
+                                    in bool isRecordingTerms,
+                                    inout WaveSamplingTerms inoutTerms,
+                                    inout float32x2 inoutField);
+    WaveConnectionChain MakeStraightWaveConnection(in float32x3 sourceWorld,
+                                                   in float32x3 receiverWorld,
+                                                   in float32x3 directionWorld,
+                                                   in float32 distanceWorld);
+    bool TryMakeDistantWaveConnection(in SceneContext scene,
+                                      in float32x3 receiverWorld,
+                                      in float32x3 towardLightWorld,
+                                      in float32 wavelengthWorld,
+                                      out WaveConnectionChain outChain);
+    WaveQuery EvaluateWaveChainConnection(in SceneContext scene,
+                                          in WaveConnectionChain chain,
+                                          in float32 wavelengthWorld,
+                                          inout float32x2 inoutField);
+    float32 ComputeDistantCoherenceDeviation(in float32 coherenceWidthWorld, in float32 referenceWavelengthWorld);
+    float32x3 SampleDistantCoherenceDirection(in float32x3 towardLightWorld,
+                                              in float32 deviationRadians,
+                                              in float32x2 sample);
+    static const uint32 WAVE_SAMPLING_DIMENSIONS;
+    WaveSamplingModel MakeClassicalWaveSamplingModel();
+    WaveSamplingModel MakeWaveTriangleSamplingModel(in SceneContext scene,
+                                                    in uint32 triangleIndex,
+                                                    in WaveSamplingTerms terms,
+                                                    in float32 wavelengthWorld);
+    bool TryMakeWaveSamplingConnection(in SceneContext scene,
+                                       in SurfaceHit receiver,
+                                       in IncidentLightSample light,
+                                       out WaveConnectionChain outChain);
+    WaveSamplingTerms BeginWaveSamplingTerms();
+    float32 EvaluateWaveSamplingDensityRatio(in WaveSamplingModel model, in float32x2 barycentric);
+    bool IsWaveSamplingRejecting(in WaveSamplingModel model);
+    float32x2 SampleWaveSamplingBarycentric(in WaveSamplingModel model,
+                                            in float32x2 classical,
+                                            in float32 draws[WAVE_SAMPLING_DIMENSION_CAPACITY]);
+
+    /// Light transformer query helper (enabled by program.light_transformer).
+    bool TryEvaluateLightQuery(in float32x3 positionModel,
+                               in float32x3 normalModel,
+                               in float32x3 albedo,
+                               out float32x3 outPrediction);
 
     /// Reconstruct the rasterized visibility-buffer first hit (visibility_buffer.slang).
     SceneQuery LoadVisibilitySurface(in SceneContext scene,

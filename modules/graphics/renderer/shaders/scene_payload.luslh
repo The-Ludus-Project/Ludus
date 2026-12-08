@@ -16,4 +16,7 @@ extern slang
 
     /// Trace `ray` and run the linked closest-hit or miss callback on `payload`.
     SceneQuery TraceAndShade(in SceneContext scene, inout RayQueryContext queries, in Ray ray, inout ScenePayload payload);
+
+    /// Reconstruct the rasterized visibility-buffer first hit and run the linked closest-hit or miss callback.
+    SceneQuery LoadVisibilityAndShade(in SceneContext scene, inout RayQueryContext queries, in RayLaunch launch, inout ScenePayload payload);
 };

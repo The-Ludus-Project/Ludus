@@ -913,7 +913,8 @@ def scene_wrapper(selected, interface, snapshot, build, recipe, storage_source='
     payload = interface.get('payload', DEFAULT_PAYLOAD)
     if 'payload' in interface:
         snapshot.shader_closure(payload)
-    validate_payload(snapshot.files[payload], interface.get('local_payload_bytes'), build)
+    validate_payload(snapshot.files[payload], interface.get('local_payload_bytes'), build,
+                     is_generated=payload in snapshot.generated)
     wrapper = '''float3 EvaluateGraphRay(uint pixel);
 #define LUDUS_RENDER_GRAPH_RAY_PIPELINE 1
 #define LUDUS_SCENE_RAY_INTERFACE 1
@@ -1060,14 +1061,17 @@ def adapt_legacy_callbacks(selected, suffix=''):
     return callbacks, adapters
 
 
-def validate_payload(data, budget, build):
+def validate_payload(data, budget, build, *, is_generated=False):
     """Admit a flat plain-value payload with conservative 16-byte field alignment.
 
     These are shader-local values, not a serialized native ray payload. Restricting
     the source grammar prevents resources, pointers, hidden includes and unbounded arrays.
     """
     source = re.sub(r'/\*.*?\*/|//[^\n]*', '', data.decode('utf-8'), flags=re.S)
-    source = re.sub(r'^\s*#\s*pragma\s+once\s*$', '', source, flags=re.M).strip()
+    source = re.sub(r'^\s*#\s*pragma\s+once\s*$', '', source, flags=re.M)
+    if is_generated:
+        source = re.sub(r'^\s*#\s*line\b[^\n]*$', '', source, flags=re.M)
+    source = source.strip()
     match = re.fullmatch(r'struct\s+ScenePayload\s*\{([^{}]*)\}\s*;', source, re.S)
     build.require(match is not None, 'ShaderInterface', 'ScenePayload',
                   'payload source must define only one flat struct ScenePayload with plain fields')

@@ -11,6 +11,7 @@ namespace ludus::editor
 bool IsProvidedRenderGraphLuslHeader(const QString& name)
 {
     return name == QStringLiteral("graph_schemas.luslh") || name == QStringLiteral("graph_resources.luslh") ||
+           name == QStringLiteral("graph_settings.luslh") || name == QStringLiteral("graph_payload.luslh") ||
            name == QStringLiteral("ray_shader.luslh") || name == QStringLiteral("scene_shader.luslh") ||
            name == QStringLiteral("scene_payload.luslh") || name == QStringLiteral("math.luslh");
 }
