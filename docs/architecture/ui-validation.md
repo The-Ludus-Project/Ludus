@@ -428,34 +428,70 @@ inform the 8-pixel raster decision.
 
 #### Recorded sweep results
 
-All 16 native cases passed on Metal (`Backend::Metal`) on an Apple silicon Mac,
-with the installed Development SDK built from the gutter-geometry head
-`140b0d3c6` and the original tenth-pixel fixture (2026-12-07). Each sweep had
-60 glyph quads in one run with no culled glyphs and zero pixel mismatches.
+Batch run [47985530382](https://github.com/The-Ludus-Project/Ludus/actions/runs/47985530382)
+ran the sweeps against develop candidate `177e9338e` with the sixteenth-pixel
+fixture (2026-12-08 UTC). It passed all 16 native cases on Metal
+(`Backend::Metal`, hosted macOS 15.8.2 arm64 runner, Apple Paravirtual device)
+and on Vulkan (`Backend::Vulkan`, hosted Ubuntu 24.04.5 runner, lavapipe on
+llvmpipe with LLVM 20.1.2). Chromium 140.0.7339.186 passed all eight UiText
+cases, including the four fixture sweeps, on WebGPU and WebGL 2 with
+SwiftShader. Each sweep had 60 glyph quads in one run, no culled glyphs and
+zero pixel mismatches. That batch failed on unrelated reference-compute cases,
+so the candidate was not promoted.
 
-| Run | Size | Axis | Inked pixels per cell | Ink range (composite) | Movement error (px) | Lower-contour error (px) | Drift (px) | Static offset (px) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Fixture | 8 px | Horizontal | 144 | 0.094 (0.376) | 0.009 | - | 0.012 | 0.063 |
-| Fixture | 8 px | Baseline | 163 | 0.052 (0.047) | 0.005 | 0.112 | 0.088 | 0.058 |
-| Fixture | 12 px | Horizontal | 269 | 0.157 (0.153) | 0.006 | - | 0.007 | 0.037 |
-| Fixture | 12 px | Baseline | 299 | 0.068 (0.051) | 0.005 | 0.060 | 0.071 | 0.043 |
-| Noto Sans | 8 px | Horizontal | 147 | 0.082 (0.286) | 0.010 | - | 0.016 | 0.077 |
-| Noto Sans | 8 px | Baseline | 163 | 0.044 (0.067) | 0.008 | 0.080 | 0.070 | 0.218 |
-| Noto Sans | 12 px | Horizontal | 244 | 0.115 (0.133) | 0.004 | - | 0.006 | 0.038 |
-| Noto Sans | 12 px | Baseline | 278 | 0.043 (0.043) | 0.004 | 0.071 | 0.084 | 0.119 |
+| Backend | Run | Size | Axis | Inked pixels per cell | Ink range (composite) | Movement error (px) | Lower-contour error (px) | Drift (px) | Static offset (px) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Metal | Fixture | 8 px | Horizontal | 143 | 0.058 (0.357) | 0.004 | - | 0.007 | 0.063 |
+| Metal | Fixture | 8 px | Baseline | 163 | 0.061 (0.043) | 0.006 | 0.112 | 0.081 | 0.058 |
+| Metal | Fixture | 12 px | Horizontal | 268 | 0.110 (0.110) | 0.005 | - | 0.008 | 0.058 |
+| Metal | Fixture | 12 px | Baseline | 299 | 0.059 (0.071) | 0.005 | 0.061 | 0.072 | 0.041 |
+| Metal | Noto Sans | 8 px | Horizontal | 147 | 0.109 (0.271) | 0.013 | - | 0.019 | 0.077 |
+| Metal | Noto Sans | 8 px | Baseline | 162 | 0.034 (0.059) | 0.006 | 0.080 | 0.074 | 0.218 |
+| Metal | Noto Sans | 12 px | Horizontal | 244 | 0.109 (0.129) | 0.004 | - | 0.006 | 0.038 |
+| Metal | Noto Sans | 12 px | Baseline | 279 | 0.050 (0.047) | 0.003 | 0.071 | 0.083 | 0.119 |
+| Vulkan | Fixture | 8 px | Horizontal | 143 | 0.068 (0.365) | 0.006 | - | 0.008 | 0.063 |
+| Vulkan | Fixture | 8 px | Baseline | 163 | 0.179 (0.173) | 0.012 | 0.112 | 0.079 | 0.058 |
+| Vulkan | Fixture | 12 px | Horizontal | 268 | 0.130 (0.090) | 0.005 | - | 0.008 | 0.057 |
+| Vulkan | Fixture | 12 px | Baseline | 301 | 0.222 (0.208) | 0.005 | 0.061 | 0.068 | 0.041 |
+| Vulkan | Noto Sans | 8 px | Horizontal | 147 | 0.148 (0.271) | 0.011 | - | 0.016 | 0.078 |
+| Vulkan | Noto Sans | 8 px | Baseline | 163 | 0.169 (0.157) | 0.007 | 0.079 | 0.079 | 0.218 |
+| Vulkan | Noto Sans | 12 px | Horizontal | 244 | 0.103 (0.114) | 0.004 | - | 0.007 | 0.038 |
+| Vulkan | Noto Sans | 12 px | Baseline | 280 | 0.249 (0.231) | 0.004 | 0.070 | 0.081 | 0.119 |
+| WebGPU, WebGL 2 | Fixture | 8 px | Horizontal | 143 | 0.054 (0.361) | 0.004 | - | 0.007 | 0.063 |
+| WebGPU, WebGL 2 | Fixture | 8 px | Baseline | 163 | 0.069 (0.047) | 0.006 | 0.112 | 0.082 | 0.058 |
+| WebGPU, WebGL 2 | Fixture | 12 px | Horizontal | 268 | 0.112 (0.086) | 0.006 | - | 0.009 | 0.057 |
+| WebGPU, WebGL 2 | Fixture | 12 px | Baseline | 299 | 0.083 (0.094) | 0.003 | 0.060 | 0.072 | 0.041 |
 
 Ink ranges are full-coverage pixel equivalents. The ink gates were 0.28 to 0.59
-for these cells. The run's ink differed from its outline's by 0.70 to 1.16 pixel
-equivalents for the fixture, whose atlas bitmaps sample the outlines on a
-different lattice, and by 5.95 to 7.23 for Noto Sans, whose 8 and 12 pixel
-bitmaps are hinted at those sizes; neither is gated. The
-largest Noto Sans static offset, 0.218 px, is the hinted 8-pixel baseline sweep.
+for these cells; the largest range, 0.249 for the 12-pixel Noto Sans baseline
+sweep on lavapipe, is below its cell's 0.549 gate. The run's ink differed from
+its outline's by 0.12 to 0.46 pixel equivalents for the fixture, whose atlas
+bitmaps sample the outlines on a different lattice, and by 5.99 to 7.36 for Noto
+Sans, whose 8 and 12 pixel bitmaps are hinted at those sizes; neither is gated.
+The largest Noto Sans static offset, 0.218 px, is the hinted 8-pixel baseline
+sweep. WebGPU and WebGL 2 gave identical measurements, and their 12-pixel sweep
+readbacks were byte-identical. The browser harness records the measurements in
+`report.json`.
 
-The browser build runs the four fixture sweeps on WebGPU and WebGL 2 and gates
-them in Wasm. Chromium 140.0.7339.186 passed all eight UiText cases on each
-software backend with the sixteenth-pixel fixture. The largest centroid movement
-error was 0.0057 px on both. The harness records the measurements in
-`report.json`. Batch Vulkan, WebGPU and WebGL 2 results are pending.
+An earlier local Metal run on an Apple silicon Mac, with the installed
+Development SDK from `140b0d3c6` and the tenth-pixel fixture (2026-12-07), also
+passed all 16 native cases with movement errors of at most 0.010 px. The
+sixteenth-pixel phases match the raster coordinate precision measured on
+Chromium's software backends.
+
+None of these runs used a physical Vulkan device. The physical Intel UHD 620
+UiText rows above predate the gutter geometry and the sweeps;
+[#3048](https://github.com/The-Ludus-Project/Ludus/issues/3048) tracks the rerun.
+
+#### 8-pixel raster decision
+
+UiText keeps one atlas bitmap per glyph and raster size at 8 px, with no
+per-phase rasterization (maintainer decision, 2026-12-07). Every backend
+conserved ink across phases and moved glyph centroids with the origin to within
+0.013 px. The rounded-to-flat baseline drift was 0.068 to 0.083 px. The
+exploratory CPU per-phase control measured 0.144 px with a different procedure,
+so the two are not directly comparable, but the control shows no gain.
+Per-phase bitmaps would need up to ten times the atlas cells per raster size.
 
 At 8 px the horizontal composite ink range exceeds the separated range because
 neighbouring glyphs' footprints overlap and the overlay blend composites them:

@@ -144,7 +144,7 @@ Gap rows link the issue that tracks the missing evidence.
 
 ## Issues checked against the rule
 
-Checked on 2026-12-06 from each issue's latest status comment.
+Checked on 2026-12-06 (#1219 on 2026-12-08) from each issue's latest status comment.
 
 | Issue | Waits only on unavailable hardware? | Decision |
 | --- | --- | --- |
@@ -154,6 +154,7 @@ Checked on 2026-12-06 from each issue's latest status comment.
 | [#1301](https://github.com/The-Ludus-Project/Ludus/issues/1301) Lifecycle smoke | Yes: Windows hardware for graphical D3D12 smoke | Metal, native Vulkan and both browser backends have passing traces. |
 | [#1275](https://github.com/The-Ludus-Project/Ludus/issues/1275) Browser W8 | No | WebGPU × `surface-presentation` is proven on physical Intel UHD 620 through #1236. The remaining work is the hosted run of the W8 Release ZIP, which available hardware can do. No gap row. |
 | [#1298](https://github.com/The-Ludus-Project/Ludus/issues/1298) Randomness parity | No | Physical WebGPU adapters are available (Intel UHD 620, Apple M5 in a browser). The dispatch-partition control is also still to be written. The gap row records the missing physical run. |
+| [#1219](https://github.com/The-Ludus-Project/Ludus/issues/1219) U1 UI rendering and text | Yes for agents: the only physical Vulkan device is the maintainer's Intel UHD 620, whose [#2970](https://github.com/The-Ludus-Project/Ludus/issues/2970) device lane is not yet set up | Closed against hosted Metal (Apple Paravirtual device), lavapipe Vulkan, and SwiftShader WebGPU and WebGL 2 for the gutter geometry and phase sweeps. Vulkan × `portable-raster` already has a physical Passed row, but its UiText run predates both. The rerun moved to [#3048](https://github.com/The-Ludus-Project/Ludus/issues/3048). No gap row. |
 
 The [physical GPU suite lane](runtime-profiling.md#physical-gpu-suites) runs this
 script on each run's CTest logs and device record and publishes the rows in its

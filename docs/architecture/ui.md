@@ -7,6 +7,8 @@ atlas exhaustion and device-loss handling are implemented. The installed SDK
 [qualification](ui-validation.md#u1-text-adapter) covers native display-scale
 raster sizing, a fractional filter-footprint control and
 [horizontal-origin and baseline-phase sweeps](ui-validation.md#shaped-fractional-origins-and-baseline-phase).
+At 8 px UiText keeps one atlas bitmap per glyph and raster size
+([decision](ui-validation.md#8-pixel-raster-decision)).
 Exploratory captures with tight glyph quads found a backend difference at the
 half-pixel vertical phase, which the one-texel gutter geometry removed.
 U2-U4 below are a delivery plan, not implemented capabilities. Sandbox consumes
