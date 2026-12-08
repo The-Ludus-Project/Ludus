@@ -2,6 +2,7 @@
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 
 #include "../shaders/renderer_gpu_preview_layout.h"
+#include "internal/dynamic_diffuse.h"
 #include "internal/gpu_denoiser.h"
 #include "internal/gpu_preview_data.h"
 #include "internal/gpu_preview_graph.h"
@@ -1303,6 +1304,7 @@ struct RenderGraph::State final
         LightTransformerEncoding Model;
         bool HasEncodedModel = false;
         core::UniquePtr<internal::ForwardSceneGeneration> ForwardGeneration;
+        internal::DynamicDiffuse Probes;
         StaticArray<StaticArray<Mesh, format::MAX_MESHES>, format::TECHNIQUE_COUNT> Meshes{};
         StaticArray<bool, format::MAX_MESHES> HasMeshes{};
         StaticArray<StaticArray<UniformSet, format::MAX_UNIFORM_SETS>, format::TECHNIQUE_COUNT> UniformSets{};
@@ -1412,6 +1414,7 @@ struct RenderGraph::State final
                                PreparedView view,
                                const ViewDescription& camera,
                                const internal::ForwardSceneGeneration& lighting,
+                               const internal::DynamicDiffuse& probes,
                                const format::Pass& operation,
                                const internal::PreparedShadowResources* replacementOrNull = nullptr) noexcept
     {
@@ -1440,6 +1443,7 @@ struct RenderGraph::State final
                     .AtmosphereSunIndex = lighting.FindDirectionalLightIndex(camera.Atmosphere.SunSourceId),
                     .LightingViewLightIndex = lighting.FindLightIndex(camera.LightingViewSourceId),
                     .NearTableWord = shadows.NearTableWord,
+                    .DynamicProbes = probes.GetField(),
                 });
             if (IsAccepted(status) == false)
             {
@@ -1567,6 +1571,7 @@ struct RenderGraph::State final
                                                  update.Views[i],
                                                  update.Cameras[Passes[i].Camera],
                                                  *Current->ForwardGeneration,
+                                                 Current->Probes,
                                                  Passes[i],
                                                  update.Shadows.Get());
                 }
@@ -1771,6 +1776,11 @@ struct RenderGraph::State final
             Resizing.Get() != nullptr ? Resizing->Resources : Resources;
         if (inoutScene.ForwardGeneration.Get() != nullptr)
         {
+            const Status probes = inoutScene.Probes.Poll();
+            if (probes != Status::Ready)
+            {
+                return probes;
+            }
             const Status ready = inoutScene.ForwardGeneration->Poll();
             if (ready != Status::Ready)
             {
@@ -2057,6 +2067,7 @@ struct RenderGraph::State final
                                                             inoutScene.Views[i],
                                                             inoutScene.Cameras[Passes[i].Camera],
                                                             *inoutScene.ForwardGeneration,
+                                                            inoutScene.Probes,
                                                             Passes[i]);
                 if (deferred != Status::Ready)
                 {
@@ -2089,6 +2100,7 @@ struct RenderGraph::State final
                 return RecordingStatus;
             }
         }
+        RecordingStatus = Current->Probes.Encode(surface);
         for (usize pass = 0; pass < Header.PassCount && RecordingStatus == Status::Ready; ++pass)
         {
             const rhi::GpuScope scope(Device, PassScopes[pass]);
@@ -4399,6 +4411,18 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         {
             return prepared;
         }
+        for (const ViewDescription& camera : cameras)
+        {
+            if (camera.DiffuseBounce == ScreenSpaceDiffuse::DynamicProbes)
+            {
+                const Status probes = candidate->Probes.Prepare(state.Device, source);
+                if (IsAccepted(probes) == false)
+                {
+                    return probes;
+                }
+                break;
+            }
+        }
     }
     state.Step = RenderGraphFailureStage::Meshes;
     for (usize meshIndex = 0; state.HasForwardProfile() == false && meshIndex < meshes.GetSize(); ++meshIndex)
@@ -4965,6 +4989,21 @@ bool RenderGraph::HasDrawableScreenSpaceDiffuse() const noexcept
     for (const core::UniquePtr<internal::RenderGraphDeferredPass>& pass : mState->Current->DeferredPasses)
     {
         if (pass.Get() != nullptr && pass->ShouldDrawScreenSpaceGi() == true)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+bool RenderGraph::HasDrawableDynamicDiffuse() const noexcept
+{
+    if (mState.Get() == nullptr || mState->Current.Get() == nullptr)
+    {
+        return false;
+    }
+    for (const core::UniquePtr<internal::RenderGraphDeferredPass>& pass : mState->Current->DeferredPasses)
+    {
+        if (pass.Get() != nullptr && pass->ShouldDrawDynamicGi() == true)
         {
             return true;
         }

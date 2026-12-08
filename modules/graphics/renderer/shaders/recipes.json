@@ -619,5 +619,16 @@
     "source": "renderer_screen_space_gi.lusl",
     "vertex": "DeferredVertexMain",
     "fragment": "CompositeScreenSpaceDiffuseMain"
+  },
+  "renderer_dynamic_diffuse": {
+    "source": "renderer_dynamic_diffuse.slang",
+    "compute": "ComputeMain",
+    "native_ray_queries": true
+  },
+  "renderer_dynamic_diffuse_composite": {
+    "source": "renderer_screen_space_gi.lusl",
+    "fragment_storage": true,
+    "vertex": "DeferredVertexMain",
+    "fragment": "CompositeDynamicDiffuseMain"
   }
 }

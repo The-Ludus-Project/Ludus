@@ -2769,6 +2769,12 @@ void PreviewViewport::UseProjectGraph(RendererWorkspace& inoutWorkspace)
                                                  QStringLiteral("viewportWorkLight"));
     workLightButton.setProperty("visualRole", QStringLiteral("toggle"));
     workLightButton.setAccessibleName(QStringLiteral("Work Light"));
+    QToolButton& dynamicGiButton = InsertCommand(*mState->ControlsOrNull,
+                                                 mState->DisplayGroupActionOrNull,
+                                                 *graphControls.DynamicGiOrNull,
+                                                 QStringLiteral("viewportDynamicGi"));
+    dynamicGiButton.setProperty("visualRole", QStringLiteral("toggle"));
+    dynamicGiButton.setAccessibleName(QStringLiteral("DDGI trial"));
     QToolButton& clearGlassButton = InsertCommand(*mState->ControlsOrNull,
                                                   mState->DisplayGroupActionOrNull,
                                                   *graphControls.ClearGlassOrNull,

@@ -69,6 +69,7 @@ private:
     foundation::StaticArray<Attachment, ImageCount> mAttachments{};
     [[maybe_unused]] rhi::RasterStatus mSetup = rhi::RasterStatus::NotReady;
     [[maybe_unused]] bool mHasPipelines = false;
+    bool mIsDynamic = false;
 };
 
 /// Bindings and camera constants of one admitted, immutable view.
@@ -90,6 +91,7 @@ public:
         rhi::TextureViewHandle Normal{};
         rhi::TextureViewHandle Base{};
         rhi::TextureViewHandle Depth{};
+        rhi::RasterBindingResource DynamicProbes{};
     };
 
     [[nodiscard]] rhi::RasterStatus

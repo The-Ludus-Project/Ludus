@@ -1163,6 +1163,9 @@ public:
     /// Owner-thread query. False before a compatible scene is ready, including trial-off and fallback views.
     /// Pending or rejected replacements do not affect the result. GPU completion is tracked separately.
     [[nodiscard]] bool HasDrawableScreenSpaceDiffuse() const noexcept;
+    /// Whether any ready clustered deferred pass of the drawable scene samples dynamic probes.
+    /// Owner-thread query. Pending or rejected scene changes preserve the previous answer.
+    [[nodiscard]] bool HasDrawableDynamicDiffuse() const noexcept;
     /// Return the revision of the last Ready extraction, or zero when none exists.
     [[nodiscard]] foundation::uint64 GetDrawableSceneRevision() const noexcept;
     /// True when the last ray writer of any color target outputs individual samples or has an

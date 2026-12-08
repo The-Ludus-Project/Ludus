@@ -453,13 +453,37 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
         QStringLiteral("Approximate one diffuse bounce at half resolution in the default raster graph. "
                        "Choose Lighting: Screen-space diffuse GI to see the bounce by itself. "
                        "Views with baked lighting, Atmosphere, skin diffusion or clear glass use ordinary lighting."));
-    const auto refreshScreenSpaceGi = [this, screenSpaceGiAction]() {
+    QAction* dynamicGiAction = new QAction(QStringLiteral("DDGI (trial)"), parent);
+    dynamicGiAction->setObjectName(QStringLiteral("viewportDynamicGiAction"));
+    dynamicGiAction->setCheckable(true);
+    dynamicGiAction->setToolTip(QStringLiteral(
+        "Trace one diffuse bounce on a world-space probe grid. Requires native ray queries. "
+        "Choose Lighting: DDGI to see bounce alone. Replaces baked and screen-space GI in this preview."));
+    connect(dynamicGiAction, &QAction::triggered, &mPreview, &RenderGraphPreview::SetDynamicGiEnabled);
+    const auto refreshScreenSpaceGi = [this, screenSpaceGiAction, dynamicGiAction]() {
+        const bool isDynamic = mPreview.IsDynamicGiEnabled();
+        dynamicGiAction->setChecked(isDynamic);
+        const foundation::int32 indirect =
+            mTargets->findData(static_cast<foundation::int32>(DeferredLightingView::IndirectDiffuse),
+                               LIGHTING_VIEW_ROLE);
+        if (indirect >= 0)
+        {
+            mTargets->setItemText(indirect,
+                                  isDynamic == true ? QStringLiteral("Lighting: DDGI")
+                                                    : QStringLiteral("Lighting: Screen-space diffuse GI"));
+            mTargets->setItemData(indirect,
+                                  isDynamic == true
+                                      ? QStringLiteral("Show only the diffuse bounce from world-space probes.")
+                                      : QStringLiteral("Show only the bounce from Screen-space GI (trial)."),
+                                  Qt::ToolTipRole);
+        }
         screenSpaceGiAction->setChecked(mPreview.IsScreenSpaceGiEnabled());
         const QVariant view = mTargets->currentData(LIGHTING_VIEW_ROLE);
         const bool isIndirectDiffuse = view.isValid() == true && static_cast<DeferredLightingView>(view.toInt()) ==
                                                                      DeferredLightingView::IndirectDiffuse;
         screenSpaceGiAction->setEnabled(mPreview.CanShowWorkLight() == true &&
                                         (mTargets->currentIndex() == 0 || isIndirectDiffuse == true));
+        dynamicGiAction->setEnabled(screenSpaceGiAction->isEnabled());
     };
     connect(screenSpaceGiAction, &QAction::triggered, &mPreview, &RenderGraphPreview::SetScreenSpaceGiEnabled);
     connect(&mPreview, &RenderGraphPreview::Changed, screenSpaceGiAction, refreshScreenSpaceGi);
@@ -473,6 +497,7 @@ WorldGraphControls WorldGraphView::TakeControls(QWidget* parent, RenderPreview& 
         .WorkLightOrNull = workLightAction,
         .ClearGlassOrNull = clearGlassAction,
         .ScreenSpaceGiOrNull = screenSpaceGiAction,
+        .DynamicGiOrNull = dynamicGiAction,
     };
 }
 void WorldGraphView::SetCanPresent(bool canPresent)

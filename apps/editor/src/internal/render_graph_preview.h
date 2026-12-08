@@ -218,6 +218,8 @@ public:
     void SetWorkLightEnabled(bool isEnabled);
     /// Set the World viewport's session-local opt-in to the clear-glass raster trial.
     void SetClearGlassEnabled(bool isEnabled);
+    void SetDynamicGiEnabled(bool isEnabled);
+    [[nodiscard]] bool IsDynamicGiEnabled() const noexcept;
     void SetScreenSpaceGiEnabled(bool isEnabled);
     [[nodiscard]] bool IsScreenSpaceGiEnabled() const noexcept;
     [[nodiscard]] bool IsClearGlassEnabled() const noexcept;

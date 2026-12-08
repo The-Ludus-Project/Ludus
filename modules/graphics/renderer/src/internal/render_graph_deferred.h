@@ -162,6 +162,7 @@ private:
     foundation::StaticArray<rhi::TextureViewHandle, DEFERRED_TARGET_COUNT> mAttachments{};
     ClearGlassTarget mClearGlass;
     RenderGraphScreenSpaceGi mScreenSpaceGi;
+    RenderGraphScreenSpaceGi mDynamicGi;
     rhi::TextureViewHandle mDepth{};
     rhi::TextureViewHandle mOutputDepth{};
     rhi::TextureHandle mOutput{};
@@ -191,6 +192,7 @@ struct DeferredResolveLights final
     /// The light ViewDescription::LightingView isolates.
     foundation::uint32 LightingViewLightIndex = 0;
     foundation::uint32 NearTableWord = 0; ///< Zero or the first per-light near record in the scene storage buffer.
+    rhi::RasterBindingResource DynamicProbes{};
 };
 /// Per-view camera uniform and common light bindings; owns no mutable scene data. The operation's
 /// ToneMap exposure and curve, when nonzero, are applied by the lighting resolve before RGBA8 output. A view with skin
@@ -217,6 +219,7 @@ public:
                                                const DeferredResolveLights& lights) noexcept;
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
     [[nodiscard]] bool ShouldDrawScreenSpaceGi() const noexcept;
+    [[nodiscard]] bool ShouldDrawDynamicGi() const noexcept;
     [[nodiscard]] rhi::RasterStatus
     Draw(Renderer& inoutRenderer, PreparedView view, const rhi::RasterPassDescription& description) noexcept;
 
@@ -233,6 +236,7 @@ private:
     bool mHasClearGlassBindings = false;
     bool mShouldDrawScreenSpaceGi = false;
     RenderGraphScreenSpaceGiView mScreenSpaceGi;
+    rhi::RasterBindingResource mDynamicProbes{};
     Renderer* mRendererOrNull = nullptr;
     rhi::BindingSetHandle mBindings{};
     rhi::RasterPipelineHandle mLightingPipeline{};
