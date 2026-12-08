@@ -130,7 +130,7 @@ bool PlayerFluidSurfaces::Open(const PlayableSnapshot& snapshot,
         {
             return false;
         }
-        surface.updateGeometry();
+        surface.UpdateGeometry();
         renderer::RenderGraphMesh mesh;
         mesh.Geometry.Positions = surface.PositionsMesh.GetData();
         mesh.Geometry.Normals = surface.NormalsMesh.GetData();
@@ -147,7 +147,7 @@ bool PlayerFluidSurfaces::Open(const PlayableSnapshot& snapshot,
     return true;
 }
 
-bool PlayerFluidSurfaces::Surface::advance() noexcept
+bool PlayerFluidSurfaces::Surface::Advance() noexcept
 {
     float64 remaining = FIXED_DELTA;
     for (usize attempt = 0; attempt < MAX_ADVANCE_ATTEMPTS; ++attempt)
@@ -168,7 +168,7 @@ bool PlayerFluidSurfaces::Surface::advance() noexcept
     return false;
 }
 
-void PlayerFluidSurfaces::Surface::updateGeometry() noexcept
+void PlayerFluidSurfaces::Surface::UpdateGeometry() noexcept
 {
     for (usize z = 0; z < GRID_WIDTH; ++z)
     {
@@ -196,20 +196,20 @@ void PlayerFluidSurfaces::Surface::updateGeometry() noexcept
     }
 }
 
-world::Status PlayerFluidSurfaces::Tick(void* contextOrNull, world::TickInput) noexcept
+world::Status PlayerFluidSurfaces::tick(void* contextOrNull, world::TickInput) noexcept
 {
     LUDUS_ASSERT(contextOrNull != nullptr);
     PlayerFluidSurfaces& state = *static_cast<PlayerFluidSurfaces*>(contextOrNull);
     for (Surface& surface : state.mSurfaces)
     {
-        if (surface.advance() == false)
+        if (surface.Advance() == false)
         {
             return world::Status::InvalidConfiguration;
         }
     }
     for (Surface& surface : state.mSurfaces)
     {
-        surface.updateGeometry();
+        surface.UpdateGeometry();
     }
     ++state.mRevision;
     return world::Status::Success;
@@ -218,7 +218,7 @@ world::Status PlayerFluidSurfaces::Tick(void* contextOrNull, world::TickInput) n
 bool PlayerFluidSurfaces::Advance(time::Timestamp now, bool isVisible) noexcept
 {
     return mSurfaces.IsEmpty() == true ||
-           mTickDriver.Advance({Tick, this}, now, {}, isVisible) == world::Status::Success;
+           mTickDriver.Advance({tick, this}, now, {}, isVisible) == world::Status::Success;
 }
 
 uint64 PlayerFluidSurfaces::GetRevision() const noexcept

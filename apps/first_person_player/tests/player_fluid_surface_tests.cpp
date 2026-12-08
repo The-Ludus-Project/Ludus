@@ -24,9 +24,9 @@ void OpenPool(Pool& outPool)
 {
     PlayableSnapshot snapshot;
     constexpr usize CORNERS = 4;
-    constexpr StaticArray<math::Vector3, CORNERS> rectangle{{{-1, 0, -1}, {-1, 0, 1}, {1, 0, -1}, {1, 0, 1}}};
+    constexpr StaticArray<math::Vector3, CORNERS> RECTANGLE_MESH{{{-1, 0, -1}, {-1, 0, 1}, {1, 0, -1}, {1, 0, 1}}};
     resources::SceneMesh mesh;
-    REQUIRE(mesh.Positions.TryAddRange(rectangle.AsView()) == true);
+    REQUIRE(mesh.Positions.TryAddRange(RECTANGLE_MESH.AsView()) == true);
     REQUIRE(snapshot.Scene.Meshes.TryAdd(Move(mesh)) == true);
     REQUIRE(snapshot.Scene.Objects.TryResize(1) == true);
     const PlayerFluidSurface settings{ .ObjectIndex = 0, .RestingDepth = 0.5, .InitialRipple = 0.03, .Damping = 0.06 };

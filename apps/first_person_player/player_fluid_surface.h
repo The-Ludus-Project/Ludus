@@ -35,10 +35,10 @@ private:
         foundation::Array<foundation::math::Vector2> TextureCoordinates;
         foundation::Array<foundation::uint32> Indices;
         foundation::float32 RestHeightMesh = 0;
-        [[nodiscard]] bool advance() noexcept;
-        void updateGeometry() noexcept;
+        [[nodiscard]] bool Advance() noexcept;
+        void UpdateGeometry() noexcept;
     };
-    [[nodiscard]] static gameplay::world::Status Tick(void* contextOrNull, gameplay::world::TickInput input) noexcept;
+    [[nodiscard]] static gameplay::world::Status tick(void* contextOrNull, gameplay::world::TickInput input) noexcept;
     foundation::Array<Surface> mSurfaces;
     gameplay::world::TickDriver mTickDriver;
     foundation::uint64 mRevision = 1;
