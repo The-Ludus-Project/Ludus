@@ -101,6 +101,9 @@
 /// Standard BSDF evaluation and smooth-glass chain traversal (scene_shader.slang).
 @declare CoatingRandomContext ComputeStandardBsdfCosine EvaluateStandardBsdf SCENE_SPECULAR_CHAIN_EVENTS SpecularChain FollowSpecularChain
 
+/// World-space triangle reads for kernels that traverse the scene themselves.
+@declare TriangleData GetTriangle
+
 /// Per-pixel primary hit records (primary_hit_record.slang) and persistent render-graph buffers.
 @declare PRIMARY_HIT_RECORD_WORDS PRIMARY_HIT_RECORD_WORD_BYTES PRIMARY_HIT_RECORD_BYTES PRIMARY_HIT_RANDOM_DIMENSION_COUNT
 @declare PrimaryHitRecord GetPrimaryHitRecordBase PrimaryShadingPoint

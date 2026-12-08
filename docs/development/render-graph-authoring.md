@@ -3281,7 +3281,7 @@ inputs and a `color` output. Its only node is a **ComputePipeline**. The standal
 graph connects **Scene + Camera + Target → SimpleComputeRayTracing → ToneMap → Export**;
 RenderSize controls the Target resolution. No hit buffer or accumulation is needed.
 
-Open `main_shaders/trace.slang` to edit the algorithm (after snippet insertion it
+Open `main_shaders/trace.lusl` to edit the algorithm (after snippet insertion it
 lives under `simple_compute_ray_tracing/main_shaders/`, with program ID
 `SimpleComputeRayTrace`). One invocation handles one pixel:
 

@@ -4451,6 +4451,62 @@ TEST_CASE("LUSL compute ray-tracing template matches its Slang original",
     }
 }
 
+TEST_CASE("LUSL simple compute ray-tracing template matches its Slang original",
+          "[render-graph][gpu][simple-compute-template][template][lusl-parity]")
+{
+    const bool isBenchmark = testing::IsRecipeBenchmark();
+    constexpr uint64 BENCHMARK_RESOURCE_BYTES = uint64{512} * 1024 * 1024;
+    GraphGpuFixture fixture(isBenchmark, false, isBenchmark == true ? BENCHMARK_RESOURCE_BYTES : 0);
+    const PackageLocation luslLocation{LUDUS_RG3_SIMPLE_COMPUTE_RAY_TRACING_TEMPLATE_DIRECTORY,
+                                       "rg2_simple_compute_ray_tracing_template.lurgrt"};
+    const PackageLocation slangLocation{LUDUS_RG3_SIMPLE_COMPUTE_RAY_TRACING_SLANG_ORACLE_DIRECTORY,
+                                        "rg2_simple_compute_ray_tracing_slang_oracle.lurgrt"};
+    const core::UniquePtr<renderer::RenderGraphPackage> slangPackage = LoadPackage(slangLocation);
+    const core::UniquePtr<renderer::RenderGraphPackage> luslPackage =
+        testing::IsRecipeAbControl() == true ? LoadPackage(slangLocation) : LoadPackage(luslLocation);
+    const CornellBox room;
+    const StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> items = MakeTraversalItems(room);
+    renderer::RenderGraph slangGraph;
+    const uint32 luslOutput = PrepareRoomGraph(fixture.Graph, fixture, *luslPackage, room, items, TRAVERSAL_ITEM_COUNT);
+    const uint32 slangOutput = PrepareRoomGraph(slangGraph, fixture, *slangPackage, room, items, TRAVERSAL_ITEM_COUNT);
+    // The kernel is deterministic (pixel centers, no random draws), so a few frames suffice.
+    constexpr usize FRAME_COUNT = 4;
+    Array<uint8> luslPixels;
+    Array<uint8> slangPixels;
+    for (usize frame = 0; frame < FRAME_COUNT; ++frame)
+    {
+        RenderExport(fixture.Graph, fixture, luslOutput, {}, luslPixels);
+        RenderExport(slangGraph, fixture, slangOutput, {}, slangPixels);
+        REQUIRE(CountFailurePixels(luslPixels) == 0);
+        REQUIRE(CountFailurePixels(slangPixels) == 0);
+    }
+    const uint64 luslHash = HashRenderedPixels(luslPixels);
+    const uint64 slangHash = HashRenderedPixels(slangPixels);
+    INFO("simple_compute_ray_tracing lusl_hash=0x" << std::hex << luslHash << " slang_hash=0x" << slangHash
+                                                   << std::dec);
+    REQUIRE(luslPixels.GetSize() == slangPixels.GetSize());
+    // The room is drawn: the back wall at the center is not the black environment.
+    CHECK(slangPixels[GetPixel(WIDTH / 2, HEIGHT / 2)] > 0);
+    CHECK(CountDifferentPixels(luslPixels, slangPixels, 0) == 0);
+    CHECK(luslHash == slangHash);
+    if (isBenchmark == true)
+    {
+        constexpr uint32 BENCHMARK_WIDTH = 1920;
+        constexpr uint32 BENCHMARK_HEIGHT = 1080;
+        WaitForGraph(fixture.Graph, fixture.Graph.Resize(BENCHMARK_WIDTH, BENCHMARK_HEIGHT));
+        WaitForGraph(slangGraph, slangGraph.Resize(BENCHMARK_WIDTH, BENCHMARK_HEIGHT));
+        testing::RunRecipeAbTiming(fixture.Device,
+                                   "simple_compute_ray_tracing",
+                                   BENCHMARK_WIDTH,
+                                   BENCHMARK_HEIGHT,
+                                   [&fixture, &slangGraph](usize variant) {
+                                       renderer::RenderGraph& graph =
+                                           variant == testing::RECIPE_AB_SLANG ? slangGraph : fixture.Graph;
+                                       RenderFrame(graph, fixture, {BENCHMARK_WIDTH, BENCHMARK_HEIGHT});
+                                   });
+    }
+}
+
 namespace
 {
 // Veach and Guibas MIS template tests. Thanks to Eric Veach and Leonidas J. Guibas, "Optimally

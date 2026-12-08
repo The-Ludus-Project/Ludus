@@ -1321,7 +1321,20 @@ original hash via cache hit when reverted (observing a pre-existing `checked_cac
 stages from integer/tuple JSON round-tripping in `native_graph_records`/`native_graph_layouts` despite unchanged keys);
 and (3) an author-edited pre-migration Slang copy of `compute_ray_tracing` keeps unchanged manifest and `.slang` SHA-256
 hashes and reproduces its exact pre-migration Metal pixel hash when rebuilt with the wave-3 installed SDK, beside a
-fresh LUSL template import control.
+fresh LUSL template import control. The `checked_cache` JSON round-trip bug found on `UtdWave` was fixed in
+[issue 3028](https://github.com/The-Ludus-Project/Ludus/issues/3028).
+
+`simple_compute_ray_tracing` (`modules/graphics/renderer/render_graphs/simple_compute_ray_tracing`) is migrated as the
+second wave-3 template slice: its four shaders (`geometry.lusl`, `color.lusl`, `depth.lusl` and `trace.lusl`) are LUSL,
+its Slang originals move to a test-only differential oracle
+(`modules/graphics/renderer/tests/fixtures/simple_compute_ray_tracing_slang_oracle`), and the directory is in
+`config/lusl_migration.json`'s `migrated` list. `scene_shader.luslh.in` adds reflection-generated declarations for
+`TriangleData` and `GetTriangle`, and `trace.lusl` uses `IsFiniteBits` in place of `isfinite`. In
+`ludus_render_graph_ray_tests "[simple-compute-template][lusl-parity]"`, LUSL and the Slang oracle produce identical
+bytes and FNV-1a 64-bit hashes on one device (`0xab91466ca49304a7` on Metal); 1080p in-process A/B GPU timing on Metal
+(12 blocks of 20 frames) measured a median difference of −11.9 µs (Slang 267.0 µs, LUSL 277.4 µs; Slang-vs-Slang
+control +0.1 µs). Against the installed wave-3 SDK, Sample's `SimpleComputeRayTrace` (`trace.lusl`) builds, cooks
+cleanly alongside `UtdRgb`, and matches pre-migration Slang `SimpleComputeRt` bit-for-bit on Metal (`0x9b1bb50dcc545bab`).
 
 ### Acceptance
 
