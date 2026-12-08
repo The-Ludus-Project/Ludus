@@ -253,13 +253,44 @@ bool MainWindow::playFromStart(const PlayStartSettings& settings, QString& outPr
         // The author kept the other World's changes, or the workspace reported why the World did not open.
         return true;
     }
+    playOpenWorldFromSpawn(World_->GetPlayMode(), settings.Spawn, isOpen == false);
+    return true;
+}
+
+void MainWindow::playOpenWorld(PlayMode mode)
+{
+    const WorldDocument& world = World_->Document();
+    const QList<PlaySpawn> spawns = CollectPlaySpawns(world);
+    if (spawns.isEmpty() == true)
+    {
+        QMessageBox::information(this,
+                                 QStringLiteral("Play saved World"),
+                                 world.Loaded() == true
+                                     ? QStringLiteral("Add a First Person Player to this World, save it, then play.")
+                                     : QStringLiteral("Open a saved World to play it."));
+        return;
+    }
+
+    QString spawn = ChoosePlaySpawn(spawns, {}, World_->GetSelectedEntity());
+    if (spawn.isEmpty() == true)
+    {
+        spawn = AskForPlaySpawn(*this, GetWorldName(World_->Path()), spawns);
+    }
+    if (spawn.isEmpty() == false)
+    {
+        playOpenWorldFromSpawn(mode, spawn, false);
+    }
+}
+
+void MainWindow::playOpenWorldFromSpawn(PlayMode mode, const QString& spawn, bool shouldWaitForViewport)
+{
     if (World_->Dirty() == true)
     {
         QMessageBox box(QMessageBox::Question,
                         QStringLiteral("Save World Before Play"),
                         QStringLiteral("%1 has unsaved changes. Play starts the saved World. Save the changes, then "
                                        "play?")
-                            .arg(name),
+                            .arg(GetWorldName(World_->Path())),
                         QMessageBox::NoButton,
                         this);
         box.setObjectName(QStringLiteral("playSaveWorld"));
@@ -269,12 +300,11 @@ bool MainWindow::playFromStart(const PlayStartSettings& settings, QString& outPr
         static_cast<void>(box.exec());
         if (box.clickedButton() == save)
         {
-            playAfterSave(World_->GetPlayMode(), settings.Spawn, isOpen == false);
+            playAfterSave(mode, spawn, shouldWaitForViewport);
         }
-        return true;
+        return;
     }
-    launchBuiltInWorld(World_->GetPlayMode(), settings.Spawn, isOpen == false);
-    return true;
+    launchBuiltInWorld(mode, spawn, shouldWaitForViewport);
 }
 
 void MainWindow::playAfterSave(PlayMode mode, const QString& spawn, bool shouldWaitForViewport)
@@ -603,18 +633,12 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
         refuse(QStringLiteral("Install an Editor build with the Metal first-person player."));
         return;
     }
-    const bool isResolved = spawn.isEmpty() == true
-                                ? World_->GetBuiltInPlaySelection(launch.WorldPath, launch.SpawnEntity, error)
-                                : World_->CheckBuiltInPlaySpawn(spawn, launch.WorldPath, error);
-    if (isResolved == false)
+    if (World_->CheckBuiltInPlaySpawn(spawn, launch.WorldPath, error) == false)
     {
         refuse(error);
         return;
     }
-    if (spawn.isEmpty() == false)
-    {
-        launch.SpawnEntity = spawn;
-    }
+    launch.SpawnEntity = spawn;
     launch.CaptureNextFrameDirectory = captureDirectory;
     const foundation::uint64 generation = ++mPlayWaitGeneration;
     mPlayWorldName = GetWorldName(launch.WorldPath);

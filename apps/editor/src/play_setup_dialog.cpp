@@ -32,7 +32,68 @@ QString GetWorldName(const QString& relativeWorld)
     name.chop(QStringLiteral(".world.json").size());
     return name.isEmpty() == true ? relativeWorld : name;
 }
+QString GetPlaySpawnChoiceName(const PlaySpawn& spawn)
+{
+    return spawn.Name.isEmpty() == true ? QStringLiteral("First Person Player") : spawn.Name;
+}
+
+void PopulatePlaySpawnChoices(QComboBox& inoutChoices, const QList<PlaySpawn>& spawns)
+{
+    inoutChoices.clear();
+    QSet<QString> names;
+    QSet<QString> repeated;
+    for (const PlaySpawn& spawn : spawns)
+    {
+        const QString name = GetPlaySpawnChoiceName(spawn);
+        if (names.contains(name) == true)
+        {
+            repeated.insert(name);
+        }
+        names.insert(name);
+    }
+    for (const PlaySpawn& spawn : spawns)
+    {
+        const QString name = GetPlaySpawnChoiceName(spawn);
+        inoutChoices.addItem(repeated.contains(name) == true ? QStringLiteral("%1 (%2)").arg(name, spawn.Key) : name,
+                             spawn.Key);
+        inoutChoices.setItemData(inoutChoices.count() - 1, spawn.Key, Qt::ToolTipRole);
+    }
+}
 } // namespace
+
+QString AskForPlaySpawn(QWidget& inoutParent, const QString& world, const QList<PlaySpawn>& spawns)
+{
+    QDialog dialog(&inoutParent);
+    dialog.setObjectName(QStringLiteral("worldPlayChooseSpawn"));
+    dialog.setWindowTitle(QStringLiteral("Choose a Player Spawn"));
+    QVBoxLayout* layout = new QVBoxLayout(&dialog);
+    QLabel* help = new QLabel(QStringLiteral("Choose where to start playing %1.").arg(world), &dialog);
+    help->setTextFormat(Qt::PlainText);
+    help->setWordWrap(true);
+    layout->addWidget(help);
+    QComboBox* choices = new QComboBox(&dialog);
+    choices->setObjectName(QStringLiteral("worldPlaySpawn"));
+    choices->setAccessibleName(QStringLiteral("Player Spawn"));
+    choices->setPlaceholderText(QStringLiteral("Select a Player Spawn"));
+    PopulatePlaySpawnChoices(*choices, spawns);
+    choices->setCurrentIndex(-1);
+    layout->addWidget(choices);
+    QDialogButtonBox* buttons = new QDialogButtonBox(&dialog);
+    QPushButton* cancel = buttons->addButton(QDialogButtonBox::Cancel);
+    QPushButton* play = buttons->addButton(QStringLiteral("Play"), QDialogButtonBox::AcceptRole);
+    play->setObjectName(QStringLiteral("worldPlayConfirmSpawn"));
+    play->setEnabled(false);
+    cancel->setDefault(true);
+    layout->addWidget(buttons);
+    QObject::connect(choices, &QComboBox::currentIndexChanged, &dialog, [play](int index) {
+        play->setEnabled(index >= 0);
+        play->setDefault(index >= 0);
+    });
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    choices->setFocus();
+    return dialog.exec() == QDialog::Accepted ? choices->currentData().toString() : QString();
+}
 
 PlaySetupDialog::PlaySetupDialog(const PlaySetupContext& context,
                                  const PlayStartSettings& saved,
@@ -191,25 +252,7 @@ void PlaySetupDialog::SetWorld(const QString& relativeWorld)
                         relativeWorld == mContext.OpenWorld ? mContext.SelectedEntity : QString());
     {
         const QSignalBlocker blocker(mSpawn);
-        mSpawn->clear();
-        QSet<QString> names;
-        QSet<QString> repeated;
-        for (const PlaySpawn& spawn : mSpawns)
-        {
-            if (names.contains(spawn.Name) == true)
-            {
-                repeated.insert(spawn.Name);
-            }
-            names.insert(spawn.Name);
-        }
-        for (const PlaySpawn& spawn : mSpawns)
-        {
-            const QString name = spawn.Name.isEmpty() == true ? QStringLiteral("First Person Player") : spawn.Name;
-            mSpawn->addItem(repeated.contains(spawn.Name) == true ? QStringLiteral("%1 (%2)").arg(name, spawn.Key)
-                                                                  : name,
-                            spawn.Key);
-            mSpawn->setItemData(mSpawn->count() - 1, spawn.Key, Qt::ToolTipRole);
-        }
+        PopulatePlaySpawnChoices(*mSpawn, mSpawns);
         mSpawn->setCurrentIndex(mSpawn->findData(preferred));
     }
     refresh();

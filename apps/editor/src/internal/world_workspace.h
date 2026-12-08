@@ -161,7 +161,7 @@ public:
     /// SeparateWindow never touches the viewport, and the game is launched without a hosted
     /// window. InViewport tries to host the game in the World viewport. On refusal,
     /// nothing is launched and the workspace shows the reason with a "Play in a separate
-    /// window" offer, which emits PlayRequested(PlayMode::SeparateWindow). Play never switches
+    /// window" offer, which emits PlayActionRequested(PlayMode::SeparateWindow). Play never switches
     /// modes silently.
     /// @param mode Where to open the game; normally GetPlayMode().
     /// @param outAddress The game's `LUDUS_HOSTED_WINDOW` value; set only for PlayWindow::InViewport.
@@ -169,8 +169,8 @@ public:
     [[nodiscard]] PlayWindow PreparePlay(PlayMode mode, QString& outAddress);
     /// Why Play in the viewport is unavailable, as the workspace shows it; empty while no refusal is shown.
     [[nodiscard]] QString GetPlayUnavailableText() const;
-    /// Resolve the selected spawn or the sole spawn in the current saved built-in World.
-    [[nodiscard]] bool GetBuiltInPlaySelection(QString& outWorld, QString& outSpawn, QString& outError) const;
+    /// Save the World and emit PlayRequested when the saved document is ready for its configured game.
+    void SaveAndRequestPlay(PlayMode mode);
     /// Check that the open built-in World is saved inside the project and has the First Person Player spawn.
     /// @param spawn Entity key of the spawn the project's Play start names.
     /// @param outWorld The World's project-relative path; set only on success.
@@ -293,6 +293,8 @@ Q_SIGNALS:
     void PreviewStarting();
     /// Play saved World was chosen, or the separate-window offer after a refusal.
     /// @param mode Where the game should open.
+    void PlayActionRequested(ludus::editor::PlayMode mode);
+    /// The World finished saving for its configured game.
     void PlayRequested(ludus::editor::PlayMode mode);
     /// GetRenderPreview now returns a different viewport renderer (the shown view changed).
     void RenderPreviewChanged();
@@ -351,7 +353,6 @@ private:
     void invalidateScene();
     void SceneCompleted(bool accepted);
     void SceneVerified(bool accepted);
-    void requestPlayAfterSave(PlayMode mode);
     void completePlayAfterSave(bool isSaved);
     void Render();
     void RenderInspector();

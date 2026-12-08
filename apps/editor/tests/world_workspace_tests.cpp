@@ -2037,6 +2037,7 @@ TEST_CASE("Separate-window Play leaves the viewport alone and a refusal offers i
     const QString path = Fixture(dir);
     WorldWorkspace view;
     QList<PlayMode> requests;
+    QObject::connect(&view, &WorldWorkspace::PlayActionRequested, &view, &WorldWorkspace::SaveAndRequestPlay);
     QObject::connect(&view, &WorldWorkspace::PlayRequested, &view, [&requests](PlayMode mode) {
         requests.append(mode);
     });

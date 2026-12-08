@@ -422,9 +422,11 @@ forwards that line to Output and reports it to the Editor as `runtime_ready`.
 ## Play a saved World on macOS
 
 Add a **First Person Player** and mark the floor and walls that should block
-movement with **Static Collider**. Save the World, select the spawn in the
-hierarchy, and choose **Play saved World**. Play uses the sole spawn automatically
-when the World has one. Save changes before starting another session.
+movement with **Static Collider**. Choose **Play saved World** to play from the
+selected First Person Player or the World's sole spawn. With several spawns and
+none selected, choose one in **Choose a Player Spawn** and click **Play**. The
+choice applies to this run. If the World has unsaved edits, confirm **Save and
+Play** to use them.
 
 The Editor prepares a private runtime snapshot and starts its bundled first-person
 player through the supervised launch path. The game opens in the chosen viewport

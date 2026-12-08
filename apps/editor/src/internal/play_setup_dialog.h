@@ -17,6 +17,10 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
+/// Ask for a one-time First Person Player choice. Returns the chosen stable key or empty on cancellation.
+/// The caller owns the parent and the spawn list until the modal dialog closes.
+[[nodiscard]] QString AskForPlaySpawn(QWidget& inoutParent, const QString& world, const QList<PlaySpawn>& spawns);
+
 /// What the editor knows when it opens Set Up Play.
 struct PlaySetupContext final
 {
