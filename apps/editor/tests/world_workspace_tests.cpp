@@ -2950,6 +2950,7 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     namespace math = ludus::foundation::math;
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
     WorldDocument document = UnboundDocument();
     RenderScene scene = MakeInteractionScene();
     const QString hinge = scene.Objects[0].Id;
@@ -2965,7 +2966,7 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     QString error;
     REQUIRE(document.ImportScene(level, error) == true);
     const QJsonObject authored = document.Draft();
-    const QString worldPath = directory.filePath(QStringLiteral("room.world.json"));
+    const QString worldPath = QDir(root).filePath(QStringLiteral("room.world.json"));
     Write(worldPath, document.Encode());
     const QByteArray savedWorld = Read(worldPath);
 
@@ -2982,7 +2983,7 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     interaction.SetTool(ViewportObjectInteraction::Tool::Rotate);
 
     WorldRotationTimeline timeline(nullptr);
-    timeline.SetWorld(document, worldPath, directory.path(), viewport, preview, hinge, true);
+    timeline.SetWorld(document, worldPath, root, viewport, preview, hinge, true);
     QObject::connect(&interaction,
                      &ViewportObjectInteraction::PlacementCommitted,
                      &timeline,
@@ -3043,12 +3044,12 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     redoOrNull->click();
     CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == halfOpen.Objects[1].Transform);
 
-    const QString path = directory.filePath(QStringLiteral("door.luseq.json"));
+    const QString path = QDir(root).filePath(QStringLiteral("door.luseq.json"));
     QSignalSpy saves(&timeline, &WorldRotationTimeline::SequenceSaved);
     REQUIRE(timeline.SaveSequence(path) == true);
     REQUIRE(saves.size() == 1);
     EditorSequenceSource saved;
-    REQUIRE(WorldRotationTimeline::ReadProjectSequence(directory.path(), path, saved, error) == true);
+    REQUIRE(WorldRotationTimeline::ReadProjectSequence(root, path, saved, error) == true);
     CHECK(timeline.IsForCurrentWorld(saved) == true);
     CHECK(saved.Document.WorldPath.View() == "room.world.json");
     timeline.StopPreview();
