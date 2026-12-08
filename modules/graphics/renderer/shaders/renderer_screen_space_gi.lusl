@@ -239,7 +239,9 @@ float32x3 ReadDynamicDiffuse(float32x3 positionWorld, float32x3 normalWorld)
     float32x3 sum = float32x3(0);
     float32 total = 0;
     for (int32 z = 0; z < 2; ++z)
+    {
         for (int32 y = 0; y < 2; ++y)
+        {
             for (int32 x = 0; x < 2; ++x)
             {
                 int32x3 corner = int32x3(x, y, z);
@@ -261,6 +263,8 @@ float32x3 ReadDynamicDiffuse(float32x3 positionWorld, float32x3 normalWorld)
                 sum += weight * giDynamicProbes[uint32(address + normalBin)].rgb;
                 total += weight;
             }
+        }
+    }
     return sum / max(total, DDGI_MIN_WEIGHT);
 }
 

@@ -21,7 +21,7 @@ constexpr uint32 COUNT_Z = 16;
 constexpr uint32 PROBE_COUNT = COUNT_X * COUNT_Y * COUNT_Z;
 constexpr usize FIELD_BYTES =
     (LUDUS_DDGI_GRID_WORDS + PROBE_COUNT * LUDUS_DDGI_BINS * LUDUS_DDGI_BIN_WORDS) * sizeof(math::Vector4);
-constexpr usize RAY_BUDGET_BYTES = 128 * 1024 * 1024;
+constexpr usize RAY_BUDGET_BYTES = usize{128} * 1024 * 1024;
 bool IsAccepted(Status status) noexcept
 {
     return status == Status::Ready || status == Status::Pending;
