@@ -1,4 +1,5 @@
 #include "internal/world_workspace.h"
+#include "internal/world_rotation_timeline.h"
 
 #include "internal/document_save.h"
 #include "internal/world_parent_conflict.h"
@@ -1066,6 +1067,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     files->addWidget(mImportReportToggleOrNull);
     header->addLayout(files);
     header->addLayout(playNotice);
+    initializeRotationTimeline(*files, *header);
     QHBoxLayout* previewRow = new QHBoxLayout;
     ImportPreview_ = new QPlainTextEdit(this);
     ImportPreview_->setObjectName(QStringLiteral("worldImportPreview"));
@@ -2466,6 +2468,10 @@ void WorldWorkspace::SceneVerified(bool accepted)
 }
 void WorldWorkspace::requestPlayAfterSave(PlayMode mode)
 {
+    if (mRotationTimelineOrNull != nullptr)
+    {
+        mRotationTimelineOrNull->StopPreview();
+    }
     mPlaySaveGeneration = DocumentGeneration_;
     mPlaySaveMode = mode;
     completePlayAfterSave(Save());
@@ -6900,6 +6906,10 @@ bool WorldWorkspace::Recover()
 }
 WorldWorkspace::WorldCloseDecision WorldWorkspace::requestCloseDecision()
 {
+    if (mRotationTimelineOrNull != nullptr && mRotationTimelineOrNull->ConfirmDiscard() == false)
+    {
+        return WorldCloseDecision::Cancel;
+    }
     WorldMaterialDocument* materialOrNull = mMaterialDocumentOrNull.data();
     if (materialOrNull != nullptr && materialOrNull->isVisible() == true && materialOrNull->HasUnappliedEdits() == true)
     {
@@ -6972,6 +6982,10 @@ RenderPreview& WorldWorkspace::GetRenderPreview() noexcept
 }
 PlayViewportStartResult WorldWorkspace::beginPlayInViewport()
 {
+    if (mRotationTimelineOrNull != nullptr)
+    {
+        mRotationTimelineOrNull->StopPreview();
+    }
     if (Document_.Loaded() == true && Document_.HasBuiltInSchema() == true && Render_->isHidden() == true &&
         Scene_->PreviewRunning() == true)
     {

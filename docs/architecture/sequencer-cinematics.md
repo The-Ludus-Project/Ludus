@@ -6,9 +6,9 @@ and source/cooked sequence assets, durable binding resolution and camera
 selection under [sequence assets and binding resolution](#sequence-assets-and-binding-resolution).
 The SQ1 camera-only capture runner, its raster producer and the
 `ludus-sequence-capture` command are implemented; see
-[run a sequence capture](#run-a-sequence-capture). The editor timeline, the
-scene adapter that builds a binding catalog from a World, parent composition
-and object-track capture remain proposed.
+[run a sequence capture](#run-a-sequence-capture). The native editor can
+[author and scrub an object rotation](#key-a-hinge-in-the-world-viewport).
+General multitrack editing and object-track capture remain proposed.
 Existing camera, geometry and capture facilities are identified under
 [integration](#integration-and-ownership).
 The offline capture runner samples the camera at each scheduled output time
@@ -576,6 +576,34 @@ Seeded variation, orbit and multi-object patterns can extend this interface afte
 the baseline; they must reuse addressed randomness and stable object identities.
 
 ## Preview and editor interaction
+
+### Key a hinge in the World viewport
+
+1. Select the hinge in the World hierarchy. Position the door mesh around its
+   authored pivot. For an imported assembly, parent parts such as the handle
+   to the hinge before creating the sequence.
+2. Open **Sequencer** in the World toolbar and select **New**. At tick zero,
+   select **Set Rotation Key** to capture the closed pose.
+3. Move the playhead to the opening time. A new clip spans two seconds on
+   the flick timebase. Its slider steps through 60 frames per second.
+   Drag a ring with the viewport's **Rotate** tool to pose the hinge and
+   select **Set Rotation Key**. Scrubbing before keying returns to the
+   authored sequence pose.
+4. Drag the playhead or use the tick field to inspect the swing. **Go to
+   key** jumps to an authored key. **Undo Key** and **Redo Key** edit the
+   sequence history. **Stop Preview** restores the authored World pose.
+5. Use **Save** in Sequencer to write a separate `.luseq.json` asset. Open
+   that asset again from Sequencer with its World loaded.
+
+This timeline edits one enabled object rotation track in the native World
+render-graph viewport. It samples the existing Sequencer quaternion track
+and composes its pose with the assembly's authored placements. Scrubbing
+changes the viewport extraction for the selected tick. The World and its
+undo history retain the authored placement. Version-1 World bindings are
+pinned to the saved file, so save changes to a hinge's placement before
+creating a sequence for that revision. A version-2 sequence binds by the
+World and entity UUIDs. Game Play and packaged runtime playback are separate
+from this authoring workflow.
 
 Add a **Sequence** document tab with a time ruler, playhead, transport controls
 and rows grouped by bound object/camera. The World viewport remains the visual

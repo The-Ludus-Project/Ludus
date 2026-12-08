@@ -33,6 +33,7 @@
 
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QSize>
@@ -68,6 +69,11 @@ public:
     ~RenderPreview() override;
     // Reject malformed private snapshots before touching fixed GPU handle arrays.
     [[nodiscard]] bool SetScene(const RenderScene& scene);
+    void SetSequencePreviewTransforms(const QHash<QString, foundation::math::Affine3>& transforms);
+    [[nodiscard]] foundation::uint64 GetSequencePreviewRevision() const noexcept;
+    [[nodiscard]] RenderScene MakeSequencePreviewScene() const;
+    [[nodiscard]] foundation::math::Affine3 GetObjectPreviewTransform(const PreviewObject& object) const;
+
     /// Update lighting inputs without changing the World extraction or its geometry resources.
     void SetProbeGrid(const graphics::renderer::GiProbeGrid& grid) noexcept;
     void SetSurfaceBakeWorldPath(const QString& path);
@@ -500,6 +506,7 @@ Q_SIGNALS:
     /// The bake state for the current extraction changed, even when a project graph draws the image.
     void ProbeBakeChanged();
     void NavigationChanged();
+    void SequencePreviewChanged();
     void RasterExposureChanged();
     /// SetLightingView changed the lighting view or its light.
     void LightingViewChanged();
@@ -671,6 +678,8 @@ private:
     /// Detach and release every overlay version; resetRenderer also drops the renderer before device loss.
     void releaseRayPathOverlay(bool shouldResetRenderer) noexcept;
     RenderScene Scene_;
+    QHash<QString, foundation::math::Affine3> mSequencePreviewTransforms;
+    foundation::uint64 mSequencePreviewRevision = 0;
     WorldSurfaceBakeState mSurfaceBake;
     /// TryGetBounds({}) of Scene_, replaced with it in SetScene.
     foundation::math::Aabb3 mSceneBoundsWorld{};

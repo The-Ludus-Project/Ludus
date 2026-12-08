@@ -32,6 +32,7 @@ class QLineEdit;
 class QTreeWidget;
 class QPlainTextEdit;
 class QPushButton;
+class QHBoxLayout;
 class QVBoxLayout;
 class QResizeEvent;
 class QSplitter;
@@ -54,6 +55,7 @@ class RenderPanel;
 class RenderPreview;
 class RendererWorkspace;
 struct RenderScene;
+class WorldRotationTimeline;
 class LevelWorkspace;
 class InspectorLabelColumn;
 class InspectorSection;
@@ -480,6 +482,8 @@ private:
     void frameEntity(const QString& id);
     void showEntityMenu(const QPoint& positionGlobal, const QString& entityId);
     void updateViewportInteraction();
+    void initializeRotationTimeline(QHBoxLayout& inoutFiles, QVBoxLayout& inoutHeader);
+    void refreshRotationTimeline(bool canEdit);
     void exploreFirstPerson();
     void commitViewportPlacement(const QString& id, const QJsonObject& placement);
     /// Undo history name for a viewport placement, from the active gizmo tool ("Move Entity", ...).
@@ -638,6 +642,7 @@ private:
     QByteArray ConversionSchema_;
     foundation::uint64 SceneGeneration_ = 0;
 
+    WorldRotationTimeline* mRotationTimelineOrNull = nullptr;
     QString Root_;
     QString Path_;
     WorldPropertyEditor* mPropertyEditorOrNull = nullptr;

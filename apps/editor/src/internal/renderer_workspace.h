@@ -994,6 +994,9 @@ private:
     bool mArePreviewInputsDirty = true;
     QSize mPreviewTargetSize;
     QByteArray mPreviewSceneIdentity;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    foundation::uint64 mSequencePreviewRevision = 0;
+#endif
     QSharedPointer<const WorldSurfaceBake> mPreviewSurfaceBake;
     /// Semantic graph inputs of the runtime request; older activation errors cannot fail a new draft.
     QByteArray mPreviewInputIdentity;

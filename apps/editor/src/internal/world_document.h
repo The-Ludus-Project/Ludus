@@ -265,6 +265,9 @@ public:
     /// from the gizmo's float32 composition in its last bits.
     /// @param placement ScenePlacement() fields: basis (nine numbers), position, rotation and scale (three each).
     [[nodiscard]] static foundation::math::Affine3 MakeSceneMeshToParent(const QJsonObject& placement) noexcept;
+    [[nodiscard]] static foundation::math::Quaternion MakeScenePlacementRotation(const QJsonArray& degrees) noexcept;
+    [[nodiscard]] static foundation::math::Affine3
+    MakeSceneMeshToParent(const QJsonObject& placement, foundation::math::Quaternion rotationMesh) noexcept;
     /// The draft with every scene instance's position, rotation and scale removed, including
     /// values held by the schema's scene_transform component binding. Two drafts that compare
     /// equal here differ at most in scene placement, which SceneLevel turns into object transforms.

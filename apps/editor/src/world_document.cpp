@@ -2566,15 +2566,44 @@ QJsonObject WorldDocument::MakeDraftWithoutScenePlacements() const
     draft.insert(QStringLiteral("entities"), entities);
     return draft;
 }
+foundation::math::Quaternion WorldDocument::MakeScenePlacementRotation(const QJsonArray& degrees) noexcept
+{
+    namespace math = foundation::math;
+    math::Quaternion rotationX;
+    math::Quaternion rotationY;
+    math::Quaternion rotationZ;
+    static_cast<void>(
+        math::TryFromAxisAngle({1, 0, 0},
+                               math::DegreesToRadians(static_cast<foundation::float32>(degrees.at(0).toDouble())),
+                               rotationX));
+    static_cast<void>(
+        math::TryFromAxisAngle({0, 1, 0},
+                               math::DegreesToRadians(static_cast<foundation::float32>(degrees.at(1).toDouble())),
+                               rotationY));
+    static_cast<void>(
+        math::TryFromAxisAngle({0, 0, 1},
+                               math::DegreesToRadians(static_cast<foundation::float32>(degrees.at(2).toDouble())),
+                               rotationZ));
+    math::Quaternion rotationMesh;
+    static_cast<void>(math::TryNormalize(rotationZ * rotationY * rotationX, rotationMesh));
+    return rotationMesh;
+}
+
 foundation::math::Affine3 WorldDocument::MakeSceneMeshToParent(const QJsonObject& placement) noexcept
+{
+    return MakeSceneMeshToParent(placement,
+                                 MakeScenePlacementRotation(placement.value(QStringLiteral("rotation")).toArray()));
+}
+
+foundation::math::Affine3 WorldDocument::MakeSceneMeshToParent(const QJsonObject& placement,
+                                                               foundation::math::Quaternion rotationMesh) noexcept
 {
     namespace math = foundation::math;
     const QJsonArray basis = placement.value(QStringLiteral("basis")).toArray();
     const QJsonArray position = placement.value(QStringLiteral("position")).toArray();
-    const QJsonArray rotation = placement.value(QStringLiteral("rotation")).toArray();
     const QJsonArray scale = placement.value(QStringLiteral("scale")).toArray();
     const auto read = [](const QJsonArray& values, qsizetype index) noexcept {
-        return static_cast<foundation::float32>(values[index].toDouble());
+        return static_cast<foundation::float32>(values.at(index).toDouble());
     };
     constexpr qsizetype AXIS_COUNT = 3;
     math::Affine3 importedMeshToParent;
@@ -2583,14 +2612,8 @@ foundation::math::Affine3 WorldDocument::MakeSceneMeshToParent(const QJsonObject
         const qsizetype first = column * AXIS_COUNT;
         importedMeshToParent.Columns[column] = {read(basis, first), read(basis, first + 1), read(basis, first + 2)};
     }
-    math::Quaternion rotationX;
-    math::Quaternion rotationY;
-    math::Quaternion rotationZ;
-    static_cast<void>(math::TryFromAxisAngle({1, 0, 0}, math::DegreesToRadians(read(rotation, 0)), rotationX));
-    static_cast<void>(math::TryFromAxisAngle({0, 1, 0}, math::DegreesToRadians(read(rotation, 1)), rotationY));
-    static_cast<void>(math::TryFromAxisAngle({0, 0, 1}, math::DegreesToRadians(read(rotation, 2)), rotationZ));
     math::TransformTRS adjustmentMesh;
-    static_cast<void>(math::TryNormalize(rotationZ * rotationY * rotationX, adjustmentMesh.Rotation));
+    adjustmentMesh.Rotation = rotationMesh;
     adjustmentMesh.Scale = {read(scale, 0), read(scale, 1), read(scale, 2)};
     math::Affine3 meshToParent = math::Compose(importedMeshToParent, math::ToAffine3(adjustmentMesh));
     meshToParent.Translation = {read(position, 0), read(position, 1), read(position, 2)};

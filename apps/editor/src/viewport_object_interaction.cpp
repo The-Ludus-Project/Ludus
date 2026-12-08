@@ -280,6 +280,7 @@ ViewportObjectInteraction::ViewportObjectInteraction(RenderPreview& inoutPreview
 void ViewportObjectInteraction::SetWorld(const WorldDocument& world, const QString& selected, bool canEdit)
 {
     Cancel();
+    mBasePlacement = {};
     if (mPreviewOrNull.isNull() == true)
     {
         mCanEdit = false;
@@ -394,7 +395,31 @@ void ViewportObjectInteraction::SetWorld(const WorldDocument& world, const QStri
         }
     }
     mCanEdit = mCanEdit == true && hasParent == true;
+    mBasePlacement = mPlacement;
     Q_EMIT Changed();
+}
+const QJsonObject& ViewportObjectInteraction::GetBasePlacement() const noexcept
+{
+    return mBasePlacement;
+}
+const QJsonObject& ViewportObjectInteraction::GetCurrentPlacement() const noexcept
+{
+    return mPlacement;
+}
+void ViewportObjectInteraction::SetSequenceRotation(const QJsonArray& degrees)
+{
+    if (mBasePlacement.isEmpty() == true)
+    {
+        return;
+    }
+    const QJsonValue rotation =
+        degrees.isEmpty() == true ? mBasePlacement.value(QStringLiteral("rotation")) : QJsonValue(degrees);
+    if (mPlacement.value(QStringLiteral("rotation")) != rotation)
+    {
+        Cancel();
+        mPlacement.insert(QStringLiteral("rotation"), rotation);
+        Q_EMIT Changed();
+    }
 }
 void ViewportObjectInteraction::SetTerrainFootprint(const QJsonObject& recipe)
 {
@@ -836,10 +861,11 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
     const bool hasMeshBounds = refreshMeshBounds();
     for (const PreviewObject& object : scene.Objects)
     {
+        const math::Affine3 meshToWorld = mPreviewOrNull->GetObjectPreviewTransform(object);
         math::Affine3 worldToMesh;
         // Generated terrain water is not an entity, so a click passes through it to the terrain.
         if (object.Mesh < 0 || object.Mesh >= scene.Meshes.size() || IsTerrainWaterObjectId(object.Id) == true ||
-            math::TryInverse(object.Transform, worldToMesh) != math::MathStatus::Success)
+            math::TryInverse(meshToWorld, worldToMesh) != math::MathStatus::Success)
         {
             continue;
         }
@@ -882,9 +908,9 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
                 if (shouldComputeTerrainSlope == true || outReceiverOrNull != nullptr)
                 {
                     const math::Vector3 firstWorld =
-                        math::TransformVector(object.Transform, positionsMesh[b] - positionsMesh[a]);
+                        math::TransformVector(meshToWorld, positionsMesh[b] - positionsMesh[a]);
                     const math::Vector3 secondWorld =
-                        math::TransformVector(object.Transform, positionsMesh[c] - positionsMesh[a]);
+                        math::TransformVector(meshToWorld, positionsMesh[c] - positionsMesh[a]);
                     const math::Vector3 normalWorld = math::Cross(firstWorld, secondWorld);
                     if (shouldComputeTerrainSlope == true)
                     {
@@ -901,7 +927,7 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
                             math::TryNormalize(normalWorld, unitNormalWorld) == math::MathStatus::Success &&
                             math::Abs(unitNormalWorld.X) <= RECEIVER_ALIGNMENT_TOLERANCE &&
                             math::Abs(unitNormalWorld.Y) <= RECEIVER_ALIGNMENT_TOLERANCE;
-                        outReceiverOrNull->ZWorld = math::TransformPoint(object.Transform, positionsMesh[a]).Z;
+                        outReceiverOrNull->ZWorld = math::TransformPoint(meshToWorld, positionsMesh[a]).Z;
                     }
                 }
                 result = object.Id;
@@ -1963,6 +1989,10 @@ bool ViewportObjectInteraction::Move(QPointF positionPixel, bool shouldSnap)
     mReadoutAnchorPixel = positionPixel;
     mCandidate = mPlacement;
     mCandidate.insert(key, values);
+    if (mTool == Tool::Rotate)
+    {
+        Q_EMIT RotationGestureChanged(mSelected, values);
+    }
     Q_EMIT Changed();
     return true;
 }
@@ -2028,6 +2058,10 @@ bool ViewportObjectInteraction::Release()
     {
         Q_EMIT PlacementCommitted(mSelected, candidate);
     }
+    if (mTool == Tool::Rotate)
+    {
+        Q_EMIT RotationGestureChanged(mSelected, {});
+    }
     Q_EMIT Changed();
     return true;
 }
@@ -2041,6 +2075,10 @@ void ViewportObjectInteraction::Cancel()
         mTerrainStroke = {};
         mCandidate = {};
         mReadoutText.clear();
+        if (mTool == Tool::Rotate)
+        {
+            Q_EMIT RotationGestureChanged(mSelected, {});
+        }
         Q_EMIT Changed();
         if (hasTerrainStroke == true)
         {
@@ -2142,7 +2180,9 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
         {
             continue;
         }
-        const math::Affine3 meshToWorld = mDragTarget.IsValid() == true ? makeTransform(mCandidate) : object.Transform;
+        const math::Affine3 meshToWorld = mDragTarget.IsValid() == true
+                                              ? makeTransform(mCandidate)
+                                              : mPreviewOrNull->GetObjectPreviewTransform(object);
         if (mIsGpuOutlineEnabled == true)
         {
             mGpuOutline.SceneIdentity = scene.Identity;

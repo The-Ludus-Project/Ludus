@@ -984,6 +984,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/content_world_usages.h
     src/content_world_usages.cpp
     src/world_viewport_editing.cpp
+    src/world_rotation_timeline.cpp
+    src/internal/world_rotation_timeline.h
     src/internal/controller.h
     src/internal/configuration_workspace.h
     src/internal/main_window.h
@@ -1074,6 +1076,8 @@ target_link_libraries(ludus_editor_application
         Ludus::RuntimeConfigurationSchemas
         Ludus::FoundationMath
         Ludus::GameplayCamera
+        Ludus::SequenceContent
+        ludus_editor_file_write
         Ludus::GameplayWorld
         Ludus::GraphicsRenderer
         # Explore as Player uses the same walking controller as the built-in player.
