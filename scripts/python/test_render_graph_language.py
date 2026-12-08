@@ -247,6 +247,30 @@ class RenderGraphLanguageTests(unittest.TestCase):
         # Ray inputs and outputs come from ray_shader.luslh, so a callback without bindings has no header.
         self.assertIsNone(language.schema_header('main_shaders/miss.lusl', programs, schemas, build))
 
+    def test_visibility_raster_schema_header_declares_encoding_helpers(self):
+        base_fields = [{'id': 'PositionMesh', 'type': 'Float3'}, {'id': 'MeshToClipRow0', 'type': 'Float4'},
+                       {'id': 'MeshToClipRow1', 'type': 'Float4'}, {'id': 'MeshToClipRow2', 'type': 'Float4'},
+                       {'id': 'MeshToClipRow3', 'type': 'Float4'}, {'id': 'Color', 'type': 'Float4'}]
+        visibility_fields = base_fields + [{'id': 'Primitive', 'type': 'Float2'},
+                                           {'id': 'DrawInstance', 'type': 'Float2'}]
+        varying = {'id': 'VisibilityRasterVarying', 'role': 'Varying',
+                   'fields': [{'id': 'PositionClip', 'type': 'Float4'}, {'id': 'Color', 'type': 'Float4'},
+                              {'id': 'Primitive', 'type': 'Float2'}, {'id': 'DrawInstance', 'type': 'Float2'}]}
+        programs = {'Color': {'source': 'main_shaders/color.lusl', 'stage': 'fragment',
+                              'input': 'VisibilityRasterVarying', 'output': 'Color', 'bindings': []}}
+        plain = language.schema_header('main_shaders/color.lusl', programs,
+                                       {'RendererStatic': {'id': 'RendererStatic', 'role': 'Vertex',
+                                                           'fields': base_fields},
+                                        'VisibilityRasterVarying': varying}, build).decode()
+        self.assertNotIn('EncodeVisibility', plain)
+        self.assertNotIn('GetRasterPrimitiveIndex', plain)
+        visibility = language.schema_header('main_shaders/color.lusl', programs,
+                                            {'RendererStatic': {'id': 'RendererStatic', 'role': 'Vertex',
+                                                                'fields': visibility_fields},
+                                             'VisibilityRasterVarying': varying}, build).decode()
+        self.assertIn('uint32 GetRasterPrimitiveIndex(in float32x2 primitive);', visibility)
+        self.assertIn('float32x4 EncodeVisibility(in uint32 instanceIndex, in uint32 primitiveIndex);', visibility)
+
     def test_generated_module_cannot_replace_an_authored_file(self):
         self.write('main_shaders/miss.lusl', '')
         self.write('main_shaders/miss.lusl.slang', '// authored\n')

@@ -981,7 +981,7 @@ TEST_CASE("Visibility configurations apply from the canvas and preserve authored
         CHECK(document.GetDraft(library).contains("VisibilityResolveOpaqueMaterial") == true);
         CHECK(document.GetDraft(library).contains("TriangleLoop") == true);
         CHECK(document.GetDraft(producerFile).contains("VisibilityGeometry") == true);
-        CHECK(document.GetDraft(QStringLiteral("opaque_material_resolve/main_shaders/resolve.slang"))
+        CHECK(document.GetDraft(QStringLiteral("opaque_material_resolve/main_shaders/resolve.lusl"))
                   .contains("LoadVisibilitySurface") == true);
     }
     else
@@ -1007,9 +1007,8 @@ TEST_CASE("Visibility configurations apply from the canvas and preserve authored
         CHECK(hasLightQuery == true);
     }
     CHECK(document.GetDraft(QStringLiteral("main_shaders/geometry.slang")) == beforeGeometry);
-    CHECK(
-        document.GetDraft(QStringLiteral("visibility_buffer/main_shaders/color.slang")).contains("EncodeVisibility") ==
-        true);
+    CHECK(document.GetDraft(QStringLiteral("visibility_buffer/main_shaders/color.lusl")).contains("EncodeVisibility") ==
+          true);
     const QByteArray afterLibrary = document.GetDraft(library);
     const QByteArray afterManifest = document.GetDraft(manifest);
     workspace.Undo();
@@ -1171,7 +1170,7 @@ TEST_CASE("Visibility imports reuse compatible shader records and number around 
                                                 QStringLiteral("Visibility"),
                                                 QStringLiteral("visibility-buffer"),
                                                 error) == RenderGraphDocumentStatus::Ok);
-    const QString shader = QStringLiteral("visibility_buffer/main_shaders/color.slang");
+    const QString shader = QStringLiteral("visibility_buffer/main_shaders/color.lusl");
     const QByteArray original = document.GetDraft(shader);
     REQUIRE(document.ApplyConfigurationTemplate(ROOT_GRAPH,
                                                 QStringLiteral("Reflections"),
@@ -1200,7 +1199,7 @@ TEST_CASE("Visibility imports reuse compatible shader records and number around 
                                                     &notice) == RenderGraphDocumentStatus::Ok);
         // The edit stays, and the shared raster producer is numbered with the rays that use it.
         CHECK(document.GetDraft(shader) == edited);
-        CHECK(document.GetDraft(QStringLiteral("visibility_buffer_2/main_shaders/color.slang")) == original);
+        CHECK(document.GetDraft(QStringLiteral("visibility_buffer_2/main_shaders/color.lusl")) == original);
         const QByteArray library = document.GetDraft(QStringLiteral("Numbered.lurender.json"));
         CHECK(library.contains("Visibility2Geometry") == true);
         CHECK(library.contains("VisibilitySecondary2") == true);

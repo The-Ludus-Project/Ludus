@@ -475,6 +475,12 @@ extern slang
     };
     TriangleData GetTriangle(in SceneContext scene, in uint32 triangleIndex);
 
+    /// Reconstruct the rasterized visibility-buffer first hit (visibility_buffer.slang).
+    SceneQuery LoadVisibilitySurface(in SceneContext scene,
+                                     in RayLaunch launch,
+                                     inout RayQueryContext inoutQueries,
+                                     out SurfaceHit outHit);
+
     /// Per-pixel primary hit records (primary_hit_record.slang) and persistent render-graph buffers.
     static const uint32 PRIMARY_HIT_RECORD_WORDS;
     static const uint32 PRIMARY_HIT_RECORD_WORD_BYTES;

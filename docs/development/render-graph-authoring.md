@@ -5862,7 +5862,7 @@ library configuration in `resolve_library.lurender.json`. Its inputs are Scene,
 View and a color target. The nested `VisibilityBuffer` uses that target's size.
 The compute node loads the raster hit and evaluates its material, emission and
 unshadowed directional, point and spot lights. Clear pixels show the World
-environment. Edit `main_shaders/resolve.slang` to change the shading, or wire
+environment. Edit `main_shaders/resolve.lusl` to change the shading, or wire
 another pass to the library's color, visibility or depth output. Color is linear
 RGBA8Unorm and clamps at one. The template's producer draws single-sample opaque
 static triangles; to add masked coverage, see
