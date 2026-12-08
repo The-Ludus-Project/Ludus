@@ -615,9 +615,16 @@ QString RenderGraphShaderAssistance::GetTargetCodeMessage() const
     {
         return mTargetMessage;
     }
+    if (IsTargetCodeCurrent() == false && mTargetCode.Revision != mDocument.GetRevision())
+    {
+        return QStringLiteral("This target code was compiled from draft r%1 and the draft is now r%2; line mapping "
+                              "is off until you Refresh.")
+            .arg(mTargetCode.Revision)
+            .arg(mDocument.GetRevision());
+    }
     if (IsTargetCodeCurrent() == false)
     {
-        return QStringLiteral("The draft, shader context or target changed since this target code was compiled; "
+        return QStringLiteral("The shader context or target changed since this target code was compiled; "
                               "line mapping is off until you Refresh.");
     }
     return {};
