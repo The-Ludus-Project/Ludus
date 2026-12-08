@@ -241,7 +241,7 @@ Status CreateClearGlassParameters(rhi::DeviceHandle device,
                             static_cast<float32>(extent.Height),
                             camera.Depth == DepthConvention::ReverseZ ? 0.0F : 1.0F,
                             0},
-        .Output = {exposure, static_cast<float32>(curve), 0, 0},
+        .Output = {exposure, static_cast<float32>(curve), camera.RasterWaterRipplePhase, 0},
         .ReflectionRadiance = {reflectionRadiance.X, reflectionRadiance.Y, reflectionRadiance.Z, 0},
     };
     return rhi::CreateBuffer(device,

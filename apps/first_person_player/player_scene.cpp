@@ -172,6 +172,24 @@ bool PlayerScene::Build(const PlayableSnapshot& snapshot) noexcept
             return false;
         }
     }
+    for (const PlayerFluidSurface& fluid : snapshot.FluidSurfaces)
+    {
+        if (fluid.ShouldUseProceduralWater == false)
+        {
+            continue;
+        }
+        if (HasProceduralWater == false)
+        {
+            rr::SceneShaderMaterial water;
+            water.IsRasterWater = true;
+            if (Materials.TryAdd(water) == false)
+            {
+                return false;
+            }
+            HasProceduralWater = true;
+        }
+        MaterialBindings[fluid.ObjectIndex] = static_cast<uint32>(Materials.GetSize() - 1);
+    }
     Inputs.Materials = Materials.AsView();
     Inputs.Lights = Lights.AsView();
     Inputs.Environment = scene.Environment.Rgb;

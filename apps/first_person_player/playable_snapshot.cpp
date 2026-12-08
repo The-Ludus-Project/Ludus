@@ -434,12 +434,19 @@ bool ReadLightFlickerBinding(JsonValue entity, uint64 version, PlayableSnapshot&
     return false;
 }
 
-bool ReadFluidSurface(JsonValue value, usize objectIndex, PlayableSnapshot& inoutSnapshot) noexcept
+bool ReadFluidSurface(JsonValue value, usize objectIndex, uint64 version, PlayableSnapshot& inoutSnapshot) noexcept
 {
     PlayerFluidSurface surface;
     surface.ObjectIndex = objectIndex;
-    return inoutSnapshot.FluidSurfaces.GetSize() < format::MAX_PLAYABLE_FLUID_SURFACES &&
-           value.Fields({"restingDepth", "initialRipple", "damping"}) == true &&
+    const JsonValue water = value.Get(format::PLAYABLE_FLUID_PROCEDURAL_WATER);
+    const bool hasValidFields =
+        water.Valid() == true
+            ? version >= format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION &&
+                  value.Fields({"restingDepth", "initialRipple", "damping", format::PLAYABLE_FLUID_PROCEDURAL_WATER}) ==
+                      true &&
+                  water.Boolean(surface.ShouldUseProceduralWater) == true
+            : value.Fields({"restingDepth", "initialRipple", "damping"});
+    return inoutSnapshot.FluidSurfaces.GetSize() < format::MAX_PLAYABLE_FLUID_SURFACES && hasValidFields == true &&
            value.Get("restingDepth").Number(surface.RestingDepth) == true &&
            surface.RestingDepth >= format::MIN_PLAYABLE_FLUID_DEPTH &&
            surface.RestingDepth <= format::MAX_PLAYABLE_FLUID_DEPTH &&
@@ -526,7 +533,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             (isCollider == true && inoutSnapshot.ColliderObjects.TryAdd(i) == false) ||
             (fluidSurface.Valid() == true &&
              (version < format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION || isCollider == true ||
-              ReadFluidSurface(fluidSurface, i, inoutSnapshot) == false)))
+              ReadFluidSurface(fluidSurface, i, version, inoutSnapshot) == false)))
         {
             return false;
         }
@@ -568,7 +575,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION &&
          version != format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION &&
          version != format::PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION &&
-         version != format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION))
+         version != format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION &&
+         version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION))
     {
         return;
     }

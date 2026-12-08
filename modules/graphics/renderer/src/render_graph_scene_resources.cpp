@@ -458,7 +458,7 @@ struct ForwardSceneResources::State final
             static_cast<void>(rhi::Destroy(Device, entry.Handle));
         }
     }
-    void EvictIdle() noexcept
+    void EvictIdleMeshes() noexcept
     {
         for (MeshEntry& entry : Meshes)
         {
@@ -469,6 +469,10 @@ struct ForwardSceneResources::State final
                 entry = {};
             }
         }
+    }
+    void EvictIdle() noexcept
+    {
+        EvictIdleMeshes();
         for (TextureEntry& entry : Textures)
         {
             if (entry.IsUsed == true && entry.Pins == 0)
@@ -1282,6 +1286,14 @@ Status ForwardSceneResources::prepareIntensityUpdate(ForwardSceneGeneration& ino
     return inoutGeneration.Poll();
 }
 
+void ForwardSceneResources::EvictIdleMeshes() noexcept
+{
+    if (mState.Get() != nullptr)
+    {
+        mState->EvictIdleMeshes();
+    }
+}
+
 Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                                       core::UniquePtr<ForwardSceneGeneration>& outGeneration,
                                       const DirectionalNearFootprint& footprint,
@@ -1650,6 +1662,7 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             description.Metallic = material.Metallic;
             description.Roughness = material.Roughness;
             description.Scattering = material.Scattering;
+            description.IsRasterWater = material.IsRasterWater;
             description.Program = material.Program;
             description.NormalScale = material.NormalScale;
             description.Emission = material.Emission;

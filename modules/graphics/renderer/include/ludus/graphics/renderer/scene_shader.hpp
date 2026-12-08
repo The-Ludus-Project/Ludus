@@ -63,6 +63,9 @@ struct SceneShaderMaterial final
     /// Keep emission in the direct Raster surface while omitting it from mesh lights and all ray-scene queries.
     /// Reflection of other lights, occlusion and alpha coverage still use the material normally.
     bool IsEmissionDisplayOnly = false;
+    /// Selects the texture-free water interface in a clustered deferred view with ShouldRenderRasterWater enabled.
+    /// Supply the evolving surface normals as mesh data. Reference transport retains the authored Scattering model.
+    bool IsRasterWater = false;
 };
 /// One ready irradiance chart for the triangle order of a render-graph placement.
 struct SceneSurfaceChart final

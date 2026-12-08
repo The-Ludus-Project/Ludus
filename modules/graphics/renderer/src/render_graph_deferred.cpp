@@ -790,7 +790,7 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
     {
         return status;
     }
-    mHasClearGlass = camera.RasterClearGlassThicknessMetres > 0 && mMaterial.HasClearGlass == true;
+    mHasClearGlass = mMaterial.HasClearGlass;
     const bool shouldIsolateBounce = camera.LightingView == DeferredLightingView::IndirectDiffuse;
     if (shouldIsolateBounce == false && mHasClearGlass == true && mMaterial.HasSkin == true)
     {
