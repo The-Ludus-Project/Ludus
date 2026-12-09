@@ -4,6 +4,7 @@
 #include "player_cloud_weather.h"
 #include "player_fluid_surface.h"
 #include "player_renderer.h"
+#include "player_sequence.h"
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/gameplay/camera/control.hpp>
@@ -43,6 +44,7 @@ public:
     PlayerFluidSurfaces Fluids;
     PlayerScene Scene;
     PlayerBehavior Behavior;
+    PlayerSequences Sequences;
     PlayerRenderer Renderer;
     gameplay::camera::CameraControlView Aim;
     foundation::math::Vector3d EyeWorld;

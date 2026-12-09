@@ -166,6 +166,32 @@
       ]
     },
     {
+      "id": "interactSequence",
+      "label": "Interact Sequence",
+      "help": "Play a saved Sequencer rotation once when the player presses Interact in reach of this entity.",
+      "required": false,
+      "properties": [
+        {
+          "id": "clip",
+          "label": "Sequence clip",
+          "type": "string",
+          "default": "",
+          "unit": "",
+          "help": "Project-relative .luseq.json path. The enabled rotation track must bind this imported mesh."
+        },
+        {
+          "id": "reach",
+          "label": "Reach",
+          "type": "number",
+          "default": 2,
+          "min": 0.1,
+          "max": 10,
+          "unit": "m",
+          "help": "Distance from the player's eye to the hinge."
+        }
+      ]
+    },
+    {
       "id": "interactBehavior",
       "label": "Interact Behavior",
       "help": "Run a project Luau entrypoint when the player presses E near this entity's Transform.",

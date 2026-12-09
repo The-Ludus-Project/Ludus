@@ -371,6 +371,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         constexpr uint32 FIRST_INTERACT_FRAME = 1;
         constexpr uint32 FIRST_INTERACT_RELEASE_FRAME = 4;
         constexpr uint32 SECOND_INTERACT_FRAME = 6;
+        const bool shouldVerifySequence =
+            shouldVerifyFixture == true && shouldVerifyRoute == false && world.Snapshot.Sequences.IsEmpty() == false;
         const bool shouldVerifyBehavior = shouldVerifyFixture == true && world.Snapshot.Behaviors.IsEmpty() == false;
         const bool shouldVerifyFlicker = shouldVerifyFixture == true && shouldVerifyRoute == false &&
                                          world.Scene.LightFlickers.IsEmpty() == false && shouldVerifyBehavior == false;
@@ -380,6 +382,21 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             if (hitchTrialOrNull != nullptr)
             {
                 hitchTrialOrNull->RecordProbe(frames, ROUTE_FIXTURE_FIRST_DOOR);
+            }
+        }
+        else if (shouldVerifySequence == true)
+        {
+            if (frames == FIRST_INTERACT_FRAME)
+            {
+                Record(&controls, { .PhysicalKey = input::Key::KeyE });
+            }
+            else if (frames == FIRST_INTERACT_FRAME + 1)
+            {
+                Record(&controls, { .PhysicalKey = input::Key::KeyE, .Repeat = true });
+            }
+            else if (frames == FIRST_INTERACT_RELEASE_FRAME)
+            {
+                Record(&controls, { .Transition = input::KeyTransition::Up, .PhysicalKey = input::Key::KeyE });
             }
         }
         else if (shouldVerifyFixture == true && shouldVerifyFlicker == false)
@@ -494,16 +511,26 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             ShowDoorPrompt(native, DoorPrompt::Repair);
         }
-        const bool hasBehaviorChange = hasPresented == true && interact.Pressed == true && doorwayOrNull == nullptr &&
-                                       world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
         const float64 worldSeconds =
             hasPresented == true ? static_cast<float64>(now - worldStarted) / time::NANOSECONDS_PER_SECOND : 0;
         const float64 simulationSeconds =
             shouldVerifyFixture == true ? (frames - firstWorldFrame) * FIXTURE_TICK_SECONDS : worldSeconds;
+        const bool hasPressedInteract = hasPresented == true && interact.Pressed == true && doorwayOrNull == nullptr;
+        const bool hasSequenceInteraction =
+            hasPressedInteract == true &&
+            world.Sequences.Interact(
+            {
+                .EyeWorld = world.EyeWorld,
+                .SimulationSeconds = simulationSeconds,
+                .OtherDistanceSquared = world.Behavior.GetReachableDistanceSquared(world.EyeWorld),
+            }) == true;
+        const bool hasBehaviorChange = hasPressedInteract == true && hasSequenceInteraction == false &&
+                                       world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
+        const bool hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene);
         const bool hasFlickerChange = world.Scene.SampleLightFlicker(simulationSeconds);
-        if (hasBehaviorChange == true || hasFlickerChange == true || hasFluidChange == true || isResized == true ||
-            hasPresented == false || world.EyeWorld != priorEyeWorld || motion.Horizontal != 0 ||
-            motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)
+        if (hasSequenceChange == true || hasBehaviorChange == true || hasFlickerChange == true ||
+            hasFluidChange == true || isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
+            motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)
         {
             rr::ViewDescription view;
             if (world.BuildView({ .Width = width, .Height = height }, elapsed, view) == false)
@@ -513,15 +540,24 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             rhi::RasterStatus updated = world.Renderer.Update(world.Scene,
                                                               view,
                                                               world.Fluids.GetRevision(),
-                                                              hasBehaviorChange == true || hasFlickerChange == true);
+                                                              hasBehaviorChange == true || hasFlickerChange == true,
+                                                              hasSequenceChange);
             if (hasBehaviorChange == true)
             {
                 world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
-                if (updated != rhi::RasterStatus::Ready)
-                {
-                    static_cast<void>(world.Scene.SampleLightFlicker(simulationSeconds));
-                    updated = world.Renderer.Update(world.Scene, view, world.Fluids.GetRevision(), true);
-                }
+            }
+            if (hasSequenceChange == true)
+            {
+                world.Sequences.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
+            }
+            if ((hasBehaviorChange == true || hasSequenceChange == true) && updated != rhi::RasterStatus::Ready)
+            {
+                static_cast<void>(world.Scene.SampleLightFlicker(simulationSeconds));
+                updated = world.Renderer.Update(world.Scene,
+                                                view,
+                                                world.Fluids.GetRevision(),
+                                                hasBehaviorChange == true || hasFlickerChange == true,
+                                                hasSequenceChange);
             }
             if (updated == rhi::RasterStatus::CapacityExceeded)
             {
@@ -591,6 +627,20 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             if (frames == ROUTE_FIXTURE_END)
             {
                 return true;
+            }
+        }
+        else if (shouldVerifySequence == true)
+        {
+            if (world.Sequences.HasCompletedClip() == true)
+            {
+                LUDUS_LOG_INFO(LOG_PLAYER, "Interact Sequence presented its final pose at fixture frame {}.", frames);
+                return true;
+            }
+            constexpr uint32 SEQUENCE_FIXTURE_FRAME_LIMIT = 120;
+            if (frames == SEQUENCE_FIXTURE_FRAME_LIMIT)
+            {
+                LUDUS_LOG_ERROR(LOG_PLAYER, "Interact Sequence did not finish. Check the fixture spawn and clip.");
+                return false;
             }
         }
         else if (shouldVerifyFlicker == true)
