@@ -1028,7 +1028,10 @@ TEST_CASE("World names an unavailable project material provider and keeps the la
     workspace.EnableWorldRendering();
     workspace.SetProject(root.path(), 1);
     world.SetProject(root.path(), 1);
-    world.resize(1000, 700);
+    // Wide enough that the World's command row keeps one line while Cancel scene operation shows: a wrapped row
+    // shortens the viewport, and the graph then presents a new camera revision of the same World, which is not the
+    // replacement this test rejects (batch 48198220765).
+    world.resize(1600, 700);
     world.show();
     REQUIRE(world.Open(worldPath) == true);
     ImportAndAssignProvider(world, boards, provider, &workspace);
