@@ -16,6 +16,7 @@
 #include <ludus/content/scene_format/limits.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material_program.h>
+#include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -223,6 +224,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.AlwaysOnLightIds = authored.AlwaysOnLightIds;
     inoutScene.ProbeGrid = authored.ProbeGrid;
     inoutScene.GiProbeReceiverEntityIds = authored.GiProbeReceiverEntityIds;
+    inoutScene.ProceduralWaterEntityIds = authored.ProceduralWaterEntityIds;
     ResolveGiProbeReceiverDraws(inoutScene);
     inoutScene.LuminaireBinding = authored.LuminaireBinding;
     inoutScene.Luminaires = authored.Luminaires;
@@ -1321,8 +1323,10 @@ bool RenderScene::Load(const QString& root,
     const QString apertureComponent = GetApertureComponentId();
     // Imported instances WorldDocument::SceneLevel leaves out of the cooked level.
     const QSet<QString> hiddenSceneEntities = GetHiddenSceneEntityKeys(world.Draft());
-    const bool canGenerateMedium = world.HasBuiltInSchema();
+    const bool hasBuiltInSchema = world.HasBuiltInSchema();
     const QString mediumComponent = GetAbsorbingMediumComponentId();
+    const QString fluidComponent = QString::fromLatin1(format::PLAYABLE_FLUID_SURFACE.data());
+    const QString proceduralWater = QString::fromLatin1(format::PLAYABLE_FLUID_PROCEDURAL_WATER);
     math::Vector3 low{}, high{};
     for (const auto value : world.Draft().value(QStringLiteral("entities")).toArray())
     {
@@ -1334,6 +1338,11 @@ bool RenderScene::Load(const QString& root,
             hiddenSceneEntities.contains(id) == false && components.contains(GetGiProbeReceiverComponentId()) == true)
         {
             candidate.GiProbeReceiverEntityIds.insert(id);
+        }
+        if (hasBuiltInSchema == true && meshSlot.IsVisible() == true && hiddenSceneEntities.contains(id) == false &&
+            components.value(fluidComponent).toObject().value(proceduralWater).toBool() == true)
+        {
+            candidate.ProceduralWaterEntityIds.insert(id);
         }
         if (meshSlot.Source == WorldRenderableSource::ImportedMesh)
         {
@@ -1355,7 +1364,7 @@ bool RenderScene::Load(const QString& root,
                 : QJsonObject{};
         const bool hasAperture = aperture.isEmpty() == false;
         const QJsonObject medium =
-            canGenerateMedium == true ? components.value(mediumComponent).toObject() : QJsonObject{};
+            hasBuiltInSchema == true ? components.value(mediumComponent).toObject() : QJsonObject{};
         const bool hasMedium = medium.isEmpty() == false;
         const bool hasRenderable = meshSlot.Source == WorldRenderableSource::WorldAsset;
         if (hasTerrain == false && hasAperture == false && hasMedium == false && hasRenderable == false &&
@@ -2010,6 +2019,7 @@ bool RenderScene::TryExcludeCaptureObject(const QString& objectId, RenderScene& 
     }
     candidate.Objects.removeAt(objectIndex);
     candidate.GiProbeReceiverEntityIds.remove(objectId);
+    candidate.ProceduralWaterEntityIds.remove(objectId);
     ResolveGiProbeReceiverDraws(candidate);
     candidate.StaticColliderEntityIds.remove(objectId);
     QCryptographicHash identity(QCryptographicHash::Sha256);

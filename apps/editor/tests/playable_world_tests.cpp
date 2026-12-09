@@ -1,5 +1,6 @@
 #include "internal/builtin_world.h"
 #include "internal/playable_world.h"
+#include "internal/render_graph_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
 #include "playable_snapshot.h"
@@ -530,7 +531,7 @@ TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable
     CHECK(fluid.Damping == content::scene_format::DEFAULT_PLAYABLE_FLUID_DAMPING);
     CHECK(fluid.ShouldUseProceduralWater == false);
 
-    SECTION("Carry the assigned procedural material to the player")
+    SECTION("Use the assigned procedural material in Edit and Play")
     {
         const QJsonObject entity = world.Entity(pool);
         QJsonObject components = entity.value("components"_L1).toObject();
@@ -543,6 +544,22 @@ TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable
         REQUIRE(Decode(ReadBytes(output), water) == true);
         REQUIRE(water.FluidSurfaces.GetSize() == 1);
         CHECK(water.FluidSurfaces[0].ShouldUseProceduralWater == true);
+
+        RenderScene authored;
+        REQUIRE(RenderScene::Load(root, world, authored, error, false) == true);
+        CHECK(authored.ProceduralWaterEntityIds.contains(pool) == true);
+        QJsonObject previewLevel = level;
+        previewLevel.insert("objects"_L1, QJsonArray{});
+        RenderScene scene;
+        REQUIRE(RenderScene::Merge(authored, {}, previewLevel, scene, error, {}) == true);
+        RenderGraphExtraction extraction;
+        REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error) == true);
+        CHECK(extraction.HasProceduralWater == true);
+        REQUIRE(extraction.Items.size() == 1);
+        const foundation::uint32 material = extraction.Items[0].MaterialOverrides[0];
+        REQUIRE(material < extraction.ShaderInputs.Materials.GetSize());
+        CHECK(extraction.ShaderInputs.Materials[material].IsRasterWater == true);
+        CHECK(extraction.ShaderInputs.Materials[scene.Objects[0].Surface].IsRasterWater == false);
     }
     SECTION("Reject a stale portable import and preserve the previous snapshot")
     {

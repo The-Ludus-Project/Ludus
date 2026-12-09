@@ -727,6 +727,8 @@ struct RenderGraphReport final
     /// uses AerialPerspective. The graph still draws the rest of the World, so callers can tell the user what is
     /// missing (DescribeWorldFeature). Zero when nothing is missing and before an extraction is accepted.
     WorldFeatureMask UnrenderedWorldFeatures = 0;
+    /// An accepted view requested procedural water and used its assigned opaque material instead.
+    bool HasUnrenderedRasterWater = false;
     LightTransformerPreparationReport Model{}; ///< Latest model candidate diagnostics; independent of drawable output.
     /// Items whose per-draw values match none of the first content::render_graph_format::MAX_UNIFORM_SETS distinct
     /// sets of UniformSetTechnique, so that technique cannot draw them. Nonzero only when the latest Update returned

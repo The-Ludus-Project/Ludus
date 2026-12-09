@@ -926,6 +926,65 @@ TEST_CASE("RG3b preview renders a cooked World through the editor camera", "[edi
     preview.Detach();
 }
 
+TEST_CASE("Procedural Water changes the rendered World in Edit", "[editor][render-graph][preview][procedural-water]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    rhi::DeviceInfo deviceInfo;
+    REQUIRE(rhi::GetDeviceInfo(device.Device, deviceInfo) == rhi::DeviceStatus::Ready);
+    rhi::RasterCapabilities capabilities;
+    REQUIRE(rhi::GetRasterCapabilities(device.Device, capabilities) == rhi::RasterStatus::Ready);
+    if ((deviceInfo.Startup.SelectedBackend != rhi::Backend::Metal &&
+         deviceInfo.Startup.SelectedBackend != rhi::Backend::Vulkan) ||
+        capabilities.HdrColor == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] Water transmission requires Metal or Vulkan with HDR color");
+    }
+
+    RenderScene scene = MakeCookedScene(MakeTexture({{255, 0, 0, 255}}));
+    RenderPreview viewport;
+    viewport.Resize(WIDTH, HEIGHT);
+    REQUIRE(viewport.SetScene(scene) == true);
+    renderer::ViewDescription view;
+    QString error;
+    REQUIRE(viewport.DescribeConventionalView(WIDTH, HEIGHT, view, error) == true);
+    RenderGraphExtraction opaque;
+    REQUIRE(MakeRenderGraphExtraction(viewport.Scene(), view, 1, opaque, error) == true);
+    RenderGraphPreview preview(
+        {default_graph::INTERFACE_IDENTITY.GetData(), default_graph::INTERFACE_IDENTITY.GetSize()},
+        shaders::renderer_composite::Vertex(),
+        shaders::renderer_composite::Fragment());
+    preview.SetReferenceSize({WIDTH, HEIGHT});
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(opaque);
+    REQUIRE(preview.Load(GetDefaultRenderGraphRuntime()) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    const QImage opaqueImage = preview.GetImage();
+    REQUIRE(opaqueImage.isNull() == false);
+
+    REQUIRE(scene.Objects.size() == 1);
+    scene.ProceduralWaterEntityIds.insert(scene.Objects[0].Id);
+    RenderGraphExtraction water;
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 2, water, error) == true);
+    preview.SetExtraction(water);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 2; }) == true);
+    renderer::ViewDescription presented;
+    REQUIRE(preview.TryGetPresentedView(presented) == true);
+    CHECK(presented.ShouldRenderRasterWater == true);
+    REQUIRE(preview.GetImage().size() == opaqueImage.size());
+    CHECK(preview.GetImage().pixelColor(WIDTH / 2, HEIGHT / 2) != opaqueImage.pixelColor(WIDTH / 2, HEIGHT / 2));
+
+    view.LightingView = renderer::DeferredLightingView::DirectLights;
+    preview.SetCamera(view, 3);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 3; }) == true);
+    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("choose the Default raster graph with Final output")) ==
+          true);
+    preview.Detach();
+}
+
 #if defined(LUDUS_EDITOR_MASKED_GRAPH_FIXTURE)
 TEST_CASE("A masked graph that reads per-draw values offers the Add values repair and takes over once they exist",
           "[editor][render-graph][preview][coverage]")

@@ -225,6 +225,39 @@ TEST_CASE("Hiding an imported instance hides its scene children and keeps the Wo
     CHECK(error.contains(QStringLiteral("only as false")) == true);
 }
 
+TEST_CASE("An imported pool uses Procedural Water only while its parent is visible", "[editor][world][visibility]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    WorldDocument document;
+    LoadShaftWorld(document);
+    const QString pool = QStringLiteral("grate");
+    const QString parent = QStringLiteral("shaft");
+    const QString fluid = QStringLiteral("fluidSurface");
+    QString error;
+    REQUIRE(document.Attach(pool, error, fluid) == true);
+    const QJsonObject entity = document.Entity(pool);
+    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    QJsonObject settings = components.value(fluid).toObject();
+    settings.insert(QStringLiteral("proceduralWater"), true);
+    components.insert(fluid, settings);
+    REQUIRE(document.Edit(pool, components, entity.value(QStringLiteral("name")).toString(), error) == true);
+
+    RenderScene shown;
+    REQUIRE(RenderScene::Load(directory.path(), document, shown, error, false) == true);
+    CHECK(shown.ProceduralWaterEntityIds.contains(pool) == true);
+
+    REQUIRE(SetWorldEntitiesVisible(document, {parent}, false, {}, error) == true);
+    RenderScene hidden;
+    REQUIRE(RenderScene::Load(directory.path(), document, hidden, error, false) == true);
+    CHECK(hidden.ProceduralWaterEntityIds.contains(pool) == false);
+
+    REQUIRE(SetWorldEntitiesVisible(document, {parent}, true, {}, error) == true);
+    RenderScene restored;
+    REQUIRE(RenderScene::Load(directory.path(), document, restored, error, false) == true);
+    CHECK(restored.ProceduralWaterEntityIds.contains(pool) == true);
+}
+
 TEST_CASE("Hiding an authored mesh writes its Renderable Visible and refuses entities without a mesh",
           "[editor][world][visibility]")
 {
