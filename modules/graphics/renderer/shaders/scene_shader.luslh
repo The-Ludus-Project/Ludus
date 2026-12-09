@@ -1065,6 +1065,27 @@ extern slang
                                           in WaveConnectionChain chain,
                                           in float32 wavelengthWorld,
                                           inout float32x2 inoutField);
+    WaveQuery EvaluateWaveConnectionToReceiver(in SceneContext scene,
+                                               in float32x3 sourceWorld,
+                                               in float32x3 receiverWorld,
+                                               in float32x3 directionWorld,
+                                               in float32 distanceWorld,
+                                               in float32 wavelengthWorld,
+                                               inout float32x2 inoutField);
+    WaveQuery EvaluateUtdConnectionToReceiver(in SceneContext scene,
+                                              in float32x3 sourceWorld,
+                                              in float32x3 receiverWorld,
+                                              in float32x3 directionWorld,
+                                              in float32 distanceWorld,
+                                              in float32 wavelengthWorld,
+                                              inout float32x2 inoutField);
+    WaveQuery EvaluateFraunhoferConnectionToReceiver(in SceneContext scene,
+                                                     in float32x3 sourceWorld,
+                                                     in float32x3 receiverWorld,
+                                                     in float32x3 directionWorld,
+                                                     in float32 distanceWorld,
+                                                     in float32 wavelengthWorld,
+                                                     inout float32x2 inoutField);
     float32 ComputeDistantCoherenceDeviation(in float32 coherenceWidthWorld, in float32 referenceWavelengthWorld);
     float32x3 SampleDistantCoherenceDirection(in float32x3 towardLightWorld,
                                               in float32 deviationRadians,

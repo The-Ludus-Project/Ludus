@@ -139,7 +139,7 @@ struct BufferPairwiseCellReader : IPairwiseCellReader
 /// Non-generic wrapper around ComputeReuseCellMass for uint4 graph storage buffers.
 float ComputeBufferReuseCellMass(RayLaunch launch, RWStructuredBuffer<uint4> records, uint offset, uint slot)
 {
-    BufferPairwiseCellReader reader = { records, offset };
+    BufferPairwiseCellReader reader = {records, offset};
     return ComputeReuseCellMass(launch, reader, slot);
 }
 
@@ -154,13 +154,6 @@ uint SampleBufferReuseCellNeighbor(RayLaunch launch,
                                    out float outProbability,
                                    inout RayQueryContext queries)
 {
-    BufferPairwiseCellReader reader = { records, offset };
-    return SampleReuseCellNeighbor(launch,
-                                   reader,
-                                   scope,
-                                   dimension,
-                                   canonicalSlot,
-                                   totalMass,
-                                   outProbability,
-                                   queries);
+    BufferPairwiseCellReader reader = {records, offset};
+    return SampleReuseCellNeighbor(launch, reader, scope, dimension, canonicalSlot, totalMass, outProbability, queries);
 }
