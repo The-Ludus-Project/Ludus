@@ -918,6 +918,46 @@ TEST_CASE("World command row keeps every command label whole when the window nar
     }
 }
 
+TEST_CASE("World viewport keeps its size while Cancel scene operation comes and goes", "[editor][world][layout]")
+{
+    constexpr int HEIGHT = 640;
+    QTemporaryDir dir;
+    const QString path = Fixture(dir);
+    QWidget host;
+    WorldWorkspace view;
+    view.setParent(&host);
+    view.SetProject(dir.path(), 1);
+    REQUIRE(view.Open(path));
+    ApplyWorkspaceStyle(&view);
+    host.show();
+    view.show();
+    QWidget* viewportOrNull = view.findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewportOrNull != nullptr);
+    QWidget* cancelOrNull = view.findChild<QWidget*>(QStringLiteral("worldCancelScene"));
+    REQUIRE(cancelOrNull != nullptr);
+    REQUIRE(cancelOrNull->isHidden() == true);
+    // Every scene operation shows the command and hides it again. Across widths where the row fits in one line, only
+    // with it, or never, the viewport keeps its size, so the World is not redrawn at a new size around each edit.
+    for (int width = 1400; width >= 400; width -= 40)
+    {
+        INFO("window width " << width);
+        host.resize(width, HEIGHT);
+        view.setGeometry(0, 0, width, HEIGHT);
+        cancelOrNull->hide();
+        QApplication::processEvents();
+        const QSize idle = viewportOrNull->size();
+        cancelOrNull->show();
+        QApplication::processEvents();
+        CHECK(viewportOrNull->size() == idle);
+        const QRect cancel(cancelOrNull->mapTo(&view, QPoint(0, 0)), cancelOrNull->size());
+        CHECK(cancel.right() <= view.width());
+        CHECK(cancel.bottom() < viewportOrNull->mapTo(&view, QPoint(0, 0)).y());
+        cancelOrNull->hide();
+        QApplication::processEvents();
+        CHECK(viewportOrNull->size() == idle);
+    }
+}
+
 TEST_CASE("World failed replacement keeps pending fields and a cancelled close preserves work", "[editor][world]")
 {
     QTemporaryDir dir;
