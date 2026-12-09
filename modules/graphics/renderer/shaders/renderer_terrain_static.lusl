@@ -73,9 +73,9 @@ float32x4 TerrainFragmentMain(in TerrainVarying input)
 {
     float32x4 inverse = palette.InverseRepeatMetres;
     float32x3 albedo = SampleChannel(channel0, input.MaterialMetres, inverse.x) * float32x3(input.Weights.x) +
-                       SampleChannel(channel1, input.MaterialMetres, inverse.y) * float32x3(input.Weights.y) +
-                       SampleChannel(channel2, input.MaterialMetres, inverse.z) * float32x3(input.Weights.z) +
-                       SampleChannel(channel3, input.MaterialMetres, inverse.w) * float32x3(input.Weights.w);
+        SampleChannel(channel1, input.MaterialMetres, inverse.y) * float32x3(input.Weights.y) +
+        SampleChannel(channel2, input.MaterialMetres, inverse.z) * float32x3(input.Weights.z) +
+        SampleChannel(channel3, input.MaterialMetres, inverse.w) * float32x3(input.Weights.w);
     float32x3 normalWorld = normalize(input.NormalWorld);
     float32 sun = max(dot(normalWorld, view.SunDirection.xyz), 0.0);
     float32x3 irradiance = view.AmbientColor.xyz + view.SunColor.xyz * float32x3(sun);
