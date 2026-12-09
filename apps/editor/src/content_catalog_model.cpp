@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QVariant>
 
+#include <algorithm>
 #include <utility>
 
 namespace ludus::editor
@@ -93,6 +94,28 @@ const QVector<ContentRow>& ContentCatalogModel::GetRows() const noexcept
 {
     return Rows_;
 }
+ContentColumnFit FitContentColumns(int viewportWidth)
+{
+    ContentColumnFit fit;
+    int remaining = viewportWidth - CONTENT_NAME_COLUMN_MINIMUM_WIDTH;
+    // Columns join in display order: Type first, then Status (usually empty unless an import runs), then the path, so
+    // a medium dock shows Name and Type as it did before.
+    fit.IsTypeShown = remaining >= CONTENT_TYPE_COLUMN_WIDTH;
+    remaining -= fit.IsTypeShown == true ? CONTENT_TYPE_COLUMN_WIDTH : 0;
+    fit.IsStatusShown = fit.IsTypeShown == true && remaining >= CONTENT_STATUS_COLUMN_WIDTH;
+    remaining -= fit.IsStatusShown == true ? CONTENT_STATUS_COLUMN_WIDTH : 0;
+    fit.IsPathShown = fit.IsStatusShown == true && remaining >= CONTENT_PATH_COLUMN_MINIMUM_WIDTH;
+    const int sharedWidth = (fit.IsTypeShown == true ? CONTENT_TYPE_COLUMN_WIDTH : 0) +
+                            (fit.IsStatusShown == true ? CONTENT_STATUS_COLUMN_WIDTH : 0) +
+                            (fit.IsPathShown == true ? CONTENT_PATH_COLUMN_MINIMUM_WIDTH : 0);
+    // Alone, Name fills the viewport however narrow it is; beside others it keeps its minimum and stops at its
+    // preferred width, and the last shown column takes any slack.
+    fit.NameWidth =
+        sharedWidth == 0
+            ? viewportWidth
+            : std::clamp(viewportWidth - sharedWidth, CONTENT_NAME_COLUMN_MINIMUM_WIDTH, CONTENT_NAME_COLUMN_WIDTH);
+    return fit;
+}
 QVariant ContentCatalogModel::data(const QModelIndex& index, int role) const
 {
     const ContentRow* row = Row(index);
@@ -139,7 +162,18 @@ QVariant ContentCatalogModel::data(const QModelIndex& index, int role) const
         case ContentColumn::Name:
             if (role == Qt::ToolTipRole)
             {
-                return row->Label.isEmpty() == true ? row->Id : row->Label + QStringLiteral("\n") + row->Id;
+                // A narrow dock shows Name alone, so the tooltip carries the type and the import state too.
+                QString tip = row->Label.isEmpty() == true ? row->Id : row->Label + QStringLiteral("\n") + row->Id;
+                tip += QStringLiteral("\n") + GetContentTypeName(row->Type);
+                if (operationOrNull != nullptr)
+                {
+                    tip += QStringLiteral(" · ") + GetStatusText(*operationOrNull);
+                }
+                else if (row->IsPending == true)
+                {
+                    tip += QStringLiteral(" · Queued");
+                }
+                return tip;
             }
             return row->Label.isEmpty() == true ? row->Id : row->Label;
         case ContentColumn::Type:
