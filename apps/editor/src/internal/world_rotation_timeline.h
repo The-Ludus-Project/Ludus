@@ -22,6 +22,13 @@ class PreviewViewport;
 class RenderPreview;
 class WorldDocument;
 
+/// A validated editor sequence source and its authored bindings.
+struct EditorSequenceSource final
+{
+    QByteArray Bytes;
+    content::sequence_content::SequenceDocument Document;
+};
+
 class WorldRotationTimeline final : public QWidget
 {
     Q_OBJECT
@@ -39,16 +46,23 @@ public:
     void StopPreview();
     [[nodiscard]] bool IsPreviewing() const noexcept;
     [[nodiscard]] bool ConfirmDiscard();
-    [[nodiscard]] bool OpenSequence(const QString& path);
+    /// Read and validate an editable project sequence before changing the active World or timeline.
+    [[nodiscard]] static bool
+    ReadProjectSequence(const QString& root, const QString& path, EditorSequenceSource& outSource, QString& outError);
+    [[nodiscard]] bool IsForCurrentWorld(const EditorSequenceSource& source) const;
+    [[nodiscard]] bool OpenSequence(const QString& path, const EditorSequenceSource& source);
+    void CreateSequence();
     [[nodiscard]] bool SaveSequence(const QString& path);
     void StageRotation(const QString& entity, const QJsonObject& placement);
     void UpdateGesture(const QString& entity, const QJsonArray& degrees);
 
+Q_SIGNALS:
+    void BrowseSequencesRequested();
+    void SequenceSaved(const QString& path);
+
 private:
     void keyRotation();
     [[nodiscard]] bool canEditRotation(const QString& entity) const;
-    void newSequence();
-    void chooseSequence();
     [[nodiscard]] bool saveSequence();
     void showStatus(const QString& message);
     void refreshControls();

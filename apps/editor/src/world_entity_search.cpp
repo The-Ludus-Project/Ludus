@@ -3,15 +3,21 @@
 #include "design_tokens.h"
 #include "internal/editor_icons.h"
 #include "internal/world_document.h"
+#include "internal/world_visibility.h"
 
+#include <QBrush>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QHash>
+#include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
+#include <QPalette>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QTreeWidget>
@@ -71,6 +77,36 @@ bool IsBranchExpanded(const QTreeWidgetItem& item)
     }
     return true;
 }
+/// Show an entity's visibility: the eye in its own column, and a quieter name when the entity is not drawn.
+void ShowVisibility(QTreeWidgetItem& inoutItem,
+                    WorldEntityVisibility visibility,
+                    const QString& parentName,
+                    const QBrush& quietText)
+{
+    inoutItem.setData(WORLD_ENTITY_VISIBILITY_COLUMN, Qt::UserRole, static_cast<foundation::int32>(visibility));
+    if (visibility == WorldEntityVisibility::NotApplicable)
+    {
+        return;
+    }
+    const bool isVisible = visibility == WorldEntityVisibility::Visible;
+    inoutItem.setIcon(WORLD_ENTITY_VISIBILITY_COLUMN,
+                      GetEditorIcon(isVisible == true ? EditorIcon::Preview : EditorIcon::Hidden));
+    inoutItem.setData(WORLD_ENTITY_VISIBILITY_COLUMN,
+                      Qt::AccessibleTextRole,
+                      isVisible == true ? QStringLiteral("Visible") : QStringLiteral("Hidden"));
+    inoutItem.setToolTip(
+        WORLD_ENTITY_VISIBILITY_COLUMN,
+        visibility == WorldEntityVisibility::Visible
+            ? QStringLiteral("Visible in the viewport and in Play. Click to hide.")
+        : visibility == WorldEntityVisibility::Hidden
+            ? QStringLiteral("Hidden from the viewport and Play. Click to show.")
+            : QStringLiteral("Hidden because its parent “%1” is hidden. Show “%1” to show it.").arg(parentName));
+    if (isVisible == false)
+    {
+        inoutItem.setForeground(WORLD_ENTITY_NAME_COLUMN, quietText);
+    }
+}
+
 bool DeselectRow(QTreeWidget& inoutTree, QTreeWidgetItem& inoutItem)
 {
     const bool isCurrent = inoutTree.currentItem() == &inoutItem;
@@ -107,10 +143,44 @@ WorldEntitySearch::WorldEntitySearch(QTreeWidget& inoutEntities, QWidget* parent
     layout->addWidget(mCount);
     connect(mSearch, &QLineEdit::textChanged, this, [this]() { refresh(); });
     connect(&mEntities, &QTreeWidget::itemCollapsed, this, [this]() { deselectCollapsedRows(); });
+    // The name takes the width; the eye column fits its icon at the right edge.
+    mEntities.setColumnCount(WORLD_ENTITY_VISIBILITY_COLUMN + 1);
+    mEntities.header()->setStretchLastSection(false);
+    mEntities.header()->setSectionResizeMode(WORLD_ENTITY_NAME_COLUMN, QHeaderView::Stretch);
+    mEntities.header()->setSectionResizeMode(WORLD_ENTITY_VISIBILITY_COLUMN, QHeaderView::ResizeToContents);
+    mEntities.viewport()->installEventFilter(this);
     refresh();
 }
 
-void WorldEntitySearch::Rebuild(const WorldDocument& document, const QStringList& selection, const QString& current)
+bool WorldEntitySearch::eventFilter(QObject* watchedOrNull, QEvent* eventOrNull)
+{
+    const QEvent::Type type = eventOrNull != nullptr ? eventOrNull->type() : QEvent::None;
+    if (watchedOrNull != mEntities.viewport() ||
+        (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease && type != QEvent::MouseButtonDblClick))
+    {
+        return QWidget::eventFilter(watchedOrNull, eventOrNull);
+    }
+    const QMouseEvent* mouse = static_cast<const QMouseEvent*>(eventOrNull);
+    const QTreeWidgetItem* itemOrNull = mEntities.itemAt(mouse->position().toPoint());
+    const QModelIndex index = mEntities.indexAt(mouse->position().toPoint());
+    if (itemOrNull == nullptr || index.column() != WORLD_ENTITY_VISIBILITY_COLUMN ||
+        static_cast<WorldEntityVisibility>(itemOrNull->data(WORLD_ENTITY_VISIBILITY_COLUMN, Qt::UserRole).toInt()) ==
+            WorldEntityVisibility::NotApplicable)
+    {
+        return QWidget::eventFilter(watchedOrNull, eventOrNull);
+    }
+    // The eye is a toggle of its own: the click keeps the selection and a double click does not frame the entity.
+    if (type == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton)
+    {
+        Q_EMIT VisibilityToggleRequested(itemOrNull->data(WORLD_ENTITY_NAME_COLUMN, Qt::UserRole).toString());
+    }
+    return true;
+}
+
+void WorldEntitySearch::Rebuild(const WorldDocument& document,
+                                const QStringList& selection,
+                                const QString& current,
+                                const QJsonObject& renderableBinding)
 {
     const QSignalBlocker blocker(&mEntities);
     QSet<QString> collapsed;
@@ -139,6 +209,7 @@ void WorldEntitySearch::Rebuild(const WorldDocument& document, const QStringList
         rows.insert(key, item);
     }
     // Allocate all rows first so authored order need not put a parent before its children.
+    const QSet<QString> hiddenSceneKeys = GetHiddenSceneEntityKeys(document.Draft());
     for (const QJsonValue value : entities)
     {
         const QJsonObject entity = value.toObject();
@@ -154,6 +225,24 @@ void WorldEntitySearch::Rebuild(const WorldDocument& document, const QStringList
         {
             mEntities.addTopLevelItem(item);
         }
+        const WorldEntityVisibility visibility =
+            GetWorldEntityVisibility(document, entity, renderableBinding, hiddenSceneKeys);
+        QString hiddenAncestorName;
+        // The nearest hidden ancestor is the one to show. A chain is at most every entity long.
+        QString ancestor = visibility == WorldEntityVisibility::HiddenByParent ? parentKey : QString();
+        for (qsizetype depth = 0; depth < entities.size() && ancestor.isEmpty() == false; ++depth)
+        {
+            const QJsonObject ancestorEntity = document.Entity(ancestor);
+            if (ancestorEntity.value(WORLD_ENTITY_VISIBLE) == QJsonValue(false))
+            {
+                hiddenAncestorName = ancestorEntity.value(QStringLiteral("name")).toString();
+                break;
+            }
+            ancestor =
+                ancestorEntity.value(QStringLiteral("scene")).toObject().value(QStringLiteral("parent")).toString();
+        }
+        // The placeholder role is the palette's quiet text, so a hidden row reads as present but not drawn.
+        ShowVisibility(*item, visibility, hiddenAncestorName, mEntities.palette().placeholderText());
     }
     mEntities.expandAll();
     for (const QString& key : collapsed)

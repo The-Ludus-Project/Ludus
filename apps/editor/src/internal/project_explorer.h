@@ -3,7 +3,7 @@
 // ProjectExplorer: the Project Explorer tool window (private editor header, not installed).
 //
 // A tree of the open project's documents: project settings, worlds,
-// render graphs, shaders, scripts, audio and content. Activating an item asks the
+// render graphs, shaders, scripts, sequences, audio and content. Activating an item asks the
 // shell to open the matching document; context-menu actions also go through the shell.
 // The explorer never opens, edits or writes files itself. The tree is a bounded snapshot of the project folder,
 // refreshed on project changes, saves and explicit Refresh. Symbolic links, hidden folders and build output folders are
@@ -35,6 +35,7 @@ enum class ProjectItemKind : foundation::uint8
     RenderGraph,
     Shader,
     Scripts,
+    Sequence,
     Audio,
     Content,
     Configuration,
@@ -69,6 +70,8 @@ public:
     void SetProject(const QString& root, const QString& name);
     /// Rescan the current project folder.
     void Refresh();
+    /// Expand a resource category and give its project search field keyboard focus.
+    void RevealCategory(ProjectItemKind kind);
     /// Absolute paths of the listed files of one kind, in tree order.
     [[nodiscard]] QStringList GetFiles(ProjectItemKind kind) const;
     /// Activate the item for kind and path (empty path for document items such as
@@ -97,6 +100,7 @@ private:
         QTreeWidgetItem* RenderGraphs;
         QTreeWidgetItem* Shaders;
         QTreeWidgetItem* Scripts;
+        QTreeWidgetItem* Sequences;
     };
     void scan(const ScanFolders& folders);
     void showContextMenu(const QPoint& position);

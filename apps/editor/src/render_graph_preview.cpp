@@ -2225,8 +2225,8 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
             mPresentedIndirectDiffuseStatus =
                 state.HasRenderedDynamicDiffuse == true
                     ? QStringLiteral("DDGI is active. Showing one diffuse bounce from world-space probes.")
-                    : QStringLiteral("DDGI unavailable. Use opaque geometry in the default raster graph with "
-                                     "Atmosphere and skin diffusion off.");
+                    : QStringLiteral("DDGI unavailable. Use Metal or Vulkan with inline ray queries and opaque "
+                                     "geometry in the default raster graph with Atmosphere and skin diffusion off.");
         }
         else if (state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::Off)
         {
@@ -2251,8 +2251,8 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
         state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::DynamicProbes &&
         state.HasRenderedDynamicDiffuse == false)
     {
-        status += QStringLiteral(" DDGI unavailable. Use a native ray-query device and opaque geometry with Atmosphere "
-                                 "and skin diffusion off.");
+        status += QStringLiteral(" DDGI unavailable. Use Metal or Vulkan with inline ray queries and opaque geometry "
+                                 "with Atmosphere and skin diffusion off.");
     }
     setStatus(status);
     state.IsInspectionRequested = state.IsInspectionEnabled == true && state.InspectedName.isEmpty() == false;

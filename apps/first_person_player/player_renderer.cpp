@@ -130,17 +130,22 @@ bool PlayerRenderer::preparePresentation() noexcept
 Status PlayerRenderer::Update(const PlayerScene& scene,
                               const rr::ViewDescription& view,
                               uint64 geometryRevision,
-                              bool hasChangedLights) noexcept
+                              bool hasChangedLights,
+                              bool hasChangedInstances) noexcept
 {
     if (hasChangedLights == true)
     {
         ++mLightRevision;
     }
-    // Fluid surfaces are the only mutable geometry in the mounted World.
+    if (hasChangedInstances == true)
+    {
+        ++mInstanceRevision;
+    }
+    // Fluid surfaces change geometry. Interact Sequence changes only instance transforms.
     const rr::RenderGraphSceneRevisions revisions
     {
         .Geometry = geometryRevision,
-        .Instances = 1,
+        .Instances = mInstanceRevision,
         .Materials = 1,
         .Lights = mLightRevision,
         .Environment = 1,

@@ -8,6 +8,7 @@
 #include "internal/world_document.h"
 #include "internal/world_light_flicker.h"
 #include "internal/world_play_behavior.h"
+#include "internal/world_play_sequence.h"
 #include "internal/world_terrain.h"
 
 #include <ludus/foundation/base/core.h>
@@ -264,6 +265,7 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   "firstPersonPlayer"_L1,
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data()),
+                                  QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_SEQUENCE.data()),
                                   GetStaticColliderComponentId(),
                                   GetWorldAtmosphereComponentId()};
     QHash<QString, QString> labels;
@@ -510,6 +512,10 @@ bool PreparePlayableWorld(const QString& root,
                        .arg(*colliders.cbegin());
         return false;
     }
+    if (EncodeWorldPlaySequences(root, relativeWorld, world, composed, entities, outError) == false)
+    {
+        return false;
+    }
     QJsonArray dependencies;
     for (QJsonObject::const_iterator entry = artifacts.constBegin(); entry != artifacts.constEnd(); ++entry)
     {
@@ -576,24 +582,6 @@ bool PreparePlayableWorld(const QString& root,
     outError.clear();
     return true;
 }
-namespace
-{
-bool ReadProjectInput(const QString& root, const QString& path, int64 maximum, QByteArray& outBytes, QString& outError)
-{
-    QFile file(path);
-    if (ProjectFiles::IsProjectFile(root, path) == true && file.open(QIODevice::ReadOnly) == true)
-    {
-        const QByteArray bytes = file.read(maximum + 1);
-        if (bytes.size() <= maximum && file.error() == QFileDevice::NoError && file.atEnd() == true)
-        {
-            outBytes = bytes;
-            return true;
-        }
-    }
-    outError = QStringLiteral("Check that %1 is a readable project file of at most %2 bytes.").arg(path).arg(maximum);
-    return false;
-}
-} // namespace
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool LoadSavedProjectWorld(const QString& root,
                            const QString& relativeWorld,
@@ -601,7 +589,7 @@ bool LoadSavedProjectWorld(const QString& root,
                            QString& outError)
 {
     // Resolve the root itself (for example macOS /var -> /private/var), so a project reached through a linked
-    // parent folder reads; links inside the project are still refused by ReadProjectInput.
+    // parent folder reads; links inside the project are still refused by ProjectFiles::Read.
     const QString canonicalRoot = QFileInfo(root).canonicalFilePath();
     const QString projectRoot = canonicalRoot.isEmpty() == true ? root : canonicalRoot;
     const QString path = QDir(projectRoot).filePath(relativeWorld);
@@ -612,10 +600,10 @@ bool LoadSavedProjectWorld(const QString& root,
     WorldDocument world;
     const bool hasSchema = schemaFile.exists() == true || schemaFile.isSymLink() == true;
     if ((hasSchema == true
-             ? ReadProjectInput(projectRoot, schemaPath, WorldDocument::MAX_SCHEMA_BYTES, schema, outError)
+             ? ProjectFiles::Read(projectRoot, schemaPath, WorldDocument::MAX_SCHEMA_BYTES, schema, outError)
              : ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, outError)) == false ||
         world.LoadSchema(schema, outError) == false ||
-        ReadProjectInput(projectRoot, path, WorldDocument::MAX_BYTES, bytes, outError) == false ||
+        ProjectFiles::Read(projectRoot, path, WorldDocument::MAX_BYTES, bytes, outError) == false ||
         world.Load(bytes, outError) == false)
     {
         return false;

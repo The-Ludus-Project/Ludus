@@ -8,6 +8,7 @@
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_rotation_timeline.h"
+#include "internal/world_visibility.h"
 #include "internal/world_workspace.h"
 #include <ludus/gameplay/traversal/walking_controller.h>
 
@@ -16,6 +17,8 @@
 #include <ludus/gameplay/camera/camera.hpp>
 
 #include <QAction>
+#include <QDir>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QKeyEvent>
@@ -162,7 +165,80 @@ void WorldWorkspace::showEntityMenu(const QPoint& positionGlobal, const QString&
     {
         static_cast<void>(SelectEntity(entityId));
     }
+    updateEntityVisibilityAction();
     mEntityMenu->popup(positionGlobal);
+}
+QJsonObject WorldWorkspace::getRenderableBinding()
+{
+    return GetRenderPreview().Scene().RenderableBinding;
+}
+bool WorldWorkspace::setEntitiesVisible(const QStringList& keys, bool isVisible)
+{
+    // A refusal keeps the inspector as it is, so unapplied fields are never rebuilt away.
+    if (Pending_ == true)
+    {
+        Changed(QStringLiteral("Apply or reset the inspector edits before hiding or showing entities."));
+        return false;
+    }
+    if (SceneBusy() == true)
+    {
+        Changed(QStringLiteral("Wait for the scene operation to finish, then hide or show entities."));
+        RenderInspector();
+        return false;
+    }
+    QString error;
+    if (SetWorldEntitiesVisible(Document_, keys, isVisible, getRenderableBinding(), error) == false)
+    {
+        Changed(error);
+        RenderInspector();
+        return false;
+    }
+    Render();
+    Snapshot();
+    Changed(isVisible == true ? QStringLiteral("Shown in the viewport and in Play. Undo is available.")
+                              : QStringLiteral("Hidden from the viewport and Play, with any mesh parented to it. A "
+                                               "hidden mesh does not collide. Undo is available."));
+    return true;
+}
+void WorldWorkspace::toggleEntityVisibility(const QString& key)
+{
+    const QJsonObject entity = Document_.Entity(key);
+    const WorldEntityVisibility visibility = GetWorldEntityVisibility(Document_,
+                                                                      entity,
+                                                                      getRenderableBinding(),
+                                                                      GetHiddenSceneEntityKeys(Document_.Draft()));
+    if (visibility == WorldEntityVisibility::HiddenByParent)
+    {
+        Changed(QStringLiteral("“%1” is hidden because a parent is hidden. Show that parent to show it.")
+                    .arg(entity.value(QStringLiteral("name")).toString()));
+        return;
+    }
+    if (visibility != WorldEntityVisibility::NotApplicable)
+    {
+        static_cast<void>(setEntitiesVisible({key}, visibility == WorldEntityVisibility::Hidden));
+    }
+}
+void WorldWorkspace::updateEntityVisibilityAction()
+{
+    const QJsonObject binding = getRenderableBinding();
+    const QSet<QString> hiddenSceneKeys = GetHiddenSceneEntityKeys(Document_.Draft());
+    bool canChange = mSelectedEntities.isEmpty() == false;
+    bool hasHidden = false;
+    for (const QString& key : mSelectedEntities)
+    {
+        const WorldEntityVisibility visibility =
+            GetWorldEntityVisibility(Document_, Document_.Entity(key), binding, hiddenSceneKeys);
+        canChange = canChange == true && visibility != WorldEntityVisibility::NotApplicable;
+        hasHidden = hasHidden == true || visibility == WorldEntityVisibility::Hidden;
+    }
+    // A selection with any hidden entity offers Show, so one command brings back everything it hid.
+    mToggleEntityVisibility->setText(hasHidden == true ? QStringLiteral("Show") : QStringLiteral("Hide"));
+    mToggleEntityVisibility->setData(hasHidden);
+    mToggleEntityVisibility->setEnabled(canChange == true && Pending_ == false && SceneBusy() == false);
+    mToggleEntityVisibility->setStatusTip(canChange == true || mSelectedEntities.isEmpty() == true
+                                              ? QString()
+                                              : QStringLiteral("Only meshes can be hidden. Switch lights in the "
+                                                               "Lights list."));
 }
 void WorldWorkspace::initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader)
 {
@@ -172,13 +248,18 @@ void WorldWorkspace::initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout
         return;
     }
     mRotationTimelineOrNull = new WorldRotationTimeline(this);
-    QPushButton* toggle = new QPushButton(tr("Sequencer"), this);
-    toggle->setCheckable(true);
-    toggle->setObjectName(QStringLiteral("worldSequencerToggle"));
-    inoutFiles.addWidget(toggle);
+    mSequencerToggleOrNull = new QPushButton(tr("Sequencer"), this);
+    mSequencerToggleOrNull->setCheckable(true);
+    mSequencerToggleOrNull->setObjectName(QStringLiteral("worldSequencerToggle"));
+    inoutFiles.addWidget(mSequencerToggleOrNull);
     inoutHeader.addWidget(mRotationTimelineOrNull);
     mRotationTimelineOrNull->hide();
-    connect(toggle, &QPushButton::toggled, this, [this](bool isOpen) {
+    connect(mRotationTimelineOrNull,
+            &WorldRotationTimeline::BrowseSequencesRequested,
+            this,
+            &WorldWorkspace::BrowseSequencesRequested);
+    connect(mRotationTimelineOrNull, &WorldRotationTimeline::SequenceSaved, this, &WorldWorkspace::SequenceSaved);
+    connect(mSequencerToggleOrNull, &QPushButton::toggled, this, [this](bool isOpen) {
         mRotationTimelineOrNull->setVisible(isOpen);
         if (isOpen == false)
         {
@@ -186,6 +267,54 @@ void WorldWorkspace::initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout
         }
     });
 }
+void WorldWorkspace::OpenProjectSequence(const QString& path)
+{
+    if (mRotationTimelineOrNull == nullptr)
+    {
+        Q_EMIT StatusMessage(tr("Open this project in the native Editor to preview sequences."), true);
+        return;
+    }
+    EditorSequenceSource source;
+    QString error;
+    if (WorldRotationTimeline::ReadProjectSequence(Root_, path, source, error) == false)
+    {
+        Q_EMIT StatusMessage(tr("%1 — %2").arg(QFileInfo(path).completeBaseName(), error), true);
+        return;
+    }
+    if (mRotationTimelineOrNull->IsForCurrentWorld(source) == false)
+    {
+        const std::string_view locator = source.Document.WorldPath.View();
+        if (locator.empty() == false)
+        {
+            const QString relativeWorld = QString::fromUtf8(locator.data(), static_cast<qsizetype>(locator.size()));
+            const QString worldPath = QDir(Root_).filePath(relativeWorld);
+            if (worldPath != Path_ && Open(worldPath) == false)
+            {
+                return;
+            }
+        }
+        else if (Document_.Loaded() == false)
+        {
+            Q_EMIT StatusMessage(tr("Open the World this sequence was authored against, then open the sequence."),
+                                 true);
+            return;
+        }
+    }
+    mSequencerToggleOrNull->setChecked(true);
+    static_cast<void>(mRotationTimelineOrNull->OpenSequence(path, source));
+}
+
+void WorldWorkspace::CreateProjectSequence()
+{
+    if (mRotationTimelineOrNull == nullptr || Document_.Loaded() == false)
+    {
+        Q_EMIT StatusMessage(tr("Open a World in the native Editor before creating a sequence."), true);
+        return;
+    }
+    mSequencerToggleOrNull->setChecked(true);
+    mRotationTimelineOrNull->CreateSequence();
+}
+
 void WorldWorkspace::refreshRotationTimeline(bool canEdit)
 {
     if (mRotationTimelineOrNull == nullptr)

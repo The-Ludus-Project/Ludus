@@ -432,6 +432,15 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
             render();
             finishCubeShadows();
             const StaticArray<uint8, PIXEL_BYTES> beforeResize = fixture.Pixels;
+#if defined(LUDUS_TEST_DXIL)
+            fixture.Cameras[0].DiffuseBounce = renderer::ScreenSpaceDiffuse::DynamicProbes;
+            REQUIRE(update() == rhi::RasterStatus::Ready);
+            CHECK(fixture.Graph.HasDrawableDynamicDiffuse() == false);
+            render();
+            finishCubeShadows();
+            CHECK(fixture.Pixels == beforeResize);
+            fixture.Cameras[0].DiffuseBounce = renderer::ScreenSpaceDiffuse::Off;
+#endif
             REQUIRE(fixture.Graph.Resize(WIDTH / 2, HEIGHT / 2) == rhi::RasterStatus::Pending);
             render();
             CHECK(fixture.Pixels == beforeResize);
