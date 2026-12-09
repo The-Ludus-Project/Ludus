@@ -65,6 +65,31 @@ enum class ContentColumn : foundation::uint8
 /// Number of values in ContentColumn.
 inline constexpr int CONTENT_COLUMN_COUNT = 4;
 
+/// Preferred width of the Name column in logical pixels, and the least it keeps while other columns share the row.
+inline constexpr int CONTENT_NAME_COLUMN_WIDTH = 260;
+inline constexpr int CONTENT_NAME_COLUMN_MINIMUM_WIDTH = 140;
+/// Widths of the Type and Status columns in logical pixels.
+inline constexpr int CONTENT_TYPE_COLUMN_WIDTH = 110;
+inline constexpr int CONTENT_STATUS_COLUMN_WIDTH = 180;
+/// Least width the stretching Content path column keeps when it is shown.
+inline constexpr int CONTENT_PATH_COLUMN_MINIMUM_WIDTH = 160;
+
+/// Which Content columns fit a list viewport, and how wide Name, Type and Status are.
+struct ContentColumnFit final
+{
+    int NameWidth = CONTENT_NAME_COLUMN_WIDTH;
+    int TypeWidth = CONTENT_TYPE_COLUMN_WIDTH;
+    int StatusWidth = CONTENT_STATUS_COLUMN_WIDTH;
+    bool IsTypeShown = true;
+    bool IsStatusShown = true;
+    bool IsPathShown = true;
+    [[nodiscard]] bool operator==(const ContentColumnFit&) const = default;
+};
+
+/// Choose the columns that fit `viewportWidth` logical pixels without a horizontal scrollbar. Name is always shown and
+/// takes the whole viewport in a narrow dock; Status, then Type, then Content path join it as the dock widens.
+[[nodiscard]] ContentColumnFit FitContentColumns(int viewportWidth);
+
 /// Role holding a row's ContentType as an integer.
 inline constexpr int CONTENT_TYPE_ROLE = Qt::UserRole + 1;
 /// Role holding a row's operation progress in [0, 1], or a negative value when it has none.
@@ -315,6 +340,8 @@ private:
     void hideProblem();
     /// Show message on the status line, which steps aside while it would only repeat the shown problem.
     void setStatus(const QString& message);
+    /// Show only the list columns that fit the dock's width, so the list never scrolls sideways.
+    void fitColumns();
     /// Give the list fewer rows while a problem is shown, and hide a status line that repeats it.
     void applyProblemLayout();
     void RestoreSelection();
