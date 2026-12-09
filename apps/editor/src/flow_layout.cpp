@@ -77,6 +77,12 @@ int32 FlowLayout::basisWidth(const QLayoutItem& item) const
                                                                                       : item.sizeHint().width();
 }
 
+bool FlowLayout::isReservedWhileHidden(const QLayoutItem& item)
+{
+    // QWidgetItem reports such a widget as not empty and keeps its size hint while it is hidden.
+    return item.widget() != nullptr && item.widget()->isHidden() == true && item.isEmpty() == false;
+}
+
 int FlowLayout::count() const
 {
     return static_cast<int>(mItems.size());
@@ -162,7 +168,9 @@ int32 FlowLayout::arrange(const QRect& area, bool shouldPlace) const
     int32 cellWidth = 0;
     for (QLayoutItem* item : mItems)
     {
-        if (item->isEmpty() == true)
+        // A hidden widget that keeps its size counts when measuring the height and is left out when placing, so the
+        // others close up around it while the height stays the same.
+        if (item->isEmpty() == true || (shouldPlace == true && isReservedWhileHidden(*item) == true))
         {
             continue;
         }

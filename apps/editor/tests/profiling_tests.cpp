@@ -51,6 +51,7 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QSignalSpy>
+#include <QSizePolicy>
 #include <QStatusBar>
 #include <QStringList>
 #include <QStyleFactory>
@@ -794,6 +795,55 @@ TEST_CASE("a flow layout gives its flexible widget the spare room and keeps the 
     CHECK(first->y() > inserted->y());
     CHECK(tall->y() > first->y());
     CHECK(flow->heightForWidth(ROW_FITS_ONE_BUTTON_WIDTH) == BUTTON_HEIGHT + 2 * SPACING + BUTTON_HEIGHT + TALL_HEIGHT);
+}
+
+TEST_CASE("a flow layout keeps the height of a hidden widget that retains its size and closes up around it",
+          "[profiling][layout][editor]")
+{
+    constexpr int BUTTON_WIDTH = 100;
+    constexpr int BUTTON_HEIGHT = 30;
+    constexpr int SPACING = 8;
+    // Room for two buttons on a row: three wrap onto a second row.
+    constexpr int ROW_FITS_TWO_WIDTH = BUTTON_WIDTH * 2 + SPACING + 20;
+    QWidget host;
+    FlowLayout* flow = new FlowLayout(&host, SPACING);
+    flow->SetKeepsNaturalWidths(true);
+    QPushButton* first = new QPushButton(QStringLiteral("One"), &host);
+    first->setFixedSize(BUTTON_WIDTH, BUTTON_HEIGHT);
+    QPushButton* transient = new QPushButton(QStringLiteral("Cancel"), &host);
+    transient->setFixedSize(BUTTON_WIDTH, BUTTON_HEIGHT);
+    QSizePolicy policy = transient->sizePolicy();
+    policy.setRetainSizeWhenHidden(true);
+    transient->setSizePolicy(policy);
+    QPushButton* last = new QPushButton(QStringLiteral("Two"), &host);
+    last->setFixedSize(BUTTON_WIDTH, BUTTON_HEIGHT);
+    flow->addWidget(first);
+    flow->addWidget(transient);
+    flow->addWidget(last);
+    transient->hide();
+    constexpr int TWO_ROWS = BUTTON_HEIGHT * 2 + SPACING;
+    host.resize(ROW_FITS_TWO_WIDTH, flow->heightForWidth(ROW_FITS_TWO_WIDTH));
+    host.show();
+    QApplication::processEvents();
+    // Hidden, it leaves no gap: the button after it takes its place on the first row. The layout keeps the height
+    // the row needs with it shown.
+    CHECK(flow->heightForWidth(ROW_FITS_TWO_WIDTH) == TWO_ROWS);
+    CHECK(first->geometry() == QRect(0, 0, BUTTON_WIDTH, BUTTON_HEIGHT));
+    CHECK(last->geometry() == QRect(BUTTON_WIDTH + SPACING, 0, BUTTON_WIDTH, BUTTON_HEIGHT));
+    // Shown, it takes its place and pushes the next button onto the second row, and the height does not change.
+    transient->show();
+    QApplication::processEvents();
+    CHECK(flow->heightForWidth(ROW_FITS_TWO_WIDTH) == TWO_ROWS);
+    CHECK(transient->geometry() == QRect(BUTTON_WIDTH + SPACING, 0, BUTTON_WIDTH, BUTTON_HEIGHT));
+    CHECK(last->geometry() == QRect(0, BUTTON_HEIGHT + SPACING, BUTTON_WIDTH, BUTTON_HEIGHT));
+    // Hidden again, the others close up once more.
+    transient->hide();
+    QApplication::processEvents();
+    CHECK(last->geometry() == QRect(BUTTON_WIDTH + SPACING, 0, BUTTON_WIDTH, BUTTON_HEIGHT));
+    // A hidden widget that does not retain its size still takes no room at all.
+    policy.setRetainSizeWhenHidden(false);
+    transient->setSizePolicy(policy);
+    CHECK(flow->heightForWidth(ROW_FITS_TWO_WIDTH) == BUTTON_HEIGHT);
 }
 
 TEST_CASE("editor shell records through the shortcut and menu without changing the viewport layout",
