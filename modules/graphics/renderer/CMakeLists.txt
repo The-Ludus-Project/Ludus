@@ -220,6 +220,8 @@ install(FILES shaders/wave_scene_layout.h shaders/wave_scene_queries.slang shade
     shaders/wave_connection.slang shaders/wave_field.slang shaders/wave_utd_edge.slang shaders/wave_sampling.slang shaders/wave_polarization.slang shaders/wave_edge_diffraction.slang shaders/wave_fraunhofer_diffraction.slang shaders/wave_relay.slang shaders/wave_reference_scene.slang
     shaders/spectral_sensor.slang shaders/spectral_sensor_layout.h shaders/wave_sampling_layout.h DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 install(FILES shaders/renderer_shadow_depth.slang DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
+# Terrain slice T2 static patches; Ludus::GraphicsTerrain binds it by its slot table.
+install(FILES shaders/renderer_terrain_static.lusl DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 install(FILES shaders/renderer_celestial_constants.h shaders/renderer_reference_sky_layout.h
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 # LUSL L5d wave 2 keeps the Slang originals of the ported recipes beside them as differential

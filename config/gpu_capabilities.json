@@ -31,6 +31,12 @@
   },
   "tests": [
     {
+      "pattern": "^ludus_graphics_terrain_gpu_tests$",
+      "capabilities": [
+        "portable-raster"
+      ]
+    },
+    {
       "pattern": "^ludus_rhi_ray_queries$",
       "capabilities": [
         "inline-ray-queries"

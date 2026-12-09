@@ -12,6 +12,7 @@ provides a reading path.
 | Your task | Read |
 | --- | --- |
 | Cook tiles from height fields, query the surface or export meshes | [Canonical tiled terrain](../../modules/content/terrain.md#canonical-tiled-terrain) |
+| Draw a cooked terrain revision with palette materials | [Static terrain rendering](../../modules/graphics/terrain.md) |
 | Choose the terrain representation and integration boundaries | [Terrain systems architecture](../../architecture/terrain.md) |
 | Implement coordinates, queries, LOD, materials, editing or residency | [Terrain contracts](../../architecture/terrain.md#coordinates-and-canonical-surface) |
 | Design the World viewport workflow for adding and editing terrain | [Terrain authoring in the World viewport](../../architecture/terrain.md#terrain-authoring-in-the-world-viewport) |

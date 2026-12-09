@@ -1,0 +1,182 @@
+# Static terrain rendering
+
+`Ludus::GraphicsTerrain` (`modules/graphics/terrain`, headers under
+`ludus/graphics/terrain/`) is terrain slice T2 of the
+[terrain delivery gates](../../architecture/terrain.md#performance-and-delivery-gates).
+It turns a cooked revision from
+[versioned page cooking](../content/terrain.md#versioned-page-cooking) into
+indexed draws on the portable raster profile of the [RHI](rhi.md): 16-bit
+indexed triangle lists, a depth-tested pipeline and ordinary sampled material
+textures. It depends on `Ludus::ContentTerrain`, `Ludus::GraphicsRhi`,
+FoundationContainers and FoundationMath, builds for native and browser targets,
+and is installed in the SDK.
+
+T2 draws an all-resident revision with one fixed footprint. Visibility, detail
+cuts, stitching and holes belong to T3. Layered and painted materials belong
+to T4, and streamed pages to T5. The adapter uses only public RHI entry points
+and no probe-only API.
+
+## Prepare patches
+
+`terrain_patch_mesh.h` is the CPU half and needs no device.
+
+1. Read the manifest with `TryReadTerrainManifest`. Choose a
+   `TerrainPatchMeshLayout` and validate it with `TryGetTerrainPatchGrid`.
+   `CellsPerPatch` must divide the revision's cells per page and stay at most
+   128, so every patch fits 16-bit indices. `MaterialPhaseSamples` is a
+   multiple of the patch size, and its length in metres is at most 8192.
+2. Build the one index pattern every patch shares with
+   `TryBuildTerrainPatchIndices`. It uses the canonical (0,0) to (1,1) cell
+   diagonal and upward winding of `TryExportTerrainTileMesh`, so the CPU
+   queries, physics and the drawn triangles agree.
+3. Decode each page from its own byte range with `TryReadTerrainPage` and call
+   `TryPrepareTerrainPatchVertices` for each of its patches. Pass a
+   `TerrainRenderAnchor` and, when you use palettes, the patch's block of
+   `TryBuildTerrainPatchPalettes` sample weights.
+
+Each `TerrainVertex` holds a position relative to the anchor, a smooth normal,
+a material coordinate and four palette weights, 48 bytes in all. Heights decode
+through the page codec, so a vertex on a page or patch border has the same
+position and normal in every patch that shares it. Normals use central height
+differences, read across page borders from the one-sample page halo and
+one-sided at the edge of the terrain, as the Editor's terrain mesh computes
+them.
+
+### Render anchor and precision
+
+Positions are subtracted from the anchor before they are narrowed to binary32:
+the lattice offset in signed 64-bit samples, then the metres in binary64. A
+vertex may be at most 32768 m from the anchor on any axis, where binary32 keeps
+steps of at most about 4 mm. Build the view transform from anchor-relative
+camera positions with `TryGetTerrainAnchorPosition` so large world coordinates
+never reach the GPU. Move the anchor with the camera and reload the revision
+when the camera leaves that range.
+
+Material coordinates come from global sample addresses, wrapped every
+`MaterialPhaseSamples` samples at patch origins, so moving the anchor never
+moves the textures. Choose a phase whose length in metres is a whole multiple of
+every material's repeat length, or a seam appears where the phase wraps.
+
+The anchor follows the subtraction that Benjamin Supnik describes for large
+meshes, measured for T2 by a CPU arithmetic control in the
+[#1199 precision comment](https://github.com/The-Ludus-Project/Ludus/issues/1199#issuecomment-7326101379).
+The GPU motion comparison that comment describes is still open; see
+[Limits and status](#limits-and-status).
+
+## Draw a static revision
+
+`terrain_static_renderer.h` owns the GPU resources. Compile the renderer's
+`renderer_terrain_static` LUSL recipe for your target and pass its artifacts:
+
+```cmake
+target_link_libraries(game PRIVATE Ludus::GraphicsTerrain)
+ludus_compile_renderer_shaders(TARGET game SHADERS renderer_terrain_static)
+```
+
+```cpp
+#include "renderer_terrain_static.h"
+
+#include <ludus/graphics/terrain/terrain_static_renderer.h>
+
+namespace terrain = ludus::graphics::terrain;
+
+terrain::TerrainStaticRenderer renderer;
+const terrain::TerrainStaticRendererDescription description{
+    .VertexShader = ludus::shaders::renderer_terrain_static::Vertex(),
+    .FragmentShader = ludus::shaders::renderer_terrain_static::Fragment(),
+    .Target = rhi::RasterTarget::Surface,
+    .DepthCompare = rhi::RasterDepthCompare::Greater,
+};
+if (renderer.TryCreate(device, description) != terrain::TerrainRenderStatus::Success)
+{
+    // Unsupported names a missing profile capability; the renderer stays empty.
+}
+const terrain::TerrainRevisionInput input{
+    .ManifestBytes = cooked.GetManifestBytes(),
+    .PagePackBytes = cooked.GetPagePackBytes(),
+    .Anchor = anchor,
+    .Mesh = {.CellsPerPatch = 32, .MaterialPhaseSamples = 1024},
+    .Materials = materials,
+    .Palettes = palettes,
+    .SampleWeights = sampleWeights,
+};
+const terrain::TerrainRenderStatus loaded = renderer.TryLoadRevision(device, input);
+// Each frame, inside an open raster pass with a depth attachment:
+const terrain::TerrainRenderStatus viewed = renderer.TrySetView(device, view);
+const terrain::TerrainRenderStatus recorded = renderer.Record(device);
+// Before the device is destroyed:
+renderer.Destroy(device);
+```
+
+`TryCreate` checks the device for the portable raster profile, four vertex
+attributes and sampled, filterable `Rgba8Unorm` textures. It returns
+`Unsupported` without creating anything when one is missing. `TryLoadRevision`
+decodes and prepares every page, creates one vertex buffer per page and one
+shared index buffer, and replaces the loaded revision only when everything
+succeeded. A rejected revision keeps the previous one drawable. `Record` issues
+one indexed draw per patch, grouped by palette. `GetStatistics` reports the
+pages, patches, palettes, triangles and buffer bytes of the loaded revision.
+
+Call every method on the device's owner thread between frames, except `Record`,
+which runs inside the raster pass. Use reverse-Z projections from
+`foundation/math/projection.hpp` with `Greater` and a zero depth clear, or a
+conventional projection with `Less`.
+
+### Materials and palettes
+
+Each `TerrainMaterialTexture` names a stable material ID, a sampled 2D albedo
+view on the renderer's device and its repeat length in metres. Keep the views alive
+while the revision is loaded: every `TrySetView` rebuilds the binding sets from
+them.
+
+Without palettes, every patch draws the first material. With palettes, pass one
+`TerrainPatchPalette` per revision patch in row-major order and the sample
+weights from the same `TryBuildTerrainPatchPalettes` call. Build them over the
+revision's whole field with `CellsPerPatch` equal to the mesh's. Each distinct
+palette gets one binding set that binds its four materials. Unused channels
+bind a white fallback with zero weight. The fragment shader blends the four
+albedo samples by the interpolated weights and lights them with an ambient term
+and one directional sun. Weights that do not sum to one, or a palette that
+names a material without a texture, return `PaletteMismatch`.
+
+T4 layers and paint, and rule-derived material weights, feed the same
+palettes and weights.
+
+## Limits and status
+
+| Limit | Value |
+| --- | --- |
+| Cells per patch edge | 1 through 128, dividing the page |
+| Distance from the render anchor | 32768 m per axis |
+| Material phase length | 8192 m |
+| Distinct palettes per revision | 256 |
+| Materials per revision | 64 |
+| Vertex record | 48 bytes, `TERRAIN_PATCH_MESH_LAYOUT_VERSION` 1 |
+
+`modules/graphics/terrain/tests` covers the index pattern against
+`TryExportTerrainTileMesh`, seams across pages and patches, halo normals,
+negative page addresses, anchor moves, material phase, palette weights and
+unchanged outputs on failure. It uses the 600 m Lagazuoi crop of the TINITALY
+DEM, cooked at 1/64 m. The GPU suite draws the same crop from an oblique
+reverse-Z camera and compares every pixel whose 3×3 neighbourhood agrees with a
+CPU ray cast of the decoded pages. It also checks a two-material blend against
+its analytic ramp.
+
+The GPU suite has passed on Metal (Apple M5). Batch validation runs it on the
+Vulkan and D3D12 hosts; their results go in the
+[GPU coverage ledger](../../development/gpu-coverage-ledger.md). The browser
+check on WebGPU and WebGL 2 and the GPU motion-precision comparison are still
+open on [#1199](https://github.com/The-Ludus-Project/Ludus/issues/1199).
+
+## References
+
+- Benjamin Supnik, *Fixing Camera Shake on Single Precision GPUs*, sections
+  “Fixing Large Meshes” and “Fixing Hardware Instancing”, 2018.
+  <https://hacksoflife.blogspot.com/2018/01/fixing-camera-shake-on-single-precision.html>.
+  Subtract a render anchor in double precision before narrowing vertex
+  positions.
+- Tinitaly/01: Tarquini, S., Isola, I., Favalli, M., Battistini, A., Dotta, G.
+  (2023). *TINITALY, a digital elevation model of Italy with a 10 meters cell
+  size (Version 1.1)*. Istituto Nazionale di Geofisica e Vulcanologia (INGV).
+  <https://doi.org/10.13127/tinitaly/1.1>, CC BY 4.0. Source of the Lagazuoi
+  test crop.

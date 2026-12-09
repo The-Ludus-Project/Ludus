@@ -6,8 +6,10 @@ generates bounded heightfield meshes for default Worlds. The
 editing, native grayscale heightmap import, and three sculpt brushes.
 [`Ludus::ContentTerrain`](../modules/content/terrain.md) provides the headless
 canonical tiled codec, CPU queries and mesh export alongside slope, drainage,
-wetness and material-rule kernels. The separate runtime module, streaming
-renderer and physics adapter remain proposed. Sizes
+wetness and material-rule kernels.
+[`Ludus::GraphicsTerrain`](../modules/graphics/terrain.md) draws an
+all-resident cooked revision with fixed patches and palette materials (T2). The
+separate runtime module, streaming renderer and physics adapter remain proposed. Sizes
 and performance budgets are starting profiles and require measurements on the
 selected targets.
 
@@ -122,7 +124,7 @@ providers; no arrow permits a link cycle or a worker to mutate the world.
 | --- | --- | --- |
 | `modules/terrain/core`, `Ludus::Terrain` | Coordinates, immutable tile owners/views, topology, surface queries, bounds and CPU patch preparation | Base, Math, Containers |
 | `modules/terrain/content`, `Ludus::TerrainContent` | Terrain source schema, validation, recipe execution, codecs, cook manifests and loading | Terrain, Content, Parsing; Threading privately when used |
-| Consumer-private render adapter initially | Visibility, detail cuts, draw descriptions, GPU pages and retirement | Terrain, graphics public API |
+| `modules/graphics/terrain`, `Ludus::GraphicsTerrain` ([T2 static adapter](../modules/graphics/terrain.md)) | Patch preparation, draw descriptions and GPU pages; visibility, detail cuts and retirement in later slices | ContentTerrain, GraphicsRhi |
 | Consumer-private physics adapter initially | Collision shapes, physical demand and tick-safe replacement | Terrain, selected physics API |
 | Editor-private terrain controller | Brush transactions, layers, undo, import UI and previews | TerrainContent, editor document/UI facilities |
 
