@@ -3,6 +3,7 @@
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 #include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
@@ -38,6 +39,17 @@ struct PlayerBehaviorBinding final
     foundation::uint64 Revision = 0;
 };
 
+/// A cooked Interact Sequence and the object assembly resolved by World preparation.
+struct PlayerSequenceBinding final
+{
+    std::string_view Entity;
+    foundation::float32 ReachMetres = 0;
+    foundation::math::Affine3 PivotToWorld;
+    foundation::math::Affine3 WorldToRest;
+    foundation::Array<foundation::usize> Objects;
+    foundation::Array<foundation::uint8> Clip;
+};
+
 /// Enabled flicker for an enabled authored light, addressed by the cooked scene's stable source ID.
 struct PlayerLightFlicker final
 {
@@ -52,6 +64,7 @@ struct PlayerFluidSurface final
     foundation::float64 RestingDepth = 0;
     foundation::float64 InitialRipple = 0;
     foundation::float64 Damping = 0;
+    bool ShouldUseProceduralWater = false;
 };
 
 /// CPU-owned runtime content, independent of the editor, source files and asset cooker.
@@ -71,6 +84,8 @@ struct PlayableSnapshot final
     foundation::Array<PlayerFluidSurface> FluidSurfaces;
     /// The World's validated cooked climate; empty when the World authors no climate.
     gameplay::weather::Climate Climate;
+    /// Optional cooked sequence bindings. Older readers discard the optional entity member.
+    foundation::Array<PlayerSequenceBinding> Sequences;
 };
 
 /// Longest renderer name the diagnostic reports, enough to name any manifest renderer the player

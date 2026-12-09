@@ -582,7 +582,7 @@ the baseline; they must reuse addressed randomness and stable object identities.
 1. Select the hinge in the World hierarchy. Position the door mesh around its
    authored pivot. For an imported assembly, parent parts such as the handle
    to the hinge before creating the sequence.
-2. Open **Sequencer** in the World toolbar and select **New**. At tick zero,
+2. Open **Sequencer** in the World toolbar and select **New Sequence**. At tick zero,
    select **Set Rotation Key** to capture the closed pose.
 3. Move the playhead to the opening time. A new clip spans two seconds on
    the flick timebase. Its slider steps through 60 frames per second.
@@ -592,8 +592,13 @@ the baseline; they must reuse addressed randomness and stable object identities.
 4. Drag the playhead or use the tick field to inspect the swing. **Go to
    key** jumps to an authored key. **Undo Key** and **Redo Key** edit the
    sequence history. **Stop Preview** restores the authored World pose.
-5. Use **Save** in Sequencer to write a separate `.luseq.json` asset. Open
-   that asset again from Sequencer with its World loaded.
+5. Use **Save** and enter a sequence name. The Editor saves the sequence
+   beside its World and lists it under **Sequences** in Project Explorer.
+
+Open a saved sequence from Project Explorer to bring up its World and
+timeline. **Browse Sequences** in the timeline takes you to the same list,
+where you can search by name. Drag the playhead to preview the clip in the
+viewport. The current timeline supports an object rotation track.
 
 This timeline edits one enabled object rotation track in the native World
 render-graph viewport. It samples the existing Sequencer quaternion track
@@ -602,8 +607,25 @@ changes the viewport extraction for the selected tick. The World and its
 undo history retain the authored placement. Version-1 World bindings are
 pinned to the saved file, so save changes to a hinge's placement before
 creating a sequence for that revision. A version-2 sequence binds by the
-World and entity UUIDs. Game Play and packaged runtime playback are separate
-from this authoring workflow.
+World and entity UUIDs. Use **Interact Sequence** to play the saved clip.
+
+### Play a saved rotation on Interact
+
+In **World**, select the imported mesh named by the saved rotation binding.
+Add **Interact Sequence**, enter the project-relative `.luseq.json` path,
+and set **Reach** in metres. A version-1 clip pins the saved World bytes.
+After saving the binding on a version-1 World, update the clip's World digest
+to match that saved revision.
+[Editor rebinding for legacy clips](https://github.com/The-Ludus-Project/Ludus/issues/3062)
+tracks bringing this step into Sequencer.
+
+Choose **Play saved World** with Raster. A fresh **Interact** press in reach
+plays one enabled rotation track on the Play clock. The mesh pivots around
+its authored origin and its children follow. The clip plays once per
+session and holds the final pose. Play prepares and embeds the clip, so it
+reads no loose source asset at runtime. A stale or unsupported clip names
+the owning entity during preparation. Static collision retains its authored
+pose. Sound and screen fade use separate actions.
 
 Add a **Sequence** document tab with a time ruler, playhead, transport controls
 and rows grouped by bound object/camera. The World viewport remains the visual

@@ -561,7 +561,7 @@ enum class RenderGraphSceneRejection : foundation::uint8
     CameraDepth,        ///< A camera has an infinite far plane or an unknown depth convention.
     Coverage,           ///< Conflicting coverage, or incomplete coverage under RejectIncomplete.
     MaskedDepthPrepass, ///< Legacy rejection value; current clustered depth prepasses support masked coverage.
-    ClearGlassProfile,  ///< The requested clear-glass trial cannot run with the graph, view or device profile.
+    ClearGlassProfile,  ///< The requested raster transmission cannot run with the graph, view or device profile.
     /// A bound technique needs more than content::render_graph_format::MAX_UNIFORM_SETS distinct per-draw value sets;
     /// RenderGraphReport::UniformSetTechnique, UniformSetSourceId and UniformSetExcessItems name the overflow.
     UniformSets,
@@ -727,6 +727,8 @@ struct RenderGraphReport final
     /// uses AerialPerspective. The graph still draws the rest of the World, so callers can tell the user what is
     /// missing (DescribeWorldFeature). Zero when nothing is missing and before an extraction is accepted.
     WorldFeatureMask UnrenderedWorldFeatures = 0;
+    /// An accepted view requested procedural water and used its assigned opaque material instead.
+    bool HasUnrenderedRasterWater = false;
     LightTransformerPreparationReport Model{}; ///< Latest model candidate diagnostics; independent of drawable output.
     /// Items whose per-draw values match none of the first content::render_graph_format::MAX_UNIFORM_SETS distinct
     /// sets of UniformSetTechnique, so that technique cannot draw them. Nonzero only when the latest Update returned

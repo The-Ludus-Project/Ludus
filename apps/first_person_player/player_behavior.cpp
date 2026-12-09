@@ -1,5 +1,6 @@
 #include "player_behavior.h"
 
+#include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -16,6 +17,8 @@ namespace
 {
 using namespace foundation;
 LUDUS_DEFINE_LOG_CATEGORY(LOG_BEHAVIOR, "WorldBehavior");
+constexpr float64 MAXIMUM_REACH = static_cast<float64>(content::scene_format::MAX_PLAYABLE_INTERACT_REACH_METRES);
+constexpr float64 UNREACHABLE_DISTANCE_SQUARED = MAXIMUM_REACH * MAXIMUM_REACH + 1;
 } // namespace
 
 #if defined(LUDUS_FIRST_PERSON_BEHAVIOR)
@@ -31,6 +34,27 @@ struct PlayerBehavior::State final
         float32 AuthoredIntensity = 0;
         behavior::Record PublishedState;
     };
+
+    Binding* FindNearest(math::Vector3d eyeWorld, float64& outDistanceSquared) noexcept
+    {
+        Binding* nearestOrNull = nullptr;
+        outDistanceSquared = UNREACHABLE_DISTANCE_SQUARED;
+        for (Binding& binding : Bindings)
+        {
+            const math::Vector3 origin = binding.Source->PositionWorld;
+            const math::Vector3d offset = eyeWorld - math::Vector3d{static_cast<float64>(origin.X),
+                                                                    static_cast<float64>(origin.Y),
+                                                                    static_cast<float64>(origin.Z)};
+            const float64 distanceSquared = math::Dot(offset, offset);
+            const float64 reach = static_cast<float64>(binding.Source->ReachMetres);
+            if (distanceSquared <= reach * reach && (nearestOrNull == nullptr || distanceSquared < outDistanceSquared))
+            {
+                nearestOrNull = &binding;
+                outDistanceSquared = distanceSquared;
+            }
+        }
+        return nearestOrNull;
+    }
 
     behavior::LuauProvider Provider;
     Array<Binding> Bindings;
@@ -95,6 +119,18 @@ bool PlayerBehavior::Open(const PlayableSnapshot& snapshot, [[maybe_unused]] con
     return false;
 }
 
+float64 PlayerBehavior::GetReachableDistanceSquared([[maybe_unused]] math::Vector3d eyeWorld) noexcept
+{
+    float64 distanceSquared = UNREACHABLE_DISTANCE_SQUARED;
+#if defined(LUDUS_FIRST_PERSON_BEHAVIOR)
+    if (mState.Get() != nullptr && mState->PendingOrNull == nullptr)
+    {
+        static_cast<void>(mState->FindNearest(eyeWorld, distanceSquared));
+    }
+#endif
+    return distanceSquared;
+}
+
 bool PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
                               [[maybe_unused]] uint64 tick,
                               [[maybe_unused]] PlayerScene& inoutScene) noexcept
@@ -104,22 +140,8 @@ bool PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
     {
         return false;
     }
-    State::Binding* nearestOrNull = nullptr;
-    float64 nearestDistanceSquared = 0;
-    for (State::Binding& binding : mState->Bindings)
-    {
-        const math::Vector3 origin = binding.Source->PositionWorld;
-        const math::Vector3d offset = eyeWorld - math::Vector3d{static_cast<float64>(origin.X),
-                                                                static_cast<float64>(origin.Y),
-                                                                static_cast<float64>(origin.Z)};
-        const float64 distanceSquared = math::Dot(offset, offset);
-        const float64 reach = static_cast<float64>(binding.Source->ReachMetres);
-        if (distanceSquared <= reach * reach && (nearestOrNull == nullptr || distanceSquared < nearestDistanceSquared))
-        {
-            nearestOrNull = &binding;
-            nearestDistanceSquared = distanceSquared;
-        }
-    }
+    float64 distanceSquared = 0;
+    State::Binding* nearestOrNull = mState->FindNearest(eyeWorld, distanceSquared);
     if (nearestOrNull == nullptr)
     {
         return false;

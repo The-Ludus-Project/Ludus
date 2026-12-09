@@ -46,8 +46,11 @@ TEST_CASE("A mounted Play surface publishes fluid geometry at fixed ticks", "[pl
     const renderer::MeshDescription& fastMesh = fast.Meshes[1].Geometry;
     const renderer::MeshDescription& slowMesh = slow.Meshes[1].Geometry;
     REQUIRE(fastMesh.VertexCount > 4);
-    const float32 startingHeight = fastMesh.Positions[0].Y;
+    const usize center = fastMesh.VertexCount / 2;
+    const float32 startingHeight = fastMesh.Positions[center].Y;
     REQUIRE(startingHeight > 0);
+    CHECK(fastMesh.Positions[0].Y < 0);
+    CHECK(math::Abs(fastMesh.Positions[0].Y - fastMesh.Positions[fastMesh.VertexCount - 1].Y) < 0.000001F);
     REQUIRE(fast.Surfaces.Advance({}, true) == true);
     REQUIRE(slow.Surfaces.Advance({}, true) == true);
     REQUIRE(fast.Surfaces.Advance({time::Milliseconds(10).Nanoseconds}, true) == true);
@@ -62,7 +65,7 @@ TEST_CASE("A mounted Play surface publishes fluid geometry at fixed ticks", "[pl
     }
     CHECK(fast.Surfaces.GetRevision() == slow.Surfaces.GetRevision());
     CHECK(fast.Surfaces.GetRevision() > 1);
-    CHECK(fastMesh.Positions[0].Y != startingHeight);
+    CHECK(fastMesh.Positions[center].Y != startingHeight);
     REQUIRE(fastMesh.VertexCount == slowMesh.VertexCount);
     for (usize index = 0; index < fastMesh.VertexCount; ++index)
     {

@@ -411,6 +411,15 @@ struct ViewDescription final
     /// Opt-in indirect diffuse for Final and IndirectDiffuse in a native clustered deferred view.
     /// Admitted baked irradiance, Atmosphere, skin diffusion or clear glass suppress the trial.
     ScreenSpaceDiffuse DiffuseBounce = ScreenSpaceDiffuse::Off;
+    /// Render materials marked IsRasterWater using screen-space refraction and Fresnel reflection.
+    /// Requires the direct, clear-and-store clustered deferred raster profile and an HDR-capable Metal or Vulkan
+    /// device. An unsupported graph update leaves the last presented view available.
+    bool ShouldRenderRasterWater = false;
+    /// Optional phase of fine standing ripples, in turns [0,1]. Zero lets the mesh normals drive all water motion.
+    ludus::foundation::float32 RasterWaterRipplePhase = 0;
+    /// Draw the assigned material when the view cannot use the water pass. RenderGraphReport signals the fallback.
+    /// This does not relax explicit clear-glass requests.
+    bool ShouldAllowOpaqueWaterFallback = false;
 };
 /// Packet counts and a diagnostic prefix, copied to caller storage; IDs follow draw/instance order.
 struct ViewReport final

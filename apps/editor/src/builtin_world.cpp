@@ -7,6 +7,7 @@
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
+#include "internal/world_visibility.h"
 
 #include "internal/material_inspection.h"
 #include "internal/world_celestial_light.h"
@@ -130,10 +131,14 @@ QSet<QString> GetWorldStaticColliderEntityIds(const WorldDocument& world)
         return ids;
     }
     const QString component = GetStaticColliderComponentId();
+    // A hidden mesh is not in the game, so it does not collide either.
+    const QSet<QString> hiddenSceneEntities = GetHiddenSceneEntityKeys(world.Draft());
     for (const QJsonValue value : world.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        if (entity.value(QStringLiteral("components")).toObject().contains(component) == true)
+        const WorldEntityVisibility visibility = GetWorldEntityVisibility(world, entity, {}, hiddenSceneEntities);
+        if (entity.value(QStringLiteral("components")).toObject().contains(component) == true &&
+            (visibility == WorldEntityVisibility::Visible || visibility == WorldEntityVisibility::NotApplicable))
         {
             ids.insert(world.GetEntityKey(entity));
         }

@@ -170,7 +170,8 @@ std::string_view PlayerWorld::GetSource() const noexcept
 bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture) noexcept
 {
     if (Scene.Build(Snapshot) == false || Fluids.Open(Snapshot, Scene.Meshes, Scene.Items) == false ||
-        Behavior.Open(Snapshot, Scene) == false || Renderer.Open(device) == false)
+        Behavior.Open(Snapshot, Scene) == false || Sequences.Open(Snapshot, Scene) == false ||
+        Renderer.Open(device) == false)
     {
         return false;
     }
@@ -245,6 +246,7 @@ bool PlayerWorld::BuildView(const rhi::FrameTarget& target, float64 elapsed, rr:
     view.Depth = rr::DepthConvention::ReverseZ;
     view.WorldToClip = viewToClip * worldToView;
     view.Atmosphere = Snapshot.Atmosphere;
+    view.ShouldRenderRasterWater = Scene.HasProceduralWater;
     mCloudWeather.Apply(view.Atmosphere);
     if (mShouldAnimateAurora == true)
     {

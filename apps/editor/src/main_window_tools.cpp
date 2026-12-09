@@ -161,6 +161,10 @@ void MainWindow::openProjectItem(ProjectItemKind kind, const QString& path)
                 static_cast<void>(mDocuments->OpenDocument(Scripts_));
             }
             return;
+        case ProjectItemKind::Sequence:
+            static_cast<void>(mDocuments->OpenDocument(World_));
+            World_->OpenProjectSequence(path);
+            return;
         case ProjectItemKind::Audio:
             static_cast<void>(mDocuments->OpenDocument(mAudioDocument));
             return;

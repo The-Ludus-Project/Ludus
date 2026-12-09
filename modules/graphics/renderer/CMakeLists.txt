@@ -60,7 +60,9 @@ ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
     renderer_light_transformer_encoded_queries)
 # Minimal SDK builds can omit offline shader tools and reject explicit atmosphere requests.
 if(LUDUS_SLANG_COMPILER)
-    if(NOT EMSCRIPTEN)
+    # The deferred GI trial runs on Metal and Vulkan. The Windows shader path
+    # cannot compile its inline ray-query compute recipe.
+    if(NOT EMSCRIPTEN AND NOT WIN32)
         ludus_compile_renderer_shaders(TARGET ludus_graphics_renderer SHADERS
             renderer_screen_space_gi_resolve renderer_screen_space_gi_trace renderer_screen_space_gi_composite
             renderer_dynamic_diffuse renderer_dynamic_diffuse_composite)
@@ -218,6 +220,8 @@ install(FILES shaders/wave_scene_layout.h shaders/wave_scene_queries.slang shade
     shaders/wave_connection.slang shaders/wave_field.slang shaders/wave_utd_edge.slang shaders/wave_sampling.slang shaders/wave_polarization.slang shaders/wave_edge_diffraction.slang shaders/wave_fraunhofer_diffraction.slang shaders/wave_relay.slang shaders/wave_reference_scene.slang
     shaders/spectral_sensor.slang shaders/spectral_sensor_layout.h shaders/wave_sampling_layout.h DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 install(FILES shaders/renderer_shadow_depth.slang DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
+# Terrain slice T2 static patches; Ludus::GraphicsTerrain binds it by its slot table.
+install(FILES shaders/renderer_terrain_static.lusl DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 install(FILES shaders/renderer_celestial_constants.h shaders/renderer_reference_sky_layout.h
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/shaders")
 # LUSL L5d wave 2 keeps the Slang originals of the ported recipes beside them as differential

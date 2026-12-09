@@ -607,6 +607,19 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
             resolvedMaterial = static_cast<uint32>(extraction.Materials.size());
             extraction.Materials.append(resolved);
         }
+        if (item.Coverage == renderer::RenderGraphMaterial::Opaque &&
+            extraction.Scene.ProceduralWaterEntityIds.contains(object.Id) == true)
+        {
+            renderer::SceneShaderMaterial water;
+            if (resolvedMaterial < static_cast<uint32>(extraction.Materials.size()))
+            {
+                water = extraction.Materials[resolvedMaterial];
+            }
+            water.IsRasterWater = true;
+            resolvedMaterial = static_cast<uint32>(extraction.Materials.size());
+            extraction.Materials.append(water);
+            extraction.HasProceduralWater = true;
+        }
         extraction.MaterialOverrides.append(resolvedMaterial);
         extraction.Items.append(item);
     }
@@ -1008,10 +1021,10 @@ struct RenderGraphPreview::State final
     /// Covers the camera revisions a pending preparation can trail during navigation.
     static constexpr usize MAX_SUBMITTED_VIEWS = 16;
     FixedArray<SubmittedView, MAX_SUBMITTED_VIEWS> SubmittedViews;
-    void RecordSubmittedView(const RenderGraphExtraction& extraction)
+    void RecordSubmittedView(const RenderGraphExtraction& extraction, const renderer::ViewDescription& view)
     {
         const uint64 revision = extraction.Revision;
-        SubmittedView submitted{ .Revision = revision, .View = extraction.View };
+        SubmittedView submitted{ .Revision = revision, .View = view };
         if (extraction.SurfaceBake.isNull() == false && extraction.SurfaceBake->ProbeAtlas.Pixels.isEmpty() == false)
         {
             submitted.BakeKey = extraction.SurfaceBake->LightingKey;
@@ -2190,6 +2203,19 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
     mHasPresentedView = state.HasRenderedView;
     mPresentedSession = state.Session;
     QString status = mPresentedRevision == state.MaterialStatusRevision ? state.MaterialStatus : QString{};
+    const renderer::RenderGraph* graphOrNull = state.Activation.GetActiveOrNull();
+    if (graphOrNull != nullptr && graphOrNull->GetReport().SceneRevision == mPresentedRevision &&
+        graphOrNull->GetReport().HasUnrenderedRasterWater == true)
+    {
+        if (status.isEmpty() == false)
+        {
+            status += QLatin1Char(' ');
+        }
+        status +=
+            QStringLiteral("Procedural Water uses its assigned material in this view. To preview water, choose the "
+                           "Default raster graph with Final output on Metal or Vulkan and turn off Atmosphere and "
+                           "skin diffusion.");
+    }
     mPresentedIndirectDiffuseStatus.clear();
     if (state.OutputName.isEmpty() == true && state.HasRenderedView == true &&
         state.RenderedView.LightingView == renderer::DeferredLightingView::IndirectDiffuse)
@@ -2199,8 +2225,8 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
             mPresentedIndirectDiffuseStatus =
                 state.HasRenderedDynamicDiffuse == true
                     ? QStringLiteral("DDGI is active. Showing one diffuse bounce from world-space probes.")
-                    : QStringLiteral("DDGI unavailable. Use opaque geometry in the default raster graph with "
-                                     "Atmosphere and skin diffusion off.");
+                    : QStringLiteral("DDGI unavailable. Use Metal or Vulkan with inline ray queries and opaque "
+                                     "geometry in the default raster graph with Atmosphere and skin diffusion off.");
         }
         else if (state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::Off)
         {
@@ -2225,8 +2251,8 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
         state.RenderedView.DiffuseBounce == renderer::ScreenSpaceDiffuse::DynamicProbes &&
         state.HasRenderedDynamicDiffuse == false)
     {
-        status += QStringLiteral(" DDGI unavailable. Use a native ray-query device and opaque geometry with Atmosphere "
-                                 "and skin diffusion off.");
+        status += QStringLiteral(" DDGI unavailable. Use Metal or Vulkan with inline ray queries and opaque geometry "
+                                 "with Atmosphere and skin diffusion off.");
     }
     setStatus(status);
     state.IsInspectionRequested = state.IsInspectionEnabled == true && state.InspectedName.isEmpty() == false;
@@ -2360,7 +2386,13 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     {
         // One editor view feeds every generation camera; the drawing generation sets the count.
         const uint32 cameraCount = report.ActiveGeneration != 0 ? state.Active.Cameras : state.Candidate.Cameras;
-        QVector<renderer::ViewDescription> cameras(static_cast<qsizetype>(cameraCount), state.Extraction.View);
+        renderer::ViewDescription view = state.Extraction.View;
+        if (state.Extraction.HasProceduralWater == true)
+        {
+            view.ShouldRenderRasterWater = true;
+            view.ShouldAllowOpaqueWaterFallback = true;
+        }
+        QVector<renderer::ViewDescription> cameras(static_cast<qsizetype>(cameraCount), view);
         renderer::RenderGraphReport graphReport;
         renderer::SceneShaderInputs shaderInputs = state.Extraction.ShaderInputs;
         shaderInputs.SurfaceCharts = {state.Extraction.SurfaceCharts.constData(),
@@ -2405,7 +2437,7 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         state.HasPendingPreparation = state.HasPendingPreparation == true || updated == rhi::RasterStatus::Pending;
         if (IsAccepted(updated) == true)
         {
-            state.RecordSubmittedView(state.Extraction);
+            state.RecordSubmittedView(state.Extraction, view);
             state.MaterialStatusRevision = state.Extraction.Revision;
             state.MaterialStatus =
                 graphReport.SceneDiagnostics.ErrorBindings == 0

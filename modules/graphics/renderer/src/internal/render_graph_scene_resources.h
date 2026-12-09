@@ -91,6 +91,8 @@ public:
                                             const DirectionalNearFootprint& footprint = {},
                                             const ForwardSceneGeneration* matchingCastersOrNull = nullptr,
                                             bool canReuseGeometry = false) noexcept;
+    /// Release unpinned mesh versions before an explicitly changed geometry revision is prepared.
+    void EvictIdleMeshes() noexcept;
     void Reset() noexcept;
     [[nodiscard]] RenderGraphSceneResourceReport GetReport() const noexcept;
 

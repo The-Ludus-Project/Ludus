@@ -42,10 +42,6 @@ namespace ludus::editor
 {
 namespace
 {
-/// Initial widths of the Name, Type and Status columns in logical pixels; Content path stretches.
-constexpr int NAME_COLUMN_WIDTH = 260;
-constexpr int TYPE_COLUMN_WIDTH = 110;
-constexpr int STATUS_COLUMN_WIDTH = 180;
 /// Height of the per-row import progress bar drawn under the status text.
 constexpr int ROW_PROGRESS_HEIGHT = 3;
 /// Steps of the overall progress bar.
@@ -183,9 +179,10 @@ ContentWorkspace::ContentWorkspace(QWidget* parentOrNull, const foundation::file
     Table_->verticalHeader()->hide();
     Table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     Table_->horizontalHeader()->setStretchLastSection(true);
-    Table_->setColumnWidth(static_cast<int>(ContentColumn::Name), NAME_COLUMN_WIDTH);
-    Table_->setColumnWidth(static_cast<int>(ContentColumn::Type), TYPE_COLUMN_WIDTH);
-    Table_->setColumnWidth(static_cast<int>(ContentColumn::Status), STATUS_COLUMN_WIDTH);
+    // The columns that fit the dock are chosen whenever the viewport resizes, so a narrow dock shows Name alone
+    // instead of scrolling sideways with a scrollbar under the last row.
+    Table_->viewport()->installEventFilter(this);
+    fitColumns();
     layout->addWidget(Table_, 1);
     mNoMatchesOrNull = new QLabel(this);
     mNoMatchesOrNull->setObjectName(QStringLiteral("contentNoMatches"));
@@ -769,6 +766,16 @@ void ContentWorkspace::setStatus(const QString& message)
     mStatusOrNull->SetFullText(message);
     applyProblemLayout();
 }
+void ContentWorkspace::fitColumns()
+{
+    const ContentColumnFit fit = FitContentColumns(Table_->viewport()->width());
+    Table_->setColumnWidth(static_cast<int>(ContentColumn::Name), fit.NameWidth);
+    Table_->setColumnWidth(static_cast<int>(ContentColumn::Type), fit.TypeWidth);
+    Table_->setColumnWidth(static_cast<int>(ContentColumn::Status), fit.StatusWidth);
+    Table_->setColumnHidden(static_cast<int>(ContentColumn::Type), fit.IsTypeShown == false);
+    Table_->setColumnHidden(static_cast<int>(ContentColumn::Status), fit.IsStatusShown == false);
+    Table_->setColumnHidden(static_cast<int>(ContentColumn::Path), fit.IsPathShown == false);
+}
 void ContentWorkspace::applyProblemLayout()
 {
     const bool isProblemShown = mProblemOrNull->isHidden() == false;
@@ -985,6 +992,11 @@ bool ContentWorkspace::event(QEvent* event)
 }
 bool ContentWorkspace::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == Table_->viewport() && event->type() == QEvent::Resize)
+    {
+        fitColumns();
+        return false;
+    }
     if (watched == Table_ && event->type() == QEvent::KeyPress)
     {
         const QKeyEvent& key = *static_cast<const QKeyEvent*>(event);

@@ -4456,7 +4456,12 @@ TEST_CASE("LUSL simple compute ray-tracing template matches its Slang original",
 {
     const bool isBenchmark = testing::IsRecipeBenchmark();
     constexpr uint64 BENCHMARK_RESOURCE_BYTES = uint64{512} * 1024 * 1024;
-    GraphGpuFixture fixture(isBenchmark, false, isBenchmark == true ? BENCHMARK_RESOURCE_BYTES : 0);
+    // The template names no traversal, so its pass takes the NativeQuery default: like the other simple-template
+    // cases, the fixture requires ray queries and skips where the adapter has none.
+    constexpr bool SHOULD_REQUIRE_NATIVE_RAYS = true;
+    GraphGpuFixture fixture(isBenchmark,
+                            SHOULD_REQUIRE_NATIVE_RAYS,
+                            isBenchmark == true ? BENCHMARK_RESOURCE_BYTES : 0);
     const PackageLocation luslLocation{LUDUS_RG3_SIMPLE_COMPUTE_RAY_TRACING_TEMPLATE_DIRECTORY,
                                        "rg2_simple_compute_ray_tracing_template.lurgrt"};
     const PackageLocation slangLocation{LUDUS_RG3_SIMPLE_COMPUTE_RAY_TRACING_SLANG_ORACLE_DIRECTORY,

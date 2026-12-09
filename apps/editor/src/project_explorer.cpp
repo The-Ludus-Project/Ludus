@@ -83,6 +83,8 @@ constexpr KnownSuffix KNOWN_SUFFIXES[]{
         case ProjectItemKind::Shader:
         case ProjectItemKind::Scripts:
             return EditorIcon::Code;
+        case ProjectItemKind::Sequence:
+            return EditorIcon::Content;
         case ProjectItemKind::Audio:
             return EditorIcon::Audio;
         case ProjectItemKind::Content:
@@ -211,7 +213,7 @@ ProjectExplorer::ProjectExplorer(QWidget* parentOrNull)
     add->setObjectName(QStringLiteral("projectExplorerAdd"));
     add->setText(QStringLiteral("Add"));
     add->setAccessibleName(QStringLiteral("Add project item"));
-    add->setToolTip(QStringLiteral("Add a world, render graph, shader, script, sound or content."));
+    add->setToolTip(QStringLiteral("Create or import project resources."));
     add->setIcon(GetEditorIcon(EditorIcon::Add));
     add->setPopupMode(QToolButton::InstantPopup);
     QMenu* addMenu = new QMenu(add);
@@ -322,9 +324,17 @@ void ProjectExplorer::Refresh()
         QTreeWidgetItem* graphs = addItem(project, QStringLiteral("Render Graphs"), ProjectItemKind::RenderGraph, {});
         QTreeWidgetItem* shaders = addItem(project, QStringLiteral("Shaders"), ProjectItemKind::Shader, {});
         QTreeWidgetItem* scripts = addItem(project, QStringLiteral("Scripts"), ProjectItemKind::Scripts, {});
+        QTreeWidgetItem* sequences = addItem(project, QStringLiteral("Sequences"), ProjectItemKind::Sequence, {});
         static_cast<void>(addItem(project, QStringLiteral("Audio"), ProjectItemKind::Audio, {}));
         static_cast<void>(addItem(project, QStringLiteral("Content"), ProjectItemKind::Content, {}));
-        scan({ .Worlds = worlds, .RenderGraphs = graphs, .Shaders = shaders, .Scripts = scripts });
+        scan(
+        {
+            .Worlds = worlds,
+            .RenderGraphs = graphs,
+            .Shaders = shaders,
+            .Scripts = scripts,
+            .Sequences = sequences,
+        });
         project->setExpanded(true);
         worlds->setExpanded(true);
         graphs->setExpanded(true);
@@ -396,8 +406,12 @@ void ProjectExplorer::scan(const ScanFolders& folders)
                 parentOrNull = folders.Shaders;
                 kind = ProjectItemKind::Shader;
             }
-            else if (name.endsWith(LUAU_SCRIPT_SUFFIX) == true || name.endsWith(LUA_SCRIPT_SUFFIX) == true ||
-                     name.endsWith(SEQUENCE_SUFFIX) == true)
+            else if (name.endsWith(SEQUENCE_SUFFIX, Qt::CaseInsensitive) == true)
+            {
+                parentOrNull = folders.Sequences;
+                kind = ProjectItemKind::Sequence;
+            }
+            else if (name.endsWith(LUAU_SCRIPT_SUFFIX) == true || name.endsWith(LUA_SCRIPT_SUFFIX) == true)
             {
                 parentOrNull = folders.Scripts;
                 kind = ProjectItemKind::Scripts;
@@ -423,7 +437,8 @@ void ProjectExplorer::scan(const ScanFolders& folders)
             item->setData(0, Qt::AccessibleDescriptionRole, QDir::toNativeSeparators(relativePath));
         }
     }
-    for (QTreeWidgetItem* group : {folders.Worlds, folders.RenderGraphs, folders.Shaders, folders.Scripts})
+    for (QTreeWidgetItem* group :
+         {folders.Worlds, folders.RenderGraphs, folders.Shaders, folders.Scripts, folders.Sequences})
     {
         SortRowsByName(*group);
         QualifySharedNames(*group);
@@ -446,6 +461,24 @@ void ProjectExplorer::applyFilter()
         const bool isMatch = item->text(0).contains(filter, Qt::CaseInsensitive) == true ||
                              item->data(0, RELATIVE_PATH_ROLE).toString().contains(filter, Qt::CaseInsensitive) == true;
         item->setHidden(isFile == true && filter.isEmpty() == false && isMatch == false);
+    }
+}
+
+void ProjectExplorer::RevealCategory(ProjectItemKind kind)
+{
+    for (QTreeWidgetItemIterator iterator(mTree); *iterator != nullptr; ++iterator)
+    {
+        QTreeWidgetItem* item = *iterator;
+        if (item->data(0, KIND_ROLE).toInt() == static_cast<foundation::int32>(kind) &&
+            item->data(0, PATH_ROLE).toString().isEmpty() == true)
+        {
+            mFilter->clear();
+            mTree->setCurrentItem(item);
+            mTree->scrollToItem(item);
+            item->setExpanded(true);
+            mFilter->setFocus();
+            return;
+        }
     }
 }
 
@@ -482,9 +515,9 @@ bool ProjectExplorer::ActivateItem(ProjectItemKind kind, const QString& path)
 void ProjectExplorer::activate(const QTreeWidgetItem* item)
 {
     const ProjectItemKind kind = static_cast<ProjectItemKind>(item->data(0, KIND_ROLE).toInt());
-    if (kind != ProjectItemKind::Folder &&
-        (item->data(0, PATH_ROLE).toString().isEmpty() == false ||
-         (kind != ProjectItemKind::World && kind != ProjectItemKind::RenderGraph && kind != ProjectItemKind::Shader)))
+    if (kind != ProjectItemKind::Folder && (item->data(0, PATH_ROLE).toString().isEmpty() == false ||
+                                            (kind != ProjectItemKind::World && kind != ProjectItemKind::RenderGraph &&
+                                             kind != ProjectItemKind::Shader && kind != ProjectItemKind::Sequence)))
     {
         Q_EMIT OpenRequested(kind, item->data(0, PATH_ROLE).toString());
     }
@@ -532,6 +565,13 @@ void ProjectExplorer::populateAddMenu(QMenu* menu, ProjectItemKind kind)
             QStringLiteral("projectExplorerNewScript"),
             ProjectItemKind::Scripts);
     }
+    if (kind == ProjectItemKind::Folder || kind == ProjectItemKind::Sequence)
+    {
+        add(QStringLiteral("New Sequence"),
+            ProjectItemAction::Create,
+            QStringLiteral("projectExplorerNewSequence"),
+            ProjectItemKind::Sequence);
+    }
     if (kind == ProjectItemKind::Folder || kind == ProjectItemKind::Audio)
     {
         add(QStringLiteral("New Sound..."),
@@ -555,7 +595,7 @@ void ProjectExplorer::populateAddMenu(QMenu* menu, ProjectItemKind kind)
             ProjectItemKind::Content);
     }
     if (kind == ProjectItemKind::World || kind == ProjectItemKind::RenderGraph || kind == ProjectItemKind::Shader ||
-        kind == ProjectItemKind::Scripts)
+        kind == ProjectItemKind::Scripts || kind == ProjectItemKind::Sequence)
     {
         add(QStringLiteral("Add Existing File..."),
             ProjectItemAction::AddExisting,
@@ -586,12 +626,13 @@ void ProjectExplorer::showContextMenu(const QPoint& position)
         QAction* open = menu->addAction(QStringLiteral("Open"));
         open->setObjectName(QStringLiteral("projectExplorerOpen"));
         connect(open, &QAction::triggered, this, [this, kind, path]() { static_cast<void>(ActivateItem(kind, path)); });
-        if (kind == ProjectItemKind::World && path.isEmpty() == false)
+        if ((kind == ProjectItemKind::World || kind == ProjectItemKind::Sequence) && path.isEmpty() == false)
         {
             QAction* openAsText = menu->addAction(QStringLiteral("Open as Text"));
             openAsText->setObjectName(QStringLiteral("projectExplorerOpenAsText"));
-            openAsText->setToolTip(QStringLiteral("Edit the World's JSON in a code tab, with completion and checks "
-                                                  "for its asset and entity references."));
+            openAsText->setToolTip(kind == ProjectItemKind::World
+                                       ? QStringLiteral("Edit the World source with asset and entity references.")
+                                       : QStringLiteral("Open the sequence source in a code tab."));
             connect(openAsText, &QAction::triggered, this, [this, path]() { Q_EMIT OpenAsTextRequested(path); });
         }
         menu->addSeparator();

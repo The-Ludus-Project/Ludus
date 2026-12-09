@@ -52,6 +52,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSet>
 #include <QSignalSpy>
 #include <QSize>
@@ -1375,6 +1376,145 @@ TEST_CASE("A stale material binding reads whole in a narrow Content dock", "[edi
     }
     workspace.Shutdown();
     CHECK(workspace.Finished());
+}
+
+namespace
+{
+/// Add `count` extra cooked materials to the scene project's catalog, so the Content list scrolls vertically.
+void AddCatalogMaterials(const QString& root, int32 count)
+{
+    const QString catalogPath = QDir(root).filePath(QStringLiteral("assets/catalog.json"));
+    QFile catalogFile(catalogPath);
+    REQUIRE(catalogFile.open(QIODevice::ReadOnly) == true);
+    QJsonObject catalog = QJsonDocument::fromJson(catalogFile.readAll()).object();
+    catalogFile.close();
+    QJsonObject resources = catalog.value(QStringLiteral("resources")).toObject();
+    const QJsonObject gold = resources.value(QStringLiteral("material/gold")).toObject();
+    for (int32 index = 0; index < count; ++index)
+    {
+        resources.insert(QStringLiteral("material/extra-%1").arg(index, 2, 10, QLatin1Char('0')), gold);
+    }
+    catalog.insert(QStringLiteral("resources"), resources);
+    Write(catalogPath, QJsonDocument(catalog).toJson());
+}
+} // namespace
+TEST_CASE("Content columns that fit the dock never need a horizontal scrollbar", "[editor][content][layout]")
+{
+    // Viewport widths in logical pixels: a dock like the Mac window's left panel, a narrow dock, room for Type, room
+    // for Type and Status, and a wide dock.
+    constexpr int32 PANEL_WIDTH = 110;
+    constexpr int32 NARROW_WIDTH = 220;
+    constexpr int32 TYPE_WIDTH = 330;
+    constexpr int32 STATUS_WIDTH = 450;
+    constexpr int32 WIDE_WIDTH = 900;
+    for (const int32 width : {PANEL_WIDTH, NARROW_WIDTH, TYPE_WIDTH, STATUS_WIDTH, WIDE_WIDTH})
+    {
+        CAPTURE(width);
+        const ContentColumnFit fit = FitContentColumns(width);
+        const int32 shownWidth = fit.NameWidth + (fit.IsStatusShown == true ? fit.StatusWidth : 0) +
+                                 (fit.IsTypeShown == true ? fit.TypeWidth : 0) +
+                                 (fit.IsPathShown == true ? CONTENT_PATH_COLUMN_MINIMUM_WIDTH : 0);
+        CHECK(shownWidth <= width);
+        CHECK(fit.NameWidth > 0);
+    }
+    // A dock narrower than a column shows Name alone, filling the viewport.
+    const ContentColumnFit panel = FitContentColumns(PANEL_WIDTH);
+    CHECK(panel.NameWidth == PANEL_WIDTH);
+    CHECK(panel.IsStatusShown == false);
+    CHECK(panel.IsTypeShown == false);
+    CHECK(panel.IsPathShown == false);
+    // Columns join in display order: Type first, then Status, then the path.
+    CHECK(FitContentColumns(NARROW_WIDTH).IsTypeShown == false);
+    const ContentColumnFit type = FitContentColumns(TYPE_WIDTH);
+    CHECK(type.IsTypeShown == true);
+    CHECK(type.IsStatusShown == false);
+    CHECK(type.IsPathShown == false);
+    const ContentColumnFit status = FitContentColumns(STATUS_WIDTH);
+    CHECK(status.IsTypeShown == true);
+    CHECK(status.IsStatusShown == true);
+    CHECK(status.IsPathShown == false);
+    // A column never appears while an earlier one is hidden, at any width.
+    for (int32 width = 0; width <= WIDE_WIDTH; ++width)
+    {
+        const ContentColumnFit fit = FitContentColumns(width);
+        CHECK((fit.IsStatusShown == false || fit.IsTypeShown == true) == true);
+        CHECK((fit.IsPathShown == false || fit.IsStatusShown == true) == true);
+    }
+    // A wide dock keeps every column at its usual width.
+    const ContentColumnFit wide = FitContentColumns(WIDE_WIDTH);
+    CHECK(wide.IsStatusShown == true);
+    CHECK(wide.IsTypeShown == true);
+    CHECK(wide.IsPathShown == true);
+    CHECK(wide.NameWidth == CONTENT_NAME_COLUMN_WIDTH);
+}
+TEST_CASE("A Content dock shows its last row above a horizontal scrollbar, or none",
+          "[editor][content][widget][layout]")
+{
+    constexpr int32 PANEL_WIDTH = 120;
+    constexpr int32 NARROW_WIDTH = 220;
+    // Between the narrow dock and 460 px, where Name is joined by Type alone.
+    constexpr int32 TYPE_ONLY_WIDTH = 340;
+    constexpr int32 MEDIUM_WIDTH = 460;
+    constexpr int32 WIDE_WIDTH = 900;
+    constexpr int32 DOCK_HEIGHT = 560;
+    constexpr int32 EXTRA_MATERIALS = 40;
+    QTemporaryDir root;
+    WriteSceneProject(root.path());
+    AddCatalogMaterials(root.path(), EXTRA_MATERIALS);
+    const QString captures = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+    for (const int32 width : {PANEL_WIDTH, NARROW_WIDTH, TYPE_ONLY_WIDTH, MEDIUM_WIDTH, WIDE_WIDTH})
+    {
+        CAPTURE(width);
+        ContentWorkspace workspace;
+        workspace.SetProject(QDir(root.path()).filePath(QStringLiteral("content")), 1, root.path());
+        Wait(workspace);
+        workspace.resize(width, DOCK_HEIGHT);
+        workspace.show();
+        QApplication::processEvents();
+        QTableView* tableOrNull = workspace.findChild<QTableView*>(QStringLiteral("contentTable"));
+        REQUIRE(tableOrNull != nullptr);
+        const int32 rowCount = tableOrNull->model()->rowCount();
+        REQUIRE(rowCount > EXTRA_MATERIALS);
+        // Scrolled to the end, so the vertical scrollbar is shown beside the list.
+        tableOrNull->scrollToBottom();
+        QApplication::processEvents();
+        if (captures.isEmpty() == false)
+        {
+            REQUIRE(workspace.grab().save(captures + QStringLiteral("-content-scroll-%1.png").arg(width)) == true);
+        }
+        CHECK(tableOrNull->verticalScrollBar()->isVisible() == true);
+        // Columns that cannot fit stay hidden, so the list never scrolls sideways under its last row.
+        CHECK(tableOrNull->horizontalScrollBar()->isVisible() == false);
+        CHECK(tableOrNull->horizontalScrollBar()->maximum() == 0);
+        int32 shownWidth = 0;
+        for (int32 column = 0; column < CONTENT_COLUMN_COUNT; ++column)
+        {
+            shownWidth += tableOrNull->isColumnHidden(column) == true ? 0 : tableOrNull->columnWidth(column);
+        }
+        CHECK(shownWidth <= tableOrNull->viewport()->width());
+        // The last row lies whole inside the viewport.
+        const QRect lastRow = tableOrNull->visualRect(tableOrNull->model()->index(rowCount - 1, 0));
+        CHECK(lastRow.isValid() == true);
+        CHECK(tableOrNull->viewport()->rect().contains(lastRow) == true);
+        // Name is always shown; a dock wide enough also keeps Status, Type and the path.
+        const ContentColumnFit fit = FitContentColumns(tableOrNull->viewport()->width());
+        CHECK(tableOrNull->isColumnHidden(static_cast<int>(ContentColumn::Name)) == false);
+        CHECK(tableOrNull->isColumnHidden(static_cast<int>(ContentColumn::Type)) == (fit.IsTypeShown == false));
+        CHECK(tableOrNull->isColumnHidden(static_cast<int>(ContentColumn::Status)) == (fit.IsStatusShown == false));
+        CHECK(tableOrNull->isColumnHidden(static_cast<int>(ContentColumn::Path)) == (fit.IsPathShown == false));
+        const bool isWide = width == WIDE_WIDTH;
+        CHECK(tableOrNull->isColumnHidden(static_cast<int>(ContentColumn::Path)) == (isWide == false));
+        // Name alone in the narrow docks; Type joins next, so the medium docks show Type and never Status alone.
+        const int32 typeColumn = static_cast<int>(ContentColumn::Type);
+        const int32 statusColumn = static_cast<int>(ContentColumn::Status);
+        const bool isNarrow = width == PANEL_WIDTH || width == NARROW_WIDTH;
+        CHECK(tableOrNull->isColumnHidden(typeColumn) == isNarrow);
+        CHECK(tableOrNull->isColumnHidden(statusColumn) == (width != WIDE_WIDTH));
+        // Status never shows while Type is hidden.
+        CHECK((tableOrNull->isColumnHidden(statusColumn) == true || tableOrNull->isColumnHidden(typeColumn) == false) ==
+              true);
+        workspace.Shutdown();
+    }
 }
 
 #if !defined(LUDUS_EDITOR_COOPERATIVE_CONTENT_JOBS) && !defined(Q_OS_WASM)

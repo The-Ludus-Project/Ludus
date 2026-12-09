@@ -926,6 +926,65 @@ TEST_CASE("RG3b preview renders a cooked World through the editor camera", "[edi
     preview.Detach();
 }
 
+TEST_CASE("Procedural Water changes the rendered World in Edit", "[editor][render-graph][preview][procedural-water]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    rhi::DeviceInfo deviceInfo;
+    REQUIRE(rhi::GetDeviceInfo(device.Device, deviceInfo) == rhi::DeviceStatus::Ready);
+    rhi::RasterCapabilities capabilities;
+    REQUIRE(rhi::GetRasterCapabilities(device.Device, capabilities) == rhi::RasterStatus::Ready);
+    if ((deviceInfo.Startup.SelectedBackend != rhi::Backend::Metal &&
+         deviceInfo.Startup.SelectedBackend != rhi::Backend::Vulkan) ||
+        capabilities.HdrColor == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] Water transmission requires Metal or Vulkan with HDR color");
+    }
+
+    RenderScene scene = MakeCookedScene(MakeTexture({{255, 0, 0, 255}}));
+    RenderPreview viewport;
+    viewport.Resize(WIDTH, HEIGHT);
+    REQUIRE(viewport.SetScene(scene) == true);
+    renderer::ViewDescription view;
+    QString error;
+    REQUIRE(viewport.DescribeConventionalView(WIDTH, HEIGHT, view, error) == true);
+    RenderGraphExtraction opaque;
+    REQUIRE(MakeRenderGraphExtraction(viewport.Scene(), view, 1, opaque, error) == true);
+    RenderGraphPreview preview(
+        {default_graph::INTERFACE_IDENTITY.GetData(), default_graph::INTERFACE_IDENTITY.GetSize()},
+        shaders::renderer_composite::Vertex(),
+        shaders::renderer_composite::Fragment());
+    preview.SetReferenceSize({WIDTH, HEIGHT});
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(opaque);
+    REQUIRE(preview.Load(GetDefaultRenderGraphRuntime()) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    const QImage opaqueImage = preview.GetImage();
+    REQUIRE(opaqueImage.isNull() == false);
+
+    REQUIRE(scene.Objects.size() == 1);
+    scene.ProceduralWaterEntityIds.insert(scene.Objects[0].Id);
+    RenderGraphExtraction water;
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 2, water, error) == true);
+    preview.SetExtraction(water);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 2; }) == true);
+    renderer::ViewDescription presented;
+    REQUIRE(preview.TryGetPresentedView(presented) == true);
+    CHECK(presented.ShouldRenderRasterWater == true);
+    REQUIRE(preview.GetImage().size() == opaqueImage.size());
+    CHECK(preview.GetImage().pixelColor(WIDTH / 2, HEIGHT / 2) != opaqueImage.pixelColor(WIDTH / 2, HEIGHT / 2));
+
+    view.LightingView = renderer::DeferredLightingView::DirectLights;
+    preview.SetCamera(view, 3);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 3; }) == true);
+    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("choose the Default raster graph with Final output")) ==
+          true);
+    preview.Detach();
+}
+
 #if defined(LUDUS_EDITOR_MASKED_GRAPH_FIXTURE)
 TEST_CASE("A masked graph that reads per-draw values offers the Add values repair and takes over once they exist",
           "[editor][render-graph][preview][coverage]")
@@ -4622,6 +4681,89 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
     rhi::Shutdown();
 }
 
+TEST_CASE("DDGI resolves continuous bounce near a brightly lit floor", "[editor][render-graph][preview][ddgi]")
+{
+    DeviceFixture device(MakeViewportDeviceDescription().Storage, true);
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    renderer::RenderGraphRenderer automatic;
+    REQUIRE(renderer::SelectRenderGraphRenderer(device.Device, renderer::RenderGraphPreference::Automatic, automatic) ==
+            rhi::RasterStatus::Ready);
+    if (automatic != renderer::RenderGraphRenderer::HardwareRayTracing)
+    {
+        SKIP("[capability-unavailable:inline-ray-queries] DDGI needs native inline ray queries");
+    }
+
+    RenderScene scene = MakeScene({.7F, .7F, .7F, 1});
+    scene.Lit = true;
+    PreviewMesh& mesh = scene.Meshes[0];
+    mesh.Positions = {{-4, -1, 0}, {4, -1, 0}, {4, 2, 0}, {-4, 2, 0}, {-4, -1, 0}, {-4, -1, 4}, {4, -1, 4}, {4, -1, 0}};
+    mesh.Indices = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+    mesh.Normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
+    scene.AuthoredLights.Count = 1;
+    scene.AuthoredLights.Lights[0] =
+    {
+        .SourceId = 1,
+        .Kind = renderer::LightKind::Point,
+        .Intensity = 8,
+        .Position = {-.5F, -.95F, 1.4F},
+        .Range = 4,
+    };
+
+    renderer::ViewDescription view;
+    view.OrthographicCamera = true;
+    view.CameraPosition = {0, 0, 6};
+    view.WorldToClip.Columns[0].X = .5F;
+    view.WorldToClip.Columns[1].Y = .8F;
+    view.WorldToClip.Columns[2].Z = -.1F;
+    view.WorldToClip.Columns[3].Z = .75F;
+    view.DiffuseBounce = renderer::ScreenSpaceDiffuse::DynamicProbes;
+    view.LightingView = renderer::DeferredLightingView::IndirectDiffuse;
+
+    RenderGraphPreview preview(
+        {default_graph::INTERFACE_IDENTITY.GetData(), default_graph::INTERFACE_IDENTITY.GetSize()},
+        shaders::renderer_composite::Vertex(),
+        shaders::renderer_composite::Fragment());
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    const QSize extent(384, 288);
+    preview.SetReferenceSize(extent);
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, view, 1, extraction, error) == true);
+    preview.SetExtraction(extraction);
+    REQUIRE(preview.Load(GetDefaultRenderGraphRuntime()) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    INFO(preview.GetStatus().toStdString());
+    REQUIRE(preview.GetStatus().contains(QStringLiteral("DDGI is active")) == true);
+    const QImage image = preview.GetImage();
+    REQUIRE(image.size() == extent);
+
+    // A strip entirely inside the flat, untextured wall, just above the floor.
+    constexpr int32 TOP_PIXEL = 210;
+    constexpr int32 BOTTOM_PIXEL = 255;
+    constexpr int32 SIDE_MARGIN_PIXELS = 40;
+    constexpr int32 MIN_PEAK_CODE = 10;
+    constexpr int32 MAX_ADJACENT_STEP_CODES = 8;
+    int32 peak = 0;
+    int32 jump = 0;
+    for (int32 y = TOP_PIXEL; y < BOTTOM_PIXEL; ++y)
+    {
+        for (int32 x = SIDE_MARGIN_PIXELS; x < extent.width() - SIDE_MARGIN_PIXELS; ++x)
+        {
+            const int32 value = image.pixelColor(x, y).red();
+            peak = math::Max(peak, value);
+            jump = math::Max(jump, qAbs(value - image.pixelColor(x + 1, y).red()));
+            jump = math::Max(jump, qAbs(value - image.pixelColor(x, y + 1).red()));
+        }
+    }
+    CAPTURE(peak, jump);
+    CHECK(peak >= MIN_PEAK_CODE);
+    CHECK(jump <= MAX_ADJACENT_STEP_CODES);
+    preview.Detach();
+}
+
 TEST_CASE("DDGI presents a selected World through the editor viewport", "[.ddgi-room]")
 {
     const QString root = qEnvironmentVariable("LUDUS_DDGI_PROJECT");
@@ -4653,30 +4795,35 @@ TEST_CASE("DDGI presents a selected World through the editor viewport", "[.ddgi-
     REQUIRE(targetsOrNull != nullptr);
     REQUIRE(trialOrNull != nullptr);
     uint64 revision = 0;
-    const auto capture =
-        [&](const QString& name, renderer::ScreenSpaceDiffuse bounce, renderer::DeferredLightingView view) {
-            QElapsedTimer timer;
-            timer.start();
-            constexpr int32 TIMEOUT_MILLISECONDS = 60000;
-            renderer::ViewDescription presented;
-            while (timer.elapsed() < TIMEOUT_MILLISECONDS)
+    const auto capture = [&](const QString& name,
+                             renderer::ScreenSpaceDiffuse bounce,
+                             renderer::DeferredLightingView view,
+                             qsizetype expectedLights = -1) {
+        QElapsedTimer timer;
+        timer.start();
+        constexpr int32 TIMEOUT_MILLISECONDS = 60000;
+        renderer::ViewDescription presented;
+        while (timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            workspace.ServicePreview();
+            const uint64 presentedRevision = previewOrNull->GetPresentedRevision();
+            // Scene assembly can expose an intermediate redraw of the previous light list.
+            if (presentedRevision > revision && presentedRevision == previewOrNull->GetReport().LatestSceneRevision &&
+                (expectedLights < 0 || previewOrNull->GetExtractionLights().size() == expectedLights) &&
+                previewOrNull->TryGetPresentedView(presented) == true && presented.DiffuseBounce == bounce &&
+                presented.LightingView == view && previewOrNull->GetImage().isNull() == false)
             {
-                QTest::qWait(1);
-                workspace.ServicePreview();
-                if (previewOrNull->GetPresentedRevision() > revision &&
-                    previewOrNull->TryGetPresentedView(presented) == true && presented.DiffuseBounce == bounce &&
-                    presented.LightingView == view && previewOrNull->GetImage().isNull() == false)
-                {
-                    break;
-                }
+                break;
             }
-            INFO(previewOrNull->GetStatus().toStdString());
-            REQUIRE(timer.elapsed() < TIMEOUT_MILLISECONDS);
-            revision = previewOrNull->GetPresentedRevision();
-            const QImage image = previewOrNull->GetImage();
-            REQUIRE(image.save(output.filePath(name + QStringLiteral(".png"))) == true);
-            return image;
-        };
+        }
+        INFO(previewOrNull->GetStatus().toStdString());
+        REQUIRE(timer.elapsed() < TIMEOUT_MILLISECONDS);
+        revision = previewOrNull->GetPresentedRevision();
+        const QImage image = previewOrNull->GetImage();
+        REQUIRE(image.save(output.filePath(name + QStringLiteral(".png"))) == true);
+        return image;
+    };
     const QImage baseline =
         capture(QStringLiteral("baseline"), renderer::ScreenSpaceDiffuse::Off, renderer::DeferredLightingView::Final);
     REQUIRE(trialOrNull->isEnabled() == true);
@@ -4696,17 +4843,27 @@ TEST_CASE("DDGI presents a selected World through the editor viewport", "[.ddgi-
     QTreeWidget* lightsOrNull = world.findChild<QTreeWidget*>(QStringLiteral("worldLights"));
     REQUIRE(lightsOrNull != nullptr);
     REQUIRE(lightsOrNull->topLevelItemCount() > 0);
-    REQUIRE(lightsOrNull->topLevelItem(0)->checkState(0) == Qt::Checked);
-    lightsOrNull->topLevelItem(0)->setCheckState(0, Qt::Unchecked);
+    const QString lightName = qEnvironmentVariable("LUDUS_DDGI_LIGHT", lightsOrNull->topLevelItem(0)->text(0));
+    const auto findLight = [&]() {
+        const QList<QTreeWidgetItem*> items = lightsOrNull->findItems(lightName, Qt::MatchExactly);
+        REQUIRE(items.size() == 1);
+        return items.front();
+    };
+    REQUIRE(findLight()->checkState(0) == Qt::Checked);
+    const qsizetype lightCount = previewOrNull->GetExtractionLights().size();
+    REQUIRE(lightCount > 0);
+    findLight()->setCheckState(0, Qt::Unchecked);
     const QImage dark = capture(QStringLiteral("key-off"),
                                 renderer::ScreenSpaceDiffuse::DynamicProbes,
-                                renderer::DeferredLightingView::IndirectDiffuse);
+                                renderer::DeferredLightingView::IndirectDiffuse,
+                                lightCount - 1);
     REQUIRE(dark != bounce);
     REQUIRE(lightsOrNull->topLevelItemCount() > 0);
-    lightsOrNull->topLevelItem(0)->setCheckState(0, Qt::Checked);
+    findLight()->setCheckState(0, Qt::Checked);
     const QImage relit = capture(QStringLiteral("key-on"),
                                  renderer::ScreenSpaceDiffuse::DynamicProbes,
-                                 renderer::DeferredLightingView::IndirectDiffuse);
+                                 renderer::DeferredLightingView::IndirectDiffuse,
+                                 lightCount);
     REQUIRE(relit == bounce);
     targetsOrNull->setCurrentIndex(0);
     trialOrNull->trigger();

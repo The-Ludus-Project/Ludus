@@ -1,5 +1,7 @@
 #include "internal/world_rotation_timeline.h"
 
+#include "internal/project_files.h"
+
 #include "internal/editor_file_write.h"
 #include "internal/editor_identity.h"
 #include "internal/preview_viewport.h"
@@ -14,9 +16,9 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -141,10 +143,11 @@ private:
 } // namespace
 
 WorldRotationTimeline::WorldRotationTimeline(QWidget* parent)
-    : QWidget(parent), mNew(new QPushButton(tr("New"), this)), mOpen(new QPushButton(tr("Open…"), this)),
-      mSave(new QPushButton(tr("Save"), this)), mPreview(new QPushButton(tr("Preview"), this)),
-      mKey(new QPushButton(tr("Set Rotation Key"), this)), mKeys(new QComboBox(this)),
-      mScrubber(new QSlider(Qt::Horizontal, this)), mTick(new QLineEdit(this)), mStatus(new QLabel(this))
+    : QWidget(parent), mNew(new QPushButton(tr("New Sequence"), this)),
+      mOpen(new QPushButton(tr("Browse Sequences"), this)), mSave(new QPushButton(tr("Save"), this)),
+      mPreview(new QPushButton(tr("Preview"), this)), mKey(new QPushButton(tr("Set Rotation Key"), this)),
+      mKeys(new QComboBox(this)), mScrubber(new QSlider(Qt::Horizontal, this)), mTick(new QLineEdit(this)),
+      mStatus(new QLabel(this))
 {
     setObjectName(QStringLiteral("worldRotationTimeline"));
     mHistory.setUndoLimit(HISTORY_LIMIT);
@@ -159,7 +162,7 @@ WorldRotationTimeline::WorldRotationTimeline(QWidget* parent)
     QPushButton* redo = new QPushButton(tr("Redo Key"), this);
     undo->setObjectName(QStringLiteral("worldSequenceUndo"));
     redo->setObjectName(QStringLiteral("worldSequenceRedo"));
-    actions->addWidget(new QLabel(tr("Rotation Sequence"), this));
+    actions->addWidget(new QLabel(tr("Sequencer"), this));
     for (QPushButton* button : {mNew, mOpen, mSave, mPreview, mKey, undo, redo})
     {
         actions->addWidget(button);
@@ -187,8 +190,8 @@ WorldRotationTimeline::WorldRotationTimeline(QWidget* parent)
     mStatus->setTextFormat(Qt::PlainText);
     mStatus->setWordWrap(true);
     layout->addWidget(mStatus);
-    connect(mNew, &QPushButton::clicked, this, &WorldRotationTimeline::newSequence);
-    connect(mOpen, &QPushButton::clicked, this, &WorldRotationTimeline::chooseSequence);
+    connect(mNew, &QPushButton::clicked, this, &WorldRotationTimeline::CreateSequence);
+    connect(mOpen, &QPushButton::clicked, this, &WorldRotationTimeline::BrowseSequencesRequested);
     connect(mSave, &QPushButton::clicked, this, [this]() { static_cast<void>(saveSequence()); });
     connect(mPreview, &QPushButton::clicked, this, [this]() {
         if (mIsPreviewing == true)
@@ -231,7 +234,7 @@ WorldRotationTimeline::WorldRotationTimeline(QWidget* parent)
             seek(mKeys->itemData(index).toULongLong());
         }
     });
-    showStatus(tr("Create or open a rotation sequence for this World."));
+    showStatus(tr("Create a sequence or open one from Project Explorer."));
     refreshControls();
 }
 
@@ -258,7 +261,7 @@ void WorldRotationTimeline::SetWorld(const WorldDocument& world,
         mSequencePath.clear();
         mBoundEntity.clear();
         refreshKeys();
-        showStatus(tr("Create or open a rotation sequence for this World."));
+        showStatus(tr("Create a sequence or open one from Project Explorer."));
     }
     mWorldOrNull = &world;
     mWorldPath = path;
@@ -309,8 +312,8 @@ bool WorldRotationTimeline::ConfirmDiscard()
     }
     const QMessageBox::StandardButton choice =
         QMessageBox::warning(this,
-                             tr("Unsaved Rotation Sequence"),
-                             tr("Save changes to the rotation sequence?"),
+                             tr("Unsaved Sequence"),
+                             tr("Save changes to the sequence?"),
                              QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
                              QMessageBox::Cancel);
     if (choice == QMessageBox::Save)
@@ -370,7 +373,7 @@ bool WorldRotationTimeline::canBindSelection() const
            mViewportOrNull->GetObjectInteraction().GetBasePlacement().value(ROTATION).toArray().size() == AXIS_COUNT;
 }
 
-void WorldRotationTimeline::newSequence()
+void WorldRotationTimeline::CreateSequence()
 {
     if (ConfirmDiscard() == false)
     {
@@ -379,7 +382,7 @@ void WorldRotationTimeline::newSequence()
     sequence::SequenceDocument document;
     if (tryReadWorldReference(false, document.World) == false)
     {
-        showStatus(tr("Save the World before creating a rotation sequence."));
+        showStatus(tr("Save the World before creating a sequence."));
         return;
     }
     if (identity::TryGenerateUuidV4(platform::GetSystemEntropySource(), document.Sequence.Value) !=
@@ -410,36 +413,32 @@ void WorldRotationTimeline::newSequence()
     startPreview();
 }
 
-void WorldRotationTimeline::chooseSequence()
-{
-    if (ConfirmDiscard() == false)
-    {
-        return;
-    }
-    const QString path = QFileDialog::getOpenFileName(this,
-                                                      tr("Open Rotation Sequence"),
-                                                      mProjectRoot,
-                                                      tr("Ludus sequence (*.luseq.json)"));
-    if (path.isEmpty() == false)
-    {
-        static_cast<void>(OpenSequence(path));
-    }
-}
-
-bool WorldRotationTimeline::OpenSequence(const QString& path)
+bool WorldRotationTimeline::ReadProjectSequence(const QString& root,
+                                                const QString& path,
+                                                EditorSequenceSource& outSource,
+                                                QString& outError)
 {
     QFile file(path);
-    if (file.open(QIODevice::ReadOnly) == false || file.size() > static_cast<qint64>(sequence::MAX_SOURCE_BYTES))
+    const qint64 maximumBytes = static_cast<qint64>(sequence::MAX_SOURCE_BYTES);
+    if (ProjectFiles::IsProjectFile(root, path) == false || file.open(QIODevice::ReadOnly) == false ||
+        file.size() > maximumBytes)
     {
-        showStatus(tr("Choose a readable sequence within the sequence source size limit."));
+        outError = tr("Choose a readable sequence inside the project.");
         return false;
     }
-    const QByteArray source = file.read(static_cast<qint64>(sequence::MAX_SOURCE_BYTES) + 1);
-    sequence::SequenceDocument document;
+    EditorSequenceSource candidate;
+    candidate.Bytes = file.read(maximumBytes + 1);
     sequence::SequenceContentError error;
-    if (sequence::TryReadSequenceSource(GetView(source), document, error) != sequence::SequenceContentStatus::Success)
+    sequence::SequenceDocument& document = candidate.Document;
+    if (file.error() != QFileDevice::NoError || file.atEnd() == false)
     {
-        showStatus(GetSequenceError(error));
+        outError = tr("The sequence could not be read. Refresh Project Explorer and try opening it again.");
+        return false;
+    }
+    if (sequence::TryReadSequenceSource(GetView(candidate.Bytes), document, error) !=
+        sequence::SequenceContentStatus::Success)
+    {
+        outError = GetSequenceError(error);
         return false;
     }
     if (document.Bindings.GetSize() > 1 || document.Tracks.GetSize() > 1 ||
@@ -449,43 +448,67 @@ bool WorldRotationTimeline::OpenSequence(const QString& path)
         (document.Tracks.IsEmpty() == false &&
          (document.Tracks[0].Channel != sequencer::SequenceChannel::Rotation || document.Tracks[0].IsEnabled == false)))
     {
-        showStatus(tr("Choose a sequence with one enabled object rotation track."));
+        outError = tr("This Editor supports sequences with one enabled object rotation track.");
         return false;
     }
+    outSource = foundation::Move(candidate);
+    return true;
+}
+
+bool WorldRotationTimeline::IsForCurrentWorld(const EditorSequenceSource& source) const
+{
     sequencer::SequenceWorldReference world;
-    if (matchesWorld(document.World, world) == false)
+    return matchesWorld(source.Document.World, world);
+}
+
+bool WorldRotationTimeline::OpenSequence(const QString& path, const EditorSequenceSource& source)
+{
+    if (IsForCurrentWorld(source) == false)
     {
         showStatus(tr("Open the World revision this sequence was authored against, then open the sequence."));
+        return false;
+    }
+    if (ConfirmDiscard() == false)
+    {
         return false;
     }
     StopPreview();
     mHistory.clear();
     mSequencePath = path;
-    mPlayheadTick = document.PlaybackStartTick;
-    restoreSource(source);
+    mPlayheadTick = source.Document.PlaybackStartTick;
+    restoreSource(source.Bytes);
     startPreview();
     return true;
 }
 
 bool WorldRotationTimeline::saveSequence()
 {
-    QString path = mSequencePath;
-    if (path.isEmpty() == true)
+    if (mSequencePath.isEmpty() == false)
     {
-        path = QFileDialog::getSaveFileName(this,
-                                            tr("Save Rotation Sequence"),
-                                            QDir(mProjectRoot).filePath(QStringLiteral("rotation.luseq.json")),
-                                            tr("Ludus sequence (*.luseq.json)"));
-        if (path.isEmpty() == true)
-        {
-            return false;
-        }
-        if (path.endsWith(SEQUENCE_SUFFIX, Qt::CaseInsensitive) == false)
-        {
-            path += SEQUENCE_SUFFIX;
-        }
+        return SaveSequence(mSequencePath);
     }
-    return SaveSequence(path);
+    const QString worldPath = mWorldPath;
+    const QString root = mProjectRoot;
+    bool isAccepted = false;
+    QString name =
+        QInputDialog::getText(this, tr("Save Sequence"), tr("Sequence name"), QLineEdit::Normal, {}, &isAccepted)
+            .trimmed();
+    if (isAccepted == false || worldPath != mWorldPath || root != mProjectRoot)
+    {
+        return false;
+    }
+    if (name.endsWith(SEQUENCE_SUFFIX, Qt::CaseInsensitive) == true)
+    {
+        name.chop(SEQUENCE_SUFFIX.size());
+    }
+    if (name.isEmpty() == true || name.startsWith(QLatin1Char('.')) == true ||
+        name.contains(QLatin1Char('/')) == true || name.contains(QLatin1Char('\\')) == true ||
+        name.contains(QLatin1Char(':')) == true || name.contains(QChar::Null) == true)
+    {
+        showStatus(tr("Enter a sequence name without a folder path."));
+        return false;
+    }
+    return SaveSequence(QFileInfo(worldPath).dir().filePath(name + SEQUENCE_SUFFIX));
 }
 
 bool WorldRotationTimeline::SaveSequence(const QString& path)
@@ -493,17 +516,33 @@ bool WorldRotationTimeline::SaveSequence(const QString& path)
     QString error;
     if (mHasSequence == false || path.endsWith(SEQUENCE_SUFFIX, Qt::CaseInsensitive) == false)
     {
-        showStatus(tr("Save the rotation sequence as a .luseq.json file."));
+        showStatus(tr("Create a sequence and give it a name before saving."));
         return false;
     }
-    if (WriteEditorFileAtomically(path, mSource, error) == false)
+    if (path == mSequencePath && QFileInfo::exists(path) == true)
     {
-        showStatus(error);
+        if (ProjectFiles::IsProjectFile(mProjectRoot, path) == false)
+        {
+            showStatus(tr("Restore the sequence inside the project before saving."));
+            return false;
+        }
+        if (WriteEditorFileAtomically(path, mSource, error) == false)
+        {
+            showStatus(error);
+            return false;
+        }
+    }
+    else if (ProjectFiles::Create(mProjectRoot, QDir(mProjectRoot).relativeFilePath(path), mSource, error) == false)
+    {
+        showStatus(QFileInfo::exists(path) == true
+                       ? tr("A sequence with this name already exists. Choose another name.")
+                       : error);
         return false;
     }
     mSequencePath = path;
     mHistory.setClean();
-    showStatus(tr("Saved %1.").arg(QFileInfo(path).fileName()));
+    showStatus(tr("Saved %1.").arg(QFileInfo(path).fileName().chopped(SEQUENCE_SUFFIX.size())));
+    Q_EMIT SequenceSaved(path);
     return true;
 }
 

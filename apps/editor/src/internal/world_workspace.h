@@ -120,6 +120,10 @@ public:
     void UseProjectGraph(RendererWorkspace& inoutWorkspace);
     void SetProject(const QString& root, foundation::uint64 epoch);
     [[nodiscard]] bool Open(const QString& path);
+    /// Open a saved sequence in the timeline, switching to its authored World if necessary.
+    void OpenProjectSequence(const QString& path);
+    /// Start a new sequence for the current World.
+    void CreateProjectSequence();
     /// Move keyboard focus to the failed open's recovery action, if a failure is shown.
     void FocusOpenProblem();
     [[nodiscard]] bool Create(const QString& path);
@@ -290,6 +294,8 @@ public:
     void SetEntropySource(const foundation::identity::EntropySource& entropy) noexcept;
 Q_SIGNALS:
     void DocumentChanged();
+    void BrowseSequencesRequested();
+    void SequenceSaved(const QString& path);
     void BehaviorScriptRequested(const QString& asset);
     void BehaviorResultRequested(const QString& entity);
     void MaterialPropertiesRequested();
@@ -483,6 +489,15 @@ private:
     void bindViewportInteraction();
     void frameEntity(const QString& id);
     void showEntityMenu(const QPoint& positionGlobal, const QString& entityId);
+    /// Hide or show entities as one undo step (SetWorldEntitiesVisible) and say what changed in the status line.
+    /// Refused while inspector edits are pending.
+    bool setEntitiesVisible(const QStringList& keys, bool isVisible);
+    /// Hide or show one entity from its eye in the entity list; a row hidden by its parent names that parent.
+    void toggleEntityVisibility(const QString& key);
+    /// Name the Hide/Show command for the selection and enable it when every selected entity has a mesh.
+    void updateEntityVisibilityAction();
+    /// The World's Renderable binding from the shown preview (RenderScene::RenderableBinding).
+    [[nodiscard]] QJsonObject getRenderableBinding();
     void updateViewportInteraction();
     void initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
     void refreshRotationTimeline(bool canEdit);
@@ -645,6 +660,7 @@ private:
     foundation::uint64 SceneGeneration_ = 0;
 
     WorldRotationTimeline* mRotationTimelineOrNull = nullptr;
+    QPushButton* mSequencerToggleOrNull = nullptr;
     QString Root_;
     QString Path_;
     WorldPropertyEditor* mPropertyEditorOrNull = nullptr;
@@ -680,6 +696,8 @@ private:
     QMenu* mEntityMenu;
     QAction* mAddEntity;
     QAction* mDuplicateEntities;
+    /// Hide or Show for the selected entities; its data is the visibility it applies.
+    QAction* mToggleEntityVisibility;
     QAction* mDeleteEntities;
     QPushButton* Apply_;
     QPushButton* Reset_;

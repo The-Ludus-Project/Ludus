@@ -93,15 +93,18 @@ bool PlayerFluidSurfaces::Open(const PlayableSnapshot& snapshot,
         {
             return false;
         }
+        // Seed a centered, zero-mean elevation with still water. Each axis uses an even
+        // closed-basin mode, so the initial disturbance has no side-to-side tilt.
+        const float64 closedBasinWaveNumber = 2 * math::kPi / GRID_WIDTH;
         for (usize z = 0; z < GRID_WIDTH; ++z)
         {
             const float64 gridZ = static_cast<float64>(z);
-            const float64 modeZ = math::Cos(math::kPi * (gridZ + 0.5) / GRID_WIDTH);
+            const float64 modeZ = -math::Cos(closedBasinWaveNumber * (gridZ + 0.5));
             for (usize x = 0; x < GRID_WIDTH; ++x)
             {
                 const usize vertex = z * GRID_WIDTH + x;
                 const float64 gridX = static_cast<float64>(x);
-                const float64 modeX = math::Cos(math::kPi * (gridX + 0.5) / GRID_WIDTH);
+                const float64 modeX = -math::Cos(closedBasinWaveNumber * (gridX + 0.5));
                 initial[vertex].Height = settings.InitialRipple * (modeX + modeZ) * RIPPLE_BLEND;
                 const float32 u = static_cast<float32>(gridX / LAST_CELL);
                 const float32 v = static_cast<float32>(gridZ / LAST_CELL);

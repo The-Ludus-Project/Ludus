@@ -1,6 +1,7 @@
 #include "player_renderer.h"
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/graphics/renderer/views.hpp>
 
 #include "player_raster.h"
@@ -18,6 +19,8 @@ namespace graph = render_graph_packages::player_raster;
 using Status = rhi::RasterStatus;
 namespace
 {
+LUDUS_DEFINE_LOG_CATEGORY(LOG_PLAYER_RENDERER, "FirstPersonPlayerRenderer");
+
 /// Poll a pending operation until it settles or the preparation timeout passes; returns the last status.
 template <typename Poll>
 Status AwaitStatus(Status status, const Poll& poll) noexcept
@@ -127,17 +130,22 @@ bool PlayerRenderer::preparePresentation() noexcept
 Status PlayerRenderer::Update(const PlayerScene& scene,
                               const rr::ViewDescription& view,
                               uint64 geometryRevision,
-                              bool hasChangedLights) noexcept
+                              bool hasChangedLights,
+                              bool hasChangedInstances) noexcept
 {
     if (hasChangedLights == true)
     {
         ++mLightRevision;
     }
-    // Fluid surfaces are the only mutable geometry in the mounted World.
+    if (hasChangedInstances == true)
+    {
+        ++mInstanceRevision;
+    }
+    // Fluid surfaces change geometry. Interact Sequence changes only instance transforms.
     const rr::RenderGraphSceneRevisions revisions
     {
         .Geometry = geometryRevision,
-        .Instances = 1,
+        .Instances = mInstanceRevision,
         .Materials = 1,
         .Lights = mLightRevision,
         .Environment = 1,
@@ -155,6 +163,13 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
                                        [&] { return mGraph.Poll(); });
     if (updated != Status::Ready)
     {
+        if (scene.HasProceduralWater == true &&
+            mGraph.GetLastRejection() == rr::RenderGraphSceneRejection::ClearGlassProfile)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                            "Procedural Water requires Engine Raster on an HDR-capable Metal or Vulkan device. "
+                            "To play without it, turn off Procedural Water on the Fluid Surface.");
+        }
         return updated;
     }
     // The graph publishes replacement attachments only with a drawable scene at the new size.

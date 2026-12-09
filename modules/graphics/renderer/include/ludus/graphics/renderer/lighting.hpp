@@ -354,6 +354,9 @@ struct LitMaterialDescription final
     /// Optional additive bounced diffuse from baked lights. Requires an authored lit program.
     /// A material can bind either a chart or a volume. Direct light stays realtime when a volume is bound.
     BakedGiProbeVolume ProbeVolume{};
+    /// Select the water optical interface in a clustered deferred view with ShouldRenderRasterWater enabled.
+    /// The raster pass consumes mesh normals and the current scene color and depth, with no material textures.
+    bool IsRasterWater = false;
 };
 /// Decoded linear surface-map parameters, with a unit positive-hemisphere tangent normal.
 struct SurfaceParameters final

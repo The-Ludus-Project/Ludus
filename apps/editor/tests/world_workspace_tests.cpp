@@ -918,6 +918,46 @@ TEST_CASE("World command row keeps every command label whole when the window nar
     }
 }
 
+TEST_CASE("World viewport keeps its size while Cancel scene operation comes and goes", "[editor][world][layout]")
+{
+    constexpr int HEIGHT = 640;
+    QTemporaryDir dir;
+    const QString path = Fixture(dir);
+    QWidget host;
+    WorldWorkspace view;
+    view.setParent(&host);
+    view.SetProject(dir.path(), 1);
+    REQUIRE(view.Open(path));
+    ApplyWorkspaceStyle(&view);
+    host.show();
+    view.show();
+    QWidget* viewportOrNull = view.findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewportOrNull != nullptr);
+    QWidget* cancelOrNull = view.findChild<QWidget*>(QStringLiteral("worldCancelScene"));
+    REQUIRE(cancelOrNull != nullptr);
+    REQUIRE(cancelOrNull->isHidden() == true);
+    // Every scene operation shows the command and hides it again. Across widths where the row fits in one line, only
+    // with it, or never, the viewport keeps its size, so the World is not redrawn at a new size around each edit.
+    for (int width = 1400; width >= 400; width -= 40)
+    {
+        INFO("window width " << width);
+        host.resize(width, HEIGHT);
+        view.setGeometry(0, 0, width, HEIGHT);
+        cancelOrNull->hide();
+        QApplication::processEvents();
+        const QSize idle = viewportOrNull->size();
+        cancelOrNull->show();
+        QApplication::processEvents();
+        CHECK(viewportOrNull->size() == idle);
+        const QRect cancel(cancelOrNull->mapTo(&view, QPoint(0, 0)), cancelOrNull->size());
+        CHECK(cancel.right() <= view.width());
+        CHECK(cancel.bottom() < viewportOrNull->mapTo(&view, QPoint(0, 0)).y());
+        cancelOrNull->hide();
+        QApplication::processEvents();
+        CHECK(viewportOrNull->size() == idle);
+    }
+}
+
 TEST_CASE("World failed replacement keeps pending fields and a cancelled close preserves work", "[editor][world]")
 {
     QTemporaryDir dir;
@@ -2913,12 +2953,44 @@ TEST_CASE("Rotation and axis scale drags show the angle in degrees and the facto
     CHECK(degrees != 0);
     interaction.Cancel();
 }
+TEST_CASE("A project sequence opens its World and enters preview", "[editor][world][world-rotation-timeline]")
+{
+    if (PreviewViewport::CanPresent() == false ||
+        PreviewViewport::GetPresentation() == ViewportPresentation::BrowserCanvas)
+    {
+        SKIP("This Editor configuration has no native Sequencer viewport.");
+    }
+
+    QTemporaryDir directory;
+    const QString worldPath = Fixture(directory);
+    const QString sequencePath = QFileInfo(worldPath).dir().filePath(QStringLiteral("Door swing.luseq.json"));
+
+    WorldWorkspace author;
+    author.SetProject(directory.path(), 1);
+    REQUIRE(author.Open(worldPath) == true);
+    author.CreateProjectSequence();
+    WorldRotationTimeline* authorTimelineOrNull = author.findChild<WorldRotationTimeline*>();
+    REQUIRE(authorTimelineOrNull != nullptr);
+    REQUIRE(authorTimelineOrNull->SaveSequence(sequencePath) == true);
+
+    WorldWorkspace reopened;
+    reopened.SetProject(directory.path(), 1);
+    CHECK(reopened.Path().isEmpty() == true);
+    reopened.OpenProjectSequence(sequencePath);
+    REQUIRE(reopened.Path() == worldPath);
+    WorldRotationTimeline* reopenedTimelineOrNull = reopened.findChild<WorldRotationTimeline*>();
+    REQUIRE(reopenedTimelineOrNull != nullptr);
+    CHECK(reopenedTimelineOrNull->isHidden() == false);
+    CHECK(reopenedTimelineOrNull->IsPreviewing() == true);
+}
+
 TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly without editing the World",
           "[editor][world][world-rotation-timeline]")
 {
     namespace math = ludus::foundation::math;
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
     WorldDocument document = UnboundDocument();
     RenderScene scene = MakeInteractionScene();
     const QString hinge = scene.Objects[0].Id;
@@ -2934,7 +3006,7 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     QString error;
     REQUIRE(document.ImportScene(level, error) == true);
     const QJsonObject authored = document.Draft();
-    const QString worldPath = directory.filePath(QStringLiteral("room.world.json"));
+    const QString worldPath = QDir(root).filePath(QStringLiteral("room.world.json"));
     Write(worldPath, document.Encode());
     const QByteArray savedWorld = Read(worldPath);
 
@@ -2951,7 +3023,7 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     interaction.SetTool(ViewportObjectInteraction::Tool::Rotate);
 
     WorldRotationTimeline timeline(nullptr);
-    timeline.SetWorld(document, worldPath, directory.path(), viewport, preview, hinge, true);
+    timeline.SetWorld(document, worldPath, root, viewport, preview, hinge, true);
     QObject::connect(&interaction,
                      &ViewportObjectInteraction::PlacementCommitted,
                      &timeline,
@@ -3012,11 +3084,17 @@ TEST_CASE("Sequencer keys a hinge with the Rotate gizmo and scrubs the assembly 
     redoOrNull->click();
     CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == halfOpen.Objects[1].Transform);
 
-    const QString path = directory.filePath(QStringLiteral("door.luseq.json"));
+    const QString path = QDir(root).filePath(QStringLiteral("door.luseq.json"));
+    QSignalSpy saves(&timeline, &WorldRotationTimeline::SequenceSaved);
     REQUIRE(timeline.SaveSequence(path) == true);
+    REQUIRE(saves.size() == 1);
+    EditorSequenceSource saved;
+    REQUIRE(WorldRotationTimeline::ReadProjectSequence(root, path, saved, error) == true);
+    CHECK(timeline.IsForCurrentWorld(saved) == true);
+    CHECK(saved.Document.WorldPath.View() == "room.world.json");
     timeline.StopPreview();
     CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == doorLeaf.Transform);
-    REQUIRE(timeline.OpenSequence(path) == true);
+    REQUIRE(timeline.OpenSequence(path, saved) == true);
     scrubberOrNull->setValue(30);
     CHECK(preview.MakeSequencePreviewScene().Objects[1].Transform == halfOpen.Objects[1].Transform);
     CHECK(document.Draft() == authored);

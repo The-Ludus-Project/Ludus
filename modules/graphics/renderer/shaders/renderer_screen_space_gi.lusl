@@ -221,18 +221,77 @@ static const float32 DDGI_MIN_VARIANCE = 0.00001;
 static const float32 DDGI_MIN_WEIGHT = 0.00000001;
 static const float32 DDGI_WRAP = 0.02;
 static const float32 DDGI_CRUSH = 0.2;
+// Fade to darkness when the neighborhood has less than this fraction of usable probe weight.
+static const float32 DDGI_MIN_VISIBLE_SUPPORT = 0.1;
 
-int32 GetProbeBin(float32x3 directionWorld)
+int32 GetProbeBinOffset(int32x2 cell)
+{
+    static const int32 LAST_BIN = LUDUS_DDGI_EDGE - 1;
+    // Across each outer octahedral edge, the same directions run in reverse order.
+    if (cell.x < 0 || cell.x > LAST_BIN)
+        cell = int32x2(clamp(cell.x, 0, LAST_BIN), LAST_BIN - cell.y);
+    if (cell.y < 0 || cell.y > LAST_BIN)
+        cell = int32x2(LAST_BIN - cell.x, clamp(cell.y, 0, LAST_BIN));
+    return (cell.x + LUDUS_DDGI_EDGE * cell.y) * LUDUS_DDGI_BIN_WORDS;
+}
+
+struct DynamicProbeFootprint
+{
+    int32x4 Offsets;
+    float32x4 Weights;
+};
+
+DynamicProbeFootprint ComputeDynamicProbeFootprint(float32x3 directionWorld)
 {
     float32x2 uv = directionWorld.xy / max(dot(abs(directionWorld), float32x3(1)), DDGI_MIN_WEIGHT);
     if (directionWorld.z < 0)
         uv = (1 - abs(uv.yx)) * (step(float32x2(0), uv) * 2 - 1);
-    int32x2 cell = min(int32x2((uv * 0.5 + 0.5) * LUDUS_DDGI_EDGE), int32x2(LUDUS_DDGI_EDGE - 1));
-    return (cell.x + LUDUS_DDGI_EDGE * cell.y) * LUDUS_DDGI_BIN_WORDS;
+    float32x2 footprint = (uv * 0.5 + 0.5) * LUDUS_DDGI_EDGE - 0.5;
+    int32x2 first = int32x2(floor(footprint));
+    float32x2 fraction = footprint - float32x2(first);
+    DynamicProbeFootprint result =
+    {
+        .Offsets = int32x4(GetProbeBinOffset(first),
+                           GetProbeBinOffset(first + int32x2(1, 0)),
+                           GetProbeBinOffset(first + int32x2(0, 1)),
+                           GetProbeBinOffset(first + int32x2(1, 1))),
+        .Weights = float32x4(1 - fraction.x, fraction.x, 1 - fraction.x, fraction.x) *
+        float32x4(1 - fraction.y, 1 - fraction.y, fraction.y, fraction.y),
+    };
+    return result;
+}
+
+float32 ComputeDynamicProbeVisibility(float32x2 moments, float32 distanceWorld)
+{
+    float32 variance = max(moments.y - moments.x * moments.x, DDGI_MIN_VARIANCE);
+    float32 excess = max(distanceWorld - moments.x, 0);
+    float32 probability = variance / (variance + excess * excess);
+    return probability * probability * probability;
 }
 
 // Thanks to Majercik et al., JCGT 2019, section 5, https://jcgt.org/published/0008/02/01/.
-// Cubed Chebyshev visibility suppresses probes behind walls before trilinear normalization.
+// Filter directional visibility after comparison so neighboring depth discontinuities do not inflate variance.
+float32 ReadDynamicProbeVisibility(int32 address, float32x3 directionWorld, float32 distanceWorld)
+{
+    DynamicProbeFootprint footprint = ComputeDynamicProbeFootprint(directionWorld);
+    int32x4 offsets = address + footprint.Offsets + 1;
+    float32x4 visibility = float32x4(
+        ComputeDynamicProbeVisibility(giDynamicProbes[uint32(offsets.x)].xy, distanceWorld),
+        ComputeDynamicProbeVisibility(giDynamicProbes[uint32(offsets.y)].xy, distanceWorld),
+        ComputeDynamicProbeVisibility(giDynamicProbes[uint32(offsets.z)].xy, distanceWorld),
+        ComputeDynamicProbeVisibility(giDynamicProbes[uint32(offsets.w)].xy, distanceWorld));
+    return dot(visibility, footprint.Weights);
+}
+
+float32x3 ReadDynamicProbeRadiance(int32 address, DynamicProbeFootprint footprint)
+{
+    int32x4 offsets = address + footprint.Offsets;
+    return giDynamicProbes[uint32(offsets.x)].rgb * footprint.Weights.x +
+        giDynamicProbes[uint32(offsets.y)].rgb * footprint.Weights.y +
+        giDynamicProbes[uint32(offsets.z)].rgb * footprint.Weights.z +
+        giDynamicProbes[uint32(offsets.w)].rgb * footprint.Weights.w;
+}
+
 float32x3 ReadDynamicDiffuse(float32x3 positionWorld, float32x3 normalWorld)
 {
     float32x3 lowerWorld = giDynamicProbes[0].xyz;
@@ -242,9 +301,10 @@ float32x3 ReadDynamicDiffuse(float32x3 positionWorld, float32x3 normalWorld)
     float32x3 coordinate = clamp(relativeWorld / spacingWorld - 0.5, float32x3(0), float32x3(counts - 1));
     int32x3 first = min(int32x3(coordinate), counts - 2);
     float32x3 fraction = coordinate - float32x3(first);
-    int32 normalBin = GetProbeBin(normalWorld);
+    DynamicProbeFootprint normalFootprint = ComputeDynamicProbeFootprint(normalWorld);
     float32x3 sum = float32x3(0);
     float32 total = 0;
+    float32 potential = 0;
     for (int32 z = 0; z < 2; ++z)
     {
         for (int32 y = 0; y < 2; ++y)
@@ -252,27 +312,30 @@ float32x3 ReadDynamicDiffuse(float32x3 positionWorld, float32x3 normalWorld)
             for (int32 x = 0; x < 2; ++x)
             {
                 int32x3 corner = int32x3(x, y, z);
+                float32x3 blend = lerp(1 - fraction, fraction, float32x3(corner));
+                float32 spatialWeight = blend.x * blend.y * blend.z;
+                if (spatialWeight <= 0)
+                    continue;
                 int32x3 cell = first + corner;
                 int32 probe = cell.x + counts.x * (cell.y + counts.y * cell.z);
                 int32 address = LUDUS_DDGI_GRID_WORDS + probe * LUDUS_DDGI_BINS * LUDUS_DDGI_BIN_WORDS;
                 float32x3 deltaWorld = relativeWorld - (float32x3(cell) + 0.5) * spacingWorld;
                 float32 distanceWorld = length(deltaWorld);
                 float32x3 directionWorld = deltaWorld / max(distanceWorld, DDGI_MIN_WEIGHT);
-                float32x2 moments = giDynamicProbes[uint32(address + GetProbeBin(directionWorld) + 1)].xy;
-                float32 variance = max(moments.y - moments.x * moments.x, DDGI_MIN_VARIANCE);
-                float32 excess = max(distanceWorld - moments.x, 0);
-                float32 probability = variance / (variance + excess * excess);
                 float32 facing = saturate(0.5 - 0.5 * dot(normalWorld, directionWorld));
-                float32 weight = (facing * facing + DDGI_WRAP) * probability * probability * probability;
+                float32 orientationWeight = facing * facing + DDGI_WRAP;
+                float32 visibility = ReadDynamicProbeVisibility(address, directionWorld, distanceWorld);
+                float32 weight = orientationWeight * visibility;
                 float32 crush = saturate(weight / DDGI_CRUSH);
-                float32x3 blend = lerp(1 - fraction, fraction, float32x3(corner));
-                weight *= crush * crush * blend.x * blend.y * blend.z;
-                sum += weight * giDynamicProbes[uint32(address + normalBin)].rgb;
+                weight *= crush * crush * spatialWeight;
+                sum += weight * ReadDynamicProbeRadiance(address, normalFootprint);
                 total += weight;
+                float32 unoccludedCrush = saturate(orientationWeight / DDGI_CRUSH);
+                potential += orientationWeight * unoccludedCrush * unoccludedCrush * spatialWeight;
             }
         }
     }
-    return sum / max(total, DDGI_MIN_WEIGHT);
+    return sum / max(max(total, potential * DDGI_MIN_VISIBLE_SUPPORT), DDGI_MIN_WEIGHT);
 }
 
 [stage(fragment)]

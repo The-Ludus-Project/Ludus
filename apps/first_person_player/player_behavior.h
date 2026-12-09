@@ -15,6 +15,8 @@ public:
 
     /// Snapshot and display scene must outlive this session. Empty bindings are valid.
     [[nodiscard]] bool Open(const PlayableSnapshot& snapshot, const PlayerScene& scene) noexcept;
+    /// Squared distance to the nearest reachable project behavior, or a value beyond every valid reach.
+    [[nodiscard]] foundation::float64 GetReachableDistanceSquared(foundation::math::Vector3d eyeWorld) noexcept;
     /// Dispatch to the nearest reachable binding. True stages a light change for Raster.
     [[nodiscard]] bool
     Interact(foundation::math::Vector3d eyeWorld, foundation::uint64 tick, PlayerScene& inoutScene) noexcept;

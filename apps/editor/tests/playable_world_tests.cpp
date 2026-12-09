@@ -1,5 +1,6 @@
 #include "internal/builtin_world.h"
 #include "internal/playable_world.h"
+#include "internal/render_graph_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
 #include "playable_snapshot.h"
@@ -511,6 +512,13 @@ TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable
     REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Plane"), pool, error) == true);
     const QString component = QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data());
     REQUIRE(world.Attach(pool, error, component) == true);
+    const QJsonObject poolEntity = world.Entity(pool);
+    QJsonObject originalComponents = poolEntity.value("components"_L1).toObject();
+    QJsonObject originalSettings = originalComponents.value(component).toObject();
+    originalSettings.remove("proceduralWater"_L1);
+    originalComponents.insert(component, originalSettings);
+    REQUIRE(world.Edit(pool, originalComponents, poolEntity.value("name"_L1).toString(), error) == true);
+    REQUIRE(world.Load(world.Encode(), error) == true);
     REQUIRE(CollectRasterPlayOmissions(world).isEmpty() == true);
     REQUIRE(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), output, nullptr, error) == true);
     first_person::PlayableSnapshot snapshot;
@@ -521,7 +529,38 @@ TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable
     CHECK(fluid.RestingDepth == content::scene_format::DEFAULT_PLAYABLE_FLUID_DEPTH);
     CHECK(fluid.InitialRipple == content::scene_format::DEFAULT_PLAYABLE_FLUID_RIPPLE_METRES);
     CHECK(fluid.Damping == content::scene_format::DEFAULT_PLAYABLE_FLUID_DAMPING);
+    CHECK(fluid.ShouldUseProceduralWater == false);
 
+    SECTION("Use the assigned procedural material in Edit and Play")
+    {
+        const QJsonObject entity = world.Entity(pool);
+        QJsonObject components = entity.value("components"_L1).toObject();
+        QJsonObject settings = components.value(component).toObject();
+        settings.insert("proceduralWater"_L1, true);
+        components.insert(component, settings);
+        REQUIRE(world.Edit(pool, components, entity.value("name"_L1).toString(), error) == true);
+        REQUIRE(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), output, nullptr, error) == true);
+        first_person::PlayableSnapshot water;
+        REQUIRE(Decode(ReadBytes(output), water) == true);
+        REQUIRE(water.FluidSurfaces.GetSize() == 1);
+        CHECK(water.FluidSurfaces[0].ShouldUseProceduralWater == true);
+
+        RenderScene authored;
+        REQUIRE(RenderScene::Load(root, world, authored, error, false) == true);
+        CHECK(authored.ProceduralWaterEntityIds.contains(pool) == true);
+        QJsonObject previewLevel = level;
+        previewLevel.insert("objects"_L1, QJsonArray{});
+        RenderScene scene;
+        REQUIRE(RenderScene::Merge(authored, {}, previewLevel, scene, error, {}) == true);
+        RenderGraphExtraction extraction;
+        REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error) == true);
+        CHECK(extraction.HasProceduralWater == true);
+        REQUIRE(extraction.Items.size() == 1);
+        const foundation::uint32 material = extraction.Items[0].MaterialOverrides[0];
+        REQUIRE(material < extraction.ShaderInputs.Materials.GetSize());
+        CHECK(extraction.ShaderInputs.Materials[material].IsRasterWater == true);
+        CHECK(extraction.ShaderInputs.Materials[scene.Objects[0].Surface].IsRasterWater == false);
+    }
     SECTION("Reject a stale portable import and preserve the previous snapshot")
     {
         const QByteArray prepared = ReadBytes(output);
