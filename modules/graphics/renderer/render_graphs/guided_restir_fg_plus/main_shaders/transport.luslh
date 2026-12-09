@@ -17,7 +17,7 @@ bool IsFgDiffuse(in MaterialSample material)
     return (material.Model != MaterialModel::Conductor && material.Metallic < 1) ||
            sqrt(ComputeMaterialAlpha(material.Model, material.Roughness, material.AlphaU)) >= FG_SPECULAR_ROUGHNESS;
 }
-bool TryMakeFgPoint(in SceneContext scene,
+[noinline] bool TryMakeFgPoint(in SceneContext scene,
                                in SurfaceHit hit,
                                in float32x3 viewDirectionWorld,
                                inout RayQueryContext inoutQueries,
@@ -36,14 +36,14 @@ bool TryMakeFgPoint(in SceneContext scene,
     outPoint.IsValid = true;
     return true;
 }
-float32x3 EvaluateFgBsdf(in FgPoint point, in float32x3 incomingWorld)
+[noinline] float32x3 EvaluateFgBsdf(in FgPoint point, in float32x3 incomingWorld)
 {
     float32x3 value = float32x3(0.0);
     float32 density = 0.0;
     EvaluateStandardBsdf(point.Material, point.ViewDirectionWorld, incomingWorld, out value, out density);
     return value;
 }
-bool TrySampleFgBsdf(in FgPoint point, in float32x3 samples, out float32x3 outDirectionWorld, out float32x3 outWeight)
+[noinline] bool TrySampleFgBsdf(in FgPoint point, in float32x3 samples, out float32x3 outDirectionWorld, out float32x3 outWeight)
 {
     outDirectionWorld = SampleStandardBsdf(point.Material, point.ViewDirectionWorld, samples);
     float32x3 value = float32x3(0.0);
@@ -119,7 +119,7 @@ FgPoint TraceFgCamera(in SceneContext scene,
     return result;
 }
 
-float32x3 EstimateFgDirect(in SceneContext scene, in RayLaunch launch, in FgPoint point, inout RayQueryContext inoutQueries)
+[noinline] float32x3 EstimateFgDirect(in SceneContext scene, in RayLaunch launch, in FgPoint point, inout RayQueryContext inoutQueries)
 {
     float32x3 radiance = float32x3(0);
     uint32 count = GetLightCount(scene);

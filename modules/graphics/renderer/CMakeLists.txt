@@ -1013,9 +1013,14 @@ function(ludus_add_default_render_graph_fixtures target)
     endforeach()
     set(baseline_manifest "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/clustered_slang_recipes.json")
     file(CONFIGURE OUTPUT "${baseline_manifest}" CONTENT "${baseline_recipes}\n" @ONLY)
+    set(clustered_slang_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/clustered_slang_oracle")
+    ludus_stage_render_graph_fixture(
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/default_slang_oracle"
+        "${clustered_slang_staged}")
+    ludus_disable_staged_tone_maps("${clustered_slang_staged}")
     set(_LUDUS_RENDER_GRAPH_RECIPE_MANIFEST "${baseline_manifest}")
     ludus_compile_render_graph(TARGET ${target} NAME rg2_clustered_slang
-        MANIFEST "${clustered_deferred_staged}/main.lushader.json" CONFIGURATION Default RUNTIME_PACKAGE)
+        MANIFEST "${clustered_slang_staged}/main.lushader.json" CONFIGURATION Default RUNTIME_PACKAGE)
     if(target STREQUAL "ludus_renderer_render_tests" AND TARGET ludus_renderdoc_capture_tests)
         # Reuse this fixture's owned retained-Slang recipe manifest for the G3 matched pair too.
         foreach(configuration Default ZPrepass)
@@ -1524,7 +1529,8 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET rg2_visibility_ordinary_RUNTIME_PACKAGE PARENT_PATH visibility_ordinary_package_directory)
     target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
         LUDUS_RG3_VISIBILITY_ORDINARY_DIRECTORY="${visibility_ordinary_package_directory}")
-    foreach(template_directory IN ITEMS visibility_buffer visibility_secondary_rays tiled_vbuffer_nee compute_ray_tracing
+    foreach(template_directory IN ITEMS visibility_buffer visibility_secondary_rays hybrid_shadows hybrid_reflections
+            hybrid_indirect_diffuse tiled_vbuffer_nee compute_ray_tracing
             simple_compute_ray_tracing veach_guibas_mis line_sampling ris_projected_solid_angle salesin_jarosz_lines
             polygonal_light_sampling slice_sampling_luminaire rough_pair_slice steinberg_plt steinberg_physical_optics wave_tracing restir_gi rao_blackwell_mh guided_restir_fg_plus conditional_restir one_more_vertex_nee light_transformer)
         set(template_source "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/${template_directory}")

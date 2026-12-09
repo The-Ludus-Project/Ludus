@@ -21,7 +21,7 @@ void SetFgReceiver(in FgPoint point, in RayLaunch launch, inout FgPathReservoir 
     inoutReservoir.Throughput = point.Throughput;
     inoutReservoir.CameraDepth = point.Depth | (GetFgPixel(launch) << FG_CAMERA_DEPTH_SHIFT);
 }
-FgPoint LoadFgReceiver(in SceneContext scene, in FgPathReservoir reservoir, inout RayQueryContext inoutQueries)
+[noinline] FgPoint LoadFgReceiver(in SceneContext scene, in FgPathReservoir reservoir, inout RayQueryContext inoutQueries)
 {
     FgPoint result = 0;
     if (reservoir.ReceiverTriangle == FG_INVALID)
@@ -34,7 +34,7 @@ FgPoint LoadFgReceiver(in SceneContext scene, in FgPathReservoir reservoir, inou
     }
     return result;
 }
-bool IsFgPhotonNear(in SceneContext scene, in FgPhoton photon, in FgPoint point)
+[noinline] bool IsFgPhotonNear(in SceneContext scene, in FgPhoton photon, in FgPoint point)
 {
     if (photon.Triangle == FG_INVALID || point.IsValid == false)
         return false;
@@ -93,7 +93,7 @@ float32x3 EvaluateFgPathBody(in SceneContext scene,
 // evaluator instead of expanding it at every shift site.
 // Slang authors, "noinline", core module reference:
 // https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
-float32x3 EvaluateFgPathOutOfLine(in SceneContext scene,
+[noinline] float32x3 EvaluateFgPathOutOfLine(in SceneContext scene,
                                           in FgPathReservoir reservoir,
                                           in FgPoint receiver,
                                           in bool shouldTestVisibility,

@@ -131,7 +131,7 @@ bool HasMatchingTemporalReceiver(in Reservoir source, in Reservoir current)
 // Thanks to the Slang authors, core module noinline attribute reference:
 // https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
 // Keep repeated BSDF evaluation below the existing generated-artifact size limit.
-float32x3 EvaluateSampleContributionArea(in SceneContext scene, in SurfaceHit receiver, in uint32 triangleIndex, in float32x2 barycentric)
+[noinline] float32x3 EvaluateSampleContributionArea(in SceneContext scene, in SurfaceHit receiver, in uint32 triangleIndex, in float32x2 barycentric)
 {
     SurfaceHit endpoint = GetSurfaceHit(scene, triangleIndex, barycentric);
     if (endpoint.IsValid == false)

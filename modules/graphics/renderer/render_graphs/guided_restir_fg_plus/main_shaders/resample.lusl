@@ -5,7 +5,7 @@
 // GRIS binary balance MIS (paper Eq. 8-10), with reverse support evaluation.
 // A merge is two complete estimator samples, not two photon-count normalizations.
 // Original photon UV/flux remain unchanged throughout camera replay and reconnection.
-FgPathReservoir ShiftFgPath(in SceneContext scene,
+[noinline] FgPathReservoir ShiftFgPath(in SceneContext scene,
                                        in RayLaunch launch,
                                        in FgPathReservoir source,
                                        inout RayQueryContext inoutQueries,
@@ -84,7 +84,7 @@ FgPathReservoir MergeFgPathsBody(in SceneContext scene,
 }
 // Temporal and spatial passes share one merge implementation. A value/out query
 // boundary preserves Slang's noinline behavior; see EvaluateFgPathOutOfLine.
-FgPathReservoir MergeFgPathsOutOfLine(in SceneContext scene,
+[noinline] FgPathReservoir MergeFgPathsOutOfLine(in SceneContext scene,
                                                  in RayLaunch launch,
                                                  in FgPathReservoir own,
                                                  in FgPathReservoir other,

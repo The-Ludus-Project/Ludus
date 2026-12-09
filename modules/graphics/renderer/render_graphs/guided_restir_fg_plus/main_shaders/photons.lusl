@@ -5,7 +5,7 @@
 
 // Slang's pinned SPIR-V 1.3 backend crashes on vector-element InterlockedExchange.
 // Compare/exchange implements the same atomic prepend without changing the target profile.
-uint32 ExchangeFgHead(in uint32 address, in bool isCaustic, in uint32 value)
+[noinline] uint32 ExchangeFgHead(in uint32 address, in bool isCaustic, in uint32 value)
 {
     uint32 expected = FG_INVALID;
     while (true)
@@ -30,7 +30,7 @@ float32x3 ResetPhotonMap(in SceneContext scene, in RayLaunch launch, inout RayQu
 // Mesh photons are uniform in area and cosine-weighted in direction, including both
 // emission faces. Point/spot photons use a uniform sphere; the analytic light's range
 // window is applied segment-by-segment as in SampleIncidentLight at its first hit.
-bool TryEmitFgPhoton(in SceneContext scene,
+[noinline] bool TryEmitFgPhoton(in SceneContext scene,
                                 in uint32 lightIndex,
                                 in uint32x4 key,
                                 in float32x2 directionUv,

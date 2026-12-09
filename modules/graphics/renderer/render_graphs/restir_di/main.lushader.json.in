@@ -239,8 +239,7 @@
         "version": 1,
         "payload": "main_shaders/payload.lusl",
         "surface_queries": 9,
-        "visibility_queries": 2,
-        "kernel_linking": "PerProgram"
+        "visibility_queries": 2
       }
     }
   ],

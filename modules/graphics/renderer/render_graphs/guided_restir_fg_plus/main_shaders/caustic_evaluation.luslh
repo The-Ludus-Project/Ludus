@@ -39,7 +39,7 @@ void StoreFgCaustic(in RayLaunch launch, in FgCausticReservoir reservoir)
         uint32x4(asuint(reservoir.Weight), reservoir.Confidence, reservoir.SampleIndex, reservoir.Version);
     GraphBuffer1[address + FG_PHOTON_WORDS + 1] = reservoir.Identity;
 }
-float32x3 EvaluateFgCaustic(in SceneContext scene, in RayLaunch launch, in FgPhoton photon, inout RayQueryContext inoutQueries)
+[noinline] float32x3 EvaluateFgCaustic(in SceneContext scene, in RayLaunch launch, in FgPhoton photon, inout RayQueryContext inoutQueries)
 {
     if (photon.Triangle == FG_INVALID || (photon.Flags & FG_CAUSTIC_FLAG) == 0)
         return float32x3(0);

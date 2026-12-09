@@ -217,7 +217,7 @@ bool IsCurrentRecord(in Reservoir source, in SceneContext scene, in RayLaunch la
 // https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html .
 // Value-only boundaries keep layered walks shared in emitted Metal/SPIR-V instead of duplicating
 // them at every connection and continuation site. No forwarded inout query context crosses here.
-float32x3 EvaluateSuffixBsdf(in MaterialSample material,
+[noinline] float32x3 EvaluateSuffixBsdf(in MaterialSample material,
                                      in float32x3 viewWorld,
                                      in float32x3 lightWorld,
                                      in CoatingRandomContext random,
@@ -235,7 +235,7 @@ float32x3 EvaluateSuffixBsdf(in MaterialSample material,
     return value;
 }
 
-StandardBsdfTransportSample SampleSuffixBsdf(in MaterialSample material, in float32x3 viewWorld, in float32x3 random, in CoatingRandomContext materialRandom)
+[noinline] StandardBsdfTransportSample SampleSuffixBsdf(in MaterialSample material, in float32x3 viewWorld, in float32x3 random, in CoatingRandomContext materialRandom)
 {
     return SampleStandardBsdfTransport(material, viewWorld, random, materialRandom);
 }
@@ -355,7 +355,7 @@ float32x3 EvaluateAreaContributionBody(in SceneContext scene,
 
 // Slang preserves the shared boundary when the incoming context is a value and the updated context
 // is a distinct output. Forwarding inout through a noinline function can still expand the body.
-float32x3 EvaluateAreaContributionOutOfLine(in SceneContext scene,
+[noinline] float32x3 EvaluateAreaContributionOutOfLine(in SceneContext scene,
                                                     in Prefix prefix,
                                                     in Reservoir suffix,
                                                     in bool shouldUseLayeredBsdf,
@@ -385,7 +385,7 @@ float32x3 EvaluateAreaContribution(in SceneContext scene,
 // bounded. A tiny absolute floor alone allows a near-zero source target to acquire an enormous
 // weight and persist as a rare bright tail across many frames. Only the SELECTION target is bounded;
 // the final radiance and contribution weights are never clamped.
-float32 EvaluateIntrinsicTarget(in SceneContext scene, in Reservoir suffix)
+[noinline] float32 EvaluateIntrinsicTarget(in SceneContext scene, in Reservoir suffix)
 {
     float32x3 coefficient =
         suffix.SuffixBounces > 0

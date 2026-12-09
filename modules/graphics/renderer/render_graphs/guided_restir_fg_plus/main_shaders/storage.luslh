@@ -49,7 +49,7 @@ void StoreFgWord(in bool isSecond, in uint32 address, in uint32x4 value)
     else
         GraphBuffer0[address] = value;
 }
-FgPhoton LoadFgPhoton(in bool isSecond, in uint32 address)
+[noinline] FgPhoton LoadFgPhoton(in bool isSecond, in uint32 address)
 {
     uint32x4 a = LoadFgWord(isSecond, address);
     uint32x4 b = LoadFgWord(isSecond, address + 1);
@@ -70,7 +70,7 @@ FgPhoton LoadFgPhoton(in bool isSecond, in uint32 address)
     photon.Cell = GetFgDirectionCell(photon.DirectionUv);
     return photon;
 }
-void StoreFgPhoton(in bool isSecond, in uint32 address, in FgPhoton photon)
+[noinline] void StoreFgPhoton(in bool isSecond, in uint32 address, in FgPhoton photon)
 {
     StoreFgWord(isSecond, address, uint32x4(photon.Triangle, asuint(photon.Barycentric), photon.Flags));
     StoreFgWord(isSecond, address + 1, uint32x4(asuint(photon.Flux), photon.NextGrid));

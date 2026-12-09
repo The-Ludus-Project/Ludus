@@ -181,8 +181,7 @@
       "scene_interface": {
         "version": 1,
         "surface_queries": 16,
-        "visibility_queries": 2,
-        "kernel_linking": "PerProgram"
+        "visibility_queries": 2
       }
     }
   ],

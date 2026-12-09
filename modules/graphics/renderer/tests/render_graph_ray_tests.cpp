@@ -4585,6 +4585,326 @@ TEST_CASE("LUSL visibility-buffer and opaque material resolve templates match th
     }
 }
 
+TEST_CASE("LUSL wave-3 render-graph templates match their Slang originals",
+          "[render-graph][gpu][template][lusl-parity]")
+{
+    struct Wave3ParityEntry
+    {
+        const char* NameOrNull = nullptr;
+        PackageLocation Lusl;
+        PackageLocation Slang;
+        usize FrameCount = 4;
+        bool IsHotBenchmark = false;
+        bool IsDeterministicHash = true;
+    };
+    Wave3ParityEntry entry;
+    SECTION("visibility_secondary_rays")
+    {
+        entry = {
+            "visibility_secondary_rays",
+            {LUDUS_RG3_VISIBILITY_SECONDARY_RAYS_TEMPLATE_DIRECTORY, "rg2_visibility_secondary_rays_template.lurgrt"},
+            {LUDUS_RG3_VISIBILITY_SECONDARY_RAYS_SLANG_ORACLE_DIRECTORY,
+             "rg2_visibility_secondary_rays_slang_oracle.lurgrt"},
+            4,
+            false};
+    }
+    SECTION("hybrid_shadows")
+    {
+        entry = {"hybrid_shadows",
+                 {LUDUS_RG3_HYBRID_SHADOWS_TEMPLATE_DIRECTORY, "rg2_hybrid_shadows_template.lurgrt"},
+                 {LUDUS_RG3_HYBRID_SHADOWS_SLANG_ORACLE_DIRECTORY, "rg2_hybrid_shadows_slang_oracle.lurgrt"},
+                 4,
+                 false};
+    }
+    SECTION("hybrid_reflections")
+    {
+        entry = {"hybrid_reflections",
+                 {LUDUS_RG3_HYBRID_REFLECTIONS_TEMPLATE_DIRECTORY, "rg2_hybrid_reflections_template.lurgrt"},
+                 {LUDUS_RG3_HYBRID_REFLECTIONS_SLANG_ORACLE_DIRECTORY, "rg2_hybrid_reflections_slang_oracle.lurgrt"},
+                 4,
+                 true};
+    }
+    SECTION("hybrid_indirect_diffuse")
+    {
+        entry = {"hybrid_indirect_diffuse",
+                 {LUDUS_RG3_HYBRID_INDIRECT_DIFFUSE_TEMPLATE_DIRECTORY, "rg2_hybrid_indirect_diffuse_template.lurgrt"},
+                 {LUDUS_RG3_HYBRID_INDIRECT_DIFFUSE_SLANG_ORACLE_DIRECTORY,
+                  "rg2_hybrid_indirect_diffuse_slang_oracle.lurgrt"},
+                 4,
+                 false};
+    }
+    SECTION("tiled_vbuffer_nee")
+    {
+        entry = {"tiled_vbuffer_nee",
+                 {LUDUS_RG3_TILED_VBUFFER_NEE_TEMPLATE_DIRECTORY, "rg2_tiled_vbuffer_nee_template.lurgrt"},
+                 {LUDUS_RG3_TILED_VBUFFER_NEE_SLANG_ORACLE_DIRECTORY, "rg2_tiled_vbuffer_nee_slang_oracle.lurgrt"},
+                 4,
+                 true};
+    }
+    SECTION("veach_guibas_mis")
+    {
+        entry = {"veach_guibas_mis",
+                 {LUDUS_RG3_VEACH_GUIBAS_MIS_TEMPLATE_DIRECTORY, "rg2_veach_guibas_mis_template.lurgrt"},
+                 {LUDUS_RG3_VEACH_GUIBAS_MIS_SLANG_ORACLE_DIRECTORY, "rg2_veach_guibas_mis_slang_oracle.lurgrt"},
+                 4,
+                 true};
+    }
+    SECTION("line_sampling")
+    {
+        entry = {"line_sampling",
+                 {LUDUS_RG3_LINE_SAMPLING_TEMPLATE_DIRECTORY, "rg2_line_sampling_template.lurgrt"},
+                 {LUDUS_RG3_LINE_SAMPLING_SLANG_ORACLE_DIRECTORY, "rg2_line_sampling_slang_oracle.lurgrt"},
+                 4,
+                 false};
+    }
+    SECTION("salesin_jarosz_lines")
+    {
+        entry = {
+            "salesin_jarosz_lines",
+            {LUDUS_RG3_SALESIN_JAROSZ_LINES_TEMPLATE_DIRECTORY, "rg2_salesin_jarosz_lines_template.lurgrt"},
+            {LUDUS_RG3_SALESIN_JAROSZ_LINES_SLANG_ORACLE_DIRECTORY, "rg2_salesin_jarosz_lines_slang_oracle.lurgrt"},
+            4,
+            false};
+    }
+    SECTION("polygonal_light_sampling")
+    {
+        entry = {
+            "polygonal_light_sampling",
+            {LUDUS_RG3_POLYGONAL_LIGHT_SAMPLING_TEMPLATE_DIRECTORY, "rg2_polygonal_light_sampling_template.lurgrt"},
+            {LUDUS_RG3_POLYGONAL_LIGHT_SAMPLING_SLANG_ORACLE_DIRECTORY,
+             "rg2_polygonal_light_sampling_slang_oracle.lurgrt"},
+            4,
+            false};
+    }
+    SECTION("slice_sampling_luminaire")
+    {
+        entry = {
+            "slice_sampling_luminaire",
+            {LUDUS_RG3_SLICE_SAMPLING_LUMINAIRE_TEMPLATE_DIRECTORY, "rg2_slice_sampling_luminaire_template.lurgrt"},
+            {LUDUS_RG3_SLICE_SAMPLING_LUMINAIRE_SLANG_ORACLE_DIRECTORY,
+             "rg2_slice_sampling_luminaire_slang_oracle.lurgrt"},
+            4,
+            false};
+    }
+    SECTION("one_more_vertex_nee")
+    {
+        entry = {"one_more_vertex_nee",
+                 {LUDUS_RG3_ONE_MORE_VERTEX_NEE_TEMPLATE_DIRECTORY, "rg2_one_more_vertex_nee_template.lurgrt"},
+                 {LUDUS_RG3_ONE_MORE_VERTEX_NEE_SLANG_ORACLE_DIRECTORY, "rg2_one_more_vertex_nee_slang_oracle.lurgrt"},
+                 4,
+                 false};
+    }
+    SECTION("ris_projected_solid_angle")
+    {
+        entry = {
+            "ris_projected_solid_angle",
+            {LUDUS_RG3_RIS_PROJECTED_SOLID_ANGLE_TEMPLATE_DIRECTORY, "rg2_ris_projected_solid_angle_template.lurgrt"},
+            {LUDUS_RG3_RIS_PROJECTED_SOLID_ANGLE_SLANG_ORACLE_DIRECTORY,
+             "rg2_ris_projected_solid_angle_slang_oracle.lurgrt"},
+            4,
+            false};
+    }
+    SECTION("rao_blackwell_mh")
+    {
+        entry = {"rao_blackwell_mh",
+                 {LUDUS_RG3_RAO_BLACKWELL_MH_TEMPLATE_DIRECTORY, "rg2_rao_blackwell_mh_template.lurgrt"},
+                 {LUDUS_RG3_RAO_BLACKWELL_MH_SLANG_ORACLE_DIRECTORY, "rg2_rao_blackwell_mh_slang_oracle.lurgrt"},
+                 4,
+                 false};
+    }
+    SECTION("rough_pair_slice")
+    {
+        entry = {"rough_pair_slice",
+                 {LUDUS_RG3_ROUGH_PAIR_SLICE_TEMPLATE_DIRECTORY, "rg2_rough_pair_slice_template.lurgrt"},
+                 {LUDUS_RG3_ROUGH_PAIR_SLICE_SLANG_ORACLE_DIRECTORY, "rg2_rough_pair_slice_slang_oracle.lurgrt"},
+                 4,
+                 false};
+    }
+    SECTION("wave_tracing")
+    {
+        entry = {"wave_tracing",
+                 {LUDUS_RG3_WAVE_TRACING_TEMPLATE_DIRECTORY, "rg2_wave_tracing_template.lurgrt"},
+                 {LUDUS_RG3_WAVE_TRACING_SLANG_ORACLE_DIRECTORY, "rg2_wave_tracing_slang_oracle.lurgrt"},
+                 4,
+                 false};
+    }
+    SECTION("steinberg_plt")
+    {
+        entry = {"steinberg_plt",
+                 {LUDUS_RG3_STEINBERG_PLT_TEMPLATE_DIRECTORY, "rg2_steinberg_plt_template.lurgrt"},
+                 {LUDUS_RG3_STEINBERG_PLT_SLANG_ORACLE_DIRECTORY, "rg2_steinberg_plt_slang_oracle.lurgrt"},
+                 4,
+                 false};
+    }
+    SECTION("steinberg_physical_optics")
+    {
+        entry = {
+            "steinberg_physical_optics",
+            {LUDUS_RG3_STEINBERG_PHYSICAL_OPTICS_TEMPLATE_DIRECTORY, "rg2_steinberg_physical_optics_template.lurgrt"},
+            {LUDUS_RG3_STEINBERG_PHYSICAL_OPTICS_SLANG_ORACLE_DIRECTORY,
+             "rg2_steinberg_physical_optics_slang_oracle.lurgrt"},
+            4,
+            false};
+    }
+    SECTION("conditional_restir")
+    {
+        entry = {"conditional_restir",
+                 {LUDUS_RG3_CONDITIONAL_RESTIR_TEMPLATE_DIRECTORY, "rg2_conditional_restir_template.lurgrt"},
+                 {LUDUS_RG3_CONDITIONAL_RESTIR_SLANG_ORACLE_DIRECTORY, "rg2_conditional_restir_slang_oracle.lurgrt"},
+                 4,
+                 false};
+    }
+    SECTION("restir_gi")
+    {
+        entry = {"restir_gi",
+                 {LUDUS_RG3_RESTIR_GI_TEMPLATE_DIRECTORY, "rg2_restir_gi_template.lurgrt"},
+                 {LUDUS_RG3_RESTIR_GI_SLANG_ORACLE_DIRECTORY, "rg2_restir_gi_slang_oracle.lurgrt"},
+                 4,
+                 true};
+    }
+    SECTION("guided_restir_fg_plus")
+    {
+        // Concurrent InterlockedCompareExchange photon linked-list prepending in photons.lusl varies
+        // bucket traversal order across dispatches (even on Slang-vs-Slang control), so verify
+        // zero failures and per-channel mean parity rather than bit-exact pixel hashes.
+        entry = {
+            "guided_restir_fg_plus",
+            {LUDUS_RG3_GUIDED_RESTIR_FG_PLUS_TEMPLATE_DIRECTORY, "rg2_guided_restir_fg_plus_template.lurgrt"},
+            {LUDUS_RG3_GUIDED_RESTIR_FG_PLUS_SLANG_ORACLE_DIRECTORY, "rg2_guided_restir_fg_plus_slang_oracle.lurgrt"},
+            4,
+            false,
+            false};
+    }
+    SECTION("restir_di")
+    {
+        entry = {"restir_di",
+                 {LUDUS_RG3_RESTIR_DIRECTORY, "rg2_restir_di.lurgrt"},
+                 {LUDUS_RG3_RESTIR_DI_SLANG_ORACLE_DIRECTORY, "rg2_restir_di_slang_oracle.lurgrt"},
+                 4,
+                 true};
+    }
+    REQUIRE(entry.NameOrNull != nullptr);
+    const core::UniquePtr<renderer::RenderGraphPackage> slangPackage = LoadPackage(entry.Slang);
+    const core::UniquePtr<renderer::RenderGraphPackage> luslPackage =
+        testing::IsRecipeAbControl() == true ? LoadPackage(entry.Slang) : LoadPackage(entry.Lusl);
+    const renderer::RenderGraphPlan luslPlan = luslPackage->GetPlan();
+    const renderer::RenderGraphPlan slangPlan = slangPackage->GetPlan();
+    const bool isBenchmark = entry.IsHotBenchmark == true && testing::IsRecipeBenchmark() == true;
+    const bool shouldRequireNativeRays = renderer::RequiresHardwareRayTracing(luslPlan);
+    constexpr uint64 LARGE_RESOURCE_BYTES = uint64{512} * 1024 * 1024;
+    constexpr uint64 BENCHMARK_RESOURCE_BYTES = uint64{1536} * 1024 * 1024;
+    GraphGpuFixture fixture(isBenchmark,
+                            shouldRequireNativeRays,
+                            isBenchmark == true ? BENCHMARK_RESOURCE_BYTES : LARGE_RESOURCE_BYTES);
+    const CornellBox room;
+    const StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> items = MakeTraversalItems(room);
+    uint32 luslOutput = format::ABSENT;
+    for (uint32 resource = 0; resource < luslPlan.Resources.GetSize(); ++resource)
+    {
+        if (luslPlan.Resources[resource].IsExported == 1 && luslPlan.Resources[resource].Kind == format::Aspect::Color)
+        {
+            luslOutput = resource;
+            break;
+        }
+    }
+    uint32 slangOutput = format::ABSENT;
+    for (uint32 resource = 0; resource < slangPlan.Resources.GetSize(); ++resource)
+    {
+        if (slangPlan.Resources[resource].IsExported == 1 &&
+            slangPlan.Resources[resource].Kind == format::Aspect::Color)
+        {
+            slangOutput = resource;
+            break;
+        }
+    }
+    REQUIRE(luslOutput != format::ABSENT);
+    REQUIRE(slangOutput != format::ABSENT);
+    const format::Resource& exportDescription = luslPlan.Resources[luslOutput];
+    const uint32 exportWidth = exportDescription.ViewDenominator > 0
+                                   ? (WIDTH * exportDescription.ViewNumerator) / exportDescription.ViewDenominator
+                                   : WIDTH;
+    const uint32 exportHeight = exportDescription.ViewDenominator > 0
+                                    ? (HEIGHT * exportDescription.ViewNumerator) / exportDescription.ViewDenominator
+                                    : HEIGHT;
+    REQUIRE(exportWidth > 0);
+    REQUIRE(exportHeight > 0);
+    const ExportExtent exportExtent{exportWidth, exportHeight};
+    renderer::RenderGraph slangGraph;
+    static_cast<void>(PrepareRoomGraph(fixture.Graph, fixture, *luslPackage, room, items, TRAVERSAL_ITEM_COUNT));
+    static_cast<void>(PrepareRoomGraph(slangGraph, fixture, *slangPackage, room, items, TRAVERSAL_ITEM_COUNT));
+    Array<uint8> luslPixels;
+    Array<uint8> slangPixels;
+    for (usize frame = 0; frame < entry.FrameCount; ++frame)
+    {
+        RenderExport(fixture.Graph, fixture, luslOutput, exportExtent, luslPixels);
+        RenderExport(slangGraph, fixture, slangOutput, exportExtent, slangPixels);
+        REQUIRE(CountFailurePixels(luslPixels) == 0);
+        REQUIRE(CountFailurePixels(slangPixels) == 0);
+    }
+    const uint64 luslHash = HashRenderedPixels(luslPixels);
+    const uint64 slangHash = HashRenderedPixels(slangPixels);
+    INFO(entry.NameOrNull << " lusl_hash=0x" << std::hex << luslHash << " slang_hash=0x" << slangHash << std::dec);
+    REQUIRE(luslPixels.GetSize() == slangPixels.GetSize());
+    if (entry.IsDeterministicHash == true)
+    {
+        CHECK(CountDifferentPixels(luslPixels, slangPixels, 0) == 0);
+        CHECK(luslHash == slangHash);
+    }
+    else
+    {
+        constexpr usize CHANNELS_PER_PIXEL = 4;
+        const usize pixelCount = luslPixels.GetSize() / CHANNELS_PER_PIXEL;
+        REQUIRE(pixelCount > 0);
+        float64 luslMeanRed = 0;
+        float64 luslMeanGreen = 0;
+        float64 luslMeanBlue = 0;
+        float64 slangMeanRed = 0;
+        float64 slangMeanGreen = 0;
+        float64 slangMeanBlue = 0;
+        for (usize pixel = 0; pixel < pixelCount; ++pixel)
+        {
+            const usize offset = pixel * CHANNELS_PER_PIXEL;
+            luslMeanRed += static_cast<float64>(luslPixels[offset]);
+            luslMeanGreen += static_cast<float64>(luslPixels[offset + 1]);
+            luslMeanBlue += static_cast<float64>(luslPixels[offset + 2]);
+            slangMeanRed += static_cast<float64>(slangPixels[offset]);
+            slangMeanGreen += static_cast<float64>(slangPixels[offset + 1]);
+            slangMeanBlue += static_cast<float64>(slangPixels[offset + 2]);
+        }
+        constexpr float64 MAX_CHANNEL_VALUE = 255.0;
+        const float64 scale = 1.0 / (static_cast<float64>(pixelCount) * MAX_CHANNEL_VALUE);
+        luslMeanRed *= scale;
+        luslMeanGreen *= scale;
+        luslMeanBlue *= scale;
+        slangMeanRed *= scale;
+        slangMeanGreen *= scale;
+        slangMeanBlue *= scale;
+        INFO(entry.NameOrNull << " mean_rgb lusl=(" << luslMeanRed << ',' << luslMeanGreen << ',' << luslMeanBlue
+                              << ") slang=(" << slangMeanRed << ',' << slangMeanGreen << ',' << slangMeanBlue << ')');
+        constexpr float64 MEAN_CHANNEL_TOLERANCE = 0.02;
+        CHECK(luslMeanRed > 0.0);
+        CHECK(math::Abs(luslMeanRed - slangMeanRed) <= MEAN_CHANNEL_TOLERANCE);
+        CHECK(math::Abs(luslMeanGreen - slangMeanGreen) <= MEAN_CHANNEL_TOLERANCE);
+        CHECK(math::Abs(luslMeanBlue - slangMeanBlue) <= MEAN_CHANNEL_TOLERANCE);
+    }
+    if (isBenchmark == true)
+    {
+        constexpr uint32 BENCHMARK_WIDTH = 1920;
+        constexpr uint32 BENCHMARK_HEIGHT = 1080;
+        WaitForGraph(fixture.Graph, fixture.Graph.Resize(BENCHMARK_WIDTH, BENCHMARK_HEIGHT));
+        WaitForGraph(slangGraph, slangGraph.Resize(BENCHMARK_WIDTH, BENCHMARK_HEIGHT));
+        testing::RunRecipeAbTiming(fixture.Device,
+                                   entry.NameOrNull,
+                                   BENCHMARK_WIDTH,
+                                   BENCHMARK_HEIGHT,
+                                   [&fixture, &slangGraph](usize variant) {
+                                       renderer::RenderGraph& graph =
+                                           variant == testing::RECIPE_AB_SLANG ? slangGraph : fixture.Graph;
+                                       RenderFrame(graph, fixture, {BENCHMARK_WIDTH, BENCHMARK_HEIGHT});
+                                   });
+    }
+}
+
 namespace
 {
 // Veach and Guibas MIS template tests. Thanks to Eric Veach and Leonidas J. Guibas, "Optimally
