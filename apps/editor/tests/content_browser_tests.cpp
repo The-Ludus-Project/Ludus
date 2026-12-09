@@ -1400,14 +1400,14 @@ void AddCatalogMaterials(const QString& root, int32 count)
 } // namespace
 TEST_CASE("Content columns that fit the dock never need a horizontal scrollbar", "[editor][content][layout]")
 {
-    // Viewport widths in logical pixels: a dock like the Mac window's left panel, a narrow dock, rooms for Status and
-    // Type, and a wide dock.
+    // Viewport widths in logical pixels: a dock like the Mac window's left panel, a narrow dock, room for Type, room
+    // for Type and Status, and a wide dock.
     constexpr int32 PANEL_WIDTH = 110;
     constexpr int32 NARROW_WIDTH = 220;
-    constexpr int32 STATUS_WIDTH = 330;
-    constexpr int32 TYPE_WIDTH = 450;
+    constexpr int32 TYPE_WIDTH = 330;
+    constexpr int32 STATUS_WIDTH = 450;
     constexpr int32 WIDE_WIDTH = 900;
-    for (const int32 width : {PANEL_WIDTH, NARROW_WIDTH, STATUS_WIDTH, TYPE_WIDTH, WIDE_WIDTH})
+    for (const int32 width : {PANEL_WIDTH, NARROW_WIDTH, TYPE_WIDTH, STATUS_WIDTH, WIDE_WIDTH})
     {
         CAPTURE(width);
         const ContentColumnFit fit = FitContentColumns(width);
@@ -1423,16 +1423,23 @@ TEST_CASE("Content columns that fit the dock never need a horizontal scrollbar",
     CHECK(panel.IsStatusShown == false);
     CHECK(panel.IsTypeShown == false);
     CHECK(panel.IsPathShown == false);
-    // Status joins first, then Type, then the path.
-    CHECK(FitContentColumns(NARROW_WIDTH).IsStatusShown == false);
-    const ContentColumnFit status = FitContentColumns(STATUS_WIDTH);
-    CHECK(status.IsStatusShown == true);
-    CHECK(status.IsTypeShown == false);
-    CHECK(status.IsPathShown == false);
+    // Columns join in display order: Type first, then Status, then the path.
+    CHECK(FitContentColumns(NARROW_WIDTH).IsTypeShown == false);
     const ContentColumnFit type = FitContentColumns(TYPE_WIDTH);
-    CHECK(type.IsStatusShown == true);
     CHECK(type.IsTypeShown == true);
+    CHECK(type.IsStatusShown == false);
     CHECK(type.IsPathShown == false);
+    const ContentColumnFit status = FitContentColumns(STATUS_WIDTH);
+    CHECK(status.IsTypeShown == true);
+    CHECK(status.IsStatusShown == true);
+    CHECK(status.IsPathShown == false);
+    // A column never appears while an earlier one is hidden, at any width.
+    for (int32 width = 0; width <= WIDE_WIDTH; ++width)
+    {
+        const ContentColumnFit fit = FitContentColumns(width);
+        CHECK((fit.IsStatusShown == false || fit.IsTypeShown == true) == true);
+        CHECK((fit.IsPathShown == false || fit.IsStatusShown == true) == true);
+    }
     // A wide dock keeps every column at its usual width.
     const ContentColumnFit wide = FitContentColumns(WIDE_WIDTH);
     CHECK(wide.IsStatusShown == true);
@@ -1445,6 +1452,8 @@ TEST_CASE("A Content dock shows its last row above a horizontal scrollbar, or no
 {
     constexpr int32 PANEL_WIDTH = 120;
     constexpr int32 NARROW_WIDTH = 220;
+    // Between the narrow dock and 460 px, where Name is joined by Type alone.
+    constexpr int32 TYPE_ONLY_WIDTH = 340;
     constexpr int32 MEDIUM_WIDTH = 460;
     constexpr int32 WIDE_WIDTH = 900;
     constexpr int32 DOCK_HEIGHT = 560;
@@ -1453,7 +1462,7 @@ TEST_CASE("A Content dock shows its last row above a horizontal scrollbar, or no
     WriteSceneProject(root.path());
     AddCatalogMaterials(root.path(), EXTRA_MATERIALS);
     const QString captures = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
-    for (const int32 width : {PANEL_WIDTH, NARROW_WIDTH, MEDIUM_WIDTH, WIDE_WIDTH})
+    for (const int32 width : {PANEL_WIDTH, NARROW_WIDTH, TYPE_ONLY_WIDTH, MEDIUM_WIDTH, WIDE_WIDTH})
     {
         CAPTURE(width);
         ContentWorkspace workspace;
@@ -1495,6 +1504,15 @@ TEST_CASE("A Content dock shows its last row above a horizontal scrollbar, or no
         CHECK(tableOrNull->isColumnHidden(static_cast<int>(ContentColumn::Path)) == (fit.IsPathShown == false));
         const bool isWide = width == WIDE_WIDTH;
         CHECK(tableOrNull->isColumnHidden(static_cast<int>(ContentColumn::Path)) == (isWide == false));
+        // Name alone in the narrow docks; Type joins next, so the medium docks show Type and never Status alone.
+        const int32 typeColumn = static_cast<int>(ContentColumn::Type);
+        const int32 statusColumn = static_cast<int>(ContentColumn::Status);
+        const bool isNarrow = width == PANEL_WIDTH || width == NARROW_WIDTH;
+        CHECK(tableOrNull->isColumnHidden(typeColumn) == isNarrow);
+        CHECK(tableOrNull->isColumnHidden(statusColumn) == (width != WIDE_WIDTH));
+        // Status never shows while Type is hidden.
+        CHECK((tableOrNull->isColumnHidden(statusColumn) == true || tableOrNull->isColumnHidden(typeColumn) == false) ==
+              true);
         workspace.Shutdown();
     }
 }

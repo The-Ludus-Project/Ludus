@@ -87,7 +87,7 @@ struct ContentColumnFit final
 };
 
 /// Choose the columns that fit `viewportWidth` logical pixels without a horizontal scrollbar. Name is always shown and
-/// takes the whole viewport in a narrow dock; Status, then Type, then Content path join it as the dock widens.
+/// takes the whole viewport in a narrow dock; Type, then Status, then Content path join it as the dock widens.
 [[nodiscard]] ContentColumnFit FitContentColumns(int viewportWidth);
 
 /// Role holding a row's ContentType as an integer.

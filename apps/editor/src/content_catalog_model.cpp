@@ -98,14 +98,15 @@ ContentColumnFit FitContentColumns(int viewportWidth)
 {
     ContentColumnFit fit;
     int remaining = viewportWidth - CONTENT_NAME_COLUMN_MINIMUM_WIDTH;
-    // Status carries import progress and failures, so it joins before Type; the path is the widest and joins last.
-    fit.IsStatusShown = remaining >= CONTENT_STATUS_COLUMN_WIDTH;
-    remaining -= fit.IsStatusShown == true ? CONTENT_STATUS_COLUMN_WIDTH : 0;
+    // Columns join in display order: Type first, then Status (usually empty unless an import runs), then the path, so
+    // a medium dock shows Name and Type as it did before.
     fit.IsTypeShown = remaining >= CONTENT_TYPE_COLUMN_WIDTH;
     remaining -= fit.IsTypeShown == true ? CONTENT_TYPE_COLUMN_WIDTH : 0;
-    fit.IsPathShown = remaining >= CONTENT_PATH_COLUMN_MINIMUM_WIDTH;
-    const int sharedWidth = (fit.IsStatusShown == true ? CONTENT_STATUS_COLUMN_WIDTH : 0) +
-                            (fit.IsTypeShown == true ? CONTENT_TYPE_COLUMN_WIDTH : 0) +
+    fit.IsStatusShown = fit.IsTypeShown == true && remaining >= CONTENT_STATUS_COLUMN_WIDTH;
+    remaining -= fit.IsStatusShown == true ? CONTENT_STATUS_COLUMN_WIDTH : 0;
+    fit.IsPathShown = fit.IsStatusShown == true && remaining >= CONTENT_PATH_COLUMN_MINIMUM_WIDTH;
+    const int sharedWidth = (fit.IsTypeShown == true ? CONTENT_TYPE_COLUMN_WIDTH : 0) +
+                            (fit.IsStatusShown == true ? CONTENT_STATUS_COLUMN_WIDTH : 0) +
                             (fit.IsPathShown == true ? CONTENT_PATH_COLUMN_MINIMUM_WIDTH : 0);
     // Alone, Name fills the viewport however narrow it is; beside others it keeps its minimum and stops at its
     // preferred width, and the last shown column takes any slack.
