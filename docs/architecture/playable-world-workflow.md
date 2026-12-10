@@ -262,6 +262,14 @@ existing artifacts. A failed or cancelled candidate leaves the previous output u
 
 A version-2 `.luplay` file starts with a compact UTF-8 JSON manifest terminated by LF.
 The remaining bytes are the composed LUSCN payload, identified by `sceneSha256`.
+Version 9 sets `sceneBytes` to delimit that payload and appends the optional
+cooked lighting section. Its manifest hash covers the saved World hash,
+cooked scene hash, resolved resource revisions and runtime bindings. Its
+section hash covers the pixels and source IDs. The player verifies the scene
+independently and falls back to realtime lighting when the optional section
+is absent, damaged, belongs to another revision, or conflicts with animated
+bake participants. Versions 2 through 8 continue to load with realtime
+lighting.
 The manifest carries the applied World's digest, stable entity keys, spawn eye positions
 in metres, orientation quaternions (x, y, z, w), speeds in metres per second, light and
 Atmosphere inputs, the World's [cooked climate](../modules/gameplay/weather.md#author-a-world-climate)

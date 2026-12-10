@@ -3785,6 +3785,33 @@ worker timing with one short message near **Lit** giving the pending revision
 and saying editing can continue. Record repeated actions and revision errors
 in each condition.
 
+### Ship a saved Lighting Room bake through Engine Raster
+
+Engine Raster can load an optional centroid bake from the same prepared
+`.luplay` file it uses for native Play and Release. Set
+`"shipBakedLighting": true` at the top level of a built-in World. Open the
+World in native **Lit**, wait for the current bake, and save again. The
+preparation step checks the saved `.ludus-lighting` data against the composed
+World, including resource revisions, selected lights and receiver identities.
+If the cache is missing or stale, preparation reports how to refresh it and
+produces a loadable realtime World. Keep the authoring sidecar beside the
+World when preparing. Use the built-in [macos-world-release profile](../architecture/playable-world-workflow.md)
+to package the same saved start. The package carries the lighting in
+`world.luplay` and needs no authoring sidecar after relocation.
+
+The selected always-on lights still contribute live specular. A static chart
+replaces their live diffuse contribution at that receiver. A GI Probe
+Receiver samples the atlas for indirect diffuse and keeps its live direct
+lighting. The atlas applies only within the baked grid. Unselected live
+lights retain both contributions. Cooked lighting stays opt-in while issue
+[#1363](https://github.com/The-Ludus-Project/Ludus/issues/1363) qualifies the
+centroid representation's visible triangle seams and interior error.
+
+The existing custom Lighting Room Forward Lit executable below measures the
+realtime fallback established in issue
+[#1391](https://github.com/The-Ludus-Project/Ludus/issues/1391).
+Use the built-in Engine Raster player to exercise the new load path.
+
 ### Qualifying baked lighting in Lighting Room
 
 Open the `examples/lighting-room` project, then open
