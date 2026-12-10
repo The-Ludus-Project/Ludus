@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fixture.hpp"
+#include "play_draw.hpp"
 #include "surface_retirement.hpp"
 #include "vulkan_device.hpp"
 
@@ -21,7 +22,7 @@ public:
     void Detach(uint64 generation) noexcept;
     void Resize(uint64 generation) noexcept;
     void Resume() noexcept;
-    void Draw() noexcept;
+    void Draw(const PlayFrame* frameOrNull = nullptr) noexcept;
     [[nodiscard]] bool CollectRetired() noexcept;
     void Finish() noexcept;
 
@@ -51,6 +52,7 @@ private:
         VkRenderPass Pass = VK_NULL_HANDLE;
         VkPipelineLayout PipelineLayout = VK_NULL_HANDLE;
         VkPipeline Pipeline = VK_NULL_HANDLE;
+        VkPipeline PlayPipeline = VK_NULL_HANDLE;
         VkCommandPool CommandPool = VK_NULL_HANDLE;
         VkCommandBuffer Commands = VK_NULL_HANDLE;
         VkFence AcquireFence = VK_NULL_HANDLE;
@@ -81,8 +83,8 @@ private:
     [[nodiscard]] bool observeResult(Surface& inoutSurface, VkResult result, const char* operation) noexcept;
     void scheduleGeometryCheck(Surface& inoutSurface) const noexcept;
     void checkGeometry(Surface& inoutSurface) noexcept;
-    void drawSurface(Surface& inoutSurface) noexcept;
-    void submit(Surface& inoutSurface) noexcept;
+    void drawSurface(Surface& inoutSurface, const PlayFrame* frameOrNull) noexcept;
+    void submit(Surface& inoutSurface, const PlayFrame* frameOrNull) noexcept;
     void releaseSwapchain(Surface& inoutSurface) const noexcept;
     void releaseSurface(Surface& inoutSurface) const noexcept;
     void report(const Surface& surface, const char* event, const char* detail = "", uint64 value = 0) const noexcept;
@@ -92,6 +94,7 @@ private:
     foundation::core::StaticArray<Surface, SurfaceRetirement::CAPACITY> mSurfaces{};
     VulkanDevice mContext{};
     uint64 mLastSwapchain = 0;
+    uint64 mLastPlayRevision = 0;
     bool mHasDeviceLost = false;
 };
 } // namespace ludus::graphics::rhi::mobile

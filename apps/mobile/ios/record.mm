@@ -1,5 +1,9 @@
 #include "../host_record.hpp"
 
+#if LUDUS_MOBILE_PLAYABLE
+#    include "../play_session.hpp"
+#endif
+
 #include <ludus/foundation/base/target.hpp>
 #include <ludus/foundation/base/version.hpp>
 
@@ -15,7 +19,13 @@ namespace
 // The smoke fixture owns one bounded diagnostic file per launch. A run that
 // exhausts the bound can still be inspected in Console. Never append across runs.
 int gRecordFile = -1;
+#if LUDUS_MOBILE_PLAYABLE
+constexpr NSUInteger MAX_RECORD_BYTES = 8 * 1024 * 1024;
+NSString* const RECORD_NAME = @"ludus-m3.log";
+#else
 constexpr NSUInteger MAX_RECORD_BYTES = 65536;
+NSString* const RECORD_NAME = @"ludus-m1.log";
+#endif
 NSUInteger gRemainingBytes = MAX_RECORD_BYTES;
 
 void WriteRecord(NSString* line) noexcept
@@ -76,11 +86,30 @@ void WriteGraphicsRecord(const graphics::rhi::mobile::GraphicsEvent& event, uint
                                    event.Detail]);
 }
 
+#if LUDUS_MOBILE_PLAYABLE
+void WritePlayRecord(const PlayRecord& record) noexcept
+{
+    WriteRecord([NSString stringWithFormat:@"LudusM3 event=%s pid=%d generation=%llu step=%llu contact=%llu "
+                                           @"value=%llu timeNs=%llu x=%.2f y=%.2f scale=%.3f detail=%u\n",
+                                           record.Name,
+                                           getpid(),
+                                           record.Generation,
+                                           record.Step,
+                                           record.Contact,
+                                           record.Value,
+                                           record.TimeNanoseconds,
+                                           static_cast<foundation::float64>(record.PositionPixel.X),
+                                           static_cast<foundation::float64>(record.PositionPixel.Y),
+                                           static_cast<foundation::float64>(record.Scale),
+                                           record.Detail]);
+}
+#endif
+
 void ReportShell() noexcept
 {
     NSURL* documents =
         [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
-    NSURL* record = [documents URLByAppendingPathComponent:@"ludus-m1.log"];
+    NSURL* record = [documents URLByAppendingPathComponent:RECORD_NAME];
     if (gRecordFile >= 0)
     {
         close(gRecordFile);

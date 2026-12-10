@@ -263,12 +263,14 @@ trim levels, so M4 records which levels the Galaxy actually delivers.
 
 ## Persistence and termination
 
-Save on `Background`, which is the last callback the OS reliably delivers. Use
-atomic replacement, so that killing the process mid-write leaves the previous
-save intact. The OS allows only a short time for this. M3 decides whether long
-saves request extra background execution time explicitly (iOS
-`beginBackgroundTask`). `Terminating` is best effort: orderly teardown may never
-run, and nothing may rely on it.
+Treat `Background` as the final reliably delivered lifecycle callback. A game
+that schedules an automatic save uses its bounded background time or explicitly
+requests additional time through the OS. `Terminating` is best effort and
+orderly teardown may never run. The [M3 fixture](../development/mobile-support-plan.md#m3-make-the-same-game-playable)
+uses an explicit Save control so background process-death tests can distinguish
+uncommitted in-memory changes from an acknowledged durable value. The
+[filesystem persistence contract](filesystem.md#f5-persistence-and-cooked-file-hints) owns replacement
+and synchronization guarantees.
 
 ## Outside the first gate
 

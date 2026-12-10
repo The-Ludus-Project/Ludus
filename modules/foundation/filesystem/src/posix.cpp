@@ -72,7 +72,7 @@ T* Allocate() noexcept
 }
 const timespec& ModificationTime(const struct stat& info) noexcept
 {
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
     return info.st_mtimespec;
 #else
     return info.st_mtim;
