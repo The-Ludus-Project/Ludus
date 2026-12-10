@@ -28,8 +28,10 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION = 6
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLUID_SURFACE_VERSION = 7;
 /// Adds a per-surface opt-in to the texture-free Raster Play water material.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION = 8;
-/// Snapshot version that requires a player with typed World switch support.
-inline constexpr foundation::uint32 PLAYABLE_WORLD_SWITCH_VERSION = 9;
+/// Adds sceneBytes to delimit the verified LUSCN before an optional cooked lighting section.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_BAKED_LIGHTING_VERSION = 9;
+/// Adds typed World switch rules, with sceneBytes present when the snapshot carries cooked lighting.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_SWITCH_VERSION = 10;
 /// Shared authored and prepared field for the optional procedural water material.
 inline constexpr char PLAYABLE_FLUID_PROCEDURAL_WATER[] = "proceduralWater";
 /// Built-in World component that drives a flat rectangular renderable during Raster Play.

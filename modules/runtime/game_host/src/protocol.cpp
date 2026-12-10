@@ -15,7 +15,7 @@ struct CommandName
     std::string_view WireName;
 };
 
-constexpr usize COMMAND_NAME_COUNT = 14;
+constexpr usize COMMAND_NAME_COUNT = 15;
 constexpr ludus::foundation::StaticArray<CommandName, COMMAND_NAME_COUNT> COMMAND_NAMES{
     CommandName{CommandKind::Hello, "Hello"},
     CommandName{CommandKind::Status, "Status"},
@@ -29,6 +29,7 @@ constexpr ludus::foundation::StaticArray<CommandName, COMMAND_NAME_COUNT> COMMAN
     CommandName{CommandKind::ReloadAsset, "ReloadAsset"},
     CommandName{CommandKind::Stop, "Stop"},
     CommandName{CommandKind::ScriptDebug, "ScriptDebug"},
+    CommandName{CommandKind::AuthorizeDebugger, "AuthorizeDebugger"},
     CommandName{CommandKind::SetFastForward, "SetFastForward"},
     CommandName{CommandKind::Ack, "Ack"},
 };

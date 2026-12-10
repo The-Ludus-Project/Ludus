@@ -1,12 +1,14 @@
 #pragma once
 
+#include "ludus_editor_incident_config.h"
+
 // Generated editor-private build identity. dSYM/Mach-O UUIDs are the exact symbol lookup identity.
 namespace ludus::editor::crash_config
 {
 inline constexpr const char* DEFAULT_DSN = R"ludus(@editor_default_sentry_dsn@)ludus";
 inline constexpr bool HAS_TEAM_SENTRY_DEFAULT = @editor_has_team_sentry_default@;
-inline constexpr const char* REVISION = "@LUDUS_GIT_REVISION@";
-inline constexpr const char* BUILD_FLAVOR = "@LUDUS_BUILD_FLAVOR@";
+using incident_config::REVISION;
+using incident_config::BUILD_FLAVOR;
 inline constexpr const char* RELEASE = "ludus-editor@@LUDUS_GIT_REVISION@";
-inline constexpr bool IS_SOURCE_MODIFIED = @editor_source_modified@;
+using incident_config::IS_SOURCE_MODIFIED;
 }

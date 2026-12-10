@@ -104,6 +104,7 @@ struct PlaySnapshot
     bool ScriptPaused = false;
     bool ScriptBusy = false;
     QString ScriptMessage;
+    QString ScriptAction;
     bool TuningDocumentAvailable = false;
     bool TuningDocumentDirty = false;
     bool TuningCanUndo = false;
@@ -225,6 +226,7 @@ public:
     void TogglePlayFastForward();
     void CookScripts();
     void ScriptCommand(const QJsonObject& command);
+    [[nodiscard]] QString AuthorizeNativeDebugger(qint64 pid);
     void RefreshProperties();
     void RefreshSessionDetails();
     /// Request runtime timing (a Status command) while a session runs. At most
@@ -246,6 +248,7 @@ public:
     void RedoTuningDocument();
     void Stop();
     void ClearOutput();
+    void AppendNativeDebuggerOutput(const QString& text, bool isError);
 
     // A bounded text record for Copy Job Details (design section 10).
     [[nodiscard]] QString JobDetails() const;
@@ -257,6 +260,7 @@ public:
 Q_SIGNALS:
     // Published after any state/log change. Rendering reads State()/Log(); it
     // must not trigger new edit actions (reentrancy is deferred by the window).
+    void NativeDebuggerAuthorization(const QString& request, bool isAuthorized, const QString& message);
     void StateChanged();
     void WorldPlayTraceStarted(const QString& world);
     void WorldPlayTraceOutput(const QString& chunk);
@@ -316,6 +320,7 @@ private:
     uint64 NextPlayRequest_ = 1;
     bool GenerationJob_ = false;
     QString PublishedGeneration_;
+    QString mNativeDebuggerRequest;
     QString ScriptRequest_;
     QString PropertyRequest_;
     QString TimingRequest_;

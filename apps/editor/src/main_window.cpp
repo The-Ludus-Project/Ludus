@@ -1,4 +1,5 @@
 #include "internal/main_window.h"
+#include "internal/native_debug_workspace.h"
 
 #include <ludus/foundation/base/config.h>
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
@@ -22,6 +23,7 @@
 #include "internal/error_list.h"
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
 #    include "internal/localization_workflow.h"
+#    include "internal/problem_report_dialog.h"
 #endif
 #include "internal/path_text.h"
 #include "internal/play_progress.h"
@@ -163,6 +165,17 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     setupProfiling();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     setupRayPaths();
+#endif
+#if !defined(Q_OS_WASM)
+    QDockWidget* nativeDebugDock = new QDockWidget(QStringLiteral("Native Debugger"), this);
+    nativeDebugDock->setObjectName(QStringLiteral("nativeDebuggerDock"));
+    NativeDebugWorkspace* debugger = new NativeDebugWorkspace(*Controller_, *mCodeArea, nativeDebugDock);
+    nativeDebugDock->setWidget(debugger);
+    addDockWidget(Qt::BottomDockWidgetArea, nativeDebugDock);
+    nativeDebugDock->hide();
+    connect(debugger, &NativeDebugWorkspace::SourceRevealed, this, [this]() {
+        static_cast<void>(mDocuments->OpenDocument(mCodeArea));
+    });
 #endif
     BuildMenus();
     // Apply the active keymap profile over the catalogue defaults now that every
@@ -881,6 +894,13 @@ void MainWindow::BuildMenus()
     };
     addToolWindowCommand(VIEW_PROJECT_EXPLORER_COMMAND, mProjectExplorerDock);
     addToolWindowCommand(VIEW_PROPERTIES_COMMAND, mPropertiesDock);
+#if !defined(Q_OS_WASM)
+    QDockWidget* nativeDebugDockOrNull = findChild<QDockWidget*>(QStringLiteral("nativeDebuggerDock"));
+    if (nativeDebugDockOrNull != nullptr)
+    {
+        addToolWindowCommand(VIEW_NATIVE_DEBUGGER_COMMAND, nativeDebugDockOrNull);
+    }
+#endif
     addToolWindowCommand(VIEW_ERROR_LIST_COMMAND, mErrorListDock);
     viewMenu->addAction(mHistoryActionOrNull);
     // The Search tool window (CE07) gets a plain View-menu entry so it is
@@ -974,7 +994,12 @@ void MainWindow::BuildMenus()
     windowMenu->setObjectName(QStringLiteral("windowMenu"));
     buildWindowMenu(windowMenu);
 
-    auto* helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
+    QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    QAction* reportProblem = helpMenu->addAction(QStringLiteral("Report a &Problem..."));
+    reportProblem->setObjectName(QStringLiteral("help.reportProblem"));
+    connect(reportProblem, &QAction::triggered, this, [this]() { ShowProblemReport(*this); });
+#endif
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
     QAction* crashReporting = helpMenu->addAction(QStringLiteral("Crash &Reporting..."));
     crashReporting->setObjectName(QStringLiteral("help.crashReporting"));

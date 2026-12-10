@@ -629,6 +629,26 @@ TEST_CASE("Switch rules cook addressed light bindings and preserve an accepted s
     first_person::PlayableSnapshot snapshot;
     REQUIRE(Decode(accepted, snapshot) == true);
     REQUIRE(snapshot.Switches.GetSize() == 2);
+    constexpr foundation::uint32 SWITCH_FORMAT = content::scene_format::PLAYABLE_WORLD_SWITCH_VERSION;
+    const qsizetype headerEnd = accepted.indexOf('\n');
+    REQUIRE(headerEnd > 0);
+    QJsonObject header = QJsonDocument::fromJson(accepted.first(headerEnd)).object();
+    CHECK(header.value("version"_L1).toInt() == static_cast<foundation::int32>(SWITCH_FORMAT));
+    CHECK(header.contains("sceneBytes"_L1) == false);
+    const QByteArray sceneBytes = accepted.sliced(headerEnd + 1);
+    header.insert("sceneBytes"_L1, sceneBytes.size());
+    header.insert("behaviorPackage"_L1, QJsonValue::Null);
+    // Lighting uses its own admission path. A damaged lighting section retains the verified scene and its switches.
+    const QByteArray withLighting = QJsonDocument(header).toJson(QJsonDocument::Compact) + '\n' + sceneBytes +
+                                    QByteArrayLiteral("damaged lighting section");
+    first_person::PlayableSnapshot fallback;
+    REQUIRE(Decode(withLighting, fallback) == true);
+    REQUIRE(fallback.Switches.GetSize() == 2);
+    CHECK(fallback.Switches[0].LightSourceId == ComputeEntitySourceId(firstLight));
+    CHECK(fallback.Lighting.Charts.IsEmpty() == true);
+    header.insert("sceneBytes"_L1, sceneBytes.size() - 1);
+    CHECK(Decode(QJsonDocument(header).toJson(QJsonDocument::Compact) + '\n' + sceneBytes, fallback) == false);
+
     CHECK(snapshot.Switches[0].SwitchSourceId == ComputeEntitySourceId(firstSwitch));
     CHECK(snapshot.Switches[0].LightSourceId == ComputeEntitySourceId(firstLight));
     CHECK(snapshot.Switches[0].ShouldStartOff == true);

@@ -246,6 +246,7 @@ struct DebugSnapshot
     uint64 Stop = 0;            ///< Exact pause identity across loads of this owner, required by ResumeDebug.
     bool Paused = false;        ///< An invocation remains unpublished.
     bool Truncated = false;     ///< Stack or locals exceeded the copy budget.
+    bool IsBreakpoint = false;  ///< True for a breakpoint stop, false for a step; meaningful while Paused.
 };
 /// Owner-thread interpreter provider with an implementation-only VM and fallible allocation.
 /// @note Owner-thread only, no concurrent access. Does not cross the GameApi ABI or own world state.

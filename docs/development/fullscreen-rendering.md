@@ -6,6 +6,27 @@ uniform binding and one non-indexed fullscreen triangle per frame. Ludus owns GP
 creation, binding, upload synchronization, submission and cleanup. Applications
 own shader source, upload layout, colors, simulation, camera and UI.
 
+## Fullscreen geometry
+
+With `DrawFullscreen`, generate clip positions from vertex indices 0 through 2.
+An oversized triangle with corners `(-1, -1)`, `(3, -1)` and `(-1, 3)` covers
+the viewport after clipping. If the fragment stage needs interpolated UVs, map
+the visible viewport to the intended UV range and extend that mapping to the
+offscreen vertices. Match the image origin used by the consuming shader.
+
+A quad made of two triangles has a shared diagonal. The GPU can run extra
+fragment lanes along that edge, even when every covered pixel is written once.
+Carolin Fiedler's [OpenGL comparison](https://www.cginternals.com/en/blog/2018-01-10-screen-aligned-quads-and-triangles.html)
+found that the GPU cost varied across the tested adapters. Measure the actual
+shader on the target adapter before changing existing geometry for performance.
+
+The [clustered-deferred resolve](render-graph-authoring.md#default-clustered-deferred-lighting)
+uses general raster draws with an indexed quad. Its vertex input belongs to the
+renderer's pipeline contract. For an existing render-graph pass, compare color and
+depth outputs at odd and resized extents before timing a geometry change. Include
+the viewport edges and the old diagonal in the comparison, along with filtered
+samples if the shader uses interpolated UVs.
+
 ## Shader build and upload contract
 
 After `find_package(Ludus CONFIG REQUIRED)`, compile an application-owned shader:

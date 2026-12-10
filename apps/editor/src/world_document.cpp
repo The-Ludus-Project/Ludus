@@ -18,6 +18,7 @@
 
 #include <ludus/content/identity_records/migration_manifest.h>
 #include <ludus/content/identity_records/world_records.h>
+#include <ludus/content/scene_format/cooked_world_lighting.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/core.h>
@@ -1069,28 +1070,36 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
     {
         return Fail(error, QStringLiteral("Version-2 World records do not support the scene extension yet."));
     }
-    const QStringList rootFields = hasUuidRecords == true ? QStringList{QStringLiteral("version"),
-                                                                        QStringLiteral("schema"),
-                                                                        QStringLiteral("document"),
-                                                                        QStringLiteral("entities"),
-                                                                        QString(WORLD_EARTH_OBSERVER),
-                                                                        QString(WORLD_CLIMATE),
-                                                                        QString(WORLD_SCATTER_GENERATION)}
-                                                          : QStringList{QStringLiteral("version"),
-                                                                        QStringLiteral("schema"),
-                                                                        QStringLiteral("entities"),
-                                                                        QStringLiteral("scene"),
-                                                                        QStringLiteral("disabled_lights"),
-                                                                        QStringLiteral("shared_coatings"),
-                                                                        QString(WORLD_EARTH_OBSERVER),
-                                                                        QString(WORLD_CLIMATE),
-                                                                        QString(WORLD_SCATTER_GENERATION)};
+    const QStringList rootFields = hasUuidRecords == true
+                                       ? QStringList{QStringLiteral("version"),
+                                                     QStringLiteral("schema"),
+                                                     QStringLiteral("document"),
+                                                     QStringLiteral("entities"),
+                                                     QString(WORLD_EARTH_OBSERVER),
+                                                     QString(WORLD_CLIMATE),
+                                                     QString(WORLD_SCATTER_GENERATION),
+                                                     QString::fromLatin1(content::scene_format::WORLD_COOKED_LIGHTING)}
+                                       : QStringList{QStringLiteral("version"),
+                                                     QStringLiteral("schema"),
+                                                     QStringLiteral("entities"),
+                                                     QStringLiteral("scene"),
+                                                     QStringLiteral("disabled_lights"),
+                                                     QStringLiteral("shared_coatings"),
+                                                     QString(WORLD_EARTH_OBSERVER),
+                                                     QString(WORLD_CLIMATE),
+                                                     QString(WORLD_SCATTER_GENERATION),
+                                                     QString::fromLatin1(content::scene_format::WORLD_COOKED_LIGHTING)};
     if (HasSchema() == false || (hasScopedIds == false && hasUuidRecords == false) ||
         Fields(candidate, rootFields) == false ||
         candidate.value(QStringLiteral("schema")) != Schema_.value(QStringLiteral("id")) ||
         candidate.value(QStringLiteral("entities")).isArray() == false)
     {
         return Fail(error, QStringLiteral("World version/schema does not match this project's authoring contract."));
+    }
+    const QJsonValue bakedLighting = candidate.value(QLatin1StringView(content::scene_format::WORLD_COOKED_LIGHTING));
+    if (bakedLighting.isUndefined() == false && (HasBuiltInSchema() == false || bakedLighting.isBool() == false))
+    {
+        return Fail(error, QStringLiteral("Set shipBakedLighting to true or false in a built-in World."));
     }
     const QString document = candidate.value(QStringLiteral("document")).toString();
     if (hasUuidRecords == true && IsUuidText(candidate.value(QStringLiteral("document"))) == false)

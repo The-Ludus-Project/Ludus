@@ -632,6 +632,8 @@ add_library(ludus_editor_code STATIC
     src/internal/language_positions.h src/language_positions.cpp
     src/internal/language_requests.h src/language_requests.cpp
     src/internal/language_client.h src/language_client.cpp
+    src/internal/debug_inspection.h src/debug_inspection.cpp
+    src/internal/dap_client.h src/dap_client.cpp
     src/internal/code_semantic_layers.h src/code_semantic_layers.cpp
     src/internal/code_references_window.h src/code_references_window.cpp
     src/internal/code_snippet.h src/code_snippet.cpp
@@ -947,6 +949,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
+    src/cooked_world_lighting.cpp
     src/world_play_behavior.cpp
     src/world_switch_inspector.cpp
     src/world_play_sequence.cpp
@@ -999,6 +1002,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/startup_sound.cpp
     src/internal/script_workspace.h
     src/script_workspace.cpp
+    src/script_debug_inspection.cpp
+    src/internal/native_debug_workspace.h src/native_debug_workspace.cpp
     src/internal/renderer_workspace.h
     src/renderer_workspace.cpp
     src/renderer_workspace_resources.cpp
@@ -1252,6 +1257,31 @@ set(editor_application_resources
     ludus_editor_application_resources ludus_editor_render_graph_resources ludus_editor_shader_api_resources
     ludus_editor_icon_resources)
 
+if(NOT EMSCRIPTEN)
+    set(LUDUS_EDITOR_INCIDENT_INTAKE_URL "" CACHE STRING "Approved private HTTPS endpoint for Editor problem reports")
+    if(NOT LUDUS_EDITOR_INCIDENT_INTAKE_URL STREQUAL "" AND
+        (NOT LUDUS_EDITOR_INCIDENT_INTAKE_URL MATCHES "^https://[^/?#@ \t\r\n]+(/[^?# \t\r\n]*)?$" OR
+         LUDUS_EDITOR_INCIDENT_INTAKE_URL MATCHES "[)]ludus"))
+        message(FATAL_ERROR "LUDUS_EDITOR_INCIDENT_INTAKE_URL must be an HTTPS endpoint without credentials, query or fragment")
+    endif()
+    set(editor_source_modified false)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${PROJECT_SOURCE_DIR}" status --porcelain --untracked-files=normal
+        OUTPUT_VARIABLE editor_source_status ERROR_QUIET)
+    if(editor_source_status)
+        set(editor_source_modified true)
+    endif()
+    set(editor_incident_config_directory "${CMAKE_CURRENT_BINARY_DIR}/incident-config")
+    configure_file(src/internal/editor_incident_config.h.in
+        "${editor_incident_config_directory}/ludus_editor_incident_config.h" @ONLY)
+    add_library(ludus_editor_problem_report STATIC src/problem_report_dialog.cpp src/internal/problem_report_dialog.h)
+    target_include_directories(ludus_editor_problem_report PRIVATE src "${editor_incident_config_directory}")
+    target_compile_definitions(ludus_editor_problem_report PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+    target_link_libraries(ludus_editor_problem_report PRIVATE Qt6::Widgets Qt6::Network ludus_editor_core
+        ludus_editor_crash_diagnostics ludus_editor_file_write)
+    ludus_apply_project_defaults(ludus_editor_problem_report)
+    list(APPEND editor_application_objects ludus_editor_problem_report)
+endif()
+
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
 if(TARGET ludus_first_person_player)
     add_dependencies(ludus_editor ludus_first_person_player)
@@ -1291,12 +1321,6 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
     ludus_editor_bundle_crash_capture(ludus_editor)
     target_compile_definitions(ludus_editor PRIVATE LUDUS_EDITOR_CRASH_CAPTURE=1)
     target_link_libraries(ludus_editor PRIVATE Ludus::FoundationContainers)
-    set(editor_source_modified false)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${PROJECT_SOURCE_DIR}" status --porcelain --untracked-files=normal
-        OUTPUT_VARIABLE editor_source_status ERROR_QUIET)
-    if(editor_source_status)
-        set(editor_source_modified true)
-    endif()
     set(editor_default_sentry_dsn "${LUDUS_EDITOR_SENTRY_DSN}")
     set(editor_has_team_sentry_default false)
     if(editor_default_sentry_dsn STREQUAL "team")
@@ -1310,10 +1334,10 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
     file(MAKE_DIRECTORY "${editor_crash_config_directory}")
     configure_file(src/internal/crash_config.h.in
         "${editor_crash_config_directory}/ludus_editor_crash_config.h" @ONLY)
-    target_include_directories(ludus_editor PRIVATE "${editor_crash_config_directory}")
+    target_include_directories(ludus_editor PRIVATE "${editor_crash_config_directory}" "${editor_incident_config_directory}")
     # The application and the crash probe link one compiled crash-reporting front end.
     ludus_editor_add_objects(ludus_editor_crash_reporting src/internal/crash_reporting.h src/crash_reporting.cpp)
-    target_include_directories(ludus_editor_crash_reporting PRIVATE "${editor_crash_config_directory}")
+    target_include_directories(ludus_editor_crash_reporting PRIVATE "${editor_crash_config_directory}" "${editor_incident_config_directory}")
     target_link_libraries(ludus_editor_crash_reporting PUBLIC Qt6::Widgets Ludus::FoundationContainers
         ludus_editor_crash_capture ludus_editor_crash_diagnostics Ludus::FoundationLogging Ludus::FoundationTime)
     target_compile_options(ludus_editor_crash_reporting PRIVATE -g)
@@ -1322,7 +1346,7 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
     option(LUDUS_EDITOR_CRASH_CAPTURE_TESTS "Build the native crash-capture subprocess probe" OFF)
     if(LUDUS_EDITOR_CRASH_CAPTURE_TESTS)
         add_executable(ludus_editor_crash_probe tests/crash_capture_probe.cpp)
-        target_include_directories(ludus_editor_crash_probe PRIVATE src "${editor_crash_config_directory}")
+        target_include_directories(ludus_editor_crash_probe PRIVATE src "${editor_crash_config_directory}" "${editor_incident_config_directory}")
         target_compile_definitions(ludus_editor_crash_probe PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
         target_link_libraries(ludus_editor_crash_probe PRIVATE ludus_editor_crash_reporting Qt6::Widgets
             Ludus::FoundationContainers)
@@ -1450,15 +1474,19 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_accessibility_tests PROPERTIES LABELS "unit;editor;native;accessibility"
             TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
-    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_literal_tests.cpp tests/code_reference_tests.cpp tests/code_editor_benchmark.cpp)
+    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_literal_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_editor_benchmark.cpp)
     target_include_directories(ludus_code_editor_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ludus_code_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
     configure_file(tests/formatter_fixture.py generated/formatter_fixture.py COPYONLY)
     configure_file(tests/slang_server_fixture.py generated/slang_server_fixture.py COPYONLY)
+    set_source_files_properties(tests/debug_inspection_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+        "LUDUS_NATIVE_DEBUG_FIXTURE=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/native_debug_fixture.cpp\"")
+    configure_file(tests/dap_server_fixture.py generated/dap_server_fixture.py COPYONLY)
     configure_file(tests/language_server_fixture.py generated/language_server_fixture.py COPYONLY)
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_SLANG_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/slang_server_fixture.py\""
         "LUDUS_LANGUAGE_SERVER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/language_server_fixture.py\""
+        "LUDUS_DAP_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/dap_server_fixture.py\""
         "LUDUS_TEST_PYTHON=\"${Python3_EXECUTABLE}\"")
     target_compile_definitions(ludus_code_editor_tests PRIVATE
         "LUDUS_FORMATTER_FIXTURE=\"${CMAKE_CURRENT_BINARY_DIR}/generated/formatter_fixture.py\"")
@@ -2014,6 +2042,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    string(APPEND editor_shard_filter "~[world-switch]")
+    add_test(NAME ludus_editor_world_switch COMMAND ludus_editor_tests "[world-switch]")
+    set_tests_properties(ludus_editor_world_switch PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     if(WIN32)
         # This journey runs in ludus_editor_hosted_play with a native viewport.
         string(APPEND editor_shard_filter "~[native-hosted-frames]")
@@ -2235,6 +2267,19 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     ludus_enable_test_exceptions(ludus_editor_crash_diagnostics_tests)
     add_test(NAME ludus_editor_crash_diagnostics_tests COMMAND ludus_editor_crash_diagnostics_tests)
     set_tests_properties(ludus_editor_crash_diagnostics_tests PROPERTIES LABELS "unit;editor;crash" TIMEOUT 30)
+
+    add_executable(ludus_editor_problem_report_tests tests/problem_report_tests.cpp)
+    target_include_directories(ludus_editor_problem_report_tests PRIVATE src)
+    target_compile_definitions(ludus_editor_problem_report_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+        "LUDUS_REPORT_TEST_PYTHON=\"${Python3_EXECUTABLE}\"")
+    target_link_libraries(ludus_editor_problem_report_tests PRIVATE ludus_editor_problem_report ludus_editor_core
+        Ludus::FoundationBase Ludus::FoundationContainers Qt6::Widgets Qt6::Network Qt6::Test Catch2::Catch2)
+    ludus_apply_project_defaults(ludus_editor_problem_report_tests)
+    ludus_enable_test_exceptions(ludus_editor_problem_report_tests)
+    add_test(NAME ludus_editor_problem_report_tests COMMAND ludus_editor_problem_report_tests)
+    set_tests_properties(ludus_editor_problem_report_tests PROPERTIES LABELS "unit;editor" TIMEOUT 120
+        ENVIRONMENT "${editor_test_environment}")
+    add_dependencies(ludus_editor_tests ludus_editor_problem_report_tests)
 
     # Editor-private curve/surface adapter tests (curves and surfaces G5). The
     # adapters are Qt-free logic, so these run headless without a GPU/compositor.

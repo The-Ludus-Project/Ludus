@@ -1,6 +1,7 @@
 #include "internal/playable_world.h"
 
 #include "internal/builtin_world.h"
+#include "internal/cooked_world_lighting.h"
 #include "internal/project_files.h"
 #include "internal/render_scene.h"
 #include "internal/world_celestial_light.h"
@@ -9,12 +10,14 @@
 #include "internal/world_light_flicker.h"
 #include "internal/world_play_behavior.h"
 #include "internal/world_play_sequence.h"
+#include "internal/world_probe_volume.h"
 #include "internal/world_terrain.h"
 
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/content/scene_cook/scene_assets.h>
 
+#include <ludus/content/scene_format/cooked_world_lighting.h>
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
@@ -269,6 +272,8 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data()),
                                   GetStaticColliderComponentId(),
                                   GetWorldAtmosphereComponentId()};
+    const bool shouldShipLighting =
+        world.Draft().value(QLatin1StringView(content::scene_format::WORLD_COOKED_LIGHTING)).toBool();
     QHash<QString, QString> labels;
     for (const QJsonValue component : world.Schema().value("components"_L1).toArray())
     {
@@ -282,7 +287,9 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
         const QJsonObject components = entity.value("components"_L1).toObject();
         for (const QString& component : components.keys())
         {
-            if (supported.contains(component) == true)
+            if (supported.contains(component) == true ||
+                (shouldShipLighting == true &&
+                 (component == GetGiProbeVolumeComponentId() || component == GetGiProbeReceiverComponentId())))
             {
                 continue;
             }
@@ -532,6 +539,21 @@ bool PreparePlayableWorld(const QString& root,
     {
         manifestVersion = content::scene_format::PLAYABLE_WORLD_BEHAVIOR_VERSION;
     }
+    QByteArray lighting;
+    const bool shouldShipLighting = world.Draft().value(QLatin1StringView(format::WORLD_COOKED_LIGHTING)).toBool();
+    if (shouldShipLighting == true)
+    {
+        lighting = EncodeCookedWorldLighting(QDir(root).filePath(relativeWorld), composed);
+        if (lighting.isEmpty() == false && hasSwitches == false)
+        {
+            manifestVersion = format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION;
+        }
+        if (lighting.isEmpty() == true)
+        {
+            warnings.append(QStringLiteral("Using realtime lighting. Open the saved World in native Lit, wait for "
+                                           "the current centroid bake, and save the World again before preparation."));
+        }
+    }
     QJsonObject manifest{
         {"version"_L1, static_cast<int32>(manifestVersion)},
         {"world"_L1, id},
@@ -551,7 +573,17 @@ bool PreparePlayableWorld(const QString& root,
     {
         manifest.insert("behaviorPackage"_L1, behaviorPackage);
     }
-    const QByteArray header = QJsonDocument(manifest).toJson(QJsonDocument::Compact) + '\n';
+    if (lighting.isEmpty() == false)
+    {
+        manifest.insert("sceneBytes"_L1, bundle.size());
+        if (behaviorPackage.isEmpty() == true)
+        {
+            manifest.insert("behaviorPackage"_L1, QJsonValue::Null);
+        }
+    }
+    QByteArray header = QJsonDocument(manifest).toJson(QJsonDocument::Compact);
+    SealCookedWorldLighting(header, lighting);
+    header.append('\n');
     if (header.size() - 1 > static_cast<qsizetype>(content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES))
     {
         outError = QStringLiteral("World manifest exceeds its byte budget. Split the World into smaller imports.");
@@ -564,7 +596,7 @@ bool PreparePlayableWorld(const QString& root,
     }
     QSaveFile file(destination);
     if (file.open(QIODevice::WriteOnly) == false || file.write(header) != header.size() ||
-        file.write(bundle) != bundle.size())
+        file.write(bundle) != bundle.size() || file.write(lighting) != lighting.size())
     {
         outError = QStringLiteral("Choose a writable snapshot destination. %1").arg(file.errorString());
         return false;

@@ -699,40 +699,61 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION &&
          version != format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION &&
          version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION &&
-         version != format::PLAYABLE_WORLD_SWITCH_VERSION))
+         version != format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION && version != format::PLAYABLE_WORLD_SWITCH_VERSION))
     {
         return;
     }
     const bool hasFlickerFormat = version >= format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
+    const JsonValue sceneBytes = root.Get("sceneBytes");
+    const bool hasLightingFormat = version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION ||
+                                   (version == format::PLAYABLE_WORLD_SWITCH_VERSION && sceneBytes.Valid() == true);
+    const JsonValue behaviorPackage = root.Get("behaviorPackage");
     const bool hasBehaviorPackage = version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
-                                    (hasFlickerFormat == true && root.Get("behaviorPackage").Valid() == true);
-    const bool hasManifestFields = hasBehaviorPackage == true ? root.Fields({"version",
-                                                                             "renderer",
-                                                                             "world",
-                                                                             "source",
-                                                                             "worldSha256",
-                                                                             "sceneSha256",
-                                                                             "entities",
-                                                                             "objects",
-                                                                             "artifacts",
-                                                                             "warnings",
-                                                                             "earthObserver",
-                                                                             "atmosphere",
-                                                                             "climate",
-                                                                             "behaviorPackage"})
-                                                              : root.Fields({"version",
-                                                                             "renderer",
-                                                                             "world",
-                                                                             "source",
-                                                                             "worldSha256",
-                                                                             "sceneSha256",
-                                                                             "entities",
-                                                                             "objects",
-                                                                             "artifacts",
-                                                                             "warnings",
-                                                                             "earthObserver",
-                                                                             "atmosphere",
-                                                                             "climate"});
+                                    (hasFlickerFormat == true && behaviorPackage.Valid() == true &&
+                                     (hasLightingFormat == false || behaviorPackage.Null() == false));
+    const bool hasManifestFields = hasLightingFormat == true
+                                       ? root.Fields({"version",
+                                                      "renderer",
+                                                      "world",
+                                                      "source",
+                                                      "worldSha256",
+                                                      "sceneSha256",
+                                                      "entities",
+                                                      "objects",
+                                                      "artifacts",
+                                                      "warnings",
+                                                      "earthObserver",
+                                                      "atmosphere",
+                                                      "climate",
+                                                      "behaviorPackage",
+                                                      "sceneBytes"})
+                                       : (hasBehaviorPackage == true ? root.Fields({"version",
+                                                                                    "renderer",
+                                                                                    "world",
+                                                                                    "source",
+                                                                                    "worldSha256",
+                                                                                    "sceneSha256",
+                                                                                    "entities",
+                                                                                    "objects",
+                                                                                    "artifacts",
+                                                                                    "warnings",
+                                                                                    "earthObserver",
+                                                                                    "atmosphere",
+                                                                                    "climate",
+                                                                                    "behaviorPackage"})
+                                                                     : root.Fields({"version",
+                                                                                    "renderer",
+                                                                                    "world",
+                                                                                    "source",
+                                                                                    "worldSha256",
+                                                                                    "sceneSha256",
+                                                                                    "entities",
+                                                                                    "objects",
+                                                                                    "artifacts",
+                                                                                    "warnings",
+                                                                                    "earthObserver",
+                                                                                    "atmosphere",
+                                                                                    "climate"}));
     if (hasManifestFields == false)
     {
         return;
@@ -747,7 +768,14 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     std::string_view renderer;
     std::string_view world;
     std::string_view digest;
-    const std::span<const uint8> bundle(bytes.GetDataOrNull() + end + 1, bytes.GetSize() - end - 1);
+    const usize payloadSize = bytes.GetSize() - end - 1;
+    const uint8* payload = bytes.GetDataOrNull() + end + 1;
+    uint64 sceneSize = payloadSize;
+    if (hasLightingFormat == true && (sceneBytes.Integer(sceneSize) == false || sceneSize > payloadSize))
+    {
+        return;
+    }
+    const std::span<const uint8> bundle(payload, static_cast<usize>(sceneSize));
     // Separate an unsupported renderer from an unreadable file: once the manifest header is well-formed and names
     // a valid renderer string, a renderer other than raster is a World the player cannot draw, not a corrupt file.
     if (root.Get("renderer").String(renderer) == false)
@@ -785,6 +813,12 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
                                         candidate.BehaviorPackage.IsEmpty() == true)))
     {
         return;
+    }
+    if (hasLightingFormat == true)
+    {
+        DecodePlayableLighting({payload + bundle.size(), payloadSize - bundle.size()},
+                               {bytes.GetDataOrNull(), end},
+                               candidate);
     }
     outDiagnostic.Status = PlayableSnapshotStatus::Ok;
     outSnapshot = Move(candidate);

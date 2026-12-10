@@ -50,6 +50,7 @@ checks it.
 | `timestamp-queries` | `rhi::ArmGpuPassTimings` returns Ready |
 | `surface-presentation` | A native surface presents to a window system |
 | `device-loss-recovery` | The device recovers from an actual GPU hardware loss (reset or removal), not an injected one |
+| `gpu-annotations` | External capture inspection shows resource names and the backend's supported nested execution labels; qualification states the inspected resource kinds and capture route |
 
 ## Skip a test on a missing capability
 
@@ -124,7 +125,8 @@ not. Logs recorded before the tag existed are read through the script's
 ## Ledger
 
 One row per backend, capability and adapter kind, with the latest evidence.
-Gap rows link the issue that tracks the missing evidence.
+For `gpu-annotations`, the capture route further qualifies the row; its Device
+cell names that route. Gap rows link the issue that tracks the missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -142,6 +144,35 @@ Gap rows link the issue that tracks the missing evidence.
 | WebGPU | `surface-presentation` | Passed | software | SwiftShader | SwiftShader (version not recorded) | Ubuntu 24.04 (GitHub-hosted) | hosted-ci | `e57c923b9` | 2026-12-05 | [Packaged browser tests (software GPU)](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145634676581) | |
 | WebGPU | `compute-storage` | Passed | software | SwiftShader | SwiftShader (version not recorded) | Ubuntu 24.04 (GitHub-hosted) | hosted-ci | `e57c923b9` | 2026-12-05 | [Packaged browser tests (software GPU)](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145634676581) | |
 | WebGPU | `compute-storage` | Gap | physical | Not yet run | — | — | manual | `e57c923b9` | 2026-12-05 | [#1298 remaining steps](https://github.com/The-Ludus-Project/Ludus/issues/1298#issuecomment-7447948767) | [#1298](https://github.com/The-Ludus-Project/Ludus/issues/1298) |
+| Metal | `gpu-annotations` | Passed | physical | Apple M5; textures and nested scopes inspected in Xcode 27.2 | Metal (driver version not recorded) | macOS 26.6 | manual | `81886bd7d` | 2026-11-22 | [#1255 Xcode inspection](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7086807915) | |
+| Vulkan | `gpu-annotations` | Passed | physical | Intel UHD Graphics 620 (WHL GT2); headless, Wayland disabled; buffers, color/depth textures and nested scopes in RenderDoc 1.47 | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1 | manual | `6a8ee3979` | 2026-11-22 | [#1255 Linux validation](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324); [later G3 replay evidence](https://github.com/The-Ludus-Project/Ludus/issues/1258#issuecomment-7263074200) | |
+| Vulkan | `gpu-annotations` | Gap | physical | Intel UHD Graphics 620 (WHL GT2); Wayland-enabled build; RenderDoc 1.47 rejects the surface extension | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1 | manual | `6a8ee3979` | 2026-11-22 | [#1255 capture-route limit](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324) | [#3100](https://github.com/The-Ludus-Project/Ludus/issues/3100) |
+| D3D12 | `gpu-annotations` | Gap | physical | No physical Windows adapter available for this validation; capture/replay inspection pending | — | Windows (not run) | manual | `6a8ee3979` | 2026-12-10 | [#1255 coverage reconciliation](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324) | [#2192](https://github.com/The-Ludus-Project/Ludus/issues/2192) |
+| WebGPU | `gpu-annotations` | Gap | physical | Intel UHD Graphics 620 / Apple M5 available; browser annotation inspection pending | — | Browser (not run) | manual | `6a8ee3979` | 2026-12-10 | [#1255 coverage reconciliation](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324) | [#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194) |
+
+### GPU annotation capture routes
+
+`gpu-annotations` requires manual capture/viewer evidence. Generic raster tests
+and successful builds do not prove it, so no CTest pattern automatically awards
+this capability. Record the inspected resource kinds and capture route as well as the backend
+and adapter:
+headless capture does not qualify a window-system route. These rows supplement
+the runtime-capability rows above without replacing newer raster evidence.
+
+The Linux G0 row records the historical 2026-11-22 run posted on 2026-12-10;
+its original local capture/log/screenshot files are no longer at their recorded
+worktree path. The linked comment preserves the observed checks and this
+retention limit; it does not supply downloadable artifacts or a rerun of current
+`develop`. Later headless G3 evidence has its own source revision and scope in
+the linked completion comment and canonical
+[measured replay record](../architecture/graphics-debugging.md#g3-measured-headless-replay-evidence).
+
+The Wayland row is a tool/capture-route compatibility gap, and the WebGPU row is
+available-hardware validation work; neither is a missing-hardware exemption.
+WebGL 2 retains the G0 name bookkeeping contract without native resource labels;
+[#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194) owns browser-tool
+qualification and its explicit naming limits. Shader and pipeline naming is
+separate work in [#2919](https://github.com/The-Ludus-Project/Ludus/issues/2919).
 
 ## Issues checked against the rule
 
@@ -156,6 +187,7 @@ Checked on 2026-12-06 (#1219 on 2026-12-08) from each issue's latest status comm
 | [#1275](https://github.com/The-Ludus-Project/Ludus/issues/1275) Browser W8 | No | WebGPU × `surface-presentation` is proven on physical Intel UHD 620 through #1236. The remaining work is the hosted run of the W8 Release ZIP, which available hardware can do. No gap row. |
 | [#1298](https://github.com/The-Ludus-Project/Ludus/issues/1298) Randomness parity | No | Physical WebGPU adapters are available (Intel UHD 620, Apple M5 in a browser). The dispatch-partition control is also still to be written. The gap row records the missing physical run. |
 | [#1219](https://github.com/The-Ludus-Project/Ludus/issues/1219) U1 UI rendering and text | Yes for agents: the only physical Vulkan device is the maintainer's Intel UHD 620, whose [#2970](https://github.com/The-Ludus-Project/Ludus/issues/2970) device lane is not yet set up | Closed against hosted Metal (Apple Paravirtual device), lavapipe Vulkan, and SwiftShader WebGPU and WebGL 2 for the gutter geometry and phase sweeps. Vulkan × `portable-raster` already has a physical Passed row, but its UiText run predates both. The rerun moved to [#3048](https://github.com/The-Ludus-Project/Ludus/issues/3048). No gap row. |
+| [#1255](https://github.com/The-Ludus-Project/Ludus/issues/1255) G0 resource names and nested GPU scopes (checked 2026-12-10) | No: Wayland capture compatibility and browser inspection also remain | Already completed/Done against physical Metal/Xcode and headless Vulkan/RenderDoc inspection. The annotation capture-route rows record the proven coverage and remaining gaps: [#3100](https://github.com/The-Ludus-Project/Ludus/issues/3100), [#2192](https://github.com/The-Ludus-Project/Ludus/issues/2192) and [#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194). |
 
 The [physical GPU suite lane](runtime-profiling.md#physical-gpu-suites) runs this
 script on each run's CTest logs and device record and publishes the rows in its

@@ -1,19 +1,14 @@
 #include "native_transport.hpp"
+#include "test_issuer.hpp"
 
-#include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstring>
-#include <ctime>
-#include <string>
 
-#include <openssl/evp.h>
 #include <steam/isteamnetworkingutils.h>
-
-#include "steamnetworkingsockets_messages_certs.pb.h"
 
 namespace
 {
@@ -35,111 +30,6 @@ constexpr char SERVER_IDENTITY[] = "n2-server";
 constexpr char OTHER_IDENTITY[] = "n2-other";
 constexpr uint64 FIRST_EPOCH = 2;
 constexpr uint16 APP_KIND = 7;
-constexpr uint32 CERTIFICATE_APP = 0; // Pinned GNS standalone application's default AppID.
-constexpr usize ED25519_PUBLIC_KEY_BYTES = 32;
-constexpr usize ED25519_SIGNATURE_BYTES = 64;
-constexpr usize SHA256_DIGEST_BYTES = 32;
-
-// Fixture-only CA. Use Valve's generated certificate schema and OpenSSL's
-// Ed25519 implementation. A fresh CA and keys are generated on every run.
-struct KeyDeleter final
-{
-    void operator()(EVP_PKEY* key) const noexcept
-    {
-        EVP_PKEY_free(key);
-    }
-};
-
-struct DigestDeleter final
-{
-    void operator()(EVP_MD_CTX* digest) const noexcept
-    {
-        EVP_MD_CTX_free(digest);
-    }
-};
-
-class TestIssuer final
-{
-public:
-    TestIssuer()
-    {
-        mKey.Reset(EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519"));
-        REQUIRE(mKey.Get() != nullptr);
-        StaticArray<uint8, ED25519_PUBLIC_KEY_BYTES> publicKey{};
-        usize written = publicKey.GetSize();
-        REQUIRE(EVP_PKEY_get_raw_public_key(mKey.Get(), publicKey.GetData(), &written) == 1);
-        REQUIRE(written == publicKey.GetSize());
-        StaticArray<uint8, SHA256_DIGEST_BYTES> digest{};
-        unsigned digestBytes = 0;
-        REQUIRE(EVP_Digest(publicKey.GetData(), written, digest.GetData(), &digestBytes, EVP_sha256(), nullptr) == 1);
-        REQUIRE(digestBytes == digest.GetSize());
-        // Valve's certificate key ID is the first eight SHA-256 bytes in little-endian order.
-        REQUIRE(ludus::foundation::TryReadLittleEndian({digest.GetData(), digest.GetSize()}, mKeyId));
-        CMsgSteamDatagramCertificate root;
-        root.set_key_type(CMsgSteamDatagramCertificate::ED25519);
-        root.set_key_data(publicKey.GetData(), publicKey.GetSize());
-        const std::string encoded = Sign(root);
-        mRoot.resize(4 * ((encoded.size() + 2) / 3) + 1);
-        const int base64Bytes = EVP_EncodeBlock(reinterpret_cast<uint8*>(mRoot.data()),
-                                                reinterpret_cast<const uint8*>(encoded.data()),
-                                                static_cast<int>(encoded.size()));
-        REQUIRE(base64Bytes > 0);
-        mRoot.resize(static_cast<usize>(base64Bytes));
-    }
-
-    const char* GetRoot() const noexcept
-    {
-        return mRoot.c_str();
-    }
-
-    void Certify(NativeTransport& inoutTransport) const
-    {
-        StaticArray<uint8, MAX_MESSAGE_BYTES> requestBytes{};
-        usize size = 0;
-        REQUIRE(inoutTransport.RequestCertificate({requestBytes.GetData(), requestBytes.GetSize()}, size));
-        CMsgSteamDatagramCertificateRequest request;
-        REQUIRE(request.ParseFromArray(requestBytes.GetData(), static_cast<int>(size)));
-        REQUIRE(request.has_cert());
-        const std::string certificate = Sign(request.cert());
-        REQUIRE(
-            inoutTransport.SetCertificate({reinterpret_cast<const uint8*>(certificate.data()), certificate.size()}));
-    }
-
-private:
-    std::string Sign(CMsgSteamDatagramCertificate certificate) const
-    {
-        const std::time_t now = std::time(nullptr);
-        REQUIRE(now > 0);
-        certificate.set_time_created(static_cast<uint32>(now - 1));
-        certificate.set_time_expiry(static_cast<uint32>(now + 600));
-        certificate.add_app_ids(CERTIFICATE_APP);
-
-        CMsgSteamDatagramCertificateSigned issued;
-        REQUIRE(certificate.SerializeToString(issued.mutable_cert()));
-        issued.set_ca_key_id(mKeyId);
-        ludus::foundation::UniquePtr<EVP_MD_CTX, DigestDeleter> digest;
-        digest.Reset(EVP_MD_CTX_new());
-        REQUIRE(digest.Get() != nullptr);
-        REQUIRE(EVP_DigestSignInit(digest.Get(), nullptr, nullptr, nullptr, mKey.Get()) == 1);
-        StaticArray<uint8, ED25519_SIGNATURE_BYTES> signature{};
-        usize size = signature.GetSize();
-        REQUIRE(EVP_DigestSign(digest.Get(),
-                               signature.GetData(),
-                               &size,
-                               reinterpret_cast<const uint8*>(issued.cert().data()),
-                               issued.cert().size()) == 1);
-        REQUIRE(size == signature.GetSize());
-        issued.set_ca_signature(signature.GetData(), size);
-        std::string bytes;
-        REQUIRE(issued.SerializeToString(&bytes));
-        return bytes;
-    }
-
-    ludus::foundation::UniquePtr<EVP_PKEY, KeyDeleter> mKey;
-    uint64 mKeyId = 0;
-    std::string mRoot;
-};
-
 struct TestTicket final
 {
     uint8 Identifier = 1;
@@ -195,11 +85,12 @@ class Fixture final
 public:
     Fixture()
     {
+        REQUIRE(Issuer.Open());
         REQUIRE(Runtime.Open(Issuer.GetRoot()));
         REQUIRE(ServerTransport.Open(SERVER_IDENTITY, CLIENT_IDENTITY));
         REQUIRE(ClientTransport.Open(CLIENT_IDENTITY, SERVER_IDENTITY));
-        Issuer.Certify(ServerTransport);
-        Issuer.Certify(ClientTransport);
+        REQUIRE(Issuer.Certify(ServerTransport));
+        REQUIRE(Issuer.Certify(ClientTransport));
 
         // GNS 1.6.1 requires an explicit listener port. Retry a bounded range
         // in case another process owns the first candidate.
@@ -281,7 +172,7 @@ public:
         Server.Close();
     }
 
-    TestIssuer Issuer;
+    TestCertificateIssuer Issuer;
     NativeRuntime Runtime;
     NativeTransport ServerTransport{Runtime};
     NativeTransport ClientTransport{Runtime};
@@ -331,7 +222,7 @@ TEST_CASE("Native listener rejects an authenticated certificate for a different 
     Fixture peers;
     NativeTransport other(peers.Runtime);
     REQUIRE(other.Open(OTHER_IDENTITY, SERVER_IDENTITY));
-    peers.Issuer.Certify(other);
+    REQUIRE(peers.Issuer.Certify(other));
     REQUIRE(peers.Server.StartServer(peers.Settings, Now(), FIRST_EPOCH, peers.ServerCallbacks));
     REQUIRE(other.Connect(peers.Address));
     REQUIRE(peers.WaitUntil([&] {
@@ -400,7 +291,7 @@ TEST_CASE("Real UDP recovers reliable loss and drains backpressure, then reconne
     REQUIRE(peers.WaitUntil([&peers] { return peers.Server.GetState() == SessionState::Closed; }));
     CHECK(peers.Server.GetEnd() == SessionEnd::TransportClosed);
     peers.IssueTicket(2);
-    constexpr uint64 RECONNECTED_EPOCH = FIRST_EPOCH + 1;
+    constexpr ludus::foundation::uint64 RECONNECTED_EPOCH = FIRST_EPOCH + 1;
     peers.Start(RECONNECTED_EPOCH, 2);
     peers.CompleteAdmission();
     CHECK(peers.Client.GetGeneration() == 2);

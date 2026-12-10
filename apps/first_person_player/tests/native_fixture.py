@@ -87,7 +87,7 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
             enabled=True, flicker=pattern)))
     if switches:
         sky["enabled"] = False
-        header["version"] = 9
+        header["version"] = 10
         header["entities"].extend([
             dict(id="entrance-switch", name="Switch", onInteract={
                 "switch": "20", "action": "Toggle Light", "light": "4",

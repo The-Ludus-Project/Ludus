@@ -41,14 +41,21 @@ target_include_directories(ludus_network_native_transport PUBLIC .)
 target_link_libraries(ludus_network_native_transport PUBLIC Ludus::NetworkSession PRIVATE GameNetworkingSockets_s)
 ludus_apply_project_defaults(ludus_network_native_transport)
 
+if(LUDUS_BUILD_TESTS OR LUDUS_BUILD_NETWORK_QUALIFICATION)
+    add_library(ludus_network_test_issuer STATIC tests/test_issuer.cpp)
+    add_dependencies(ludus_network_test_issuer GameNetworkingSockets_s)
+    target_include_directories(ludus_network_test_issuer PUBLIC tests)
+    target_include_directories(ludus_network_test_issuer SYSTEM PRIVATE
+        "${ludus_game_networking_sockets_BINARY_DIR}/src")
+    target_link_libraries(ludus_network_test_issuer PUBLIC ludus_network_native_transport GameNetworkingSockets_s)
+    ludus_apply_project_defaults(ludus_network_test_issuer)
+endif()
+
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_network_native_acceptance tests/native_transport_tests.cpp)
-    add_dependencies(ludus_network_native_acceptance GameNetworkingSockets_s)
-    target_include_directories(ludus_network_native_acceptance SYSTEM PRIVATE
-        "${ludus_game_networking_sockets_BINARY_DIR}/src")
     target_link_libraries(ludus_network_native_acceptance PRIVATE
-        ludus_network_native_transport GameNetworkingSockets_s Ludus::FoundationThreading Catch2::Catch2WithMain)
+        ludus_network_test_issuer Ludus::FoundationThreading Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_network_native_acceptance)
     ludus_enable_test_exceptions(ludus_network_native_acceptance)
     add_test(NAME ludus_network_native_acceptance COMMAND ludus_network_native_acceptance)

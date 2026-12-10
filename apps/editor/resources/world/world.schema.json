@@ -203,6 +203,7 @@
           "type": "enum",
           "choices": ["Toggle Light"],
           "default": "Toggle Light",
+          "unit": "",
           "help": "Turns the target on when it is off and off when it is on."
         },
         {
@@ -210,6 +211,7 @@
           "label": "Target light",
           "type": "entity",
           "default": "",
+          "unit": "",
           "help": "Choose the authored Light this switch controls."
         },
         {
@@ -338,6 +340,7 @@
           "label": "Start off in Play",
           "type": "boolean",
           "default": false,
+          "unit": "",
           "help": "Start this switch-controlled light dark. Intensity sets its brightness when the switch turns it on."
         },
         {

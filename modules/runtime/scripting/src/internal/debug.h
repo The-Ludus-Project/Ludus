@@ -50,6 +50,7 @@ struct DebugSnapshot
     int32 Depth = 0;
     uint64 Stop = 0;
     bool Truncated = false;
+    bool IsBreakpoint = false;
 };
 // Trusted immutable catalog entries. The cooker bounds and authenticates the
 // acquisition separately; hashes alone never admit arbitrary bytecode.

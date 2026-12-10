@@ -379,7 +379,7 @@ class PlaySupervisor:
                     return
                 if command.get("command") not in (
                     "Hello", "Status", "Pause", "Resume", "Step", "SetFastForward",
-                    "ReadProperties", "ApplyEdits", "ReloadAsset", "ScriptDebug",
+                    "ReadProperties", "ApplyEdits", "ReloadAsset", "ScriptDebug", "AuthorizeDebugger",
                 ):
                     raise ProtocolError("unsupported host command")
                 self.send_host({**command, "protocol":1, "session":self.session,

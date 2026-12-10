@@ -109,7 +109,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Static terrain rendering](modules/graphics/terrain.md)
 - [Tiled terrain and generation kernels](modules/content/terrain.md)
 - [Unicode: pinned ICU4C host service](modules/foundation/unicode.md)
-- [World restore (two-pass)](modules/content/world-restore.md)
+- [World restore and graph persistence](modules/content/world-restore.md)
 
 ## Examples and probes
 

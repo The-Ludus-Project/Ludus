@@ -1,5 +1,8 @@
 #pragma once
 
+#include "playable_lighting.h"
+#include <ludus/content/scene_format/cooked_world_lighting.h>
+
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -17,8 +20,9 @@
 namespace ludus::first_person
 {
 /// Encoded admission bound including the manifest terminator and the scene payload.
-inline constexpr foundation::usize MAX_PLAYABLE_SNAPSHOT_BYTES =
-    content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES + 1 + content::scene_format::MAX_ASSEMBLED_BUNDLE_BYTES;
+inline constexpr foundation::usize MAX_PLAYABLE_SNAPSHOT_BYTES = content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES +
+                                                                 1 + content::scene_format::MAX_ASSEMBLED_BUNDLE_BYTES +
+                                                                 content::scene_format::MAX_COOKED_WORLD_LIGHTING_BYTES;
 
 /// Spawn identity borrows the snapshot's manifest. Position is the eye in metres.
 struct PlayerSpawn final
@@ -97,6 +101,8 @@ struct PlayableSnapshot final
     gameplay::weather::Climate Climate;
     /// Optional cooked sequence bindings. Older readers discard the optional entity member.
     foundation::Array<PlayerSequenceBinding> Sequences;
+    /// Lighting hash-matched to this snapshot. Empty when unavailable or rejected.
+    PlayableLighting Lighting;
 };
 
 /// Longest renderer name the diagnostic reports, enough to name any manifest renderer the player

@@ -126,6 +126,13 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
         LUDUS_LOG_ERROR(LOG_WORLD, "Cannot read the cooked World {}. Prepare the World again.", path);
         return false;
     }
+    if (Snapshot.Manifest.Root().Get("sceneBytes").Valid() == true && Snapshot.Lighting.Charts.IsEmpty() == true)
+    {
+        LUDUS_LOG_WARN(LOG_WORLD,
+                       "Using realtime lighting for {}. Check that the cooked bake matches this World and its "
+                       "static participants, then prepare and package it again.",
+                       path);
+    }
     if (Snapshot.Behaviors.IsEmpty() == false && shouldRunProjectBehavior == false)
     {
         LUDUS_LOG_ERROR(LOG_WORLD,

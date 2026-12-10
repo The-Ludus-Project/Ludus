@@ -21,7 +21,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -29,7 +28,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -211,11 +209,34 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     {
         control(steps, pair);
     }
-    Debug_ = new QPlainTextEdit(this);
-    Debug_->setObjectName(QStringLiteral("scriptDebug"));
-    Debug_->setReadOnly(true);
-    Debug_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    layout->addWidget(Debug_);
+    mRunToCursor = new QPushButton(QStringLiteral("Run to Cursor"), this);
+    steps->addWidget(mRunToCursor);
+    connect(mRunToCursor, &QPushButton::clicked, this, &ScriptWorkspace::runToCursor);
+    Break_->setToolTip(QStringLiteral(
+        "Luau supports line and node breakpoints. Conditions, hit counts and logpoints are unavailable."));
+    mDebugInspection = new DebugInspection(this);
+    mDebugInspection->setObjectName(QStringLiteral("scriptDebug"));
+    connect(mDebugInspection, &DebugInspection::FrameChanged, this, [this](foundation::int32 index) {
+        if (index >= 0 && index < mFrames.size() && mFrames.at(index).Path != Path_ && Dirty_ == false &&
+            mFrameAssets.at(index).isEmpty() == false)
+        {
+            static_cast<void>(OpenAsset(mFrameAssets.at(index)));
+        }
+        showDebugFrame(true);
+    });
+    connect(mDebugInspection, &DebugInspection::ValuesChanged, this, [this]() {
+        const foundation::int32 index = mDebugInspection->GetFrameIndex();
+        const foundation::int32 line =
+            index >= 0 && index < mFrames.size() && mFrames.at(index).Path == Path_ && MapsMatch() == true
+                ? mFrames.at(index).Line
+                : 0;
+        Text_->SetDebugLocation(Graph_ == false ? line : 0, mDebugInspection->GetInlineValues());
+    });
+    connect(Text_, &CodeEditor::ToggleBreakpointRequested, this, [this]() {
+        toggleSourceBreakpoint(Text_->textCursor().blockNumber() + 1);
+    });
+    connect(Text_, &CodeEditor::BreakpointLineRequested, this, &ScriptWorkspace::toggleSourceBreakpoint);
+    layout->addWidget(mDebugInspection);
     Status_ = new QLabel(QStringLiteral("Open a project with ludus.scripts.json."), this);
     Status_->setWordWrap(true);
     layout->addWidget(Status_);
@@ -288,17 +309,18 @@ void ScriptWorkspace::SetProject(const QString& root, const QString& source, con
         {
             Preset_ = preset;
             Assistance_->InvalidateContract();
-            HighlightStop_.clear();
             Refresh();
         }
         return;
     }
+    mBreakpoints.clear();
+    mTemporaryBreakpointPath.clear();
+    mPendingBreakpointPath.clear();
     Root_ = root;
     Source_ = source;
     Preset_ = preset;
     Path_.clear();
     Selected_ = -1;
-    HighlightStop_.clear();
     Disk_.clear();
     Baseline_.clear();
     Dirty_ = false;
@@ -368,8 +390,18 @@ void ScriptWorkspace::OpenSelected()
         Assets_->setCurrentIndex(Selected_);
         return;
     }
+    if (mBreakpoints.contains(Path_) == true)
+    {
+        for (ScriptBreakpoint& point : mBreakpoints[Path_])
+        {
+            if (point.Anchor.isNull() == false)
+            {
+                point.Line = point.Anchor.blockNumber() + 1;
+                point.Anchor = {};
+            }
+        }
+    }
     Selected_ = Assets_->currentIndex();
-    HighlightStop_.clear();
     Program_ = Assets_->currentData().toJsonObject();
     Graph_ = Program_.contains(QStringLiteral("graph"));
     const auto package = Within(Root_, Sidecar_.value(QStringLiteral("package")).toString());
@@ -413,6 +445,13 @@ void ScriptWorkspace::OpenSelected()
     else
     {
         Text_->setPlainText(QString::fromUtf8(Disk_));
+    }
+    if (Graph_ == false && mBreakpoints.contains(Path_) == true)
+    {
+        for (ScriptBreakpoint& point : mBreakpoints[Path_])
+        {
+            point.Anchor = QTextCursor(Text_->document()->findBlockByNumber(point.Line - 1));
+        }
     }
     Text_->GetNavigation().EndSource();
     Text_->SetHistoryAvailability(SourceDocument_.CanUndo(), SourceDocument_.CanRedo());
@@ -642,8 +681,8 @@ void ScriptWorkspace::applyScriptAvailability()
     }
     Amount_->setEnabled(hasScript);
     Amount_->setToolTip(tooltip);
-    Debug_->setEnabled(hasScript);
-    Debug_->setToolTip(tooltip);
+    mDebugInspection->setEnabled(hasScript);
+    mDebugInspection->setToolTip(tooltip);
     LanguageTools_->setToolTip(tooltip);
     LanguageTools_->setEnabled(hasScript == true && Graph_ == false && CodeFormatter::IsAvailable() == true);
 }
@@ -829,7 +868,6 @@ bool ScriptWorkspace::ConfirmDiscard()
         Rendering_ = false;
         Undo_.clear();
         Redo_.clear();
-        HighlightStop_.clear();
         Dirty_ = false;
         RenderGraph();
         Refresh();
@@ -862,6 +900,29 @@ void ScriptWorkspace::Send(const QString& action)
 }
 void ScriptWorkspace::Breakpoint(bool enabled)
 {
+    if (Graph_ == false)
+    {
+        const foundation::int32 line = Text_->textCursor().blockNumber() + 1;
+        const QList<ScriptBreakpoint> points = mBreakpoints.value(Path_);
+        for (const ScriptBreakpoint& point : points)
+        {
+            const foundation::int32 anchoredLine =
+                point.Anchor.isNull() == false ? point.Anchor.blockNumber() + 1 : point.Line;
+            if ((anchoredLine == line || point.ResolvedLine == line) && point.ShouldRemove == false)
+            {
+                if (enabled == false)
+                {
+                    toggleSourceBreakpoint(line);
+                }
+                return;
+            }
+        }
+        if (enabled == true)
+        {
+            toggleSourceBreakpoint(line);
+        }
+        return;
+    }
     const auto& status = Controller_->PlayState().ScriptStatus;
     if (MapsMatch() == false || status.value(QStringLiteral("package")) != Evidence_.value(QStringLiteral("key")))
     {
@@ -876,7 +937,7 @@ void ScriptWorkspace::Breakpoint(bool enabled)
         }
         foundation::int32 line =
             Text_->textCursor().blockNumber() + 1 + program.value(QStringLiteral("first_line")).toInt() - 2;
-        if (Graph_)
+        if (Graph_ == true)
         {
             const foundation::int32 row = Nodes_->currentRow();
             if (row < 0 || Nodes_->item(row, 0) == nullptr)
@@ -941,72 +1002,6 @@ bool ScriptWorkspace::MapsMatch() const
     }
     return false;
 }
-void ScriptWorkspace::Highlight()
-{
-    const auto& status = Controller_->PlayState().ScriptStatus;
-    const auto stop = status.value(QStringLiteral("stop")).toString();
-    if (status.value(QStringLiteral("partial")).toBool() == false || MapsMatch() == false ||
-        status.value(QStringLiteral("package")) != Evidence_.value(QStringLiteral("key")))
-    {
-        Text_->setExtraSelections({});
-        HighlightStop_.clear();
-        return;
-    }
-    if (stop == HighlightStop_)
-    {
-        return;
-    }
-    const auto frames = status.value(QStringLiteral("frames")).toArray();
-    if (frames.isEmpty())
-    {
-        return;
-    }
-    const auto frame = frames.first().toObject();
-    const auto source = frame.value(QStringLiteral("source")).toString();
-    if (source.endsWith(QStringLiteral("asset/") + Program_.value(QStringLiteral("asset")).toString()) == false)
-    {
-        return;
-    }
-    HighlightStop_ = stop;
-    if (Graph_)
-    {
-        for (foundation::int32 row = 0; row < Nodes_->rowCount(); ++row)
-        {
-            if (Nodes_->item(row, 0)->text() == frame.value(QStringLiteral("node")).toString())
-            {
-                Nodes_->selectRow(row);
-                Nodes_->scrollToItem(Nodes_->item(row, 0));
-                return;
-            }
-        }
-        return;
-    }
-    for (const auto& entry : Evidence_.value(QStringLiteral("programs")).toArray())
-    {
-        const auto program = entry.toObject();
-        if (program.value(QStringLiteral("asset")) != Program_.value(QStringLiteral("asset")))
-        {
-            continue;
-        }
-        const foundation::int32 line =
-            frame.value(QStringLiteral("line")).toInt() - program.value(QStringLiteral("first_line")).toInt() + 2;
-        if (line <= 0)
-        {
-            return;
-        }
-        auto cursor = Text_->textCursor();
-        cursor.movePosition(QTextCursor::Start);
-        cursor.movePosition(QTextCursor::Down, QTextCursor::MoveAnchor, line - 1);
-        Text_->RevealTextCursor(cursor);
-        Text_->ensureCursorVisible();
-        QTextEdit::ExtraSelection selection;
-        selection.cursor = foundation::Move(cursor);
-        selection.format.setBackground(QColor(Qt::yellow));
-        selection.format.setProperty(QTextFormat::FullWidthSelection, true);
-        Text_->setExtraSelections({selection});
-        return;
-    }
-}
 void ScriptWorkspace::Refresh()
 {
     const QString selected = Controller_->State().EnginePin.Installation;
@@ -1037,8 +1032,6 @@ void ScriptWorkspace::Refresh()
     }
     applyScriptAvailability();
     const auto& play = Controller_->PlayState();
-    Debug_->setPlainText(play.ScriptMessage + QLatin1Char('\n') +
-                         QString::fromUtf8(QJsonDocument(play.ScriptStatus).toJson(QJsonDocument::Indented)));
     Cook_->setEnabled(Path_.isEmpty() == false && Sidecar_.isEmpty() == false && Dirty_ == false &&
                       Controller_->State().Busy() == false);
     Reload_->setEnabled(Path_.isEmpty() == false && Dirty_ == false &&
@@ -1057,7 +1050,9 @@ void ScriptWorkspace::Refresh()
     Break_->setEnabled(isReady && MapsMatch() && play.ScriptStatus.isEmpty() == false &&
                        play.ScriptStatus.value(QStringLiteral("package")) == Evidence_.value(QStringLiteral("key")));
     ClearBreak_->setEnabled(Break_->isEnabled());
-    Highlight();
+    mRunToCursor->setEnabled(Break_->isEnabled() == true && Graph_ == false && play.ScriptPaused == true &&
+                             mTemporaryBreakpointPath.isEmpty() == true);
+    refreshDebugInspection();
 #if defined(Q_OS_WASM)
     Cook_->setEnabled(false);
     Reload_->setEnabled(false);
