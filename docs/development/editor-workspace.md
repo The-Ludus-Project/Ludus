@@ -1400,6 +1400,48 @@ contract and
 [Editor, hosted game and SDK workflow](../architecture/graphics-debugging.md#editor-hosted-game-and-sdk-workflow)
 for what remains.
 
+### Diagnose a missing mesh in a Vulkan capture
+
+Open the **Editor scene viewport** capture for a mesh missing while editing,
+or the game's own capture for a mesh missing during Play. If only the game
+exhibits the problem, check a capture from its standalone executable when
+hosted capture is unavailable. Capture a frame where the mesh is visible too,
+if you can restore it by moving the camera or undoing one edit.
+
+1. In RenderDoc's **Event Browser**, expand the pass that should draw the mesh
+   and find the draw or instance by its bound geometry. Compare the same pass
+   in the working frame to see which event to look for. If the expected
+   submission is missing, check the selected World and the viewport's scene
+   status. Pending or failed scene preparation can leave the previous scene
+   on screen.
+2. Select the draw and open **Pipeline State**. Check the bound vertex and
+   index buffers, attribute layout, and object and camera transform data.
+   In **Mesh Viewer**, compare the vertex input with the vertex shader output.
+   If the input matches the mesh but the transformed positions fall outside
+   the camera frustum, check which object and camera transforms the draw used.
+   Verify them against the captured values, since the Mesh Viewer estimates
+   the projection for its 3D display.
+3. If the mesh reaches the view, inspect face winding and culling, viewport and
+   scissor, and depth and stencil tests. A camera inside a closed,
+   outward-facing mesh can see only back faces, which the pipeline may cull.
+   If geometry contributes to an intermediate attachment, follow it through
+   later passes in the **Texture Viewer**. Use **Pixel History** on the
+   relevant attachment where supported to see which events affected a pixel.
+
+In Sascha Willems's example, the cube's vertex input stays the same between
+captures. Moving the camera outside the cube changes the vertex shader output
+and makes the cube visible again. A clean Vulkan validation log is compatible
+with both results. [Tutorial diagnosis at 4:20](https://www.youtube.com/watch?v=xq6bMeqG07Q&t=260s)
+· [Camera comparison at 5:42](https://www.youtube.com/watch?v=xq6bMeqG07Q&t=342s)
+· [RenderDoc Mesh Viewer](https://github.com/baldurk/renderdoc/blob/v1.x/docs/window/mesh_viewer.rst)
+· [RenderDoc Pixel History](https://github.com/baldurk/renderdoc/blob/v1.x/docs/how/how_inspect_pixel.rst#pixel-history)
+
+For an SDK build, inspect the installed-SDK app's own frame using the same
+steps. Keep the capture and its manifest together so the recording can be
+matched to the original backend, target and frame. The
+[detached capture workflow](../architecture/graphics-debugging.md#export-and-verify-a-detached-capture)
+shows how to preserve and reopen the evidence away from the producer build tree.
+
 ## Closing and shortcuts
 
 **File → Close Project** returns to Welcome without quitting. Save/Discard/Cancel
