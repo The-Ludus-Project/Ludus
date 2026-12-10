@@ -154,6 +154,22 @@ QJsonArray MakeWorldCelestialProperties()
             .Minimum = -MAX_CELESTIAL_LONGITUDE_DEGREES,
             .Maximum = MAX_CELESTIAL_LONGITUDE_DEGREES,
         }),
+        QJsonObject{{QStringLiteral("id"), WORLD_DAY_NIGHT_CYCLE},
+                    {QStringLiteral("label"), QStringLiteral("Day–night cycle")},
+                    {QStringLiteral("type"), QStringLiteral("boolean")},
+                    {QStringLiteral("default"), false},
+                    {QStringLiteral("help"),
+                     QStringLiteral("Advance the shared Earth time during Play, starting at Earth Time.")}},
+        MakeCelestialNumberProperty(
+        {
+            .Id = WORLD_DAY_LENGTH,
+            .Label = QStringLiteral("Day length"),
+            .Unit = QStringLiteral("s"),
+            .Help = QStringLiteral("Gameplay seconds per Earth day when the cycle is enabled."),
+            .Minimum = content::scene_format::MIN_PLAYABLE_DAY_SECONDS,
+            .Maximum = content::scene_format::MAX_PLAYABLE_DAY_SECONDS,
+            .Default = content::scene_format::DEFAULT_PLAYABLE_DAY_SECONDS,
+        }),
         MakeCelestialNumberProperty(
         {
             .Id = ORBIT_TIME,
@@ -238,7 +254,8 @@ WorldCelestialFieldGroup GetWorldCelestialFieldGroup(QStringView property)
         return WorldCelestialFieldGroup::Observer;
     }
     if (property == WORLD_CELESTIAL_TIME || property == WORLD_CELESTIAL_TIME_ZONE ||
-        property == WORLD_CELESTIAL_MANUAL_PHOTOMETRY)
+        property == WORLD_CELESTIAL_MANUAL_PHOTOMETRY || property == WORLD_DAY_NIGHT_CYCLE ||
+        property == WORLD_DAY_LENGTH)
     {
         return WorldCelestialFieldGroup::Earth;
     }
@@ -267,8 +284,11 @@ bool AreWorldEarthObserversEqual(const QJsonObject& first, const QJsonObject& se
 {
     for (const QLatin1StringView property : WORLD_EARTH_OBSERVER_PROPERTIES)
     {
-        const QJsonValue omitted =
-            property == WORLD_CELESTIAL_TIME_ZONE ? QJsonValue(WORLD_EARTH_UTC_TIME_ZONE) : QJsonValue(0);
+        const QJsonValue omitted = property == WORLD_CELESTIAL_TIME_ZONE ? QJsonValue(WORLD_EARTH_UTC_TIME_ZONE)
+                                   : property == WORLD_DAY_NIGHT_CYCLE   ? QJsonValue(false)
+                                   : property == WORLD_DAY_LENGTH
+                                       ? QJsonValue(content::scene_format::DEFAULT_PLAYABLE_DAY_SECONDS)
+                                       : QJsonValue(0);
         const QJsonValue firstValue = first.value(property);
         const QJsonValue secondValue = second.value(property);
         if ((firstValue.isUndefined() == true ? omitted : firstValue) !=
@@ -433,6 +453,24 @@ bool IsWorldEarthObserverValid(const QJsonValue& value)
         if (property == WORLD_CELESTIAL_TIME_ZONE)
         {
             if (member.isString() == false || IsEarthTimeZoneIdValid(member.toString()) == false)
+            {
+                return false;
+            }
+            continue;
+        }
+        if (property == WORLD_DAY_NIGHT_CYCLE)
+        {
+            if (member.isBool() == false)
+            {
+                return false;
+            }
+            continue;
+        }
+        if (property == WORLD_DAY_LENGTH)
+        {
+            const float64 seconds = member.toDouble();
+            if (seconds < content::scene_format::MIN_PLAYABLE_DAY_SECONDS ||
+                seconds > content::scene_format::MAX_PLAYABLE_DAY_SECONDS)
             {
                 return false;
             }

@@ -160,6 +160,18 @@ bool PlayerScene::Build(const PlayableSnapshot& snapshot) noexcept
             return false;
         }
     }
+    for (const PlayerEarthLight& earth : snapshot.Earth.Lights)
+    {
+        usize index = 0;
+        while (index < Lights.GetSize() && Lights[index].SourceId != earth.SourceId)
+        {
+            ++index;
+        }
+        if (index == Lights.GetSize() || EarthLights.TryAdd({index, true}) == false)
+        {
+            return false;
+        }
+    }
     for (const PlayerLightFlicker& entry : snapshot.LightFlickers)
     {
         usize index = 0;
@@ -198,6 +210,18 @@ bool PlayerScene::Build(const PlayableSnapshot& snapshot) noexcept
     Inputs.EnvironmentPixels = scene.Environment.Pixels.AsView();
     return true;
 }
+PlayerScene::EarthLightState* PlayerScene::FindEarthLightOrNull(usize lightIndex) noexcept
+{
+    for (EarthLightState& state : EarthLights)
+    {
+        if (state.LightIndex == lightIndex)
+        {
+            return &state;
+        }
+    }
+    return nullptr;
+}
+
 bool PlayerScene::SampleLightFlicker(float64 simulationSeconds) noexcept
 {
     bool hasChanged = false;

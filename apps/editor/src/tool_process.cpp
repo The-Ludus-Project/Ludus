@@ -225,6 +225,10 @@ void ToolProcess::SendRequest()
     {
         request.insert(QStringLiteral("world"), Launch_.WorldPath);
         request.insert(QStringLiteral("spawn"), Launch_.SpawnEntity);
+        if (Launch_.SkyControlDirectory.isEmpty() == false)
+        {
+            request.insert(QStringLiteral("sky_control"), Launch_.SkyControlDirectory);
+        }
         if (Launch_.CaptureNextFrameDirectory.isEmpty() == false && Launch_.HostedWindowAddress.isEmpty() == true)
         {
             request.insert(QStringLiteral("capture_next_frame"), Launch_.CaptureNextFrameDirectory);

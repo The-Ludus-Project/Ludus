@@ -153,6 +153,7 @@ struct ToolLaunch
     /// PlayWorld in its own window only: an existing directory the player captures its next playable
     /// frame into before it exits (the standalone capture fallback). Empty plays normally.
     QString CaptureNextFrameDirectory;
+    QString SkyControlDirectory;
     uint64 Job = 0; // 16-hex-encoded on the wire
 };
 

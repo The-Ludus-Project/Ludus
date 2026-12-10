@@ -23,6 +23,10 @@ public:
                             foundation::Array<graphics::renderer::RenderGraphItem>& inoutItems) noexcept;
     /// Advance bounded fixed ticks for this presentation clock sample. Returns false on simulation failure.
     [[nodiscard]] bool Advance(foundation::time::Timestamp now, bool isVisible) noexcept;
+    /// Shift the fluid tick driver with the session's pause and resume.
+    void SetPaused(bool isPaused) noexcept;
+    /// Run one fluid tick while paused.
+    [[nodiscard]] bool Step() noexcept;
     /// Geometry generation consumed by the render graph. Changes after a visible fluid advance.
     [[nodiscard]] foundation::uint64 GetRevision() const noexcept;
 

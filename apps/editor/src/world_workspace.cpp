@@ -576,7 +576,15 @@ void ConfigureCelestialLightFields(QWidget& inoutGroup,
     {
         return;
     }
-    timeOrNull->setToolTip(QStringLiteral("The World stores one Earth date, time and location for all Earth lights."));
+    timeOrNull->setToolTip(QStringLiteral("The starting date and time for the World’s day–night cycle. "
+                                          "All Earth lights share this instant."));
+    QCheckBox* cycleOrNull = qobject_cast<QCheckBox*>(fields.value(FieldKey(component, WORLD_DAY_NIGHT_CYCLE)));
+    QWidget* lengthOrNull = fields.value(FieldKey(component, WORLD_DAY_LENGTH));
+    if (cycleOrNull != nullptr && lengthOrNull != nullptr)
+    {
+        lengthOrNull->setEnabled(cycleOrNull->isChecked());
+        QObject::connect(cycleOrNull, &QCheckBox::toggled, lengthOrNull, &QWidget::setEnabled);
+    }
     QLabel* shared = new QLabel(MakeSharedEarthObserverText(otherEarthLights), &inoutGroup);
     shared->setObjectName(QStringLiteral("worldEarthSharedObserver"));
     shared->setWordWrap(true);

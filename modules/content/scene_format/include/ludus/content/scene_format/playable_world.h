@@ -28,6 +28,18 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION = 6
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLUID_SURFACE_VERSION = 7;
 /// Adds a per-surface opt-in to the texture-free Raster Play water material.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION = 8;
+/// Adds the Earth observer and dynamic light bindings required for an authored day–night cycle.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_DAY_NIGHT_VERSION = 9;
+/// Shared World Earth setting that opts in to a running cycle in Play.
+inline constexpr char PLAYABLE_DAY_NIGHT_ENABLED[] = "dayNightCycle";
+/// Shared World Earth setting for seconds of simulation time per celestial day.
+inline constexpr char PLAYABLE_DAY_LENGTH[] = "dayLengthSeconds";
+/// Shortest authored day, in simulation seconds.
+inline constexpr foundation::float64 MIN_PLAYABLE_DAY_SECONDS = 1;
+/// Longest authored day, in simulation seconds.
+inline constexpr foundation::float64 MAX_PLAYABLE_DAY_SECONDS = 86400;
+/// Initial authored day length used when turning the cycle on.
+inline constexpr foundation::float64 DEFAULT_PLAYABLE_DAY_SECONDS = 60;
 /// Shared authored and prepared field for the optional procedural water material.
 inline constexpr char PLAYABLE_FLUID_PROCEDURAL_WATER[] = "proceduralWater";
 /// Built-in World component that drives a flat rectangular renderable during Raster Play.

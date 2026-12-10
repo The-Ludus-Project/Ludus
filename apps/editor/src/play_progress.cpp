@@ -3,6 +3,7 @@
 
 #include "internal/play_progress.h"
 #include "design_tokens.h"
+#include "internal/play_sky_controls.h"
 
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -121,7 +122,7 @@ QString DescribePlayProgress(PlayProgressStage stage, const QString& world, cons
 PlayProgressNotice::PlayProgressNotice(QWidget* parent)
     : QToolBar(QStringLiteral("Play progress"), parent), mText(new NoticeTextLabel(this)),
       mNote(new NoticeTextLabel(this)), mBusy(new QProgressBar(this)),
-      mStop(new QPushButton(QStringLiteral("Cancel"), this))
+      mStop(new QPushButton(QStringLiteral("Cancel"), this)), mSkyControls(new PlaySkyControls(this))
 {
     setObjectName(QStringLiteral("playProgress"));
     setMovable(false);
@@ -153,7 +154,13 @@ PlayProgressNotice::PlayProgressNotice(QWidget* parent)
     mStop->setParent(row);
     mStop->setObjectName(QStringLiteral("playProgressStop"));
     layout->addWidget(mStop);
-    addWidget(row);
+    QWidget* content = new QWidget(this);
+    content->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    QVBoxLayout* contentLayout = new QVBoxLayout(content);
+    contentLayout->setContentsMargins(0, 0, 0, 0);
+    contentLayout->addWidget(row);
+    contentLayout->addWidget(mSkyControls);
+    addWidget(content);
     connect(mStop, &QPushButton::clicked, this, &PlayProgressNotice::StopRequested);
     hide();
 }
@@ -167,10 +174,12 @@ void PlayProgressNotice::ShowStage(PlayProgressStage stage,
     if (stage == PlayProgressStage::Hidden)
     {
         mText->clear();
+        mSkyControls->End();
         hide();
         return;
     }
     const bool isControllable = stage == PlayProgressStage::Controllable;
+    mSkyControls->SetControllable(isControllable);
     mText->setText(DescribePlayProgress(stage, world, spawn, isInViewport));
     mBusy->setVisible(isControllable == false);
     mStop->setText(isControllable == true ? QStringLiteral("Stop") : QStringLiteral("Cancel"));
@@ -179,6 +188,11 @@ void PlayProgressNotice::ShowStage(PlayProgressStage stage,
                           : QStringLiteral("Stop starting the game and return to the editor view (Shift+F6). Cancel "
                                            "writes nothing; a World save that has already begun still finishes."));
     show();
+}
+
+QString PlayProgressNotice::BeginSkyControls()
+{
+    return mSkyControls->Begin();
 }
 
 void PlayProgressNotice::SetNote(const QString& note)

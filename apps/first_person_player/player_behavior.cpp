@@ -61,6 +61,7 @@ struct PlayerBehavior::State final
     behavior::Record CandidateState;
     Binding* PendingOrNull = nullptr;
     float32 PreviousIntensity = 0;
+    bool WasEarthLightEnabled = false;
 };
 #else
 struct PlayerBehavior::State final
@@ -206,7 +207,16 @@ bool PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
     mState->CandidateState = outcome.State;
     mState->PendingOrNull = nearestOrNull;
     mState->PreviousIntensity = target.Intensity;
-    target.Intensity = target.Intensity > 0 ? 0 : nearestOrNull->AuthoredIntensity;
+    if (PlayerScene::EarthLightState* earthOrNull = inoutScene.FindEarthLightOrNull(nearestOrNull->LightIndex);
+        earthOrNull != nullptr)
+    {
+        mState->WasEarthLightEnabled = earthOrNull->IsEnabled;
+        earthOrNull->IsEnabled = earthOrNull->IsEnabled == false;
+    }
+    else
+    {
+        target.Intensity = target.Intensity > 0 ? 0 : nearestOrNull->AuthoredIntensity;
+    }
     return true;
 #else
     return false;
@@ -234,6 +244,11 @@ void PlayerBehavior::Finish([[maybe_unused]] bool hasAcceptedScene, [[maybe_unus
     else
     {
         light.Intensity = mState->PreviousIntensity;
+        if (PlayerScene::EarthLightState* earthOrNull = inoutScene.FindEarthLightOrNull(binding.LightIndex);
+            earthOrNull != nullptr)
+        {
+            earthOrNull->IsEnabled = mState->WasEarthLightEnabled;
+        }
         LUDUS_LOG_WARN(LOG_BEHAVIOR,
                        "{} / Interact Behavior asset {}: Raster rejected the light change. Check the target Light.",
                        binding.Source->Entity,
