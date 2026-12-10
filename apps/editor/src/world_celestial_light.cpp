@@ -159,7 +159,8 @@ QJsonArray MakeWorldCelestialProperties()
                     {QStringLiteral("type"), QStringLiteral("boolean")},
                     {QStringLiteral("default"), false},
                     {QStringLiteral("help"),
-                     QStringLiteral("Advance the shared Earth time during Play, starting at Earth Time.")}},
+                     QStringLiteral("Advance the shared Earth time during Play, starting at Earth Time.")},
+                    {QStringLiteral("unit"), QString()}},
         MakeCelestialNumberProperty(
         {
             .Id = WORLD_DAY_LENGTH,
