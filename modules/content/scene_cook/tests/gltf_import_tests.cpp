@@ -608,6 +608,82 @@ TEST_CASE("glTF extension policy: required unsupported fails, optional is report
     CHECK(HasCode(versionLog, codes::UNSUPPORTED_FEATURE));
 }
 
+TEST_CASE("glTF Draco diagnostics explain the export repair and preserve the raw fallback", "[scene_cook][gltf]")
+{
+    constexpr std::string_view USED = R"(,"extensionsUsed":["KHR_draco_mesh_compression"])";
+    constexpr std::string_view REQUIRED =
+        R"(,"extensionsUsed":["KHR_draco_mesh_compression"],"extensionsRequired":["KHR_draco_mesh_compression"])";
+    constexpr std::string_view PRIMITIVE =
+        R"(,"extensions":{"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0}}})";
+    constexpr std::string_view REPAIR = "Re-export with Draco mesh compression disabled.";
+
+    // The payload is ordinary triangle data. The optional extension is ignored,
+    // so only its declaration and the presence of raw accessor data matter here.
+    const std::string optional = MakeTriangle(USED, {}, PRIMITIVE);
+    SceneIr scene;
+    DiagnosticLog log;
+    REQUIRE(ReadGltf(optional, scene, log) == Status::Ok);
+    CHECK(log.CountOccurrences(codes::EXTENSION_IGNORED) == 1);
+    CHECK(log.CountOccurrences(codes::PRIMITIVE_SKIPPED) == 0);
+    REQUIRE(scene.Meshes.GetSize() == 1);
+    REQUIRE(scene.Meshes[0].GetVertexCount() == 3);
+    CHECK(scene.Meshes[0].Positions[3] == 1);
+    CHECK(scene.Meshes[0].Positions[7] == 1);
+
+    std::string missingFallback = optional;
+    constexpr std::string_view RAW_VIEW = R"("accessors":[{"bufferView":0,)";
+    constexpr std::string_view NO_RAW_VIEW = R"("accessors":[{)";
+    const usize accessor = missingFallback.find(RAW_VIEW);
+    REQUIRE(accessor != std::string::npos);
+    missingFallback.replace(accessor, RAW_VIEW.size(), NO_RAW_VIEW);
+    SceneIr missingScene;
+    DiagnosticLog missingLog;
+    CHECK(ReadGltf(missingFallback, missingScene, missingLog) == Status::Invalid);
+    REQUIRE(missingLog.CountOccurrences(codes::PRIMITIVE_SKIPPED) == 1);
+    for (const Diagnostic& diagnostic : missingLog.GetEntries())
+    {
+        if (diagnostic.Code.GetView() == codes::PRIMITIVE_SKIPPED)
+        {
+            CHECK(diagnostic.Message.GetView().find(REPAIR) != std::string_view::npos);
+        }
+    }
+
+    ScratchDirectory scratch;
+    const std::string entry = scratch.GetPath("scene.gltf");
+    const usize declaration = missingFallback.find(USED);
+    REQUIRE(declaration != std::string::npos);
+    missingFallback.replace(declaration, USED.size(), REQUIRED);
+    WriteFile(entry, missingFallback);
+    for (const bool isDryRun : {true, false})
+    {
+        CAPTURE(isDryRun);
+        BestEffortOptions options;
+        options.IsDryRun = isDryRun;
+        BestEffortResult rejected;
+        CookError error;
+        CHECK(ImportGltfBestEffort(entry, options, rejected, error) == false);
+        CHECK(error.Message.View().find(REPAIR) != std::string_view::npos);
+        CHECK(rejected.Bundle.IsEmpty() == true);
+        REQUIRE(rejected.Report.IsEmpty() == false);
+        const std::string_view report(reinterpret_cast<const char*>(rejected.Report.GetData()),
+                                      rejected.Report.GetSize());
+        CHECK(report.find(codes::EXTENSION_REQUIRED) != std::string_view::npos);
+        CHECK(report.find(codes::EXTENSION_IGNORED) == std::string_view::npos);
+        CHECK(report.find(REPAIR) != std::string_view::npos);
+    }
+
+    EditorSceneRequest request;
+    request.Operation = EditorSceneOperation::PreviewImport;
+    request.Source = scratch.Path;
+    AssetOptions options;
+    options.SourceEntry = "scene.gltf";
+    EditorSceneResult preview;
+    AssetError previewError;
+    CHECK(OperateEditorScene(request, options, preview, previewError) == false);
+    CHECK(preview.Response.IsEmpty() == true);
+    CHECK(previewError.Message.View().find(REPAIR) != std::string_view::npos);
+}
+
 TEST_CASE("glTF unlit fallback explains the lighting change and re-export in World preview",
           "[scene_cook][gltf][unlit]")
 {
