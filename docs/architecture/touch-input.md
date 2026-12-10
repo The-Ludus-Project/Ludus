@@ -1,21 +1,17 @@
 # Touch input contract
 
-Status: Mobile M0 contract for
-[#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229), 2026-11-19.
-It is not implemented yet; M3 implements it in `Ludus::Input`, and the M1/M2
-host work must not contradict it. Input owns this contract. The
+The [M3 playable fixture](../development/mobile-support-plan.md#m3-make-the-same-game-playable)
+uses this contract through `Ludus::Input`. The
 [application lifecycle](mobile-application-lifecycle.md) owns the surfaces and
-state transitions that cancel contacts, and the [frame and tick
-updates](frame-update.md#input-across-frames-and-ticks) page owns how sampled
-input reaches gameplay ticks.
+state transitions that cancel contacts. The [frame and tick updates](frame-update.md#input-across-frames-and-ticks)
+page owns how sampled input reaches gameplay ticks.
 
 Touch follows the decisions already proved by the keyboard reducer
 ([research](keyboard-input-research.md#recommendation-and-limits),
 [frozen M0 API](keyboard-input-decision-log.md#m0-revalidate-checkout-and-freeze-the-small-api)):
 owned normalized records, one reducer shared by native, synthetic and replay
 sources, bounded storage, explicit step consumption and cancellation that never
-fabricates a release. Names below are proposals the M3 PR may refine; the
-semantics, units and capacities are frozen here.
+fabricates a release. The reducer and action layer are declared in `touch.h` and `touch_actions.h`.
 
 ## Records
 
@@ -30,8 +26,7 @@ struct TouchRecord final
     ContactKind Kind;
     uint64 NativeContactKey;      // adapter-private identity; never exposed to gameplay
     uint64 SurfaceGeneration;     // generation whose drawable the position refers to
-    float32 PositionPixelX;       // drawable pixels, top-left origin, +Y down
-    float32 PositionPixelY;
+    TouchPosition PositionPixel;  // drawable pixels, top-left origin, +Y down
     bool HasNativeTime;
     uint64 NativeTimeNanoseconds; // diagnostic only; never compared or sorted on
 };
@@ -56,7 +51,7 @@ struct TouchRecord final
 ## Contact identity
 
 ```cpp
-struct TouchId final { uint64 Value; };  // 0 = none; never reused within a process
+using TouchId = uint64;  // 0 = none; never reused within a process
 inline constexpr usize TOUCH_CONTACT_CAPACITY = 16;
 ```
 
@@ -90,11 +85,11 @@ inline constexpr usize TOUCH_CONTACT_CAPACITY = 16;
   `Scale`.
 - A record whose `SurfaceGeneration` differs from the current generation is
   `RejectedInvalid`: a touch from before a rotation or surface replacement never
-  lands at a wrong position. A generation change cancels every contact.
+  lands at a wrong position. A generation change cancels every contact. The mobile fixture uses a separate input geometry generation for changes in extent, scale, insets or surface identity.
 
 ## Queue, steps and overflow
 
-- The pending ring holds `TOUCH_PENDING_CAPACITY = 256` records, as for keyboard.
+- The pending queue holds `TOUCH_PENDING_CAPACITY = 256` records, as for keyboard.
   Consecutive `Moved` records of the same contact, with no other record of that
   contact between them, coalesce in place to the latest position, so a fast drag
   does not fill the ring. `Began`, `Ended` and `Cancelled` are never coalesced.
@@ -122,7 +117,7 @@ A contact ends with `Cancelled`, never `Ended`, when:
   system gesture or an incoming call;
 - the application leaves `Active` or the surface generation changes
   ([lifecycle](mobile-application-lifecycle.md#frame-scheduling-and-time));
-- the pending ring overflows, or Input resets for binding replacement or level
+- the pending queue overflows, or Input resets for binding replacement or level
   activation (`RequestReset`, as for keyboard).
 
 `Cancelled` does not fabricate a release: an action driven by a cancelled
@@ -141,10 +136,14 @@ single-threaded and lock-free, and no OS callback calls gameplay.
 
 ## Touch to actions
 
-M3 adds a small, data-defined touch layer that writes the existing
+The bounded touch action map writes the existing
 `ActionState` vocabulary: bounded rectangles in drawable pixels (virtual
 buttons) and one drag region that produces an axis. A contact captures the
-first region it begins in until it ends or cancels. General gesture
+first region it begins in until it ends or cancels. A captured button can
+remain held or confirm on a normal lift inside the same region. The
+release-confirming control has no active value while a touch is pending.
+The Android GameActivity adapter is also bounded by its pinned native event
+capacity, currently eight pointers in one event. General gesture
 recognition, rebinding user interfaces and controller support are out of scope
 for the first gate.
 

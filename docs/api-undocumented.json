@@ -706,8 +706,6 @@
   "enumvalue ludus::ui::Flow::Column",
   "enumvalue ludus::ui::Flow::Overlay",
   "enumvalue ludus::ui::Flow::Row",
-  "enumvalue ludus::ui::Role::Button",
-  "enumvalue ludus::ui::Role::Decoration",
   "enumvalue ludus::ui::Status::CapacityExceeded",
   "enumvalue ludus::ui::Status::DuplicateId",
   "enumvalue ludus::ui::Status::InvalidDescription",

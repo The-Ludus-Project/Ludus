@@ -538,7 +538,7 @@ SinkStatus FileSink::FlushDurable() noexcept
     {
         return SinkStatus::Failed;
     }
-#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS || LUDUS_TARGET_OS == LUDUS_OS_IOS
     return ::fsync(fd) == 0 ? SinkStatus::Ok : SinkStatus::Failed;
 #    else
     return ::fdatasync(fd) == 0 ? SinkStatus::Ok : SinkStatus::Failed;

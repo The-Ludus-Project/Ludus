@@ -145,8 +145,8 @@ TEST_CASE("UI resolution and event routing allocate nothing after initialization
 
 TEST_CASE("UI every initialization allocation failure permits retry", "[ui][alloc]")
 {
-    // State, four arrays per buffer and one hash array = ten allocations.
-    for (long failedAllocation = 0; failedAllocation < 10; ++failedAllocation)
+    // State, seven arrays per buffer and one hash array = sixteen allocations.
+    for (long failedAllocation = 0; failedAllocation < 16; ++failedAllocation)
     {
         Context ui;
         gFailAfter = failedAllocation;

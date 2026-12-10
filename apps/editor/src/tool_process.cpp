@@ -19,6 +19,10 @@ LUDUS_DEFINE_LOG_CATEGORY(LOG_EDITOR, "Editor");
 // Structured operation breadcrumbs (crash_diagnostics.h). Crash reports keep their operation, attempt and phase.
 LUDUS_DEFINE_LOG_CATEGORY(LOG_EDITOR_OPERATION, "Editor.Operation");
 
+// ToolProcess jobs and the report dialog use the same Editor thread. Retain
+// only the failure identity, even if the reporter retries before opening Help.
+thread_local ToolFailure lastToolFailure;
+
 // Record one phase of a tool job as a log breadcrumb. The job id is the attempt that tells overlapping runs of
 // one operation apart in a crash report.
 void RecordOperationBreadcrumb(ToolOperation operation, uint64 job, crash_diagnostics::OperationPhase phase)
@@ -26,6 +30,10 @@ void RecordOperationBreadcrumb(ToolOperation operation, uint64 job, crash_diagno
     crash_diagnostics::OperationRecordText text;
     if (crash_diagnostics::FormatOperationRecord(ToolOperationName(operation), job, phase, text) == true)
     {
+        if (phase == crash_diagnostics::OperationPhase::Failed)
+        {
+            lastToolFailure = {operation, job, true};
+        }
         LUDUS_LOG_TEXT(LOG_EDITOR_OPERATION, Info, text.GetView());
     }
 }
@@ -97,6 +105,11 @@ std::optional<uint64> DecodeHex16(const QString& text)
     return static_cast<uint64>(value);
 }
 } // namespace
+
+ToolFailure GetLastToolFailure() noexcept
+{
+    return lastToolFailure;
+}
 
 ToolProcess::ToolProcess(QObject* parent) : QObject(parent)
 {
@@ -225,6 +238,10 @@ void ToolProcess::SendRequest()
     {
         request.insert(QStringLiteral("world"), Launch_.WorldPath);
         request.insert(QStringLiteral("spawn"), Launch_.SpawnEntity);
+        if (Launch_.SkyControlDirectory.isEmpty() == false)
+        {
+            request.insert(QStringLiteral("sky_control"), Launch_.SkyControlDirectory);
+        }
         if (Launch_.CaptureNextFrameDirectory.isEmpty() == false && Launch_.HostedWindowAddress.isEmpty() == true)
         {
             request.insert(QStringLiteral("capture_next_frame"), Launch_.CaptureNextFrameDirectory);

@@ -17,6 +17,13 @@ constexpr uint32 FRAGMENT_CODE[] =
 #include "fixture.frag.inc"
     ;
 
+constexpr uint32 PLAY_VERTEX_CODE[] =
+#include "play.vert.inc"
+    ;
+constexpr uint32 PLAY_FRAGMENT_CODE[] =
+#include "play.frag.inc"
+    ;
+
 VkResult CreateShader(VkDevice device, const uint32* code, usize bytes, VkShaderModule& outModule) noexcept
 {
     const VkShaderModuleCreateInfo info
@@ -113,20 +120,23 @@ VkResult CreatePipeline(VkDevice device,
     };
     return vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &outPipeline);
 }
-} // namespace
 
-VkResult CreateTrianglePipeline(VkDevice device,
-                                VkRenderPass pass,
-                                VkPipelineLayout layout,
-                                VkExtent2D extent,
-                                VkPipeline& outPipeline) noexcept
+VkResult CreateFixturePipeline(VkDevice device,
+                               VkRenderPass pass,
+                               VkPipelineLayout layout,
+                               VkExtent2D extent,
+                               const uint32* vertexCode,
+                               usize vertexBytes,
+                               const uint32* fragmentCode,
+                               usize fragmentBytes,
+                               VkPipeline& outPipeline) noexcept
 {
     VkShaderModule vertex = VK_NULL_HANDLE;
     VkShaderModule fragment = VK_NULL_HANDLE;
-    VkResult result = CreateShader(device, VERTEX_CODE, sizeof(VERTEX_CODE), vertex);
+    VkResult result = CreateShader(device, vertexCode, vertexBytes, vertex);
     if (result == VK_SUCCESS)
     {
-        result = CreateShader(device, FRAGMENT_CODE, sizeof(FRAGMENT_CODE), fragment);
+        result = CreateShader(device, fragmentCode, fragmentBytes, fragment);
     }
     if (result == VK_SUCCESS)
     {
@@ -135,5 +145,40 @@ VkResult CreateTrianglePipeline(VkDevice device,
     vkDestroyShaderModule(device, fragment, nullptr);
     vkDestroyShaderModule(device, vertex, nullptr);
     return result;
+}
+} // namespace
+
+VkResult CreateTrianglePipeline(VkDevice device,
+                                VkRenderPass pass,
+                                VkPipelineLayout layout,
+                                VkExtent2D extent,
+                                VkPipeline& outPipeline) noexcept
+{
+    return CreateFixturePipeline(device,
+                                 pass,
+                                 layout,
+                                 extent,
+                                 VERTEX_CODE,
+                                 sizeof(VERTEX_CODE),
+                                 FRAGMENT_CODE,
+                                 sizeof(FRAGMENT_CODE),
+                                 outPipeline);
+}
+
+VkResult CreatePlayPipeline(VkDevice device,
+                            VkRenderPass pass,
+                            VkPipelineLayout layout,
+                            VkExtent2D extent,
+                            VkPipeline& outPipeline) noexcept
+{
+    return CreateFixturePipeline(device,
+                                 pass,
+                                 layout,
+                                 extent,
+                                 PLAY_VERTEX_CODE,
+                                 sizeof(PLAY_VERTEX_CODE),
+                                 PLAY_FRAGMENT_CODE,
+                                 sizeof(PLAY_FRAGMENT_CODE),
+                                 outPipeline);
 }
 } // namespace ludus::graphics::rhi::mobile

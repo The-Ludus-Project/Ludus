@@ -4570,6 +4570,38 @@ TEST_CASE("Earth lights share one World date, time and location that starts at t
         CHECK(light.contains(WORLD_CELESTIAL_TIME) == false);
     }
 
+    QCheckBox* cycleOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:light/dayNightCycle"));
+    QLineEdit* lengthOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldField:light/dayLengthSeconds"));
+    REQUIRE(cycleOrNull != nullptr);
+    REQUIRE(lengthOrNull != nullptr);
+    CHECK(cycleOrNull->isChecked() == false);
+    CHECK(lengthOrNull->isEnabled() == false);
+    cycleOrNull->setChecked(true);
+    CHECK(lengthOrNull->isEnabled() == true);
+    lengthOrNull->setText(QStringLiteral("120"));
+    REQUIRE(workspace.Apply() == true);
+    const QJsonObject cycle = workspace.Document().Draft().value(WORLD_EARTH_OBSERVER).toObject();
+    CHECK(cycle.value(WORLD_DAY_NIGHT_CYCLE).toBool() == true);
+    CHECK(cycle.value(WORLD_DAY_LENGTH).toDouble() == 120);
+    for (const QString& lightId : {sunId, moonId})
+    {
+        const QJsonObject light = workspace.Document()
+                                      .Entity(lightId)
+                                      .value(QStringLiteral("components"))
+                                      .toObject()
+                                      .value(QStringLiteral("light"))
+                                      .toObject();
+        CHECK(light.contains(WORLD_DAY_NIGHT_CYCLE) == false);
+        CHECK(light.contains(WORLD_DAY_LENGTH) == false);
+    }
+    REQUIRE(workspace.SelectEntity(sunId) == true);
+    cycleOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:light/dayNightCycle"));
+    lengthOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldField:light/dayLengthSeconds"));
+    REQUIRE(cycleOrNull != nullptr);
+    REQUIRE(lengthOrNull != nullptr);
+    CHECK(cycleOrNull->isChecked() == true);
+    CHECK(lengthOrNull->text() == QStringLiteral("120"));
+
     // The Earth Sun preset sets its own disk size, and the Atmosphere names the shared instant.
     REQUIRE(workspace.SelectEntity(atmosphereId) == true);
     radiusOrNull = workspace.findChild<QWidget*>(QStringLiteral("worldField:atmosphere/solarRadius"));

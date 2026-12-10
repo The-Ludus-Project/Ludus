@@ -29,6 +29,7 @@ namespace renderer = graphics::renderer;
 namespace format = content::scene_format;
 namespace
 {
+constexpr QLatin1StringView CENTROID_BAKE_SUFFIX(".ludus-lighting");
 constexpr uint32 BAKE_MAGIC = 0x43424c57;
 constexpr uint32 CHARTS_ONLY_VERSION = 1;
 constexpr uint32 BAKE_WITH_PROBES_VERSION = 2;
@@ -196,6 +197,18 @@ QSharedPointer<const WorldSurfaceBake> ReadSurfaceBake(const QString& path)
 }
 } // namespace
 
+QSharedPointer<const WorldSurfaceBake> ReadSavedCentroidBake(const QString& worldPath)
+{
+    if (worldPath.isEmpty() == true)
+    {
+        return {};
+    }
+    const QSharedPointer<const WorldSurfaceBake> bake = ReadSurfaceBake(worldPath + CENTROID_BAKE_SUFFIX);
+    return bake.isNull() == false && bake->Mode == WorldSurfaceBakeMode::Centroid
+               ? bake
+               : QSharedPointer<const WorldSurfaceBake>{};
+}
+
 #if !defined(Q_OS_WASM)
 struct WorldSurfaceBakeState::WorkerTiming final
 {
@@ -249,7 +262,7 @@ void WorldSurfaceBakeState::readSavedBake()
 {
     const QString suffix = mMode == WorldSurfaceBakeMode::BounceOnlyCorners ? QStringLiteral(".ludus-lighting-bounce")
                            : mMode == WorldSurfaceBakeMode::Corners         ? QStringLiteral(".ludus-lighting-corners")
-                                                                            : QStringLiteral(".ludus-lighting");
+                                                                            : QString(CENTROID_BAKE_SUFFIX);
     mPath = mWorldPath.isEmpty() == true ? QString{} : mWorldPath + suffix;
     mSaved = ReadSurfaceBake(mPath);
     if (mSaved.isNull() == false && mSaved->Mode != mMode)

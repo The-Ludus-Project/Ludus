@@ -157,6 +157,80 @@ bool ReadVector(JsonValue value, math::Vector3& outValue) noexcept
            ReadScalar(value.At(1), outValue.Y) == true && ReadScalar(value.At(2), outValue.Z) == true;
 }
 
+bool ReadEarthSettings(JsonValue observer,
+                       const resources::SceneDefinition& scene,
+                       PlayerEarthSettings& outEarth) noexcept
+{
+    using namespace gameplay::world;
+    const auto readNumber = [observer](std::string_view field, float64& inoutValue, float64 minimum, float64 maximum) {
+        const JsonValue value = observer.Get(field);
+        return value.Valid() == false ||
+               (value.Number(inoutValue) == true && inoutValue >= minimum && inoutValue <= maximum);
+    };
+    PlayerEarthSettings candidate;
+    bool isEnabled = false;
+    const JsonValue lights = observer.Get("cycleLights");
+    if (observer.Get(format::PLAYABLE_DAY_NIGHT_ENABLED).Boolean(isEnabled) == false || isEnabled == false ||
+        readNumber("celestialTime", candidate.StartingUtcDays, -MAX_EARTH_CELESTIAL_DAYS, MAX_EARTH_CELESTIAL_DAYS) ==
+            false ||
+        readNumber("celestialLatitude",
+                   candidate.LatitudeDegrees,
+                   -MAX_EARTH_LATITUDE_DEGREES,
+                   MAX_EARTH_LATITUDE_DEGREES) == false ||
+        readNumber("celestialLongitude",
+                   candidate.LongitudeDegrees,
+                   -MAX_EARTH_LONGITUDE_DEGREES,
+                   MAX_EARTH_LONGITUDE_DEGREES) == false ||
+        readNumber(format::PLAYABLE_DAY_LENGTH,
+                   candidate.DayLengthSeconds,
+                   format::MIN_PLAYABLE_DAY_SECONDS,
+                   format::MAX_PLAYABLE_DAY_SECONDS) == false ||
+        ReadSourceId(observer.Get("moonSourceId"), candidate.MoonSourceId) == false || lights.Array() == false ||
+        lights.Count() == 0 || lights.Count() > scene.Lights.GetSize())
+    {
+        return false;
+    }
+    for (usize index = 0; index < lights.Count(); ++index)
+    {
+        const JsonValue value = lights.At(index);
+        PlayerEarthLight binding;
+        bool isSun = false;
+        if (value.Fields({"sourceId", "isSun", "manualPhotometry", "illuminance"}) == false ||
+            ReadSourceId(value.Get("sourceId"), binding.SourceId) == false || binding.SourceId == 0 ||
+            value.Get("isSun").Boolean(isSun) == false ||
+            value.Get("manualPhotometry").Boolean(binding.HasManualPhotometry) == false ||
+            ReadVector(value.Get("illuminance"), binding.AuthoredIlluminance) == false ||
+            binding.AuthoredIlluminance.X < 0 || binding.AuthoredIlluminance.Y < 0 || binding.AuthoredIlluminance.Z < 0)
+        {
+            return false;
+        }
+        bool hasLight = false;
+        for (const resources::SceneLight& light : scene.Lights)
+        {
+            if (light.SourceId == binding.SourceId && light.Kind == resources::SceneLightKind::Directional &&
+                light.IsEnabled == true)
+            {
+                hasLight = true;
+                break;
+            }
+        }
+        for (const PlayerEarthLight& previous : candidate.Lights)
+        {
+            if (previous.SourceId == binding.SourceId)
+            {
+                return false;
+            }
+        }
+        binding.Body = isSun == true ? EarthCelestialBody::Sun : EarthCelestialBody::Moon;
+        if (hasLight == false || candidate.Lights.TryAdd(binding) == false)
+        {
+            return false;
+        }
+    }
+    outEarth = Move(candidate);
+    return true;
+}
+
 bool ReadBehaviorBinding(JsonValue value, std::string_view entity, PlayerBehaviorBinding& outBinding) noexcept
 {
     PlayerBehaviorBinding candidate;
@@ -666,40 +740,63 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION &&
          version != format::PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION &&
          version != format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION &&
-         version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION))
+         version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION &&
+         version != format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION &&
+         version != format::PLAYABLE_WORLD_DAY_NIGHT_VERSION))
     {
         return;
     }
     const bool hasFlickerFormat = version >= format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
+    const JsonValue sceneBytes = root.Get("sceneBytes");
+    const bool hasLightingFormat = version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION ||
+                                   (version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION && sceneBytes.Valid() == true);
+    const JsonValue behaviorPackage = root.Get("behaviorPackage");
     const bool hasBehaviorPackage = version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
-                                    (hasFlickerFormat == true && root.Get("behaviorPackage").Valid() == true);
-    const bool hasManifestFields = hasBehaviorPackage == true ? root.Fields({"version",
-                                                                             "renderer",
-                                                                             "world",
-                                                                             "source",
-                                                                             "worldSha256",
-                                                                             "sceneSha256",
-                                                                             "entities",
-                                                                             "objects",
-                                                                             "artifacts",
-                                                                             "warnings",
-                                                                             "earthObserver",
-                                                                             "atmosphere",
-                                                                             "climate",
-                                                                             "behaviorPackage"})
-                                                              : root.Fields({"version",
-                                                                             "renderer",
-                                                                             "world",
-                                                                             "source",
-                                                                             "worldSha256",
-                                                                             "sceneSha256",
-                                                                             "entities",
-                                                                             "objects",
-                                                                             "artifacts",
-                                                                             "warnings",
-                                                                             "earthObserver",
-                                                                             "atmosphere",
-                                                                             "climate"});
+                                    (hasFlickerFormat == true && behaviorPackage.Valid() == true &&
+                                     (hasLightingFormat == false || behaviorPackage.Null() == false));
+    const bool hasManifestFields = hasLightingFormat == true
+                                       ? root.Fields({"version",
+                                                      "renderer",
+                                                      "world",
+                                                      "source",
+                                                      "worldSha256",
+                                                      "sceneSha256",
+                                                      "entities",
+                                                      "objects",
+                                                      "artifacts",
+                                                      "warnings",
+                                                      "earthObserver",
+                                                      "atmosphere",
+                                                      "climate",
+                                                      "behaviorPackage",
+                                                      "sceneBytes"})
+                                       : (hasBehaviorPackage == true ? root.Fields({"version",
+                                                                                    "renderer",
+                                                                                    "world",
+                                                                                    "source",
+                                                                                    "worldSha256",
+                                                                                    "sceneSha256",
+                                                                                    "entities",
+                                                                                    "objects",
+                                                                                    "artifacts",
+                                                                                    "warnings",
+                                                                                    "earthObserver",
+                                                                                    "atmosphere",
+                                                                                    "climate",
+                                                                                    "behaviorPackage"})
+                                                                     : root.Fields({"version",
+                                                                                    "renderer",
+                                                                                    "world",
+                                                                                    "source",
+                                                                                    "worldSha256",
+                                                                                    "sceneSha256",
+                                                                                    "entities",
+                                                                                    "objects",
+                                                                                    "artifacts",
+                                                                                    "warnings",
+                                                                                    "earthObserver",
+                                                                                    "atmosphere",
+                                                                                    "climate"}));
     if (hasManifestFields == false)
     {
         return;
@@ -714,7 +811,14 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     std::string_view renderer;
     std::string_view world;
     std::string_view digest;
-    const std::span<const uint8> bundle(bytes.GetDataOrNull() + end + 1, bytes.GetSize() - end - 1);
+    const usize payloadSize = bytes.GetSize() - end - 1;
+    const uint8* payload = bytes.GetDataOrNull() + end + 1;
+    uint64 sceneSize = payloadSize;
+    if (hasLightingFormat == true && (sceneBytes.Integer(sceneSize) == false || sceneSize > payloadSize))
+    {
+        return;
+    }
+    const std::span<const uint8> bundle(payload, static_cast<usize>(sceneSize));
     // Separate an unsupported renderer from an unreadable file: once the manifest header is well-formed and names
     // a valid renderer string, a renderer other than raster is a World the player cannot draw, not a corrupt file.
     if (root.Get("renderer").String(renderer) == false)
@@ -740,6 +844,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         MatchesDigest(digest, content::Hash(bundle)) == false ||
         (bundle.empty() == false &&
          resources::SceneDefinition::Decode(bundle.data(), bundle.size(), candidate.Scene) != resources::Status::Ok) ||
+        (version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION &&
+         ReadEarthSettings(root.Get("earthObserver"), candidate.Scene, candidate.Earth) == false) ||
         ReadAtmosphere(root.Get("atmosphere"), candidate.Atmosphere) == false ||
         ReadClimate(root.Get("climate"), candidate.Climate) == false || ReadBindings(root, version, candidate) == false)
     {
@@ -752,6 +858,12 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
                                         candidate.BehaviorPackage.IsEmpty() == true)))
     {
         return;
+    }
+    if (hasLightingFormat == true)
+    {
+        DecodePlayableLighting({payload + bundle.size(), payloadSize - bundle.size()},
+                               {bytes.GetDataOrNull(), end},
+                               candidate);
     }
     outDiagnostic.Status = PlayableSnapshotStatus::Ok;
     outSnapshot = Move(candidate);

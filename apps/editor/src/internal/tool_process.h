@@ -51,6 +51,18 @@ enum class ToolOperation : foundation::uint8
 
 [[nodiscard]] const char* ToolOperationName(ToolOperation op) noexcept;
 
+#if !defined(Q_OS_WASM)
+/// Last allowlisted tool failure on the calling Editor thread. Later successes leave it intact.
+struct ToolFailure
+{
+    ToolOperation Operation = ToolOperation::Configure;
+    uint64 Attempt = 0;
+    bool HasFailure = false;
+};
+
+[[nodiscard]] ToolFailure GetLastToolFailure() noexcept;
+#endif
+
 // Parsed protocol events surfaced to the controller. Raw bytes never reach the
 // controller; ToolProcess owns framing/decoding/bounds.
 struct ProtocolEvent
@@ -153,6 +165,7 @@ struct ToolLaunch
     /// PlayWorld in its own window only: an existing directory the player captures its next playable
     /// frame into before it exits (the standalone capture fallback). Empty plays normally.
     QString CaptureNextFrameDirectory;
+    QString SkyControlDirectory;
     uint64 Job = 0; // 16-hex-encoded on the wire
 };
 

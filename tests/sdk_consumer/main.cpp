@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 int ExerciseInstalledWorld() noexcept;
+int ExerciseInstalledWorldGraph() noexcept;
 int ExerciseInstalledNetwork() noexcept;
 int ExerciseInstalledUi() noexcept;
 int ExerciseInstalledContainers() noexcept;
@@ -478,6 +479,11 @@ int main()
     if (const int worldResult = ExerciseInstalledWorld(); worldResult != 0)
     {
         return worldResult;
+    }
+    if (const int graphResult = ExerciseInstalledWorldGraph(); graphResult != 0)
+    {
+        constexpr int WORLD_GRAPH_EXIT_BASE = 200;
+        return WORLD_GRAPH_EXIT_BASE + graphResult;
     }
     if (const int uiResult = ExerciseInstalledUi(); uiResult != 0)
     {

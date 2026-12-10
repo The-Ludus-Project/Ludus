@@ -6,6 +6,7 @@
 #include "internal/protocol_codec.h"
 #include "internal/timing_telemetry.h"
 
+#include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
@@ -14,6 +15,11 @@
 #include <ludus/runtime/game_host/protocol.h>
 
 #include <string_view>
+
+#if LUDUS_TARGET_OS == LUDUS_OS_LINUX
+#    include <sys/prctl.h>
+#    include <sys/types.h>
+#endif
 
 namespace ludus::runtime::game_host
 {
@@ -63,7 +69,8 @@ void HostSession::dispatch(const Message& message) noexcept
             EmitCommandResult(requestId, CommandStatus::SchemaChanged, "module generation changed; refresh values");
             return;
         }
-        if (mIsScriptPaused == true && command.Kind != CommandKind::ScriptDebug)
+        if (mIsScriptPaused == true && command.Kind != CommandKind::ScriptDebug &&
+            command.Kind != CommandKind::AuthorizeDebugger)
         {
             EmitCommandResult(requestId, CommandStatus::Busy, "partial script tick; use script-debug resume or Stop");
             return;
@@ -85,6 +92,9 @@ void HostSession::dispatch(const Message& message) noexcept
             return;
         case CommandKind::Status:
             handleStatus(message, requestId);
+            return;
+        case CommandKind::AuthorizeDebugger:
+            authorizeDebugger(message, requestId);
             return;
         case CommandKind::ScriptDebug:
             handleScriptDebug(message, requestId);
@@ -237,6 +247,31 @@ void HostSession::handleStatus(const Message& command, uint64 requestId) noexcep
     }
     mReplies.WriteLastResult(result);
     mReplies.Emit(result);
+}
+
+void HostSession::authorizeDebugger(const Message& command, uint64 requestId) noexcept
+{
+#if LUDUS_TARGET_OS == LUDUS_OS_LINUX
+    uint64 wirePid = 0;
+    pid_t debuggerPid = 0;
+    if (command.GetUint("debugger_pid", wirePid) == false ||
+        ludus::foundation::TryIntegerCast(wirePid, debuggerPid) == false)
+    {
+        EmitCommandResult(requestId, CommandStatus::InvalidRequest, "invalid debugger PID");
+        return;
+    }
+    // PR_SET_PTRACER affects only this GameHost. With zero the ordinary Linux
+    // ancestry check applies again. Never authorize all tracers.
+    if (prctl(PR_SET_PTRACER, static_cast<unsigned long>(debuggerPid), 0UL, 0UL, 0UL) != 0)
+    {
+        EmitCommandResult(requestId, CommandStatus::InvalidRequest, "Linux declined the requested debugger PID");
+        return;
+    }
+    EmitCommandResult(requestId, CommandStatus::Ok, {});
+#else
+    static_cast<void>(command);
+    EmitCommandResult(requestId, CommandStatus::InvalidRequest, "debugger authorization is available on Linux");
+#endif
 }
 
 void HostSession::handleScriptDebug(const Message& command, uint64 requestId) noexcept

@@ -17,9 +17,9 @@ copied snapshots, validated prepared edits, revision conflicts, and the existing
 Editor property inspector. The SDK consumer demonstrates generated JSON codecs
 from an installed package. Native and browser targets compile the same bindings.
 
-This is a foundation for the larger architecture below. Strings, containers,
-reference graphs, registered plugins, general-purpose migrations, undo history, generic tagged binary
-saves, and cooked resource layouts require their own owner-backed vertical slices.
+This is a foundation for the larger architecture below. Strings, containers, and reference graphs have owner-backed slices below.
+Registered plugins, general-purpose migrations, generic tagged binary saves,
+and cooked resource layouts remain separate work.
 The live-edit sample's checkpoint and authored tuning formats retain their existing codecs;
 the new scalar JSON envelope does not silently replace either format.
 
@@ -222,10 +222,14 @@ needs a real consumer and acceptance evidence before it is considered complete.
    exercises the production reader against fixed bytes and generated old saves.
    A third supported wire version would need its own migration and fixtures
    covering both consecutive steps.
-3. Add graph persistence with document-local record IDs, declared ownership, and
-   two-pass creation/linking. Persist authored/resource IDs in their own domains,
-   remap saved entities to newly constructed entities, reject ownership cycles
-   and arbitrary interior pointers, and publish the world transactionally.
+3. The installed [World graph codec](../modules/content/world-restore.md#save-and-load-a-world-graph)
+   writes LWGR v1. It preserves document-local IDs, authored object UUIDs and
+   external asset UUIDs. The owner declares valid types, ownership and input
+   targets. The loader creates fresh entities before resolving links, rejects
+   ownership cycles, stages bounded resource bytes, and publishes the complete
+   candidate. The SDK's signal/display fixture checks subtree moves, record
+   reordering, typed-link errors, and successful repair against expected
+   edges keyed by authored identity.
 4. The [World editor transaction](#editor-transaction) batches shared numeric
    properties and keyed list changes. Properties stages the draft, and History
    can inspect and replay the owned before and after values.

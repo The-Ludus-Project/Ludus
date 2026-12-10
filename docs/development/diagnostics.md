@@ -241,7 +241,7 @@ flags, applies the rules below, and writes two attachments:
 
 | Attachment | Purpose |
 | --- | --- |
-| `ludus-crash-diagnostics.json` | Versioned manifest. User-submitted reports ([#2104](https://github.com/The-Ludus-Project/Ludus/issues/2104)) reuse its fields and limits. |
+| `ludus-crash-diagnostics.json` | Versioned manifest. [Editor problem reports](#report-a-problem-from-the-editor) reuse its build section. |
 | `__sentry-event` | The same fields as a MessagePack event. Sentry merges it into the minidump event as tags, `ludus_assertion` and `ludus_diagnostics` contexts, and breadcrumbs. Once this attachment exists, Sentry ignores the Editor's `sentry` Crashpad annotation. The handler therefore copies that annotation's `release`, `environment` and string `tags` into the event. |
 
 Crashpad stores the attachments with the report. It uploads them, compressed, only
@@ -404,3 +404,93 @@ and **Relay**, `formdata.rs`, `merge_formdata`
 ([source](https://github.com/getsentry/relay/blob/master/relay-server/src/processing/errors/errors/utils/formdata.rs)),
 for DSN routing and the optional JSON event form field. This adapter uses
 Crashpad directly rather than embedding the Sentry SDK.
+## Report a problem from the Editor
+
+Use **Help > Report a Problem** in the desktop Editor. Describe what you expected
+and enter numbered steps that include what happened and which condition changed
+if a retry succeeded. Use the optional ordered action summary for action labels
+and accepted or rejected outcomes when those details help someone reproduce the
+problem.
+
+**Review Report** shows the report ID, exact text, the crash diagnostics build
+fields (component, revision, flavor and configure-time source modification),
+OS and CPU architecture, and the last allowlisted failed tool operation and
+attempt when available. Later successes leave that failure available. Clear its
+checkbox if the failure was unrelated. The default report contains no project
+files, screenshot, full log, or log breadcrumbs.
+
+To include evidence, explicitly choose a PNG screenshot (up to 8 MiB and 24
+million pixels) or UTF-8 log (up to 1 MiB). The preview lists each selected
+file's basename, media type, byte count and SHA-256 digest. Inspect the selected
+bytes from the preview. A screenshot can be viewed fitted or at actual size.
+**Back to Draft** lets you remove an attachment or replace it with a crop. Two
+files with the same name can have different contents. The exported JSON bundle
+embeds exactly the selected bytes as Base64, including any metadata carried by
+the file. No source path or thumbnail is added.
+
+- **Save a local bundle** writes the reviewed report to the location you choose.
+  Saving sends nothing. Hand the file to a maintainer through an approved private
+  route when ready.
+- **Submit to the private intake** shows its HTTPS address and who can inspect
+  the report for triage. **Send Report** submits the reviewed bytes once. The
+  Editor reports confirmed receipt only after it receives a matching receipt.
+  A refusal or an unconfirmed reply keeps the draft and offers local save. If
+  delivery is unconfirmed, use the shown report ID to check receipt with the
+  maintainer before handing off a saved copy. Closing before confirmation sends
+  nothing.
+
+### Private intake contract
+
+A distributor can set `LUDUS_EDITOR_INCIDENT_INTAKE_URL` at CMake configure time
+to an approved HTTPS endpoint. Keep the setting empty for local-save-only
+builds. This destination is independent of automatic crash reporting.
+Use an intake whose read access is restricted to authorized maintainers. The
+setting contains a public endpoint address, so keep credentials out of the URL.
+The Editor sends a versioned `ludus.editor-incident` JSON bundle as an
+`application/json` POST and does not follow redirects. An intake should commit
+at most one report per `report_id` and return a JSON receipt with the matching
+`report_id` and `"accepted": true` in an HTTP 2xx response. For an explicit
+refusal before recording the report, return HTTP 4xx with that ID and
+`"accepted": false`. Other outcomes leave delivery unconfirmed. The endpoint
+must apply its own admission and retention controls.
+
+### Validate a report handoff
+
+Use a synthetic project with one intentional build rejection and a successful
+control. Open the project in the Editor and invoke **Build > Build Game**.
+Record one successful build, introduce an invalid token in the selected target's
+source and build again, then remove only that token and repeat. Describe the
+expected result, observed failure and one changed condition. Create a local
+bundle from the same draft both with and without the optional ordered summary
+and give them in that order to a maintainer who has no verbal handoff. Record
+whether they reproduce the first failure and successful control, which steps
+they use to distinguish them, and what clarification they need.
+
+For attachment checks, add a synthetic screenshot with a readable error
+identifier, a selection outline and another person's marked test information.
+Add a synthetic log with a different marker. Select one attachment at a time.
+Have the reporter name the destination, fields and attachment they expect to
+send, then rate their confidence. Compare those predictions with the actual
+bundle and private test receipt. Record confident misunderstandings separately
+and repeat after switching from the private preview to local save.
+
+Compare the preview with and without its recipient wording using the same test
+recipient and same payload. Vary which version people see first where practical.
+Ask who can inspect the screenshot, what concerns them, how likely and serious
+the consequence seems, and whether they would include the image. Repeat the
+file check with a crop of the same filename and with the image removed. Match
+digests and ensure the original bytes and excluded markers are absent. Have a
+maintainer transcribe the identifier and identify the selected item from the
+fitted view, actual-size view and saved bundle. Use an intentionally degraded
+copy as a control and record the identifier, outline and viewport separately.
+For triage, add a report with different wording for the same build rejection and
+one with similar wording for a different failure in the same command. Ask the
+maintainer to group the reports from the descriptions, then from the full
+bundles, and record whether an omitted-context control stays unresolved.
+
+Finally, have the test intake explicitly refuse one report and withhold the
+reply after storing another. Verify the Editor distinguishes those responses
+from confirmed receipt. Switch to local save, verify the final attachment
+selection and bundle bytes, and confirm no further request is made. After
+restoring the test intake, verify a maintainer can receive the reviewed saved
+bundle through the private handoff and reproduce the failure from it.

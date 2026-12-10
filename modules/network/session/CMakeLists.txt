@@ -1,5 +1,5 @@
 # N2 remains a build-tree module while the transport and session API are qualified.
-add_library(ludus_network_session STATIC src/session.cpp)
+add_library(ludus_network_session STATIC src/session.cpp src/session_inspector.cpp)
 add_library(Ludus::NetworkSession ALIAS ludus_network_session)
 target_include_directories(ludus_network_session PUBLIC src)
 target_link_libraries(ludus_network_session PUBLIC

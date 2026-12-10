@@ -810,6 +810,15 @@ void EditorController::ClearOutput()
     Publish();
 }
 
+void EditorController::AppendNativeDebuggerOutput(const QString& text, bool isError)
+{
+    if (text.isEmpty() == false)
+    {
+        Log_.Append(isError == true ? OutputStream::Stderr : OutputStream::Stdout, text);
+        Publish();
+    }
+}
+
 bool EditorController::RequestClose()
 {
     if (Caps().CanCloseImmediately)

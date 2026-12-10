@@ -1,10 +1,15 @@
-add_library(ludus_playable_snapshot STATIC playable_snapshot.cpp)
+add_library(ludus_playable_snapshot STATIC playable_snapshot.cpp playable_lighting.cpp)
 target_include_directories(ludus_playable_snapshot PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_playable_snapshot
     PUBLIC Ludus::GameplayCamera Ludus::FoundationParsingJson Ludus::Resources Ludus::GameplayWeather Ludus::GameplayWorld
            "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
-    PRIVATE Ludus::SceneFormat Ludus::Content)
+    PRIVATE Ludus::GraphicsRenderer Ludus::SceneFormat Ludus::Content)
 ludus_apply_project_defaults(ludus_playable_snapshot)
+
+add_library(ludus_player_earth_sky STATIC player_earth_sky.cpp player_sky_clock.cpp)
+target_link_libraries(ludus_player_earth_sky PUBLIC ludus_playable_snapshot
+    "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
+ludus_apply_project_defaults(ludus_player_earth_sky)
 
 add_library(ludus_player_fluid_surface STATIC player_fluid_surface.cpp)
 target_include_directories(ludus_player_fluid_surface PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -29,6 +34,13 @@ ludus_apply_project_defaults(ludus_player_sequences)
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+
+    add_executable(ludus_player_earth_sky_tests tests/player_earth_sky_tests.cpp)
+    target_link_libraries(ludus_player_earth_sky_tests PRIVATE ludus_player_earth_sky Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_player_earth_sky_tests)
+    ludus_enable_test_exceptions(ludus_player_earth_sky_tests)
+    add_test(NAME ludus_player_earth_sky_tests COMMAND ludus_player_earth_sky_tests)
+    set_tests_properties(ludus_player_earth_sky_tests PROPERTIES LABELS "unit;world")
 
     add_executable(ludus_player_sequence_tests tests/player_sequence_tests.cpp)
     target_link_libraries(ludus_player_sequence_tests PRIVATE ludus_player_sequences Ludus::SequenceContent
@@ -82,11 +94,11 @@ endif()
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
         main.cpp player_capture.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp
-        player_route.cpp player_prompt.mm route_hitch.cpp)
+        player_route.cpp player_prompt.mm route_hitch.cpp player_sky_control.cpp)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_route.h player_world.h
         route_hitch.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
-        ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences
+        ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences ludus_player_earth_sky
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
@@ -143,6 +155,13 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
                 --flicker "$<TARGET_FILE:ludus_first_person_player>")
         set_tests_properties(ludus_first_person_world_flicker PROPERTIES TIMEOUT 180 LABELS "native;renderer")
+        if(LUDUS_BUILD_EDITOR)
+            add_test(NAME ludus_first_person_world_day_night
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
+                    --day-night "$<TARGET_FILE:ludus_first_person_player>" "$<TARGET_FILE:ludus_editor>"
+                    "${PROJECT_SOURCE_DIR}/tests/fixtures/first_play/first-play.world.json")
+            set_tests_properties(ludus_first_person_world_day_night PROPERTIES TIMEOUT 360 LABELS "native;renderer;editor")
+        endif()
         # G4 standalone fallback: one capture with Metal's capture layer, then exit.
         add_test(NAME ludus_first_person_standalone_capture
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
