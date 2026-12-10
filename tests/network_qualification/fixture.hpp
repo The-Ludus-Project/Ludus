@@ -15,7 +15,9 @@ inline constexpr uint16 INPUT_KIND = 33;
 inline constexpr uint16 SCHEMA_TYPE = 1;
 inline constexpr uint8 CHOICE_LEFT = 1;
 inline constexpr uint8 CHOICE_RIGHT = 2;
-inline constexpr uint16 BROWSER_FRAME_BYTES = 1024;
+// Chromium's minimum exercised datagram capacity includes the gateway lane byte.
+inline constexpr uint16 BROWSER_DATAGRAM_BYTES = 1024;
+inline constexpr uint16 BROWSER_FRAME_BYTES = BROWSER_DATAGRAM_BYTES - sizeof(Channel);
 inline constexpr usize COOKED_BYTES = 8;
 inline constexpr usize TICKET_BYTES = 24;
 using CookedBytes = StaticArray<uint8, COOKED_BYTES>;

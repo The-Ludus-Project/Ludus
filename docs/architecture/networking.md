@@ -517,7 +517,8 @@ The shared cooked fixture contains a format revision and a content version, both
 with three unsigned 8-bit fields for position, accepted-input serial and choice.
 Required delivery features are reliable ordered Control and Bulk streams and
 unreliable Input and Snapshot datagrams. Both clients declare the same schema
-fingerprint, content fingerprint and 1,024-byte LNET frame ceiling. The runner
+fingerprint, content fingerprint and 1,023-byte LNET frame ceiling. The one-byte lane selector brings a full
+browser datagram to 1,024 bytes. The runner
 records the actual fingerprints. The server keeps gameplay-critical state on
 NetworkReplication and acknowledges the input by replicating its serial and
 outcome. The native owner calls Session and Replication during the fixture's
@@ -597,8 +598,8 @@ Run each separately after the functional check. The named profiles request
 1,000 relevant objects, 60 Hz simulation/input and 20 Hz snapshots. Exit status
 2 means the requested profile exceeded an engine capacity before measurement.
 The current-limit control uses the same rates over the supported fixed storage.
-It drives the production replication codecs over in-process callbacks for a
-one-second warmup and 600 measured ticks. It reports p50/p95/p99 in nanoseconds,
+It drives the production replication codecs over in-process callbacks with a
+1,024-byte message ceiling for a one-second warmup and 600 measured ticks. It reports p50/p95/p99 in nanoseconds,
 application bytes, replica age and input codec round trips. Its p99 must fit
 within one 60 Hz tick, and every replica must be at most two snapshots old.
 These measurements cover server replication and local decoding under zero

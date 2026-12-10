@@ -344,7 +344,7 @@ async def run(arguments, directory, origin):
             mismatches = [await asyncio.wait_for(run_case(arguments, page, directory, origin, 0, 1, mismatch=peer), 45)
                           for peer in (0, 1)]
             return {"chromium": chromium.version, "exchanges": exchanges + other_choice, "mismatches": mismatches,
-                    "human_role_exchange": arguments.manual}
+                    "role_prompt_mode": arguments.manual}
 
 
 def main():

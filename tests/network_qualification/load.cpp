@@ -16,6 +16,7 @@ using ludus::foundation::time::Now;
 constexpr usize INITIAL_PEERS = 16;
 constexpr usize SCALE_PEERS = 128;
 constexpr usize PROPOSED_OBJECTS = 1000;
+constexpr usize LOAD_MESSAGE_BYTES = 1024;
 constexpr uint32 SIMULATION_HZ = 60;
 constexpr uint32 SNAPSHOT_HZ = 20;
 constexpr uint32 SNAPSHOT_INTERVAL = SIMULATION_HZ / SNAPSHOT_HZ;
@@ -124,7 +125,7 @@ bool Measure(const ReplicationRegistry& registry, Performance& outPerformance)
             return false;
         }
     }
-    const ReplicationBudget budget{ .PayloadBytes = BROWSER_FRAME_BYTES - MESSAGE_HEADER_BYTES };
+    const ReplicationBudget budget{ .PayloadBytes = LOAD_MESSAGE_BYTES - MESSAGE_HEADER_BYTES };
     for (uint32 tick = 1; tick <= WARMUP_TICKS + SAMPLE_COUNT; ++tick)
     {
         const Timestamp start = Now();

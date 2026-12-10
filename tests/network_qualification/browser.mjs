@@ -83,7 +83,7 @@ export async function connect({url, fingerprint, ticket, mismatch, frameLimit}) 
     try {
         await session.ready;
         if (session.datagrams.maxDatagramSize < frameLimit + 1) {
-            throw new Error("WebTransport datagram capacity is below the fixture profile");
+            throw new Error(`WebTransport offers ${session.datagrams.maxDatagramSize} datagram bytes. The fixture needs ${frameLimit + 1}; use a browser with that capacity.`);
         }
         for (const lane of [control, bulk]) {
             const stream = await session.createBidirectionalStream();
