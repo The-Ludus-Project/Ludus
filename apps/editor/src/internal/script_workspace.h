@@ -114,7 +114,7 @@ private:
         bool IsPending = true;
         bool ShouldRemove = false;
         bool IsTemporary = false;
-        QString BindingMessage;
+        QString BindingMessage = {};
     };
     QHash<QString, QList<ScriptBreakpoint>> mBreakpoints;
     QString mPendingBreakpointPath;
