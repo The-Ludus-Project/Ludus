@@ -152,8 +152,8 @@ TEST_CASE("Layout replacement cancels an old release and save failures preserve 
 
     filesystem::WriteDirectory writer;
     REQUIRE(writer.Open(scratch.Path.GetView()).Succeeded());
-    constexpr ludus::foundation::uint8 unknownSchema[]{2, 0, 0, 0, 7, 0, 0, 0};
-    REQUIRE(writer.Publish(PLAY_SAVE_NAME, unknownSchema).Outcome.Succeeded());
+    constexpr ludus::foundation::uint8 UNKNOWN_SCHEMA[]{2, 0, 0, 0, 7, 0, 0, 0};
+    REQUIRE(writer.Publish(PLAY_SAVE_NAME, UNKNOWN_SCHEMA).Outcome.Succeeded());
     PlayStorage storage;
     REQUIRE(storage.Mount(package, roots).Succeeded());
     uint32 score = 42;
