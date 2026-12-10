@@ -1076,6 +1076,7 @@ bool LuauProvider::Inspect(DebugSnapshot& output) const noexcept
         candidate.FrameCount = source.FrameCount;
         candidate.LocalCount = source.LocalCount;
         candidate.Truncated = source.Truncated;
+        candidate.IsBreakpoint = source.IsBreakpoint;
         for (uint32 i = 0; i < source.FrameCount; ++i)
         {
             std::memcpy(candidate.Frames[i].Source, source.Frames[i].Source, sizeof(candidate.Frames[i].Source));

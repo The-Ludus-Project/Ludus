@@ -415,6 +415,7 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
     {
         return Status::InvalidArgument;
     }
+    int32 resolvedLine = 0;
     if (action == "inspect")
     {
         if (request.Fields({"version", "action"}) == false)
@@ -436,18 +437,19 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
         }
         if (action == "breakpoint")
         {
-            uint64 asset = 0, line = 0;
-            std::string_view asset_text;
-            bool enabled = false;
+            uint64 asset = 0;
+            uint64 line = 0;
+            std::string_view assetText;
+            bool isEnabled = false;
             if (request.Fields({"version", "action", "session", "execution", "stop", "asset", "line", "enabled"}) ==
                     false ||
-                request.Get("asset").String(asset_text) == false || Hex(asset_text, asset) == false ||
+                request.Get("asset").String(assetText) == false || Hex(assetText, asset) == false ||
                 request.Get("line").Integer(line) == false || line == 0 || line > MAX_BREAKPOINT_LINE ||
-                request.Get("enabled").Boolean(enabled) == false ||
-                owner.Scripts.Breakpoint(asset, static_cast<int32>(line), enabled) < 0)
+                request.Get("enabled").Boolean(isEnabled) == false)
             {
                 return Status::InvalidArgument;
             }
+            resolvedLine = owner.Scripts.Breakpoint(asset, static_cast<int32>(line), isEnabled);
         }
         else if (action == "restart")
         {
@@ -542,6 +544,13 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
     writer.Boolean(snapshot.Paused);
     writer.Raw(",\"tick\":");
     Id(writer, owner.Tick);
+    if (snapshot.Paused == true)
+    {
+        writer.Raw(",\"reason\":");
+        writer.String(snapshot.IsBreakpoint == true ? "breakpoint" : "step");
+        writer.Raw(",\"invocation_tick\":");
+        Id(writer, owner.Tick + 1);
+    }
     writer.Raw(",\"applied\":");
     writer.Integer(owner.Applied);
     writer.Raw(",\"interactions\":");
@@ -550,8 +559,15 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
     writer.Boolean(owner.Last.Code == behavior::Status::ScriptFault || owner.Scripts.LiveBytes() == 0);
     writer.Raw(",\"diagnostic\":");
     writer.String(owner.Last.Message);
+    writer.Raw(",\"resolved_line\":");
+    writer.Number(resolvedLine);
+    constexpr uint32 MAX_WIRE_FRAMES = 4;
+    constexpr uint32 MAX_WIRE_LOCALS = 8;
+    writer.Raw(",\"truncated\":");
+    writer.Boolean(snapshot.Truncated == true || snapshot.FrameCount > MAX_WIRE_FRAMES ||
+                   snapshot.LocalCount > MAX_WIRE_LOCALS);
     writer.Raw(",\"frames\":[");
-    for (uint32 i = 0; i < snapshot.FrameCount && i < 4; ++i)
+    for (uint32 i = 0; i < snapshot.FrameCount && i < MAX_WIRE_FRAMES; ++i)
     {
         if (i != 0)
         {
@@ -559,6 +575,8 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
         }
         writer.Raw("{\"source\":");
         writer.String(snapshot.Frames[i].Source);
+        writer.Raw(",\"function\":");
+        writer.String(snapshot.Frames[i].Function);
         writer.Raw(",\"line\":");
         writer.Number(static_cast<float64>(snapshot.Frames[i].Line));
         writer.Raw(",\"node\":");
@@ -584,7 +602,7 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
         writer.Raw("}");
     }
     writer.Raw("],\"locals\":[");
-    for (uint32 i = 0; i < snapshot.LocalCount && i < 8; ++i)
+    for (uint32 i = 0; i < snapshot.LocalCount && i < MAX_WIRE_LOCALS; ++i)
     {
         if (i != 0)
         {
@@ -600,6 +618,8 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
         writer.Boolean(snapshot.Locals[i].Boolean);
         writer.Raw(",\"bytes\":");
         writer.String(snapshot.Locals[i].Bytes);
+        writer.Raw(",\"truncated\":");
+        writer.Boolean(snapshot.Locals[i].Truncated);
         writer.Raw("}");
     }
     writer.Raw("]}");

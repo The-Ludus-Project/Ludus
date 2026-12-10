@@ -314,6 +314,19 @@ if(LUDUS_BUILD_TESTS)
                 ENVIRONMENT "LUDUS_DSYMUTIL=${LUDUS_DSYMUTIL}")
         endif()
     endif() # Native process supervisor/configuration journeys
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo)$"
+       AND NOT LUDUS_ENABLE_ASAN AND NOT LUDUS_ENABLE_UBSAN AND NOT LUDUS_ENABLE_TSAN)
+        string(REGEX MATCH "^[0-9]+" native_dap_llvm_major "${CMAKE_CXX_COMPILER_VERSION}")
+        find_program(LUDUS_LLDB_DAP NAMES "lldb-dap-${native_dap_llvm_major}")
+        if(LUDUS_LLDB_DAP)
+            add_test(NAME ludus_game_host_native_dap
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_dap_acceptance.py"
+                    --adapter "${LUDUS_LLDB_DAP}" --host "$<TARGET_FILE:ludus_game_host_app>"
+                    --module "$<TARGET_FILE:ludus_game_fixture_A>"
+                    --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixture_module.cpp")
+            set_tests_properties(ludus_game_host_native_dap PROPERTIES TIMEOUT 60 LABELS "runtime;debugger;lldb-dap")
+        endif()
+    endif()
     set(_ludus_debugger_eligible OFF)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_BUILD_TYPE STREQUAL "Debug"
        AND NOT LUDUS_ENABLE_ASAN AND NOT LUDUS_ENABLE_UBSAN AND NOT LUDUS_ENABLE_TSAN)

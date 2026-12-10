@@ -146,6 +146,7 @@ void EditorController::Play()
         return;
     }
     PlayState_ = {};
+    mNativeDebuggerRequest.clear();
     mFastForwardRequest.clear();
     ScriptRequest_.clear();
     TimingRequest_.clear();
@@ -251,6 +252,30 @@ void EditorController::CookScripts()
         StartJob(ActionKind::Build, ToolOperation::CookScripts);
     }
 }
+QString EditorController::AuthorizeNativeDebugger(qint64 pid)
+{
+    if (pid < 0 || PlayState_.HostPid <= 0 ||
+        (PlayState_.Phase != PlayPhase::Running && PlayState_.Phase != PlayPhase::Paused))
+    {
+        return {};
+    }
+    mNativeDebuggerRequest = NextPlayRequest();
+    if (mNativeDebuggerRequest.isEmpty() == true)
+    {
+        return {};
+    }
+    if (Play_.Send({{QStringLiteral("type"), QStringLiteral("command")},
+                    {QStringLiteral("request"), mNativeDebuggerRequest},
+                    {QStringLiteral("command"),
+                     QJsonObject{{QStringLiteral("command"), QStringLiteral("AuthorizeDebugger")},
+                                 {QStringLiteral("expected_generation"), PlayState_.Generation},
+                                 {QStringLiteral("debugger_pid"), pid}}}}) == false)
+    {
+        mNativeDebuggerRequest.clear();
+    }
+    return mNativeDebuggerRequest;
+}
+
 void EditorController::ScriptCommand(const QJsonObject& command)
 {
     if (ScriptRequest_.isEmpty() == false || PlayState_.DebuggerStopped || PlayState_.Phase != PlayPhase::Running ||
@@ -265,6 +290,7 @@ void EditorController::ScriptCommand(const QJsonObject& command)
     }
     ScriptRequest_ = NextPlayRequest();
     PlayState_.ScriptBusy = true;
+    PlayState_.ScriptAction = command.value(QStringLiteral("action")).toString();
     if (Play_.Send({{QStringLiteral("type"), QStringLiteral("command")},
                     {QStringLiteral("request"), ScriptRequest_},
                     {QStringLiteral("command"),
@@ -531,6 +557,13 @@ void EditorController::OnPlayEvent(const QJsonObject& event)
                     PlayState_.ScriptMessage = QStringLiteral("Invalid debugger reply; inspect again");
                 }
             }
+        }
+        if (mNativeDebuggerRequest.isEmpty() == false && request == mNativeDebuggerRequest)
+        {
+            mNativeDebuggerRequest.clear();
+            Q_EMIT NativeDebuggerAuthorization(request,
+                                               status == QStringLiteral("Ok"),
+                                               event.value(QStringLiteral("message")).toString());
         }
         if (request == TimingRequest_)
         {

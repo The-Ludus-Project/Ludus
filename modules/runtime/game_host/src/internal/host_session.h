@@ -151,6 +151,7 @@ private:
     void handleLoad(const protocol::Message& command, uint64 requestId) noexcept;
     void handleHello(const protocol::Message& command, uint64 requestId) noexcept;
     void handleStatus(const protocol::Message& command, uint64 requestId) noexcept;
+    void authorizeDebugger(const protocol::Message& command, uint64 requestId) noexcept;
     void handleScriptDebug(const protocol::Message& command, uint64 requestId) noexcept;
     void handleReloadAsset(const protocol::Message& command, uint64 requestId) noexcept;
     void handleSetFastForward(const protocol::Message& command, uint64 requestId) noexcept;

@@ -34,6 +34,7 @@
 #include <QTest>
 #include <QTextBrowser>
 #include <QTextCursor>
+#include <QTextDocument>
 #include <QTimer>
 
 using namespace ludus::editor;
@@ -226,7 +227,7 @@ TEST_CASE("scripts tab with no script says so and greys the controls that need o
         CHECK(button->toolTip().contains(QStringLiteral("Choose a script")) == true);
     }
     CHECK(workspace.findChild<QSpinBox*>()->isEnabled() == false);
-    CHECK(workspace.findChild<QPlainTextEdit*>(QStringLiteral("scriptDebug"))->isEnabled() == false);
+    CHECK(workspace.findChild<QWidget*>(QStringLiteral("scriptDebug"))->isEnabled() == false);
 }
 TEST_CASE("scripts tab hands the controls back once a script is chosen", "[editor][scripts]")
 {
@@ -504,26 +505,30 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     REQUIRE(Await([&]() { return controller.PlayState().ScriptMessage.startsWith(QStringLiteral("InvalidRequest")); }));
     REQUIRE(controller.PlayState().ScriptStatus.value(QStringLiteral("interactions")).toInt() == 3);
     auto* assets = workspace.findChild<QComboBox*>(QStringLiteral("scriptAssets"));
-    auto* source = workspace.findChild<QPlainTextEdit*>(QStringLiteral("scriptText"));
+    CodeEditor* source = workspace.findChild<CodeEditor*>(QStringLiteral("scriptText"));
     REQUIRE(assets != nullptr);
     REQUIRE(source != nullptr);
     assets->setCurrentIndex(1);
-    auto cursor = source->textCursor();
-    cursor.movePosition(QTextCursor::Start);
-    cursor.movePosition(QTextCursor::Down, QTextCursor::MoveAnchor, 3);
-    source->setTextCursor(cursor);
+    const QTextCursor anchor = source->document()->find(QStringLiteral("amount += 1"));
+    REQUIRE(anchor.isNull() == false);
+    const ludus::foundation::int32 authoredLine = anchor.blockNumber() + 1;
+    source->setTextCursor(anchor);
     REQUIRE(Button(workspace, QStringLiteral("Set breakpoint"))->isEnabled());
     Button(workspace, QStringLiteral("Set breakpoint"))->click();
-    REQUIRE(Await([&]() { return controller.PlayState().ScriptBusy == false; }));
+    REQUIRE(Await([&]() {
+        const PlaySnapshot& play = controller.PlayState();
+        return play.ScriptBusy == false && play.ScriptAction == QStringLiteral("breakpoint") &&
+               play.ScriptStatus.value(QStringLiteral("resolved_line")).toInt() > 0;
+    }));
     workspace.Send(QStringLiteral("interact"));
     REQUIRE(Await([&]() { return controller.PlayState().ScriptPaused; }));
     REQUIRE(controller.PlayState().ScriptStatus.value(QStringLiteral("interactions")).toInt() == 3);
-    REQUIRE_FALSE(source->extraSelections().isEmpty());
+    REQUIRE(source->GetDebugLine() == authoredLine);
     source->appendPlainText(QStringLiteral("-- draft while paused"));
-    REQUIRE(source->extraSelections().isEmpty());
+    REQUIRE(source->GetDebugLine() == 0);
     Button(workspace, QStringLiteral("Undo"))->click();
     REQUIRE_FALSE(workspace.Dirty());
-    REQUIRE_FALSE(source->extraSelections().isEmpty());
+    REQUIRE(source->GetDebugLine() == authoredLine);
     workspace.Send(QStringLiteral("restart"));
     REQUIRE(Await([&]() { return controller.PlayState().ScriptPaused == false; }));
     REQUIRE(controller.PlayState().ScriptStatus.value(QStringLiteral("interactions")).toInt() == 0);
@@ -597,7 +602,7 @@ TEST_CASE("Luau completes the hosted binding and formats the authored draft", "[
     guide->window()->close();
     editor->setFocus();
     cursor = editor->textCursor();
-    const QString oldArgument = QStringLiteral("event.Amount");
+    const QString oldArgument = QStringLiteral("amount");
     const qsizetype argument = editor->toPlainText().indexOf(oldArgument, index);
     REQUIRE(argument > index);
     cursor.setPosition(static_cast<ludus::foundation::int32>(argument));

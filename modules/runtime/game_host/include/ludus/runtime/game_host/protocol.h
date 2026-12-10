@@ -62,6 +62,8 @@ enum class CommandKind : uint32
     SetFastForward = 12,
     /// Release the retained result identified by the acknowledge field. Acknowledging an absent result succeeds.
     Ack = 13,
+    /// Authorize a single local debugger PID for the active generation on Linux. Pass debugger_pid=0 to revoke.
+    AuthorizeDebugger = 14,
 };
 
 /// @brief Host -> editor/supervisor events (design 10).

@@ -69,6 +69,44 @@ Going to a hidden line opens the folds that contain it. While the parser
 processes an edit, the current line uses lexical coloring. The outline and
 breadcrumbs become actionable when results for that revision are ready.
 
+## Debugging Live Play
+
+Set or clear a breakpoint with **F9** or the leftmost gutter lane in the
+Scripts source editor or in a C/C++ tab. A filled marker shows the line the
+adapter resolved. A hollow marker's tooltip gives its binding status and the
+next step. Write breakpoints on executable statements, and use a saved source
+revision paired with the running build.
+
+- **Luau.** Open **Scripts**, select the asset, save it, cook it, and start Live
+  Play with the cooked package. The GameHost inspector shows the invocation's
+  current stop and copied values. **Continue**, **Into**, **Over**, **Out**,
+  and **Run to Cursor** act on the paused invocation. Use **Restart behavior**
+  to create a fresh execution. The game publishes the interrupted invocation's
+  state and effects when it completes. The GameHost provider supports
+  unconditional line and node breakpoints plus top-frame locals. Conditions,
+  hit counts, logpoints, and caller-frame locals are unavailable for this
+  provider.
+- **Native C/C++.** Install `lldb-dap` from the pinned LLVM toolchain and
+  open **View → Native Debugger**. Choose **Attach to Live Play** or
+  **Start Live Play and Attach**. The latter builds and starts the GameHost
+  through the existing Play supervisor before attaching. Use a Debug or
+  Development build with symbols. At a stop, the debugger reports the
+  adapter's thread or process scope. **Breakpoint Details** edits the
+  condition, hit count, and log message for the breakpoint on the caret line,
+  subject to the adapter's advertised capabilities. Logpoint messages appear
+  in **Output**. To restart, disconnect,
+  stop Live Play, and start it again from the debugger. On Linux, use a
+  current GameHost so it can authorize the local adapter PID for this process.
+
+Select a Call Stack frame to inspect its authored location and the copied
+Variables for that frame. **Inline watches** takes up to four comma-separated
+local names and shows their current values beside the statement. A missing
+value is marked unavailable. The full Variables table remains available.
+**Announce stops** enables a screen-reader alert with the reason and source
+location. Source decorations clear on resume and follow the current stop and
+matching source revision. These controls leave the source and undo history
+intact.
+
 ## Language services
 
 Slang and LUSL sources in a render-graph package use a language server: the
