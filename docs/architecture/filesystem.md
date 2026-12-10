@@ -372,7 +372,7 @@ separate from read mounts. Windows, Linux, macOS, iOS and Android pin the truste
 Other targets return Unsupported. `Publish` admits a
 complete caller buffer against `MaxBytes` (32 MiB by default), traverses existing
 parents without following child symlinks, and refuses non-regular destinations.
-On Linux and macOS it takes a nonblocking advisory lock on the selected parent directory, checks the
+On POSIX targets it takes a nonblocking advisory lock on the selected parent directory, checks the
 requested precondition, creates an exclusive same-directory 0600 temporary,
 handles full/short/interrupted writes, applies the requested file sync, closes
 once, rechecks the destination and atomically renames. Temporary names contain a
