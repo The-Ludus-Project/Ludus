@@ -71,6 +71,9 @@ struct WorldSurfaceBake final
     WorldSurfaceBakeMode Mode = WorldSurfaceBakeMode::Centroid;
 };
 
+/// Read only the saved centroid bake beside the World. Validate its lighting key before using it.
+[[nodiscard]] QSharedPointer<const WorldSurfaceBake> ReadSavedCentroidBake(const QString& worldPath);
+
 /// Monotonic trace of one scheduled bake. Zero means the stage has not been observed.
 struct WorldBakeTiming final
 {

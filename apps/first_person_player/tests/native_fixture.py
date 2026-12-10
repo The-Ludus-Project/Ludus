@@ -255,7 +255,7 @@ def verify_day_night(editor, player, fixture_world):
             raise RuntimeError(f"Cannot prepare the authored Earth cycle: {prepared.stdout}{prepared.stderr}")
         accepted = snapshot.read_bytes()
         header = json.loads(accepted.split(b"\n", 1)[0])
-        if header["version"] != 9 or len(header["earthObserver"]["cycleLights"]) != 2:
+        if header["version"] != 10 or len(header["earthObserver"]["cycleLights"]) != 2:
             raise RuntimeError(f"Expected both Earth lights in the prepared cycle: {header['earthObserver']}")
 
         # Freeze, scrub twice, step once and reset at the same simulation tick. Check forbidden updates after

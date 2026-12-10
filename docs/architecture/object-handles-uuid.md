@@ -455,11 +455,14 @@ It then publishes all durable bindings with one atomic `TryActivate`. The caller
 supplies the activating `InstanceId` (from the level's placement/save) and a
 registry with spare capacity. On any failure — malformed input, an unresolved
 required link, a duplicate identity, or a capacity/allocation failure — the
-entities created in pass 1 are released, no binding is published, and the active
-world is unchanged; runtime owner/slot/generation and addresses are never read
-from or written to the record. The in-tree `world_restore` library bridges
+adapter releases its candidate entities and preserves existing entities and
+bindings. Candidate creation and release can advance the caller registry's
+revisions and slot generations. The `world_restore` library bridges
 `Ludus::ContentIdentity` (record parsing) and `Ludus::GameplayWorld` (entity
-creation and binding) so neither of those modules depends on the other.
+creation and binding). The installed
+[World graph codec](../modules/content/world-restore.md#save-and-load-a-world-graph)
+uses a separate registry until publication and retains the resolved parent and
+input handles.
 
 **Stage 4 implementation (binding table).** `WorldBindingTable`
 ([`modules/gameplay/world`](../modules/gameplay/world.md)) implements the two

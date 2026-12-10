@@ -185,8 +185,10 @@ private:
     }
     void mousePressEvent(QMouseEvent* event) override
     {
-        if (event->button() == Qt::LeftButton && (mEditor->toggleGutterFold(event->position().toPoint()) == true ||
-                                                  mEditor->openGutterLightBulb(event->position().toPoint()) == true))
+        if (event->button() == Qt::LeftButton &&
+            (mEditor->toggleGutterBreakpoint(event->position().toPoint()) == true ||
+             mEditor->toggleGutterFold(event->position().toPoint()) == true ||
+             mEditor->openGutterLightBulb(event->position().toPoint()) == true))
         {
             event->accept();
             return;
@@ -638,6 +640,7 @@ void CodeEditor::paintEvent(QPaintEvent* event)
         mMultiCursor.Paint(painter, firstVisibleBlock().position(), last.position() + last.length() - 1);
     }
     paintInlayHints(event);
+    paintDebugValues();
     paintColorSwatches(event);
     paintFoldPlaceholders(event);
     paintDiagnosticCallout();
@@ -1289,6 +1292,75 @@ void CodeEditor::updateFoldPresentation()
     viewport()->update();
 }
 
+void CodeEditor::SetBreakpointMarkers(const QList<CodeBreakpointMarker>& markers, bool isEnabled)
+{
+    const bool hasWidthChange = mIsBreakpointLaneEnabled != isEnabled;
+    mBreakpointMarkers = markers;
+    mIsBreakpointLaneEnabled = isEnabled;
+    if (hasWidthChange == true)
+    {
+        updateGutterWidth();
+    }
+    mGutter->update();
+}
+
+void CodeEditor::SetDebugLocation(int32 line, const QString& values)
+{
+    if (mDebugLine != line || mDebugValues != values)
+    {
+        mDebugLine = line;
+        mDebugValues = values;
+        updateSelections();
+        viewport()->update();
+    }
+}
+
+void CodeEditor::paintDebugValues()
+{
+    if (mDebugLine <= 0 || mDebugValues.isEmpty() == true)
+    {
+        return;
+    }
+    const QTextBlock block = document()->findBlockByNumber(mDebugLine - 1);
+    if (block.isValid() == false || block.isVisible() == false)
+    {
+        return;
+    }
+    QTextCursor cursor(block);
+    cursor.movePosition(QTextCursor::EndOfBlock);
+    QRect area = cursorRect(cursor);
+    area.setLeft(qMax(0, area.left() + GUTTER_MARGIN * 2));
+    area.setRight(viewport()->width() - GUTTER_MARGIN);
+    if (area.width() <= 0 || viewport()->rect().intersects(area) == false)
+    {
+        return;
+    }
+    QPainter painter(viewport());
+    painter.fillRect(area, palette().color(QPalette::AlternateBase));
+    painter.setPen(palette().color(QPalette::Text));
+    painter.drawText(area, Qt::AlignVCenter, fontMetrics().elidedText(mDebugValues, Qt::ElideRight, area.width()));
+}
+
+bool CodeEditor::toggleGutterBreakpoint(const QPoint& position)
+{
+    if (mIsBreakpointLaneEnabled == false || position.x() >= fontMetrics().height())
+    {
+        return false;
+    }
+    const QTextBlock block = cursorForPosition(QPoint(0, position.y())).block();
+    if (block.isValid() == true)
+    {
+        const QRect row = cursorRect(QTextCursor(block));
+        if (position.y() < row.top() || position.y() > row.bottom())
+        {
+            return false;
+        }
+        Q_EMIT BreakpointLineRequested(block.blockNumber() + 1);
+        return true;
+    }
+    return false;
+}
+
 bool CodeEditor::toggleGutterFold(const QPoint& position)
 {
     const int32 start = getGutterWidth() - FOLD_CONTROL_WIDTH;
@@ -1822,6 +1894,19 @@ void CodeEditor::appendDiagnosticSelections(QList<QTextEdit::ExtraSelection>& in
 bool CodeEditor::showGutterToolTip(const QHelpEvent& help)
 {
     const QPoint position = help.pos();
+    if (mIsBreakpointLaneEnabled == true && position.x() < fontMetrics().height())
+    {
+        const int32 line = cursorForPosition(QPoint(0, position.y())).blockNumber() + 1;
+        for (const CodeBreakpointMarker& marker : mBreakpointMarkers)
+        {
+            if (marker.Line == line)
+            {
+                QToolTip::showText(help.globalPos(), MakeToolTipHtml(marker.Description), mGutter);
+                return true;
+            }
+        }
+        return false;
+    }
     QTextBlock block = firstVisibleBlock();
     int32 top = static_cast<int32>(blockBoundingGeometry(block).translated(contentOffset()).top());
     while (block.isValid() == true && top <= position.y())
@@ -1896,7 +1981,9 @@ int32 CodeEditor::getGutterWidth() const
     }
     // Diagnostic marker space is reserved permanently, so reports never shift the text.
     const int32 marker = fontMetrics().height() / DIAGNOSTIC_MARKER_DIVISOR + GUTTER_MARGIN;
-    return GUTTER_MARGIN * 2 + marker + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits + FOLD_CONTROL_WIDTH;
+    const int32 breakpointLane = mIsBreakpointLaneEnabled == true ? fontMetrics().height() : 0;
+    return breakpointLane + GUTTER_MARGIN * 2 + marker + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits +
+           FOLD_CONTROL_WIDTH;
 }
 
 void CodeEditor::updateGutterWidth()
@@ -1949,6 +2036,7 @@ void CodeEditor::paintGutter(QPaintEvent* event)
     QPainter painter(mGutter);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(event->rect(), palette().color(QPalette::AlternateBase));
+    const int32 lane = mIsBreakpointLaneEnabled == true ? fontMetrics().height() : 0;
     const int32 diameter = fontMetrics().height() / DIAGNOSTIC_MARKER_DIVISOR;
     QTextBlock block = firstVisibleBlock();
     int32 top = static_cast<int32>(blockBoundingGeometry(block).translated(contentOffset()).top());
@@ -1957,6 +2045,19 @@ void CodeEditor::paintGutter(QPaintEvent* event)
         const int32 height = static_cast<int32>(blockBoundingRect(block).height());
         if (block.isVisible() == true && top + height >= event->rect().top())
         {
+            for (const CodeBreakpointMarker& marker : mBreakpointMarkers)
+            {
+                if (marker.Line == block.blockNumber() + 1 && lane > 0)
+                {
+                    const QColor color(Qt::red);
+                    painter.setPen(color);
+                    painter.setBrush(marker.IsVerified == true ? QBrush(color) : QBrush(Qt::NoBrush));
+                    painter.drawEllipse(QRectF((lane - diameter) / 2.0,
+                                               top + (fontMetrics().height() - diameter) / 2.0,
+                                               diameter,
+                                               diameter));
+                }
+            }
             const int32 lastFoldLine = mStructure->GetLastCollapsedLine(block.blockNumber());
             bool hasMarker = false;
             CodeDiagnosticSeverity severity = CodeDiagnosticSeverity::Warning;
@@ -1979,13 +2080,13 @@ void CodeEditor::paintGutter(QPaintEvent* event)
                 painter.setPen(mAreDiagnosticsCurrent == true ? QPen(Qt::NoPen) : QPen(color));
                 painter.setBrush(mAreDiagnosticsCurrent == true ? QBrush(color) : QBrush(Qt::NoBrush));
                 painter.drawEllipse(
-                    QRectF(GUTTER_MARGIN, top + (fontMetrics().height() - diameter) / 2.0, diameter, diameter));
+                    QRectF(lane + GUTTER_MARGIN, top + (fontMetrics().height() - diameter) / 2.0, diameter, diameter));
             }
             if (block == textCursor().block() && HasCodeActions() == true)
             {
                 // The light bulb's stem tells it apart from a diagnostic dot, which it rings when both apply.
                 const float64 bulb = fontMetrics().height() * LIGHT_BULB_LINE_FRACTION;
-                const QRectF globe(GUTTER_MARGIN - 1,
+                const QRectF globe(lane + GUTTER_MARGIN - 1,
                                    top + (fontMetrics().height() - bulb) / 2.0,
                                    bulb,
                                    bulb * LIGHT_BULB_GLOBE_FRACTION);
@@ -2030,6 +2131,19 @@ void CodeEditor::updateSelections()
     currentLine.format.setBackground(lineColor);
     currentLine.format.setProperty(QTextFormat::FullWidthSelection, true);
     selections.append(currentLine);
+    const QTextBlock debugBlock = document()->findBlockByNumber(mDebugLine - 1);
+    if (mDebugLine > 0 && debugBlock.isValid() == true)
+    {
+        QTextEdit::ExtraSelection statement;
+        statement.cursor = QTextCursor(debugBlock);
+        statement.format.setProperty(QTextFormat::FullWidthSelection, true);
+        QColor color = palette().color(QPalette::Highlight);
+        constexpr int DEBUG_STATEMENT_ALPHA = 92;
+        color.setAlpha(DEBUG_STATEMENT_ALPHA);
+        statement.format.setBackground(color);
+        selections.append(statement);
+    }
+
     QColor linkedColor = palette().color(QPalette::Highlight);
     linkedColor.setAlpha(LINKED_LINE_ALPHA);
     for (const int32 line : mLinkedLines)

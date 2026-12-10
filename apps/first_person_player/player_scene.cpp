@@ -202,6 +202,10 @@ bool PlayerScene::Build(const PlayableSnapshot& snapshot) noexcept
         }
         MaterialBindings[fluid.ObjectIndex] = static_cast<uint32>(Materials.GetSize() - 1);
     }
+    Inputs.SurfaceCharts = snapshot.Lighting.Charts.AsView();
+    Inputs.BakedLightIds = snapshot.Lighting.SelectedLightIds.AsView();
+    Inputs.ProbeReceiverIds = snapshot.Lighting.ProbeReceiverIds.AsView();
+    Inputs.ProbeVolume = snapshot.Lighting.ProbeVolume;
     Inputs.Materials = Materials.AsView();
     Inputs.Lights = Lights.AsView();
     Inputs.Environment = scene.Environment.Rgb;

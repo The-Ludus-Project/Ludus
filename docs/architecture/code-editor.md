@@ -72,7 +72,7 @@ What `develop` at `eebc2f20` already has, so that no milestone rebuilds it:
 | Semantics | Lazy `slangd`: completion, signature help, symbols, definition, references, a Back/Forward history, and Quick Open over package files | Hover, live diagnostics, semantic tokens, inlay hints, rename, code actions, completion resolve, snippets; any non-Slang server |
 | Formatting | Explicit Format Document with pinned clang-format for shaders | Format selection, format on save, Luau and C++ profiles |
 | Diagnostics | Compiler/build markers anchored through edits, out-of-date marking, Error List navigation | Live analysis kept apart from build results; quick fixes |
-| Debugging | External debuggers only ([developer tools](developer-tools.md)); S5 source stops in the Scripts work area | Breakpoint gutter, call stack, variables, inline values in the code editor |
+| Debugging | Scripts work area for Luau, Native Debugger for supervised GameHost with `lldb-dap`; see [Debugging Live Play](../development/code-editor.md#debugging-live-play) | Target qualification and author workflows tracked in M8 |
 
 The [developer tools](developer-tools.md) baseline from 2026-10-01 rejected an
 embedded code editor. The 2026-10-21 decision recorded in
@@ -416,14 +416,15 @@ Replace preserves case when asked. Replace All is one `EditSet`.
 
 ### Debugging
 
-The editor becomes a DAP client. The protocol is the existing contract between
-editors and debuggers, and both target adapters can speak it.
+The editor shares a call stack and copied-value presentation across two
+separately scoped debugger connections.
 
-- **Luau**: a small adapter inside the editor translates DAP requests into the
-  versioned GameHost debug capability that the
+- **Luau**: the Scripts workspace uses the versioned GameHost debug capability
+  that the
   [scripting debugging contract](scripting.md#debugging-contract) defines. That
   contract owns the semantics (safepoints, pause scope, bounded watches with no
-  side effects); this page owns only the presentation.
+  side effects); this page owns the presentation. The GameHost path uses its
+  existing v1 payload. DAP translation remains part of the M8 integration gate.
 - **Native C/C++**: `lldb-dap` from the pinned LLVM, attached to or launching
   the GameHost process that the editor already supervises. It is optional, and
   RAD Debugger remains the external choice on Linux, as

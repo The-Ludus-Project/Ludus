@@ -28,8 +28,10 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION = 6
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLUID_SURFACE_VERSION = 7;
 /// Adds a per-surface opt-in to the texture-free Raster Play water material.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION = 8;
-/// Adds the Earth observer and dynamic light bindings required for an authored day–night cycle.
-inline constexpr foundation::uint32 PLAYABLE_WORLD_DAY_NIGHT_VERSION = 9;
+/// Adds sceneBytes to delimit the verified LUSCN before an optional cooked lighting section.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_BAKED_LIGHTING_VERSION = 9;
+/// Adds the Earth observer and dynamic light bindings. Cooked lighting retains the version 9 layout when present.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_DAY_NIGHT_VERSION = 10;
 /// Shared World Earth setting that opts in to a running cycle in Play.
 inline constexpr char PLAYABLE_DAY_NIGHT_ENABLED[] = "dayNightCycle";
 /// Shared World Earth setting for seconds of simulation time per celestial day.

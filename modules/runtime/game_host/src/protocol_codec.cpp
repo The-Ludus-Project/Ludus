@@ -830,6 +830,9 @@ namespace
                                     "asset_id",
                                     "artifact",
                                     "digest"});
+        case CommandKind::AuthorizeDebugger:
+            return message.HasOnly(
+                {"command", "protocol", "request", "session", "epoch", "expected_generation", "debugger_pid"});
         case CommandKind::ScriptDebug:
             return message.HasOnly(
                 {"command", "protocol", "request", "session", "epoch", "expected_generation", "extension", "payload"});
@@ -892,6 +895,7 @@ DecodedCommand DecodeCommand(const Message& message, uint64 sessionId, uint64 pr
         case CommandKind::Hello:
         case CommandKind::Status:
             break;
+        case CommandKind::AuthorizeDebugger:
         case CommandKind::ReadProperties:
             command.Admission = CommandAdmission::GenerationQuery;
             break;

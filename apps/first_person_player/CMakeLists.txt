@@ -1,9 +1,9 @@
-add_library(ludus_playable_snapshot STATIC playable_snapshot.cpp)
+add_library(ludus_playable_snapshot STATIC playable_snapshot.cpp playable_lighting.cpp)
 target_include_directories(ludus_playable_snapshot PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_playable_snapshot
     PUBLIC Ludus::GameplayCamera Ludus::FoundationParsingJson Ludus::Resources Ludus::GameplayWeather Ludus::GameplayWorld
            "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
-    PRIVATE Ludus::SceneFormat Ludus::Content)
+    PRIVATE Ludus::GraphicsRenderer Ludus::SceneFormat Ludus::Content)
 ludus_apply_project_defaults(ludus_playable_snapshot)
 
 add_library(ludus_player_earth_sky STATIC player_earth_sky.cpp player_sky_clock.cpp)

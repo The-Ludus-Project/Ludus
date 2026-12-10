@@ -51,6 +51,18 @@ enum class ToolOperation : foundation::uint8
 
 [[nodiscard]] const char* ToolOperationName(ToolOperation op) noexcept;
 
+#if !defined(Q_OS_WASM)
+/// Last allowlisted tool failure on the calling Editor thread. Later successes leave it intact.
+struct ToolFailure
+{
+    ToolOperation Operation = ToolOperation::Configure;
+    uint64 Attempt = 0;
+    bool HasFailure = false;
+};
+
+[[nodiscard]] ToolFailure GetLastToolFailure() noexcept;
+#endif
+
 // Parsed protocol events surfaced to the controller. Raw bytes never reach the
 // controller; ToolProcess owns framing/decoding/bounds.
 struct ProtocolEvent

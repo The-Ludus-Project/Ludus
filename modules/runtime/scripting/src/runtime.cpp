@@ -314,11 +314,12 @@ void Copy(char (&output)[N], const char* input) noexcept
 // Thanks to Roblox Corporation, pinned lua.h/ldebug.cpp and Luau C API
 // "Debugging", https://luau.org/api/: source stops use actual VM break/step
 // hooks. Snapshots copy bounded primitives, never evaluate user metamethods.
-void Runtime::Capture(lua_State* state) noexcept
+void Runtime::Capture(lua_State* state, bool isBreakpoint) noexcept
 {
     const uint64 stop = mSnapshot.Stop;
     mSnapshot = {};
     mSnapshot.Stop = stop == ~uint64{0} ? stop : stop + 1;
+    mSnapshot.IsBreakpoint = isBreakpoint;
     mSnapshot.Depth = lua_stackdepth(state);
     for (int32 level = 0; level < 8; ++level)
     {
@@ -403,7 +404,7 @@ void Runtime::OnBreak(lua_State* state, lua_Debug* debug) noexcept
             return;
         } // Resume executes the stopped instruction once.
 
-        runtime->Capture(state);
+        runtime->Capture(state, true);
         lua_break(state);
     }
 }
@@ -424,7 +425,7 @@ void Runtime::OnStep(lua_State* state, lua_Debug* debug) noexcept
         (runtime->mMode == ResumeMode::Into || (runtime->mMode == ResumeMode::Over && depth <= runtime->mStepDepth) ||
          (runtime->mMode == ResumeMode::Out && depth < runtime->mStepDepth)))
     {
-        runtime->Capture(state);
+        runtime->Capture(state, false);
         lua_break(state);
     }
 }

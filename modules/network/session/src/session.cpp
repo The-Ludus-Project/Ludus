@@ -49,29 +49,36 @@ bool WriteCompatibility(const SessionSettings& settings, uint16 messageBytes, st
                                 ludus::foundation::MakeBorrowedView(destination.subspan(MESSAGE_BYTES_OFFSET))) == true;
 }
 
-bool ReadCompatibility(const SessionSettings& settings, std::span<const uint8> source, uint16& outMessageBytes) noexcept
+CompatibilityField
+ReadCompatibility(const SessionSettings& settings, std::span<const uint8> source, uint16& outMessageBytes) noexcept
 {
-    if (source.size() < COMPATIBILITY_BYTES)
-    {
-        return false;
-    }
     uint32 protocol = 0;
     uint64 schema = 0;
     uint64 content = 0;
     uint16 messageBytes = 0;
     if (TryReadLittleEndian(ludus::foundation::MakeBorrowedView(source), protocol) == false ||
-        TryReadLittleEndian(ludus::foundation::MakeBorrowedView(source.subspan(SCHEMA_OFFSET)), schema) == false ||
-        TryReadLittleEndian(ludus::foundation::MakeBorrowedView(source.subspan(CONTENT_OFFSET)), content) == false ||
-        TryReadLittleEndian(ludus::foundation::MakeBorrowedView(source.subspan(MESSAGE_BYTES_OFFSET)), messageBytes) ==
-            false ||
-        protocol != settings.ProtocolVersion || schema != settings.SchemaFingerprint ||
-        content != settings.ContentFingerprint || messageBytes < MESSAGE_HEADER_BYTES ||
-        messageBytes > MAX_MESSAGE_BYTES)
+        protocol != settings.ProtocolVersion)
     {
-        return false;
+        return CompatibilityField::ProtocolVersion;
+    }
+    if (TryReadLittleEndian(ludus::foundation::MakeBorrowedView(source.subspan(SCHEMA_OFFSET)), schema) == false ||
+        schema != settings.SchemaFingerprint)
+    {
+        return CompatibilityField::SchemaFingerprint;
+    }
+    if (TryReadLittleEndian(ludus::foundation::MakeBorrowedView(source.subspan(CONTENT_OFFSET)), content) == false ||
+        content != settings.ContentFingerprint)
+    {
+        return CompatibilityField::ContentFingerprint;
+    }
+    if (TryReadLittleEndian(ludus::foundation::MakeBorrowedView(source.subspan(MESSAGE_BYTES_OFFSET)), messageBytes) ==
+            false ||
+        messageBytes < MESSAGE_HEADER_BYTES || messageBytes > MAX_MESSAGE_BYTES)
+    {
+        return CompatibilityField::MessageBytes;
     }
     outMessageBytes = messageBytes;
-    return true;
+    return CompatibilityField::None;
 }
 
 BorrowedView<const uint8> BorrowBytes(std::span<const uint8> bytes) noexcept
@@ -212,8 +219,20 @@ void Session::Close() noexcept
     }
 }
 
-void Session::finish(SessionEnd reason) noexcept
+void Session::finish(SessionEnd reason, CompatibilityField field) noexcept
 {
+    if (mCallbacks.InspectorOrNull != nullptr)
+    {
+        mCallbacks.InspectorOrNull->Record(
+        {
+            .Time = mNow,
+            .Header = { .Kind = 0, .Session = mEpoch },
+            .Generation = mGeneration,
+            .Event = InspectionEvent::Closed,
+            .End = reason,
+            .Field = field,
+        });
+    }
     mTransport.Close();
     mTicket = {};
     mTicketBytes = 0;
@@ -222,6 +241,36 @@ void Session::finish(SessionEnd reason) noexcept
     mEarlyBulkCount = 0;
     mEnd = reason;
     mState = SessionState::Closed;
+}
+
+void Session::becomeActive() noexcept
+{
+    mState = SessionState::Active;
+    if (mCallbacks.InspectorOrNull != nullptr)
+    {
+        mCallbacks.InspectorOrNull->Record(
+        {
+            .Time = mNow,
+            .Header = { .Kind = 0, .Session = mEpoch },
+            .Generation = mGeneration,
+            .Event = InspectionEvent::Active,
+        });
+    }
+}
+
+void Session::inspectMessage(InspectionEvent event, const MessageView& view) noexcept
+{
+    if (mCallbacks.InspectorOrNull != nullptr)
+    {
+        mCallbacks.InspectorOrNull->Record(
+        {
+            .Time = mNow,
+            .Header = view.Header,
+            .Generation = mGeneration,
+            .Bytes = MESSAGE_HEADER_BYTES + view.Payload.size(),
+            .Event = event,
+        });
+    }
 }
 
 SessionSendResult Session::Queue(Channel lane, uint16 kind, BorrowedView<const uint8> payload) noexcept
@@ -357,7 +406,7 @@ void Session::receiveHandshake(const ReceivedFrame& frame, const MessageView& vi
     if (mHandshake == Handshake::WaitReady && view.Header.Kind == READY_KIND && view.Header.Session == mEpoch &&
         view.Payload.empty() == true)
     {
-        mState = SessionState::Active;
+        becomeActive();
         return;
     }
     if (mHandshake == Handshake::WaitHello && view.Header.Kind == HELLO_KIND &&
@@ -365,9 +414,10 @@ void Session::receiveHandshake(const ReceivedFrame& frame, const MessageView& vi
         view.Payload.size() <= HELLO_PAYLOAD_BYTES)
     {
         uint16 peerBytes = 0;
-        if (ReadCompatibility(mSettings, view.Payload, peerBytes) == false)
+        const CompatibilityField field = ReadCompatibility(mSettings, view.Payload, peerBytes);
+        if (field != CompatibilityField::None)
         {
-            finish(SessionEnd::Incompatible);
+            finish(SessionEnd::Incompatible, field);
             return;
         }
         if (mCallbacks.AdmitOrNull(mCallbacks.ContextOrNull,
@@ -386,9 +436,11 @@ void Session::receiveHandshake(const ReceivedFrame& frame, const MessageView& vi
         view.Payload.size() == COMPATIBILITY_BYTES)
     {
         uint16 peerBytes = 0;
-        if (ReadCompatibility(mSettings, view.Payload, peerBytes) == false || peerBytes > mMessageBytes)
+        const CompatibilityField field = ReadCompatibility(mSettings, view.Payload, peerBytes);
+        if (field != CompatibilityField::None || peerBytes > mMessageBytes)
         {
-            finish(SessionEnd::Incompatible);
+            finish(SessionEnd::Incompatible,
+                   field == CompatibilityField::None ? CompatibilityField::MessageBytes : field);
             return;
         }
         mMessageBytes = peerBytes;
@@ -417,6 +469,7 @@ void Session::deliver(const MessageView& view) noexcept
     }
     mWindows[index] = window;
     ++mCounters.Delivered;
+    inspectMessage(InspectionEvent::Received, view);
     mCallbacks.DeliverOrNull(mCallbacks.ContextOrNull, view.Header.Lane, view.Header.Kind, BorrowBytes(view.Payload));
 }
 
@@ -474,6 +527,14 @@ void Session::sendFrames(Timestamp now, const SessionBudget& budget) noexcept
         {
             finish(SessionEnd::TransportClosed);
             return;
+        }
+        if (result == TransportResult::Ok && isHandshake == false && mCallbacks.InspectorOrNull != nullptr)
+        {
+            MessageView view;
+            if (DecodeMessage(mPending.GetBytes(), view) == WireStatus::Ok)
+            {
+                inspectMessage(InspectionEvent::Sent, view);
+            }
         }
         bytes -= mPending.Size;
         mPending.Size = 0;
@@ -542,7 +603,7 @@ void Session::advanceHandshakeAfterSend() noexcept
             mHandshake = Handshake::WaitReady;
             break;
         case Handshake::SendReady:
-            mState = SessionState::Active;
+            becomeActive();
             break;
         default:
             finish(SessionEnd::InvalidHandshake);
