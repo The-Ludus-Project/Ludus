@@ -214,9 +214,9 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     connect(mRunToCursor, &QPushButton::clicked, this, &ScriptWorkspace::runToCursor);
     Break_->setToolTip(QStringLiteral(
         "Luau supports line and node breakpoints. Conditions, hit counts and logpoints are unavailable."));
-    Debug_ = new DebugInspection(this);
-    Debug_->setObjectName(QStringLiteral("scriptDebug"));
-    connect(Debug_, &DebugInspection::FrameChanged, this, [this](foundation::int32 index) {
+    mDebugInspection = new DebugInspection(this);
+    mDebugInspection->setObjectName(QStringLiteral("scriptDebug"));
+    connect(mDebugInspection, &DebugInspection::FrameChanged, this, [this](foundation::int32 index) {
         if (index >= 0 && index < mFrames.size() && mFrames.at(index).Path != Path_ && Dirty_ == false &&
             mFrameAssets.at(index).isEmpty() == false)
         {
@@ -224,19 +224,19 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
         }
         showDebugFrame(true);
     });
-    connect(Debug_, &DebugInspection::ValuesChanged, this, [this]() {
-        const foundation::int32 index = Debug_->GetFrameIndex();
+    connect(mDebugInspection, &DebugInspection::ValuesChanged, this, [this]() {
+        const foundation::int32 index = mDebugInspection->GetFrameIndex();
         const foundation::int32 line =
             index >= 0 && index < mFrames.size() && mFrames.at(index).Path == Path_ && MapsMatch() == true
                 ? mFrames.at(index).Line
                 : 0;
-        Text_->SetDebugLocation(Graph_ == false ? line : 0, Debug_->GetInlineValues());
+        Text_->SetDebugLocation(Graph_ == false ? line : 0, mDebugInspection->GetInlineValues());
     });
     connect(Text_, &CodeEditor::ToggleBreakpointRequested, this, [this]() {
         toggleSourceBreakpoint(Text_->textCursor().blockNumber() + 1);
     });
     connect(Text_, &CodeEditor::BreakpointLineRequested, this, &ScriptWorkspace::toggleSourceBreakpoint);
-    layout->addWidget(Debug_);
+    layout->addWidget(mDebugInspection);
     Status_ = new QLabel(QStringLiteral("Open a project with ludus.scripts.json."), this);
     Status_->setWordWrap(true);
     layout->addWidget(Status_);
@@ -681,8 +681,8 @@ void ScriptWorkspace::applyScriptAvailability()
     }
     Amount_->setEnabled(hasScript);
     Amount_->setToolTip(tooltip);
-    Debug_->setEnabled(hasScript);
-    Debug_->setToolTip(tooltip);
+    mDebugInspection->setEnabled(hasScript);
+    mDebugInspection->setToolTip(tooltip);
     LanguageTools_->setToolTip(tooltip);
     LanguageTools_->setEnabled(hasScript == true && Graph_ == false && CodeFormatter::IsAvailable() == true);
 }

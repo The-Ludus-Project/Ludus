@@ -459,10 +459,17 @@ It copied `amount = 1` at the breakpoint, `amount = 2` after Step Into
 and the caller's `amount = 1` after Step Out. Step Over reached a fresh
 stop. A second invocation hit the same line with a distinct identity and
 applied one door command on completion. GameHost rejected the stale stop
-and restarted the behavior under a new execution identity.
+and restarted the behavior under a new execution identity. A separate native
+attach with the same cooked package and inputs `1, 2` stopped in GameHost's
+scripted game publication callback. It showed all threads stopped and one
+command with operation `200`, entity slot `0`, and amount `2`. After
+detach, the host published one command at tick `2`, matching the Luau run.
+Generated Luau stopped on the Increment and If nodes on both branches, the
+DoorOpen node on the true branch, and compiled line `27` with no authored
+node on either branch. The two invocations published one command in total.
 
 Pending qualification includes the interactive editor journeys, the authored
-node stepping sequence, the paired Luau-to-native door trace, and the author
+node stepping sequence, the paired Luau-to-native door trace in the Editor, and the author
 and screen-reader sessions in #1267.
 
 Gate: the `[lldb-dap]` tests and the Luau adapter tests pass; a recorded run

@@ -142,7 +142,7 @@ private:
     ScriptLanguageService* Assistance_;
     QToolButton* LanguageTools_;
     QTableWidget* Nodes_;
-    DebugInspection* Debug_;
+    DebugInspection* mDebugInspection;
     QLabel* Status_;
     QPushButton* Cook_;
     QPushButton* Reload_;

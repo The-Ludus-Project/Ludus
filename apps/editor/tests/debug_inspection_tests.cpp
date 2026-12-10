@@ -1,6 +1,8 @@
+#include "internal/code_document_controller.h"
 #include "internal/code_editor.h"
 #include "internal/dap_client.h"
 #include "internal/debug_inspection.h"
+#include "internal/script_code_document.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -60,11 +62,14 @@ TEST_CASE("Debugger watches only project the current selected frame", "[editor][
 
 TEST_CASE("Debugger decorations and F9 leave source revision and history intact", "[editor][debugger]")
 {
+    ScriptCodeDocument source;
+    const QByteArray sourceBytes = QByteArrayLiteral("local amount = 41\namount += 1\n");
+    source.SetBaseline(sourceBytes);
     CodeEditor editor;
-    editor.setPlainText(QStringLiteral("local amount = 41\namount += 1\n"));
-    editor.document()->setModified(false);
-    const int revision = editor.document()->revision();
-    const int undoSteps = editor.document()->availableUndoSteps();
+    CodeDocumentController controller(editor);
+    controller.Bind(&source);
+    const CodeDocumentIdentity identity = source.GetSnapshot().Identity;
+    const bool canUndo = source.CanUndo();
     QSignalSpy toggle(&editor, &CodeEditor::ToggleBreakpointRequested);
     editor.SetBreakpointMarkers({{ .Line = 2, .IsVerified = true, .Description = QStringLiteral("Bound") }}, true);
     editor.SetDebugLocation(2, QStringLiteral("amount = 41"));
@@ -83,9 +88,10 @@ TEST_CASE("Debugger decorations and F9 leave source revision and history intact"
     CHECK(gutterToggle.first().first().toInt() == 2);
     editor.SetDebugLocation(0, {});
     CHECK(editor.toPlainText() == QStringLiteral("local amount = 41\namount += 1\n"));
-    CHECK(editor.document()->revision() == revision);
-    CHECK(editor.document()->availableUndoSteps() == undoSteps);
-    CHECK(editor.document()->isModified() == false);
+    CHECK(source.GetDraft() == sourceBytes);
+    CHECK(source.GetSnapshot().Identity == identity);
+    CHECK(source.CanUndo() == canUndo);
+    CHECK(source.IsDirty() == false);
 }
 
 #if !defined(Q_OS_WASM)

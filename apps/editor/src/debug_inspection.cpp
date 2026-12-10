@@ -86,9 +86,12 @@ void DebugInspection::SetStop(const QString& identity, const QString& summary, c
         for (const DebugFrameLocation& frame : frames)
         {
             const QString location =
-                frame.Path.isEmpty() == false && frame.Line > 0
+                frame.Path.isEmpty() == false && frame.Node.isEmpty() == false
+                    ? QStringLiteral("%1 · node %2").arg(QDir::toNativeSeparators(frame.Path), frame.Node)
+                : frame.Path.isEmpty() == false && frame.Line > 0
                     ? QStringLiteral("%1:%2").arg(QDir::toNativeSeparators(frame.Path)).arg(frame.Line)
-                    : QStringLiteral("Source location unavailable");
+                : frame.Detail.isEmpty() == false ? frame.Detail
+                                                  : QStringLiteral("Source location unavailable");
             QTreeWidgetItem* item = new QTreeWidgetItem(mStack, {frame.Function, location});
             item->setToolTip(1, frame.Detail.isEmpty() == false ? frame.Detail : location);
         }

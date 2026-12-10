@@ -1,5 +1,6 @@
 #pragma once
 
+#include "internal/code_document.h"
 #include "internal/dap_client.h"
 #include "internal/debug_inspection.h"
 
@@ -14,7 +15,6 @@
 
 QT_BEGIN_NAMESPACE
 class QPushButton;
-class QTextDocument;
 QT_END_NAMESPACE
 
 namespace ludus::editor
@@ -85,7 +85,7 @@ private:
     QHash<QString, int> mLatestBreakpointRequests;
     QList<DebugFrameLocation> mFrames;
     QList<qint64> mFrameIds;
-    QHash<const QTextDocument*, int> mStopRevisions;
+    QHash<QString, CodeDocumentIdentity> mStopRevisions;
     QSet<QString> mDirtyBreakpointPaths;
     QString mProject;
     QString mStopSummary;

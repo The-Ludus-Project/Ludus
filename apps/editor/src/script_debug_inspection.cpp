@@ -304,9 +304,9 @@ void ScriptWorkspace::refreshDebugInspection()
         const QString waiting = outcome.isEmpty() == false
                                     ? QStringLiteral("Luau · ") + outcome
                                     : QStringLiteral("Luau · Waiting for a script invocation to pause.");
-        Debug_->Clear(play.ScriptMessage.isEmpty() == false ? play.ScriptMessage
-                      : isLive == true ? waiting
-                                       : QStringLiteral("Luau · Start Live Play to debug scripts."));
+        mDebugInspection->Clear(play.ScriptMessage.isEmpty() == false ? play.ScriptMessage
+                                : isLive == true ? waiting
+                                                 : QStringLiteral("Luau · Start Live Play to debug scripts."));
         Text_->SetDebugLocation(0, {});
     }
     else
@@ -325,6 +325,7 @@ void ScriptWorkspace::refreshDebugInspection()
                 const QString asset = rawSource.section(QLatin1Char('/'), -1);
                 const QJsonObject cooked = getCookedProgram(asset);
                 QString path;
+                bool isGenerated = false;
                 for (foundation::int32 index = 0; index < Assets_->count(); ++index)
                 {
                     const QJsonObject program = Assets_->itemData(index).toJsonObject();
@@ -332,6 +333,7 @@ void ScriptWorkspace::refreshDebugInspection()
                     {
                         const QString packagePath =
                             QDir(Root_).absoluteFilePath(Sidecar_.value(QStringLiteral("package")).toString());
+                        isGenerated = program.contains(QStringLiteral("graph"));
                         const QString relative = program.value(QStringLiteral("source"))
                                                      .toString(program.value(QStringLiteral("graph")).toString());
                         path = QFileInfo(QFileInfo(packagePath).absoluteDir().filePath(relative)).canonicalFilePath();
@@ -346,7 +348,8 @@ void ScriptWorkspace::refreshDebugInspection()
                 {
                     .Function = function.isEmpty() == true ? QStringLiteral("(anonymous)") : function,
                     .Path = path,
-                    .Line = firstLine > 0 && compiledLine > 0 ? compiledLine - firstLine + 2 : 0,
+                    .Line =
+                        isGenerated == false && firstLine > 0 && compiledLine > 0 ? compiledLine - firstLine + 2 : 0,
                     .Detail = QStringLiteral("%1:%2 · cooked asset").arg(rawSource).arg(compiledLine),
                     .Node = frame.value(QStringLiteral("node")).toString(),
                 });
@@ -369,18 +372,18 @@ void ScriptWorkspace::refreshDebugInspection()
                          status.value(QStringLiteral("truncated")).toBool() == true
                              ? QStringLiteral(" · Snapshot truncated")
                              : QString());
-            Debug_->SetStop(identity,
-                            outcome.isEmpty() == true ? summary : summary + QStringLiteral(" · ") + outcome,
-                            mFrames);
+            mDebugInspection->SetStop(identity,
+                                      outcome.isEmpty() == true ? summary : summary + QStringLiteral(" · ") + outcome,
+                                      mFrames);
             showDebugFrame(true);
         }
         else
         {
-            const foundation::int32 index = Debug_->GetFrameIndex();
+            const foundation::int32 index = mDebugInspection->GetFrameIndex();
             if (index >= 0 && index < mFrames.size() && mFrames.at(index).Path == Path_ && hasCookedSource == true &&
                 Graph_ == false)
             {
-                Text_->SetDebugLocation(mFrames.at(index).Line, Debug_->GetInlineValues());
+                Text_->SetDebugLocation(mFrames.at(index).Line, mDebugInspection->GetInlineValues());
             }
             else
             {
@@ -477,10 +480,10 @@ void ScriptWorkspace::queueBreakpoint(const QString& path, foundation::int32 req
 
 void ScriptWorkspace::showDebugFrame(bool shouldReveal)
 {
-    const foundation::int32 index = Debug_->GetFrameIndex();
+    const foundation::int32 index = mDebugInspection->GetFrameIndex();
     if (index < 0 || index >= mFrames.size())
     {
-        Debug_->SetValues({}, {});
+        mDebugInspection->SetValues({}, {});
         return;
     }
     const DebugFrameLocation frame = mFrames.at(index);
@@ -493,7 +496,12 @@ void ScriptWorkspace::showDebugFrame(bool shouldReveal)
     {
         message += QStringLiteral(" Open the matching cooked source to see its paused line.");
     }
-    Debug_->SetValues(index == 0 ? mLocals : QList<DebugValue>{}, message.trimmed());
+    else if (Graph_ == true && frame.Node.isEmpty() == true)
+    {
+        message +=
+            QStringLiteral(" This compiled location has no authored node mapping. See the raw location in Call Stack.");
+    }
+    mDebugInspection->SetValues(index == 0 ? mLocals : QList<DebugValue>{}, message.trimmed());
     if (hasLocation == false || shouldReveal == false)
     {
         return;

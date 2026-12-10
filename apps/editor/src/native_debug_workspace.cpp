@@ -1,8 +1,10 @@
 #include "internal/native_debug_workspace.h"
 
+#include "internal/code_document_controller.h"
 #include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
 #include "internal/code_editor_area.h"
+#include "internal/code_file_document.h"
 #include "internal/controller.h"
 
 #include <QDialog>
@@ -282,8 +284,7 @@ void NativeDebugWorkspace::bindTabs()
                 }
             }
         }
-        connect(editor.document(), &QObject::destroyed, this, [this, path, document = editor.document()]() {
-            mStopRevisions.remove(document);
+        connect(editor.document(), &QObject::destroyed, this, [this, path]() {
             if (mBreakpoints.contains(path) == false)
             {
                 return;
@@ -303,7 +304,10 @@ void NativeDebugWorkspace::bindTabs()
         connect(&editor, &CodeEditor::BreakpointLineRequested, this, [this, tab](int line) {
             toggleBreakpoint(*tab, line);
         });
-        connect(editor.document(), &QTextDocument::contentsChanged, this, &NativeDebugWorkspace::paintDebugState);
+        connect(&tab->GetController(),
+                &CodeDocumentController::DraftTextChanged,
+                this,
+                &NativeDebugWorkspace::paintDebugState);
     }
     paintDebugState();
     updateControls();
@@ -534,9 +538,9 @@ void NativeDebugWorkspace::paintDebugState()
             });
         }
         tab->GetEditor().SetBreakpointMarkers(markers, true);
-        const QTextDocument* document = tab->GetEditor().document();
-        const bool hasLocation = location.Path == tab->GetPath() && isDirty == false &&
-                                 mStopRevisions.value(document, -1) == document->revision();
+        const CodeFileDocument* hostOrNull = tab->GetHostOrNull();
+        const bool hasLocation = location.Path == tab->GetPath() && isDirty == false && hostOrNull != nullptr &&
+                                 mStopRevisions.value(tab->GetPath()) == hostOrNull->GetSnapshot().Identity;
         tab->GetEditor().SetDebugLocation(hasLocation == true ? location.Line : 0,
                                           hasLocation == true ? mInspection->GetInlineValues() : QString());
     }
@@ -599,8 +603,11 @@ void NativeDebugWorkspace::onEvent(const QString& event, const QJsonObject& body
         ++mStop;
         for (const CodeDocumentTab* tab : mCodeArea.GetTabs())
         {
-            const QTextDocument* document = tab->GetEditor().document();
-            mStopRevisions.insert(document, document->revision());
+            const CodeFileDocument* hostOrNull = tab->GetHostOrNull();
+            if (hostOrNull != nullptr)
+            {
+                mStopRevisions.insert(tab->GetPath(), hostOrNull->GetSnapshot().Identity);
+            }
         }
         mThread = body.value(QStringLiteral("threadId")).toInteger();
         if (mThread > 0)
@@ -667,11 +674,11 @@ void NativeDebugWorkspace::requestFrame(int index)
     {
         for (const CodeDocumentTab* tab : mCodeArea.GetTabs())
         {
-            const QTextDocument* document = tab->GetEditor().document();
-            if (tab->GetPath() == location.Path && mStopRevisions.contains(document) == false &&
-                tab->IsDirty() == false)
+            const CodeFileDocument* hostOrNull = tab->GetHostOrNull();
+            if (tab->GetPath() == location.Path && mStopRevisions.contains(location.Path) == false &&
+                tab->IsDirty() == false && hostOrNull != nullptr)
             {
-                mStopRevisions.insert(document, document->revision());
+                mStopRevisions.insert(location.Path, hostOrNull->GetSnapshot().Identity);
             }
         }
         Q_EMIT SourceRevealed();
