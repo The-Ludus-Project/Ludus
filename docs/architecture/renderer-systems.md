@@ -4304,9 +4304,13 @@ owns native structures and authoritative retention; GDI schedules their work.
   Refit only when supported and topology/build flags permit it. Rebuild after
   measured traversal degradation; animated geometry can make repeated refits slow.
   Bound rebuild work and expose deferrals or quality reductions.
-- Keep BLAS geometry local and use a declared render origin for TLAS, rays and
-  shading. Multiple views can share a compatible TLAS or use different origin
-  versions. Validate nonuniform/mirrored transforms and geometric-normal winding;
+- Keep BLAS geometry mesh-local. Use a declared translation-only render origin
+  in world axes for TLAS instances, ray origins and position-dependent shading.
+  Subtract that origin from instance translations and positional inputs in
+  their wide representation before narrowing to float32. Keep camera rotation
+  in ray construction so view rotation alone cannot change acceleration bounds.
+  Multiple views can share a compatible TLAS or use different origin versions.
+  Validate nonuniform/mirrored transforms and geometric-normal winding;
   singular transforms fail admission. Rebasing invalidates incompatible histories.
 - Declare deformation-write to build-read, BLAS-build to TLAS-build and final
   build-write to trace-read dependencies. Scratch reuse waits for completion of
@@ -4323,6 +4327,21 @@ instances change. Add supported updates, amortized static builds, compaction and
 queue overlap individually after measuring build time, traversal time and peak
 overlap memory. AS caching is session-local initially; native serialization needs
 an explicit device/driver compatibility and content validation contract.
+
+The existing graph ray path still flattens geometry into float32 world-space
+triangles. Its [eye-relative camera inverse](shared-scene-shader-contract.md#raygen-and-closest-hit-linking)
+improves ray construction, and traversal still uses world-space positions.
+Qualify the translation-only origin when defining the instance representation
+for [RT1 foliage instancing #3027](https://github.com/The-Ludus-Project/Ludus/issues/3027).
+Compare a near-origin control with a jointly translated camera and scene
+containing thin geometry. Use identical sampling and test hit identity,
+distance, and raw linear CPU-oracle and GPU output. Rotate the view with the
+origin held fixed to verify acceleration reuse. Measure build and trace cost
+separately, including a view that crosses an origin boundary. Matt Pharr's
+test scene recovered nearby detail with translation alone. Rotating geometry
+into camera axes widened bounds around axis-aligned triangles and increased
+primitive tests.
+[Matt Pharr, *Rendering in Camera Space(ish)*, March 2018](https://pharr.org/matt/blog/2018/03/02/rendering-in-camera-space).
 
 ### Material and intersection parity
 
