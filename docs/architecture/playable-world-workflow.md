@@ -473,6 +473,40 @@ checks initial aim and continued input from straight-up and straight-down spawns
 python3 apps/first_person_player/tests/native_fixture.py /path/to/ludus_first_person_player
 ```
 
+### Add a switch that toggles a light
+
+In the World viewport or Hierarchy, select the switch entity. In **Properties**,
+choose **Add Component → On Interact**, keep **Toggle Light** as the action, and
+choose an enabled light with positive intensity. **Pick Light in Viewport**
+binds the clicked light, and **Select Target Light** locates the saved target.
+Apply the rule and save the World. Use **Start off in Play** on the target light
+to start dark while retaining its authored brightness when it turns on. The
+same action can bind a different light on a second switch.
+
+Start **Play** and press **E** near the switch. Each fresh press turns its light
+on or off once. When the nearest switch within reach is behind a Static
+Collider, move to a clear spot and press E again. Place the switch Transform at
+the point the player can reach and see. After leaving Play focus while holding
+E, release the key before pressing again.
+
+Select the switch in the Hierarchy to read its last attempt in **On Interact**.
+The attempt shows the input tick and the light resolved by the rule. A blocked
+or out-of-reach attempt shows the targeting decision. The input row reports
+when E is held and no new attempt occurred. Restart starts a new trace and
+restores the saved light state. If a target is removed, select the switch and
+choose a replacement. A failed preparation preserves the previously cooked
+snapshot. Editor Play and the standalone Raster player use the same cooked
+rule and input update, after movement and before Raster publishes the light.
+
+For the first-use session coordinated with
+[#1218](https://github.com/The-Ludus-Project/Ludus/issues/1218), ask the author
+to make one press alternate the entrance light and predict the two toggle ticks
+before the held-input trial. Use two same-named switches with distinct targets
+and opposite starting states. Alternate isolated and grouped fixtures, record
+wrong bindings and missed changes, and ask the author to explain an out-of-reach
+or blocked attempt from its tick and targeting evidence before revealing the
+cause. Repeat the resolved binding in the standalone player.
+
 ### Attach a Luau interaction to a World entity
 
 Use a macOS Editor and matching SDK built with the optional Behavior provider.

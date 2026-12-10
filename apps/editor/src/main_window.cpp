@@ -312,6 +312,9 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
         // The standalone Build and Launch command owns the external-window requirement.
         launchAfterPreview(LaunchAction::RunWithoutWindow, {}, false, address);
     });
+    connect(Controller_, &EditorController::WorldPlayTraceStarted, World_, &WorldWorkspace::BeginSwitchTrace);
+    connect(Controller_, &EditorController::WorldPlayTraceOutput, World_, &WorldWorkspace::AppendSwitchTrace);
+    connect(Controller_, &EditorController::WorldPlayTraceEnded, World_, &WorldWorkspace::EndSwitchTrace);
     connect(World_, &WorldWorkspace::BehaviorScriptRequested, this, [this](const QString& asset) {
         if (Scripts_->OpenAsset(asset) == true)
         {

@@ -192,6 +192,39 @@
       ]
     },
     {
+      "id": "onInteract",
+      "label": "On Interact",
+      "help": "Run this action once per fresh Interact press when the player can reach and see the switch.",
+      "required": false,
+      "properties": [
+        {
+          "id": "action",
+          "label": "Action",
+          "type": "enum",
+          "choices": ["Toggle Light"],
+          "default": "Toggle Light",
+          "help": "Turns the target on when it is off and off when it is on."
+        },
+        {
+          "id": "light",
+          "label": "Target light",
+          "type": "entity",
+          "default": "",
+          "help": "Choose the authored Light this switch controls."
+        },
+        {
+          "id": "reach",
+          "label": "Reach",
+          "type": "number",
+          "default": 2,
+          "min": 0.1,
+          "max": 10,
+          "unit": "m",
+          "help": "Distance from the player's eye to the switch Transform."
+        }
+      ]
+    },
+    {
       "id": "interactBehavior",
       "label": "Interact Behavior",
       "help": "Run a project Luau entrypoint when the player presses E near this entity's Transform.",
@@ -299,6 +332,13 @@
           "unit": "cd / lx",
           "min": 0,
           "max": 1000000
+        },
+        {
+          "id": "startsOffInPlay",
+          "label": "Start off in Play",
+          "type": "boolean",
+          "default": false,
+          "help": "Start this switch-controlled light dark. Intensity sets its brightness when the switch turns it on."
         },
         {
           "id": "range",

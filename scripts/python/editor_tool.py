@@ -815,7 +815,6 @@ class Supervisor:
             if len((self.captured_stdout + text).encode()) > MAX_PROTOCOL_LINE:
                 raise ProtocolError("captured command output exceeded its bound")
             self.captured_stdout += text
-        self._writer.output(stage, stream, text)
         if self._ready_marker is not None and stream == "stdout":
             # Output dropped for lack of credit still counts: readiness is a control event.
             seen = self._ready_tail + text
@@ -825,6 +824,9 @@ class Supervisor:
                 self._writer.runtime_ready()
             else:
                 self._ready_tail = seen[-(len(self._ready_marker) - 1):] if len(self._ready_marker) > 1 else ""
+        # Establish the active Play observation before forwarding the chunk. The pipe may combine the
+        # first presented frame and a fresh input record in a single read.
+        self._writer.output(stage, stream, text)
 
     def latch_cancel(self) -> None:
         self.cancel_latched = True

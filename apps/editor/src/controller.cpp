@@ -691,6 +691,7 @@ void EditorController::PlayWorld(const ToolLaunch& launch)
 {
     if (CanPlayWorld() == true)
     {
+        mWorldTracePath = launch.WorldPath;
         StartJob(ActionKind::PlayWorld, ToolOperation::PlayWorld, launch);
     }
 }
@@ -874,6 +875,11 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             Log_.Append(event.Stream == ProtocolEvent::OutputStreamTag::Stderr ? OutputStream::Stderr
                                                                                : OutputStream::Stdout,
                         event.Text);
+            if (State_.ActiveAction == ActionKind::PlayWorld && event.Stage == QStringLiteral("running") &&
+                event.Stream == ProtocolEvent::OutputStreamTag::Stdout && State_.StopLatched == false)
+            {
+                Q_EMIT WorldPlayTraceOutput(event.Text);
+            }
             break;
         case ProtocolEvent::Type::RuntimeStarted: {
             LastPid_ = event.Pid;
@@ -888,6 +894,10 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
         case ProtocolEvent::Type::RuntimeReady:
             if (event.Job == State_.ActiveJob && State_.StopLatched == false)
             {
+                if (State_.ActiveAction == ActionKind::PlayWorld && mReadyRuntimeJob != event.Job)
+                {
+                    Q_EMIT WorldPlayTraceStarted(mWorldTracePath);
+                }
                 mReadyRuntimeJob = event.Job;
             }
             break;
@@ -934,6 +944,10 @@ void EditorController::OnToolEvent(const ProtocolEvent& event)
             }
             break;
         case ProtocolEvent::Type::Result: {
+            if (State_.ActiveAction == ActionKind::PlayWorld && mReadyRuntimeJob == event.Job)
+            {
+                Q_EMIT WorldPlayTraceEnded();
+            }
             LastResult result;
             result.Stage = State_.OperationPhase;
             if (event.Outcome == QStringLiteral("success"))

@@ -3,6 +3,7 @@
 #include "internal/render_graph_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
+#include "internal/world_switch_inspector.h"
 #include "playable_snapshot.h"
 #include "scene_fixture.h"
 #include "world_climate_fixture.h"
@@ -578,5 +579,93 @@ TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable
         CHECK(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), output, nullptr, error) == false);
         CHECK(error.contains(QStringLiteral("remove Static Collider")) == true);
     }
+}
+TEST_CASE("Switch rules cook addressed light bindings and preserve an accepted snapshot on a deleted target",
+          "[world][playable-world][world-switch]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    QString error;
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset("world.schema.json"_L1, schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    QString spawn;
+    QString firstSwitch;
+    QString secondSwitch;
+    QString firstLight;
+    QString secondLight;
+    REQUIRE(CreateWorldObject(world, entropy, "First Person Player"_L1, spawn, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Cube"_L1, firstSwitch, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Cube"_L1, secondSwitch, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, firstLight, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, secondLight, error) == true);
+    const auto bind = [&world, &error](const QString& owner, const QString& target) {
+        QJsonObject components = world.Entity(owner).value("components"_L1).toObject();
+        QJsonObject rule = components.value("onInteract"_L1).toObject();
+        rule.insert("light"_L1, target);
+        components.insert("onInteract"_L1, rule);
+        REQUIRE(world.Edit(owner, components, QStringLiteral("Switch"), error) == true);
+    };
+    REQUIRE(world.Attach(firstSwitch, error, "onInteract"_L1) == true);
+    REQUIRE(world.Attach(secondSwitch, error, "onInteract"_L1) == true);
+    bind(firstSwitch, firstLight);
+    bind(secondSwitch, secondLight);
+    const QJsonObject firstLightEntity = world.Entity(firstLight);
+    QJsonObject firstLightComponents = firstLightEntity.value("components"_L1).toObject();
+    QJsonObject light = firstLightComponents.value("light"_L1).toObject();
+    light.insert("startsOffInPlay"_L1, true);
+    firstLightComponents.insert("light"_L1, light);
+    REQUIRE(world.Edit(firstLight, firstLightComponents, QStringLiteral("Entrance Light"), error) == true);
+    const QString output = temporary.filePath("test.luplay"_L1);
+    const auto prepare = [&] {
+        return PreparePlayableWorld(temporary.path(), "test.world.json"_L1, world, "raster"_L1, output, nullptr, error);
+    };
+    INFO(error.toStdString());
+    REQUIRE(prepare() == true);
+    const QByteArray accepted = ReadBytes(output);
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(Decode(accepted, snapshot) == true);
+    REQUIRE(snapshot.Switches.GetSize() == 2);
+    CHECK(snapshot.Switches[0].SwitchSourceId == ComputeEntitySourceId(firstSwitch));
+    CHECK(snapshot.Switches[0].LightSourceId == ComputeEntitySourceId(firstLight));
+    CHECK(snapshot.Switches[0].ShouldStartOff == true);
+    CHECK(snapshot.Switches[1].SwitchSourceId == ComputeEntitySourceId(secondSwitch));
+    CHECK(snapshot.Switches[1].LightSourceId == ComputeEntitySourceId(secondLight));
+    CHECK(snapshot.Switches[1].ShouldStartOff == false);
+
+    WorldSwitchInspector inspector;
+    inspector.Begin(output);
+    const QString input = QStringLiteral("WorldSwitchInput 1 pressed\n");
+    const QString attempt = QStringLiteral("WorldSwitchAttempt 1 %1 %2 on 1 2\n")
+                                .arg(ComputeEntitySourceId(firstSwitch))
+                                .arg(ComputeEntitySourceId(firstLight));
+    inspector.AppendOutput(input + attempt.left(attempt.size() / 2));
+    inspector.AppendOutput(attempt.mid(attempt.size() / 2));
+    inspector.AppendOutput(QStringLiteral("WorldSwitchInput 2 held\n"));
+    CHECK(inspector.DescribeAttempt(world, firstSwitch).contains(QStringLiteral("Entrance Light")));
+    CHECK(inspector.DescribeAttempt(world, secondSwitch).contains(QStringLiteral("No attempt")));
+    CHECK(inspector.DescribeInput().contains(QStringLiteral("No new attempt")));
+    inspector.End();
+    inspector.AppendOutput(attempt);
+    CHECK(inspector.DescribeAttempt(world, firstSwitch).contains(QStringLiteral("Previous Play")));
+    inspector.Begin(output);
+    CHECK(inspector.DescribeAttempt(world, firstSwitch).contains(QStringLiteral("No attempt")));
+    CHECK(inspector.DescribeAttempt(world, secondSwitch).contains(QStringLiteral("No attempt")));
+
+    REQUIRE(world.RemoveEntity(secondLight, error) == true);
+    REQUIRE(prepare() == false);
+    CHECK(error.contains(secondSwitch));
+    CHECK(error.contains(secondLight));
+    CHECK(ReadBytes(output) == accepted);
+    QString replacement;
+    REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, replacement, error) == true);
+    bind(secondSwitch, replacement);
+    REQUIRE(prepare() == true);
+    REQUIRE(Decode(ReadBytes(output), snapshot) == true);
+    CHECK(snapshot.Switches[0].LightSourceId == ComputeEntitySourceId(firstLight));
+    CHECK(snapshot.Switches[1].LightSourceId == ComputeEntitySourceId(replacement));
 }
 } // namespace ludus::editor::tests

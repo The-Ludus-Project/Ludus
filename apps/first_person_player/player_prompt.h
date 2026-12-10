@@ -9,6 +9,7 @@ enum class DoorPrompt : foundation::uint8
 {
     None,
     Interact,
+    ToggleLight,
     Repair
 };
 

@@ -258,6 +258,9 @@ Q_SIGNALS:
     // Published after any state/log change. Rendering reads State()/Log(); it
     // must not trigger new edit actions (reentrancy is deferred by the window).
     void StateChanged();
+    void WorldPlayTraceStarted(const QString& world);
+    void WorldPlayTraceOutput(const QString& chunk);
+    void WorldPlayTraceEnded();
     void ScriptCookDiagnosticsReady(const QString& diagnostics, bool isSuccessful);
     void DebuggerSetupRequested();
     /// A ChangePlatforms job finished. On success the project has been reloaded and `text` is the tooling
@@ -353,6 +356,7 @@ private:
     qint64 LastPid_ = 0;
     /// The job whose player reported its first frame or opened a verified game window.
     uint64 mReadyRuntimeJob = 0;
+    QString mWorldTracePath;
     bool mIsGameWindowLaunch = false;
     foundation::uint64 ScriptCookJob_ = 0;
     QString ScriptCookOutput_;

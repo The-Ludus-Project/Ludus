@@ -174,6 +174,9 @@ public:
     /// @param outDropMetres Receives the fall height in metres, stopping clear of the floor. Unchanged on false.
     /// @return False if the player is unplaced, nothing is below, or the first surface is too steep to stand on.
     [[nodiscard]] bool FindFloorBelow(foundation::float64& outDropMetres) const noexcept;
+    /// Test the open segment between the active eye and a point in world metres against cooked static surfaces.
+    /// Returns false for an unplaced player or an invalid query. The endpoint may lie on a surface.
+    [[nodiscard]] bool HasLineOfSight(foundation::math::Vector3d targetWorld) const noexcept;
     /// Discard cooked collision, pose and pending input. Start again or Cook and Place to resume.
     void Reset() noexcept;
     /// Preview the assisted step from the accepted pose with the supplied current game eligibility.

@@ -2,6 +2,9 @@
 
 #include "internal/world_document.h"
 
+#include "internal/render_scene.h"
+#include "internal/world_celestial_light.h"
+
 #include <ludus/content/scene_format/playable_world.h>
 
 #include <QCryptographicHash>
@@ -10,6 +13,126 @@
 
 namespace ludus::editor
 {
+bool CanToggleWorldLight(const QJsonObject& entity)
+{
+    using namespace Qt::StringLiterals;
+    const QJsonObject light = entity.value("components"_L1).toObject().value("light"_L1).toObject();
+    return light.value("enabled"_L1).toBool() == true && light.value("intensity"_L1).toDouble() > 0 &&
+           (light.value("r"_L1).toDouble() > 0 || light.value("g"_L1).toDouble() > 0 ||
+            light.value("b"_L1).toDouble() > 0) &&
+           light.value("bakeAlwaysOn"_L1).toBool() == false && IsWorldEarthLight(light) == false &&
+           IsWorldCustomOrbitLight(light) == false;
+}
+
+namespace
+{
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the rule owner and its resolved light.
+QString GetSwitchRepair(const QJsonObject& owner, const QJsonObject& target)
+{
+    using namespace Qt::StringLiterals;
+    namespace format = content::scene_format;
+    const QJsonObject components = owner.value("components"_L1).toObject();
+    const QJsonObject rule = components.value(QString::fromLatin1(format::PLAYABLE_ON_INTERACT.data())).toObject();
+    if (components.value("transform"_L1).toObject().isEmpty() == true ||
+        rule.value("action"_L1).toString() != QString::fromLatin1(format::PLAYABLE_TOGGLE_LIGHT.data()))
+    {
+        return QStringLiteral("Add a Transform and choose Toggle Light.");
+    }
+    if (CanToggleWorldLight(target) == false)
+    {
+        const QString targetKey = rule.value("light"_L1).toString();
+        return QStringLiteral("Choose an enabled, non-baked Light with positive brightness. Current target: %1.")
+            .arg(targetKey.isEmpty() == true ? QStringLiteral("None") : targetKey);
+    }
+    const foundation::float64 reach = rule.value("reach"_L1).toDouble();
+    if (reach < static_cast<foundation::float64>(format::MIN_PLAYABLE_INTERACT_REACH_METRES) ||
+        reach > static_cast<foundation::float64>(format::MAX_PLAYABLE_INTERACT_REACH_METRES))
+    {
+        return QStringLiteral("Set Reach between 0.1 and 10 metres.");
+    }
+    return {};
+}
+} // namespace
+
+QString FindWorldSwitchProblem(const WorldDocument& world, QString& outRepair)
+{
+    using namespace Qt::StringLiterals;
+    outRepair.clear();
+    const QJsonArray entities = world.Draft().value("entities"_L1).toArray();
+    const QString component = QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data());
+    for (const QJsonValue value : entities)
+    {
+        const QJsonObject entity = value.toObject();
+        const QJsonValue rule = entity.value("components"_L1).toObject().value(component);
+        if (rule.isObject() == false)
+        {
+            continue;
+        }
+        outRepair = GetSwitchRepair(entity, world.Entity(rule.toObject().value("light"_L1).toString()));
+        if (outRepair.isEmpty() == false)
+        {
+            return world.GetEntityKey(entity);
+        }
+    }
+    return {};
+}
+
+bool EncodeWorldPlaySwitches(const WorldDocument& world,
+                             QJsonArray& inoutEntities,
+                             bool& outHasSwitches,
+                             QString& outError)
+{
+    using namespace Qt::StringLiterals;
+    namespace format = content::scene_format;
+    const QString component = QString::fromLatin1(format::PLAYABLE_ON_INTERACT.data());
+    const QJsonArray authored = world.Draft().value("entities"_L1).toArray();
+    QHash<QString, qsizetype> entityIndices;
+    for (qsizetype index = 0; index < authored.size(); ++index)
+    {
+        entityIndices.insert(world.GetEntityKey(authored[index].toObject()), index);
+    }
+    outHasSwitches = false;
+    for (qsizetype index = 0; index < authored.size(); ++index)
+    {
+        const QJsonObject entity = authored[index].toObject();
+        const QJsonObject components = entity.value("components"_L1).toObject();
+        if (components.contains(component) == false)
+        {
+            continue;
+        }
+        const QString key = world.GetEntityKey(entity);
+        const QJsonObject rule = components.value(component).toObject();
+        const QJsonObject transform = components.value("transform"_L1).toObject();
+        const qsizetype targetIndex = entityIndices.value(rule.value("light"_L1).toString(), -1);
+        const QJsonObject authoredTarget = targetIndex >= 0 ? authored[targetIndex].toObject() : QJsonObject{};
+        const QString repair = GetSwitchRepair(entity, authoredTarget);
+        if (repair.isEmpty() == false)
+        {
+            outError = QStringLiteral("%1 / On Interact: %2").arg(key, repair);
+            return false;
+        }
+        const foundation::float64 reach = rule.value("reach"_L1).toDouble();
+        const QJsonObject target = inoutEntities[targetIndex].toObject();
+        QJsonObject record = inoutEntities[index].toObject();
+        record.insert(
+            component,
+            QJsonObject{
+                {"action"_L1, rule.value("action"_L1)},
+                {"switch"_L1, QString::number(ComputeEntitySourceId(key))},
+                {"light"_L1, target.value("lightSourceId"_L1)},
+                {"position"_L1, QJsonArray{transform.value("x"_L1), transform.value("y"_L1), transform.value("z"_L1)}},
+                {"reach"_L1, reach},
+                {"startsOff"_L1,
+                 target.value("light"_L1)
+                     .toObject()
+                     .value(QString::fromLatin1(format::PLAYABLE_LIGHT_STARTS_OFF.data()))
+                     .toBool()}});
+        inoutEntities.replace(index, record);
+        outHasSwitches = true;
+    }
+    return true;
+}
+
 bool EncodeWorldPlayBehaviors(const WorldDocument& world,
                               const QByteArray& cookedPackage,
                               QJsonArray& inoutEntities,

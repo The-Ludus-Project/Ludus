@@ -171,7 +171,7 @@ bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture) noexc
 {
     if (Scene.Build(Snapshot) == false || Fluids.Open(Snapshot, Scene.Meshes, Scene.Items) == false ||
         Behavior.Open(Snapshot, Scene) == false || Sequences.Open(Snapshot, Scene) == false ||
-        Renderer.Open(device) == false)
+        Switches.Open(Snapshot, Scene) == false || Renderer.Open(device) == false)
     {
         return false;
     }

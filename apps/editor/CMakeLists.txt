@@ -948,6 +948,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
     src/world_play_behavior.cpp
+    src/world_switch_inspector.cpp
     src/world_play_sequence.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
@@ -981,6 +982,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_entity_search.h
     src/world_entity_search.cpp
     src/world_workspace.cpp
+    src/world_workspace_switch.cpp
     src/internal/world_json_references.h
     src/world_json_references.cpp
     src/internal/content_world_usages.h

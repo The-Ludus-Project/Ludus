@@ -28,6 +28,8 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION = 6
 inline constexpr foundation::uint32 PLAYABLE_WORLD_FLUID_SURFACE_VERSION = 7;
 /// Adds a per-surface opt-in to the texture-free Raster Play water material.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION = 8;
+/// Snapshot version that requires a player with typed World switch support.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_SWITCH_VERSION = 9;
 /// Shared authored and prepared field for the optional procedural water material.
 inline constexpr char PLAYABLE_FLUID_PROCEDURAL_WATER[] = "proceduralWater";
 /// Built-in World component that drives a flat rectangular renderable during Raster Play.
@@ -60,6 +62,12 @@ inline constexpr foundation::usize MAX_PLAYABLE_SPAWN_KEY_BYTES = 128;
 inline constexpr std::string_view PLAYABLE_INTERACT_BEHAVIOR = "interactBehavior";
 /// Built-in World component that starts a saved rotation clip on a reachable fresh Interact press.
 inline constexpr std::string_view PLAYABLE_INTERACT_SEQUENCE = "interactSequence";
+/// Authored and cooked entity field for an On Interact rule.
+inline constexpr std::string_view PLAYABLE_ON_INTERACT = "onInteract";
+/// Serialized action name for the typed light toggle.
+inline constexpr std::string_view PLAYABLE_TOGGLE_LIGHT = "Toggle Light";
+/// Light field retaining its normal intensity while starting dark in Play.
+inline constexpr std::string_view PLAYABLE_LIGHT_STARTS_OFF = "startsOffInPlay";
 /// Smallest accepted distance in metres from the player eye to an interaction origin.
 inline constexpr foundation::float32 MIN_PLAYABLE_INTERACT_REACH_METRES = 0.1F;
 /// Largest accepted distance in metres from the player eye to an interaction origin.

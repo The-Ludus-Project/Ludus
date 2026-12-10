@@ -9,6 +9,7 @@
 #include "internal/document_well.h"
 #include "internal/graphics_capture_panel.h"
 #include "internal/main_window.h"
+
 #include "internal/play_progress.h"
 #include "internal/play_setup_dialog.h"
 #include "internal/play_spawn_footing.h"
@@ -18,6 +19,7 @@
 #include "internal/render_scene.h"
 #include "internal/tool_process.h"
 #include "internal/world_document.h"
+#include "internal/world_play_behavior.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/core.h>
@@ -635,6 +637,13 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     }
     if (World_->CheckBuiltInPlaySpawn(spawn, launch.WorldPath, error) == false)
     {
+        refuse(error);
+        return;
+    }
+    const QString switchNeedingRepair = FindWorldSwitchProblem(World_->Document(), error);
+    if (switchNeedingRepair.isEmpty() == false)
+    {
+        World_->RevealSwitchRule(switchNeedingRepair, error);
         refuse(error);
         return;
     }

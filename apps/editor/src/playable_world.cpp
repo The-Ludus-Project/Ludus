@@ -266,6 +266,7 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_SEQUENCE.data()),
+                                  QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data()),
                                   GetStaticColliderComponentId(),
                                   GetWorldAtmosphereComponentId()};
     QHash<QString, QString> labels;
@@ -352,11 +353,13 @@ bool PreparePlayableWorld(const QString& root,
     QJsonArray warnings;
     QJsonValue climate;
     QJsonObject behaviorPackage;
+    bool hasSwitches = false;
     uint32 manifestVersion = 0;
     RenderScene authored;
     if (CheckCancellation(cancelOrNull, outError) == false ||
         EncodeClimate(world, relativeWorld, climate, outError) == false ||
         ExtractEntities(world, entities, warnings, manifestVersion, outError) == false ||
+        EncodeWorldPlaySwitches(world, entities, hasSwitches, outError) == false ||
         EncodeWorldPlayBehaviors(world, cookedBehaviorPackage, entities, behaviorPackage, outError) == false ||
         RenderScene::Load(root, world, authored, outError, false) == false)
     {
@@ -520,6 +523,10 @@ bool PreparePlayableWorld(const QString& root,
     for (QJsonObject::const_iterator entry = artifacts.constBegin(); entry != artifacts.constEnd(); ++entry)
     {
         dependencies.append(QJsonObject{{"id"_L1, entry.key()}, {"key"_L1, entry.value()}});
+    }
+    if (hasSwitches == true)
+    {
+        manifestVersion = format::PLAYABLE_WORLD_SWITCH_VERSION;
     }
     if (behaviorPackage.isEmpty() == false && manifestVersion == content::scene_format::PLAYABLE_WORLD_VERSION)
     {

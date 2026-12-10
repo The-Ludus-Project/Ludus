@@ -27,8 +27,21 @@ target_link_libraries(ludus_player_sequences
     PRIVATE Ludus::SequenceContent Ludus::FoundationLogging)
 ludus_apply_project_defaults(ludus_player_sequences)
 
+add_library(ludus_player_switches STATIC player_switch.cpp)
+target_include_directories(ludus_player_switches PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_switches PUBLIC ludus_playable_snapshot Ludus::GameplayTraversal Ludus::Input
+    PRIVATE Ludus::FoundationLogging)
+ludus_apply_project_defaults(ludus_player_switches)
+
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+
+    add_executable(ludus_player_switch_tests tests/player_switch_tests.cpp)
+    target_link_libraries(ludus_player_switch_tests PRIVATE ludus_player_switches Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_player_switch_tests)
+    ludus_enable_test_exceptions(ludus_player_switch_tests)
+    add_test(NAME ludus_player_switch_tests COMMAND ludus_player_switch_tests)
+    set_tests_properties(ludus_player_switch_tests PROPERTIES LABELS "unit;world" TIMEOUT 30)
 
     add_executable(ludus_player_sequence_tests tests/player_sequence_tests.cpp)
     target_link_libraries(ludus_player_sequence_tests PRIVATE ludus_player_sequences Ludus::SequenceContent
@@ -86,7 +99,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_route.h player_world.h
         route_hitch.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
-        ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences
+        ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences ludus_player_switches
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
@@ -102,6 +115,10 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/route_fixture.py"
                 "$<TARGET_FILE:ludus_first_person_player>")
         set_tests_properties(ludus_first_person_world_route PROPERTIES TIMEOUT 240 LABELS "native;renderer")
+        add_test(NAME ludus_first_person_world_switch
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
+                --switch "$<TARGET_FILE:ludus_first_person_player>")
+        set_tests_properties(ludus_first_person_world_switch PROPERTIES TIMEOUT 240 LABELS "native;renderer")
     endif()
     if(LUDUS_BUILD_BEHAVIOR)
         ludus_require_python("World Behavior cooking")

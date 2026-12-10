@@ -176,6 +176,26 @@ bool ReadBehaviorBinding(JsonValue value, std::string_view entity, PlayerBehavio
     return true;
 }
 
+bool ReadSwitchBinding(JsonValue value, PlayerSwitchBinding& outBinding) noexcept
+{
+    std::string_view action;
+    PlayerSwitchBinding candidate;
+    if (value.Fields({"action", "switch", "light", "position", "reach", "startsOff"}) == false ||
+        value.Get("action").String(action) == false || action != format::PLAYABLE_TOGGLE_LIGHT ||
+        ReadSourceId(value.Get("switch"), candidate.SwitchSourceId) == false || candidate.SwitchSourceId == 0 ||
+        ReadSourceId(value.Get("light"), candidate.LightSourceId) == false || candidate.LightSourceId == 0 ||
+        ReadVector(value.Get("position"), candidate.PositionWorld) == false ||
+        ReadScalar(value.Get("reach"), candidate.ReachMetres) == false ||
+        candidate.ReachMetres < format::MIN_PLAYABLE_INTERACT_REACH_METRES ||
+        candidate.ReachMetres > format::MAX_PLAYABLE_INTERACT_REACH_METRES ||
+        value.Get("startsOff").Boolean(candidate.ShouldStartOff) == false)
+    {
+        return false;
+    }
+    outBinding = candidate;
+    return true;
+}
+
 /// A snapshot written before the climate drove the cloud layer has no "weather" object and keeps it homogeneous.
 /// Play integrates the map's displacement from zero, so the snapshot carries none.
 bool ReadCloudWeather(JsonValue weather, graphics::renderer::CloudLayerWeather& outWeather) noexcept
@@ -548,6 +568,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
     }
     SortedMap<std::string_view, bool> entitiesById;
     SortedMap<usize, bool> animatedObjects;
+    SortedMap<uint64, bool> switchIdentities;
     for (usize i = 0; i < entities.Count(); ++i)
     {
         const JsonValue entity = entities.At(i);
@@ -566,6 +587,17 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             PlayerBehaviorBinding binding;
             if (ReadBehaviorBinding(behavior, key, binding) == false ||
                 inoutSnapshot.Behaviors.TryAdd(binding) == false)
+            {
+                return false;
+            }
+        }
+        const JsonValue switchRule = entity.Get(format::PLAYABLE_ON_INTERACT);
+        if (switchRule.Valid() == true)
+        {
+            PlayerSwitchBinding binding;
+            if (version < format::PLAYABLE_WORLD_SWITCH_VERSION || ReadSwitchBinding(switchRule, binding) == false ||
+                switchIdentities.TryAddInPlace(binding.SwitchSourceId, true).Inserted == false ||
+                inoutSnapshot.Switches.TryAdd(binding) == false)
             {
                 return false;
             }
@@ -666,7 +698,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_WEIGHTED_FLICKER_VERSION &&
          version != format::PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION &&
          version != format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION &&
-         version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION))
+         version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION &&
+         version != format::PLAYABLE_WORLD_SWITCH_VERSION))
     {
         return;
     }
