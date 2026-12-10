@@ -179,6 +179,38 @@ Implementation files formatting VkResult use the private
 `internal/vulkan_diagnostics.h` adapter. Ordinary diagnostics use `LUDUS_LOG_*`;
 Foundation and public headers gain no Vulkan dependency from formatting.
 
+### Configure Vulkan validation for one launch
+
+Ludus's owned desktop Vulkan instance leaves layer activation to the Vulkan
+loader. Launch the workload with `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`
+to request the installed Khronos layer. Supply its options in a small
+`vk_layer_settings.txt` file and point `VK_LAYER_SETTINGS_PATH` at its absolute
+path. This lets each run select its own checks and keeps the file beside the
+diagnostic log under `out/`. With the SDK's Vulkan Configurator 3, use a text
+export to look up the settings and their dependencies for the installed layer.
+
+For layers using the Vulkan Layer Settings library, a setting in the environment
+overrides the same setting in the file, which in turn overrides an application
+default supplied through `VK_EXT_layer_settings`. Check for inherited overrides
+if an edit to the file has no effect. Start a fresh process after changing the
+settings because the layer reads them when Vulkan creates the instance.
+[Christophe Riccio, *Configuring Vulkan Layers*, March 2026, pp. 3–6, 10–12 and 17–23](https://www.lunarg.com/wp-content/uploads/2026/08/Configuring-Vulkan-Layers-2026-03c.pdf).
+
+If the workload log is quiet, repeat the launch with `VK_LOADER_DEBUG=layer` and
+confirm the Khronos validation layer was inserted. If it is missing, use
+`vulkaninfo --summary` in the same environment to check layer discovery and
+install the layer if needed. To confirm a particular check ran, use a workload
+that produces its expected diagnostic, such as the
+[SDK GPU-assisted validation fixture](../../architecture/graphics-debugging.md#preserve-vulkan-validation-evidence-separately-from-replay).
+Record the executable, driver, layer version and settings with the log.
+
+On Linux, start the Editor from the configured shell to inspect its Vulkan
+calls. The hosted game renders in a child process. To collect diagnostics from
+the game directly, launch the built executable from the terminal with the same
+saved World and renderer settings. See the
+[Editor, hosted game and SDK workflow](../../architecture/graphics-debugging.md#editor-hosted-game-and-sdk-workflow)
+for the process boundaries.
+
 ### Check Vulkan API usage for performance advisories
 
 Arm's [PerfDoc](https://github.com/ARM-software/perfdoc#perfdoc) moved to the
@@ -205,11 +237,11 @@ VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
 ```
 
 Confirm the run still presents three frames and inspect the log for validation
-errors and best-practices message IDs. If the log is quiet, confirm the layer
-loads with `VK_LOADER_DEBUG=layer` and check that its installed version supports
-both settings. Record the layer version, driver and workload with any advisory.
-Keep the normal core and synchronization checks for correctness. For an
-attachment load/store change, use the
+errors and best-practices message IDs. If the log is quiet, use the
+[launch checks above](#configure-vulkan-validation-for-one-launch) and verify the
+installed layer supports both settings. Keep the normal core and
+synchronization checks for correctness. For an attachment load/store change,
+use the
 [RHI attachment lifetime trial](../../architecture/rhi-gdi.md#attachment-lifetime-and-pass-groups)
 to compare output, GPU time and attachment traffic where available.
 
