@@ -785,8 +785,12 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     # The skin LUSL/Slang parity case draws 13 skin scenes, about 5 s each under ASan on lavapipe. The render-graph
     # frame cases timed out inside it after 108 s and 119 s of other cases (batches 46429621684 and 46724598024, after
     # more than 72 s and 61 s in it), so it runs as its own test.
+    # The deferred shadow parity case draws its ten sections' scenes from the LUSL and the Slang-original default graph.
+    # It took 59 s of ludus_renderer_pixels' 120 s on a slow hosted Mac whose other GPU suites also ran 1.3-1.9 times
+    # their usual time, and the group timed out there after 86 s in the batch before (batches 48503043844 and
+    # 48402807006), so it runs as its own test, as it does in the DXIL suite.
     set(renderer_pixel_exclusions
-        "~[reference-compute]~[polygon-sampling]~[metropolis]~[steinberg-physical-optics]~[skin-parity]~[depth-separation]")
+        "~[reference-compute]~[polygon-sampling]~[metropolis]~[steinberg-physical-optics]~[skin-parity]~[depth-separation]~[deferred-shadow-parity]")
     add_test(NAME ludus_renderer_pixels COMMAND ludus_renderer_render_tests
         "${renderer_pixel_exclusions}~[render-graph]" --durations yes)
     add_test(NAME ludus_renderer_graph_pixels COMMAND ludus_renderer_render_tests
@@ -859,7 +863,10 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     add_test(NAME ludus_renderer_physical_optics_parity COMMAND ludus_renderer_render_tests
         "[steinberg-physical-optics]" --durations yes)
     add_test(NAME ludus_renderer_skin_parity COMMAND ludus_renderer_render_tests "[skin-parity]" --durations yes)
+    add_test(NAME ludus_renderer_deferred_shadow_parity COMMAND ludus_renderer_render_tests "[deferred-shadow-parity]"
+        --durations yes)
     set_tests_properties(ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_skin_parity
+        ludus_renderer_deferred_shadow_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_raster_timeout_seconds})
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN))
         # Batch 47478164690 reached 180 s in this group after passing the atmosphere parity and several skin cases.
@@ -874,7 +881,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_case_timeout_seconds})
     if(APPLE)
         set_property(TEST ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_skin_parity
-            ludus_renderer_polygon_sampling_parity ludus_renderer_metropolis_parity ludus_renderer_physical_optics_parity
+            ludus_renderer_deferred_shadow_parity ludus_renderer_polygon_sampling_parity ludus_renderer_metropolis_parity
+            ludus_renderer_physical_optics_parity
             APPEND PROPERTY LABELS macos)
     endif()
 endif()
