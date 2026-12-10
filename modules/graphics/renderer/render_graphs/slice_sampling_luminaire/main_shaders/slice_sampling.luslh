@@ -44,8 +44,8 @@ struct LuminaireReceiver
 {
     float32x3 PositionWorld;
     float32x2 PositionPanelTangent; ///< Tangential panel coordinates of the receiver, s in Eq. (20).
-    float32 HeightPanel;           ///< Height above the panel plane in half extents, h in Eq. (20).
-    bool IsLit;                  ///< False below LUMINAIRE_MINIMUM_RECEIVER_HEIGHT or behind the panel.
+    float32 HeightPanel; ///< Height above the panel plane in half extents, h in Eq. (20).
+    bool IsLit; ///< False below LUMINAIRE_MINIMUM_RECEIVER_HEIGHT or behind the panel.
 };
 
 LuminaireReceiver MakeLuminaireReceiver(in Luminaire luminaire, in float32x3 positionWorld)
@@ -66,10 +66,10 @@ struct LuminaireLightSample
 {
     bool HasSample; ///< False for a null outcome or a receiver the panel cannot light; every other field is then 0.
     uint32 Tile;
-    float32x2 SlopePanel;           ///< Slope z of the emitted direction.
+    float32x2 SlopePanel; ///< Slope z of the emitted direction.
     float32x2 PositionPanelTangent; ///< Panel point a = s - h z.
-    float32x3 PositionWorld;        ///< The panel point, the shadow ray's endpoint.
-    float32x3 DirectionWorld;       ///< Unit receiver-to-panel direction.
+    float32x3 PositionWorld; ///< The panel point, the shadow ray's endpoint.
+    float32x3 DirectionWorld; ///< Unit receiver-to-panel direction.
     float32x3 RadianceOverDensity;
 };
 
@@ -97,13 +97,13 @@ bool TrySolveSeedEquation(in LuminaireTile tile,
     float32x2x2 system = float32x2x2(1, 0, 0, 1) + receiver.HeightPanel * tile.EmissionToSlope;
     float32x2 rightSide = float32x2(dot(tile.EmissionToSlope[0], receiver.PositionPanelTangent),
                                     dot(tile.EmissionToSlope[1], receiver.PositionPanelTangent)) +
-                          tile.SlopeOffset +
-                          float32x2(dot(tile.WidthFactor[0], standardSeed), dot(tile.WidthFactor[1], standardSeed));
+        tile.SlopeOffset +
+        float32x2(dot(tile.WidthFactor[0], standardSeed), dot(tile.WidthFactor[1], standardSeed));
     float32 systemDeterminant = determinant(system);
     // Cramer's rule; the determinant is at least one for the luminaire's nonnegative spread and twist.
     outSlopePanel = float32x2(rightSide.x * system[1][1] - rightSide.y * system[0][1],
-                           rightSide.y * system[0][0] - rightSide.x * system[1][0]) /
-                    systemDeterminant;
+                              rightSide.y * system[0][0] - rightSide.x * system[1][0]) /
+        systemDeterminant;
     return FindLuminaireTile(receiver.PositionPanelTangent - receiver.HeightPanel * outSlopePanel) == tileIndex;
 }
 
@@ -153,7 +153,7 @@ float32 ComputeSolidAnglePerSlopeArea(in float32x2 slopePanel)
 
 /// Fill the geometric fields of a proposal at panel point a with slope z on the given tile.
 LuminaireLightSample
-MakeLuminaireLightSample(Luminaire luminaire, LuminaireReceiver receiver, uint32 tile, float32x2 slopePanel)
+    MakeLuminaireLightSample(Luminaire luminaire, LuminaireReceiver receiver, uint32 tile, float32x2 slopePanel)
 {
     LuminaireLightSample result = 0;
     result.HasSample = true;
@@ -182,12 +182,18 @@ LuminaireLightSample SampleLuminaireSlice(in Luminaire luminaire,
     outSeedWeight = 0;
     outGuideDensity = 0;
     if (receiver.IsLit == false)
-        { LuminaireLightSample empty = 0; return empty; }
+    {
+        LuminaireLightSample empty = 0;
+        return empty;
+    }
     float32x2 standardSeed = float32x2(ComputeStandardNormalQuantile(seedSample.x + LUMINAIRE_SEED_HALF_SPACING),
-                                 ComputeStandardNormalQuantile(seedSample.y + LUMINAIRE_SEED_HALF_SPACING));
+                                       ComputeStandardNormalQuantile(seedSample.y + LUMINAIRE_SEED_HALF_SPACING));
     float32 seedWeight = ComputeSeedWeight(luminaire, receiver, standardSeed, LUMINAIRE_INVALID_TILE);
     if (seedWeight <= 0)
-        { LuminaireLightSample empty = 0; return empty; }
+    {
+        LuminaireLightSample empty = 0;
+        return empty;
+    }
     // Select the root whose cumulative weight interval contains branchSample * W; the last root absorbs rounding.
     float32 target = branchSample * seedWeight;
     float32 cumulative = 0;
@@ -208,7 +214,10 @@ LuminaireLightSample SampleLuminaireSlice(in Luminaire luminaire,
     }
     // The two loops solve identically, so a positive W always has a root; stay null rather than index past the tiles.
     if (selectedTile == LUMINAIRE_INVALID_TILE)
-        { LuminaireLightSample empty = 0; return empty; }
+    {
+        LuminaireLightSample empty = 0;
+        return empty;
+    }
     LuminaireTile selected = GetLuminaireTile(luminaire, selectedTile);
     LuminaireLightSample result = MakeLuminaireLightSample(luminaire, receiver, selectedTile, selectedSlope);
     outSeedWeight = seedWeight;
@@ -223,11 +232,17 @@ LuminaireLightSample SampleLuminaireSlice(in Luminaire luminaire,
 LuminaireLightSample SampleLuminaireArea(in Luminaire luminaire, in LuminaireReceiver receiver, in float32x2 areaSample)
 {
     if (receiver.IsLit == false)
-        { LuminaireLightSample empty = 0; return empty; }
+    {
+        LuminaireLightSample empty = 0;
+        return empty;
+    }
     float32x2 positionPanel = areaSample * LUMINAIRE_PANEL_WIDTH - 1;
     uint32 tileIndex = FindLuminaireTile(positionPanel);
     if (tileIndex == LUMINAIRE_INVALID_TILE)
-        { LuminaireLightSample empty = 0; return empty; }
+    {
+        LuminaireLightSample empty = 0;
+        return empty;
+    }
     LuminaireLightSample result = 0;
     result.HasSample = true;
     result.Tile = tileIndex;
@@ -244,7 +259,7 @@ LuminaireLightSample SampleLuminaireArea(in Luminaire luminaire, in LuminaireRec
     LuminaireTile tile = GetLuminaireTile(luminaire, tileIndex);
     float32 density = EvaluateEmissionDensity(tile, ComputeStandardSeed(tile, positionPanel, result.SlopePanel));
     result.RadianceOverDensity = luminaire.RadianceScale * tile.Strength * tile.Tint *
-                                 (density * cosinePanel * GetLuminaireAreaWorld(luminaire) / distanceSquaredWorld);
+        (density * cosinePanel * GetLuminaireAreaWorld(luminaire) / distanceSquaredWorld);
     return result;
 }
 
@@ -261,7 +276,10 @@ LuminaireLightSample SampleLuminaireDefensive(in Luminaire luminaire,
                                               in float32x2 areaSample)
 {
     if (receiver.IsLit == false)
-        { LuminaireLightSample empty = 0; return empty; }
+    {
+        LuminaireLightSample empty = 0;
+        return empty;
+    }
     LuminaireLightSample result = 0;
     float32 seedWeight = 0.0;
     float32 guideDensity = 0.0;

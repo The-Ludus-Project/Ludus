@@ -46,17 +46,17 @@ bool IsRadianceFinite(in float32x3 radiance)
 enum class SliceSamplingEstimator : uint32
 {
     DefensiveSlice = 0, ///< Slice sampling mixed with uniform panel-area sampling (section 6.2).
-    Slice = 1,          ///< Slice sampling alone.
-    UniformArea = 2,    ///< Uniform panel-area sampling alone, the baseline of section 6.4.
+    Slice = 1, ///< Slice sampling alone.
+    UniformArea = 2, ///< Uniform panel-area sampling alone, the baseline of section 6.4.
 };
 
 /// One luminaire proposal of the estimator, with its BSDF, receiver cosine and shadow ray; zero for a null outcome,
 /// a direction below the surface or an occluded panel point.
 float32x3 SampleLuminaire(in SceneContext scene,
-                       in RayLaunch launch,
-                       in PrimaryShadingPoint shadingPoint,
-                       in SliceSamplingEstimator estimator,
-                       inout RayQueryContext inoutQueries)
+                          in RayLaunch launch,
+                          in PrimaryShadingPoint shadingPoint,
+                          in SliceSamplingEstimator estimator,
+                          inout RayQueryContext inoutQueries)
 {
     uint32 luminaireCount = GetLuminaireCount(scene);
     if (luminaireCount == 0)
@@ -73,10 +73,10 @@ float32x3 SampleLuminaire(in SceneContext scene,
     Luminaire luminaire = MakeLuminaire(info);
     LuminaireReceiver receiver = MakeLuminaireReceiver(luminaire, shadingPoint.Hit.PositionWorld);
     float32x2 seedSample = float32x2(SampleUniformFloat01(launch, SLICE_SEED_DIMENSION_FIRST),
-                               SampleUniformFloat01(launch, SLICE_SEED_DIMENSION_FIRST + 1));
+                                     SampleUniformFloat01(launch, SLICE_SEED_DIMENSION_FIRST + 1));
     float32 branchSample = SampleUniformFloat01(launch, SLICE_BRANCH_DIMENSION);
     float32x2 areaSample = float32x2(SampleUniformFloat01(launch, PANEL_AREA_DIMENSION_FIRST),
-                               SampleUniformFloat01(launch, PANEL_AREA_DIMENSION_FIRST + 1));
+                                     SampleUniformFloat01(launch, PANEL_AREA_DIMENSION_FIRST + 1));
     LuminaireLightSample light = 0;
     if (estimator == SliceSamplingEstimator::DefensiveSlice)
     {
@@ -141,7 +141,7 @@ float32x3 ShadeEstimator(in SceneContext scene,
     bool hasRecord =
         isPrimary == false ||
         TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, inout passQueries, PRIMARY_RANDOM_DIMENSION_FIRST) !=
-            SceneQuery::Failure;
+        SceneQuery::Failure;
     // Returns false for a primary miss (radiance is the environment) or a failure (radiance is 0); on success radiance
     // is the surface's emission.
     if (hasRecord == true && TryLoadPrimaryShadingPoint(GraphBuffer0,

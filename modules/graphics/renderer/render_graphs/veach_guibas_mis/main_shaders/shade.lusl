@@ -31,10 +31,10 @@ static const LightSelectionPolicy VEACH_LIGHT_SELECTION_POLICY =
 /// Light strategy: one light proposal and its shadow ray. With isMisWeighted it is weighted against
 /// BSDF sampling; otherwise it is the plain light-sampling estimator (weight one).
 float32x3 SampleLightStrategy(in SceneContext scene,
-                           in RayLaunch launch,
-                           in PrimaryShadingPoint shadingPoint,
-                           in bool isMisWeighted,
-                           inout RayQueryContext inoutQueries)
+                              in RayLaunch launch,
+                              in PrimaryShadingPoint shadingPoint,
+                              in bool isMisWeighted,
+                              inout RayQueryContext inoutQueries)
 {
     SceneLightSample sample = SampleLight(scene,
                                           shadingPoint.Hit,
@@ -70,14 +70,14 @@ float32x3 SampleLightStrategy(in SceneContext scene,
 /// BSDF strategy: one BSDF-sampled ray and the emitter or environment it reaches. With isMisWeighted
 /// it is weighted against light sampling; otherwise it is the plain BSDF-sampling estimator.
 float32x3 SampleBsdfStrategy(in SceneContext scene,
-                          in RayLaunch launch,
-                          in PrimaryShadingPoint shadingPoint,
-                          in bool isMisWeighted,
-                          inout RayQueryContext inoutQueries)
+                             in RayLaunch launch,
+                             in PrimaryShadingPoint shadingPoint,
+                             in bool isMisWeighted,
+                             inout RayQueryContext inoutQueries)
 {
     float32x3 directionSample = float32x3(SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST),
-                                    SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 1),
-                                    SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 2));
+                                          SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 1),
+                                          SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 2));
     float32x3 sampledDirectionWorld =
         SampleStandardBsdf(shadingPoint.Material, shadingPoint.ViewDirectionWorld, directionSample);
     float32 sampledLengthSquared = dot(sampledDirectionWorld, sampledDirectionWorld);

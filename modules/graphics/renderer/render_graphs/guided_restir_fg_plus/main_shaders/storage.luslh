@@ -139,13 +139,13 @@ bool HasFgPathCapacity(in RayLaunch launch)
     uint32 firstCount = GraphBuffer0.GetDimensions();
     uint32 secondCount = GraphBuffer1.GetDimensions();
     return GetFgPixelCount(launch) <= firstCount / FG_PATH_WORDS &&
-           GetFgPixelCount(launch) <= secondCount / FG_PATH_WORDS;
+        GetFgPixelCount(launch) <= secondCount / FG_PATH_WORDS;
 }
 bool HasFgIdentity(in uint32x4 identity, in SceneContext scene, in RayLaunch launch, in bool isHistory)
 {
     return all(identity.xy == scene.Generation) == true && identity.w == FG_VERSION &&
-           identity.z == (isHistory == true ? launch.SampleIndex : launch.SampleIndex + 1) &&
-           (isHistory == false || launch.SampleIndex > 0);
+        identity.z == (isHistory == true ? launch.SampleIndex : launch.SampleIndex + 1) &&
+        (isHistory == false || launch.SampleIndex > 0);
 }
 bool HasFgPoolCapacity(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
 {

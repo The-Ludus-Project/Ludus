@@ -57,13 +57,13 @@ static const int32 GRATING_EVERY_ORDER = 0x7fffffff;
 /// Lobes of the scene's materials (section 4.1).
 enum class OpticalLobe : uint32
 {
-    None = 0,                ///< No lobe reflects.
-    ConductorDirect = 1,     ///< The conductor's specular (delta) reflection.
-    ConductorScattered = 2,  ///< The conductor's rough scattering.
-    DielectricDirect = 3,    ///< The dielectric coat's specular (delta) reflection.
+    None = 0, ///< No lobe reflects.
+    ConductorDirect = 1, ///< The conductor's specular (delta) reflection.
+    ConductorScattered = 2, ///< The conductor's rough scattering.
+    DielectricDirect = 3, ///< The dielectric coat's specular (delta) reflection.
     DielectricScattered = 4, ///< The dielectric coat's rough scattering.
-    Diffuse = 5,             ///< The dielectric's diffuse base.
-    Grating = 6,             ///< A diffraction grating's orders.
+    Diffuse = 5, ///< The dielectric's diffuse base.
+    Grating = 6, ///< A diffraction grating's orders.
 };
 /// OpticalLobe values; SelectLobe draws from 1 to OPTICAL_LOBE_COUNT - 1.
 static const uint32 OPTICAL_LOBE_COUNT = 7;
@@ -71,21 +71,21 @@ static const uint32 OPTICAL_LOBE_COUNT = 7;
 /// Kinds of light endpoint, by the coherence they emit.
 enum class LightEndpointKind : uint32
 {
-    Radiator = 0,    ///< Mesh emitters, point and spot lights: Eq. (25) with A and Omega.
-    Sun = 1,         ///< Directional lights: sunlight's coherence.
+    Radiator = 0, ///< Mesh emitters, point and spot lights: Eq. (25) with A and Omega.
+    Sun = 1, ///< Directional lights: sunlight's coherence.
     Environment = 2, ///< The environment: the envelope's sigma_min.
 };
 
 /// A scene material as the paper's materials, before the wavelength is known.
 struct OpticalMaterial
 {
-    float32 ConductorWeight;  ///< Metallic: the conductor's share; the dielectric and its base share the rest.
+    float32 ConductorWeight; ///< Metallic: the conductor's share; the dielectric and its base share the rest.
     float32x3 ConductorEtaRgb; ///< Complex index n + i kappa of the conductor, per uplift band.
     float32x3 ConductorExtinctionRgb;
     bool HasDielectricInterface; ///< False for the purely diffuse model.
     float32 DielectricEta;
     float32x3 DiffuseAlbedoRgb;
-    float32 RmsHeightWorld;         ///< q of the Gaussian surface (section 4.1.1).
+    float32 RmsHeightWorld; ///< q of the Gaussian surface (section 4.1.1).
     float32 CorrelationLengthWorld; ///< sigma_s.
     bool IsGrating;
 };
@@ -150,11 +150,11 @@ void SetPathVertex(inout CameraPath inoutPath, in uint32 index, in PathVertex ve
 struct LightEndpoint
 {
     LightEndpointKind Kind;
-    float32x3 RadianceRgb;      ///< Incident radiance (or a discrete light's incident coefficient), linear RGB.
+    float32x3 RadianceRgb; ///< Incident radiance (or a discrete light's incident coefficient), linear RGB.
     float32x3 PropagationWorld; ///< Unit direction of travel, towards the receiving vertex.
-    float32 DistanceWorld;     ///< Propagation distance from the radiator; ignored for the sun and environment.
-    float32 Weight;            ///< Receiving cosine over the technique's density, times its MIS weight.
-    bool IsDiscrete;         ///< A point, spot or directional light.
+    float32 DistanceWorld; ///< Propagation distance from the radiator; ignored for the sun and environment.
+    float32 Weight; ///< Receiving cosine over the technique's density, times its MIS weight.
+    bool IsDiscrete; ///< A point, spot or directional light.
 };
 
 /// Settings that every beam evaluation needs.
@@ -204,7 +204,7 @@ float32 SelectBandChannel(in float32x3 rgb, in float32 wavelengthNanometers)
 bool IsGratingMaterial(in MaterialSample material, in float32 alpha)
 {
     bool isMetal = material.Model == MaterialModel::Conductor ||
-                   (material.Model == MaterialModel::MetallicRoughness && material.Metallic >= 0.5);
+        (material.Model == MaterialModel::MetallicRoughness && material.Metallic >= 0.5);
     return isMetal == true && alpha <= PO_GRATING_ROUGHNESS_MAXIMUM * PO_GRATING_ROUGHNESS_MAXIMUM;
 }
 
@@ -338,8 +338,8 @@ LobeWeights ComputeLobeWeights(in OpticalMaterial material, in float32 outgoingC
         return result;
     }
     float32 direct = ComputeDirectFraction(ComputeWavenumberPerWorld(OPTICS_REFERENCE_WAVELENGTH_NANOMETERS),
-                                         outgoingCosine,
-                                         material.RmsHeightWorld);
+                                           outgoingCosine,
+                                           material.RmsHeightWorld);
     float32 conductor = material.ConductorWeight * ComputeMeanConductorReflectance(material, outgoingCosine);
     float32 dielectricReflectance = ComputeDielectricReflectance(material, outgoingCosine);
     float32 dielectric = (1 - material.ConductorWeight) * dielectricReflectance;
@@ -348,7 +348,7 @@ LobeWeights ComputeLobeWeights(in OpticalMaterial material, in float32 outgoingC
     result.DielectricDirect = dielectric * direct;
     result.DielectricScattered = dielectric * (1 - direct);
     result.Diffuse = (1 - material.ConductorWeight) * (1 - dielectricReflectance) *
-                     dot(material.DiffuseAlbedoRgb, float32x3(1.0 / 3.0));
+        dot(material.DiffuseAlbedoRgb, float32x3(1.0 / 3.0));
     return result;
 }
 
@@ -371,11 +371,11 @@ float32 GetLobeWeight(in LobeWeights weights, in OpticalLobe lobe)
 
 /// Draw a lobe; outProbability is its selection probability. OpticalLobe::None when no lobe reflects.
 OpticalLobe
-SelectLobe(OpticalMaterial material, float32 outgoingCosine, bool isWave, float32 randomValue, out float32 outProbability)
+    SelectLobe(OpticalMaterial material, float32 outgoingCosine, bool isWave, float32 randomValue, out float32 outProbability)
 {
     LobeWeights weights = ComputeLobeWeights(material, outgoingCosine, isWave);
     float32 total = weights.ConductorDirect + weights.ConductorScattered + weights.DielectricDirect +
-                  weights.DielectricScattered + weights.Diffuse + weights.Grating;
+        weights.DielectricScattered + weights.Diffuse + weights.Grating;
     outProbability = 0;
     if (total <= 0)
         return OpticalLobe::None;
@@ -415,9 +415,9 @@ float32 ComputeEnvelopeVariance(in ShadingVertex vertex, in float32 wavelengthNa
 /// Solid-angle density with which SampleLobeDirection draws incidentWorld at the sampling wavelength (zero for delta
 /// lobes, whose density is not a function).
 float32 EvaluateLobeDensity(in ShadingVertex vertex,
-                          in float32x3 incidentWorld,
-                          in float32 wavelengthNanometers,
-                          in OpticsSettings settings)
+                            in float32x3 incidentWorld,
+                            in float32 wavelengthNanometers,
+                            in OpticsSettings settings)
 {
     float32 cosine = dot(incidentWorld, vertex.Frame.NormalWorld);
     if (cosine <= 0 || IsDeltaLobe(vertex.Lobe) == true)
@@ -462,7 +462,7 @@ bool SampleLobeDirection(in ShadingVertex vertex,
         float32 angle = 2 * PI * randomValues.y;
         float32x2 disk = radius * float32x2(cos(angle), sin(angle));
         outIncidentWorld = disk.x * vertex.Frame.TangentWorld + disk.y * vertex.Frame.BitangentWorld +
-                           sqrt(max(1 - randomValues.x, 0.0)) * vertex.Frame.NormalWorld;
+            sqrt(max(1 - randomValues.x, 0.0)) * vertex.Frame.NormalWorld;
         return true;
     }
     float32x2 halfVector =
@@ -515,9 +515,9 @@ static const uint32 BEAM_COMPONENT_COUNT = 3;
     Grating grating = vertex.Profile;
     float32 wavelengthOverPeriod = wavelengthNanometers / (grating.PeriodWorld * NANOMETERS_PER_WORLD_UNIT);
     float32 phaseAmplitude = ComputeGratingPhaseAmplitude(grating,
-                                                        wavenumber,
-                                                        dot(incidentWorld, vertex.Frame.NormalWorld),
-                                                        dot(vertex.OutgoingWorld, vertex.Frame.NormalWorld));
+                                                          wavenumber,
+                                                          dot(incidentWorld, vertex.Frame.NormalWorld),
+                                                          dot(vertex.OutgoingWorld, vertex.Frame.NormalWorld));
     int32 lastOrder = int32(min(grating.MaximumOrder, OPTICS_GRATING_MAXIMUM_ORDER));
     int32 firstOrder = -lastOrder;
     // One order of Eq. (34): EstimateEndpoint integrates each order over its own wavelength window.
@@ -542,7 +542,7 @@ static const uint32 BEAM_COMPONENT_COUNT = 3;
         SurfaceCoherence coherence = MakeCoherentLimit();
         if (isWave == true)
             coherence =
-                ComputeSurfaceCoherence(beam, shape, vertex.Frame, wavenumber, settings.LongitudinalCoherenceWorld);
+            ComputeSurfaceCoherence(beam, shape, vertex.Frame, wavenumber, settings.LongitudinalCoherenceWorld);
         float32 value = 0;
         if (vertex.Lobe == OpticalLobe::Grating)
             value = EvaluateGratingDiffraction(grating,
@@ -587,9 +587,9 @@ Interaction MakeInteraction(in ShadingVertex vertex,
     float32 wavenumber = ComputeWavenumberPerWorld(wavelengthNanometers);
     float32 direct = ComputeDirectFraction(wavenumber, incidentCosine, material.RmsHeightWorld);
     bool isConductorLobe = vertex.Lobe == OpticalLobe::ConductorDirect ||
-                           vertex.Lobe == OpticalLobe::ConductorScattered || vertex.Lobe == OpticalLobe::Grating;
+        vertex.Lobe == OpticalLobe::ConductorScattered || vertex.Lobe == OpticalLobe::Grating;
     result.Eta = isConductorLobe == true ? GetConductorEta(material, wavelengthNanometers)
-                                         : MakeComplex(material.DielectricEta, 0);
+        : MakeComplex(material.DielectricEta, 0);
     float32 share = isConductorLobe == true ? material.ConductorWeight : 1 - material.ConductorWeight;
     if (vertex.Lobe == OpticalLobe::ConductorDirect || vertex.Lobe == OpticalLobe::DielectricDirect)
     {
@@ -601,7 +601,7 @@ Interaction MakeInteraction(in ShadingVertex vertex,
         // Eq. (32): m00 / pi with no polarizing action, under the interface's transmittance at incidence.
         result.HasFresnel = false;
         result.Weight = share * EvaluateUpliftedSpectrum(material.DiffuseAlbedoRgb, wavelengthNanometers) *
-                        (1 - ComputeDielectricReflectance(material, incidentCosine)) / PI;
+            (1 - ComputeDielectricReflectance(material, incidentCosine)) / PI;
         return result;
     }
     result.Diffraction = EvaluateComponentDiffraction(vertex,
@@ -662,14 +662,14 @@ float32 ReadSensorIntensity(in Beam beam, in OpticsSettings settings, in float32
 }
 
 [noinline] float32 EvaluatePathRadiance(in SceneContext scene,
-                                      in CameraPath path,
-                                      in uint32 lastVertex,
-                                      in LightEndpoint endpoint,
-                                      in float32 wavelengthNanometers,
-                                      in OpticsSettings settings,
-                                      in bool isWave,
-                                      in float32x3 polarizerAxisWorld,
-                                      in int32 selectedOrder)
+                                        in CameraPath path,
+                                        in uint32 lastVertex,
+                                        in LightEndpoint endpoint,
+                                        in float32 wavelengthNanometers,
+                                        in OpticsSettings settings,
+                                        in bool isWave,
+                                        in float32x3 polarizerAxisWorld,
+                                        in int32 selectedOrder)
 {
     Beam beam = MakeLightBeam(endpoint, wavelengthNanometers, settings);
     if (beam.Stokes.x <= 0)
@@ -689,7 +689,7 @@ float32 ReadSensorIntensity(in Beam beam, in OpticsSettings settings, in float32
         beam.Stokes *= index == int32(lastVertex) ? endpoint.Weight : vertex.ContinuationWeight;
         if (index > 0)
             beam =
-                PropagateBeam(beam, length(GetPathVertex(path, uint32(index - 1)).PositionWorld - vertex.PositionWorld));
+            PropagateBeam(beam, length(GetPathVertex(path, uint32(index - 1)).PositionWorld - vertex.PositionWorld));
     }
     if (isWave == false)
         return settings.HasPolarizer == true ? 0.5 * beam.Stokes.x : beam.Stokes.x;
@@ -729,10 +729,10 @@ GratingWindows PlanGratingWindows(in ShadingVertex vertex, in LightEndpoint endp
     float32x2 grooveBasis = RotateIntoCoherenceBasis(coherence, groove);
     float32x3 covariance = coherence.Inverse;
     float32 alongVariance = axisBasis.x * axisBasis.x * covariance.x + 2 * axisBasis.x * axisBasis.y * covariance.y +
-                          axisBasis.y * axisBasis.y * covariance.z;
+        axisBasis.y * axisBasis.y * covariance.z;
     float32 acrossVariance = grooveBasis.x * grooveBasis.x * covariance.x +
-                           2 * grooveBasis.x * grooveBasis.y * covariance.y +
-                           grooveBasis.y * grooveBasis.y * covariance.z;
+        2 * grooveBasis.x * grooveBasis.y * covariance.y +
+        grooveBasis.y * grooveBasis.y * covariance.z;
     float32 across = dot(halfVector, groove);
     result.IsEmpty = across * across > GRATING_WINDOW_DEVIATIONS * GRATING_WINDOW_DEVIATIONS * acrossVariance;
     result.Along = dot(halfVector, axis);
@@ -765,15 +765,15 @@ bool TryGetGratingWindow(in GratingWindows windows, in int32 order, out float32 
 /// wavelengths would find a coherent order's window of about a nanometre in few samples. Both share one loop, so the
 /// kernel inlines the path evaluation once.
 [noinline] float32x3 EstimateEndpoint(in SceneContext scene,
-                                   in CameraPath path,
-                                   in uint32 lastVertex,
-                                   in ShadingVertex vertex,
-                                   in LightEndpoint endpoint,
-                                   in float32 wavelengthRandom,
-                                   in float32 windowOffset,
-                                   in OpticsSettings settings,
-                                   in bool isWave,
-                                   in float32x3 polarizerAxisWorld)
+                                      in CameraPath path,
+                                      in uint32 lastVertex,
+                                      in ShadingVertex vertex,
+                                      in LightEndpoint endpoint,
+                                      in float32 wavelengthRandom,
+                                      in float32 windowOffset,
+                                      in OpticsSettings settings,
+                                      in bool isWave,
+                                      in float32x3 polarizerAxisWorld)
 {
     bool isWindowed =
         isWave == true && lastVertex == 0 && vertex.Lobe == OpticalLobe::Grating && endpoint.IsDiscrete == true;
@@ -802,14 +802,14 @@ bool TryGetGratingWindow(in GratingWindows windows, in int32 order, out float32 
             wavelengthNanometers = windowMinimum + (stratum + windowOffset) * weight;
         }
         float32 spectral = EvaluatePathRadiance(scene,
-                                              path,
-                                              lastVertex,
-                                              endpoint,
-                                              wavelengthNanometers,
-                                              settings,
-                                              isWave,
-                                              polarizerAxisWorld,
-                                              order);
+                                                path,
+                                                lastVertex,
+                                                endpoint,
+                                                wavelengthNanometers,
+                                                settings,
+                                                isWave,
+                                                polarizerAxisWorld,
+                                                order);
         radiance += spectral * EvaluateSensorSensitivity(wavelengthNanometers) * weight;
     }
     return radiance;
@@ -903,7 +903,6 @@ bool TryMakeShadingVertex(in SurfaceHit hit,
     outVertex.Profile = MakeGrating();
     return true;
 }
-
 
 /// Next-event estimation at path vertex index: one light and its shadow ray. Returns false when the connection cannot
 /// contribute (a delta lobe, no light, no light sample, an occluded or failed query); otherwise outEndpoint is the
@@ -1008,8 +1007,8 @@ float32x3 TracePath(in SceneContext scene, in RayLaunch launch, in bool isWave, 
         uint32 directionFirst = GetShadeVertexDimension(index, SHADE_VERTEX_DIRECTION_DIMENSION_FIRST);
         // The grating's order is drawn with the lobe selection's number, unused there because a grating has one lobe.
         float32x3 directionRandom = float32x3(SampleUniformFloat01(launch, directionFirst),
-                                        SampleUniformFloat01(launch, directionFirst + 1),
-                                        lobeRandom);
+                                              SampleUniformFloat01(launch, directionFirst + 1),
+                                              lobeRandom);
         bool isDelta = IsDeltaLobe(vertex.Lobe);
         float32 lobeDensity = 0;
         if (SampleLobeDirection(vertex, samplingWavelength, settings, directionRandom, out incidentWorld) == true &&
@@ -1020,8 +1019,8 @@ float32x3 TracePath(in SceneContext scene, in RayLaunch launch, in bool isWave, 
             if (isDelta == true || lobeDensity > 0)
             {
                 stored.ContinuationWeight = isDelta == true ? 1 / vertex.LobeProbability
-                                                            : dot(incidentWorld, vertex.Frame.NormalWorld) /
-                                                                  (vertex.LobeProbability * lobeDensity);
+                    : dot(incidentWorld, vertex.Frame.NormalWorld) /
+                    (vertex.LobeProbability * lobeDensity);
                 SetPathVertex(inout path, index, stored);
                 SceneQuery status =
                     TraceClosest(scene,

@@ -57,10 +57,10 @@ Ray GenerateMetropolisCameraRay(in RayLaunch launch, in PrimarySamples primary)
 }
 
 float32x3 EvaluateMetropolisPath(in SceneContext scene,
-                              in Ray ray,
-                              in PrimarySamples primary,
-                              inout RayQueryContext inoutQueries,
-                              out MetropolisPathAovs outAovs)
+                                 in Ray ray,
+                                 in PrimarySamples primary,
+                                 inout RayQueryContext inoutQueries,
+                                 out MetropolisPathAovs outAovs)
 {
     outAovs = 0;
     if (MH_SCATTERING_DEPTH == 0 || MH_SCATTERING_DEPTH > MH_MAXIMUM_SCATTERING_DEPTH)

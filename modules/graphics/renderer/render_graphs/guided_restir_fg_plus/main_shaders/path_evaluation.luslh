@@ -41,15 +41,15 @@ void SetFgReceiver(in FgPoint point, in RayLaunch launch, inout FgPathReservoir 
     SurfaceHit hit = GetSurfaceHit(scene, photon.Triangle, photon.Barycentric);
     float32x3 offsetWorld = hit.PositionWorld - point.Hit.PositionWorld;
     return hit.IsValid == true && dot(offsetWorld, offsetWorld) < FG_GATHER_RADIUS_WORLD * FG_GATHER_RADIUS_WORLD &&
-           abs(dot(offsetWorld, point.Hit.GeometricNormalWorld)) <= FG_PLANE_RADIUS_FRACTION * FG_GATHER_RADIUS_WORLD &&
-           dot(hit.GeometricNormalWorld, point.Hit.GeometricNormalWorld) >= FG_NORMAL_AGREEMENT &&
-           dot(point.Material.ShadingNormalWorld, photon.IncomingWorld) > 0;
+        abs(dot(offsetWorld, point.Hit.GeometricNormalWorld)) <= FG_PLANE_RADIUS_FRACTION * FG_GATHER_RADIUS_WORLD &&
+        dot(hit.GeometricNormalWorld, point.Hit.GeometricNormalWorld) >= FG_NORMAL_AGREEMENT &&
+        dot(point.Material.ShadingNormalWorld, photon.IncomingWorld) > 0;
 }
 float32x3 EvaluateFgPathBody(in SceneContext scene,
-                          in FgPathReservoir reservoir,
-                          in FgPoint receiver,
-                          in bool shouldTestVisibility,
-                          inout RayQueryContext inoutQueries)
+                             in FgPathReservoir reservoir,
+                             in FgPoint receiver,
+                             in bool shouldTestVisibility,
+                             inout RayQueryContext inoutQueries)
 {
     if (receiver.IsValid == false || reservoir.Photon.Triangle == FG_INVALID)
         return float32x3(0);
@@ -58,7 +58,7 @@ float32x3 EvaluateFgPathBody(in SceneContext scene,
         if (receiver.Depth == 0 || IsFgPhotonNear(scene, reservoir.Photon, receiver) == false)
             return float32x3(0);
         return receiver.Throughput *
-               EvaluateFgPhotonDensity(EvaluateFgBsdf(receiver, reservoir.Photon.IncomingWorld), reservoir.Photon.Flux);
+            EvaluateFgPhotonDensity(EvaluateFgBsdf(receiver, reservoir.Photon.IncomingWorld), reservoir.Photon.Flux);
     }
     SurfaceHit gatherHit = GetSurfaceHit(scene, reservoir.GatherTriangle, reservoir.GatherBarycentric);
     float32x3 offsetWorld = gatherHit.PositionWorld - receiver.Hit.PositionWorld;
@@ -86,7 +86,7 @@ float32x3 EvaluateFgPathBody(in SceneContext scene,
             return float32x3(0);
     }
     return receiver.Throughput * EvaluateFgBsdf(receiver, directionWorld) * cosine *
-           EvaluateFgPhotonDensity(EvaluateFgBsdf(gatherPoint, reservoir.Photon.IncomingWorld), reservoir.Photon.Flux);
+        EvaluateFgPhotonDensity(EvaluateFgBsdf(gatherPoint, reservoir.Photon.IncomingWorld), reservoir.Photon.Flux);
 }
 // Slang ignores noinline on forwarded inout parameters, so this takes a value context
 // and returns its update explicitly: all resampling callers share one density/visibility
@@ -94,11 +94,11 @@ float32x3 EvaluateFgPathBody(in SceneContext scene,
 // Slang authors, "noinline", core module reference:
 // https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
 [noinline] float32x3 EvaluateFgPathOutOfLine(in SceneContext scene,
-                                          in FgPathReservoir reservoir,
-                                          in FgPoint receiver,
-                                          in bool shouldTestVisibility,
-                                          in RayQueryContext queriesIn,
-                                          out RayQueryContext outQueries)
+                                             in FgPathReservoir reservoir,
+                                             in FgPoint receiver,
+                                             in bool shouldTestVisibility,
+                                             in RayQueryContext queriesIn,
+                                             out RayQueryContext outQueries)
 {
     RayQueryContext queries = queriesIn;
     float32x3 value = EvaluateFgPathBody(scene, reservoir, receiver, shouldTestVisibility, inout queries);
@@ -106,10 +106,10 @@ float32x3 EvaluateFgPathBody(in SceneContext scene,
     return value;
 }
 float32x3 EvaluateFgPath(in SceneContext scene,
-                      in FgPathReservoir reservoir,
-                      in FgPoint receiver,
-                      in bool shouldTestVisibility,
-                      inout RayQueryContext inoutQueries)
+                         in FgPathReservoir reservoir,
+                         in FgPoint receiver,
+                         in bool shouldTestVisibility,
+                         inout RayQueryContext inoutQueries)
 {
     RayQueryContext resultQueries = 0;
     float32x3 value = EvaluateFgPathOutOfLine(scene, reservoir, receiver, shouldTestVisibility, inoutQueries, out resultQueries);

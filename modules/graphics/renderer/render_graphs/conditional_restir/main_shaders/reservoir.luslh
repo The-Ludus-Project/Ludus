@@ -180,13 +180,13 @@ void StoreReservoir(in RayLaunch launch, in bool isSecond, in Reservoir reservoi
               2,
               isSecond,
               queries.HasFailed == true ? uint32x4(queries.FailureReason, 0, 0, FAILED_LAYOUT_TAG)
-                                        : uint32x4(asuint(reservoir.SupportViewWorld), LAYOUT_TAG));
+              : uint32x4(asuint(reservoir.SupportViewWorld), LAYOUT_TAG));
     StoreWord(pixel,
               IDENTITY_WORD,
               isSecond,
               uint32x4(reservoir.SceneGeneration,
-                    reservoir.ExtentPixel.x | (reservoir.ExtentPixel.y << EXTENT_SHIFT),
-                    reservoir.SampleIndex));
+                       reservoir.ExtentPixel.x | (reservoir.ExtentPixel.y << EXTENT_SHIFT),
+                       reservoir.SampleIndex));
     StoreWord(pixel, DIRECTION_WORD, isSecond, uint32x4(asuint(reservoir.DirectionWorld), reservoir.SuffixBounces));
     StoreWord(pixel, RADIANCE_WORD, isSecond, uint32x4(asuint(reservoir.TailCoefficient), 0));
 }
@@ -194,12 +194,12 @@ void StoreReservoir(in RayLaunch launch, in bool isSecond, in Reservoir reservoi
 bool HasIdentity(in Reservoir source, in SceneContext scene, in RayLaunch launch)
 {
     return source.LayoutTag == LAYOUT_TAG && all(source.SceneGeneration == scene.Generation) == true &&
-           all(source.ExtentPixel == launch.ExtentPixel) == true && source.CandidateCount <= CRIS_HISTORY_LIMIT &&
-           IsFiniteBits(source.Weight) == true && source.Weight >= 0 && source.SuffixBounces <= CRIS_SUFFIX_BOUNCES &&
-           IsFiniteBits(source.DirectionWorld) == true && IsFiniteBits(source.TailCoefficient) == true &&
-           all(source.TailCoefficient >= float32x3(0.0)) == true &&
-           (source.SuffixBounces == 0 || any(source.TailCoefficient > float32x3(0.0)) == false ||
-            abs(dot(source.DirectionWorld, source.DirectionWorld) - 1) <= SCENE_UNIT_TOLERANCE);
+        all(source.ExtentPixel == launch.ExtentPixel) == true && source.CandidateCount <= CRIS_HISTORY_LIMIT &&
+        IsFiniteBits(source.Weight) == true && source.Weight >= 0 && source.SuffixBounces <= CRIS_SUFFIX_BOUNCES &&
+        IsFiniteBits(source.DirectionWorld) == true && IsFiniteBits(source.TailCoefficient) == true &&
+        all(source.TailCoefficient >= float32x3(0.0)) == true &&
+        (source.SuffixBounces == 0 || any(source.TailCoefficient > float32x3(0.0)) == false ||
+         abs(dot(source.DirectionWorld, source.DirectionWorld) - 1) <= SCENE_UNIT_TOLERANCE);
 }
 
 bool IsCurrentRecord(in Reservoir source, in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
@@ -208,8 +208,8 @@ bool IsCurrentRecord(in Reservoir source, in SceneContext scene, in RayLaunch la
         return true;
     FailSceneQuery(inout inoutQueries,
                    source.SampleIndex == launch.SampleIndex && source.LayoutTag == FAILED_LAYOUT_TAG
-                       ? source.FailureReason
-                       : SCENE_FAILURE_STORED_RECORD);
+                   ? source.FailureReason
+                   : SCENE_FAILURE_STORED_RECORD);
     return false;
 }
 
@@ -218,10 +218,10 @@ bool IsCurrentRecord(in Reservoir source, in SceneContext scene, in RayLaunch la
 // Value-only boundaries keep layered walks shared in emitted Metal/SPIR-V instead of duplicating
 // them at every connection and continuation site. No forwarded inout query context crosses here.
 [noinline] float32x3 EvaluateSuffixBsdf(in MaterialSample material,
-                                     in float32x3 viewWorld,
-                                     in float32x3 lightWorld,
-                                     in CoatingRandomContext random,
-                                     in bool shouldUseLayeredBsdf)
+                                        in float32x3 viewWorld,
+                                        in float32x3 lightWorld,
+                                        in CoatingRandomContext random,
+                                        in bool shouldUseLayeredBsdf)
 {
     // Glass is a delta interface: no reconnection or terminal connection reaches its lobes.
     if (IsDielectricMaterial(material) == true)
@@ -298,10 +298,10 @@ Prefix LoadSupport(in SceneContext scene, in Reservoir reservoir)
 
 /// RGB suffix contribution per unit world area, reevaluating both connection BSDFs for this prefix.
 float32x3 EvaluateAreaContributionBody(in SceneContext scene,
-                                    in Prefix prefix,
-                                    in Reservoir suffix,
-                                    in bool shouldUseLayeredBsdf,
-                                    inout RayQueryContext inoutQueries)
+                                       in Prefix prefix,
+                                       in Reservoir suffix,
+                                       in bool shouldUseLayeredBsdf,
+                                       inout RayQueryContext inoutQueries)
 {
     SurfaceHit endpoint = GetSurfaceHit(scene, suffix.TriangleIndex, suffix.Barycentric);
     if (endpoint.IsValid == false)
@@ -338,10 +338,10 @@ float32x3 EvaluateAreaContributionBody(in SceneContext scene,
         CoatingRandomContext suffixRandom = prefix.MaterialRandom;
         suffixRandom.Address.Dimension += SUFFIX_GATHER_EVENT_OFFSET;
         float32x3 suffixBsdf = EvaluateSuffixBsdf(suffixMaterial,
-                                               -directionWorld,
-                                               suffix.DirectionWorld,
-                                               suffixRandom,
-                                               shouldUseLayeredBsdf);
+                                                  -directionWorld,
+                                                  suffix.DirectionWorld,
+                                                  suffixRandom,
+                                                  shouldUseLayeredBsdf);
         suffixRadiance = suffixBsdf * suffix.TailCoefficient;
     }
     float32x3 contribution = bsdfValue * suffixRadiance * (receiverCosine * emitterCosine / distanceSquaredWorld);
@@ -356,11 +356,11 @@ float32x3 EvaluateAreaContributionBody(in SceneContext scene,
 // Slang preserves the shared boundary when the incoming context is a value and the updated context
 // is a distinct output. Forwarding inout through a noinline function can still expand the body.
 [noinline] float32x3 EvaluateAreaContributionOutOfLine(in SceneContext scene,
-                                                    in Prefix prefix,
-                                                    in Reservoir suffix,
-                                                    in bool shouldUseLayeredBsdf,
-                                                    in RayQueryContext queriesIn,
-                                                    out RayQueryContext outQueries)
+                                                       in Prefix prefix,
+                                                       in Reservoir suffix,
+                                                       in bool shouldUseLayeredBsdf,
+                                                       in RayQueryContext queriesIn,
+                                                       out RayQueryContext outQueries)
 {
     RayQueryContext queries = queriesIn;
     float32x3 value = EvaluateAreaContributionBody(scene, prefix, suffix, shouldUseLayeredBsdf, inout queries);
@@ -369,10 +369,10 @@ float32x3 EvaluateAreaContributionBody(in SceneContext scene,
 }
 
 float32x3 EvaluateAreaContribution(in SceneContext scene,
-                                in Prefix prefix,
-                                in Reservoir suffix,
-                                in bool shouldUseLayeredBsdf,
-                                inout RayQueryContext inoutQueries)
+                                   in Prefix prefix,
+                                   in Reservoir suffix,
+                                   in bool shouldUseLayeredBsdf,
+                                   inout RayQueryContext inoutQueries)
 {
     RayQueryContext resultQueries = 0;
     float32x3 value =
@@ -389,8 +389,8 @@ float32x3 EvaluateAreaContribution(in SceneContext scene,
 {
     float32x3 coefficient =
         suffix.SuffixBounces > 0
-            ? suffix.TailCoefficient
-            : EvaluateMaterial(scene, GetSurfaceHit(scene, suffix.TriangleIndex, suffix.Barycentric)).Emission;
+        ? suffix.TailCoefficient
+        : EvaluateMaterial(scene, GetSurfaceHit(scene, suffix.TriangleIndex, suffix.Barycentric)).Emission;
     return max(dot(coefficient, LUMINANCE_WEIGHTS), MINIMUM_AREA_TARGET);
 }
 
@@ -400,7 +400,7 @@ float32 EvaluateTarget(in SceneContext scene, in Prefix support, in Reservoir su
     float32 connection = dot(EvaluateAreaContribution(scene, support, suffix, false, inout inoutQueries), LUMINANCE_WEIGHTS);
     // Stable connection/(intrinsic+connection), even when both finite inputs approach float's limit.
     float32 ratio = connection > intrinsic ? 1 / (1 + intrinsic / connection)
-                                         : (connection / intrinsic) / (1 + connection / intrinsic);
+        : (connection / intrinsic) / (1 + connection / intrinsic);
     return intrinsic * (1 + ratio);
 }
 
@@ -490,6 +490,6 @@ float32x3 GatherSuffix(in SceneContext scene, in Prefix prefix, in Reservoir res
     light.HasFiniteEndpoint = true;
     light.HasSample = true;
     return TestVisibility(scene, inout inoutQueries, prefix.Hit, light) == SceneQuery::Miss
-               ? prefix.Throughput * contribution * reservoir.Weight
-               : float32x3(0);
+        ? prefix.Throughput * contribution * reservoir.Weight
+        : float32x3(0);
 }

@@ -20,9 +20,9 @@ InitialGiSampleResult ComputeInitialGiSample(in SceneContext scene, in RayLaunch
     record.SampleIndex = launch.SampleIndex;
     float32x3 directionWorld = float32x3(0.0);
     float32 sourcePdf = SampleSourceDirection(receiver,
-                                            float32x2(SampleGiRandom(launch, INITIAL_SOURCE_DIMENSION_FIRST),
-                                                   SampleGiRandom(launch, INITIAL_SOURCE_DIMENSION_FIRST + 1)),
-                                            out directionWorld);
+                                              float32x2(SampleGiRandom(launch, INITIAL_SOURCE_DIMENSION_FIRST),
+                                                        SampleGiRandom(launch, INITIAL_SOURCE_DIMENSION_FIRST + 1)),
+                                              out directionWorld);
     SurfaceHit samplePoint = 0;
     if (sourcePdf > 0 &&
         TraceClosest(scene,

@@ -15,9 +15,9 @@ float32x3 InitializePairwiseReservoir(in SceneContext scene, in RayLaunch launch
     {
         SpecularChain chain = FollowReceiverGlass(scene, launch, inout inoutQueries, hit);
         hit = chain.Hit;
-        status = chain.IsSurface == true     ? SceneQuery::Surface
-                 : inoutQueries.HasFailed == true ? SceneQuery::Failure
-                                             : SceneQuery::Miss;
+        status = chain.IsSurface == true ? SceneQuery::Surface
+            : inoutQueries.HasFailed == true ? SceneQuery::Failure
+            : SceneQuery::Miss;
     }
     if (status == SceneQuery::Surface)
         GenerateInitialReservoir(scene, hit, launch, inout inoutQueries);

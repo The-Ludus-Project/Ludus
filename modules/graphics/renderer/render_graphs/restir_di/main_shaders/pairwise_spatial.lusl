@@ -16,9 +16,9 @@ float32x3 ShadeStochasticReservoir(in SceneContext scene, in RayLaunch launch, i
     {
         chain = FollowReceiverGlass(scene, launch, inout inoutQueries, hit);
         hit = chain.Hit;
-        status = chain.IsSurface == true     ? SceneQuery::Surface
-                 : inoutQueries.HasFailed == true ? SceneQuery::Failure
-                                             : SceneQuery::Miss;
+        status = chain.IsSurface == true ? SceneQuery::Surface
+            : inoutQueries.HasFailed == true ? SceneQuery::Failure
+            : SceneQuery::Miss;
     }
     if (status != SceneQuery::Surface)
     {
@@ -126,7 +126,7 @@ float32x3 ShadeStochasticReservoir(in SceneContext scene, in RayLaunch launch, i
                                               inout mis) == false ||
                 TryComputeStochasticMisWeight(mis, probability, RESTIR_PAIRWISE_SAMPLES, inout correctedMis) == false ||
                 TryComputePairwiseResamplingWeight(correctedMis, destinationTarget, neighbor.Weight, 1, inout weight) ==
-                    false)
+                false)
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
             StreamReservoir(neighbor.TriangleIndex,
                             neighbor.Barycentric,

@@ -43,12 +43,12 @@ float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQuery
     // An editable, base-color-tinted ideal reflection; no roughness/metallic BRDF is evaluated.
     float32x3 geometricNormalWorld =
         dot(launch.CameraRay.DirectionWorld, hit.GeometricNormalWorld) < 0.0
-            ? hit.GeometricNormalWorld
-            : -hit.GeometricNormalWorld;
+        ? hit.GeometricNormalWorld
+        : -hit.GeometricNormalWorld;
     float32x3 shadingNormalWorld =
         dot(launch.CameraRay.DirectionWorld, material.ShadingNormalWorld) < 0.0
-            ? material.ShadingNormalWorld
-            : -material.ShadingNormalWorld;
+        ? material.ShadingNormalWorld
+        : -material.ShadingNormalWorld;
     float32x3 directionWorld = reflect(launch.CameraRay.DirectionWorld, shadingNormalWorld);
     if (dot(directionWorld, geometricNormalWorld) <= 0.0)
     {

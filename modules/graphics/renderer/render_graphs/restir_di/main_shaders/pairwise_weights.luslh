@@ -5,10 +5,10 @@
 // Compatibility names for project-owned DI shaders. The engine-owned CPU/shader
 // implementation and contracts live in FoundationMath's stochastic_pairwise_mis.
 float32 EvaluatePairwiseNeighborMis(in float32 neighborConfidence,
-                                  in float32 confidenceSum,
-                                  in float32 canonicalConfidence,
-                                  in float32 sourceTarget,
-                                  in float32 destinationTarget)
+                                    in float32 confidenceSum,
+                                    in float32 canonicalConfidence,
+                                    in float32 sourceTarget,
+                                    in float32 destinationTarget)
 {
     float32 weight = 0;
     TryComputePairwiseNeighborMis(neighborConfidence,
@@ -20,10 +20,10 @@ float32 EvaluatePairwiseNeighborMis(in float32 neighborConfidence,
     return weight;
 }
 float32 EvaluatePairwiseCanonicalBeta(in float32 neighborConfidence,
-                                    in float32 confidenceSum,
-                                    in float32 canonicalConfidence,
-                                    in float32 neighborTarget,
-                                    in float32 canonicalTarget)
+                                      in float32 confidenceSum,
+                                      in float32 canonicalConfidence,
+                                      in float32 neighborTarget,
+                                      in float32 canonicalTarget)
 {
     float32 weight = 0;
     TryComputePairwiseCanonicalTerm(neighborConfidence,

@@ -118,7 +118,7 @@ bool SolvePair(in float32x2 firstSeed,
         lower = select(residual < float32x2(0.0), middleSlope, lower);
         upper = select(residual > float32x2(0.0), middleSlope, upper);
         float32x2 derivative = 1.0 + ComputeWarpDerivative(middleSlope) *
-                                     (1.0 / ComputeWarpDerivative(firstSlope) + 1.0 / ComputeWarpDerivative(secondSlope));
+            (1.0 / ComputeWarpDerivative(firstSlope) + 1.0 / ComputeWarpDerivative(secondSlope));
         float32x2 candidate = middleSlope - residual / derivative;
         boolx2 isInterior =
             boolx2(candidate.x > lower.x && candidate.x < upper.x, candidate.y > lower.y && candidate.y < upper.y);
@@ -156,8 +156,8 @@ float32x3 EvaluatePair(in float32x2 firstWorld, in float32x2 secondWorld, in flo
     float32 physical = firstLobe * secondLobe * cameraDensity * lightDensity * middleDensity * PI * PI * PI;
     float32 sliceDensity = firstLobe * secondLobe * ComputePairJacobian(cameraSlope, lightSlope, middleSlope);
     float32 bdptDensity = (cameraDensity * lightDensity + middleDerivative.x * middleDerivative.y *
-                                                            (cameraDensity * firstLobe + lightDensity * secondLobe)) /
-                        3;
+                           (cameraDensity * firstLobe + lightDensity * secondLobe)) /
+        3;
     return float32x3(physical, sliceDensity, bdptDensity);
 }
 
@@ -213,7 +213,7 @@ float32x4 ReplayPairSeed(in float32x2 firstWorld, in float32x2 secondWorld, in f
 {
     float32x2 middle = WarpSlope(firstWorld - secondWorld);
     return float32x4(WarpSlope(firstWorld - receiverWorld) + middle,
-                  WarpSlope(secondWorld - ROUGH_PAIR_LIGHT_WORLD) - middle);
+                     WarpSlope(secondWorld - ROUGH_PAIR_LIGHT_WORLD) - middle);
 }
 
 bool MapPair(in float32x2 firstWorld,
@@ -254,8 +254,8 @@ PairResult ShiftPairSample(in PairResult source, in float32x2 sourceWorld, in fl
         return result;
     }
     float32 sourceJacobian = ComputePairJacobian(source.FirstPositionWorld - sourceWorld,
-                                               source.SecondPositionWorld - ROUGH_PAIR_LIGHT_WORLD,
-                                               source.FirstPositionWorld - source.SecondPositionWorld);
+                                                 source.SecondPositionWorld - ROUGH_PAIR_LIGHT_WORLD,
+                                                 source.FirstPositionWorld - source.SecondPositionWorld);
     float32 targetJacobian =
         ComputePairJacobian(firstWorld - targetWorld, secondWorld - ROUGH_PAIR_LIGHT_WORLD, firstWorld - secondWorld);
     result.ShiftJacobian = sourceJacobian / targetJacobian;
@@ -321,9 +321,9 @@ float32 ComputeCachedFreshWeight(in PairResult fresh, in float32x2 targetWorld, 
         return ComputeFreshMisWeight(fresh, targetWorld, sourceWorld, out outHasFailed);
     }
     return all(lower <= upper) == true && all(lowerResidual <= float32x2(0.0)) == true &&
-                   all(upperResidual >= float32x2(0.0)) == true
-               ? 0.5
-               : 1.0;
+        all(upperResidual >= float32x2(0.0)) == true
+        ? 0.5
+        : 1.0;
 }
 
 CachedPairSample CombineCachedRoughPair(in PairResult fresh, in PairResult source, in float32x2 receiverWorld, in float32x2 sourceWorld)

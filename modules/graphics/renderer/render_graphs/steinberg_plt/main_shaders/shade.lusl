@@ -50,9 +50,9 @@ struct NaturalDeltaSource
 
 /// Classical surfaces: one light sample through the standard BSDF and its shadow ray.
 float32x3 SampleClassicalLight(in SceneContext scene,
-                            in RayLaunch launch,
-                            in PrimaryShadingPoint shadingPoint,
-                            inout RayQueryContext inoutQueries)
+                               in RayLaunch launch,
+                               in PrimaryShadingPoint shadingPoint,
+                               inout RayQueryContext inoutQueries)
 {
     SceneLightSample sample = SampleLight(scene,
                                           shadingPoint.Hit,
@@ -96,9 +96,9 @@ NaturalDeltaSource SelectNaturalDeltaSource(in SceneContext scene, in RayLaunch 
         return result;
     result.AngularRadius =
         result.Light.HasFiniteEndpoint == true
-            ? ComputeNaturalSourceAngularRadius(PLT_POINT_SOURCE_RADIUS_MILLIMETERS * WORLD_UNITS_PER_MILLIMETER,
-                                                result.Light.DistanceWorld)
-            : min(PLT_DIRECTIONAL_SOURCE_ANGULAR_RADIUS, NATURAL_SOURCE_MAXIMUM_ANGULAR_RADIUS);
+        ? ComputeNaturalSourceAngularRadius(PLT_POINT_SOURCE_RADIUS_MILLIMETERS * WORLD_UNITS_PER_MILLIMETER,
+                                            result.Light.DistanceWorld)
+        : min(PLT_DIRECTIONAL_SOURCE_ANGULAR_RADIUS, NATURAL_SOURCE_MAXIMUM_ANGULAR_RADIUS);
     result.HasSource = result.AngularRadius > 0;
     return result;
 }
@@ -129,7 +129,7 @@ float32x3 ConvertHeroReflection(in float32x3 reflectance, in float32x3 incidentR
     {
         float32 wavelengthNanometers = SampleWavelengthNanometers(wavelengthRandom, hero);
         float32 spectral = EvaluateUpliftedSpectrum(reflectance, wavelengthNanometers) *
-                         EvaluateUpliftedSpectrum(incidentRadiance, wavelengthNanometers);
+            EvaluateUpliftedSpectrum(incidentRadiance, wavelengthNanometers);
         radiance += ConvertSpectralRadiance(spectral, wavelengthNanometers);
     }
     return radiance / float32(SPECTRUM_HERO_WAVELENGTH_COUNT);
@@ -137,10 +137,10 @@ float32x3 ConvertHeroReflection(in float32x3 reflectance, in float32x3 incidentR
 
 /// Divide a delta source's estimate by its selection probability once its centre is visible.
 float32x3 FinishDeltaSourceEstimate(in SceneContext scene,
-                                 in SurfaceHit receiver,
-                                 in NaturalDeltaSource source,
-                                 in float32x3 radiance,
-                                 inout RayQueryContext inoutQueries)
+                                    in SurfaceHit receiver,
+                                    in NaturalDeltaSource source,
+                                    in float32x3 radiance,
+                                    inout RayQueryContext inoutQueries)
 {
     // Skip the shadow ray for a zero estimate; an occluded or failed query adds nothing.
     if (any(radiance > float32x3(0.0)) == false || TestVisibility(scene, inout inoutQueries, receiver, source.Light) != SceneQuery::Miss)
@@ -166,7 +166,7 @@ float32 EvaluateWaveOrderRadiance(in GratingPoint grating, in NaturalDeltaSource
                                      out incidentWorld) == false)
         return 0;
     float32 profile = EvaluateNaturalSourceProfile(ComputeAngleBetween(incidentWorld, source.Light.DirectionWorld),
-                                                 source.AngularRadius);
+                                                   source.AngularRadius);
     if (profile <= 0)
         return 0;
     float32 wavenumberAmplitude = 2 * PI * grating.Profile.AmplitudeNanometers / wavelengthNanometers;
@@ -199,9 +199,9 @@ float32x3 IntegrateWaveSourceRadiance(in GratingPoint grating, in NaturalDeltaSo
     float32 lowestProduct = (along - halfWidth) * grating.Profile.PeriodNanometers;
     float32 highestProduct = (along + halfWidth) * grating.Profile.PeriodNanometers;
     int32 firstOrder = int32(ceil(min(lowestProduct / SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS,
-                                  lowestProduct / SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS)));
+                                      lowestProduct / SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS)));
     int32 lastOrder = int32(floor(max(highestProduct / SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS,
-                                  highestProduct / SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS)));
+                                      highestProduct / SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS)));
     lastOrder = min(lastOrder, firstOrder + GRATING_MAXIMUM_ORDER_SPAN - 1);
     float32x3 radiance = float32x3(0);
     for (int32 order = firstOrder; order <= lastOrder; ++order)
@@ -228,7 +228,7 @@ float32x3 IntegrateWaveSourceRadiance(in GratingPoint grating, in NaturalDeltaSo
         {
             float32 wavelengthNanometers = windowMinimum + (float32(stratum) + wavelengthOffset) * windowStep;
             radiance += EvaluateWaveOrderRadiance(grating, source, order, wavelengthNanometers) *
-                        EvaluateSensorSensitivity(wavelengthNanometers) * windowStep;
+                EvaluateSensorSensitivity(wavelengthNanometers) * windowStep;
         }
     }
     return radiance;
@@ -260,7 +260,7 @@ float32x3 EstimateWaveTraced(in SceneContext scene, in RayLaunch launch, in Grat
         if (TryGetOrderIncidentDirection(frame, outgoingWorld, 0, 0, out mirrorWorld) == false)
             return float32x3(0);
         float32x3 reflectance = EvaluateGratingFresnel(grating.Surface.Material,
-                                                    dot(outgoingWorld, normalize(mirrorWorld + outgoingWorld)));
+                                                       dot(outgoingWorld, normalize(mirrorWorld + outgoingWorld)));
         float32x3 incidentRadiance = TraceIncidentRadiance(scene, grating.Surface.Hit, mirrorWorld, inout inoutQueries);
         return ConvertHeroReflection(reflectance, incidentRadiance, wavelengthRandom);
     }
@@ -306,7 +306,7 @@ float32x3 IntegrateFacetSourceReflection(in GratingPoint grating, in NaturalDelt
     {
         float32x3 mirrorWorld = ReflectAbout(outgoingWorld, frame.NormalWorld);
         return EvaluateGratingFresnel(grating.Surface.Material, dot(outgoingWorld, frame.NormalWorld)) *
-               EvaluateNaturalSourceProfile(ComputeAngleBetween(mirrorWorld, sourceWorld), angularRadius);
+            EvaluateNaturalSourceProfile(ComputeAngleBetween(mirrorWorld, sourceWorld), angularRadius);
     }
     // Rotating a facet by an angle about the grooves turns the reflected direction by
     // 2 sqrt(1 - (w_o . groove)^2) times that angle.
@@ -341,7 +341,7 @@ float32x3 IntegrateFacetSourceReflection(in GratingPoint grating, in NaturalDelt
         if (profile <= 0)
             continue;
         sum += EvaluateGratingFresnel(grating.Surface.Material, dot(outgoingWorld, facetWorld)) *
-               (ComputeFacetWeight(frame, facetWorld, outgoingWorld) * profile);
+            (ComputeFacetWeight(frame, facetWorld, outgoingWorld) * profile);
     }
     return sum * (phaseStep / PI);
 }
@@ -357,8 +357,8 @@ float32x3 EstimateGeometricDeltaSource(in SceneContext scene, in RayLaunch launc
     if (any(reflection > float32x3(0.0)) == false)
         return float32x3(0);
     float32x3 radiance = ConvertHeroReflection(reflection,
-                                            source.Light.IncidentCoefficient,
-                                            SampleUniformFloat01(launch, SHADE_WAVELENGTH_DIMENSION));
+                                               source.Light.IncidentCoefficient,
+                                               SampleUniformFloat01(launch, SHADE_WAVELENGTH_DIMENSION));
     return FinishDeltaSourceEstimate(scene, grating.Surface.Hit, source, radiance, inout inoutQueries);
 }
 
@@ -411,7 +411,7 @@ float32x3 ShadeWave(in SceneContext scene, in RayLaunch launch, inout RayQueryCo
     GratingPoint grating = 0;
     if (TryMakeGratingPoint(shadingPoint, out grating) == false)
         return ValidateSceneRadiance(radiance + shadingPoint.Throughput *
-                                                    SampleClassicalLight(scene, launch, shadingPoint, inout inoutQueries),
+                                     SampleClassicalLight(scene, launch, shadingPoint, inout inoutQueries),
                                      inout inoutQueries);
     // A grating seen from behind its mean plane reflects nothing toward the viewer.
     if (dot(shadingPoint.ViewDirectionWorld, grating.Frame.NormalWorld) <= 0)
@@ -437,7 +437,7 @@ float32x3 ShadeGeometricOptics(in SceneContext scene, in RayLaunch launch, inout
     GratingPoint grating = 0;
     if (TryMakeGratingPoint(shadingPoint, out grating) == false)
         return ValidateSceneRadiance(radiance + shadingPoint.Throughput *
-                                                    SampleClassicalLight(scene, launch, shadingPoint, inout inoutQueries),
+                                     SampleClassicalLight(scene, launch, shadingPoint, inout inoutQueries),
                                      inout inoutQueries);
     if (dot(shadingPoint.ViewDirectionWorld, grating.Frame.NormalWorld) <= 0)
         return ValidateSceneRadiance(radiance, inout inoutQueries);
@@ -475,9 +475,9 @@ float32x3 MeasureCoherence(in SceneContext scene, in RayLaunch launch, inout Ray
     {
         angularRadius =
             light.HasFiniteEndpoint == true
-                ? ComputeNaturalSourceAngularRadius(PLT_POINT_SOURCE_RADIUS_MILLIMETERS * WORLD_UNITS_PER_MILLIMETER,
-                                                    light.DistanceWorld)
-                : min(PLT_DIRECTIONAL_SOURCE_ANGULAR_RADIUS, NATURAL_SOURCE_MAXIMUM_ANGULAR_RADIUS);
+            ? ComputeNaturalSourceAngularRadius(PLT_POINT_SOURCE_RADIUS_MILLIMETERS * WORLD_UNITS_PER_MILLIMETER,
+                                                light.DistanceWorld)
+            : min(PLT_DIRECTIONAL_SOURCE_ANGULAR_RADIUS, NATURAL_SOURCE_MAXIMUM_ANGULAR_RADIUS);
     }
     else if (light.TriangleIndex != SCENE_INVALID_INDEX)
     {
@@ -485,8 +485,8 @@ float32x3 MeasureCoherence(in SceneContext scene, in RayLaunch launch, inout Ray
             GetEmitterBounds(scene, GetSurfaceHit(scene, light.TriangleIndex, light.Barycentric).EmitterIndex);
         if (bounds.IsValid == true)
             angularRadius =
-                ComputeNaturalSourceAngularRadius(bounds.RadiusWorld,
-                                                  length(bounds.CenterWorld - shadingPoint.Hit.PositionWorld));
+            ComputeNaturalSourceAngularRadius(bounds.RadiusWorld,
+                                              length(bounds.CenterWorld - shadingPoint.Hit.PositionWorld));
     }
     // The environment, and a source without extent, have no finite coherence radius to report.
     if (angularRadius <= 0 || TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)

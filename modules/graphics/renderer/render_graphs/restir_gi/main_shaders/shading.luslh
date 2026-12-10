@@ -6,9 +6,9 @@
 // The common linear indirect-light integrand at a visible point. Visibility, the reconnection Jacobian and
 // normalization belong to resampling; both the original and decoupled shade paths use this same f(z).
 float32x3 EvaluateGiIndirectContribution(in SceneContext scene,
-                                      in ShadingPoint shadingPoint,
-                                      in GiSample sample,
-                                      inout RayQueryContext inoutQueries)
+                                         in ShadingPoint shadingPoint,
+                                         in GiSample sample,
+                                         inout RayQueryContext inoutQueries)
 {
     if (sample.TriangleIndex == SCENE_INVALID_INDEX)
         return float32x3(0);

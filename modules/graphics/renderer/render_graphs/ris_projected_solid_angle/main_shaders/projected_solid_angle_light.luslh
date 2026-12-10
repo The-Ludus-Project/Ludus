@@ -71,14 +71,14 @@ struct ReceiverLightingFrame
 float32x3 TransformWorldToTangent(in ReceiverLightingFrame frame, in float32x3 vectorWorld)
 {
     return float32x3(dot(vectorWorld, frame.TangentWorld),
-                  dot(vectorWorld, frame.BitangentWorld),
-                  dot(vectorWorld, frame.NormalWorld));
+                     dot(vectorWorld, frame.BitangentWorld),
+                     dot(vectorWorld, frame.NormalWorld));
 }
 
 float32x3 TransformTangentToWorld(in ReceiverLightingFrame frame, in float32x3 vectorTangent)
 {
     return frame.TangentWorld * vectorTangent.x + frame.BitangentWorld * vectorTangent.y +
-           frame.NormalWorld * vectorTangent.z;
+        frame.NormalWorld * vectorTangent.z;
 }
 
 /// Build the frame and both techniques once per receiver. normalWorld, already clipped by FoundationMath's
@@ -106,7 +106,7 @@ ReceiverLightingFrame MakeReceiverLightingFrame(in float32x3 positionWorld,
     frame.HasSpecular = TryMakeLinearlyTransformedCosine(specular.InverseTransform, out frame.Specular);
     frame.SpecularAlbedoLuminance =
         frame.HasSpecular == true ? max(ComputeLuminance(ComputeSpecularLtcAlbedo(specular, specularReflectance)), 0)
-                                  : 0;
+        : 0;
     float32x3 diffuseAlbedo =
         max(baseColor * (1 - metallic) * (1 - specularReflectance), float32x3(MINIMUM_DIFFUSE_TECHNIQUE_ALBEDO));
     frame.DiffuseAlbedoLuminance = ComputeLuminance(diffuseAlbedo);
@@ -205,15 +205,15 @@ bool TryApproximateTriangleLightIntegrals(in ReceiverLightingFrame frame,
 /// p-hat. emissionLuminance is Y of the triangle's constant emission factor, zero for a one-sided emitter seen from
 /// behind.
 float32x2
-ComputeLightTechniqueCoefficientsFromIntegrals(ReceiverLightingFrame frame, float32x2 integrals, float32 emissionLuminance)
+    ComputeLightTechniqueCoefficientsFromIntegrals(ReceiverLightingFrame frame, float32x2 integrals, float32 emissionLuminance)
 {
     return emissionLuminance *
-           float32x2(frame.DiffuseAlbedoLuminance * integrals.x, frame.SpecularAlbedoLuminance * integrals.y);
+        float32x2(frame.DiffuseAlbedoLuminance * integrals.x, frame.SpecularAlbedoLuminance * integrals.y);
 }
 
 /// Peters' coefficients for a prepared triangle's exact integrals.
 float32x2
-ComputeLightTechniqueCoefficients(ReceiverLightingFrame frame, TriangleLightPolygons polygons, float32 emissionLuminance)
+    ComputeLightTechniqueCoefficients(ReceiverLightingFrame frame, TriangleLightPolygons polygons, float32 emissionLuminance)
 {
     return ComputeLightTechniqueCoefficientsFromIntegrals(frame,
                                                           float32x2(polygons.DiffuseIntegral, polygons.SpecularIntegral),
@@ -225,7 +225,7 @@ ComputeLightTechniqueCoefficients(ReceiverLightingFrame frame, TriangleLightPoly
 float32x2 EvaluateLightTechniqueDensities(in TriangleLightPolygons polygons, in float32x3 directionTangent)
 {
     return float32x2(EvaluateProjectedSolidAnglePolygonDensity(polygons.Diffuse, directionTangent),
-                  EvaluateLinearlyTransformedCosinePolygonDensity(polygons.Specular, directionTangent));
+                     EvaluateLinearlyTransformedCosinePolygonDensity(polygons.Specular, directionTangent));
 }
 
 /// Peters' clamped optimal MIS weights (w_0, w_1) for one sample per technique: visibility times the weighted balance
@@ -251,17 +251,17 @@ float32x2 ComputeClampedOptimalMisWeights(in float32x2 coefficients, in float32x
 /// ratio is infinite, so the inclusion bound applies; a zero target, source probability or emissive category
 /// probability returns zero.
 float32 EvaluateSurrogateTriangleProbability(in float32 emissiveCategoryProbability,
-                                           in float32 target,
-                                           in float32 sourcePmf,
-                                           in float32 normalizationEstimate,
-                                           in uint32 candidateCount)
+                                             in float32 target,
+                                             in float32 sourcePmf,
+                                             in float32 normalizationEstimate,
+                                             in uint32 candidateCount)
 {
     if ((emissiveCategoryProbability > 0) == false || (target > 0) == false || (sourcePmf > 0) == false)
         return 0;
     float32 inclusionBound = min(1.0, float32(candidateCount) * sourcePmf);
     // Compare before dividing, so a tiny Z-hat never overflows the ratio.
     float32 resampledProbability = normalizationEstimate > 0 && target < inclusionBound * normalizationEstimate
-                                     ? target / normalizationEstimate
-                                     : inclusionBound;
+        ? target / normalizationEstimate
+        : inclusionBound;
     return emissiveCategoryProbability * resampledProbability;
 }

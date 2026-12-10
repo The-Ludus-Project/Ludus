@@ -21,9 +21,9 @@ float32 DrawRoughPairUniform(in RayLaunch launch, in uint32 dimension)
 PairResult SampleRoughPairReceiver(in RayLaunch launch)
 {
     float32x4 uniforms = float32x4(DrawRoughPairUniform(launch, 0),
-                             DrawRoughPairUniform(launch, 1),
-                             DrawRoughPairUniform(launch, 2),
-                             DrawRoughPairUniform(launch, 3));
+                                   DrawRoughPairUniform(launch, 1),
+                                   DrawRoughPairUniform(launch, 2),
+                                   DrawRoughPairUniform(launch, 3));
     return SamplePair(true, uniforms, 0, ComputeRoughPairReceiverWorld(launch.PositionPixel, launch.ExtentPixel));
 }
 

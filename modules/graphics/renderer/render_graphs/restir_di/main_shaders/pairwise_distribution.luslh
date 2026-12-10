@@ -50,11 +50,11 @@ uint32 SamplePairwiseIndex(in RayLaunch launch, in uint32 dimension, in uint32 b
     return SampleReuseCellIndex(launch, GetGraphPassIndex(), dimension, bound, inout inoutQueries);
 }
 uint32 SamplePairwiseNeighbor(in RayLaunch launch,
-                            in uint32 dimension,
-                            in uint32 canonicalSlot,
-                            in float32 totalMass,
-                            out float32 outProbability,
-                            inout RayQueryContext inoutQueries)
+                              in uint32 dimension,
+                              in uint32 canonicalSlot,
+                              in float32 totalMass,
+                              out float32 outProbability,
+                              inout RayQueryContext inoutQueries)
 {
     return SampleBufferReuseCellNeighbor(launch,
                                          GraphBuffer0,

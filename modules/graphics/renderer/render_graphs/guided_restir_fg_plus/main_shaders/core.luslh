@@ -96,14 +96,14 @@ float32x3 SampleFgRandomTriple(in uint32x2 seed, in uint32 path, in uint32 frame
 uint32 ComputeFgDirectionCount(in float32 probability, in uint32 lightPaths)
 {
     return lightPaths > 2 * FG_DIRECTION_CELLS ? uint32(floor(1 + probability * float32(lightPaths - FG_DIRECTION_CELLS)))
-                                               : 0;
+        : 0;
 }
 uint32 AssignFgDirectionQuota(in float32 probability,
-                            in uint32 lightPaths,
-                            in uint32 localPath,
-                            in uint32 cell,
-                            inout uint32 inoutAssigned,
-                            inout uint32 inoutChosenCell)
+                              in uint32 lightPaths,
+                              in uint32 localPath,
+                              in uint32 cell,
+                              inout uint32 inoutAssigned,
+                              inout uint32 inoutChosenCell)
 {
     uint32 count = min(ComputeFgDirectionCount(probability, lightPaths), lightPaths - inoutAssigned);
     if (inoutChosenCell == FG_INVALID && localPath < inoutAssigned + count)

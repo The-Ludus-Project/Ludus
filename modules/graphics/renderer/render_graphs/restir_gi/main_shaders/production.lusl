@@ -91,14 +91,14 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
         ShadingPoint shading = 0;
         TargetContext target = 0;
         if (TryMakeShadingPoint(scene, receiver.Hit, -receiver.Hit.IncomingRay.DirectionWorld, inout inoutQueries, out shading) ==
-                true &&
+            true &&
             TryMakeTargetContext(scene, receiver, inout inoutQueries, out target) == true)
         {
             SampleRecord initial = MakeInitialGiSample(scene, launch, receiver, inout inoutQueries);
             result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
             result.ReceiverBarycentric = receiver.Hit.Barycentric;
             radiance = EvaluateEmission(scene, receiver.Hit, shading.ViewDirectionWorld) +
-                       EstimateDirectLighting(scene, launch, shading, PRODUCTION_OFFSET_DIMENSION_FIRST + 2, inout inoutQueries);
+                EstimateDirectLighting(scene, launch, shading, PRODUCTION_OFFSET_DIMENSION_FIRST + 2, inout inoutQueries);
             Reservoir candidates[PRODUCTION_CANDIDATE_COUNT] = void;
             Receiver receivers[PRODUCTION_CANDIDATE_COUNT] = void;
             for (uint32 i = 0; i < PRODUCTION_CANDIDATE_COUNT; ++i)
@@ -178,7 +178,7 @@ float32x3 ShadeProductionGi(in SceneContext scene, in RayLaunch launch, inout Ra
                 if (counts[i] > 0 && targetValue > 0)
                 {
                     radiance += EvaluateGiIndirectContribution(scene, shading, candidates[i].Sample, inout inoutQueries) *
-                                (weights[i] / (float32(counts[i]) * targetValue));
+                        (weights[i] / (float32(counts[i]) * targetValue));
                 }
             }
             uint32 normalizationCount = 0;

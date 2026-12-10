@@ -40,8 +40,8 @@ bool HasProductionCapacity(in RayLaunch launch)
     uint32 historyWords = GraphBuffer1.GetDimensions();
     uint32 historyCapacity = historyWords / (RESERVOIR_WORD_COUNT * PRODUCTION_HISTORY_BANK_COUNT);
     return poolWords >= PRODUCTION_POOL_RECORD_COUNT && launch.ExtentPixel.x > 0 && launch.ExtentPixel.y > 0 &&
-           all(launch.ExtentPixel <= uint32x2(PRODUCTION_MAXIMUM_EXTENT_PIXEL)) == true &&
-           launch.ExtentPixel.x <= historyCapacity / launch.ExtentPixel.y;
+        all(launch.ExtentPixel <= uint32x2(PRODUCTION_MAXIMUM_EXTENT_PIXEL)) == true &&
+        launch.ExtentPixel.x <= historyCapacity / launch.ExtentPixel.y;
 }
 
 uint32 GetProductionHistoryAddress(in RayLaunch launch, in uint32 pixel, in bool isPrevious)
@@ -77,11 +77,11 @@ ProductionReservoir LoadProductionHistory(in RayLaunch launch, in uint32 pixel)
 bool HasProductionHistory(in ProductionReservoir source, in SceneContext scene, in RayLaunch launch)
 {
     return launch.SampleIndex > 0 && source.SampleIndex == launch.SampleIndex - 1 &&
-           source.Value.LayoutTag == PRODUCTION_LAYOUT_TAG &&
-           all(source.Value.SceneGeneration == scene.Generation) == true &&
-           all(source.Value.ExtentPixel == launch.ExtentPixel) == true && source.Value.CandidateCount > 0 &&
-           source.Value.CandidateCount <= RESTIR_HISTORY_CANDIDATES && IsFiniteBits(source.Value.Weight) == true &&
-           source.Value.Weight >= 0;
+        source.Value.LayoutTag == PRODUCTION_LAYOUT_TAG &&
+        all(source.Value.SceneGeneration == scene.Generation) == true &&
+        all(source.Value.ExtentPixel == launch.ExtentPixel) == true && source.Value.CandidateCount > 0 &&
+        source.Value.CandidateCount <= RESTIR_HISTORY_CANDIDATES && IsFiniteBits(source.Value.Weight) == true &&
+        source.Value.Weight >= 0;
 }
 
 void StoreProductionHistory(in RayLaunch launch, in ProductionReservoir result, in RayQueryContext queries)
@@ -133,7 +133,7 @@ float32x3 EvaluateProductionShading(in SceneContext scene, in SurfaceHit receive
         reservoir.Value.Weight <= 0)
         return float32x3(0);
     return EvaluateSampleContributionArea(scene, receiver, reservoir.Value.TriangleIndex, reservoir.Value.Barycentric) *
-           reservoir.Value.Weight;
+        reservoir.Value.Weight;
 }
 
 uint32 SampleProductionIndex(in RayLaunch launch, in RandomAddress address, in uint32 bound, inout RayQueryContext inoutQueries)

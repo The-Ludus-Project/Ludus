@@ -23,9 +23,9 @@
 #endif
 #if RESTIR_EMITTER_SAMPLING_MODE == RESTIR_EMITTER_SAMPLING_MODE_DISTANCE_WEIGHTED
 float32 ComputeEmitterWeight(in float32x3 shadingPositionWorld,
-                           in float32x3 emitterCenterWorld,
-                           in float32 emitterRadiusWorld,
-                           in float32 minimumDistanceWorld)
+                             in float32x3 emitterCenterWorld,
+                             in float32 emitterRadiusWorld,
+                             in float32 minimumDistanceWorld)
 {
     const float32x3 offsetWorld = emitterCenterWorld - shadingPositionWorld;
     float32 distanceSquaredWorld = dot(offsetWorld, offsetWorld);
@@ -157,7 +157,7 @@ float32 EvaluateEmitterSelectionPmf(in SceneContext scene, in SurfaceHit receive
     return 1.0 / float32(emitterCount);
 #else
     return totalEmitterWeight > 0.0 ? ComputeSceneEmitterWeight(scene, emitterIndex, receiver) / totalEmitterWeight
-                                     : 0.0;
+        : 0.0;
 #endif
 }
 
@@ -169,8 +169,8 @@ float32 EvaluateConditionalEmitterPdfArea(in SceneContext scene, in uint32 emitt
 #else
     TriangleData triangle = GetTriangle(scene, triangleIndex);
     return triangle.IsValid == true && triangle.AreaWorld > 0.0 && emitter.y > 0.0
-               ? 1.0 / (emitter.y * triangle.AreaWorld)
-               : 0.0;
+        ? 1.0 / (emitter.y * triangle.AreaWorld)
+        : 0.0;
 #endif
 }
 

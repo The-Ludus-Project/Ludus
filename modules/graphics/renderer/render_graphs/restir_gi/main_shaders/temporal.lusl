@@ -37,9 +37,9 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
         // Algorithm 3 line 3: R <- TemporalReservoirBuffer[q].
         Receiver historyReceiver = LoadReceiver(scene, history.ReceiverTriangleIndex, history.ReceiverBarycentric);
         bool hasHistory = IS_RESTIR_GI_TEMPORAL_ENABLED == true &&
-                                HasMatchingIdentity(history, scene, launch, RESTIR_GI_TEMPORAL_MAX_M) == true &&
-                                history.CandidateCount > 0 &&
-                                AreReceiversSimilar(launch, receiver, historyReceiver) == true;
+            HasMatchingIdentity(history, scene, launch, RESTIR_GI_TEMPORAL_MAX_M) == true &&
+            history.CandidateCount > 0 &&
+            AreReceiversSimilar(launch, receiver, historyReceiver) == true;
         bool isSameReceiver = AreSameReceiver(history, receiver);
         if (hasHistory == true)
         {
@@ -62,10 +62,10 @@ float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout Ray
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
             else
                 initialWeight =
-                    EvaluateTarget(target,
-                                   initial.Sample,
-                                   GetSurfaceHit(scene, initial.Sample.TriangleIndex, initial.Sample.Barycentric)) /
-                    initial.SourcePdf;
+                EvaluateTarget(target,
+                               initial.Sample,
+                               GetSurfaceHit(scene, initial.Sample.TriangleIndex, initial.Sample.Barycentric)) /
+                initial.SourcePdf;
         }
         StreamCandidate(initial.Sample,
                         initialWeight,

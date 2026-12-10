@@ -9,9 +9,9 @@
 /// The OMV_OUTPUT_COMPONENT Graph setting's values: which terms the exports carry.
 enum class OmvComponent : uint32
 {
-    Total = 0,    ///< Emission, direct and indirect together.
+    Total = 0, ///< Emission, direct and indirect together.
     Emission = 1, ///< Visible emission alone.
-    Direct = 2,   ///< One-scattering direct lighting alone.
+    Direct = 2, ///< One-scattering direct lighting alone.
     Indirect = 3, ///< Two-scattering indirect lighting alone.
 };
 static const uint32 OMV_CAMERA_DIMENSION = 0;
@@ -24,8 +24,8 @@ static const float32 OMV_MAXIMUM_DISTANCE_WORLD = 3.402823466e38;
 float32x3 SampleOmvRandom3(in RayLaunch launch, in uint32 firstDimension)
 {
     return float32x3(SampleUniformFloat01(launch, firstDimension),
-                  SampleUniformFloat01(launch, firstDimension + 1),
-                  SampleUniformFloat01(launch, firstDimension + 2));
+                     SampleUniformFloat01(launch, firstDimension + 1),
+                     SampleUniformFloat01(launch, firstDimension + 2));
 }
 
 bool TryLoadOmvMaterial(in SceneContext scene,
@@ -38,7 +38,7 @@ bool TryLoadOmvMaterial(in SceneContext scene,
     {
         FailSceneQuery(inout inoutQueries,
                        outMaterial.IsValid == false ? SCENE_FAILURE_SCENE_DATA
-                                                    : SCENE_FAILURE_PRIMARY_MATERIAL);
+                       : SCENE_FAILURE_PRIMARY_MATERIAL);
         return false;
     }
     return true;
@@ -99,11 +99,11 @@ float32x3 EvaluateOmvDirect(in SceneContext scene, in GeometrySamplingContext co
     return contribution;
 }
 float32x3 EvaluateOmvConnection(in SceneContext scene,
-                             in GeometrySamplingContext context,
-                             in SurfaceHit middle,
-                             in bool shouldTestFirstVisibility,
-                             inout RayQueryContext inoutQueries,
-                             out float32 outBsdfPdfArea)
+                                in GeometrySamplingContext context,
+                                in SurfaceHit middle,
+                                in bool shouldTestFirstVisibility,
+                                inout RayQueryContext inoutQueries,
+                                out float32 outBsdfPdfArea)
 {
     outBsdfPdfArea = 0;
     if (IsSurfaceCovered(scene, middle) == false)
@@ -129,10 +129,10 @@ float32x3 EvaluateOmvConnection(in SceneContext scene,
     EvaluateStandardBsdf(material, -first.DirectionWorld, second.DirectionWorld, out middleValue, out middlePdf);
     float32x3 emission = EvaluateEmission(scene, context.Emitter, -second.DirectionWorld);
     float32 secondGeometry = max(0, dot(material.ShadingNormalWorld, second.DirectionWorld)) *
-                           abs(dot(context.Emitter.GeometricNormalWorld, -second.DirectionWorld)) /
-                           second.DistanceWorld / second.DistanceWorld;
+        abs(dot(context.Emitter.GeometricNormalWorld, -second.DirectionWorld)) /
+        second.DistanceWorld / second.DistanceWorld;
     float32x3 contribution = sensorValue * max(0, dot(context.Material.ShadingNormalWorld, first.DirectionWorld)) *
-                          firstJacobian * middleValue * secondGeometry * emission;
+        firstJacobian * middleValue * secondGeometry * emission;
     if (any(contribution > float32x3(0.0)) == false)
         return float32x3(0);
     if (shouldTestFirstVisibility == true &&
@@ -168,11 +168,11 @@ OmvTransport EvaluateOmvTransport(in SceneContext scene, in RayLaunch launch, in
     {
         FailSceneQuery(inout inoutQueries,
                        HasGeometryStatistics(scene) == false ? SCENE_FAILURE_GEOMETRY_STATISTICS_CAPACITY
-                                                             : SCENE_FAILURE_GEOMETRY_SAMPLING_LIGHTS);
+                       : SCENE_FAILURE_GEOMETRY_SAMPLING_LIGHTS);
         return result;
     }
     float32x2 jitterPixel = float32x2(SampleUniformFloat01(launch, OMV_CAMERA_DIMENSION),
-                                SampleUniformFloat01(launch, OMV_CAMERA_DIMENSION + 1));
+                                      SampleUniformFloat01(launch, OMV_CAMERA_DIMENSION + 1));
     Ray cameraRay = MakeCameraRay(launch, jitterPixel);
     GeometrySamplingContext context = 0;
     SceneQuery status = TraceClosest(scene, inout inoutQueries, cameraRay, out context.Receiver);

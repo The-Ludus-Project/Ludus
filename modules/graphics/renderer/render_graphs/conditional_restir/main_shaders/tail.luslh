@@ -53,10 +53,10 @@ bool TrySampleMeshEndpoint(in SceneContext scene,
 /// Terminal light edge without its receiver's BSDF. The direction, cosine, light density and
 /// visibility depend only on this suffix, so they can be cached before the gather prefix exists.
 float32x3 SampleTerminalCoefficient(in SceneContext scene,
-                                 in RayLaunch launch,
-                                 in SurfaceHit receiver,
-                                 inout RayQueryContext inoutQueries,
-                                 out float32x3 outDirectionWorld)
+                                    in RayLaunch launch,
+                                    in SurfaceHit receiver,
+                                    inout RayQueryContext inoutQueries,
+                                    out float32x3 outDirectionWorld)
 {
     outDirectionWorld = float32x3(0);
     SurfaceHit endpoint = 0;
@@ -78,7 +78,7 @@ float32x3 SampleTerminalCoefficient(in SceneContext scene,
     float32 cosineReceiver = max(dot(NormalizeOrZero(material.ShadingNormalWorld), outDirectionWorld), 0);
     float32 cosineEmitter = abs(dot(NormalizeOrZero(endpoint.GeometricNormalWorld), -outDirectionWorld));
     float32x3 coefficient = EvaluateEmission(scene, endpoint, -outDirectionWorld) *
-                         (cosineReceiver * cosineEmitter * inverseDensityArea / distanceSquaredWorld);
+        (cosineReceiver * cosineEmitter * inverseDensityArea / distanceSquaredWorld);
     if (any(coefficient > float32x3(0.0)) == false)
         return float32x3(0);
     IncidentLightSample light = 0;
@@ -133,7 +133,7 @@ Reservoir GenerateScatteringSuffix(in SceneContext scene,
         return result;
     }
     float32x3 throughput = float32x3(SPHERE_SOLID_ANGLE *
-                               max(dot(NormalizeOrZero(firstMaterial.ShadingNormalWorld), result.DirectionWorld), 0));
+                                     max(dot(NormalizeOrZero(firstMaterial.ShadingNormalWorld), result.DirectionWorld), 0));
     SurfaceHit vertex = first;
     float32x3 directionWorld = result.DirectionWorld;
     for (uint32 depth = 1; depth < suffixBounces; ++depth)
@@ -158,18 +158,18 @@ Reservoir GenerateScatteringSuffix(in SceneContext scene,
             if (any(terminal > float32x3(0.0)) == false)
                 return result;
             float32x3 bsdf = EvaluateSuffixBsdf(material,
-                                             viewWorld,
-                                             terminalDirectionWorld,
-                                             MakeMaterialRandom(launch, TAIL_TERMINAL_MATERIAL_EVENT),
-                                             true);
+                                                viewWorld,
+                                                terminalDirectionWorld,
+                                                MakeMaterialRandom(launch, TAIL_TERMINAL_MATERIAL_EVENT),
+                                                true);
             result.TailCoefficient = throughput * bsdf * terminal;
             return result;
         }
         uint32 continuationDimensionOffset = 5;
         uint32 dimension = TAIL_DIMENSION_FIRST + continuationDimensionOffset + depth * TAIL_VERTEX_DIMENSIONS;
         float32x3 random = float32x3(SamplePassRandom(launch, dimension),
-                               SamplePassRandom(launch, dimension + 1),
-                               SamplePassRandom(launch, dimension + 2));
+                                     SamplePassRandom(launch, dimension + 1),
+                                     SamplePassRandom(launch, dimension + 2));
         StandardBsdfTransportSample step =
             SampleSuffixBsdf(material,
                              viewWorld,

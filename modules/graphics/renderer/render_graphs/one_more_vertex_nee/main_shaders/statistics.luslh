@@ -103,8 +103,8 @@ GeometryStatistics GetTriangleStatistics(in SceneContext scene, in uint32 triang
     result.AreaWorld = triangle.AreaWorld;
     result.PositionSumWorld = triangle.AreaWorld * sumWorld / float32(OMV_TRIANGLE_CORNER_COUNT);
     result.DiagonalSumWorld = triangle.AreaWorld *
-                              (aWorld * aWorld + bWorld * bWorld + cWorld * cWorld + sumWorld * sumWorld) /
-                              float32(OMV_TRIANGLE_MOMENT_DIVISOR);
+        (aWorld * aWorld + bWorld * bWorld + cWorld * cWorld + sumWorld * sumWorld) /
+        float32(OMV_TRIANGLE_MOMENT_DIVISOR);
     result.CrossSumWorld =
         triangle.AreaWorld *
         (GetMomentCross(aWorld) + GetMomentCross(bWorld) + GetMomentCross(cWorld) + GetMomentCross(sumWorld)) /

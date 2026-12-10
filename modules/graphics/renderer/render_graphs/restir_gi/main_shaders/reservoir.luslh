@@ -61,7 +61,7 @@ static const bool SECOND_BUFFER = true;
 enum class GiSourceDistribution : uint32
 {
     UniformHemisphere = 0, ///< Uniform over the hemisphere around the interpolated normal.
-    CosineHemisphere = 1,  ///< Cosine-weighted over that hemisphere.
+    CosineHemisphere = 1, ///< Cosine-weighted over that hemisphere.
 };
 
 // Section 4.2: normals within 25 degrees and normalized depths within 0.05, following Bitterli et al.
@@ -135,7 +135,7 @@ struct Receiver
     float32x3 NormalWorld;
     bool IsValid;
     float32x3 Throughput; ///< Smooth-glass chain weight from the camera to Hit; zero for a stored receiver.
-    float32x3 Radiance;   ///< What the camera path reached before Hit: glass emission, or the environment of a miss.
+    float32x3 Radiance; ///< What the camera path reached before Hit: glass emission, or the environment of a miss.
 };
 
 /// The current visible point and what its target function needs.
@@ -202,8 +202,8 @@ void StoreSampleRecord(in uint32 pixel, in SampleRecord record)
         GraphBuffer0[address] = uint32x4(SCENE_INVALID_INDEX, record.FailureReason, 0, SAMPLE_FAILED_WORD);
     else
         GraphBuffer0[address] = uint32x4(hasSample == true ? record.Sample.TriangleIndex : SCENE_INVALID_INDEX,
-                                      asuint(record.Sample.Barycentric),
-                                      hasSample == true ? asuint(record.SourcePdf) : 0);
+                                         asuint(record.Sample.Barycentric),
+                                         hasSample == true ? asuint(record.SourcePdf) : 0);
     GraphBuffer0[address + 1] = uint32x4(asuint(record.Sample.RadianceOut), record.SampleIndex);
 }
 
@@ -261,18 +261,18 @@ void StoreReservoir(in bool isSecond, in uint32 pixel, in Reservoir reservoir)
     StoreWord(isSecond,
               address + identityWordIndex,
               uint32x4(reservoir.SceneGeneration,
-                    (reservoir.ExtentPixel.x & MAXIMUM_EXTENT_PIXELS) | (reservoir.ExtentPixel.y << 16),
-                    (reservoir.LayoutVersion << 8) | (failure & RESERVOIR_FAILURE_MASK)));
+                       (reservoir.ExtentPixel.x & MAXIMUM_EXTENT_PIXELS) | (reservoir.ExtentPixel.y << 16),
+                       (reservoir.LayoutVersion << 8) | (failure & RESERVOIR_FAILURE_MASK)));
 }
 
 /// A reservoir that this scene, extent and layout can read, with a finite weight and an M within maxCandidates.
 bool HasMatchingIdentity(in Reservoir source, in SceneContext scene, in RayLaunch launch, in uint32 maxCandidates)
 {
     return source.LayoutVersion == RESERVOIR_LAYOUT_VERSION && source.HasFailed == false &&
-           all(source.SceneGeneration == scene.Generation) == true &&
-           all(source.ExtentPixel == launch.ExtentPixel) == true && source.CandidateCount <= maxCandidates &&
-           IsFiniteBits(source.Weight) == true && source.Weight >= 0 && IsFiniteBits(source.Sample.RadianceOut) == true &&
-           any(source.Sample.RadianceOut < float32x3(0.0)) == false;
+        all(source.SceneGeneration == scene.Generation) == true &&
+        all(source.ExtentPixel == launch.ExtentPixel) == true && source.CandidateCount <= maxCandidates &&
+        IsFiniteBits(source.Weight) == true && source.Weight >= 0 && IsFiniteBits(source.Sample.RadianceOut) == true &&
+        any(source.Sample.RadianceOut < float32x3(0.0)) == false;
 }
 
 /// A reservoir that this frame's earlier pass wrote for its pixel: same frame, not failed, readable.
@@ -304,7 +304,7 @@ Receiver LoadReceiver(in SceneContext scene, in uint32 triangleIndex, in float32
 bool AreSameReceiver(in Reservoir source, in Receiver current)
 {
     return source.ReceiverTriangleIndex == current.Hit.TriangleIndex &&
-           all(source.ReceiverBarycentric == current.Hit.Barycentric) == true;
+        all(source.ReceiverBarycentric == current.Hit.Barycentric) == true;
 }
 
 /// Camera-relative depth: the distance from the eye, or along the view direction for orthographic cameras.
@@ -322,7 +322,7 @@ bool AreReceiversSimilar(in RayLaunch launch, in Receiver current, in Receiver o
     float32 currentDepth = ComputeViewDepth(launch, current.Hit.PositionWorld);
     float32 otherDepth = ComputeViewDepth(launch, other.Hit.PositionWorld);
     return dot(current.NormalWorld, other.NormalWorld) >= SIMILARITY_NORMAL_COSINE &&
-           abs(otherDepth - currentDepth) <= SIMILARITY_DEPTH_FRACTION * currentDepth;
+        abs(otherDepth - currentDepth) <= SIMILARITY_DEPTH_FRACTION * currentDepth;
 }
 
 /// Section 4.1's source distribution at a visible point: the uniform or cosine-weighted hemisphere around its
@@ -455,11 +455,11 @@ void StreamCandidate(in GiSample sample,
 /// Algorithm 1's MERGE of a reservoir from another visible point: its resampling weight p_q(z) |J| W M, zero when the
 /// shifted sample has no target here or, for the unbiased variant, is occluded from this visible point.
 float32 ComputeShiftedWeight(in SceneContext scene,
-                           in TargetContext target,
-                           in Receiver sourceReceiver,
-                           in Reservoir source,
-                           in bool isSameReceiver,
-                           inout RayQueryContext inoutQueries)
+                             in TargetContext target,
+                             in Receiver sourceReceiver,
+                             in Reservoir source,
+                             in bool isSameReceiver,
+                             inout RayQueryContext inoutQueries)
 {
     if (source.Sample.TriangleIndex == SCENE_INVALID_INDEX || source.CandidateCount == 0 || source.Weight <= 0)
         return 0;
@@ -468,9 +468,9 @@ float32 ComputeShiftedWeight(in SceneContext scene,
     if (targetValue <= 0)
         return 0;
     float32 jacobian = isSameReceiver == true ? 1
-                                            : ComputeReconnectionJacobian(sourceReceiver.Hit.PositionWorld,
-                                                                          target.Point.Hit.PositionWorld,
-                                                                          samplePoint);
+        : ComputeReconnectionJacobian(sourceReceiver.Hit.PositionWorld,
+                                      target.Point.Hit.PositionWorld,
+                                      samplePoint);
     if (jacobian <= 0)
         return 0;
     // Algorithm 4 lines 12-13. A sample from this very visible point was visible when it was traced or merged.
@@ -568,7 +568,7 @@ void FailFromStoredRecord(in RayLaunch launch,
 {
     FailSceneQuery(inout inoutQueries,
                    sampleIndex == launch.SampleIndex && hasFailed == true ? failureReason
-                                                                          : SCENE_FAILURE_STORED_RECORD);
+                   : SCENE_FAILURE_STORED_RECORD);
 }
 
 /// Write this pixel's reservoir, marking it failed when the pass latched a failure, so later passes report it.

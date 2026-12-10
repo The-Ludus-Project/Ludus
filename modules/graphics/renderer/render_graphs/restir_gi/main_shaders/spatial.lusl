@@ -43,9 +43,9 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
         uint32 selected = CANDIDATE_NONE;
         Receiver previousReceiver = LoadReceiver(scene, previous.ReceiverTriangleIndex, previous.ReceiverBarycentric);
         bool hasPrevious = IS_RESTIR_GI_SPATIAL_ENABLED == true &&
-                                 HasMatchingIdentity(previous, scene, launch, RESTIR_GI_SPATIAL_MAX_M) == true &&
-                                 previous.CandidateCount > 0 &&
-                                 AreReceiversSimilar(launch, receiver, previousReceiver) == true;
+            HasMatchingIdentity(previous, scene, launch, RESTIR_GI_SPATIAL_MAX_M) == true &&
+            previous.CandidateCount > 0 &&
+            AreReceiversSimilar(launch, receiver, previousReceiver) == true;
         bool isPreviousSameReceiver = AreSameReceiver(previous, receiver);
         if (hasPrevious == true)
         {
@@ -106,7 +106,7 @@ float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQ
                 LoadReceiver(scene, neighbor.ReceiverTriangleIndex, neighbor.ReceiverBarycentric);
             // Lines 6-8: the similarity test. A neighbour whose temporal pass failed is skipped, not propagated.
             bool isSimilar = IsWrittenThisFrame(neighbor, scene, launch, RESTIR_GI_TEMPORAL_MAX_M) == true &&
-                                   AreReceiversSimilar(launch, receiver, neighborReceiver) == true;
+                AreReceiversSimilar(launch, receiver, neighborReceiver) == true;
             // Lines 9-13.
             float32 weight =
                 isSimilar == true ? ComputeShiftedWeight(scene, target, neighborReceiver, neighbor, false, inout inoutQueries) : 0;

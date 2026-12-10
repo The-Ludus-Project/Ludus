@@ -175,7 +175,7 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
                     photon.Light = light;
                     photon.Cell = cell;
                     uint32 bucket = ComputeFgBucket(int32x3(floor(hit.PositionWorld / FG_GATHER_RADIUS_WORLD)),
-                                                  GetFgPixelCount(launch));
+                                                    GetFgPixelCount(launch));
                     photon.NextGrid = ExchangeFgHead(FG_HEAD_OFFSET + bucket, false, index);
                     uint32 pixel = 0;
                     float32 jacobian = 0.0;
@@ -202,14 +202,14 @@ float32x3 TracePhotons(in SceneContext scene, in RayLaunch launch, inout RayQuer
                 float32x3 directionWorld = float32x3(0.0);
                 float32x3 weight = float32x3(0.0);
                 hasRay = depth + 1 < FG_PHOTON_BOUNCES &&
-                         TrySampleFgBsdf(point,
-                                         SampleFgRandomTriple(key.xy,
-                                                              path,
-                                                              key.z,
-                                                              FG_SOURCE_FIRST_DIMENSION + FG_VERTEX_DIMENSIONS + 1 +
-                                                                  depth * FG_VERTEX_DIMENSIONS),
-                                         out directionWorld,
-                                         out weight) == true;
+                    TrySampleFgBsdf(point,
+                                    SampleFgRandomTriple(key.xy,
+                                                         path,
+                                                         key.z,
+                                                         FG_SOURCE_FIRST_DIMENSION + FG_VERTEX_DIMENSIONS + 1 +
+                                                         depth * FG_VERTEX_DIMENSIONS),
+                                    out directionWorld,
+                                    out weight) == true;
                 if (hasRay == true)
                 {
                     flux *= weight;

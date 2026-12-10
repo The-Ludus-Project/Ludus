@@ -15,7 +15,7 @@ struct FgPoint
 bool IsFgDiffuse(in MaterialSample material)
 {
     return (material.Model != MaterialModel::Conductor && material.Metallic < 1) ||
-           sqrt(ComputeMaterialAlpha(material.Model, material.Roughness, material.AlphaU)) >= FG_SPECULAR_ROUGHNESS;
+        sqrt(ComputeMaterialAlpha(material.Model, material.Roughness, material.AlphaU)) >= FG_SPECULAR_ROUGHNESS;
 }
 [noinline] bool TryMakeFgPoint(in SceneContext scene,
                                in SurfaceHit hit,

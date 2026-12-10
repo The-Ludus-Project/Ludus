@@ -31,10 +31,10 @@ float32 SampleMetropolisRandom(in RayLaunch launch, in uint32 scope, in uint32 d
 }
 
 float32x3 AdvanceMetropolisChain(in SceneContext scene,
-                              in RayLaunch launch,
-                              inout RayQueryContext inoutQueries,
-                              in uint32 estimator,
-                              in bool isJumpRestore)
+                                 in RayLaunch launch,
+                                 inout RayQueryContext inoutQueries,
+                                 in uint32 estimator,
+                                 in bool isJumpRestore)
 {
     if (RequireSceneBsdf(scene, SceneBsdfRequirement::FixedDimensionReflection, inout inoutQueries) == false)
         return float32x3(0);
@@ -45,7 +45,7 @@ float32x3 AdvanceMetropolisChain(in SceneContext scene,
     {
         FailSceneQuery(inout inoutQueries,
                        pixel >= wordCount / MH_RECORD_WORDS ? SCENE_FAILURE_STORAGE_CAPACITY
-                                                            : SCENE_FAILURE_BSDF_ONLY_LIGHTS);
+                       : SCENE_FAILURE_BSDF_ONLY_LIGHTS);
         return float32x3(0.0);
     }
     uint32 filmWordCount = GraphBuffer1.GetDimensions();
@@ -59,8 +59,8 @@ float32x3 AdvanceMetropolisChain(in SceneContext scene,
     uint32x4 generation = GraphBuffer0[base + MH_GENERATION_WORD];
     uint32x4 identity = GraphBuffer0[base + MH_IDENTITY_WORD];
     bool hasHistory = all(generation == uint32x4(scene.Generation, launch.ExtentPixel)) == true &&
-                      all(identity.xy == launch.Seed) == true && identity.z == MH_RECORD_VERSION &&
-                      identity.w == launch.SampleIndex && launch.SampleIndex != 0;
+        all(identity.xy == launch.Seed) == true && identity.z == MH_RECORD_VERSION &&
+        identity.w == launch.SampleIndex && launch.SampleIndex != 0;
     if (estimator != MH_RAO_BLACKWELL)
     {
         // The RB pass owns the single transport step and updates all estimators.
@@ -132,8 +132,8 @@ float32x3 AdvanceMetropolisChain(in SceneContext scene,
     }
     PrimarySamples proposal = 0;
     bool isLargeStep = isJumpRestore == true ? isRestoration
-                                             : SampleMetropolisRandom(launch, proposalScope, MH_LARGE_STEP_DIMENSION) <
-                                                   MH_LARGE_STEP_PROBABILITY;
+        : SampleMetropolisRandom(launch, proposalScope, MH_LARGE_STEP_DIMENSION) <
+        MH_LARGE_STEP_PROBABILITY;
     for (uint32 dimension = 0; dimension < MH_PRIMARY_DIMENSIONS; ++dimension)
     {
         if (TryMutateMetropolisPrimary(current.Values[dimension],

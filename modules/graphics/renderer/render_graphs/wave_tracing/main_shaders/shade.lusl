@@ -97,8 +97,8 @@ static const float32 WAVE_MINIMUM_CONTINUATION_COSINE = 1e-6;
 float32 SampleWaveWavelengthNanometers(in RayLaunch launch)
 {
     return WT_SPECTRUM == WAVE_SPECTRUM_VISIBLE
-               ? SampleWavelengthNanometers(SampleUniformFloat01(launch, WAVE_WAVELENGTH_DIMENSION), 0)
-               : 0;
+        ? SampleWavelengthNanometers(SampleUniformFloat01(launch, WAVE_WAVELENGTH_DIMENSION), 0)
+        : 0;
 }
 /// Vacuum wavelength of the path's optical connections in metres: WT_WAVELENGTH_NANOMETERS belongs to 550 nm light,
 /// and a spectral path scales it by its sampled wavelength (equivalent to scaling the scene).
@@ -106,8 +106,8 @@ float32 GetOpticalWavelengthWorld(in float32 wavelengthNanometers)
 {
     float32 declaredWorld = WT_WAVELENGTH_NANOMETERS * WAVE_METRES_PER_NANOMETRE;
     return wavelengthNanometers > 0.0
-               ? ScaleWaveWavelengthWorld(declaredWorld, wavelengthNanometers)
-               : declaredWorld;
+        ? ScaleWaveWavelengthWorld(declaredWorld, wavelengthNanometers)
+        : declaredWorld;
 }
 /// Spectral value of an authored linear RGB factor at a spectral path's wavelength, in every channel; RGB paths keep
 /// it.
@@ -159,11 +159,11 @@ void FailWaveConnection(inout RayQueryContext inoutQueries, in WaveQuery status)
 {
     FailSceneQuery(inout inoutQueries,
                    status == WaveQuery::Capacity
-                       ? SCENE_FAILURE_WAVE_CAPACITY
-                       : ((status == WaveQuery::PropagationCapacity || status == WaveQuery::EscapeCapacity)
-                              ? SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY
-                              : (status == WaveQuery::Unsupported ? SCENE_FAILURE_WAVE_OPERATOR_SETTINGS
-                                                                  : SCENE_FAILURE_WAVE_CONNECTION)));
+                   ? SCENE_FAILURE_WAVE_CAPACITY
+                   : ((status == WaveQuery::PropagationCapacity || status == WaveQuery::EscapeCapacity)
+                      ? SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY
+                      : (status == WaveQuery::Unsupported ? SCENE_FAILURE_WAVE_OPERATOR_SETTINGS
+                         : SCENE_FAILURE_WAVE_CONNECTION)));
 }
 /// The connection of WT_OPTICAL_CONNECTION's operator along `chain`. It calls the out-of-line operators directly with a
 /// constant operator: the shared EvaluateWaveChain dispatch, which takes the operator as an argument, adds about
@@ -214,9 +214,9 @@ WaveQuery EvaluateTemplateWaveChain(in SceneContext scene,
 /// two dimensions at coherenceDimension (SampleReferenceCoherenceDirection in reference_path.cpp). The angular spread
 /// belongs to WT_WAVELENGTH_NANOMETERS, the declared 550 nm optical wavelength, at every path wavelength.
 float32x3 SampleWaveCoherenceDirection(in RayLaunch launch,
-                                    in float32x3 towardLightWorld,
-                                    in float32 coherenceWidthWorld,
-                                    in uint32 coherenceDimension)
+                                       in float32x3 towardLightWorld,
+                                       in float32 coherenceWidthWorld,
+                                       in uint32 coherenceDimension)
 {
     if (coherenceWidthWorld <= 0)
         return towardLightWorld;
@@ -321,10 +321,10 @@ bool TryPrepareRelayedVisibility(in SceneContext scene,
 struct WaveLightEndpoint
 {
     float32x3 PositionWorld;
-    float32x3 NormalWorld;    ///< Emitting-side normal of a mesh light; unused for an analytic or distant light.
+    float32x3 NormalWorld; ///< Emitting-side normal of a mesh light; unused for an analytic or distant light.
     float32x3 DirectionWorld; ///< A distant light's light-ray direction, away from the light.
-    float32 DiskArea;        ///< Area of a distant light's disk.
-    uint32 TriangleIndex;    ///< SCENE_INVALID_INDEX for an analytic or distant light.
+    float32 DiskArea; ///< Area of a distant light's disk.
+    uint32 TriangleIndex; ///< SCENE_INVALID_INDEX for an analytic or distant light.
     bool IsTwoSided;
     bool IsDistant;
     bool HasEndpoint;
@@ -376,8 +376,8 @@ WaveLightEndpoint MakeWaveDistantEndpoint(in SceneContext scene,
     float32 angle = 2 * PI * diskSample.y;
     result.PositionWorld =
         isProjected == true ? receiverWorld + towardLightWorld * dot(diskCentreWorld - receiverWorld, towardLightWorld)
-                            : diskCentreWorld + tangentWorld * (diskRadius * cos(angle)) +
-                                  cross(towardLightWorld, tangentWorld) * (diskRadius * sin(angle));
+        : diskCentreWorld + tangentWorld * (diskRadius * cos(angle)) +
+        cross(towardLightWorld, tangentWorld) * (diskRadius * sin(angle));
     result.DirectionWorld = -towardLightWorld;
     result.DiskArea = PI * radius * radius;
     result.IsDistant = true;
@@ -399,10 +399,10 @@ float32 EvaluateWaveLightDirectionPdf(in WaveLightEndpoint endpoint, in float32x
 /// the light ray from y0 in y. A distant light's direction has one density under both strategies, so only its disk's
 /// area density remains.
 float32x2 EvaluateWaveLightVertexDensities(in WaveLightEndpoint endpoint,
-                                        in float32x3 vertexWorld,
-                                        in float32x3 vertexNormalWorld,
-                                        in float32x3 cameraVertexWorld,
-                                        in float32 bsdfPdf)
+                                           in float32x3 vertexWorld,
+                                           in float32x3 vertexNormalWorld,
+                                           in float32x3 cameraVertexWorld,
+                                           in float32 bsdfPdf)
 {
     float32x3 lightDeltaWorld = vertexWorld - endpoint.PositionWorld;
     float32x3 cameraDeltaWorld = vertexWorld - cameraVertexWorld;
@@ -415,11 +415,11 @@ float32x2 EvaluateWaveLightVertexDensities(in WaveLightEndpoint endpoint,
         endpoint.IsDistant == true ? endpoint.DirectionWorld : lightDeltaWorld / sqrt(lightDistanceSquared);
     float32x3 cameraDirectionWorld = cameraDeltaWorld / sqrt(cameraDistanceSquared);
     float32 lightDensity = endpoint.IsDistant == true
-                             ? abs(dot(vertexNormalWorld, lightDirectionWorld)) / endpoint.DiskArea
-                             : EvaluateWaveLightDirectionPdf(endpoint, lightDirectionWorld) *
-                                   abs(dot(vertexNormalWorld, lightDirectionWorld)) / lightDistanceSquared;
+        ? abs(dot(vertexNormalWorld, lightDirectionWorld)) / endpoint.DiskArea
+        : EvaluateWaveLightDirectionPdf(endpoint, lightDirectionWorld) *
+        abs(dot(vertexNormalWorld, lightDirectionWorld)) / lightDistanceSquared;
     return float32x2(max(bsdfPdf, 0) * abs(dot(vertexNormalWorld, cameraDirectionWorld)) / cameraDistanceSquared,
-                  lightDensity);
+                     lightDensity);
 }
 /// Power heuristic of the density `pdf` against `other`.
 float32 ComputeWavePowerWeight(in float32 pdf, in float32 other)
@@ -442,8 +442,8 @@ SceneQuery TraceWaveLightRay(in SceneContext scene,
 {
     Ray ray = 0;
     ray.OriginWorld = endpoint.TriangleIndex == SCENE_INVALID_INDEX
-                          ? endpoint.PositionWorld
-                          : OffsetPositionWorld(endpoint.PositionWorld, endpoint.TriangleIndex, directionWorld);
+        ? endpoint.PositionWorld
+        : OffsetPositionWorld(endpoint.PositionWorld, endpoint.TriangleIndex, directionWorld);
     ray.MinDistanceWorld = 0;
     ray.DirectionWorld = directionWorld;
     ray.MaxDistanceWorld = WAVE_MAXIMUM_TRACE_DISTANCE_WORLD;
@@ -453,12 +453,12 @@ SceneQuery TraceWaveLightRay(in SceneContext scene,
 /// previousWorld, which reaches this path only when the light ray towards the receiver lands on its triangle. A distant
 /// light's light ray starts at the receiver's projection onto its disk.
 float32 ComputeWaveNextEventWeight(in SceneContext scene,
-                                 in SurfaceHit receiver,
-                                 in float32x3 receiverNormalWorld,
-                                 in IncidentLightSample light,
-                                 in float32x3 previousWorld,
-                                 in float32 previousPdf,
-                                 inout RayQueryContext inoutQueries)
+                                   in SurfaceHit receiver,
+                                   in float32x3 receiverNormalWorld,
+                                   in IncidentLightSample light,
+                                   in float32x3 previousWorld,
+                                   in float32 previousPdf,
+                                   inout RayQueryContext inoutQueries)
 {
     WaveLightEndpoint endpoint = MakeWaveLightEndpoint(scene, light);
     if (light.HasSample == true && light.HasFiniteEndpoint == false)
@@ -466,10 +466,10 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
     if (endpoint.HasEndpoint == false)
         return 1;
     float32x2 densities = EvaluateWaveLightVertexDensities(endpoint,
-                                                        receiver.PositionWorld,
-                                                        receiverNormalWorld,
-                                                        previousWorld,
-                                                        previousPdf);
+                                                           receiver.PositionWorld,
+                                                           receiverNormalWorld,
+                                                           previousWorld,
+                                                           previousPdf);
     if (densities.y <= 0)
         return 1;
     SurfaceHit landing = 0;
@@ -477,12 +477,12 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
         TraceWaveLightRay(scene,
                           endpoint,
                           endpoint.IsDistant == true ? endpoint.DirectionWorld
-                                                     : NormalizeOrZero(receiver.PositionWorld - endpoint.PositionWorld),
+                          : NormalizeOrZero(receiver.PositionWorld - endpoint.PositionWorld),
                           inout inoutQueries,
                           out landing);
     return query == SceneQuery::Surface && landing.TriangleIndex == receiver.TriangleIndex
-               ? ComputeWavePowerWeight(densities.x, densities.y)
-               : 1;
+        ? ComputeWavePowerWeight(densities.x, densities.y)
+        : 1;
 }
 /// The light-vertex strategy at the rough vertex `receiver` (material with its viewer-side shading normal): a light
 /// subpath y0 -> y1 connects its rough vertex y1 to the receiver by binary visibility, with next-event estimation's
@@ -492,19 +492,19 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
 /// Keep light-vertex preparation out of the Metal kernel body to reduce peak pipeline compiler memory. Separate
 /// query input and output keep Slang from inlining this call and carry all query charges back to the caller.
 [noinline] float32x3 PrepareWaveLightVertex(in SceneContext scene,
-                                         in RayLaunch launch,
-                                         in SurfaceHit receiver,
-                                         in MaterialSample material,
-                                         in float32x3 viewWorld,
-                                         in float32x3 geometricNormalWorld,
-                                         in uint32 depth,
-                                         in float32 wavelengthNanometers,
-                                         in float32 wavelengthWorld,
-                                         in WavePolarization polarization,
-                                         in RayQueryContext queries,
-                                         out RayQueryContext outQueries,
-                                         out WaveConnectionChain outChain,
-                                         out bool outShouldEvaluateConnection)
+                                            in RayLaunch launch,
+                                            in SurfaceHit receiver,
+                                            in MaterialSample material,
+                                            in float32x3 viewWorld,
+                                            in float32x3 geometricNormalWorld,
+                                            in uint32 depth,
+                                            in float32 wavelengthNanometers,
+                                            in float32 wavelengthWorld,
+                                            in WavePolarization polarization,
+                                            in RayQueryContext queries,
+                                            out RayQueryContext outQueries,
+                                            out WaveConnectionChain outChain,
+                                            out bool outShouldEvaluateConnection)
 {
     outQueries = queries;
     outChain = 0;
@@ -527,7 +527,7 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
     if (sample.Incident.HasSample == true && sample.Incident.HasFiniteEndpoint == false &&
         any(sample.Incident.IncidentCoefficient > float32x3(0.0)) == true)
         endpoint =
-            MakeWaveDistantEndpoint(scene, sample.Incident.DirectionWorld, float32x2(first, second), false, float32x3(0));
+        MakeWaveDistantEndpoint(scene, sample.Incident.DirectionWorld, float32x2(first, second), false, float32x3(0));
     if (endpoint.HasEndpoint == false)
         return float32x3(0);
     float32x3 axisWorld = float32x3(0, 0, 1);
@@ -545,9 +545,9 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
         cross(abs(axisWorld.z) < WAVE_FRAME_POLE_COSINE ? float32x3(0, 0, 1) : float32x3(0, 1, 0), axisWorld));
     float32x3 bitangentWorld = cross(axisWorld, tangentWorld);
     float32x3 lightDirectionWorld = endpoint.IsDistant == true
-                                     ? endpoint.DirectionWorld
-                                     : NormalizeOrZero(tangentWorld * (radial * cos(angle)) +
-                                                       bitangentWorld * (radial * sin(angle)) + axisWorld * axial);
+        ? endpoint.DirectionWorld
+        : NormalizeOrZero(tangentWorld * (radial * cos(angle)) +
+                          bitangentWorld * (radial * sin(angle)) + axisWorld * axial);
     SurfaceHit vertex = 0;
     if (TraceWaveLightRay(scene, endpoint, lightDirectionWorld, inout outQueries, out vertex) != SceneQuery::Surface)
         return float32x3(0);
@@ -572,8 +572,8 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
     if (dot(vertexMaterial.ShadingNormalWorld, vertexViewWorld) < 0)
         vertexMaterial.ShadingNormalWorld = -vertexMaterial.ShadingNormalWorld;
     float32x3 vertexGeometricNormalWorld = dot(vertex.GeometricNormalWorld, vertexViewWorld) < 0
-                                            ? -vertex.GeometricNormalWorld
-                                            : vertex.GeometricNormalWorld;
+        ? -vertex.GeometricNormalWorld
+        : vertex.GeometricNormalWorld;
     // Next-event estimation's proposal at y1 for the same light and shape dimensions, hence the same endpoint or, for a
     // distant light, the same direction.
     IncidentLightSample light = SampleIncidentLight(scene,
@@ -604,16 +604,16 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
                          out vertexValue,
                          out vertexPdf);
     float32x2 densities = EvaluateWaveLightVertexDensities(endpoint,
-                                                        vertex.PositionWorld,
-                                                        vertexGeometricNormalWorld,
-                                                        receiver.PositionWorld,
-                                                        receiverPdf);
+                                                           vertex.PositionWorld,
+                                                           vertexGeometricNormalWorld,
+                                                           receiver.PositionWorld,
+                                                           receiverPdf);
     if (densities.y <= 0)
         return float32x3(0);
     // Next-event estimate at y1 times the receiver's area-measure factor x -> y1, over the light ray's density at y1.
     float32 scale = receiverCosine * abs(dot(vertexGeometricNormalWorld, connectionWorld)) /
-                  (connectionDistance * connectionDistance) * vertexCosine / probability / densities.y *
-                  ComputeWavePowerWeight(densities.y, densities.x);
+        (connectionDistance * connectionDistance) * vertexCosine / probability / densities.y *
+        ComputeWavePowerWeight(densities.y, densities.x);
     if (WT_POLARIZATION == WAVE_POLARIZATION)
     {
         // The light reaches y1 along light.DirectionWorld's reverse and the receiver along connectionWorld's.
@@ -626,8 +626,8 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
         scale *= MeasureWaveEmission(polarization);
     }
     float32x3 contribution = ProjectWaveSpectrum(wavelengthNanometers, receiverValue) *
-                          ProjectWaveSpectrum(wavelengthNanometers, vertexValue) *
-                          ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient) * scale;
+        ProjectWaveSpectrum(wavelengthNanometers, vertexValue) *
+        ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient) * scale;
     if (any(contribution > float32x3(0.0)) == false)
         return float32x3(0);
     // Binary visibility of the connection between the two rough vertices.
@@ -660,10 +660,10 @@ enum class WaveSurfaceOutput : uint32
     Transmission,
 };
 float32x3 TraceOpticalSurfacePath(in SceneContext scene,
-                               in RayLaunch launch,
-                               inout RayQueryContext inoutQueries,
-                               in WaveSurfaceOutput output,
-                               in float32 wavelengthNanometers)
+                                  in RayLaunch launch,
+                                  inout RayQueryContext inoutQueries,
+                                  in WaveSurfaceOutput output,
+                                  in float32 wavelengthNanometers)
 {
     if (RequireSceneBsdf(scene, SceneBsdfRequirement::Transport, inout inoutQueries) == false)
         return float32x3(0);
@@ -675,11 +675,11 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
     float32 wavelengthWorld = GetOpticalWavelengthWorld(wavelengthNanometers);
     if (recordStatus == SceneQuery::Miss)
         return output == WaveSurfaceOutput::Transmission
-                   ? float32x3(0)
-                   : ResolveWaveSpectrum(
-                         wavelengthNanometers,
-                         ProjectWaveSpectrum(wavelengthNanometers, EvaluateEnvironment(scene, ray.DirectionWorld)) *
-                             MeasureWaveEmission(MakeWaveCameraPolarization(launch, -ray.DirectionWorld)));
+        ? float32x3(0)
+        : ResolveWaveSpectrum(
+            wavelengthNanometers,
+            ProjectWaveSpectrum(wavelengthNanometers, EvaluateEnvironment(scene, ray.DirectionWorld)) *
+            MeasureWaveEmission(MakeWaveCameraPolarization(launch, -ray.DirectionWorld)));
     if (WT_PATH_VERTICES == 0 || WT_PATH_VERTICES > WAVE_VERTEX_LIMIT)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SURFACE_BUDGET);
@@ -693,7 +693,7 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
     bool isWaveSampling = WT_WAVE_SAMPLING == WAVE_SAMPLING && output == WaveSurfaceOutput::Optical;
     if (isBidirectional == true &&
         WAVE_BIDIRECTIONAL_VISIBILITY_QUERIES_PER_VERTEX * WT_PATH_VERTICES - WAVE_LIGHT_VERTEX_QUERIES >
-            inoutQueries.MaximumVisibilityQueries)
+        inoutQueries.MaximumVisibilityQueries)
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_VISIBILITY_BUDGET);
         return float32x3(0);
@@ -701,9 +701,9 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
     WavePolarization polarization = MakeWaveCameraPolarization(launch, -ray.DirectionWorld);
     float32x3 radiance =
         output == WaveSurfaceOutput::Transmission
-            ? float32x3(0)
-            : ProjectWaveSpectrum(wavelengthNanometers, EvaluateEmission(scene, hit, -ray.DirectionWorld)) *
-                  MeasureWaveEmission(polarization);
+        ? float32x3(0)
+        : ProjectWaveSpectrum(wavelengthNanometers, EvaluateEmission(scene, hit, -ray.DirectionWorld)) *
+        MeasureWaveEmission(polarization);
     float32x3 throughput = float32x3(1);
     WaveRelay relay = BeginWaveRelay(ray.OriginWorld);
     // The rough vertex before this one and its BSDF density for the direction that reached this one, for the
@@ -725,7 +725,7 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
             return float32x3(0);
         }
         float32x3 shadingNormalWorld = dot(material.ShadingNormalWorld, viewWorld) < 0 ? -material.ShadingNormalWorld
-                                                                                    : material.ShadingNormalWorld;
+            : material.ShadingNormalWorld;
         bool isDielectric = IsDielectricMaterial(material);
         if (isDielectric == false)
             material.ShadingNormalWorld = shadingNormalWorld;
@@ -813,7 +813,7 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                                              out value,
                                              out pdf);
                         contribution = throughput * ProjectWaveSpectrum(wavelengthNanometers, value) *
-                                       ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient);
+                            ProjectWaveSpectrum(wavelengthNanometers, light.IncidentCoefficient);
                         if (WT_POLARIZATION == WAVE_POLARIZATION)
                         {
                             WavePolarization lit = polarization;
@@ -831,7 +831,7 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                                 light,
                                 GetDistantCoherenceWidth(scene, sample.Selection.LightIndex),
                                 WAVE_COHERENCE_DIMENSION_FIRST + depth * WAVE_COHERENCE_VERTEX_STRIDE +
-                                    WAVE_COHERENCE_NEXT_EVENT,
+                                WAVE_COHERENCE_NEXT_EVENT,
                                 wavelengthWorld,
                                 inout inoutQueries,
                                 out chain);
@@ -871,8 +871,8 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                 else
                 {
                     float32x3 samples = float32x3(SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST),
-                                            SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 1),
-                                            SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 2));
+                                                  SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 1),
+                                                  SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 2));
                     StandardBsdfTransportSample continuation =
                         SampleStandardBsdfTransport(material,
                                                     viewWorld,
@@ -948,7 +948,7 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                                     scene,
                                     launch,
                                     WAVE_COHERENCE_DIMENSION_FIRST + depth * WAVE_COHERENCE_VERTEX_STRIDE +
-                                        WAVE_COHERENCE_RELAY,
+                                    WAVE_COHERENCE_RELAY,
                                     relay,
                                     sourceWorld,
                                     isEnvironment,
@@ -987,14 +987,14 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                     if (output == WaveSurfaceOutput::Transmission)
                         return float32x3(transmission);
                     float32 weight = isBidirectional == true && hasRoughPrevious == true
-                                       ? ComputeWaveNextEventWeight(scene,
-                                                                    hit,
-                                                                    geometricNormalWorld,
-                                                                    light,
-                                                                    previousWorld,
-                                                                    previousPdf,
-                                                                    inout inoutQueries)
-                                       : 1;
+                        ? ComputeWaveNextEventWeight(scene,
+                                                     hit,
+                                                     geometricNormalWorld,
+                                                     light,
+                                                     previousWorld,
+                                                     previousPdf,
+                                                     inout inoutQueries)
+                        : 1;
                     radiance += contribution * (cosine * transmission * weight / probability);
                 }
                 else if (isBidirectional == true && phase == WAVE_LIGHT_VERTEX_CONNECTION_STAGE)

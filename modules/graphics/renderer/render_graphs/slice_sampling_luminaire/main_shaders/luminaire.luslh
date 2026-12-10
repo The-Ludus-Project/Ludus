@@ -42,15 +42,24 @@ float32x2 GetLuminaireTileSteering(in uint32 tile)
 {
     switch (tile)
     {
-        case 0: return float32x2(0.70, -0.75);
-        case 1: return float32x2(0.95, 0.10);
-        case 2: return float32x2(0.75, 0.70);
-        case 3: return float32x2(0.05, -1.00);
-        case 4: return float32x2(0.30, -0.20);
-        case 5: return float32x2(-0.10, 0.95);
-        case 6: return float32x2(-0.70, -0.70);
-        case 7: return float32x2(-1.00, 0.05);
-        default: return float32x2(-0.75, 0.65);
+        case 0:
+            return float32x2(0.70, -0.75);
+        case 1:
+            return float32x2(0.95, 0.10);
+        case 2:
+            return float32x2(0.75, 0.70);
+        case 3:
+            return float32x2(0.05, -1.00);
+        case 4:
+            return float32x2(0.30, -0.20);
+        case 5:
+            return float32x2(-0.10, 0.95);
+        case 6:
+            return float32x2(-0.70, -0.70);
+        case 7:
+            return float32x2(-1.00, 0.05);
+        default:
+            return float32x2(-0.75, 0.65);
     }
 }
 
@@ -59,15 +68,24 @@ float32x3 GetLuminaireTileWidth(in uint32 tile)
 {
     switch (tile)
     {
-        case 0: return float32x3(1.00, 0.10, 0.90);
-        case 1: return float32x3(0.85, -0.20, 1.10);
-        case 2: return float32x3(1.15, 0.00, 0.95);
-        case 3: return float32x3(0.90, 0.25, 1.05);
-        case 4: return float32x3(1.20, -0.10, 0.80);
-        case 5: return float32x3(0.95, 0.15, 1.15);
-        case 6: return float32x3(1.10, -0.25, 0.85);
-        case 7: return float32x3(0.80, 0.05, 1.00);
-        default: return float32x3(1.05, 0.20, 1.20);
+        case 0:
+            return float32x3(1.00, 0.10, 0.90);
+        case 1:
+            return float32x3(0.85, -0.20, 1.10);
+        case 2:
+            return float32x3(1.15, 0.00, 0.95);
+        case 3:
+            return float32x3(0.90, 0.25, 1.05);
+        case 4:
+            return float32x3(1.20, -0.10, 0.80);
+        case 5:
+            return float32x3(0.95, 0.15, 1.15);
+        case 6:
+            return float32x3(1.10, -0.25, 0.85);
+        case 7:
+            return float32x3(0.80, 0.05, 1.00);
+        default:
+            return float32x3(1.05, 0.20, 1.20);
     }
 }
 
@@ -76,15 +94,24 @@ float32 GetLuminaireTileStrength(in uint32 tile)
 {
     switch (tile)
     {
-        case 0: return 0.90;
-        case 1: return 1.20;
-        case 2: return 0.80;
-        case 3: return 1.10;
-        case 4: return 1.00;
-        case 5: return 1.30;
-        case 6: return 0.70;
-        case 7: return 1.05;
-        default: return 0.95;
+        case 0:
+            return 0.90;
+        case 1:
+            return 1.20;
+        case 2:
+            return 0.80;
+        case 3:
+            return 1.10;
+        case 4:
+            return 1.00;
+        case 5:
+            return 1.30;
+        case 6:
+            return 0.70;
+        case 7:
+            return 1.05;
+        default:
+            return 0.95;
     }
 }
 
@@ -94,15 +121,24 @@ float32x3 GetLuminaireTileTint(in uint32 tile)
 {
     switch (tile)
     {
-        case 0: return float32x3(1.00, 0.75, 0.50);
-        case 1: return float32x3(0.90, 0.90, 0.90);
-        case 2: return float32x3(0.55, 0.75, 1.00);
-        case 3: return float32x3(0.55, 0.75, 1.00);
-        case 4: return float32x3(1.00, 0.75, 0.50);
-        case 5: return float32x3(0.90, 0.90, 0.90);
-        case 6: return float32x3(0.90, 0.90, 0.90);
-        case 7: return float32x3(0.55, 0.75, 1.00);
-        default: return float32x3(1.00, 0.75, 0.50);
+        case 0:
+            return float32x3(1.00, 0.75, 0.50);
+        case 1:
+            return float32x3(0.90, 0.90, 0.90);
+        case 2:
+            return float32x3(0.55, 0.75, 1.00);
+        case 3:
+            return float32x3(0.55, 0.75, 1.00);
+        case 4:
+            return float32x3(1.00, 0.75, 0.50);
+        case 5:
+            return float32x3(0.90, 0.90, 0.90);
+        case 6:
+            return float32x3(0.90, 0.90, 0.90);
+        case 7:
+            return float32x3(0.55, 0.75, 1.00);
+        default:
+            return float32x3(1.00, 0.75, 0.50);
     }
 }
 
@@ -110,25 +146,25 @@ float32x3 GetLuminaireTileTint(in uint32 tile)
 /// LuminaireInfo; test kernels fill it directly.
 struct Luminaire
 {
-    float32x3 CenterWorld;    ///< Panel center.
+    float32x3 CenterWorld; ///< Panel center.
     float32 HalfExtentWorld; ///< Half the panel side; positive.
-    float32x3 TangentWorld;   ///< Unit panel tangent: the tiles' columns.
+    float32x3 TangentWorld; ///< Unit panel tangent: the tiles' columns.
     float32x3 BitangentWorld; ///< Unit panel bitangent, perpendicular to the tangent: the tiles' rows.
-    float32x3 NormalWorld;    ///< cross(TangentWorld, BitangentWorld), the emitting side.
-    float32 RadianceScale;   ///< Multiplies every tile's radiance; it does not change the sampling densities.
-    float32 BeamWidth;       ///< Gaussian width scale of every tile in slope units; must be positive.
-    float32 BeamSteering;    ///< Slope offset of each tile's beams along its steering direction.
-    float32 BeamSpread;      ///< Slope change per half extent of panel position; nonnegative.
-    float32 BeamTwist;       ///< Rotational slope change per half extent of panel position; nonnegative.
+    float32x3 NormalWorld; ///< cross(TangentWorld, BitangentWorld), the emitting side.
+    float32 RadianceScale; ///< Multiplies every tile's radiance; it does not change the sampling densities.
+    float32 BeamWidth; ///< Gaussian width scale of every tile in slope units; must be positive.
+    float32 BeamSteering; ///< Slope offset of each tile's beams along its steering direction.
+    float32 BeamSpread; ///< Slope change per half extent of panel position; nonnegative.
+    float32 BeamTwist; ///< Rotational slope change per half extent of panel position; nonnegative.
 };
 
 /// One tile's affine Gaussian emission: mean slope EmissionToSlope * a + SlopeOffset, Cholesky factor WidthFactor.
 struct LuminaireTile
 {
     float32x2x2 EmissionToSlope; ///< M: slope change per panel position.
-    float32x2 SlopeOffset;       ///< b_j.
-    float32x2x2 WidthFactor;     ///< L_j, lower triangular with a positive diagonal.
-    float32 Strength;           ///< c_j, the slice-sampling guide's scalar strength.
+    float32x2 SlopeOffset; ///< b_j.
+    float32x2x2 WidthFactor; ///< L_j, lower triangular with a positive diagonal.
+    float32 Strength; ///< c_j, the slice-sampling guide's scalar strength.
     float32x3 Tint;
     float32x2 MinimumPanel; ///< Inclusive lower corner of the tile in panel coordinates.
     float32x2 MaximumPanel; ///< Exclusive upper corner.

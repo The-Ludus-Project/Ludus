@@ -38,7 +38,7 @@ static const float32 SHADE_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38;
 /// The two light-sampling techniques of the selected emissive triangle (Peters 2021, section 4.2).
 enum class LightTechnique : uint32
 {
-    Diffuse = 0,  ///< Projected solid angle sampling of the clipped polygon, omega_0.
+    Diffuse = 0, ///< Projected solid angle sampling of the clipped polygon, omega_0.
     Specular = 1, ///< Linearly transformed cosine sampling, omega_1.
 };
 
@@ -117,7 +117,7 @@ ResampledLightContext MakeResampledLightContext(in SceneContext scene)
     // side of the surface.
     if (outPoint.Hit.IsFrontFace == true)
         outPoint.ShadingNormalWorld =
-            ClipShadingNormalToOutgoingHemisphere(outPoint.ShadingNormalWorld, outPoint.ViewDirectionWorld);
+        ClipShadingNormalToOutgoingHemisphere(outPoint.ShadingNormalWorld, outPoint.ViewDirectionWorld);
     outPoint.Material.ShadingNormalWorld = outPoint.ShadingNormalWorld;
     if (hasLightFrame == true)
         outPoint.Frame = MakeReceiverLightingFrame(outPoint.Hit.PositionWorld,
@@ -162,13 +162,13 @@ bool TryEvaluateSurrogateProbability(in SceneContext scene,
 /// the direction at both sites. surrogateProbability is P-tilde(y); isMisWeighted applies W_L against BSDF sampling.
 /// Not inlined, like TryEvaluateEmissiveTriangleTarget, so both techniques share one copy.
 [noinline] float32x3 SampleResampledLightTechnique(in SceneContext scene,
-                                                in ShadingPoint shadingPoint,
-                                                in EmissiveTriangleTarget target,
-                                                in LightTechnique technique,
-                                                in float32x2 randomSample,
-                                                in float32 surrogateProbability,
-                                                in bool isMisWeighted,
-                                                inout RayQueryContext inoutQueries)
+                                                   in ShadingPoint shadingPoint,
+                                                   in EmissiveTriangleTarget target,
+                                                   in LightTechnique technique,
+                                                   in float32x2 randomSample,
+                                                   in float32 surrogateProbability,
+                                                   in bool isMisWeighted,
+                                                   inout RayQueryContext inoutQueries)
 {
     float32x3 directionTangent = float32x3(0);
     bool isSampled = false;
@@ -234,11 +234,11 @@ bool TryEvaluateSurrogateProbability(in SceneContext scene,
 /// The emissive branch of the light strategy: resample y, then sample it once per technique. Returns zero without a
 /// selection, and zero with queries.HasFailed set when an evaluation fails.
 float32x3 SampleResampledEmissiveLight(in SceneContext scene,
-                                    in RayLaunch launch,
-                                    in ShadingPoint shadingPoint,
-                                    in bool isMisWeighted,
-                                    inout ResampledLightContext inoutContext,
-                                    inout RayQueryContext inoutQueries)
+                                       in RayLaunch launch,
+                                       in ShadingPoint shadingPoint,
+                                       in bool isMisWeighted,
+                                       inout ResampledLightContext inoutContext,
+                                       inout RayQueryContext inoutQueries)
 {
     ResampledTriangle selection = 0;
     if (TryResampleEmissiveTriangle(scene, launch, shadingPoint.Frame, out selection) == false)
@@ -253,16 +253,16 @@ float32x3 SampleResampledEmissiveLight(in SceneContext scene,
     if (TryEvaluateEmissiveTriangleTarget(scene, shadingPoint.Frame, selection.TriangleIndex, out target) == false ||
         (isMisWeighted == true &&
          TryEvaluateSurrogateProbability(scene, launch, shadingPoint, target, inout inoutContext, out surrogateProbability) ==
-             false))
+         false))
     {
         FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
         return float32x3(0);
     }
     // One diffuse sample omega_0 and, unless the LTC-space clip is empty, one LTC sample omega_1.
     float32x2 diffuseSample = float32x2(SampleUniformFloat01(launch, SHADE_DIFFUSE_TECHNIQUE_DIMENSION_FIRST),
-                                  SampleUniformFloat01(launch, SHADE_DIFFUSE_TECHNIQUE_DIMENSION_FIRST + 1));
+                                        SampleUniformFloat01(launch, SHADE_DIFFUSE_TECHNIQUE_DIMENSION_FIRST + 1));
     float32x2 specularSample = float32x2(SampleUniformFloat01(launch, SHADE_SPECULAR_TECHNIQUE_DIMENSION_FIRST),
-                                   SampleUniformFloat01(launch, SHADE_SPECULAR_TECHNIQUE_DIMENSION_FIRST + 1));
+                                         SampleUniformFloat01(launch, SHADE_SPECULAR_TECHNIQUE_DIMENSION_FIRST + 1));
     float32x3 radiance = float32x3(0);
     for (uint32 index = uint32(LightTechnique::Diffuse); index <= uint32(LightTechnique::Specular); ++index)
     {
@@ -282,11 +282,11 @@ float32x3 SampleResampledEmissiveLight(in SceneContext scene,
 /// Light strategy: one category draw. The emissive set is resampled; any other light keeps one SampleIncidentLight
 /// proposal and its shadow ray. With isMisWeighted it is weighted against BSDF sampling; otherwise weight one.
 [noinline] float32x3 SampleLightStrategy(in SceneContext scene,
-                                      in RayLaunch launch,
-                                      in ShadingPoint shadingPoint,
-                                      in bool isMisWeighted,
-                                      inout ResampledLightContext inoutContext,
-                                      inout RayQueryContext inoutQueries)
+                                         in RayLaunch launch,
+                                         in ShadingPoint shadingPoint,
+                                         in bool isMisWeighted,
+                                         inout ResampledLightContext inoutContext,
+                                         inout RayQueryContext inoutQueries)
 {
     SelectedLight selected = SelectLight(scene, launch, SHADE_LIGHT_SELECTION_DIMENSION);
     if (selected.HasSample == false)
@@ -338,7 +338,7 @@ bool TryEvaluateResampledLightDensity(in SceneContext scene,
     float32 surrogateProbability = 0.0;
     if (TryEvaluateEmissiveTriangleTarget(scene, shadingPoint.Frame, triangleIndex, out target) == false ||
         TryEvaluateSurrogateProbability(scene, launch, shadingPoint, target, inout inoutContext, out surrogateProbability) ==
-            false)
+        false)
         return false;
     float32x2 densities =
         EvaluateLightTechniqueDensities(target.Polygons, TransformWorldToTangent(shadingPoint.Frame, directionWorld));
@@ -352,15 +352,15 @@ bool TryEvaluateResampledLightDensity(in SceneContext scene,
 /// the BSDF-only and light-only images stayed correct. Recomputing Z-hat inside the call did not help, but calling it
 /// before SampleLightStrategy did, which points at the caller's live state across the call rather than its inputs.
 float32x3 SampleBsdfStrategy(in SceneContext scene,
-                          in RayLaunch launch,
-                          in ShadingPoint shadingPoint,
-                          in bool isMisWeighted,
-                          inout ResampledLightContext inoutContext,
-                          inout RayQueryContext inoutQueries)
+                             in RayLaunch launch,
+                             in ShadingPoint shadingPoint,
+                             in bool isMisWeighted,
+                             inout ResampledLightContext inoutContext,
+                             inout RayQueryContext inoutQueries)
 {
     float32x3 directionSample = float32x3(SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST),
-                                    SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 1),
-                                    SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 2));
+                                          SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 1),
+                                          SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 2));
     float32x3 sampledDirectionWorld =
         SampleStandardBsdf(shadingPoint.Material, shadingPoint.ViewDirectionWorld, directionSample);
     float32 sampledLengthSquared = dot(sampledDirectionWorld, sampledDirectionWorld);
@@ -391,7 +391,7 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
         incidentRadiance = EvaluateEnvironment(scene, directionWorld);
         if (isMisWeighted == true)
             lightDensity = EvaluateLightSelectionPmf(scene, GetEnvironmentLightIndex(scene)) *
-                           EvaluateIncidentEnvironmentPdfSolidAngle(scene);
+            EvaluateIncidentEnvironmentPdfSolidAngle(scene);
     }
     else if (status == SceneQuery::Surface)
     {

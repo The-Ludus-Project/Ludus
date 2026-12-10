@@ -247,8 +247,8 @@ bool TryLoadTileTable(in SceneContext scene,
     outBinCount = header.x;
     outTotalWeight = asfloat(header.z);
     return header.w == TILED_NEE_LAYOUT_TAG && header.y == emitterCount &&
-           outBinCount == GetTileBinCount(emitterCount) && all(identity.xy == scene.Generation) == true &&
-           IsFiniteBits(outTotalWeight) == true && outTotalWeight > 0.0;
+        outBinCount == GetTileBinCount(emitterCount) && all(identity.xy == scene.Generation) == true &&
+        IsFiniteBits(outTotalWeight) == true && outTotalWeight > 0.0;
 }
 
 float32 GetTileBinPmf(in uint32 tileIndex, in uint32 bin, in float32 totalWeight)

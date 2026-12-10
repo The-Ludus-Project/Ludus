@@ -51,8 +51,8 @@ static const float32 GRATING_MINIMUM_REFLECTION_SPEED = 1e-3;
 /// Orientation of a grating at a surface point.
 struct GratingFrame
 {
-    float32x3 NormalWorld;        ///< Mean surface normal, unit length.
-    float32x3 GrooveWorld;        ///< Unit groove direction; the height does not vary along it.
+    float32x3 NormalWorld; ///< Mean surface normal, unit length.
+    float32x3 GrooveWorld; ///< Unit groove direction; the height does not vary along it.
     float32x3 GratingVectorWorld; ///< Unit in-plane direction of periodicity, NormalWorld x GrooveWorld.
 };
 
@@ -99,7 +99,7 @@ GratingFrame MakeGratingFrame(in float32x3 normalWorld, in float32x4 tangentWorl
 bool IsGratingMaterial(in MaterialSample material)
 {
     bool isMetal = material.Model == MaterialModel::Conductor ||
-                   (material.Model == MaterialModel::MetallicRoughness && material.Metallic >= 0.5);
+        (material.Model == MaterialModel::MetallicRoughness && material.Metallic >= 0.5);
     float32 alpha = ComputeMaterialAlpha(material.Model, material.Roughness, max(material.AlphaU, material.AlphaV));
     return isMetal == true && alpha <= PLT_GRATING_ROUGHNESS_MAXIMUM * PLT_GRATING_ROUGHNESS_MAXIMUM;
 }
@@ -131,7 +131,7 @@ float32 EvaluateBesselJ(in uint32 order, in float32 x)
     uint32 start = 2 * ((uint32(largest + sqrt(BESSEL_MILLER_ACCURACY * largest)) + 2) / 2);
     start = min(start, BESSEL_MAXIMUM_START_ORDER);
     float32 twoOverArgument = 2 / x;
-    float32 higher = 0;  // J_{n+1}, at the running scale
+    float32 higher = 0; // J_{n+1}, at the running scale
     float32 current = 1; // J_n
     float32 evenSum = 0; // sum of J_2k for k >= 1
     float32 result = 0;
@@ -165,7 +165,7 @@ bool TryGetOrderIncidentDirection(in GratingFrame frame,
                                   out float32x3 outIncidentWorld)
 {
     float32x3 parallelWorld = -ProjectOntoPlane(outgoingWorld, frame.NormalWorld) +
-                           float32(order) * wavelengthOverPeriod * frame.GratingVectorWorld;
+        float32(order) * wavelengthOverPeriod * frame.GratingVectorWorld;
     float32 parallelSquared = dot(parallelWorld, parallelWorld);
     if (parallelSquared >= 1)
     {
@@ -206,10 +206,10 @@ bool TryGetPropagatingOrders(in GratingFrame frame,
 
 /// Efficiency J_m(A_m)^2 of one order, A_m = k a (cos theta_i + cos theta_o); wavenumberAmplitude is k a.
 float32 EvaluateOrderEfficiency(in GratingFrame frame,
-                              in float32x3 incidentWorld,
-                              in float32x3 outgoingWorld,
-                              in int32 order,
-                              in float32 wavenumberAmplitude)
+                                in float32x3 incidentWorld,
+                                in float32x3 outgoingWorld,
+                                in int32 order,
+                                in float32 wavenumberAmplitude)
 {
     float32 argument =
         wavenumberAmplitude * (dot(incidentWorld, frame.NormalWorld) + dot(outgoingWorld, frame.NormalWorld));
@@ -238,9 +238,9 @@ struct OrderProposal
 {
     int32 FirstOrder;
     int32 LastOrder;
-    float32 Argument;           ///< A0, the arcsine half-width in orders.
-    float32 LowerMass;          ///< Arcsine distribution at firstOrder - 1/2.
-    float32 Mass;               ///< Arcsine probability of the propagating orders.
+    float32 Argument; ///< A0, the arcsine half-width in orders.
+    float32 LowerMass; ///< Arcsine distribution at firstOrder - 1/2.
+    float32 Mass; ///< Arcsine probability of the propagating orders.
     float32 UniformProbability; ///< Weight of the uniform component.
 };
 
@@ -266,9 +266,9 @@ float32 EvaluateOrderProbability(in OrderProposal proposal, in int32 order)
         return 0;
     float32 count = float32(proposal.LastOrder - proposal.FirstOrder + 1);
     float32 arcsine = proposal.Mass > 0 ? (EvaluateArcsineDistribution(float32(order) + 0.5, proposal.Argument) -
-                                         EvaluateArcsineDistribution(float32(order) - 0.5, proposal.Argument)) /
-                                            proposal.Mass
-                                      : 0;
+                                           EvaluateArcsineDistribution(float32(order) - 0.5, proposal.Argument)) /
+        proposal.Mass
+        : 0;
     return (1 - proposal.UniformProbability) * arcsine + proposal.UniformProbability / count;
 }
 

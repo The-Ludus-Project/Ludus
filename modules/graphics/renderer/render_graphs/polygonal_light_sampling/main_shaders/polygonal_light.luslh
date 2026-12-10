@@ -76,14 +76,14 @@ struct PolygonalLightReceiver
 float32x3 TransformWorldToTangent(in PolygonalLightReceiver receiver, in float32x3 vectorWorld)
 {
     return float32x3(dot(vectorWorld, receiver.TangentWorld),
-                  dot(vectorWorld, receiver.BitangentWorld),
-                  dot(vectorWorld, receiver.NormalWorld));
+                     dot(vectorWorld, receiver.BitangentWorld),
+                     dot(vectorWorld, receiver.NormalWorld));
 }
 
 float32x3 TransformTangentToWorld(in PolygonalLightReceiver receiver, in float32x3 vectorTangent)
 {
     return receiver.TangentWorld * vectorTangent.x + receiver.BitangentWorld * vectorTangent.y +
-           receiver.NormalWorld * vectorTangent.z;
+        receiver.NormalWorld * vectorTangent.z;
 }
 
 /// Build the frame and both techniques once per receiver. normalWorld, already clipped by FoundationMath's
@@ -108,8 +108,8 @@ PolygonalLightReceiver MakePolygonalLightReceiver(in float32x3 positionWorld,
         LookupSpecularLtc(roughness, TransformWorldToTangent(receiver, viewDirectionWorld), specularReflectance);
     receiver.HasSpecular = TryMakeLinearlyTransformedCosine(specular.InverseTransform, out receiver.Specular);
     receiver.SpecularAlbedo = receiver.HasSpecular == true
-                                  ? max(ComputeSpecularLtcAlbedo(specular, specularReflectance), float32x3(0))
-                                  : float32x3(0);
+        ? max(ComputeSpecularLtcAlbedo(specular, specularReflectance), float32x3(0))
+        : float32x3(0);
     receiver.DiffuseAlbedo =
         max(baseColor * (1 - metallic) * (1 - specularReflectance), float32x3(MINIMUM_DIFFUSE_TECHNIQUE_ALBEDO));
     return receiver;
@@ -164,8 +164,8 @@ struct PolygonalLight
     // A planar triangle faces the receiver from every point on it, as EvaluateEmission tests at one point.
     float32x3 facingEmission =
         isEmissionTwoSided == true || dot(geometricNormalWorld, receiver.PositionWorld - position0World) > 0
-            ? max(emission, float32x3(0))
-            : float32x3(0);
+        ? max(emission, float32x3(0))
+        : float32x3(0);
     ProjectedPolygonInput polygon = 0;
     polygon.VertexCount = 3;
     for (uint32 i = 0; i < MAX_PROJECTED_POLYGON_INPUT_VERTICES; ++i)
@@ -228,17 +228,17 @@ struct PolygonalLightSample
     bool isSampled = false;
     if (technique == PROJECTED_SOLID_ANGLE_TECHNIQUE)
         isSampled = light.DiffuseIntegral > 0 &&
-                    TrySampleProjectedSolidAnglePolygon(light.Diffuse, randomSample, out directionTangent) == true;
+        TrySampleProjectedSolidAnglePolygon(light.Diffuse, randomSample, out directionTangent) == true;
     else
         isSampled = light.SpecularIntegral > 0 &&
-                    TrySampleLinearlyTransformedCosinePolygon(light.Specular, randomSample, out directionTangent) == true;
+        TrySampleLinearlyTransformedCosinePolygon(light.Specular, randomSample, out directionTangent) == true;
     if (isSampled == false)
         return false;
     // Densities are evaluated at the normalized world direction, so both techniques' samples weigh one function.
     float32x3 directionWorld = NormalizeOrZero(TransformTangentToWorld(receiver, directionTangent));
     float32x3 normalizedTangent = TransformWorldToTangent(receiver, directionWorld);
     float32x2 densities = float32x2(EvaluateProjectedSolidAnglePolygonDensity(light.Diffuse, normalizedTangent),
-                              EvaluateLinearlyTransformedCosinePolygonDensity(light.Specular, normalizedTangent));
+                                    EvaluateLinearlyTransformedCosinePolygonDensity(light.Specular, normalizedTangent));
     float32 techniqueDensity = technique == PROJECTED_SOLID_ANGLE_TECHNIQUE ? densities.x : densities.y;
     float32 cosineSurface = dot(receiver.NormalWorld, directionWorld);
     if ((techniqueDensity > 0) == false || (cosineSurface > 0) == false)
@@ -266,7 +266,7 @@ struct PolygonalLightSample
 /// density is positive, and a technique with zero density gets zero weight. A single-technique estimator weighs its
 /// own technique's samples one wherever it can sample them.
 float32x3
-ComputePolygonalLightWeight(uint32 estimator, uint32 technique, PolygonalLight light, float32x2 densities, float32 visibility)
+    ComputePolygonalLightWeight(uint32 estimator, uint32 technique, PolygonalLight light, float32x2 densities, float32 visibility)
 {
     float32 techniqueDensity = technique == PROJECTED_SOLID_ANGLE_TECHNIQUE ? densities.x : densities.y;
     if ((techniqueDensity > 0) == false || UsesPolygonalLightTechnique(estimator, technique) == false)
@@ -297,12 +297,12 @@ ComputePolygonalLightWeight(uint32 estimator, uint32 technique, PolygonalLight l
 /// channel, with the BSDF evaluated exactly. The caller multiplies by the emitted radiance at the sampled point and
 /// by its visibility. Zero where the weight or the BSDF is zero.
 float32x3 EstimatePolygonalLightSample(in uint32 estimator,
-                                    in uint32 technique,
-                                    in MaterialSample material,
-                                    in float32x3 viewDirectionWorld,
-                                    in PolygonalLight light,
-                                    in PolygonalLightSample lightSample,
-                                    in float32 visibility)
+                                       in uint32 technique,
+                                       in MaterialSample material,
+                                       in float32x3 viewDirectionWorld,
+                                       in PolygonalLight light,
+                                       in PolygonalLightSample lightSample,
+                                       in float32 visibility)
 {
     float32x3 weight = ComputePolygonalLightWeight(estimator, technique, light, lightSample.Densities, visibility);
     if (any(weight > float32x3(0.0)) == false)

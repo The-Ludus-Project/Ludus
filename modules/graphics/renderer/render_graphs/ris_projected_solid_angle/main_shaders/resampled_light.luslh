@@ -29,12 +29,12 @@ static const uint32 RIS_ACTIVE_CANDIDATE_COUNT =
 /// The RIS_TARGET Graph setting's values.
 enum class RisTarget : uint32
 {
-    Exact = 0,      ///< Clip and integrate both polygons of every candidate.
+    Exact = 0, ///< Clip and integrate both polygons of every candidate.
     FormFactor = 1, ///< Hill and Heitz's approximate integrals (TryApproximateTriangleLightIntegrals).
 };
 static const uint32 RIS_ACTIVE_NORMALIZATION_CANDIDATE_COUNT =
     RIS_NORMALIZATION_CANDIDATE_COUNT < RIS_MAX_NORMALIZATION_CANDIDATE_COUNT ? RIS_NORMALIZATION_CANDIDATE_COUNT
-                                                                              : RIS_MAX_NORMALIZATION_CANDIDATE_COUNT;
+    : RIS_MAX_NORMALIZATION_CANDIDATE_COUNT;
 
 /// One emissive triangle evaluated for one receiver and prepared for both light techniques.
 struct EmissiveTriangleTarget
@@ -124,10 +124,10 @@ bool TryApproximateEmissiveTriangleTarget(in ReceiverLightingFrame frame,
         return IsFiniteBits(outTarget.Target);
     }
     return IsFiniteBits(outTarget.Coefficients.x) == true && IsFiniteBits(outTarget.Coefficients.y) == true &&
-           TryApproximateEmissiveTriangleTarget(frame,
-                                                outTarget.Triangle,
-                                                outTarget.EmissionLuminance,
-                                                out outTarget.Target) == true;
+        TryApproximateEmissiveTriangleTarget(frame,
+                                             outTarget.Triangle,
+                                             outTarget.EmissionLuminance,
+                                             out outTarget.Target) == true;
 }
 
 /// Z-hat, the normalization estimate of the BSDF-hit surrogate density: an unbiased estimate of the target's total
@@ -150,7 +150,7 @@ TargetTotalEstimate MakeTargetTotalEstimate()
 /// returns, without preparing polygons under RisTarget::FormFactor. Returns false as
 /// TryEvaluateEmissiveTriangleTarget does.
 [noinline] bool
-TryEvaluateResamplingTarget(SceneContext scene, ReceiverLightingFrame frame, uint32 triangleIndex, out float32 outTarget)
+    TryEvaluateResamplingTarget(SceneContext scene, ReceiverLightingFrame frame, uint32 triangleIndex, out float32 outTarget)
 {
     outTarget = 0;
     if (RisTarget(RIS_TARGET) == RisTarget::Exact)

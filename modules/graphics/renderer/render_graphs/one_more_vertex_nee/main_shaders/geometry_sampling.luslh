@@ -44,9 +44,9 @@ float32 EvaluateVmfDensity(in float32 cosine, in float32 concentration)
     return concentration * exp(concentration * (cosine - 1)) / (2 * PI * (1 - exp(-2 * concentration)));
 }
 float32 EvaluateDiffuseNormalIntegral(in float32x3 normalAxisWorld,
-                                    in float32 concentration,
-                                    in float32x3 directionSensorWorld,
-                                    in float32x3 directionEmitterWorld)
+                                      in float32 concentration,
+                                      in float32x3 directionSensorWorld,
+                                      in float32x3 directionEmitterWorld)
 {
     float32x3 tangentWorld =
         NormalizeOrZero(cross(abs(normalAxisWorld.z) < 0.5 ? float32x3(0, 0, 1) : float32x3(0, 1, 0), normalAxisWorld));
@@ -56,8 +56,8 @@ float32 EvaluateDiffuseNormalIntegral(in float32x3 normalAxisWorld,
     {
         float32 u = (float32(index) + 0.5) / float32(OMV_NORMAL_QUADRATURE_COUNT);
         float32 z = concentration < OMV_DIRECTION_TOLERANCE
-                      ? 2 * u - 1
-                      : 1 + log(u + (1 - u) * exp(-2 * concentration)) / concentration;
+            ? 2 * u - 1
+            : 1 + log(u + (1 - u) * exp(-2 * concentration)) / concentration;
         float32 radius = sqrt(max(0, 1 - z * z));
         float32 angle = float32(index) * OMV_QUADRATURE_AZIMUTH_STEP;
         float32x3 normalWorld = z * normalAxisWorld + radius * (cos(angle) * tangentWorld + sin(angle) * bitangentWorld);
@@ -69,10 +69,10 @@ float32 EvaluateProxyMasking(in float32 cosine, in float32 alphaSquared)
 {
     cosine = abs(cosine);
     return 2 * cosine /
-           max(cosine + sqrt(alphaSquared + (1 - alphaSquared) * cosine * cosine), OMV_DIRECTION_TOLERANCE);
+        max(cosine + sqrt(alphaSquared + (1 - alphaSquared) * cosine * cosine), OMV_DIRECTION_TOLERANCE);
 }
 float32x3
-EvaluateDirectionalProxy(in GeometryStatistics statistics, in float32x3 directionSensorWorld, in float32x3 directionEmitterWorld)
+    EvaluateDirectionalProxy(in GeometryStatistics statistics, in float32x3 directionSensorWorld, in float32x3 directionEmitterWorld)
 {
     float32 inverseArea = 1 / statistics.AreaWorld;
     float32x3 color = statistics.ColorSum * inverseArea;
@@ -93,8 +93,8 @@ EvaluateDirectionalProxy(in GeometryStatistics statistics, in float32x3 directio
     // A purely diffuse node has no specular component, even at grazing angles.
     if (statistics.SpecularitySum > 0 || metallic > 0)
         result += specularAlbedo * EvaluateProxyMasking(dot(normalAxisWorld, directionSensorWorld), alphaSquared) *
-                  EvaluateProxyMasking(dot(normalAxisWorld, directionEmitterWorld), alphaSquared) *
-                  EvaluateVmfDensity(dot(normalAxisWorld, halfWorld), convolvedConcentration);
+        EvaluateProxyMasking(dot(normalAxisWorld, directionEmitterWorld), alphaSquared) *
+        EvaluateVmfDensity(dot(normalAxisWorld, halfWorld), convolvedConcentration);
     return result;
 }
 float32x3 EvaluateSpatialProxy(in GeometryStatistics statistics, in float32x3 positionWorld, in GeometrySamplingContext context)
@@ -113,8 +113,8 @@ float32x3 EvaluateSpatialProxy(in GeometryStatistics statistics, in float32x3 po
     float32 sensorCosine = max(0, dot(context.Material.ShadingNormalWorld, -directionSensorWorld));
     float32 emitterCosine = abs(dot(context.Emitter.GeometricNormalWorld, -directionEmitterWorld));
     return sensorValue * sensorCosine * emitterCosine *
-           EvaluateDirectionalProxy(statistics, directionSensorWorld, directionEmitterWorld) /
-           sensorDistanceSquaredWorld / emitterDistanceSquaredWorld;
+        EvaluateDirectionalProxy(statistics, directionSensorWorld, directionEmitterWorld) /
+        sensorDistanceSquaredWorld / emitterDistanceSquaredWorld;
 }
 float32 EvaluateNodeImportance(in SceneContext scene, in uint32 nodeIndex, in GeometrySamplingContext context)
 {
@@ -123,7 +123,7 @@ float32 EvaluateNodeImportance(in SceneContext scene, in uint32 nodeIndex, in Ge
     float32x3 originWorld = (root.MinimumWorld + root.MaximumWorld) * 0.5;
     float32x3 meanWorld = originWorld + statistics.PositionSumWorld / statistics.AreaWorld;
     float32x3 value = EvaluateSpatialProxy(statistics, meanWorld, context) *
-                   EvaluateEmission(scene, context.Emitter, NormalizeOrZero(meanWorld - context.Emitter.PositionWorld));
+        EvaluateEmission(scene, context.Emitter, NormalizeOrZero(meanWorld - context.Emitter.PositionWorld));
     GeometryHierarchyNode node = GetGeometryHierarchyNode(scene, nodeIndex);
     float32x3 extentWorld = node.MaximumWorld - node.MinimumWorld;
     float32 radiusSquaredWorld = dot(extentWorld, extentWorld) * OMV_BOUND_RADIUS_SQUARED_FACTOR;
@@ -131,24 +131,24 @@ float32 EvaluateNodeImportance(in SceneContext scene, in uint32 nodeIndex, in Ge
     float32x3 toEmitterWorld = context.Emitter.PositionWorld - meanWorld;
     float32 minimumDistanceSquaredWorld = min(dot(toSensorWorld, toSensorWorld), dot(toEmitterWorld, toEmitterWorld));
     bool isFar = OMV_FAR_SOLID_ANGLE > 0 && minimumDistanceSquaredWorld > 0 &&
-                 PI * radiusSquaredWorld < OMV_FAR_SOLID_ANGLE * minimumDistanceSquaredWorld;
+        PI * radiusSquaredWorld < OMV_FAR_SOLID_ANGLE * minimumDistanceSquaredWorld;
     if (isFar == false)
     {
         for (uint32 axis = 0; axis < OMV_SPATIAL_AXIS_COUNT; ++axis)
         {
             float32x3 offsetWorld = axis == 0 ? statistics.AxesWorld.Axis0
-                                           : (axis == 1 ? statistics.AxesWorld.Axis1 : statistics.AxesWorld.Axis2);
+                : (axis == 1 ? statistics.AxesWorld.Axis1 : statistics.AxesWorld.Axis2);
             float32x3 lowerWorld = meanWorld - offsetWorld;
             float32x3 upperWorld = meanWorld + offsetWorld;
             value += OMV_GAUSSIAN_OFFSET_WEIGHT *
-                     (EvaluateSpatialProxy(statistics, lowerWorld, context) *
-                          EvaluateEmission(scene,
-                                           context.Emitter,
-                                           NormalizeOrZero(lowerWorld - context.Emitter.PositionWorld)) +
-                      EvaluateSpatialProxy(statistics, upperWorld, context) *
-                          EvaluateEmission(scene,
-                                           context.Emitter,
-                                           NormalizeOrZero(upperWorld - context.Emitter.PositionWorld)));
+                (EvaluateSpatialProxy(statistics, lowerWorld, context) *
+                 EvaluateEmission(scene,
+                                  context.Emitter,
+                                  NormalizeOrZero(lowerWorld - context.Emitter.PositionWorld)) +
+                 EvaluateSpatialProxy(statistics, upperWorld, context) *
+                 EvaluateEmission(scene,
+                                  context.Emitter,
+                                  NormalizeOrZero(upperWorld - context.Emitter.PositionWorld)));
         }
         value /= 1.0 + 2.0 * float32(OMV_SPATIAL_AXIS_COUNT) * OMV_GAUSSIAN_OFFSET_WEIGHT;
     }

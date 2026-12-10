@@ -15,9 +15,9 @@ static const float32 BOUNCE_MAXIMUM_DISTANCE_WORLD = 3.402823466e38;
 bool HasDiffuseLobe(in MaterialSample material)
 {
     return material.Model == MaterialModel::Diffuse ||
-           ((material.Model == MaterialModel::MetallicRoughness ||
-             material.Model == MaterialModel::DiffuseConductorMix) &&
-            material.Metallic < 1.0);
+        ((material.Model == MaterialModel::MetallicRoughness ||
+          material.Model == MaterialModel::DiffuseConductorMix) &&
+         material.Metallic < 1.0);
 }
 
 bool TryLoadUnitMaterial(in SceneContext scene,
@@ -69,7 +69,7 @@ float32x3 EvaluateDiffuseWeight(in MaterialSample material,
                                    lightDirectionWorld,
                                    viewCosine,
                                    lightCosine)
-            .Fresnel;
+        .Fresnel;
     return material.BaseColor * (float32x3(1.0) - fresnel) * (1.0 - material.Metallic);
 }
 
@@ -120,7 +120,7 @@ float32x3 SampleDirectLight(in SceneContext scene,
     }
 
     return scattering * light.IncidentCoefficient *
-           (cosine / (sample.Selection.SelectionPmf * light.ConditionalProbability));
+        (cosine / (sample.Selection.SelectionPmf * light.ConditionalProbability));
 }
 
 float32x3 SampleOneDiffuseBounce(in SceneContext scene,

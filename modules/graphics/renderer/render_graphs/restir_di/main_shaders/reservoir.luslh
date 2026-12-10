@@ -40,7 +40,7 @@ bool HasReservoirCapacity(in RayLaunch launch)
     uint32 scratchWords = GraphBuffer1.GetDimensions();
     uint32 capacity = min(historyWords, scratchWords) / RESERVOIR_WORD_COUNT;
     return launch.ExtentPixel.y > 0 && launch.ExtentPixel.x > 0 &&
-           launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
+        launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
 }
 
 /// The receiver past any smooth glass the camera sees through (FollowSpecularChain, up to SCENE_SPECULAR_CHAIN_EVENTS
@@ -115,8 +115,8 @@ void StoreReservoir(in uint32 pixel, in bool isHistory, in Reservoir reservoir)
 bool HasMatchingIdentity(in Reservoir source, in SceneContext scene, in RayLaunch launch)
 {
     return source.LayoutTag == RESERVOIR_LAYOUT_TAG && all(source.SceneGeneration == scene.Generation) == true &&
-           all(source.ExtentPixel == launch.ExtentPixel) == true &&
-           source.CandidateCount <= RESTIR_HISTORY_CANDIDATES && IsFiniteBits(source.Weight) == true && source.Weight >= 0;
+        all(source.ExtentPixel == launch.ExtentPixel) == true &&
+        source.CandidateCount <= RESTIR_HISTORY_CANDIDATES && IsFiniteBits(source.Weight) == true && source.Weight >= 0;
 }
 
 bool HasMatchingTemporalReceiver(in Reservoir source, in Reservoir current)
@@ -124,8 +124,8 @@ bool HasMatchingTemporalReceiver(in Reservoir source, in Reservoir current)
     // Exact receiver/view matches deliberately reject camera motion and disocclusion.
     // Reusing launch.SampleIndex alone would accept stale buffers after job replacement.
     return source.ReceiverTriangleIndex == current.ReceiverTriangleIndex &&
-           all(source.ReceiverBarycentric == current.ReceiverBarycentric) == true &&
-           all(source.ViewDirectionWorld == current.ViewDirectionWorld) == true;
+        all(source.ReceiverBarycentric == current.ReceiverBarycentric) == true &&
+        all(source.ViewDirectionWorld == current.ViewDirectionWorld) == true;
 }
 
 // Thanks to the Slang authors, core module noinline attribute reference:
@@ -161,7 +161,7 @@ bool HasMatchingTemporalReceiver(in Reservoir source, in Reservoir current)
                          out bsdfPdfSolidAngle);
     // EvaluateEmission applies the authored emitter-sidedness contract.
     return EvaluateEmission(scene, endpoint, -directionWorld) * bsdfValue *
-           (cosSurface * cosEmitter / distanceSquaredWorld);
+        (cosSurface * cosEmitter / distanceSquaredWorld);
 }
 
 float32 EvaluateSampleTarget(in SceneContext scene, in SurfaceHit receiver, in uint32 triangleIndex, in float32x2 barycentric)
@@ -248,7 +248,7 @@ void MergeReservoir(in SceneContext scene,
     if (source.TriangleIndex != SCENE_INVALID_INDEX && source.CandidateCount > 0)
     {
         weight = EvaluateSampleTarget(scene, receiver, source.TriangleIndex, source.Barycentric) * source.Weight *
-                 float32(source.CandidateCount);
+            float32(source.CandidateCount);
     }
     StreamReservoir(source.TriangleIndex,
                     source.Barycentric,
@@ -269,8 +269,8 @@ bool CanReuseSpatialReceiver(in SceneContext scene, in SurfaceHit receiver, in R
     }
     float32x3 differenceWorld = neighbor.PositionWorld - receiver.PositionWorld;
     return dot(normalize(neighbor.ShadingNormalWorld), normalize(receiver.ShadingNormalWorld)) >=
-               RESTIR_SPATIAL_NORMAL_COSINE &&
-           dot(differenceWorld, differenceWorld) <= RESTIR_SPATIAL_DISTANCE_WORLD * RESTIR_SPATIAL_DISTANCE_WORLD;
+        RESTIR_SPATIAL_NORMAL_COSINE &&
+        dot(differenceWorld, differenceWorld) <= RESTIR_SPATIAL_DISTANCE_WORLD * RESTIR_SPATIAL_DISTANCE_WORLD;
 }
 
 float32x3 ShadeReservoir(in SceneContext scene, in SurfaceHit receiver, in Reservoir reservoir, inout RayQueryContext inoutQueries)

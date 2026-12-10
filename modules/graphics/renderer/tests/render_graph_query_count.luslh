@@ -16,5 +16,5 @@ float32x3 CountMultipleImportanceQueries(in SceneContext scene, in RayLaunch lau
     return float32x3(float32(inoutQueries.VisibilityQueries - visibilityQueries),
                      float32(inoutQueries.SurfaceQueries - surfaceQueries),
                      0) *
-           QUERY_COUNT_SCALE;
+        QUERY_COUNT_SCALE;
 }

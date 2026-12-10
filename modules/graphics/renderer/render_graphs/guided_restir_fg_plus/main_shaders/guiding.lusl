@@ -5,7 +5,7 @@
 bool HasPreviousFgPool(in SceneContext scene, in RayLaunch launch)
 {
     return launch.SampleIndex > 0 && all(GraphBuffer0[0] == uint32x4(scene.Generation, launch.ExtentPixel)) == true &&
-           all(GraphBuffer0[1] == uint32x4(launch.Seed, launch.SampleIndex, FG_VERSION)) == true;
+        all(GraphBuffer0[1] == uint32x4(launch.Seed, launch.SampleIndex, FG_VERSION)) == true;
 }
 float32x3 UpdateGuideDirections(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
 {
@@ -19,7 +19,7 @@ float32x3 UpdateGuideDirections(in SceneContext scene, in RayLaunch launch, inou
         uint32 total = 0;
         if (hasHistory == true)
             for (uint32 cell = 0; cell < FG_DIRECTION_CELLS; ++cell)
-                total += GraphBuffer0[address + 1 + cell].y;
+            total += GraphBuffer0[address + 1 + cell].y;
         for (uint32 cell = 0; cell < FG_DIRECTION_CELLS; ++cell)
         {
             uint32x4 entry = GraphBuffer0[address + 1 + cell];

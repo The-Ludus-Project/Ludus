@@ -132,7 +132,7 @@ float32x3 ResamplePairwiseGi(in SceneContext scene, in RayLaunch launch, inout R
                                               inout mis) == false ||
                 TryComputeStochasticMisWeight(mis, probability, RESTIR_PAIRWISE_SAMPLES, inout corrected) == false ||
                 TryComputePairwiseResamplingWeight(corrected, destinationTarget, neighbor.Weight, jacobian, inout weight) ==
-                    false)
+                false)
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
             StreamCandidate(neighbor.Sample,
                             weight,

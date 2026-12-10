@@ -187,8 +187,8 @@ float32x3 RotateSymmetric(in float32x3 matrix, in float32 angle)
     float32 sineSquared = sine * sine;
     float32 product = cosine * sine;
     return float32x3(cosineSquared * matrix.x + 2 * product * matrix.y + sineSquared * matrix.z,
-                  -product * matrix.x + (cosineSquared - sineSquared) * matrix.y + product * matrix.z,
-                  sineSquared * matrix.x - 2 * product * matrix.y + cosineSquared * matrix.z);
+                     -product * matrix.x + (cosineSquared - sineSquared) * matrix.y + product * matrix.z,
+                     sineSquared * matrix.x - 2 * product * matrix.y + cosineSquared * matrix.z);
 }
 
 /// U m U^T for a general 2 x 2 matrix U given by rows (u00, u01) and (u10, u11).
@@ -199,8 +199,8 @@ float32x3 TransformSymmetric(in float32x3 matrix, in float32x4 transform)
     float32x2 secondRow =
         float32x2(transform.z * matrix.x + transform.w * matrix.y, transform.z * matrix.y + transform.w * matrix.z);
     return float32x3(firstRow.x * transform.x + firstRow.y * transform.y,
-                  firstRow.x * transform.z + firstRow.y * transform.w,
-                  secondRow.x * transform.z + secondRow.y * transform.w);
+                     firstRow.x * transform.z + firstRow.y * transform.w,
+                     secondRow.x * transform.z + secondRow.y * transform.w);
 }
 
 /// Smaller eigenvalue of a symmetric matrix.
@@ -231,10 +231,10 @@ struct Beam
 {
     float32x3 PropagationWorld; ///< Unit mean direction of propagation, the local z axis.
     float32x3 TransverseXWorld; ///< Unit local x axis; y = cross(PropagationWorld, TransverseXWorld).
-    float32x4 Stokes;           ///< Radiance-carrying classical Stokes vector (L0, L1, L2, L3) in the local frame.
-    float32x3 ShapeX;           ///< theta_x of Eq. (12) as (xx, xy, yy), in m^-2.
-    float32x3 ShapeY;           ///< theta_y.
-    float32 DistanceWorld;     ///< Mean propagation distance r.
+    float32x4 Stokes; ///< Radiance-carrying classical Stokes vector (L0, L1, L2, L3) in the local frame.
+    float32x3 ShapeX; ///< theta_x of Eq. (12) as (xx, xy, yy), in m^-2.
+    float32x3 ShapeY; ///< theta_y.
+    float32 DistanceWorld; ///< Mean propagation distance r.
 };
 
 float32x3 GetTransverseYWorld(in Beam beam)
@@ -331,7 +331,7 @@ float32x2 ComputeSurfaceHalfVector(in SurfaceFrame frame, in float32x3 incidentW
 struct SurfaceCoherence
 {
     float32x2 AxisSurface; ///< Unit first axis in (tangent, bitangent) coordinates.
-    float32x3 Inverse;     ///< Sigma~^-1 as (axis-axis, axis-perpendicular, perpendicular-perpendicular).
+    float32x3 Inverse; ///< Sigma~^-1 as (axis-axis, axis-perpendicular, perpendicular-perpendicular).
 };
 
 /// The coherent limit, Sigma~^-1 = 0: the radiometric comparison's D.
@@ -372,13 +372,13 @@ float32x2 RotateIntoCoherenceBasis(in SurfaceCoherence coherence, in float32x2 s
     float32x2 perpendicularLocal = float32x2(dot(perpendicularWorld, beam.TransverseXWorld), dot(perpendicularWorld, yWorld));
     float32x3 transverse = shape * (beam.DistanceWorld * beam.DistanceWorld);
     float32 axisAxis = axisLocal.x * axisLocal.x * transverse.x + 2 * axisLocal.x * axisLocal.y * transverse.y +
-                     axisLocal.y * axisLocal.y * transverse.z;
+        axisLocal.y * axisLocal.y * transverse.z;
     float32 axisPerpendicular = axisLocal.x * perpendicularLocal.x * transverse.x +
-                              (axisLocal.x * perpendicularLocal.y + axisLocal.y * perpendicularLocal.x) * transverse.y +
-                              axisLocal.y * perpendicularLocal.y * transverse.z;
+        (axisLocal.x * perpendicularLocal.y + axisLocal.y * perpendicularLocal.x) * transverse.y +
+        axisLocal.y * perpendicularLocal.y * transverse.z;
     float32 perpendicularPerpendicular = perpendicularLocal.x * perpendicularLocal.x * transverse.x +
-                                       2 * perpendicularLocal.x * perpendicularLocal.y * transverse.y +
-                                       perpendicularLocal.y * perpendicularLocal.y * transverse.z;
+        2 * perpendicularLocal.x * perpendicularLocal.y * transverse.y +
+        perpendicularLocal.y * perpendicularLocal.y * transverse.z;
     float32 longitudinal = wavenumberPerWorld * longitudinalCoherenceWorld * projectedLength;
     // det of the transverse block is det(r^2 theta) det(P)^2, both without cancellation for the shapes beams carry.
     float32 projectionDeterminant = axisLocal.x * perpendicularLocal.y - axisLocal.y * perpendicularLocal.x;
@@ -446,16 +446,16 @@ float32 EvaluateBesselJ(in uint32 order, in float32 x)
 struct Grating
 {
     float32x2 AxisSurface; ///< Unit direction of periodicity in (tangent, bitangent) coordinates.
-    float32 PeriodWorld;  ///< Pitch Lambda.
-    float32 HeightWorld;  ///< Grating height b.
-    uint32 MaximumOrder;  ///< N: orders |n| <= N are rendered.
+    float32 PeriodWorld; ///< Pitch Lambda.
+    float32 HeightWorld; ///< Grating height b.
+    uint32 MaximumOrder; ///< N: orders |n| <= N are rendered.
 };
 
 /// Eq. (33)'s phase amplitude k b / (2 cos theta_i cos theta_o), the argument of the Bessel weights of Eq. (34).
 float32 ComputeGratingPhaseAmplitude(in Grating grating,
-                                   in float32 wavenumberPerWorld,
-                                   in float32 incidentCosine,
-                                   in float32 outgoingCosine)
+                                     in float32 wavenumberPerWorld,
+                                     in float32 incidentCosine,
+                                     in float32 outgoingCosine)
 {
     float32 cosineProduct = max(incidentCosine, OPTICS_MINIMUM_COSINE) * max(outgoingCosine, OPTICS_MINIMUM_COSINE);
     return wavenumberPerWorld * grating.HeightWorld / (2 * cosineProduct);
@@ -464,11 +464,11 @@ float32 ComputeGratingPhaseAmplitude(in Grating grating,
 /// One order of Eq. (34) convolved with the coherence Gaussian: J_n(upsilon)^2 N(h~ - n (lambda / Lambda) g;
 /// Sigma~^-1).
 float32 EvaluateGratingOrder(in Grating grating,
-                           in float32x2 halfVector,
-                           in SurfaceCoherence coherence,
-                           in float32 wavelengthOverPeriod,
-                           in float32 phaseAmplitude,
-                           in int32 order)
+                             in float32x2 halfVector,
+                             in SurfaceCoherence coherence,
+                             in float32 wavelengthOverPeriod,
+                             in float32 phaseAmplitude,
+                             in int32 order)
 {
     float32 bessel = EvaluateBesselJ(uint32(abs(order)), phaseAmplitude);
     float32x2 offset = halfVector - grating.AxisSurface * (float32(order) * wavelengthOverPeriod);
@@ -479,12 +479,12 @@ float32 EvaluateGratingOrder(in Grating grating,
 /// firstOrder to lastOrder, -N to N for the whole PSD. Its weights sum to one over all orders, so with the
 /// normalization of D the whole PSD conserves energy up to the truncated and evanescent orders.
 float32 EvaluateGratingDiffraction(in Grating grating,
-                                 in float32x2 halfVector,
-                                 in SurfaceCoherence coherence,
-                                 in float32 wavelengthOverPeriod,
-                                 in float32 phaseAmplitude,
-                                 in int32 firstOrder,
-                                 in int32 lastOrder)
+                                   in float32x2 halfVector,
+                                   in SurfaceCoherence coherence,
+                                   in float32 wavelengthOverPeriod,
+                                   in float32 phaseAmplitude,
+                                   in int32 firstOrder,
+                                   in int32 lastOrder)
 {
     float32 result = 0;
     for (int32 order = firstOrder; order <= lastOrder; ++order)
@@ -501,7 +501,7 @@ float32 EvaluateGratingDiffraction(in Grating grating,
 /// along outgoingWorld. x = p lies in the plane of scattering, y = s is perpendicular to it.
 struct ScatteringFrames
 {
-    float32x3 PerpendicularWorld;    ///< s, shared by both frames.
+    float32x3 PerpendicularWorld; ///< s, shared by both frames.
     float32x3 IncidentParallelWorld; ///< p of the incident beam.
     float32x3 OutgoingParallelWorld; ///< p of the scattered beam.
 };
@@ -541,9 +541,9 @@ float32x4 ApplyComponentDiffraction(in float32x4 stokes, in ComponentDiffraction
     float32 irradianceX = 0.5 * (stokes.x + stokes.y);
     float32 irradianceY = 0.5 * (stokes.x - stokes.y);
     return float32x4(irradianceX * diffraction.X + irradianceY * diffraction.Y,
-                  irradianceX * diffraction.X - irradianceY * diffraction.Y,
-                  stokes.z * diffraction.Half,
-                  stokes.w * diffraction.Half);
+                     irradianceX * diffraction.X - irradianceY * diffraction.Y,
+                     stokes.z * diffraction.Half,
+                     stokes.w * diffraction.Half);
 }
 
 /// Eq. (20) without U: the incident shapes mixed by the frame rotation and expressed in the s/p axes. Returns the
@@ -592,9 +592,9 @@ float32x4 ComputeShapeDeformation(in float32x3 hessian, in float32 centerIntensi
     float32 sine = sin(angle);
     float32 offDiagonal = (firstScale - secondScale) * cosine * sine;
     return float32x4(firstScale * cosine * cosine + secondScale * sine * sine,
-                  offDiagonal,
-                  offDiagonal,
-                  firstScale * sine * sine + secondScale * cosine * cosine);
+                     offDiagonal,
+                     offDiagonal,
+                     firstScale * sine * sine + secondScale * cosine * cosine);
 }
 
 /// Samples of the Hessians' finite differences: the centre, +/- the first axis, +/- the second axis and both.
@@ -669,10 +669,10 @@ float32x3 GetHessianSampleWeights(in uint32 sampleIndex)
 struct Interaction
 {
     ComponentDiffraction Diffraction; ///< D of each transverse component; one where the lobe has no D.
-    bool HasFresnel;                  ///< Apply Eq. (29) with Eta; otherwise the depolarizer-free Eq. (32).
-    Complex Eta;                      ///< Relative index of the interface.
-    float32 Weight;                     ///< Scalar factor: the lobe's partition and albedo.
-    bool HasShapeDeformation;         ///< Apply Eq. (30)'s U (rough surfaces); the identity otherwise.
+    bool HasFresnel; ///< Apply Eq. (29) with Eta; otherwise the depolarizer-free Eq. (32).
+    Complex Eta; ///< Relative index of the interface.
+    float32 Weight; ///< Scalar factor: the lobe's partition and albedo.
+    bool HasShapeDeformation; ///< Apply Eq. (30)'s U (rough surfaces); the identity otherwise.
 };
 
 /// Scatter a beam that arrives along -incidentWorld towards outgoingWorld: Eq. (16) (or Eq. (21), (32)) for the
@@ -756,7 +756,7 @@ bool TryMakeDirectionFromHalfVector(in SurfaceFrame frame,
     if (projectedSquared >= 1)
         return false;
     outDirectionWorld = projected.x * frame.TangentWorld + projected.y * frame.BitangentWorld +
-                        sqrt(1 - projectedSquared) * frame.NormalWorld;
+        sqrt(1 - projectedSquared) * frame.NormalWorld;
     return true;
 }
 

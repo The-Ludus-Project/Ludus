@@ -73,16 +73,16 @@ float32x3 GetLineAlongWorld(in TriangleData triangle, in LineDirection direction
 /// solid angle at the receiver: times distance^2 / |cos_light|, as EvaluateIncidentLightPdfSolidAngle
 /// converts area density. Zero for any nonpositive or nonfinite input or result.
 float32 ComputeLineDensitySolidAngle(in float32 selectionPmf,
-                                   in float32 chordLengthWorld,
-                                   in float32 emitterAreaWorld,
-                                   in float32 visibleLengthWorld,
-                                   in float32 distanceWorld,
-                                   in float32 cosLight)
+                                     in float32 chordLengthWorld,
+                                     in float32 emitterAreaWorld,
+                                     in float32 visibleLengthWorld,
+                                     in float32 distanceWorld,
+                                     in float32 cosLight)
 {
     if (selectionPmf <= 0 || chordLengthWorld <= 0 || emitterAreaWorld <= 0 || visibleLengthWorld <= 0 || cosLight <= 0)
         return 0;
     float32 densitySolidAngle = selectionPmf * chordLengthWorld / (emitterAreaWorld * visibleLengthWorld) *
-                              distanceWorld * distanceWorld / cosLight;
+        distanceWorld * distanceWorld / cosLight;
     return IsFiniteBits(densitySolidAngle) == true && densitySolidAngle > 0 ? densitySolidAngle : 0;
 }
 
@@ -334,11 +334,11 @@ bool EvaluateLineProposal(in SceneContext scene,
 /// consumes one line query; a failed query latches queries.HasFailed and returns zero. The intervals
 /// are read here, where they are queried (PL1).
 float32 FindLineDensity(in SceneContext scene,
-                      in SurfaceHit receiver,
-                      in uint32 triangleIndex,
-                      in float32x2 barycentric,
-                      in LineDirection direction,
-                      inout RayQueryContext inoutQueries)
+                        in SurfaceHit receiver,
+                        in uint32 triangleIndex,
+                        in float32x2 barycentric,
+                        in LineDirection direction,
+                        inout RayQueryContext inoutQueries)
 {
     TriangleData triangle = GetTriangle(scene, triangleIndex);
     SurfaceHit emitter = GetSurfaceHit(scene, triangleIndex, barycentric);
@@ -381,12 +381,12 @@ float32 FindLineDensity(in SceneContext scene,
 
 /// FindLineDensity out of line, with the query context copied in and out (see the note above).
 [noinline] float32 EvaluateLineDensityOutOfLine(in SceneContext scene,
-                                              in SurfaceHit receiver,
-                                              in uint32 triangleIndex,
-                                              in float32x2 barycentric,
-                                              in LineDirection direction,
-                                              in RayQueryContext initialQueries,
-                                              out RayQueryContext outQueries)
+                                                in SurfaceHit receiver,
+                                                in uint32 triangleIndex,
+                                                in float32x2 barycentric,
+                                                in LineDirection direction,
+                                                in RayQueryContext initialQueries,
+                                                out RayQueryContext outQueries)
 {
     RayQueryContext queries = initialQueries;
     float32 density = FindLineDensity(scene, receiver, triangleIndex, barycentric, direction, inout queries);
@@ -396,11 +396,11 @@ float32 FindLineDensity(in SceneContext scene,
 
 /// FindLineDensity through its single out-of-line copy; same contract.
 float32 EvaluateLineDensity(in SceneContext scene,
-                          in SurfaceHit receiver,
-                          in uint32 triangleIndex,
-                          in float32x2 barycentric,
-                          in LineDirection direction,
-                          inout RayQueryContext inoutQueries)
+                            in SurfaceHit receiver,
+                            in uint32 triangleIndex,
+                            in float32x2 barycentric,
+                            in LineDirection direction,
+                            inout RayQueryContext inoutQueries)
 {
     RayQueryContext updatedQueries = 0;
     float32 density =

@@ -33,11 +33,11 @@ static const float32 SHADE_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38;
 /// point costs one line query; for a non-mesh light it equals this strategy's density, because both
 /// directions propose such a light with the same point proposal.
 float32x3 SampleLineStrategy(in SceneContext scene,
-                          in RayLaunch launch,
-                          in PrimaryShadingPoint shadingPoint,
-                          in LineDirection direction,
-                          in bool isBsdfWeighted,
-                          inout RayQueryContext inoutQueries)
+                             in RayLaunch launch,
+                             in PrimaryShadingPoint shadingPoint,
+                             in LineDirection direction,
+                             in bool isBsdfWeighted,
+                             inout RayQueryContext inoutQueries)
 {
     bool isDirectionU = direction == LineDirection::U;
     EmitterLineProposal proposal = 0;
@@ -77,9 +77,9 @@ float32x3 SampleLineStrategy(in SceneContext scene,
 /// Area point strategy: one light proposal from the line U selection and shape dimensions and its
 /// shadow ray, weighted against BSDF sampling. A delta light keeps weight one.
 float32x3 SamplePointStrategy(in SceneContext scene,
-                           in RayLaunch launch,
-                           in PrimaryShadingPoint shadingPoint,
-                           inout RayQueryContext inoutQueries)
+                              in RayLaunch launch,
+                              in PrimaryShadingPoint shadingPoint,
+                              inout RayQueryContext inoutQueries)
 {
     SceneLightSample sample = SampleLight(scene,
                                           shadingPoint.Hit,
@@ -113,14 +113,14 @@ float32x3 SamplePointStrategy(in SceneContext scene,
 /// it is weighted against both line strategies (two line queries at an emitter); otherwise against
 /// the area point strategy.
 float32x3 SampleBsdfStrategy(in SceneContext scene,
-                          in RayLaunch launch,
-                          in PrimaryShadingPoint shadingPoint,
-                          in bool isLineWeighted,
-                          inout RayQueryContext inoutQueries)
+                             in RayLaunch launch,
+                             in PrimaryShadingPoint shadingPoint,
+                             in bool isLineWeighted,
+                             inout RayQueryContext inoutQueries)
 {
     float32x3 directionSample = float32x3(SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST),
-                                    SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 1),
-                                    SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 2));
+                                          SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 1),
+                                          SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 2));
     float32x3 sampledDirectionWorld =
         SampleStandardBsdf(shadingPoint.Material, shadingPoint.ViewDirectionWorld, directionSample);
     float32 sampledLengthSquared = dot(sampledDirectionWorld, sampledDirectionWorld);
@@ -152,7 +152,7 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
         incidentRadiance = EvaluateEnvironment(scene, directionWorld);
         // Each line strategy proposes the environment with the point proposal's density.
         otherDensity0 = EvaluateLightSelectionPmf(scene, GetEnvironmentLightIndex(scene)) *
-                        EvaluateIncidentEnvironmentPdfSolidAngle(scene);
+            EvaluateIncidentEnvironmentPdfSolidAngle(scene);
         otherDensity1 = isLineWeighted == true ? otherDensity0 : 0;
     }
     else if (status == SceneQuery::Surface)
@@ -177,7 +177,7 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
         {
             // Measured from the receiver itself, as SampleIncidentLight measures its proposals.
             otherDensity0 = EvaluateLightSelectionPmf(scene, GetSurfaceLightIndex(scene, endpoint)) *
-                            EvaluateIncidentLightPdfSolidAngle(scene, shadingPoint.Hit.PositionWorld, endpoint);
+                EvaluateIncidentLightPdfSolidAngle(scene, shadingPoint.Hit.PositionWorld, endpoint);
         }
     }
     // A failed query has latched queries.HasFailed; zero radiance adds nothing.

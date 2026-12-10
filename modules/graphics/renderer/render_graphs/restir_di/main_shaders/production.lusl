@@ -28,8 +28,8 @@ ProductionReservoir MakeProductionCandidate(in SceneContext scene, in RayLaunch 
         }
         float32 weight =
             encoded.x == SCENE_INVALID_INDEX
-                ? 0
-                : EvaluateSampleTarget(scene, receiver, encoded.x, asfloat(encoded.yz)) * inversePdfArea;
+            ? 0
+            : EvaluateSampleTarget(scene, receiver, encoded.x, asfloat(encoded.yz)) * inversePdfArea;
         StreamReservoir(encoded.x,
                         asfloat(encoded.yz),
                         weight,
@@ -59,7 +59,7 @@ void MergeProductionCandidate(in SceneContext scene,
     float32 weight = 0;
     if (source.Value.TriangleIndex != SCENE_INVALID_INDEX && source.Value.CandidateCount > 0)
         weight = EvaluateSampleTarget(scene, receiver, source.Value.TriangleIndex, source.Value.Barycentric) *
-                 source.Value.Weight * float32(source.Value.CandidateCount);
+        source.Value.Weight * float32(source.Value.CandidateCount);
     StreamReservoir(source.Value.TriangleIndex,
                     source.Value.Barycentric,
                     weight,
@@ -101,7 +101,7 @@ ProductionReservoir MakeProductionSpatial(in SceneContext scene, in RayLaunch la
             continue;
         neighbor.VisibilityReceiverWorld =
             GetSurfaceHit(scene, neighbor.Value.ReceiverTriangleIndex, neighbor.Value.ReceiverBarycentric)
-                .PositionWorld;
+            .PositionWorld;
         MergeProductionCandidate(scene,
                                  receiver,
                                  neighbor,

@@ -12,7 +12,7 @@ bool HasOmvComparisonCapacity(in RayLaunch launch)
     uint32 wordCount = GraphBuffer1.GetDimensions();
     uint32 capacity = wordCount / OMV_COMPARISON_WORDS;
     return launch.ExtentPixel.x > 0 && launch.ExtentPixel.y > 0 &&
-           launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
+        launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
 }
 uint32 GetOmvComparisonBase(in RayLaunch launch)
 {

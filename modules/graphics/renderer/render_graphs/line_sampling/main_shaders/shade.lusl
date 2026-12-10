@@ -20,7 +20,7 @@ struct ShadingPoint
     float32x3 ShadingNormalWorld;
     float32x3 ViewDirectionWorld;
     float32x3 Throughput; ///< Smooth-glass chain weight from the camera to Hit.
-    float32x3 Radiance;   ///< Environment of a camera miss, or what the smooth-glass chain collected.
+    float32x3 Radiance; ///< Environment of a camera miss, or what the smooth-glass chain collected.
 };
 
 /// Rebuild this pixel's recorded surface, following smooth glass to the first surface a line sample can

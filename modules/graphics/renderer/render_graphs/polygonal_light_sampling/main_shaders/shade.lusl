@@ -53,7 +53,7 @@ struct ShadingPoint
     // A failed primary query is recorded too, so every comparison pass shows the error color for this sample.
     if (isPrimary == true &&
         TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, inout inoutQueries, PRIMARY_RANDOM_DIMENSION_FIRST) ==
-            SceneQuery::Failure)
+        SceneQuery::Failure)
         return false;
     // The first pass traced this exact ray: same launch, camera and stored jitter.
     SceneQuery recordStatus = LoadPrimaryHitSurface(GraphBuffer0, scene, launch, inout inoutQueries, out outPoint.Hit);
@@ -87,7 +87,7 @@ struct ShadingPoint
     // because a normal clipped towards the viewer would light it from the far side of the surface.
     if (outPoint.Hit.IsFrontFace == true)
         outPoint.Material.ShadingNormalWorld =
-            ClipShadingNormalToOutgoingHemisphere(outPoint.Material.ShadingNormalWorld, outPoint.ViewDirectionWorld);
+        ClipShadingNormalToOutgoingHemisphere(outPoint.Material.ShadingNormalWorld, outPoint.ViewDirectionWorld);
     outPoint.Receiver = MakePolygonalLightReceiver(outPoint.Hit.PositionWorld,
                                                    outPoint.Material.ShadingNormalWorld,
                                                    outPoint.ViewDirectionWorld,
@@ -101,25 +101,25 @@ struct ShadingPoint
 /// One sample of one technique of a prepared triangle, with its emission and shadow ray; zero when the technique
 /// cannot sample, the estimator gives the sample no weight or the sample is occluded.
 [noinline] float32x3 SamplePolygonalLightTechnique(in SceneContext scene,
-                                                in ShadingPoint shadingPoint,
-                                                in TriangleData triangle,
-                                                in PolygonalLight light,
-                                                in uint32 estimator,
-                                                in uint32 technique,
-                                                in float32x2 randomSample,
-                                                inout RayQueryContext inoutQueries)
+                                                   in ShadingPoint shadingPoint,
+                                                   in TriangleData triangle,
+                                                   in PolygonalLight light,
+                                                   in uint32 estimator,
+                                                   in uint32 technique,
+                                                   in float32x2 randomSample,
+                                                   inout RayQueryContext inoutQueries)
 {
     PolygonalLightSample lightSample = 0;
     if (UsesPolygonalLightTechnique(estimator, technique) == false ||
         TrySamplePolygonalLight(shadingPoint.Receiver, light, technique, randomSample, out lightSample) == false)
         return float32x3(0);
     float32x3 throughput = EstimatePolygonalLightSample(estimator,
-                                                     technique,
-                                                     shadingPoint.Material,
-                                                     shadingPoint.ViewDirectionWorld,
-                                                     light,
-                                                     lightSample,
-                                                     PROJECTED_SOLID_ANGLE_MIS_VISIBILITY);
+                                                        technique,
+                                                        shadingPoint.Material,
+                                                        shadingPoint.ViewDirectionWorld,
+                                                        light,
+                                                        lightSample,
+                                                        PROJECTED_SOLID_ANGLE_MIS_VISIBILITY);
     if (any(throughput > float32x3(0.0)) == false)
         return float32x3(0);
     SurfaceHit emitterHit = GetSurfaceHit(scene, triangle.TriangleIndex, lightSample.Barycentric);
@@ -147,11 +147,11 @@ struct ShadingPoint
 
 /// One conditional sample for a non-mesh source. All four outputs share this estimate.
 float32x3 SampleNonMeshLight(in SceneContext scene,
-                          in RayLaunch launch,
-                          in ShadingPoint shadingPoint,
-                          in uint32 sourceIndex,
-                          in uint32 dimension,
-                          inout RayQueryContext inoutQueries)
+                             in RayLaunch launch,
+                             in ShadingPoint shadingPoint,
+                             in uint32 sourceIndex,
+                             in uint32 dimension,
+                             inout RayQueryContext inoutQueries)
 {
     IncidentLightSample light = SampleIncidentLight(scene, sourceIndex, shadingPoint.Hit, launch, dimension, inout inoutQueries);
     if (light.HasSample == false || light.ConditionalProbability <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
@@ -171,10 +171,10 @@ float32x3 SampleNonMeshLight(in SceneContext scene,
 /// Sum one estimate per source. Mesh lights use the polygonal techniques on each triangle;
 /// other kinds use the scene's incident-light sampler. Reserve the worst-case budget for all outputs.
 [noinline] float32x3 ShadeSceneLights(in SceneContext scene,
-                                   in RayLaunch launch,
-                                   in ShadingPoint shadingPoint,
-                                   in uint32 estimator,
-                                   inout RayQueryContext inoutQueries)
+                                      in RayLaunch launch,
+                                      in ShadingPoint shadingPoint,
+                                      in uint32 estimator,
+                                      inout RayQueryContext inoutQueries)
 {
     uint32 sourceCount = GetLightCount(scene);
     // Each source needs at least one slot and one visibility query; bound the counting pass too.
@@ -242,10 +242,10 @@ float32x3 SampleNonMeshLight(in SceneContext scene,
             for (uint32 technique = 0; technique < POLYGONAL_LIGHT_TECHNIQUE_COUNT; ++technique)
             {
                 uint32 sampleDimension = dimension + (technique == PROJECTED_SOLID_ANGLE_TECHNIQUE
-                                                        ? PROJECTED_SOLID_ANGLE_SAMPLE_DIMENSION_OFFSET
-                                                        : LTC_SAMPLE_DIMENSION_OFFSET);
+                                                      ? PROJECTED_SOLID_ANGLE_SAMPLE_DIMENSION_OFFSET
+                                                      : LTC_SAMPLE_DIMENSION_OFFSET);
                 float32x2 randomSample = float32x2(SampleUniformFloat01(launch, sampleDimension),
-                                             SampleUniformFloat01(launch, sampleDimension + 1));
+                                                   SampleUniformFloat01(launch, sampleDimension + 1));
                 radiance += SamplePolygonalLightTechnique(scene,
                                                           shadingPoint,
                                                           triangle,

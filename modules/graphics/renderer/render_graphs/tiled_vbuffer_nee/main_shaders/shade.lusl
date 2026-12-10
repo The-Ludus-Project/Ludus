@@ -28,7 +28,7 @@ float32 ComputeMisWeight(in float32 lightPdfArea,
     }
     // FoundationMath's power heuristic rescales both densities, so large PDF ratios neither overflow nor flush.
     return isLightSample == true ? ComputeMultipleImportancePowerWeight(lightPdf, bsdfPdf)
-                                 : ComputeMultipleImportancePowerWeight(bsdfPdf, lightPdf);
+        : ComputeMultipleImportancePowerWeight(bsdfPdf, lightPdf);
 }
 
 /// Choose a triangle of the emitter in proportion to its area, consuming one stream dimension.
@@ -197,8 +197,8 @@ float32x3 SampleBsdfDirectLighting(in SceneContext scene,
     }
     float32 emitterAreaWorld = GetEmitter(scene, endpoint.EmitterIndex).z;
     float32 lightPdfArea = emitterAreaWorld > 0.0
-                               ? EvaluateTileEmitterPmf(scene, tileIndex, endpoint.EmitterIndex) / emitterAreaWorld
-                               : 0.0;
+        ? EvaluateTileEmitterPmf(scene, tileIndex, endpoint.EmitterIndex) / emitterAreaWorld
+        : 0.0;
     float32 misWeight = 1.0;
     if (lightPdfArea > 0.0)
     {

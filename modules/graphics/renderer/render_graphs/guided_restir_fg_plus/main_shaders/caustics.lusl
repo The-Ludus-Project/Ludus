@@ -47,8 +47,8 @@ float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout Ray
                                                   MakeRandomAddress(uint32x2(GetFgPixel(launch), photonIndex + 1),
                                                                     launch.SampleIndex,
                                                                     FG_RESAMPLE_FIRST_DIMENSION + 2)) *
-                                      weightSum <
-                                  target)
+                weightSum <
+                target)
             {
                 result.Photon = photon;
                 selectedTarget = target;
