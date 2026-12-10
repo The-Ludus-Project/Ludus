@@ -1,3 +1,4 @@
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/strings/grapheme.hpp>
 
 #include "internal/utf8_sequence.hpp"
@@ -8,7 +9,6 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace
 {
@@ -32,12 +32,12 @@ TEST_CASE("Unicode 17 default extended grapheme conformance", "[foundation][stri
         std::istringstream words(line);
         std::string token;
         std::string text;
-        std::vector<usize> boundaries;
+        core::Array<usize> boundaries;
         while (words >> token)
         {
             if (token == "\u00F7")
             {
-                boundaries.push_back(text.size());
+                boundaries.Add(text.size());
             }
             else if (token != "\u00D7")
             {
@@ -50,8 +50,8 @@ TEST_CASE("Unicode 17 default extended grapheme conformance", "[foundation][stri
         Utf8View validated;
         usize errorOffset = 0;
         REQUIRE(ValidateUtf8(text, validated, errorOffset) == StringStatus::Ok);
-        REQUIRE(boundaries.size() >= 2);
-        for (usize cluster = 1; cluster < boundaries.size(); ++cluster)
+        REQUIRE(boundaries.GetSize() >= 2);
+        for (usize cluster = 1; cluster < boundaries.GetSize(); ++cluster)
         {
             for (usize offset = boundaries[cluster - 1]; offset < boundaries[cluster]; ++offset)
             {

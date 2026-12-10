@@ -597,11 +597,13 @@ sequence as one grapheme and cancellation of composition. The Unicode suite
 checks all 766 cases in the Unicode 17 extended grapheme conformance fixture.
 
 On macOS 26.6 (25G72), Clang 23.1.3 built the installed Development SDK.
-The Sandbox built against that installation, all four Sandbox CTests passed,
+The Sandbox built against that installation, all five Sandbox CTests passed,
 and the app presented 60 Metal frames. The in-process AppKit check exercised
 the actual accessibility elements for name, role, disabled state, field
-selection, native activation and restored focus. The keyboard/controller
-handoff check used scripted controls.
+selection, native activation and restored focus. The Sandbox AppKit test
+injected keyboard events into the native window and verified that a scripted
+marked candidate was inserted once, with a fresh Return required to submit.
+The controller handoff used scripted controls.
 
 Live qualification records OS and input profile, screen-reader announcements,
 focus sequence, outcome and action count, together with pointer, vision and
