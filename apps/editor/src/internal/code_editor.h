@@ -258,6 +258,11 @@ public:
     void SetBreakpointMarkers(const QList<CodeBreakpointMarker>& markers, bool isEnabled);
     /// Mark the one-based current statement and its copied values. Zero clears the decoration.
     void SetDebugLocation(foundation::int32 line, const QString& values);
+    /// Return the one-based paused statement line, or zero when no decoration is shown.
+    [[nodiscard]] LUDUS_INLINE foundation::int32 GetDebugLine() const noexcept
+    {
+        return mDebugLine;
+    }
     /// Mark 0-based lines `lines` with a full-width background, as the target code view does for
     /// the generated lines of the source caret's line (code editor M7). Lines past the end are
     /// ignored; an empty list clears the marks. Text and history are unchanged. GUI thread only.

@@ -73,6 +73,7 @@ TEST_CASE("Debugger decorations and F9 leave source revision and history intact"
     QSignalSpy toggle(&editor, &CodeEditor::ToggleBreakpointRequested);
     editor.SetBreakpointMarkers({{ .Line = 2, .IsVerified = true, .Description = QStringLiteral("Bound") }}, true);
     editor.SetDebugLocation(2, QStringLiteral("amount = 41"));
+    CHECK(editor.GetDebugLine() == 2);
     editor.show();
     editor.activateWindow();
     REQUIRE(QTest::qWaitForWindowActive(&editor) == true);
@@ -87,6 +88,7 @@ TEST_CASE("Debugger decorations and F9 leave source revision and history intact"
     REQUIRE(gutterToggle.size() == 1);
     CHECK(gutterToggle.first().first().toInt() == 2);
     editor.SetDebugLocation(0, {});
+    CHECK(editor.GetDebugLine() == 0);
     CHECK(editor.toPlainText() == QStringLiteral("local amount = 41\namount += 1\n"));
     CHECK(source.GetDraft() == sourceBytes);
     CHECK(source.GetSnapshot().Identity == identity);
