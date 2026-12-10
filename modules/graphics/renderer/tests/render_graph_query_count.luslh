@@ -1,0 +1,20 @@
+#pragma once
+
+// Test-only program of the [.ris-projected-solid-angle-benchmark] packages, included by a staged copy of a template's
+// shade.lusl in place of its BSDF-only program. It runs that template's ShadeMultipleImportance unchanged and returns
+// the queries the invocation issued instead of its radiance: red is visibility queries (shadow rays), green surface
+// queries (the BSDF ray). Each count is scaled by QUERY_COUNT_SCALE, which keeps two queries well inside ToneMap's
+// resolved range, so the accumulated image's mean is the mean query count per pixel and sample.
+
+static const float32 QUERY_COUNT_SCALE = 0.25;
+
+float32x3 CountMultipleImportanceQueries(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    uint32 visibilityQueries = inoutQueries.VisibilityQueries;
+    uint32 surfaceQueries = inoutQueries.SurfaceQueries;
+    ShadeMultipleImportance(scene, launch, inout inoutQueries);
+    return float32x3(float32(inoutQueries.VisibilityQueries - visibilityQueries),
+                     float32(inoutQueries.SurfaceQueries - surfaceQueries),
+                     0) *
+           QUERY_COUNT_SCALE;
+}

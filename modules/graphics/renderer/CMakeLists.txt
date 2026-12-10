@@ -2193,15 +2193,19 @@ if(TARGET ludus_renderer_render_tests)
         LUDUS_RG3_VEACH_GUIBAS_MIS_TRIANGLE_LOOP_DIRECTORY="${veach_guibas_loop_package_directory}")
     # The opt-in [.ris-projected-solid-angle-benchmark] packages: the ris-projected-solid-angle and Veach and Guibas
     # templates with every scene compute pass on the compute BVH, so both trace with one traversal, and with the
-    # BSDF-only program replaced by tests/render_graph_query_count.slang, which runs the unchanged MIS program and
+    # BSDF-only program replaced by tests/render_graph_query_count.luslh, which runs the unchanged MIS program and
     # returns its query counts. The MIS and light-only programs are the templates' own.
     foreach(benchmark_template IN ITEMS ris_projected_solid_angle veach_guibas_mis)
         set(benchmark_source "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${benchmark_template}_template")
         set(benchmark_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${benchmark_template}_benchmark")
         ludus_stage_render_graph_inputs("${benchmark_source}" "${benchmark_staged}"
-            main.lushader.json library.lurender.json)
-        configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/render_graph_query_count.slang"
-            "${benchmark_staged}/main_shaders/query_count.slang" COPYONLY)
+            main.lushader.json library.lurender.json shade.lusl)
+        configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/render_graph_query_count.luslh"
+            "${benchmark_staged}/main_shaders/query_count.luslh" COPYONLY)
+        file(READ "${benchmark_source}/main_shaders/shade.lusl" benchmark_shade)
+        file(WRITE "${benchmark_staged}.shade.lusl" "${benchmark_shade}\n#include \"query_count.luslh\"\n")
+        file(COPY_FILE "${benchmark_staged}.shade.lusl" "${benchmark_staged}/main_shaders/shade.lusl"
+            ONLY_IF_DIFFERENT)
         file(READ "${benchmark_source}/main.lushader.json" benchmark_manifest)
         string(JSON benchmark_program_count LENGTH "${benchmark_manifest}" programs)
         math(EXPR benchmark_program_last "${benchmark_program_count} - 1")
@@ -2210,7 +2214,7 @@ if(TARGET ludus_renderer_render_tests)
             string(JSON program_id GET "${benchmark_manifest}" programs ${program_index} id)
             if(program_id STREQUAL "ShadeBsdfSampling")
                 string(JSON benchmark_manifest SET "${benchmark_manifest}"
-                    programs ${program_index} source "\"main_shaders/query_count.slang\"")
+                    programs ${program_index} source "\"main_shaders/shade.lusl\"")
                 string(JSON benchmark_manifest SET "${benchmark_manifest}"
                     programs ${program_index} function "\"CountMultipleImportanceQueries\"")
                 set(benchmark_program_found ON)
@@ -2299,9 +2303,11 @@ if(TARGET ludus_renderer_render_tests)
             set(variant_suffix "t${variant_target}_m${variant_candidates}_k${variant_normalization}")
             set(variant_staged "${benchmark_staged}_${variant_suffix}")
             ludus_stage_render_graph_inputs("${benchmark_source}" "${variant_staged}"
-                main.lushader.json library.lurender.json)
-            configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/render_graph_query_count.slang"
-                "${variant_staged}/main_shaders/query_count.slang" COPYONLY)
+                main.lushader.json library.lurender.json shade.lusl)
+            configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/render_graph_query_count.luslh"
+                "${variant_staged}/main_shaders/query_count.luslh" COPYONLY)
+            file(COPY_FILE "${benchmark_staged}.shade.lusl" "${variant_staged}/main_shaders/shade.lusl"
+                ONLY_IF_DIFFERENT)
             # Rewrite the staged files only when they change, so reconfiguring does not rebuild the package.
             file(WRITE "${variant_staged}.lushader.json" "${variant_manifest}\n")
             file(COPY_FILE "${variant_staged}.lushader.json" "${variant_staged}/main.lushader.json" ONLY_IF_DIFFERENT)

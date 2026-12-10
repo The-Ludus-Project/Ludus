@@ -8147,7 +8147,7 @@ namespace
 {
 // The opt-in [.ris-projected-solid-angle-benchmark]: Shah et al.'s claim, lower error at equal time with many lights,
 // on a procedural room with thousands of emissive triangles, against the Veach and Guibas template. Both packages
-// trace with the compute BVH and replace their BSDF-only program by render_graph_query_count.slang (CMakeLists.txt),
+// trace with the compute BVH and replace their BSDF-only program by render_graph_query_count.luslh (CMakeLists.txt),
 // so their MIS outputs are the templates' own, and their third output counts the MIS program's queries. Error is
 // measured against a high-sample Veach and Guibas MIS image as MAPE (Shah et al., section 5) and RMSE of decoded linear
 // radiance, beside the tone-mapped mean squared error the CTest comparison uses. The diffuse and specular variants
@@ -8295,7 +8295,7 @@ const PackageLocation VEACH_GUIBAS_BENCHMARK{LUDUS_RG3_VEACH_GUIBAS_MIS_BENCHMAR
                                              "rg2_veach_guibas_mis_benchmark.lurgrt"};
 /// The benchmark packages' third output, which counts the MIS program's queries.
 constexpr usize BENCHMARK_QUERY_COUNT_OUTPUT = VEACH_GUIBAS_BSDF_SAMPLING;
-/// render_graph_query_count.slang's QUERY_COUNT_SCALE.
+/// render_graph_query_count.luslh's QUERY_COUNT_SCALE.
 constexpr float64 BENCHMARK_QUERY_COUNT_SCALE = .25;
 /// The Cornell camera's aspect ratio at nine times the CTest image area: the largest such extent whose RGBA8 readback,
 /// with rows padded to 256 bytes, fits one default 256 KiB transfer slice (rhi::StorageLimits::TransferBytes).
