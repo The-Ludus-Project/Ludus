@@ -11,6 +11,7 @@
 #include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/world/celestial_transform.hpp>
 #include <ludus/gameplay/world/light_flicker.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/runtime/resources/scene.h>
@@ -81,6 +82,25 @@ struct PlayerFluidSurface final
     bool ShouldUseProceduralWater = false;
 };
 
+/// Authored Earth light data survives cooking even when the light starts below the horizon.
+struct PlayerEarthLight final
+{
+    foundation::uint64 SourceId = 0;
+    gameplay::world::EarthCelestialBody Body = gameplay::world::EarthCelestialBody::Sun;
+    foundation::math::Vector3 AuthoredIlluminance{};
+    bool HasManualPhotometry = false;
+};
+
+struct PlayerEarthSettings final
+{
+    foundation::float64 StartingUtcDays = 0;
+    foundation::float64 LatitudeDegrees = 0;
+    foundation::float64 LongitudeDegrees = 0;
+    foundation::float64 DayLengthSeconds = content::scene_format::DEFAULT_PLAYABLE_DAY_SECONDS;
+    foundation::uint64 MoonSourceId = 0;
+    foundation::Array<PlayerEarthLight> Lights;
+};
+
 /// CPU-owned runtime content, independent of the editor, source files and asset cooker.
 /// Object records in Manifest are indexed in Scene.Objects order. Collider indices select that table.
 struct PlayableSnapshot final
@@ -88,6 +108,7 @@ struct PlayableSnapshot final
     foundation::parsing::JsonDocument Manifest;
     resources::SceneDefinition Scene;
     graphics::renderer::AtmosphereDescription Atmosphere;
+    PlayerEarthSettings Earth;
     foundation::Array<PlayerSpawn> Spawns;
     foundation::Array<PlayerBehaviorBinding> Behaviors;
     foundation::Array<PlayerSwitchBinding> Switches;

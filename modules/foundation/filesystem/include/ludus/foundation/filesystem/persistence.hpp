@@ -40,7 +40,7 @@ struct PublicationResult final
     bool DirectorySynced = false; ///< Native parent sync acknowledged after publication.
     Result Cleanup{};             ///< Temporary unlink or descriptor close failure, if any; never hides Outcome.
 };
-/// Explicit host-selected write capability on Windows, Linux and macOS.
+/// Explicit host-selected write capability on Windows, Linux, macOS, iOS and Android.
 /// Other targets return Unsupported.
 /// Operates outside virtual mounts. Refuses child symlinks, Windows reparse points
 /// and non-regular destinations.
@@ -67,7 +67,7 @@ public:
     [[nodiscard]] bool IsOpen() const noexcept;
     /// Writes a complete bounded buffer into an exclusive same-directory temporary.
     /// Checks the condition before and after preparation, then atomically renames.
-    /// Linux and macOS use a 0600 temporary and an advisory directory lock.
+    /// POSIX targets use a 0600 temporary and an advisory directory lock.
     /// Windows inherits the directory ACL and takes a nonblocking write share on
     /// the reserved .ludus-write-lock file. Leave that file in place.
     /// Pre-publication failure preserves the destination; owned temporary cleanup is reported.

@@ -17,6 +17,8 @@
 #include <unistd.h>
 #if defined(LUDUS_PLATFORM_LINUX)
 #    include <sys/syscall.h>
+#elif defined(LUDUS_PLATFORM_ANDROID)
+#    include <stdio.h>
 #else
 #    include <sys/stdio.h>
 #endif
@@ -34,6 +36,9 @@
 
 namespace ludus::foundation::filesystem
 {
+#if defined(LUDUS_FILESYSTEM_MOBILE_SAVE_CHECKPOINT)
+void ReachMobileSaveCheckpoint(const char* leaf) noexcept;
+#endif
 namespace
 {
 #if defined(LUDUS_FILESYSTEM_PERSISTENCE_FAULT_TESTING)
@@ -409,6 +414,9 @@ PublicationResult WriteDirectory::Publish(std::string_view relativePath,
     }
     if (result.Outcome.Succeeded())
     {
+#if defined(LUDUS_FILESYSTEM_MOBILE_SAVE_CHECKPOINT)
+        ReachMobileSaveCheckpoint(work.Leaf);
+#endif
         if (native::Replace(work.Parent, work.Name, work.Leaf) != 0)
         {
             result.Outcome = Failure(errno);

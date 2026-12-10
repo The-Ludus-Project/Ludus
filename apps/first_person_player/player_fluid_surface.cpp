@@ -224,6 +224,16 @@ bool PlayerFluidSurfaces::Advance(time::Timestamp now, bool isVisible) noexcept
            mTickDriver.Advance({tick, this}, now, {}, isVisible) == world::Status::Success;
 }
 
+void PlayerFluidSurfaces::SetPaused(bool isPaused) noexcept
+{
+    mTickDriver.SetMode(isPaused == true ? world::TickMode::Paused : world::TickMode::Playing);
+}
+
+bool PlayerFluidSurfaces::Step() noexcept
+{
+    return mSurfaces.IsEmpty() == true || mTickDriver.Step({tick, this}) == world::Status::Success;
+}
+
 uint64 PlayerFluidSurfaces::GetRevision() const noexcept
 {
     return mRevision;

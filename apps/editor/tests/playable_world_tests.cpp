@@ -4,6 +4,7 @@
 #include "internal/qt_numeric_stream.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_scene.h"
+#include "internal/world_celestial_light.h"
 #include "internal/world_document.h"
 #include "internal/world_switch_inspector.h"
 #include "playable_snapshot.h"
@@ -721,6 +722,27 @@ TEST_CASE("Switch rules cook addressed light bindings and preserve an accepted s
     REQUIRE(prepare() == true);
     REQUIRE(Decode(ReadBytes(output), snapshot) == true);
     CHECK(snapshot.Switches[0].LightSourceId == ComputeEntitySourceId(firstLight));
+    CHECK(snapshot.Switches[1].LightSourceId == ComputeEntitySourceId(replacement));
+
+    QString sun;
+    REQUIRE(CreateWorldObject(world, entropy, "Directional Light"_L1, sun, error) == true);
+    QJsonObject sunComponents = world.Entity(sun).value("components"_L1).toObject();
+    QJsonObject sunLight = sunComponents.value("light"_L1).toObject();
+    sunLight.insert(WORLD_CELESTIAL_ROLE, WORLD_CELESTIAL_DYNAMIC);
+    sunLight.insert(WORLD_CELESTIAL_DRIVER, WORLD_CELESTIAL_EARTH_SUN);
+    sunComponents.insert("light"_L1, sunLight);
+    REQUIRE(world.Edit(sun, sunComponents, QStringLiteral("Earth Sun"), error) == true);
+    QJsonObject withObserver = world.Draft();
+    withObserver.insert(
+        WORLD_EARTH_OBSERVER,
+        QJsonObject{{WORLD_DAY_NIGHT_CYCLE, true}, {WORLD_DAY_LENGTH, format::DEFAULT_PLAYABLE_DAY_SECONDS}});
+    REQUIRE(world.Load(QJsonDocument(withObserver).toJson(QJsonDocument::Compact), error) == true);
+    REQUIRE(prepare() == true);
+    REQUIRE(Decode(ReadBytes(output), snapshot) == true);
+    REQUIRE(snapshot.Earth.Lights.GetSize() == 1);
+    CHECK(snapshot.Earth.Lights[0].SourceId == ComputeEntitySourceId(sun));
+    CHECK(snapshot.Earth.DayLengthSeconds == format::DEFAULT_PLAYABLE_DAY_SECONDS);
+    REQUIRE(snapshot.Switches.GetSize() == 2);
     CHECK(snapshot.Switches[1].LightSourceId == ComputeEntitySourceId(replacement));
 }
 } // namespace ludus::editor::tests

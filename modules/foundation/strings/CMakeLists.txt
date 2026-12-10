@@ -6,6 +6,7 @@ target_sources(ludus_foundation_strings
         src/string.cpp
         src/shared_string.cpp
         src/utf8.cpp
+        src/grapheme.cpp
         src/utf16.cpp
         src/string_table.cpp
     PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
@@ -14,6 +15,7 @@ target_sources(ludus_foundation_strings
         include/ludus/foundation/strings/string.hpp
         include/ludus/foundation/strings/shared_string.hpp
         include/ludus/foundation/strings/utf8.hpp
+        include/ludus/foundation/strings/grapheme.hpp
         include/ludus/foundation/strings/utf16.hpp
         include/ludus/foundation/strings/string_table.hpp
 )
@@ -22,10 +24,21 @@ ludus_apply_project_defaults(ludus_foundation_strings)
 install(TARGETS ludus_foundation_strings EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
+install(FILES unicode17/LICENSE.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/licenses/Unicode")
+
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     find_package(Threads REQUIRED)
-    add_executable(ludus_foundation_strings_tests tests/strings_tests.cpp)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    add_custom_target(ludus_generate_grapheme_tables
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/generate_grapheme_tables.py"
+        VERBATIM)
+    add_test(NAME ludus_grapheme_tables_check
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/generate_grapheme_tables.py" --check)
+    set_tests_properties(ludus_grapheme_tables_check PROPERTIES LABELS "generated-source" TIMEOUT 10)
+    add_executable(ludus_foundation_strings_tests tests/strings_tests.cpp tests/grapheme_tests.cpp)
+    target_compile_definitions(ludus_foundation_strings_tests PRIVATE
+        LUDUS_GRAPHEME_TEST_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/unicode17/grapheme-tests.txt")
     target_include_directories(ludus_foundation_strings_tests PRIVATE src)
     target_link_libraries(ludus_foundation_strings_tests
         PRIVATE Ludus::FoundationThreading Ludus::FoundationStrings Catch2::Catch2WithMain Threads::Threads)

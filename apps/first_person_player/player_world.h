@@ -5,6 +5,7 @@
 #include "player_fluid_surface.h"
 #include "player_renderer.h"
 #include "player_sequence.h"
+#include "player_sky_clock.h"
 #include "player_switch.h"
 
 #include <ludus/foundation/containers/array.hpp>
@@ -33,12 +34,14 @@ public:
     /// The World's project-relative path as the editor prepared it; empty for a snapshot without one.
     [[nodiscard]] std::string_view GetSource() const noexcept;
     [[nodiscard]] bool HasAnimatedAtmosphere() const noexcept;
+    [[nodiscard]] bool SampleEarthSky(foundation::float64 utcDays) noexcept;
     void AdvanceWeather(foundation::float64 elapsed) noexcept;
     [[nodiscard]] bool BuildView(const graphics::rhi::FrameTarget& target,
                                  foundation::float64 elapsed,
                                  graphics::renderer::ViewDescription& outView) noexcept;
 
     PlayableSnapshot Snapshot;
+    PlayerSkyClock SkyClock;
     PlayerSpawn Spawn;
     gameplay::traversal::WalkingController Walk;
     gameplay::weather::WeatherSimulation Weather;
@@ -53,6 +56,7 @@ public:
 
 private:
     PlayerCloudWeather mCloudWeather;
+    graphics::renderer::AtmosphereDescription mAtmosphere;
     foundation::float64 mAuroraTimeSeconds = 0;
     bool mShouldAnimateAurora = false;
     bool mShouldAnimateClouds = false;

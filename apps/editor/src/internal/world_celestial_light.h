@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
 
+#include <ludus/content/scene_format/playable_world.h>
 #include <ludus/gameplay/world/celestial_transform.hpp>
 
 #include <QJsonArray>
@@ -36,8 +37,10 @@ inline constexpr QLatin1StringView WORLD_CELESTIAL_ORBIT{"Custom Orbit"};
 /// Earth Moon light of the World shares. Its members use the light property keys of
 /// WORLD_EARTH_OBSERVER_PROPERTIES; an omitted number means zero and an omitted time zone means UTC.
 inline constexpr QLatin1StringView WORLD_EARTH_OBSERVER{"earth_observer"};
+inline constexpr QLatin1StringView WORLD_DAY_NIGHT_CYCLE{content::scene_format::PLAYABLE_DAY_NIGHT_ENABLED};
+inline constexpr QLatin1StringView WORLD_DAY_LENGTH{content::scene_format::PLAYABLE_DAY_LENGTH};
 /// Number of WORLD_EARTH_OBSERVER_PROPERTIES.
-inline constexpr foundation::usize WORLD_EARTH_OBSERVER_PROPERTY_COUNT = 4;
+inline constexpr foundation::usize WORLD_EARTH_OBSERVER_PROPERTY_COUNT = 6;
 /// The light properties that every Earth light of a World shares through WORLD_EARTH_OBSERVER.
 inline constexpr foundation::StaticArray<QLatin1StringView, WORLD_EARTH_OBSERVER_PROPERTY_COUNT>
     WORLD_EARTH_OBSERVER_PROPERTIES{{
@@ -45,6 +48,8 @@ inline constexpr foundation::StaticArray<QLatin1StringView, WORLD_EARTH_OBSERVER
         WORLD_CELESTIAL_LATITUDE,
         WORLD_CELESTIAL_LONGITUDE,
         WORLD_CELESTIAL_TIME_ZONE,
+        WORLD_DAY_NIGHT_CYCLE,
+        WORLD_DAY_LENGTH,
     }};
 
 enum class WorldCelestialFieldGroup : foundation::uint8
@@ -91,7 +96,7 @@ void CopyWorldEarthObserver(const QJsonObject& source, QJsonObject& inoutLight);
 /// @param inoutWorld The World after the edit.
 void LiftWorldEarthObserver(const QJsonObject& previousWorld, qsizetype editedIndex, QJsonObject& inoutWorld);
 /// True when a root WORLD_EARTH_OBSERVER value has only WORLD_EARTH_OBSERVER_PROPERTIES members: numbers
-/// within the Earth date and coordinate ranges and a well-formed time zone identifier.
+/// within the Earth date and coordinate ranges, a well-formed time zone identifier, and valid cycle settings.
 [[nodiscard]] bool IsWorldEarthObserverValid(const QJsonValue& value);
 /// Sample the selected Earth preset. An inactive or invalid preset preserves outLighting.
 [[nodiscard]] bool TrySampleWorldEarthLight(const QJsonObject& light,
