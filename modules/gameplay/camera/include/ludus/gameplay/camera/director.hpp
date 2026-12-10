@@ -371,10 +371,14 @@ private:
     [[nodiscard]] CameraStatus
     tryAdvance(const CameraFrameInput& input, CameraSample& outSample, CameraDirectorTrace* traceOrNull) noexcept;
 
+    /// One admitted effect and its absolute presentation clock.
     struct ImpulseSlot final
     {
+        /// Copied event, with ID zero identifying a free slot.
         CameraImpulse Impulse{};
+        /// Accepted elapsed presentation seconds since admission.
         foundation::float64 AgeSeconds = 0;
+        /// Cosmetic phase sampled once from the event seed and identity.
         foundation::float64 PhaseRadians = 0;
     };
 
