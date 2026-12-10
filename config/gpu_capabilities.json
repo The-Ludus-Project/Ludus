@@ -30,6 +30,9 @@
     },
     "gpu-annotations": {
       "gate": "External capture inspection shows resource names and the backend's supported nested execution labels; qualification states the inspected resource kinds and capture route"
+    },
+    "detached-gpu-replay": {
+      "gate": "The native viewer reopens a verified bundle outside the producer tree and reproduces a checked output on the named capture route"
     }
   },
   "tests": [
