@@ -1,10 +1,10 @@
 # Ludus::ContentIdentity: versioned UUID authoring records and the one-time
 # migration manifest that maps version-1 World IDs to committed UUIDs
-# (docs/architecture/object-handles-uuid.md, stage 3). Tool-side and in-tree
-# only: ludus-cook and tests link it; runtime loaders read version-2 records
-# through their own game-owned codecs. Not installed until an SDK consumer needs it.
+# (docs/architecture/object-handles-uuid.md, stage 3). Also installed as a
+# static link dependency of the WorldRestore bridge.
 add_library(ludus_content_identity STATIC src/migration_manifest.cpp src/record_json.cpp src/world_records.cpp)
 add_library(Ludus::ContentIdentity ALIAS ludus_content_identity)
+set_target_properties(ludus_content_identity PROPERTIES EXPORT_NAME ContentIdentity)
 target_sources(ludus_content_identity PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES include/ludus/content/identity_records/migration_manifest.h
           include/ludus/content/identity_records/world_records.h)
@@ -12,6 +12,9 @@ target_link_libraries(ludus_content_identity
     PUBLIC Ludus::Content Ludus::FoundationContainers Ludus::FoundationIdentity
     PRIVATE Ludus::FoundationParsingJson)
 ludus_apply_project_defaults(ludus_content_identity)
+install(TARGETS ludus_content_identity EXPORT LudusTargets
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)

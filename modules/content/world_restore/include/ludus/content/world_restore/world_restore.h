@@ -88,7 +88,8 @@ struct RestoreSummary final
 ///
 /// If any step fails — malformed input, an unresolved required link, a duplicate
 /// identity, or a capacity/allocation failure — the entities created in pass 1 are
-/// released, no binding is published, and the active world is left unchanged.
+/// released and existing entities and bindings are preserved. Candidate creation
+/// and release can advance the caller's registry revisions and slot generations.
 /// Runtime owner, slot and generation values and object addresses are never read
 /// from or written to the record; only durable `SourceObjectId`/`InstanceId`
 /// values cross the boundary.
