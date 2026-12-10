@@ -341,6 +341,9 @@ public:
     /// MINIMUM_EDITOR_VERTICAL_FOV_DEGREES and MAXIMUM_EDITOR_VERTICAL_FOV_DEGREES. Other
     /// values, or an unchanged angle, preserve the camera. Persisted by Navigation.
     void SetVerticalFovDegrees(foundation::float32 degrees);
+    /// Show the accepted transient composition preview over the World viewport without editing the authored camera.
+    void SetCameraCompositionPreview(const gameplay::camera::CameraSample& sample);
+    void ClearCameraCompositionPreview();
     /// Camera the viewport shows: the first-person view, selected authored camera, or editor camera.
     [[nodiscard]] const gameplay::camera::CameraSample& GetVisibleCameraSample() const noexcept;
     void Orbit(foundation::float32 deltaX, foundation::float32 deltaY);
@@ -562,6 +565,8 @@ private:
     void navigationChanged();
     void invalidateView();
     EditorCameraController mCameraController;
+    gameplay::camera::CameraSample mCameraCompositionSample{};
+    bool mHasCameraCompositionPreview = false;
     EditorCameraController mFirstPersonCamera;
     gameplay::traversal::WalkingController mFirstPersonCollision;
     bool mIsExploringFirstPerson = false;

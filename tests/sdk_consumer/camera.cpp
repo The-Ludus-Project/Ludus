@@ -1,4 +1,5 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/precision.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
@@ -44,7 +45,12 @@ constexpr math::Vector3 TARGET_CHEST_OFFSET{0, 1.5F, 0};
 constexpr math::Vector3d TARGET_CHEST{4, 1.5, -3};
 
 /// Projection through the installed renderer interface: rigid inverse pose, renderer-owned lens factory.
-bool TryProjectTarget(const camera::CameraSample& sample, math::Vector2& outPixel) noexcept
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): drawable width then height.
+bool TryProjectPoint(const camera::CameraSample& sample,
+                     math::Vector3d pointWorld,
+                     uint32 width,
+                     uint32 height,
+                     math::Vector2& outPixel) noexcept
 {
     math::TransformTRS pose{ .Rotation = sample.Pose.Orientation };
     math::Affine3 viewToWorld;
@@ -55,7 +61,7 @@ bool TryProjectTarget(const camera::CameraSample& sample, math::Vector2& outPixe
     {
         return false;
     }
-    const float32 aspect = static_cast<float32>(DRAWABLE_WIDTH) / static_cast<float32>(DRAWABLE_HEIGHT);
+    const float32 aspect = static_cast<float32>(width) / static_cast<float32>(height);
     renderer::ProjectionDescription projection
     {
         .WorldToView = math::ToMatrix4(worldToView),
@@ -73,28 +79,27 @@ bool TryProjectTarget(const camera::CameraSample& sample, math::Vector2& outPixe
     renderer::ViewDescription view;
     if (renderer::ResolveViewMapping(
             {
-                .Width = static_cast<float32>(DRAWABLE_WIDTH),
-                .Height = static_cast<float32>(DRAWABLE_HEIGHT),
+                .Width = static_cast<float32>(width),
+                .Height = static_cast<float32>(height),
             },
-            { .Width = DRAWABLE_WIDTH, .Height = DRAWABLE_HEIGHT },
-            DRAWABLE_WIDTH,
-            DRAWABLE_HEIGHT,
+            { .Width = width, .Height = height },
+            width,
+            height,
             mapping) != ludus::graphics::rhi::RasterStatus::Ready ||
         renderer::BuildViewDescription(projection, mapping, view) != ludus::graphics::rhi::RasterStatus::Ready)
     {
         return false;
     }
-    const math::Vector4 clip = view.WorldToClip * math::Vector4{static_cast<float32>(TARGET_CHEST.X),
-                                                                static_cast<float32>(TARGET_CHEST.Y),
-                                                                static_cast<float32>(TARGET_CHEST.Z),
+    const math::Vector4 clip = view.WorldToClip * math::Vector4{static_cast<float32>(pointWorld.X),
+                                                                static_cast<float32>(pointWorld.Y),
+                                                                static_cast<float32>(pointWorld.Z),
                                                                 1};
     math::Vector3 ndc;
     if (clip.W <= 0 || math::TryPerspectiveDivide(clip, 1e-6F, ndc) != math::MathStatus::Success)
     {
         return false;
     }
-    outPixel = {(ndc.X + 1) * 0.5F * static_cast<float32>(DRAWABLE_WIDTH),
-                (1 - ndc.Y) * 0.5F * static_cast<float32>(DRAWABLE_HEIGHT)};
+    outPixel = {(ndc.X + 1) * 0.5F * static_cast<float32>(width), (1 - ndc.Y) * 0.5F * static_cast<float32>(height)};
     return true;
 }
 
@@ -176,7 +181,7 @@ struct Presentation final
             .DiscontinuityRevision = Sample.DiscontinuityRevision,
             .IsBlending = Trace.IsBlending,
         };
-        return TryProjectTarget(Sample, Record.TargetPixel);
+        return TryProjectPoint(Sample, TARGET_CHEST, DRAWABLE_WIDTH, DRAWABLE_HEIGHT, Record.TargetPixel);
     }
 };
 
@@ -266,10 +271,125 @@ bool ExerciseProjectionCut(uint32 rate) noexcept
            presentation.Record.CutReason == camera::CameraCutReason::IncompatibleLens &&
            presentation.Record.DiscontinuityRevision == overview + 2;
 }
+bool ExerciseComposition() noexcept
+{
+    constexpr ludus::foundation::usize TARGET_COUNT = 2;
+    constexpr uint32 TALL_WIDTH = 396;
+    constexpr float32 PIXEL_TOLERANCE = 0.01F;
+    constexpr float32 COMPOSITION_X = 0.38F;
+    constexpr float32 COMPOSITION_Y = 0.56F;
+    constexpr float32 SAFE_MARGIN = 0.1F;
+    constexpr float32 DOLLY_LIMIT = 12;
+    constexpr float32 NOMINAL_FOV = 0.8F;
+    constexpr float32 MAXIMUM_FOV = 1.15F;
+    constexpr float32 NEAR_PLANE = 0.1F;
+    constexpr float32 IMPULSE_ROLL = 0.15F;
+    const ludus::foundation::StaticArray<camera::CameraFramingTarget, TARGET_COUNT> targets{
+        {
+            { .CenterWorld = {-1.1, 0.15, -3.0}, .Radius = 0.5F },
+            { .CenterWorld = {1.3, -0.25, -5.0}, .Radius = 0.7F },
+        },
+    };
+    const camera::CameraRigDefinition definition
+    {
+        .Lens =
+        {
+            .Projection = camera::CameraProjection::PerspectiveInfinite,
+            .VerticalFov = NOMINAL_FOV,
+            .NearPlane = NEAR_PLANE,
+        },
+        .Framing =
+        {
+            .IsEnabled = true,
+            .Composition = {COMPOSITION_X, COMPOSITION_Y},
+            .SafeRectangle =
+            {
+                .Minimum = {SAFE_MARGIN, SAFE_MARGIN},
+                .Maximum = {1 - SAFE_MARGIN, 1 - SAFE_MARGIN},
+            },
+            .MaximumDolly = DOLLY_LIMIT,
+            .MaximumVerticalExtent = MAXIMUM_FOV,
+        },
+    };
+    camera::CameraDirector director;
+    if (director.SetBaseRig({ .Definition = definition }) != camera::CameraStatus::Success ||
+        director.AddImpulse({ .EventId = 1, .DurationSeconds = 1, .RotationLocal = {0, 0, IMPULSE_ROLL} }) !=
+            camera::CameraStatus::Success)
+    {
+        return false;
+    }
+
+    camera::CameraSample sample;
+    camera::CameraDirectorTrace trace;
+    camera::CameraFrameInput input{ .FramingTargets = {targets.GetData(), targets.GetSize()} };
+    for (const uint32 width : {DRAWABLE_WIDTH, TALL_WIDTH})
+    {
+        const float32 widthPixels = static_cast<float32>(width);
+        const float32 heightPixels = static_cast<float32>(DRAWABLE_HEIGHT);
+        input.ViewportAspect = widthPixels / heightPixels;
+        if (director.TryUpdate(input, sample, &trace) != camera::CameraStatus::Success ||
+            trace.Framing.Status != camera::CameraFramingStatus::Fits || trace.Framing.HasProjection == false)
+        {
+            return false;
+        }
+        for (const camera::CameraFramingTarget& target : targets)
+        {
+            const float64 radius = static_cast<float64>(target.Radius);
+            for (const float64 offsetZ : {-radius, radius})
+            {
+                for (const float64 offsetY : {-radius, radius})
+                {
+                    for (const float64 offsetX : {-radius, radius})
+                    {
+                        math::Vector2 pixel;
+                        if (TryProjectPoint(trace.Stable,
+                                            target.CenterWorld + math::Vector3d{offsetX, offsetY, offsetZ},
+                                            width,
+                                            DRAWABLE_HEIGHT,
+                                            pixel) == false ||
+                            pixel.X < widthPixels * SAFE_MARGIN - PIXEL_TOLERANCE ||
+                            pixel.Y < heightPixels * SAFE_MARGIN - PIXEL_TOLERANCE ||
+                            pixel.X > widthPixels * (1 - SAFE_MARGIN) + PIXEL_TOLERANCE ||
+                            pixel.Y > heightPixels * (1 - SAFE_MARGIN) + PIXEL_TOLERANCE)
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        const math::Vector3d centerWorld = (targets[0].CenterWorld + targets[1].CenterWorld) * 0.5;
+        math::Vector2 expectedPixel;
+        expectedPixel.X = widthPixels * COMPOSITION_X;
+        expectedPixel.Y = heightPixels * COMPOSITION_Y;
+        math::Vector2 pointPixel;
+        if (TryProjectPoint(trace.Stable, centerWorld, width, DRAWABLE_HEIGHT, pointPixel) == false ||
+            math::Distance(pointPixel, expectedPixel) > PIXEL_TOLERANCE)
+        {
+            return false;
+        }
+    }
+    constexpr float64 SAMPLE_AGE_SECONDS = 0.1;
+    input.DeltaSeconds = SAMPLE_AGE_SECONDS;
+    if (director.TryUpdate(input, sample, &trace) != camera::CameraStatus::Success ||
+        sample.Pose.Orientation == trace.Stable.Pose.Orientation ||
+        director.TrySetComfort({ .Roll = 0 }) != camera::CameraStatus::Success)
+    {
+        return false;
+    }
+    const camera::CameraSample stable = trace.Stable;
+    input.DeltaSeconds = 0;
+    return director.TryUpdate(input, sample, &trace) == camera::CameraStatus::Success && sample == stable &&
+           trace.Stable == stable;
+}
 } // namespace
 
 bool ExerciseInstalledCameraDirector() noexcept
 {
+    if (ExerciseComposition() == false)
+    {
+        return false;
+    }
     constexpr uint32 rates[] = {30, 60, 120, 240};
     for (const uint32 rate : rates)
     {
