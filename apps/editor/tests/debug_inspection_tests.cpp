@@ -106,8 +106,13 @@ TEST_CASE("DAP correlates replies and recovers after disconnect and malformed in
     QSignalSpy ended(&client, &DapClient::Ended);
     const QString python = QString::fromUtf8(LUDUS_TEST_PYTHON);
     const QString fixture = QString::fromUtf8(LUDUS_DAP_FIXTURE);
+    // Thanks to Qt's QProcess::start documentation for specifying when the startup
+    // signal may arrive. Windows can emit it before Start returns.
+    // https://doc.qt.io/qt-6/qprocess.html#start
     client.Start(python, {fixture, QStringLiteral("normal")});
-    REQUIRE(started.wait(5000));
+    REQUIRE((started.isEmpty() == false || started.wait(5000)));
+    REQUIRE(started.size() == 1);
+    started.clear();
     const int request = client.Request(QStringLiteral("initialize"));
     REQUIRE(request > 0);
     REQUIRE(reply.wait(5000));
@@ -124,7 +129,8 @@ TEST_CASE("DAP correlates replies and recovers after disconnect and malformed in
     CHECK(client.IsActive() == false);
 
     client.Start(python, {fixture, QStringLiteral("oversize")});
-    REQUIRE(started.wait(5000));
+    REQUIRE((started.isEmpty() == false || started.wait(5000)));
+    REQUIRE(started.size() == 1);
     REQUIRE(client.Request(QStringLiteral("initialize")) > request);
     REQUIRE(ended.wait(5000));
     CHECK(ended.last().at(0).toString().contains(QStringLiteral("size")));
