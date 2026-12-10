@@ -8,10 +8,10 @@ namespace ludus::first_person
 using namespace foundation;
 using gameplay::world::MAX_EARTH_CELESTIAL_DAYS;
 
-void PlayerSkyClock::Start(float64 utcDays, float64 dayLengthSeconds) noexcept
+void PlayerSkyClock::Start(StartSettings settings) noexcept
 {
-    mStartingUtcDays = utcDays;
-    mDayLengthSeconds = dayLengthSeconds;
+    mStartingUtcDays = settings.UtcDays;
+    mDayLengthSeconds = settings.DayLengthSeconds;
     ResetToWorld();
 }
 
@@ -27,26 +27,26 @@ float64 PlayerSkyClock::GetSpeed() const noexcept
     return mSpeed;
 }
 
-bool PlayerSkyClock::TryScrub(float64 simulationSeconds, float64 utcDays) noexcept
+bool PlayerSkyClock::TryScrub(ScrubRequest request) noexcept
 {
-    if (math::IsFinite(utcDays) == false || math::Abs(utcDays) > MAX_EARTH_CELESTIAL_DAYS)
+    if (math::IsFinite(request.UtcDays) == false || math::Abs(request.UtcDays) > MAX_EARTH_CELESTIAL_DAYS)
     {
         return false;
     }
-    mAnchorSimulationSeconds = simulationSeconds;
-    mAnchorUtcDays = utcDays;
+    mAnchorSimulationSeconds = request.SimulationSeconds;
+    mAnchorUtcDays = request.UtcDays;
     return true;
 }
 
-bool PlayerSkyClock::TrySetSpeed(float64 simulationSeconds, float64 speed) noexcept
+bool PlayerSkyClock::TrySetSpeed(SpeedChange change) noexcept
 {
-    if (math::IsFinite(speed) == false || speed < 0 || speed > MAX_SKY_SPEED)
+    if (math::IsFinite(change.Multiplier) == false || change.Multiplier < 0 || change.Multiplier > MAX_SKY_SPEED)
     {
         return false;
     }
-    mAnchorUtcDays = GetUtcDays(simulationSeconds);
-    mAnchorSimulationSeconds = simulationSeconds;
-    mSpeed = speed;
+    mAnchorUtcDays = GetUtcDays(change.SimulationSeconds);
+    mAnchorSimulationSeconds = change.SimulationSeconds;
+    mSpeed = change.Multiplier;
     return true;
 }
 

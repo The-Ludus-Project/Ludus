@@ -198,7 +198,11 @@ bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture) noexc
     EyeWorld = Spawn.Pose.Position;
 
     mAtmosphere = Snapshot.Atmosphere;
-    SkyClock.Start(Snapshot.Earth.StartingUtcDays, Snapshot.Earth.DayLengthSeconds);
+    SkyClock.Start(
+    {
+        .UtcDays = Snapshot.Earth.StartingUtcDays,
+        .DayLengthSeconds = Snapshot.Earth.DayLengthSeconds,
+    });
     if (SampleEarthSky(Snapshot.Earth.StartingUtcDays) == false)
     {
         return false;

@@ -37,7 +37,12 @@ void PlayerSkyControl::ReadCommand(float64 simulationSeconds, PlayerSkyClock& in
     }
     mCommandStamp = stamp;
     mCommandSerial = record[0];
-    const Command command = static_cast<Command>(record[1]);
+    const uint64 commandWord = record[1];
+    if (commandWord < static_cast<uint64>(Command::Pause) || commandWord > static_cast<uint64>(Command::Reset))
+    {
+        return;
+    }
+    const Command command = static_cast<Command>(commandWord);
     const uint64 argument = record[2];
     switch (command)
     {
@@ -51,13 +56,18 @@ void PlayerSkyControl::ReadCommand(float64 simulationSeconds, PlayerSkyClock& in
             mShouldStep = mIsPaused;
             break;
         case Command::Scrub:
-            static_cast<void>(
-                inoutClock.TryScrub(simulationSeconds,
-                                    static_cast<float64>(static_cast<int64>(argument)) / MILLISECONDS_PER_DAY));
+            static_cast<void>(inoutClock.TryScrub(
+            {
+                .SimulationSeconds = simulationSeconds,
+                .UtcDays = static_cast<float64>(static_cast<int64>(argument)) / MILLISECONDS_PER_DAY,
+            }));
             break;
         case Command::Speed:
-            static_cast<void>(
-                inoutClock.TrySetSpeed(simulationSeconds, static_cast<float64>(argument) / SPEED_PERCENT));
+            static_cast<void>(inoutClock.TrySetSpeed(
+            {
+                .SimulationSeconds = simulationSeconds,
+                .Multiplier = static_cast<float64>(argument) / SPEED_PERCENT,
+            }));
             break;
         case Command::Reset:
             inoutClock.ResetToWorld();

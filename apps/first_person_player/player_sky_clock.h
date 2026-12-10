@@ -11,11 +11,29 @@ inline constexpr foundation::float64 MAX_SKY_SPEED = 8;
 class PlayerSkyClock final
 {
 public:
-    void Start(foundation::float64 utcDays, foundation::float64 dayLengthSeconds) noexcept;
+    struct StartSettings final
+    {
+        foundation::float64 UtcDays = 0;
+        foundation::float64 DayLengthSeconds = 1;
+    };
+
+    struct ScrubRequest final
+    {
+        foundation::float64 SimulationSeconds = 0;
+        foundation::float64 UtcDays = 0;
+    };
+
+    struct SpeedChange final
+    {
+        foundation::float64 SimulationSeconds = 0;
+        foundation::float64 Multiplier = 1;
+    };
+
+    void Start(StartSettings settings) noexcept;
     [[nodiscard]] foundation::float64 GetUtcDays(foundation::float64 simulationSeconds) const noexcept;
     [[nodiscard]] foundation::float64 GetSpeed() const noexcept;
-    [[nodiscard]] bool TryScrub(foundation::float64 simulationSeconds, foundation::float64 utcDays) noexcept;
-    [[nodiscard]] bool TrySetSpeed(foundation::float64 simulationSeconds, foundation::float64 speed) noexcept;
+    [[nodiscard]] bool TryScrub(ScrubRequest request) noexcept;
+    [[nodiscard]] bool TrySetSpeed(SpeedChange change) noexcept;
     /// Restore authored speed and the instant an uninterrupted cycle would show at the same gameplay time.
     void ResetToWorld() noexcept;
 

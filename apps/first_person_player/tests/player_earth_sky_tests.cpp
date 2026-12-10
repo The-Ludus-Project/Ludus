@@ -36,16 +36,17 @@ TEST_CASE("The Play sky clock crosses UTC midnight and resets at the same gamepl
     constexpr float64 CROSSING_SIMULATION_SECONDS = 20 * DAY_LENGTH / SECONDS_PER_DAY;
     constexpr float64 STEP_SECONDS = 1.0 / content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
     PlayerSkyClock control;
-    control.Start(PREVIOUS_INSTANT, DAY_LENGTH);
+    control.Start({ .UtcDays = PREVIOUS_INSTANT, .DayLengthSeconds = DAY_LENGTH });
     CHECK(control.GetUtcDays(CROSSING_SIMULATION_SECONDS) == Catch::Approx(NEXT_INSTANT).margin(1e-10).epsilon(0));
     CHECK(control.GetUtcDays(DAY_LENGTH) == PREVIOUS_INSTANT + 1);
 
     PlayerSkyClock clock = control;
-    REQUIRE(clock.TryScrub(CROSSING_SIMULATION_SECONDS, UTC_MIDNIGHT_DAYS + 0.5) == true);
+    REQUIRE(clock.TryScrub({ .SimulationSeconds = CROSSING_SIMULATION_SECONDS, .UtcDays = UTC_MIDNIGHT_DAYS + 0.5 }) ==
+            true);
     CHECK(clock.GetUtcDays(CROSSING_SIMULATION_SECONDS) == UTC_MIDNIGHT_DAYS + 0.5);
-    REQUIRE(clock.TryScrub(CROSSING_SIMULATION_SECONDS, NEXT_INSTANT) == true);
+    REQUIRE(clock.TryScrub({ .SimulationSeconds = CROSSING_SIMULATION_SECONDS, .UtcDays = NEXT_INSTANT }) == true);
     CHECK(clock.GetUtcDays(CROSSING_SIMULATION_SECONDS) == NEXT_INSTANT);
-    REQUIRE(clock.TrySetSpeed(CROSSING_SIMULATION_SECONDS, 2) == true);
+    REQUIRE(clock.TrySetSpeed({ .SimulationSeconds = CROSSING_SIMULATION_SECONDS, .Multiplier = 2 }) == true);
     CHECK(clock.GetUtcDays(CROSSING_SIMULATION_SECONDS) == NEXT_INSTANT);
     const float64 stepped = CROSSING_SIMULATION_SECONDS + STEP_SECONDS;
     CHECK(clock.GetUtcDays(stepped) ==

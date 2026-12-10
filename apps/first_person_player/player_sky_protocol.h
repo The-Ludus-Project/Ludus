@@ -20,7 +20,7 @@ inline constexpr usize PRESENTED_WORDS = 9;
 inline constexpr foundation::int64 MICROMETRES_PER_METRE = 1'000'000;
 
 /// Single-writer command. Argument is J2000 milliseconds for Scrub or a percent of authored speed.
-enum class Command : uint64
+enum class Command : uint8
 {
     Pause = 1,
     Resume,
