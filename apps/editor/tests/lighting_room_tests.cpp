@@ -2,6 +2,7 @@
 #include "internal/builtin_world.h"
 #include "internal/offscreen_frame_reader.h"
 #include "internal/play_viewport_source.h"
+#include "internal/playable_world.h"
 #include "internal/preview_lighting.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_preview.h"
@@ -13,6 +14,7 @@
 #include "internal/world_surface_bake.h"
 #include "internal/world_workspace.h"
 #include "observations.h"
+#include "playable_snapshot.h"
 #include "probe_qualification.h"
 #include "renderer_composite.h"
 #include <ludus/foundation/containers/sort.hpp>
@@ -21,6 +23,7 @@
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/native_interop.h>
+#include <ludus/platform/entropy.h>
 #include <ludus/platform/hosted_window.h>
 
 #include <QCheckBox>
@@ -341,6 +344,168 @@ math::Vector3 MeasureWorldPatch(RenderPreview& inoutPreview, PreviewViewport& in
     const QColor center = image.pixelColor(pixel);
     return rr::InvertPbrNeutral(
         {math::DecodeSrgb(center.redF()), math::DecodeSrgb(center.greenF()), math::DecodeSrgb(center.blueF())});
+}
+
+TEST_CASE("Lighting Room cooks an exact saved bake and reloads it from a relocated playable World",
+          "[lighting-room][playable-world]")
+{
+    Fixture fixture;
+    const QString relativeWorld = QStringLiteral("lighting.world.json");
+    const QString worldPath = fixture.Directory.filePath(relativeWorld);
+    const QString preparedPath = fixture.Directory.filePath(QStringLiteral("lighting.luplay"));
+    QTemporaryDir relocated;
+    REQUIRE(relocated.isValid() == true);
+    const QString relocatedPath = relocated.filePath(QStringLiteral("lighting.luplay"));
+    const QString optIn = QStringLiteral("shipBakedLighting");
+    fixture.Original.insert(optIn, true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(fixture.Schema, fixture.Error) == true);
+    REQUIRE(world.Load(QJsonDocument(fixture.Original).toJson(), fixture.Error) == true);
+    QString spawn;
+    REQUIRE(CreateWorldObject(world,
+                              ludus::platform::GetSystemEntropySource(),
+                              QStringLiteral("First Person Player"),
+                              spawn,
+                              fixture.Error) == true);
+
+    const auto saveWorld = [&](const QByteArray& bytes) {
+        QFile file(worldPath);
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(bytes) == bytes.size());
+    };
+    const auto prepareWorld = [&]() {
+        QStringList warnings;
+        const bool isPrepared = PrepareSavedPlayableWorld(fixture.Directory.path(),
+                                                          relativeWorld,
+                                                          QStringLiteral("raster"),
+                                                          preparedPath,
+                                                          fixture.Error,
+                                                          &warnings);
+        INFO(fixture.Error.toStdString());
+        REQUIRE(isPrepared == true);
+        return warnings;
+    };
+    const auto decode = [](const QByteArray& bytes, ludus::first_person::PlayableSnapshot& outSnapshot) {
+        return ludus::first_person::DecodePlayableSnapshot(
+            {reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())},
+            outSnapshot);
+    };
+    const auto readPrepared = [](const QString& path) {
+        QFile file(path);
+        REQUIRE(file.open(QIODevice::ReadOnly) == true);
+        return file.readAll();
+    };
+
+    const QByteArray saved = world.Encode();
+    saveWorld(saved);
+    ludus::first_person::PlayableSnapshot snapshot;
+    CHECK(prepareWorld().join(QLatin1Char(' ')).contains(QStringLiteral("Using realtime lighting")) == true);
+    REQUIRE(decode(readPrepared(preparedPath), snapshot) == true);
+    CHECK(snapshot.Lighting.Charts.IsEmpty() == true);
+
+    RenderScene scene;
+    const bool isLoaded = RenderScene::Load(fixture.Directory.path(), world, scene, fixture.Error);
+    INFO(fixture.Error.toStdString());
+    REQUIRE(isLoaded == true);
+    WorldSurfaceBakeState baker;
+    baker.SetWorldPath(worldPath);
+    baker.SetScene(scene);
+    REQUIRE(QTest::qWaitFor(
+                [&]() {
+                    baker.Poll(scene);
+                    return baker.GetReady().isNull() == false || baker.GetFailure().isEmpty() == false;
+                },
+                PREPARATION_MS) == true);
+    INFO(baker.GetFailure().toStdString());
+    const QSharedPointer<const WorldSurfaceBake> ready = baker.GetReady();
+    REQUIRE(ready.isNull() == false);
+    REQUIRE(baker.Save() == true);
+    CHECK(prepareWorld().join(QLatin1Char(' ')).contains(QStringLiteral("Using realtime lighting")) == false);
+    REQUIRE(QFile::copy(preparedPath, relocatedPath) == true);
+    const QByteArray cooked = readPrepared(relocatedPath);
+    QElapsedTimer decodeTimer;
+    decodeTimer.start();
+    REQUIRE(decode(cooked, snapshot) == true);
+    const qint64 decodeNanoseconds = decodeTimer.nsecsElapsed();
+    REQUIRE(snapshot.Lighting.Charts.GetSize() == snapshot.Scene.Objects.GetSize());
+    REQUIRE(snapshot.Lighting.SelectedLightIds.GetSize() == 1);
+    CHECK(snapshot.Lighting.SelectedLightIds[0] == scene.AlwaysOnLightIds[0]);
+    REQUIRE(snapshot.Lighting.ProbeReceiverIds.GetSize() == 1);
+    CHECK(snapshot.Lighting.ProbeReceiverIds[0] == scene.GiProbeReceiverIds[0]);
+    const rr::SceneGiProbeVolume& volume = snapshot.Lighting.ProbeVolume;
+    CHECK(preview_lighting::AreProbeGridsEqual(volume.Grid, scene.ProbeGrid) == true);
+    CHECK(volume.IrradianceScale == ready->ProbeAtlas.IrradianceScale);
+    CHECK(QByteArrayView(reinterpret_cast<const char*>(volume.Atlas.Bytes),
+                         static_cast<qsizetype>(volume.Atlas.Size)) == QByteArrayView(ready->ProbeAtlas.Pixels));
+
+    for (usize index = 0; index < snapshot.Lighting.Charts.GetSize(); ++index)
+    {
+        const rr::SceneSurfaceChart& chart = snapshot.Lighting.Charts[index];
+        const ludus::resources::SceneObject& object = snapshot.Scene.Objects[index];
+        if (object.SourceId == snapshot.Lighting.ProbeReceiverIds[0])
+        {
+            CHECK(chart.SourceId == 0);
+            continue;
+        }
+        const WorldSurfaceChart& editorChart = ready->Charts[static_cast<qsizetype>(index)];
+        CHECK(chart.SourceId == object.SourceId);
+        CHECK(chart.MeshToWorld.Translation == object.Transform.Translation);
+        CHECK(chart.Scale == editorChart.Scale);
+        CHECK(QByteArrayView(reinterpret_cast<const char*>(chart.Irradiance.Bytes),
+                             static_cast<qsizetype>(chart.Irradiance.Size)) == QByteArrayView(editorChart.Pixels));
+    }
+
+    // A new cook after reopening sees the same saved revision and produces exactly the same package.
+    static_cast<void>(prepareWorld());
+    CHECK(readPrepared(preparedPath) == cooked);
+
+    const qsizetype manifestEnd = cooked.indexOf('\n');
+    REQUIRE(manifestEnd > 0);
+    QJsonObject manifest = QJsonDocument::fromJson(cooked.first(manifestEnd)).object();
+    const qsizetype sceneBytes = static_cast<qsizetype>(manifest.value(QStringLiteral("sceneBytes")).toInteger());
+    REQUIRE(sceneBytes > 0);
+    const qsizetype lightingStart = manifestEnd + 1 + sceneBytes;
+    REQUIRE(lightingStart < cooked.size());
+    qInfo("Lighting Room prepared bytes=%lld lighting section bytes=%lld decode nanoseconds=%lld",
+          static_cast<qint64>(cooked.size()),
+          static_cast<qint64>(cooked.size() - lightingStart),
+          decodeNanoseconds);
+
+    for (const qsizetype end : {lightingStart, cooked.size() - 1})
+    {
+        REQUIRE(decode(cooked.first(end), snapshot) == true);
+        CHECK(snapshot.Lighting.Charts.IsEmpty() == true);
+        CHECK(snapshot.Lighting.SelectedLightIds.IsEmpty() == true);
+        CHECK(snapshot.Lighting.ProbeReceiverIds.IsEmpty() == true);
+    }
+    const QString worldDigest = manifest.value(QStringLiteral("worldSha256")).toString();
+    REQUIRE(worldDigest.isEmpty() == false);
+    manifest.insert(QStringLiteral("worldSha256"), QString(worldDigest.size(), QLatin1Char('0')));
+    const QByteArray mismatched = QJsonDocument(manifest).toJson(QJsonDocument::Compact) + cooked.sliced(manifestEnd);
+    REQUIRE(decode(mismatched, snapshot) == true);
+    CHECK(snapshot.Lighting.Charts.IsEmpty() == true);
+
+    // A lighting edit invalidates the authoring cache even though the player can still load the scene.
+    QJsonObject changed = QJsonDocument::fromJson(saved).object();
+    QJsonArray entities = changed.value(QStringLiteral("entities")).toArray();
+    for (qsizetype index = 0; index < entities.size(); ++index)
+    {
+        QJsonObject entity = entities[index].toObject();
+        if (entity.value(QStringLiteral("id")).toString() == QStringLiteral("always-on"))
+        {
+            QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+            QJsonObject light = components.value(QStringLiteral("light")).toObject();
+            light.insert(QStringLiteral("intensity"), 1);
+            components.insert(QStringLiteral("light"), light);
+            entity.insert(QStringLiteral("components"), components);
+            entities[index] = entity;
+        }
+    }
+    changed.insert(QStringLiteral("entities"), entities);
+    saveWorld(QJsonDocument(changed).toJson());
+    CHECK(prepareWorld().join(QLatin1Char(' ')).contains(QStringLiteral("Using realtime lighting")) == true);
+    REQUIRE(decode(readPrepared(preparedPath), snapshot) == true);
+    CHECK(snapshot.Lighting.Charts.IsEmpty() == true);
 }
 
 TEST_CASE("Lighting Room World retains the baked diffuse and live specular components in native Lit",
