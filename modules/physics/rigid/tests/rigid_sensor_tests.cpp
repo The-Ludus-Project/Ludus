@@ -14,8 +14,11 @@ constexpr uint64 SENSOR_BINDING = 39;
 constexpr uint64 PLAYER_BINDING = 71;
 constexpr usize RECORD_CAPACITY = 4;
 
-[[nodiscard]] BodyHandle
-CreateSphere(WorldFixture& inoutFixture, MotionType motion, float64 x, uint64 binding, bool isSensor = false)
+[[nodiscard]] BodyHandle CreateSphere(WorldFixture& inoutFixture,
+                                      MotionType motion,
+                                      Vector3d positionWorld,
+                                      uint64 binding,
+                                      bool isSensor = false)
 {
     const BodyColliderDescription collider
     {
@@ -25,7 +28,7 @@ CreateSphere(WorldFixture& inoutFixture, MotionType motion, float64 x, uint64 bi
     };
     BodyHandle body;
     REQUIRE(inoutFixture.World.TryCreateBody(
-                { .Motion = motion, .Pose = { .PositionWorld = {x, 0, 0} }, .Colliders = {&collider, 1} },
+                { .Motion = motion, .Pose = { .PositionWorld = positionWorld }, .Colliders = {&collider, 1} },
                 body) == Status::Success);
     return body;
 }
@@ -75,8 +78,8 @@ TEST_CASE("Sensor occupancy reports tick-end events and survives rollback", "[ri
 {
     WorldFixture fixture({ .GravityWorld = {}, .MaxSensorPairs = 2, .ShouldEmitSensorStay = true });
     RigidWorld& world = fixture.World;
-    const BodyHandle trigger = CreateSphere(fixture, MotionType::Static, 0, SENSOR_BINDING, true);
-    const BodyHandle player = CreateSphere(fixture, MotionType::Kinematic, 3, PLAYER_BINDING);
+    const BodyHandle trigger = CreateSphere(fixture, MotionType::Static, {0, 0, 0}, SENSOR_BINDING, true);
+    const BodyHandle player = CreateSphere(fixture, MotionType::Kinematic, {3, 0, 0}, PLAYER_BINDING);
     const collision::ColliderHandle sensor = GetCollider(world, trigger);
     const collision::ColliderHandle other = GetCollider(world, player);
 
@@ -134,9 +137,9 @@ TEST_CASE("Sensor pair capacity faults an incomplete tick without publishing a p
 {
     WorldFixture fixture({ .GravityWorld = {}, .MaxSensorPairs = 1 });
     RigidWorld& world = fixture.World;
-    const BodyHandle trigger = CreateSphere(fixture, MotionType::Static, 0, SENSOR_BINDING, true);
-    const BodyHandle player = CreateSphere(fixture, MotionType::Static, 0.25, PLAYER_BINDING);
-    const BodyHandle second = CreateSphere(fixture, MotionType::Kinematic, 3, 99);
+    const BodyHandle trigger = CreateSphere(fixture, MotionType::Static, {0, 0, 0}, SENSOR_BINDING, true);
+    const BodyHandle player = CreateSphere(fixture, MotionType::Static, {0.25, 0, 0}, PLAYER_BINDING);
+    const BodyHandle second = CreateSphere(fixture, MotionType::Kinematic, {3, 0, 0}, 99);
     const collision::ColliderHandle sensor = GetCollider(world, trigger);
     const collision::ColliderHandle other = GetCollider(world, player);
     fixture.StepTicks(1);
