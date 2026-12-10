@@ -16,7 +16,7 @@
 
 #include <string_view>
 
-#if defined(__linux__)
+#if LUDUS_TARGET_OS == LUDUS_OS_LINUX
 #    include <sys/prctl.h>
 #    include <sys/types.h>
 #endif
@@ -251,7 +251,7 @@ void HostSession::handleStatus(const Message& command, uint64 requestId) noexcep
 
 void HostSession::authorizeDebugger(const Message& command, uint64 requestId) noexcept
 {
-#if defined(__linux__)
+#if LUDUS_TARGET_OS == LUDUS_OS_LINUX
     uint64 wirePid = 0;
     pid_t debuggerPid = 0;
     if (command.GetUint("debugger_pid", wirePid) == false ||
