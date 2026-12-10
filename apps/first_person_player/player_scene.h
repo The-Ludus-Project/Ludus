@@ -21,6 +21,19 @@ struct PlayerScene final
         gameplay::world::LightFlicker Settings;
     };
     foundation::Array<LightFlickerBinding> LightFlickers;
+    /// Records are in the same order as the prepared Earth bindings.
+    struct EarthLightState final
+    {
+        foundation::usize LightIndex = 0;
+        bool IsEnabled = true;
+    };
+    foundation::Array<EarthLightState> EarthLights;
+    /// Returns null for a light whose intensity is controlled by ordinary gameplay.
+    [[nodiscard]] EarthLightState* FindEarthLightOrNull(foundation::usize lightIndex) noexcept;
+    /// Publish direct light and Atmosphere inputs sampled from one UTC instant.
+    [[nodiscard]] bool SampleEarthSky(const PlayerEarthSettings& earth,
+                                      foundation::float64 utcDays,
+                                      graphics::renderer::AtmosphereDescription& inoutAtmosphere) noexcept;
     /// Sample the World clock at presentation. Returns true if a raster intensity changed.
     [[nodiscard]] bool SampleLightFlicker(foundation::float64 simulationSeconds) noexcept;
     // Geometry and texture bytes borrow the immutable decoded snapshot.

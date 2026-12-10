@@ -115,6 +115,13 @@ bool IsStaticLight(const PlayableSnapshot& snapshot, uint64 sourceId) noexcept
             return false;
         }
     }
+    for (const PlayerEarthLight& light : snapshot.Earth.Lights)
+    {
+        if (light.SourceId == sourceId)
+        {
+            return false;
+        }
+    }
     for (const resources::SceneLight& light : snapshot.Scene.Lights)
     {
         if (light.SourceId == sourceId)

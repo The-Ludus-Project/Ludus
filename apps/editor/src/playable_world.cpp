@@ -257,6 +257,37 @@ bool ExtractEntities(const WorldDocument& world,
     }
     return hasSpawn;
 }
+/// Store the unsampled terms beside the shared observer. A light can start below the horizon with zero
+/// baked intensity and still illuminate the World after sunrise.
+bool EncodeDayNight(const RenderScene& scene, QJsonObject& inoutObserver, QString& outError)
+{
+    QJsonArray lights;
+    for (const PreviewEarthLight& binding : scene.EarthLights)
+    {
+        if (binding.Properties.value("enabled"_L1).toBool() == false)
+        {
+            continue;
+        }
+        const graphics::renderer::DirectLight& light = binding.Authored;
+        const foundation::math::Vector3 illuminance = light.Color * light.Intensity;
+        lights.append(QJsonObject{
+            {"sourceId"_L1, QString::number(light.SourceId)},
+            {"isSun"_L1, binding.Properties.value(WORLD_CELESTIAL_DRIVER).toString() == WORLD_CELESTIAL_EARTH_SUN},
+            {"manualPhotometry"_L1, binding.Properties.value(WORLD_CELESTIAL_MANUAL_PHOTOMETRY).toBool()},
+            {"illuminance"_L1,
+             QJsonArray{static_cast<float64>(illuminance.X),
+                        static_cast<float64>(illuminance.Y),
+                        static_cast<float64>(illuminance.Z)}}});
+    }
+    if (lights.isEmpty() == true)
+    {
+        outError = QStringLiteral("Enable an Earth Sun or Earth Moon directional light, or turn off Day–night cycle.");
+        return false;
+    }
+    inoutObserver.insert("cycleLights"_L1, lights);
+    inoutObserver.insert("moonSourceId"_L1, QString::number(scene.AtmosphereMoonSourceId));
+    return true;
+}
 } // namespace
 
 QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
@@ -547,6 +578,15 @@ bool PreparePlayableWorld(const QString& root,
                                            "the current centroid bake, and save the World again before preparation."));
         }
     }
+    QJsonObject observer = GetWorldEarthObserver(world.Draft());
+    if (observer.value(WORLD_DAY_NIGHT_CYCLE).toBool() == true)
+    {
+        if (EncodeDayNight(authored, observer, outError) == false)
+        {
+            return false;
+        }
+        manifestVersion = format::PLAYABLE_WORLD_DAY_NIGHT_VERSION;
+    }
     QJsonObject manifest{
         {"version"_L1, static_cast<int32>(manifestVersion)},
         {"world"_L1, id},
@@ -557,7 +597,7 @@ bool PreparePlayableWorld(const QString& root,
         {"renderer"_L1, renderer},
         {"entities"_L1, entities},
         {"objects"_L1, objects},
-        {"earthObserver"_L1, GetWorldEarthObserver(world.Draft())},
+        {"earthObserver"_L1, observer},
         {"atmosphere"_L1, EncodeAtmosphere(authored.GetAtmosphereForView())},
         {"climate"_L1, climate},
         {"artifacts"_L1, dependencies},

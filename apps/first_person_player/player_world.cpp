@@ -204,6 +204,16 @@ bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture) noexc
                        LOOK_SETTINGS.Pitch.Maximum)};
     EyeWorld = Spawn.Pose.Position;
 
+    mAtmosphere = Snapshot.Atmosphere;
+    SkyClock.Start(
+    {
+        .UtcDays = Snapshot.Earth.StartingUtcDays,
+        .DayLengthSeconds = Snapshot.Earth.DayLengthSeconds,
+    });
+    if (SampleEarthSky(Snapshot.Earth.StartingUtcDays) == false)
+    {
+        return false;
+    }
     mShouldAnimateAurora = Snapshot.Atmosphere.IsEnabled == true && Snapshot.Atmosphere.Aurora.IsEnabled == true &&
                            Snapshot.Atmosphere.Aurora.EmissionPerMetre > 0 && shouldVerifyFixture == false;
     mAuroraTimeSeconds = static_cast<float64>(Snapshot.Atmosphere.Aurora.TimeSeconds);
@@ -214,6 +224,11 @@ bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture) noexc
 bool PlayerWorld::HasAnimatedAtmosphere() const noexcept
 {
     return mShouldAnimateClouds == true || mShouldAnimateAurora == true;
+}
+
+bool PlayerWorld::SampleEarthSky(float64 utcDays) noexcept
+{
+    return Scene.SampleEarthSky(Snapshot.Earth, utcDays, mAtmosphere);
 }
 
 void PlayerWorld::AdvanceWeather(float64 elapsed) noexcept
@@ -252,7 +267,7 @@ bool PlayerWorld::BuildView(const rhi::FrameTarget& target, float64 elapsed, rr:
     }
     view.Depth = rr::DepthConvention::ReverseZ;
     view.WorldToClip = viewToClip * worldToView;
-    view.Atmosphere = Snapshot.Atmosphere;
+    view.Atmosphere = mAtmosphere;
     view.ShouldRenderRasterWater = Scene.HasProceduralWater;
     mCloudWeather.Apply(view.Atmosphere);
     if (mShouldAnimateAurora == true)

@@ -2,6 +2,7 @@
 #include "player_device.h"
 #include "player_prompt.h"
 #include "player_route.h"
+#include "player_sky_control.h"
 #include "player_world.h"
 #include "route_hitch.h"
 
@@ -40,6 +41,8 @@ LUDUS_DEFINE_LOG_CATEGORY(LOG_PLAYER, "FirstPersonPlayer");
 volatile sig_atomic_t gShouldStop = 0;
 /// A standalone capture launch (--capture-next-frame); unrequested otherwise.
 PlayerCapture gCapture;
+constexpr std::string_view SKY_CONTROL_OPTION = "--sky-control";
+std::string_view gSkyControlDirectory;
 
 // The supervisor requests a normal main-thread shutdown. The handler only latches it.
 void RequestStop(int) noexcept
@@ -296,13 +299,21 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         return false;
     }
     uint64 inputStep = 0;
+    float64 simulationSeconds = 0;
+    float64 stagedUtcDays = inoutActive->SkyClock.GetUtcDays(simulationSeconds);
+    PlayerSkyControl skyControl;
+    const bool hasSkyControls =
+        gSkyControlDirectory.empty() == false && inoutActive->Snapshot.Earth.Lights.IsEmpty() == false;
+    if (hasSkyControls == true && skyControl.Open(gSkyControlDirectory) == false)
+    {
+        LUDUS_LOG_WARN(LOG_PLAYER, "Sky controls could not connect. Restart Play to reopen the controls.");
+    }
     const InputAttachment inputAttachment{inoutWindow};
     uint32 width = 0;
     uint32 height = 0;
     uint32 frames = 0;
     bool hasPresented = false;
     uint64 previous = time::NowTicks();
-    uint64 worldStarted = previous;
     uint32 firstWorldFrame = 0;
     const WorldDoorway* promptedDoorwayOrNull = nullptr;
     const bool shouldVerifyRoute = shouldVerifyFixture == true && routeOrNull != nullptr;
@@ -312,15 +323,30 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         // The window was pumped above; the editor's capture requests are answered before this pass renders.
         const HostedCaptureFrame hostedCaptureFrame{inoutHostedCapture, device};
         const uint64 now = time::NowTicks();
-        constexpr float64 FIXTURE_TICK_SECONDS = 1.0 / content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
-        const float64 elapsed = shouldVerifyFixture == true ? FIXTURE_TICK_SECONDS
-                                                            : static_cast<float64>(now - previous) /
-                                                                  static_cast<float64>(time::NANOSECONDS_PER_SECOND);
+        constexpr float64 TICK_SECONDS = 1.0 / content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
+        const float64 frameSeconds = static_cast<float64>(now - previous) / time::NANOSECONDS_PER_SECOND;
         previous = now;
         PlayerWorld& world = *inoutActive;
-        world.AdvanceWeather(elapsed);
+        const bool wasPaused = skyControl.IsPaused();
+        skyControl.ReadCommand(simulationSeconds, world.SkyClock);
+        const bool isPaused = skyControl.IsPaused();
+        if (isPaused != wasPaused)
+        {
+            world.Fluids.SetPaused(isPaused);
+        }
+        const bool isVisible = native.Width != 0 && native.Height != 0;
+        const bool shouldStep = isVisible == true && skyControl.TakeStep() == true;
+        const bool shouldSimulate = isVisible == true && (isPaused == false || shouldStep == true);
+        const float64 elapsed = shouldStep == true || shouldVerifyFixture == true                      ? TICK_SECONDS
+                                : shouldSimulate == true && wasPaused == false && hasPresented == true ? frameSeconds
+                                                                                                       : 0;
+        if (shouldSimulate == true)
+        {
+            world.AdvanceWeather(elapsed);
+        }
         const uint64 previousFluidRevision = world.Fluids.GetRevision();
-        if (world.Fluids.Advance({now}, native.Width != 0 && native.Height != 0) == false)
+        const bool hasUpdatedFluid = shouldStep == true ? world.Fluids.Step() : world.Fluids.Advance({now}, isVisible);
+        if (hasUpdatedFluid == false)
         {
             LUDUS_LOG_ERROR(LOG_PLAYER,
                             "Fluid simulation could not finish its fixed tick. Reduce the pool depth "
@@ -365,6 +391,11 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             controls.ShouldRelease = false;
         }
         input::RelativePointerMotion motion = inoutWindow.TakeRelativePointerMotion();
+        if (isPaused == true || wasPaused == true)
+        {
+            ResetControls(&controls, input::ResetReason::FocusEntered, { .Focused = true });
+            motion = {};
+        }
         constexpr uint32 FIXTURE_WALK_FRAMES = 60;
         constexpr uint32 FIXTURE_JUMP_FRAME = 2;
         constexpr uint32 FIXTURE_LOOK_FRAME = FIXTURE_WALK_FRAMES * 2;
@@ -428,120 +459,137 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
         }
         const math::Vector3d priorEyeWorld = world.EyeWorld;
-        if (camera::TryAdvanceControlView(world.Aim,
-                                          {{motion.Horizontal, motion.Vertical}, {}},
-                                          LOOK_SETTINGS,
-                                          elapsed,
-                                          world.Aim) != camera::CameraStatus::Success)
+        bool hasSequenceChange = false;
+        bool hasBehaviorChange = false;
+        if (shouldSimulate == true)
         {
-            return false;
-        }
-        math::Vector3 forwardWorld;
-        if (camera::TryComputeMovementForward(world.Aim, forwardWorld) != camera::CameraStatus::Success)
-        {
-            return false;
-        }
-        const auto axis = [&](input::Key positive, input::Key negative) {
-            return static_cast<float32>(controls.IsDown[static_cast<usize>(positive)]) -
-                   static_cast<float32>(controls.IsDown[static_cast<usize>(negative)]);
-        };
-        math::Vector3 movementWorld = forwardWorld * axis(input::Key::KeyW, input::Key::KeyS) +
-                                      math::Cross(forwardWorld, {0, 1, 0}) * axis(input::Key::KeyD, input::Key::KeyA);
-        movementWorld = movementWorld * (world.Spawn.Speed / math::Max(1.0F, math::Length(movementWorld)));
-        world.EyeWorld = world.Walk.Advance({static_cast<float64>(movementWorld.X),
-                                             static_cast<float64>(movementWorld.Y),
-                                             static_cast<float64>(movementWorld.Z)},
-                                            elapsed,
-                                            controls.ShouldJump);
-        controls.ShouldJump = false;
-        input::ActionState interact;
-        if (controls.Actions.ConsumeStep(++inputStep) != input::StepStatus::Ok ||
-            controls.Actions.GetAction(INTERACT_ACTION, interact) != input::ActionStatus::Ok)
-        {
-            return false;
-        }
-        const WorldDoorway* doorwayOrNull = routeOrNull != nullptr && hasPresented == true
-                                                ? routeOrNull->FindDoorway(world.GetIdentity(), world.EyeWorld)
-                                                : nullptr;
-        if (doorwayOrNull != promptedDoorwayOrNull)
-        {
-            ShowDoorPrompt(native, doorwayOrNull != nullptr ? DoorPrompt::Interact : DoorPrompt::None);
-            if (shouldVerifyRoute == true && doorwayOrNull != nullptr)
+            if (camera::TryAdvanceControlView(world.Aim,
+                                              {{motion.Horizontal, motion.Vertical}, {}},
+                                              LOOK_SETTINGS,
+                                              elapsed,
+                                              world.Aim) != camera::CameraStatus::Success)
             {
-                LUDUS_LOG_INFO(LOG_PLAYER,
-                               "Route prompt for World {} at frame {}.",
-                               doorwayOrNull->Destination.World,
-                               frames);
+                return false;
             }
-            promptedDoorwayOrNull = doorwayOrNull;
-        }
-        if (doorwayOrNull != nullptr && interact.Pressed == true)
-        {
-            const TransitionFrame frame{device, surface, { .Width = width, .Height = height }};
-            core::UniquePtr<PlayerWorld> candidate = EnterDoorway(*routeOrNull,
-                                                                  doorwayOrNull->Destination,
-                                                                  frame,
-                                                                  shouldRunProjectBehavior,
-                                                                  shouldVerifyFixture);
-            previous = time::NowTicks();
-            if (candidate.Get() != nullptr)
+            math::Vector3 forwardWorld;
+            if (camera::TryComputeMovementForward(world.Aim, forwardWorld) != camera::CameraStatus::Success)
             {
-                // The replacement has presented on the same surface. Only now retire the previous World.
-                inoutActive = Move(candidate);
-                NameCapturedWorld(inoutHostedCapture, *inoutActive);
-                worldStarted = previous;
-                firstWorldFrame = frames;
-                controls.IsDown = {};
-                controls.ShouldJump = false;
-                promptedDoorwayOrNull = nullptr;
-                ShowDoorPrompt(native, DoorPrompt::None);
-                LUDUS_LOG_INFO(LOG_PLAYER,
-                               "Entered World {} at spawn {}.",
-                               inoutActive->GetIdentity(),
-                               inoutActive->Spawn.Entity);
-                if (shouldVerifyRoute == true)
+                return false;
+            }
+            const auto axis = [&](input::Key positive, input::Key negative) {
+                return static_cast<float32>(controls.IsDown[static_cast<usize>(positive)]) -
+                       static_cast<float32>(controls.IsDown[static_cast<usize>(negative)]);
+            };
+            math::Vector3 movementWorld =
+                forwardWorld * axis(input::Key::KeyW, input::Key::KeyS) +
+                math::Cross(forwardWorld, {0, 1, 0}) * axis(input::Key::KeyD, input::Key::KeyA);
+            movementWorld = movementWorld * (world.Spawn.Speed / math::Max(1.0F, math::Length(movementWorld)));
+            world.EyeWorld = world.Walk.Advance({static_cast<float64>(movementWorld.X),
+                                                 static_cast<float64>(movementWorld.Y),
+                                                 static_cast<float64>(movementWorld.Z)},
+                                                elapsed,
+                                                controls.ShouldJump);
+            controls.ShouldJump = false;
+            input::ActionState interact;
+            if (controls.Actions.ConsumeStep(++inputStep) != input::StepStatus::Ok ||
+                controls.Actions.GetAction(INTERACT_ACTION, interact) != input::ActionStatus::Ok)
+            {
+                return false;
+            }
+            const WorldDoorway* doorwayOrNull = routeOrNull != nullptr && hasPresented == true
+                                                    ? routeOrNull->FindDoorway(world.GetIdentity(), world.EyeWorld)
+                                                    : nullptr;
+            if (doorwayOrNull != promptedDoorwayOrNull)
+            {
+                ShowDoorPrompt(native, doorwayOrNull != nullptr ? DoorPrompt::Interact : DoorPrompt::None);
+                if (shouldVerifyRoute == true && doorwayOrNull != nullptr)
                 {
-                    if (ReportRouteFrame(*inoutActive, native, device, frames, hitchTrialOrNull) == false)
-                    {
-                        return false;
-                    }
-                    ++frames;
+                    LUDUS_LOG_INFO(LOG_PLAYER,
+                                   "Route prompt for World {} at frame {}.",
+                                   doorwayOrNull->Destination.World,
+                                   frames);
                 }
-                continue;
+                promptedDoorwayOrNull = doorwayOrNull;
             }
-            ShowDoorPrompt(native, DoorPrompt::Repair);
-        }
-        const float64 worldSeconds =
-            hasPresented == true ? static_cast<float64>(now - worldStarted) / time::NANOSECONDS_PER_SECOND : 0;
-        const float64 simulationSeconds =
-            shouldVerifyFixture == true ? (frames - firstWorldFrame) * FIXTURE_TICK_SECONDS : worldSeconds;
-        const bool hasPressedInteract = hasPresented == true && interact.Pressed == true && doorwayOrNull == nullptr;
-        const bool hasSequenceInteraction =
-            hasPressedInteract == true &&
-            world.Sequences.Interact(
+            if (doorwayOrNull != nullptr && interact.Pressed == true)
             {
-                .EyeWorld = world.EyeWorld,
-                .SimulationSeconds = simulationSeconds,
-                .OtherDistanceSquared = world.Behavior.GetReachableDistanceSquared(world.EyeWorld),
-            }) == true;
-        const bool hasBehaviorChange = hasPressedInteract == true && hasSequenceInteraction == false &&
-                                       world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
-        const bool hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene);
-        const bool hasFlickerChange = world.Scene.SampleLightFlicker(simulationSeconds);
+                const TransitionFrame frame{device, surface, { .Width = width, .Height = height }};
+                core::UniquePtr<PlayerWorld> candidate = EnterDoorway(*routeOrNull,
+                                                                      doorwayOrNull->Destination,
+                                                                      frame,
+                                                                      shouldRunProjectBehavior,
+                                                                      shouldVerifyFixture);
+                previous = time::NowTicks();
+                if (candidate.Get() != nullptr)
+                {
+                    // The replacement has presented on the same surface. Only now retire the previous World.
+                    inoutActive = Move(candidate);
+                    NameCapturedWorld(inoutHostedCapture, *inoutActive);
+                    simulationSeconds = 0;
+                    stagedUtcDays = inoutActive->SkyClock.GetUtcDays(simulationSeconds);
+                    firstWorldFrame = frames;
+                    controls.IsDown = {};
+                    controls.ShouldJump = false;
+                    promptedDoorwayOrNull = nullptr;
+                    ShowDoorPrompt(native, DoorPrompt::None);
+                    LUDUS_LOG_INFO(LOG_PLAYER,
+                                   "Entered World {} at spawn {}.",
+                                   inoutActive->GetIdentity(),
+                                   inoutActive->Spawn.Entity);
+                    if (shouldVerifyRoute == true)
+                    {
+                        if (ReportRouteFrame(*inoutActive, native, device, frames, hitchTrialOrNull) == false)
+                        {
+                            return false;
+                        }
+                        ++frames;
+                    }
+                    continue;
+                }
+                ShowDoorPrompt(native, DoorPrompt::Repair);
+            }
+            simulationSeconds =
+                shouldVerifyFixture == true ? (frames - firstWorldFrame) * TICK_SECONDS : simulationSeconds + elapsed;
+            const bool hasPressedInteract =
+                hasPresented == true && interact.Pressed == true && doorwayOrNull == nullptr;
+            const bool hasSequenceInteraction =
+                hasPressedInteract == true &&
+                world.Sequences.Interact(
+                {
+                    .EyeWorld = world.EyeWorld,
+                    .SimulationSeconds = simulationSeconds,
+                    .OtherDistanceSquared = world.Behavior.GetReachableDistanceSquared(world.EyeWorld),
+                }) == true;
+            hasBehaviorChange = hasPressedInteract == true && hasSequenceInteraction == false &&
+                                world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
+            hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene);
+        }
+        const float64 utcDays = world.SkyClock.GetUtcDays(simulationSeconds);
+        const bool hasSkyChange =
+            world.Snapshot.Earth.Lights.IsEmpty() == false && (utcDays != stagedUtcDays || hasBehaviorChange == true);
+        if (hasSkyChange == true && world.SampleEarthSky(utcDays) == false)
+        {
+            return false;
+        }
+        const bool hasFlickerChange = (shouldSimulate == true || hasSkyChange == true) &&
+                                      world.Scene.SampleLightFlicker(simulationSeconds) == true;
         if (hasSequenceChange == true || hasBehaviorChange == true || hasFlickerChange == true ||
             hasFluidChange == true || isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
-            motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)
+            (shouldSimulate == true &&
+             (motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)) ||
+            hasSkyChange == true)
         {
             rr::ViewDescription view;
             if (world.BuildView({ .Width = width, .Height = height }, elapsed, view) == false)
             {
                 return false;
             }
-            rhi::RasterStatus updated = world.Renderer.Update(world.Scene,
-                                                              view,
-                                                              world.Fluids.GetRevision(),
-                                                              hasBehaviorChange == true || hasFlickerChange == true,
-                                                              hasSequenceChange);
+            rhi::RasterStatus updated =
+                world.Renderer.Update(world.Scene,
+                                      view,
+                                      world.Fluids.GetRevision(),
+                                      hasBehaviorChange == true || hasFlickerChange == true || hasSkyChange == true,
+                                      hasSequenceChange);
             if (hasBehaviorChange == true)
             {
                 world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
@@ -552,12 +600,18 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             if ((hasBehaviorChange == true || hasSequenceChange == true) && updated != rhi::RasterStatus::Ready)
             {
+                if (hasSkyChange == true && (world.SampleEarthSky(utcDays) == false ||
+                                             world.BuildView({ .Width = width, .Height = height }, 0, view) == false))
+                {
+                    return false;
+                }
                 static_cast<void>(world.Scene.SampleLightFlicker(simulationSeconds));
-                updated = world.Renderer.Update(world.Scene,
-                                                view,
-                                                world.Fluids.GetRevision(),
-                                                hasBehaviorChange == true || hasFlickerChange == true,
-                                                hasSequenceChange);
+                updated =
+                    world.Renderer.Update(world.Scene,
+                                          view,
+                                          world.Fluids.GetRevision(),
+                                          hasBehaviorChange == true || hasFlickerChange == true || hasSkyChange == true,
+                                          hasSequenceChange);
             }
             if (updated == rhi::RasterStatus::CapacityExceeded)
             {
@@ -577,6 +631,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     "Raster rejected the prepared World. Check its materials and lights and prepare it again.");
                 return false;
             }
+            stagedUtcDays = utcDays;
         }
         const rhi::RasterStatus presented = world.Renderer.Present(surface);
         if (presented == rhi::RasterStatus::NotReady)
@@ -590,7 +645,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         if (hasPresented == false)
         {
-            worldStarted = time::NowTicks();
+            previous = time::NowTicks();
             hasPresented = true;
             if (shouldVerifyFixture == true)
             {
@@ -608,6 +663,14 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 LUDUS_LOG_INFO(LOG_PLAYER, "Press Enter for mouse look and Escape to release the pointer.");
             }
         }
+        skyControl.Publish(time::NowTicks(),
+                           {
+                               .UtcDays = stagedUtcDays,
+                               .Speed = world.SkyClock.GetSpeed(),
+                               .SimulationSeconds = simulationSeconds,
+                               .GameplayTick = inputStep,
+                               .EyeWorld = world.EyeWorld,
+                           });
         // A standalone capture covers the frame after the first playable one, then ends the session.
         const PlayerCaptureProgress capture = gCapture.Advance(device, world.GetSource());
         if (capture == PlayerCaptureProgress::Complete)
@@ -903,6 +966,12 @@ int main(int argc, char** argv)
             return 1;
         }
         argc -= CAPTURE_OPTION_ARGUMENTS;
+    }
+    constexpr int SKY_OPTION_ARGUMENTS = 2;
+    if (argc > SKY_OPTION_ARGUMENTS && std::string_view(argv[argc - SKY_OPTION_ARGUMENTS]) == SKY_CONTROL_OPTION)
+    {
+        gSkyControlDirectory = argv[argc - 1];
+        argc -= SKY_OPTION_ARGUMENTS;
     }
     constexpr int REQUIRED_ARGUMENTS = 3;
     const std::string_view option = argc == REQUIRED_ARGUMENTS + 1 ? argv[REQUIRED_ARGUMENTS] : "";

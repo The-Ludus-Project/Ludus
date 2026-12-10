@@ -122,14 +122,30 @@ and command path.
 
 ### First interactive features
 
-For a World with Earth Sun and Moon linked to Atmosphere, show **Day–night cycle**,
-**Starting time** and **Day length** with the World’s shared Earth settings.
-The author can use the existing date/time as the starting time. Opening an older
-World preserves its fixed sky until the cycle is enabled. In Play, **Time of day**
-offers a scrub control and **Sky speed**, with a **Reset to World** action.
-The controls act on the session clock for celestial sampling. **Pause** and
-**Step** control the whole simulation. A 60-second day is a walkthrough test
-setting and an optional quick choice.
+Select an **Earth Sun** or **Earth Moon** light in the World and open its
+shared Earth settings. **Earth Time** is the starting date and time. Turn on
+**Day–night cycle**, then set **Day length** to the gameplay seconds per Earth
+day. A 60-second day is the default when you enable the cycle. Older Worlds
+keep their fixed sky until you enable it. Link the Earth lights from the
+Atmosphere component to show their disks as well as their direct lighting.
+
+The Play bar shows the UTC date and time of the last accepted sky frame.
+Drag **Time of day** to scrub that UTC date, or edit the date and time directly.
+**Sky speed** multiplies the authored rate. At **0×**, the sky stays fixed
+while gameplay can continue. **Pause** freezes the whole session and **Step**
+runs one 1/60-second gameplay update with neutral input while staying paused.
+Scrubbing while paused updates the sky, lighting and shadows with the player
+and gameplay tick frozen. **Reset to World** restores **1×** and evaluates
+the authored starting time at the current elapsed gameplay time. It keeps the
+current pause state.
+
+The native first-person loop samples the clock after gameplay and before
+building render inputs. The same UTC instant drives Earth lights, the
+Atmosphere disks and the night sky. The clock stops at the final supported
+Earth date. Play updates frame data and retains the prepared geometry,
+collision and shaders. Saving the World stores the authored Earth settings.
+The Play controls apply to the active session. A packaged Raster World runs
+the saved cycle at its authored rate.
 
 For a first mechanic, select a switch in the viewport and choose
 **Add Behavior → On Interact**. Pick the light from the viewport using
@@ -269,7 +285,9 @@ section hash covers the pixels and source IDs. The player verifies the scene
 independently and falls back to realtime lighting when the optional section
 is absent, damaged, belongs to another revision, or conflicts with animated
 bake participants. Versions 2 through 8 continue to load with realtime
-lighting.
+lighting. Version 10 adds the Earth observer and animated light bindings for
+the day–night cycle. It uses the version 9 payload boundary when cooked lighting
+is present. Earth lights that animate in Play cannot participate in that bake.
 The manifest carries the applied World's digest, stable entity keys, spawn eye positions
 in metres, orientation quaternions (x, y, z, w), speeds in metres per second, light and
 Atmosphere inputs, the World's [cooked climate](../modules/gameplay/weather.md#author-a-world-climate)
