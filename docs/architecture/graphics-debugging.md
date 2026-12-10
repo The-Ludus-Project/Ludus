@@ -1575,6 +1575,24 @@ requires DirectX 12 Agility SDK version 721 or newer. The optional PIX runtime
 described above supplies markers for PIX; RGP visibility for Ludus's Windows
 runtime configuration still needs a hardware check.
 
+#### Correlate one draw with RenderDoc
+
+On a host that supports RenderDoc's RGP integration, copy the `.rdc` out of the
+original Ludus bundle before generating a replay profile. RenderDoc embeds the
+profile in the capture file, so use the original bundle for handoff and digest
+verification. Open the copy with **Fastest** replay optimization, generate an
+RGP profile, and select the same direct draw in both tools. Use the pass scope
+and draw state to confirm the match because the event numbers differ. This
+workflow follows Selley, Karlsson, Patel, Marselas and Purnomo's
+[*The Art of Profiling*, GDC 2018, slides 51–58](https://gpuopen.com/download/gdc_2018_sponsored_the_art_of_profiling.pptx)
+and the current [AMD interop instructions](https://gpuopen.com/manuals/rgp_manual/renderdoc_and_rgp_interop/).
+
+Use a direct application profile to investigate barriers or queue overlap.
+For frame-time comparisons, use the separate timing run described above.
+RenderDoc replay changes submission behavior and runs Vulkan compute work on
+the graphics queue. Record replay correlation separately from the direct
+capture in [Radeon qualification](https://github.com/The-Ludus-Project/Ludus/issues/1486).
+
 ## References and attribution
 
 Thanks to the following authors and organizations for the capture, annotation
