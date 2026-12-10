@@ -142,30 +142,36 @@ GetProjectionScale(bool isPerspective, float32 extent, float32 minimumWidth, flo
     return trace;
 }
 
+struct FramingLensTrial final
+{
+    float64 Dolly = 0;
+    float32 VerticalExtent = 0;
+};
+
 [[nodiscard]] CameraSample ComposeFraming(const CameraSample& nominal,
                                           const CameraAxes& axes,
                                           const CameraFramingParameters& parameters,
                                           math::Vector3d centerCamera,
                                           float64 aspect,
-                                          float64 dolly,
-                                          float32 extent) noexcept
+                                          FramingLensTrial trial) noexcept
 {
     CameraSample candidate = nominal;
     const bool isPerspective = candidate.Lens.Projection != CameraProjection::OrthographicFinite;
     if (isPerspective == true)
     {
-        candidate.Lens.VerticalFov = extent;
+        candidate.Lens.VerticalFov = trial.VerticalExtent;
     }
     else
     {
-        candidate.Lens.VerticalSpan = extent;
+        candidate.Lens.VerticalSpan = trial.VerticalExtent;
     }
-    const float64 scale = GetProjectionScale(isPerspective, extent, candidate.Lens.MinimumVisibleWidth, aspect);
-    const float64 size = (isPerspective == true ? centerCamera.Z + dolly : 1.0) / scale;
+    const float64 scale =
+        GetProjectionScale(isPerspective, trial.VerticalExtent, candidate.Lens.MinimumVisibleWidth, aspect);
+    const float64 size = (isPerspective == true ? centerCamera.Z + trial.Dolly : 1.0) / scale;
     const float64 offsetRight = centerCamera.X - (static_cast<float64>(parameters.Composition.X) - 0.5) * aspect * size;
     const float64 offsetDown = centerCamera.Y - (static_cast<float64>(parameters.Composition.Y) - 0.5) * size;
-    candidate.Pose.Position =
-        nominal.Pose.Position + axes.RightWorld * offsetRight + axes.DownWorld * offsetDown - axes.ForwardWorld * dolly;
+    candidate.Pose.Position = nominal.Pose.Position + axes.RightWorld * offsetRight + axes.DownWorld * offsetDown -
+                              axes.ForwardWorld * trial.Dolly;
     return candidate;
 }
 } // namespace
@@ -243,19 +249,30 @@ void FitCameraFraming(const CameraFramingParameters& parameters,
 
     const float64 aspect = static_cast<float64>(input.ViewportAspect);
     float32 extent = GetAuthoredExtent(nominal.Lens);
-    CameraSample candidate = ComposeFraming(nominal, axes, parameters, centerCamera, aspect, 0, extent);
+    CameraSample candidate =
+        ComposeFraming(nominal, axes, parameters, centerCamera, aspect, { .VerticalExtent = extent });
     if (ValidateCameraSample(candidate) == CameraStatus::Success &&
         ProjectFraming(parameters, input, candidate).Status == CameraFramingStatus::Fits)
     {
         inoutSample = candidate;
         return;
     }
-    candidate = ComposeFraming(nominal, axes, parameters, centerCamera, aspect, maximumDolly, extent);
+    candidate = ComposeFraming(nominal,
+                               axes,
+                               parameters,
+                               centerCamera,
+                               aspect,
+                               { .Dolly = maximumDolly, .VerticalExtent = extent });
     if (ProjectFraming(parameters, input, candidate).Status != CameraFramingStatus::Fits &&
         parameters.MaximumVerticalExtent > extent)
     {
         extent = parameters.MaximumVerticalExtent;
-        candidate = ComposeFraming(nominal, axes, parameters, centerCamera, aspect, maximumDolly, extent);
+        candidate = ComposeFraming(nominal,
+                                   axes,
+                                   parameters,
+                                   centerCamera,
+                                   aspect,
+                                   { .Dolly = maximumDolly, .VerticalExtent = extent });
     }
     if (ValidateCameraSample(candidate) != CameraStatus::Success)
     {
@@ -268,8 +285,12 @@ void FitCameraFraming(const CameraFramingParameters& parameters,
         for (usize i = 0; i < FRAMING_DOLLY_ITERATIONS; ++i)
         {
             const float64 midpoint = (lower + upper) * 0.5;
-            const CameraSample trial =
-                ComposeFraming(nominal, axes, parameters, centerCamera, aspect, midpoint, extent);
+            const CameraSample trial = ComposeFraming(nominal,
+                                                      axes,
+                                                      parameters,
+                                                      centerCamera,
+                                                      aspect,
+                                                      { .Dolly = midpoint, .VerticalExtent = extent });
             if (ProjectFraming(parameters, input, trial).Status == CameraFramingStatus::Fits)
             {
                 upper = midpoint;
