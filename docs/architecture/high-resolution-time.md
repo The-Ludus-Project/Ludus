@@ -396,6 +396,31 @@ Frame pacing is implemented as described in [native frame pacing](#native-frame-
 High-resolution measurement does not imply precise wakeups. Queue depth and GPU
 completion remain graphics policies.
 
+### Qualify display timing before changing pacing
+
+Alen Ladavac's Croteam case study shows how an incorrect frame-duration
+estimate or uneven delivery to the display can make motion look uneven.
+The Vulkan prototype retrieves presentation
+feedback by frame ID and uses it to adjust future presentation and simulation
+steps. The Ludus trial will use the feedback to measure cadence while keeping
+the authoritative simulation step fixed. [*The Elusive Frame Timing*, GDC 2018,
+slides 21–40 and 41–51](https://gpuopen.com/download/gdc_2018_tutorial_elusive_frame_timing.pptx).
+
+Start the [presentation feedback trial](https://github.com/The-Ludus-Project/Ludus/issues/3016)
+in the native World Demo on a fixed-refresh display. Compare steady rendering
+with a repeatable slowdown and recovery in the same scene. Alongside the
+interval percentiles, retain the submission ID, CPU frame start, EndFrame
+return, and available backend-reported display time in frame order around the
+slowdown. Keep dropped and unavailable observations visible and
+start a fresh sequence after surface recreation. This shows whether a long
+interval is isolated, recurring, or part of a change in cadence.
+
+For a motion defect, pair those observations with the camera and rendered
+target sampled for the same frame. An Editor composition timestamp describes
+the composition boundary. Qualify display timing in the separately launched
+native player, including the packaged game when it is the affected consumer.
+[Play diagnostics](https://github.com/The-Ludus-Project/Ludus/issues/1511).
+
 ## Gems review and design changes
 
 Selection used the local `references/game-dev-gems-toc.md`. Chapters were read in
@@ -490,17 +515,16 @@ results become the comparison baseline for research trials.
 
 ## Conference and journal research backlog
 
-The following sources were screened through venue/session metadata, abstracts
-and available introductory material when recommended. Full readings and talks
-are **Queued**; none has a completed Ludus experiment or adoption record. This
-list is continuing research context, not a claim that their designs have already
-informed the implementation. Preserve the completed Gems review above separately.
+The following sources were initially screened through venue/session metadata,
+abstracts and available introductory material. HR-01 has a reviewed slide deck
+and a [proposed Ludus trial](#qualify-display-timing-before-changing-pacing).
+The remaining full readings are queued.
 
 ### Initial readings
 
 | ID / priority | Source | Ludus question and proposed experiment |
 | --- | --- | --- |
-| HR-01 / First | Alen Ladavac, **Advanced Graphics Techniques Tutorial: The Elusive Frame Timing: A Case Study for Smoothness Over Speed**, GDC 2018. [Session](https://www.gdcvault.com/play/1025407/Advanced-Graphics-Techniques-Tutorial-The). | Which presentation effects create uneven visible frame intervals? Compare the implemented pacing baseline with bounded alternatives using CPU timing, presentation intervals, queue depth where available and latency measurements. |
+| HR-01 / First | Alen Ladavac, **Advanced Graphics Techniques Tutorial: The Elusive Frame Timing: A Case Study for Smoothness Over Speed**, GDC 2018. [Session](https://www.gdcvault.com/play/1025407/Advanced-Graphics-Techniques-Tutorial-The). | [Compare steady delivery with slowdown and recovery](#qualify-display-timing-before-changing-pacing) using the CPU and backend timing of each submitted frame. |
 | HR-02 / First | Tomas Kalibera and Richard Jones, **Rigorous Benchmarking in Reasonable Time**, ACM ISMM 2013, pp. 63-74, DOI [10.1145/2464157.2464160](https://doi.org/10.1145/2464157.2464160). [Corrected author manuscript](https://kar.kent.ac.uk/33611/). | How much repetition is needed for a reliable clock-read or pacing comparison? Identify variation between builds, executions and iterations; report effect-size confidence intervals rather than a favorable median alone. |
 | HR-03 / First | Daniel Bristot de Oliveira, Daniel Casini, Rômulo Silva de Oliveira and Tommaso Cucinotta, **Demystifying the Real-Time Linux Scheduling Latency**, ECRTS 2020, pp. 9:1-9:23, DOI [10.4230/LIPIcs.ECRTS.2020.9](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECRTS.2020.9). | What causes wake-up lateness under load? Trace relevant delays and compare requested targets with actual execution. Separate measured desktop behavior from the paper's PREEMPT_RT assumptions and formal bounds. |
 | HR-04 / Queue requirement | George Varghese and Anthony Lauck, **Hashed and Hierarchical Timing Wheels: Efficient Data Structures for Implementing a Timer Facility**, IEEE/ACM Transactions on Networking 5(6), 1997, pp. 824-834, DOI [10.1109/90.650142](https://doi.org/10.1109/90.650142). [Paper](https://www.cs.columbia.edu/~nahum/w6998/papers/ton97-timing-wheels.pdf). An earlier version appeared at ACM SOSP 1987. | At which queue sizes, due densities and cancellation rates would an ordered structure improve our bounded scan? Compare scan, indexed heap and, only with explicit granularity/horizon, a wheel while preserving deterministic delivery and capacity policies. |
