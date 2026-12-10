@@ -27,6 +27,9 @@
     },
     "device-loss-recovery": {
       "gate": "The device recovers from an actual GPU hardware loss (reset or removal), not an injected one"
+    },
+    "gpu-annotations": {
+      "gate": "External capture inspection shows resource names and the backend's supported nested execution labels; qualification states the inspected resource kinds and capture route"
     }
   },
   "tests": [
