@@ -120,6 +120,10 @@ constexpr float64 MIN_OUTER_CONE_DEGREES = 0.1;
 constexpr float64 MIN_CONE_SEPARATION_DEGREES = 0.05;
 
 constexpr std::string_view ANISOTROPY_EXTENSION = "KHR_materials_anisotropy";
+// Thanks to the Khronos contributors to KHR_draco_mesh_compression, "Conformance".
+// Reject required Draco and use ordinary accessors when Draco is optional.
+// https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_draco_mesh_compression#conformance
+constexpr std::string_view DRACO_EXTENSION = "KHR_draco_mesh_compression";
 
 /// Extensions whose semantics the profile implements; others may only be optional.
 constexpr usize SUPPORTED_EXTENSION_COUNT = 3;
@@ -807,8 +811,10 @@ Status GltfReader::checkAssetAndExtensions() noexcept
             MessageBuilder message;
             (void)message.Append("Required glTF extension ")
                 .Append(name)
-                .Append(
-                    " is unsupported. Re-export the asset with this feature disabled or baked into a supported form.");
+                .Append(" is unsupported. ")
+                .Append(name == DRACO_EXTENSION
+                            ? "Re-export with Draco mesh compression disabled."
+                            : "Re-export the asset with this feature disabled or baked into a supported form.");
             fail(codes::EXTENSION_REQUIRED, message.GetView());
             hasRejectedExtension = true;
         }
@@ -1636,7 +1642,7 @@ Status GltfReader::loadPrimitive(JsonValue primitive) noexcept
     }
     const JsonValue primitiveExtensions = primitive.Get("extensions");
     const bool isDraco =
-        primitiveExtensions.Valid() == true && primitiveExtensions.Get("KHR_draco_mesh_compression").Valid() == true;
+        primitiveExtensions.Valid() == true && primitiveExtensions.Get(DRACO_EXTENSION).Valid() == true;
     const JsonValue attributes = primitive.Get("attributes");
     uint64 positionAccessor = 0;
     if (attributes.Valid() == false || GetUnsigned(attributes, "POSITION", positionAccessor) != Field::Ok)
@@ -1649,7 +1655,9 @@ Status GltfReader::loadPrimitive(JsonValue primitive) noexcept
         const JsonValue position = mRoot.Get("accessors").At(static_cast<usize>(positionAccessor));
         if (position.Valid() == true && position.Get("bufferView").Valid() == false)
         {
-            warn(codes::PRIMITIVE_SKIPPED, "Draco-compressed primitive without an uncompressed fallback skipped");
+            warn(codes::PRIMITIVE_SKIPPED,
+                 "Draco-compressed primitive skipped because it has no uncompressed POSITION data. "
+                 "Re-export with Draco mesh compression disabled.");
             return Status::Ok;
         }
     }
