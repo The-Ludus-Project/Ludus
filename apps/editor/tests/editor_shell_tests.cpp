@@ -2261,3 +2261,23 @@ TEST_CASE("The viewport's World features link opens the Error List on that warni
     CHECK(list->GetEntries().at(entry).Code ==
           QString::fromLatin1(ludus::graphics::renderer::WORLD_FEATURE_WARNING_CODE));
 }
+
+TEST_CASE("Help opens Report a Problem before a project is loaded", "[editor][shell][problem-report]")
+{
+    EditorController controller({});
+    MainWindow window(&controller);
+    QAction* actionOrNull = window.findChild<QAction*>(QStringLiteral("help.reportProblem"));
+    REQUIRE(actionOrNull != nullptr);
+    REQUIRE(actionOrNull->isEnabled());
+    bool wasOpened = false;
+    QTimer::singleShot(0, &window, [&]() {
+        QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (dialogOrNull != nullptr)
+        {
+            wasOpened = dialogOrNull->objectName() == QStringLiteral("problemReportDialog");
+            dialogOrNull->reject();
+        }
+    });
+    actionOrNull->trigger();
+    CHECK(wasOpened);
+}

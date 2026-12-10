@@ -1250,6 +1250,31 @@ set(editor_application_resources
     ludus_editor_application_resources ludus_editor_render_graph_resources ludus_editor_shader_api_resources
     ludus_editor_icon_resources)
 
+if(NOT EMSCRIPTEN)
+    set(LUDUS_EDITOR_INCIDENT_INTAKE_URL "" CACHE STRING "Approved private HTTPS endpoint for Editor problem reports")
+    if(NOT LUDUS_EDITOR_INCIDENT_INTAKE_URL STREQUAL "" AND
+        (NOT LUDUS_EDITOR_INCIDENT_INTAKE_URL MATCHES "^https://[^/?#@ \t\r\n]+(/[^?# \t\r\n]*)?$" OR
+         LUDUS_EDITOR_INCIDENT_INTAKE_URL MATCHES "[)]ludus"))
+        message(FATAL_ERROR "LUDUS_EDITOR_INCIDENT_INTAKE_URL must be an HTTPS endpoint without credentials, query or fragment")
+    endif()
+    set(editor_source_modified false)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${PROJECT_SOURCE_DIR}" status --porcelain --untracked-files=normal
+        OUTPUT_VARIABLE editor_source_status ERROR_QUIET)
+    if(editor_source_status)
+        set(editor_source_modified true)
+    endif()
+    set(editor_incident_config_directory "${CMAKE_CURRENT_BINARY_DIR}/incident-config")
+    configure_file(src/internal/editor_incident_config.h.in
+        "${editor_incident_config_directory}/ludus_editor_incident_config.h" @ONLY)
+    add_library(ludus_editor_problem_report STATIC src/problem_report_dialog.cpp src/internal/problem_report_dialog.h)
+    target_include_directories(ludus_editor_problem_report PRIVATE src "${editor_incident_config_directory}")
+    target_compile_definitions(ludus_editor_problem_report PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+    target_link_libraries(ludus_editor_problem_report PRIVATE Qt6::Widgets Qt6::Network ludus_editor_core
+        ludus_editor_crash_diagnostics ludus_editor_file_write)
+    ludus_apply_project_defaults(ludus_editor_problem_report)
+    list(APPEND editor_application_objects ludus_editor_problem_report)
+endif()
+
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
 if(TARGET ludus_first_person_player)
     add_dependencies(ludus_editor ludus_first_person_player)
@@ -1289,12 +1314,6 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
     ludus_editor_bundle_crash_capture(ludus_editor)
     target_compile_definitions(ludus_editor PRIVATE LUDUS_EDITOR_CRASH_CAPTURE=1)
     target_link_libraries(ludus_editor PRIVATE Ludus::FoundationContainers)
-    set(editor_source_modified false)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${PROJECT_SOURCE_DIR}" status --porcelain --untracked-files=normal
-        OUTPUT_VARIABLE editor_source_status ERROR_QUIET)
-    if(editor_source_status)
-        set(editor_source_modified true)
-    endif()
     set(editor_default_sentry_dsn "${LUDUS_EDITOR_SENTRY_DSN}")
     set(editor_has_team_sentry_default false)
     if(editor_default_sentry_dsn STREQUAL "team")
@@ -1308,10 +1327,10 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
     file(MAKE_DIRECTORY "${editor_crash_config_directory}")
     configure_file(src/internal/crash_config.h.in
         "${editor_crash_config_directory}/ludus_editor_crash_config.h" @ONLY)
-    target_include_directories(ludus_editor PRIVATE "${editor_crash_config_directory}")
+    target_include_directories(ludus_editor PRIVATE "${editor_crash_config_directory}" "${editor_incident_config_directory}")
     # The application and the crash probe link one compiled crash-reporting front end.
     ludus_editor_add_objects(ludus_editor_crash_reporting src/internal/crash_reporting.h src/crash_reporting.cpp)
-    target_include_directories(ludus_editor_crash_reporting PRIVATE "${editor_crash_config_directory}")
+    target_include_directories(ludus_editor_crash_reporting PRIVATE "${editor_crash_config_directory}" "${editor_incident_config_directory}")
     target_link_libraries(ludus_editor_crash_reporting PUBLIC Qt6::Widgets Ludus::FoundationContainers
         ludus_editor_crash_capture ludus_editor_crash_diagnostics Ludus::FoundationLogging Ludus::FoundationTime)
     target_compile_options(ludus_editor_crash_reporting PRIVATE -g)
@@ -1320,7 +1339,7 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
     option(LUDUS_EDITOR_CRASH_CAPTURE_TESTS "Build the native crash-capture subprocess probe" OFF)
     if(LUDUS_EDITOR_CRASH_CAPTURE_TESTS)
         add_executable(ludus_editor_crash_probe tests/crash_capture_probe.cpp)
-        target_include_directories(ludus_editor_crash_probe PRIVATE src "${editor_crash_config_directory}")
+        target_include_directories(ludus_editor_crash_probe PRIVATE src "${editor_crash_config_directory}" "${editor_incident_config_directory}")
         target_compile_definitions(ludus_editor_crash_probe PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
         target_link_libraries(ludus_editor_crash_probe PRIVATE ludus_editor_crash_reporting Qt6::Widgets
             Ludus::FoundationContainers)
@@ -2233,6 +2252,19 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     ludus_enable_test_exceptions(ludus_editor_crash_diagnostics_tests)
     add_test(NAME ludus_editor_crash_diagnostics_tests COMMAND ludus_editor_crash_diagnostics_tests)
     set_tests_properties(ludus_editor_crash_diagnostics_tests PROPERTIES LABELS "unit;editor;crash" TIMEOUT 30)
+
+    add_executable(ludus_editor_problem_report_tests tests/problem_report_tests.cpp)
+    target_include_directories(ludus_editor_problem_report_tests PRIVATE src)
+    target_compile_definitions(ludus_editor_problem_report_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII
+        "LUDUS_REPORT_TEST_PYTHON=\"${Python3_EXECUTABLE}\"")
+    target_link_libraries(ludus_editor_problem_report_tests PRIVATE ludus_editor_problem_report ludus_editor_core
+        Ludus::FoundationBase Ludus::FoundationContainers Qt6::Widgets Qt6::Network Qt6::Test Catch2::Catch2)
+    ludus_apply_project_defaults(ludus_editor_problem_report_tests)
+    ludus_enable_test_exceptions(ludus_editor_problem_report_tests)
+    add_test(NAME ludus_editor_problem_report_tests COMMAND ludus_editor_problem_report_tests)
+    set_tests_properties(ludus_editor_problem_report_tests PROPERTIES LABELS "unit;editor" TIMEOUT 180
+        ENVIRONMENT "${editor_test_environment}")
+    add_dependencies(ludus_editor_tests ludus_editor_problem_report_tests)
 
     # Editor-private curve/surface adapter tests (curves and surfaces G5). The
     # adapters are Qt-free logic, so these run headless without a GPU/compositor.

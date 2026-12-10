@@ -22,6 +22,7 @@
 #include "internal/error_list.h"
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
 #    include "internal/localization_workflow.h"
+#    include "internal/problem_report_dialog.h"
 #endif
 #include "internal/path_text.h"
 #include "internal/play_progress.h"
@@ -971,7 +972,12 @@ void MainWindow::BuildMenus()
     windowMenu->setObjectName(QStringLiteral("windowMenu"));
     buildWindowMenu(windowMenu);
 
-    auto* helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
+    QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    QAction* reportProblem = helpMenu->addAction(QStringLiteral("Report a &Problem..."));
+    reportProblem->setObjectName(QStringLiteral("help.reportProblem"));
+    connect(reportProblem, &QAction::triggered, this, [this]() { ShowProblemReport(*this); });
+#endif
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
     QAction* crashReporting = helpMenu->addAction(QStringLiteral("Crash &Reporting..."));
     crashReporting->setObjectName(QStringLiteral("help.crashReporting"));
