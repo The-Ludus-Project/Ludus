@@ -273,3 +273,66 @@ TEST_CASE("Reliable bulk can overtake Ready without reaching the app before admi
     CHECK(peers.Server.GetState() == SessionState::Active);
     CHECK(peers.ServerApplication.Received == 1);
 }
+
+TEST_CASE("Session inspector records content mismatch before Active without handshake message data", "[network]")
+{
+    Peers peers;
+    SessionInspector inspector;
+    peers.ServerCallbacks.InspectorOrNull = &inspector;
+    const SessionSettings clientSettings
+    {
+        .ProtocolVersion = peers.Settings.ProtocolVersion,
+        .SchemaFingerprint = peers.Settings.SchemaFingerprint,
+        .ContentFingerprint = peers.Settings.ContentFingerprint + 1,
+    };
+    REQUIRE(peers.Client.StartClient(clientSettings,
+                                     {},
+                                     {peers.Ticket.GetData(), peers.Ticket.GetSize()},
+                                     peers.ClientCallbacks));
+    REQUIRE(peers.Server.StartServer(peers.Settings, {}, 2, peers.ServerCallbacks));
+    peers.Client.Pump({});
+    peers.Server.Pump({});
+    REQUIRE(peers.Server.GetEnd() == SessionEnd::Incompatible);
+    REQUIRE(peers.ServerApplication.Admissions == 0);
+    REQUIRE(inspector.GetCount() == 1);
+    InspectionRecord record;
+    REQUIRE(inspector.Read(0, record));
+    CHECK(record.Event == InspectionEvent::Closed);
+    CHECK(record.End == SessionEnd::Incompatible);
+    CHECK(record.Field == CompatibilityField::ContentFingerprint);
+    CHECK(record.Bytes == 0);
+    CHECK_FALSE(inspector.Read(1, record));
+    CHECK(record.Field == CompatibilityField::ContentFingerprint);
+    peers.Server.Close();
+}
+
+TEST_CASE("Session inspection retains only the newest bounded application metadata", "[network]")
+{
+    SessionInspector inspector;
+    Peers peers;
+    peers.ServerCallbacks.InspectorOrNull = &inspector;
+    peers.Start(2);
+    peers.CompleteAdmission();
+    const StaticArray<uint8, 1> payload{{VALID_PAYLOAD}};
+    for (usize index = 0; index < SESSION_INSPECTION_CAPACITY + 1; ++index)
+    {
+        REQUIRE(peers.Client.Queue(Channel::Control, APPLICATION_KIND, {payload.GetData(), payload.GetSize()}) ==
+                SessionSendResult::Ok);
+        peers.Client.Pump({});
+        peers.Server.Pump({});
+    }
+    CHECK(inspector.GetOverwrittenCount() == 2);
+    CHECK(inspector.GetCount() == SESSION_INSPECTION_CAPACITY);
+    InspectionRecord first;
+    InspectionRecord last;
+    REQUIRE(inspector.Read(0, first));
+    REQUIRE(inspector.Read(SESSION_INSPECTION_CAPACITY - 1, last));
+    CHECK(first.Event == InspectionEvent::Received);
+    CHECK(first.Header.Kind == APPLICATION_KIND);
+    CHECK(first.Header.Sequence == 1);
+    CHECK(last.Header.Sequence == SESSION_INSPECTION_CAPACITY);
+    CHECK(last.Bytes == MESSAGE_HEADER_BYTES + payload.GetSize());
+    inspector.Reset();
+    CHECK(inspector.GetCount() == 0);
+    CHECK(inspector.GetOverwrittenCount() == 0);
+}

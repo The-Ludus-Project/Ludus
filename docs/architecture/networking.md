@@ -3,7 +3,8 @@
 Status: N0 and N1 provide the portable protocol core. N2 adds a build-tree session
 and an opt-in native transport qualification. N3 adds portable replication and
 headless multi-client qualification. N4 adds bounded latency compensation to the
-installed replication target. Browser transport interop has a separate acceptance gate.
+installed replication target. N5 adds an opt-in browser interoperability fixture,
+a Session inspector, and separate headless workload gates.
 The link simulator runs in core, session, replication and installed SDK tests.
 The planned headless consumer of the shared GameplayWorld driver drains due
 messages at BeginTick and queues outbound messages after EndTick using time
@@ -43,7 +44,7 @@ flowchart TD
     Session --> Core[NetworkCore]
     Session --> Backend[Private transport adapter]
     Backend --> GNS[GameNetworkingSockets candidate]
-    Backend --> WT[WebTransport candidate]
+    Backend --> WT[WebTransport qualification gateway]
     Core --> Base[FoundationBase]
 ```
 
@@ -76,7 +77,8 @@ opt-in N2 profile exercises authenticated client/server operation over direct
 UDP. [Native transport qualification](#native-transport-qualification) records
 the dependency, authentication boundary and test commands.
 
-[WebTransport](https://www.w3.org/TR/webtransport/) is the browser candidate.
+[WebTransport](https://www.w3.org/TR/webtransport/) is the transport exercised by the
+[N5 browser qualification](#n5-browser-interoperability-and-qualification).
 Its datagrams and streams require a compatible server endpoint and browser
 capability check. A native GNS server cannot directly accept WebTransport clients:
 a server adapter or gateway must terminate the browser transport and deliver the
@@ -477,12 +479,14 @@ or crypto RNG. Lost and duplicate sends have explicit counters. Reset + the same
 seed + the same ordered Send/Receive/time inputs recreates the same trace.
 
 Maintain per-peer counters and bounded structured records for epoch, lane, kind,
-sequence, tick, sizes, queue age, drops, baseline misses and corrections. A future
-inspector reuses `DecodeMessage` and schema decoders. Capture at the authenticated
-application boundary while keeping transport encryption enabled; exclude tokens,
-keys and payload capture by default. Save explicit opt-in traces with a schema
-hash and seed. Trace buffers overwrite old records and count dropped records;
-formatting/log/file IO happens after the tick, never in the packet hot loop.
+sequence, tick, sizes, queue age, drops, baseline misses and corrections. N5's
+optional Session inspector records Active and Closed transitions, compatibility
+field failures, accepted decoded application messages and transport-accepted
+sends. Its per-session ring retains 64 records and counts overwritten records.
+It stores no payload, ticket, key, peer identity or rejected wire bytes. The
+qualification runner formats records after the exchange and records the schema
+fingerprint with the trace. Replication timing and state evidence are collected
+by the fixture at its application boundary.
 
 N1 tests cover known wire vectors, all widths/bit offsets, truncation, malformed
 fields, transactional failures, serial boundaries/wrap, byte budgets, fairness,
@@ -499,6 +503,126 @@ alone. Embedded N1 storage allocates no heap on hot paths; memory footprint must
 be measured before increasing peer/queue limits. Larger measured workloads can
 move this storage behind explicit allocator-backed session ownership.
 
+## N5 browser interoperability and qualification
+
+The loopback fixture runs one native authority and joins it from a GNS UDP
+client and a Chromium client. The native application links the installed SDK's
+NetworkCore, NetworkReplication, FoundationTime and FoundationHash. The opt-in
+test project builds the private Session and pinned GNS adapter from checkout
+sources. The browser builds the same Session and fixture application with the
+pinned Emscripten toolchain. Neither adapter is an installed SDK component.
+
+The shared cooked fixture contains a format revision and a content version, both
+1. Application protocol 1 uses replication schema type 1, schema version 1,
+with three unsigned 8-bit fields for position, accepted-input serial and choice.
+Required delivery features are reliable ordered Control and Bulk streams and
+unreliable Input and Snapshot datagrams. Both clients declare the same schema
+fingerprint, content fingerprint and 1,024-byte LNET frame ceiling. The runner
+records the actual fingerprints. The server keeps gameplay-critical state on
+NetworkReplication and acknowledges the input by replicating its serial and
+outcome. The native owner calls Session and Replication during the fixture's
+simulation update. The browser polls Session and applies accepted replicas on
+the page's event-loop thread.
+
+The browser gateway uses TLS with an ephemeral certificate pinned by the
+Chromium connection. It accepts the fixture's loopback HTTP origin. Each
+connection uses a fresh expiring one-use admission ticket expected by its
+native Session. The gateway and native subprocess share a private parent-owned
+pipe. The qualification intentionally binds both HTTP and QUIC to loopback.
+Public deployment, authentication services and production listen configuration
+require separate work.
+
+Control and Bulk each use a WebTransport bidirectional stream with a one-byte
+lane selector and two-byte big-endian lengths. Input and Snapshot use a
+datagram with a one-byte lane selector. There is no downgrade when the datagram
+profile is unavailable. The LNET envelope and application bodies are identical
+on both transports. The trace records LNET byte counts separately from browser
+lane framing. UDP/IP, QUIC and GNS header sizes are outside those counts. The
+reported wall and server-clock timings describe this fixture run.
+
+### Reproduce the functional gate
+
+Install a native SDK from the matching Ludus source and initialize the pinned
+web preset. Use a native host with the OpenSSL 3 development files, Protobuf
+development files and `protoc` installed. Run from the Ludus source root.
+
+```sh
+cmake -S tests/network_qualification -B out/network-native -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++-23 \
+  -DCMAKE_PREFIX_PATH=/path/to/installed/native-sdk
+cmake --build out/network-native
+
+cmake --preset web-emscripten-development -B out/network-web \
+  -DLUDUS_BUILD_NETWORK_QUALIFICATION=ON -DLUDUS_WARNINGS_AS_ERRORS=ON
+cmake --build out/network-web --target ludus_network_browser
+
+python3 -m venv out/network-venv
+out/network-venv/bin/pip install -r tests/network_qualification/requirements.txt
+out/network-venv/bin/playwright install chromium
+out/network-venv/bin/python tests/network_qualification/run.py \
+  --native out/network-native/ludus_network_interop \
+  --web out/network-web/tests/network_qualification \
+  --output out/network-interop.json
+```
+
+Pass `--chromium /path/to/chromium` when using an existing local Chromium
+installation.
+
+The runner exercises both input choices from each transport. It checks that the
+actor's server trace contains Acknowledge, SpawnReady and one Input received,
+with Spawn, Keyframe and Required sent. It compares the server's acknowledged
+state with both clients' state. It then changes only the client's content
+fingerprint for each transport, requiring the server's first inspector record
+to be Closed with Incompatible and ContentFingerprint before any Active or
+application record. The resulting JSON contains bounded inspector metadata and the authored fixture
+outcomes.
+
+On Linux x86-64, Chromium 159.0.8154.58 and the installed native SDK consumer
+completed all four exchanges against the same server executable. Each choice was
+accepted once and observed identically by both clients. The reported schema
+fingerprint was `3555403351589328068` and the content fingerprint was
+`6294774463056009471`. Both mismatch cases terminated before Active with the same
+Incompatible outcome for ContentFingerprint.
+
+For a human role exchange, give the observer a private card with a choice. Have
+the observer request it aloud while the operator uses the input prompt, then
+check the authority and both observed states in the result. Repeat with the
+observer and operator on opposite transports. The runner's `--manual` prompts can
+drive the exchange and record the observer's confirmation. Automated choice submissions exercise the same application
+path. They provide no observation about how two people communicate the choice.
+
+### Run the workload gates
+
+Run each separately after the functional check. The named profiles request
+1,000 relevant objects, 60 Hz simulation/input and 20 Hz snapshots. Exit status
+2 means the requested profile exceeded an engine capacity before measurement.
+The current-limit control uses the same rates over the supported fixed storage.
+It drives the production replication codecs over in-process callbacks for a
+one-second warmup and 600 measured ticks. It reports p50/p95/p99 in nanoseconds,
+application bytes, replica age and input codec round trips. Its p99 must fit
+within one 60 Hz tick, and every replica must be at most two snapshots old.
+These measurements cover server replication and local decoding under zero
+network impairment.
+
+```sh
+out/network-native/ludus_network_load initial-16
+out/network-native/ludus_network_load scale-128
+out/network-native/ludus_network_load current-limit
+```
+
+| Profile | Requested peers / objects | Recorded gate |
+| --- | ---: | --- |
+| `initial-16` | 16 / 1,000 | Capacity rejection at 64 object slots |
+| `scale-128` | 128 / 1,000 | Capacity rejection at 16 peer and 64 object slots |
+| `current-limit` | 16 / 64 | 600 ticks and 9,600 input codec round trips on Linux x86-64 (Core i5-8265U). Replica age peaked at 3 ticks. |
+
+Workload qualification at 1,000 relevant objects requires expanding the
+replication storage and measuring the proposed profiles again. The 16/64
+result covers bounded headless replication at today's limits. In the recorded
+run, p50/p95/p99 tick costs were 0.005/2.087/7.813 ms, and decode costs were
+0/0.970/5.895 ms. The run sent 3,257,952 application bytes, or about 339 bytes
+per client per measured tick.
+
 ## Delivery sequence
 
 | Slice | Deliverable | Exit gate | Status |
@@ -508,7 +632,7 @@ move this storage behind explicit allocator-backed session ownership.
 | N2 | Session + pinned native transport spike | Two real endpoints, authenticated admission, reconnect, loss/backpressure | Opt-in qualification |
 | N3 | Explicit schemas + spawn/despawn + relevance + keyframes | Multi-client headless demo, object generation and baseline tests | Implemented with validation recorded in the PR |
 | N4 | Input prediction/reconciliation + interpolation + bounded rewind | Loss/jitter journeys with bounded history and correction measurements | Implemented |
-| N5 | Browser transport/server interop + inspector/load tooling | Browser/native interop and defined 16/128-peer performance gates | Planned |
+| N5 | Browser transport/server interop + inspector/load tooling | Browser/native interop and defined 16/128-peer performance gates | Opt-in qualification; see [N5 evidence](#n5-browser-interoperability-and-qualification) |
 
 Each slice is separately reviewable. N1 deliberately does not advertise sockets,
 reliable delivery, encryption, matchmaking, live replication or playable online
