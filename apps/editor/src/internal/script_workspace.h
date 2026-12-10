@@ -2,21 +2,25 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include "internal/debug_inspection.h"
+
 #include "internal/controller.h"
 #include "internal/error_list.h"
 #include "internal/script_code_document.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
+#include <QTextCursor>
 #include <QWidget>
 
 QT_BEGIN_NAMESPACE
 class QComboBox;
 class QToolButton;
 class QLabel;
-class QPlainTextEdit;
 class QPushButton;
 class QSpinBox;
 class QTableWidget;
@@ -74,7 +78,13 @@ private:
     void History(bool redo);
     void Breakpoint(bool enabled = true);
     [[nodiscard]] bool MapsMatch() const;
-    void Highlight();
+    void refreshDebugInspection();
+    void showDebugFrame(bool shouldReveal);
+    [[nodiscard]] QJsonObject getCookedProgram(const QJsonValue& asset) const;
+    void toggleSourceBreakpoint(foundation::int32 line);
+    void runToCursor();
+    void queueBreakpoint(const QString& path, foundation::int32 requestedLine, bool isTemporaryRemoval);
+    void retireTemporaryBreakpoint(const QString& stop);
     [[nodiscard]] QJsonObject Cursor(const QString& action) const;
     EditorController* Controller_;
     QString Root_;
@@ -87,7 +97,30 @@ private:
     bool Dirty_ = false;
     bool Rendering_ = false;
     foundation::int32 Selected_ = -1;
-    QString HighlightStop_;
+    struct ScriptBreakpoint
+    {
+        QTextCursor Anchor;
+        foundation::int32 Line = 0;
+        foundation::int32 ResolvedLine = 0;
+        bool IsInstalled = false;
+        bool IsPending = true;
+        bool ShouldRemove = false;
+        bool IsTemporary = false;
+    };
+    QHash<QString, QList<ScriptBreakpoint>> mBreakpoints;
+    QString mPendingBreakpointPath;
+    foundation::int32 mPendingBreakpointLine = 0;
+    foundation::int32 mPendingBreakpointFirstLine = 0;
+    bool mWasPendingBreakpointRemoval = false;
+    QString mDebugRun;
+    QString mDisplayedStop;
+    QString mTemporaryBreakpointPath;
+    QString mTemporaryBreakpointStop;
+    QString mTemporaryBreakpointAsset;
+    foundation::int32 mTemporaryBreakpointFirstLine = 0;
+    QStringList mFrameAssets;
+    QList<DebugFrameLocation> mFrames;
+    QList<DebugValue> mLocals;
     QJsonObject Program_;
     QJsonObject Sidecar_;
     QJsonObject Evidence_;
@@ -109,12 +142,13 @@ private:
     ScriptLanguageService* Assistance_;
     QToolButton* LanguageTools_;
     QTableWidget* Nodes_;
-    QPlainTextEdit* Debug_;
+    DebugInspection* Debug_;
     QLabel* Status_;
     QPushButton* Cook_;
     QPushButton* Reload_;
     QPushButton* Break_;
     QPushButton* ClearBreak_;
+    QPushButton* mRunToCursor;
     QSpinBox* Amount_;
 };
 } // namespace ludus::editor

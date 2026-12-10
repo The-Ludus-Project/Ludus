@@ -226,7 +226,7 @@ TEST_CASE("scripts tab with no script says so and greys the controls that need o
         CHECK(button->toolTip().contains(QStringLiteral("Choose a script")) == true);
     }
     CHECK(workspace.findChild<QSpinBox*>()->isEnabled() == false);
-    CHECK(workspace.findChild<QPlainTextEdit*>(QStringLiteral("scriptDebug"))->isEnabled() == false);
+    CHECK(workspace.findChild<QWidget*>(QStringLiteral("scriptDebug"))->isEnabled() == false);
 }
 TEST_CASE("scripts tab hands the controls back once a script is chosen", "[editor][scripts]")
 {

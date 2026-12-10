@@ -38,6 +38,7 @@ TEST_CASE("command names decode to their protocol v1 kinds", "[protocol]")
         ExpectedCommand{"ReloadAsset", CommandKind::ReloadAsset},
         ExpectedCommand{"Stop", CommandKind::Stop},
         ExpectedCommand{"ScriptDebug", CommandKind::ScriptDebug},
+        ExpectedCommand{"AuthorizeDebugger", CommandKind::AuthorizeDebugger},
         ExpectedCommand{"SetFastForward", CommandKind::SetFastForward},
         ExpectedCommand{"Ack", CommandKind::Ack},
     };

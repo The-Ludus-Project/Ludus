@@ -221,8 +221,8 @@ def check_script_debug_session(host, module, replacement, evidence_path):
     """Drive the installed SDK sample through the Windows host and the real Luau VM."""
     evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
     program = next(item for item in evidence["programs"] if item["path"] == "encounter.luau")
-    # Line 4 in the source changes state. The cooker replaces the strict line with its contract prelude.
-    authored_line = 4
+    # Stop inside keepAmount before its assignment. The cooker replaces the strict line with its contract prelude.
+    authored_line = 6
     compiled_line = program["first_line"] + authored_line - 2
     asset = program["asset"]
     session = Session(host, module, 1)
@@ -252,12 +252,23 @@ def check_script_debug_session(host, module, replacement, evidence_path):
         if (initial["provider"] != "luau" or initial["package"] != evidence["key"] or initial["partial"]
                 or initial["interactions"] != 0):
             raise RuntimeError(f"Unexpected initial Luau state: {initial}")
-        debug(4, "breakpoint", asset=asset, line=compiled_line, enabled=True, **identity(initial))
+        bound = debug(4, "breakpoint", asset=asset, line=compiled_line, enabled=True, **identity(initial))
+        if bound["resolved_line"] != compiled_line:
+            raise RuntimeError(f"Luau did not bind the executable anchor: {bound}")
         stopped = debug(5, "interact", asset=asset, amount=1, **identity(initial))
-        if not stopped["partial"] or stopped["interactions"] != 0 or not stopped["frames"]:
+        if (not stopped["partial"] or stopped["interactions"] != 0 or len(stopped["frames"]) < 2
+                or stopped["reason"] != "breakpoint" or stopped["frames"][0]["line"] != compiled_line):
             raise RuntimeError(f"The Luau breakpoint did not preserve the unpublished tick: {stopped}")
+        def amount(snapshot):
+            return next((local["number"] for local in snapshot["locals"]
+                         if local["name"] == "amount" and local["kind"] == 2), None)
+
+        if amount(stopped) != 1:
+            raise RuntimeError(f"Wrong copied helper value before the update: {stopped}")
         stepped = debug(6, "into", **identity(stopped))
-        if not stepped["partial"] or stepped["stop"] == stopped["stop"] or not stepped["frames"]:
+        if (not stepped["partial"] or stepped["stop"] == stopped["stop"] or not stepped["frames"]
+                or stepped["reason"] != "step" or stepped["invocation_tick"] != stopped["invocation_tick"]
+                or amount(stepped) != 2):
             raise RuntimeError(f"The Luau step did not reach a new stop: {stepped}")
         debug(7, "continue", expected="InvalidRequest", **identity(stopped))
         finished = debug(8, "continue", **identity(stepped))

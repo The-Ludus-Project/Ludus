@@ -156,6 +156,16 @@ inline constexpr EditorCommand VIEW_PROFILING_COMMAND
     .IsCheckable = false,
 };
 
+inline constexpr EditorCommand VIEW_NATIVE_DEBUGGER_COMMAND
+{
+    .Id = "view.nativeDebugger",
+    .Text = "Native &Debugger",
+    .ToolbarText = "",
+    .Shortcut = "",
+    .Help = "Inspect breakpoints, frames and copied variables for Live Play's GameHost.",
+    .IsCheckable = false,
+};
+
 // Code-editor commands whose bindings the keymap profiles own (CE16/CE26). Each
 // is bound with a WidgetWithChildren shortcut context on the code editor so F9
 // and the fold chords only fire while a code view has focus. The breakpoint

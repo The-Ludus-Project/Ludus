@@ -194,6 +194,13 @@ struct CodeShaderContextState final
     [[nodiscard]] bool operator==(const CodeShaderContextState& other) const = default;
 };
 
+struct CodeBreakpointMarker
+{
+    foundation::int32 Line = 0;
+    bool IsVerified = false;
+    QString Description;
+};
+
 class CodeEditor final : public QPlainTextEdit
 {
     Q_OBJECT
@@ -247,6 +254,10 @@ public:
     /// does. An empty identity asks it to prepare the contexts so they can be listed. Emits
     /// ShaderContextRequested only while a provider is available; returns whether it did.
     bool RequestShaderContext(const QString& identity);
+    /// Update the transient breakpoint gutter without editing the buffer.
+    void SetBreakpointMarkers(const QList<CodeBreakpointMarker>& markers, bool isEnabled);
+    /// Mark the one-based current statement and its copied values. Zero clears the decoration.
+    void SetDebugLocation(foundation::int32 line, const QString& values);
     /// Mark 0-based lines `lines` with a full-width background, as the target code view does for
     /// the generated lines of the source caret's line (code editor M7). Lines past the end are
     /// ignored; an empty list clears the marks. Text and history are unchanged. GUI thread only.
@@ -498,6 +509,7 @@ Q_SIGNALS:
     /// model that act on these land in later milestones (M8, M3); the commands
     /// and their bindings are registered now so the keymap profiles cover them.
     void ToggleBreakpointRequested();
+    void BreakpointLineRequested(foundation::int32 line);
 
 private:
     QListWidget* mCompletionList;
@@ -581,6 +593,8 @@ private:
     void refreshInitialVisibleSyntax();
     void refreshVisibleSyntax();
     void updateFoldPresentation();
+    [[nodiscard]] bool toggleGutterBreakpoint(const QPoint& position);
+    void paintDebugValues();
     [[nodiscard]] bool toggleGutterFold(const QPoint& position);
     [[nodiscard]] bool showGutterToolTip(const QHelpEvent& help);
     void updateSelections();
@@ -606,6 +620,10 @@ private:
     QString mLanguageServerStatus;
     QString mLanguageServerDetail;
     CodeShaderContextState mShaderContextState;
+    QList<CodeBreakpointMarker> mBreakpointMarkers;
+    bool mIsBreakpointLaneEnabled = false;
+    foundation::int32 mDebugLine = 0;
+    QString mDebugValues;
     QList<foundation::int32> mLinkedLines;
     CodeLiteralAdjustment* mLiteral;
     QAction* mPickColorAction;

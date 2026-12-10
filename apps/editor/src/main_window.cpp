@@ -1,4 +1,5 @@
 #include "internal/main_window.h"
+#include "internal/native_debug_workspace.h"
 
 #include <ludus/foundation/base/config.h>
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
@@ -163,6 +164,17 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
     setupProfiling();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     setupRayPaths();
+#endif
+#if !defined(Q_OS_WASM)
+    QDockWidget* nativeDebugDock = new QDockWidget(QStringLiteral("Native Debugger"), this);
+    nativeDebugDock->setObjectName(QStringLiteral("nativeDebuggerDock"));
+    NativeDebugWorkspace* debugger = new NativeDebugWorkspace(*Controller_, *mCodeArea, nativeDebugDock);
+    nativeDebugDock->setWidget(debugger);
+    addDockWidget(Qt::BottomDockWidgetArea, nativeDebugDock);
+    nativeDebugDock->hide();
+    connect(debugger, &NativeDebugWorkspace::SourceRevealed, this, [this]() {
+        static_cast<void>(mDocuments->OpenDocument(mCodeArea));
+    });
 #endif
     BuildMenus();
     // Apply the active keymap profile over the catalogue defaults now that every
@@ -878,6 +890,13 @@ void MainWindow::BuildMenus()
     };
     addToolWindowCommand(VIEW_PROJECT_EXPLORER_COMMAND, mProjectExplorerDock);
     addToolWindowCommand(VIEW_PROPERTIES_COMMAND, mPropertiesDock);
+#if !defined(Q_OS_WASM)
+    QDockWidget* nativeDebugDockOrNull = findChild<QDockWidget*>(QStringLiteral("nativeDebuggerDock"));
+    if (nativeDebugDockOrNull != nullptr)
+    {
+        addToolWindowCommand(VIEW_NATIVE_DEBUGGER_COMMAND, nativeDebugDockOrNull);
+    }
+#endif
     addToolWindowCommand(VIEW_ERROR_LIST_COMMAND, mErrorListDock);
     viewMenu->addAction(mHistoryActionOrNull);
     // The Search tool window (CE07) gets a plain View-menu entry so it is

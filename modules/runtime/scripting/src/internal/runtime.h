@@ -146,7 +146,7 @@ private:
     static int32 Import(lua_State* state) noexcept;
     static void OnBreak(lua_State* state, lua_Debug* debug) noexcept;
     static void OnStep(lua_State* state, lua_Debug* debug) noexcept;
-    void Capture(lua_State* state) noexcept;
+    void Capture(lua_State* state, bool isBreakpoint) noexcept;
     [[nodiscard]] Status Finish(int32 status, lua_State* state, Diagnostic& diagnostic) noexcept;
     lua_State* mState = nullptr;
     Memory mMemory;
