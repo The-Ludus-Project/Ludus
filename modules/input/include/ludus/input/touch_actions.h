@@ -48,6 +48,7 @@ public:
     [[nodiscard]] TouchId GetOwner(ActionId action) const noexcept;
 
 private:
+    /// @cond INTERNAL
     struct Control final
     {
         TouchActionRegion Region{};
@@ -55,6 +56,7 @@ private:
         TouchId Owner = 0;
         usize Confirmations = 0;
     };
+    /// @endcond
 
     foundation::core::StaticArray<Control, TOUCH_ACTION_CAPACITY> mControls{};
     usize mCount = 0;

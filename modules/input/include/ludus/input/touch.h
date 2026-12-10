@@ -114,6 +114,7 @@ public:
     [[nodiscard]] uint64 GetLossCount() const noexcept;
 
 private:
+    /// @cond INTERNAL
     struct NativeContact final
     {
         uint64 Key = 0;
@@ -121,6 +122,7 @@ private:
         ContactKind Kind = ContactKind::Finger;
         TouchPosition StartPixel{};
     };
+    /// @endcond
 
     void recoverOverflow() noexcept;
     void apply(const TouchEvent& event) noexcept;
