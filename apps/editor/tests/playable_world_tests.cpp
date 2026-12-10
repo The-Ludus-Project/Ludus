@@ -1,5 +1,7 @@
 #include "internal/builtin_world.h"
+#include "internal/cooked_world_lighting.h"
 #include "internal/playable_world.h"
+#include "internal/qt_numeric_stream.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
@@ -8,13 +10,16 @@
 #include "scene_fixture.h"
 #include "world_climate_fixture.h"
 
+#include <ludus/content/scene_format/cooked_world_lighting.h>
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/gameplay/weather/cloud_deck.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 
 #include <QCryptographicHash>
+#include <QDataStream>
 #include <QDir>
 #include <QFile>
+#include <QIODevice>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -597,11 +602,13 @@ TEST_CASE("Switch rules cook addressed light bindings and preserve an accepted s
     QString secondSwitch;
     QString firstLight;
     QString secondLight;
+    QString staticLight;
     REQUIRE(CreateWorldObject(world, entropy, "First Person Player"_L1, spawn, error) == true);
     REQUIRE(CreateWorldObject(world, entropy, "Cube"_L1, firstSwitch, error) == true);
     REQUIRE(CreateWorldObject(world, entropy, "Cube"_L1, secondSwitch, error) == true);
     REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, firstLight, error) == true);
     REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, secondLight, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, staticLight, error) == true);
     const auto bind = [&world, &error](const QString& owner, const QString& target) {
         QJsonObject components = world.Entity(owner).value("components"_L1).toObject();
         QJsonObject rule = components.value("onInteract"_L1).toObject();
@@ -638,11 +645,39 @@ TEST_CASE("Switch rules cook addressed light bindings and preserve an accepted s
     const QByteArray sceneBytes = accepted.sliced(headerEnd + 1);
     header.insert("sceneBytes"_L1, sceneBytes.size());
     header.insert("behaviorPackage"_L1, QJsonValue::Null);
-    // Lighting uses its own admission path. A damaged lighting section retains the verified scene and its switches.
-    const QByteArray withLighting = QJsonDocument(header).toJson(QJsonDocument::Compact) + '\n' + sceneBytes +
-                                    QByteArrayLiteral("damaged lighting section");
+    namespace format = content::scene_format;
+    const QByteArray lightingHeader = QJsonDocument(header).toJson(QJsonDocument::Compact);
+    const auto cookLightingFixture = [&](foundation::uint64 lightSourceId) {
+        QByteArray lighting;
+        QDataStream stream(&lighting, QIODevice::WriteOnly);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        stream.setFloatingPointPrecision(QDataStream::SinglePrecision);
+        stream << format::COOKED_WORLD_LIGHTING_MAGIC << format::COOKED_WORLD_LIGHTING_VERSION
+               << static_cast<foundation::uint32>(graphics::renderer::LIGHTING_PROFILE_VERSION);
+        const QByteArray placeholder(static_cast<qsizetype>(format::COOKED_WORLD_LIGHTING_DIGEST_BYTES), '\0');
+        REQUIRE(stream.writeRawData(placeholder.constData(), placeholder.size()) == placeholder.size());
+        stream << static_cast<foundation::uint32>(snapshot.Scene.Objects.GetSize()) << foundation::uint32{1};
+        WriteLittleEndianUint64(stream, lightSourceId);
+        for (const resources::SceneObject& object : snapshot.Scene.Objects)
+        {
+            // A zero-sized chart marks a probe receiver, so the fixture needs no texture payload.
+            WriteLittleEndianUint64(stream, object.SourceId);
+            stream << foundation::uint32{0} << foundation::uint32{0} << foundation::float32{0} << foundation::float32{0}
+                   << foundation::float32{0};
+        }
+        stream << foundation::uint32{0} << foundation::uint32{0};
+        REQUIRE(stream.status() == QDataStream::Ok);
+        SealCookedWorldLighting(lightingHeader, lighting);
+        return lightingHeader + '\n' + sceneBytes + lighting;
+    };
+    first_person::PlayableSnapshot withLighting;
+    REQUIRE(Decode(cookLightingFixture(ComputeEntitySourceId(staticLight)), withLighting) == true);
+    REQUIRE(withLighting.Switches.GetSize() == 2);
+    REQUIRE(withLighting.Lighting.SelectedLightIds.GetSize() == 1);
+    CHECK(withLighting.Lighting.SelectedLightIds[0] == ComputeEntitySourceId(staticLight));
+
     first_person::PlayableSnapshot fallback;
-    REQUIRE(Decode(withLighting, fallback) == true);
+    REQUIRE(Decode(cookLightingFixture(ComputeEntitySourceId(firstLight)), fallback) == true);
     REQUIRE(fallback.Switches.GetSize() == 2);
     CHECK(fallback.Switches[0].LightSourceId == ComputeEntitySourceId(firstLight));
     CHECK(fallback.Lighting.Charts.IsEmpty() == true);
