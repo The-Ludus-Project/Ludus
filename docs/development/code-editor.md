@@ -85,7 +85,11 @@ revision paired with the running build.
   state and effects when it completes. The GameHost provider supports
   unconditional line and node breakpoints plus top-frame locals. Conditions,
   hit counts, logpoints, and caller-frame locals are unavailable for this
-  provider.
+  provider. In a graph, **Step Over Node** advances to the next authored node
+  reached by execution, a breakpoint, or the end of the invocation. **Over**
+  takes a single compiled step. **Show Generated Luau** shows the exact cooked
+  source and the selected frame's compiled line, including lines without an
+  authored node. Save and cook the graph to refresh that preview.
 - **Native C/C++.** Install `lldb-dap` from the pinned LLVM toolchain and
   open **View → Native Debugger**. Choose **Attach to Live Play** or
   **Start Live Play and Attach**. The latter builds and starts the GameHost
@@ -106,6 +110,12 @@ value is marked unavailable. The full Variables table remains available.
 location. Source decorations clear on resume and follow the current stop and
 matching source revision. These controls leave the source and undo history
 intact.
+
+The scripted-game fixture shows the current invocation's staged command count
+beside the committed tick and door state. A false guard leaves the staged
+count at zero. A paused invocation can report a staged command while the door
+is still closed. Continue to completion to see the command applied and the
+fixture's clear color change.
 
 ## Language services
 

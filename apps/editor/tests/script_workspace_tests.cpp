@@ -1,9 +1,12 @@
 // Explicit S5 journey uses a real Qt workspace, installed SDK, compiler and
 // out-of-process GameHost. Offscreen rendering proves wiring, not GPU output.
+#include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
+#include "internal/code_editor_area.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
 #include "internal/main_window.h"
+#include "internal/native_debug_workspace.h"
 #include "internal/script_workspace.h"
 #include "internal/state_view.h"
 
@@ -14,7 +17,10 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -36,6 +42,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTimer>
+#include <QTreeWidget>
 
 using namespace ludus::editor;
 namespace
@@ -85,7 +92,7 @@ QByteArray ReadScript(const QString& path)
     REQUIRE(file.open(QIODevice::ReadOnly));
     return file.readAll();
 }
-QPushButton* Button(ScriptWorkspace& workspace, const QString& text)
+QPushButton* Button(const QWidget& workspace, const QString& text)
 {
     for (auto* button : workspace.findChildren<QPushButton*>())
     {
@@ -428,17 +435,80 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     REQUIRE(controller.PlayState().ScriptStatus.value(QStringLiteral("applied")).toInt() == 0);
     REQUIRE_FALSE(controller.CanBuildReload());
     const auto oldStop = controller.PlayState().ScriptStatus.value(QStringLiteral("stop"));
-    workspace.Send(QStringLiteral("into"));
-    REQUIRE(Await([&]() { return controller.PlayState().ScriptStatus.value(QStringLiteral("stop")) != oldStop; }));
-    REQUIRE(controller.PlayState().ScriptPaused);
-    REQUIRE(controller.PlayState().ScriptStatus.value(QStringLiteral("frames")).toArray().isEmpty() == false);
-    REQUIRE(workspace.grab().save(QDir(root).filePath(QStringLiteral("out/s5-workspace.png"))));
+    const auto getStatus = [&controller]() { return controller.PlayState().ScriptStatus; };
+    const auto getTopFrame = [&getStatus]() {
+        return getStatus().value(QStringLiteral("frames")).toArray().at(0).toObject();
+    };
+    QPushButton* stepNode = Button(workspace, QStringLiteral("Step Over Node"));
+    REQUIRE(stepNode != nullptr);
+    const auto advanceToNode = [&](const QString& node) {
+        REQUIRE(stepNode->isEnabled() == true);
+        stepNode->click();
+        REQUIRE(Await([&]() {
+                    return stepNode->isEnabled() == true && getTopFrame().value(QStringLiteral("node")) == node;
+                }) == true);
+    };
+    const QString conditionNode = QStringLiteral("0000000000000030");
+    const QString doorNode = QStringLiteral("0000000000000040");
+    const QString nextNode = QStringLiteral("0000000000000050");
+    advanceToNode(conditionNode);
+    advanceToNode(nextNode);
+    CHECK(getStatus().value(QStringLiteral("applied")).toInt() == 0);
+    CHECK(getStatus().value(QStringLiteral("staged_commands")).toInt(-1) == 0);
+    CHECK(getStatus().value(QStringLiteral("door_open")).toBool() == false);
     nodes->setCurrentCell(row, 2);
     Button(workspace, QStringLiteral("Clear breakpoint"))->click();
     REQUIRE(Await([&]() { return controller.PlayState().ScriptBusy == false; }));
     workspace.Send(QStringLiteral("continue"));
     REQUIRE(Await([&]() { return controller.PlayState().ScriptPaused == false; }));
-    REQUIRE(controller.PlayState().ScriptStatus.value(QStringLiteral("interactions")).toInt() == 1);
+    REQUIRE(getStatus().value(QStringLiteral("interactions")).toInt() == 1);
+
+    nodes->setCurrentCell(row, 2);
+    Button(workspace, QStringLiteral("Set breakpoint"))->click();
+    REQUIRE(Await([&]() { return controller.PlayState().ScriptBusy == false; }));
+    workspace.Send(QStringLiteral("interact"));
+    REQUIRE(Await([&]() { return controller.PlayState().ScriptPaused; }));
+    advanceToNode(conditionNode);
+    advanceToNode(doorNode);
+    const QJsonValue firstDoorLine = getTopFrame().value(QStringLiteral("line"));
+    CHECK(getStatus().value(QStringLiteral("staged_commands")).toInt(-1) == 0);
+    workspace.Send(QStringLiteral("over"));
+    REQUIRE(Await([&]() {
+                return stepNode->isEnabled() == true && getTopFrame().value(QStringLiteral("line")) != firstDoorLine;
+            }) == true);
+    CHECK(getTopFrame().value(QStringLiteral("node")) == doorNode);
+    CHECK(getStatus().value(QStringLiteral("applied")).toInt() == 0);
+    CHECK(getStatus().value(QStringLiteral("staged_commands")).toInt(-1) == 1);
+    CHECK(getStatus().value(QStringLiteral("door_open")).toBool() == false);
+    advanceToNode(nextNode);
+    CHECK(getStatus().value(QStringLiteral("applied")).toInt() == 0);
+    CHECK(getStatus().value(QStringLiteral("interactions")).toInt() == 1);
+    workspace.Send(QStringLiteral("over"));
+    REQUIRE(Await([&]() {
+                return stepNode->isEnabled() == true &&
+                       getTopFrame().value(QStringLiteral("node")).toString().isEmpty();
+            }) == true);
+    const QJsonValue unmappedStop = getStatus().value(QStringLiteral("stop"));
+    Button(workspace, QStringLiteral("Show Generated Luau"))->click();
+    CodeEditor* generated = workspace.findChild<CodeEditor*>(QStringLiteral("scriptGeneratedSource"));
+    REQUIRE(generated != nullptr);
+    CHECK(generated->isReadOnly() == true);
+    CHECK(generated->GetDebugLine() == getTopFrame().value(QStringLiteral("line")).toInt());
+    QTreeWidget* stack = workspace.findChild<QTreeWidget*>(QStringLiteral("debugStack"));
+    REQUIRE(stack != nullptr);
+    REQUIRE(stack->topLevelItem(0) != nullptr);
+    CHECK(stack->topLevelItem(0)->text(1).contains(
+        QStringLiteral(":%1").arg(getTopFrame().value(QStringLiteral("line")).toInt())));
+    stepNode->click();
+    CHECK(getStatus().value(QStringLiteral("stop")) == unmappedStop);
+    REQUIRE(workspace.grab().save(project.filePath(QStringLiteral("s5-workspace.png"))));
+    workspace.Send(QStringLiteral("continue"));
+    REQUIRE(Await([&]() { return controller.PlayState().ScriptPaused == false; }));
+    CHECK(getStatus().value(QStringLiteral("applied")).toInt() == 1);
+    CHECK(getStatus().value(QStringLiteral("interactions")).toInt() == 2);
+    CHECK(getStatus().value(QStringLiteral("door_open")).toBool() == true);
+    CHECK(generated->GetDebugLine() == 0);
+    generated->window()->close();
     const auto beforeRestart = controller.PlayState().ScriptStatus.value(QStringLiteral("execution"));
     workspace.Send(QStringLiteral("restart"));
     REQUIRE(Await(
@@ -520,9 +590,66 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
         return play.ScriptBusy == false && play.ScriptAction == QStringLiteral("breakpoint") &&
                play.ScriptStatus.value(QStringLiteral("resolved_line")).toInt() > 0;
     }));
+    source->setFocus();
     workspace.Send(QStringLiteral("interact"));
     REQUIRE(Await([&]() { return controller.PlayState().ScriptPaused; }));
     REQUIRE(controller.PlayState().ScriptStatus.value(QStringLiteral("interactions")).toInt() == 3);
+    DebugInspection* inspection = workspace.findChild<DebugInspection*>(QStringLiteral("scriptDebug"));
+    QTreeWidget* variables = workspace.findChild<QTreeWidget*>(QStringLiteral("debugVariables"));
+    REQUIRE(inspection != nullptr);
+    REQUIRE(variables != nullptr);
+    QCheckBox* announcements = inspection->findChild<QCheckBox*>();
+    REQUIRE(announcements != nullptr);
+    CHECK(source->hasFocus() == true);
+    QLineEdit* watches = inspection->findChild<QLineEdit*>();
+    REQUIRE(watches != nullptr);
+    watches->setText(QStringLiteral("amount, input"));
+    REQUIRE(stack->topLevelItemCount() >= 2);
+    CHECK(stack->topLevelItem(0)->text(0) == QStringLiteral("keepAmount"));
+    CHECK(inspection->GetInlineValues().contains(QStringLiteral("amount = 1")));
+    CHECK(inspection->GetInlineValues().contains(QStringLiteral("input = 1")));
+    stack->setFocus();
+    QTest::keyClick(stack, Qt::Key_Down);
+    REQUIRE(inspection->GetFrameIndex() == 1);
+    CHECK(variables->topLevelItemCount() == 0);
+    CHECK(inspection->GetInlineValues().contains(QStringLiteral("amount = unavailable")));
+    QTest::keyClick(stack, Qt::Key_Up);
+    REQUIRE(inspection->GetFrameIndex() == 0);
+    REQUIRE(source->GetDebugLine() == authoredLine);
+    const QJsonValue sourceStop = getStatus().value(QStringLiteral("stop"));
+    workspace.Send(QStringLiteral("into"));
+    REQUIRE(Await([&]() { return getStatus().value(QStringLiteral("stop")) != sourceStop; }));
+    CHECK(inspection->GetInlineValues().contains(QStringLiteral("amount = 2")));
+    const QJsonValue helperStop = getStatus().value(QStringLiteral("stop"));
+    workspace.Send(QStringLiteral("out"));
+    REQUIRE(Await([&]() { return getStatus().value(QStringLiteral("stop")) != helperStop; }));
+    CHECK(inspection->GetInlineValues().contains(QStringLiteral("amount = 1")));
+    CHECK(inspection->GetInlineValues().contains(QStringLiteral("input = unavailable")));
+    workspace.Send(QStringLiteral("continue"));
+    REQUIRE(Await([&]() { return controller.PlayState().ScriptPaused == false; }));
+    CHECK(inspection->GetInlineValues().isEmpty());
+    source->setTextCursor(anchor);
+    Button(workspace, QStringLiteral("Clear breakpoint"))->click();
+    REQUIRE(Await([&]() { return source->GetBreakpointMarkers().isEmpty(); }));
+    const QTextCursor comment = source->document()->find(QStringLiteral("demonstrate a relocated breakpoint"));
+    REQUIRE(comment.isNull() == false);
+    source->setTextCursor(comment);
+    Button(workspace, QStringLiteral("Set breakpoint"))->click();
+    REQUIRE(Await([&]() {
+                const QList<CodeBreakpointMarker>& markers = source->GetBreakpointMarkers();
+                return markers.size() == 1 && markers.constFirst().IsVerified &&
+                       markers.constFirst().Line == authoredLine;
+            }) == true);
+    announcements->setChecked(false);
+    source->setFocus();
+    workspace.Send(QStringLiteral("interact"));
+    REQUIRE(Await([&]() { return controller.PlayState().ScriptPaused; }));
+    CHECK(getStatus().value(QStringLiteral("stop")) != sourceStop);
+    CHECK(stack->topLevelItemCount() >= 2);
+    CHECK(source->hasFocus() == true);
+    announcements->setChecked(true);
+    CHECK(source->toPlainText() == QString::fromUtf8(text));
+    CHECK(workspace.CanUndo() == false);
     REQUIRE(source->GetDebugLine() == authoredLine);
     source->appendPlainText(QStringLiteral("-- draft while paused"));
     REQUIRE(source->GetDebugLine() == 0);
@@ -532,6 +659,76 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     workspace.Send(QStringLiteral("restart"));
     REQUIRE(Await([&]() { return controller.PlayState().ScriptPaused == false; }));
     REQUIRE(controller.PlayState().ScriptStatus.value(QStringLiteral("interactions")).toInt() == 0);
+    if (qEnvironmentVariableIsSet("LUDUS_TEST_NATIVE_DEBUG_JOURNEY") == true)
+    {
+        REQUIRE(FindPinnedLldbDap().isEmpty() == false);
+        QPushButton* clearBreakpoint = Button(workspace, QStringLiteral("Clear breakpoint"));
+        REQUIRE(Await([&]() {
+                    const QList<CodeBreakpointMarker>& markers = source->GetBreakpointMarkers();
+                    return clearBreakpoint->isEnabled() == true && markers.size() == 1 &&
+                           markers.constFirst().IsVerified == true;
+                }) == true);
+        source->setTextCursor(source->document()->find(QStringLiteral("amount += 1")));
+        clearBreakpoint->click();
+        REQUIRE(Await([&]() { return source->GetBreakpointMarkers().isEmpty(); }));
+        CodeEditorArea code;
+        NativeDebugWorkspace native(controller, code);
+        code.SetProject(project.path(), 1);
+        const QString nativeSource = project.filePath(QStringLiteral("src/game.cpp"));
+        REQUIRE(code.OpenFile(nativeSource, false));
+        CodeDocumentTab* tab = code.GetActiveTabOrNull();
+        REQUIRE(tab != nullptr);
+        CodeEditor& nativeEditor = tab->GetEditor();
+        const QTextCursor nativeAnchor =
+            nativeEditor.document()->find(QStringLiteral("status = owner.Scripts.BeginDebug"));
+        REQUIRE(nativeAnchor.isNull() == false);
+        nativeEditor.setTextCursor(nativeAnchor);
+        Q_EMIT nativeEditor.BreakpointLineRequested(nativeAnchor.blockNumber() + 1);
+        QTimer::singleShot(0, []() {
+            QDialog* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            REQUIRE(dialog != nullptr);
+            QLineEdit* condition = dialog->findChild<QLineEdit*>();
+            REQUIRE(condition != nullptr);
+            condition->setText(QStringLiteral("amount == 2"));
+            QDialogButtonBox* buttons = dialog->findChild<QDialogButtonBox*>();
+            REQUIRE(buttons != nullptr);
+            buttons->button(QDialogButtonBox::Ok)->click();
+        });
+        Button(native, QStringLiteral("Breakpoint Details"))->click();
+        Button(native, QStringLiteral("Attach to Live Play"))->click();
+        QPushButton* disconnect = Button(native, QStringLiteral("Disconnect"));
+        REQUIRE(disconnect != nullptr);
+        REQUIRE(Await([&]() {
+                    const QList<CodeBreakpointMarker>& markers = nativeEditor.GetBreakpointMarkers();
+                    return markers.size() == 1 && markers.constFirst().IsVerified == true;
+                }) == true);
+        QSpinBox* amount = workspace.findChild<QSpinBox*>();
+        REQUIRE(amount != nullptr);
+        amount->setValue(1);
+        workspace.Send(QStringLiteral("interact"));
+        REQUIRE(Await([&]() { return controller.PlayState().ScriptBusy == false; }));
+        CHECK(nativeEditor.GetDebugLine() == 0);
+        CHECK(getStatus().value(QStringLiteral("door_open")).toBool() == false);
+        CHECK(getStatus().value(QStringLiteral("tick")).toString().endsWith(QLatin1Char('1')));
+        amount->setValue(2);
+        workspace.Send(QStringLiteral("interact"));
+        DebugInspection* nativeInspection = native.findChild<DebugInspection*>();
+        REQUIRE(nativeInspection != nullptr);
+        QLineEdit* nativeWatches = nativeInspection->findChild<QLineEdit*>();
+        REQUIRE(nativeWatches != nullptr);
+        nativeWatches->setText(QStringLiteral("amount"));
+        REQUIRE(Await([&]() { return nativeEditor.GetDebugLine() == nativeAnchor.blockNumber() + 1; }));
+        REQUIRE(Await([&]() { return nativeInspection->GetInlineValues().contains(QStringLiteral("amount = 2")); }));
+        CHECK(code.HasDirtyBuffers() == false);
+        Button(native, QStringLiteral("Continue"))->click();
+        REQUIRE(Await([&]() { return controller.PlayState().ScriptBusy == false; }));
+        CHECK(getStatus().value(QStringLiteral("applied")).toInt() == 1);
+        CHECK(getStatus().value(QStringLiteral("tick")).toString().endsWith(QLatin1Char('2')));
+        disconnect->click();
+        REQUIRE(Await([&]() { return Button(native, QStringLiteral("Attach to Live Play"))->isEnabled(); }));
+        CHECK(nativeInspection->GetInlineValues().isEmpty());
+    }
+
     controller.Stop();
     REQUIRE(Await([&]() { return controller.PlayState().Phase == PlayPhase::Stopped && controller.CanPlay(); }));
     REQUIRE(controller.PlayState().ScriptStatus.isEmpty());

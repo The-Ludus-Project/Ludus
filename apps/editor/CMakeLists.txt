@@ -615,6 +615,7 @@ add_library(ludus_editor_code STATIC
     src/internal/code_document_tab.h src/code_document_tab.cpp
     src/internal/code_editor_area.h src/code_editor_area.cpp
     src/internal/code_status_bar.h src/code_status_bar.cpp
+    src/internal/luau_debug_adapter.h src/luau_debug_adapter.cpp
     src/internal/script_code_document.h src/script_code_document.cpp
     src/internal/code_syntax_highlighter.h src/code_syntax_highlighter.cpp
     src/internal/code_syntax_grammars.h

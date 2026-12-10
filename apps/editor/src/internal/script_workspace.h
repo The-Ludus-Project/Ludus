@@ -6,6 +6,7 @@
 
 #include "internal/controller.h"
 #include "internal/error_list.h"
+#include "internal/luau_debug_adapter.h"
 #include "internal/script_code_document.h"
 
 #include <QByteArray>
@@ -19,6 +20,7 @@
 
 QT_BEGIN_NAMESPACE
 class QComboBox;
+class QDialog;
 class QToolButton;
 class QLabel;
 class QPushButton;
@@ -83,6 +85,12 @@ private:
     [[nodiscard]] QJsonObject getCookedProgram(const QJsonValue& asset) const;
     void toggleSourceBreakpoint(foundation::int32 line);
     void runToCursor();
+    void stepOverNode();
+    void showGeneratedSource();
+    void refreshGeneratedSource();
+    [[nodiscard]] bool advanceNodeStep(const QString& run, bool hasCookedSource);
+    void sendDebugExecution(const QString& command);
+    [[nodiscard]] QJsonObject requestDebugSnapshot(const QString& command, const QJsonObject& arguments);
     void queueBreakpoint(const QString& path, foundation::int32 requestedLine, bool isTemporaryRemoval);
     void retireTemporaryBreakpoint(const QString& stop);
     [[nodiscard]] QJsonObject Cursor(const QString& action) const;
@@ -106,12 +114,26 @@ private:
         bool IsPending = true;
         bool ShouldRemove = false;
         bool IsTemporary = false;
+        QString BindingMessage;
     };
     QHash<QString, QList<ScriptBreakpoint>> mBreakpoints;
     QString mPendingBreakpointPath;
     foundation::int32 mPendingBreakpointLine = 0;
     foundation::int32 mPendingBreakpointFirstLine = 0;
     bool mWasPendingBreakpointRemoval = false;
+    struct NodeStep
+    {
+        QString Run;
+        QString Invocation;
+        QString Stop;
+        QString Source;
+        QString Node;
+        foundation::int32 Remaining = 0;
+    };
+    NodeStep mNodeStep;
+    QString mNodeStepMessage;
+    LuauDebugAdapter mDebugAdapter;
+    int mDebugSequence = 0;
     QString mDebugRun;
     QString mDisplayedStop;
     QString mTemporaryBreakpointPath;
@@ -120,7 +142,8 @@ private:
     foundation::int32 mTemporaryBreakpointFirstLine = 0;
     QStringList mFrameAssets;
     QList<DebugFrameLocation> mFrames;
-    QList<DebugValue> mLocals;
+    QList<int> mFrameIds;
+    QList<foundation::int32> mCompiledLines;
     QJsonObject Program_;
     QJsonObject Sidecar_;
     QJsonObject Evidence_;
@@ -149,6 +172,13 @@ private:
     QPushButton* Break_;
     QPushButton* ClearBreak_;
     QPushButton* mRunToCursor;
+    QPushButton* mStepOverNode;
+    QPushButton* mShowGeneratedSource;
+    QDialog* mGeneratedDialogOrNull = nullptr;
+    CodeEditor* mGeneratedSourceOrNull = nullptr;
+    QLabel* mGeneratedStatusOrNull = nullptr;
+    QString mCookDirectory;
+    QString mPreviewPath;
     QSpinBox* Amount_;
 };
 } // namespace ludus::editor
