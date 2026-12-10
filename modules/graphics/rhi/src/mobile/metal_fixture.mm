@@ -15,6 +15,8 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
     CAMetalLayer* _layer;
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _pipeline;
+    id<MTLRenderPipelineState> _playPipeline;
+    uint64 _lastPlayRevision;
     id<MTLCommandBuffer> _pending;
     ReportGraphics _report;
     CGSize _extent;
@@ -23,6 +25,7 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
     bool mHasPresentedClear;
     bool mHasPresentedTriangle;
     bool mShouldDrawTriangle;
+    bool mShouldDrawPlay;
     bool mHasFailed;
     bool mShouldRestartFixture;
 }
@@ -112,7 +115,7 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
             _report({"first-present",
                      _generation,
                      _drawableGeneration,
-                     mShouldDrawTriangle == true ? "triangle" : "clear"});
+                     mShouldDrawPlay == true ? "play" : (mShouldDrawTriangle == true ? "triangle" : "clear")});
         }
         mHasPresentedClear = true;
         mHasPresentedTriangle = mHasPresentedTriangle == true || mShouldDrawTriangle == true;
@@ -125,12 +128,41 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
     return true;
 }
 
-- (void)draw
+- (void)preparePlay
+{
+    NSURL* libraryUrl = [NSBundle.mainBundle URLForResource:@"mobile-play" withExtension:@"metallib"];
+    NSError* errorOrNull = nil;
+    id<MTLLibrary> library = libraryUrl == nil ? nil : [_layer.device newLibraryWithURL:libraryUrl error:&errorOrNull];
+    if (library != nil)
+    {
+        MTLRenderPipelineDescriptor* description = [[MTLRenderPipelineDescriptor alloc] init];
+        description.vertexFunction = [library newFunctionWithName:@"playVertex"];
+        description.fragmentFunction = [library newFunctionWithName:@"playFragment"];
+        description.colorAttachments[0].pixelFormat = _layer.pixelFormat;
+        _playPipeline = [_layer.device newRenderPipelineStateWithDescriptor:description error:&errorOrNull];
+    }
+    if (_playPipeline == nil)
+    {
+        _report({"unsupported", _generation, 0, "Play shader pipeline. Rebuild and reinstall the complete M3 bundle."});
+        mHasFailed = true;
+    }
+}
+
+- (void)draw:(const PlayFrame*)frameOrNull
 {
     if ([self collect] == false || mHasFailed == true || _layer == nil || _layer.drawableSize.width <= 0 ||
         _layer.drawableSize.height <= 0)
     {
         return;
+    }
+    const bool shouldDrawPlay = frameOrNull != nullptr && frameOrNull->DrawCount != 0;
+    if (shouldDrawPlay == true && _playPipeline == nil)
+    {
+        [self preparePlay];
+        if (mHasFailed == true)
+        {
+            return;
+        }
     }
     @autoreleasepool
     {
@@ -178,8 +210,20 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
             mHasFailed = true;
             return;
         }
-        mShouldDrawTriangle = _pipeline != nil && mHasPresentedClear == true;
-        if (mShouldDrawTriangle == true)
+        mShouldDrawPlay = shouldDrawPlay;
+        mShouldDrawTriangle = shouldDrawPlay == false && _pipeline != nil && mHasPresentedClear == true;
+        if (shouldDrawPlay == true)
+        {
+            [encoder setRenderPipelineState:_playPipeline];
+            for (usize index = 0; index < frameOrNull->DrawCount; ++index)
+            {
+                const PlayDraw& draw = frameOrNull->Draws[index];
+                [encoder setVertexBytes:&draw.Constants length:sizeof(draw.Constants) atIndex:0];
+                [encoder setFragmentBytes:&draw.Constants length:sizeof(draw.Constants) atIndex:0];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:draw.VertexCount];
+            }
+        }
+        else if (mShouldDrawTriangle == true)
         {
             [encoder setRenderPipelineState:_pipeline];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:TRIANGLE_VERTICES];
@@ -188,6 +232,11 @@ constexpr ludus::foundation::float64 CLEAR_BLUE = 0.23;
         [command presentDrawable:drawable];
         _pending = command;
         [command commit];
+        if (shouldDrawPlay == true && frameOrNull->Revision > _lastPlayRevision)
+        {
+            _lastPlayRevision = frameOrNull->Revision;
+            _report({"play-submit", _generation, _drawableGeneration, "Metal command committed", _lastPlayRevision});
+        }
     }
 }
 

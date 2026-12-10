@@ -25,14 +25,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
 elseif(ANDROID)
     find_program(LUDUS_MOBILE_GLSLC NAMES glslc REQUIRED NO_CMAKE_FIND_ROOT_PATH NO_DEFAULT_PATH
         PATHS "${CMAKE_ANDROID_NDK}/shader-tools/${ludus_ndk_host}")
-    foreach(stage IN ITEMS vert frag)
-        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/fixture.${stage}.inc"
+    foreach(stage IN ITEMS fixture.vert fixture.frag play.vert play.frag)
+        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${stage}.inc"
             COMMAND "${LUDUS_MOBILE_GLSLC}" --target-env=vulkan1.1 -mfmt=c
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/fixture.${stage}"
-                -o "${CMAKE_CURRENT_BINARY_DIR}/fixture.${stage}.inc"
-            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/fixture.${stage}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${stage}"
+                -o "${CMAKE_CURRENT_BINARY_DIR}/${stage}.inc"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${stage}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/play_layout.h"
             VERBATIM)
-        target_sources(ludus_mobile_surface_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/fixture.${stage}.inc")
+        target_sources(ludus_mobile_surface_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${stage}.inc")
     endforeach()
     target_sources(ludus_mobile_surface_fixture PRIVATE vulkan_device.cpp vulkan_fixture.cpp vulkan_targets.cpp)
     target_include_directories(ludus_mobile_surface_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

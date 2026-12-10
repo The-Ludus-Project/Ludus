@@ -11,6 +11,8 @@ set_target_properties(
 target_sources(
     ludus_input
     PRIVATE
+        src/touch.cpp
+        src/touch_actions.cpp
         src/key.cpp
         src/keyboard.cpp
         src/input_debug.cpp
@@ -20,6 +22,8 @@ target_sources(
         BASE_DIRS
             include
         FILES
+            include/ludus/input/touch.h
+            include/ludus/input/touch_actions.h
             include/ludus/input/key.h
             include/ludus/input/keyboard_event.h
             include/ludus/input/relative_pointer_motion.h
@@ -36,16 +40,17 @@ target_include_directories(
 
 # Input publicly depends on FoundationBase for the fixed-width vocabulary and
 # UniquePtr, and on FoundationMemory for the DomainDeleter of its reducer owner.
-# FoundationContainers (StaticArray) and FoundationLogging are private
-# implementation details and must not leak into the installed interface.
+# Touch uses inline FoundationContainers storage; FoundationLogging and
+# FoundationMath remain implementation dependencies.
 target_link_libraries(
     ludus_input
     PUBLIC
         Ludus::FoundationBase
         Ludus::FoundationMemory
-    PRIVATE
         Ludus::FoundationContainers
+    PRIVATE
         Ludus::FoundationLogging
+        Ludus::FoundationMath
 )
 
 ludus_apply_project_defaults(ludus_input)
@@ -68,6 +73,7 @@ if(LUDUS_BUILD_TESTS)
             tests/reducer_tests.cpp
             tests/action_tests.cpp
             tests/trace_tests.cpp
+            tests/touch_tests.cpp
     )
     # Tests reach into src/internal to instantiate the capacity-parameterized
     # reducer directly (tiny-capacity overflow / sequence-exhaustion coverage).

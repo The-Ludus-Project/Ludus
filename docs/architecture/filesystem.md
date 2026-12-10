@@ -368,7 +368,7 @@ also requires waiting for terminal completion before buffer reuse.
 ## F5 persistence and cooked-file hints
 
 `persistence.hpp` adds an explicit host-selected `WriteDirectory` capability,
-separate from read mounts. Windows, Linux and macOS pin the trusted root.
+separate from read mounts. Windows, Linux, macOS, iOS and Android pin the trusted root.
 Other targets return Unsupported. `Publish` admits a
 complete caller buffer against `MaxBytes` (32 MiB by default), traverses existing
 parents without following child symlinks, and refuses non-regular destinations.

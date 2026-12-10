@@ -432,7 +432,17 @@ bool VulkanFixture::createTargets(Surface& inoutSurface, VkFormat format, uint32
     {
         return true;
     }
-    const VkPipelineLayoutCreateInfo layout{ .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+    const VkPushConstantRange constants
+    {
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+        .size = sizeof(PlayDrawConstants),
+    };
+    const VkPipelineLayoutCreateInfo layout
+    {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .pushConstantRangeCount = 1,
+        .pPushConstantRanges = &constants,
+    };
     return vkCreatePipelineLayout(mContext.Device, &layout, nullptr, &inoutSurface.PipelineLayout) == VK_SUCCESS &&
            CreateTrianglePipeline(mContext.Device,
                                   inoutSurface.Pass,
@@ -500,8 +510,21 @@ bool VulkanFixture::collectFlight(Surface& inoutSurface, uint64 timeout) noexcep
     return true;
 }
 
-void VulkanFixture::submit(Surface& inoutSurface) noexcept
+void VulkanFixture::submit(Surface& inoutSurface, const PlayFrame* frameOrNull) noexcept
 {
+    const bool shouldDrawPlay =
+        frameOrNull != nullptr && frameOrNull->DrawCount != 0 && inoutSurface.PipelineLayout != VK_NULL_HANDLE;
+    if (shouldDrawPlay == true && inoutSurface.PlayPipeline == VK_NULL_HANDLE &&
+        CreatePlayPipeline(mContext.Device,
+                           inoutSurface.Pass,
+                           inoutSurface.PipelineLayout,
+                           inoutSurface.Extent,
+                           inoutSurface.PlayPipeline) != VK_SUCCESS)
+    {
+        report(inoutSurface, "unsupported", "Play shader pipeline. Rebuild and reinstall the complete M3 APK.");
+        inoutSurface.HasFailed = true;
+        return;
+    }
     const VkCommandBuffer command = inoutSurface.Commands;
     const VkCommandBufferBeginInfo begin
     {
@@ -524,9 +547,25 @@ void VulkanFixture::submit(Surface& inoutSurface) noexcept
         .clearValueCount = 1,
         .pClearValues = &CLEAR_COLOR,
     };
-    const bool shouldDrawTriangle = inoutSurface.Pipeline != VK_NULL_HANDLE && inoutSurface.HasPresentedClear == true;
+    const bool shouldDrawTriangle =
+        shouldDrawPlay == false && inoutSurface.Pipeline != VK_NULL_HANDLE && inoutSurface.HasPresentedClear == true;
     vkCmdBeginRenderPass(command, &pass, VK_SUBPASS_CONTENTS_INLINE);
-    if (shouldDrawTriangle == true)
+    if (shouldDrawPlay == true)
+    {
+        vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, inoutSurface.PlayPipeline);
+        for (usize index = 0; index < frameOrNull->DrawCount; ++index)
+        {
+            const PlayDraw& draw = frameOrNull->Draws[index];
+            vkCmdPushConstants(command,
+                               inoutSurface.PipelineLayout,
+                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                               0,
+                               sizeof(draw.Constants),
+                               &draw.Constants);
+            vkCmdDraw(command, draw.VertexCount, 1, 0, 0);
+        }
+    }
+    else if (shouldDrawTriangle == true)
     {
         vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, inoutSurface.Pipeline);
         vkCmdDraw(command, TRIANGLE_VERTICES, 1, 0, 0);
@@ -554,6 +593,11 @@ void VulkanFixture::submit(Surface& inoutSurface) noexcept
         return;
     }
     inoutSurface.Pending = Flight::Rendering;
+    if (shouldDrawPlay == true && frameOrNull->Revision > mLastPlayRevision)
+    {
+        mLastPlayRevision = frameOrNull->Revision;
+        report(inoutSurface, "play-submit", "Vulkan queue submission", mLastPlayRevision);
+    }
     const VkSwapchainPresentFenceInfoEXT fence
     {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT,
@@ -580,14 +624,16 @@ void VulkanFixture::submit(Surface& inoutSurface) noexcept
         if (inoutSurface.HasPresentedClear == false ||
             (shouldDrawTriangle == true && inoutSurface.HasPresentedTriangle == false))
         {
-            report(inoutSurface, "first-present", shouldDrawTriangle == true ? "triangle" : "clear");
+            report(inoutSurface,
+                   "first-present",
+                   shouldDrawPlay == true ? "play" : (shouldDrawTriangle == true ? "triangle" : "clear"));
         }
         inoutSurface.HasPresentedClear = true;
         inoutSurface.HasPresentedTriangle = inoutSurface.HasPresentedTriangle == true || shouldDrawTriangle == true;
     }
 }
 
-void VulkanFixture::drawSurface(Surface& inoutSurface) noexcept
+void VulkanFixture::drawSurface(Surface& inoutSurface, const PlayFrame* frameOrNull) noexcept
 {
     const bool hasAcquiredImage = inoutSurface.Pending == Flight::Acquiring;
     if (collectFlight(inoutSurface) == false || mHasDeviceLost == true || inoutSurface.HasFailed == true)
@@ -606,7 +652,7 @@ void VulkanFixture::drawSurface(Surface& inoutSurface) noexcept
     }
     else if (hasAcquiredImage == true)
     {
-        submit(inoutSurface);
+        submit(inoutSurface, frameOrNull);
         return;
     }
     if (inoutSurface.Native == VK_NULL_HANDLE && bindWindow(inoutSurface) == false)
@@ -633,12 +679,12 @@ void VulkanFixture::drawSurface(Surface& inoutSurface) noexcept
         inoutSurface.Pending = Flight::Acquiring;
         if (collectFlight(inoutSurface) == true && mHasDeviceLost == false)
         {
-            submit(inoutSurface);
+            submit(inoutSurface, frameOrNull);
         }
     }
 }
 
-void VulkanFixture::Draw() noexcept
+void VulkanFixture::Draw(const PlayFrame* frameOrNull) noexcept
 {
     const usize slot = mRetirement.GetActive();
     if (slot != SurfaceRetirement::NO_SLOT)
@@ -654,7 +700,7 @@ void VulkanFixture::Draw() noexcept
             }
         }
         Surface& surface = mSurfaces[slot];
-        drawSurface(surface);
+        drawSurface(surface, frameOrNull);
         if (surface.HasFailed == true || mHasDeviceLost == true)
         {
             Detach(surface.Generation);
@@ -673,6 +719,7 @@ void VulkanFixture::releaseSwapchain(Surface& inoutSurface) const noexcept
     vkDestroyFence(mContext.Device, inoutSurface.RenderFence, nullptr);
     vkDestroyFence(mContext.Device, inoutSurface.PresentFence, nullptr);
     vkDestroySemaphore(mContext.Device, inoutSurface.Rendered, nullptr);
+    vkDestroyPipeline(mContext.Device, inoutSurface.PlayPipeline, nullptr);
     vkDestroyPipeline(mContext.Device, inoutSurface.Pipeline, nullptr);
     vkDestroyPipelineLayout(mContext.Device, inoutSurface.PipelineLayout, nullptr);
     for (Image& image : inoutSurface.Images)

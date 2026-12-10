@@ -414,23 +414,110 @@ physical trace with the qualification evidence in
 
 ## M3: make the same game playable
 
-- [ ] Extend Input with touch and cancellation; map touch to shared game actions
-  without synthetic keyboard events. Test simultaneous contacts, ID reuse,
-  overflow, orientation and cancellation during background transitions.
-- [ ] Mount immutable cooked content from the Apple bundle and Android package;
-  avoid assuming APK entries are ordinary paths or uncompressed mapped files.
-  Define writable save/cache roots, quotas/errors and output preservation.
-- [ ] Validate worker reads, cancellation during shutdown, corrupt/missing packs,
-  bounded allocations and interruption-safe save replacement.
-- [ ] Package a small shared scene with mesh, texture, camera, basic UI and a
-  touch action. Cook Metal/SPIR-V variants on the host; verify shader reflection,
-  packing and capability admission against existing RHI/renderer contracts.
-- [ ] Save one game-state value, relaunch after process termination and verify
-  recovery. Cover schema mismatch and failed writes explicitly.
+The M3 fixture uses the same cooked orthographic route on UIKit/Metal and
+GameActivity/Vulkan. Hold the left arrow to advance the player to the highlighted
+pad. Lift and pause, or keep holding movement while you tap the right control.
+The right control collects on an inside release and adds one score marker. The
+middle control explicitly saves the score and turns green once the file and
+parent directory have synced. Focus loss and a change to bounds, scale, insets
+or surface identity cancel captured touches. A fresh touch uses the new layout.
 
-Exit: the same content revision is interactive and reloads a durable save on all
-devices. iPad resizing and Galaxy fold/unfold do not stretch input coordinates,
-retain stale contacts or require a desktop keyboard.
+### Build the playable fixture
+
+Configure one of the Development presets with `-DLUDUS_MOBILE_PLAYABLE=ON`.
+The iOS build also needs Xcode's Metal toolchain component
+(`xcodebuild -downloadComponent MetalToolchain`). Use the host's Python to cook
+the authored fixture and the platform shader tools to cook the Metal library
+or SPIR-V stages. A build with `LUDUS_MOBILE_PLAYABLE=OFF` runs the earlier
+smoke and presentation fixture.
+
+```bash
+cmake --preset ios-clang-development -DLUDUS_MOBILE_PLAYABLE=ON
+cmake --build --preset ios-clang-development --target ludus_mobile
+
+cmake --preset android-clang-development -DLUDUS_MOBILE_PLAYABLE=ON
+cmake --build --preset android-clang-development --target ludus_mobile
+build="$PWD/out/build/android-clang-development"
+gradle -p apps/mobile/android -PsmokeApplicationId=org.ludus.mobile.smoke.m3 \
+    -PnativeLibs="$build/apps/mobile/jniLibs" -PplayAssets="$build/apps/mobile/assets" assembleDebug
+```
+
+Use the [development signing and installation procedure](#build-and-run-the-m1-smoke-host)
+on iOS. Select a development profile for an isolated fixture bundle ID if you
+need to keep an earlier fixture installed.
+
+The asset mount uses a directory provider on iOS and a bounded immutable copy
+of the APK entry through Android's asset API. Both adapters mount the cooked
+pack under `Assets`. The app-private save root is Application Support on iOS
+and internal files on Android. The cache mount uses the OS-provided cache
+directory. The fixture writes only its fixed-size, versioned score record to the
+save root. A missing save starts a new game. A malformed or incompatible save
+is retained, and the save control shows an error. To start over, export that
+record if needed and remove it using the test harness before relaunching.
+Each explicit write uses the existing [atomic replacement](../architecture/filesystem.md#f5-persistence-and-cooked-file-hints)
+with file and parent synchronization. Home and same-process resume retain
+in-memory changes. A cold launch with no later write attempted restores the last
+acknowledged score. A failure after replacement can leave the new record visible
+even when synchronization failed. Background and teardown perform no implicit save for this fixture.
+
+### Qualify on physical devices
+
+Use the journeys on [#1232](https://github.com/The-Ludus-Project/Ludus/issues/1232)
+and retain separate iPhone, iPad and Galaxy records. Start with two overlapping
+contacts in both release orders, interruption before and after confirmation,
+a safe-area or size change while holding a contact, and the one-contact route
+with a pause. Then explicitly save score A, collect another marker, and
+check that Home/resume in the same process keeps the higher score. In a separate
+run stop the background process and relaunch to verify it restores A. Save a new
+value after relaunch and verify a second cold launch restores that value.
+
+Retrieve `Documents/ludus-m3.log` with the
+[host fixture's file-copy procedure](#record-an-m1-launcher-journey) on Apple.
+On Android, stream `adb -d logcat -s LudusM3:I` while testing. Record device, OS, content revision, display mode, scale and the
+visible outcome with each run. Save the trace before a cold launch replaces it.
+The `receipt` time is when the adapter hands the canonical record to Input.
+The `touch` time is when the game processes it on the fixed 60 Hz update, or
+at a lifecycle cancellation boundary. `capture` identifies the control and
+finger/stylus kind. `collected` records the game outcome. `submitted` records
+the first frame with a new gameplay or layout revision after a successful Metal
+commit or Vulkan queue submission. A submission timestamp precedes any display
+observation. Pair physical contact and visible response with display instrumentation
+when reporting that interval. Keep native event timestamps as diagnostic data
+from the OS clock. The Android receipt index is recorded independently of
+the stable pointer ID.
+
+The optional CMake settings exercise the study variants with the same packaged
+route. Keep settings fixed within each comparison except for the variable under
+study.
+
+| Setting | Fixture change |
+| --- | --- |
+| `LUDUS_MOBILE_PLAY_DRAG=ON` | Start a contact on the route, drag the provisional marker into the pad, then lift there to collect. The trace records the first entry and the end or cancellation. |
+| `LUDUS_MOBILE_PLAY_DELAY=ON` | Hold built images for 50 ms before offering them to presentation. Subtract the source frame's build timestamp in the `submitted` record's `contact` field from its submission time to measure the actual delay. Use the display mode of the ordinary drag run. |
+| `LUDUS_MOBILE_PLAY_CONTACT_CUES=ON` | A blue marker follows a contact while it is down. A larger green marker follows an accepted collect. |
+| `LUDUS_MOBILE_PLAY_LARGER_COLLECT=ON` | Increase the Collect hit region upward within the safe area. The icon and visible button bounds stay fixed. |
+| `LUDUS_MOBILE_PLAY_SAVE_CHECKPOINT=ON` | Stop the test process immediately before publishing the temporary score file. The trace emits `pre-publication` before stopping. |
+
+For the checkpoint variant, use an isolated development install. Save and
+acknowledge A in the normal app, or continue the first checkpoint to produce A.
+Start a second save and wait for the checkpoint trace. End the stopped process
+with the device harness, relaunch from the OS UI and verify A. Repeat the run
+with the harness continuing the stopped process. After it acknowledges B,
+relaunch and verify B. Capture the process IDs and checkpoint records before
+relaunch. On a debuggable Android package the harness can use
+`adb shell run-as <package> kill -CONT <pid>` or `kill -KILL <pid>` for that app's
+stopped process.
+
+The [touch input contract](../architecture/touch-input.md) describes reducer
+limits and the control ownership boundary. Use a repeatable trace and retain
+the actual outcome before interpreting misses, grip or reach, timing
+differences, or stylus behavior. The [filesystem recovery tests](../architecture/filesystem.md)
+cover publication interruption at the shared storage boundary. The save/reload
+journeys above are also required on the packaged builds.
+
+Exit requires the same content revision to be interactive and to reload its
+durable save on all named devices, including after resize or fold where
+supported.
 
 ## M4: qualify the required runtime surface
 
@@ -672,7 +759,7 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M0 | passed: [upstream LLVM 23 toolchain policy](#toolchain-policy-proposal), [#1229](https://github.com/The-Ludus-Project/Ludus/issues/1229) | passed: [inventory and provisioning](#apple-m0-evidence) | passed: [inventory and provisioning](#apple-m0-evidence) | passed: [Android M0 evidence](#android-m0-evidence) |
 | M1 | Passed · [implementation PR](https://github.com/The-Ludus-Project/Ludus/pull/2658), [all six records](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7357673599) | Passed · [healthy](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7357608663) and [control](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7357673599) | Passed · [healthy](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7357445190) and [control](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7357367019) | Passed · [healthy and control](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7329223485) |
 | M2 | not started | not started | not started | not started |
-| M3 | not started | not started | not started | not started |
+| M3 | In progress · [playable fixture](#m3-make-the-same-game-playable) | Physical qualification pending | Physical qualification pending | Physical qualification pending |
 | M4 | not started | not started | not started | not started |
 | M5 | not started | not started | not started | not started |
 | M6 | not started | not started | not started | not started |
