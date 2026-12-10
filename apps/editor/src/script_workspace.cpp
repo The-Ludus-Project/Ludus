@@ -226,6 +226,7 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
         "Luau supports line and node breakpoints. Conditions, hit counts and logpoints are unavailable."));
     mDebugInspection = new DebugInspection(this);
     mDebugInspection->setObjectName(QStringLiteral("scriptDebug"));
+    mDebugInspection->BindStackShortcut(*Text_);
     connect(mDebugInspection, &DebugInspection::FrameChanged, this, [this](foundation::int32 index) {
         if (index >= 0 && index < mFrames.size() && mFrames.at(index).Path != Path_ && Dirty_ == false &&
             mFrameAssets.at(index).isEmpty() == false)

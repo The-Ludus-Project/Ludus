@@ -36,7 +36,11 @@ class DebugInspection final : public QWidget
 public:
     explicit DebugInspection(QWidget* parentOrNull = nullptr);
 
-    void SetStop(const QString& identity, const QString& summary, const QList<DebugFrameLocation>& frames);
+    void BindStackShortcut(QWidget& inoutSource);
+    void SetStop(const QString& identity,
+                 const QString& summary,
+                 const QList<DebugFrameLocation>& frames,
+                 const QString& announcement = {});
     void SetValues(const QList<DebugValue>& values, const QString& message);
     void Clear(const QString& message);
     [[nodiscard]] foundation::int32 GetFrameIndex() const;

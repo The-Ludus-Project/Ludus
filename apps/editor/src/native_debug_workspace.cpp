@@ -274,6 +274,7 @@ void NativeDebugWorkspace::bindTabs()
         }
         tab->setProperty("nativeDebugBound", true);
         CodeEditor& editor = tab->GetEditor();
+        mInspection->BindStackShortcut(editor);
         if (mBreakpoints.contains(path) == true)
         {
             for (Breakpoint& point : mBreakpoints[path])
@@ -700,6 +701,10 @@ void NativeDebugWorkspace::onReply(int request, const QString& command, const QJ
         {
             mFailure = error + QStringLiteral(" · Check debugger permissions and reattach to Live Play.");
             detach();
+        }
+        else if (command == QStringLiteral("configurationDone") && mThread == 0)
+        {
+            mInspection->Clear(QStringLiteral("Native C/C++ · Attached to GameHost PID %1.").arg(mPid));
         }
         else if (command == QStringLiteral("initialize"))
         {

@@ -102,8 +102,9 @@ revision paired with the running build.
   stop Live Play, and start it again from the debugger. On Linux, use a
   current GameHost so it can authorize the local adapter PID for this process.
 
-Select a Call Stack frame to inspect its authored location and the copied
-Variables for that frame. **Inline watches** takes up to four comma-separated
+Press **Shift+F9** in paused source to focus Call Stack. Use the arrow keys
+to select a frame and inspect its authored location. From Call Stack, press
+**Ctrl+Shift+F9** to focus Variables. **Inline watches** takes up to four comma-separated
 local names and shows their current values beside the statement. A missing
 value is marked unavailable. The full Variables table remains available.
 **Announce stops** enables a screen-reader alert with the reason and source

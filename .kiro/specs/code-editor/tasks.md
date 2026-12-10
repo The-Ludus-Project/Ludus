@@ -461,11 +461,26 @@ compiled lines `20, 21, 27, 30` and the true branch at `20, 21, 22, 23, 24,
 Increment, If, DoorOpen, next If. Compiled line 30 has no authored node.
 The two invocations applied one door command in total.
 
-The installed-SDK Editor journey covers node stepping, breakpoint relocation,
-raw source mapping, copied values, pauses with a staged command, restart and
-reload. Set `LUDUS_TEST_NATIVE_DEBUG_JOURNEY=1` to include the supervised native
-conditional-breakpoint and detach path with pinned `lldb-dap`. Record the
-author walkthroughs and native screen-reader evidence in
+The Linux installed-SDK Editor journey passed with Clang 23.1.4 and pinned
+`lldb-dap` 23.1.8 for the Development game module (`-O2 -g`) and the same
+module compiled with `-O0 -g`. It verified the Luau breakpoint relocation,
+the compiled location without an authored node, stack selection and copied
+locals, reconnect and reload, the unpublished door command and its committed
+outcome. In the native editor, the input `1` completed without a stop and
+input `2` hit the conditional breakpoint in `Control`. The selected local
+and inline watch both showed `amount = 2`. Continue applied one command
+at tick `2`, and detach cleared debugger values.
+
+On X11 with Orca 50.3, the hosted Luau breakpoint kept focus in source
+and Orca spoke the stop reason and `encounter.luau`, line `7`, once.
+AT-SPI recorded no breakpoint announcement for the next invocation with
+alerts disabled. Shift+F9 focused Call Stack and keyboard navigation selected
+the caller and returned to the helper. Ctrl+Shift+F9 moved to Variables,
+where the copied local value was `1`.
+
+Set `LUDUS_TEST_NATIVE_DEBUG_JOURNEY=1` to include the supervised native
+conditional-breakpoint and detach path. Set it to `unoptimized` to run the
+game module with `-O0 -g`. Record the author walkthroughs in
 [#1267](https://github.com/The-Ludus-Project/Ludus/issues/1267).
 
 Gate: the `[lldb-dap]` tests and the Luau adapter tests pass, and a recorded

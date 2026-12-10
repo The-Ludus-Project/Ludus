@@ -490,7 +490,8 @@ void ScriptWorkspace::refreshDebugInspection()
                              : QString());
             mDebugInspection->SetStop(identity,
                                       outcome.isEmpty() == true ? summary : summary + QStringLiteral(" · ") + outcome,
-                                      mFrames);
+                                      mFrames,
+                                      QStringLiteral("Luau %1").arg(reason));
             showDebugFrame(true);
         }
         else
