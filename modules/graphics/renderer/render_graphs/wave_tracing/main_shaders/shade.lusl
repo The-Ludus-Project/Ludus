@@ -491,7 +491,7 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
 /// contribution before path throughput and optical power, with its charged, prepared optical chain.
 /// Keep light-vertex preparation out of the Metal kernel body to reduce peak pipeline compiler memory. Separate
 /// query input and output keep Slang from inlining this call and carry all query charges back to the caller.
-float32x3 PrepareWaveLightVertex(in SceneContext scene,
+[noinline] float32x3 PrepareWaveLightVertex(in SceneContext scene,
                                          in RayLaunch launch,
                                          in SurfaceHit receiver,
                                          in MaterialSample material,

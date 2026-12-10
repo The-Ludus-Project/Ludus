@@ -98,7 +98,7 @@ bool TryApproximateEmissiveTriangleTarget(in ReceiverLightingFrame frame,
 // https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
 // One copy of the two unrolled polygon preparations serves every site, which keeps the generated Metal artifact below
 // its size limit.
-bool TryEvaluateEmissiveTriangleTarget(in SceneContext scene,
+[noinline] bool TryEvaluateEmissiveTriangleTarget(in SceneContext scene,
                                                   in ReceiverLightingFrame frame,
                                                   in uint32 triangleIndex,
                                                   out EmissiveTriangleTarget outTarget)
@@ -149,7 +149,7 @@ TargetTotalEstimate MakeTargetTotalEstimate()
 /// p-hat alone, for the reservoir's and Z-hat's candidates: the same value TryEvaluateEmissiveTriangleTarget
 /// returns, without preparing polygons under RisTarget::FormFactor. Returns false as
 /// TryEvaluateEmissiveTriangleTarget does.
-bool
+[noinline] bool
 TryEvaluateResamplingTarget(SceneContext scene, ReceiverLightingFrame frame, uint32 triangleIndex, out float32 outTarget)
 {
     outTarget = 0;

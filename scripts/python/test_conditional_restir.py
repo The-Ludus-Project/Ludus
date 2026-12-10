@@ -58,7 +58,7 @@ class ConditionalRestirTests(unittest.TestCase):
         self.assertEqual(maximum + settings['CRIS_PREFIX_BOUNCES']['maximum'] + specular_chain_events,
                          technique['scene_interface']['surface_queries'])
         self.assertEqual(technique['scene_interface'],
-                         {'version': 1, 'surface_queries': 16, 'visibility_queries': 2})
+                         {'version': 1, 'surface_queries': 16, 'visibility_queries': 2, 'kernel_linking': 'PerProgram'})
 
     def test_direct_and_indirect_settings_preserve_build_and_graph_validity(self):
         root = self.create()

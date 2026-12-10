@@ -352,7 +352,7 @@ float32x2 RotateIntoCoherenceBasis(in SurfaceCoherence coherence, in float32x2 s
 
 /// k^2 Xi of the beam component with shape theta (Eq. (14)), restricted to the surface plane and inverted. k^2 Theta
 /// is r^2 theta transversally and (k sigma_zz)^2 along the propagation direction.
-SurfaceCoherence ComputeSurfaceCoherence(in Beam beam,
+[noinline] SurfaceCoherence ComputeSurfaceCoherence(in Beam beam,
                                                     in float32x3 shape,
                                                     in SurfaceFrame frame,
                                                     in float32 wavenumberPerWorld,
@@ -636,7 +636,7 @@ float32x3 GetHessianSampleWeights(in uint32 sampleIndex)
 /// U_x and U_y of Eq. (30) by finite differences in the scattered beam's transverse axes (p, s): five Fresnel
 /// evaluations besides the centre around outgoingWorld, with incidentWorld fixed. One loop, so the kernel inlines one
 /// Fresnel evaluation.
-void ComputeFresnelShapeDeformations(in float32x3 incidentWorld,
+[noinline] void ComputeFresnelShapeDeformations(in float32x3 incidentWorld,
                                                 in float32x3 outgoingWorld,
                                                 in ScatteringFrames frames,
                                                 in Complex eta,
@@ -678,7 +678,7 @@ struct Interaction
 /// Scatter a beam that arrives along -incidentWorld towards outgoingWorld: Eq. (16) (or Eq. (21), (32)) for the
 /// Stokes vector, Eq. (20) for the shapes. The returned beam's Stokes vector is the scattered radiance per unit
 /// incident radiance and solid angle times the incident Stokes vector, in the s/p frame (x = p) of the scattering.
-Beam ScatterBeam(in Beam incident, in float32x3 outgoingWorld, in Interaction interaction)
+[noinline] Beam ScatterBeam(in Beam incident, in float32x3 outgoingWorld, in Interaction interaction)
 {
     float32x3 incidentWorld = -incident.PropagationWorld;
     ScatteringFrames frames = MakeScatteringFrames(incident, outgoingWorld);

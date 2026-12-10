@@ -41,7 +41,7 @@ struct ShadingPoint
 /// Rebuild this pixel's recorded surface, after tracing and recording it when isPrimary. Returns false when the pixel
 /// needs no light: a primary miss (outRadiance is the environment) or a failure (queries.HasFailed is set, outRadiance
 /// is 0). On success outRadiance is the surface's emission.
-bool TryLoadShadingPoint(in SceneContext scene,
+[noinline] bool TryLoadShadingPoint(in SceneContext scene,
                                     in RayLaunch launch,
                                     in bool isPrimary,
                                     inout RayQueryContext inoutQueries,
@@ -100,7 +100,7 @@ bool TryLoadShadingPoint(in SceneContext scene,
 
 /// One sample of one technique of a prepared triangle, with its emission and shadow ray; zero when the technique
 /// cannot sample, the estimator gives the sample no weight or the sample is occluded.
-float32x3 SamplePolygonalLightTechnique(in SceneContext scene,
+[noinline] float32x3 SamplePolygonalLightTechnique(in SceneContext scene,
                                                 in ShadingPoint shadingPoint,
                                                 in TriangleData triangle,
                                                 in PolygonalLight light,
@@ -170,7 +170,7 @@ float32x3 SampleNonMeshLight(in SceneContext scene,
 
 /// Sum one estimate per source. Mesh lights use the polygonal techniques on each triangle;
 /// other kinds use the scene's incident-light sampler. Reserve the worst-case budget for all outputs.
-float32x3 ShadeSceneLights(in SceneContext scene,
+[noinline] float32x3 ShadeSceneLights(in SceneContext scene,
                                    in RayLaunch launch,
                                    in ShadingPoint shadingPoint,
                                    in uint32 estimator,

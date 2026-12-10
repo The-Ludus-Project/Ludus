@@ -183,7 +183,7 @@ bool FindLineProposal(in SceneContext scene,
 }
 
 /// FindLineProposal out of line, with the query context copied in and out (see the note above).
-bool ProposeLineOutOfLine(in SceneContext scene,
+[noinline] bool ProposeLineOutOfLine(in SceneContext scene,
                                      in RayLaunch launch,
                                      in SurfaceHit receiver,
                                      in float32x3 shadingNormalWorld,
@@ -380,7 +380,7 @@ float32 FindLineDensity(in SceneContext scene,
 }
 
 /// FindLineDensity out of line, with the query context copied in and out (see the note above).
-float32 EvaluateLineDensityOutOfLine(in SceneContext scene,
+[noinline] float32 EvaluateLineDensityOutOfLine(in SceneContext scene,
                                               in SurfaceHit receiver,
                                               in uint32 triangleIndex,
                                               in float32x2 barycentric,

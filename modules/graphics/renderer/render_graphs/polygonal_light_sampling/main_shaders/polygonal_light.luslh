@@ -141,7 +141,7 @@ struct PolygonalLight
 /// emitter whose geometric normal faces away from the receiver emits nothing towards it, which zeroes the
 /// coefficients. Returns false for a nonfinite vertex in the shading frame or after the LTC transform; an empty or
 /// edge-on clip succeeds with a zero integral, which disables that technique.
-bool TryPreparePolygonalLight(in PolygonalLightReceiver receiver,
+[noinline] bool TryPreparePolygonalLight(in PolygonalLightReceiver receiver,
                                          in float32x3 position0World,
                                          in float32x3 position1World,
                                          in float32x3 position2World,
@@ -217,7 +217,7 @@ struct PolygonalLightSample
 /// the technique is disabled (an empty LTC-space clip, section 4.1) or cannot sample, when its density at the
 /// normalized direction is not positive, when the direction lies below the shading horizon (an LTC sample may,
 /// section 4.1) or when it misses the triangle in FP32.
-bool TrySamplePolygonalLight(in PolygonalLightReceiver receiver,
+[noinline] bool TrySamplePolygonalLight(in PolygonalLightReceiver receiver,
                                         in PolygonalLight light,
                                         in uint32 technique,
                                         in float32x2 randomSample,

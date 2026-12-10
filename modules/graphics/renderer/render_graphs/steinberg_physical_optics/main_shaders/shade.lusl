@@ -502,7 +502,7 @@ static const uint32 BEAM_COMPONENT_COUNT = 3;
 /// Eq. (16)'s D for each transverse component of the beam at a rough-surface or grating lobe. isWave false is the
 /// radiometric coherent limit (Sigma^-1 = 0). selectedOrder GRATING_EVERY_ORDER sums every grating order; any other
 /// value evaluates that order alone. The components share one loop, so the kernel inlines each D once.
-ComponentDiffraction EvaluateComponentDiffraction(in ShadingVertex vertex,
+[noinline] ComponentDiffraction EvaluateComponentDiffraction(in ShadingVertex vertex,
                                                              in Beam beam,
                                                              in float32x3 incidentWorld,
                                                              in float32 wavelengthNanometers,
@@ -638,7 +638,7 @@ float32 ReadSensorIntensity(in Beam beam, in OpticsSettings settings, in float32
 /// the last vertex to one order (EstimateEndpoint); GRATING_EVERY_ORDER keeps every order.
 /// Rebuild path vertex index from the scene, without a ray: the same surface, material and frame that the camera path
 /// built there. Returns false when the scene no longer gives a valid material.
-bool TryRebuildShadingVertex(in SceneContext scene, in CameraPath path, in uint32 index, out ShadingVertex outVertex)
+[noinline] bool TryRebuildShadingVertex(in SceneContext scene, in CameraPath path, in uint32 index, out ShadingVertex outVertex)
 {
     outVertex = 0;
     PathVertex stored = GetPathVertex(path, index);
@@ -661,7 +661,7 @@ bool TryRebuildShadingVertex(in SceneContext scene, in CameraPath path, in uint3
     return true;
 }
 
-float32 EvaluatePathRadiance(in SceneContext scene,
+[noinline] float32 EvaluatePathRadiance(in SceneContext scene,
                                       in CameraPath path,
                                       in uint32 lastVertex,
                                       in LightEndpoint endpoint,
@@ -764,7 +764,7 @@ bool TryGetGratingWindow(in GratingWindows windows, in int32 order, out float32 
 /// GRATING_WINDOW_POINTS stratified wavelengths offset by windowOffset in [0, 1), which is unbiased; uniform hero
 /// wavelengths would find a coherent order's window of about a nanometre in few samples. Both share one loop, so the
 /// kernel inlines the path evaluation once.
-float32x3 EstimateEndpoint(in SceneContext scene,
+[noinline] float32x3 EstimateEndpoint(in SceneContext scene,
                                    in CameraPath path,
                                    in uint32 lastVertex,
                                    in ShadingVertex vertex,

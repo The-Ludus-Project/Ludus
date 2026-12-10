@@ -1197,7 +1197,8 @@ class RestirGiTemplateTests(unittest.TestCase):
         technique = next(technique for technique in manifest['techniques'] if technique['id'] == ray.TECHNIQUE)
         # Spatial reuse with seven neighbours traces 2 * 7 + 2 visibility rays at most; the initial pass traces the
         # camera ray, the sample ray and two path bounces.
-        self.assertEqual(technique['scene_interface'], {'version': 1, 'surface_queries': 5 + SPECULAR_CHAIN_EVENTS, 'visibility_queries': 16})
+        self.assertEqual(technique['scene_interface'], {'version': 1, 'surface_queries': 5 + SPECULAR_CHAIN_EVENTS,
+                                                        'visibility_queries': 16, 'kernel_linking': 'PerProgram'})
         compute = [program for program in manifest['programs'] if program['stage'] == 'compute']
         self.assertEqual([(program['id'], program['function']) for program in compute],
                          [('Initial', 'GenerateInitialSample'), ('Temporal', 'ResampleTemporal'),

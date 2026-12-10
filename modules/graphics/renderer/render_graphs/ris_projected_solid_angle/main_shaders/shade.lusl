@@ -74,7 +74,7 @@ ResampledLightContext MakeResampledLightContext(in SceneContext scene)
 /// hasLightFrame also builds the receiver's frame and LTC, which only the light strategy and MIS need.
 /// TryLoadShadingPoint and SampleLightStrategy are not inlined, so the passes that share them share one copy in the
 /// generated artifact. SampleBsdfStrategy is inlined; see its comment.
-bool TryLoadShadingPoint(in SceneContext scene,
+[noinline] bool TryLoadShadingPoint(in SceneContext scene,
                                     in RayLaunch launch,
                                     in bool hasLightFrame,
                                     inout RayQueryContext inoutQueries,
@@ -161,7 +161,7 @@ bool TryEvaluateSurrogateProbability(in SceneContext scene,
 /// are evaluated at the normalized world direction, as the BSDF-hit weights evaluate them, so W_L is one function of
 /// the direction at both sites. surrogateProbability is P-tilde(y); isMisWeighted applies W_L against BSDF sampling.
 /// Not inlined, like TryEvaluateEmissiveTriangleTarget, so both techniques share one copy.
-float32x3 SampleResampledLightTechnique(in SceneContext scene,
+[noinline] float32x3 SampleResampledLightTechnique(in SceneContext scene,
                                                 in ShadingPoint shadingPoint,
                                                 in EmissiveTriangleTarget target,
                                                 in LightTechnique technique,
@@ -281,7 +281,7 @@ float32x3 SampleResampledEmissiveLight(in SceneContext scene,
 
 /// Light strategy: one category draw. The emissive set is resampled; any other light keeps one SampleIncidentLight
 /// proposal and its shadow ray. With isMisWeighted it is weighted against BSDF sampling; otherwise weight one.
-float32x3 SampleLightStrategy(in SceneContext scene,
+[noinline] float32x3 SampleLightStrategy(in SceneContext scene,
                                       in RayLaunch launch,
                                       in ShadingPoint shadingPoint,
                                       in bool isMisWeighted,

@@ -4761,11 +4761,16 @@ TEST_CASE("LUSL wave-3 render-graph templates match their Slang originals",
     }
     SECTION("restir_gi")
     {
+        // restir_gi uses scene_interface.kernel_linking "PerProgram" so all three configurations and
+        // max-setting variants stay well under the 2 MiB SPIR-V artifact limit; per-configuration
+        // RayProgram indices ({0, 1, 2, 3}) differ from the merged Slang oracle's indices ({0, 2, 3, 4}),
+        // which decorrelates GetGraphPassIndex() random streams while preserving unbiased mean-RGB parity.
         entry = {"restir_gi",
                  {LUDUS_RG3_RESTIR_GI_TEMPLATE_DIRECTORY, "rg2_restir_gi_template.lurgrt"},
                  {LUDUS_RG3_RESTIR_GI_SLANG_ORACLE_DIRECTORY, "rg2_restir_gi_slang_oracle.lurgrt"},
                  4,
-                 true};
+                 true,
+                 false};
     }
     SECTION("guided_restir_fg_plus")
     {
