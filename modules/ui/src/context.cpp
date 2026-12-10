@@ -142,6 +142,14 @@ bool IsDirectional(EventKind kind) noexcept
     return kind >= EventKind::FocusLeft && kind <= EventKind::FocusDown;
 }
 
+ScrollRequest RequestScroll(const Element& panel, float64 delta) noexcept
+{
+    const float64 offset = static_cast<float64>(panel.ScrollOffset) + delta;
+    const float32 boundedOffset =
+        static_cast<float32>(Min(static_cast<float64>(panel.ScrollMaximum), Max(0.0, offset)));
+    return boundedOffset == panel.ScrollOffset ? ScrollRequest{} : ScrollRequest{panel.Id, boundedOffset};
+}
+
 // Thanks to W3C WAI's Dialog (Modal) Pattern, https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/:
 // modal focus wraps within the scope and returns to the opener or an authored recovery target.
 } // namespace
@@ -216,18 +224,6 @@ struct Context::State final
                        static_cast<float64>(clip.Y) + static_cast<float64>(clip.Height);
         }
 
-        [[nodiscard]] ScrollRequest RequestScroll(usize panel, float64 offset) const noexcept
-        {
-            if (panel == kRoot)
-            {
-                return {};
-            }
-            const Element& element = Elements[panel];
-            const float32 boundedOffset =
-                static_cast<float32>(Min(static_cast<float64>(element.ScrollMaximum), Max(0.0, offset)));
-            return boundedOffset == element.ScrollOffset ? ScrollRequest{} : ScrollRequest{element.Id, boundedOffset};
-        }
-
         [[nodiscard]] ScrollRequest Reveal(usize index) const noexcept
         {
             if (index == kRoot)
@@ -245,7 +241,7 @@ struct Context::State final
             const float64 bottomDelta =
                 topDelta + static_cast<float64>(Min(bounds.Height, clip.Height)) - static_cast<float64>(clip.Height);
             const float64 delta = topDelta < 0 ? topDelta : Max(0.0, bottomDelta);
-            return RequestScroll(panel, static_cast<float64>(Elements[panel].ScrollOffset) + delta);
+            return RequestScroll(Elements[panel], delta);
         }
 
         [[nodiscard]] WidgetId RecoverFocus(WidgetId preferred) const noexcept
@@ -852,9 +848,7 @@ InputResult Context::State::RouteAction(Event event) noexcept
                 buffer.Elements[panel].ScrollMaximum > 0)
             {
                 result.Consumed = true;
-                result.Scroll = buffer.RequestScroll(panel,
-                                                     static_cast<float64>(buffer.Elements[panel].ScrollOffset) +
-                                                         static_cast<float64>(event.ScrollDelta));
+                result.Scroll = RequestScroll(buffer.Elements[panel], static_cast<float64>(event.ScrollDelta));
             }
         }
         else if (IsFinite(event.X) && IsFinite(event.Y) && IsFinite(event.ScrollDelta))
@@ -867,9 +861,7 @@ InputResult Context::State::RouteAction(Event event) noexcept
                     buffer.Boxes[panel].Visible == true && Contains(buffer.GetScrollClip(panel), event))
                 {
                     result.Consumed = true;
-                    result.Scroll = buffer.RequestScroll(panel,
-                                                         static_cast<float64>(element.ScrollOffset) +
-                                                             static_cast<float64>(event.ScrollDelta));
+                    result.Scroll = RequestScroll(element, static_cast<float64>(event.ScrollDelta));
                     break;
                 }
             }

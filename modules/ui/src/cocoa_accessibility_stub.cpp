@@ -2,8 +2,6 @@
 
 namespace ludus::ui
 {
-CocoaAccessibility::~CocoaAccessibility() noexcept = default;
-
 Status CocoaAccessibility::TryAttach(void*, RouteEvent, void*) noexcept
 {
     return Status::InvalidState;

@@ -115,7 +115,7 @@ struct GraphemeHistory final
     bool HasIndicLinker = false;
     bool HasOddRegionalCount = false;
 
-    bool HasBoundary(GraphemeBreak current, IndicBreak indic, EmojiBreak emoji) const noexcept
+    [[nodiscard]] bool HasBoundary(GraphemeBreak current, IndicBreak indic, EmojiBreak emoji) const noexcept
     {
         if (Previous == GraphemeBreak::CarriageReturn && current == GraphemeBreak::LineFeed)
         {

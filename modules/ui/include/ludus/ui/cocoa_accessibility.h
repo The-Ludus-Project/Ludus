@@ -17,8 +17,13 @@ public:
 
     /// An unattached bridge, valid on every platform.
     CocoaAccessibility() noexcept = default;
+#if defined(LUDUS_PLATFORM_MACOS)
     /// Detach and release native elements.
     ~CocoaAccessibility() noexcept;
+#else
+    /// Destroy the unattached bridge on platforms without AppKit.
+    ~CocoaAccessibility() noexcept = default;
+#endif
     /// The installed native view has one bridge owner.
     CocoaAccessibility(const CocoaAccessibility&) = delete;
     /// A bridge cannot copy another bridge's installed native view.
