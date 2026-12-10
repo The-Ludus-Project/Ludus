@@ -2262,7 +2262,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     ludus_apply_project_defaults(ludus_editor_problem_report_tests)
     ludus_enable_test_exceptions(ludus_editor_problem_report_tests)
     add_test(NAME ludus_editor_problem_report_tests COMMAND ludus_editor_problem_report_tests)
-    set_tests_properties(ludus_editor_problem_report_tests PROPERTIES LABELS "unit;editor" TIMEOUT 180
+    set_tests_properties(ludus_editor_problem_report_tests PROPERTIES LABELS "unit;editor" TIMEOUT 120
         ENVIRONMENT "${editor_test_environment}")
     add_dependencies(ludus_editor_tests ludus_editor_problem_report_tests)
 
