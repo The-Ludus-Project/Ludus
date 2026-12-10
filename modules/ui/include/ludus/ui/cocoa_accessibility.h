@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ludus/foundation/base/config.h>
+
 #include <ludus/ui/context.h>
 
 namespace ludus::ui
@@ -39,7 +41,9 @@ public:
     /// Pass null and zero to clear the binding. The native editing view is retained until unbound or detached.
     void BindTextField(WidgetId id, void* viewOrNull) noexcept;
 
+#if defined(LUDUS_PLATFORM_MACOS)
 private:
     void* mContainerOrNull = nullptr;
+#endif
 };
 } // namespace ludus::ui
