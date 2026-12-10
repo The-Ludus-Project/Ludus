@@ -2,7 +2,9 @@
 
 #include "play_storage.hpp"
 
+#include <ludus/foundation/base/types.h>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/input/touch.h>
 #include <ludus/input/touch_actions.h>
 
 namespace ludus::mobile
@@ -59,18 +61,12 @@ class PlaySession final
 {
 public:
     explicit PlaySession(ReportPlay report, PlayStudy study = {}) noexcept;
-    [[nodiscard]] bool
-    Open(const filesystem::ProviderHandle& package, std::string_view saves, std::string_view cache = {}) noexcept;
+    [[nodiscard]] bool Open(const filesystem::ProviderHandle& package, PlayRoots roots) noexcept;
     [[nodiscard]] bool IsReady() const noexcept;
     void SetGeometry(const PlayGeometry& geometry) noexcept;
     void Suspend() noexcept;
     void CancelContacts() noexcept;
-    void Ingest(input::TouchPhase phase,
-                input::ContactKind kind,
-                uint64 nativeKey,
-                TouchPosition positionPixel,
-                uint64 nativeTimeNanoseconds,
-                uint32 nativePointerIndex = 0) noexcept;
+    void Ingest(input::TouchRecord record, uint32 nativePointerIndex = 0) noexcept;
     void Advance(uint64 steps) noexcept;
     [[nodiscard]] const presentation::PlayFrame& BuildFrame() noexcept;
     [[nodiscard]] uint64 GetGeneration() const noexcept;
@@ -86,7 +82,7 @@ private:
     void drawControls() noexcept;
     void drawRoute() noexcept;
 
-    enum Control : input::ActionId
+    enum Control : foundation::uint8
     {
         Move,
         Collect,

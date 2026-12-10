@@ -62,7 +62,8 @@ void Record(const PlayRecord& record) noexcept
 
 void Touch(PlaySession& inoutGame, uint64 key, TouchPhase phase, TouchPosition positionPixel) noexcept
 {
-    inoutGame.Ingest(phase, ContactKind::Finger, key, positionPixel, 0);
+    inoutGame.Ingest(
+        { .Phase = phase, .Kind = ContactKind::Finger, .NativeContactKey = key, .PositionPixel = positionPixel });
 }
 
 void Tap(PlaySession& inoutGame, uint64 key, TouchPosition positionPixel) noexcept
@@ -82,12 +83,13 @@ constexpr uint64 WALK_TICKS = 90;
 TEST_CASE("Packaged mobile route saves only on explicit confirmation and reloads", "[mobile][persistence]")
 {
     ScratchDirectory scratch;
+    const PlayRoots roots{ .SaveDirectory = scratch.Path.GetView(), .CacheDirectory = {} };
     filesystem::ProviderHandle package;
     REQUIRE(filesystem::CreateDirectoryProvider(LUDUS_TEST_PLAY_ASSETS, package).Succeeded());
     gTrace = {};
     {
         PlaySession game(Record);
-        REQUIRE(game.Open(package, scratch.Path.GetView()));
+        REQUIRE(game.Open(package, roots));
         game.SetGeometry(LANDSCAPE);
         REQUIRE(game.BuildFrame().DrawCount != 0);
         Touch(game, 1, TouchPhase::Began, MOVE_PIXEL);
@@ -117,7 +119,7 @@ TEST_CASE("Packaged mobile route saves only on explicit confirmation and reloads
     }
 
     PlaySession relaunched(Record);
-    REQUIRE(relaunched.Open(package, scratch.Path.GetView()));
+    REQUIRE(relaunched.Open(package, roots));
     CHECK(gTrace.Score == 1);
     relaunched.SetGeometry(LANDSCAPE);
     CHECK(relaunched.BuildFrame().DrawCount != 0);
@@ -126,11 +128,12 @@ TEST_CASE("Packaged mobile route saves only on explicit confirmation and reloads
 TEST_CASE("Layout replacement cancels an old release and save failures preserve data", "[mobile][persistence]")
 {
     ScratchDirectory scratch;
+    const PlayRoots roots{ .SaveDirectory = scratch.Path.GetView(), .CacheDirectory = {} };
     filesystem::ProviderHandle package;
     REQUIRE(filesystem::CreateDirectoryProvider(LUDUS_TEST_PLAY_ASSETS, package).Succeeded());
     PlaySession game(Record);
     gTrace = {};
-    REQUIRE(game.Open(package, scratch.Path.GetView()));
+    REQUIRE(game.Open(package, roots));
     game.SetGeometry(LANDSCAPE);
     Touch(game, 1, TouchPhase::Began, MOVE_PIXEL);
     game.Advance(WALK_TICKS);
@@ -152,14 +155,14 @@ TEST_CASE("Layout replacement cancels an old release and save failures preserve 
     constexpr ludus::foundation::uint8 unknownSchema[]{2, 0, 0, 0, 7, 0, 0, 0};
     REQUIRE(writer.Publish(PLAY_SAVE_NAME, unknownSchema).Outcome.Succeeded());
     PlayStorage storage;
-    REQUIRE(storage.Mount(package, scratch.Path.GetView()).Succeeded());
+    REQUIRE(storage.Mount(package, roots).Succeeded());
     uint32 score = 42;
     CHECK(storage.LoadScore(score).Code == filesystem::Status::Unsupported);
     CHECK(score == 42);
 
     filesystem::ProviderHandle empty;
     REQUIRE(filesystem::CreateMemoryProvider({}, empty).Succeeded());
-    CHECK(storage.Mount(empty, scratch.Path.GetView()).Code == filesystem::Status::NotFound);
+    CHECK(storage.Mount(empty, roots).Code == filesystem::Status::NotFound);
     PlayScene scene;
     CHECK(storage.LoadScene(scene).Succeeded());
 }
@@ -167,11 +170,12 @@ TEST_CASE("Layout replacement cancels an old release and save failures preserve 
 TEST_CASE("Mobile drag commits the same shared-prefix preview only on a valid release", "[mobile][touch]")
 {
     ScratchDirectory scratch;
+    const PlayRoots roots{ .SaveDirectory = scratch.Path.GetView(), .CacheDirectory = {} };
     filesystem::ProviderHandle package;
     REQUIRE(filesystem::CreateDirectoryProvider(LUDUS_TEST_PLAY_ASSETS, package).Succeeded());
     PlaySession game(Record, { .HasDrag = true });
     gTrace = {};
-    REQUIRE(game.Open(package, scratch.Path.GetView()));
+    REQUIRE(game.Open(package, roots));
     game.SetGeometry(LANDSCAPE);
     const TouchPosition originPixel{90, 180};
     const TouchPosition targetPixel{540, 180};

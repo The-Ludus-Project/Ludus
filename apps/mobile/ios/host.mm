@@ -50,7 +50,9 @@ bool OpenApplePlay() noexcept
         WritePlayRecord({"roots-error", 0, 0, 0, 0, ludus::foundation::time::Now().Nanoseconds});
         return false;
     }
-    return gPlay.Open(package, saves.fileSystemRepresentation, cache.fileSystemRepresentation);
+    return gPlay.Open(
+        package,
+        { .SaveDirectory = saves.fileSystemRepresentation, .CacheDirectory = cache.fileSystemRepresentation });
 }
 
 void UpdateApplePlayGeometry(UIView* view, uint64 surface) noexcept
@@ -138,11 +140,17 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
                                           static_cast<float32>(points.y * scale)};
         const uint64 timeNanoseconds =
             static_cast<uint64>(touch.timestamp * ludus::foundation::time::NANOSECONDS_PER_SECOND);
-        gPlay.Ingest(phase,
-                     touch.type == UITouchTypePencil ? ContactKind::Stylus : ContactKind::Finger,
-                     key,
-                     positionPixel,
-                     timeNanoseconds);
+        const ludus::input::TouchRecord record
+        {
+            .Source = ludus::input::RecordSource::Native,
+            .Phase = phase,
+            .Kind = touch.type == UITouchTypePencil ? ContactKind::Stylus : ContactKind::Finger,
+            .NativeContactKey = key,
+            .PositionPixel = positionPixel,
+            .HasNativeTime = timeNanoseconds != 0,
+            .NativeTimeNanoseconds = timeNanoseconds,
+        };
+        gPlay.Ingest(record);
     }
 }
 

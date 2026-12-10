@@ -59,15 +59,11 @@ MakeVertex(const PlayGeometry& geometry, float32 xPixel, float32 yPixel, float32
     return {2 * (xPixel / geometry.WidthPixel) - 1, 2 * (yPixel / geometry.HeightPixel) - 1, u, v};
 }
 
-presentation::PlayDraw& AddDraw(presentation::PlayFrame& outFrame, uint32 vertexCount, uint32 color) noexcept
+presentation::PlayDraw& AddDraw(presentation::PlayFrame& outFrame, uint32 vertexCount) noexcept
 {
     LUDUS_ASSERT(outFrame.DrawCount < outFrame.Draws.GetSize());
     presentation::PlayDraw& draw = outFrame.Draws[outFrame.DrawCount++];
     draw.VertexCount = vertexCount;
-    for (uint32& texel : draw.Constants.Texels)
-    {
-        texel = color;
-    }
     return draw;
 }
 
@@ -76,7 +72,8 @@ void AddRectangle(presentation::PlayFrame& outFrame,
                   TouchRectangle bounds,
                   uint32 color) noexcept
 {
-    presentation::PlayDraw& draw = AddDraw(outFrame, presentation::PLAY_VERTEX_CAPACITY, color);
+    presentation::PlayDraw& draw = AddDraw(outFrame, presentation::PLAY_VERTEX_CAPACITY);
+    draw.Constants.Texels.Fill(color);
     const presentation::PlayVertex topLeft = MakeVertex(geometry, bounds.Left, bounds.Top);
     const presentation::PlayVertex topRight = MakeVertex(geometry, bounds.Right, bounds.Top);
     const presentation::PlayVertex bottomLeft = MakeVertex(geometry, bounds.Left, bounds.Bottom);
@@ -98,11 +95,9 @@ PlaySession::PlaySession(ReportPlay report, PlayStudy study) noexcept : mReport(
     LUDUS_ASSERT(report != nullptr);
 }
 
-bool PlaySession::Open(const filesystem::ProviderHandle& package,
-                       std::string_view saves,
-                       std::string_view cache) noexcept
+bool PlaySession::Open(const filesystem::ProviderHandle& package, PlayRoots roots) noexcept
 {
-    const filesystem::Result mounted = mStorage.Mount(package, saves, cache);
+    const filesystem::Result mounted = mStorage.Mount(package, roots);
     const filesystem::Result loaded = mounted.Succeeded() == true ? mStorage.LoadScene(mScene) : mounted;
     if (loaded.Succeeded() == false)
     {
@@ -228,38 +223,28 @@ void PlaySession::rebuildLayout() noexcept
     mHasLayout = mActions.SetRegions({mRegions.GetData(), count});
 }
 
-void PlaySession::Ingest(input::TouchPhase phase,
-                         input::ContactKind kind,
-                         uint64 nativeKey,
-                         TouchPosition positionPixel,
-                         uint64 nativeTimeNanoseconds,
-                         uint32 nativePointerIndex) noexcept
+void PlaySession::Ingest(input::TouchRecord record, uint32 nativePointerIndex) noexcept
 {
     const uint64 receivedAt = GetTime();
-    const input::TouchIngestStatus result = mTouches.Ingest({input::RecordSource::Native,
-                                                             phase,
-                                                             kind,
-                                                             nativeKey,
-                                                             mGeneration,
-                                                             positionPixel,
-                                                             nativeTimeNanoseconds != 0,
-                                                             nativeTimeNanoseconds});
+    record.SurfaceGeneration = mGeneration;
+    const input::TouchIngestStatus result = mTouches.Ingest(record);
     mReport({"receipt",
              mGeneration,
              mStep,
-             nativeKey,
-             nativeTimeNanoseconds,
+             record.NativeContactKey,
+             record.NativeTimeNanoseconds,
              receivedAt,
-             positionPixel,
+             record.PositionPixel,
              mGeometry.Scale,
-             static_cast<uint32>(phase)});
+             static_cast<uint32>(record.Phase)});
     if (nativePointerIndex != 0)
     {
-        mReport({"pointer-index", mGeneration, mStep, nativeKey, nativePointerIndex - 1, GetTime()});
+        mReport({"pointer-index", mGeneration, mStep, record.NativeContactKey, nativePointerIndex - 1, GetTime()});
     }
     if (result != input::TouchIngestStatus::Accepted)
     {
-        mReport({"touch-rejected", mGeneration, mStep, nativeKey, static_cast<uint64>(result), GetTime()});
+        mReport(
+            {"touch-rejected", mGeneration, mStep, record.NativeContactKey, static_cast<uint64>(result), GetTime()});
     }
 }
 
@@ -454,7 +439,8 @@ void PlaySession::drawControls() noexcept
                           centerYPixel + innerPixel * 0.5F},
                          ICON_COLOR);
             constexpr uint32 TRIANGLE_VERTICES = 3;
-            presentation::PlayDraw& draw = AddDraw(mFrame, TRIANGLE_VERTICES, ICON_COLOR);
+            presentation::PlayDraw& draw = AddDraw(mFrame, TRIANGLE_VERTICES);
+            draw.Constants.Texels.Fill(ICON_COLOR);
             draw.Constants.Vertices = {MakeVertex(mGeometry, centerXPixel, centerYPixel - innerPixel),
                                        MakeVertex(mGeometry, centerXPixel + halfPixel, centerYPixel),
                                        MakeVertex(mGeometry, centerXPixel, centerYPixel + innerPixel)};
@@ -517,7 +503,7 @@ void PlaySession::drawRoute() noexcept
             {mDragPixel.X - halfPixel, mDragPixel.Y - halfPixel, mDragPixel.X + halfPixel, mDragPixel.Y + halfPixel},
             CONTACT_CUE_COLOR);
     }
-    presentation::PlayDraw& actor = AddDraw(mFrame, presentation::PLAY_VERTEX_CAPACITY, ICON_COLOR);
+    presentation::PlayDraw& actor = AddDraw(mFrame, presentation::PLAY_VERTEX_CAPACITY);
     actor.Constants.Texels = mScene.Actor.Texels;
     const float32 actorCenterPixel = startPixel + mProgress * (endPixel - startPixel);
     const float32 pixelsPerUnit = Min(widthPixel, heightPixel) / mScene.CameraHeight;

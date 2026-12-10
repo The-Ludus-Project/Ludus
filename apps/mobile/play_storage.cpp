@@ -87,8 +87,7 @@ struct SceneReader final
 };
 } // namespace
 
-Result
-PlayStorage::Mount(const filesystem::ProviderHandle& package, std::string_view saves, std::string_view cache) noexcept
+Result PlayStorage::Mount(const filesystem::ProviderHandle& package, PlayRoots roots) noexcept
 {
     const filesystem::PackLimits limits
     {
@@ -107,13 +106,13 @@ PlayStorage::Mount(const filesystem::ProviderHandle& package, std::string_view s
         return packed;
     }
     filesystem::ProviderHandle user;
-    const Result readable = filesystem::CreateDirectoryProvider(saves, user);
+    const Result readable = filesystem::CreateDirectoryProvider(roots.SaveDirectory, user);
     if (readable.Succeeded() == false)
     {
         return readable;
     }
     filesystem::WriteDirectory writable;
-    const Result saved = writable.Open(saves);
+    const Result saved = writable.Open(roots.SaveDirectory);
     if (saved.Succeeded() == false)
     {
         return saved;
@@ -124,10 +123,10 @@ PlayStorage::Mount(const filesystem::ProviderHandle& package, std::string_view s
     mounts[0] = {filesystem::Root::Assets, {}, 0, ASSET_MOUNT, assets};
     mounts[1] = {filesystem::Root::User, {}, 0, SAVE_MOUNT, user};
     usize mountCount = 2;
-    if (cache.empty() == false)
+    if (roots.CacheDirectory.empty() == false)
     {
         filesystem::ProviderHandle cacheProvider;
-        const Result cached = filesystem::CreateDirectoryProvider(cache, cacheProvider);
+        const Result cached = filesystem::CreateDirectoryProvider(roots.CacheDirectory, cacheProvider);
         if (cached.Succeeded() == false)
         {
             return cached;

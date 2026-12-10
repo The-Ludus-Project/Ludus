@@ -89,7 +89,9 @@ bool OpenRoots(GameActivity& inoutActivity, const filesystem::ProviderHandle& pa
             const char* utf8OrNull = environment.GetStringUTFChars(pathOrNull, nullptr);
             if (utf8OrNull != nullptr)
             {
-                isOpen = inoutPlay.Open(package, inoutActivity.internalDataPath, utf8OrNull);
+                isOpen =
+                    inoutPlay.Open(package,
+                                   { .SaveDirectory = inoutActivity.internalDataPath, .CacheDirectory = utf8OrNull });
                 environment.ReleaseStringUTFChars(pathOrNull, utf8OrNull);
             }
         }
@@ -128,12 +130,17 @@ void IngestPointer(const GameActivityMotionEvent& event,
     // pointer index only to fetch its record, never as the stable native key.
     const TouchPosition positionPixel{GameActivityPointerAxes_getX(&pointer), GameActivityPointerAxes_getY(&pointer)};
     const uint64 nativeTimeNanoseconds = event.eventTime > 0 ? static_cast<uint64>(event.eventTime) : 0;
-    inoutPlay.Ingest(phase,
-                     tool == AMOTION_EVENT_TOOL_TYPE_FINGER ? ContactKind::Finger : ContactKind::Stylus,
-                     static_cast<uint64>(pointer.id),
-                     positionPixel,
-                     nativeTimeNanoseconds,
-                     index + 1);
+    const input::TouchRecord record
+    {
+        .Source = input::RecordSource::Native,
+        .Phase = phase,
+        .Kind = tool == AMOTION_EVENT_TOOL_TYPE_FINGER ? ContactKind::Finger : ContactKind::Stylus,
+        .NativeContactKey = static_cast<uint64>(pointer.id),
+        .PositionPixel = positionPixel,
+        .HasNativeTime = nativeTimeNanoseconds != 0,
+        .NativeTimeNanoseconds = nativeTimeNanoseconds,
+    };
+    inoutPlay.Ingest(record, index + 1);
 }
 } // namespace
 
