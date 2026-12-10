@@ -1,0 +1,9 @@
+#pragma once
+
+namespace ludus::editor::incident_config
+{
+inline constexpr const char* REVISION = "@LUDUS_GIT_REVISION@";
+inline constexpr const char* BUILD_FLAVOR = "@LUDUS_BUILD_FLAVOR@";
+inline constexpr bool IS_SOURCE_MODIFIED = @editor_source_modified@;
+inline constexpr const char* INTAKE_URL = R"ludus(@LUDUS_EDITOR_INCIDENT_INTAKE_URL@)ludus";
+}
