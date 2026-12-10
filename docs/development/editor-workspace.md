@@ -1028,6 +1028,8 @@ change should use camera preparation rather than rebuild scene content; inspect
 these scopes when navigation stalls. Texture inspection and readback conversion
 appear as `EditorTextureValueRange` and `EditorTextureDisplayConversion`.
 CPU recording is not a statistical sampler or a viewport-only CPU filter.
+For source-line or instruction-level CPU evidence, use a separate
+[sampling run](runtime-profiling.md#find-hot-code-with-a-sampling-profiler).
 GPU requires an admitted scene viewport with timing support. Both
 requires both sources and never silently falls back to CPU. Release builds with
 profiling disabled report that recording is unavailable. Browser editor recording

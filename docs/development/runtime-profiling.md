@@ -391,6 +391,43 @@ counters before changing data layout. Its millisecond and frame-variation
 advice is already the policy in [Output](#output) and
 [Toward a timing gate](#toward-a-timing-gate).
 
+### Investigate a CPU hotspot with AMD uProf
+
+On a physical Linux x86-64 host with a supported AMD CPU, use
+[AMD uProf](https://www.amd.com/en/developer/uprof.html) when timer samples or
+aggregate counters leave a specific question about a hot instruction. For
+example, Instruction-Based Sampling (IBS) can help identify which loads are
+associated with cache misses in a hot World query. Check which collection
+modes the installed tool exposes for that CPU and OS.
+
+AMD's [uProf 6.0 User Guide, §9.5.3](https://docs.amd.com/r/en-US/57368-uProf-user-guide/9.5.3.-Options)
+documents an explicit DWARF call-stack mode for the optimized Linux Profile
+build. From the repository root, launch the same `world-headless` command
+used in the perf example:
+
+```bash
+mkdir -p out/sampling/uprof
+AMDuProfCLI info --list collect-configs
+AMDuProfCLI collect --config ibs --call-graph dwarf -o out/sampling/uprof \
+  out/build/linux-clang-profile/apps/world_demo/ludus_world_demo --headless --frames 2000
+```
+
+Open the generated session directory in uProf or pass its path to
+`AMDuProfCLI report -i`. Keep the matching executable and debug information.
+Check that the expected World tick callers appear before interpreting samples
+by call path. If IBS is unavailable or unwinding is incomplete, record that
+limitation and use the perf recipe above. Treat the sampled run as diagnostic
+evidence and measure any fix with a separate scenario baseline.
+
+For an editor stall, identify the relevant scope with an
+[Editor CPU recording](editor-workspace.md#recording-cpu-and-gpu-profiling),
+then sample the Profile editor while repeating the same action. For CPU work
+in a game, target the game's executable or process. To analyze the shipped
+Windows build, use the exact Release executable and its matching
+[PDB from the symbol payload](game-packaging-publishing.md#install-a-release-payload-and-its-symbols).
+For Radeon graphics pass analysis, use the
+[external Radeon GPU profiling workflow](../architecture/graphics-debugging.md#external-radeon-gpu-profiling).
+
 ## Check a GPU budget on target hardware
 
 Choose a minimum supported device, a renderer profile, an internal render
