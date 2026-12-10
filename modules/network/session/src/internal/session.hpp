@@ -8,6 +8,8 @@
 #include <ludus/network/core/send_queue.h>
 #include <ludus/network/core/sequence.h>
 
+#include "session_inspector.hpp"
+
 namespace ludus::network
 {
 using foundation::BorrowedView;
@@ -92,6 +94,8 @@ struct SessionCallbacks final
                           Channel lane,
                           uint16 kind,
                           BorrowedView<const uint8> payload) noexcept = nullptr;
+    // Optional caller-owned storage. Keep it alive until Close or Session destruction.
+    SessionInspector* InspectorOrNull = nullptr;
 };
 
 enum class SessionState : uint8
@@ -178,7 +182,9 @@ private:
     };
 
     bool begin(const SessionSettings& settings, Timestamp now, const SessionCallbacks& callbacks) noexcept;
-    void finish(SessionEnd reason) noexcept;
+    void finish(SessionEnd reason, CompatibilityField field = CompatibilityField::None) noexcept;
+    void becomeActive() noexcept;
+    void inspectMessage(InspectionEvent event, const MessageView& view) noexcept;
     void receiveFrames(const SessionBudget& budget) noexcept;
     void receiveFrame(const ReceivedFrame& frame) noexcept;
     void receiveHandshake(const ReceivedFrame& frame, const MessageView& view) noexcept;
