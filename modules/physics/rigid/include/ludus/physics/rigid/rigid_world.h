@@ -19,8 +19,10 @@
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
 #include <ludus/physics/rigid/continuous.h>
+#include <ludus/physics/rigid/joints.h>
 #include <ludus/physics/rigid/mass_properties.h>
 #include <ludus/physics/rigid/sensors.h>
+#include <ludus/physics/rigid/sleep.h>
 #include <ludus/physics/rigid/solver.h>
 #include <ludus/physics/rigid/status.h>
 
@@ -93,6 +95,10 @@ struct RigidWorldSettings final
     uint32 MaxSensorPairs = 0;
     /// Include Stay in addition to the required Begin and End records.
     bool ShouldEmitSensorStay = false;
+    /// Joint slots reserved at initialization; slots hold pending and active joints. Zero disables joint admission.
+    uint32 MaxJoints = 0;
+    /// Sleep eligibility, wake causes and diagnostics are opt-in.
+    SleepSettings Sleep{};
 };
 
 /// @brief Phase of a RigidWorld. Callers observe Uninitialized, Idle or Faulted; the others exist during Step.
@@ -266,6 +272,25 @@ public:
     /// @return As for TryEnqueueForce, with InvalidArgument for a body that is not kinematic, and the pose validation
     /// failures for the target.
     [[nodiscard]] Status TrySetKinematicTarget(const KinematicTargetCommand& command) noexcept;
+
+    /// Reserve an incarnation and schedule activation. A joint participates only after this command commits.
+    /// The shared queue checks tick and key, and the world checks both endpoints, frames, tuning and capacity.
+    /// A failure leaves the queue, joint slots and outJoint unchanged. Owner thread between read phases.
+    [[nodiscard]] Status TryEnqueueCreateJoint(const JointCreateCommand& command, JointHandle& outJoint) noexcept;
+
+    /// Schedule retirement of a reserved or active joint. The key must order after its pending creation.
+    /// Invalid phase, stale identity, invalid order, or queue admission failure changes nothing.
+    [[nodiscard]] Status TryEnqueueDestroyJoint(const JointDestroyCommand& command) noexcept;
+
+    /// Copy the last successful tick's joint snapshots, including each break in the tick in which it occurred.
+    /// A small destination receives a prefix and IsComplete is false. Invalid phase or view changes no output.
+    [[nodiscard]] Status TryExportJoints(foundation::BorrowedView<JointState> jointBuffer,
+                                         JointExportResult& outResult) const noexcept;
+
+    /// Copy the last successful tick's sleep diagnostics in body-slot order. When disabled, the snapshot is empty.
+    /// A small destination receives a prefix and IsComplete is false. Invalid phase or view changes no output.
+    [[nodiscard]] Status TryExportSleep(foundation::BorrowedView<SleepState> sleepBuffer,
+                                        SleepExportResult& outResult) const noexcept;
 
     /// @brief Set the friction and restitution of a surface material identifier, replacing an earlier entry.
     ///
@@ -493,6 +518,10 @@ private:
         bool HasTarget = false;         ///< A kinematic target applies to the tick being simulated.
         bool IsFollowingTarget = false; ///< The last tick followed a target; the body stops next tick.
         bool IsLive = false;            ///< Whether the slot holds a body.
+        float64 QuietSeconds = 0;       ///< Uninterrupted sleep-eligible time.
+        SleepWakeReason PendingWakeReason = SleepWakeReason::None; ///< Wake request consumed by the next commit.
+        SleepWakeReason TickWakeReason = SleepWakeReason::None;    ///< Published if the body wakes this tick.
+        bool IsSleeping = false; ///< Whether solver passes and integration skip this body.
     };
 
     /// One attached collider, indexed by its collision-world slot.
@@ -573,6 +602,78 @@ private:
         bool HasApplicationPoint = false;              ///< Whether ApplicationPoint applies.
         foundation::math::Vector3d ApplicationPoint{}; ///< Application point of a force or impulse.
         collision::RigidPose TargetPose{};             ///< Body-frame target of a kinematic target.
+        JointHandle Joint{};                           ///< Joint command incarnation.
+    };
+
+    /// A slot lasts from successful reservation through retirement at a tick boundary.
+    enum class JointPhase : uint8
+    {
+        Free,     ///< Available for reservation.
+        Reserved, ///< Creation is queued.
+        Active,   ///< Eligible for solving at the next substep.
+        Broken,   ///< Break occurred and the event is awaiting retirement.
+        Retired,  ///< Generation exhausted; the slot cannot be reused.
+    };
+
+    /// Sign restriction of a scalar impulse.
+    enum class JointRowSide : uint8
+    {
+        Bilateral, ///< Impulse can act in either direction.
+        Lower,     ///< Increase the relative coordinate at the lower bound.
+        Upper,     ///< Decrease the relative coordinate at the upper bound.
+    };
+
+    /// One scalar impulse row built from the current substep geometry.
+    struct JointRow final
+    {
+        foundation::math::Vector3d LinearAxisWorld{};    ///< Linear part of the Jacobian.
+        foundation::math::Vector3d AngularFirstWorld{};  ///< Angular part for the first endpoint.
+        foundation::math::Vector3d AngularSecondWorld{}; ///< Angular part for the second endpoint.
+        foundation::math::Vector3d AxisWorld{};          ///< Positional or rotational constraint axis.
+        float64 Error = 0;                               ///< Relative position or angle error.
+        float64 TargetSpeed = 0;                         ///< Desired signed row velocity.
+        float64 EffectiveMass = 0;                       ///< Inverse of scalar Jacobian-weighted inverse mass.
+        float64 MaximumMotorImpulse = 0;                 ///< Absolute motor impulse bound.
+        float64 Impulse = 0;                             ///< Accumulated and warm-started impulse.
+        bool IsAngular = false;                          ///< Angular-only row.
+        bool IsMotor = false;                            ///< Row drives the free axis.
+        JointRowSide Side = JointRowSide::Bilateral;     ///< Current unilateral side, if any.
+    };
+
+    /// Reserved descriptor, solver cache and transient diagnostics for one joint.
+    struct JointSlot final
+    {
+        JointDescription Description{};                               ///< Copied authoring settings.
+        CommandKey CreationKey{};                                     ///< Ordering key of first activation.
+        foundation::StaticArray<JointRow, MAX_ROWS_PER_JOINT> Rows{}; ///< Scalar rows of the current substep.
+        JointState State{};                                           ///< Accumulated tick diagnostics.
+        usize RowCount = 0;                                           ///< Number of initialized rows.
+        uint32 Generation = foundation::identity::FIRST_GENERATION;   ///< Current incarnation.
+        uint32 FirstTeleportRevision = 0;                             ///< First frame revision used by the cache.
+        uint32 SecondTeleportRevision = 0;                            ///< Second frame revision used by the cache.
+        JointPhase Phase = JointPhase::Free;                          ///< Reservation and retirement state.
+        float64 BiasRate = 0;                                         ///< Convert positional error to velocity bias.
+        float64 MassScale = 1;                                        ///< Scale the biased impulse correction.
+        float64 ImpulseScale = 0;                                     ///< Softness coefficient of the current impulse.
+    };
+
+    /// One deterministic connected-component scratch entry per body slot when sleep is enabled.
+    struct SleepComponent final
+    {
+        /// Disjoint set parent. The root is the lowest live body slot.
+        uint32 Parent = 0;
+        /// First wake request in body-slot order.
+        SleepWakeReason WakeReason = SleepWakeReason::None;
+        /// Whether any body entered the tick awake.
+        bool HasAwake = false;
+        /// Whether any body entered the tick asleep.
+        bool HasSleeping = false;
+        /// Whether a contact or joint connects the component to an infinite-mass endpoint.
+        bool HasSupport = false;
+        /// Whether the component cannot fall asleep in this tick.
+        bool IsIneligible = false;
+        /// Whether a member has yet to reach the dwell threshold.
+        bool DoesNeedMoreTime = false;
     };
 
     /// Axes of a spatial vector.
@@ -674,6 +775,8 @@ private:
     friend class RigidWorldSolver;
     friend class RigidWorldContinuous;
     friend class RigidWorldSensors;
+    friend class RigidWorldJoints;
+    friend class RigidWorldSleep;
     friend class RigidWorldCheckpoint;
 
     [[nodiscard]] BodySlot* findLive(BodyHandle body) noexcept;
@@ -681,6 +784,8 @@ private:
     [[nodiscard]] Status checkMutable() const noexcept;
     [[nodiscard]] Status checkAdmission(const CommandKey& key, BodyHandle body, MotionType motion) const noexcept;
     [[nodiscard]] Status admit(const PendingCommand& command) noexcept;
+    [[nodiscard]] JointSlot* findJoint(JointHandle joint) noexcept;
+    [[nodiscard]] Status checkJointAdmission(const CommandKey& key) const noexcept;
     void destroyColliders(ColliderChain chain) noexcept;
 
     collision::CollisionWorld mCollision;
@@ -700,6 +805,12 @@ private:
     foundation::Array<SensorEvent> mSensorEvents;
     usize mSensorPairCount = 0;
     usize mSensorEventCount = 0;
+    foundation::Array<JointSlot> mJoints;
+    foundation::Array<JointState> mJointStates;
+    usize mJointStateCount = 0;
+    foundation::Array<SleepComponent> mSleepComponents;
+    foundation::Array<SleepState> mSleepStates;
+    usize mSleepStateCount = 0;
     foundation::Array<SolverBody> mSolverBodies;         ///< One per body slot.
     foundation::Array<SolverManifold> mSolverManifolds;  ///< The first mSolverManifoldCount are in traversal order.
     foundation::Array<SolverPoint> mSolverPoints;        ///< The first mSolverPointCount entries are live.

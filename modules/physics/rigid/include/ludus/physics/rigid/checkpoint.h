@@ -22,7 +22,7 @@ namespace ludus::physics::rigid
 ///
 /// Advanced whenever a change can alter a tick's result for the same inputs. Revision 1 was the P2.3 Soft Step
 /// solver; revision 2 iterates restitution (P2.5). Same-build replay compares results only at equal revisions.
-inline constexpr uint32 RIGID_SOLVER_REVISION = 2;
+inline constexpr uint32 RIGID_SOLVER_REVISION = 3;
 
 /// @brief A captured RigidWorld state, restorable into the same world for exact same-build continuation.
 ///
@@ -124,6 +124,11 @@ private:
     foundation::Array<MaterialEntry> mMaterials;
     foundation::Array<MaterialPairEntry> mMaterialPairs;
     foundation::Array<SweepState> mSweeps;
+    foundation::Array<RigidWorld::JointSlot> mJoints;
+    foundation::Array<JointState> mJointStates;
+    foundation::Array<SleepState> mSleepStates;
+    usize mSleepStateCount = 0;
+    usize mJointStateCount = 0;
     foundation::Array<SensorOverlap> mSensorPairs;
     foundation::Array<SensorEvent> mSensorEvents;
     ContactDiagnostics mContactDiagnostics{};

@@ -11,6 +11,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/physics/collision/collision_world.h>
 #include <ludus/physics/rigid/body.h>
+#include <ludus/physics/rigid/joints.h>
 #include <ludus/physics/rigid/status.h>
 
 namespace ludus::physics::rigid
@@ -97,12 +98,32 @@ struct KinematicTargetCommand final
     collision::RigidPose TargetPose{}; ///< Body frame in world space at the end of the target tick.
 };
 
+/// Reserve a joint slot and activate the constraint at the command's fixed-tick boundary.
+struct JointCreateCommand final
+{
+    /// Order key in the shared rigid World command queue.
+    CommandKey Key{};
+    /// Copied descriptor of the new constraint.
+    JointDescription Description{};
+};
+
+/// Retire a particular constraint incarnation before the tick solves any rows.
+struct JointDestroyCommand final
+{
+    /// Order key in the shared rigid World command queue.
+    CommandKey Key{};
+    /// Joint previously reserved or activated in this world.
+    JointHandle Joint{};
+};
+
 /// @brief Kind of a command.
 enum class CommandKind : uint8
 {
     Force,           ///< A ForceCommand.
     Impulse,         ///< An ImpulseCommand.
     KinematicTarget, ///< A KinematicTargetCommand.
+    CreateJoint,     ///< A JointCreateCommand.
+    DestroyJoint,    ///< A JointDestroyCommand.
 };
 
 /// @brief What happened to an admitted command when its tick applied it.
@@ -111,6 +132,7 @@ enum class CommandOutcome : uint8
     Applied,       ///< The command changed its body's motion for the tick.
     BodyDestroyed, ///< The body was destroyed after admission; the command did nothing.
     Superseded,    ///< A later kinematic target for the same body and tick replaced this one.
+    JointRetired,  ///< An earlier removal, break, or endpoint destruction already retired this incarnation.
 };
 
 /// @brief Per-command result of the last successful tick, keyed by the command's order key.
@@ -120,5 +142,6 @@ struct CommandResult final
     CommandKind Kind = CommandKind::Force;            ///< The command's kind.
     BodyHandle Body{};                                ///< The command's target body.
     CommandOutcome Outcome = CommandOutcome::Applied; ///< What the tick did with it.
+    JointHandle Joint{};                              ///< Reserved incarnation for joint commands; null otherwise.
 };
 } // namespace ludus::physics::rigid

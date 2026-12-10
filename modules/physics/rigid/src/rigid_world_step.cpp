@@ -10,8 +10,10 @@
 
 #include "internal/rigid_world_contacts.h"
 #include "internal/rigid_world_continuous.h"
+#include "internal/rigid_world_joints.h"
 #include "internal/rigid_world_motion.h"
 #include "internal/rigid_world_sensors.h"
+#include "internal/rigid_world_sleep.h"
 #include "internal/rigid_world_solver.h"
 
 #include "internal/rigid_math.h"
@@ -86,6 +88,7 @@ BodyState RigidWorldMotion::MakeState(const RigidWorld& world, uint32 slotIndex)
         .LinearVelocityWorld = slot.LinearVelocityWorld,
         .AngularVelocityWorld = slot.AngularVelocityWorld,
     };
+    state.IsSleeping = slot.IsSleeping;
     if (slot.Motion == MotionType::Dynamic)
     {
         const Rotation orientation = ToRotation(slot.CenterOfMassOrientationWorld);
@@ -327,6 +330,7 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
     }
     usize committed = 0;
     usize resultCount = 0;
+    RigidWorldJoints::BeginTick(world);
     while (committed < world.mPendingCount && world.mPending[committed].Key.TargetTick == tick)
     {
         const RigidWorld::PendingCommand& command = world.mPending[committed];
@@ -337,8 +341,22 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
             .Key = command.Key,
             .Kind = command.Kind,
             .Body = command.Body,
+            .Joint = command.Joint,
         };
         ++resultCount;
+        if (command.Kind == CommandKind::CreateJoint || command.Kind == CommandKind::DestroyJoint)
+        {
+            commandResult.Outcome = RigidWorldJoints::ApplyCommand(world, command);
+            if (commandResult.Outcome == CommandOutcome::Applied)
+            {
+                ++result.AppliedCommandCount;
+            }
+            else
+            {
+                ++result.UnappliedCommandCount;
+            }
+            continue;
+        }
         BodySlot* slotOrNull = world.findLive(command.Body);
         if (slotOrNull == nullptr)
         {
@@ -350,6 +368,9 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
         ++result.AppliedCommandCount;
         switch (command.Kind)
         {
+            case CommandKind::CreateJoint:
+            case CommandKind::DestroyJoint:
+                break;
             case CommandKind::Force: {
                 const math::Vector3d force = ToWorldAxes(command.Frame, slot.Pose, command.Linear);
                 math::Vector3d torque = ToWorldAxes(command.Frame, slot.Pose, command.Angular);
@@ -357,6 +378,10 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
                 {
                     const math::Vector3d point = ToWorldPoint(command.Frame, slot.Pose, command.ApplicationPoint);
                     torque = torque + math::Cross(point - slot.CenterOfMassWorld, force);
+                }
+                if (force != math::Vector3d{} || torque != math::Vector3d{})
+                {
+                    RigidWorldSleep::MarkWake(world, command.Body, SleepWakeReason::Force);
                 }
                 slot.ForceWorld = slot.ForceWorld + force;
                 slot.TorqueWorld = slot.TorqueWorld + torque;
@@ -369,6 +394,10 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
                 {
                     const math::Vector3d point = ToWorldPoint(command.Frame, slot.Pose, command.ApplicationPoint);
                     angular = angular + math::Cross(point - slot.CenterOfMassWorld, linear);
+                }
+                if (linear != math::Vector3d{} || angular != math::Vector3d{})
+                {
+                    RigidWorldSleep::MarkWake(world, command.Body, SleepWakeReason::Force);
                 }
                 slot.LinearVelocityWorld = slot.LinearVelocityWorld + linear * slot.InverseMass;
                 slot.AngularVelocityWorld = slot.AngularVelocityWorld + ApplyInverseInertia(slot, angular);
@@ -405,6 +434,7 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
         world.mPending[index - committed] = world.mPending[index];
     }
     world.mPendingCount -= committed;
+    RigidWorldSleep::Prepare(world, isSolving);
 
     // Soft Step: each substep integrates velocities, warm starts, solves with the soft bias, integrates poses and
     // relaxes without the bias; restitution follows the last substep. Without contacts to solve, each body's
@@ -426,19 +456,41 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
     {
         for (BodySlot& slot : world.mBodies)
         {
-            if (slot.IsLive == true && slot.Motion == MotionType::Dynamic)
+            if (slot.IsLive == true && slot.Motion == MotionType::Dynamic && slot.IsSleeping == false)
             {
                 IntegrateDynamicVelocity(slot, world.mSettings.GravityWorld, substepSeconds);
             }
         }
+        const bool hasJoints = world.mJoints.GetSize() > 0;
+        if (hasJoints == true)
+        {
+            RigidWorldJoints::PrepareSubstep(world, substepSeconds);
+        }
         if (isSolving == true)
         {
             RigidWorldSolver::WarmStart(world);
+        }
+        if (isSolving == true || hasJoints == true)
+        {
             for (uint32 iteration = 0; iteration < solver.IterationCount; ++iteration)
             {
-                RigidWorldSolver::SolvePass(world, true);
+                if (isSolving == true)
+                {
+                    RigidWorldSolver::SolvePass(world, true);
+                }
+                if (hasJoints == true)
+                {
+                    RigidWorldJoints::SolvePass(world, true);
+                }
             }
-            RigidWorldSolver::SampleTrace(world, substep, internal::SolverPhase::Solve);
+            if (hasJoints == true)
+            {
+                RigidWorldJoints::SampleReaction(world, substepSeconds);
+            }
+            if (isSolving == true)
+            {
+                RigidWorldSolver::SampleTrace(world, substep, internal::SolverPhase::Solve);
+            }
             // A nonfinite impulse must fault before it reaches a pose, whose rotation it would make unnormalizable.
             if (CheckFault(world, result) == true)
             {
@@ -447,7 +499,7 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
         }
         for (BodySlot& slot : world.mBodies)
         {
-            if (slot.IsLive == true && slot.Motion != MotionType::Static)
+            if (slot.IsLive == true && slot.Motion != MotionType::Static && slot.IsSleeping == false)
             {
                 if (slot.Continuous != ContinuousMode::Discrete)
                 {
@@ -459,11 +511,28 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
         if (isSolving == true)
         {
             RigidWorldSolver::UpdateBodyDeltas(world);
+        }
+        if (isSolving == true || hasJoints == true)
+        {
             for (uint32 iteration = 0; iteration < solver.RelaxIterationCount; ++iteration)
             {
-                RigidWorldSolver::SolvePass(world, false);
+                if (isSolving == true)
+                {
+                    RigidWorldSolver::SolvePass(world, false);
+                }
+                if (hasJoints == true)
+                {
+                    RigidWorldJoints::SolvePass(world, false);
+                }
             }
-            RigidWorldSolver::SampleTrace(world, substep, internal::SolverPhase::Relax);
+            if (hasJoints == true)
+            {
+                RigidWorldJoints::SampleReaction(world, substepSeconds);
+            }
+            if (isSolving == true)
+            {
+                RigidWorldSolver::SampleTrace(world, substep, internal::SolverPhase::Relax);
+            }
         }
         if (CheckFault(world, result) == true)
         {
@@ -495,7 +564,7 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
             continue;
         }
         slot.PreviousPose = slot.Pose;
-        if (slot.Motion == MotionType::Static)
+        if (slot.Motion == MotionType::Static || slot.IsSleeping == true)
         {
             continue;
         }
@@ -535,6 +604,8 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
         result.Fault = world.mFault;
         return result;
     }
+    RigidWorldJoints::Publish(world, substepSeconds);
+    RigidWorldSleep::Publish(world);
     world.mResultCount = resultCount;
     if (hasContacts == true)
     {

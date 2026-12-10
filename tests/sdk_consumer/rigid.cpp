@@ -194,9 +194,11 @@ bool TryRecordSensorRoute(
 
     collision::GeometryStore store;
     collision::ShapeHandle sphere;
+    collision::ShapeHandle box;
     rigid::RigidWorld world;
     if (store.TryInitialize({ .MaxShapes = CAPACITY }) != collision::Status::Success ||
-        store.TryAddPrimitive(collision::MakeSphereShape(0.5), sphere) != collision::Status::Success)
+        store.TryAddPrimitive(collision::MakeSphereShape(0.5), sphere) != collision::Status::Success ||
+        store.TryAddPrimitive(collision::MakeBoxShape({0.5, 0.5, 0.5}), box) != collision::Status::Success)
     {
         return false;
     }
@@ -221,6 +223,7 @@ bool TryRecordSensorRoute(
         .Participation = { .IsSolid = false, .IsSensor = true, .IsQueryable = false },
     };
     const rigid::BodyColliderDescription solid{ .Shape = sphere };
+    const rigid::BodyColliderDescription contactBox{ .Shape = box };
     rigid::BodyHandle triggerBody;
     rigid::BodyHandle mover;
     rigid::BodyHandle contactBody;
@@ -234,13 +237,20 @@ bool TryRecordSensorRoute(
                 .Colliders = {&solid, 1},
             },
             mover) != rigid::Status::Success ||
-        world.TryCreateBody({ .Pose = { .PositionWorld = {CONTACT_WORLD, 0, 0} }, .Colliders = {&solid, 1} },
-                            contactBody) != rigid::Status::Success ||
+        world.TryCreateBody(
+            {
+                .Pose =
+                {
+                    .PositionWorld = {CONTACT_WORLD, 0, 0},
+                },
+                .Colliders = {&contactBox, 1},
+            },
+            contactBody) != rigid::Status::Success ||
         world.TryCreateBody(
             {
                 .Motion = rigid::MotionType::Static,
                 .Pose = { .PositionWorld = {OPPOSING_CONTACT_WORLD, 0, 0} },
-                .Colliders = {&solid, 1},
+                .Colliders = {&contactBox, 1},
             },
             support) != rigid::Status::Success)
     {
@@ -298,14 +308,55 @@ bool TryRecordSensorRoute(
             StaticArray<rigid::ContactPointState, CONTACT_POINTS> points{};
             rigid::ContactExportResult detail;
             if (world.TryExportContacts({points.GetData(), contactCapacity}, detail) != rigid::Status::Success ||
-                detail.PointCount == 0 || detail.IsComplete != (contactCapacity > 0))
+                detail.PointCount <= 1 || detail.IsComplete != (contactCapacity >= detail.PointCount) ||
+                detail.WrittenCount != (contactCapacity < detail.PointCount ? contactCapacity : detail.PointCount))
             {
                 return false;
             }
         }
         outHashes[tick] = world.ComputeStateHash();
     }
-    return true;
+    // Admit exactly one pair, then cross the required capacity without replacing the accepted snapshot.
+    rigid::BodyHandle secondMover;
+    if (world.TryCreateBody(
+            {
+                .Motion = rigid::MotionType::Kinematic,
+                .Pose = { .PositionWorld = {-OVERLAP_WORLD, 0, 0} },
+                .Colliders = {&solid, 1},
+            },
+            secondMover) != rigid::Status::Success ||
+        world.Step().Result != rigid::Status::Success)
+    {
+        return false;
+    }
+    collision::ColliderHandle secondTarget;
+    if (world.TryGetBodyColliders(secondMover, {&secondTarget, 1}, colliderCount) != rigid::Status::Success ||
+        colliderCount != 1)
+    {
+        return false;
+    }
+    const ludus::foundation::uint64 overflowTick = world.GetNextTick();
+    if (world.TrySetKinematicTarget(
+    {
+        .Key = { .TargetTick = overflowTick },
+        .Body = mover,
+        .TargetPose = { .PositionWorld = {OVERLAP_WORLD, 0, 0} },
+    }) != rigid::Status::Success)
+    {
+        return false;
+    }
+    const rigid::StepResult failed = world.Step();
+    rigid::SensorEvent retained;
+    rigid::SensorOverlap overlap;
+    rigid::SensorReadResult events;
+    rigid::SensorReadResult occupancy;
+    return failed.Result == rigid::Status::Faulted && failed.Fault == rigid::FaultReason::SensorCapacityExceeded &&
+           failed.RequiredCount == 2 && world.GetNextTick() == overflowTick &&
+           world.GetSensorEvents({&retained, 1}, events) == rigid::Status::Success && events.Tick == overflowTick - 1 &&
+           events.RequiredCount == 1 && retained.Kind == rigid::SensorEventKind::Begin &&
+           retained.Pair.Other == secondTarget &&
+           world.GetSensorOverlaps(sensor, {&overlap, 1}, occupancy) == rigid::Status::Success &&
+           occupancy.Tick == overflowTick - 1 && occupancy.RequiredCount == 1 && overlap.Other == secondTarget;
 }
 
 bool ExerciseInstalledSensors() noexcept
@@ -319,7 +370,7 @@ bool ExerciseInstalledSensors() noexcept
     StaticArray<uint64, SENSOR_ROUTE_TICKS> truncatedDetail{};
     return TryRecordSensorRoute(CONTACT_EXPORT_OFF, noDetail) == true &&
            TryRecordSensorRoute(COMPLETE_CONTACT_CAPACITY, fullDetail) == true &&
-           TryRecordSensorRoute(0, truncatedDetail) == true && noDetail == fullDetail && fullDetail == truncatedDetail;
+           TryRecordSensorRoute(1, truncatedDetail) == true && noDetail == fullDetail && fullDetail == truncatedDetail;
 }
 } // namespace
 

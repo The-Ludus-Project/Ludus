@@ -200,6 +200,8 @@ public:
     static void PrepareManifold(RigidWorld& inoutWorld, uint32 manifold) noexcept;
 
     /// Kernel: apply one manifold's accumulated impulses.
+    [[nodiscard]] static bool ShouldSolveManifold(const RigidWorld& world, const SolverManifold& manifold) noexcept;
+
     static void WarmStartManifold(RigidWorld& inoutWorld, uint32 manifold) noexcept;
 
     /// Kernel: solve one manifold's normal rows, then its friction rows.

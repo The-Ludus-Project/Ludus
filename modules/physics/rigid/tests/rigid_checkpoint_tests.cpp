@@ -161,6 +161,10 @@ struct ReplayScene final
             const CommandKey key{ .TargetTick = tick, .Sequence = command.Sequence };
             switch (command.Kind)
             {
+                case CommandKind::CreateJoint:
+                case CommandKind::DestroyJoint:
+                    FAIL("The legacy replay fixture admits only body commands");
+                    break;
                 case CommandKind::Force:
                     REQUIRE(World.TryEnqueueForce({ .Key = key, .Body = body, .ForceInFrame = command.Value }) ==
                             Status::Success);

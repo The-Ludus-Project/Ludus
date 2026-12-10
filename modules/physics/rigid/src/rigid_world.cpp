@@ -3,6 +3,7 @@
 #include "internal/mass_frame.h"
 #include "internal/rigid_math.h"
 #include "internal/rigid_world_motion.h"
+#include "internal/rigid_world_sleep.h"
 #include "internal/rigid_world_solver.h"
 
 #include <ludus/foundation/base/core.h>
@@ -352,10 +353,32 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     {
         return Status::InvalidArgument;
     }
+    if (settings.MaxJoints > MAX_RIGID_WORLD_JOINTS)
+    {
+        return Status::CapacityExceeded;
+    }
     const Status validation = ValidateSettings(settings);
     if (validation != Status::Success)
     {
         return validation;
+    }
+    const Status sleepValidation = RigidWorldSleep::ValidateSettings(settings.Sleep);
+    if (sleepValidation != Status::Success)
+    {
+        return sleepValidation;
+    }
+    foundation::Array<SleepComponent> sleepComponents;
+    foundation::Array<SleepState> sleepStates;
+    const usize sleepCapacity = settings.Sleep.IsEnabled == true ? settings.MaxBodies : 0;
+    if (sleepComponents.TryResize(sleepCapacity) == false || sleepStates.TryResize(sleepCapacity) == false)
+    {
+        return Status::AllocationFailure;
+    }
+    foundation::Array<JointSlot> joints;
+    foundation::Array<JointState> jointStates;
+    if (joints.TryResize(settings.MaxJoints) == false || jointStates.TryResize(settings.MaxJoints) == false)
+    {
+        return Status::AllocationFailure;
     }
     foundation::Array<BodySlot> bodies;
     foundation::Array<uint32> freeBodies;
@@ -440,6 +463,10 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     {
         return ToRigidStatus(collision);
     }
+    mSleepComponents = foundation::Move(sleepComponents);
+    mSleepStates = foundation::Move(sleepStates);
+    mJoints = foundation::Move(joints);
+    mJointStates = foundation::Move(jointStates);
     mBodies = foundation::Move(bodies);
     mFreeBodies = foundation::Move(freeBodies);
     mAttachments = foundation::Move(attachments);
@@ -743,6 +770,7 @@ Status RigidWorld::TryTeleportBody(BodyHandle body, const collision::RigidPose& 
     slot.PreviousPose = placed;
     // A teleport is discontinuous: contacts cached before it must not be matched after it.
     ++slot.TeleportRevision;
+    RigidWorldSleep::MarkWake(*this, body, SleepWakeReason::Teleport);
     const Status colliders = RigidWorldMotion::PoseColliders(*this, slot);
     // The pose was validated and no read view is active, so every collider accepts it.
     LUDUS_ASSERT(colliders == Status::Success);
@@ -794,6 +822,7 @@ Status RigidWorld::TrySetBodyVelocity(BodyHandle body,
     slotOrNull->LinearVelocityWorld = linearVelocityWorld;
     slotOrNull->AngularVelocityWorld = angularVelocityWorld;
     slotOrNull->IsFollowingTarget = false;
+    RigidWorldSleep::MarkWake(*this, body, SleepWakeReason::Force);
     ++mEpoch;
     return Status::Success;
 }

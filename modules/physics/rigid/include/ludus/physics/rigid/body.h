@@ -132,6 +132,8 @@ struct BodyState final
     float64 KineticEnergyJoules = 0.0;                 ///< Translational plus rotational kinetic energy.
     /// Angular momentum about the COM in world axes, kilogram square meters per second.
     foundation::math::Vector3d AngularMomentumWorld{};
+    /// Whether the body was asleep at the last published fixed tick.
+    bool IsSleeping = false;
 };
 
 /// @brief Mass frame of one body, in its body frame.
