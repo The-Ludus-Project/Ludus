@@ -11,6 +11,7 @@
 #include "internal/rigid_world_contacts.h"
 #include "internal/rigid_world_continuous.h"
 #include "internal/rigid_world_motion.h"
+#include "internal/rigid_world_sensors.h"
 #include "internal/rigid_world_solver.h"
 
 #include "internal/rigid_math.h"
@@ -521,6 +522,18 @@ StepResult RigidWorldMotion::Step(RigidWorld& inoutWorld) noexcept
             result.FaultBody = world.mFaultBody;
             return result;
         }
+    }
+    const Status sensors = RigidWorldSensors::Publish(world, result.RequiredCount);
+    if (sensors != Status::Success)
+    {
+        world.mPhase = WorldPhase::Faulted;
+        world.mFault =
+            sensors == Status::CapacityExceeded ? FaultReason::SensorCapacityExceeded : FaultReason::SensorQueryFailed;
+        world.mResultCount = 0;
+        result.Result = Status::Faulted;
+        result.Phase = WorldPhase::Faulted;
+        result.Fault = world.mFault;
+        return result;
     }
     world.mResultCount = resultCount;
     if (hasContacts == true)

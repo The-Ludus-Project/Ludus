@@ -586,6 +586,32 @@ position of a hit, the separation at the stop, and the start and stop poses.
 | `Continuous.PassBudget` | 32 | Passes per body per tick, in [1, `MAX_CONTINUOUS_PASS_BUDGET`] (1024) |
 | `Continuous.TargetSeparationMeters` | 0.005 | Stop gap, in (0, `MAX_CONTINUOUS_TARGET_SEPARATION_METERS`] (0.1 m); keep it below the contact offset |
 
+## Sensors and tick events
+
+Enable sensor occupancy with `MaxSensorPairs` in the rigid World settings.
+Give a convex collider sensor participation and clear solid participation.
+Query participation is independent. At each successful tick, the World checks
+enabled colliders with symmetric simulation filtering, excludes colliders on
+the same body and measures signed narrowphase separation at the final poses.
+Each sensor reports its own directed pairs. Touching at zero separation leaves
+the pair outside the occupancy set.
+
+After `Step`, read current occupancy with `GetSensorOverlaps` and deferred
+`Begin`, optional `Stay` and `End` records with `GetSensorEvents`.
+The reads report available counts and copy a whole requested snapshot when
+the buffer fits. End events retain the prior collider incarnations and game
+bindings. Checkpoints capture the last published occupancy and event batch
+along with the rest of the World, so replay emits identical transitions.
+
+The World reserves two event slots for every admitted pair slot. If the
+final occupancy exceeds capacity, the World enters `Faulted` with
+`SensorCapacityExceeded` and the required pair count. The failed tick does
+not advance the completed tick or replace the last sensor batch. Restore a
+checkpoint to continue, or create a World with enough capacity for the scene.
+The event buffer is independent of optional contact export. The native SDK
+consumer runs the same fixed-tick crossing with contact export off, complete,
+and undersized, comparing sensor records and same-build tick hashes.
+
 ## Phases and failures
 
 ```text

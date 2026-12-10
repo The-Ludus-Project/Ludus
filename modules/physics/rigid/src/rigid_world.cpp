@@ -282,6 +282,7 @@ struct ColliderPreparation final
 
 Status PrepareColliders(const collision::GeometryStore& store,
                         const BodyDescription& description,
+                        bool shouldTrackSensors,
                         ColliderPreparation& outPreparation) noexcept
 {
     const bool isComposed = description.Motion == MotionType::Dynamic && description.Mass == MassSource::Colliders;
@@ -302,6 +303,11 @@ Status PrepareColliders(const collision::GeometryStore& store,
             collider.Filter.CategoryBits == 0)
         {
             return Status::InvalidArgument;
+        }
+        if (shouldTrackSensors == true && collider.Participation.IsSensor == true &&
+            kind == collision::ShapeKind::TriangleMesh)
+        {
+            return Status::Unsupported;
         }
         if (isComposed == false || IsMassSource(collider) == false)
         {
@@ -341,6 +347,11 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     {
         return Status::InvalidPhase;
     }
+    if (settings.MaxSensorPairs > MAX_RIGID_WORLD_SENSOR_PAIRS ||
+        (settings.MaxSensorPairs == 0 && settings.ShouldEmitSensorStay == true))
+    {
+        return Status::InvalidArgument;
+    }
     const Status validation = ValidateSettings(settings);
     if (validation != Status::Success)
     {
@@ -371,7 +382,17 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
             return Status::AllocationFailure;
         }
     }
-    if (settings.MaxContactPairs > 0 && contactCandidates.TryResize(settings.MaxColliders) == false)
+    foundation::Array<SensorOverlap> sensorPairs;
+    foundation::Array<SensorOverlap> sensorScratch;
+    foundation::Array<SensorEvent> sensorEvents;
+    if (sensorPairs.TryResize(settings.MaxSensorPairs) == false ||
+        sensorScratch.TryResize(settings.MaxSensorPairs) == false ||
+        sensorEvents.TryResize(static_cast<usize>(settings.MaxSensorPairs) * 2) == false)
+    {
+        return Status::AllocationFailure;
+    }
+    if ((settings.MaxContactPairs > 0 || settings.MaxSensorPairs > 0) &&
+        contactCandidates.TryResize(settings.MaxColliders) == false)
     {
         return Status::AllocationFailure;
     }
@@ -426,6 +447,9 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     mResults = foundation::Move(results);
     mContactTables = foundation::Move(contactTables);
     mContactCandidates = foundation::Move(contactCandidates);
+    mSensorPairs = foundation::Move(sensorPairs);
+    mSensorScratch = foundation::Move(sensorScratch);
+    mSensorEvents = foundation::Move(sensorEvents);
     mSolverBodies = foundation::Move(solverBodies);
     mSolverManifolds = foundation::Move(solverManifolds);
     mSolverPoints = foundation::Move(solverPoints);
@@ -539,7 +563,7 @@ Status RigidWorld::TryCreateBody(const BodyDescription& description, BodyHandle&
         return Status::CapacityExceeded;
     }
     ColliderPreparation preparation;
-    const Status colliders = PrepareColliders(*mStoreOrNull, description, preparation);
+    const Status colliders = PrepareColliders(*mStoreOrNull, description, mSettings.MaxSensorPairs > 0, preparation);
     if (colliders != Status::Success)
     {
         return colliders;

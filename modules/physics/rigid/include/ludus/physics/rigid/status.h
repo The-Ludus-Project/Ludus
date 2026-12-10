@@ -21,8 +21,8 @@ using foundation::usize;
 
 /// @brief Outcome of a PhysicsRigid operation.
 ///
-/// Every failing value leaves the world, the caller's outputs and installed state unchanged, except where a Step
-/// result states otherwise. Values shared with collision::Status keep their meaning; ToRigidStatus converts them.
+/// Every failing value leaves the world, the caller's outputs and installed state unchanged, except where the
+/// operation documents otherwise. Values shared with collision::Status keep their meaning; ToRigidStatus converts them.
 enum class Status : uint8
 {
     Success,               ///< The operation completed; its outputs were written.

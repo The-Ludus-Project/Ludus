@@ -1343,6 +1343,27 @@ Status CollisionWorld::TrySetColliderEnabled(ColliderHandle collider, bool isEna
     return Status::Success;
 }
 
+Status CollisionWorld::TrySetColliderFilter(ColliderHandle collider, CollisionFilter filter) noexcept
+{
+    const Status phase = checkMutable();
+    if (phase != Status::Success)
+    {
+        return phase;
+    }
+    Slot* slotOrNull = findLive(collider);
+    if (slotOrNull == nullptr)
+    {
+        return Status::InvalidHandle;
+    }
+    if (filter.CategoryBits == 0)
+    {
+        return Status::InvalidArgument;
+    }
+    slotOrNull->Description.Filter = filter;
+    ++mEpoch;
+    return Status::Success;
+}
+
 Status CollisionWorld::TryGetCollider(ColliderHandle collider, ColliderDescription& outDescription) const noexcept
 {
     const Slot* slotOrNull = findLive(collider);

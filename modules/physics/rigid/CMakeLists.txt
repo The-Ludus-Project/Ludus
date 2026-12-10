@@ -7,6 +7,7 @@ add_library(ludus_physics_rigid STATIC
     src/rigid_world_contacts.cpp
     src/rigid_world_continuous.cpp
     src/rigid_world_materials.cpp
+    src/rigid_world_sensors.cpp
     src/rigid_world_solver.cpp
     src/rigid_world_step.cpp)
 add_library(Ludus::PhysicsRigid ALIAS ludus_physics_rigid)
@@ -19,6 +20,7 @@ target_sources(ludus_physics_rigid PUBLIC FILE_SET public_headers TYPE HEADERS B
     include/ludus/physics/rigid/continuous.h
     include/ludus/physics/rigid/mass_properties.h
     include/ludus/physics/rigid/rigid_world.h
+    include/ludus/physics/rigid/sensors.h
     include/ludus/physics/rigid/solver.h
     include/ludus/physics/rigid/status.h)
 target_link_libraries(ludus_physics_rigid PUBLIC Ludus::FoundationBase Ludus::FoundationContainers
@@ -31,7 +33,7 @@ if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_physics_rigid_tests tests/mass_properties_tests.cpp tests/rigid_world_tests.cpp
         tests/rigid_world_motion_tests.cpp tests/rigid_world_command_tests.cpp tests/rigid_contact_tests.cpp
-        tests/rigid_solver_tests.cpp tests/rigid_continuous_tests.cpp
+        tests/rigid_sensor_tests.cpp tests/rigid_solver_tests.cpp tests/rigid_continuous_tests.cpp
         tests/rigid_checkpoint_tests.cpp)
     target_link_libraries(ludus_physics_rigid_tests PRIVATE Ludus::PhysicsRigid Ludus::FoundationTime
         Catch2::Catch2WithMain)

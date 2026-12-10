@@ -181,6 +181,14 @@ uint64 RigidWorld::ComputeStateHash() const noexcept
         hasher.Add(mMaterialPairs[index].Mixed.Friction);
         hasher.Add(mMaterialPairs[index].Mixed.Restitution);
     }
+    for (usize index = 0; index < mSensorPairCount; ++index)
+    {
+        const SensorOverlap& pair = mSensorPairs[index];
+        hasher.Add(pair.Sensor);
+        hasher.Add(pair.Other);
+        hasher.Add(pair.SensorBinding);
+        hasher.Add(pair.OtherBinding);
+    }
     return hasher.GetValue();
 }
 
@@ -202,6 +210,8 @@ Status RigidWorldCheckpoint::TryReserve(const RigidWorld& world) noexcept
     foundation::Array<MaterialEntry> materials;
     foundation::Array<MaterialPairEntry> materialPairs;
     foundation::Array<SweepState> sweeps;
+    foundation::Array<SensorOverlap> sensorPairs;
+    foundation::Array<SensorEvent> sensorEvents;
     if (bodies.TryResize(world.mBodies.GetSize()) == false ||
         freeBodies.TryResize(world.mFreeBodies.GetSize()) == false ||
         attachments.TryResize(world.mAttachments.GetSize()) == false ||
@@ -210,7 +220,9 @@ Status RigidWorldCheckpoint::TryReserve(const RigidWorld& world) noexcept
         points.TryResize(tables.Points.GetSize()) == false ||
         materials.TryResize(world.mMaterials.GetSize()) == false ||
         materialPairs.TryResize(world.mMaterialPairs.GetSize()) == false ||
-        sweeps.TryResize(world.mSweeps.GetSize()) == false)
+        sweeps.TryResize(world.mSweeps.GetSize()) == false ||
+        sensorPairs.TryResize(world.mSensorPairs.GetSize()) == false ||
+        sensorEvents.TryResize(world.mSensorEvents.GetSize()) == false)
     {
         return Status::AllocationFailure;
     }
@@ -230,6 +242,8 @@ Status RigidWorldCheckpoint::TryReserve(const RigidWorld& world) noexcept
     mMaterials = foundation::Move(materials);
     mMaterialPairs = foundation::Move(materialPairs);
     mSweeps = foundation::Move(sweeps);
+    mSensorPairs = foundation::Move(sensorPairs);
+    mSensorEvents = foundation::Move(sensorEvents);
     mOwner = world.mOwner;
     return Status::Success;
 }
@@ -257,6 +271,8 @@ Status RigidWorldCheckpoint::TryCapture(const RigidWorld& world) noexcept
     CopyPrefix(world.mMaterials, world.mMaterialCount, mMaterials);
     CopyPrefix(world.mMaterialPairs, world.mMaterialPairCount, mMaterialPairs);
     CopyPrefix(world.mSweeps, world.mSweepCount, mSweeps);
+    CopyPrefix(world.mSensorPairs, world.mSensorPairCount, mSensorPairs);
+    CopyPrefix(world.mSensorEvents, world.mSensorEventCount, mSensorEvents);
     mContactDiagnostics = world.mContactDiagnostics;
     mSolverDiagnostics = world.mSolverDiagnostics;
     mContinuousDiagnostics = world.mContinuousDiagnostics;
@@ -270,6 +286,8 @@ Status RigidWorldCheckpoint::TryCapture(const RigidWorld& world) noexcept
     mMaterialCount = world.mMaterialCount;
     mMaterialPairCount = world.mMaterialPairCount;
     mSweepCount = world.mSweepCount;
+    mSensorPairCount = world.mSensorPairCount;
+    mSensorEventCount = world.mSensorEventCount;
     mContinuousBodyCount = world.mContinuousBodyCount;
     mLiveCount = world.mLiveCount;
     mContactTick = world.mContactTick;
@@ -307,6 +325,8 @@ Status RigidWorldCheckpoint::TryRestore(RigidWorld& inoutWorld) const noexcept
     CopyPrefix(mMaterials, mMaterialCount, world.mMaterials);
     CopyPrefix(mMaterialPairs, mMaterialPairCount, world.mMaterialPairs);
     CopyPrefix(mSweeps, mSweepCount, world.mSweeps);
+    CopyPrefix(mSensorPairs, mSensorPairCount, world.mSensorPairs);
+    CopyPrefix(mSensorEvents, mSensorEventCount, world.mSensorEvents);
     tables.PairCount = mContactPairCount;
     tables.PatchCount = mContactPatchCount;
     tables.PointCount = mContactPointCount;
@@ -320,6 +340,8 @@ Status RigidWorldCheckpoint::TryRestore(RigidWorld& inoutWorld) const noexcept
     world.mMaterialCount = mMaterialCount;
     world.mMaterialPairCount = mMaterialPairCount;
     world.mSweepCount = mSweepCount;
+    world.mSensorPairCount = mSensorPairCount;
+    world.mSensorEventCount = mSensorEventCount;
     world.mContinuousBodyCount = mContinuousBodyCount;
     world.mLiveCount = mLiveCount;
     world.mContactTick = mContactTick;
@@ -348,6 +370,7 @@ usize RigidWorldCheckpoint::GetCapturedBytes() const noexcept
            mResultCount * sizeof(CommandResult) + mContactPairCount * sizeof(ContactPairRecord) +
            mContactPatchCount * sizeof(ContactPatchRecord) + mContactPointCount * sizeof(ContactPointRecord) +
            mMaterialCount * sizeof(MaterialEntry) + mMaterialPairCount * sizeof(MaterialPairEntry) +
-           mSweepCount * sizeof(SweepState);
+           mSweepCount * sizeof(SweepState) + mSensorPairCount * sizeof(SensorOverlap) +
+           mSensorEventCount * sizeof(SensorEvent);
 }
 } // namespace ludus::physics::rigid

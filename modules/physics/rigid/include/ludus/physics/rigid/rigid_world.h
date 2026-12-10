@@ -20,6 +20,7 @@
 #include <ludus/physics/rigid/contacts.h>
 #include <ludus/physics/rigid/continuous.h>
 #include <ludus/physics/rigid/mass_properties.h>
+#include <ludus/physics/rigid/sensors.h>
 #include <ludus/physics/rigid/solver.h>
 #include <ludus/physics/rigid/status.h>
 
@@ -87,6 +88,11 @@ struct RigidWorldSettings final
     /// body with CapacityExceeded.
     uint32 MaxContinuousBodies = 0;
     ContinuousSettings Continuous{}; ///< Pass budget and target gap of continuous collision.
+    /// Required directed sensor pairs accepted per tick. Zero disables occupancy. When enabled, sensor shapes
+    /// must be convex. The world reserves two event slots per pair to report disjoint exits and entries.
+    uint32 MaxSensorPairs = 0;
+    /// Include Stay in addition to the required Begin and End records.
+    bool ShouldEmitSensorStay = false;
 };
 
 /// @brief Phase of a RigidWorld. Callers observe Uninitialized, Idle or Faulted; the others exist during Step.
@@ -111,6 +117,10 @@ enum class FaultReason : uint8
     ColliderUpdateFailed,   ///< The collision world refused an attached collider's new pose.
     /// A continuous-collision query failed, so the sweep could not prove where the body may stop.
     ContinuousQueryFailed,
+    /// Required sensor pairs exceeded MaxSensorPairs at tick end. The incomplete tick was not published.
+    SensorCapacityExceeded,
+    /// A sensor overlap query failed. The incomplete tick was not published.
+    SensorQueryFailed,
 };
 
 /// @brief Outcome of one RigidWorld::Step call.
@@ -132,7 +142,8 @@ struct StepResult final
     BodyHandle FaultBody{};                ///< The first body found in the fault state.
     /// The contact table this tick's contacts did not fit, for Result CapacityExceeded.
     ContactTable ExhaustedTable = ContactTable::None;
-    /// Entries the exhausted table would have needed; recreate the world with at least this many, or remove load.
+    /// Entries the exhausted contact or solver table would have needed. On a sensor capacity fault, the
+    /// number of directed sensor pairs the failed tick found. Recreate with enough capacity or reduce load.
     usize RequiredCount = 0;
 };
 
@@ -365,6 +376,28 @@ public:
 
     /// Results of the last successful tick's commands, in application order; valid until the next mutation or Step.
     [[nodiscard]] foundation::BorrowedView<const CommandResult> GetCommandResults() const noexcept;
+
+    /// Change an attached collider's enabled state between ticks. Sensor transitions become visible on the next
+    /// successful Step. A faulted or protected world or stale handle preserves the previous enabled state.
+    [[nodiscard]] Status TrySetColliderEnabled(collision::ColliderHandle collider, bool isEnabled) noexcept;
+
+    /// Change an attached collider's symmetric simulation category and mask between ticks. Sensor transitions
+    /// become visible on the next successful Step. A zero category or failed mutation preserves the old filter.
+    [[nodiscard]] Status TrySetColliderFilter(collision::ColliderHandle collider,
+                                              collision::CollisionFilter filter) noexcept;
+
+    /// Copy one live sensor's occupancy from the last successful tick, in collider handle order.
+    /// A small buffer returns CapacityExceeded with the required count and writes no pair records.
+    /// Invalid phase, handle, role or buffer preserves both outputs. Owner-thread read, including after a fault.
+    [[nodiscard]] Status GetSensorOverlaps(collision::ColliderHandle sensor,
+                                           foundation::BorrowedView<SensorOverlap> overlaps,
+                                           SensorReadResult& outResult) const noexcept;
+
+    /// Copy the complete event batch from the last successful tick, in directed pair order.
+    /// An undersized buffer returns CapacityExceeded with the required count and writes no event records.
+    /// Invalid phase or buffer preserves both outputs. Owner-thread read, including after a fault.
+    [[nodiscard]] Status GetSensorEvents(foundation::BorrowedView<SensorEvent> events,
+                                         SensorReadResult& outResult) const noexcept;
 
     /// @brief Begin a collision read phase on the owned collision world. See collision::CollisionReadView.
     /// @return Success; InvalidPhase when uninitialized; or InvalidArgument when outView is already active.
@@ -640,6 +673,7 @@ private:
     friend class RigidWorldContacts;
     friend class RigidWorldSolver;
     friend class RigidWorldContinuous;
+    friend class RigidWorldSensors;
     friend class RigidWorldCheckpoint;
 
     [[nodiscard]] BodySlot* findLive(BodyHandle body) noexcept;
@@ -661,6 +695,11 @@ private:
     foundation::StaticArray<ContactTables, 2> mContactTables{};
     foundation::Array<collision::ColliderHandle> mContactCandidates; ///< Candidate scratch: one per collider slot.
     ContactDiagnostics mContactDiagnostics{};
+    foundation::Array<SensorOverlap> mSensorPairs;
+    foundation::Array<SensorOverlap> mSensorScratch;
+    foundation::Array<SensorEvent> mSensorEvents;
+    usize mSensorPairCount = 0;
+    usize mSensorEventCount = 0;
     foundation::Array<SolverBody> mSolverBodies;         ///< One per body slot.
     foundation::Array<SolverManifold> mSolverManifolds;  ///< The first mSolverManifoldCount are in traversal order.
     foundation::Array<SolverPoint> mSolverPoints;        ///< The first mSolverPointCount entries are live.

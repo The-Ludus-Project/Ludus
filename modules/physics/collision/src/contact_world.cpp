@@ -53,7 +53,8 @@ public:
                                  const ContactCandidateInput& input,
                                  float64 reachMeters,
                                  foundation::BorrowedView<ColliderHandle> candidateBuffer,
-                                 ContactCandidateResult& outResult) noexcept;
+                                 ContactCandidateResult& outResult,
+                                 bool isSensorQuery = false) noexcept;
     static Status Generate(const CollisionWorld& world,
                            ColliderHandle first,
                            ColliderHandle second,
@@ -104,7 +105,8 @@ Status CollisionWorldContacts::FindCandidates(const CollisionWorld& world,
                                               const ContactCandidateInput& input,
                                               float64 reachMeters,
                                               foundation::BorrowedView<ColliderHandle> candidateBuffer,
-                                              ContactCandidateResult& outResult) noexcept
+                                              ContactCandidateResult& outResult,
+                                              bool isSensorQuery) noexcept
 {
     const Slot* subjectOrNull = world.findLive(input.Collider);
     if (subjectOrNull == nullptr)
@@ -118,7 +120,9 @@ Status CollisionWorldContacts::FindCandidates(const CollisionWorld& world,
     }
     const Slot& subject = *subjectOrNull;
     ContactCandidateResult result;
-    if (subject.Description.IsEnabled == false || subject.Description.Participation.IsSolid == false)
+    const bool isSubjectEligible =
+        isSensorQuery == true ? subject.Description.Participation.IsSensor : subject.Description.Participation.IsSolid;
+    if (subject.Description.IsEnabled == false || isSubjectEligible == false)
     {
         outResult = result;
         return Status::Success;
@@ -134,7 +138,8 @@ Status CollisionWorldContacts::FindCandidates(const CollisionWorld& world,
         (void)outVisit;
         const Slot& other = world.mSlots[slotIndex];
         if (other.IsLive == false || slotIndex == input.Collider.Slot || other.Description.IsEnabled == false ||
-            other.Description.Participation.IsSolid == false ||
+            (other.Description.Participation.IsSolid == false &&
+             (isSensorQuery == false || other.Description.Participation.IsSensor == false)) ||
             ShouldCollide(subject.Description.Filter, other.Description.Filter) == false ||
             AreBoundsOverlapping(minimum, maximum, other.BoundsMinWorld, other.BoundsMaxWorld) == false)
         {
@@ -443,6 +448,22 @@ Status CollisionReadView::FindContactCandidates(const ContactCandidateInput& inp
         return margin;
     }
     return CollisionWorldContacts::FindCandidates(*mWorldOrNull, input, input.MarginMeters, candidateBuffer, outResult);
+}
+
+Status CollisionReadView::FindSensorCandidates(ColliderHandle sensor,
+                                               foundation::BorrowedView<ColliderHandle> candidateBuffer,
+                                               ContactCandidateResult& outResult) const noexcept
+{
+    if (mWorldOrNull == nullptr)
+    {
+        return Status::InvalidPhase;
+    }
+    return CollisionWorldContacts::FindCandidates(*mWorldOrNull,
+                                                  { .Collider = sensor },
+                                                  0,
+                                                  candidateBuffer,
+                                                  outResult,
+                                                  true);
 }
 
 Status CollisionReadView::GenerateContacts(ColliderHandle first,

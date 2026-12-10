@@ -124,6 +124,8 @@ private:
     foundation::Array<MaterialEntry> mMaterials;
     foundation::Array<MaterialPairEntry> mMaterialPairs;
     foundation::Array<SweepState> mSweeps;
+    foundation::Array<SensorOverlap> mSensorPairs;
+    foundation::Array<SensorEvent> mSensorEvents;
     ContactDiagnostics mContactDiagnostics{};
     SolverDiagnostics mSolverDiagnostics{};
     ContinuousDiagnostics mContinuousDiagnostics{};
@@ -137,6 +139,8 @@ private:
     usize mMaterialCount = 0;
     usize mMaterialPairCount = 0;
     usize mSweepCount = 0;
+    usize mSensorPairCount = 0;
+    usize mSensorEventCount = 0;
     usize mContinuousBodyCount = 0;
     usize mLiveCount = 0;
     uint64 mOwner = 0;
