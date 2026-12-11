@@ -1,5 +1,6 @@
 #include "raster_bindings.slang"
 #include "reference_fiber.slang"
+#include "reference_fiber_bundle_fixture.slang"
 #include "reference_fiber_parity_layout.h"
 
 LUDUS_SHADER_BINDING(0) RWStructuredBuffer<float4> Records;
@@ -74,4 +75,11 @@ ComputeMain(uint3 invocation : SV_DispatchThreadID) {
     Records[offset + LUDUS_FIBER_PARITY_WEIGHT_WORD] = float4(sample.Weight, 0);
     float4 angularFixture = Records[offset + LUDUS_FIBER_PARITY_ANGULAR_WORD];
     IntegrateAngularFixture(parameters, angularFixture.z, float3(angularFixture.xy, 0), invocation.x, offset);
+    uint scenario = (invocation.x / LUDUS_FIBER_BUNDLE_PIXELS) % LUDUS_FIBER_BUNDLE_SCENARIOS;
+    uint pixel = invocation.x % LUDUS_FIBER_BUNDLE_PIXELS;
+    FiberBundleCapture capture = RenderFiberBundle(scenario, pixel, invocation.x);
+    Records[offset + LUDUS_FIBER_PARITY_BUNDLE_WORD] = float4(capture.Radiance, 0);
+    Records[offset + LUDUS_FIBER_PARITY_CROSS_STRAND_WORD] = float4(capture.CrossStrand, 0);
+    if (invocation.x < LUDUS_FIBER_BUNDLE_CYLINDER_PROBES)
+        Records[offset + LUDUS_FIBER_PARITY_CYLINDER_WORD] = ReadFiberBundleCylinderProbe(invocation.x);
 }
