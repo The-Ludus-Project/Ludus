@@ -7212,6 +7212,74 @@ ctest --preset macos-clang-profile -R 'Reference skin matches CPU and GPU reflec
 python3 scripts/python/skin_narrow_spot_transport.py
 ```
 
+#### Jensen dipole comparison
+
+[#2543](https://github.com/The-Ludus-Project/Ludus/issues/2543) evaluates
+[Jensen, Marschner, Levoy and Hanrahan, *A Practical Model for Subsurface Light
+Transport*, SIGGRAPH 2001, §§2.1–2.4](https://graphics.stanford.edu/papers/bssrdf/)
+on the same normally illuminated 64-sided aperture, RGB bulk coefficients
+and isotropic phase function as the photon walk. Both Jensen terms are
+evaluated for a half-space. The walk uses the finite slab described above
+and records losses to its other faces. The red walk sends 1.54 % of
+photons through those faces, much smaller than the 14.25 percentage
+point difference in red disk energy.
+
+The [offline evaluator](../../scripts/python/skin_narrow_spot_dipole.py)
+uses the fixture's index-matched directions and zero diffuse internal
+reflection, which sets Jensen's boundary parameter to 1. It applies the
+walk's single transmission weight `0.96 × exit_filter(μ)` to both terms.
+Equation 6 integrates the entry and exit attenuation along the refracted
+ray. Here the directions pass straight through the boundary. For exit cosine
+`μ` and depth `z`, the lateral displacement is `z sqrt(1 − μ²) / μ`.
+The hemispherical integral weights the outgoing radiance by `μ`. For the
+multiple-scattering term, take the normal gradient of the dipole fluence
+in §2.1 and integrate the outgoing Lambertian lobe with the same transmission
+weight. The real and virtual source depths are `ℓ` and `7ℓ/3`. The code
+averages both terms over uniform incident power on the polygon and
+subtracts cumulative disk integrals to obtain the annuli. It uses the
+amplitudes implied by the shared coefficients directly.
+
+Each cell gives RGB percentages of incident power. The normalized-diffusion
+columns reuse the paired CPU and Metal capture and the midpoint of the
+deterministic kernel bounds above. The walk column gives the total across
+all scattering orders. Doubling the polygon, azimuth and exit-angle
+quadrature resolutions changed each Jensen term by at most 0.0094 percentage
+points in any annulus.
+
+| Radius (mm) | Jensen single | Jensen dipole | Jensen sum | Walk total | Diffusion capture | Diffusion integral |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0–10 | 5.510 / 7.063 / 7.612 | 1.473 / 3.193 / 4.376 | 6.983 / 10.257 / 11.988 | 7.721 / 10.827 / 11.894 | 7.626 / 10.479 / 11.988 | 7.431 / 10.227 / 11.701 |
+| 10–25 | 5.137 / 5.085 / 4.417 | 6.419 / 11.357 / 12.321 | 11.555 / 16.443 / 16.738 | 11.276 / 14.067 / 12.728 | 12.141 / 14.530 / 13.224 | 11.895 / 14.216 / 12.885 |
+| 25–50 | 2.642 / 1.663 / 0.960 | 13.706 / 16.547 / 11.738 | 16.348 / 18.211 / 12.697 | 12.581 / 12.918 / 8.328 | 13.723 / 12.911 / 8.124 | 13.853 / 13.052 / 8.220 |
+| 50–100 | 1.139 / 0.399 / 0.137 | 20.482 / 15.675 / 6.010 | 21.620 / 16.074 / 6.146 | 15.850 / 11.891 / 4.476 | 19.232 / 13.233 / 5.005 | 17.011 / 11.863 / 4.596 |
+| 100–200 | 0.202 / 0.028 / 0.004 | 19.030 / 7.687 / 1.015 | 19.233 / 7.714 / 1.019 | 15.332 / 6.444 / 0.905 | 17.411 / 7.379 / 1.088 | 15.669 / 6.765 / 1.008 |
+| 200–350 | 0.008 / 0.000 / 0.000 | 9.514 / 1.457 / 0.030 | 9.523 / 1.457 / 0.030 | 8.446 / 1.366 / 0.032 | 11.417 / 1.918 / 0.012 | 7.911 / 1.424 / 0.003 |
+| 350–500 | 0.000 / 0.000 / 0.000 | 3.243 / 0.141 / 0.000 | 3.244 / 0.141 / 0.000 | 3.044 / 0.144 / 0.000 | 0.000 / 0.000 / 0.000 | 2.232 / 0.072 / 0.000 |
+| Near, 0–25 | 10.647 / 12.149 / 12.029 | 7.891 / 14.550 / 16.696 | 18.538 / 26.699 / 28.726 | 18.997 / 24.894 / 24.622 | 19.767 / 25.009 / 25.212 | 19.326 / 24.443 / 24.586 |
+| Far, 25–500 | 3.991 / 2.090 / 1.100 | 65.976 / 41.507 / 18.791 | 69.966 / 43.597 / 19.892 | 55.254 / 32.763 / 13.741 | 61.783 / 35.441 / 14.229 | 56.676 / 33.176 / 13.827 |
+| Disk, 0–500 | 14.638 / 14.239 / 13.130 | 73.867 / 56.057 / 35.488 | 88.505 / 70.296 / 48.617 | 74.250 / 57.657 / 38.363 | 81.550 / 60.449 / 39.442 | 76.003 / 57.619 / 38.413 |
+
+The Jensen single-scattering disk estimate is within 0.042 percentage
+points of the walk's first-order estimate in each channel. In the first red
+annulus, the dipole underestimates higher-order return by 0.71 percentage
+points. Across 25–500 mm, its higher-order estimate exceeds the walk by
+14.72 / 10.84 / 6.15 percentage points (RGB). The combined Jensen
+model overshoots the walk's disk energy by 19.2 / 21.9 / 26.7 %.
+
+At 350–500 mm the dipole accounts for almost the entire Jensen red result.
+Its red sum is 6.6 % above the walk, while normalized diffusion is 26.7 %
+below it. This tail discrepancy concerns higher orders of scattering. Over
+the full disk, normalized diffusion is closer to the independent transport
+estimate in all three channels. Both reference renderers continue to use
+normalized diffusion, including for editor captures and SDK consumers.
+
+Run the evaluator from the repository root. The commands in the preceding
+section reproduce the walk and the paired captures.
+
+```bash
+python3 scripts/python/skin_narrow_spot_dipole.py
+```
+
 #### Oblique narrow-spot reflection study
 
 The oblique study repeats the normal-incidence narrow spot alongside light travelling at +45° and −45° in
