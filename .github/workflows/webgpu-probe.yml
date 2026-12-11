@@ -110,9 +110,14 @@ on:
   schedule:
     - cron: '47 9 * * *'
   workflow_dispatch:
+    inputs:
+      compile_and_package_only:
+        description: Run the compile and package job with the same checks as batch validation.
+        type: boolean
+        default: false
 
 concurrency:
-  group: webgpu-probe-${{ inputs.batch_sha || github.ref }}
+  group: webgpu-probe-${{ inputs.batch_sha || github.ref }}${{ inputs.compile_and_package_only && '-compile-and-package' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -321,7 +326,7 @@ jobs:
             ./scripts/check "$preset" --tidy
           done
       - name: Review complete browser analyzer baselines
-        if: inputs.batch_sha == '' && github.event_name != 'pull_request'
+        if: inputs.batch_sha == '' && github.event_name != 'pull_request' && !inputs.compile_and_package_only
         continue-on-error: true
         run: |
           failed=0
@@ -442,7 +447,7 @@ jobs:
           if-no-files-found: error
 
   localization-icu-wasm:
-    if: github.event_name != 'pull_request' || github.base_ref != 'develop'
+    if: ${{ !inputs.compile_and_package_only && (github.event_name != 'pull_request' || github.base_ref != 'develop') }}
     # Separate runner: the ICU host data build and two wasm ICU compiles would
     # push compile-and-package past its timeout.
     name: L0 ICU backend probe (wasm)
@@ -534,6 +539,7 @@ jobs:
     # tests and each renderer suite took 2-7 minutes but held their own runner and
     # setup, while develop pull requests waited for runners behind the batch.
     name: Packaged browser tests (software GPU)
+    if: ${{ !inputs.compile_and_package_only }}
     needs: compile-and-package
     runs-on: ubuntu-24.04
     timeout-minutes: 25

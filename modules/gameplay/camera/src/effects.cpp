@@ -94,6 +94,10 @@ bool CameraDirector::shouldSuppressEffect(const CameraSample& stable,
         // The C2 spherical guard already covers any orientation at this eye with the same lens.
         return false;
     }
+    if (collision.RegionBounds.IsEyeAllowed(effected.Pose.Position) == false)
+    {
+        return true;
+    }
     float64 radius = 0;
     if (TryComputeCameraGuardRadius(effected.Lens, input.ViewportAspect, collision, radius) != CameraStatus::Success)
     {

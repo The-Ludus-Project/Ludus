@@ -4,7 +4,7 @@ set_target_properties(ludus_graphics_text PROPERTIES EXPORT_NAME GraphicsText)
 target_sources(ludus_graphics_text PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
     include/ludus/graphics/text/coverage_atlas.hpp)
 target_link_libraries(ludus_graphics_text PUBLIC Ludus::GraphicsRenderer)
-if(NOT EMSCRIPTEN)
+if(TARGET Ludus::Text)
     target_sources(ludus_graphics_text PRIVATE src/text_adapter.cpp)
     target_sources(ludus_graphics_text PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
         include/ludus/graphics/text/text_adapter.hpp)

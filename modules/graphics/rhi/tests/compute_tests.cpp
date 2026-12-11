@@ -309,9 +309,12 @@ TEST_CASE("R11 compute offsets are copied and exact storage ranges are declared"
     REQUIRE(CreateBindingLayout(session.Device, {&binding, 1}, kernel.Layout) == RasterStatus::Ready);
     const RasterBindingResource resource{ .Buffer = buffer, .Size = 16 };
     REQUIRE(CreateBindingSet(session.Device, kernel.Layout, {&resource, 1}, kernel.Set) == RasterStatus::Ready);
-    REQUIRE(CreateComputePipeline(session.Device,
-                                  { .Shader = kernel.Shader, .Layout = kernel.Layout },
-                                  kernel.Pipeline) == RasterStatus::Ready);
+    constexpr char EMBEDDED_ZERO[] = {'a', '\0', 'b'};
+    ComputePipelineDescription description{kernel.Shader, kernel.Layout};
+    description.DebugName = {EMBEDDED_ZERO, sizeof(EMBEDDED_ZERO)};
+    CHECK(CreateComputePipeline(session.Device, description, kernel.Pipeline) == RasterStatus::InvalidDescription);
+    description.DebugName = {};
+    REQUIRE(CreateComputePipeline(session.Device, description, kernel.Pipeline) == RasterStatus::Ready);
     OrderedGraph graph;
     GraphVersion input;
     GraphVersion output;

@@ -303,7 +303,14 @@ struct BoomLengths final
         }
     }
 
-    // 4. Endpoint: the accepted eye must not overlap anything.
+    // 4. A straight eye movement stays inside the box when both endpoints are inside.
+    const CameraRegionBounds& bounds = parameters.RegionBounds;
+    if (bounds.IsEyeAllowed(eye) == false ||
+        (state.IsPrimed == true && bounds.IsEyeAllowed(state.SafeEyeWorld) == false))
+    {
+        outOutcome = CandidateOutcome::Rejected;
+        return CameraStatus::Success;
+    }
     CameraOverlapResult endpoint;
     const CameraStatus status = inoutQueries.TryOverlap({ .CenterWorld = eye, .Radius = guardRadius }, endpoint);
     if (status != CameraStatus::Success)
@@ -371,10 +378,13 @@ TryBuildCandidates(const CameraCollisionInput& input,
 
 CameraStatus ValidateCameraCollisionParameters(const CameraCollisionParameters& parameters) noexcept
 {
+    const CameraRegionBounds& bounds = parameters.RegionBounds;
     if (math::IsFinite(parameters.BodyRadius) == false || parameters.BodyRadius <= 0 ||
         IsNonnegative(parameters.GuardMargin) == false || IsNonnegative(parameters.MinimumBoomLength) == false ||
         IsNonnegative(parameters.RecoveryHalfLifeSeconds) == false ||
-        IsNonnegative(parameters.RecoveryHysteresis) == false)
+        IsNonnegative(parameters.RecoveryHysteresis) == false || math::IsFinite(bounds.MinimumWorld) == false ||
+        math::IsFinite(bounds.MaximumWorld) == false || bounds.MinimumWorld.X > bounds.MaximumWorld.X ||
+        bounds.MinimumWorld.Y > bounds.MaximumWorld.Y || bounds.MinimumWorld.Z > bounds.MaximumWorld.Z)
     {
         return CameraStatus::InvalidInput;
     }
@@ -496,8 +506,9 @@ CameraStatus TrySolveCameraCollision(const CameraCollisionInput& input,
     }
     if (isAccepted == false)
     {
-        // Every candidate is infeasible: hold the last safe eye only after revalidating it against this scene.
-        if (inoutState.IsPrimed == false)
+        // Holding requires the old eye to pass both the current region and the scene checks.
+        if (inoutState.IsPrimed == false ||
+            input.Parameters.RegionBounds.IsEyeAllowed(inoutState.SafeEyeWorld) == false)
         {
             return CameraStatus::NoValidPose;
         }

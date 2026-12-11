@@ -1752,6 +1752,69 @@ class RayCompilerAcceptance(unittest.TestCase):
                 execution.cook_ray_path_capture(plain['package'], root / 'refused.lurgrd')
             self.assertFalse((root / 'refused.lurgrd').exists())
 
+    def test_veach_continuation_provider_rebuilds_and_bad_binding_keeps_the_prior_generation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            project = graph.new_workspace(root / 'project', output='offscreen', renderer_static=True,
+                                          profiles=('metal',), template='veach-guibas-mis')
+            manifest = project.with_name('main.lushader.json')
+            output = root / 'build'
+            options = dict(helper=os.environ['LUDUS_RG1_HELPER'], compiler=os.environ['LUDUS_RG1_SLANG'],
+                           spirv_cross=os.environ['LUDUS_RG1_CROSS'])
+            binding = project.parent / 'main_shaders/continuation_proposal.slang'
+            stock = binding.read_text()
+            default = build.build_package(manifest, output, **options)
+            provider = binding.with_name('cosine_hemisphere_proposal.slang')
+            shutil.copyfile(ROOT / 'tests/sdk_consumer/rg2/veach_guibas_reference' / provider.name, provider)
+            custom = stock.replace('typealias ContinuationProposal = StandardBsdfContinuationProposal;',
+                                   '#include "cosine_hemisphere_proposal.slang"\n'
+                                   'typealias ContinuationProposal = CosineHemisphereProposal;')
+            binding.write_text(custom)
+            replacement = build.build_package(manifest, output, **options)
+            self.assertNotEqual(default['generation'], replacement['generation'])
+            self.assertGreater(replacement['cache_misses'], 0)
+            self.assertGreater(replacement['cache_hits'], 0)
+
+            provider.write_text(provider.read_text() + '\n// Project provider revision.\n')
+            changed = build.build_package(manifest, output, **options)
+            self.assertNotEqual(replacement['generation'], changed['generation'])
+            self.assertGreater(changed['cache_misses'], 0)
+            self.assertGreater(changed['cache_hits'], 0)
+            published = (output / 'current.json').read_bytes()
+
+            # One undefined type and one concrete type that lacks the static contract.
+            for type_name in ('AbsentProposal', 'PrimaryShadingPoint'):
+                with self.subTest(type_name=type_name):
+                    broken = custom.replace('= CosineHemisphereProposal;', f'= {type_name};')
+                    binding.write_text(broken)
+                    with self.assertRaises(ToolingError) as failed:
+                        build.build_package(manifest, output, **options)
+                    diagnostic = failed.exception
+                    self.assertEqual(diagnostic.code, 'RenderGraphBuildShader')
+                    self.assertEqual(diagnostic.location.get('source'), 'main_shaders/continuation_proposal.slang')
+                    binding_lines = {number for number, line in enumerate(broken.splitlines(), 1)
+                                     if line.startswith('typealias ')}
+                    self.assertIn(diagnostic.location.get('line'), binding_lines)
+                    self.assertEqual((output / 'current.json').read_bytes(), published)
+            binding.write_text(custom.replace(provider.name, 'absent_provider.slang'))
+            with self.assertRaises(ToolingError) as failed:
+                build.build_package(manifest, output, **options)
+            include_line = next(number for number, line in enumerate(custom.splitlines(), 1)
+                                if provider.name in line)
+            self.assertEqual(failed.exception.location,
+                             {'source': 'main_shaders/continuation_proposal.slang', 'line': include_line})
+            binding.unlink()
+            with self.assertRaises(ToolingError) as failed:
+                build.build_package(manifest, output, **options)
+            shade = binding.with_name('shade.lusl').read_text()
+            extern_line = next(number for number, line in enumerate(shade.splitlines(), 1)
+                               if line.startswith('extern slang'))
+            self.assertEqual(failed.exception.location,
+                             {'source': 'main_shaders/shade.lusl', 'line': extern_line, 'column': 1})
+            self.assertEqual((output / 'current.json').read_bytes(), published)
+            binding.write_text(custom)
+            self.assertEqual(build.build_package(manifest, output, **options)['generation'], changed['generation'])
+
     def test_builtin_visibility_templates_keep_the_static_host_interface(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -2206,7 +2269,7 @@ class OrderedRayTests(unittest.TestCase):
         destination = self.root / 'ordered.lurgrt'
         execution.cook_runtime(result['package'], destination)
         parsed = parse_runtime(destination.read_bytes())
-        self.assertEqual(execution.PACKAGE_VERSION, parsed['version'])
+        self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
         self.assertEqual(3, len(parsed['passes']))
         self.assertEqual({0, 1, 2}, {record[10] for record in parsed['passes']})
         self.assertEqual({(1, 2)}, {record[11:13] for record in parsed['passes']})
@@ -2246,13 +2309,13 @@ class OrderedRayTests(unittest.TestCase):
             if linking == 'Merged':
                 self.assertNotIn('program_computes', recipe)
                 self.assertEqual([ray.COMPUTE_ID], sorted(kernels))
-                self.assertEqual(execution.PACKAGE_VERSION, parsed['version'])
+                self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
                 continue
             # The first kernel keeps program 0; programs 1 and 2 each get a kernel named after their index.
             first = recipe['compute']
             self.assertEqual([1, 2], [index for index, _ in recipe['program_computes']])
             self.assertEqual(3, len({first, *(key for _, key in recipe['program_computes'])}))
-            self.assertEqual(execution.PROGRAM_COMPUTE_PACKAGE_VERSION, parsed['version'])
+            self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
             self.assertEqual(0b110, parsed['program_compute_mask'])
             roles = {stage['role'] for stage in parsed['stages']}
             for index in (1, 2):

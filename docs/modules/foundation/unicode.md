@@ -20,7 +20,7 @@ Enabling it needs the same explicit, checksum-verified bootstrap as the
 ```sh
 ./scripts/icu-probe bootstrap      # once: pinned sources and data, sliced with tools/icu-probe/data-filter.json
 cmake --preset macos-clang-development -DLUDUS_BUILD_UNICODE=ON
-./scripts/icu-probe run --preset macos-clang-development   # builds and tests L0, L1 and L2 together
+./scripts/icu-probe run --preset macos-clang-development   # builds and tests the localization and paragraph probes
 ```
 
 Use the `linux-clang-*` presets on Ubuntu and the `web-emscripten-*` presets for
@@ -30,8 +30,10 @@ and nothing is downloaded. [`cmake/IcuProfile.cmake`](../../../cmake/IcuProfile.
 compiles every upstream `common/` and `i18n/` unit once, with the Ludus
 no-exception, sanitizer and flavor options and the pinned `UCONFIG` profile in
 [`config/icu_toolchain.json`](../../../config/icu_toolchain.json); the L0 probe and
-the L1 profile checker link the same targets. The 601,168-byte sliced data
-package is embedded as a generated build-tree source.
+the L1 profile checker link the same targets. The sliced data package includes the ICU character and line break rules,
+dictionary data and supporting Unicode properties used by Text. The bootstrap
+manifest records its exact size and SHA-256. The build embeds it as generated
+source in the build tree.
 
 An SDK installed with the option carries `Ludus::Unicode`, its public header,
 the two ICU static archives as a raw private link closure under

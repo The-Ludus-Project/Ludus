@@ -58,21 +58,6 @@ struct State
     bool Paused = false;
 };
 
-// Thanks to Glenn Fowler, Landon Curt Noll and Phong Vo, "FNV Hash",
-// "FNV-1a alternate algorithm" and "Parameters of the FNV-1/FNV-1a hash":
-// https://www.isthe.com/chongo/tech/comp/fnv/ . Adopt the XOR/multiply sequence
-// and published constants for a non-cryptographic hash; collisions remain possible.
-uint64 Fnv1a(const uint8* data, usize size) noexcept
-{
-    uint64 hash = 0xCBF29CE484222325ULL;
-    for (usize i = 0; i < size; ++i)
-    {
-        hash ^= data[i];
-        hash *= 0x100000001B3ULL;
-    }
-    return hash;
-}
-
 State* AsState(GameInstance* instance) noexcept
 {
     return reinterpret_cast<State*>(instance);
@@ -310,7 +295,7 @@ GameWriteCheckpoint(GameInstance* instance, CheckpointHeader* outHeader, ByteSpa
     outHeader->GameId = state->GameId;
     outHeader->ModuleBuildId = state->BuildId;
     outHeader->BodyLength = writer.Offset;
-    outHeader->BodyDigest = Fnv1a(body.Data, writer.Offset);
+    outHeader->BodyDigest = ComputeCheckpointDigest({body.Data, writer.Offset});
     *outBytesWritten = writer.Offset;
     return Status::Ok;
 }
@@ -322,7 +307,7 @@ Status GameCreateCandidate(const CreateInfo* info,
 {
     if (info == nullptr || header == nullptr || outCandidate == nullptr || body.Data == nullptr ||
         header->FormatVersion != 1 || header->ProjectId != info->ProjectId || header->GameId != info->GameId ||
-        header->BodyLength != body.Size || Fnv1a(body.Data, body.Size) != header->BodyDigest)
+        header->BodyLength != body.Size || ComputeCheckpointDigest(body) != header->BodyDigest)
     {
         return Status::InvalidArgument;
     }

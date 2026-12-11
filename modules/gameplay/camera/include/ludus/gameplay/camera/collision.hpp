@@ -2,7 +2,7 @@
 
 /// @file
 /// @brief C2 camera collision: a read-only query interface, the near-plane guard, boom and movement sweeps,
-/// endpoint validation and bounded recovery.
+/// endpoint and region validation, and bounded recovery.
 ///
 /// The camera never links a physics backend. A game adapts its collision service to CameraCollisionQueries for
 /// one update (the installed `Ludus::GameplayCameraPhysics` target adapts a PhysicsCollision read view). See
@@ -148,6 +148,28 @@ protected:
     ~CameraCollisionQueries() noexcept = default;
 };
 
+/// Optional inclusive, axis-aligned region for the camera eye in world units.
+struct CameraRegionBounds final
+{
+    /// Whether collision candidate validation enforces this region.
+    bool IsEnabled = false;
+    /// Finite lower corner. Each component must be at most the corresponding maximum.
+    foundation::math::Vector3d MinimumWorld{};
+    /// Finite upper corner. Equal components allow a plane, line or point.
+    foundation::math::Vector3d MaximumWorld{};
+
+    /// Whether the eye is admitted by these validated bounds. Disabled bounds admit any eye.
+    [[nodiscard]] LUDUS_INLINE bool IsEyeAllowed(foundation::math::Vector3d eyeWorld) const noexcept
+    {
+        return IsEnabled == false ||
+               (MinimumWorld.X <= eyeWorld.X && eyeWorld.X <= MaximumWorld.X && MinimumWorld.Y <= eyeWorld.Y &&
+                eyeWorld.Y <= MaximumWorld.Y && MinimumWorld.Z <= eyeWorld.Z && eyeWorld.Z <= MaximumWorld.Z);
+    }
+
+    /// Exact memberwise comparison.
+    [[nodiscard]] friend constexpr bool operator==(const CameraRegionBounds&, const CameraRegionBounds&) = default;
+};
+
 /// Authored collision response of one rig. Disabled by default, which keeps the C1 unconstrained behavior.
 struct CameraCollisionParameters final
 {
@@ -169,6 +191,8 @@ struct CameraCollisionParameters final
     bool ShouldTryAlternateShoulder = false;
     /// Whether to try the boom with no shoulder offset (camera-local X zeroed) when the desired shot is rejected.
     bool ShouldTryCenteredBoom = false;
+    /// Optional eye region used by the collision solve and by the director's translation effects.
+    CameraRegionBounds RegionBounds{};
     /// Exact memberwise comparison.
     [[nodiscard]] friend constexpr bool operator==(const CameraCollisionParameters&,
                                                    const CameraCollisionParameters&) = default;
@@ -250,7 +274,8 @@ struct CameraCollisionResult final
 };
 
 /// Check collision parameters: finite positive body radius and finite nonnegative margin, minimum boom,
-/// recovery half-life and hysteresis. Disabled parameters are still checked. No allocation.
+/// recovery half-life and hysteresis, plus finite, ordered region corners. Disabled parameters and bounds
+/// are still checked. Returns InvalidInput on malformed parameters. No allocation.
 [[nodiscard]] CameraStatus ValidateCameraCollisionParameters(const CameraCollisionParameters& parameters) noexcept;
 
 /// Radius of an eye-centered sphere that encloses the near-plane rectangle in any orientation, plus the margin,
@@ -278,8 +303,11 @@ struct CameraCollisionResult final
 /// 2. recovers outward toward the freshly queried safe length with half-life damping and hysteresis;
 /// 3. sweeps from the last safe eye to the proposed eye. A hit stops the eye there when the anchor still reaches it
 ///    with a clear sweep; otherwise, or when the last safe eye is now obstructed, the boom eye is taken as a cut;
-/// 4. validates the endpoint with an overlap test.
-/// When every candidate is rejected the last safe eye is revalidated and held. The orientation is never changed:
+/// 4. checks the resulting eye against the region bounds and validates its overlap. For a primed solve, the last
+///    safe eye must also be in the region: both ends inside a convex box prove containment of the straight path.
+///    The boom anchor and guard sphere may extend outside the eye region.
+/// When every candidate is rejected the last safe eye is held only if it still passes the region and overlap checks.
+/// The orientation is never changed:
 /// shortening toward the anchor keeps the anchor at the same image position.
 /// @param input Anchor, desired pose, lens, aspect, delta and enabled parameters.
 /// @param queries Adapter borrowed for this call.

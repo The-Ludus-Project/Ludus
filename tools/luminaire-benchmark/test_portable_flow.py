@@ -79,8 +79,8 @@ class PortableTests(unittest.TestCase):
             manifest = json.loads((root / 'graph/main.lushader.json').read_text())
             self.assertEqual([item['id'] for item in manifest['settings']], ['SLICE_DEFENSIVE_FRACTION'])
             self.assertIn('ShadePortablePureLight', [item['id'] for item in manifest['programs']])
-            self.assertEqual((root / 'graph/main_shaders/luminaire.slang').read_bytes(),
-                             (root / 'room/graph/main_shaders/luminaire.slang').read_bytes())
+            self.assertEqual((root / 'graph/main_shaders/luminaire.luslh').read_bytes(),
+                             (root / 'room/graph/main_shaders/luminaire.luslh').read_bytes())
             self.assertTrue(all(path.stat().st_size <= 128*1024 for path in (root / 'graph/main_shaders').glob('purelight_weights_*.slang')))
             with self.assertRaises(FileExistsError):
                 export(model, root / 'room', root / 'graph')

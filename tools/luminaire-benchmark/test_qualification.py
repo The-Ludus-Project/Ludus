@@ -9,7 +9,8 @@ import numpy as np
 
 from benchmark import Panel, write_room
 from emission_comparison import (AreaProposal, DARK_SLOPE, LinearGrid, decode_wavelet, fit_structured, grid,
-                                 haar_axis, measure_emission, structured_emission, verify_joint_proposal)
+                                 haar_axis, measure_emission, record_held_out_budget, structured_emission,
+                                 verify_joint_proposal)
 from export_wavelet import GUIDE_SIZE, export, make_area_cdf
 from native_report import project, read_capture
 from qualify_room import DISTANCES, STRATA, make_probes, paired_report, penumbra, prepare_native
@@ -35,9 +36,9 @@ class QualificationTests(unittest.TestCase):
                 decode_wavelet(payload[:-1])
             report = measure_emission(reference, {'wavelet': wavelet}, 7201)
             comparison = report['comparisons']['wavelet']
-            self.assertLess(comparison['held_out_joint_nrmse'], .25)
-            self.assertLess(np.linalg.norm(comparison['signed_flux_error_rgb']),
-                            .10 * np.linalg.norm(report['reference_flux_rgb']))
+            record_held_out_budget(report)
+            self.assertIs(comparison['held_out_budget_passed'], True)
+            json.dumps(report, allow_nan=False)
             cdf = make_area_cdf(wavelet)
             self.assertEqual(cdf.shape, (GUIDE_SIZE**2,))
             self.assertEqual(cdf[-1], 1)

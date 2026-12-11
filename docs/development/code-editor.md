@@ -395,7 +395,7 @@ graphs, so its list stays empty.
 ### Target code
 
 **Target Code** shows the code that the real build stage compiler generates
-for a package Slang or LUSL shader, linked to the source line by line. Run it from the
+for a package Slang or LUSL shader. The compiler’s line information links it to the source. Run it from the
 **Target Code** button above the shader, or from the command palette while the
 shader has focus. The **Target Code** window opens beside Used By. Its summary
 names the source, the draft revision the code was compiled from (for example
@@ -404,7 +404,10 @@ the stage and entry function, and the target.
 
 Choose the target in the window's **Target** list:
 
-- **Metal** shows the Metal the build compiles.
+- **Metal** shows the normal build’s Metal with shader debug off. For LUSL, the
+  summary explains that optimization can combine or omit statements and their
+  line mappings. A build with shader debug enabled can preserve more statements
+  and change the generated Metal. See [Debug views](../modules/tooling/shader-language.md#debug-views).
 - **WGSL** shows the WGSL the build compiles for WebGPU.
 - **SPIR-V assembly** shows the build's SPIR-V as text, with an `OpLine`
   before the instructions of each source line. It is compiled with line
@@ -426,8 +429,8 @@ context that never calls the shader's functions may show no lines from it.
 - **Generated to source.** Moving the caret in the generated code moves the
   shader's caret to that line's source. Double-click a line, or press Return,
   to open its source; a line from another package shader opens that shader.
-  Lines from the generated wrapper or an SDK include say where they came from
-  and open nothing.
+  Lines the compiler attributes to the generated wrapper, lowered Slang module,
+  generated schema or layout headers, or SDK files name their origin and open nothing.
 - **Stale code.** Editing the draft, or choosing another context or target,
   turns the mapping off and says so, because the lines no longer match. After
   an edit the message names both revisions: the one the code came from and the
@@ -439,9 +442,9 @@ context that never calls the shader's functions may show no lines from it.
 
 For a LUSL shader, the build first lowers it to a generated Slang module, and
 the window shows the code compiled from that module. Its lines still link to
-the `.lusl` source and to the package `.luslh` headers it includes; the
-generated module never appears as a source. A `.luslh` header shows the code of
-a context whose program includes it.
+the `.lusl` source and to the authored `.luslh` headers it includes. When
+several programs share a header, run **Target Code** in the header to populate
+the context picker. Choose a program and select **Refresh**.
 
 Ray programs, SPIR-V with shader debug information, and the DXIL and GLSL
 targets have no line map yet and are refused with that reason. The browser editor does not compile

@@ -67,6 +67,10 @@ endif()
 ludus_generate_reflection(TARGET consumer_reflection SCHEMA reflection_record.schema.json)
 
 if(NOT EMSCRIPTEN)
+    add_executable(ludus_sdk_game_checkpoint game_checkpoint.cpp)
+    target_include_directories(ludus_sdk_game_checkpoint PRIVATE ../support)
+    target_link_libraries(ludus_sdk_game_checkpoint PRIVATE Ludus::GameApi)
+    ludus_apply_app_policy(ludus_sdk_game_checkpoint)
     add_subdirectory(fixed_tick)
     add_subdirectory(gameplay_agents)
     # A relocated SDK must also support codecs inside a private gameplay module.

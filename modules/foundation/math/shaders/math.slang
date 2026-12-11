@@ -218,6 +218,41 @@ float3 NormalizeOrZero(float3 v)
     float s = dot(v, v);
     return s > 0 ? v * rsqrt(s) : float3(0);
 }
+// A unit (cos, sin) pair for a finite angle in turns. Evaluate Taylor series through sine x^9 and
+// cosine x^8 after reducing to the nearest quadrant, where |x| <= pi/4. This keeps both the
+// phase and length accurate on backends with lower-precision sine and cosine instructions.
+float2 ComputeUnitAzimuth(float angleTurns)
+{
+    static const uint QUADRANT_COUNT = 4;
+    static const uint THREE_QUARTER_TURN_QUADRANT = 3;
+    static const float QUARTER_TURN = 0.25;
+    static const float SINE_CUBIC = -1.0 / 6;
+    static const float SINE_QUINTIC = 1.0 / 120;
+    static const float SINE_SEPTIC = -1.0 / 5040;
+    static const float SINE_NONIC = 1.0 / 362880;
+    static const float COSINE_QUARTIC = 1.0 / 24;
+    static const float COSINE_SEXTIC = -1.0 / 720;
+    static const float COSINE_OCTIC = 1.0 / 40320;
+    float wrappedTurns = frac(angleTurns);
+    uint nearestQuadrant = uint(floor(wrappedTurns * float(QUADRANT_COUNT) + 0.5));
+    float angleRadians = (wrappedTurns - QUARTER_TURN * float(nearestQuadrant)) * TAU;
+    float square = angleRadians * angleRadians;
+    float sine = angleRadians *
+                 (1 + square * (SINE_CUBIC + square * (SINE_QUINTIC + square * (SINE_SEPTIC + square * SINE_NONIC))));
+    float cosine = 1 + square * (-0.5 + square * (COSINE_QUARTIC + square * (COSINE_SEXTIC + square * COSINE_OCTIC)));
+    float2 pair = normalize(float2(cosine, sine));
+    switch (nearestQuadrant)
+    {
+        case 1:
+            return float2(-pair.y, pair.x);
+        case 2:
+            return -pair;
+        case THREE_QUARTER_TURN_QUADRANT:
+            return float2(pair.y, -pair.x);
+        default:
+            return pair;
+    }
+}
 bool HasPositiveComponent(float3 v)
 {
     return any(v > 0);

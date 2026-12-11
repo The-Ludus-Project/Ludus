@@ -1198,7 +1198,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             self.assertEqual((1, 1), (resources[passes[0]['Color']]['ViewNumerator'],
                                      resources[passes[0]['Color']]['ViewDenominator']))
             parsed = parse_runtime(destination.read_bytes())
-            self.assertEqual(execution.SHADER_TEXTURE_ACCESS_PACKAGE_VERSION, parsed['version'])
+            self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
             self.assertEqual((1, 0, 8, 8), parsed['passes'][0][-4:])
             header = root / 'legacy-storage.h'
             execution.emit_runtime(package, header, configuration='ColorInput')
@@ -1273,7 +1273,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             destination = root / 'scene_compute.lurgrt'
             execution.cook_runtime(str(package), destination)
             parsed = parse_runtime(destination.read_bytes())
-            self.assertEqual(execution.PACKAGE_VERSION, parsed['version'])
+            self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
             self.assertEqual((0, 0, 8, 8), parsed['passes'][0][-4:])
 
             _, _, wrapper = self.build(COMPUTE_MIXED, root, 'main_shaders/primary.slang')

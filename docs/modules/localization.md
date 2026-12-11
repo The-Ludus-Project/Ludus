@@ -429,6 +429,66 @@ smaller domain or view set. An upstream allocation refusal returns `OutOfMemory`
 The application's acquisition buffers, layout memory, the fixed budget control
 block, allocator overhead and ICU's private allocations have their own accounting.
 
+## Lay out localized paragraphs
+
+Build with `LUDUS_BUILD_UNICODE=ON` and initialize the Unicode host before
+shaping. Link `Ludus::Text` and include `<ludus/text/paragraph.h>`. For a
+browser source build, bootstrap the web preset to fetch the pinned font
+archives. An installed browser SDK with Text carries the same FreeType and
+HarfBuzz sources compiled for wasm. A browser source configuration that omits
+Text can enable it with `LUDUS_BUILD_WEB_TEXT=ON`.
+
+Build a hidden layout from each candidate's `ResolvedText`. Pass its
+`ProviderLocale` to Text and choose an ordered stack of loaded faces for that
+locale and the scripts the view supports. The requested locale can differ
+from the provider when the release allows catalog fallback. Text checks and
+passes the entire counted tag to ICU and HarfBuzz.
+
+```cpp
+ludus::text::ParagraphSpec paragraphSpec{};
+paragraphSpec.Language = resolved.ProviderLocale;
+paragraphSpec.PixelHeight = glyphHeightPhysical;
+paragraphSpec.WrapWidth = widthPhysical;
+paragraphSpec.FontPolicy.Fonts = providerFonts; // Borrowed FontIds from fontSystem.
+ludus::text::Paragraph draft;
+const ludus::text::Status status =
+    ludus::text::ShapeParagraph(fontSystem, resolved.Text, paragraphSpec, draft);
+```
+
+Text computes bidi levels from logical text and visual order for each wrapped
+line. It uses ICU grapheme and line boundaries, including Thai dictionary
+breaks, and passes line context to HarfBuzz when shaping directional and script
+items. It tries faces in order and uses the first face whose shaping produces
+no missing glyphs for the whole item. Keeping the item together preserves
+joining and syllables across fallback. If no face covers an item, the default
+returns `UnsupportedFont`. Use `UseNotdef` for a preview that should show the
+first face's missing-glyph results. A production layout failure can keep the
+prior visible frame and identify which provider text and font stack need repair.
+
+Use `GetParagraphLines` and `GetParagraphRuns` to draw each line. The runs
+borrow layouts from the paragraph. Obtain glyphs and resources with
+`GetLayout` or feed those handles into the GraphicsText preparation path.
+A line's baseline and a run's horizontal offset are in physical pixels.
+Original UTF-8 offsets are recovered by adding each run's `SourceBegin` to
+its glyph clusters. Keep the paragraph owner alive through any use of its
+layout handles and destroy it before destroying the font system. Commit the
+locale candidate at its existing frame boundary once the matching layouts
+are ready.
+
+Zero wrap width preserves only mandatory breaks. Overlong spans without a
+legal break overflow at their measured width. Horizontal layout uses outline
+fonts and keeps bidi/cluster provenance. Caret navigation, selection, color
+emoji, discretionary hyphen insertion, justification and application alignment
+are outside this API. Font coverage is qualified per product and locale.
+
+`ludus_text_paragraph_probe` exercises the same production code on native and
+wasm. It checks bidi ordering, joining, dictionary wrapping, grapheme-safe
+breaks, counted locale transfer, fallback and glyph coverage for Arabic,
+Hebrew, Devanagari, Thai, Hangul and Latin. To inspect or check the browser
+render, serve `out/build/web-emscripten-development/modules/text` over HTTP and
+open `paragraph-probe.html`. The probe compares every Canvas alpha sample with
+the drawn FreeType coverage and sets `data-text-result="pass"` on success.
+
 ## Exchange and review translations
 
 In the native Editor, open **Tools → Localization** and choose the source and

@@ -29,7 +29,6 @@ using game_api::CheckpointHeader;
 using game_api::CreateInfo;
 using game_api::FrameInput;
 using game_api::GameInstance;
-using game_api::RenderParams;
 using game_api::Status;
 using protocol::CommandStatus;
 using protocol::EventKind;
@@ -88,11 +87,13 @@ bool HostSession::RetireActive() noexcept
     }
     ActiveRetired_ = true;
     mServices.GateWork();
-    if (InstanceReady_ && mInstanceOrNull != nullptr && mActive.IsLoaded() && mIsQuiesced == false && ModuleHasReload())
+    const bool shouldQuiesce = InstanceReady_ == true &&
+                               (mActive.IsDynamic() == true ? ModuleHasReload() : mActive.Table().Quiesce != nullptr);
+    if (shouldQuiesce == true && mInstanceOrNull != nullptr && mIsQuiesced == false)
     {
-        mIsQuiesced = mActive.Table().Quiesce != nullptr && mActive.Table().Quiesce(mInstanceOrNull) == Status::Ok;
+        mIsQuiesced = mActive.Table().Quiesce(mInstanceOrNull) == Status::Ok;
     }
-    if ((InstanceReady_ && ModuleHasReload() && mIsQuiesced == false) || mServices.OutstandingWork() != 0)
+    if ((shouldQuiesce == true && mIsQuiesced == false) || mServices.OutstandingWork() != 0)
     {
         // A worker may still use the instance and execute its module code.
         // Leave all three alive; process exit is the only safe recovery.
@@ -213,6 +214,28 @@ bool HostSession::LoadInitial(std::string_view modulePath, uint64 generation, ga
         return false;
     }
 
+    return createInitial(authored);
+}
+
+bool HostSession::LoadStatic(StaticEntryFn entry, uint64 generation, game_api::ByteView authored) noexcept
+{
+    if (mReplies.GetDescriptor() >= 0 || mState != PlayState::Stopped || mServices.IsValid() == false ||
+        generation == 0)
+    {
+        InitialFailure_ = RunResult::Internal;
+        return false;
+    }
+    if (mActive.LoadStatic(entry, generation) == false)
+    {
+        InitialFailure_ = RunResult::IncompatibleModule;
+        return false;
+    }
+    mActiveGeneration = generation;
+    return createInitial(authored);
+}
+
+bool HostSession::createInitial(game_api::ByteView authored) noexcept
+{
     CreateInfo info = {};
     info.StructSize = static_cast<uint32>(sizeof(CreateInfo));
     info.Services = &mServices.Services();
@@ -224,7 +247,7 @@ bool HostSession::LoadInitial(std::string_view modulePath, uint64 generation, ga
     if (createStatus != Status::Ok || mInstanceOrNull == nullptr)
     {
         LUDUS_LOG_ERROR(LOG_SESSION, "initial Create failed: {}", static_cast<uint32>(createStatus));
-        InitialFailure_ = RunResult::IncompatibleModule;
+        InitialFailure_ = mActive.IsDynamic() == true ? RunResult::IncompatibleModule : RunResult::Internal;
         // A failed Create may still return an instance or own service memory.
         // Keep its code/table reachable until the session destructor destroys
         // it and proves allocation retirement, or pins both until process exit.
@@ -235,6 +258,11 @@ bool HostSession::LoadInitial(std::string_view modulePath, uint64 generation, ga
     mServices.Activate();
     InstanceReady_ = true;
     mState = PlayState::Running;
+
+    if (mReplies.GetDescriptor() < 0)
+    {
+        return true;
+    }
 
     // SessionReady then ModuleReady declare actual capabilities/build identity.
     EmitReady();
@@ -274,24 +302,12 @@ void HostSession::stepFrame(uint64 maximumUpdates) noexcept
 
 bool HostSession::updateGame(bool shouldAdvance) noexcept
 {
-    constexpr ludus::foundation::float64 TICKS_PER_SECOND = 60;
-    constexpr ludus::foundation::float64 FIXED_DELTA_SECONDS = 1.0 / TICKS_PER_SECOND;
-    FrameInput input = {};
-    input.FrameIndex = mFrameIndex;
-    input.DeltaSeconds = FIXED_DELTA_SECONDS;
-    input.ElapsedSeconds = static_cast<ludus::foundation::float64>(mSimTicks) * FIXED_DELTA_SECONDS;
-    input.Width = 800;
-    input.Height = 600;
+    FrameInput input = mFrames.MakeInput(shouldAdvance);
     if (mPresenterOrNull != nullptr)
     {
         mPresenterOrNull->FillInput(input);
     }
-    // Paused==0 drives the module to advance one tick; the module advances on
-    // input.Paused alone (a single Step while paused advances exactly one tick).
-    input.Paused = shouldAdvance == true ? 0 : 1;
-
-    RenderParams render = {};
-    const game_api::Status status = mActive.Table().Update(mInstanceOrNull, &input, &render);
+    const Status status = mFrames.Update(mActive.Table(), *mInstanceOrNull, input);
     if (status == game_api::Status::ScriptPaused &&
         game_api::HasCapability(mActive.Metadata().Capabilities, game_api::Capability::ScriptDebug))
     {
@@ -302,16 +318,16 @@ bool HostSession::updateGame(bool shouldAdvance) noexcept
     {
         // A module Update error is a host failure for this session, not a
         // silently ignored result (review finding 8). Latch Failed and stop.
-        LUDUS_LOG_ERROR(LOG_SESSION, "module Update failed at frame {}: {}", mFrameIndex, static_cast<uint32>(status));
+        LUDUS_LOG_ERROR(LOG_SESSION,
+                        "module Update failed at frame {}: {}",
+                        input.FrameIndex,
+                        static_cast<uint32>(status));
         mState = PlayState::Failed;
         mIsStopLatched = true;
         return false;
     }
-    LastRender_ = render;
-    ++mFrameIndex; // Ordinal of completed Update callbacks, including paused renders.
     if (shouldAdvance == true)
     {
-        ++mSimTicks; // simulation ticks only advance when not paused
         mTiming.RecordTick();
     }
     mIsStepRequested = false;
@@ -377,7 +393,7 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
     {
         return CommandStatus::InvalidRequest;
     }
-    if (game_api::HasCapability(mActive.Metadata().Capabilities, game_api::Capability::Reload) == false)
+    if (ModuleHasReload() == false)
     {
         return CommandStatus::RestartRequired;
     }
@@ -452,7 +468,8 @@ void HostSession::resetFrameTiming() noexcept
 
 bool HostSession::ModuleHasReload() const noexcept
 {
-    return mActive.IsLoaded() && game_api::HasCapability(mActive.Metadata().Capabilities, game_api::Capability::Reload);
+    return mActive.IsDynamic() == true &&
+           game_api::HasCapability(mActive.Metadata().Capabilities, game_api::Capability::Reload);
 }
 
 usize HostSession::ReadActiveProperties(ludus::foundation::uint8* buffer, usize capacity) noexcept
@@ -471,17 +488,18 @@ usize HostSession::ReadActiveProperties(ludus::foundation::uint8* buffer, usize 
     return written;
 }
 
-RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenter) noexcept
+RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull) noexcept
 {
     if (mState != PlayState::Running && mState != PlayState::Paused && mState != PlayState::Starting)
     {
         return RunResult::Internal;
     }
-    mPresenterOrNull = presenter;
+    mPresenterOrNull = presenterOrNull;
     RunResult result = RunResult::Ok;
     mPacing.Reset();
     mTiming.SetPacingInterval(mPacing.GetInterval());
     FrameClock_.Reset();
+    uint64 iterations = 0;
     for (;;)
     {
         // Pace before the frame reads its one timestamp; absolute targets keep
@@ -489,30 +507,32 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenter) noex
         // frame pacing"). No busy spin and no pause/reload catch-up.
         const platform::PaceResult pace = mPacing.Pace(PacingClock_);
         mTiming.Record(FrameClock_.Sample(ludus::foundation::time::Now()), pace);
-        if ((presenter != nullptr && presenter->Poll() == false) || PumpControl() == false)
+        if ((presenterOrNull != nullptr && presenterOrNull->Poll() == false) || PumpControl() == false)
         {
             break;
         }
-        if (presenter != nullptr)
+        if (presenterOrNull != nullptr)
         {
             // A minimized or occluded window lowers the frame rate from the next
-            // frame on, and the change drops the schedule. Ticks still follow
-            // frames: the editor's Pause remains the only pause.
-            mPacing.SetVisible(presenter->IsWindowVisible());
+            // frame on. The change drops the pacing schedule, while the play
+            // state controls whether gameplay advances.
+            mPacing.SetVisible(presenterOrNull->IsWindowVisible());
             mTiming.SetPacingInterval(mPacing.GetInterval());
         }
-        const uint64 maximumUpdates = maxFrames == 0 ? HOST_FAST_FORWARD_TICKS_PER_FRAME
-                                                     : (mFrameIndex < maxFrames ? maxFrames - mFrameIndex : 0);
+        const uint64 completedUpdates = mFrames.GetCompletedUpdates();
+        const uint64 maximumUpdates = maxFrames == 0
+                                          ? HOST_FAST_FORWARD_TICKS_PER_FRAME
+                                          : (completedUpdates < maxFrames ? maxFrames - completedUpdates : 0);
         stepFrame(maximumUpdates);
         if (shouldStop() == true)
         {
             break;
         }
-        if (presenter != nullptr && mInstanceOrNull != nullptr)
+        if (presenterOrNull != nullptr && mInstanceOrNull != nullptr)
         {
-            const auto presentedBefore = presenter->PresentedFrames();
-            result = presenter->Present(LastRender_);
-            if (presentedBefore == 0 && presenter->PresentedFrames() == 1)
+            const uint64 presentedBefore = presenterOrNull->PresentedFrames();
+            result = presenterOrNull->Present(mFrames.GetRender());
+            if (presentedBefore == 0 && presenterOrNull->PresentedFrames() == 1)
             {
                 Message frame;
                 frame.SetString("event", protocol::EventKindName(EventKind::FramePresented));
@@ -528,7 +548,11 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenter) noex
                 break;
             }
         }
-        if (maxFrames != 0 && mFrameIndex >= maxFrames)
+        // A standalone static player can remain suspended without a debugger
+        // channel. An explicit frame budget still ends that run.
+        ++iterations;
+        const uint64 frames = mActive.IsDynamic() == true ? mFrames.GetCompletedUpdates() : iterations;
+        if (maxFrames != 0 && frames >= maxFrames)
         {
             break;
         }

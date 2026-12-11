@@ -860,7 +860,8 @@ VisitSubsurfaceHits(const ReferenceSceneData& scene, const ReferenceSubsurfacePr
     {
         return rhi::RasterStatus::Ready;
     }
-    const rhi::RayInput ray = ReferenceRay(probe.OriginWorld, probe.DirectionWorld, probe.LengthWorld);
+    rhi::RayInput ray = ReferenceRay(probe.OriginWorld, probe.DirectionWorld, probe.LengthWorld);
+    ray.MinDistance = probe.MinimumDistanceWorld;
     uint32 stack[LUDUS_REFERENCE_STACK_SIZE]{};
     usize pending = 1;
     while (pending != 0)
@@ -869,7 +870,7 @@ VisitSubsurfaceHits(const ReferenceSceneData& scene, const ReferenceSubsurfacePr
         math::RayHit box;
         if (math::TryRayAabb({probe.OriginWorld, probe.DirectionWorld},
                              node.Bounds,
-                             {0.0, float64(probe.LengthWorld)},
+                             {float64(probe.MinimumDistanceWorld), float64(probe.LengthWorld)},
                              box) != math::MathStatus::Success)
         {
             return rhi::RasterStatus::Failed;
@@ -954,6 +955,35 @@ rhi::RasterStatus FindReferenceSubsurfaceHit(const ReferenceSceneData& scene,
     outHit = hit;
     return rhi::RasterStatus::Ready;
 }
+rhi::RasterStatus MeasureReferenceSubsurfaceThickness(const ReferenceSceneData& scene,
+                                                      const ReferenceSubsurfaceProbe& probe,
+                                                      float32& outThicknessWorld) noexcept
+{
+    float64 closestWorld = static_cast<float64>(probe.LengthWorld);
+    uint32 closestTriangle = LUDUS_REFERENCE_SUBSURFACE_NO_REGION;
+    const rhi::RasterStatus status =
+        VisitSubsurfaceHits(scene, probe, [&](uint32 triangle, const OracleIntersection& intersection) noexcept {
+            if (intersection.Distance < closestWorld ||
+                (intersection.Distance == closestWorld && triangle < closestTriangle))
+            {
+                closestWorld = intersection.Distance;
+                closestTriangle = triangle;
+            }
+            return true;
+        });
+    if (status == rhi::RasterStatus::Ready)
+    {
+        outThicknessWorld = 0;
+        if (closestTriangle != LUDUS_REFERENCE_SUBSURFACE_NO_REGION &&
+            math::Dot(scene.Triangles[closestTriangle].GeometricNormal, probe.DirectionWorld) >
+                LUDUS_REFERENCE_SUBSURFACE_SLAB_NORMAL_COSINE)
+        {
+            outThicknessWorld = static_cast<float32>(closestWorld);
+        }
+    }
+    return status;
+}
+
 rhi::RasterStatus PrepareReferenceCamera(ReferenceJob& job) noexcept
 {
     const auto& d = job.Description;

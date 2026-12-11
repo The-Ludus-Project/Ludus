@@ -372,6 +372,9 @@ void RenderPreview::serviceRayPathOverlay() noexcept
         style.Depth = mRayPathOverlay.IsXRay == true                        ? rr::OverlayDepth::Always
                       : Description_.Depth == rr::DepthConvention::ReverseZ ? rr::OverlayDepth::ReverseZ
                                                                             : rr::OverlayDepth::Conventional;
+        const rr::OverlayStrokeFilter filter = mRayPathOverlay.ShouldPrefilterStrokes == true
+                                                   ? rr::OverlayStrokeFilter::Tent
+                                                   : rr::OverlayStrokeFilter::Hard;
         usize lines = 0;
         const QVector<RayPathLine>& worldLines = mRayPathOverlay.Lines;
         for (const RayPathLine& line : worldLines)
@@ -380,7 +383,7 @@ void RenderPreview::serviceRayPathOverlay() noexcept
                 Description_.WorldToClip * math::Vector4{line.StartWorld.X, line.StartWorld.Y, line.StartWorld.Z, 1};
             const math::Vector4 end =
                 Description_.WorldToClip * math::Vector4{line.EndWorld.X, line.EndWorld.Y, line.EndWorld.Z, 1};
-            if (overlay.List.Line(start, end, line.Color, line.WidthPixels, Width_, Height_, style) ==
+            if (overlay.List.Line(start, end, line.Color, line.WidthPixels, Width_, Height_, style, filter) ==
                 rhi::RasterStatus::Ready)
             {
                 ++lines;
