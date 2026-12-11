@@ -489,6 +489,10 @@ int Render(uint32 selection,
             return CheckMaterials();
         }
     }
+    else
+    {
+        project = scene.Objects.GetSize();
+    }
     ludus::content::Bytes packageBytes;
     if (ReadLocalFile("compute_ray_tracing.lurgrt", MAX_PACKAGE_BYTES, packageBytes) == false)
     {

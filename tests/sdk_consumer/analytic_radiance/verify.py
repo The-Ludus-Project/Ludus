@@ -23,7 +23,8 @@ SAMPLES = 128
 SEED = 1310
 EYE = [0, 0, -4]
 ENVIRONMENT = (1.5, 0.75, 0.375)
-REFLECTANCE = (0.5, 0.625, 0.875)
+# Linear reflectance chosen at representable sRGB8 swatch values (188, 207, 240).
+REFLECTANCE = (0.502886458033, 0.623960391675, 0.871367119199)
 CASES = {"base": 1, "dark": 0, "double": 2}
 COMPUTE_UNAVAILABLE = "[capability-unavailable:compute-storage]"
 

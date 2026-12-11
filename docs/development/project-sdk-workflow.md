@@ -1002,7 +1002,8 @@ inline-query capability, and identify adapters missing compute storage.
 
 Interior pixels of the patch should average `reflectance × environment`
 per channel, since the integral of the cosine over the incident hemisphere
-cancels the Lambertian factor of 1/π. The comparison uses 192 interior
+cancels the Lambertian factor of 1/π. The authored linear reflectance
+values are exactly representable by the cooked sRGB8 swatch. The comparison uses 192 interior
 pixels per capture and a per-channel tolerance of six standard errors for
 uniform-sphere sampling plus `1e-5` linear radiance. Unobstructed background
 pixels should see the environment directly within `1e-5`. The double
