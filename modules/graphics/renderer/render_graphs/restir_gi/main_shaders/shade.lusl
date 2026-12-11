@@ -1,0 +1,51 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "shading.luslh"
+
+// Pass 4 of 4 (scene compute): the final shading of section 4.2 from the pixel's spatial reservoir (`spatial`,
+// GraphBuffer0). The visible point returns its emission, direct lighting with light and BSDF sampling combined by the
+// power heuristic, and indirect lighting by the RIS estimator of Equation 8: the reservoir's weight W times
+// f(z) = BSDF * cos * L_o of its sample. The reservoir's sample was visible when it was traced or merged (always for
+// the unbiased variant), so no further ray connects it. A camera miss returns the environment. The visible point lies
+// past any smooth glass the camera sees through (TryTraceReceiver), weighted by the glass chain.
+// Queries: the camera ray, the glass chain, one BSDF ray and one shadow ray.
+float32x3 ShadeRestirGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasRecordCapacity(launch, RESERVOIR_RECORD_WORDS, 0) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    Reservoir reservoir = LoadReservoir(FIRST_BUFFER, GetRayLaunchPixelIndex(launch));
+    if (IsWrittenThisFrame(reservoir, scene, launch, RESTIR_GI_SPATIAL_MAX_M) == false)
+    {
+        FailFromStoredRecord(launch, reservoir.SampleIndex, reservoir.HasFailed, reservoir.FailureReason, inout inoutQueries);
+        return float32x3(0);
+    }
+    Receiver receiver = 0;
+    if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == false)
+        return inoutQueries.HasFailed == false ? receiver.Radiance : float32x3(0);
+    SurfaceHit hit = receiver.Hit;
+    ShadingPoint shadingPoint = 0;
+    if (TryMakeShadingPoint(scene, hit, -hit.IncomingRay.DirectionWorld, inout inoutQueries, out shadingPoint) == false)
+        return float32x3(0);
+    if (reservoir.ReceiverTriangleIndex != hit.TriangleIndex ||
+        all(reservoir.ReceiverBarycentric == hit.Barycentric) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        return float32x3(0);
+    }
+    float32x3 radiance = EvaluateEmission(scene, hit, shadingPoint.ViewDirectionWorld);
+    radiance += EstimateDirectLighting(scene, launch, shadingPoint, SHADE_DIRECT_DIMENSION_FIRST, inout inoutQueries);
+    if (reservoir.Sample.TriangleIndex != SCENE_INVALID_INDEX && reservoir.Weight > 0)
+    {
+        radiance += EvaluateGiIndirectContribution(scene, shadingPoint, reservoir.Sample, inout inoutQueries) * reservoir.Weight;
+    }
+    radiance = receiver.Radiance + receiver.Throughput * radiance;
+    if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        return float32x3(0);
+    }
+    return radiance;
+}

@@ -1,0 +1,31 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "reservoir.luslh"
+
+float32x3 ResampleTemporal(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasCapacity(launch, true) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    Reservoir current = LoadReservoir(GetRayLaunchPixelIndex(launch), false);
+    Reservoir history = LoadReservoir(GetRayLaunchPixelIndex(launch), true);
+    Reservoir result = current;
+    result.CandidateCount = 0;
+    result.Weight = 0;
+    result.TriangleIndex = SCENE_INVALID_INDEX;
+    if (IsCurrentRecord(current, scene, launch, inout inoutQueries) == true)
+    {
+        Prefix support = LoadSupport(scene, current);
+        float32 massSum = 0;
+        MergeReservoir(scene, launch, support, current, 0, inout result, inout massSum, inout inoutQueries);
+        // Consecutive frames only. Scene generation, extent and layout reject stale or resized storage.
+        if (IS_CRIS_TEMPORAL_ENABLED == true && HasIdentity(history, scene, launch) == true && launch.SampleIndex > 0 &&
+            history.SampleIndex == launch.SampleIndex - 1)
+            MergeReservoir(scene, launch, support, history, 1, inout result, inout massSum, inout inoutQueries);
+        FinalizeReservoir(scene, support, massSum, inout result, inout inoutQueries);
+    }
+    StoreReservoir(launch, true, result, inoutQueries);
+    return float32x3(0);
+}

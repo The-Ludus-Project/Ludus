@@ -1,0 +1,11 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "graph_payload.luslh"
+#include "reservoir.luslh"
+
+void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload)
+{
+    Reservoir empty = 0;
+    StoreReservoir(inoutQueries.RandomPixel, GetGraphPassIndex() == SPATIAL_PASS_INDEX, empty);
+    inoutPayload.Radiance = float32x3(0);
+}

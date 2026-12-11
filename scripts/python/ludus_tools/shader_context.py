@@ -158,7 +158,8 @@ def export_language_context(manifest, output, source, *, helper, context=None, r
     files = language._collect(snapshot, Path(helper).resolve(), build, source)
     include_directories = [language.SDK_DIRECTORY]
     language.stage_generated_headers(snapshot, files, include_directories, source,
-                                     {p['id']: p for p in value['programs']}, schemas, build)
+                                     {p['id']: p for p in value['programs']}, schemas, build,
+                                     techniques=techniques, settings=value.get('settings', []))
     build.require(sum(len(data) for data in files.values()) <= MAX_CONTEXT_BYTES, 'Capacity', source,
                   'language translation unit exceeds limit')
     snapshot.verify()

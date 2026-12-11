@@ -40,8 +40,15 @@ def main():
             "success": True,
             "body": {"adapter": "fixture"},
         }
-        send({**response, "command": "differentCommand"})
-        send(response)
+        if command == "setBreakpoints" and mode == "hold-breakpoints":
+            continue
+        if command == "setBreakpoints" and mode == "replay-breakpoints":
+            send({**response, "request_seq": int(sys.argv[2]),
+                  "body": {"breakpoints": [{"verified": False, "line": 2}]}})
+            send({**response, "body": {"breakpoints": [{"verified": True, "line": 3}]}})
+        else:
+            send({**response, "command": "differentCommand"})
+            send(response)
         if command == "disconnect":
             return
         send({"seq": sequence * 2 + 1, "type": "event", "event": "stopped", "body": {"reason": "breakpoint"}})

@@ -1,0 +1,105 @@
+#pragma once
+#include "structured_wavelet_data.luslh"
+
+// Benchmark-only: evaluate the decoded, warped Haar lattice in panel coordinates. The integer
+// payload is decoded on the host once at export. The shader stores the positive lattice in binary16.
+float32x3 EvaluateStructuredWavelet(in uint32 tile, in float32x2 positionPanel, in float32x2 slopePanel)
+{
+    float32x2 centreSlopePanel = STRUCTURED_AFFINE * positionPanel + GetStructuredOffset(tile);
+    float32x2 localSlopePanel = (slopePanel - centreSlopePanel) / STRUCTURED_SLOPE_SPAN;
+    if (any(abs(slopePanel) > float32x2(STRUCTURED_SLOPE_LIMIT)) == true || slopePanel.x < STRUCTURED_DARK_SLOPE ||
+        any(abs(localSlopePanel) > float32x2(1)) == true)
+    {
+        return float32x3(0);
+    }
+    uint32x2 tilePanel = uint32x2(tile % LUMINAIRE_TILES_PER_AXIS, tile / LUMINAIRE_TILES_PER_AXIS);
+    float32x2 localPositionPanel =
+        (positionPanel + 1) * (float32(LUMINAIRE_TILES_PER_AXIS) / LUMINAIRE_PANEL_WIDTH) - float32x2(tilePanel);
+    float32x4 coordinates = float32x4(localPositionPanel, (localSlopePanel + 1) * 0.5);
+    float32x4 scaled = clamp(coordinates * float32x4(STRUCTURED_SHAPE) - 0.5, 0, float32x4(STRUCTURED_SHAPE - 1));
+    uint32x4 lower = uint32x4(scaled);
+    float32x4 fraction = scaled - float32x4(lower);
+    float32x3 result = float32x3(0);
+    static const uint32 CORNER_COUNT = 16;
+    static const uint32 AXIS_X_SHIFT = 3;
+    static const uint32 CHANNEL_COUNT = 3;
+    for (uint32 corner = 0; corner < CORNER_COUNT; ++corner)
+    {
+        uint32x4 upper = (uint32x4(corner) >> uint32x4(AXIS_X_SHIFT, 2, 1, 0)) & 1;
+        uint32x4 index = min(lower + upper, STRUCTURED_SHAPE - 1);
+        float32x4 weight = lerp(1 - fraction, fraction, float32x4(upper));
+        uint32 channelIndex =
+            ((((tile * STRUCTURED_SHAPE.x + index.x) * STRUCTURED_SHAPE.y + index.y) * STRUCTURED_SHAPE.z + index.z) *
+                 STRUCTURED_SHAPE.w +
+             index.w) *
+            CHANNEL_COUNT;
+        result += float32x3(LoadStructuredWaveletChannel(channelIndex),
+                         LoadStructuredWaveletChannel(channelIndex + 1),
+                         LoadStructuredWaveletChannel(channelIndex + 2)) *
+                  (weight.x * weight.y * weight.z * weight.w);
+    }
+    return result;
+}
+
+/// Draw the wavelet emitter's area marginal. The density used in the estimate is the difference
+/// between the same stored CDF endpoints used to select the cell, divided by its normalized area.
+float32x2 SampleStructuredWaveletArea(in float32x2 inCellSample, in float32 selectSample, out float32 outAreaDensity)
+{
+    uint32 low = 0;
+    uint32 high = STRUCTURED_GUIDE_CDF_COUNT - 1;
+    while (low < high)
+    {
+        uint32 middle = low + (high - low) / 2;
+        if (selectSample < LoadStructuredGuideCdf(middle))
+            high = middle;
+        else
+            low = middle + 1;
+    }
+    float32 previous = low == 0 ? 0 : LoadStructuredGuideCdf(low - 1);
+    float32 cellWidth = LUMINAIRE_PANEL_WIDTH / float32(STRUCTURED_GUIDE_SIZE);
+    outAreaDensity = (LoadStructuredGuideCdf(low) - previous) / (cellWidth * cellWidth);
+    uint32x2 cellPanel = uint32x2(low / STRUCTURED_GUIDE_SIZE, low % STRUCTURED_GUIDE_SIZE);
+    return (float32x2(cellPanel) + inCellSample) / float32(STRUCTURED_GUIDE_SIZE);
+}
+
+/// Independent structured reference on the GPU, with the same authored cutoff and displaced lobe as the CPU oracle.
+float32x3 EvaluateStructuredAnalytic(in Luminaire luminaire, in LuminaireLightSample light)
+{
+    if (light.SlopePanel.x < STRUCTURED_DARK_SLOPE)
+        return float32x3(0);
+    LuminaireTile tile = GetLuminaireTile(luminaire, light.Tile);
+    float32 density =
+        EvaluateEmissionDensity(tile, ComputeStandardSeed(tile, light.PositionPanelTangent, light.SlopePanel));
+    float32x2 hotPositionPanel = (light.PositionPanelTangent - STRUCTURED_HOT_POSITION) / STRUCTURED_HOT_POSITION_WIDTH;
+    float32x2 hotSlopePanel = (light.SlopePanel - STRUCTURED_HOT_SLOPE) / STRUCTURED_HOT_SLOPE_WIDTH;
+    float32 hot = STRUCTURED_HOT_INTENSITY *
+                exp(-0.5 * (dot(hotPositionPanel, hotPositionPanel) + dot(hotSlopePanel, hotSlopePanel)));
+    return luminaire.RadianceScale * tile.Strength * tile.Tint * density + hot * STRUCTURED_HOT_TINT;
+}
+
+LuminaireLightSample SampleStructuredLuminaire(in Luminaire luminaire,
+                                               in LuminaireReceiver receiver,
+                                               in float32x2 areaSample,
+                                               in float32 guideSample,
+                                               in bool isGuided,
+                                               in bool isReference)
+{
+    static const float32 UNIFORM_AREA_DENSITY = 0.25;
+    float32 areaDensity = UNIFORM_AREA_DENSITY;
+
+    float32x2 selectedSample = areaSample;
+    if (isGuided == true)
+        selectedSample = SampleStructuredWaveletArea(areaSample, guideSample, out areaDensity);
+    LuminaireLightSample light = SampleLuminaireArea(luminaire, receiver, selectedSample);
+    if (light.HasSample == false)
+        return light;
+    float32x3 radiance = isReference == true
+                          ? EvaluateStructuredAnalytic(luminaire, light)
+                          : EvaluateStructuredWavelet(light.Tile, light.PositionPanelTangent, light.SlopePanel);
+    float32x3 offsetWorld = light.PositionWorld - receiver.PositionWorld;
+    float32 inverseDistanceSquaredWorld = 1 / dot(offsetWorld, offsetWorld);
+    float32 cosinePanel = dot(-light.DirectionWorld, luminaire.NormalWorld);
+    light.RadianceOverDensity = radiance * (cosinePanel * GetLuminaireAreaWorld(luminaire) *
+                                            inverseDistanceSquaredWorld * UNIFORM_AREA_DENSITY / areaDensity);
+    return light;
+}

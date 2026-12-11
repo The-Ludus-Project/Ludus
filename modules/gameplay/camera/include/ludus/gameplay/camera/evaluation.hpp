@@ -4,6 +4,7 @@
 
 #include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/camera/collision.hpp>
+#include <ludus/gameplay/camera/composition.hpp>
 #include <ludus/gameplay/camera/control.hpp>
 
 namespace ludus::gameplay::camera
@@ -73,6 +74,8 @@ struct CameraRigDefinition final
     /// C2 collision response the director applies to this rig's publications; disabled by default. Evaluation
     /// and TryAdvanceCameraRig ignore it and return the unconstrained desired shot.
     CameraCollisionParameters Collision{};
+    /// Optional group framing applied by CameraDirector after placement and before collision.
+    CameraFramingParameters Framing{};
     /// Exact memberwise comparison.
     [[nodiscard]] friend constexpr bool operator==(const CameraRigDefinition&, const CameraRigDefinition&) = default;
 };

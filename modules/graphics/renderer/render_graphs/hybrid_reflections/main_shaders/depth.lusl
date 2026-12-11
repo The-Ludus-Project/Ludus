@@ -1,0 +1,6 @@
+#include "graph_schemas.luslh"
+
+void WriteDepth(in VisibilityRasterVarying value)
+{
+    // Authored opaque coverage: no alpha discard or custom depth.
+}

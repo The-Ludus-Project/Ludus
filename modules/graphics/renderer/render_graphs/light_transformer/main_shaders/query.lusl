@@ -1,0 +1,31 @@
+// Thanks to Bing Xu et al., "A Generalizable Light Transport 3D Embedding for
+// Global Illumination", SIGGRAPH 2026, sections 3.2-3.4, https://arxiv.org/abs/2510.18189.
+// The released diffuse model predicts irradiance. Reconstruct Lambertian outgoing
+// radiance once, then add authored direct emission, as described in figure 4.
+#include "scene_shader.luslh"
+
+float32x3 DecodeIrradiance(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    Ray ray = MakeCameraRay(launch, float32x2(0.5));
+    SurfaceHit hit = 0;
+    SceneQuery status = TraceClosest(scene, inout inoutQueries, ray, out hit);
+    if (status != SceneQuery::Surface)
+    {
+        return float32x3(0.0);
+    }
+    MaterialSample material = EvaluateMaterial(scene, hit);
+    if (material.IsValid == false || material.Model != MaterialModel::Diffuse)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_PRIMARY_MATERIAL);
+        return float32x3(0.0);
+    }
+    float32x4 worldToModel = asfloat(GraphBuffer0[1]);
+    float32x3 positionModel = (hit.PositionWorld - worldToModel.xyz) * worldToModel.w;
+    float32x3 prediction = float32x3(0.0);
+    if (TryEvaluateLightQuery(positionModel, material.ShadingNormalWorld, material.BaseColor, out prediction) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        return float32x3(0.0);
+    }
+    return EvaluateEmission(scene, hit, -ray.DirectionWorld) + prediction * material.BaseColor / PI;
+}

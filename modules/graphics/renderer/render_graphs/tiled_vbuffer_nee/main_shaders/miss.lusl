@@ -1,0 +1,6 @@
+#include "scene_payload.luslh"
+
+void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload)
+{
+    inoutPayload.Radiance = EvaluateEnvironment(scene, ray.DirectionWorld);
+}

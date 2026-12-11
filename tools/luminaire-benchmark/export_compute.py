@@ -12,7 +12,7 @@ import shutil
 
 import numpy as np
 
-from benchmark import Panel, TEMPLATE
+from benchmark import LUMINAIRE_SOURCE, Panel, TEMPLATE
 from portable_flow import HIDDEN, LAYERS, RADIUS, SHAPES, PortableFlow
 
 CHUNK_WORDS = 8192
@@ -33,7 +33,7 @@ def export(model_path, room, destination):
     identity = json.loads((room / 'comparison.json').read_text())
     if identity['fixture_sha256'] != panel.identity():
         raise ValueError('Room and trained model have different radiance identities.')
-    if (room / 'graph/main_shaders/luminaire.slang').read_bytes() != (TEMPLATE / 'main_shaders/luminaire.slang').read_bytes():
+    if (room / 'graph' / LUMINAIRE_SOURCE).read_bytes() != (TEMPLATE / LUMINAIRE_SOURCE).read_bytes():
         raise ValueError('Room emission source was edited. Prepare a fresh room and retrain.')
     if destination.exists():
         raise FileExistsError('Use a new graph output directory to preserve previous captures.')
@@ -91,9 +91,10 @@ def export(model_path, room, destination):
     header += '\n'.join(branches) + '\n    default: break;\n    }\n    uint segment = 0;\n    [loop] for (uint candidate = 1; candidate < PURELIGHT_SCALE_OFFSETS_COUNT; ++candidate)\n    {\n        if (index >= PURELIGHT_SCALE_OFFSETS[candidate])\n            segment = candidate;\n    }\n    int value = int((word >> ((index % PURELIGHT_VALUES_PER_WORD) * PURELIGHT_BYTE_BITS)) & PURELIGHT_BYTE_MASK) - PURELIGHT_BYTE_ZERO;\n    return float(value) * asfloat(PURELIGHT_SCALE_BITS[segment]);\n}\n'
     (shader_root / 'purelight_weights.slang').write_text(header)
     shutil.copyfile(SHADERS / 'portable_flow.slang', shader_root / 'portable_flow.slang')
+    shutil.copyfile(SHADERS / 'luminaire_flow.luslh', shader_root / 'luminaire_flow.luslh')
     shutil.copyfile(Path(__file__).parent / 'NOTICE.txt', destination / 'PureLight-NOTICE.txt')
-    shade_path = shader_root / 'shade.slang'
-    shade = shade_path.read_text().replace('#include "slice_sampling.slang"', '#include "slice_sampling.slang"\n#include "portable_flow.slang"')
+    shade_path = shader_root / 'shade.lusl'
+    shade = shade_path.read_text().replace('#include "slice_sampling.luslh"', '#include "luminaire_flow.luslh"')
     old = 'light = SampleLuminaireArea(luminaire, receiver, areaSample);'
     if shade.count(old) != 1:
         raise ValueError('The source shading integration changed; update the exporter before using it.')
@@ -111,9 +112,9 @@ def export(model_path, room, destination):
     # This controlled room has unit Lambertian receivers. Specialize the
     # shared physical evaluator equally for every proposal; general material
     # transport is outside this benchmark's declared integral.
-    begin = shade.index('    float3 bsdfValue;')
+    begin = shade.index('    float32x3 bsdfValue =')
     end = shade.index('    if (cosSurface <= 0', begin)
-    shade = shade[:begin] + '    float3 bsdfValue = float3(1 / PI);\n' + shade[end:]
+    shade = shade[:begin] + '    float32x3 bsdfValue = float32x3(1 / PI);\n' + shade[end:]
     shade_path.write_text(shade)
     # The third output becomes the learned flow; the original room graph retains
     # its independent uniform-area output for control experiments.

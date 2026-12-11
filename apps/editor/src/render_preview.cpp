@@ -1943,11 +1943,40 @@ void RenderPreview::SetVerticalFovDegrees(float32 degrees)
         navigationChanged();
     }
 }
+void RenderPreview::SetCameraCompositionPreview(const gameplay::camera::CameraSample& sample)
+{
+    if (mHasCameraCompositionPreview == true && mCameraCompositionSample == sample)
+    {
+        return;
+    }
+    if (mHasCameraCompositionPreview == false)
+    {
+        ++mCameraRevision;
+    }
+    mCameraCompositionSample = sample;
+    mHasCameraCompositionPreview = true;
+    invalidateView();
+}
+
+void RenderPreview::ClearCameraCompositionPreview()
+{
+    if (mHasCameraCompositionPreview == true)
+    {
+        mHasCameraCompositionPreview = false;
+        ++mCameraRevision;
+        invalidateView();
+    }
+}
+
 const gameplay::camera::CameraSample& RenderPreview::GetVisibleCameraSample() const noexcept
 {
     if (mIsExploringFirstPerson == true)
     {
         return mFirstPersonCamera.GetSample();
+    }
+    if (mHasCameraCompositionPreview == true)
+    {
+        return mCameraCompositionSample;
     }
     if (Camera_ >= 0 && Camera_ < Scene_.Cameras.size())
     {
@@ -2016,7 +2045,7 @@ QJsonObject RenderPreview::Navigation() const
 PreviewViewOptions RenderPreview::makeViewOptions(uint32 width, uint32 height) const noexcept
 {
     PreviewViewOptions options;
-    options.Camera = mIsExploringFirstPerson == true ? -1 : Camera_;
+    options.Camera = mIsExploringFirstPerson == true || mHasCameraCompositionPreview == true ? -1 : Camera_;
     options.OrbitDegrees = {Yaw_, Pitch_};
     options.Distance = OrbitRadius_ * Zoom_;
     options.Width = width;

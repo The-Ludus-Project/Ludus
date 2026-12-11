@@ -476,6 +476,11 @@ def cook(contract_path, package_path, output, profile_path, compiler, analyzer):
                 body.extend(struct.pack('<QQII8Q',int(program['asset'],16),program['revision'],len(code),len(dependency_ids)|(0x100 if program['entrypoint'] else 0),*(dependency_ids+[0]*(8-len(dependency_ids)))))
                 body.extend(code)
                 results.append({'asset':program['asset'],'source':sha(program['text'].encode()),'authored':program['authored'],'bytecode':sha(code),'bytes':len(code),'first_line':definitions.count('\n')+1,'path':program.get('graph',program.get('source')),'maps':[dict(span,compiled_line=span['line']+definitions.count('\n')-1) for span in program['maps']]})
+                if 'graph' in program:
+                    # Publish the exact numbered source passed to the compiler, without its temporary path.
+                    generated = f"generated-{program['asset']}.luau"
+                    (directory / generated).write_bytes(source.read_bytes())
+                    results[-1]['generated'] = generated
             data = b'LUDS4PK\0'+struct.pack('<II',1,120+len(body))+bytes.fromhex(profile['profile']+digest+key)+struct.pack('<II',len(programs),0)+body
             require(len(data)<=2*1024*1024,'package capacity')
             # Intermediate compiler paths are deliberately excluded from publication.

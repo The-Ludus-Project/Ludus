@@ -1,0 +1,6 @@
+#include "graph_schemas.luslh"
+
+Varying VSMain(in Input value)
+{
+    return VertexMain(value);
+}

@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QFile>
 #include <QList>
+#include <QTimeZone>
 
 namespace ludus::editor
 {
@@ -127,6 +128,17 @@ bool IsTimeZoneIdCharacter(QChar character)
            (character >= u'0' && character <= u'9') || character == u'_' || character == u'-' || character == u'+';
 }
 } // namespace
+
+// Thanks to The Qt Company, QTimeZone lightweight time representations.
+// https://doc.qt.io/qt-6/qtimezone.html#QTimeZone-1
+QTimeZone GetUtcTimeZone()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    return QTimeZone(QTimeZone::UTC);
+#else
+    return QTimeZone::utc();
+#endif
+}
 
 const QStringList& GetEarthTimeZoneIds()
 {

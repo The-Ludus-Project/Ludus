@@ -1,0 +1,410 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+// Line strategies on a triangle emitter (point-line design D6) in two directions, and the density of
+// either at a given point (design D7). U runs along the emitter triangle's first edge and V across
+// it, in the triangle's plane. This extends the line-sampling template's single U strategy (PL1) and
+// is copied here because a template directory imports only its own include closure.
+// Thanks to Niels Billen and Philip Dutre, "Line Sampling for Direct Illumination", Computer Graphics
+// Forum 35(4) (EGSR 2016), pp. 93-102, https://doi.org/10/f84z2h : their surface-area line estimator
+// places a line with density proportional to its chord length and integrates only the chord's
+// visible parts, which FindVisibleLineIntervals finds from their shadow triangle (section 4).
+// Thanks to Katherine Salesin and Wojciech Jarosz, "Combining Point and Line Samples for Direct
+// Illumination", Computer Graphics Forum 38(4) (EGSR 2019), pp. 159-169,
+// https://doi.org/10.1111/cgf.13779 , section 4 and equations 14-15: a line sample is a point
+// sample with the joint density p(u, v) = p(v) p(u | v), with p(v) proportional to the chord
+// length and p(u | v) uniform over the visible length. Section 4.2: evaluating a line strategy's
+// density at a point drawn by another strategy takes a line query through that point.
+// Departures (design section 2): lines are chords of one emitter triangle, not of a quad light; the
+// chord's offset comes from an area-uniform SampleIncidentLight point, whose density is already
+// c / A_T, so no extra inversion is needed; the point along the chord is drawn and evaluated instead
+// of integrating the line analytically; and a chord that crosses alpha-tested triangles is confirmed
+// with one TestVisibility ray (design D4). Directional, point, spot and environment lights keep the
+// ordinary point proposal, in both directions. The chord and proposal records (SceneEmitterChord,
+// EmitterLineProposal, TryMakeSceneEmitterChord) come from the scene interface's emitter_chord.slang.
+
+// Out-of-line line queries. Thanks to the Slang authors, core module noinline attribute reference:
+// https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
+// ProposeLine and EvaluateLineDensity each run a line query. Inlined at every call path of the three
+// shade passes, the ten copies made the merged Metal stage exceed the 2 MiB generated-artifact limit.
+// Their bodies are [noinline] functions that take the query context by value and return it through an
+// out parameter: Slang 2026.1.2 inlines a [noinline] function with an inout parameter regardless. The
+// inout wrappers copy the whole context back, so budgets, failure and the automatic random stream
+// advance exactly as if the body ran inline. SPIRV-Cross still marks the MSL functions always_inline,
+// so Metal compiles the same kernel, and each body still reads its LineVisibility only where it was
+// queried.
+
+/// Receivers whose direction to the emitter plane has a cosine at most this (unitless) receive no
+/// light from that triangle: the integrand carries the cosine, so it is negligible, and a chord seen
+/// edge-on from its own plane would make the line query fail as degenerate.
+static const float32 LINE_EMITTER_PLANE_COSINE_TOLERANCE = 0.000001;
+/// The two line-sample directions in an emitter triangle's plane.
+enum class LineDirection : uint32
+{
+    U = 0, ///< Along the emitter triangle's first edge, P1 - P0.
+    V = 1, ///< Across the first edge, cross(n, P1 - P0) with n the geometric normal.
+};
+
+/// A line strategy's drawn sample, evaluated at its point or direction: the unweighted integrand
+/// BSDF * incident radiance * cos, the strategy's own density there (solid angle at the receiver, or
+/// the selection probability of a delta light), and BSDF sampling's density for the same direction.
+struct LineSampleValue
+{
+    float32x3 IntegrandValue;
+    float32x3 DirectionWorld;
+    /// The drawn point on TriangleIndex, for a mesh light.
+    float32x2 Barycentric;
+    /// The emitter triangle of a mesh light's point, or SCENE_INVALID_INDEX for a non-mesh light.
+    uint32 TriangleIndex;
+    float32 Density;
+    /// Zero for a delta light, which BSDF sampling never proposes.
+    float32 BsdfDensity;
+};
+
+/// A vector along line direction U or V in the triangle's plane. Its length does not matter: the
+/// chord through a point is the same for any positive multiple.
+float32x3 GetLineAlongWorld(in TriangleData triangle, in LineDirection direction)
+{
+    float32x3 alongUWorld = triangle.Position1World - triangle.Position0World;
+    return direction == LineDirection::U ? alongUWorld : cross(triangle.GeometricNormalWorld, alongUWorld);
+}
+
+/// Joint density P(light) * c / (A_light * L_visible) of a mesh line sample (design D6 step 6), in
+/// solid angle at the receiver: times distance^2 / |cos_light|, as EvaluateIncidentLightPdfSolidAngle
+/// converts area density. Zero for any nonpositive or nonfinite input or result.
+float32 ComputeLineDensitySolidAngle(in float32 selectionPmf,
+                                     in float32 chordLengthWorld,
+                                     in float32 emitterAreaWorld,
+                                     in float32 visibleLengthWorld,
+                                     in float32 distanceWorld,
+                                     in float32 cosLight)
+{
+    if (selectionPmf <= 0 || chordLengthWorld <= 0 || emitterAreaWorld <= 0 || visibleLengthWorld <= 0 || cosLight <= 0)
+        return 0;
+    float32 densitySolidAngle = selectionPmf * chordLengthWorld / (emitterAreaWorld * visibleLengthWorld) *
+        distanceWorld * distanceWorld / cosLight;
+    return IsFiniteBits(densitySolidAngle) == true && densitySolidAngle > 0 ? densitySolidAngle : 0;
+}
+
+/// Select a light, propose a point on it and, for a mesh light, build its chord in direction
+/// LineDirection::U or LineDirection::V, find the chord's visible intervals and draw a chord parameter
+/// uniformly by length over them. Reserves dimensions firstDimension to firstDimension + 3, and
+/// positionDimension, at explicit addresses. Consumes one line query for a mesh light unless the
+/// receiver lies in the emitter's plane, the chord is too short to query (IsSceneEmitterChordQueryable) or
+/// the receiver sees the whole chord below its horizon (all contribute zero). A failed line query
+/// latches queries.HasFailed. Returns false when there is nothing to estimate.
+bool FindLineProposal(in SceneContext scene,
+                      in RayLaunch launch,
+                      in SurfaceHit receiver,
+                      in float32x3 shadingNormalWorld,
+                      in bool isHorizonTested,
+                      in LineDirection direction,
+                      in uint32 firstDimension,
+                      in uint32 positionDimension,
+                      inout RayQueryContext inoutQueries,
+                      out EmitterLineProposal outProposal)
+{
+    outProposal = 0;
+    SceneLightSample sample = SampleLight(scene,
+                                          receiver,
+                                          launch,
+                                          firstDimension,
+                                          firstDimension + 1,
+                                          LightSelectionPolicy::Uniform,
+                                          inout inoutQueries);
+    outProposal.PointSample = sample.Incident;
+    outProposal.SelectionPmf = sample.Selection.SelectionPmf;
+    if (outProposal.PointSample.HasSample == false)
+        return false;
+    outProposal.HasProposal = true;
+    uint32 triangleIndex = outProposal.PointSample.TriangleIndex;
+    if (triangleIndex == SCENE_INVALID_INDEX)
+        return true;
+    TriangleData triangle = GetTriangle(scene, triangleIndex);
+    SurfaceHit emitter = GetSurfaceHit(scene, triangleIndex, outProposal.PointSample.Barycentric);
+    float32x3 towardReceiverWorld = receiver.PositionWorld - outProposal.PointSample.PositionWorld;
+    if (abs(dot(triangle.GeometricNormalWorld, towardReceiverWorld)) <=
+        LINE_EMITTER_PLANE_COSINE_TOLERANCE * length(towardReceiverWorld))
+    {
+        outProposal.HasProposal = false;
+        return false;
+    }
+    if (emitter.IsValid == false || emitter.EmitterIndex >= GetEmitterCount(scene) ||
+        TryMakeSceneEmitterChord(triangle,
+                                 outProposal.PointSample.Barycentric,
+                                 GetLineAlongWorld(triangle, direction),
+                                 out outProposal.Chord) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_LIGHT_SAMPLE);
+        return false;
+    }
+    if (IsSceneEmitterChordQueryable(outProposal.Chord) == false)
+    {
+        outProposal.HasProposal = false;
+        return false;
+    }
+    outProposal.IsMeshChord = true;
+    outProposal.EmitterAreaWorld = GetEmitter(scene, emitter.EmitterIndex).z;
+    // The chord is a segment, so the receiver's upper hemisphere cuts it in one interval: when both
+    // endpoints are below the horizon, every point of it is, and the estimate is exactly zero.
+    if (isHorizonTested == true &&
+        dot(shadingNormalWorld, outProposal.Chord.Segment.StartWorld - receiver.PositionWorld) <= 0 &&
+        dot(shadingNormalWorld, outProposal.Chord.Segment.EndWorld - receiver.PositionWorld) <= 0)
+    {
+        outProposal.HasProposal = false;
+        return false;
+    }
+    LineVisibility visibility = 0;
+    if (FindVisibleLineIntervals(scene, inout inoutQueries, receiver, outProposal.Chord.Segment, out visibility) ==
+        SceneQuery::Failure)
+    {
+        outProposal.HasProposal = false;
+        return false;
+    }
+    outProposal.VisibleLengthWorld = visibility.VisibleLengthWorld;
+    outProposal.HasMaskedOccluders = visibility.HasMaskedOccluders;
+    if (visibility.IntervalCount == 0)
+        return true;
+    // Map one uniform draw linearly across the concatenated visible intervals.
+    float32 remaining =
+        SampleUniformFloat01(launch, positionDimension) * visibility.VisibleLengthWorld / outProposal.Chord.LengthWorld;
+    outProposal.DrawnParameter = visibility.Intervals[visibility.IntervalCount - 1].y;
+    for (uint32 i = 0; i < visibility.IntervalCount; ++i)
+    {
+        float32 width = visibility.Intervals[i].y - visibility.Intervals[i].x;
+        if (remaining < width)
+        {
+            outProposal.DrawnParameter = visibility.Intervals[i].x + remaining;
+            break;
+        }
+        remaining -= width;
+    }
+    return true;
+}
+
+/// FindLineProposal out of line, with the query context copied in and out (see the note above).
+[noinline] bool ProposeLineOutOfLine(in SceneContext scene,
+                                     in RayLaunch launch,
+                                     in SurfaceHit receiver,
+                                     in float32x3 shadingNormalWorld,
+                                     in bool isHorizonTested,
+                                     in LineDirection direction,
+                                     in uint32 firstDimension,
+                                     in uint32 positionDimension,
+                                     in RayQueryContext initialQueries,
+                                     out RayQueryContext outQueries,
+                                     out EmitterLineProposal outProposal)
+{
+    RayQueryContext queries = initialQueries;
+    bool hasProposal = FindLineProposal(scene,
+                                        launch,
+                                        receiver,
+                                        shadingNormalWorld,
+                                        isHorizonTested,
+                                        direction,
+                                        firstDimension,
+                                        positionDimension,
+                                        inout queries,
+                                        out outProposal);
+    outQueries = queries;
+    return hasProposal;
+}
+
+/// FindLineProposal through its single out-of-line copy; same contract.
+bool ProposeLine(in SceneContext scene,
+                 in RayLaunch launch,
+                 in SurfaceHit receiver,
+                 in float32x3 shadingNormalWorld,
+                 in bool isHorizonTested,
+                 in LineDirection direction,
+                 in uint32 firstDimension,
+                 in uint32 positionDimension,
+                 inout RayQueryContext inoutQueries,
+                 out EmitterLineProposal outProposal)
+{
+    RayQueryContext updatedQueries = 0;
+    bool hasProposal = ProposeLineOutOfLine(scene,
+                                            launch,
+                                            receiver,
+                                            shadingNormalWorld,
+                                            isHorizonTested,
+                                            direction,
+                                            firstDimension,
+                                            positionDimension,
+                                            inoutQueries,
+                                            out updatedQueries,
+                                            out outProposal);
+    inoutQueries = updatedQueries;
+    return hasProposal;
+}
+
+/// Evaluate a proposal at its drawn point: for a mesh chord, the point drawn over its visible
+/// intervals with the joint line density; for a non-mesh light, the point proposal and its density
+/// after its shadow ray. Consumes at most one visibility query: the non-mesh shadow ray, or the
+/// confirmation of a point drawn past alpha-tested triangles (HasMaskedOccluders). Returns false,
+/// with a zero outValue, when the sample contributes nothing.
+bool EvaluateLineProposal(in SceneContext scene,
+                          in SurfaceHit receiver,
+                          in MaterialSample material,
+                          in float32x3 shadingNormalWorld,
+                          in float32x3 viewDirectionWorld,
+                          in EmitterLineProposal proposal,
+                          inout RayQueryContext inoutQueries,
+                          out LineSampleValue outValue)
+{
+    outValue = 0;
+    outValue.TriangleIndex = SCENE_INVALID_INDEX;
+    if (proposal.HasProposal == false)
+        return false;
+    IncidentLightSample light = proposal.PointSample;
+    float32x3 bsdfValue = float32x3(0.0);
+    float32 bsdfDensity = 0.0;
+    if (proposal.IsMeshChord == false)
+    {
+        float32 lightDensity = proposal.SelectionPmf * light.ConditionalProbability;
+        float32 cosSurface = dot(shadingNormalWorld, light.DirectionWorld);
+        if (lightDensity <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false || cosSurface <= 0)
+            return false;
+        EvaluateStandardBsdf(material, viewDirectionWorld, light.DirectionWorld, out bsdfValue, out bsdfDensity);
+        if (any(bsdfValue > float32x3(0.0)) == false || TestVisibility(scene, inout inoutQueries, receiver, light) != SceneQuery::Miss)
+            return false;
+        outValue.IntegrandValue = bsdfValue * light.IncidentCoefficient * cosSurface;
+        outValue.DirectionWorld = light.DirectionWorld;
+        outValue.Density = lightDensity;
+        outValue.BsdfDensity = light.Measure == IncidentLightMeasure::Discrete ? 0 : bsdfDensity;
+        return true;
+    }
+    if (proposal.VisibleLengthWorld <= 0)
+        return false;
+    float32x2 barycentric = GetSceneEmitterChordBarycentric(proposal.Chord, proposal.DrawnParameter);
+    SurfaceHit endpoint = GetSurfaceHit(scene, proposal.Chord.Segment.TriangleIndex, barycentric);
+    if (endpoint.IsValid == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return false;
+    }
+    float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
+    float32 distanceWorld = length(offsetWorld);
+    if (distanceWorld <= 0)
+        return false;
+    float32x3 directionWorld = offsetWorld / distanceWorld;
+    float32 cosSurface = dot(shadingNormalWorld, directionWorld);
+    float32 cosLight = abs(dot(endpoint.GeometricNormalWorld, directionWorld));
+    float32x3 emission = EvaluateEmission(scene, endpoint, -directionWorld);
+    if (cosSurface <= 0 || cosLight <= 0 || any(emission > float32x3(0.0)) == false)
+        return false;
+    EvaluateStandardBsdf(material, viewDirectionWorld, directionWorld, out bsdfValue, out bsdfDensity);
+    if (any(bsdfValue > float32x3(0.0)) == false)
+        return false;
+    if (proposal.HasMaskedOccluders == true)
+    {
+        IncidentLightSample confirmation = 0;
+        confirmation.TriangleIndex = endpoint.TriangleIndex;
+        confirmation.Barycentric = endpoint.Barycentric;
+        confirmation.PositionWorld = endpoint.PositionWorld;
+        confirmation.DirectionWorld = directionWorld;
+        confirmation.DistanceWorld = distanceWorld;
+        confirmation.HasFiniteEndpoint = true;
+        confirmation.HasSample = true;
+        if (TestVisibility(scene, inout inoutQueries, receiver, confirmation) != SceneQuery::Miss)
+            return false;
+    }
+    outValue.Density = ComputeLineDensitySolidAngle(proposal.SelectionPmf,
+                                                    proposal.Chord.LengthWorld,
+                                                    proposal.EmitterAreaWorld,
+                                                    proposal.VisibleLengthWorld,
+                                                    distanceWorld,
+                                                    cosLight);
+    if (outValue.Density <= 0)
+        return false;
+    outValue.IntegrandValue = bsdfValue * emission * cosSurface;
+    outValue.DirectionWorld = directionWorld;
+    outValue.Barycentric = barycentric;
+    outValue.TriangleIndex = endpoint.TriangleIndex;
+    outValue.BsdfDensity = bsdfDensity;
+    return true;
+}
+
+/// Density in solid angle at the receiver with which the line strategy in direction draws the point
+/// at barycentric on triangle triangleIndex (design D7): build the chord of the triangle through the
+/// point in that direction, find its visible intervals and, when the point's chord parameter lies in
+/// one of them, return the joint density of ComputeLineDensitySolidAngle. Returns zero without a query
+/// for a triangle that is not a mesh emitter, for a receiver in the emitter's plane and for a chord
+/// too short to query (IsSceneEmitterChordQueryable), where ProposeLine proposes nothing. Otherwise
+/// consumes one line query; a failed query latches queries.HasFailed and returns zero. The intervals
+/// are read here, where they are queried (PL1).
+float32 FindLineDensity(in SceneContext scene,
+                        in SurfaceHit receiver,
+                        in uint32 triangleIndex,
+                        in float32x2 barycentric,
+                        in LineDirection direction,
+                        inout RayQueryContext inoutQueries)
+{
+    TriangleData triangle = GetTriangle(scene, triangleIndex);
+    SurfaceHit emitter = GetSurfaceHit(scene, triangleIndex, barycentric);
+    if (triangle.IsValid == false || emitter.IsValid == false || emitter.EmitterIndex >= GetEmitterCount(scene))
+        return 0;
+    float32x3 towardReceiverWorld = receiver.PositionWorld - emitter.PositionWorld;
+    float32 distanceWorld = length(towardReceiverWorld);
+    float32 projectedDistanceWorld = abs(dot(triangle.GeometricNormalWorld, towardReceiverWorld));
+    if (distanceWorld <= 0 || projectedDistanceWorld <= LINE_EMITTER_PLANE_COSINE_TOLERANCE * distanceWorld)
+        return 0;
+    SceneEmitterChord chord = 0;
+    if (TryMakeSceneEmitterChord(triangle, barycentric, GetLineAlongWorld(triangle, direction), out chord) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_LIGHT_SAMPLE);
+        return 0;
+    }
+    if (IsSceneEmitterChordQueryable(chord) == false)
+        return 0;
+    float32x3 chordWorld = chord.Segment.EndWorld - chord.Segment.StartWorld;
+    float32 parameter = dot(emitter.PositionWorld - chord.Segment.StartWorld, chordWorld) / dot(chordWorld, chordWorld);
+    LineVisibility visibility = 0;
+    if (FindVisibleLineIntervals(scene, inout inoutQueries, receiver, chord.Segment, out visibility) == SceneQuery::Failure)
+        return 0;
+    bool isVisible = false;
+    for (uint32 i = 0; i < visibility.IntervalCount; ++i)
+    {
+        if (parameter >= visibility.Intervals[i].x && parameter <= visibility.Intervals[i].y)
+            isVisible = true;
+    }
+    if (isVisible == false)
+        return 0;
+    float32 selectionPmf = EvaluateLightSelectionPmf(scene, GetSurfaceLightIndex(scene, emitter));
+    return ComputeLineDensitySolidAngle(selectionPmf,
+                                        chord.LengthWorld,
+                                        GetEmitter(scene, emitter.EmitterIndex).z,
+                                        visibility.VisibleLengthWorld,
+                                        distanceWorld,
+                                        projectedDistanceWorld / distanceWorld);
+}
+
+/// FindLineDensity out of line, with the query context copied in and out (see the note above).
+[noinline] float32 EvaluateLineDensityOutOfLine(in SceneContext scene,
+                                                in SurfaceHit receiver,
+                                                in uint32 triangleIndex,
+                                                in float32x2 barycentric,
+                                                in LineDirection direction,
+                                                in RayQueryContext initialQueries,
+                                                out RayQueryContext outQueries)
+{
+    RayQueryContext queries = initialQueries;
+    float32 density = FindLineDensity(scene, receiver, triangleIndex, barycentric, direction, inout queries);
+    outQueries = queries;
+    return density;
+}
+
+/// FindLineDensity through its single out-of-line copy; same contract.
+float32 EvaluateLineDensity(in SceneContext scene,
+                            in SurfaceHit receiver,
+                            in uint32 triangleIndex,
+                            in float32x2 barycentric,
+                            in LineDirection direction,
+                            inout RayQueryContext inoutQueries)
+{
+    RayQueryContext updatedQueries = 0;
+    float32 density =
+        EvaluateLineDensityOutOfLine(scene, receiver, triangleIndex, barycentric, direction, inoutQueries, out updatedQueries);
+    inoutQueries = updatedQueries;
+    return density;
+}

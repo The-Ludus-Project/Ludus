@@ -22,6 +22,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / 'modules/graphics/renderer/render_graphs/slice_sampling_luminaire'
+LUMINAIRE_SOURCE = 'main_shaders/luminaire.luslh'
 UPSTREAM_REVISION = 'd0969834eef28f1453056508ba39eaef0471a5a2'
 CENTER = np.array([0., .97, 0.])
 HALF_EXTENT = .35
@@ -36,13 +37,17 @@ NORMALS = np.array([[0., 1, 0]] * 5 + [[.4472135955, .894427191, 0],
 def fixture():
     """Read GPU-owned tile tables rather than maintain a second emission model."""
     import re
-    source = (TEMPLATE / 'main_shaders/luminaire.slang').read_text()
+    source = (TEMPLATE / LUMINAIRE_SOURCE).read_text()
     def table(name, width):
-        body = re.search(r'LUMINAIRE_TILE_' + name + r'\[.*?\] = \{(.*?)\};', source, re.S)[1]
-        values = re.findall(r'float[23]\(([^)]+)\)', body) if width > 1 else body.split(',')
-        return np.array([[float(x) for x in value.split(',')] for value in values if value.strip()]).reshape(-1, width)
-    return dict(steering=table('STEERING', 2), widths=table('WIDTH', 3),
-                strength=table('STRENGTH', 1)[:, 0], tint=table('TINT', 3))
+        body = re.search(r'GetLuminaireTile' + name + r'\([^)]*\)\s*\{(.*?)^\}', source, re.S | re.M)[1]
+        values = re.findall(r'\breturn\s+([^;]+);', body)
+        if len(values) != 9:
+            raise ValueError(f'Expected nine tile values in GetLuminaireTile{name}.')
+        if width > 1:
+            values = [re.fullmatch(rf'float32x{width}\(([^)]+)\)', value)[1] for value in values]
+        return np.array([[float(x) for x in value.split(',')] for value in values]).reshape(-1, width)
+    return dict(steering=table('Steering', 2), widths=table('Width', 3),
+                strength=table('Strength', 1)[:, 0], tint=table('Tint', 3))
 
 
 class Panel:
@@ -189,7 +194,7 @@ def write_room(destination, panel):
     (destination / 'comparison.json').write_text(json.dumps(dict(schema=1, fixture_sha256=panel.identity(),
         scope='analytic-panel diagnostic; shared exact radiance; direct illumination; no authored scene emitters',
         purelight_revision=UPSTREAM_REVISION, purelight_status='requires retrained upstream flow; not pretrained rough-flower',
-        radiance_owner='graph/main_shaders/luminaire.slang', profiles=panel.profile, source_files=source_files,
+        radiance_owner=f'graph/{LUMINAIRE_SOURCE}', profiles=panel.profile, source_files=source_files,
         probes_world=PROBES.tolist(), normals_world=NORMALS.tolist()), indent=2) + '\n')
 
 
@@ -212,7 +217,7 @@ def main():
         write_room(args.output, panel)
         return
     room = json.loads((args.room / 'comparison.json').read_text())
-    shader = 'main_shaders/luminaire.slang'
+    shader = LUMINAIRE_SOURCE
     if (room['fixture_sha256'] != panel.identity() or
             (args.room / 'graph' / shader).read_bytes() != (TEMPLATE / shader).read_bytes()):
         raise ValueError('Prepared room differs from the shared radiance evaluator. Prepare a fresh room before comparing.')

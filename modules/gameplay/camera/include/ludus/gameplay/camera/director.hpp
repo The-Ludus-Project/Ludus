@@ -132,9 +132,11 @@ struct CameraFrameInput final
     /// Scene queries over this presentation's collision snapshot, borrowed for this call. Required when the
     /// selected rig enables collision; ignored otherwise.
     const CameraCollisionQueries* CollisionQueriesOrNull = nullptr;
-    /// Width / height of the widest drawable this output presents; finite positive when the selected rig enables
-    /// collision, where it sizes the near-plane guard.
+    /// Physical drawable width divided by height. Framing and collision require a finite positive ratio.
+    /// For collision across several drawables, use the widest ratio to size the near-plane guard.
     foundation::float32 ViewportAspect = 0.0F;
+    /// Group spheres borrowed for this update. Required when framing is enabled, even for one subject.
+    foundation::BorrowedView<const CameraFramingTarget> FramingTargets{nullptr, 0};
 };
 
 /// Copied checkpoint of one director update.
@@ -166,6 +168,12 @@ struct CameraDirectorTrace final
     CameraCollisionResult Collision{};
     /// Outgoing endpoint sample; meaningful only when IsBlending.
     CameraSample Outgoing{};
+    /// Stable camera used for framing, collision history and interrupted blends.
+    CameraSample Stable{};
+    /// Group fit projected from Stable.
+    CameraFramingTrace Framing{};
+    /// Whether mandatory final safety discarded the sampled cosmetic offset.
+    bool IsEffectSuppressed = false;
     /// Complete accepted publication.
     CameraSample Published{};
 };
@@ -188,7 +196,7 @@ struct CameraDirectorTrace final
 /// CameraCutReason::CollisionCorrection; every other cut re-primes the collision history.
 ///
 /// Updates are transactional: a failure publishes nothing and keeps requests pending, and the next accepted
-/// update cuts with CameraCutReason::Recovery. The published sample is the pre-effects base.
+/// update cuts with CameraCutReason::Recovery. The trace exposes the stable base and the final presentation sample.
 ///
 /// Fixed storage, no allocation, no locks; one owner thread. Request calls take effect at the next update.
 class CameraDirector final
@@ -205,6 +213,19 @@ public:
     /// Set the base rig shown when no override is active. An identical request keeps the current selection.
     /// @return InvalidInput for an invalid definition, binding or transition; failure changes nothing.
     [[nodiscard]] CameraStatus SetBaseRig(const CameraRigRequest& request) noexcept;
+
+    /// Edit the existing base rig at the next update without changing its selection or discarding damping history.
+    /// The recipe and clip planes must stay compatible and the revision must increase. A rejected edit leaves
+    /// the pending and accepted definitions untouched. The returned field group identifies the repair.
+    [[nodiscard]] CameraEditField TryEditBaseRig(const CameraRigDefinition& definition) noexcept;
+
+    /// Replace comfort multipliers atomically; invalid input preserves the previous settings.
+    [[nodiscard]] CameraStatus TrySetComfort(const CameraComfortSettings& settings) noexcept;
+
+    /// Queue a presentation impulse. Already admitted event IDs in the same world revision are idempotent.
+    /// A full queue returns CapacityExceeded and leaves the event eligible for retry. Older world revisions
+    /// are stale. A newer revision replaces the old world's pending impulses only on successful admission.
+    [[nodiscard]] CameraStatus AddImpulse(const CameraImpulse& impulse) noexcept;
 
     /// Acquire an override that competes by priority with the other active overrides.
     /// @param ownerId Nonzero game identity of the requester, for RevokeOverridesOwnedBy.
@@ -311,6 +332,8 @@ private:
         bool HasPublished = false;
         /// Last accepted publication.
         CameraSample Published{};
+        /// Last accepted pre-effect sample.
+        CameraSample Stable{};
         /// Pivot of the last accepted publication.
         foundation::math::Vector3d PublishedPivot{};
         /// Director-owned revision, incremented by every cut.
@@ -348,7 +371,32 @@ private:
     [[nodiscard]] CameraStatus
     tryAdvance(const CameraFrameInput& input, CameraSample& outSample, CameraDirectorTrace* traceOrNull) noexcept;
 
+    /// One admitted effect and its absolute presentation clock.
+    struct ImpulseSlot final
+    {
+        /// Copied event, with ID zero identifying a free slot.
+        CameraImpulse Impulse{};
+        /// Accepted elapsed presentation seconds since admission.
+        foundation::float64 AgeSeconds = 0;
+        /// Cosmetic phase sampled once from the event seed and identity.
+        foundation::float64 PhaseRadians = 0;
+    };
+
+    [[nodiscard]] bool shouldSuppressEffect(const CameraSample& stable,
+                                            const CameraSample& effected,
+                                            const CameraFrameInput& input,
+                                            const CameraCollisionParameters& collision) const noexcept;
+    void advanceEffects(const CameraFrameInput& input,
+                        foundation::float64 deltaSeconds,
+                        const CameraCollisionParameters& collision,
+                        CameraSample& inoutSample,
+                        bool& outIsSuppressed) noexcept;
+
     CameraDirectorSettings mSettings{};
+    CameraComfortSettings mComfort{};
+    foundation::StaticArray<ImpulseSlot, MAX_CAMERA_IMPULSES> mImpulses{};
+    foundation::uint64 mImpulseWorldRevision = 0;
+    foundation::uint64 mLastImpulseId = 0;
     bool mHasBase = false;
     CameraRigRequest mBase{};
     foundation::uint64 mBaseSerial = 0;

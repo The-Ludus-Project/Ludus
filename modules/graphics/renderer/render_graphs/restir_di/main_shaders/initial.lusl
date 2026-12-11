@@ -1,0 +1,11 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "graph_payload.luslh"
+#include "initial_reservoir.luslh"
+
+void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload)
+{
+    SpecularChain chain = FollowReceiverGlass(scene, inoutPayload.Launch, inout inoutQueries, hit);
+    if (chain.IsSurface == true)
+        GenerateInitialReservoir(scene, chain.Hit, inoutPayload.Launch, inout inoutQueries);
+}

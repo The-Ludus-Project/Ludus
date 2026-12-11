@@ -271,6 +271,50 @@ class RenderGraphLanguageTests(unittest.TestCase):
         self.assertIn('uint32 GetRasterPrimitiveIndex(in float32x2 primitive);', visibility)
         self.assertIn('float32x4 EncodeVisibility(in uint32 instanceIndex, in uint32 primitiveIndex);', visibility)
 
+    def test_forward_and_deferred_schema_header_declares_profile_callbacks(self):
+        schemas = {'RendererStatic': {'id': 'RendererStatic', 'role': 'Vertex',
+                                      'fields': [{'id': 'PositionMesh', 'type': 'Float3'}]},
+                   'RasterVarying': {'id': 'RasterVarying', 'role': 'Varying',
+                                     'fields': [{'id': 'PositionClip', 'type': 'Float4'}]}}
+        programs = {'Geometry': {'id': 'Geometry', 'source': 'main_shaders/geometry.lusl', 'stage': 'vertex',
+                                 'input': 'RendererStatic', 'output': 'RasterVarying', 'bindings': []},
+                    'Color': {'id': 'Color', 'source': 'main_shaders/color.lusl', 'stage': 'fragment',
+                              'input': 'RasterVarying', 'output': 'Color', 'bindings': []},
+                    'DeferredLighting': {'id': 'DeferredLighting', 'source': 'main_shaders/lighting.lusl',
+                                         'stage': 'fragment', 'input': 'RasterVarying', 'output': 'Color',
+                                         'bindings': []}}
+        techniques = {'DefaultStaticOpaque.ColorAndDepth': {
+            'id': 'DefaultStaticOpaque.ColorAndDepth', 'vertex': 'Geometry', 'fragment': 'Color',
+            'scene_interface': {'version': 1, 'profile': 'ClusteredDeferred'}}}
+        header = language.schema_header('main_shaders/lighting.lusl', programs, schemas, build,
+                                        techniques=techniques).decode()
+        self.assertIn('DeferredLightingOutput ResolveDeferredLighting(in DeferredVarying value);', header)
+        self.assertIn('Varying VertexMain(in Input value);', header)
+
+    def test_settings_and_payload_headers_emit_extern_declarations(self):
+        self.assertIsNone(language.settings_header([]))
+        settings = language.settings_header([
+            {'id': 'SAMPLE_COUNT', 'type': 'UInt32', 'value': 8},
+            {'id': 'CUTOFF', 'type': 'Float32', 'value': 0.5},
+            {'id': 'IS_ENABLED', 'type': 'Bool', 'value': True},
+        ]).decode()
+        self.assertIn('    static const uint32 SAMPLE_COUNT;', settings)
+        self.assertIn('    static const float32 CUTOFF;', settings)
+        self.assertIn('    static const bool IS_ENABLED;', settings)
+
+        snapshot = build.Snapshot(self.root)
+        snapshot.capture('main_shaders/payload.lusl.slang',
+                         b'// Generated\n#line 3 "main_shaders/payload.lusl"\n'
+                         b'struct ScenePayload\n{\n    float3 Radiance;\n    RayLaunch Launch;\n};\n',
+                         generated=True)
+        techniques = {'RendererTriangles.RayTracing': {
+            'scene_interface': {'version': 1, 'payload': 'main_shaders/payload.lusl.slang'}}}
+        payload = language.payload_header(snapshot, techniques).decode()
+        self.assertIn('        float32x3 Radiance;', payload)
+        self.assertIn('        RayLaunch Launch;', payload)
+        self.assertIn('SceneQuery TraceAndShade(', payload)
+        self.assertIn('SceneQuery LoadVisibilityAndShade(', payload)
+
     def test_generated_module_cannot_replace_an_authored_file(self):
         self.write('main_shaders/miss.lusl', '')
         self.write('main_shaders/miss.lusl.slang', '// authored\n')

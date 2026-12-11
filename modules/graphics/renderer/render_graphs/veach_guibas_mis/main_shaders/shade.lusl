@@ -1,0 +1,170 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "hit_record.luslh"
+#include "multiple_importance.luslh"
+
+// Passes 2 to 4 (scene compute): rebuild the recorded surface and estimate first-hit direct lighting
+// with the two strategies that Veach and Guibas combine (multiple_importance.slang):
+// - light: The configured selector chooses one catalog light, SampleIncidentLight proposes a point or direction
+//   on it and TestVisibility traces the shadow ray;
+// - BSDF: SampleStandardBsdf proposes a direction and TraceClosest finds what it reaches: emission
+//   from the surface it hits, or the environment on a miss.
+// Each pass returns surface emission plus one estimate:
+// - ShadeMultipleImportance: both strategies, MIS-weighted with each other's density for the same
+//   direction (source PMF times the conditional incident density). The graph's color output.
+// - ShadeLightSampling: the light strategy alone, with weight one (lightSampling output).
+// - ShadeBsdfSampling: the BSDF strategy alone, with weight one (bsdfSampling output). It never reaches
+//   a directional, point or spot light, so those lights are absent from this image.
+// The three passes read the same random dimensions, so each MIS image combines exactly the light
+// and BSDF samples shown in the other two outputs. Both densities are solid-angle densities. A delta
+// light sample keeps weight one under MIS, because BSDF sampling never proposes its direction.
+// A primary miss returns the environment. There is no indirect bounce. At most one surface and one
+// visibility query; the camera ray is not traced again, because the surface comes from the record.
+// A recorded smooth-glass surface is followed with FollowSpecularChain (up to SCENE_SPECULAR_CHAIN_EVENTS
+// more surface queries) to the first surface the strategies can shade.
+
+static const float32 SHADE_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38;
+
+static const LightSelectionPolicy VEACH_LIGHT_SELECTION_POLICY =
+    IS_MESH_POWER_SELECTION_ENABLED == true ? LightSelectionPolicy::MeshPower : LightSelectionPolicy::Uniform;
+
+/// Light strategy: one light proposal and its shadow ray. With isMisWeighted it is weighted against
+/// BSDF sampling; otherwise it is the plain light-sampling estimator (weight one).
+float32x3 SampleLightStrategy(in SceneContext scene,
+                              in RayLaunch launch,
+                              in PrimaryShadingPoint shadingPoint,
+                              in bool isMisWeighted,
+                              inout RayQueryContext inoutQueries)
+{
+    SceneLightSample sample = SampleLight(scene,
+                                          shadingPoint.Hit,
+                                          launch,
+                                          SHADE_LIGHT_SELECTION_DIMENSION,
+                                          SHADE_LIGHT_SHAPE_DIMENSION_FIRST,
+                                          VEACH_LIGHT_SELECTION_POLICY,
+                                          inout inoutQueries);
+    IncidentLightSample light = sample.Incident;
+    float32 lightDensity = sample.Selection.SelectionPmf * light.ConditionalProbability;
+    if (light.HasSample == false || lightDensity <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
+        return float32x3(0);
+    float32 cosSurface =
+        ComputeStandardBsdfCosine(shadingPoint.Material, shadingPoint.ViewDirectionWorld, light.DirectionWorld);
+    float32x3 bsdfValue = float32x3(0.0);
+    float32 bsdfDensity = 0.0;
+    EvaluateStandardBsdf(shadingPoint.Material,
+                         shadingPoint.ViewDirectionWorld,
+                         light.DirectionWorld,
+                         out bsdfValue,
+                         out bsdfDensity);
+    if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
+        return float32x3(0);
+    float32 weight = 1;
+    if (isMisWeighted == true && light.Measure == IncidentLightMeasure::SolidAngle)
+        weight = ComputeMisWeight(lightDensity, bsdfDensity);
+    // Skip the shadow ray when the sample cannot contribute; an occluded or failed query adds nothing.
+    if (weight <= 0 || TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)
+        return float32x3(0);
+    return shadingPoint.Throughput * bsdfValue * light.IncidentCoefficient * (cosSurface * weight / lightDensity);
+}
+
+/// BSDF strategy: one BSDF-sampled ray and the emitter or environment it reaches. With isMisWeighted
+/// it is weighted against light sampling; otherwise it is the plain BSDF-sampling estimator.
+float32x3 SampleBsdfStrategy(in SceneContext scene,
+                             in RayLaunch launch,
+                             in PrimaryShadingPoint shadingPoint,
+                             in bool isMisWeighted,
+                             inout RayQueryContext inoutQueries)
+{
+    float32x3 directionSample = float32x3(SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST),
+                                          SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 1),
+                                          SampleUniformFloat01(launch, SHADE_BSDF_DIMENSION_FIRST + 2));
+    float32x3 sampledDirectionWorld =
+        SampleStandardBsdf(shadingPoint.Material, shadingPoint.ViewDirectionWorld, directionSample);
+    float32 sampledLengthSquared = dot(sampledDirectionWorld, sampledDirectionWorld);
+    // A zero direction is the interface's ordinary rejection.
+    if (IsFiniteBits(sampledDirectionWorld) == false || sampledLengthSquared <= 0)
+        return float32x3(0);
+    float32x3 directionWorld = sampledDirectionWorld * rsqrt(sampledLengthSquared);
+    float32 cosSurface =
+        ComputeStandardBsdfCosine(shadingPoint.Material, shadingPoint.ViewDirectionWorld, directionWorld);
+    float32x3 bsdfValue = float32x3(0.0);
+    float32 bsdfDensity = 0.0;
+    EvaluateStandardBsdf(shadingPoint.Material,
+                         shadingPoint.ViewDirectionWorld,
+                         directionWorld,
+                         out bsdfValue,
+                         out bsdfDensity);
+    if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false || IsFiniteBits(bsdfDensity) == false || bsdfDensity <= 0)
+        return float32x3(0);
+    SurfaceHit endpoint = 0;
+    SceneQuery status =
+        TraceClosest(scene,
+                     inout inoutQueries,
+                     SpawnSurfaceRay(shadingPoint.Hit, directionWorld, SHADE_MAXIMUM_TRACE_DISTANCE_WORLD),
+                     out endpoint);
+    RayLightEvaluation light = EvaluateLightAlongRay(scene,
+                                                     shadingPoint.Hit.PositionWorld,
+                                                     directionWorld,
+                                                     status,
+                                                     endpoint,
+                                                     VEACH_LIGHT_SELECTION_POLICY);
+    float32x3 incidentRadiance = light.Radiance;
+    float32 lightDensity = light.SelectionPmf * light.ConditionalPdfSolidAngle;
+    // A failed query has latched queries.HasFailed; zero radiance adds nothing.
+    if (any(incidentRadiance > float32x3(0.0)) == false)
+        return float32x3(0);
+    float32 weight = isMisWeighted == true ? ComputeMisWeight(bsdfDensity, lightDensity) : 1;
+    return shadingPoint.Throughput * bsdfValue * incidentRadiance * (cosSurface * weight / bsdfDensity);
+}
+
+/// Emission plus both strategies, MIS-weighted. Complementary MIS estimates are summed, not averaged.
+float32x3 ShadeMultipleImportance(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    PrimaryShadingPoint shadingPoint = 0;
+    float32x3 radiance = float32x3(0.0);
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   inout inoutQueries,
+                                   out shadingPoint,
+                                   out radiance) == false)
+        return radiance;
+    radiance += SampleLightStrategy(scene, launch, shadingPoint, true, inout inoutQueries);
+    radiance += SampleBsdfStrategy(scene, launch, shadingPoint, true, inout inoutQueries);
+    return ValidateSceneRadiance(radiance, inout inoutQueries);
+}
+
+/// Emission plus the light strategy alone.
+float32x3 ShadeLightSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    PrimaryShadingPoint shadingPoint = 0;
+    float32x3 radiance = float32x3(0.0);
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   inout inoutQueries,
+                                   out shadingPoint,
+                                   out radiance) == false)
+        return radiance;
+    radiance += SampleLightStrategy(scene, launch, shadingPoint, false, inout inoutQueries);
+    return ValidateSceneRadiance(radiance, inout inoutQueries);
+}
+
+/// Emission plus the BSDF strategy alone.
+float32x3 ShadeBsdfSampling(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    PrimaryShadingPoint shadingPoint = 0;
+    float32x3 radiance = float32x3(0.0);
+    if (TryLoadPrimaryShadingPoint(GraphBuffer0,
+                                   scene,
+                                   launch,
+                                   SPECULAR_CHAIN_RANDOM_DIMENSION_FIRST,
+                                   inout inoutQueries,
+                                   out shadingPoint,
+                                   out radiance) == false)
+        return radiance;
+    radiance += SampleBsdfStrategy(scene, launch, shadingPoint, false, inout inoutQueries);
+    return ValidateSceneRadiance(radiance, inout inoutQueries);
+}

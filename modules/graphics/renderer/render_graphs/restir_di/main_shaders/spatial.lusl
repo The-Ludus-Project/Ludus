@@ -1,0 +1,58 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "graph_payload.luslh"
+#include "reservoir.luslh"
+
+void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload)
+{
+    SpecularChain chain = FollowReceiverGlass(scene, inoutPayload.Launch, inout inoutQueries, hit);
+    inoutPayload.Radiance = float32x3(0);
+    if (chain.IsSurface == false)
+        return;
+    SurfaceHit receiver = chain.Hit;
+    Reservoir current = LoadReservoir(inoutQueries.RandomPixel, false);
+    Reservoir result = MakeReceiverReservoir(scene, inoutPayload.Launch, receiver);
+    if (HasMatchingIdentity(current, scene, inoutPayload.Launch) == false ||
+        HasMatchingTemporalReceiver(current, result) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        return;
+    }
+    float32x3 surfaceEmission = EvaluateEmission(scene, receiver, result.ViewDirectionWorld);
+    inoutPayload.Radiance = surfaceEmission;
+    if (any(surfaceEmission > float32x3(0.0)) == false && current.CandidateCount > 0)
+    {
+        float32 weightSum = 0;
+        MergeReservoir(scene, receiver, current, SampleReuseRandom(inoutPayload.Launch, 0), inout result, inout weightSum, inout inoutQueries);
+        for (uint32 i = 0; i < RESTIR_SPATIAL_NEIGHBOR_COUNT; ++i)
+        {
+            int32x2 offsetPixel = i < 2 ? int32x2(i == 0 ? -1 : 1, 0) : int32x2(0, i == 2 ? -1 : 1);
+            int32x2 positionPixel = int32x2(inoutPayload.Launch.PositionPixel) + offsetPixel;
+            if (any(positionPixel < int32x2(0)) == true || any(positionPixel >= int32x2(inoutPayload.Launch.ExtentPixel)) == true)
+            {
+                continue;
+            }
+            uint32 pixel = uint32(positionPixel.y) * inoutPayload.Launch.ExtentPixel.x + uint32(positionPixel.x);
+            Reservoir neighbor = LoadReservoir(pixel, false);
+            if (HasMatchingIdentity(neighbor, scene, inoutPayload.Launch) == true && neighbor.CandidateCount > 0 &&
+                CanReuseSpatialReceiver(scene, receiver, neighbor) == true)
+            {
+                MergeReservoir(scene,
+                               receiver,
+                               neighbor,
+                               SampleReuseRandom(inoutPayload.Launch, i + 1),
+                               inout result,
+                               inout weightSum,
+                               inout inoutQueries);
+            }
+        }
+        FinalizeReservoir(scene, receiver, weightSum, inout result, inout inoutQueries);
+        inoutPayload.Radiance = ShadeReservoir(scene, receiver, result, inout inoutQueries);
+    }
+    inoutPayload.Radiance = chain.Radiance + chain.Throughput * inoutPayload.Radiance;
+    if (inoutQueries.HasFailed == false)
+    {
+        // All neighbor reads use scratch; no invocation reads the history being written.
+        StoreReservoir(inoutQueries.RandomPixel, true, result);
+    }
+}

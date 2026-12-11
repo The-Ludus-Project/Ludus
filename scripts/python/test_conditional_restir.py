@@ -33,8 +33,8 @@ class ConditionalRestirTests(unittest.TestCase):
                          ['initial', 'temporal', 'spatial', 'shade'])
         buffers = {k.rsplit('/', 1)[-1]: v['bytes_per_pixel'] for k, v in plan['resources'].items()
                    if v['type'] == 'Buffer'}
-        reservoir = root.with_name('main_shaders').joinpath('reservoir.slang').read_text()
-        words = int(re.search(r'static const uint RESERVOIR_WORDS = (\d+);', reservoir).group(1))
+        reservoir = root.with_name('main_shaders').joinpath('reservoir.luslh').read_text()
+        words = int(re.search(r'static const uint32 RESERVOIR_WORDS = (\d+);', reservoir).group(1))
         record_bytes = words * ray.BUFFER_WORD_BYTES
         self.assertEqual(buffers, {name: record_bytes for name in
                                   ('samples', 'temporalReservoirs', 'spatialReservoirs')})
@@ -46,9 +46,9 @@ class ConditionalRestirTests(unittest.TestCase):
         self.assertEqual(settings['CRIS_PREFIX_BOUNCES']['value'], 1)
         self.assertEqual(settings['CRIS_PREFIX_BOUNCES']['maximum'], 1)
         self.assertEqual(settings['CRIS_INITIAL_CANDIDATES']['minimum'], 1)
-        capacity = int(re.search(r'static const uint MAXIMUM_NEIGHBORS = (\d+);', reservoir).group(1))
+        capacity = int(re.search(r'static const uint32 MAXIMUM_NEIGHBORS = (\d+);', reservoir).group(1))
         self.assertEqual(settings['CRIS_SPATIAL_NEIGHBORS']['maximum'], capacity)
-        maximum = int(re.search(r'static const uint MAXIMUM_SUFFIX_BOUNCES = (\d+);', reservoir).group(1))
+        maximum = int(re.search(r'static const uint32 MAXIMUM_SUFFIX_BOUNCES = (\d+);', reservoir).group(1))
         self.assertEqual(settings['CRIS_SUFFIX_BOUNCES']['maximum'], maximum)
         self.assertEqual(settings['CRIS_SUFFIX_BOUNCES']['value'], 3)
         technique = next(t for t in manifest['techniques'] if 'scene_interface' in t)
@@ -57,7 +57,8 @@ class ConditionalRestirTests(unittest.TestCase):
         specular_chain_events = 8
         self.assertEqual(maximum + settings['CRIS_PREFIX_BOUNCES']['maximum'] + specular_chain_events,
                          technique['scene_interface']['surface_queries'])
-        self.assertEqual(technique['scene_interface'], {'version': 1, 'surface_queries': 16, 'visibility_queries': 2})
+        self.assertEqual(technique['scene_interface'],
+                         {'version': 1, 'surface_queries': 16, 'visibility_queries': 2, 'kernel_linking': 'PerProgram'})
 
     def test_direct_and_indirect_settings_preserve_build_and_graph_validity(self):
         root = self.create()
@@ -94,8 +95,9 @@ class ConditionalRestirTests(unittest.TestCase):
         with patch.object(templates, '__file__', str(module)):
             files = templates.template_files('conditional-restir', ('spirv',), graph)
         build.validate_manifest(json.loads(files['main.lushader.json']))
-        for name in ('initial', 'temporal', 'spatial', 'shade', 'reservoir', 'weights', 'tail'):
-            self.assertIn(f'main_shaders/{name}.slang', files)
+        for name in ('initial.lusl', 'temporal.lusl', 'spatial.lusl', 'shade.lusl',
+                     'reservoir.luslh', 'weights.luslh', 'tail.luslh'):
+            self.assertIn(f'main_shaders/{name}', files)
         arguments = build_parser().parse_args(['render-graph', 'new', 'graphs/Conditional',
                                                '--template', 'conditional-restir', '--renderer-static',
                                                '--output', 'offscreen', '--profiles', 'metal'])
