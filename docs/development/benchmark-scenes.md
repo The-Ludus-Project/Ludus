@@ -367,6 +367,22 @@ AABBs on the qualified
 [Metal profile](fullscreen-rendering.md#procedural-bounds-and-triangle-motion-r16cr17c).
 BVH build, tracing time and matched CPU/GPU strand captures remain pending.
 
+The compact host cook retains one 64-byte record per cubic span with four
+Bézier points, two radii, a stable strand ID and endpoint cap flags. It derives
+one 24-byte procedural box per span from the control hull expanded by the
+maximum radius and rounds the box outward. The offline test counts spans
+before allocating the candidate and charges both host arrays and equivalent
+device upload space against the same geometry budget. Over-budget and
+incomplete replacements preserve the accepted host arrays.
+
+On the complete black lock, the 640,000 records occupy 40,960,000 bytes and
+the boxes occupy 15,360,000 bytes. Equal-size device copies bring the input
+allowance to 112,640,000 bytes, about 107.4 MiB. With concurrent host build
+load, the count took 2.89 s and the pack took 9.90 s. Peak process RSS was
+59,436 KiB. The count and pack include parsing the geometry stream. The
+input allowance leaves room for a hierarchy within the 1 GiB ceiling. Native
+hierarchy, scratch, and traversal costs require a separate measurement.
+
 To reproduce the count, build the test target with `LUDUS_BUILD_TESTS=ON`:
 
 ```bash
@@ -380,6 +396,9 @@ unzip -p out/hair-curls/hair-curl.zip hair-curl/models/black_hair.pbrt \
 LUDUS_HAIR_CURLS_GEOMETRY=out/hair-curls/black_hair.pbrt \
     /usr/bin/time -v out/build/linux-clang-development/modules/graphics/renderer/ludus_strand_proxy_preflight_tests \
     '[.strand-proxy-asset]'
+LUDUS_HAIR_CURLS_GEOMETRY=out/hair-curls/black_hair.pbrt \
+    /usr/bin/time -v out/build/linux-clang-development/modules/graphics/renderer/ludus_strand_proxy_preflight_tests \
+    '[.strand-compact-asset]'
 ```
 
 ## Measure raster hair on the character bust
