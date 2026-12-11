@@ -3444,10 +3444,10 @@ outputs. The package requires a native Metal or Vulkan ray profile.
 It reuses that template's `primary` pass and 32-byte hit record, then runs three
 shade passes over every pixel. They read the same record and reserve the same random
 dimensions, `[2, 9)`: one for light selection, three for the incident proposal,
-and three for `SampleStandardBsdf`. So each MIS sample combines exactly the light and
-BSDF samples shown in the two comparison images.
+and three for the continuation proposal. Each MIS sample combines the same light
+and continuation draws shown in the two comparison images.
 
-| Pipeline node | Function in `main_shaders/shade.slang` | Estimate | Output |
+| Pipeline node | Function in `main_shaders/shade.lusl` | Estimate | Output |
 | --- | --- | --- | --- |
 | `shade` | `ShadeMultipleImportance` | Emission plus one light sample and one BSDF sample, MIS-weighted | `color` → `output` export |
 | `shadeLight` | `ShadeLightSampling` | Emission plus the light sample alone | `lightSampling` → `lightSamplingOutput` |
@@ -3461,18 +3461,32 @@ Every pass makes at most one surface query and one visibility query.
 The **light strategy** selects a light from the scene catalog, proposes a point
 or direction with `SampleIncidentLight` and traces the shadow ray with
 `TestVisibility`. It multiplies the source PMF by the incident sample's
-conditional probability. The **BSDF strategy** samples `SampleStandardBsdf` and
+conditional probability. The **continuation strategy** samples the bound proposal and
 follows the direction with `TraceClosest`. It collects emission from the surface
 it hits, or the environment on a miss. For MIS it resolves the hit or environment
 light index and multiplies that source's PMF by the conditional solid-angle
 density at the receiver. `ComputeMisWeight` in
-`main_shaders/multiple_importance.slang` binds the Graph settings to FoundationMath's
+`main_shaders/multiple_importance.luslh` binds the Graph settings to FoundationMath's
 [`ComputeMultipleImportanceWeight`](../modules/foundation/math.md#multiple-importance-sampling-weights)
 and weights each sample against the other strategy's density, and the MIS pass sums the two weighted estimates. A directional,
 point or spot light is a delta light that BSDF sampling never reaches: its light
 sample keeps weight one under MIS, and it is absent from the BSDF-sampling image. An
 emitter or environment outside the light set has light density zero, so a BSDF
 sample that reaches it keeps weight one.
+
+To override the continuation proposal, add a Slang provider under
+`main_shaders/` and change the include and `ContinuationProposal` alias in
+`main_shaders/continuation_proposal.slang`. Keep the standard provider include
+for the interface. Rebuild the graph after editing either file. The Editor's
+shader diagnostic identifies the authored source and line for a bad binding.
+The previous drawable graph remains available while you repair the candidate.
+
+The draw returns a direction and the PDF describes how often that same
+proposal produces directions around it, per steradian. The integrator uses
+that PDF both to weight the continuation draw and to compete with the light
+proposal. Use this slot for continuous directions. The output keeps the
+`bsdfSampling` ID when you change its proposal. See the
+[cosine hemisphere example](../architecture/renderer-sampling.md#substitute-cosine-weighted-continuation).
 
 | Graph setting | Default | Range | Meaning |
 | --- | --- | --- | --- |

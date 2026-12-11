@@ -1980,6 +1980,27 @@ if(TARGET ludus_renderer_render_tests)
     # The Veach and Guibas template once per other MIS_HEURISTIC value (the staged default is power):
     # the same sources with only that Graph setting's value replaced.
     set(veach_guibas_template_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/veach_guibas_mis_template")
+    # Stage the same project edits that an SDK author makes: add a provider and change the binding.
+    set(veach_cosine_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/veach_guibas_mis_cosine")
+    ludus_stage_render_graph_inputs("${veach_guibas_template_staged}" "${veach_cosine_staged}"
+        continuation_proposal.slang)
+    configure_file("${veach_guibas_reference_source}/cosine_hemisphere_proposal.slang"
+        "${veach_cosine_staged}/main_shaders/cosine_hemisphere_proposal.slang" COPYONLY)
+    file(READ "${veach_guibas_template_staged}/main_shaders/continuation_proposal.slang" veach_continuation_binding)
+    string(REPLACE "typealias ContinuationProposal = StandardBsdfContinuationProposal;"
+        "#include \"cosine_hemisphere_proposal.slang\"\ntypealias ContinuationProposal = CosineHemisphereProposal;"
+        veach_cosine_binding "${veach_continuation_binding}")
+    if(veach_cosine_binding STREQUAL veach_continuation_binding)
+        message(FATAL_ERROR "The Veach and Guibas template is missing its default continuation binding.")
+    endif()
+    file(CONFIGURE OUTPUT "${veach_cosine_staged}/main_shaders/continuation_proposal.slang"
+        CONTENT "${veach_cosine_binding}" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_veach_guibas_mis_cosine
+        MANIFEST "${veach_cosine_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_veach_guibas_mis_cosine_RUNTIME_PACKAGE PARENT_PATH veach_cosine_package_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        LUDUS_RG3_VEACH_GUIBAS_MIS_COSINE_DIRECTORY="${veach_cosine_package_directory}")
+
     file(READ "${veach_guibas_template_staged}/main.lushader.json" veach_guibas_manifest)
     string(JSON veach_guibas_setting_count LENGTH "${veach_guibas_manifest}" settings)
     set(mis_heuristic_index -1)

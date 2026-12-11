@@ -31,6 +31,8 @@ STYLES = ('strict', 'warn', 'off')
 TIMEOUT_SECONDS = 120
 # Paths LUSL names: `#include "x"` and `extern slang "x"`. The scan is lexical and conservative.
 NAMED_PATH = re.compile(r'(?:#[ \t]*include|\bextern[ \t\r\n]+slang)[ \t\r\n]*"([^"\n]+)"')
+EXTERN_SLANG_PATH = re.compile(r'\bextern[ \t\r\n]+slang[ \t\r\n]*"([^"\n]+)"')
+LUSLC_ERROR = re.compile(r'^([^\n]+?):(\d+):(\d+): error LUSL', re.M)
 HEADER_SUFFIX = '.luslh'
 LANGUAGE_FILES = (LANGUAGE_SUFFIX, HEADER_SUFFIX)
 # The generated schema header of raster programs, below its own include directory.
@@ -433,8 +435,11 @@ def _lower(files, build, tool, source, style, specialization_budget, include_dir
             result = subprocess.run(command, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, check=False)
         except (OSError, subprocess.TimeoutExpired) as error:
             build.fail('Tools', source, f'luslc could not run: {error}')
-        build.require(result.returncode == 0, 'Source', source,
-                      result.stderr.strip() or f'luslc failed with exit code {result.returncode}')
+        if result.returncode != 0:
+            location = next(({'source': match[1], 'line': int(match[2]), 'column': int(match[3])}
+                             for match in LUSLC_ERROR.finditer(result.stderr) if match[1] in files), None)
+            build.fail('Source', source, result.stderr.strip() or f'luslc failed with exit code {result.returncode}',
+                       location=location)
         return output.read_bytes(), _parse_report(report.read_text(encoding='utf-8'), build, source, configuration)
 
 
