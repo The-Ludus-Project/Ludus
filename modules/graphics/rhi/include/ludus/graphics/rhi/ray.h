@@ -277,7 +277,9 @@ struct RayResourceStats final
 [[nodiscard]] RasterStatus GetRayCapabilities(DeviceHandle, RayCapabilities&) noexcept;
 /// Create the fixed query program from the installed RT0 kernel artifact. Stage must
 /// be Compute. Vulkan uses SPIR-V RayQueryKHR; Metal uses its cooked MSL 2.4 variant.
-/// Owner-thread/between-frames only. Failure preserves null output.
+/// Owner-thread and between frames only. Failure preserves null output.
+/// Copies ShaderDescription::DebugName to the shader and pipeline where supported.
+/// Invalid name text returns InvalidDescription before native creation.
 [[nodiscard]] RasterStatus CreateRayQueryProgram(DeviceHandle, const ShaderDescription&, RayQueryProgram&) noexcept;
 /// Asynchronously build a copied immutable BLAS. Ready/Pending publishes ownership;
 /// failure preserves null output. Owner-thread/between-frames only.

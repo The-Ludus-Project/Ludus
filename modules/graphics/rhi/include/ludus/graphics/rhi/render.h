@@ -99,6 +99,10 @@ struct ShaderDescription final
     /// Native Metal ray stages and alpha intersection function, linked through immutable function tables.
     /// Compute stage only; unsupported APIs reject creation without substituting inline queries.
     bool HasNativeRayStages = false;
+    /// Optional program ID or recipe name for the raster/compute shader and ray query pipeline.
+    /// Copied at creation. Empty leaves the shader unnamed. Invalid GpuDebugName text returns
+    /// InvalidDescription. Backends without object naming ignore valid names.
+    ludus::foundation::BorrowedView<const char> DebugName{};
 };
 /// One binding: set/group 0, binding 0, visible to vertex and fragment.
 struct PipelineDescription final

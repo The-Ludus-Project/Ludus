@@ -96,6 +96,7 @@ def main():
     header += 'inline constexpr char MSL[] = R"LUDUS_RAY(' + source + ')LUDUS_RAY";\n'
     header += 'inline graphics::rhi::ShaderDescription Query() noexcept {\n graphics::rhi::ShaderDescription result;\n'
     header += ' result.Stage = graphics::rhi::ShaderStage::Compute; result.Spirv = SPIRV;\n'
+    header += f' result.DebugName = {{"{args.name}", {len(args.name)}}};\n'
     header += f' result.SpirvEntry = "{entry(binary)}"; result.Msl = MSL; result.MslEntry = "{metal_entry}";\n return result;\n}}\n}}\n'
     manifest = {'profile': {'vulkan': '1.2 + KHR_acceleration_structure + KHR_ray_query', 'metal': 'MSL 2.4',
                             'workgroup': [64, 1, 1], 'ray_bytes': 48, 'result_bytes': 32},

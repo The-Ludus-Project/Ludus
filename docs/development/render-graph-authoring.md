@@ -1329,10 +1329,9 @@ Trade-offs:
   ready. Each kernel compiles separately and in parallel on the shader worker.
   Configuration switching is unchanged: each configuration is a separately
   prepared runtime package, so a switch never compiles a pipeline while drawing.
-- **Format.** A package with per-program kernels is runtime package version 50
-  (see [Edit and reload graphs](#edit-and-reload-graphs-rg3)). Older renderers
-  reject it, so recook. Packages with one program, or with `"Merged"`, keep their
-  earlier version and bytes.
+- **Format.** Version 50 introduced per-program kernels. Current packages also carry
+  program IDs for GPU captures. See [Edit and reload graphs](#edit-and-reload-graphs-rg3)
+  for the runtime package contract.
 
 The [wave-tracing template](#trace-scene-optical-connections) uses
 `"PerProgram"`. Its single configuration runs four ordered programs:
@@ -9859,14 +9858,16 @@ headers also export `INTERFACE_IDENTITY`, which covers the vertex/instance
 interface and the per-draw uniform schemas with their target layouts. With CMake, add `RUNTIME_PACKAGE` to
 `ludus_compile_render_graph`; it sets `<NAME>_RUNTIME_PACKAGE` to the cooked file.
 
-A graph cooked with [one kernel per ray program](#link-one-kernel-per-ray-program) is
-version 50. It carries each extra program's kernel in its own stage role, one per
+Current runtime packages use version 51 and carry a bounded program ID with each
+stage for [native graphics capture labels](../architecture/graphics-debugging.md#delivered-g0-names-and-nested-scopes).
+Version 50 introduced [one kernel per ray program](#link-one-kernel-per-ray-program).
+A graph using that option carries each extra program's kernel in its own stage role, one per
 `Pass::RayProgram`, and ends with a mask of those programs. Each extra kernel shares the
 bindings and workgroup of the persistent compute kernel, or of the record reader kernel
 for a reader program. `RenderGraphPrograms::ProgramComputeArtifacts` and
 `ProgramComputeMask` expose them, from decoding and from `emit-runtime` headers alike. The
 decoder rejects a mask bit without a kernel, a kernel without a bit, a bit that no pass
-dispatches and a version 50 package with native ray stages.
+dispatches and a split-kernel package with native ray stages.
 
 At runtime, decode the file into a `RenderGraphPackage` (bytes are copied, so the
 source buffer may be released immediately) and pass it to a

@@ -1191,6 +1191,7 @@ def compile_raster(args, lock):
             header += '};\n'
         header += f'inline graphics::rhi::RasterShaderDescription {backend.title()}{stage.title()}() noexcept {{\n graphics::rhi::RasterShaderDescription result;\n'
         header += f' result.Artifact.Stage = graphics::rhi::ShaderStage::{stage.title()};\n'
+        header += f' result.Artifact.DebugName = {{"{args.name}", {len(args.name)}}};\n'
         field = {'metal': 'Msl', 'spirv': 'Spirv', 'wgsl': 'Wgsl', 'glsl': 'GlslEs'}[backend]
         header += f' result.Artifact.{field} = {label}; result.Artifact.{field}Entry = "{name}";\n'
         if interface['entries']:

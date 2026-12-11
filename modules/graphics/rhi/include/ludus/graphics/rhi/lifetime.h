@@ -275,7 +275,8 @@ SubmitCommands(DeviceHandle device, SurfaceHandle surface, CommandBatch& batch, 
 [[nodiscard]] RasterStatus Release(DeviceHandle device, ReadbackTicket& ticket) noexcept;
 /// Copy a canonical field-wise pipeline description and retain dependencies before return.
 /// Repeated requests using identical immutable shader/layout incarnations and fixed state share
-/// one backend pipeline; keys compare every active field, never pointers, hashes or padding.
+/// one backend pipeline. The key excludes DebugName, which follows the creating request.
+/// Invalid debug names return InvalidDescription even when an equivalent pipeline exists.
 /// Ready/Pending publishes one independent request. Null output required; failures preserve it.
 /// PollLifetime creates at most one pending pipeline per call on the device/context owner.
 /// WebGPU driver creation is asynchronous; native/WebGL driver creation may occupy that call.

@@ -1671,6 +1671,10 @@ CreateRasterShader(DeviceHandle device, const RasterShaderDescription& descripti
         return RasterStatus::InvalidDescription;
     }
     RasterShaderInfo info;
+    if (MakeGpuDebugName(description.Artifact.DebugName, info.DebugName) == false)
+    {
+        return RasterStatus::InvalidDescription;
+    }
     info.ShouldPrepareAsynchronously = description.ShouldPrepareAsynchronously;
     info.Stage = description.Artifact.Stage;
     info.HasNativeRayStages = description.Artifact.HasNativeRayStages;
@@ -2296,7 +2300,7 @@ ValidatePipeline(DeviceHandle device, const RasterPipelineDescription& descripti
         return admission;
     }
     if (description.Streams.IsValid() == false || description.Attributes.IsValid() == false ||
-        description.ColorFormats.IsValid() == false)
+        description.ColorFormats.IsValid() == false || MakeGpuDebugName(description.DebugName, info.DebugName) == false)
     {
         return RasterStatus::InvalidDescription;
     }
@@ -2314,6 +2318,11 @@ ValidatePipeline(DeviceHandle device, const RasterPipelineDescription& descripti
         {
             return dependency->Status == RasterStatus::Pending ? RasterStatus::NotReady : dependency->Status;
         }
+    }
+    if (description.DebugName.IsEmpty() == true)
+    {
+        info.DebugName =
+            fragment->Shader.DebugName.Text[0] != '\0' ? fragment->Shader.DebugName : vertex->Shader.DebugName;
     }
     if (vertex->Shader.Stage != ShaderStage::Vertex || fragment->Shader.Stage != ShaderStage::Fragment ||
         ShaderFits(vertex->Shader, layout->Layout) == false || ShaderFits(fragment->Shader, layout->Layout) == false ||

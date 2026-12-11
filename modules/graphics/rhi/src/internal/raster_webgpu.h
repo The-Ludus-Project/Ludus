@@ -383,6 +383,7 @@ RasterStatus ComputeCreatePipeline(usize slot, const internal::ComputePipelineIn
     layout.bindGroupLayouts = &GetRasterWebGpu().Layouts[info.Layout];
     pipeline.Layout = wgpuDeviceCreatePipelineLayout(GetWebGpu().Device, &layout);
     WGPUComputePipelineDescriptor descriptor = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+    descriptor.label = {info.DebugName.Text.GetData(), std::strlen(info.DebugName.Text.GetData())};
     descriptor.layout = pipeline.Layout;
     descriptor.compute.module = GetRasterWebGpu().Shaders[info.Shader].Object;
     descriptor.compute.entryPoint = {GetRasterWebGpu().Shaders[info.Shader].Entry, WGPU_STRLEN};
@@ -588,13 +589,14 @@ RasterStatus RasterCreateSampler(usize slot, const SamplerDescription& info, uin
 }
 RasterStatus RasterCreateShader(usize slot,
                                 const ShaderDescription& info,
-                                const internal::RasterShaderInfo&,
+                                const internal::RasterShaderInfo& shaderInfo,
                                 uint32 request) noexcept
 {
     RasterScopes(request);
     WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
     source.code = {info.Wgsl.data(), info.Wgsl.size()};
     WGPUShaderModuleDescriptor descriptor = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    descriptor.label = {shaderInfo.DebugName.Text.GetData(), std::strlen(shaderInfo.DebugName.Text.GetData())};
     descriptor.nextInChain = &source.chain;
     RasterWebShader& shader = GetRasterWebGpu().Shaders[slot];
     shader.Object = wgpuDeviceCreateShaderModule(GetWebGpu().Device, &descriptor);
@@ -802,6 +804,7 @@ RasterStatus RasterCreatePipeline(usize slot, const internal::RasterPipelineInfo
         depth.stencilWriteMask = info.StencilWriteMask;
     }
     WGPURenderPipelineDescriptor descriptor = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    descriptor.label = {info.DebugName.Text.GetData(), std::strlen(info.DebugName.Text.GetData())};
     descriptor.multisample.count = info.SampleCount;
     descriptor.multisample.alphaToCoverageEnabled = info.ShouldUseAlphaToCoverage;
     descriptor.layout = pipeline.Layout;

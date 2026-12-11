@@ -252,6 +252,7 @@ bool AreStencilFacesEqual(const RasterStencilFace& left, const RasterStencilFace
 // (Dolphin Emulator, “Shader Variant Generation”), for documenting fixed-state pipeline variants.
 // https://dolphin-emu.org/blog/2017/07/30/ubershaders/
 // A shared Ludus request requires matching attachment and enabled stencil state as well as matching shaders.
+// The creating request owns the native debug label. Aliases never change compatibility.
 bool ArePipelinesEqual(const RasterPipelineInfo& left, const RasterPipelineInfo& right) noexcept
 {
     if (left.Vertex != right.Vertex || left.Fragment != right.Fragment || left.Layout != right.Layout ||

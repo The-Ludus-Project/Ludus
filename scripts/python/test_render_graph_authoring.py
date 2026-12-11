@@ -353,6 +353,11 @@ def parse_runtime(data):
               'fields': [take(5) for _ in range(fields)], 'stages': []}
     for _ in range(stages):
         role, target, inputs, entry_bytes, artifact_bytes, block_count = take(6)
+        program_id = ''
+        if version >= execution.PROGRAM_NAME_PACKAGE_VERSION:
+            name_bytes = take(1)[0]
+            program_id = data[offset:offset + name_bytes].decode()
+            offset += name_bytes + (-name_bytes % 4)
         has_workgroup = ((version >= 21 and role in (8, 11, execution.PERSISTENT_RAY_STAGE_ROLE)) or
                          (version >= 42 and role == execution.NATIVE_RAY_STAGE_ROLE) or
                          (version >= execution.RECORD_READER_PACKAGE_VERSION and
@@ -371,7 +376,7 @@ def parse_runtime(data):
         artifact = data[offset:offset + artifact_bytes]
         offset += artifact_bytes + (-artifact_bytes % 4)
         result['stages'].append({'role': role, 'target': target, 'inputs': stage_inputs, 'entry': entry,
-                                 'artifact': artifact, 'blocks': names, 'workgroup': workgroup})
+                                 'artifact': artifact, 'blocks': names, 'workgroup': workgroup, 'program_id': program_id})
     if version >= execution.NATIVE_GRAPH_RECORD_PACKAGE_VERSION:
         result['native_record_stride'] = take(1)[0]
     if version >= execution.RECORD_READER_PACKAGE_VERSION:
@@ -439,7 +444,7 @@ class RuntimePackageTests(BuildFixture):
         cooked = execution.cook_runtime(package, self.root / 'graph.lurgrt')
         data = (self.root / 'graph.lurgrt').read_bytes()
         parsed = parse_runtime(data)
-        self.assertEqual((execution.PACKAGE_MAGIC, execution.PACKAGE_VERSION), (parsed['magic'], parsed['version']))
+        self.assertEqual((execution.PACKAGE_MAGIC, execution.PROGRAM_NAME_PACKAGE_VERSION), (parsed['magic'], parsed['version']))
         self.assertEqual(['Main/raster/draw'], parsed['pass_names'])
         self.assertEqual(header['interface_identity'], parsed['interface'])
         self.assertEqual(cooked['generation'], parsed['generation'])
@@ -451,6 +456,10 @@ class RuntimePackageTests(BuildFixture):
         self.assertIn(', '.join(hex(b) for b in identity[:16]), text)
         roles = sorted({(s['role'], s['target']) for s in parsed['stages']})
         self.assertEqual(len(roles), len(parsed['stages']))
+        expected_ids = {'Geometry', 'Color'}
+        self.assertEqual(expected_ids, {stage['program_id'] for stage in parsed['stages']})
+        for program_id in expected_ids:
+            self.assertIn(f'.Artifact.DebugName = {{"{program_id}", sizeof("{program_id}") - 1}};', text)
         for stage in parsed['stages']:
             if stage['role'] % 2 == 0:
                 self.assertEqual([(i, 2 if i == 0 else 3) for i in range(6)], stage['inputs'])
@@ -467,9 +476,8 @@ class RuntimePackageTests(BuildFixture):
         parsed = parse_runtime((self.root / 'bound.lurgrt').read_bytes())
         text = (self.root / 'Bound.h').read_text()
         self.assertEqual(4, parsed['uniform_values'])
-        # Uniform values select the version carrying the vertex interface identity: the bound package's
-        # interface differs from the unbound one only in its uniform schemas.
-        self.assertEqual(execution.NAMED_UNIFORM_PACKAGE_VERSION, parsed['version'])
+        # The bound package's interface differs from the unbound one only in its uniform schemas.
+        self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
         self.assertNotEqual(unbound['interface_identity'], cooked['interface_identity'])
         self.assertEqual(unbound['interface_identity'], parsed['vertex_interface'])
         vertex = bytes.fromhex(parsed['vertex_interface'])
@@ -483,7 +491,7 @@ class RuntimePackageTests(BuildFixture):
                          names['uniforms'])
         unbound_names = json.loads(Path(unbound['resource_names']).read_text())
         self.assertEqual([], unbound_names['uniforms'])
-        self.assertEqual(execution.PACKAGE_VERSION,
+        self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION,
                          parse_runtime((self.root / 'unbound.lurgrt').read_bytes())['version'])
         self.assertIn('UNIFORM_VALUE_COUNT = 4;', text)
         programs = {code: name for name, code in execution.PROGRAM_CODES.items()}

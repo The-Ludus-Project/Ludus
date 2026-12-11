@@ -20,6 +20,7 @@ struct Attachment final
 [[nodiscard]] ID3D12Resource* GetBuffer(usize slot) noexcept;
 [[nodiscard]] D3D12_SHADER_BYTECODE GetShader(usize slot) noexcept;
 [[nodiscard]] ID3D12RootSignature* GetSignature(usize slot) noexcept;
+void SetPipelineDebugName(ID3D12PipelineState* stateOrNull, usize layoutSlot, const GpuDebugName& name) noexcept;
 void BindSet(ID3D12GraphicsCommandList* commands, usize slot, ShaderStage stage) noexcept;
 void ResetBufferStates() noexcept;
 void InitializeCompute() noexcept;

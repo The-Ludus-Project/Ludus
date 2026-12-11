@@ -29,6 +29,9 @@ struct ComputePipelineDescription final
     BindingLayoutHandle Layout{};
     /// Queue native driver creation; also enabled by an asynchronous shader input.
     bool ShouldPrepareAsynchronously = false;
+    /// Optional program ID or recipe name, copied at creation. Empty uses the shader's name.
+    /// Invalid GpuDebugName text returns InvalidDescription. The name is diagnostic only.
+    ludus::foundation::BorrowedView<const char> DebugName{};
 };
 /// One logical compute pass contains exactly one dispatch. Dependent dispatches
 /// need separate ordered graph passes. Shader-local races remain kernel obligations.

@@ -188,6 +188,8 @@ inline constexpr foundation::uint32 SHADER_TEXTURE_CLEAR_PACKAGE_VERSION = 48;
 inline constexpr foundation::uint32 NAMED_UNIFORM_PACKAGE_VERSION = 49;
 /// First package carrying per-program compute kernels and their mask after the shader texture clear masks.
 inline constexpr foundation::uint32 PROGRAM_COMPUTE_PACKAGE_VERSION = 50;
+/// Adds a length-prefixed, padded GpuDebugName program ID to each stage record.
+inline constexpr foundation::uint32 PROGRAM_NAME_PACKAGE_VERSION = 51;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.

@@ -2206,7 +2206,7 @@ class OrderedRayTests(unittest.TestCase):
         destination = self.root / 'ordered.lurgrt'
         execution.cook_runtime(result['package'], destination)
         parsed = parse_runtime(destination.read_bytes())
-        self.assertEqual(execution.PACKAGE_VERSION, parsed['version'])
+        self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
         self.assertEqual(3, len(parsed['passes']))
         self.assertEqual({0, 1, 2}, {record[10] for record in parsed['passes']})
         self.assertEqual({(1, 2)}, {record[11:13] for record in parsed['passes']})
@@ -2246,13 +2246,13 @@ class OrderedRayTests(unittest.TestCase):
             if linking == 'Merged':
                 self.assertNotIn('program_computes', recipe)
                 self.assertEqual([ray.COMPUTE_ID], sorted(kernels))
-                self.assertEqual(execution.PACKAGE_VERSION, parsed['version'])
+                self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
                 continue
             # The first kernel keeps program 0; programs 1 and 2 each get a kernel named after their index.
             first = recipe['compute']
             self.assertEqual([1, 2], [index for index, _ in recipe['program_computes']])
             self.assertEqual(3, len({first, *(key for _, key in recipe['program_computes'])}))
-            self.assertEqual(execution.PROGRAM_COMPUTE_PACKAGE_VERSION, parsed['version'])
+            self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
             self.assertEqual(0b110, parsed['program_compute_mask'])
             roles = {stage['role'] for stage in parsed['stages']}
             for index in (1, 2):

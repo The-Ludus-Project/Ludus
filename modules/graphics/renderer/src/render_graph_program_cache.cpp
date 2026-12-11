@@ -6,6 +6,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 
 #include <new>
 #include <string_view>
@@ -25,10 +26,10 @@ constexpr usize VERTEX_COMPONENT_COUNT = 4;
 constexpr usize VERTEX_BYTES = QUAD_VERTEX_COUNT * VERTEX_COMPONENT_COUNT * sizeof(float32);
 constexpr usize INDEX_BYTES = QUAD_INDEX_COUNT * sizeof(uint32);
 constexpr usize WORKGROUP_DIMENSIONS = 3;
-// WriteShader and WriteStage name every field; extend them whenever these descriptions change.
+// WriteShader and WriteStage name every field affecting sharing. DebugName and scheduling are excluded.
 // Pointer-sized members change the layout of 32-bit targets, where the check is vacuous.
-constexpr usize EXPECTED_SHADER_DESCRIPTION_BYTES = 184;
-constexpr usize EXPECTED_RASTER_SHADER_DESCRIPTION_BYTES = 832;
+constexpr usize EXPECTED_SHADER_DESCRIPTION_BYTES = 200;
+constexpr usize EXPECTED_RASTER_SHADER_DESCRIPTION_BYTES = 848;
 constexpr usize EXPECTED_RASTER_BINDING_BYTES = 32;
 constexpr usize EXPECTED_SHADER_INPUT_BYTES = 8;
 constexpr usize EXPECTED_UNIFORM_MEMBER_BYTES = 40;
@@ -310,6 +311,12 @@ Status RenderGraphProgramCacheAccess::AcquireUpscale(RenderGraphProgramCache& in
                                                      const rhi::RasterShaderDescription& fragment,
                                                      RenderGraphUpscaleDependencies*& outDependencies) noexcept
 {
+    rhi::GpuDebugName validated;
+    if (rhi::MakeGpuDebugName(vertex.Artifact.DebugName, validated) == false ||
+        rhi::MakeGpuDebugName(fragment.Artifact.DebugName, validated) == false)
+    {
+        return Status::InvalidDescription;
+    }
     RenderGraphProgramCache::State& state = *inoutCache.mState;
     Array<uint8> canonical;
     CanonicalWriter writer{canonical};

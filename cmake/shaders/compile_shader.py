@@ -490,6 +490,7 @@ def compile_dxil(args, lock):
                 header += '};\n'
             header += f'inline graphics::rhi::RasterShaderDescription {stage.title()}() noexcept {{\n graphics::rhi::RasterShaderDescription result;\n'
             header += f' result.Artifact.Stage = graphics::rhi::ShaderStage::{stage.title()}; result.Artifact.Dxil = {label}; result.Artifact.DxilEntry = "{entries[stage]}";\n'
+            header += f' result.Artifact.DebugName = {{"{args.name}", {len(args.name)}}};\n'
             if interface['entries']:
                 header += f' result.Bindings = {label}_BINDINGS;\n'
             if interface['inputs']:

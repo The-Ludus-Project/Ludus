@@ -194,6 +194,11 @@ RasterStatus CreateComputePipeline(DeviceHandle device,
     {
         return admission;
     }
+    GpuDebugName debugName;
+    if (MakeGpuDebugName(description.DebugName, debugName) == false)
+    {
+        return RasterStatus::InvalidDescription;
+    }
     const auto* shader = Resolve(description.Shader, RasterKind::Shader);
     const auto* layout = Resolve(description.Layout, RasterKind::Layout);
     if (shader == nullptr || layout == nullptr)
@@ -227,6 +232,7 @@ RasterStatus CreateComputePipeline(DeviceHandle device,
     return Publish(RasterKind::ComputePipeline, output, [&](usize slot, Record& record) noexcept {
         record.Compute.ShouldPrepareAsynchronously =
             description.ShouldPrepareAsynchronously == true || shader->Shader.ShouldPrepareAsynchronously == true;
+        record.Compute.DebugName = description.DebugName.IsEmpty() == true ? shader->Shader.DebugName : debugName;
         record.Compute.Shader = RasterAccess::Slot(description.Shader);
         record.Compute.Layout = RasterAccess::Slot(description.Layout);
         for (usize i = 0; i < 3; ++i)
