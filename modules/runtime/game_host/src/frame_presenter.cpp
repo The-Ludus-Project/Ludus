@@ -73,6 +73,18 @@ RunResult FramePresenter::Start(Presentation mode) noexcept
     {
         return RunResult::WindowUnavailable;
     }
+    attachKeyboardSink();
+    const graphics::rhi::StartStatus started = graphics::rhi::Start(
+        {
+            .Name = "Ludus GameHost",
+            .Version = 1,
+        },
+        Window_->GetNativeWindowInfo());
+    Rendering_ = true; // Failed startup still owns an RHI session until Shutdown.
+    return started == graphics::rhi::StartStatus::Ready ? RunResult::Ok : RunResult::RenderingUnavailable;
+}
+void FramePresenter::attachKeyboardSink() noexcept
+{
     Window_->AttachKeyboardSink(
     {
         .OnRecord =
@@ -85,14 +97,6 @@ RunResult FramePresenter::Start(Presentation mode) noexcept
             },
         .UserData = &Input_,
     });
-    const auto started = graphics::rhi::Start(
-        {
-            .Name = "Ludus GameHost",
-            .Version = 1,
-        },
-        Window_->GetNativeWindowInfo());
-    Rendering_ = true; // Failed startup still owns an RHI session until Shutdown.
-    return started == graphics::rhi::StartStatus::Ready ? RunResult::Ok : RunResult::RenderingUnavailable;
 }
 bool FramePresenter::Poll() noexcept
 {

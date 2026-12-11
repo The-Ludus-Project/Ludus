@@ -218,12 +218,14 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_game_host_timing_tests COMMAND ludus_game_host_timing_tests)
     set_tests_properties(ludus_game_host_timing_tests PROPERTIES TIMEOUT 60 LABELS "unit;runtime;timing")
 
-    add_executable(ludus_game_host_session_tests tests/session_tests.cpp)
+    add_executable(ludus_game_host_session_tests
+        tests/session_tests.cpp
+        tests/hosted_timing_replay_tests.cpp)
     target_include_directories(ludus_game_host_session_tests PRIVATE ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
     target_link_libraries(ludus_game_host_session_tests PRIVATE Ludus::FoundationThreading
         Ludus::GameHost Ludus::GameApi Ludus::FoundationContainers Ludus::FoundationLogging Ludus::FoundationStrings
         Ludus::FoundationTime
-        Ludus::PlatformPacing Catch2::Catch2WithMain Threads::Threads ${CMAKE_DL_LIBS})
+        Ludus::Platform Ludus::PlatformPacing Ludus::Input Catch2::Catch2WithMain Threads::Threads ${CMAKE_DL_LIBS})
     ludus_apply_project_defaults(ludus_game_host_session_tests)
     ludus_enable_test_exceptions(ludus_game_host_session_tests)
     if(WIN32)

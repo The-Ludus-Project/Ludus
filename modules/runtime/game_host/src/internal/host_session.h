@@ -33,6 +33,11 @@
 
 namespace ludus::runtime::game_host
 {
+namespace tests
+{
+struct HostedFrameTraceAccess;
+} // namespace tests
+
 using ludus::foundation::int32;
 using ludus::foundation::uint64;
 using ludus::foundation::usize;
@@ -138,6 +143,7 @@ public:
     [[nodiscard]] protocol::CommandStatus ReloadTo(std::string_view newModulePath, uint64 newGeneration) noexcept;
 
 private:
+    friend struct tests::HostedFrameTraceAccess;
     [[nodiscard]] LUDUS_INLINE bool shouldStop() const noexcept
     {
         return mIsStopLatched == true || mReplies.HasFailed() == true;

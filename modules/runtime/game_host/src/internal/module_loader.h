@@ -25,6 +25,11 @@
 
 namespace ludus::runtime::game_host
 {
+namespace tests
+{
+struct HostedFrameTraceAccess;
+} // namespace tests
+
 using ludus::foundation::uint32;
 using ludus::foundation::uint64;
 
@@ -101,6 +106,7 @@ public:
     }
 
 private:
+    friend struct tests::HostedFrameTraceAccess;
     friend LoadStatus LoadModule(std::string_view path,
                                  uint64 generation,
                                  std::string_view hostIdentity,
