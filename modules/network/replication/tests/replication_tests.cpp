@@ -1078,3 +1078,109 @@ TEST_CASE("Presentation brackets never cross a relevance view or object replacem
     CHECK(history.ReadPresentation(current.Tick, presentation) == PresentationStatus::Unavailable);
     CHECK(presentation.Earlier.Id == replacement);
 }
+
+TEST_CASE("Expanded replication admits high object slots and sends bounded independent snapshot batches",
+          "[network][replication]")
+{
+    const ReplicationRegistry registry = MakeRegistry();
+    ReplicationServer server(registry);
+    ReplicationClient client(registry);
+    ReplicationClient defaultClient(registry);
+    constexpr usize OBJECTS = MAX_REPLICATION_OBJECTS + 1;
+    constexpr usize PEER = MAX_CONFIGURED_REPLICATION_PEERS - 1;
+    REQUIRE_FALSE(server.StartPeer(PEER, {}));
+    REQUIRE_FALSE(server.ReserveStorage(MAX_CONFIGURED_REPLICATION_PEERS + 1, OBJECTS));
+    REQUIRE(server.ReserveStorage(MAX_CONFIGURED_REPLICATION_PEERS, OBJECTS));
+    REQUIRE_FALSE(server.ReserveStorage(MAX_CONFIGURED_REPLICATION_PEERS, OBJECTS));
+    REQUIRE(client.ReserveStorage(OBJECTS));
+    REQUIRE(server.StartPeer(PEER, {}));
+    ReplicationId last;
+    for (usize index = 0; index < OBJECTS; ++index)
+    {
+        REQUIRE(server.Spawn(OBJECT_TYPE, { .Policy = ReplicationPolicy::CosmeticAlways }, {}, MakeState(1), last));
+    }
+    REQUIRE(last.Slot == MAX_REPLICATION_OBJECTS);
+    CHECK_FALSE(server.Spawn(OBJECT_TYPE, {}, {}, {}, last));
+    CHECK(last.Slot == MAX_REPLICATION_OBJECTS);
+
+    struct DirectReceiver final
+    {
+        ReplicationClient& Client;
+        ReplicationClient& DefaultClient;
+        usize RejectedByDefault = 0;
+        usize Snapshots = 0;
+        usize SnapshotRecords = 0;
+        const ReplicationRegistry& Registry;
+    };
+    DirectReceiver receiver{client, defaultClient, 0, 0, 0, registry};
+    const ReplicationSender sender
+    {
+        .ContextOrNull = &receiver,
+        .SendOrNull =
+            [](void* contextOrNull, Channel lane, uint16 kind, BorrowedView<const uint8> payload) noexcept {
+                DirectReceiver& state = *static_cast<DirectReceiver*>(contextOrNull);
+                if (state.Client.ValidateUpdate(lane, kind, payload) == false)
+                {
+                    return false;
+                }
+                if (state.DefaultClient.ValidateUpdate(lane, kind, payload) == false)
+                {
+                    ++state.RejectedByDefault;
+                }
+                if (lane == Channel::Snapshot)
+                {
+                    Update update;
+                    if (DecodeUpdate(state.Registry, lane, kind, payload, update, OBJECTS) == false)
+                    {
+                        return false;
+                    }
+                    ++state.Snapshots;
+                    state.SnapshotRecords += update.Count;
+                }
+                state.Client.ReceiveUpdate(lane, kind, payload);
+                return true;
+            },
+    };
+    const ReplicationBudget budget{ .Messages = OBJECTS, .SnapshotBatches = 3 };
+    REQUIRE(server.SendTick(PEER, budget, 1, sender).Messages == OBJECTS);
+    REQUIRE(server.SendTick(PEER, budget, 2, sender).Messages == OBJECTS);
+
+    ReplicationSample sample;
+    REQUIRE(client.Read(last, sample));
+    CHECK(sample.State == MakeState(1));
+    CHECK(receiver.RejectedByDefault == 2);
+    CHECK_FALSE(defaultClient.Read(last, sample));
+    REQUIRE(server.SetObject(last, {}, MakeState(2)));
+    const ReplicationTraffic traffic = server.SendTick(PEER, budget, 3, sender);
+    CHECK(traffic.Messages == receiver.Snapshots);
+    CHECK(receiver.Snapshots > 1);
+    CHECK(receiver.SnapshotRecords == OBJECTS);
+    REQUIRE(client.Read(last, sample));
+    CHECK(sample.State == MakeState(2));
+    ReplicationHistory history;
+    REQUIRE(history.Record(sample));
+
+    const StateRecord duplicate{{last, sample.View}, OBJECT_TYPE, sample.BaselineTick, 0, {}};
+    Payload payload{};
+    BitWriter writer{MakeSpan(payload)};
+    REQUIRE(writer.WriteBits(4, FIELD_WIDTH_BITS) == WireStatus::Ok);
+    REQUIRE(writer.WriteBits(2, COUNT_BITS) == WireStatus::Ok);
+    const ReplicationSchema* schemaOrNull = registry.FindSchemaOrNull(OBJECT_TYPE);
+    REQUIRE(schemaOrNull != nullptr);
+    REQUIRE(WriteState(writer, *schemaOrNull, duplicate));
+    REQUIRE(WriteState(writer, *schemaOrNull, duplicate));
+    REQUIRE(writer.AlignToByte() == WireStatus::Ok);
+    CHECK_FALSE(client.ValidateUpdate(Channel::Snapshot,
+                                      registry.GetKind(ReplicationKind::Snapshot),
+                                      {payload.GetData(), writer.GetByteCount()}));
+
+    server.StopPeer(PEER);
+    client.Reset();
+    CHECK_FALSE(client.Read(last, sample));
+    CHECK(server.SendTick(PEER, budget, 4, sender).Messages == 0);
+    REQUIRE(server.StartPeer(PEER, {}));
+    REQUIRE(server.SendTick(PEER, budget, 5, sender).Messages == OBJECTS);
+    REQUIRE(server.SendTick(PEER, budget, 6, sender).Messages == OBJECTS);
+    REQUIRE(client.Read(last, sample));
+    CHECK(sample.View == 5);
+}

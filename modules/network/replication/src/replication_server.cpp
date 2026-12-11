@@ -1,5 +1,7 @@
 #include "internal/replication_wire.hpp"
 
+#include <ludus/foundation/base/checked_integer.hpp>
+
 #include <ludus/foundation/containers/span_compatibility.hpp>
 
 namespace ludus::network
@@ -99,13 +101,64 @@ bool IsReplicationRelevant(const ReplicationRule& rule,
 
 ReplicationServer::ReplicationServer(const ReplicationRegistry& registry) noexcept : mRegistry(registry) {}
 
+bool ReplicationServer::ReserveStorage(usize peers, usize objects) noexcept
+{
+    if (mHasStarted == true || mExpandedViews.GetSize() != 0 || peers < MAX_REPLICATION_PEERS ||
+        peers > MAX_CONFIGURED_REPLICATION_PEERS || objects < MAX_REPLICATION_OBJECTS ||
+        objects > MAX_CONFIGURED_REPLICATION_OBJECTS)
+    {
+        return false;
+    }
+    if (peers == MAX_REPLICATION_PEERS && objects == MAX_REPLICATION_OBJECTS)
+    {
+        return true;
+    }
+    usize viewCount = 0;
+    foundation::Array<Object> objectStorage;
+    foundation::Array<Peer> peerStorage;
+    foundation::Array<ObjectView> viewStorage;
+    if (foundation::TryMultiply(peers, objects, viewCount) == false || objectStorage.TryResize(objects) == false ||
+        peerStorage.TryResize(peers) == false || viewStorage.TryResize(viewCount) == false)
+    {
+        return false;
+    }
+    mExpandedObjects = foundation::Move(objectStorage);
+    mExpandedPeers = foundation::Move(peerStorage);
+    mExpandedViews = foundation::Move(viewStorage);
+    return true;
+}
+
+BorrowedView<ReplicationServer::Object> ReplicationServer::getObjects() noexcept
+{
+    return mExpandedObjects.GetSize() != 0 ? BorrowedView<Object>{mExpandedObjects} : BorrowedView<Object>{mObjects};
+}
+
+BorrowedView<const ReplicationServer::Object> ReplicationServer::getObjects() const noexcept
+{
+    return mExpandedObjects.GetSize() != 0 ? BorrowedView<const Object>{mExpandedObjects}
+                                           : BorrowedView<const Object>{mObjects};
+}
+
+BorrowedView<ReplicationServer::Peer> ReplicationServer::getPeers() noexcept
+{
+    return mExpandedPeers.GetSize() != 0 ? BorrowedView<Peer>{mExpandedPeers} : BorrowedView<Peer>{mPeers};
+}
+
+BorrowedView<ReplicationServer::ObjectView> ReplicationServer::getViews(usize peerIndex) noexcept
+{
+    const usize objects = getObjects().GetSize();
+    ObjectView* storage = mExpandedViews.GetSize() != 0 ? mExpandedViews.GetData() : mViews.GetData();
+    return {storage + peerIndex * objects, objects};
+}
+
 ReplicationServer::Object* ReplicationServer::findObjectOrNull(ReplicationId id) noexcept
 {
-    if (id.Slot >= mObjects.GetSize())
+    const BorrowedView<Object> objects = getObjects();
+    if (id.Slot >= objects.GetSize())
     {
         return nullptr;
     }
-    Object& object = mObjects[id.Slot];
+    Object& object = objects[id.Slot];
     return object.Type != 0 && id.Generation == object.Generation ? &object : nullptr;
 }
 
@@ -121,13 +174,15 @@ bool ReplicationServer::Spawn(uint16 type,
     {
         return false;
     }
-    for (usize index = 0; index < mObjects.GetSize(); ++index)
+    const BorrowedView<Object> objects = getObjects();
+    for (usize index = 0; index < objects.GetSize(); ++index)
     {
-        Object& object = mObjects[index];
+        Object& object = objects[index];
         if (object.Type == 0 && object.Generation != LAST_GENERATION)
         {
             object = {object.Generation + 1, type, rule, relevance, state};
             outId = {static_cast<uint16>(index), object.Generation};
+            mHasStarted = true;
             return true;
         }
     }
@@ -166,39 +221,47 @@ bool ReplicationServer::Despawn(ReplicationId id) noexcept
 
 bool ReplicationServer::StartPeer(usize peerIndex, const ReplicationRelevance& relevance) noexcept
 {
-    if (peerIndex >= mPeers.GetSize())
+    const BorrowedView<Peer> peers = getPeers();
+    if (peerIndex >= peers.GetSize())
     {
         return false;
     }
-    Peer& peer = mPeers[peerIndex];
-    peer = {};
+    StopPeer(peerIndex);
+    Peer& peer = peers[peerIndex];
     peer.Relevance = relevance;
     peer.isActive = true;
+    mHasStarted = true;
     return true;
 }
 
 bool ReplicationServer::SetPeer(usize peerIndex, const ReplicationRelevance& relevance) noexcept
 {
-    if (peerIndex >= mPeers.GetSize() || mPeers[peerIndex].isActive == false)
+    const BorrowedView<Peer> peers = getPeers();
+    if (peerIndex >= peers.GetSize() || peers[peerIndex].isActive == false)
     {
         return false;
     }
-    mPeers[peerIndex].Relevance = relevance;
+    peers[peerIndex].Relevance = relevance;
     return true;
 }
 
 void ReplicationServer::StopPeer(usize peerIndex) noexcept
 {
-    if (peerIndex < mPeers.GetSize())
+    const BorrowedView<Peer> peers = getPeers();
+    if (peerIndex < peers.GetSize())
     {
-        mPeers[peerIndex] = {};
+        peers[peerIndex] = {};
+        for (ObjectView& view : getViews(peerIndex))
+        {
+            view = {};
+        }
     }
 }
 
 bool ReplicationServer::ValidateFeedback(Channel lane, uint16 kind, BorrowedView<const uint8> payload) const noexcept
 {
     Feedback feedback;
-    return DecodeFeedback(mRegistry, lane, kind, payload, feedback);
+    return DecodeFeedback(mRegistry, lane, kind, payload, feedback, getObjects().GetSize());
 }
 
 void ReplicationServer::ReceiveFeedback(usize peerIndex,
@@ -206,15 +269,16 @@ void ReplicationServer::ReceiveFeedback(usize peerIndex,
                                         uint16 kind,
                                         BorrowedView<const uint8> payload) noexcept
 {
+    const BorrowedView<Peer> peers = getPeers();
     Feedback feedback;
-    if (peerIndex >= mPeers.GetSize() || mPeers[peerIndex].isActive == false ||
-        DecodeFeedback(mRegistry, lane, kind, payload, feedback) == false)
+    if (peerIndex >= peers.GetSize() || peers[peerIndex].isActive == false ||
+        DecodeFeedback(mRegistry, lane, kind, payload, feedback, getObjects().GetSize()) == false)
     {
         return;
     }
 
-    Peer& peer = mPeers[peerIndex];
-    ObjectView& view = peer.Views[feedback.Key.Id.Slot];
+    Peer& peer = peers[peerIndex];
+    ObjectView& view = getViews(peerIndex)[feedback.Key.Id.Slot];
     if (view.View != feedback.Key.View || view.Generation != feedback.Key.Id.Generation || view.shouldHide == true ||
         view.BaselineTick == 0 || feedback.BaselineTick > view.BaselineTick)
     {
@@ -242,17 +306,19 @@ void ReplicationServer::ReceiveFeedback(usize peerIndex,
 }
 
 void ReplicationServer::sendControl(Peer& inoutPeer,
+                                    BorrowedView<ObjectView> views,
                                     uint32 tick,
                                     const ReplicationBudget& budget,
                                     const ReplicationSender& sender,
                                     ReplicationTraffic& inoutTraffic) noexcept
 {
+    const BorrowedView<const Object> objects = getObjects();
     const usize start = inoutPeer.ControlCursor;
-    for (usize offset = 0; offset < mObjects.GetSize(); ++offset)
+    for (usize offset = 0; offset < objects.GetSize(); ++offset)
     {
-        const usize index = (start + offset) % mObjects.GetSize();
-        const Object& object = mObjects[index];
-        ObjectView& view = inoutPeer.Views[index];
+        const usize index = WrapCursor(start + offset, objects.GetSize());
+        const Object& object = objects[index];
+        ObjectView& view = views[index];
         const usize capacity = GetPayloadCapacity(budget, inoutTraffic);
         if (capacity == 0)
         {
@@ -324,79 +390,84 @@ void ReplicationServer::sendControl(Peer& inoutPeer,
         }
         if (inoutTraffic.Messages != messagesBefore)
         {
-            inoutPeer.ControlCursor = (index + 1) % mObjects.GetSize();
+            inoutPeer.ControlCursor = WrapCursor(index + 1, objects.GetSize());
         }
     }
 }
 
 void ReplicationServer::sendSnapshot(Peer& inoutPeer,
+                                     BorrowedView<const ObjectView> views,
                                      uint32 tick,
                                      const ReplicationBudget& budget,
                                      const ReplicationSender& sender,
                                      ReplicationTraffic& inoutTraffic) const noexcept
 {
-    const usize capacity = GetPayloadCapacity(budget, inoutTraffic);
-    Payload payload{};
-    const BorrowedView<uint8> bytes{payload.GetData(), capacity};
-    BitWriter writer{MakeSpan(bytes)};
-    if (writer.WriteBits(tick, FIELD_WIDTH_BITS) != WireStatus::Ok || writer.WriteBits(0, COUNT_BITS) != WireStatus::Ok)
-    {
-        return;
-    }
-
-    uint32 count = 0;
+    const BorrowedView<const Object> objects = getObjects();
     const usize start = inoutPeer.SnapshotCursor;
-    usize next = start;
-    for (usize offset = 0; offset < mObjects.GetSize(); ++offset)
+    usize offset = 0;
+    for (usize batch = 0; batch < budget.SnapshotBatches && offset < objects.GetSize(); ++batch)
     {
-        const usize index = (start + offset) % mObjects.GetSize();
-        const Object& object = mObjects[index];
-        const ObjectView& view = inoutPeer.Views[index];
-        if (view.BaselineTick == 0 || view.BaselineTick == tick || view.shouldHide == true ||
-            object.Rule.Policy == ReplicationPolicy::GameplayCritical)
+        const usize capacity = GetPayloadCapacity(budget, inoutTraffic);
+        Payload payload{};
+        const BorrowedView<uint8> bytes{payload.GetData(), capacity};
+        BitWriter writer{MakeSpan(bytes)};
+        if (writer.WriteBits(tick, FIELD_WIDTH_BITS) != WireStatus::Ok ||
+            writer.WriteBits(0, COUNT_BITS) != WireStatus::Ok)
         {
-            continue;
+            return;
         }
-        const ReplicationSchema* schemaOrNull = mRegistry.FindSchemaOrNull(object.Type);
-        if (schemaOrNull == nullptr)
-        {
-            continue;
-        }
-        const uint32 mask = view.hasAcknowledgement == true
-                                ? ComputeDifferenceMask(*schemaOrNull, view.Baseline, object.State)
-                                : ComputeFullMask(*schemaOrNull);
-        const StateRecord state{{{static_cast<uint16>(index), object.Generation}, view.View},
-                                object.Type,
-                                view.BaselineTick,
-                                mask,
-                                object.State};
-        BitWriter candidate = writer;
-        if (WriteState(candidate, *schemaOrNull, state) == false)
-        {
-            if (count > 0)
-            {
-                next = index;
-                break;
-            }
-            continue;
-        }
-        writer = candidate;
-        ++count;
-        next = (index + 1) % mObjects.GetSize();
-    }
 
-    BitWriter header{MakeSpan(bytes)};
-    if (count > 0 && writer.AlignToByte() == WireStatus::Ok &&
-        header.WriteBits(tick, FIELD_WIDTH_BITS) == WireStatus::Ok &&
-        header.WriteBits(count, COUNT_BITS) == WireStatus::Ok &&
-        TrySend(mRegistry,
-                sender,
-                Channel::Snapshot,
-                ReplicationKind::Snapshot,
-                {payload.GetData(), writer.GetByteCount()},
-                inoutTraffic) == true)
-    {
-        inoutPeer.SnapshotCursor = next;
+        uint32 count = 0;
+        for (; offset < objects.GetSize() && count < MAX_RECORDS_PER_SNAPSHOT; ++offset)
+        {
+            const usize index = WrapCursor(start + offset, objects.GetSize());
+            const Object& object = objects[index];
+            const ObjectView& view = views[index];
+            if (view.BaselineTick == 0 || view.BaselineTick == tick || view.shouldHide == true ||
+                object.Rule.Policy == ReplicationPolicy::GameplayCritical)
+            {
+                continue;
+            }
+            const ReplicationSchema* schemaOrNull = mRegistry.FindSchemaOrNull(object.Type);
+            if (schemaOrNull == nullptr)
+            {
+                continue;
+            }
+            const uint32 mask = view.hasAcknowledgement == true
+                                    ? ComputeDifferenceMask(*schemaOrNull, view.Baseline, object.State)
+                                    : ComputeFullMask(*schemaOrNull);
+            const StateRecord state{{{static_cast<uint16>(index), object.Generation}, view.View},
+                                    object.Type,
+                                    view.BaselineTick,
+                                    mask,
+                                    object.State};
+            BitWriter candidate = writer;
+            if (WriteState(candidate, *schemaOrNull, state) == false)
+            {
+                if (count > 0)
+                {
+                    break;
+                }
+                continue;
+            }
+            writer = candidate;
+            ++count;
+        }
+
+        BitWriter header{MakeSpan(bytes)};
+        if (count == 0 || writer.AlignToByte() != WireStatus::Ok ||
+            header.WriteBits(tick, FIELD_WIDTH_BITS) != WireStatus::Ok ||
+            header.WriteBits(count, COUNT_BITS) != WireStatus::Ok ||
+            TrySend(mRegistry,
+                    sender,
+                    Channel::Snapshot,
+                    ReplicationKind::Snapshot,
+                    {payload.GetData(), writer.GetByteCount()},
+                    inoutTraffic) == false)
+        {
+            return;
+        }
+        inoutPeer.SnapshotCursor = WrapCursor(start + offset, objects.GetSize());
     }
 }
 
@@ -405,12 +476,13 @@ ReplicationTraffic ReplicationServer::SendTick(usize peerIndex,
                                                uint32 tick,
                                                const ReplicationSender& sender) noexcept
 {
+    const BorrowedView<Peer> peers = getPeers();
     ReplicationTraffic traffic;
-    if (peerIndex >= mPeers.GetSize())
+    if (peerIndex >= peers.GetSize())
     {
         return traffic;
     }
-    Peer& peer = mPeers[peerIndex];
+    Peer& peer = peers[peerIndex];
     if (peer.isActive == false || tick <= peer.LastTick)
     {
         return traffic;
@@ -418,18 +490,20 @@ ReplicationTraffic ReplicationServer::SendTick(usize peerIndex,
 
     peer.LastTick = tick;
     peer.hasAcceptedRequest = false;
-    for (usize index = 0; index < mObjects.GetSize(); ++index)
+    const BorrowedView<Object> objects = getObjects();
+    const BorrowedView<ObjectView> views = getViews(peerIndex);
+    for (usize index = 0; index < objects.GetSize(); ++index)
     {
-        const Object& object = mObjects[index];
-        ObjectView& view = peer.Views[index];
+        const Object& object = objects[index];
+        ObjectView& view = views[index];
         if (view.View != 0 && (view.Generation != object.Generation || object.Type == 0 ||
                                IsReplicationRelevant(object.Rule, object.Relevance, peer.Relevance) == false))
         {
             view.shouldHide = true;
         }
     }
-    sendControl(peer, tick, budget, sender, traffic);
-    sendSnapshot(peer, tick, budget, sender, traffic);
+    sendControl(peer, views, tick, budget, sender, traffic);
+    sendSnapshot(peer, views, tick, budget, sender, traffic);
     return traffic;
 }
 } // namespace ludus::network

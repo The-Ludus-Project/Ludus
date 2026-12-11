@@ -23,21 +23,28 @@ constexpr usize HEADER_SESSION_OFFSET = 8;
 constexpr usize HEADER_SEQUENCE_OFFSET = 16;
 constexpr usize HEADER_PAYLOAD_BYTES_OFFSET = 20;
 constexpr usize HEADER_RESERVED_OFFSET = 22;
+constexpr usize BYTE_BITS = 8;
+constexpr uint8 VALUE_BITS = sizeof(uint32) * BYTE_BITS;
+
+usize CountTouchedBytes(usize bitOffset, uint8 count) noexcept
+{
+    return (bitOffset + count + BYTE_BITS - 1) / BYTE_BITS;
+}
 bool HasBits(std::span<const uint8> bytes, usize cursor, uint8 count) noexcept
 {
-    const usize byte = cursor / 8;
+    const usize byte = cursor / BYTE_BITS;
     if (byte > bytes.size())
     {
         return false;
     }
-    const usize needed = (cursor % 8 + count + 7) / 8;
+    const usize needed = CountTouchedBytes(cursor % BYTE_BITS, count);
     return needed <= bytes.size() - byte;
 }
 } // namespace
 
 WireStatus BitWriter::WriteBits(uint32 value, uint8 count) noexcept
 {
-    if (count > 32 || (count < 32 && (value >> count) != 0))
+    if (count > VALUE_BITS || (count < VALUE_BITS && (value >> count) != 0))
     {
         return WireStatus::InvalidArgument;
     }
@@ -49,12 +56,27 @@ WireStatus BitWriter::WriteBits(uint32 value, uint8 count) noexcept
     {
         return WireStatus::BufferTooSmall;
     }
-    for (usize i = 0; i < count; ++i)
+    // The preflight bounds the packed field to at most five bytes. The mask
+    // preserves any preceding and following bits in partial bytes.
+    const usize bitOffset = mBitCount % BYTE_BITS;
+    usize byteIndex = mBitCount / BYTE_BITS;
+    if (bitOffset == 0 && count % BYTE_BITS == 0)
     {
-        const usize bit = mBitCount + i;
-        const auto mask = static_cast<uint8>(1U << (bit % 8));
-        mBytes[bit / 8] =
-            static_cast<uint8>((mBytes[bit / 8] & static_cast<uint8>(~mask)) | (((value >> i) & 1U) != 0 ? mask : 0));
+        const usize bytes = count / BYTE_BITS;
+        for (usize offset = 0; offset < bytes; ++offset)
+        {
+            mBytes[byteIndex + offset] = static_cast<uint8>(value >> (offset * BYTE_BITS));
+        }
+        mBitCount += count;
+        return WireStatus::Ok;
+    }
+    uint64 mask = ((uint64{1} << count) - 1) << bitOffset;
+    uint64 packed = static_cast<uint64>(value) << bitOffset;
+    for (; mask != 0; mask >>= BYTE_BITS, packed >>= BYTE_BITS, ++byteIndex)
+    {
+        const uint8 byteMask = static_cast<uint8>(mask);
+        const uint8 byteValue = static_cast<uint8>(packed);
+        mBytes[byteIndex] = static_cast<uint8>((mBytes[byteIndex] & static_cast<uint8>(~byteMask)) | byteValue);
     }
     mBitCount += count;
     return WireStatus::Ok;
@@ -88,7 +110,7 @@ WireStatus BitWriter::WriteBytes(std::span<const uint8> bytes) noexcept
 }
 WireStatus BitReader::ReadBits(uint8 count, uint32& value) noexcept
 {
-    if (count > 32)
+    if (count > VALUE_BITS)
     {
         return WireStatus::InvalidArgument;
     }
@@ -100,14 +122,22 @@ WireStatus BitReader::ReadBits(uint8 count, uint32& value) noexcept
     {
         return WireStatus::BufferTooSmall;
     }
-    uint32 result = 0;
-    for (usize i = 0; i < count; ++i)
+    if (count == 0)
     {
-        const usize bit = mBitCount + i;
-        result |= static_cast<uint32>((mBytes[bit / 8] >> (bit % 8)) & 1U) << i;
+        value = 0;
+        return WireStatus::Ok;
     }
+    const usize byteIndex = mBitCount / BYTE_BITS;
+    const usize bitOffset = mBitCount % BYTE_BITS;
+    const usize bytes = CountTouchedBytes(bitOffset, count);
+    uint64 packed = 0;
+    for (usize offset = 0; offset < bytes; ++offset)
+    {
+        packed |= static_cast<uint64>(mBytes[byteIndex + offset]) << (offset * BYTE_BITS);
+    }
+    const uint64 mask = (uint64{1} << count) - 1;
+    value = static_cast<uint32>((packed >> bitOffset) & mask);
     mBitCount += count;
-    value = result;
     return WireStatus::Ok;
 }
 WireStatus BitReader::AlignToByte() noexcept

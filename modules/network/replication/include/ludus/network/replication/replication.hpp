@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/network/core/wire.h>
 
@@ -11,10 +12,14 @@ using foundation::BorrowedView;
 using foundation::int32;
 using foundation::StaticArray;
 
-/// Fixed storage bound for simultaneous objects and retained generation slots.
+/// Inline storage capacity for simultaneous objects and retained generation slots.
 inline constexpr usize MAX_REPLICATION_OBJECTS = 64;
-/// Fixed storage bound for distinct server connections.
+/// Inline storage capacity for distinct server connections.
 inline constexpr usize MAX_REPLICATION_PEERS = 16;
+/// Maximum object capacity callers can reserve at startup.
+inline constexpr usize MAX_CONFIGURED_REPLICATION_OBJECTS = 1000;
+/// Maximum server peer capacity callers can reserve at startup.
+inline constexpr usize MAX_CONFIGURED_REPLICATION_PEERS = 128;
 /// Explicit schema registry limit.
 inline constexpr usize MAX_REPLICATION_SCHEMAS = 16;
 /// Maximum unsigned quantized values in one schema.
@@ -123,10 +128,12 @@ inline constexpr usize DEFAULT_REPLICATION_MESSAGES_PER_TICK = 8;
 /// the negotiated payload bound excludes the envelope.
 struct ReplicationBudget final
 {
-    usize Messages =
-        DEFAULT_REPLICATION_MESSAGES_PER_TICK;  ///< Maximum messages to queue, including a possible cosmetic batch.
-    usize Bytes = Messages * MAX_MESSAGE_BYTES; ///< Maximum encoded bytes to queue.
+    usize Messages = DEFAULT_REPLICATION_MESSAGES_PER_TICK; ///< Maximum messages to queue, including cosmetic batches.
+    usize Bytes = Messages * MAX_MESSAGE_BYTES;             ///< Maximum encoded bytes to queue.
     usize PayloadBytes = MAX_MESSAGE_BYTES - MESSAGE_HEADER_BYTES; ///< Negotiated payload capacity.
+    /// Maximum independent cosmetic batches per tick. Leave at one when a Session
+    /// replaces unsent Snapshot messages on its singleton lane. Zero disables cosmetic output.
+    usize SnapshotBatches = 1;
 };
 
 /// Number of messages and enveloped bytes accepted by a sender during one call.
@@ -143,6 +150,10 @@ class ReplicationServer final
 public:
     /// Construct with a copy of the initialized registry. Empty registries cannot spawn objects.
     explicit ReplicationServer(const ReplicationRegistry& registry) noexcept;
+    /// Reserve at least the inline capacities before the first successful Spawn or StartPeer.
+    /// A successful expanded reservation is fixed for this instance. Failure preserves existing
+    /// capacity and state. Reserve on the owning thread. Per-tick replication allocates nothing.
+    [[nodiscard]] bool ReserveStorage(usize peers, usize objects) noexcept;
     /// Allocate the first reusable slot and copy its initial state. Failure preserves outId.
     bool Spawn(uint16 type,
                const ReplicationRule& rule,
@@ -193,7 +204,6 @@ private:
 
     struct Peer final
     {
-        StaticArray<ObjectView, MAX_REPLICATION_OBJECTS> Views{};
         ReplicationRelevance Relevance;
         uint32 LastTick = 0;
         usize ControlCursor = 0;
@@ -203,13 +213,19 @@ private:
     };
     /// @endcond
 
+    [[nodiscard]] BorrowedView<Object> getObjects() noexcept;
+    [[nodiscard]] BorrowedView<const Object> getObjects() const noexcept;
+    [[nodiscard]] BorrowedView<Peer> getPeers() noexcept;
+    [[nodiscard]] BorrowedView<ObjectView> getViews(usize peerIndex) noexcept;
     [[nodiscard]] Object* findObjectOrNull(ReplicationId id) noexcept;
     void sendControl(Peer& inoutPeer,
+                     BorrowedView<ObjectView> views,
                      uint32 tick,
                      const ReplicationBudget& budget,
                      const ReplicationSender& sender,
                      ReplicationTraffic& inoutTraffic) noexcept;
     void sendSnapshot(Peer& inoutPeer,
+                      BorrowedView<const ObjectView> views,
                       uint32 tick,
                       const ReplicationBudget& budget,
                       const ReplicationSender& sender,
@@ -218,6 +234,12 @@ private:
     ReplicationRegistry mRegistry;
     StaticArray<Object, MAX_REPLICATION_OBJECTS> mObjects{};
     StaticArray<Peer, MAX_REPLICATION_PEERS> mPeers{};
+    static constexpr usize INLINE_VIEW_COUNT = MAX_REPLICATION_PEERS * MAX_REPLICATION_OBJECTS;
+    StaticArray<ObjectView, INLINE_VIEW_COUNT> mViews{};
+    foundation::Array<Object> mExpandedObjects;
+    foundation::Array<Peer> mExpandedPeers;
+    foundation::Array<ObjectView> mExpandedViews;
+    bool mHasStarted = false;
 };
 
 /// The last fully accepted state of a visible object.
@@ -237,6 +259,10 @@ class ReplicationClient final
 public:
     /// Copy the initialized registry shared with the server.
     explicit ReplicationClient(const ReplicationRegistry& registry) noexcept;
+    /// Reserve at least the inline object capacity before receiving an update or sending feedback.
+    /// An expanded reservation is fixed for this instance and survives Reset. On the owning thread,
+    /// allocation failure preserves existing capacity and state. Receiving and sending allocate nothing.
+    [[nodiscard]] bool ReserveStorage(usize objects) noexcept;
     /// Clear states, view tombstones and request scheduling for a new authenticated Session.
     void Reset() noexcept;
     /// Validate the complete server payload before Session sequence commit.
@@ -263,8 +289,13 @@ private:
     };
     /// @endcond
 
+    [[nodiscard]] BorrowedView<ObjectView> getObjects() noexcept;
+    [[nodiscard]] BorrowedView<const ObjectView> getObjects() const noexcept;
+
     ReplicationRegistry mRegistry;
     StaticArray<ObjectView, MAX_REPLICATION_OBJECTS> mObjects{};
+    foundation::Array<ObjectView> mExpandedObjects;
+    bool mHasReceivedUpdate = false;
     uint32 mLastFeedbackTick = 0;
     usize mAcknowledgementCursor = 0;
     usize mRequestCursor = 0;

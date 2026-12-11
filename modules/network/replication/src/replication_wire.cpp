@@ -1,5 +1,7 @@
 #include "internal/replication_wire.hpp"
 
+#include <ludus/foundation/containers/static_bit_set.hpp>
+
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/hash/hash.hpp>
 
@@ -113,8 +115,9 @@ namespace replication
 {
 namespace
 {
-static_assert(MAX_REPLICATION_OBJECTS <= sizeof(uint64) * BYTE_BITS);
+static_assert(MAX_CONFIGURED_REPLICATION_OBJECTS <= (usize{1} << SLOT_BITS));
 static_assert(MAX_REPLICATION_FIELDS <= MASK_BITS);
+static_assert(MAX_RECORDS_PER_SNAPSHOT < (usize{1} << COUNT_BITS));
 
 bool IsPayloadValid(BorrowedView<const uint8> payload) noexcept
 {
@@ -126,10 +129,10 @@ bool IsAtEnd(BitReader& inoutReader, BorrowedView<const uint8> payload) noexcept
     return inoutReader.AlignToByte() == WireStatus::Ok && inoutReader.GetBitCount() == payload.GetSize() * BYTE_BITS;
 }
 
-bool ReadKey(BitReader& inoutReader, ObjectViewKey& outKey) noexcept
+bool ReadKey(BitReader& inoutReader, usize objectCapacity, ObjectViewKey& outKey) noexcept
 {
     uint32 slot = 0;
-    if (inoutReader.ReadBits(SLOT_BITS, slot) != WireStatus::Ok || slot >= MAX_REPLICATION_OBJECTS ||
+    if (inoutReader.ReadBits(SLOT_BITS, slot) != WireStatus::Ok || slot >= objectCapacity ||
         inoutReader.ReadBits(FIELD_WIDTH_BITS, outKey.Id.Generation) != WireStatus::Ok || outKey.Id.Generation == 0 ||
         inoutReader.ReadBits(FIELD_WIDTH_BITS, outKey.View) != WireStatus::Ok || outKey.View == 0)
     {
@@ -151,9 +154,13 @@ bool ReadType(BitReader& inoutReader, const ReplicationRegistry& registry, uint1
     return true;
 }
 
-bool ReadState(BitReader& inoutReader, const ReplicationRegistry& registry, StateRecord& outRecord) noexcept
+bool ReadState(BitReader& inoutReader,
+               const ReplicationRegistry& registry,
+               usize objectCapacity,
+               StateRecord& outRecord) noexcept
 {
-    if (ReadKey(inoutReader, outRecord.Key) == false || ReadType(inoutReader, registry, outRecord.Type) == false ||
+    if (ReadKey(inoutReader, objectCapacity, outRecord.Key) == false ||
+        ReadType(inoutReader, registry, outRecord.Type) == false ||
         inoutReader.ReadBits(FIELD_WIDTH_BITS, outRecord.BaselineTick) != WireStatus::Ok ||
         outRecord.BaselineTick < outRecord.Key.View ||
         inoutReader.ReadBits(MASK_BITS, outRecord.Mask) != WireStatus::Ok)
@@ -179,40 +186,41 @@ bool ReadState(BitReader& inoutReader, const ReplicationRegistry& registry, Stat
 bool DecodeLifecycle(const ReplicationRegistry& registry,
                      ReplicationKind kind,
                      BitReader& inoutReader,
+                     usize objectCapacity,
                      Update& outUpdate) noexcept
 {
     StateRecord& record = outUpdate.Records[0];
-    return ReadKey(inoutReader, record.Key) == true &&
+    return ReadKey(inoutReader, objectCapacity, record.Key) == true &&
            (kind == ReplicationKind::Hide || ReadType(inoutReader, registry, record.Type) == true);
 }
 
 bool DecodeStateBatch(const ReplicationRegistry& registry,
                       ReplicationKind kind,
                       BitReader& inoutReader,
+                      usize objectCapacity,
                       Update& outUpdate) noexcept
 {
     uint32 count = 1;
     if (inoutReader.ReadBits(FIELD_WIDTH_BITS, outUpdate.Tick) != WireStatus::Ok ||
         (kind == ReplicationKind::Snapshot && inoutReader.ReadBits(COUNT_BITS, count) != WireStatus::Ok) ||
-        count == 0 || count > MAX_REPLICATION_OBJECTS)
+        count == 0 || count > MAX_RECORDS_PER_SNAPSHOT)
     {
         return false;
     }
-    uint64 slots = 0;
+    foundation::StaticBitSet<MAX_CONFIGURED_REPLICATION_OBJECTS> slots{};
     outUpdate.Count = count;
     for (usize index = 0; index < count; ++index)
     {
         StateRecord& record = outUpdate.Records[index];
-        if (ReadState(inoutReader, registry, record) == false)
+        if (ReadState(inoutReader, registry, objectCapacity, record) == false)
         {
             return false;
         }
-        const uint64 slot = uint64{1} << record.Key.Id.Slot;
-        if ((slots & slot) != 0)
+        if (slots.IsSet(record.Key.Id.Slot) == true)
         {
             return false;
         }
-        slots |= slot;
+        slots.Set(record.Key.Id.Slot);
         if (kind == ReplicationKind::Keyframe)
         {
             const ReplicationSchema* schemaOrNull = registry.FindSchemaOrNull(record.Type);
@@ -291,11 +299,12 @@ bool DecodeUpdate(const ReplicationRegistry& registry,
                   Channel lane,
                   uint16 kind,
                   BorrowedView<const uint8> payload,
-                  Update& outUpdate) noexcept
+                  Update& outUpdate,
+                  usize objectCapacity) noexcept
 {
     const uint16 first = registry.GetKind(ReplicationKind::Spawn);
     if (first == 0 || kind < first || kind > registry.GetKind(ReplicationKind::Snapshot) ||
-        IsPayloadValid(payload) == false)
+        IsPayloadValid(payload) == false || objectCapacity > MAX_CONFIGURED_REPLICATION_OBJECTS)
     {
         return false;
     }
@@ -308,8 +317,8 @@ bool DecodeUpdate(const ReplicationRegistry& registry,
     outUpdate.Kind = role;
     outUpdate.Count = 1;
     const bool isValid = role == ReplicationKind::Spawn || role == ReplicationKind::Hide
-                             ? DecodeLifecycle(registry, role, reader, outUpdate)
-                             : DecodeStateBatch(registry, role, reader, outUpdate);
+                             ? DecodeLifecycle(registry, role, reader, objectCapacity, outUpdate)
+                             : DecodeStateBatch(registry, role, reader, objectCapacity, outUpdate);
     return isValid == true && IsAtEnd(reader, payload) == true;
 }
 
@@ -317,16 +326,18 @@ bool DecodeFeedback(const ReplicationRegistry& registry,
                     Channel lane,
                     uint16 kind,
                     BorrowedView<const uint8> payload,
-                    Feedback& outFeedback) noexcept
+                    Feedback& outFeedback,
+                    usize objectCapacity) noexcept
 {
     if (lane != Channel::Control || kind == 0 || IsPayloadValid(payload) == false ||
+        objectCapacity > MAX_CONFIGURED_REPLICATION_OBJECTS ||
         (kind != registry.GetKind(ReplicationKind::Acknowledge) && kind != registry.GetKind(ReplicationKind::Request)))
     {
         return false;
     }
     outFeedback.isRequest = kind == registry.GetKind(ReplicationKind::Request);
     BitReader reader{MakeSpan(payload)};
-    return ReadKey(reader, outFeedback.Key) == true &&
+    return ReadKey(reader, objectCapacity, outFeedback.Key) == true &&
            reader.ReadBits(FIELD_WIDTH_BITS, outFeedback.BaselineTick) == WireStatus::Ok &&
            ((outFeedback.isRequest == true && outFeedback.BaselineTick == 0) ||
             outFeedback.BaselineTick >= outFeedback.Key.View) &&

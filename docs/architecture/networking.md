@@ -28,9 +28,9 @@ memory serialization. A debugger should be able to step through one peer's whole
 receive-to-simulation-to-send path.
 
 Initial workload to validate: 16 peers, 60 Hz simulation/input, 20 Hz snapshots,
-1,000 relevant network objects. These are proposed benchmark inputs, not proven
-capacity or fixed protocol constraints. Games can select different frequencies.
-A 128-peer load test gates any later scalability claim. MMO sharding and migrating
+1,000 relevant network objects. Games can select different frequencies.
+The [N5 workload gates](#run-the-workload-gates) also run with 128 peers and
+report their measured scope. MMO sharding and migrating
 server authority are separate systems, not hidden requirements of the first API.
 
 ## Modules and dependency direction
@@ -146,8 +146,10 @@ Snapshot replacement is safe only for a complete independently decodable update
 for this peer, or a delta built from an acknowledged baseline that survives the
 replacement. Do not enqueue separate per-entity deltas on the singleton Snapshot
 lane and expect them all to survive. Coalescing happens before packetization. A
-snapshot larger than the negotiated bound needs application batches with a tick,
-baseline, batch index/count and bounded assembly; that machinery is not N1.
+coherent snapshot larger than the negotiated bound needs an application assembly
+contract with a tick, baseline and batch index/count. Replication can also send
+independently applicable cosmetic batches. Those batches update disjoint objects
+from their retained baselines and do not assemble into one atomic world state.
 
 ## N1 wire contract (implemented)
 
@@ -237,9 +239,12 @@ receiver still requires the named baseline. After acknowledgement, the mask
 contains fields that differ from that baseline. Every delta reconstructs from
 the same frozen baseline and can survive an intervening lost or replaced
 snapshot, including changes that return a field to its baseline value. Control
-updates carry current required state, and each peer queues at most one
-independently reconstructable cosmetic batch to Snapshot per tick. A packet
-with a malformed record is discarded before it can change any replica.
+updates carry current required state. By default each peer queues one independently
+reconstructable cosmetic batch to Snapshot per tick. A sender that handles all
+accepted batches can set `ReplicationBudget::SnapshotBatches` above one, within
+its existing per-tick message and byte budgets. Use a single batch with Session's
+replaceable Snapshot queue. A packet with a malformed record is discarded before
+it can change any replica.
 
 A missing or newer unknown baseline prevents dependent state from publishing.
 The client queues up to one acknowledgement and one keyframe request per
@@ -257,10 +262,18 @@ record. One record with eight 32-bit fields needs 54 payload bytes in a cosmetic
 batch. Reliable lifecycle and required state get queue space first. Failed reliable admission leaves the operation pending and later
 ticks may gather newer state before it is queued. Per-peer cursors rotate
 through budget-limited Control and Snapshot work. Allocate enough budget for
-the offered load to leave space for cosmetic batches. The fixed implementation
-supports at most 16 peers, 64 live objects, 16 schemas and 64 authored groups.
-Workload qualification and browser transport interoperability have separate
-acceptance gates.
+the offered load to leave space for cosmetic batches.
+
+The default instances reserve inline space for 16 peers and 64 live object
+slots without allocating. Before use, call `ReplicationServer::ReserveStorage`
+and `ReplicationClient::ReserveStorage` to select up to 128 peers and 1,000
+slots. Reserve compatible object capacities at both ends of the match. The
+server allocates per-peer baseline rows during reservation and the client keeps
+its capacity across Session resets. Reservation failure preserves existing
+storage. Per-tick replication and wire decoding allocate nothing. There are
+still 16 schemas and 64 authored groups. The wire already stores slots in
+16 bits. Each receiver rejects a slot outside its configured range as invalid
+for that receiver before it applies any part of the message.
 
 Drive the headless fixture from a configured build tree:
 
@@ -594,16 +607,14 @@ path. They provide no observation about how two people communicate the choice.
 
 ### Run the workload gates
 
-Run each separately after the functional check. The named profiles request
-1,000 relevant objects, 60 Hz simulation/input and 20 Hz snapshots. Exit status
-2 means the requested profile exceeded an engine capacity before measurement.
-The current-limit control uses the same rates over the supported fixed storage.
-It drives the production replication codecs over in-process callbacks with a
-1,024-byte message ceiling for a one-second warmup and 600 measured ticks. It reports p50/p95/p99 in nanoseconds,
-application bytes, replica age and input codec round trips. Its p99 must fit
-within one 60 Hz tick, and every replica must be at most two snapshots old.
-These measurements cover server replication and local decoding under zero
-network impairment.
+Run each separately after the functional check. `initial-16` and `scale-128`
+request 1,000 objects and use the expanded replication capacity. Every object
+is relevant to every peer and changes at 20 Hz. The driver round-trips one input
+through the production bit codec for each peer at the 60 Hz simulation rate.
+It first publishes the initial baselines and allows time for acknowledgements,
+then measures 600 ticks. The `current-limit` control exercises the original
+inline capacity with the same rates. Exit status 2 indicates a capacity
+rejection before measurement.
 
 ```sh
 out/network-native/ludus_network_load initial-16
@@ -611,18 +622,36 @@ out/network-native/ludus_network_load scale-128
 out/network-native/ludus_network_load current-limit
 ```
 
-| Profile | Requested peers / objects | Recorded gate |
-| --- | ---: | --- |
-| `initial-16` | 16 / 1,000 | Capacity rejection at 64 object slots |
-| `scale-128` | 128 / 1,000 | Capacity rejection at 16 peer and 64 object slots |
-| `current-limit` | 16 / 64 | 600 ticks and 9,600 input codec round trips on Linux x86-64 (Core i5-8265U). Replica age peaked at 3 ticks. |
+The headless sender decodes accepted batches immediately. This lets the large
+profiles deliver multiple batches per peer while preserving a 1,024-byte
+message bound. The driver validates the authoritative value at every observed
+sample tick and requires every replica to be at most two snapshots old. The
+server-side p99 budget is one 60 Hz tick (16.667 ms). It measures elapsed driver
+time less the client update decoding and application performed inline by the
+test callbacks. Input codec work and client feedback scheduling remain in
+the timed interval. The report also includes the full elapsed driver time,
+all client update work, the slowest client's update work per tick, outbound
+application bytes, and input round trips. The workload uses in-process peers
+with no network impairment.
 
-Workload qualification at 1,000 relevant objects requires expanding the
-replication storage and measuring the proposed profiles again. The 16/64
-result covers bounded headless replication at today's limits. In the recorded
-run, p50/p95/p99 tick costs were 0.005/2.087/7.813 ms, and decode costs were
-0/0.970/5.895 ms. The run sent 3,257,952 application bytes, or about 339 bytes
-per client per measured tick.
+On Linux x86-64 with Clang 23.1.4 on a Core i5-8265U, the recorded run passed
+all three profiles. Times below are p99 milliseconds. Replica age is measured
+at the 20 Hz snapshot ticks.
+
+| Profile | Peers / objects | Server tick | Full driver | Aggregate decode | Max replica age | Input round trips | Application bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `initial-16` | 16 / 1,000 | 1.91 | 4.59 | 2.77 | 0 ticks | 9,600 | 59,364,928 |
+| `scale-128` | 128 / 1,000 | 13.83 | 32.98 | 19.20 | 0 ticks | 76,800 | 474,919,424 |
+| `current-limit` | 16 / 64 | 0.12 | 0.29 | 0.18 | 3 ticks | 9,600 | 3,260,800 |
+
+The full driver serializes all clients on the same CPU. The scale run
+qualifies the server-side headless gate. A colocated server and 128 clients on
+one core exceed the full 60 Hz tick, and transport load over a real network
+requires separate measurement.
+
+The role prompts can be exercised with scripted responses to verify the control
+assignment, acknowledgement and both replicas. To qualify the human role
+exchange in #1211, record both directions with actual participants.
 
 ## Delivery sequence
 
