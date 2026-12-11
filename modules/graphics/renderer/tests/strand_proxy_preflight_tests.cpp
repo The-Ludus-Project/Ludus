@@ -67,6 +67,14 @@ constexpr uint64 GEOMETRY_INPUT_BYTES_PER_SPAN = 2 * (sizeof(CompactSpan) + size
 
 using ControlPoints = StaticArray<math::Vector3, CONTROL_CAPACITY>;
 
+struct StrandInput final
+{
+    const ControlPoints& Controls;
+    usize SpanCount;
+    float32 Radius;
+    uint32 Index;
+};
+
 struct GroomCounts final
 {
     uint64 Strands = 0;
@@ -191,7 +199,14 @@ template <typename AcceptStrand>
         RequireToken(tokens, pbrt::TokenKind::CloseBracket);
         REQUIRE(math::IsFinite(radius) == true);
         REQUIRE(radius > 0);
-        if (acceptStrand(controls, controlCount - CUBIC_DEGREE, radius, static_cast<uint32>(strands)) == false)
+        const StrandInput strand
+        {
+            .Controls = controls,
+            .SpanCount = controlCount - CUBIC_DEGREE,
+            .Radius = radius,
+            .Index = static_cast<uint32>(strands),
+        };
+        if (acceptStrand(strand) == false)
         {
             return 0;
         }
@@ -204,20 +219,21 @@ template <typename AcceptStrand>
 [[nodiscard]] GroomCounts CountGroom(importers::ByteSource& inoutSource, bool shouldCountProxy = true)
 {
     GroomCounts counts;
-    counts.Strands =
-        ReadGroom(inoutSource, [&](const ControlPoints& controls, usize spanCount, float32 radius, uint32) {
-            counts.Spans += spanCount;
-            if (shouldCountProxy == false)
-            {
-                return true;
-            }
-            for (usize span = 0; span < spanCount; ++span)
-            {
-                REQUIRE(CountSegments(ConvertSpan(controls, span), radius * CHORD_ERROR_IN_RADII, 0, counts.Segments) ==
-                        true);
-            }
+    counts.Strands = ReadGroom(inoutSource, [&](const StrandInput& strand) {
+        counts.Spans += strand.SpanCount;
+        if (shouldCountProxy == false)
+        {
             return true;
-        });
+        }
+        for (usize span = 0; span < strand.SpanCount; ++span)
+        {
+            REQUIRE(CountSegments(ConvertSpan(strand.Controls, span),
+                                  strand.Radius * CHORD_ERROR_IN_RADII,
+                                  0,
+                                  counts.Segments) == true);
+        }
+        return true;
+    });
     return counts;
 }
 
@@ -266,26 +282,32 @@ TryCookCompactGroom(importers::ByteSource& inoutSource, usize spanCount, uint64 
     {
         return false;
     }
-    const usize strands =
-        ReadGroom(inoutSource, [&](const ControlPoints& controls, usize count, float32 radius, uint32 id) {
-            if (count > spanCount - candidate.Spans.GetSize())
+    const usize strands = ReadGroom(inoutSource, [&](const StrandInput& strand) {
+        if (strand.SpanCount > spanCount - candidate.Spans.GetSize())
+        {
+            return false;
+        }
+        for (usize index = 0; index < strand.SpanCount; ++index)
+        {
+            const uint32 firstCap = index == 0 ? FIRST_CAP : 0;
+            const uint32 lastCap = index + 1 == strand.SpanCount ? LAST_CAP : 0;
+            const CompactSpan span
+            {
+                .Curve = ConvertSpan(strand.Controls, index),
+                .StartRadius = strand.Radius,
+                .EndRadius = strand.Radius,
+                .Strand = strand.Index,
+                .Caps = firstCap | lastCap,
+            };
+            math::Aabb3 bounds;
+            if (TryBoundCompactSpan(span, bounds) == false || candidate.Spans.TryAdd(span) == false ||
+                candidate.Bounds.TryAdd(bounds) == false)
             {
                 return false;
             }
-            for (usize index = 0; index < count; ++index)
-            {
-                const uint32 firstCap = index == 0 ? FIRST_CAP : 0;
-                const uint32 lastCap = index + 1 == count ? LAST_CAP : 0;
-                const CompactSpan span{ConvertSpan(controls, index), radius, radius, id, firstCap | lastCap};
-                math::Aabb3 bounds;
-                if (TryBoundCompactSpan(span, bounds) == false || candidate.Spans.TryAdd(span) == false ||
-                    candidate.Bounds.TryAdd(bounds) == false)
-                {
-                    return false;
-                }
-            }
-            return true;
-        });
+        }
+        return true;
+    });
     if (strands == 0 || candidate.Spans.GetSize() != spanCount)
     {
         return false;
