@@ -1478,13 +1478,15 @@ region. See [Heidrich et al., Canned Lightsources](https://vccimaging.org/Public
 and [Condor and Jarabo, A Learned Radiance-Field Representation for Complex Luminaires](https://arcanous98.github.io/projectPages/complexLum.html).
 
 The sparse fit stores a coarse ancestor table plus indexed residuals. The
-wavelet fit keeps the strongest indexed separable Haar coefficients. The dense
+wavelet fit centres each tile's slope coordinates on the analytic panel's
+affine beam. It keeps the strongest indexed separable Haar coefficients and
+encodes the authored dark cutoff with the coordinate transform. The dense
 table, sparse fit and wavelet fit each use 27,648 bytes of little-endian
-payload. The reports give decoded resident bytes separately. Fit, decode and
-CPU lookup are timed separately. Independent held-out positions and directions
-evaluate interpolation, flux and dark leakage. Fixed-area quadrature compares
-scene-linear receiver profiles, with and without the blocker. This tests the
-emission reconstructions independently of their sampling proposals.
+payload, including the wavelet warp. The reports give decoded resident bytes
+separately. Fit, decode and CPU lookup are timed separately. Independent
+held-out positions and directions evaluate interpolation, flux and dark
+leakage. Fixed-area quadrature compares scene-linear receiver profiles, with
+and without the blocker, independently of the sampling proposals.
 
 In the 17-probe-per-distance run, the analytic table had 82.16% joint
 held-out RGB NRMSE and 64.51% relative RGB flux error over the admitted slopes.
@@ -1508,7 +1510,12 @@ cost for a 65,536-query NumPy batch was 2.79, 3.60 and 3.34 µs per query for
 table, sparse and wavelet. The absolute RGB RMSE on dark emission samples
 was 15.06, 9.97 and 10.52, respectively.
 
-The wavelet proposal experiment holds reconstructed radiance fixed, checks
+The earlier unwarped wavelet missed both limits in the table above. The warped
+fit measured 24.08% joint held-out RGB NRMSE and 1.49% relative RGB flux error
+at the same byte budget. The sparse result still needs fit work before native
+qualification.
+
+The CPU proposal experiment holds reconstructed radiance fixed, checks
 normalization and sample/PDF replay, then compares uniform and decoded
 importance sampling at a paired 0.25 s CPU budget. The measured budget
 includes amortized decode, proposal build, sampling and integrand evaluation.
@@ -1522,6 +1529,50 @@ The three nonzero receiver pairs that matched wall time within 5% had
 11–241 times lower estimated variance with the decoded proposal. Two
 fully blocked pairs had zero variance, and one lit pair exceeded the
 wall-time tolerance. The report preserves the unmatched pair.
+
+#### Capture the structured wavelet on Metal
+
+Generate and cook a benchmark graph from the same frozen room. The exporter
+decodes the saved wavelet once and embeds a binary16 lattice. Report the
+compressed payload, decoded shader lattice and cooked package sizes separately.
+The GPU guide is the reconstructed joint emission's area marginal with
+defensive uniform probability in every cell. Sampling and weight evaluation
+read the same stored CDF. The benchmark keeps the panel, unit Lambertian
+receiver, camera and shadow query fixed. [Wavelet light-field study](https://www.chaos.com/papers/wavelet-representation-and-sampling-of-complex-luminaires)
+
+```sh
+python tools/luminaire-benchmark/emission_comparison.py \
+  --room out/luminaire-room --output out/structured-cpu
+python tools/luminaire-benchmark/export_wavelet.py --room out/luminaire-room \
+  --wavelet out/structured-cpu/wavelet.bin --output out/structured-graph
+./scripts/ludus render-graph build out/structured-graph/main.lushader.json \
+  out/structured-build --helper "$SDK/lib/cmake/Ludus/shaders" \
+  --compiler "$SLANGC" --spirv-cross "$SPIRV_CROSS" \
+  --runtime-package out/structured-build/room.lurgrt
+```
+
+Capture the same near and far Worlds at 128 × 128 and 512 samples on both the
+Editor and standalone installed SDK, using the camera and capture procedure
+above. Use the resource sidecar to match `waveletUniformOutput`,
+`waveletGuidedOutput` and `structuredReferenceOutput` to the actual package.
+Save each host's near and far captures as `uniform.lurgcap`, `guided.lurgcap`
+and `reference.lurgcap` in separate `near` and `far` directories.
+
+```sh
+python tools/luminaire-benchmark/wavelet_native_report.py \
+  --room out/luminaire-room --wavelet out/structured-cpu/wavelet.bin \
+  --package out/structured-build/room.lurgrt \
+  --editor out/structured-editor --sdk out/structured-sdk --output out/structured-report
+```
+
+The report validates identities and the full-image replay, then checks each
+route against independently sampled CPU pixel footprints and rectangle
+visibility. Its uncertainty covers the CPU oracle and the completed native
+sample count. The uniform structured reference and uniform wavelet isolate
+reconstruction error. The two wavelet outputs hold reconstructed radiance
+fixed and change the area proposal. CPU equal-time variance for the
+receiver-conditioned proposal and GPU replay for the area marginal describe
+different proposals.
 
 The polygonal control fits an angular Gaussian to each of the panel’s 18
 triangles and normalizes the substitute to the same independently integrated
