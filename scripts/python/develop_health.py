@@ -265,6 +265,7 @@ def native_job_id(workflow: str, job_name: str) -> str | None:
 def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None = None) -> str:
     """Return the dispatch that proves one failed batch job with the fewest runners.
 
+    Browser compile-and-package can run as the only job in its workflow.
     CI uses evidence_job for native jobs. Windows uses editor_only or runtime_asan_only
     for their matching lanes. Other jobs use the whole workflow.
     """
@@ -279,6 +280,8 @@ def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None =
         job_id = native_job_id(text, job) if job else None
         if job_id is not None:
             options += f" -f evidence_job={job_id}"
+    elif suite == "browser" and job == "compile-and-package":
+        options = " -f compile_and_package_only=true"
     elif suite == "windows" and job in WINDOWS_EDITOR_JOBS:
         options = " -f editor_only=true"
     elif suite == "windows" and job == WINDOWS_RUNTIME_ASAN_JOB:

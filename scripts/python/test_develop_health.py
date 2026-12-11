@@ -343,6 +343,10 @@ class WorkflowContractTests(unittest.TestCase):
         # The gate and unknown names prove nothing alone, so they keep the full run.
         for job in ("Ubuntu Clang", "Classify changes", "Renamed job"):
             self.assertEqual(command("native", job), full)
+        self.assertEqual(command("browser", "compile-and-package"),
+                         "gh workflow run webgpu-probe.yml --ref codex/fix -f compile_and_package_only=true")
+        self.assertEqual(command("browser", "Packaged browser tests (software GPU)"),
+                         "gh workflow run webgpu-probe.yml --ref codex/fix")
         self.assertEqual(command("windows", "MSVC host and D3D12 / Editor ASan"),
                          "gh workflow run windows-direct3d12.yml --ref codex/fix -f editor_only=true")
         self.assertEqual(command("windows", "MSVC host and D3D12 / MSVC ASan"),
