@@ -7035,8 +7035,8 @@ per pixel and six seeds, on both implementations:
 - **Admission.** The resampled estimators and a medium report `Unsupported` for
   positive-distance skin and admit zero distance. A rejected update (an
   unsupported estimator, or a dense skin grid beyond the 64 MiB CPU budget,
-  `CapacityExceeded`) keeps the completed capture's revision and pixels. Native
-  queries were unavailable on the test device, so their rejection is unchecked.
+  `CapacityExceeded`) keeps the completed capture's revision and pixels. The
+  baseline fixture did not exercise native-query rejection.
 
 **Baseline character bust.** The editor's `[reference-compute][skin-bust]` case imports
 the [engine's bust](scene-source-format.md#character-bust) with its key and fill
@@ -7215,8 +7215,11 @@ checks at depths 1 and 4 with `UniformArea` and `SeparateDirectional`. The
 Slang-original and LUSL kernels committed identical pixels. The admission
 fixture passed its unsupported light estimator, medium and optical wavelength
 checks. Both tracers preserved the active capture after a rejected update.
-The adapter reported inline ray queries unavailable for the native-query
-admission check.
+A separate admission case on the same Apple M5 uses the packaged ray-query
+shader and requests inline ray queries. With the same slab and `UniformArea`
+capture, native queries admit zero-distance skin and report `Unsupported` for
+positive-distance skin. The case checks the adapter capability before setup
+and requires setup to succeed before testing either material.
 
 #### Current character bust and ear
 

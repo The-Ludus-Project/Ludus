@@ -24,6 +24,9 @@
 #include "renderer_reference_repeat_closest.h"
 #include "renderer_reference_repeat_visibility.h"
 #include "renderer_shadow.h"
+#if defined(LUDUS_TEST_RAY)
+#    include "ray_query.h"
+#endif
 #include <catch2/generators/catch_generators.hpp>
 
 #include <ludus/foundation/base/byte_order.hpp>
@@ -184,11 +187,20 @@ S Prepare(rhi::DeviceHandle device,
     rr::Renderer& renderer = outSession.Renderer;
     REQUIRE(renderer.Initialize(device, shaders::renderer_flat::Vertex(), shaders::renderer_flat::Fragment()) ==
             S::Ready);
-    const rr::ReferenceRenderingOptions options{traversal, CPU_BUDGET, 0, CPU_TILE_PIXELS, GPU_BUDGET};
+    rr::ReferenceRenderingOptions options{traversal, CPU_BUDGET, 0, CPU_TILE_PIXELS, GPU_BUDGET};
     S enabled = S::Ready;
     if (traversal != rr::ReferenceTraversal::GpuCompute)
     {
-        enabled = renderer.EnableReferenceRendering({}, options);
+        rhi::ShaderDescription shader{};
+#if defined(LUDUS_TEST_RAY)
+        if (traversal == rr::ReferenceTraversal::NativeQueries)
+        {
+            constexpr usize RAY_BYTE_BUDGET = usize{64} * 1024 * 1024;
+            options.RayByteBudget = RAY_BYTE_BUDGET;
+            shader = shaders::ray_query::Query();
+        }
+#endif
+        enabled = renderer.EnableReferenceRendering(shader, options);
     }
     else if (kernels == TraceKernels::WithOptical)
     {
@@ -2192,11 +2204,14 @@ rr::ReferenceCaptureDescription MakePerspectiveCapture(math::Vector3 cameraPosit
     capture.ReverseZ = true;
     return capture;
 }
-bool StartComputeDevice(rhi::DeviceHandle& outDevice, rhi::SurfaceHandle& outSurface)
+bool StartComputeDevice(rhi::DeviceHandle& outDevice,
+                        rhi::SurfaceHandle& outSurface,
+                        bool shouldPreferRayQueries = false)
 {
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
     description.Required.Compute = true;
+    description.Preferred.RayQueries = shouldPreferRayQueries;
     const rhi::DeviceStatus started =
         rhi::CreateDevice({}, { .Width = 8, .Height = 8 }, description, outDevice, outSurface);
 #if defined(LUDUS_TEST_METAL)
@@ -9553,25 +9568,6 @@ TEST_CASE("Reference skin rejects unsupported profiles and preserves the active 
             CHECK((admitted == S::Ready || admitted == S::Pending));
         }
     }
-    // Native queries trace no exit probes.
-    {
-        Session native;
-        const S prepared = Prepare(devices.Device, rr::ReferenceTraversal::NativeQueries, native);
-        if (prepared == S::Ready)
-        {
-            REQUIRE(native.Renderer.Release(native.Snapshot) == S::Ready);
-            Array<SkinSceneItem> scene;
-            scene.Add(MakeSkinSlab(SKIN_DISTANCE_WORLD, 1));
-            REQUIRE(BuildSkinSnapshot(native.Renderer, native.Program, scene, native.Snapshot) == S::Ready);
-            rr::ReferenceCapture handle;
-            CHECK(native.Renderer.BeginReferenceCapture(native.Snapshot, capture, handle) == S::Unsupported);
-        }
-        else
-        {
-            WARN("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable; their skin rejection "
-                 "is not checked");
-        }
-    }
     // A rejected update leaves the completed capture, its integral and its pixels in place: an unsupported light
     // estimator, then a scene beyond the CPU budget.
     Array<SkinSceneItem> scene;
@@ -9635,3 +9631,53 @@ TEST_CASE("Reference skin rejects unsupported profiles and preserves the active 
         REQUIRE(renderer.Release(handle) == S::Ready);
     }
 }
+
+#if defined(LUDUS_TEST_RAY)
+TEST_CASE("Native reference queries admit zero-distance skin and reject subsurface skin",
+          "[renderer][gpu][reference-compute][skin]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard() noexcept
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface, true) == false)
+    {
+        SKIP("[capability-unavailable:inline-ray-queries] No adapter is available");
+    }
+    rhi::RayCapabilities capabilities;
+    const S capabilityStatus = rhi::GetRayCapabilities(device, capabilities);
+    if (capabilityStatus == S::Unsupported)
+    {
+        SKIP("[capability-unavailable:inline-ray-queries] The adapter does not provide inline ray queries");
+    }
+    REQUIRE(capabilityStatus == S::Ready);
+    Session native;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::NativeQueries, native) == S::Ready);
+    REQUIRE(native.Renderer.Release(native.Snapshot) == S::Ready);
+
+    const rr::DirectLight light = MakeSkinLight(SKIN_OBLIQUE_LIGHT_DIRECTION);
+    rr::ReferenceCaptureDescription capture = MakeSkinCapture(1, SKIN_FIRST_SEED);
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    capture.LightSampling = rr::ReferenceLightSampling::UniformArea;
+
+    Array<SkinSceneItem> scene;
+    scene.Add(MakeSkinSlab({}, 1));
+    REQUIRE(BuildSkinSnapshot(native.Renderer, native.Program, scene, native.Snapshot) == S::Ready);
+    rr::ReferenceCapture handle;
+    const S admitted = native.Renderer.BeginReferenceCapture(native.Snapshot, capture, handle);
+    REQUIRE((admitted == S::Ready || admitted == S::Pending));
+    REQUIRE(native.Renderer.Release(handle) == S::Ready);
+    REQUIRE(native.Renderer.Release(native.Snapshot) == S::Ready);
+
+    scene[0].Surface.ScatteringDistanceWorld = SKIN_DISTANCE_WORLD;
+    REQUIRE(BuildSkinSnapshot(native.Renderer, native.Program, scene, native.Snapshot) == S::Ready);
+    CHECK(native.Renderer.BeginReferenceCapture(native.Snapshot, capture, handle) == S::Unsupported);
+}
+#endif
