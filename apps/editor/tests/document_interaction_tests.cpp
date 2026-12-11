@@ -5,6 +5,7 @@
 #include "internal/controller.h"
 #include "internal/document_well.h"
 #include "internal/main_window.h"
+#include "internal/render_graph_shader_language.h"
 #include "internal/renderer_workspace.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -586,7 +587,7 @@ TEST_CASE("Shader text undo reaches the package through shell keyboard and conte
     QString shader;
     for (const QString& file : files)
     {
-        if (file.endsWith(QStringLiteral(".slang")) == true)
+        if (IsRenderGraphShaderSource(file) == true)
         {
             shader = file;
             break;
