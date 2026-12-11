@@ -38,6 +38,11 @@
     },
     {
       "kind": "variant",
+      "sources": ["tests/sdk_consumer/game_frame/game.cpp"],
+      "reason": "The SDK game helper compiles the ABI fixture both as a loadable module with an exported entry and as a statically linked game."
+    },
+    {
+      "kind": "variant",
       "sources": ["modules/runtime/game_host/tests/fixture_module.cpp"],
       "reason": "Each game-host fixture module compiles the same source with its own module identity definitions."
     },

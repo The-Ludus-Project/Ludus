@@ -217,10 +217,10 @@ void HostSession::handleStatus(const Message& command, uint64 requestId) noexcep
     result.SetHexId("generation", mActiveGeneration);
     result.SetUint("schema_epoch", mSchemaEpoch);
     result.SetString("state", PlayStateName(mState));
-    result.SetUint("sim_ticks", mSimTicks);
+    result.SetUint("sim_ticks", mFrames.GetSimulationTicks());
     result.SetBool("script_paused", mIsScriptPaused);
     result.SetBool("fast_forward", mIsFastForwarding);
-    result.SetUint("frame_index", mFrameIndex);
+    result.SetUint("frame_index", mFrames.GetCompletedUpdates());
     result.SetUint("presented_frames", mPresenterOrNull == nullptr ? 0 : mPresenterOrNull->PresentedFrames());
     result.SetBool("windowed", mPresenterOrNull != nullptr && mPresenterOrNull->Windowed());
     result.SetHexId("clear_asset_generation",

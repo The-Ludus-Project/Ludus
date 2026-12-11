@@ -76,9 +76,10 @@ else()
     target_sources(ludus_runtime_game_host PRIVATE src/control_channel_posix.cpp)
 endif()
 
+set(game_host_private_includes src "${PROJECT_SOURCE_DIR}/modules/runtime/game_api/src")
 target_include_directories(ludus_runtime_game_host
     PRIVATE
-        src
+        ${game_host_private_includes}
         "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}"
 )
 
@@ -218,7 +219,7 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_game_host_timing_tests PROPERTIES TIMEOUT 60 LABELS "unit;runtime;timing")
 
     add_executable(ludus_game_host_session_tests tests/session_tests.cpp)
-    target_include_directories(ludus_game_host_session_tests PRIVATE src "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
+    target_include_directories(ludus_game_host_session_tests PRIVATE ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
     target_link_libraries(ludus_game_host_session_tests PRIVATE Ludus::FoundationThreading
         Ludus::GameHost Ludus::GameApi Ludus::FoundationContainers Ludus::FoundationLogging Ludus::FoundationStrings
         Ludus::FoundationTime
@@ -246,7 +247,7 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_game_host_session_tests PROPERTIES TIMEOUT 120 LABELS "unit;runtime;session;reload")
 
     add_executable(ludus_game_host_reload_tests tests/reload_tests.cpp)
-    target_include_directories(ludus_game_host_reload_tests PRIVATE src "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
+    target_include_directories(ludus_game_host_reload_tests PRIVATE ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
     target_link_libraries(ludus_game_host_reload_tests PRIVATE
         Ludus::GameHost Ludus::GameApi Ludus::FoundationContainers Ludus::FoundationLogging Ludus::FoundationStrings
         Ludus::FoundationTime
@@ -340,7 +341,7 @@ if(LUDUS_BUILD_TESTS)
         endif()
         # Single-process same-session reload journey harness the debugger steps.
         add_executable(ludus_game_host_debugger_journey tests/debugger_journey.cpp)
-        target_include_directories(ludus_game_host_debugger_journey PRIVATE src "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
+        target_include_directories(ludus_game_host_debugger_journey PRIVATE ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
         target_link_libraries(ludus_game_host_debugger_journey PRIVATE
             Ludus::GameHost Ludus::GameApi Ludus::FoundationLogging Ludus::FoundationContainers Ludus::FoundationStrings
             Ludus::FoundationTime

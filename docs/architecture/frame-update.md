@@ -91,7 +91,7 @@ Changing mode never executes arbitrary entity callbacks or resumes a worker wait
 ## Hosted GameHost time model
 
 Native GameHost at ordinary speed advances one 1/60-second tick per running
-loop iteration. Keep that frame-coupled behavior as the hosted ABI 1 exception
+loop iteration for both hosted Play and static dispatch. Keep that frame-coupled behavior as the hosted ABI 1 exception
 because existing modules use each advancing `Update` for simulation and produce
 one render result from the same callback. A slow frame advances one tick with no
 catch-up. A minimized or occluded window keeps advancing at the host's 10 Hz
@@ -103,6 +103,11 @@ derive a press from the held mask on an advancing update. A Platform focus
 reset suppresses a key held through the reset until release.
 The [callback contract](../development/project-live-reload.md#hosted-update-timing)
 and [comparison below](#hosted-timing-trace) give the observable behavior.
+
+Browser sample players share that per-callback timestep and simulation
+accounting. Browser animation callbacks supply the cadence and the sample
+suspends updates while the page is hidden or paused. Presentation may skip a
+frame independently of whether an update completed.
 
 ### Hosted timing trace
 

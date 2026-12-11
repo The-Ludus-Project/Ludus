@@ -45,10 +45,10 @@ enum class LoadStatus : uint32
 
 [[nodiscard]] std::string_view LoadStatusName(LoadStatus status) noexcept;
 
-// One loaded module generation. Owns the dlopen handle and a host-owned copy of
-// the negotiated function table and metadata. Non-copyable; move-only ownership
-// of the OS handle. Closing releases the loader reference (NOT a proof of
-// unmapping); the owner must have retired all module objects first (design 8).
+// One admitted module generation. Owns the negotiated table and metadata and
+// the loader reference for a dynamic source. Closing releases the reference,
+// and the owner must retire all module objects first (design 8). Static
+// dispatch has no loader reference and exposes only its script-pause capability.
 class LoadedModule final
 {
 public:
@@ -62,8 +62,14 @@ public:
 
     [[nodiscard]] bool IsLoaded() const noexcept
     {
+        return Table_.Update != nullptr;
+    }
+    [[nodiscard]] bool IsDynamic() const noexcept
+    {
         return Handle_ != nullptr;
     }
+    [[nodiscard]] bool LoadStatic(game_api::GetGameApiFn entry, uint64 generation) noexcept;
+
     [[nodiscard]] const game_api::GameApiTable& Table() const noexcept
     {
         return Table_;

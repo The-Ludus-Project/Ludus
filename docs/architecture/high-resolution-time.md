@@ -295,15 +295,15 @@ paces each frame start with the private, owner-local `HostPacing` policy
 can be seen or it runs headless, then reads `time::Now()` once and samples a
 `FrameClock` with the frame-update 250 ms clamp. This replaces the loop's
 earlier fixed 16 ms sleep after each frame, which added the frame's own work to
-every interval. The static shipping loop, `RunStaticEntry`, uses the same
-policy without telemetry.
+every interval. Editor Play and the static shipping player run through this
+loop. Editor Play publishes telemetry over its control channel.
 
-While the presenter's window reports `Minimized` or `Occluded`, both loops wait
+While the presenter's window reports `Minimized` or `Occluded`, the loop waits
 at 10 Hz instead, with the same rule as the world reference: absolute targets, no
 spin, and a dropped schedule on every visibility change, so the first frame after
 the window is shown starts at once. The frame that pumps the window events
 applies the visibility it observed, so the rate changes from the next frame on.
-The loop still pumps the control channel at 10 Hz, so a `Stop`, `Pause` or reload
+A supervised session still pumps its control channel at 10 Hz, so a `Stop`, `Pause` or reload
 can be dispatched at the next hidden frame. The
 [hosted time model](frame-update.md#hosted-gamehost-time-model) advances a fixed
 tick per running iteration, even while hidden. A slow frame advances one tick
