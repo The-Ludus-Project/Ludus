@@ -449,7 +449,7 @@ TEST_CASE("Reference fiber evaluation and sampling agree on native compute",
         const uint32 invocation = static_cast<uint32>(i);
         const uint32 scenario = (invocation / LUDUS_FIBER_BUNDLE_PIXELS) % LUDUS_FIBER_BUNDLE_SCENARIOS;
         const uint32 pixel = invocation % LUDUS_FIBER_BUNDLE_PIXELS;
-        const bundle::LinearCapture capture = bundle::Render(scenario, pixel, invocation);
+        const bundle::LinearCapture capture = bundle::RenderCapture(invocation);
         CAPTURE(scenario, pixel);
         CheckBundleRadiance(ReadVector(records[offset + LUDUS_FIBER_PARITY_BUNDLE_WORD]), capture.Radiance, scenario);
         CheckBundleRadiance(ReadVector(records[offset + LUDUS_FIBER_PARITY_CROSS_STRAND_WORD]),

@@ -90,14 +90,20 @@ struct LinearCapture final
     return hit;
 }
 
-[[nodiscard]] inline Hit TraceBundle(const Ray& ray, uint32 count, uint32 previous) noexcept
+struct BundleTraversal final
+{
+    uint32 StrandCount;
+    uint32 SkippedStrand;
+};
+
+[[nodiscard]] inline Hit TraceBundle(const Ray& ray, BundleTraversal traversal) noexcept
 {
     Hit nearest{LUDUS_FIBER_BUNDLE_FAR_WORLD};
-    for (uint32 strand = 0; strand < count; ++strand)
+    for (uint32 strand = 0; strand < traversal.StrandCount; ++strand)
     {
         // One near-field event already accounts for propagation through the
         // current straight fiber. Resume tracing at the first different fiber.
-        if (strand != previous)
+        if (strand != traversal.SkippedStrand)
         {
             nearest = TraceCylinder(ray, GetCenterWorld(strand), nearest, strand);
         }
@@ -143,8 +149,10 @@ struct LinearCapture final
             hit.DistanceWorld};
 }
 
-[[nodiscard]] inline LinearCapture Render(uint32 scenario, uint32 pixel, uint32 scope) noexcept
+[[nodiscard]] inline LinearCapture RenderCapture(uint32 scope) noexcept
 {
+    const uint32 scenario = (scope / LUDUS_FIBER_BUNDLE_PIXELS) % LUDUS_FIBER_BUNDLE_SCENARIOS;
+    const uint32 pixel = scope % LUDUS_FIBER_BUNDLE_PIXELS;
     constexpr math::RandomKey KEY{(uint64{LUDUS_FIBER_BUNDLE_KEY_HIGH} << 32) | LUDUS_FIBER_BUNDLE_KEY_LOW};
     constexpr float32 VARIANCE = 0.085F;
     constexpr float32 AZIMUTHAL_SCALE = 0.15F;
@@ -172,7 +180,7 @@ struct LinearCapture final
         bool hasCrossedStrands = false;
         for (uint32 depth = 0; depth <= LUDUS_FIBER_BUNDLE_DEPTH; ++depth)
         {
-            const Hit hit = TraceBundle(ray, count, previous);
+            const Hit hit = TraceBundle(ray, { .StrandCount = count, .SkippedStrand = previous });
             if (hit.Strand == NO_STRAND)
             {
                 const float32 backlight = math::Max(ray.DirectionWorld.Z, 0.0F);
