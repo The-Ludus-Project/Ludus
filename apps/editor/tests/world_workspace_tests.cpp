@@ -102,6 +102,7 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QStringView>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -3368,9 +3369,9 @@ math::Vector3 MakeRotateFixtureProbe(RotateFixtureAxis axis, float32 arcDegrees,
             scaledProbeMesh.Z / NESTED_ROTATE_SCALE.Z};
 }
 
-const QString TRANSFORM_FIXTURE_PARENT = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9701");
-const QString TRANSFORM_FIXTURE_DESCENDANT = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9702");
-const QString TRANSFORM_FIXTURE_SIBLING = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9703");
+constexpr QStringView TRANSFORM_FIXTURE_PARENT = u"b8517f65-8127-4bf4-99c2-e53b1a6d9701";
+constexpr QStringView TRANSFORM_FIXTURE_DESCENDANT = u"b8517f65-8127-4bf4-99c2-e53b1a6d9702";
+constexpr QStringView TRANSFORM_FIXTURE_SIBLING = u"b8517f65-8127-4bf4-99c2-e53b1a6d9703";
 
 QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& path, bool hasExtendedHierarchy = false)
 {
@@ -3384,7 +3385,7 @@ QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& pa
     REQUIRE(objects.size() == 1);
     QJsonObject child = objects[0].toObject();
     const QString childId = child.value(QStringLiteral("id")).toString();
-    child.insert(QStringLiteral("parent"), TRANSFORM_FIXTURE_PARENT);
+    child.insert(QStringLiteral("parent"), TRANSFORM_FIXTURE_PARENT.toString());
     child.insert(QStringLiteral("transform"),
                  QJsonArray{1,
                             0,
@@ -3400,7 +3401,7 @@ QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& pa
                             static_cast<float64>(NESTED_ROTATE_POSITION_PARENT.Z)});
     QJsonObject parent = child;
     parent.insert(QStringLiteral("parent"), QStringLiteral(""));
-    parent.insert(QStringLiteral("id"), TRANSFORM_FIXTURE_PARENT);
+    parent.insert(QStringLiteral("id"), TRANSFORM_FIXTURE_PARENT.toString());
     parent.insert(QStringLiteral("name"), QStringLiteral("Rotate Fixture Parent"));
     parent.insert(QStringLiteral("transform"),
                   QJsonArray{0,
@@ -3420,12 +3421,12 @@ QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& pa
     if (hasExtendedHierarchy == true)
     {
         QJsonObject descendant = child;
-        descendant.insert(QStringLiteral("id"), TRANSFORM_FIXTURE_DESCENDANT);
+        descendant.insert(QStringLiteral("id"), TRANSFORM_FIXTURE_DESCENDANT.toString());
         descendant.insert(QStringLiteral("name"), QStringLiteral("Transform Fixture Descendant"));
         descendant.insert(QStringLiteral("parent"), childId);
         objects.append(descendant);
         QJsonObject sibling = child;
-        sibling.insert(QStringLiteral("id"), TRANSFORM_FIXTURE_SIBLING);
+        sibling.insert(QStringLiteral("id"), TRANSFORM_FIXTURE_SIBLING.toString());
         sibling.insert(QStringLiteral("name"), QStringLiteral("Transform Fixture Sibling"));
         objects.append(sibling);
     }
@@ -3458,7 +3459,7 @@ QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& pa
     return childId;
 }
 
-math::Affine3 FindRotateFixtureTransform(const RenderScene& scene, const QString& childId)
+math::Affine3 FindRotateFixtureTransform(const RenderScene& scene, QStringView childId)
 {
     for (const PreviewObject& object : scene.Objects)
     {
@@ -3963,7 +3964,7 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
         }
         restoredDraft.insert(QStringLiteral("entities"), entities);
         CHECK(restoredDraft == before);
-        for (const QString& id : {TRANSFORM_FIXTURE_PARENT, TRANSFORM_FIXTURE_SIBLING})
+        for (QStringView id : {TRANSFORM_FIXTURE_PARENT, TRANSFORM_FIXTURE_SIBLING})
         {
             CheckRotateFixtureTransforms(FindRotateFixtureTransform(levelOrNull->PreviewScene(), id),
                                          FindRotateFixtureTransform(originalScene, id));
@@ -4010,7 +4011,7 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
                     cooked) == ludus::resources::Status::Ok);
         REQUIRE(exported.Definition != nullptr);
         REQUIRE(cooked.Objects.GetSize() == static_cast<usize>(exported.Objects.size()));
-        const auto checkCooked = [&cooked, &exported](const QString& id, const math::Affine3& expected) {
+        const auto checkCooked = [&cooked, &exported](QStringView id, const math::Affine3& expected) {
             // Play maps imported entity keys to the assembled source IDs in this same object order.
             for (usize index = 0; index < cooked.Objects.GetSize(); ++index)
             {
