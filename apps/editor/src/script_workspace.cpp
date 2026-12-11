@@ -966,14 +966,14 @@ void ScriptWorkspace::Breakpoint(bool enabled)
         {
             return;
         }
-        for (const QJsonValue& entry : program.value(QStringLiteral("maps")).toArray())
+        for (const QJsonValue entry : program.value(QStringLiteral("maps")).toArray())
         {
             const QJsonObject span = entry.toObject();
             if (span.value(QStringLiteral("node")).toString() == Nodes_->item(row, 0)->text())
             {
                 const QJsonObject breakpoint{{QStringLiteral("line"), span.value(QStringLiteral("compiled_line"))}};
                 const QString asset = Program_.value(QStringLiteral("asset")).toString();
-                Controller_->ScriptCommand(LuauDebugAdapter::MakeBreakpointChange(asset, breakpoint, status, enabled));
+                Controller_->ScriptCommand(LuauDebugAdapter::MakeBreakpointChange(asset, breakpoint, enabled, status));
                 break;
             }
         }

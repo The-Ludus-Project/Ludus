@@ -799,7 +799,7 @@ void NativeDebugWorkspace::onReply(int request, const QString& command, const QJ
             mFrameIds.append(frame.value(QStringLiteral("id")).toInteger());
         }
         const QString summary = error.isEmpty() == false ? mStopSummary + QLatin1Char(' ') + error : mStopSummary;
-        mInspection->SetStop(QString::number(mStop), summary, mFrames);
+        mInspection->SetStop({ .Identity = QString::number(mStop), .Summary = summary, .Announcement = {} }, mFrames);
         requestFrame(mInspection->GetFrameIndex());
     }
     else if (request == mScopesRequest && request != 0)

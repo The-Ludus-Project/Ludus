@@ -71,7 +71,7 @@ QString DescribeScriptOutcome(const QJsonObject& status)
 
 QJsonObject ScriptWorkspace::getCookedProgram(const QJsonValue& asset) const
 {
-    for (const QJsonValue& entry : Evidence_.value(QStringLiteral("programs")).toArray())
+    for (const QJsonValue entry : Evidence_.value(QStringLiteral("programs")).toArray())
     {
         const QJsonObject program = entry.toObject();
         if (program.value(QStringLiteral("asset")) == asset)
@@ -438,7 +438,7 @@ void ScriptWorkspace::refreshDebugInspection()
                                      {{QStringLiteral("threadId"), LuauDebugAdapter::INVOCATION_THREAD_ID}});
             const QJsonArray frames =
                 stack.value(QStringLiteral("body")).toObject().value(QStringLiteral("stackFrames")).toArray();
-            for (const QJsonValue& entry : frames)
+            for (const QJsonValue entry : frames)
             {
                 const QJsonObject frame = entry.toObject();
                 const QJsonObject source = frame.value(QStringLiteral("source")).toObject();
@@ -488,10 +488,13 @@ void ScriptWorkspace::refreshDebugInspection()
                          status.value(QStringLiteral("truncated")).toBool() == true
                              ? QStringLiteral(" · Snapshot truncated")
                              : QString());
-            mDebugInspection->SetStop(identity,
-                                      outcome.isEmpty() == true ? summary : summary + QStringLiteral(" · ") + outcome,
-                                      mFrames,
-                                      QStringLiteral("Luau %1").arg(reason));
+            const DebugStopPresentation stopPresentation
+            {
+                .Identity = identity,
+                .Summary = outcome.isEmpty() == true ? summary : summary + QStringLiteral(" · ") + outcome,
+                .Announcement = QStringLiteral("Luau %1").arg(reason),
+            };
+            mDebugInspection->SetStop(stopPresentation, mFrames);
             showDebugFrame(true);
         }
         else
@@ -604,8 +607,8 @@ void ScriptWorkspace::queueBreakpoint(const QString& path, foundation::int32 req
             const QJsonObject breakpoint{{QStringLiteral("line"), line + firstLine - 2}};
             const QJsonObject command = LuauDebugAdapter::MakeBreakpointChange(asset.toString(),
                                                                                breakpoint,
-                                                                               current.ScriptStatus,
-                                                                               candidate.ShouldRemove == false);
+                                                                               candidate.ShouldRemove == false,
+                                                                               current.ScriptStatus);
             mPendingBreakpointPath = path;
             mPendingBreakpointLine = candidate.Line;
             mPendingBreakpointFirstLine = firstLine;
@@ -638,7 +641,7 @@ void ScriptWorkspace::showDebugFrame(bool shouldReveal)
         const QJsonObject reply = requestDebugSnapshot(
             QStringLiteral("variables"),
             {{QStringLiteral("variablesReference"), locals.value(QStringLiteral("variablesReference"))}});
-        for (const QJsonValue& entry :
+        for (const QJsonValue entry :
              reply.value(QStringLiteral("body")).toObject().value(QStringLiteral("variables")).toArray())
         {
             const QJsonObject variable = entry.toObject();

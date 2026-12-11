@@ -22,12 +22,12 @@ public:
     /// Translate a single compiled breakpoint change after the editor has reconciled the source's set.
     [[nodiscard]] static QJsonObject MakeBreakpointChange(const QString& asset,
                                                           const QJsonObject& breakpoint,
-                                                          const QJsonObject& cursor,
-                                                          bool shouldEnable);
+                                                          bool shouldEnable,
+                                                          const QJsonObject& cursor);
 
 private:
     [[nodiscard]] QJsonObject
-    makeResponse(const QJsonObject& request, const QJsonObject& body, const QString& error = {});
+    makeResponse(const QJsonObject& request, const QString& error, const QJsonObject& body = {});
 
     qint64 mSequence = 0;
     QString mStop;

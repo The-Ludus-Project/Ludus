@@ -29,6 +29,13 @@ struct DebugValue
     QString Value;
 };
 
+struct DebugStopPresentation
+{
+    QString Identity;
+    QString Summary;
+    QString Announcement;
+};
+
 /// Displays one immutable stop and the copied values for its selected frame.
 class DebugInspection final : public QWidget
 {
@@ -37,10 +44,7 @@ public:
     explicit DebugInspection(QWidget* parentOrNull = nullptr);
 
     void BindStackShortcut(QWidget& inoutSource);
-    void SetStop(const QString& identity,
-                 const QString& summary,
-                 const QList<DebugFrameLocation>& frames,
-                 const QString& announcement = {});
+    void SetStop(const DebugStopPresentation& stop, const QList<DebugFrameLocation>& frames);
     void SetValues(const QList<DebugValue>& values, const QString& message);
     void Clear(const QString& message);
     [[nodiscard]] foundation::int32 GetFrameIndex() const;

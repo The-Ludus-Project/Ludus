@@ -59,7 +59,9 @@ TEST_CASE("Debugger watches only project the current selected frame", "[editor][
             .Node = {},
         },
     };
-    inspection.SetStop(QStringLiteral("run1/stop1"), QStringLiteral("Luau invocation"), frames);
+    inspection.SetStop(
+        { .Identity = QStringLiteral("run1/stop1"), .Summary = QStringLiteral("Luau invocation"), .Announcement = {} },
+        frames);
     inspection.SetValues({{ .Name = QStringLiteral("amount"), .Value = QStringLiteral("42") }}, {});
     CHECK(inspection.GetInlineValues() == QStringLiteral("amount = 42   missing = unavailable"));
     QTreeWidget* stack = inspection.findChild<QTreeWidget*>(QStringLiteral("debugStack"));
@@ -67,7 +69,9 @@ TEST_CASE("Debugger watches only project the current selected frame", "[editor][
     stack->setCurrentItem(stack->topLevelItem(1));
     CHECK(inspection.GetFrameIndex() == 1);
     CHECK(inspection.GetInlineValues() == QStringLiteral("amount = unavailable   missing = unavailable"));
-    inspection.SetStop(QStringLiteral("run1/stop2"), QStringLiteral("Luau step"), frames);
+    inspection.SetStop(
+        { .Identity = QStringLiteral("run1/stop2"), .Summary = QStringLiteral("Luau step"), .Announcement = {} },
+        frames);
     CHECK(inspection.GetFrameIndex() == 0);
     inspection.SetValues({{ .Name = QStringLiteral("amount"), .Value = QStringLiteral("43") }}, {});
     CHECK(inspection.GetInlineValues() == QStringLiteral("amount = 43   missing = unavailable"));
@@ -184,7 +188,7 @@ TEST_CASE("Hosted Luau DAP scopes reject handles from an expired stop", "[editor
 
     const QJsonObject conditional{{QStringLiteral("line"), 27},
                                   {QStringLiteral("condition"), QStringLiteral("amount > 1")}};
-    CHECK(LuauDebugAdapter::MakeBreakpointChange(QStringLiteral("42"), conditional, {}, true).isEmpty() == true);
+    CHECK(LuauDebugAdapter::MakeBreakpointChange(QStringLiteral("42"), conditional, true, {}).isEmpty() == true);
     CHECK(LuauDebugAdapter::MakeExecutionCommand(QStringLiteral("next"), {{QStringLiteral("stop"), firstStop}})
               .value(QStringLiteral("stop")) == firstStop);
 }
@@ -348,7 +352,7 @@ TEST_CASE("lldb-dap resolves a real source breakpoint and reads its live local",
             }
             else if (command == QStringLiteral("scopes"))
             {
-                for (const QJsonValue& entry : body.value(QStringLiteral("scopes")).toArray())
+                for (const QJsonValue entry : body.value(QStringLiteral("scopes")).toArray())
                 {
                     const QJsonObject scope = entry.toObject();
                     if (scope.value(QStringLiteral("presentationHint")) == QStringLiteral("locals") ||
@@ -365,7 +369,7 @@ TEST_CASE("lldb-dap resolves a real source breakpoint and reads its live local",
             {
                 QString amount;
                 QString unused;
-                for (const QJsonValue& entry : body.value(QStringLiteral("variables")).toArray())
+                for (const QJsonValue entry : body.value(QStringLiteral("variables")).toArray())
                 {
                     const QJsonObject value = entry.toObject();
                     if (value.value(QStringLiteral("name")) == QStringLiteral("amount"))
@@ -427,7 +431,7 @@ TEST_CASE("lldb-dap resolves a real source breakpoint and reads its live local",
         const QList<QString> expected{QStringLiteral("141"), QStringLiteral("146")};
         for (qsizetype index = 0; index < unusedValues.size(); ++index)
         {
-            const QString observed = unusedValues.at(index);
+            const QString& observed = unusedValues.at(index);
             CHECK((observed.isEmpty() == true || observed == expected.at(index) ||
                    observed.contains(QStringLiteral("available"), Qt::CaseInsensitive) == true ||
                    observed.contains(QStringLiteral("optimized"), Qt::CaseInsensitive) == true));

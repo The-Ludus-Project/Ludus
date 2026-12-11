@@ -102,17 +102,14 @@ void DebugInspection::BindStackShortcut(QWidget& inoutSource)
     });
 }
 
-void DebugInspection::SetStop(const QString& identity,
-                              const QString& summary,
-                              const QList<DebugFrameLocation>& frames,
-                              const QString& announcement)
+void DebugInspection::SetStop(const DebugStopPresentation& stop, const QList<DebugFrameLocation>& frames)
 {
-    mStop->setText(summary);
-    if (identity == mIdentity)
+    mStop->setText(stop.Summary);
+    if (stop.Identity == mIdentity)
     {
         return;
     }
-    mIdentity = identity;
+    mIdentity = stop.Identity;
     mStop->setAccessibleDescription({});
     {
         const QSignalBlocker blocker(mStack);
@@ -153,7 +150,7 @@ void DebugInspection::SetStop(const QString& identity,
                 location = frame.Detail;
             }
         }
-        const QString text = announcement.isEmpty() == false ? announcement : summary;
+        const QString text = stop.Announcement.isEmpty() == false ? stop.Announcement : stop.Summary;
         const QString announcementText = text + QStringLiteral(". ") + location;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
         QAccessibleAnnouncementEvent event(mStop, announcementText);
@@ -180,7 +177,7 @@ void DebugInspection::SetValues(const QList<DebugValue>& values, const QString& 
 
 void DebugInspection::Clear(const QString& message)
 {
-    SetStop({}, message, {});
+    SetStop({ .Identity = {}, .Summary = message, .Announcement = {} }, {});
 }
 
 foundation::int32 DebugInspection::GetFrameIndex() const
