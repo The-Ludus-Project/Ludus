@@ -1,3 +1,4 @@
+import json
 import math
 import struct
 import tempfile
@@ -7,12 +8,53 @@ from pathlib import Path
 import numpy as np
 
 from benchmark import Panel, write_room
-from emission_comparison import AreaProposal, LinearGrid, grid, haar_axis, verify_joint_proposal
+from emission_comparison import (AreaProposal, DARK_SLOPE, LinearGrid, decode_wavelet, fit_structured, grid,
+                                 haar_axis, measure_emission, structured_emission, verify_joint_proposal)
+from export_wavelet import GUIDE_SIZE, export, make_area_cdf
 from native_report import project, read_capture
 from qualify_room import DISTANCES, STRATA, make_probes, paired_report, penumbra, prepare_native
 
 
 class QualificationTests(unittest.TestCase):
+    def test_structured_wavelet_keeps_the_matched_budget_and_authored_cutoff(self):
+        panel = Panel()
+
+        def reference(area, slopes):
+            return structured_emission(panel, area, slopes)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            models, costs = fit_structured(panel, reference, root)
+            payload = (root / 'wavelet.bin').read_bytes()
+            wavelet = decode_wavelet(payload)
+            self.assertEqual({c['serialized_bytes'] for c in costs.values()}, {27648})
+            np.testing.assert_array_equal(wavelet.values, models['wavelet'].values)
+            np.testing.assert_array_equal(wavelet(np.zeros((2, 2)), np.array([[DARK_SLOPE - .001, 0], [.38, 0]])),
+                                          np.zeros((2, 3)))
+            with self.assertRaisesRegex(ValueError, 'byte budget'):
+                decode_wavelet(payload[:-1])
+            report = measure_emission(reference, {'wavelet': wavelet}, 7201)
+            comparison = report['comparisons']['wavelet']
+            self.assertLess(comparison['held_out_joint_nrmse'], .25)
+            self.assertLess(np.linalg.norm(comparison['signed_flux_error_rgb']),
+                            .10 * np.linalg.norm(report['reference_flux_rgb']))
+            cdf = make_area_cdf(wavelet)
+            self.assertEqual(cdf.shape, (GUIDE_SIZE**2,))
+            self.assertEqual(cdf[-1], 1)
+            probabilities = np.diff(cdf.astype(np.float64), prepend=0)
+            self.assertTrue(np.all(probabilities > 0))
+            np.testing.assert_array_equal(np.searchsorted(cdf, cdf - probabilities * .5, side='right'),
+                                          np.arange(len(cdf)))
+
+            write_room(root / 'room', panel)
+            graph = root / 'wavelet-graph'
+            metadata = export(root / 'room', root / 'wavelet.bin', graph)
+            definition = json.loads((graph / 'main.lurender.json').read_text())
+            exports = {f"{definition['id']}/{node['id']}" for node in definition['configurations'][0]['nodes']
+                       if node['kind'] == 'Export'}
+            self.assertEqual(exports, set(metadata['views'].values()))
+            self.assertEqual(metadata['packed_lattice_bytes'], wavelet.values.size * 2)
+
     def test_equal_pooled_changes_expose_the_penumbra_regression(self):
         probes = [dict(id=f'{distance}-{stratum}', distance=distance, stratum=stratum,
                        raw_capture=f'fixture/{distance}.lurgcap', pixel=[index, 11])

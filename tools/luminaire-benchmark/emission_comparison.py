@@ -24,6 +24,12 @@ from qualify_room import (DISTANCES, NORMAL, STRATA, blocker_visibility, evaluat
 
 SLOPE_LIMIT = .375
 DARK_SLOPE = -.085
+HOT_POSITION = (-.68, -.62)
+HOT_POSITION_WIDTH = (.19, .15)
+HOT_SLOPE = (.035, -.020)
+HOT_SLOPE_WIDTH = (.018, .026)
+HOT_INTENSITY = 14000
+HOT_TINT = (1., .62, .37)
 LOW_SHAPE = (2, 2, 8, 8)
 HIGH_SHAPE = (4, 4, 16, 16)
 CHANNELS = 3
@@ -31,15 +37,22 @@ TILE_WIDTH = 2 / 3
 RECORD = np.dtype([('index', '<u4'), ('rgb', '<f4', (CHANNELS,))])
 RECORD_BYTES = RECORD.itemsize
 DEFENSIVE_FRACTION = .1
+WAVELET_SLOPE_SPAN = .2
+WAVELET_WARP = np.dtype([('affine', '<f4', (2, 2)), ('offset', '<f4', (9, 2)),
+                         ('span', '<f4'), ('cutoff', '<f4'), ('padding', 'V16')])
+
+
+def unmasked_structured_emission(panel, area, slope):
+    """Same panel plus one displaced lobe, before applying angular support."""
+    hot_position = (area - HOT_POSITION) / HOT_POSITION_WIDTH
+    hot_direction = (slope - HOT_SLOPE) / HOT_SLOPE_WIDTH
+    intensity = HOT_INTENSITY * np.exp(-.5 * (np.sum(hot_position**2, axis=1) + np.sum(hot_direction**2, axis=1)))
+    return panel.emission(area, slope) + intensity[:, None] * HOT_TINT
 
 
 def structured_emission(panel, area, slope):
-    """Same panel plus one displaced lobe and one authored dark angular region."""
-    hot_position = (area - [-.68, -.62]) / [.19, .15]
-    hot_direction = (slope - [.035, -.020]) / [.018, .026]
-    intensity = 14000 * np.exp(-.5 * (np.sum(hot_position**2, axis=1) + np.sum(hot_direction**2, axis=1)))
-    rgb = panel.emission(area, slope) + intensity[:, None] * [1., .62, .37]
-    return np.where((slope[:, :1] >= DARK_SLOPE), rgb, 0.)
+    """Apply the authored dark angular region to the structured panel."""
+    return np.where(slope[:, :1] >= DARK_SLOPE, unmasked_structured_emission(panel, area, slope), 0.)
 
 
 def grid_points(shape):
@@ -80,6 +93,24 @@ class LinearGrid:
         return np.where(inside[:, None], rgb, 0.)
 
 
+def wavelet_slope_centre(warp, area):
+    tile = np.clip(np.floor((area + 1) / TILE_WIDTH).astype(int), 0, 2)
+    return area @ warp['affine'].T + warp['offset'][tile[:, 0] + 3 * tile[:, 1]]
+
+
+class WarpedWaveletGrid(LinearGrid):
+    """Decoded radiance on tile-local slopes centred on the analytic carrier."""
+    def __init__(self, values, warp):
+        super().__init__(values)
+        self.warp = warp
+
+    def __call__(self, area, slopes):
+        local_slopes = (slopes - wavelet_slope_centre(self.warp, area)) * (SLOPE_LIMIT / self.warp['span'])
+        rgb = super().__call__(area, local_slopes)
+        inside = (np.max(abs(slopes), axis=1) <= SLOPE_LIMIT) & (slopes[:, 0] >= self.warp['cutoff'])
+        return np.where(inside[:, None], rgb, 0.)
+
+
 def haar_axis(values, axis, inverse=False):
     packed = np.swapaxes(values, axis, 0).copy()
     sizes = [2**level for level in range(1, int(np.log2(len(packed))) + 1)]
@@ -107,6 +138,43 @@ def retain(values, count):
     return records, decoded.reshape(values.shape)
 
 
+def decode_wavelet(payload):
+    """Decode the warp and the ordered sparse Haar coefficients from their byte representation."""
+    budget = 9 * int(np.prod(LOW_SHAPE)) * CHANNELS * np.dtype('<f4').itemsize
+    if len(payload) != budget:
+        raise ValueError('Wavelet payload must match the dense table byte budget.')
+    warp = np.frombuffer(payload, dtype=WAVELET_WARP, count=1)[0]
+    records = np.frombuffer(payload, dtype=RECORD, offset=WAVELET_WARP.itemsize)
+    values = np.zeros((len(warp['offset']), *HIGH_SHAPE, CHANNELS), dtype='<f4')
+    indices = records['index']
+    if (not np.all(indices[1:] > indices[:-1]) or indices[-1] >= values.size // CHANNELS or
+            not all(np.all(np.isfinite(warp[name])) for name in ('affine', 'offset', 'span', 'cutoff')) or
+            warp['span'] <= 0 or abs(warp['cutoff']) > SLOPE_LIMIT or not np.all(np.isfinite(records['rgb']))):
+        raise ValueError('Invalid wavelet warp or coefficient records.')
+    values.reshape(-1, CHANNELS)[indices] = records['rgb']
+    for axis in reversed(range(1, len(HIGH_SHAPE) + 1)):
+        values = haar_axis(values, axis, inverse=True)
+    if not np.all(np.isfinite(values)):
+        raise ValueError('Wavelet reconstruction overflows its decoded lattice.')
+    return WarpedWaveletGrid(np.maximum(values, 0), warp)
+
+
+def fit_wavelet(panel, budget):
+    warp = np.zeros((), dtype=WAVELET_WARP)
+    warp['affine'], warp['offset'] = panel.matrix, panel.offset
+    warp['span'], warp['cutoff'] = WAVELET_SLOPE_SPAN, DARK_SLOPE
+
+    def unmasked_in_local_slopes(area, slopes):
+        physical_slopes = slopes * (warp['span'] / SLOPE_LIMIT) + wavelet_slope_centre(warp, area)
+        return unmasked_structured_emission(panel, area, physical_slopes)
+
+    values = grid(panel, unmasked_in_local_slopes, HIGH_SHAPE)
+    for axis in range(1, len(HIGH_SHAPE) + 1):
+        values = haar_axis(values, axis)
+    records, _ = retain(values, (budget - WAVELET_WARP.itemsize) // RECORD_BYTES)
+    return warp.tobytes() + records.tobytes()
+
+
 def fit_structured(panel, emission, output):
     timings, payloads, evaluators = {}, {}, {}
     start = time.perf_counter()
@@ -132,17 +200,12 @@ def fit_structured(panel, emission, output):
     payloads['sparse'] = np.frombuffer(ancestor.tobytes() + sparse.tobytes(), dtype=np.uint8)
 
     start = time.perf_counter()
-    coefficients = high
-    for axis in range(1, 5):
-        coefficients = haar_axis(coefficients, axis)
-    wavelet, decoded = retain(coefficients, table.nbytes // RECORD_BYTES)
-    fit_seconds = time.perf_counter()-start + high_seconds
+    wavelet = fit_wavelet(panel, table.nbytes)
+    fit_seconds = time.perf_counter()-start
     start = time.perf_counter()
-    for axis in reversed(range(1, 5)):
-        decoded = haar_axis(decoded, axis, inverse=True)
-    evaluators['wavelet'] = LinearGrid(np.maximum(decoded, 0))
+    evaluators['wavelet'] = decode_wavelet(wavelet)
     timings['wavelet'] = dict(fit_seconds=fit_seconds, decode_seconds=time.perf_counter()-start)
-    payloads['wavelet'] = wavelet
+    payloads['wavelet'] = np.frombuffer(wavelet, dtype=np.uint8)
     for method, payload in payloads.items():
         path = output / f'{method}.bin'
         path.write_bytes(payload.tobytes())
