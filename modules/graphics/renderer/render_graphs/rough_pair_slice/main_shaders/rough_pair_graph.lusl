@@ -1,0 +1,106 @@
+#include "scene_shader.luslh"
+#include "rough_pair_transport.luslh"
+
+static const float32 RECEIVER_HALF_EXTENT_METERS = 0.9;
+static const uint32 PATH_RECORDS_PER_PIXEL = 2;
+
+float32x2 ComputeRoughPairReceiverWorld(in uint32x2 positionPixel, in uint32x2 extentPixel)
+{
+    float32x2 coordinatesUv = float32x2(positionPixel) / max(float32x2(extentPixel) - float32x2(1.0), float32x2(1.0));
+    coordinatesUv = select(extentPixel == uint32x2(1), float32x2(0.5), coordinatesUv);
+    return (2 * coordinatesUv - 1) * RECEIVER_HALF_EXTENT_METERS;
+}
+
+float32 DrawRoughPairUniform(in RayLaunch launch, in uint32 dimension)
+{
+    uint32 pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
+    uint32 word = SampleRandomUInt32(launch.Seed, PixelRandomAddress(pixel, launch.SampleIndex, dimension));
+    return ComputeRoughPairOpenUniform(word);
+}
+
+PairResult SampleRoughPairReceiver(in RayLaunch launch)
+{
+    float32x4 uniforms = float32x4(DrawRoughPairUniform(launch, 0),
+                                   DrawRoughPairUniform(launch, 1),
+                                   DrawRoughPairUniform(launch, 2),
+                                   DrawRoughPairUniform(launch, 3));
+    return SamplePair(true, uniforms, 0, ComputeRoughPairReceiverWorld(launch.PositionPixel, launch.ExtentPixel));
+}
+
+bool HasRoughPairCacheCapacity(in uint32x2 extentPixel)
+{
+    uint32 count = GraphBuffer0.GetDimensions();
+    return extentPixel.y > 0 && extentPixel.x <= (count / PATH_RECORDS_PER_PIXEL) / extentPixel.y;
+}
+
+uint32 GetRoughPairCacheBase(in uint32x2 positionPixel, in uint32x2 extentPixel)
+{
+    return (positionPixel.y * extentPixel.x + positionPixel.x) * PATH_RECORDS_PER_PIXEL;
+}
+
+PairResult LoadRoughPairCache(in uint32x2 positionPixel, in uint32x2 extentPixel)
+{
+    uint32 base = GetRoughPairCacheBase(positionPixel, extentPixel);
+    float32x4 positionsWorld = asfloat(GraphBuffer0[base]);
+    float32x4 statistics = asfloat(GraphBuffer0[base + 1]);
+    PairResult result = 0;
+    result.FirstPositionWorld = positionsWorld.xy;
+    result.SecondPositionWorld = positionsWorld.zw;
+    result.Density = statistics.x;
+    result.Radiance = statistics.y;
+    result.HasFailed = statistics.z;
+    return result;
+}
+
+float32x3 ShadeRoughPairFresh(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    PairResult fresh = SampleRoughPairReceiver(launch);
+    if (fresh.HasFailed > 0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+    }
+    return float32x3(fresh.Radiance);
+}
+
+float32x3 StoreRoughPairSources(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasRoughPairCacheCapacity(launch.ExtentPixel) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        return float32x3(0);
+    }
+    PairResult fresh = SampleRoughPairReceiver(launch);
+    uint32 base = GetRoughPairCacheBase(launch.PositionPixel, launch.ExtentPixel);
+    GraphBuffer0[base] = asuint(float32x4(fresh.FirstPositionWorld, fresh.SecondPositionWorld));
+    GraphBuffer0[base + 1] = asuint(float32x4(fresh.Density, fresh.Radiance, fresh.HasFailed, 0));
+    return float32x3(0);
+}
+
+float32x3 ShadeRoughPairCached(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasRoughPairCacheCapacity(launch.ExtentPixel) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        return float32x3(0);
+    }
+    PairResult fresh = LoadRoughPairCache(launch.PositionPixel, launch.ExtentPixel);
+    uint32x2 neighborPixel = uint32x2(launch.PositionPixel.x ^ 1, launch.PositionPixel.y);
+    float32 radiance = fresh.Radiance;
+    float32 hasFailed = fresh.HasFailed;
+    if (neighborPixel.x < launch.ExtentPixel.x)
+    {
+        PairResult source = LoadRoughPairCache(neighborPixel, launch.ExtentPixel);
+        CachedPairSample reused =
+            CombineCachedRoughPair(fresh,
+                                   source,
+                                   ComputeRoughPairReceiverWorld(launch.PositionPixel, launch.ExtentPixel),
+                                   ComputeRoughPairReceiverWorld(neighborPixel, launch.ExtentPixel));
+        radiance = reused.Radiance;
+        hasFailed = reused.HasFailed;
+    }
+    if (hasFailed > 0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+    }
+    return float32x3(radiance);
+}

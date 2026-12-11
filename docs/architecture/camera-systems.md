@@ -6,7 +6,8 @@ C0, C1 and C2 have initial runtime implementations, described under
 [C0 runtime and usage](#c0-runtime-and-usage),
 [C1 runtime and usage](#c1-runtime-and-usage) and
 [C2 runtime and usage](#c2-runtime-and-usage). C4 implements the prepared rail
-and cinematic track adapter. C3 and C5 remain proposed, including camera
+and cinematic track adapter. C3 adds [composition and presentation effects](#c3-runtime-and-usage).
+C5 remains proposed, including camera
 effects, optional target-visibility scoring and renderer temporal history.
 C6 to C9 propose the [camera authoring tiers](#camera-authoring-tiers): a
 physical camera model, camera support gear, a cinematography grammar of shot
@@ -1549,6 +1550,53 @@ produces one cut per tick it covers the retained eye. Those cuts are the visible
 cost of preferring a reachable eye over a stopped one; reducing them (wall sliding
 or a bounded two-segment probe) is a later improvement, recorded in the
 [reference review](camera-systems-gems-review.md#review-and-experiment-records).
+
+## C3 runtime and usage
+
+The director applies composition to the blended nominal pose, constrains the
+base against collision, measures the accepted framing, then applies a separate
+presentation offset. The game continues to resolve aim during its fixed
+simulation tick. The director trace exposes the effect-free camera as `Stable`.
+The renderer receives `Published`. Follow damping, collision recovery and
+interrupted blends use the stable state.
+
+Resolve the group from the same interpolation pair and alpha used to draw the
+World. Pass up to `MAX_CAMERA_FRAMING_TARGETS` bounding spheres and the physical
+drawable aspect through `CameraFrameInput`. Set `CameraRigDefinition::Framing`
+on a request. The camera keeps its nominal orientation, moves the view sideways
+to place the mean center at `Composition`, and retreats within `MaximumDolly`.
+It tries the authored lens first and can try the authored wider limit. A zero
+lens limit locks magnification. The trace reports conservative projected bounds
+and residual in normalized top-left coordinates from the stable view. Clip
+planes participate in fit. Collision still owns physical safety, so a valid
+sample can report `FramingLimited`. The fit uses bounds, with screen ordering
+and scene occlusion left to game-owned policies.
+
+Call `TryEditBaseRig` with a higher definition revision for a compatible live
+edit. The selected request, damping history and clip planes are preserved. Use
+the returned field group to explain rejected edits at their controls. The
+Editor World viewport has a temporary **Camera composition…** panel in the View
+menu. Choose one or two objects from the current World. The panel fits their
+bounding spheres at the current drawable aspect and reports the safe
+rectangle, projected bounds and residual. **Apply** validates a complete edit
+and keeps the last accepted preview through a rejected edit. **Close** restores
+the underlying camera.
+
+Issue impulses from the successful simulation tick's presentation outbox. Pass a
+monotonically increasing event ID within each world revision to `AddImpulse`.
+An admitted event is idempotent. The fixed slot capacity rejects excess events
+without consuming their IDs. Effects decay from absolute presentation age
+using a smooth envelope with an addressed cosmetic phase. Translation, camera
+pitch/yaw and roll have independent comfort multipliers in `TrySetComfort`.
+The Editor panel provides a roll-only trial and a zero-strength control.
+Rejected updates and zero-delta updates advance no effect age. If collision is
+enabled, a translated effect gets a separate guard sweep and endpoint overlap.
+A blocked or unavailable effect query suppresses the effect and keeps the
+validated stable view. Rotation alone is covered by the same spherical guard.
+
+The Editor composition panel advances from its preview timer and physical viewport
+extent. The installed camera consumer advances at the presentation delta and
+projects the two subjects through the installed renderer at both extents.
 
 ## Decisions changed by the article review
 

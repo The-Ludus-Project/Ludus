@@ -19,9 +19,10 @@ namespace
 {
 /// Subgraph import depth the search follows; the compiler rejects deeper or cyclic imports.
 constexpr int32 MAX_IMPORT_DEPTH = 64;
-/// Shade functions of slice_sampling_luminaire/main_shaders/shade.slang. Both import paths keep the functions and
-/// the source file name; only program ids and source directories change.
-constexpr const char* SHADE_SOURCE_SUFFIX = "main_shaders/shade.slang";
+/// Shade functions of slice_sampling_luminaire/main_shaders/shade.{lusl,slang}. Both import paths keep the functions
+/// and the source file name; only program ids and source directories change.
+constexpr const char* SHADE_SOURCE_LUSL_SUFFIX = "main_shaders/shade.lusl";
+constexpr const char* SHADE_SOURCE_SLANG_SUFFIX = "main_shaders/shade.slang";
 /// World bounds whose farthest corner lies less than this in front of the panel plane count as behind it.
 constexpr float32 FRONT_TOLERANCE_WORLD = 1e-4F;
 constexpr int32 AABB_CORNER_COUNT = 8;
@@ -70,7 +71,8 @@ QHash<QString, QString> FindShadePrograms(const RenderGraphDocument& document)
         const QJsonObject program = value.toObject();
         const QString source = program.value(QStringLiteral("source")).toString();
         if (IsShadeFunction(program.value(QStringLiteral("function")).toString()) == true &&
-            source.endsWith(QLatin1String(SHADE_SOURCE_SUFFIX)) == true)
+            (source.endsWith(QLatin1String(SHADE_SOURCE_LUSL_SUFFIX)) == true ||
+             source.endsWith(QLatin1String(SHADE_SOURCE_SLANG_SUFFIX)) == true))
         {
             programs.insert(program.value(QStringLiteral("id")).toString(), source);
         }

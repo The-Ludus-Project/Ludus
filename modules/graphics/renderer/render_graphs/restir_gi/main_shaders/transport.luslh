@@ -1,0 +1,243 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+// Light transport shared by the ReSTIR GI passes: the surface a camera ray sees, direct lighting there with light and
+// BSDF sampling, and the radiance a sample point scatters back toward the visible point that generated it.
+//
+// Thanks to Yaobin Ouyang, Shiqiu Liu, Markus Kettunen, Matt Pharr and Jacopo Pantaleoni, "ReSTIR GI: Path
+// Resampling for Real-Time Path Tracing", Computer Graphics Forum 40(8) (High-Performance Graphics 2021), pp. 17-29,
+// https://doi.org/10.1111/cgf.14378 . Section 4.1 estimates the outgoing radiance at a sample point "using Monte Carlo
+// path tracing using next event estimation (NEE) and multiple importance sampling at each vertex"; n path-traced
+// bounces after the sample point give (n + 1)-bounce global illumination (their Figure 5). The sample point's own
+// emission is excluded here, because the shade pass already estimates direct lighting at the visible point.
+// Thanks to Eric Veach and Leonidas J. Guibas, "Optimally Combining Sampling Techniques for Monte Carlo Rendering",
+// SIGGRAPH 1995, pp. 419-428, https://doi.org/10.1145/218380.218498 : light and BSDF sampling are combined with
+// their power heuristic (exponent 2, FoundationMath's ComputeMultipleImportanceWeight), as in the veach-guibas-mis
+// template. Glass is a delta interface: it takes no
+// light sample and only continues the path, so emission reached through it takes the full weight.
+
+static const float32 TRANSPORT_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38;
+// Rec. 709 luminance, the scalar that the target function of section 4.2 reduces RGB radiance to.
+static const float32x3 LUMINANCE_WEIGHTS = float32x3(0.2126, 0.7152, 0.0722);
+
+// Random dimensions of one path vertex: light selection, the three SampleIncidentLight shape coordinates,
+// then the three SampleStandardBsdf coordinates. Each pass addresses its own scope (SampleGiRandom).
+static const uint32 VERTEX_LIGHT_SELECTION_DIMENSION = 0;
+static const uint32 VERTEX_LIGHT_SHAPE_DIMENSION_FIRST = VERTEX_LIGHT_SELECTION_DIMENSION + 1;
+static const uint32 VERTEX_BSDF_DIMENSION_FIRST = VERTEX_LIGHT_SHAPE_DIMENSION_FIRST + 3;
+static const uint32 VERTEX_DIMENSION_COUNT = VERTEX_BSDF_DIMENSION_FIRST + 3;
+
+/// A surface with its evaluated material, ready for BSDF and light evaluation.
+struct ShadingPoint
+{
+    SurfaceHit Hit;
+    MaterialSample Material;
+    float32x3 ShadingNormalWorld; ///< Normalized material normal, including normal maps.
+    float32x3 ViewDirectionWorld; ///< Unit direction toward whoever looks at Hit.
+};
+
+/// One continuation proposed by BSDF sampling: the MIS-weighted emission it reached and where the path goes next.
+struct BsdfStep
+{
+    float32x3 Radiance; ///< Weighted emission or environment reached, already multiplied by f cos / pdf.
+    float32x3 Throughput; ///< f cos / pdf of the continuation.
+    SurfaceHit Vertex; ///< The surface reached; valid only with HasVertex.
+    bool HasVertex;
+};
+
+/// One random address scoped to this pixel, frame and pass. Every pass of the sequence is seeded identically, so
+/// the scope includes GetGraphPassIndex() and no two passes repeat each other's values.
+RandomAddress MakeGiRandomAddress(in RayLaunch launch, in uint32 dimension)
+{
+    uint32 pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
+    return MakeRandomAddress(uint32x2(pixel, GetGraphPassIndex()), launch.SampleIndex, dimension);
+}
+
+float32 SampleGiRandom(in RayLaunch launch, in uint32 dimension)
+{
+    return SampleRandomFloat01(launch.Seed, MakeGiRandomAddress(launch, dimension));
+}
+
+float32 ComputeLuminance(in float32x3 value)
+{
+    return dot(value, LUMINANCE_WEIGHTS);
+}
+
+/// Evaluate the material at hit as seen along -viewDirectionWorld. A material without a usable normal latches a
+/// scene-data failure and returns false.
+bool TryMakeShadingPoint(in SceneContext scene,
+                         in SurfaceHit hit,
+                         in float32x3 viewDirectionWorld,
+                         inout RayQueryContext inoutQueries,
+                         out ShadingPoint outPoint)
+{
+    outPoint = 0;
+    outPoint.Hit = hit;
+    outPoint.ViewDirectionWorld = viewDirectionWorld;
+    outPoint.Material = EvaluateMaterial(scene, hit);
+    float32 normalLengthSquared = dot(outPoint.Material.ShadingNormalWorld, outPoint.Material.ShadingNormalWorld);
+    if (outPoint.Material.IsValid == false || normalLengthSquared <= 0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return false;
+    }
+    outPoint.ShadingNormalWorld = outPoint.Material.ShadingNormalWorld * rsqrt(normalLengthSquared);
+    return true;
+}
+
+/// Light strategy at one vertex: a uniformly chosen light, a point or direction on it and its shadow ray. With
+/// isMisWeighted the estimate is weighted against BSDF sampling of the same direction.
+float32x3 SampleLightStrategy(in SceneContext scene,
+                              in RayLaunch launch,
+                              in ShadingPoint shadingPoint,
+                              in uint32 dimensionFirst,
+                              in bool isMisWeighted,
+                              inout RayQueryContext inoutQueries)
+{
+    uint32 lightCount = GetLightCount(scene);
+    if (lightCount == 0)
+        return float32x3(0);
+    SelectedLight selected = 0;
+    selected.LightIndex =
+        min(uint32(SampleGiRandom(launch, dimensionFirst + VERTEX_LIGHT_SELECTION_DIMENSION) * float32(lightCount)),
+            lightCount - 1);
+    selected.SelectionPmf = EvaluateLightSelectionPmf(scene, selected.LightIndex);
+    selected.HasSample = true;
+    RandomAddress address = MakeGiRandomAddress(launch, dimensionFirst + VERTEX_LIGHT_SHAPE_DIMENSION_FIRST);
+    IncidentLightSample light =
+        SampleIncidentLight(scene, selected.LightIndex, shadingPoint.Hit, launch.Seed, address, inout inoutQueries);
+    float32 lightDensity = selected.SelectionPmf * light.ConditionalProbability;
+    if (light.HasSample == false || lightDensity <= 0 || any(light.IncidentCoefficient > float32x3(0.0)) == false)
+        return float32x3(0);
+    float32 cosSurface =
+        ComputeStandardBsdfCosine(shadingPoint.Material, shadingPoint.ViewDirectionWorld, light.DirectionWorld);
+    float32x3 bsdfValue = float32x3(0.0);
+    float32 bsdfDensity = 0.0;
+    EvaluateStandardBsdf(shadingPoint.Material,
+                         shadingPoint.ViewDirectionWorld,
+                         light.DirectionWorld,
+                         out bsdfValue,
+                         out bsdfDensity);
+    if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false)
+        return float32x3(0);
+    float32 weight = isMisWeighted == true && light.Measure == IncidentLightMeasure::SolidAngle
+        ? ComputeMultipleImportancePowerWeight(lightDensity, bsdfDensity)
+        : 1;
+    // Skip the shadow ray when the sample cannot contribute; an occluded or failed query adds nothing.
+    if (weight <= 0 || TestVisibility(scene, inout inoutQueries, shadingPoint.Hit, light) != SceneQuery::Miss)
+        return float32x3(0);
+    return bsdfValue * light.IncidentCoefficient * (cosSurface * weight / lightDensity);
+}
+
+/// BSDF strategy at one vertex: a BSDF-sampled ray, the emission or environment it reaches weighted against light
+/// sampling, and the surface it reaches for a further bounce.
+BsdfStep SampleBsdfStrategy(in SceneContext scene,
+                            in RayLaunch launch,
+                            in ShadingPoint shadingPoint,
+                            in uint32 dimensionFirst,
+                            inout RayQueryContext inoutQueries)
+{
+    BsdfStep result = 0;
+    float32x3 directionSample = float32x3(SampleGiRandom(launch, dimensionFirst + VERTEX_BSDF_DIMENSION_FIRST),
+                                          SampleGiRandom(launch, dimensionFirst + VERTEX_BSDF_DIMENSION_FIRST + 1),
+                                          SampleGiRandom(launch, dimensionFirst + VERTEX_BSDF_DIMENSION_FIRST + 2));
+    float32x3 directionWorld = float32x3(0.0);
+    float32 bsdfDensity = 0.0;
+    bool isSpecular = false;
+    if (IsDielectricMaterial(shadingPoint.Material) == true)
+    {
+        // Glass returns its complete weight; a smooth interface's density is its Fresnel lobe probability.
+        StandardBsdfTransportSample sampled =
+            SampleDielectricTransport(shadingPoint.Material, shadingPoint.ViewDirectionWorld, directionSample);
+        if (sampled.HasSample == false)
+            return result;
+        directionWorld = sampled.DirectionWorld;
+        bsdfDensity = sampled.Pdf;
+        isSpecular = sampled.IsSpecular;
+        result.Throughput = sampled.Weight;
+    }
+    else
+    {
+        float32x3 sampledDirectionWorld =
+            SampleStandardBsdf(shadingPoint.Material, shadingPoint.ViewDirectionWorld, directionSample);
+        float32 sampledLengthSquared = dot(sampledDirectionWorld, sampledDirectionWorld);
+        // A zero direction is the interface's ordinary rejection.
+        if (IsFiniteBits(sampledDirectionWorld) == false || sampledLengthSquared <= 0)
+            return result;
+        directionWorld = sampledDirectionWorld * rsqrt(sampledLengthSquared);
+        float32 cosSurface = dot(shadingPoint.ShadingNormalWorld, directionWorld);
+        float32x3 bsdfValue = float32x3(0.0);
+        EvaluateStandardBsdf(shadingPoint.Material,
+                             shadingPoint.ViewDirectionWorld,
+                             directionWorld,
+                             out bsdfValue,
+                             out bsdfDensity);
+        if (cosSurface <= 0 || any(bsdfValue > float32x3(0.0)) == false || IsFiniteBits(bsdfDensity) == false || bsdfDensity <= 0)
+            return result;
+        result.Throughput = bsdfValue * (cosSurface / bsdfDensity);
+    }
+    SurfaceHit endpoint = 0;
+    SceneQuery status =
+        TraceClosest(scene,
+                     inout inoutQueries,
+                     SpawnSurfaceRay(shadingPoint.Hit, directionWorld, TRANSPORT_MAXIMUM_TRACE_DISTANCE_WORLD),
+                     out endpoint);
+    RayLightEvaluation light = EvaluateLightAlongRay(scene,
+                                                     shadingPoint.Hit.PositionWorld,
+                                                     directionWorld,
+                                                     status,
+                                                     endpoint,
+                                                     LightSelectionPolicy::Uniform);
+    float32x3 incidentRadiance = light.Radiance;
+    float32 lightDensity = light.SelectionPmf * light.ConditionalPdfSolidAngle;
+    // A failed query has latched queries.HasFailed; zero radiance adds nothing.
+    if (any(incidentRadiance > float32x3(0.0)) == true)
+        result.Radiance = result.Throughput * incidentRadiance *
+        (isSpecular == true ? 1 : ComputeMultipleImportancePowerWeight(bsdfDensity, lightDensity));
+    return result;
+}
+
+/// Direct lighting at a visible point: emission is added by the caller; both strategies are MIS-weighted and summed.
+float32x3 EstimateDirectLighting(in SceneContext scene,
+                                 in RayLaunch launch,
+                                 in ShadingPoint shadingPoint,
+                                 in uint32 dimensionFirst,
+                                 inout RayQueryContext inoutQueries)
+{
+    float32x3 radiance = SampleLightStrategy(scene, launch, shadingPoint, dimensionFirst, true, inout inoutQueries);
+    radiance += SampleBsdfStrategy(scene, launch, shadingPoint, dimensionFirst, inout inoutQueries).Radiance;
+    return radiance;
+}
+
+/// Section 4.1's outgoing radiance L_o(x_s, w_o) at a sample point toward the visible point that traced it: reflected
+/// light only, never the sample point's own emission. RESTIR_GI_PATH_BOUNCES further path vertices follow BSDF
+/// sampling, each with NEE and MIS; the last vertex uses light sampling alone, whose weight is then one.
+float32x3 EstimateRadianceOut(in SceneContext scene,
+                              in RayLaunch launch,
+                              in SurfaceHit samplePoint,
+                              in uint32 dimensionFirst,
+                              inout RayQueryContext inoutQueries)
+{
+    float32x3 radiance = float32x3(0);
+    float32x3 throughput = float32x3(1);
+    SurfaceHit vertex = samplePoint;
+    for (uint32 depth = 0; depth <= RESTIR_GI_PATH_BOUNCES; ++depth)
+    {
+        ShadingPoint shadingPoint = 0;
+        if (TryMakeShadingPoint(scene, vertex, -vertex.IncomingRay.DirectionWorld, inout inoutQueries, out shadingPoint) == false)
+            break;
+        uint32 vertexDimension = dimensionFirst + depth * VERTEX_DIMENSION_COUNT;
+        bool hasContinuation = depth < RESTIR_GI_PATH_BOUNCES;
+        radiance +=
+            throughput * SampleLightStrategy(scene, launch, shadingPoint, vertexDimension, hasContinuation, inout inoutQueries);
+        if (hasContinuation == false)
+            break;
+        BsdfStep step = SampleBsdfStrategy(scene, launch, shadingPoint, vertexDimension, inout inoutQueries);
+        radiance += throughput * step.Radiance;
+        if (step.HasVertex == false || any(step.Throughput > float32x3(0.0)) == false)
+            break;
+        throughput *= step.Throughput;
+        vertex = step.Vertex;
+    }
+    return radiance;
+}

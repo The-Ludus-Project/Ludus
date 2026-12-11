@@ -1,0 +1,6 @@
+#include "graph_schemas.luslh"
+
+float32x4 ShadeColor(in VisibilityRasterVarying input)
+{
+    return EncodeVisibility(uint32(round(input.DrawInstance.y)), GetRasterPrimitiveIndex(input.Primitive));
+}

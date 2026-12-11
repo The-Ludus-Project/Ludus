@@ -1,5 +1,7 @@
 #include <ludus/gameplay/camera/evaluation.hpp>
 
+#include "internal/composition.h"
+
 #include <ludus/foundation/math/dynamics.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/gameplay/camera/collision.hpp>
@@ -173,7 +175,8 @@ CameraStatus ValidateCameraRigDefinition(const CameraRigDefinition& definition) 
     if (ValidateCameraSample(authored) != CameraStatus::Success ||
         IsNonnegative(definition.Damping.PivotSmoothTimeSeconds) == false ||
         IsNonnegative(definition.Damping.LookHalfLifeSeconds) == false ||
-        ValidateCameraCollisionParameters(definition.Collision) != CameraStatus::Success)
+        ValidateCameraCollisionParameters(definition.Collision) != CameraStatus::Success ||
+        AreFramingParametersValid(definition.Framing, definition.Lens) == false)
     {
         return CameraStatus::InvalidInput;
     }

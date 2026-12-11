@@ -287,7 +287,7 @@ TEST_CASE("Visibility templates are created from the editor picker with Properti
     if (identity == QStringLiteral("tiled-vbuffer-nee"))
     {
         CHECK(graph.contains("bytes_per_pixel") == true);
-        CHECK(workspace.GetDocument().GetDraft(QStringLiteral("main_shaders/tile_table.slang")).isEmpty() == false);
+        CHECK(workspace.GetDocument().GetDraft(QStringLiteral("main_shaders/tile_table.luslh")).isEmpty() == false);
     }
     CHECK(graph.contains("visibility") == true);
     CHECK(graph.contains("depth") == true);
@@ -360,17 +360,17 @@ TEST_CASE("ReSTIR configuration template fills an existing graph library from th
     CHECK(document.GetDraft(library).contains("input.scene") == true);
     CHECK(document.GetDraft(library).contains("bytes_per_pixel") == true);
     CHECK(document.GetDraft(manifest).contains("RestirInitialClosest") == true);
-    CHECK(document.GetDraft(QStringLiteral("restir_di/main_shaders/initial.slang")).isEmpty() == false);
+    CHECK(document.GetDraft(QStringLiteral("restir_di/main_shaders/initial.lusl")).isEmpty() == false);
     CHECK(document.GetDraft(QStringLiteral("rasterize.lurender.json")) == beforeRaster);
     CHECK(QFileInfo::exists(
-              QDir(document.GetPackageRoot()).filePath(QStringLiteral("restir_di/main_shaders/initial.slang"))) ==
+              QDir(document.GetPackageRoot()).filePath(QStringLiteral("restir_di/main_shaders/initial.lusl"))) ==
           false);
     const QByteArray afterLibrary = document.GetDraft(library);
     const QByteArray afterManifest = document.GetDraft(manifest);
     workspace.Undo();
     CHECK(document.GetDraft(library) == beforeLibrary);
     CHECK(document.GetDraft(manifest) == beforeManifest);
-    CHECK(document.GetDraft(QStringLiteral("restir_di/main_shaders/initial.slang")).isEmpty() == true);
+    CHECK(document.GetDraft(QStringLiteral("restir_di/main_shaders/initial.lusl")).isEmpty() == true);
     workspace.Redo();
     CHECK(document.GetDraft(library) == afterLibrary);
     CHECK(document.GetDraft(manifest) == afterManifest);
@@ -450,7 +450,7 @@ TEST_CASE("ReSTIR configuration template fills an existing graph library from th
         CHECK(workspace.GetLastResult().IsSuccessful == true);
         CHECK(document.GetSaved(manifest) == beforeManifest);
         CHECK(QFileInfo::exists(
-                  QDir(document.GetPackageRoot()).filePath(QStringLiteral("restir_di/main_shaders/miss.slang"))) ==
+                  QDir(document.GetPackageRoot()).filePath(QStringLiteral("restir_di/main_shaders/miss.lusl"))) ==
               false);
     }
     REQUIRE(workspace.Save() == true);
@@ -639,7 +639,7 @@ TEST_CASE("ReSTIR import keeps conflicting authored inputs and uses numbered nam
     }
     SECTION("source contents")
     {
-        expectedIdentity = QStringLiteral("restir_di/main_shaders/reservoir.slang");
+        expectedIdentity = QStringLiteral("restir_di/main_shaders/reservoir.luslh");
         REQUIRE(document.SetText(expectedIdentity, document.GetDraft(expectedIdentity) + "\n// Authored change.\n") ==
                 RenderGraphDocumentStatus::Ok);
     }
@@ -704,7 +704,9 @@ TEST_CASE("ReSTIR import keeps conflicting authored inputs and uses numbered nam
         bool isSpelled = false;
         for (const QString& file : document.GetFiles())
         {
-            isSpelled = isSpelled || (file.endsWith(QStringLiteral(".slang")) == true &&
+            isSpelled = isSpelled || ((file.endsWith(QStringLiteral(".slang")) == true ||
+                                       file.endsWith(QStringLiteral(".lusl")) == true ||
+                                       file.endsWith(QStringLiteral(".luslh")) == true) &&
                                       document.GetDraft(file).contains(renamed.toUtf8()) == true);
         }
         CHECK(isSpelled == true);
@@ -714,8 +716,8 @@ TEST_CASE("ReSTIR import keeps conflicting authored inputs and uses numbered nam
     CHECK(notice.contains(QStringLiteral("restir_di_2/")) == true);
     CHECK(library.contains("Restir2Generate") == true);
     CHECK(library.contains("\"RestirGenerate\"") == false);
-    CHECK(document.GetDraft(QStringLiteral("restir_di_2/main_shaders/generate.slang")).isEmpty() == false);
-    CHECK(document.GetDraft(QStringLiteral("restir_di_2/main_shaders/reservoir.slang")).contains("Authored change") ==
+    CHECK(document.GetDraft(QStringLiteral("restir_di_2/main_shaders/generate.lusl")).isEmpty() == false);
+    CHECK(document.GetDraft(QStringLiteral("restir_di_2/main_shaders/reservoir.luslh")).contains("Authored change") ==
           false);
     // A further import shares the identical second instance instead of making a third.
     REQUIRE(document.ApplyConfigurationTemplate(ROOT_GRAPH,
@@ -929,7 +931,7 @@ TEST_CASE("Visibility configurations apply from the canvas and preserve authored
     const QString manifest = QStringLiteral("main.lushader.json");
     const QByteArray beforeLibrary = document.GetDraft(library);
     const QByteArray beforeManifest = document.GetDraft(manifest);
-    const QByteArray beforeGeometry = document.GetDraft(QStringLiteral("main_shaders/geometry.slang"));
+    const QByteArray beforeGeometry = document.GetDraft(QStringLiteral("main_shaders/geometry.lusl"));
     const QStringList beforeFiles = document.GetFiles();
     QTimer::singleShot(0, &workspace, [&workspace, &identity]() {
         QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
@@ -991,7 +993,7 @@ TEST_CASE("Visibility configurations apply from the canvas and preserve authored
     CHECK(document.GetDraft(library).contains("VisibilitySecondaryGenerate") == hasSecondaryRays);
     CHECK(document.GetDraft(library).contains("TiledNeeShade") == hasTiledLighting);
     // The tiles, prefix and shade callbacks arrive with the table header they include.
-    CHECK(document.GetDraft(QStringLiteral("tiled_vbuffer_nee/main_shaders/tile_table.slang")).isEmpty() ==
+    CHECK(document.GetDraft(QStringLiteral("tiled_vbuffer_nee/main_shaders/tile_table.luslh")).isEmpty() ==
           (hasTiledLighting == false));
     if (hasTiledLighting == true)
     {
@@ -1006,7 +1008,7 @@ TEST_CASE("Visibility configurations apply from the canvas and preserve authored
         }
         CHECK(hasLightQuery == true);
     }
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/geometry.slang")) == beforeGeometry);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/geometry.lusl")) == beforeGeometry);
     CHECK(document.GetDraft(QStringLiteral("visibility_buffer/main_shaders/color.lusl")).contains("EncodeVisibility") ==
           true);
     const QByteArray afterLibrary = document.GetDraft(library);
@@ -1342,7 +1344,8 @@ TEST_CASE("Visibility import coexists with an authored ray configuration at defa
     REQUIRE(status == RenderGraphDocumentStatus::Ok);
     for (const QString& file : before.Files.keys())
     {
-        if (file.endsWith(QStringLiteral(".slang")) == true)
+        if (file.endsWith(QStringLiteral(".slang")) == true || file.endsWith(QStringLiteral(".lusl")) == true ||
+            file.endsWith(QStringLiteral(".luslh")) == true)
         {
             CHECK(document.GetDraft(file) == before.Files.value(file));
         }
@@ -1421,10 +1424,10 @@ TEST_CASE("Visibility custom program limits identify the required budget and pre
 TEST_CASE("ReSTIR import rejects a missing declared shader or transitive include before publication",
           "[editor][render-graph][restir-library][restir-sources]")
 {
-    const QString missing = GENERATE(QStringLiteral("miss.slang"),
-                                     QStringLiteral("reservoir.slang"),
-                                     QStringLiteral("emitter_sampling.slang"),
-                                     QStringLiteral("initial_emitter_sampling.slang"));
+    const QString missing = GENERATE(QStringLiteral("miss.lusl"),
+                                     QStringLiteral("reservoir.luslh"),
+                                     QStringLiteral("emitter_sampling.luslh"),
+                                     QStringLiteral("initial_emitter_sampling.luslh"));
     QTemporaryDir project;
     QTemporaryDir templates;
     RendererWorkspace workspace({});
@@ -1525,7 +1528,7 @@ TEST_CASE("Nested template shader directories are prepared before saved graph re
         REQUIRE(QFile::remove(parent) == true);
     }
     REQUIRE(document.Save(saved) == RenderGraphDocumentStatus::Ok);
-    CHECK(QFileInfo::exists(QDir(parent).filePath(QStringLiteral("main_shaders/miss.slang"))) == true);
+    CHECK(QFileInfo::exists(QDir(parent).filePath(QStringLiteral("main_shaders/miss.lusl"))) == true);
     RenderGraphDocument reloaded;
     REQUIRE(reloaded.Load(package, ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
     for (const QString& file : document.GetFiles())
@@ -2030,7 +2033,7 @@ TEST_CASE("Veach and Guibas MIS template is created from the editor picker with 
     CHECK(root.indexOf("\"output\"") < root.indexOf("\"lightSamplingOutput\""));
     CHECK(root.count("\"Accumulate\"") == 3);
     CHECK(root.count("\"Export\"") == 3);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/multiple_importance.slang")).contains("ComputeMisWeight") ==
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/multiple_importance.luslh")).contains("ComputeMisWeight") ==
           true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("MIS_HEURISTIC") == true);
     RequireValidation(workspace);
@@ -2061,10 +2064,10 @@ TEST_CASE("Veach and Guibas MIS configuration imports its shade passes and setti
     }
     CHECK(library.contains("lightSampling") == true);
     CHECK(library.contains("bsdfSampling") == true);
-    for (const QString& source : {QStringLiteral("veach_guibas_mis/main_shaders/primary.slang"),
-                                  QStringLiteral("veach_guibas_mis/main_shaders/shade.slang"),
-                                  QStringLiteral("veach_guibas_mis/main_shaders/hit_record.slang"),
-                                  QStringLiteral("veach_guibas_mis/main_shaders/multiple_importance.slang")})
+    for (const QString& source : {QStringLiteral("veach_guibas_mis/main_shaders/primary.lusl"),
+                                  QStringLiteral("veach_guibas_mis/main_shaders/shade.lusl"),
+                                  QStringLiteral("veach_guibas_mis/main_shaders/hit_record.luslh"),
+                                  QStringLiteral("veach_guibas_mis/main_shaders/multiple_importance.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -2113,7 +2116,7 @@ TEST_CASE("Steinberg PLT template is created from the editor picker with wave, g
     CHECK(root.count("\"Accumulate\"") == 3);
     CHECK(root.count("\"ToneMap\"") == 2);
     CHECK(root.count("\"Export\"") == 3);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/grating.slang")).contains("EvaluateBesselJ") == true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/grating.luslh")).contains("EvaluateBesselJ") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("PLT_GRATING_PERIOD_NANOMETERS") == true);
     RequireValidation(workspace);
 }
@@ -2138,11 +2141,11 @@ TEST_CASE("Steinberg PLT configuration imports its passes, shader closure and se
         CHECK(library.contains(program) == true);
     }
     // shade.slang's include closure arrives with it.
-    for (const QString& source : {QStringLiteral("steinberg_plt/main_shaders/primary.slang"),
-                                  QStringLiteral("steinberg_plt/main_shaders/shade.slang"),
-                                  QStringLiteral("steinberg_plt/main_shaders/hit_record.slang"),
-                                  QStringLiteral("steinberg_plt/main_shaders/grating.slang"),
-                                  QStringLiteral("steinberg_plt/main_shaders/natural_light.slang")})
+    for (const QString& source : {QStringLiteral("steinberg_plt/main_shaders/primary.lusl"),
+                                  QStringLiteral("steinberg_plt/main_shaders/shade.lusl"),
+                                  QStringLiteral("steinberg_plt/main_shaders/hit_record.luslh"),
+                                  QStringLiteral("steinberg_plt/main_shaders/grating.luslh"),
+                                  QStringLiteral("steinberg_plt/main_shaders/natural_light.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -2189,7 +2192,7 @@ TEST_CASE("Steinberg physical-optics template is created from the editor picker 
     CHECK(root.count("\"Accumulate\"") == 3);
     CHECK(root.count("\"ToneMap\"") == 2);
     CHECK(root.count("\"Export\"") == 3);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/wave_optics.slang")).contains("ScatterBeam") == true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/wave_optics.luslh")).contains("ScatterBeam") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("PO_RADIATOR_AREA_SQUARE_MILLIMETERS") == true);
     RequireValidation(workspace);
 }
@@ -2221,7 +2224,7 @@ TEST_CASE("Wave tracing template is created from the editor picker with wave, ge
     CHECK(root.count("\"Export\"") == 3);
     // Shading connects every light through one wave chain and WT_OPTICAL_CONNECTION's operator, called directly
     // rather than through the shared EvaluateWaveChain dispatch (shade.slang, EvaluateTemplateWaveChain).
-    const QByteArray shade = document.GetDraft(QStringLiteral("main_shaders/shade.slang"));
+    const QByteArray shade = document.GetDraft(QStringLiteral("main_shaders/shade.lusl"));
     for (const char* connection : {"EvaluateTemplateWaveChain", "EvaluateWaveChainConnection", "EvaluateWaveEdgeChain"})
     {
         INFO(connection);
@@ -2291,10 +2294,10 @@ TEST_CASE("Steinberg physical-optics configuration imports its passes, shader cl
         CHECK(library.contains(program) == true);
     }
     // shade.slang's include closure arrives with it.
-    for (const QString& source : {QStringLiteral("steinberg_physical_optics/main_shaders/primary.slang"),
-                                  QStringLiteral("steinberg_physical_optics/main_shaders/shade.slang"),
-                                  QStringLiteral("steinberg_physical_optics/main_shaders/hit_record.slang"),
-                                  QStringLiteral("steinberg_physical_optics/main_shaders/wave_optics.slang")})
+    for (const QString& source : {QStringLiteral("steinberg_physical_optics/main_shaders/primary.lusl"),
+                                  QStringLiteral("steinberg_physical_optics/main_shaders/shade.lusl"),
+                                  QStringLiteral("steinberg_physical_optics/main_shaders/hit_record.luslh"),
+                                  QStringLiteral("steinberg_physical_optics/main_shaders/wave_optics.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -2334,9 +2337,9 @@ TEST_CASE("MH template picker and canvas import expose all estimators with Prope
         CreateGraphFromPicker(workspace, QStringLiteral("rao-blackwell-mh"));
         RenderGraphDocument& document = workspace.GetDocument();
         CHECK(document.GetDraft(ROOT_GRAPH).count("\"Accumulate\"") == 7);
-        CHECK(document.GetDraft(QStringLiteral("main_shaders/chain.slang")).contains("TryAdvanceMetropolisTour") ==
+        CHECK(document.GetDraft(QStringLiteral("main_shaders/chain.lusl")).contains("TryAdvanceMetropolisTour") ==
               true);
-        CHECK(document.GetDraft(QStringLiteral("main_shaders/path.slang")).contains("EvaluateMetropolisPath") == true);
+        CHECK(document.GetDraft(QStringLiteral("main_shaders/path.luslh")).contains("EvaluateMetropolisPath") == true);
         QComboBox* configurationsOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphConfiguration"));
         REQUIRE(configurationsOrNull != nullptr);
         const int32 restoreConfiguration = configurationsOrNull->findText(QStringLiteral("JumpRestore"));
@@ -2410,7 +2413,7 @@ TEST_CASE("MH template picker and canvas import expose all estimators with Prope
                                     "RaoBlackwellMhStandard",
                                     "RaoBlackwellMhWasteRecycling"})
             CHECK(library.contains(program) == true);
-        CHECK(document.GetDraft(QStringLiteral("rao_blackwell_mh/main_shaders/path.slang")).isEmpty() == false);
+        CHECK(document.GetDraft(QStringLiteral("rao_blackwell_mh/main_shaders/path.luslh")).isEmpty() == false);
         CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("MH_BURN_IN") == true);
         const QJsonObject interface =
             FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST)).value(QStringLiteral("scene_interface")).toObject();
@@ -2464,7 +2467,7 @@ TEST_CASE("ReSTIR GI template is created from the editor picker with its four pa
         CHECK(toneMappingCount == 1);
     }
     REQUIRE(hasDefaultConfiguration == true);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/reservoir.slang")).contains("ComputeReconnectionJacobian") ==
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/reservoir.luslh")).contains("ComputeReconnectionJacobian") ==
           true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("RESTIR_GI_SPATIAL_MAX_M") == true);
     RequireValidation(workspace);
@@ -2487,12 +2490,12 @@ TEST_CASE("ReSTIR GI configuration imports its passes, shader closure and settin
         CHECK(library.contains(program) == true);
     }
     // Each kernel's include closure arrives with it.
-    for (const QString& source : {QStringLiteral("restir_gi/main_shaders/initial.slang"),
-                                  QStringLiteral("restir_gi/main_shaders/temporal.slang"),
-                                  QStringLiteral("restir_gi/main_shaders/spatial.slang"),
-                                  QStringLiteral("restir_gi/main_shaders/shade.slang"),
-                                  QStringLiteral("restir_gi/main_shaders/reservoir.slang"),
-                                  QStringLiteral("restir_gi/main_shaders/transport.slang")})
+    for (const QString& source : {QStringLiteral("restir_gi/main_shaders/initial.lusl"),
+                                  QStringLiteral("restir_gi/main_shaders/temporal.lusl"),
+                                  QStringLiteral("restir_gi/main_shaders/spatial.lusl"),
+                                  QStringLiteral("restir_gi/main_shaders/shade.lusl"),
+                                  QStringLiteral("restir_gi/main_shaders/reservoir.luslh"),
+                                  QStringLiteral("restir_gi/main_shaders/transport.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -2543,10 +2546,10 @@ TEST_CASE("Conditional ReSTIR template is created from the editor picker with it
     const QByteArray root = document.GetDraft(ROOT_GRAPH);
     CHECK(root.count("\"Accumulate\"") == 1);
     CHECK(root.count("\"ToneMap\"") == 1);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/weights.slang")).contains("ComputeConditionalMass") == true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/weights.luslh")).contains("ComputeConditionalMass") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("CRIS_HISTORY_LIMIT") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("CRIS_SUFFIX_BOUNCES") == true);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/tail.slang")).contains("GenerateScatteringSuffix") == true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/tail.luslh")).contains("GenerateScatteringSuffix") == true);
     RequireValidation(workspace);
 }
 
@@ -2571,13 +2574,13 @@ TEST_CASE("Conditional ReSTIR configuration imports its passes, shader closure a
         CHECK(library.contains(program) == true);
     }
     // Each kernel's include closure arrives with it.
-    for (const QString& source : {QStringLiteral("conditional_restir/main_shaders/initial.slang"),
-                                  QStringLiteral("conditional_restir/main_shaders/temporal.slang"),
-                                  QStringLiteral("conditional_restir/main_shaders/spatial.slang"),
-                                  QStringLiteral("conditional_restir/main_shaders/shade.slang"),
-                                  QStringLiteral("conditional_restir/main_shaders/reservoir.slang"),
-                                  QStringLiteral("conditional_restir/main_shaders/weights.slang"),
-                                  QStringLiteral("conditional_restir/main_shaders/tail.slang")})
+    for (const QString& source : {QStringLiteral("conditional_restir/main_shaders/initial.lusl"),
+                                  QStringLiteral("conditional_restir/main_shaders/temporal.lusl"),
+                                  QStringLiteral("conditional_restir/main_shaders/spatial.lusl"),
+                                  QStringLiteral("conditional_restir/main_shaders/shade.lusl"),
+                                  QStringLiteral("conditional_restir/main_shaders/reservoir.luslh"),
+                                  QStringLiteral("conditional_restir/main_shaders/weights.luslh"),
+                                  QStringLiteral("conditional_restir/main_shaders/tail.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -2633,7 +2636,7 @@ TEST_CASE("Line-sampling template is created from the editor picker with Propert
     CHECK(root.indexOf("\"output\"") < root.indexOf("\"visibleFractionOutput\""));
     CHECK(root.count("\"Accumulate\"") == 2);
     CHECK(root.count("\"Export\"") == 2);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/line_sampling.slang")).contains("FindVisibleLineIntervals") ==
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/line_sampling.luslh")).contains("FindVisibleLineIntervals") ==
           true);
     const QJsonObject interface =
         FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST)).value(QStringLiteral("scene_interface")).toObject();
@@ -2698,10 +2701,10 @@ TEST_CASE("Line-sampling snippet applies from Quick Add on the canvas with Prope
         CHECK(library.contains(program) == true);
     }
     CHECK(library.contains("visibleFraction") == true);
-    for (const QString& source : {QStringLiteral("line_sampling/main_shaders/primary.slang"),
-                                  QStringLiteral("line_sampling/main_shaders/shade.slang"),
-                                  QStringLiteral("line_sampling/main_shaders/hit_record.slang"),
-                                  QStringLiteral("line_sampling/main_shaders/line_sampling.slang")})
+    for (const QString& source : {QStringLiteral("line_sampling/main_shaders/primary.lusl"),
+                                  QStringLiteral("line_sampling/main_shaders/shade.lusl"),
+                                  QStringLiteral("line_sampling/main_shaders/hit_record.luslh"),
+                                  QStringLiteral("line_sampling/main_shaders/line_sampling.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -2803,7 +2806,7 @@ TEST_CASE("RIS projected-solid-angle template is created from the editor picker 
     CHECK(root.indexOf("\"output\"") < root.indexOf("\"lightSamplingOutput\""));
     CHECK(root.count("\"Accumulate\"") == 3);
     CHECK(root.count("\"Export\"") == 3);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/projected_solid_angle_light.slang"))
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/projected_solid_angle_light.luslh"))
               .contains("ComputeClampedOptimalMisWeights") == true);
     const QByteArray manifest = document.GetDraft(COMPUTE_MANIFEST);
     for (const char* setting : {"RIS_CANDIDATE_COUNT",
@@ -2850,11 +2853,11 @@ TEST_CASE("RIS projected-solid-angle import enables the polygonal-light helpers 
         CHECK(library.contains(program) == true);
     }
     for (const QString& source :
-         {QStringLiteral("ris_projected_solid_angle/main_shaders/primary.slang"),
-          QStringLiteral("ris_projected_solid_angle/main_shaders/shade.slang"),
-          QStringLiteral("ris_projected_solid_angle/main_shaders/hit_record.slang"),
-          QStringLiteral("ris_projected_solid_angle/main_shaders/resampled_light.slang"),
-          QStringLiteral("ris_projected_solid_angle/main_shaders/projected_solid_angle_light.slang")})
+         {QStringLiteral("ris_projected_solid_angle/main_shaders/primary.lusl"),
+          QStringLiteral("ris_projected_solid_angle/main_shaders/shade.lusl"),
+          QStringLiteral("ris_projected_solid_angle/main_shaders/hit_record.luslh"),
+          QStringLiteral("ris_projected_solid_angle/main_shaders/resampled_light.luslh"),
+          QStringLiteral("ris_projected_solid_angle/main_shaders/projected_solid_angle_light.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -2901,7 +2904,7 @@ TEST_CASE("Polygonal-light-sampling template is created from the editor picker w
     CHECK(root.indexOf("\"output\"") < root.indexOf("\"balanceHeuristicOutput\""));
     CHECK(root.count("\"Accumulate\"") == 4);
     CHECK(root.count("\"Export\"") == 4);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/polygonal_light.slang"))
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/polygonal_light.luslh"))
               .contains("ComputePolygonalLightWeight") == true);
     const QByteArray manifest = document.GetDraft(COMPUTE_MANIFEST);
     CHECK(manifest.contains("PROJECTED_SOLID_ANGLE_MIS_VISIBILITY") == true);
@@ -2934,9 +2937,9 @@ TEST_CASE("Polygonal-light-sampling import prefixes its programs and raises the 
         INFO(program);
         CHECK(library.contains(program) == true);
     }
-    for (const QString& source : {QStringLiteral("polygonal_light_sampling/main_shaders/shade.slang"),
-                                  QStringLiteral("polygonal_light_sampling/main_shaders/hit_record.slang"),
-                                  QStringLiteral("polygonal_light_sampling/main_shaders/polygonal_light.slang")})
+    for (const QString& source : {QStringLiteral("polygonal_light_sampling/main_shaders/shade.lusl"),
+                                  QStringLiteral("polygonal_light_sampling/main_shaders/hit_record.luslh"),
+                                  QStringLiteral("polygonal_light_sampling/main_shaders/polygonal_light.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -2967,7 +2970,7 @@ TEST_CASE("Rough pair slicing is available as a graph and an importable cached c
     const QByteArray root = document.GetDraft(ROOT_GRAPH);
     CHECK(root.contains("CachedNeighbors") == true);
     CHECK(root.contains("FreshSlice") == true);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/rough_pair_transport.slang")).isEmpty() == false);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/rough_pair_transport.luslh")).isEmpty() == false);
     RequireValidation(workspace);
     RenderGraphQuickAdd* paletteOrNull =
         workspace.findChild<RenderGraphQuickAdd*>(QStringLiteral("renderGraphQuickAdd"));
@@ -2999,7 +3002,7 @@ TEST_CASE("Rough pair slicing is available as a graph and an importable cached c
     const QByteArray library = document.GetDraft(libraryPath);
     CHECK(library.contains("RoughPairSliceStoreRoughPairSources") == true);
     CHECK(library.contains("RoughPairSliceShadeRoughPairCached") == true);
-    CHECK(document.GetDraft(QStringLiteral("rough_pair_slice/main_shaders/rough_pair_transport.slang")).isEmpty() ==
+    CHECK(document.GetDraft(QStringLiteral("rough_pair_slice/main_shaders/rough_pair_transport.luslh")).isEmpty() ==
           false);
     workspace.Undo();
     CHECK(document.GetDraft(ROOT_GRAPH) == root);
@@ -3036,12 +3039,12 @@ TEST_CASE("Slice-sampling-luminaire template is created from the editor picker w
     CHECK(root.count("\"Export\"") == 3);
     // The luminaire's tile tables and seed equation arrive as project-owned sources the author can edit; the panel's
     // placement and beam profile are World data, read from the scene.
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/luminaire.slang")).contains("LUMINAIRE_TILE_STEERING") ==
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/luminaire.luslh")).contains("LUMINAIRE_TILE_STEERING") ==
           true);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/luminaire.slang")).contains("LUMINAIRE_CENTER_WORLD") ==
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/luminaire.luslh")).contains("LUMINAIRE_CENTER_WORLD") ==
           false);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/shade.slang")).contains("GetLuminaireInfo") == true);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/slice_sampling.slang")).contains("TrySolveSeedEquation") ==
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/shade.lusl")).contains("GetLuminaireInfo") == true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/slice_sampling.luslh")).contains("TrySolveSeedEquation") ==
           true);
     const QByteArray manifest = document.GetDraft(COMPUTE_MANIFEST);
     CHECK(manifest.contains("SLICE_DEFENSIVE_FRACTION") == true);
@@ -3078,10 +3081,10 @@ TEST_CASE("Slice-sampling-luminaire import prefixes its programs and copies its 
         INFO(program);
         CHECK(library.contains(program) == true);
     }
-    for (const QString& source : {QStringLiteral("slice_sampling_luminaire/main_shaders/shade.slang"),
-                                  QStringLiteral("slice_sampling_luminaire/main_shaders/hit_record.slang"),
-                                  QStringLiteral("slice_sampling_luminaire/main_shaders/slice_sampling.slang"),
-                                  QStringLiteral("slice_sampling_luminaire/main_shaders/luminaire.slang")})
+    for (const QString& source : {QStringLiteral("slice_sampling_luminaire/main_shaders/shade.lusl"),
+                                  QStringLiteral("slice_sampling_luminaire/main_shaders/hit_record.luslh"),
+                                  QStringLiteral("slice_sampling_luminaire/main_shaders/slice_sampling.luslh"),
+                                  QStringLiteral("slice_sampling_luminaire/main_shaders/luminaire.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -3131,11 +3134,11 @@ void CheckPointLineImport(const RenderGraphDocument& document, const QString& li
     CHECK(graph.contains("NativeQuery") == false);
     CHECK(graph.contains("lineSampling") == true);
     CHECK(graph.contains("pointSampling") == true);
-    for (const QString& source : {QStringLiteral("salesin_jarosz_lines/main_shaders/primary.slang"),
-                                  QStringLiteral("salesin_jarosz_lines/main_shaders/shade.slang"),
-                                  QStringLiteral("salesin_jarosz_lines/main_shaders/hit_record.slang"),
-                                  QStringLiteral("salesin_jarosz_lines/main_shaders/line_sampling.slang"),
-                                  QStringLiteral("salesin_jarosz_lines/main_shaders/multiple_importance.slang")})
+    for (const QString& source : {QStringLiteral("salesin_jarosz_lines/main_shaders/primary.lusl"),
+                                  QStringLiteral("salesin_jarosz_lines/main_shaders/shade.lusl"),
+                                  QStringLiteral("salesin_jarosz_lines/main_shaders/hit_record.luslh"),
+                                  QStringLiteral("salesin_jarosz_lines/main_shaders/line_sampling.luslh"),
+                                  QStringLiteral("salesin_jarosz_lines/main_shaders/multiple_importance.luslh")})
     {
         INFO(source.toStdString());
         CHECK(document.GetDraft(source).isEmpty() == false);
@@ -3183,9 +3186,9 @@ TEST_CASE("Salesin and Jarosz template settings edit and save from the canvas wi
     CHECK(root.indexOf("\"lineSamplingOutput\"") < root.indexOf("\"pointSamplingOutput\""));
     CHECK(root.count("\"Accumulate\"") == 3);
     CHECK(root.count("\"Export\"") == 3);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/multiple_importance.slang")).contains("ComputeMisWeight") ==
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/multiple_importance.luslh")).contains("ComputeMisWeight") ==
           true);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/line_sampling.slang")).contains("EvaluateLineDensity") ==
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/line_sampling.luslh")).contains("EvaluateLineDensity") ==
           true);
     const QJsonObject interface =
         FindRayTechnique(document.GetDraft(COMPUTE_MANIFEST)).value(QStringLiteral("scene_interface")).toObject();
@@ -3641,7 +3644,7 @@ TEST_CASE("A template that does not fit the package names the counts and its rep
     CheckPointLineImport(document, QStringLiteral("PointLineMis.lurender.json"));
     REQUIRE(workspace.Save() == true);
     CHECK(QFileInfo::exists(QDir(document.GetPackageRoot()).filePath(QStringLiteral("Mis.lurender.json"))) == false);
-    CHECK(QDir(document.GetPackageRoot()).exists(QStringLiteral("veach_guibas_mis/main_shaders/shade.slang")) == false);
+    CHECK(QDir(document.GetPackageRoot()).exists(QStringLiteral("veach_guibas_mis/main_shaders/shade.lusl")) == false);
 }
 
 TEST_CASE("Delete Subgraph and Library is on a Subgraph node's canvas menu with Properties hidden",
@@ -3998,7 +4001,7 @@ TEST_CASE("Guided FG imports its complete photon graph and undoes the insertion"
                                 QStringLiteral("path_evaluation"),
                                 QStringLiteral("caustic_evaluation"),
                                 QStringLiteral("transport")})
-        CHECK(document.GetDraft(QStringLiteral("guided_restir_fg_plus/main_shaders/") + name + QStringLiteral(".slang"))
+        CHECK(document.GetDraft(QStringLiteral("guided_restir_fg_plus/main_shaders/") + name + QStringLiteral(".luslh"))
                   .isEmpty() == false);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("FG_PHOTON_PATHS") == true);
     workspace.Undo();
@@ -4026,7 +4029,7 @@ TEST_CASE("Guided FG is created from the graph picker with Properties hidden", "
     CreateGraphFromPicker(workspace, QStringLiteral("guided-restir-fg-plus"));
     RenderGraphDocument& document = workspace.GetDocument();
     CHECK(document.GetDraft(QStringLiteral("library.lurender.json")).count("\"ComputePipeline\"") == 10);
-    CHECK(document.GetDraft(QStringLiteral("main_shaders/photons.slang")).contains("TracePhotons") == true);
+    CHECK(document.GetDraft(QStringLiteral("main_shaders/photons.lusl")).contains("TracePhotons") == true);
     CHECK(document.GetDraft(COMPUTE_MANIFEST).contains("FG_PHOTON_PATHS") == true);
     RequireValidation(workspace);
 }
@@ -4073,10 +4076,10 @@ TEST_CASE("One-more-vertex configuration imports its hierarchy, editable closure
         INFO(program);
         CHECK(library.contains(program) == true);
     }
-    for (const QString& source : {QStringLiteral("prepare.slang"),
-                                  QStringLiteral("statistics.slang"),
-                                  QStringLiteral("geometry_sampling.slang"),
-                                  QStringLiteral("shade.slang")})
+    for (const QString& source : {QStringLiteral("prepare.lusl"),
+                                  QStringLiteral("statistics.luslh"),
+                                  QStringLiteral("geometry_sampling.luslh"),
+                                  QStringLiteral("shade.lusl")})
     {
         CHECK(document.GetDraft(QStringLiteral("one_more_vertex_nee/main_shaders/") + source).isEmpty() == false);
     }
@@ -4141,7 +4144,7 @@ TEST_CASE("Light Transformer snippet applies from Quick Add on the canvas with P
     CHECK(afterManifest.contains("LightTransformerDecodeIrradiance") == true);
     CHECK(afterManifest.contains("\"light_transformer\": true") == true);
     CHECK(document.GetDraft(QStringLiteral("light_transformer/model.json")).isEmpty() == false);
-    CHECK(document.GetDraft(QStringLiteral("light_transformer/main_shaders/query.slang")).isEmpty() == false);
+    CHECK(document.GetDraft(QStringLiteral("light_transformer/main_shaders/query.lusl")).isEmpty() == false);
     workspace.Undo();
     CHECK(document.GetDraft(ROOT_GRAPH) == beforeRoot);
     CHECK(document.GetDraft(COMPUTE_MANIFEST) == beforeManifest);

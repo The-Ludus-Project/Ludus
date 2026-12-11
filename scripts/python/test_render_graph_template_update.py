@@ -20,14 +20,14 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         graph.new_workspace(self.root, output='offscreen', renderer_static=True,
                             profiles=('metal', 'wgsl'), template='restir-di')
         self.manifest = self.root / 'main.lushader.json'
-        self.initial = self.root / 'main_shaders/initial.slang'
-        self.helper = self.initial.with_name('initial_emitter_sampling.slang')
+        self.initial = self.root / 'main_shaders/initial.lusl'
+        self.helper = self.initial.with_name('initial_emitter_sampling.luslh')
         self.updated = self.initial.read_bytes()
         self.previous = (Path(__file__).with_name('fixtures') / 'restir_initial_v1.slang').read_bytes()
         self.assertEqual(hashlib.sha256(self.previous).hexdigest(), upgrade.RESTIR_INITIAL_V1_SHA256)
         self.initial.write_bytes(self.previous)
         self.helper.unlink()
-        self.reservoir_helper = self.initial.with_name("initial_reservoir.slang")
+        self.reservoir_helper = self.initial.with_name('initial_reservoir.luslh')
         self.reservoir_helper.unlink()
 
     def test_preview_apply_backup_and_idempotence(self):
@@ -41,7 +41,7 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         self.assertEqual(self.initial.read_bytes(), self.updated)
         self.assertTrue(self.helper.exists())
         self.assertTrue(self.reservoir_helper.exists())
-        self.assertEqual((Path(result['backup']) / 'main_shaders/initial.slang').read_bytes(), self.previous)
+        self.assertEqual((Path(result['backup']) / 'main_shaders/initial.lusl').read_bytes(), self.previous)
         self.assertEqual(self.manifest.read_bytes(), before)
         self.assertFalse(upgrade.update_restir_sampling(self.manifest, apply=True)['updates'])
 
@@ -67,7 +67,7 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         custom = self.previous + b'// authored change\n'
         self.initial.write_bytes(custom)
         result = upgrade.update_restir_sampling(self.manifest, apply=True)
-        self.assertEqual(result['custom_sources_preserved'], ['main_shaders/initial.slang'])
+        self.assertEqual(result['custom_sources_preserved'], ['main_shaders/initial.lusl'])
         self.assertEqual(self.initial.read_bytes(), custom)
         self.initial.write_bytes(self.previous)
         self.helper.write_bytes(b'// authored helper\n')
@@ -100,8 +100,8 @@ class RestirTemplateUpdateTests(unittest.TestCase):
     def test_current_callback_repairs_missing_helper_but_preserves_modified_helper(self):
         self.initial.write_bytes(self.updated)
         result = upgrade.update_restir_sampling(self.manifest, apply=True)
-        self.assertEqual(result['updates'], ['main_shaders/initial_emitter_sampling.slang',
-                                             'main_shaders/initial_reservoir.slang'])
+        self.assertEqual(result['updates'], ['main_shaders/initial_emitter_sampling.luslh',
+                                             'main_shaders/initial_reservoir.luslh'])
         self.assertTrue(self.helper.exists())
         self.assertTrue(self.reservoir_helper.exists())
         self.helper.write_text('// custom helper')
@@ -125,7 +125,7 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         self.initial.write_bytes(self.updated)
         self.helper.write_bytes(alias)
         preview = upgrade.update_restir_sampling(self.manifest)
-        self.assertIn('main_shaders/initial_emitter_sampling.slang', preview['updates'])
+        self.assertIn('main_shaders/initial_emitter_sampling.luslh', preview['updates'])
         self.assertEqual(self.helper.read_bytes(), alias)
         result = upgrade.update_restir_sampling(self.manifest, apply=True)
         self.assertEqual((Path(result['backup']) / 'main_shaders' / self.helper.name).read_bytes(), alias)
@@ -140,7 +140,7 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         (backup / 'main_shaders').symlink_to(outside, target_is_directory=True)
         with self.assertRaises(ToolingError):
             upgrade.update_restir_sampling(self.manifest, apply=True)
-        self.assertFalse((outside / 'initial.slang').exists())
+        self.assertFalse((outside / 'initial.lusl').exists())
         self.assertEqual(self.initial.read_bytes(), self.previous)
 
     def test_installed_template_closure_can_upgrade_copied_source(self):

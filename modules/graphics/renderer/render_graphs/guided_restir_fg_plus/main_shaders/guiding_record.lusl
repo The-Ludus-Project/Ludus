@@ -1,0 +1,18 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "path_evaluation.luslh"
+
+float32x3 RecordPathGuiding(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasCurrentFgPool(scene, launch, inout inoutQueries) == false)
+        return float32x3(0);
+    FgPathReservoir reservoir = LoadFgPath(true, GetFgPixel(launch));
+    if (IsCurrentFgPath(reservoir, scene, launch, inout inoutQueries) == true && reservoir.Weight > 0)
+    {
+        FgPoint receiver = LoadFgReceiver(scene, reservoir, inout inoutQueries);
+        RecordFgGuiding(reservoir.Photon,
+                        EvaluateFgPath(scene, reservoir, receiver, false, inout inoutQueries) * reservoir.Weight);
+    }
+    RecordFgPoolFailure(inoutQueries);
+    return float32x3(0);
+}

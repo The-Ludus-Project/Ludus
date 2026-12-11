@@ -1,0 +1,37 @@
+#include "tile_table.luslh"
+
+// Pass 1 of 3: score this tile's emitters. The tile's invocations split its bins: each
+// writes whole uint32x4 words (four bins), so no two invocations store to the same word and
+// no atomics are needed. Words are unnormalized weights until the prefix pass.
+float32x3 GenerateRay(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    TileLocation tile = GetTileLocation(launch);
+    uint32 emitterCount = GetEmitterCount(scene);
+    uint32 scoredBinCount = GetScoredBinCount(emitterCount);
+    uint32 wordCount = (scoredBinCount + TILED_NEE_BINS_PER_WORD - 1) / TILED_NEE_BINS_PER_WORD;
+    if (tile.LocalIndex >= wordCount || HasTileCapacity(tile.Index) == false)
+    {
+        return float32x3(0.0);
+    }
+    TileReceiver receivers[TILED_NEE_REPRESENTATIVE_COUNT] = void;
+    uint32 receiverCount = 0;
+    LoadTileReceivers(scene, launch, tile, inoutQueries, out receivers, out receiverCount);
+    uint32 invocationCount = tile.ExtentPixel.x * tile.ExtentPixel.y;
+    for (uint32 word = tile.LocalIndex; word < wordCount; word += invocationCount)
+    {
+        uint32x4 weights = uint32x4(0);
+        for (uint32 component = 0; component < TILED_NEE_BINS_PER_WORD; ++component)
+        {
+            uint32 bin = word * TILED_NEE_BINS_PER_WORD + component;
+            if (bin < scoredBinCount)
+            {
+                SetWordComponent(inout weights,
+                                 component,
+                                 asuint(ScoreTileEmitter(scene, bin, receivers, receiverCount)));
+            }
+        }
+        GraphBuffer0[GetTileWord(tile.Index, TILED_NEE_HEADER_WORDS + word)] = weights;
+    }
+    // This pass only builds the table; the shade pass writes the color target.
+    return float32x3(0.0);
+}

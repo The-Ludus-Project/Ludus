@@ -68,7 +68,7 @@
     {
       "id": "Geometry",
       "stage": "vertex",
-      "source": "main_shaders/geometry.slang",
+      "source": "main_shaders/geometry.lusl",
       "function": "TransformGeometry",
       "input": "RendererStatic",
       "output": "RasterVarying",
@@ -77,7 +77,7 @@
     {
       "id": "Color",
       "stage": "fragment",
-      "source": "main_shaders/color.slang",
+      "source": "main_shaders/color.lusl",
       "function": "ShadeColor",
       "input": "RasterVarying",
       "output": "Color",
@@ -86,7 +86,7 @@
     {
       "id": "Depth",
       "stage": "fragment",
-      "source": "main_shaders/depth.slang",
+      "source": "main_shaders/depth.lusl",
       "function": "WriteDepth",
       "input": "RasterVarying",
       "output": "Depth",
@@ -95,7 +95,7 @@
     {
       "id": "Initial",
       "stage": "compute",
-      "source": "main_shaders/initial.slang",
+      "source": "main_shaders/initial.lusl",
       "function": "GenerateConditionalSample",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -104,7 +104,7 @@
     {
       "id": "Temporal",
       "stage": "compute",
-      "source": "main_shaders/temporal.slang",
+      "source": "main_shaders/temporal.lusl",
       "function": "ResampleTemporal",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -113,7 +113,7 @@
     {
       "id": "Spatial",
       "stage": "compute",
-      "source": "main_shaders/spatial.slang",
+      "source": "main_shaders/spatial.lusl",
       "function": "ResampleSpatial",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -122,7 +122,7 @@
     {
       "id": "Shade",
       "stage": "compute",
-      "source": "main_shaders/shade.slang",
+      "source": "main_shaders/shade.lusl",
       "function": "ShadeConditionalRestir",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -181,7 +181,8 @@
       "scene_interface": {
         "version": 1,
         "surface_queries": 16,
-        "visibility_queries": 2
+        "visibility_queries": 2,
+        "kernel_linking": "PerProgram"
       }
     }
   ],

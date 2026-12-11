@@ -63,9 +63,9 @@ class BenchmarkTests(unittest.TestCase):
             self.assertNotIn('AreaLightSource', (output / 'scene-v4.pbrt').read_text())
             manifest = json.loads((output / 'comparison.json').read_text())
             self.assertEqual(manifest['fixture_sha256'], panel.identity())
-            self.assertEqual((output / 'graph/main_shaders/luminaire.slang').read_bytes(),
+            self.assertEqual((output / 'graph/main_shaders/luminaire.luslh').read_bytes(),
                              (Path(__file__).resolve().parents[2] /
-                              'modules/graphics/renderer/render_graphs/slice_sampling_luminaire/main_shaders/luminaire.slang').read_bytes())
+                              'modules/graphics/renderer/render_graphs/slice_sampling_luminaire/main_shaders/luminaire.luslh').read_bytes())
             with self.assertRaises(FileExistsError):
                 write_room(output, panel)
 

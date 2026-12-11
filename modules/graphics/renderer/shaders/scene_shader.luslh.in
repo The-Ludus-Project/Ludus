@@ -19,21 +19,78 @@
 @prelude #define LUDUS_RENDER_GRAPH_RAY_PIPELINE 1
 @prelude #define LUDUS_SCENE_RAY_INTERFACE 1
 @prelude #include "renderer_gpu_preview.slang"
+@prelude RWStructuredBuffer<uint4> GraphBuffer0;
+@prelude #include "renderer_light_transformer_query.slang"
+@prelude #define LUDUS_LTC_TABLE_BINDING LUDUS_GRAPH_LTC_TABLE_BINDING
+@prelude #include "projected_solid_angle.slang"
+@prelude #include "linearly_transformed_cosine.slang"
+@prelude #include "weighted_reservoir.slang"
+@prelude #include "shading_normal.slang"
+@prelude #include "ltc_table.slang"
 
 /// Failure reasons of FailSceneQuery (scene_shader_layout.h); authored reasons start at
 /// SCENE_FAILURE_AUTHORED_FIRST.
 @macro uint32 SCENE_FAILURE_UNSPECIFIED = LUDUS_SCENE_FAILURE_UNSPECIFIED from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_INVALID_RADIANCE = LUDUS_SCENE_FAILURE_INVALID_RADIANCE from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_INTERFACE_VERSION = LUDUS_SCENE_FAILURE_INTERFACE_VERSION from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_SURFACE_BUDGET = LUDUS_SCENE_FAILURE_SURFACE_BUDGET from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_VISIBILITY_BUDGET = LUDUS_SCENE_FAILURE_VISIBILITY_BUDGET from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_LINE_BUDGET = LUDUS_SCENE_FAILURE_LINE_BUDGET from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_INVALID_RAY = LUDUS_SCENE_FAILURE_INVALID_RAY from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_TRAVERSAL = LUDUS_SCENE_FAILURE_TRAVERSAL from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_RANDOM_EXHAUSTED = LUDUS_SCENE_FAILURE_RANDOM_EXHAUSTED from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_INVALID_ARGUMENT = LUDUS_SCENE_FAILURE_INVALID_ARGUMENT from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_LIGHT_SAMPLE = LUDUS_SCENE_FAILURE_LIGHT_SAMPLE from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_STORAGE_CAPACITY = LUDUS_SCENE_FAILURE_STORAGE_CAPACITY from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_STORED_RECORD = LUDUS_SCENE_FAILURE_STORED_RECORD from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_SCENE_DATA = LUDUS_SCENE_FAILURE_SCENE_DATA from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_INVALID_WEIGHT = LUDUS_SCENE_FAILURE_INVALID_WEIGHT from "scene_shader.slang"
+@macro uint32 SCENE_FAILURE_BSDF_ONLY_LIGHTS = LUDUS_SCENE_FAILURE_BSDF_ONLY_LIGHTS from "metropolis_layout.h"
+@macro uint32 SCENE_FAILURE_PRIMARY_MATERIAL = LUDUS_SCENE_FAILURE_PRIMARY_MATERIAL from "metropolis_layout.h"
+@macro uint32 SCENE_FAILURE_PHOTON_CAMERA = LUDUS_SCENE_FAILURE_PHOTON_CAMERA from "photon_layout.h"
+@macro uint32 SCENE_FAILURE_PHOTON_CAPACITY = LUDUS_SCENE_FAILURE_PHOTON_CAPACITY from "photon_layout.h"
+@macro uint32 SCENE_FAILURE_PHOTON_DISPATCH = LUDUS_SCENE_FAILURE_PHOTON_DISPATCH from "photon_layout.h"
+@macro uint32 SCENE_FAILURE_GEOMETRY_SAMPLING_LIGHTS = LUDUS_SCENE_FAILURE_GEOMETRY_SAMPLING_LIGHTS from "geometry_sampling_layout.h"
+@macro uint32 SCENE_FAILURE_GEOMETRY_STATISTICS_CAPACITY = LUDUS_SCENE_FAILURE_GEOMETRY_STATISTICS_CAPACITY from "geometry_sampling_layout.h"
+@macro uint32 SCENE_FAILURE_WAVE_DIRECTION = LUDUS_SCENE_FAILURE_WAVE_DIRECTION from "wave_scene_layout.h"
+@macro uint32 SCENE_FAILURE_WAVE_RESOLUTION = LUDUS_SCENE_FAILURE_WAVE_RESOLUTION from "wave_scene_layout.h"
+@macro uint32 SCENE_FAILURE_WAVE_CAPACITY = LUDUS_SCENE_FAILURE_WAVE_CAPACITY from "wave_scene_layout.h"
+@macro uint32 SCENE_FAILURE_WAVE_CONNECTION = LUDUS_SCENE_FAILURE_WAVE_CONNECTION from "wave_scene_layout.h"
+@macro uint32 SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY = LUDUS_SCENE_FAILURE_WAVE_PROPAGATION_CAPACITY from "wave_scene_layout.h"
+@macro uint32 SCENE_FAILURE_WAVE_INTERFACE = LUDUS_SCENE_FAILURE_WAVE_INTERFACE from "wave_scene_layout.h"
+@macro uint32 SCENE_FAILURE_WAVE_OPERATOR_SETTINGS = LUDUS_SCENE_FAILURE_WAVE_OPERATOR_SETTINGS from "wave_scene_layout.h"
 @macro uint32 SCENE_FAILURE_AUTHORED_FIRST = LUDUS_SCENE_FAILURE_AUTHORED_FIRST from "scene_shader.slang"
 @macro uint32 SCENE_FAILURE_REASON_COUNT = LUDUS_SCENE_FAILURE_REASON_COUNT from "scene_shader.slang"
+/// Line visibility capacity (scene_shader_layout.h).
+@macro uint32 SCENE_LINE_INTERVAL_ARRAY_CAPACITY = LUDUS_SCENE_LINE_INTERVAL_CAPACITY from "scene_shader_layout.h"
+/// Geometry sampling layout constants (geometry_sampling_layout.h).
+@macro uint32 GEOMETRY_SAMPLING_STATISTIC_WORDS = LUDUS_GEOMETRY_SAMPLING_STATISTIC_WORDS from "geometry_sampling_layout.h"
+@macro uint32 GEOMETRY_SAMPLING_HEADER_WORDS = LUDUS_GEOMETRY_SAMPLING_HEADER_WORDS from "geometry_sampling_layout.h"
+@macro uint32 GEOMETRY_COMPARISON_WORDS = LUDUS_GEOMETRY_COMPARISON_WORDS from "geometry_sampling_layout.h"
+/// Metropolis-Hastings layout constants (metropolis_layout.h).
+@macro uint32 MH_MAXIMUM_SCATTERING_DEPTH = LUDUS_MH_MAXIMUM_SCATTERING_DEPTH from "metropolis_layout.h"
+@macro uint32 MH_CAMERA_DIMENSIONS = LUDUS_MH_CAMERA_DIMENSIONS from "metropolis_layout.h"
+@macro uint32 MH_BSDF_DIMENSIONS = LUDUS_MH_BSDF_DIMENSIONS from "metropolis_layout.h"
+@macro uint32 MH_COMPONENTS_PER_WORD = LUDUS_MH_COMPONENTS_PER_WORD from "metropolis_layout.h"
+@macro uint32 MH_GENERATION_WORD = LUDUS_MH_GENERATION_WORD from "metropolis_layout.h"
+@macro uint32 MH_ESTIMATOR_COUNT = LUDUS_MH_ESTIMATOR_COUNT from "metropolis_layout.h"
+@macro uint32 MH_ACCUMULATOR_WORDS = LUDUS_MH_ACCUMULATOR_WORDS from "metropolis_layout.h"
+@macro uint32 MH_FILM_WORDS = LUDUS_MH_FILM_WORDS from "metropolis_layout.h"
+@macro uint32 MH_RECORD_VERSION = LUDUS_MH_RECORD_VERSION from "metropolis_layout.h"
+/// Prepared categorical table constants (prepared_categorical_layout.h).
+@macro uint32 PREPARED_CATEGORICAL_CAPACITY = LUDUS_PREPARED_CATEGORICAL_CAPACITY from "prepared_categorical_layout.h"
+@macro uint32 PREPARED_CATEGORICAL_TICKET_COUNT = LUDUS_PREPARED_CATEGORICAL_TICKET_COUNT from "prepared_categorical_layout.h"
+@macro uint32 PREPARED_CATEGORICAL_WORD_COUNT = LUDUS_PREPARED_CATEGORICAL_WORD_COUNT from "prepared_categorical_layout.h"
 /// Most faces that meet at a UtdEdge: one for a half-plane, two for a wedge.
 @macro uint32 UTD_EDGE_FACE_CAPACITY = LUDUS_WAVE_UTD_MAX_EDGE_FACES from "wave_connection_layout.h"
+/// Wave connection legs and sampling terms (wave_connection_layout.h, wave_sampling_layout.h).
+@macro uint32 WAVE_CONNECTION_LEGS = LUDUS_WAVE_CONNECTION_LEGS from "wave_connection_layout.h"
+@macro uint32 WAVE_SAMPLING_TERM_CAPACITY = LUDUS_WAVE_SAMPLING_TERMS from "wave_sampling_layout.h"
+@macro uint32 WAVE_SAMPLING_DIMENSION_CAPACITY = LUDUS_WAVE_SAMPLING_DIMENSIONS from "wave_sampling_layout.h"
+/// Projected solid-angle polygon capacities and 3x3 LTC column count.
+static const uint32 LTC_COLUMN_COUNT = 3;
+static const uint32 PROJECTED_POLYGON_INPUT_VERTEX_CAPACITY = 7;
+static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 
 @extern from "scene_shader.slang"
 @declare SCENE_INTERFACE_VERSION SCENE_INVALID_INDEX
@@ -98,11 +155,186 @@
     /// Pass a fixed float32 array. Slang deduces its length from the argument.
     uint32 SampleSceneWeightedIndex(inout RayQueryContext queries, in float32 weights[]);
 
-/// Standard BSDF evaluation and smooth-glass chain traversal (scene_shader.slang).
+/// Standard BSDF evaluation, sampling, material helpers and smooth-glass chain traversal (scene_shader.slang).
+@declare SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST SCENE_UNIT_TOLERANCE
+@declare TriangleData
+@declare SceneBsdfRequirement StandardBsdfTransportSample RayLightEvaluation
+@declare EmitterBounds LuminaireInfo EmissiveTriangleSelection GeometryHierarchyNode
+@declare GgxReflectionTerms
 @declare CoatingRandomContext ComputeStandardBsdfCosine EvaluateStandardBsdf SCENE_SPECULAR_CHAIN_EVENTS SpecularChain FollowSpecularChain
+@declare EvaluateLightAlongRay EvaluateStandardSpecularLobe SampleStandardSpecularLobe
+@declare SampleStandardBsdf SampleStandardBsdfTransport SampleDielectricTransport SampleScatteringBsdf
+@declare EvaluateGgxReflectionTerms OffsetPositionWorld
+@declare ComputeMaterialAlpha ComputeMaterialSpecularProbability ComputeConductorFresnelRgb IsCoatedModel
+@declare IsDielectricModel IsDielectricMaterial GetDielectricIndex IsSceneAnalyticLight IsSurfaceCovered
+@declare RequireSceneBsdf ValidateSceneRadiance ResolveGraphRadiance
+@declare GetEmitterCount GetEmitter GetEmitterBounds GetEmitterTriangle GetMaterial
+@declare GetLuminaireCount GetLuminaireInfo SelectEmissiveTriangle EvaluateEmissiveTriangleSelectionPmf
+@declare GetGeometryHierarchyNodeCount GetGeometryHierarchyNode GetGeometryHierarchyTriangle
+@declare GetRayLaunchPixelIndex
 
-/// World-space triangle reads for kernels that traverse the scene themselves.
-@declare TriangleData GetTriangle
+/// World-space triangle and intersection reads (scene_shader.slang, ray_triangle.slang).
+@declare GetTriangle TryIntersectRayTriangle
+
+/// Orthonormal basis, Gaussian axes and multiple importance sampling helpers.
+@declare MakeOrthonormalBasis GaussianAxes TryComputeGaussianAxes
+@declare MultipleImportanceHeuristic MultipleImportanceRule MakeMultipleImportanceRule
+@declare ComputeMultipleImportanceWeight ComputeMultipleImportancePowerWeight
+
+/// Spectral constants (spectral_sensor.slang).
+@declare SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS SPECTRUM_WAVELENGTH_MAXIMUM_NANOMETERS SPECTRUM_WAVELENGTH_RANGE_NANOMETERS
+@declare SPECTRUM_GREEN_BAND_MINIMUM_NANOMETERS SPECTRUM_RED_BAND_MINIMUM_NANOMETERS SPECTRUM_HERO_WAVELENGTH_COUNT
+
+/// Line visibility and emitter chord helpers (scene_shader.slang, emitter_chord.slang).
+@declare LineSegment
+    struct LineVisibility
+    {
+        float32x2 Intervals[SCENE_LINE_INTERVAL_ARRAY_CAPACITY];
+        uint32 IntervalCount;
+        float32 VisibleLengthWorld;
+        bool HasMaskedOccluders;
+    };
+@declare FindVisibleLineIntervals
+@declare SceneEmitterChord EmitterLineProposal
+@declare IsSceneEmitterChordQueryable TryMakeSceneEmitterChord GetSceneEmitterChordBarycentric
+
+/// Stochastic reuse and pairwise MIS helpers (stochastic_reuse.slang, stochastic_pairwise_mis.slang).
+    float32 ComputeBufferReuseCellMass(in RayLaunch launch,
+                                       in RWStructuredBuffer<uint32x4> records,
+                                       in uint32 offset,
+                                       in uint32 slot);
+    uint32 SampleBufferReuseCellNeighbor(in RayLaunch launch,
+                                         in RWStructuredBuffer<uint32x4> records,
+                                         in uint32 offset,
+                                         in uint32 scope,
+                                         in uint32 dimension,
+                                         in uint32 canonicalSlot,
+                                         in float32 totalMass,
+                                         out float32 outProbability,
+                                         inout RayQueryContext queries);
+@declare REUSE_CELL_WIDTH GetReuseCanonicalSlot GetReuseCellExtent GetReuseCellPixel
+@declare SampleReuseCellIndex SampleReuseCellRandom
+@declare IsPairwiseFinite TryComputePairwiseCanonicalBase TryComputePairwiseCanonicalTerm
+@declare TryComputePairwiseConfidenceScale TryComputePairwiseContributionWeight TryComputePairwiseNeighborMis
+@declare TryComputePairwiseResamplingWeight TryComputePairwiseShiftedTarget TryComputeStochasticMisWeight
+
+/// Prepared categorical sampling (prepared_categorical.slang).
+@declare PreparedCategoricalStatus
+    struct PreparedCategoricalTable
+    {
+        uint32 Words[PREPARED_CATEGORICAL_WORD_COUNT];
+    };
+    PreparedCategoricalStatus TryPrepareCategorical(in float32 weights[PREPARED_CATEGORICAL_CAPACITY],
+                                                    in uint32 count,
+                                                    out PreparedCategoricalTable outTable);
+@declare TrySelectPreparedCategorical EvaluatePreparedCategoricalPmf
+
+/// Metropolis-Hastings helpers (metropolis.slang).
+@declare JumpRestoreRates MetropolisTour WeightedRadiance
+@declare TryAddWeightedRadiance TryResolveWeightedRadiance TryMutateMetropolisPrimary
+@declare TryComputeSymmetricMetropolisAcceptance TryAdvanceMetropolisTour
+@declare TryComputeJumpRestoreRates TrySampleJumpRestoreHoldingTime
+
+/// Polygonal light sampling and LTC helpers (enabled by scene_interface.polygonal_light_sampling).
+@declare MAX_PROJECTED_POLYGON_INPUT_VERTICES
+    struct ProjectedPolygonInput
+    {
+        float32x3 PositionsTangent[PROJECTED_POLYGON_INPUT_VERTEX_CAPACITY];
+        uint32 VertexCount;
+    };
+    struct ProjectedSolidAnglePolygon
+    {
+        float32x2 VerticesXy[PROJECTED_POLYGON_VERTEX_CAPACITY];
+        float32x2 Ellipses[PROJECTED_POLYGON_VERTEX_CAPACITY];
+        uint32 EllipseKinds[PROJECTED_POLYGON_VERTEX_CAPACITY];
+        float32x2 InnerEllipse0;
+        bool IsCentralCase;
+        float32 SectorProjectedSolidAngles[PROJECTED_POLYGON_VERTEX_CAPACITY];
+        float32 ProjectedSolidAngle;
+        uint32 VertexCount;
+        bool IsMirrored;
+    };
+@declare MakeEmptyProjectedSolidAnglePolygon TryPrepareProjectedSolidAnglePolygon
+@declare TrySampleProjectedSolidAnglePolygon EvaluateProjectedSolidAnglePolygonDensity
+    struct SpecularLtc
+    {
+        float32x3 InverseTransform[LTC_COLUMN_COUNT];
+        float32 Norm;
+        float32 FresnelNorm;
+    };
+@declare LookupSpecularLtc ComputeSpecularLtcAlbedo
+@declare ApproximatePolygonIntegral
+    struct LinearlyTransformedCosine
+    {
+        float32x3 InverseTransform[LTC_COLUMN_COUNT];
+        float32x3 Transform[LTC_COLUMN_COUNT];
+        float32 InverseDeterminant;
+    };
+    bool TryMakeLinearlyTransformedCosine(in float32x3 inverseTransform[LTC_COLUMN_COUNT],
+                                          out LinearlyTransformedCosine outDistribution);
+@declare LinearlyTransformedCosinePolygon
+@declare TryPrepareLinearlyTransformedCosinePolygon
+@declare TrySampleLinearlyTransformedCosinePolygon EvaluateLinearlyTransformedCosinePolygonDensity
+@declare GetLinearlyTransformedCosinePolygonIntegral TryApproximateClampedCosinePolygonIntegral
+@declare TryApproximateLinearlyTransformedCosinePolygonIntegral
+@declare WeightedReservoir MakeWeightedReservoir HasReservoirSelection
+@declare TryAddReservoirCandidate TryComputeReservoirContributionWeight
+@declare ClipShadingNormalToOutgoingHemisphere
+
+/// Wave polarization, relay, connection and sampling helpers (wave_*.slang).
+@declare WaveQuery WavePolarization MakeWaveSensorPolarization ApplyWaveFresnelMueller ApplyWaveLinearPolarizer
+@declare ComputeWaveFresnelCoefficients ConvertWaveReflectanceToIndex MeasureWaveLinearPolarizer
+@declare MeasureWaveUnpolarized RotateWaveStokes ScatterStandardBsdfPolarization ScatterDielectricPolarization
+@declare WaveConnectionOperator
+    struct WaveRelay
+    {
+        float32x3 OriginsWorld[WAVE_CONNECTION_LEGS];
+        float32 RefractiveIndices[WAVE_CONNECTION_LEGS];
+        uint32 ReflectionMask;
+        uint32 SegmentCount;
+        bool HasConflict;
+    };
+    struct WaveConnectionChain
+    {
+        float32x3 BeginWorld[WAVE_CONNECTION_LEGS];
+        float32x3 EndWorld[WAVE_CONNECTION_LEGS];
+        float32x3 DirectionWorld[WAVE_CONNECTION_LEGS];
+        float32 LengthWorld[WAVE_CONNECTION_LEGS];
+        float32 RefractiveIndex[WAVE_CONNECTION_LEGS];
+        uint32 ReflectedEntryMask;
+        uint32 LegCount;
+        bool IsDistantSource;
+    };
+    struct WaveSamplingTerms
+    {
+        float32x2 Fields[WAVE_SAMPLING_TERM_CAPACITY];
+        float32x3 PointsWorld[WAVE_SAMPLING_TERM_CAPACITY];
+        uint32 Count;
+    };
+    struct WaveSamplingModel
+    {
+        float32x2 Amplitudes[WAVE_SAMPLING_TERM_CAPACITY];
+        float32 Alpha[WAVE_SAMPLING_TERM_CAPACITY];
+        float32 Beta[WAVE_SAMPLING_TERM_CAPACITY];
+        uint32 Count;
+        float32 Bound;
+        float32 Acceptance;
+        bool IsRejecting;
+    };
+@declare BeginWaveRelay AppendWaveRelayEvent
+@declare TryMakeWaveRelayChain TryMakeDistantWaveRelayChain EvaluateWaveEdgeChain
+@declare MakeStraightWaveConnection TryMakeDistantWaveConnection EvaluateWaveChainConnection
+@declare EvaluateWaveConnectionToReceiver EvaluateUtdConnectionToReceiver EvaluateFraunhoferConnectionToReceiver
+@declare ComputeDistantCoherenceDeviation SampleDistantCoherenceDirection
+@declare WAVE_SAMPLING_DIMENSIONS
+@declare MakeClassicalWaveSamplingModel MakeWaveTriangleSamplingModel TryMakeWaveSamplingConnection
+@declare BeginWaveSamplingTerms EvaluateWaveSamplingDensityRatio IsWaveSamplingRejecting
+    float32x2 SampleWaveSamplingBarycentric(in WaveSamplingModel model,
+                                            in float32x2 classical,
+                                            in float32 draws[WAVE_SAMPLING_DIMENSION_CAPACITY]);
+
+/// Light transformer query helper (enabled by program.light_transformer).
+@declare TryEvaluateLightQuery
 
     /// Reconstruct the rasterized visibility-buffer first hit (visibility_buffer.slang).
     SceneQuery LoadVisibilitySurface(in SceneContext scene,

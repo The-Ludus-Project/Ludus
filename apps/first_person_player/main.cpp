@@ -834,6 +834,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 {
                     return false;
                 }
+#if LUDUS_COMPILED_LOG_LEVEL <= LUDUS_LOG_LEVEL_INFO
                 const rr::RenderGraphReport report = world.Renderer.GetReport();
                 const rr::SkyVisibilityReport shadows = world.Renderer.GetSkyVisibility();
                 LUDUS_LOG_INFO(LOG_PLAYER,
@@ -844,6 +845,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                report.Resources.CreatedMeshes,
                                shadows.Revision,
                                shadows.WholeWorldMaps);
+#endif
             }
             if (frames == FIXTURE_RECOVERED_FRAME)
             {

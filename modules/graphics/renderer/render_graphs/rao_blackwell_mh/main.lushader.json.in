@@ -68,7 +68,7 @@
     {
       "id": "Geometry",
       "stage": "vertex",
-      "source": "main_shaders/geometry.slang",
+      "source": "main_shaders/geometry.lusl",
       "function": "TransformGeometry",
       "input": "RendererStatic",
       "output": "RasterVarying",
@@ -77,7 +77,7 @@
     {
       "id": "Color",
       "stage": "fragment",
-      "source": "main_shaders/color.slang",
+      "source": "main_shaders/color.lusl",
       "function": "ShadeColor",
       "input": "RasterVarying",
       "output": "Color",
@@ -86,7 +86,7 @@
     {
       "id": "Depth",
       "stage": "fragment",
-      "source": "main_shaders/depth.slang",
+      "source": "main_shaders/depth.lusl",
       "function": "WriteDepth",
       "input": "RasterVarying",
       "output": "Depth",
@@ -95,7 +95,7 @@
     {
       "id": "RaoBlackwell",
       "stage": "compute",
-      "source": "main_shaders/chain.slang",
+      "source": "main_shaders/chain.lusl",
       "function": "ShadeRaoBlackwell",
       "capture_warmup_setting": "MH_BURN_IN",
       "input": "RayLaunch",
@@ -105,7 +105,7 @@
     {
       "id": "Standard",
       "stage": "compute",
-      "source": "main_shaders/chain.slang",
+      "source": "main_shaders/chain.lusl",
       "function": "ShadeMetropolis",
       "capture_warmup_setting": "MH_BURN_IN",
       "input": "RayLaunch",
@@ -115,7 +115,7 @@
     {
       "id": "WasteRecycling",
       "stage": "compute",
-      "source": "main_shaders/chain.slang",
+      "source": "main_shaders/chain.lusl",
       "function": "ShadeWasteRecycling",
       "capture_warmup_setting": "MH_BURN_IN",
       "input": "RayLaunch",
@@ -125,7 +125,7 @@
     {
       "id": "JumpRestore",
       "stage": "compute",
-      "source": "main_shaders/chain.slang",
+      "source": "main_shaders/chain.lusl",
       "function": "ShadeJumpRestore",
       "capture_warmup_setting": "MH_BURN_IN",
       "input": "RayLaunch",

@@ -25,11 +25,107 @@
       "issue": 1737
     },
     {
+      "path": "modules/graphics/renderer/render_graphs/conditional_restir",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/default",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/forward_lit",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/guided_restir_fg_plus",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/hybrid_indirect_diffuse",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/hybrid_reflections",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/hybrid_shadows",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/light_transformer",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/line_sampling",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/one_more_vertex_nee",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/polygonal_light_sampling",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/rao_blackwell_mh",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/restir_di",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/restir_gi",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/ris_projected_solid_angle",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/rough_pair_slice",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/salesin_jarosz_lines",
+      "issue": 1737
+    },
+    {
       "path": "modules/graphics/renderer/render_graphs/simple_compute_ray_tracing",
       "issue": 1737
     },
     {
+      "path": "modules/graphics/renderer/render_graphs/slice_sampling_luminaire",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/steinberg_physical_optics",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/steinberg_plt",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/tiled_vbuffer_nee",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/veach_guibas_mis",
+      "issue": 1737
+    },
+    {
       "path": "modules/graphics/renderer/render_graphs/visibility_buffer",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/visibility_secondary_rays",
+      "issue": 1737
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/wave_tracing",
       "issue": 1737
     },
     {

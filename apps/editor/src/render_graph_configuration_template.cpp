@@ -1,5 +1,7 @@
 #include "internal/render_graph_configuration_template.h"
 #include "internal/render_graph_build_limits.h"
+#include "internal/render_graph_shader_includes.h"
+#include "internal/render_graph_shader_language.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -41,16 +43,26 @@ bool MergePayload(RenderGraphSnapshot& inoutSnapshot,
                   TemplateInstance& inoutInstance)
 {
     const QString previous = inoutInterface.value(QStringLiteral("payload")).toString();
-    const QString destination = inoutInstance.Directory + QStringLiteral("main_shaders/payload.slang");
-    QByteArray payload = previous.isEmpty() == true
-                             ? ReadTemplate(QStringLiteral("main_shaders/payload.slang"), templateRoot)
-                             : inoutSnapshot.Files.value(previous);
+    QByteArray templatePayload = ReadTemplate(QStringLiteral("main_shaders/payload.lusl"), templateRoot);
+    const QString templatePayloadPath = templatePayload.isEmpty() == false
+                                            ? QStringLiteral("main_shaders/payload.lusl")
+                                            : QStringLiteral("main_shaders/payload.slang");
+    if (templatePayload.isEmpty() == true)
+    {
+        templatePayload = ReadTemplate(templatePayloadPath, templateRoot);
+    }
+    const QString destinationPayloadPath =
+        (previous.isEmpty() == false && previous.endsWith(QStringLiteral(".slang")) == true)
+            ? QStringLiteral("main_shaders/payload.slang")
+            : templatePayloadPath;
+    const QString destination = inoutInstance.Directory + destinationPayloadPath;
+    QByteArray payload = previous.isEmpty() == true ? templatePayload : inoutSnapshot.Files.value(previous);
     QString text = QString::fromUtf8(payload);
     // The build owns full payload grammar and byte-budget validation. Only extend a flat
     // existing payload; never rewrite a user's callback source or discard custom fields.
     static const QRegularExpression PAYLOAD_STRUCTURE(QStringLiteral("struct\\s+ScenePayload\\s*\\{([^{}]*)\\}\\s*;"));
     const QRegularExpressionMatch match = PAYLOAD_STRUCTURE.match(text);
-    static const QRegularExpression RADIANCE_FIELD(QStringLiteral("\\bfloat3\\s+Radiance\\s*;"));
+    static const QRegularExpression RADIANCE_FIELD(QStringLiteral("\\b(?:float3|float32x3)\\s+Radiance\\s*;"));
     static const QRegularExpression LAUNCH_FIELD(QStringLiteral("\\bRayLaunch\\s+Launch\\s*;"));
     static const QRegularExpression LAUNCH_NAME(QStringLiteral("\\bLaunch\\s*(?:;|\\[)"));
     if (match.hasMatch() == false || RADIANCE_FIELD.match(match.captured(1)).hasMatch() == false)
@@ -128,10 +140,16 @@ RenderGraphDocumentStatus CopyShaderSources(RenderGraphSnapshot& inoutSnapshot,
                            .arg(destination);
             return RenderGraphDocumentStatus::Conflict;
         }
+        const bool isLusl = IsLuslShaderSource(relative);
         QRegularExpressionMatchIterator includes = INCLUDE.globalMatch(QString::fromUtf8(bytes));
         while (includes.hasNext() == true)
         {
-            pending.append(QDir(QFileInfo(relative).path()).filePath(includes.next().captured(1)));
+            const QString included = includes.next().captured(1);
+            if (isLusl == true && IsProvidedRenderGraphLuslHeader(included) == true)
+            {
+                continue;
+            }
+            pending.append(QDir(QFileInfo(relative).path()).filePath(included));
         }
     }
     return RenderGraphDocumentStatus::Ok;

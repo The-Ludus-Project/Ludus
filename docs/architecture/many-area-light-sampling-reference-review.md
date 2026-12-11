@@ -381,7 +381,7 @@ is in the authoring guide.
 - **Packages.** Both templates are cooked with every pass on `ComputeBvh`, so both
   use one traversal.
   - The BSDF-only program of each is replaced by a test program
-    (`tests/render_graph_query_count.slang`). It runs the template's own
+    (`tests/render_graph_query_count.luslh`). It runs the template's own
     `ShadeMultipleImportance` unchanged and outputs the number of visibility and
     surface queries it issued, which gives rays per pixel without instrumenting the
     template.

@@ -3210,7 +3210,7 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
         workspace.SetBuildSettings(settings);
     }
     const QString file =
-        QDir(workspace.GetDocument().GetPackageRoot()).filePath(QStringLiteral("main_shaders/color.slang"));
+        QDir(workspace.GetDocument().GetPackageRoot()).filePath(QStringLiteral("main_shaders/color.lusl"));
     QFile original(file);
     REQUIRE(original.open(QIODevice::ReadOnly) == true);
     const QByteArray shader = original.readAll();
@@ -3226,16 +3226,16 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
         QByteArray edited = shader;
         edited.replace("return SampleMaterial(value);",
                        QByteArray("SurfaceSample sample = SampleMaterial(value);\n"
-                                  "    sample.BaseColor = float4(0, 0, 0, 1);\n"
+                                  "    sample.BaseColor = float32x4(0, 0, 0, 1);\n"
                                   "    sample.Emission = ") +
                            emission + ";\n    return sample;");
         return edited;
     };
-    const QByteArray green = makeEmissive("float3(0, 1, 0)");
+    const QByteArray green = makeEmissive("float32x3(0, 1, 0)");
     REQUIRE(green != shader);
     saveShader(green);
     REQUIRE(waitFor([&]() {
-                return workspace.GetDocument().GetDraft(QStringLiteral("main_shaders/color.slang")) == green &&
+                return workspace.GetDocument().GetDraft(QStringLiteral("main_shaders/color.lusl")) == green &&
                        countPrimarySamples(graphView->GetImage(), false) >= COLORED_SAMPLE_MINIMUM;
             }) == true);
     const QString capture = qEnvironmentVariable("LUDUS_EDITOR_GRAPH_CAPTURE");
@@ -3284,8 +3284,8 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
     QPlainTextEdit* sourceText = workspace.findChild<QPlainTextEdit*>(QStringLiteral("renderGraphSource"));
     REQUIRE(sourceFiles != nullptr);
     REQUIRE(sourceText != nullptr);
-    sourceFiles->setCurrentText(QStringLiteral("main_shaders/color.slang"));
-    const QByteArray blue = makeEmissive("float3(0, 0, 1)");
+    sourceFiles->setCurrentText(QStringLiteral("main_shaders/color.lusl"));
+    const QByteArray blue = makeEmissive("float32x3(0, 0, 1)");
     REQUIRE(blue != shader);
     sourceText->setPlainText(QString::fromUtf8(blue));
     const uint64 beforeSave = workspace.GetPreviewOrNull()->GetPresentedGeneration();
@@ -3315,11 +3315,11 @@ TEST_CASE("World viewport follows project shaders and keeps drawable output afte
     // Direct document edits above bypass the source controller. Rebind through the selector
     // so the next shader edit uses the restored graph's current revision.
     sourceFiles->setCurrentText(workspace.GetDocument().GetRootGraph());
-    sourceFiles->setCurrentText(QStringLiteral("main_shaders/color.slang"));
-    REQUIRE(sourceFiles->currentText() == QStringLiteral("main_shaders/color.slang"));
+    sourceFiles->setCurrentText(QStringLiteral("main_shaders/color.lusl"));
+    REQUIRE(sourceFiles->currentText() == QStringLiteral("main_shaders/color.lusl"));
     const uint64 beforeInvalidShader = workspace.GetLastResult().Request.Request;
     sourceText->setPlainText(QStringLiteral("broken shader source"));
-    REQUIRE(workspace.GetDocument().GetDraft(QStringLiteral("main_shaders/color.slang")) ==
+    REQUIRE(workspace.GetDocument().GetDraft(QStringLiteral("main_shaders/color.lusl")) ==
             QByteArrayLiteral("broken shader source"));
     REQUIRE(workspace.Save() == true);
     REQUIRE(waitFor([&]() {

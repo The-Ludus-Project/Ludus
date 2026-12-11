@@ -1,0 +1,313 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "emitter_sampling.luslh"
+
+// Thanks to Bitterli, Wyman, Pharr, Shirley, Lefohn and Jarosz,
+// "Spatiotemporal reservoir resampling for real-time ray tracing with dynamic direct lighting",
+// ACM TOG 39(4), 2020, and supplemental reservoir-combination algorithms:
+// https://doi.org/10.1145/3386569.3392481
+// https://benedikt-bitterli.me/restir/bitterli20restir-supplemental.pdf
+// Adapted streaming RIS and receiver-relative reservoir combination. This example
+// uses a strictly positive, visibility-free area target, finite history, and
+// conservative same-pixel temporal validation instead of motion reprojection.
+static const uint32 RESERVOIR_WORD_COUNT = 4;
+static const uint32 RESERVOIR_LAYOUT_TAG = 0x52444931;
+static const float32 MINIMUM_TARGET_RADIANCE_PER_AREA = 0.000001;
+static const uint32 INITIAL_PASS_INDEX = 0;
+static const uint32 TEMPORAL_PASS_INDEX = 1;
+static const uint32 SPATIAL_PASS_INDEX = 2;
+
+// Four uint4 words per pixel, no native struct-layout or float quantization dependency.
+// Weight is finalized W, not the streaming weight sum. Count is effective M.
+struct Reservoir
+{
+    uint32 TriangleIndex;
+    float32x2 Barycentric;
+    float32 Weight;
+    uint32 CandidateCount;
+    uint32 ReceiverTriangleIndex;
+    float32x2 ReceiverBarycentric;
+    float32x3 ViewDirectionWorld;
+    uint32 LayoutTag;
+    uint32x2 SceneGeneration;
+    uint32x2 ExtentPixel;
+};
+
+bool HasReservoirCapacity(in RayLaunch launch)
+{
+    uint32 historyWords = GraphBuffer0.GetDimensions();
+    uint32 scratchWords = GraphBuffer1.GetDimensions();
+    uint32 capacity = min(historyWords, scratchWords) / RESERVOIR_WORD_COUNT;
+    return launch.ExtentPixel.y > 0 && launch.ExtentPixel.x > 0 &&
+        launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
+}
+
+/// The receiver past any smooth glass the camera sees through (FollowSpecularChain, up to SCENE_SPECULAR_CHAIN_EVENTS
+/// more surface queries). Every pass draws the same chain from the default dimensions, above the automatic stream these
+/// shaders use, so all of them find the same receiver. A chain that leaves the scene is a camera miss: like one, it
+/// shades no environment and keeps no reservoir.
+SpecularChain FollowReceiverGlass(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries, in SurfaceHit hit)
+{
+    return FollowSpecularChain(scene, launch, inout inoutQueries, hit, SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
+}
+
+Reservoir MakeReceiverReservoir(in SceneContext scene, in RayLaunch launch, in SurfaceHit hit)
+{
+    Reservoir result = 0;
+    result.TriangleIndex = SCENE_INVALID_INDEX;
+    result.ReceiverTriangleIndex = hit.TriangleIndex;
+    result.ReceiverBarycentric = hit.Barycentric;
+    result.ViewDirectionWorld = -normalize(hit.IncomingRay.DirectionWorld);
+    result.LayoutTag = RESERVOIR_LAYOUT_TAG;
+    result.SceneGeneration = scene.Generation;
+    result.ExtentPixel = launch.ExtentPixel;
+    return result;
+}
+
+Reservoir LoadReservoir(in uint32 pixel, in bool isHistory)
+{
+    uint32 address = pixel * RESERVOIR_WORD_COUNT;
+    uint32x4 sample = isHistory == true ? GraphBuffer0[address] : GraphBuffer1[address];
+    uint32x4 receiver = isHistory == true ? GraphBuffer0[address + 1] : GraphBuffer1[address + 1];
+    uint32x4 view = isHistory == true ? GraphBuffer0[address + 2] : GraphBuffer1[address + 2];
+    uint32 identityWord = 3;
+    uint32x4 identity = isHistory == true ? GraphBuffer0[address + identityWord] : GraphBuffer1[address + identityWord];
+    Reservoir result = 0;
+    result.TriangleIndex = sample.x;
+    result.Barycentric = asfloat(sample.yz);
+    result.Weight = asfloat(sample.w);
+    result.CandidateCount = receiver.x;
+    result.ReceiverTriangleIndex = receiver.y;
+    result.ReceiverBarycentric = asfloat(receiver.zw);
+    result.ViewDirectionWorld = asfloat(view.xyz);
+    result.LayoutTag = view.w;
+    result.SceneGeneration = identity.xy;
+    result.ExtentPixel = identity.zw;
+    return result;
+}
+
+void StoreReservoir(in uint32 pixel, in bool isHistory, in Reservoir reservoir)
+{
+    uint32 address = pixel * RESERVOIR_WORD_COUNT;
+    uint32x4 sample = uint32x4(reservoir.TriangleIndex, asuint(reservoir.Barycentric), asuint(reservoir.Weight));
+    uint32x4 receiver =
+        uint32x4(reservoir.CandidateCount, reservoir.ReceiverTriangleIndex, asuint(reservoir.ReceiverBarycentric));
+    uint32x4 view = uint32x4(asuint(reservoir.ViewDirectionWorld), reservoir.LayoutTag);
+    uint32x4 identity = uint32x4(reservoir.SceneGeneration, reservoir.ExtentPixel);
+    uint32 identityWord = 3;
+    if (isHistory == true)
+    {
+        GraphBuffer0[address] = sample;
+        GraphBuffer0[address + 1] = receiver;
+        GraphBuffer0[address + 2] = view;
+        GraphBuffer0[address + identityWord] = identity;
+    }
+    else
+    {
+        GraphBuffer1[address] = sample;
+        GraphBuffer1[address + 1] = receiver;
+        GraphBuffer1[address + 2] = view;
+        GraphBuffer1[address + identityWord] = identity;
+    }
+}
+
+bool HasMatchingIdentity(in Reservoir source, in SceneContext scene, in RayLaunch launch)
+{
+    return source.LayoutTag == RESERVOIR_LAYOUT_TAG && all(source.SceneGeneration == scene.Generation) == true &&
+        all(source.ExtentPixel == launch.ExtentPixel) == true &&
+        source.CandidateCount <= RESTIR_HISTORY_CANDIDATES && IsFiniteBits(source.Weight) == true && source.Weight >= 0;
+}
+
+bool HasMatchingTemporalReceiver(in Reservoir source, in Reservoir current)
+{
+    // Exact receiver/view matches deliberately reject camera motion and disocclusion.
+    // Reusing launch.SampleIndex alone would accept stale buffers after job replacement.
+    return source.ReceiverTriangleIndex == current.ReceiverTriangleIndex &&
+        all(source.ReceiverBarycentric == current.ReceiverBarycentric) == true &&
+        all(source.ViewDirectionWorld == current.ViewDirectionWorld) == true;
+}
+
+// Thanks to the Slang authors, core module noinline attribute reference:
+// https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
+// Keep repeated BSDF evaluation below the existing generated-artifact size limit.
+[noinline] float32x3 EvaluateSampleContributionArea(in SceneContext scene, in SurfaceHit receiver, in uint32 triangleIndex, in float32x2 barycentric)
+{
+    SurfaceHit endpoint = GetSurfaceHit(scene, triangleIndex, barycentric);
+    if (endpoint.IsValid == false)
+    {
+        return float32x3(0);
+    }
+    float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
+    float32 distanceSquaredWorld = dot(offsetWorld, offsetWorld);
+    if (distanceSquaredWorld <= 0)
+    {
+        return float32x3(0);
+    }
+    float32x3 directionWorld = offsetWorld * rsqrt(distanceSquaredWorld);
+    MaterialSample material = EvaluateMaterial(scene, receiver);
+    if (material.IsValid == false)
+    {
+        return float32x3(0);
+    }
+    float32 cosSurface = max(dot(normalize(material.ShadingNormalWorld), directionWorld), 0);
+    float32 cosEmitter = abs(dot(normalize(endpoint.GeometricNormalWorld), -directionWorld));
+    float32x3 bsdfValue = float32x3(0.0);
+    float32 bsdfPdfSolidAngle = 0.0;
+    EvaluateStandardBsdf(material,
+                         -normalize(receiver.IncomingRay.DirectionWorld),
+                         directionWorld,
+                         out bsdfValue,
+                         out bsdfPdfSolidAngle);
+    // EvaluateEmission applies the authored emitter-sidedness contract.
+    return EvaluateEmission(scene, endpoint, -directionWorld) * bsdfValue *
+        (cosSurface * cosEmitter / distanceSquaredWorld);
+}
+
+float32 EvaluateSampleTarget(in SceneContext scene, in SurfaceHit receiver, in uint32 triangleIndex, in float32x2 barycentric)
+{
+    float32x3 contribution = EvaluateSampleContributionArea(scene, receiver, triangleIndex, barycentric);
+    const float32x3 luminanceWeights = float32x3(0.2126, 0.7152, 0.0722);
+    // Positive support, including zero-contribution proposals, avoids discarding
+    // samples that may contribute at a different receiving surface during reuse.
+    return max(dot(contribution, luminanceWeights), MINIMUM_TARGET_RADIANCE_PER_AREA);
+}
+
+// Reserve a distinct addressed-random scope for each reuse pass. Initial RIS
+// uses the scene API scope (pixel, 0); reuse must not repeat its selection coins.
+float32 SampleReuseRandom(in RayLaunch launch, in uint32 dimension)
+{
+    uint32 pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
+    RandomAddress address = MakeRandomAddress(uint32x2(pixel, GetGraphPassIndex()), launch.SampleIndex, dimension);
+    return SampleRandomFloat01(launch.Seed, address);
+}
+
+void StreamReservoir(in uint32 triangleIndex,
+                     in float32x2 barycentric,
+                     in float32 weight,
+                     in uint32 candidateCount,
+                     in float32 randomValue,
+                     inout Reservoir inoutReservoir,
+                     inout float32 inoutWeightSum,
+                     inout RayQueryContext inoutQueries)
+{
+    // Zero-weight proposals still contribute to M.
+    inoutReservoir.CandidateCount += candidateCount;
+    if (IsFiniteBits(weight) == false || weight < 0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        return;
+    }
+    if (weight == 0)
+    {
+        return;
+    }
+    inoutWeightSum += weight;
+    if (IsFiniteBits(inoutWeightSum) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        return;
+    }
+    if (randomValue < weight / inoutWeightSum)
+    {
+        inoutReservoir.TriangleIndex = triangleIndex;
+        inoutReservoir.Barycentric = barycentric;
+    }
+}
+
+void FinalizeReservoir(in SceneContext scene,
+                       in SurfaceHit receiver,
+                       in float32 weightSum,
+                       inout Reservoir inoutReservoir,
+                       inout RayQueryContext inoutQueries)
+{
+    if (inoutReservoir.CandidateCount == 0 || inoutReservoir.TriangleIndex == SCENE_INVALID_INDEX)
+    {
+        inoutReservoir.Weight = 0;
+        return;
+    }
+    float32 target = EvaluateSampleTarget(scene, receiver, inoutReservoir.TriangleIndex, inoutReservoir.Barycentric);
+    inoutReservoir.Weight = weightSum / (float32(inoutReservoir.CandidateCount) * target);
+    // Cap represented history AFTER normalization; W must retain its finalized scale.
+    inoutReservoir.CandidateCount = min(inoutReservoir.CandidateCount, RESTIR_HISTORY_CANDIDATES);
+    if (IsFiniteBits(inoutReservoir.Weight) == false || inoutReservoir.Weight < 0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    }
+}
+
+void MergeReservoir(in SceneContext scene,
+                    in SurfaceHit receiver,
+                    in Reservoir source,
+                    in float32 randomValue,
+                    inout Reservoir inoutReservoir,
+                    inout float32 inoutWeightSum,
+                    inout RayQueryContext inoutQueries)
+{
+    float32 weight = 0;
+    if (source.TriangleIndex != SCENE_INVALID_INDEX && source.CandidateCount > 0)
+    {
+        weight = EvaluateSampleTarget(scene, receiver, source.TriangleIndex, source.Barycentric) * source.Weight *
+            float32(source.CandidateCount);
+    }
+    StreamReservoir(source.TriangleIndex,
+                    source.Barycentric,
+                    weight,
+                    source.CandidateCount,
+                    randomValue,
+                    inout inoutReservoir,
+                    inout inoutWeightSum,
+                    inout inoutQueries);
+}
+
+bool CanReuseSpatialReceiver(in SceneContext scene, in SurfaceHit receiver, in Reservoir source)
+{
+    SurfaceHit neighbor = GetSurfaceHit(scene, source.ReceiverTriangleIndex, source.ReceiverBarycentric);
+    if (neighbor.IsValid == false || neighbor.MaterialIndex != receiver.MaterialIndex)
+    {
+        return false;
+    }
+    float32x3 differenceWorld = neighbor.PositionWorld - receiver.PositionWorld;
+    return dot(normalize(neighbor.ShadingNormalWorld), normalize(receiver.ShadingNormalWorld)) >=
+        RESTIR_SPATIAL_NORMAL_COSINE &&
+        dot(differenceWorld, differenceWorld) <= RESTIR_SPATIAL_DISTANCE_WORLD * RESTIR_SPATIAL_DISTANCE_WORLD;
+}
+
+float32x3 ShadeReservoir(in SceneContext scene, in SurfaceHit receiver, in Reservoir reservoir, inout RayQueryContext inoutQueries)
+{
+    if (reservoir.TriangleIndex == SCENE_INVALID_INDEX || reservoir.Weight <= 0)
+    {
+        return float32x3(0);
+    }
+    SurfaceHit endpoint = GetSurfaceHit(scene, reservoir.TriangleIndex, reservoir.Barycentric);
+    if (endpoint.IsValid == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return float32x3(0);
+    }
+    float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
+    float32 distanceWorld = length(offsetWorld);
+    if (distanceWorld <= 0)
+    {
+        return float32x3(0);
+    }
+    IncidentLightSample lightSample = 0;
+    lightSample.TriangleIndex = reservoir.TriangleIndex;
+    lightSample.Barycentric = reservoir.Barycentric;
+    lightSample.PositionWorld = endpoint.PositionWorld;
+    lightSample.DirectionWorld = offsetWorld / distanceWorld;
+    lightSample.DistanceWorld = distanceWorld;
+    lightSample.HasFiniteEndpoint = true;
+    lightSample.HasSample = true;
+    float32x3 contribution =
+        EvaluateSampleContributionArea(scene, receiver, reservoir.TriangleIndex, reservoir.Barycentric);
+    if (any(contribution > float32x3(0.0)) == false)
+    {
+        return float32x3(0);
+    }
+    if (TestVisibility(scene, inout inoutQueries, receiver, lightSample) != SceneQuery::Miss)
+    {
+        return float32x3(0);
+    }
+    return contribution * reservoir.Weight;
+}

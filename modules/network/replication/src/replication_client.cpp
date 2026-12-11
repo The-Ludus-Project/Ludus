@@ -30,9 +30,35 @@ bool SendFeedbackMessage(const ReplicationRegistry& registry,
 
 ReplicationClient::ReplicationClient(const ReplicationRegistry& registry) noexcept : mRegistry(registry) {}
 
+bool ReplicationClient::ReserveStorage(usize objects) noexcept
+{
+    if (mHasReceivedUpdate == true || mLastFeedbackTick != 0 || mExpandedObjects.GetSize() != 0 ||
+        objects < MAX_REPLICATION_OBJECTS || objects > MAX_CONFIGURED_REPLICATION_OBJECTS)
+    {
+        return false;
+    }
+    return objects == MAX_REPLICATION_OBJECTS || mExpandedObjects.TryResize(objects) == true;
+}
+
+BorrowedView<ReplicationClient::ObjectView> ReplicationClient::getObjects() noexcept
+{
+    return mExpandedObjects.GetSize() != 0 ? BorrowedView<ObjectView>{mExpandedObjects}
+                                           : BorrowedView<ObjectView>{mObjects};
+}
+
+BorrowedView<const ReplicationClient::ObjectView> ReplicationClient::getObjects() const noexcept
+{
+    return mExpandedObjects.GetSize() != 0 ? BorrowedView<const ObjectView>{mExpandedObjects}
+                                           : BorrowedView<const ObjectView>{mObjects};
+}
+
 void ReplicationClient::Reset() noexcept
 {
-    mObjects = {};
+    for (ObjectView& view : getObjects())
+    {
+        view = {};
+    }
+    mHasReceivedUpdate = false;
     mLastFeedbackTick = 0;
     mAcknowledgementCursor = 0;
     mRequestCursor = 0;
@@ -41,21 +67,23 @@ void ReplicationClient::Reset() noexcept
 bool ReplicationClient::ValidateUpdate(Channel lane, uint16 kind, BorrowedView<const uint8> payload) const noexcept
 {
     Update update;
-    return DecodeUpdate(mRegistry, lane, kind, payload, update);
+    return DecodeUpdate(mRegistry, lane, kind, payload, update, getObjects().GetSize());
 }
 
 void ReplicationClient::ReceiveUpdate(Channel lane, uint16 kind, BorrowedView<const uint8> payload) noexcept
 {
+    const BorrowedView<ObjectView> objects = getObjects();
     Update update;
-    if (DecodeUpdate(mRegistry, lane, kind, payload, update) == false)
+    if (DecodeUpdate(mRegistry, lane, kind, payload, update, objects.GetSize()) == false)
     {
         return;
     }
 
+    mHasReceivedUpdate = true;
     for (usize index = 0; index < update.Count; ++index)
     {
         const StateRecord& record = update.Records[index];
-        ObjectView& view = mObjects[record.Key.Id.Slot];
+        ObjectView& view = objects[record.Key.Id.Slot];
         if (update.Kind == ReplicationKind::Spawn || update.Kind == ReplicationKind::Hide)
         {
             const uint32 generation = record.Key.Id.Generation;
@@ -117,11 +145,12 @@ ReplicationTraffic ReplicationClient::SendFeedback(uint32 tick, const Replicatio
         return traffic;
     }
     mLastFeedbackTick = tick;
+    const BorrowedView<ObjectView> objects = getObjects();
 
-    for (usize offset = 0; offset < mObjects.GetSize(); ++offset)
+    for (usize offset = 0; offset < objects.GetSize(); ++offset)
     {
-        const usize index = (mAcknowledgementCursor + offset) % mObjects.GetSize();
-        ObjectView& view = mObjects[index];
+        const usize index = WrapCursor(mAcknowledgementCursor + offset, objects.GetSize());
+        ObjectView& view = objects[index];
         if (view.shouldAcknowledge == true)
         {
             if (SendFeedbackMessage(mRegistry,
@@ -132,16 +161,16 @@ ReplicationTraffic ReplicationClient::SendFeedback(uint32 tick, const Replicatio
                                     traffic) == true)
             {
                 view.shouldAcknowledge = false;
-                mAcknowledgementCursor = (index + 1) % mObjects.GetSize();
+                mAcknowledgementCursor = WrapCursor(index + 1, objects.GetSize());
             }
             break;
         }
     }
 
-    for (usize offset = 0; offset < mObjects.GetSize(); ++offset)
+    for (usize offset = 0; offset < objects.GetSize(); ++offset)
     {
-        const usize index = (mRequestCursor + offset) % mObjects.GetSize();
-        ObjectView& view = mObjects[index];
+        const usize index = WrapCursor(mRequestCursor + offset, objects.GetSize());
+        ObjectView& view = objects[index];
         if (view.isVisible == true &&
             (view.Sample.BaselineTick == 0 || view.RequiredBaseline > view.Sample.BaselineTick) &&
             tick - view.LastRequest >= REPLICATION_RETRY_TICKS)
@@ -154,7 +183,7 @@ ReplicationTraffic ReplicationClient::SendFeedback(uint32 tick, const Replicatio
                                     traffic) == true)
             {
                 view.LastRequest = tick;
-                mRequestCursor = (index + 1) % mObjects.GetSize();
+                mRequestCursor = WrapCursor(index + 1, objects.GetSize());
             }
             break;
         }
@@ -164,11 +193,12 @@ ReplicationTraffic ReplicationClient::SendFeedback(uint32 tick, const Replicatio
 
 bool ReplicationClient::Read(ReplicationId id, ReplicationSample& outSample) const noexcept
 {
-    if (id.Slot >= mObjects.GetSize())
+    const BorrowedView<const ObjectView> objects = getObjects();
+    if (id.Slot >= objects.GetSize())
     {
         return false;
     }
-    const ObjectView& view = mObjects[id.Slot];
+    const ObjectView& view = objects[id.Slot];
     if (view.isVisible == false || view.Sample.Id != id || view.Sample.BaselineTick == 0)
     {
         return false;

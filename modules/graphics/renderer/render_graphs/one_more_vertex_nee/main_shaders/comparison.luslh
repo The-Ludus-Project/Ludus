@@ -1,0 +1,53 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+// Shading owns transport. Resolve passes read its two matched comparison estimates, with no repeated rays.
+static const uint32 OMV_COMPARISON_WORDS = GEOMETRY_COMPARISON_WORDS;
+static const uint32 OMV_COMPARISON_VERSION = 1;
+static const uint32 OMV_COMPARISON_IDENTITY_WORD = 2;
+static const uint32 OMV_COMPARISON_STATUS_WORD = 3;
+
+bool HasOmvComparisonCapacity(in RayLaunch launch)
+{
+    uint32 wordCount = GraphBuffer1.GetDimensions();
+    uint32 capacity = wordCount / OMV_COMPARISON_WORDS;
+    return launch.ExtentPixel.x > 0 && launch.ExtentPixel.y > 0 &&
+        launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
+}
+uint32 GetOmvComparisonBase(in RayLaunch launch)
+{
+    return (launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x) * OMV_COMPARISON_WORDS;
+}
+void StoreOmvComparisons(in SceneContext scene, in RayLaunch launch, in float32x3 geometry, in float32x3 bsdf, in RayQueryContext queries)
+{
+    uint32 base = GetOmvComparisonBase(launch);
+    GraphBuffer1[base] = asuint(float32x4(geometry, 0));
+    GraphBuffer1[base + 1] = asuint(float32x4(bsdf, 0));
+    GraphBuffer1[base + OMV_COMPARISON_IDENTITY_WORD] =
+        uint32x4(scene.Generation, launch.SampleIndex, OMV_COMPARISON_VERSION);
+    GraphBuffer1[base + OMV_COMPARISON_STATUS_WORD] =
+        uint32x4(queries.HasFailed == true ? 1 : 0, queries.FailureReason, launch.ExtentPixel);
+}
+float32x3 LoadOmvComparison(in SceneContext scene, in RayLaunch launch, in bool isGeometry, inout RayQueryContext inoutQueries)
+{
+    if (HasOmvComparisonCapacity(launch) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    uint32 base = GetOmvComparisonBase(launch);
+    uint32x4 identity = GraphBuffer1[base + OMV_COMPARISON_IDENTITY_WORD];
+    uint32x4 status = GraphBuffer1[base + OMV_COMPARISON_STATUS_WORD];
+    if (all(identity == uint32x4(scene.Generation, launch.SampleIndex, OMV_COMPARISON_VERSION)) == false ||
+        all(status.zw == launch.ExtentPixel) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        return float32x3(0);
+    }
+    if (status.x != 0)
+    {
+        FailSceneQuery(inout inoutQueries, status.y);
+        return float32x3(0);
+    }
+    return asfloat(GraphBuffer1[base + (isGeometry == true ? 0 : 1)].xyz);
+}
