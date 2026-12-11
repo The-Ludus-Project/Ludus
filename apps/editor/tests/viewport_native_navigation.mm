@@ -3,6 +3,7 @@
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
+#include "internal/viewport_object_interaction.h"
 #include "internal/workspace_style.h"
 #include "internal/world_document.h"
 #include "internal/world_workspace.h"
@@ -14,6 +15,8 @@
 
 #include <QAbstractEventDispatcher>
 #include <QApplication>
+#include <QCoreApplication>
+#include <QDebug>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -24,6 +27,7 @@
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPushButton>
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QStringList>
@@ -252,9 +256,162 @@ void ActivateViewportForPacing(PreviewViewport& inoutViewport)
 
 namespace
 {
-void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplacement)
+class NativeTransformTrace final : public QObject
+{
+public:
+    QStringList Events;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        switch (event->type())
+        {
+            case QEvent::Leave:
+            case QEvent::MouseButtonPress:
+            case QEvent::MouseButtonRelease:
+            case QEvent::MouseMove:
+            case QEvent::FocusOut:
+            case QEvent::WindowDeactivate:
+            case QEvent::UngrabMouse:
+                Events.append(watched->objectName() + QLatin1Char(' ') + QDebug::toString(event->type()));
+                break;
+            default:
+                break;
+        }
+        return false;
+    }
+};
+
+void CheckNativeTransformInput(PreviewViewport& inoutViewport,
+                               QQuickWindow& inoutSurface,
+                               QPushButton& inoutOutsideControl,
+                               const WorldDocument& world)
+{
+    inoutViewport.setObjectName(QStringLiteral("PreviewViewport"));
+    inoutOutsideControl.setObjectName(QStringLiteral("Other control"));
+    NativeTransformTrace trace;
+    inoutViewport.installEventFilter(&trace);
+    inoutSurface.installEventFilter(&trace);
+    inoutOutsideControl.installEventFilter(&trace);
+    ViewportObjectInteraction& interaction = inoutViewport.GetObjectInteraction();
+    const QString selected = QStringLiteral("starter.cube");
+    interaction.SetWorld(world, selected, true);
+    const QRectF frame = inoutViewport.GetInteractionFrame();
+    REQUIRE(frame.isEmpty() == false);
+    const auto getHandleInSurface = [&](ViewportObjectInteraction::HandleKind kind) {
+        ViewportObjectOverlay overlay;
+        interaction.BuildOverlay(frame, overlay);
+        for (const ViewportHandleFill& fill : overlay.HandleFills)
+        {
+            if (fill.CornerCount != 4)
+            {
+                continue;
+            }
+            const QPointF center = (fill.CornersPixel[0] + fill.CornersPixel[2]) * 0.5;
+            if (interaction.Hover(center, frame) == true && interaction.GetHoveredHandle().Kind == kind)
+            {
+                return inoutSurface.mapFromGlobal(inoutViewport.mapToGlobal(center.toPoint()));
+            }
+        }
+        FAIL("Could not acquire the native fixture's transform handle");
+        return QPoint{};
+    };
+    const QPoint outside =
+        inoutSurface.mapFromGlobal(inoutOutsideControl.mapToGlobal(inoutOutsideControl.rect().center()));
+    REQUIRE(QRect(QPoint{}, inoutSurface.size()).contains(outside) == false);
+    QSignalSpy commits(&interaction, &ViewportObjectInteraction::PlacementCommitted);
+    QSignalSpy clicks(&inoutOutsideControl, &QPushButton::clicked);
+
+    const QPoint plane = getHandleInSurface(ViewportObjectInteraction::HandleKind::Plane);
+    REQUIRE(QRect(QPoint{}, inoutSurface.size()).contains(plane) == true);
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDown, plane);
+    CAPTURE(trace.Events.join(QStringLiteral(" | ")).toStdString());
+    REQUIRE(interaction.IsDragging() == true);
+    const ViewportObjectInteraction::HandleTarget handle = interaction.GetDraggedHandle();
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDragged, outside);
+    REQUIRE(interaction.GetDraggedHandle() == handle);
+    ViewportObjectOverlay overlay;
+    interaction.BuildOverlay(frame, overlay);
+    CHECK(overlay.ReadoutText.isEmpty() == false);
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseUp, outside);
+    CAPTURE(trace.Events.join(QStringLiteral(" | ")).toStdString());
+    CHECK(commits.count() == 1);
+    CHECK(clicks.count() == 0);
+    CHECK(interaction.IsDragging() == false);
+
+    interaction.SetTool(ViewportObjectInteraction::Tool::Scale);
+    const QPoint scale = getHandleInSurface(ViewportObjectInteraction::HandleKind::Uniform);
+    REQUIRE(QRect(QPoint{}, inoutSurface.size()).contains(scale) == true);
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDown, scale);
+    const QPoint moved = scale + QPoint(24, -20);
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDragged, moved);
+    REQUIRE(interaction.IsDragging() == true);
+    QWidget focusTarget;
+    focusTarget.setWindowTitle(QStringLiteral("Transform focus target"));
+    focusTarget.resize(240, 120);
+    focusTarget.show();
+    QWindow* focusWindowOrNull = focusTarget.windowHandle();
+    REQUIRE(focusWindowOrNull != nullptr);
+    NSWindow* cocoaFocusTarget = GetNativeView(*focusWindowOrNull).window;
+    REQUIRE(cocoaFocusTarget != nil);
+    [cocoaFocusTarget makeKeyAndOrderFront:nil];
+    const bool hasNativeActivation =
+        WaitForNativeCondition([&focusTarget]() { return focusTarget.isActiveWindow(); }, 1000);
+    if (hasNativeActivation == false)
+    {
+        // A background test process can present frames without macOS granting key-window activation.
+        trace.Events.append(QStringLiteral("Replayed window deactivation"));
+        QEvent deactivate(QEvent::WindowDeactivate);
+        QCoreApplication::sendEvent(&inoutSurface, &deactivate);
+    }
+    CAPTURE(trace.Events.join(QStringLiteral(" | ")).toStdString());
+    REQUIRE(interaction.IsDragging() == false);
+    interaction.BuildOverlay(frame, overlay);
+    CHECK(overlay.ReadoutText.isEmpty() == true);
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseUp, moved);
+    CHECK(commits.count() == 1);
+    focusTarget.close();
+    NSWindow* cocoaViewport = GetNativeView(inoutSurface).window;
+    REQUIRE(cocoaViewport != nil);
+    [cocoaViewport makeKeyAndOrderFront:nil];
+    if (hasNativeActivation == true)
+    {
+        REQUIRE(WaitForNativeCondition([&inoutViewport]() { return inoutViewport.window()->isActiveWindow(); }, 5000) ==
+                true);
+    }
+
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDown, scale);
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDragged, moved);
+    REQUIRE(interaction.IsDragging() == true);
+    // Replay capture loss on the actual embedded receiver.
+    QEvent ungrab(QEvent::UngrabMouse);
+    QCoreApplication::sendEvent(&inoutSurface, &ungrab);
+    REQUIRE(interaction.IsDragging() == false);
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseUp, moved);
+    CHECK(commits.count() == 1);
+
+    const QPoint recover = getHandleInSurface(ViewportObjectInteraction::HandleKind::Uniform);
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDown, recover);
+    REQUIRE(interaction.IsDragging() == true);
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDragged, recover + QPoint(24, -20));
+    SendNativeMouse(inoutSurface, NSEventTypeLeftMouseUp, recover + QPoint(24, -20));
+    CAPTURE(trace.Events.join(QStringLiteral(" | ")).toStdString());
+    CHECK(commits.count() == 2);
+    CHECK(interaction.IsDragging() == false);
+}
+
+enum class NativeViewportFixture : uint8
+{
+    Navigation,
+    Replacement,
+    Transform,
+};
+
+void RunNativeViewportFixture(const QString& runtime, NativeViewportFixture fixture)
 {
     REQUIRE(QApplication::platformName() == QStringLiteral("cocoa"));
+    const bool shouldVerifyReplacement = fixture == NativeViewportFixture::Replacement;
+    const bool shouldVerifyTransform = fixture == NativeViewportFixture::Transform;
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
     const QString root = QFileInfo(directory.path()).canonicalFilePath();
@@ -311,6 +468,7 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
     QWidget host;
     QVBoxLayout layout(&host);
     QLineEdit field;
+    QPushButton outsideControl(QStringLiteral("Other control"));
     PreviewViewport viewport(&preview);
     if (runtime.isEmpty() == false)
     {
@@ -326,6 +484,10 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
     }
     layout.addWidget(&field);
     layout.addWidget(&viewport, 1);
+    if (shouldVerifyTransform == true)
+    {
+        layout.addWidget(&outsideControl);
+    }
     host.resize(runtime.isEmpty() == true ? 800 : 480, runtime.isEmpty() == true ? 600 : 360);
     if (runtime.isEmpty() == false)
     {
@@ -414,6 +576,12 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
     [NSApp activateIgnoringOtherApps:YES];
     [view.window makeKeyAndOrderFront:nil];
     QTest::qWait(100);
+    if (shouldVerifyTransform == true)
+    {
+        CheckNativeTransformInput(viewport, surface, outsideControl, world);
+        preview.Stop();
+        return;
+    }
     field.setFocus();
     const QJsonObject beforeOrbit = preview.Navigation();
     const QImage originalImage = runtime.isEmpty() == true ? surface.grabWindow() : QImage{};
@@ -697,7 +865,13 @@ void RunNativeViewportFixture(const QString& runtime, bool shouldVerifyReplaceme
 TEST_CASE("Cocoa embedded Metal viewport routes native navigation and releases capture",
           "[.render-native][viewport-native-input]")
 {
-    RunNativeViewportFixture(qEnvironmentVariable("LUDUS_NATIVE_GRAPH_RUNTIME"), false);
+    RunNativeViewportFixture(qEnvironmentVariable("LUDUS_NATIVE_GRAPH_RUNTIME"), NativeViewportFixture::Navigation);
+}
+
+TEST_CASE("Cocoa embedded viewport retains an outside transform drag and cancels on deactivation",
+          "[.render-native][transform-ownership]")
+{
+    RunNativeViewportFixture({}, NativeViewportFixture::Transform);
 }
 
 TEST_CASE("MIS viewport presents both workgroup shapes and retains output through graph replacement",
@@ -706,12 +880,12 @@ TEST_CASE("MIS viewport presents both workgroup shapes and retains output throug
     SECTION("64x1")
     {
         CheckNativeWorkgroup(QStringLiteral(LUDUS_EDITOR_MIS_LINEAR_FIXTURE), 64, 1);
-        RunNativeViewportFixture(QStringLiteral(LUDUS_EDITOR_MIS_LINEAR_FIXTURE), true);
+        RunNativeViewportFixture(QStringLiteral(LUDUS_EDITOR_MIS_LINEAR_FIXTURE), NativeViewportFixture::Replacement);
     }
     SECTION("8x8")
     {
         CheckNativeWorkgroup(QStringLiteral(LUDUS_EDITOR_MIS_TILED_FIXTURE), 8, 8);
-        RunNativeViewportFixture(QStringLiteral(LUDUS_EDITOR_MIS_TILED_FIXTURE), true);
+        RunNativeViewportFixture(QStringLiteral(LUDUS_EDITOR_MIS_TILED_FIXTURE), NativeViewportFixture::Replacement);
     }
 }
 
