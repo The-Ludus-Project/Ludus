@@ -4,6 +4,16 @@
 
 #import <AppKit/AppKit.h>
 
+@interface LudusAccessibilityTestHost : NSView
+@end
+
+@implementation LudusAccessibilityTestHost
+- (BOOL)acceptsFirstResponder
+{
+    return YES;
+}
+@end
+
 namespace
 {
 using namespace ludus::ui;
@@ -66,7 +76,15 @@ TEST_CASE("Cocoa publishes stable accessible controls and retires stale actions"
         elements[3].Enabled = false;
         REQUIRE(surface.Ui.TrySetDocument(elements, VIEWPORT) == Status::Ok);
         REQUIRE(surface.Ui.TryFocus(OPEN));
-        NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+        (void)NSApplication.sharedApplication;
+        const NSRect frame = NSMakeRect(0, 0, 300, 200);
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:frame
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        NSView* view = [[LudusAccessibilityTestHost alloc] initWithFrame:frame];
+        window.contentView = view;
+        REQUIRE([window makeFirstResponder:view] == YES);
         CocoaAccessibility bridge;
         REQUIRE(bridge.TryAttach((__bridge void*)view, Surface::Route, &surface) == Status::Ok);
         bridge.Publish(surface.Ui);
@@ -78,6 +96,9 @@ TEST_CASE("Cocoa publishes stable accessible controls and retires stale actions"
         CHECK([opener.accessibilityLabel isEqualToString:@"Open"] == YES);
         CHECK(opener.accessibilityRole == NSAccessibilityButtonRole);
         CHECK(child.accessibilityFocusedUIElement == opener);
+        CHECK(window.firstResponder == child);
+        CHECK(child.nextResponder == view);
+        CHECK(window.accessibilityFocusedUIElement == opener);
         CHECK(opener.accessibilityPerformPress == YES);
         CHECK(surface.LastActivated == OPEN);
         bridge.Publish(surface.Ui);
@@ -101,6 +122,8 @@ TEST_CASE("Cocoa publishes stable accessible controls and retires stale actions"
         REQUIRE(dialog.accessibilityChildren.count == 2);
         CHECK(dialog.accessibilityChildren.firstObject == field);
         CHECK(child.accessibilityFocusedUIElement == field);
+        CHECK(window.firstResponder == field);
+        CHECK(window.accessibilityFocusedUIElement == field);
         CHECK([field.accessibilityLabel isEqualToString:@"Message"] == YES);
         CHECK([field.accessibilitySelectedText isEqualToString:@"cafe\u0301"] == YES);
         NSAccessibilityElement* cancel = dialog.accessibilityChildren.lastObject;
@@ -112,8 +135,20 @@ TEST_CASE("Cocoa publishes stable accessible controls and retires stale actions"
         REQUIRE(surface.Ui.TrySetDocument(elements, VIEWPORT) == Status::Ok);
         bridge.Publish(surface.Ui);
         CHECK(field.superview == nil);
-        CHECK(child.accessibilityFocusedUIElement == child.accessibilityChildren.firstObject);
+        id restored = child.accessibilityChildren.firstObject;
+        CHECK(child.accessibilityFocusedUIElement == restored);
+        CHECK(window.firstResponder == child);
+        CHECK(window.accessibilityFocusedUIElement == restored);
+
+        NSView* other = [[LudusAccessibilityTestHost alloc] initWithFrame:NSZeroRect];
+        [view addSubview:other];
+        REQUIRE([window makeFirstResponder:other] == YES);
+        bridge.Publish(surface.Ui);
+        CHECK(window.firstResponder == other);
+        [other removeFromSuperview];
+        REQUIRE([window makeFirstResponder:child] == YES);
         bridge.Detach();
+        CHECK(window.firstResponder == view);
         CHECK(view.subviews.count == 0);
     }
 }
