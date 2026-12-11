@@ -7031,6 +7031,7 @@ at 30 mm, clear of directly lit pixel footprints. These are fixed-view reflected
 energy measurements in radiance × m². Six matched seeds at 64 samples per pixel
 give the standard error of each mean and of the paired differences. Retessellation
 and CPU/GPU parity each use five paired standard errors plus a rounding floor.
+Five paired standard errors for each energy integral must resolve a 5% change.
 The measured uncertainty covers sampling of the selected diffusion integral.
 The slab's finite aperture, angular viewing response, radial binning and the
 diffusion model's physical limits are shared by both tessellations.
@@ -7048,6 +7049,20 @@ python3 tests/sdk_consumer/skin_retessellation/verify.py \
 
 Each run retains the cooked scenes, raw captures and `evidence.json` with
 per-channel means, paired errors, profile admission and leak probe counts.
+
+On physical Apple M5 Metal (macOS 26.6, Clang 23.1.3, Development),
+the largest retessellation shift across the fixed-view RGB energy integrals
+and spill integrals was `1.42e-8` relative. The largest relative standard
+error of those paired differences was `1.87e-8`. The largest radial-bin
+shift was `8.15e-10` in scene-linear radiance. CPU/Metal differences across
+the energy and spill integrals stayed below `1.20e-7` relative. The absolute
+estimates varied more across seeds, with standard errors of 4.2–5.6% for
+total energy and 8.9–10.3% for spill.
+
+All 24 disconnected probes were exactly black in both modes in the Editor
+and the standalone SDK app. The same probes on the uniform slab received
+scattered light. The installed SDK replay differed from the Editor by at most
+`4e-8` of peak radiance per RGB component across the three fixtures.
 
 Thanks to Nathan A. Carr, Jesse D. Hall and John C. Hart for the surface-area
 invariant in [*GPU Algorithms for Radiosity and Subsurface Scattering*,

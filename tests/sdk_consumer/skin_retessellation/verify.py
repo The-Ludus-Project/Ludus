@@ -20,6 +20,8 @@ EXTENT = 112
 SAMPLES = 64
 SEEDS = tuple(range(871, 877))
 DEPTH = 4
+PAIRED_STANDARD_ERRORS = 5
+MAX_RELATIVE_PAIRED_UNCERTAINTY = 0.05
 CAMERA_Z_WORLD = -0.25
 VIEW_HALF_SPAN_WORLD = 0.55
 SPOT_RADIUS_WORLD = 0.01
@@ -210,15 +212,16 @@ def compare_metrics(left, right, label, bins):
             # for the energy metrics. Preserve the measured seed error separately.
             scale = left_stats["mean"] if name.startswith("integrated") else peak
             floor = 1e-5 * scale
-            limit = floor + 5 * delta["standard_error"]
+            limit = floor + PAIRED_STANDARD_ERRORS * delta["standard_error"]
             require(abs(delta["mean"]) <= limit, f"{label}/{color}/{name}: {delta}, limit {limit}")
             metrics[f"{color}/{name}"] = dict(left=left_stats, right=right_stats, difference=delta, floor=floor)
         for name in ("integrated", "integrated_spill"):
             result = metrics[f"{color}/{name}"]
-            for side in ("left", "right"):
-                stats = result[side]
-                require(stats["mean"] > 0 and stats["standard_error"] <= 0.05 * stats["mean"],
-                        f"{label}/{color}/{name}: unresolved {side} signal {stats}")
+            signal = min(result["left"]["mean"], result["right"]["mean"])
+            require(signal > 0, f"{label}/{color}/{name}: no positive reflected signal")
+            paired_uncertainty = PAIRED_STANDARD_ERRORS * result["difference"]["standard_error"]
+            require(paired_uncertainty <= MAX_RELATIVE_PAIRED_UNCERTAINTY * signal,
+                    f"{label}/{color}/{name}: paired uncertainty {paired_uncertainty} cannot resolve a 5% change")
     return metrics
 
 

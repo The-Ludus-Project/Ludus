@@ -132,6 +132,7 @@ missing evidence.
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Metal | `compute-storage` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `97ef0b2` | 2026-12-11 | [Oblique skin CPU/GPU capture](../architecture/renderer-systems.md#oblique-narrow-spot-reflection-study) | |
+| Metal | `compute-storage` | Passed | physical | Apple M5 (skin retessellation) | Metal (25G72) | macOS 26.6 | manual | `ad598c9e8` | 2026-12-11 | [RT1 Editor and installed-SDK skin captures](../architecture/renderer-systems.md#surface-area-integration-under-retessellation) | |
 | Metal | `inline-ray-queries` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `e1e967155` | 2026-12-11 | [#2116 relocated SDK and continuation proposal qualification](../architecture/renderer-sampling.md#continuation-proposal-qualification) | |
 | Metal | `timestamp-queries` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `e1e967155` | 2026-12-11 | [#2116 primary and MIS kernel benchmark](../architecture/renderer-sampling.md#continuation-proposal-qualification) | |
 | Metal | `portable-raster` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `90afe4dfb` | 2026-12-10 | [#2851 hosted Play and relocated World Release](https://github.com/The-Ludus-Project/Ludus/issues/2851#issuecomment-7599891978) | |
