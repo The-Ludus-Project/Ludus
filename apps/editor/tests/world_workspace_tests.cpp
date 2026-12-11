@@ -3993,11 +3993,13 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
         INFO(exportError.toStdString());
         REQUIRE(isLoaded == true);
         const QString cookedPath = directory.filePath(QStringLiteral("accepted.luscn"));
+        RenderScene exported;
         const bool isExported = ExportCookedWorldScene(directory.path(),
                                                        saved,
                                                        cookedPath,
                                                        directory.filePath(QStringLiteral("accepted.json")),
-                                                       exportError);
+                                                       exportError,
+                                                       &exported);
         INFO(exportError.toStdString());
         REQUIRE(isExported == true);
         const QByteArray bytes = Read(cookedPath);
@@ -4006,14 +4008,20 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
                     reinterpret_cast<const ludus::foundation::uint8*>(bytes.constData()),
                     static_cast<usize>(bytes.size()),
                     cooked) == ludus::resources::Status::Ok);
-        const auto checkCooked = [&cooked](const QString& id, const math::Affine3& expected) {
-            for (const ludus::resources::SceneObject& object : cooked.Objects)
+        REQUIRE(exported.Definition != nullptr);
+        REQUIRE(cooked.Objects.GetSize() == static_cast<usize>(exported.Objects.size()));
+        const auto checkCooked = [&cooked, &exported](const QString& id, const math::Affine3& expected) {
+            // Play maps imported entity keys to the assembled source IDs in this same object order.
+            for (usize index = 0; index < cooked.Objects.GetSize(); ++index)
             {
-                if (object.SourceId == ComputeRenderSceneSourceId(id))
+                if (exported.Objects.at(static_cast<qsizetype>(index)).Id != id)
                 {
-                    CheckRotateFixtureTransforms(object.Transform, expected);
-                    return;
+                    continue;
                 }
+                const ludus::resources::SceneObject& object = cooked.Objects[index];
+                CHECK(object.SourceId == exported.Definition->Objects[index].SourceId);
+                CheckRotateFixtureTransforms(object.Transform, expected);
+                return;
             }
             FAIL("The accepted placement was missing from the player's cooked scene");
         };
