@@ -1,0 +1,7 @@
+#include "graph_schemas.luslh"
+
+// Opaque prepass coverage; shares the authored color vertex stage and Varying.
+void DepthMain(in Varying value)
+{
+    OpaqueDepthMain(value);
+}

@@ -8,7 +8,7 @@ namespace ludus::foundation::filesystem::detail
 {
 inline FileStamp Stamp(const struct stat& info) noexcept
 {
-#if defined(LUDUS_PLATFORM_MACOS)
+#if defined(LUDUS_PLATFORM_MACOS) || defined(LUDUS_PLATFORM_IOS)
     const auto modified = info.st_mtimespec;
     const auto changed = info.st_ctimespec;
 #else

@@ -815,7 +815,6 @@ class Supervisor:
             if len((self.captured_stdout + text).encode()) > MAX_PROTOCOL_LINE:
                 raise ProtocolError("captured command output exceeded its bound")
             self.captured_stdout += text
-        self._writer.output(stage, stream, text)
         if self._ready_marker is not None and stream == "stdout":
             # Output dropped for lack of credit still counts: readiness is a control event.
             seen = self._ready_tail + text
@@ -825,6 +824,9 @@ class Supervisor:
                 self._writer.runtime_ready()
             else:
                 self._ready_tail = seen[-(len(self._ready_marker) - 1):] if len(self._ready_marker) > 1 else ""
+        # Establish the active Play observation before forwarding the chunk. The pipe may combine the
+        # first presented frame and a fresh input record in a single read.
+        self._writer.output(stage, stream, text)
 
     def latch_cancel(self) -> None:
         self.cancel_latched = True
@@ -1563,6 +1565,9 @@ class Operation:
                     player_arguments.append("--project-behavior")
                 except (ValueError, OSError) as error:
                     raise _StageFailed("configuring", "InvalidProject", None, str(error)) from error
+            sky_control = self._options.get("sky_control")
+            if sky_control:
+                player_arguments += ["--sky-control", sky_control]
             capture = self._options.get("capture_next_frame")
             if capture:
                 # The request follows the player's own arguments; Metal's capture layer must be on at launch.
@@ -1791,6 +1796,12 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
                 or not isinstance(spawn, str) or not spawn or len(spawn.encode()) > 256
                 or any(ord(c) < 32 for c in world + spawn)):
             raise ProtocolError("play_world needs a project-relative World and a spawn entity")
+    if "sky_control" in message:
+        sky_control = message.get("sky_control")
+        if (operation != "play_world" or not isinstance(sky_control, str)
+                or not Path(sky_control).is_absolute() or len(sky_control.encode()) > MAX_CAPTURE_DIRECTORY_BYTES
+                or any(ord(c) < 32 for c in sky_control)):
+            raise ProtocolError("sky_control must be an absolute session directory for play_world")
     if "hosted_window" in message:
         hosted = message.get("hosted_window")
         if (operation not in ("build_run", "play_world") or not isinstance(hosted, str) or len(hosted.encode()) > MAX_HOSTED_WINDOW_BYTES

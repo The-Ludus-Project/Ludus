@@ -1,5 +1,7 @@
 #include <ludus/gameplay/camera/director.hpp>
 
+#include "internal/composition.h"
+
 #include <ludus/foundation/math/precision.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -198,6 +200,33 @@ CameraStatus CameraDirector::SetBaseRig(const CameraRigRequest& request) noexcep
     return CameraStatus::Success;
 }
 
+CameraEditField CameraDirector::TryEditBaseRig(const CameraRigDefinition& definition) noexcept
+{
+    if (mHasBase == false)
+    {
+        return CameraEditField::BaseRig;
+    }
+    if (definition.Recipe != mBase.Definition.Recipe || definition.Revision <= mBase.Definition.Revision)
+    {
+        return CameraEditField::RecipeOrRevision;
+    }
+    if (AreLensesCompatible(mBase.Definition.Lens, definition.Lens) == false ||
+        ValidateCameraSample({ .Lens = definition.Lens }) != CameraStatus::Success)
+    {
+        return CameraEditField::Lens;
+    }
+    if (AreFramingParametersValid(definition.Framing, definition.Lens) == false)
+    {
+        return CameraEditField::Framing;
+    }
+    if (ValidateCameraRigDefinition(definition) != CameraStatus::Success)
+    {
+        return CameraEditField::Definition;
+    }
+    mBase.Definition = definition;
+    return CameraEditField::None;
+}
+
 CameraStatus CameraDirector::AcquireOverride(uint64 ownerId,
                                              const CameraRigRequest& request,
                                              int32 priority,
@@ -292,6 +321,9 @@ void CameraDirector::Reset() noexcept
     mHasBase = false;
     mBase = {};
     mBaseSerial = 0;
+    mImpulses = {};
+    mLastImpulseId = 0;
+    mImpulseWorldRevision = 0;
     for (OverrideSlot& record : mOverrides)
     {
         record.IsActive = false;
@@ -394,6 +426,15 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
         return CameraStatus::NoSelection;
     }
     const CameraRigRequest& request = *selection.RequestOrNull;
+    const CameraFramingParameters& framing = request.Definition.Framing;
+    if (framing.IsEnabled == true)
+    {
+        const CameraStatus framingStatus = ValidateFramingTargets(input.FramingTargets, input.ViewportAspect);
+        if (framingStatus != CameraStatus::Success)
+        {
+            return framingStatus;
+        }
+    }
     const float64 applied = math::Min(input.DeltaSeconds, static_cast<float64>(mSettings.MaximumDeltaSeconds));
 
     // Every change happens on a copy, committed only after the sample validates.
@@ -442,7 +483,7 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
             else
             {
                 // Interrupted blend: start exactly from what was last shown.
-                history.Previous.Sample = history.Published;
+                history.Previous.Sample = history.Stable;
                 history.Previous.Pivot = history.PublishedPivot;
                 history.Outgoing = OutgoingKind::Frozen;
             }
@@ -452,6 +493,7 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
         history.Incoming = { .Request = request };
         history.SelectedSerial = selection.Serial;
     }
+    history.Incoming.Request = request;
     if (cut != CameraCutReason::None)
     {
         history.Outgoing = OutgoingKind::None;
@@ -547,6 +589,11 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
         }
     }
 
+    if (framing.IsEnabled == true)
+    {
+        FitCameraFraming(framing, input, result);
+    }
+
     const CameraCollisionParameters& collision = incoming.Request.Definition.Collision;
     CameraCollisionResult collisionResult;
     if (collision.IsEnabled == true)
@@ -600,8 +647,13 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
         return CameraStatus::OutOfRange;
     }
 
+    const CameraSample stable = result;
+    const CameraFramingTrace framingTrace = MeasureCameraFraming(framing, input, stable);
+    bool isEffectSuppressed = false;
+    advanceEffects(input, applied, collision, result, isEffectSuppressed);
     history.HasPublished = true;
     history.Published = result;
+    history.Stable = stable;
     history.PublishedPivot = pivot;
     history.DiscontinuityRevision = revision;
     history.WorldRevision = input.WorldRevision;
@@ -624,6 +676,9 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
         .IsCollisionSolved = collision.IsEnabled,
         .Collision = collisionResult,
         .Outgoing = isBlending == true ? history.Previous.Sample : CameraSample{},
+        .Stable = stable,
+        .Framing = framingTrace,
+        .IsEffectSuppressed = isEffectSuppressed,
         .Published = result,
     };
     mHistory = history;

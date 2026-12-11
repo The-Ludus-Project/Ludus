@@ -370,6 +370,33 @@ WalkingController::StartStatus WalkingController::build(BorrowedView<const Stati
     return StartStatus::Ready;
 }
 
+bool WalkingController::HasLineOfSight(math::Vector3d targetWorld) const noexcept
+{
+    if (mIsPlaced == false || math::IsFinite(targetWorld) == false)
+    {
+        return false;
+    }
+    const math::Vector3d eyeWorld = mCenterWorld + ComputeCenterToEye(getBodyDimensions());
+    const math::Vector3d offsetWorld = targetWorld - eyeWorld;
+    const float64 distanceMetres = math::Length(offsetWorld);
+    if (distanceMetres <= CONTACT_SKIN_METRES)
+    {
+        return true;
+    }
+    const collision::RaycastInput ray
+    {
+        .OriginMesh = eyeWorld,
+        .DirectionMesh = offsetWorld * (1 / distanceMetres),
+        .MaxDistanceMeters = distanceMetres - CONTACT_SKIN_METRES,
+    };
+    const auto hasClearSegment = [&ray](const collision::TriangleMesh& mesh) noexcept {
+        collision::RaycastResult hit;
+        return mesh.IsCooked() == false ||
+               (mesh.RaycastClosest(ray, hit) == collision::Status::Success && hit.HasHit == false);
+    };
+    return hasClearSegment(mSupportMesh) == true && hasClearSegment(mObstacleMesh) == true;
+}
+
 bool WalkingController::hasGeometry() const noexcept
 {
     return mSupportMesh.IsCooked() == true || mObstacleMesh.IsCooked() == true;

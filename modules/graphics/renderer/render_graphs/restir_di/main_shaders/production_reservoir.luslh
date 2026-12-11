@@ -1,0 +1,145 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "reservoir.luslh"
+
+// Thanks to Chris Wyman and Alexey Panteleev, "Rearchitecting Spatiotemporal Resampling for Production",
+// High-Performance Graphics 2021, sections 5.2, 6.2 and 7, https://doi.org/10.2312/hpg.20211281 .
+// Adapted tiled presampling, previous-frame-only reuse and decoupled shading. Only the fresh candidate's
+// visibility enters resampling; cached/retested temporal and spatial visibility affect shading alone.
+// This is the paper's biased direct-light estimator, not an unbiased reference transport profile.
+static const uint32 PRODUCTION_POOL_COUNT = 128;
+static const uint32 PRODUCTION_POOL_SAMPLES = 1024;
+static const uint32 PRODUCTION_POOL_RECORD_COUNT = PRODUCTION_POOL_COUNT * PRODUCTION_POOL_SAMPLES;
+static const uint32 PRODUCTION_TILE_WIDTH = 8;
+static const uint32 PRODUCTION_HISTORY_BANK_COUNT = 2;
+static const uint32 PRODUCTION_LAYOUT_TAG = 0x00525031;
+static const uint32 PRODUCTION_VISIBLE_BIT = 0x01000000;
+static const uint32 PRODUCTION_LAYOUT_MASK = 0x00ffffff;
+static const uint32 PRODUCTION_EXTENT_COMPONENT_BITS = 16;
+static const uint32 PRODUCTION_MAXIMUM_EXTENT_PIXEL = (1 << PRODUCTION_EXTENT_COMPONENT_BITS) - 1;
+static const uint32 PRODUCTION_IDENTITY_WORD = 3;
+static const uint32 PRODUCTION_CANDIDATE_DIMENSION_FIRST = 1;
+static const uint32 PRODUCTION_CANDIDATE_DIMENSION_COUNT = 2;
+static const uint32 PRODUCTION_NEIGHBOR_DIMENSION_FIRST =
+    PRODUCTION_CANDIDATE_DIMENSION_FIRST + PRODUCTION_CANDIDATE_DIMENSION_COUNT * RESTIR_INITIAL_CANDIDATE_COUNT;
+static const uint32 PRODUCTION_MERGE_DIMENSION_FIRST =
+    PRODUCTION_NEIGHBOR_DIMENSION_FIRST + 2 * RESTIR_PRODUCTION_SPATIAL_NEIGHBORS;
+
+struct ProductionReservoir
+{
+    Reservoir Value;
+    uint32 SampleIndex;
+    bool IsVisible;
+    float32x3 VisibilityReceiverWorld; // Local selection metadata; not serialized.
+};
+
+bool HasProductionCapacity(in RayLaunch launch)
+{
+    uint32 poolWords = GraphBuffer0.GetDimensions();
+    uint32 historyWords = GraphBuffer1.GetDimensions();
+    uint32 historyCapacity = historyWords / (RESERVOIR_WORD_COUNT * PRODUCTION_HISTORY_BANK_COUNT);
+    return poolWords >= PRODUCTION_POOL_RECORD_COUNT && launch.ExtentPixel.x > 0 && launch.ExtentPixel.y > 0 &&
+        all(launch.ExtentPixel <= uint32x2(PRODUCTION_MAXIMUM_EXTENT_PIXEL)) == true &&
+        launch.ExtentPixel.x <= historyCapacity / launch.ExtentPixel.y;
+}
+
+uint32 GetProductionHistoryAddress(in RayLaunch launch, in uint32 pixel, in bool isPrevious)
+{
+    uint32 bank = (launch.SampleIndex + (isPrevious == true ? 1 : 0)) % PRODUCTION_HISTORY_BANK_COUNT;
+    return (bank * launch.ExtentPixel.x * launch.ExtentPixel.y + pixel) * RESERVOIR_WORD_COUNT;
+}
+
+ProductionReservoir LoadProductionHistory(in RayLaunch launch, in uint32 pixel)
+{
+    uint32 address = GetProductionHistoryAddress(launch, pixel, true);
+    const uint32x4 sample = GraphBuffer1[address];
+    const uint32x4 receiver = GraphBuffer1[address + 1];
+    const uint32x4 view = GraphBuffer1[address + 2];
+    const uint32x4 identity = GraphBuffer1[address + PRODUCTION_IDENTITY_WORD];
+    ProductionReservoir result = 0;
+    result.Value.TriangleIndex = sample.x;
+    result.Value.Barycentric = asfloat(sample.yz);
+    result.Value.Weight = asfloat(sample.w);
+    result.Value.CandidateCount = receiver.x;
+    result.Value.ReceiverTriangleIndex = receiver.y;
+    result.Value.ReceiverBarycentric = asfloat(receiver.zw);
+    result.Value.ViewDirectionWorld = asfloat(view.xyz);
+    result.Value.LayoutTag = view.w & PRODUCTION_LAYOUT_MASK;
+    result.IsVisible = (view.w & PRODUCTION_VISIBLE_BIT) != 0;
+    result.Value.SceneGeneration = identity.xy;
+    result.Value.ExtentPixel =
+        uint32x2(identity.z & PRODUCTION_MAXIMUM_EXTENT_PIXEL, identity.z >> PRODUCTION_EXTENT_COMPONENT_BITS);
+    result.SampleIndex = identity.w;
+    return result;
+}
+
+bool HasProductionHistory(in ProductionReservoir source, in SceneContext scene, in RayLaunch launch)
+{
+    return launch.SampleIndex > 0 && source.SampleIndex == launch.SampleIndex - 1 &&
+        source.Value.LayoutTag == PRODUCTION_LAYOUT_TAG &&
+        all(source.Value.SceneGeneration == scene.Generation) == true &&
+        all(source.Value.ExtentPixel == launch.ExtentPixel) == true && source.Value.CandidateCount > 0 &&
+        source.Value.CandidateCount <= RESTIR_HISTORY_CANDIDATES && IsFiniteBits(source.Value.Weight) == true &&
+        source.Value.Weight >= 0;
+}
+
+void StoreProductionHistory(in RayLaunch launch, in ProductionReservoir result, in RayQueryContext queries)
+{
+    uint32 pixel = launch.PositionPixel.y * launch.ExtentPixel.x + launch.PositionPixel.x;
+    uint32 address = GetProductionHistoryAddress(launch, pixel, false);
+    Reservoir value = result.Value;
+    GraphBuffer1[address] = uint32x4(value.TriangleIndex, asuint(value.Barycentric), asuint(value.Weight));
+    GraphBuffer1[address + 1] =
+        uint32x4(value.CandidateCount, value.ReceiverTriangleIndex, asuint(value.ReceiverBarycentric));
+    uint32 tag = queries.HasFailed == true ? 0 : PRODUCTION_LAYOUT_TAG;
+    GraphBuffer1[address + 2] =
+        uint32x4(asuint(value.ViewDirectionWorld), tag | (result.IsVisible == true ? PRODUCTION_VISIBLE_BIT : 0));
+    uint32 extent = launch.ExtentPixel.x | (launch.ExtentPixel.y << PRODUCTION_EXTENT_COMPONENT_BITS);
+    GraphBuffer1[address + PRODUCTION_IDENTITY_WORD] = uint32x4(value.SceneGeneration, extent, launch.SampleIndex);
+}
+
+bool TestProductionVisibility(in SceneContext scene,
+                              in SurfaceHit receiver,
+                              in Reservoir reservoir,
+                              inout RayQueryContext inoutQueries)
+{
+    if (reservoir.TriangleIndex == SCENE_INVALID_INDEX || reservoir.Weight <= 0)
+        return false;
+    SurfaceHit endpoint = GetSurfaceHit(scene, reservoir.TriangleIndex, reservoir.Barycentric);
+    if (endpoint.IsValid == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return false;
+    }
+    const float32x3 offsetWorld = endpoint.PositionWorld - receiver.PositionWorld;
+    float32 distanceWorld = length(offsetWorld);
+    if (distanceWorld <= 0)
+        return false;
+    IncidentLightSample sample = 0;
+    sample.TriangleIndex = reservoir.TriangleIndex;
+    sample.Barycentric = reservoir.Barycentric;
+    sample.PositionWorld = endpoint.PositionWorld;
+    sample.DirectionWorld = offsetWorld / distanceWorld;
+    sample.DistanceWorld = distanceWorld;
+    sample.HasFiniteEndpoint = true;
+    sample.HasSample = true;
+    return TestVisibility(scene, inout inoutQueries, receiver, sample) == SceneQuery::Miss;
+}
+
+float32x3 EvaluateProductionShading(in SceneContext scene, in SurfaceHit receiver, in ProductionReservoir reservoir)
+{
+    if (reservoir.IsVisible == false || reservoir.Value.TriangleIndex == SCENE_INVALID_INDEX ||
+        reservoir.Value.Weight <= 0)
+        return float32x3(0);
+    return EvaluateSampleContributionArea(scene, receiver, reservoir.Value.TriangleIndex, reservoir.Value.Barycentric) *
+        reservoir.Value.Weight;
+}
+
+uint32 SampleProductionIndex(in RayLaunch launch, in RandomAddress address, in uint32 bound, inout RayQueryContext inoutQueries)
+{
+    uint32 value = 0;
+    if (TrySampleRandomBounded(launch.Seed, address, bound, out value) == false)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_RANDOM_EXHAUSTED);
+    return value;
+}

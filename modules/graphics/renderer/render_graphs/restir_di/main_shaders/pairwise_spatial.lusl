@@ -1,0 +1,155 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "pairwise_common.luslh"
+
+float32x3 ShadeStochasticReservoir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasReservoirCapacity(launch) == false || HasPairwiseCellCapacity(launch) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    SurfaceHit hit = 0;
+    SceneQuery status = TraceClosest(scene, inout inoutQueries, launch.CameraRay, out hit);
+    SpecularChain chain = 0;
+    if (status == SceneQuery::Surface)
+    {
+        chain = FollowReceiverGlass(scene, launch, inout inoutQueries, hit);
+        hit = chain.Hit;
+        status = chain.IsSurface == true ? SceneQuery::Surface
+            : inoutQueries.HasFailed == true ? SceneQuery::Failure
+            : SceneQuery::Miss;
+    }
+    if (status != SceneQuery::Surface)
+    {
+        if (status == SceneQuery::Miss)
+        {
+            Reservoir empty = 0;
+            StoreReservoir(inoutQueries.RandomPixel, true, empty);
+        }
+        return float32x3(0);
+    }
+    Reservoir current = LoadReservoir(inoutQueries.RandomPixel, false);
+    Reservoir result = MakeReceiverReservoir(scene, launch, hit);
+    if (HasMatchingIdentity(current, scene, launch) == false || HasMatchingTemporalReceiver(current, result) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        return float32x3(0);
+    }
+    float32x3 radiance = EvaluateEmission(scene, hit, result.ViewDirectionWorld);
+    if (current.CandidateCount == 0)
+    {
+        StoreReservoir(inoutQueries.RandomPixel, true, result);
+        return chain.Radiance + chain.Throughput * radiance;
+    }
+    uint32x2 extentPixel = GetPairwiseTileExtent(launch);
+    uint32 neighborCount = extentPixel.x * extentPixel.y - 1;
+    uint32 canonicalSlot = GetPairwiseCanonicalSlot(launch);
+    uint32x4 cell = LoadPairwiseCell(launch, inoutQueries.RandomPixel);
+    float32 canonicalTarget = asfloat(cell.y);
+    if (cell.z < current.CandidateCount || IsFiniteBits(canonicalTarget) == false || canonicalTarget <= 0 ||
+        IsFiniteBits(asfloat(cell.w)) == false || asfloat(cell.w) < 0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        return float32x3(0);
+    }
+    float32 canonicalConfidence = float32(current.CandidateCount);
+    float32 confidenceScale = 0;
+    if (TryComputePairwiseConfidenceScale(RESTIR_PAIRWISE_SAMPLES, neighborCount, inout confidenceScale) == false)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    float32 confidenceSum = float32(cell.z - current.CandidateCount) * confidenceScale;
+    float32 canonicalMis = 1;
+    if (confidenceSum > 0)
+    {
+        if (TryComputePairwiseCanonicalBase(confidenceSum, canonicalConfidence, inout canonicalMis) == false)
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        for (uint32 draw = 0; draw < RESTIR_PAIRWISE_CANONICAL_SAMPLES; ++draw)
+        {
+            uint32 slot = SamplePairwiseIndex(launch, draw, neighborCount, inout inoutQueries);
+            slot += slot >= canonicalSlot ? 1 : 0;
+            Reservoir neighbor = LoadReservoir(GetPairwisePixel(launch, slot), false);
+            if (HasMatchingIdentity(neighbor, scene, launch) == false || neighbor.CandidateCount == 0)
+                continue;
+            SurfaceHit receiver = GetPairwiseReceiver(scene, neighbor);
+            float32 target = EvaluateSampleTarget(scene, receiver, current.TriangleIndex, current.Barycentric);
+            float32 term = 0;
+            float32 correctedTerm = 0;
+            if (TryComputePairwiseCanonicalTerm(float32(neighbor.CandidateCount) * confidenceScale,
+                                                confidenceSum,
+                                                canonicalConfidence,
+                                                target,
+                                                canonicalTarget,
+                                                inout term) == false ||
+                TryComputeStochasticMisWeight(term,
+                                              1 / float32(neighborCount),
+                                              RESTIR_PAIRWISE_CANONICAL_SAMPLES,
+                                              inout correctedTerm) == false)
+                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            canonicalMis += correctedTerm;
+        }
+    }
+    float32 weightSum = 0;
+    uint32 canonicalStreamDimension = 32;
+    StreamReservoir(current.TriangleIndex,
+                    current.Barycentric,
+                    canonicalMis * canonicalTarget * current.Weight,
+                    0,
+                    SampleReuseRandom(launch, canonicalStreamDimension),
+                    inout result,
+                    inout weightSum,
+                    inout inoutQueries);
+    if (confidenceSum > 0)
+    {
+        // Subtract the actual CDF increment, matching the implemented distribution.
+        float32 totalMass = max(asfloat(cell.w) - GetPairwiseMass(launch, canonicalSlot), 0);
+        uint32 neighborRandomBase = 64;
+        uint32 dimensionsPerDraw = 4;
+        for (uint32 draw = 0; draw < RESTIR_PAIRWISE_SAMPLES; ++draw)
+        {
+            uint32 dimension = neighborRandomBase + draw * dimensionsPerDraw;
+            float32 probability = 0.0;
+            uint32 slot = SamplePairwiseNeighbor(launch, dimension, canonicalSlot, totalMass, out probability, inout inoutQueries);
+            uint32 pixel = GetPairwisePixel(launch, slot);
+            Reservoir neighbor = LoadReservoir(pixel, false);
+            if (HasMatchingIdentity(neighbor, scene, launch) == false || neighbor.CandidateCount == 0)
+                continue;
+            float32 sourceTarget = asfloat(LoadPairwiseCell(launch, pixel).y);
+            float32 destinationTarget = EvaluateSampleTarget(scene, hit, neighbor.TriangleIndex, neighbor.Barycentric);
+            float32 mis = 0;
+            float32 correctedMis = 0;
+            float32 weight = 0;
+            if (TryComputePairwiseNeighborMis(float32(neighbor.CandidateCount) * confidenceScale,
+                                              confidenceSum,
+                                              canonicalConfidence,
+                                              sourceTarget,
+                                              destinationTarget,
+                                              inout mis) == false ||
+                TryComputeStochasticMisWeight(mis, probability, RESTIR_PAIRWISE_SAMPLES, inout correctedMis) == false ||
+                TryComputePairwiseResamplingWeight(correctedMis, destinationTarget, neighbor.Weight, 1, inout weight) ==
+                false)
+                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            StreamReservoir(neighbor.TriangleIndex,
+                            neighbor.Barycentric,
+                            weight,
+                            0,
+                            SampleReuseRandom(launch, dimension + dimensionsPerDraw - 1),
+                            inout result,
+                            inout weightSum,
+                            inout inoutQueries);
+        }
+    }
+    // Equation 7: UCW = sum(w) / target(Y), with NO additional M division.
+    result.CandidateCount = current.CandidateCount;
+    if (result.TriangleIndex != SCENE_INVALID_INDEX)
+    {
+        float32 target = EvaluateSampleTarget(scene, hit, result.TriangleIndex, result.Barycentric);
+        if (TryComputePairwiseContributionWeight(weightSum, target, inout result.Weight) == false)
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    }
+    if (IsFiniteBits(result.Weight) == false || result.Weight < 0)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    radiance += ShadeReservoir(scene, hit, result, inout inoutQueries);
+    if (inoutQueries.HasFailed == false)
+        StoreReservoir(inoutQueries.RandomPixel, true, result);
+    return chain.Radiance + chain.Throughput * radiance;
+}

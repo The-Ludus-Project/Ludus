@@ -30,6 +30,20 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_FLUID_SURFACE_VERSION = 7;
 inline constexpr foundation::uint32 PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION = 8;
 /// Adds sceneBytes to delimit the verified LUSCN before an optional cooked lighting section.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_BAKED_LIGHTING_VERSION = 9;
+/// Adds the Earth observer and dynamic light bindings. Cooked lighting retains the version 9 layout when present.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_DAY_NIGHT_VERSION = 10;
+/// Shared World Earth setting that opts in to a running cycle in Play.
+inline constexpr char PLAYABLE_DAY_NIGHT_ENABLED[] = "dayNightCycle";
+/// Shared World Earth setting for seconds of simulation time per celestial day.
+inline constexpr char PLAYABLE_DAY_LENGTH[] = "dayLengthSeconds";
+/// Shortest authored day, in simulation seconds.
+inline constexpr foundation::float64 MIN_PLAYABLE_DAY_SECONDS = 1;
+/// Longest authored day, in simulation seconds.
+inline constexpr foundation::float64 MAX_PLAYABLE_DAY_SECONDS = 86400;
+/// Initial authored day length used when turning the cycle on.
+inline constexpr foundation::float64 DEFAULT_PLAYABLE_DAY_SECONDS = 60;
+/// Adds typed World switch rules, with optional day–night bindings and the cooked lighting payload boundary.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_SWITCH_VERSION = 11;
 /// Shared authored and prepared field for the optional procedural water material.
 inline constexpr char PLAYABLE_FLUID_PROCEDURAL_WATER[] = "proceduralWater";
 /// Built-in World component that drives a flat rectangular renderable during Raster Play.
@@ -62,6 +76,12 @@ inline constexpr foundation::usize MAX_PLAYABLE_SPAWN_KEY_BYTES = 128;
 inline constexpr std::string_view PLAYABLE_INTERACT_BEHAVIOR = "interactBehavior";
 /// Built-in World component that starts a saved rotation clip on a reachable fresh Interact press.
 inline constexpr std::string_view PLAYABLE_INTERACT_SEQUENCE = "interactSequence";
+/// Authored and cooked entity field for an On Interact rule.
+inline constexpr std::string_view PLAYABLE_ON_INTERACT = "onInteract";
+/// Serialized action name for the typed light toggle.
+inline constexpr std::string_view PLAYABLE_TOGGLE_LIGHT = "Toggle Light";
+/// Light field retaining its normal intensity while starting dark in Play.
+inline constexpr std::string_view PLAYABLE_LIGHT_STARTS_OFF = "startsOffInPlay";
 /// Smallest accepted distance in metres from the player eye to an interaction origin.
 inline constexpr foundation::float32 MIN_PLAYABLE_INTERACT_REACH_METRES = 0.1F;
 /// Largest accepted distance in metres from the player eye to an interaction origin.

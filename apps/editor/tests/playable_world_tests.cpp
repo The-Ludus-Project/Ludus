@@ -1,19 +1,26 @@
 #include "internal/builtin_world.h"
+#include "internal/cooked_world_lighting.h"
 #include "internal/playable_world.h"
+#include "internal/qt_numeric_stream.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_scene.h"
+#include "internal/world_celestial_light.h"
 #include "internal/world_document.h"
+#include "internal/world_switch_inspector.h"
 #include "playable_snapshot.h"
 #include "scene_fixture.h"
 #include "world_climate_fixture.h"
 
+#include <ludus/content/scene_format/cooked_world_lighting.h>
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/gameplay/weather/cloud_deck.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 
 #include <QCryptographicHash>
+#include <QDataStream>
 #include <QDir>
 #include <QFile>
+#include <QIODevice>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -578,5 +585,164 @@ TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable
         CHECK(PreparePlayableWorld(root, relative, world, QStringLiteral("raster"), output, nullptr, error) == false);
         CHECK(error.contains(QStringLiteral("remove Static Collider")) == true);
     }
+}
+TEST_CASE("Switch rules cook addressed light bindings and preserve an accepted snapshot on a deleted target",
+          "[world][playable-world][world-switch]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    QString error;
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset("world.schema.json"_L1, schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    const foundation::identity::EntropySource entropy = platform::GetSystemEntropySource();
+    QString spawn;
+    QString firstSwitch;
+    QString secondSwitch;
+    QString firstLight;
+    QString secondLight;
+    QString staticLight;
+    REQUIRE(CreateWorldObject(world, entropy, "First Person Player"_L1, spawn, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Cube"_L1, firstSwitch, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Cube"_L1, secondSwitch, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, firstLight, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, secondLight, error) == true);
+    REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, staticLight, error) == true);
+    const auto bind = [&world, &error](const QString& owner, const QString& target) {
+        QJsonObject components = world.Entity(owner).value("components"_L1).toObject();
+        QJsonObject rule = components.value("onInteract"_L1).toObject();
+        rule.insert("light"_L1, target);
+        components.insert("onInteract"_L1, rule);
+        REQUIRE(world.Edit(owner, components, QStringLiteral("Switch"), error) == true);
+    };
+    REQUIRE(world.Attach(firstSwitch, error, "onInteract"_L1) == true);
+    REQUIRE(world.Attach(secondSwitch, error, "onInteract"_L1) == true);
+    bind(firstSwitch, firstLight);
+    bind(secondSwitch, secondLight);
+    const QJsonObject firstLightEntity = world.Entity(firstLight);
+    QJsonObject firstLightComponents = firstLightEntity.value("components"_L1).toObject();
+    QJsonObject light = firstLightComponents.value("light"_L1).toObject();
+    light.insert("startsOffInPlay"_L1, true);
+    firstLightComponents.insert("light"_L1, light);
+    REQUIRE(world.Edit(firstLight, firstLightComponents, QStringLiteral("Entrance Light"), error) == true);
+    const QString output = temporary.filePath("test.luplay"_L1);
+    const auto prepare = [&] {
+        return PreparePlayableWorld(temporary.path(), "test.world.json"_L1, world, "raster"_L1, output, nullptr, error);
+    };
+    INFO(error.toStdString());
+    REQUIRE(prepare() == true);
+    const QByteArray accepted = ReadBytes(output);
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(Decode(accepted, snapshot) == true);
+    REQUIRE(snapshot.Switches.GetSize() == 2);
+    constexpr foundation::uint32 SWITCH_FORMAT = content::scene_format::PLAYABLE_WORLD_SWITCH_VERSION;
+    const qsizetype headerEnd = accepted.indexOf('\n');
+    REQUIRE(headerEnd > 0);
+    QJsonObject header = QJsonDocument::fromJson(accepted.first(headerEnd)).object();
+    CHECK(header.value("version"_L1).toInt() == static_cast<foundation::int32>(SWITCH_FORMAT));
+    CHECK(header.contains("sceneBytes"_L1) == false);
+    const QByteArray sceneBytes = accepted.sliced(headerEnd + 1);
+    header.insert("sceneBytes"_L1, sceneBytes.size());
+    header.insert("behaviorPackage"_L1, QJsonValue::Null);
+    namespace format = content::scene_format;
+    const QByteArray lightingHeader = QJsonDocument(header).toJson(QJsonDocument::Compact);
+    const auto cookLightingFixture = [&](foundation::uint64 lightSourceId) {
+        QByteArray lighting;
+        QDataStream stream(&lighting, QIODevice::WriteOnly);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        stream.setFloatingPointPrecision(QDataStream::SinglePrecision);
+        stream << format::COOKED_WORLD_LIGHTING_MAGIC << format::COOKED_WORLD_LIGHTING_VERSION
+               << static_cast<foundation::uint32>(graphics::renderer::LIGHTING_PROFILE_VERSION);
+        const QByteArray placeholder(static_cast<qsizetype>(format::COOKED_WORLD_LIGHTING_DIGEST_BYTES), '\0');
+        REQUIRE(stream.writeRawData(placeholder.constData(), placeholder.size()) == placeholder.size());
+        stream << static_cast<foundation::uint32>(snapshot.Scene.Objects.GetSize()) << foundation::uint32{1};
+        WriteLittleEndianUint64(stream, lightSourceId);
+        for (const resources::SceneObject& object : snapshot.Scene.Objects)
+        {
+            // A zero-sized chart marks a probe receiver, so the fixture needs no texture payload.
+            WriteLittleEndianUint64(stream, object.SourceId);
+            stream << foundation::uint32{0} << foundation::uint32{0} << foundation::float32{0} << foundation::float32{0}
+                   << foundation::float32{0};
+        }
+        stream << foundation::uint32{0} << foundation::uint32{0};
+        REQUIRE(stream.status() == QDataStream::Ok);
+        SealCookedWorldLighting(lightingHeader, lighting);
+        return lightingHeader + '\n' + sceneBytes + lighting;
+    };
+    first_person::PlayableSnapshot withLighting;
+    REQUIRE(Decode(cookLightingFixture(ComputeEntitySourceId(staticLight)), withLighting) == true);
+    REQUIRE(withLighting.Switches.GetSize() == 2);
+    REQUIRE(withLighting.Lighting.SelectedLightIds.GetSize() == 1);
+    CHECK(withLighting.Lighting.SelectedLightIds[0] == ComputeEntitySourceId(staticLight));
+
+    first_person::PlayableSnapshot fallback;
+    REQUIRE(Decode(cookLightingFixture(ComputeEntitySourceId(firstLight)), fallback) == true);
+    REQUIRE(fallback.Switches.GetSize() == 2);
+    CHECK(fallback.Switches[0].LightSourceId == ComputeEntitySourceId(firstLight));
+    CHECK(fallback.Lighting.Charts.IsEmpty() == true);
+    header.insert("sceneBytes"_L1, sceneBytes.size() - 1);
+    CHECK(Decode(QJsonDocument(header).toJson(QJsonDocument::Compact) + '\n' + sceneBytes, fallback) == false);
+
+    CHECK(snapshot.Switches[0].SwitchSourceId == ComputeEntitySourceId(firstSwitch));
+    CHECK(snapshot.Switches[0].LightSourceId == ComputeEntitySourceId(firstLight));
+    CHECK(snapshot.Switches[0].ShouldStartOff == true);
+    CHECK(snapshot.Switches[1].SwitchSourceId == ComputeEntitySourceId(secondSwitch));
+    CHECK(snapshot.Switches[1].LightSourceId == ComputeEntitySourceId(secondLight));
+    CHECK(snapshot.Switches[1].ShouldStartOff == false);
+
+    WorldSwitchInspector inspector;
+    inspector.Begin(output);
+    const QString input = QStringLiteral("WorldSwitchInput 1 pressed\n");
+    const QString attempt = QStringLiteral("WorldSwitchAttempt 1 %1 %2 on 1 2\n")
+                                .arg(ComputeEntitySourceId(firstSwitch))
+                                .arg(ComputeEntitySourceId(firstLight));
+    inspector.AppendOutput(input + attempt.left(attempt.size() / 2));
+    inspector.AppendOutput(attempt.mid(attempt.size() / 2));
+    inspector.AppendOutput(QStringLiteral("WorldSwitchInput 2 held\n"));
+    CHECK(inspector.DescribeAttempt(world, firstSwitch).contains(QStringLiteral("Entrance Light")));
+    CHECK(inspector.DescribeAttempt(world, secondSwitch).contains(QStringLiteral("No attempt")));
+    CHECK(inspector.DescribeInput().contains(QStringLiteral("No new attempt")));
+    inspector.End();
+    inspector.AppendOutput(attempt);
+    CHECK(inspector.DescribeAttempt(world, firstSwitch).contains(QStringLiteral("Previous Play")));
+    inspector.Begin(output);
+    CHECK(inspector.DescribeAttempt(world, firstSwitch).contains(QStringLiteral("No attempt")));
+    CHECK(inspector.DescribeAttempt(world, secondSwitch).contains(QStringLiteral("No attempt")));
+
+    REQUIRE(world.RemoveEntity(secondLight, error) == true);
+    REQUIRE(prepare() == false);
+    CHECK(error.contains(secondSwitch));
+    CHECK(error.contains(secondLight));
+    CHECK(ReadBytes(output) == accepted);
+    QString replacement;
+    REQUIRE(CreateWorldObject(world, entropy, "Point Light"_L1, replacement, error) == true);
+    bind(secondSwitch, replacement);
+    REQUIRE(prepare() == true);
+    REQUIRE(Decode(ReadBytes(output), snapshot) == true);
+    CHECK(snapshot.Switches[0].LightSourceId == ComputeEntitySourceId(firstLight));
+    CHECK(snapshot.Switches[1].LightSourceId == ComputeEntitySourceId(replacement));
+
+    QString sun;
+    REQUIRE(CreateWorldObject(world, entropy, "Directional Light"_L1, sun, error) == true);
+    QJsonObject sunComponents = world.Entity(sun).value("components"_L1).toObject();
+    QJsonObject sunLight = sunComponents.value("light"_L1).toObject();
+    sunLight.insert(WORLD_CELESTIAL_ROLE, WORLD_CELESTIAL_DYNAMIC);
+    sunLight.insert(WORLD_CELESTIAL_DRIVER, WORLD_CELESTIAL_EARTH_SUN);
+    sunComponents.insert("light"_L1, sunLight);
+    REQUIRE(world.Edit(sun, sunComponents, QStringLiteral("Earth Sun"), error) == true);
+    QJsonObject withObserver = world.Draft();
+    withObserver.insert(
+        WORLD_EARTH_OBSERVER,
+        QJsonObject{{WORLD_DAY_NIGHT_CYCLE, true}, {WORLD_DAY_LENGTH, format::DEFAULT_PLAYABLE_DAY_SECONDS}});
+    REQUIRE(world.Load(QJsonDocument(withObserver).toJson(QJsonDocument::Compact), error) == true);
+    REQUIRE(prepare() == true);
+    REQUIRE(Decode(ReadBytes(output), snapshot) == true);
+    REQUIRE(snapshot.Earth.Lights.GetSize() == 1);
+    CHECK(snapshot.Earth.Lights[0].SourceId == ComputeEntitySourceId(sun));
+    CHECK(snapshot.Earth.DayLengthSeconds == format::DEFAULT_PLAYABLE_DAY_SECONDS);
+    REQUIRE(snapshot.Switches.GetSize() == 2);
+    CHECK(snapshot.Switches[1].LightSourceId == ComputeEntitySourceId(replacement));
 }
 } // namespace ludus::editor::tests

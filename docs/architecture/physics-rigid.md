@@ -14,8 +14,8 @@ friction and restitution: bodies rest, stack, slide and bounce. Opted-in fast
 bodies are [swept](#continuous-collision) against static geometry, including
 their rotation, so they cannot pass through thin walls. Same-build
 [checkpoints](#checkpoints-and-replay) restore a world exactly, so a run can be
-continued, replayed and reduced from any captured tick. Sleeping is a later
-slice.
+continued, replayed and reduced from any captured tick. Physics P3 adds
+sensor occupancy, joints and opt-in sleeping.
 
 The module depends on FoundationBase, FoundationContainers, FoundationIdentity,
 FoundationMath and PhysicsCollision. It contains no third-party physics code,
@@ -35,6 +35,9 @@ Public headers:
 | `<ludus/physics/rigid/contacts.h>` | `ContactTable`, `ContactRetirement`, `ContactDiagnostics`, `ContactPointState` and `ContactExportResult` |
 | `<ludus/physics/rigid/continuous.h>` | `ContinuousRoute`, `SweepOutcome`, `ContinuousSettings`, `SweepState`, `SweepExportResult` and `ContinuousDiagnostics`; `ContinuousMode` is in `body.h` |
 | `<ludus/physics/rigid/solver.h>` | `ContactResponse`, `SurfaceMaterial`, `ContactSolverSettings`, `SolverDiagnostics` and the solver limits |
+| `<ludus/physics/rigid/sensors.h>` | Directed sensor occupancy and tick event snapshots |
+| `<ludus/physics/rigid/joints.h>` | Joint handles, frames, limits, motors, break thresholds and snapshots |
+| `<ludus/physics/rigid/sleep.h>` | Sleep settings, component state and wake diagnostics |
 | `<ludus/physics/rigid/rigid_world.h>` | `RigidWorldSettings`, `WorldPhase`, `StepResult`, diagnostics and `RigidWorld` |
 | `<ludus/physics/rigid/checkpoint.h>` | `RigidWorldCheckpoint` and `RIGID_SOLVER_REVISION` |
 
@@ -586,6 +589,137 @@ position of a hit, the separation at the stop, and the start and stop poses.
 | `Continuous.PassBudget` | 32 | Passes per body per tick, in [1, `MAX_CONTINUOUS_PASS_BUDGET`] (1024) |
 | `Continuous.TargetSeparationMeters` | 0.005 | Stop gap, in (0, `MAX_CONTINUOUS_TARGET_SEPARATION_METERS`] (0.1 m); keep it below the contact offset |
 
+## Sensors and tick events
+
+Enable sensor occupancy with `MaxSensorPairs` in the rigid World settings.
+Give a convex collider sensor participation and clear solid participation.
+Query participation is independent. At each successful tick, the World checks
+enabled colliders with symmetric simulation filtering, excludes colliders on
+the same body and measures signed narrowphase separation at the final poses.
+Each sensor reports its own directed pairs. Touching at zero separation leaves
+the pair outside the occupancy set.
+
+After `Step`, read current occupancy with `GetSensorOverlaps` and deferred
+`Begin`, optional `Stay` and `End` records with `GetSensorEvents`.
+The reads report available counts and copy a whole requested snapshot when
+the buffer fits. End events retain the prior collider incarnations and game
+bindings. Checkpoints capture the last published occupancy and event batch
+along with the rest of the World, so replay emits identical transitions.
+
+The World reserves two event slots for every admitted pair slot. If the
+final occupancy exceeds capacity, the World enters `Faulted` with
+`SensorCapacityExceeded` and the required pair count. The failed tick does
+not advance the completed tick or replace the last sensor batch. Restore a
+checkpoint to continue, or create a World with enough capacity for the scene.
+The event buffer is independent of optional contact export. The native SDK
+consumer runs the same fixed-tick crossing with contact export off, complete,
+and limited to one contact point, comparing sensor records and same-build
+tick hashes. A second crossing exceeds the required pair budget and verifies
+that the previously accepted event and occupancy records remain readable.
+
+## Joints and tick-boundary commands
+
+Set `MaxJoints` to reserve slots for pending and active joints. Each slot
+includes its scalar rows, up to `MAX_ROWS_PER_JOINT`, and a diagnostic record.
+The contact row budget and `SolverDiagnostics::IslandCount` still describe
+contacts. Joint rows participate in the same serial biased solve and relaxation
+passes, in joint-slot order. The solver uses bounded work even for redundant
+loops. Inspect residuals and saturation when deciding whether a step size,
+iteration count and mass ratio suit a mechanism.
+
+Queue `JointCreateCommand` with `TryEnqueueCreateJoint`. Its handle is reserved
+on admission and takes effect at `CommandKey::TargetTick`. Queue removal with
+`TryEnqueueDestroyJoint`, using a key ordered after creation. Joint, force,
+impulse and kinematic commands share the key space. Removal at tick T means
+the joint applies no impulse in T. Destroying an endpoint retires the joint at
+the next commit. A stale or foreign handle cannot affect a subsequent
+incarnation. Use a replacement at a command boundary to change a joint's
+authored parameters.
+
+Describe each attachment with a `BodyLocalPose`. The second endpoint can be
+the fixed world frame, with a null body handle and `IsSecondWorld`. At least
+one endpoint must be dynamic.
+
+| Kind | Constrained motion |
+| --- | --- |
+| Distance | Fixed separation between anchors. Zero separation locks the three translations at the anchors. |
+| Ball | Coincident anchors with free rotation. |
+| Fixed | Coincident anchors and coincident frame orientations. |
+| Hinge | Coincident anchors and aligned +X axes. Signed twist from the first frame to the second has a principal angle in radians. |
+| Slider | Coincident orientations and locked transverse position. The signed free coordinate is the second anchor's displacement along the first frame's +X, in meters. |
+
+For a hinge or slider, an optional range bounds the free coordinate. A motor
+targets signed free-axis speed. It can spend at most `MaximumEffort` times the
+substep duration in impulse each substep. Effort is torque in N·m for a hinge
+and force in N for a slider. A hard limit can oppose the motor. A distance
+joint with nonzero rest length uses the first frame's +X if both anchors
+coincide. A hinge reports a singular axis and omits its free-axis row when the
+twist is undefined at a half-turn swing. The remaining rows still run.
+
+`TryExportJoints` reads the last completed tick in slot order. A small buffer
+gets an explicit incomplete prefix. A break threshold compares the largest
+absolute row impulse divided by the substep duration with the configured
+linear or angular threshold. A broken joint emits one `HasBroken` record,
+then retires before the next tick solves. A snapshot reports end poses,
+maximum constrained position and angle error, row velocity residuals, sampled
+reaction and motor saturation. Record the tick and completion flag when
+comparing snapshots.
+
+## Sleeping and wake diagnostics
+
+Enable `Sleep.IsEnabled` to reserve a component and diagnostic entry per body
+slot. Dynamic bodies are grouped by solved contact and active joint
+connectivity for that tick. A static or kinematic endpoint can support a
+component without joining distinct dynamic components. A component sleeps
+only after each member stays below both the COM speed and angular speed
+thresholds for the dwell duration. Bodies using continuous collision and
+components subject to gravity without fixed support stay awake. Sleeping
+clears residual velocities, skips integration and solving and keeps colliders
+available to contacts, queries and sensors.
+
+An accepted force or impulse, explicit velocity, teleport, moving kinematic
+endpoint, motor, joint change or solved contact change can wake the connected
+component before simulation. `BodyState::IsSleeping` reports the current state.
+`TryExportSleep` reports a bounded last-tick snapshot containing the lowest-slot
+member's identity, quiet time and sleep/wake transition of each dynamic body.
+Its component describes sleep connectivity. Contact solver islands have a
+separate scope.
+
+### Stepping the P3 qualification scenarios
+
+The native SDK consumer loop in `tests/sdk_consumer/rigid_p3.cpp` runs fixed-tick scenes for attachment and release,
+load paths, hinge loops, oscillation stability, and transient connectivity.
+The P3 evidence lines return the tick and units needed to compare paused
+snapshots. Read only after an accepted `Step` and use the exact same snapshot
+tick when reopening a checkpoint. The fixture supplies `RigidWorldSettings::TickSeconds` in the
+[fixed simulation phase](frame-update.md#simulation-phase-contract) and reads interpolated
+poses in the presentation phase. Pause and single step advance the planned
+simulation tick only. Replay hashes cover the accepted physics ticks.
+
+For the load path, pause at ticks 119, 239, and 240. Use one normal impulse
+scale across the three snapshots. Sum each interface's points once, since each
+point already aggregates the substeps. Keep impulses in N·s. To display mean
+force in N, divide by that snapshot's `TickSeconds`. Walk the recorded pairs
+from the selected support, and mark missing points in a truncated prefix.
+The second stack remains a separate component. At tick 240 the upper
+interface disappears.
+
+For the transient connection, step the six-tick trace and inspect the edge
+table. Its two persistent edges link bodies 0–1 and 2–3. The bridge 1–2 joins
+them at tick 1 and is unchanged at tick 2. Tick 3 is deliberately absent and
+connectivity is unknown there. Tick 4 is the first accepted snapshot that
+proves separation. The fixture restores that tick's checkpoint and measures
+reopening and exporting it. This table uses the exported joint edges and independent
+components over those edges.
+
+The hinge stability fixture compares 60 Hz and 120 Hz steps against a
+240 Hz control, with unloaded, 10:1 and 40:1 mass cases. For the equal-work
+40:1 comparison, changing damping at eight iterations left anchor drift above
+the 25 mm budget. The separately qualified 40:1 configuration uses 40 Hz
+joint frequency, 16 solve and relaxation iterations per substep, and the
+default damping. The four-bar uses a bounded 24 N·m motor and reports both
+anchor closure and contact residuals even when an obstacle stalls the link.
+
 ## Phases and failures
 
 ```text
@@ -621,7 +755,8 @@ Every table is reserved at initialization from `RigidWorldSettings`: body slots,
 collider attachments, pending commands, results, two generations of contact
 pairs, patches and points, the candidate scratch, the solver's body, manifold,
 point and island tables, the material tables, and each continuous body's substep
-motion, sweep record and candidate scratch. Body creation, command
+motion, sweep record and candidate scratch. Joint slots include bounded rows and
+published records. Sleep and sensor tables are reserved when enabled. Body creation, command
 admission, `Step` with its contact detection, export, teleport, checkpoint
 capture and restore, and the state hash never allocate; the allocation tests
 replace the global allocator to fail every initialization allocation in turn and
@@ -657,6 +792,8 @@ allocates. A capture holds:
   contact settings revision and the contact tick;
 - the surface materials and pair overrides;
 - the continuous bodies' last sweeps;
+- the sensor occupancy and event batch, joint reservations, cached joint impulses
+  and published joint records, and body sleep state and diagnostics;
 - the contact, solver and continuous diagnostics, the epoch and the next tick.
 
 Solver scratch (rows, islands and manifolds) is rebuilt every tick from the
@@ -675,7 +812,8 @@ mistaken for a current one.
 `RigidWorld::ComputeStateHash` hashes the named fields every later tick reads:
 the next tick, each live body's slot, generation, motion, center-of-mass state,
 velocities, poses and target state, the pending commands, the published
-contacts with their cached impulses, and the materials. Floating-point values
+contacts with their cached impulses, materials, sensor occupancy and events,
+joint reservations and row caches, and body sleep state. Floating-point values
 enter by their bits; handles enter as slots and generations, never as the
 process-local owner token, so two worlds built and driven the same way hash
 alike. A same-build replay records the world settings,
@@ -746,9 +884,12 @@ any state changes:
 | Contact and sweep candidate scratch | `MaxColliders` | Cannot overflow: it holds one handle per collider slot |
 | Surface materials and pair overrides | `MaxSurfaceMaterials`, `MaxMaterialPairOverrides` | `TrySetSurfaceMaterial` or `TrySetMaterialPairOverride` returns `CapacityExceeded` |
 | Continuous bodies, their motion and sweeps | `MaxContinuousBodies` | `TryCreateBody` returns `CapacityExceeded` for one more continuous body |
+| Joint slots and rows | `MaxJoints` | `TryEnqueueCreateJoint` returns `CapacityExceeded` without reserving an incarnation |
+| Sensor pairs and events | `MaxSensorPairs` | Pair overflow faults the tick without publishing a new batch |
+| Sleep component and diagnostic records | `MaxBodies` when enabled | One entry per body slot |
 | Checkpoint storage | `TryReserve` | Reserved for the world's capacities; capture and restore cannot run out |
 
-Events do not exist yet; their overflow arrives with them. A preflight refusal
+A preflight refusal
 (an uninitialized world or an active read view) and a capacity exhaustion after
 detection both leave the tick, poses, velocities, published contacts and
 pending commands as they were. The same-tick test checks both on one world,
@@ -1057,16 +1198,15 @@ changes, the private trace, a continuous body's sweep and export inside it.
 
 ## Limits of this slice
 
-No joints, sleeping, continuous collision against moving bodies, rolling or spinning friction,
-anisotropic friction, surface velocity, fixed axes, damping, shape replacement
-or momentum-preserving mass changes. The solver is serial. Tall stacks and
+Continuous collision against moving bodies, rolling or spinning friction,
+anisotropic friction, surface velocity, per-body damping, shape replacement
+and momentum-preserving mass changes remain outside this slice. The solver is serial. Tall stacks and
 large mass ratios need more substeps or iterations than the defaults (see the
 stress measurements). Contact candidates use poses widened by the contact
 offset, not velocities; fast bodies opt in to continuous collision. A sweep
 stops a body before the obstacle but leaves the rest of the tick's motion
 unused. Checkpoints restore only into the world they were reserved for, in the
-same build and process. Static bodies do not wake anything,
-because nothing sleeps yet. The
+same build and process. The
 first-order splitting of velocity and orientation updates bounds how well the
 direction of angular momentum is kept; the scene above records it.
 

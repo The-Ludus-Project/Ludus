@@ -1,0 +1,37 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+
+// Thanks to Markus Kettunen, Daqi Lin, Ravi Ramamoorthi, Thomas Bashford-Rogers and Chris Wyman,
+// "Conditional Resampled Importance Sampling and ReSTIR", SIGGRAPH Asia 2023, sections 4-6,
+// Equations 12-17 and 22, https://doi.org/10.1145/3610548.3618245 .
+// Specialization: world-area suffixes carry a prefix-independent cached transport tail and path length.
+// All lengths share full proposal support for every prefix; the reconnection BSDF is reevaluated.
+// The identity shift has Jacobian one. Confidence/M gives a constant partition of unity, so conditional
+// RIS reduces to target * UCW * M and W = sum / (M * selectedTarget). No support-dependent rejection,
+// visibility conditioning, PDF reconstruction from W, or prefix throughput enters reservoir selection.
+
+/// Conditional RIS mass of a represented group, in the common world-area measure.
+float32 ComputeConditionalMass(in float32 target, in float32 contributionWeight, in uint32 candidateCount)
+{
+    return target * contributionWeight * float32(candidateCount);
+}
+
+/// Final conditional UCW before confidence is capped. Empty groups have zero contribution.
+float32 ComputeConditionalWeight(in float32 massSum, in float32 selectedTarget, in uint32 candidateCount)
+{
+    return candidateCount > 0 && selectedTarget > 0 ? massSum / (float32(candidateCount) * selectedTarget) : 0;
+}
+
+/// Accumulate a nonnegative finite mass, returning whether the reservoir should replace its sample.
+/// Invalid mass or overflow returns false and leaves the sum unchanged; zero masses never select.
+bool TryStreamConditionalMass(in float32 mass, in float32 coin, inout float32 inoutMassSum, out bool outShouldSelect)
+{
+    outShouldSelect = false;
+    float32 sum = inoutMassSum + mass;
+    if (IsFiniteBits(mass) == false || mass < 0 || IsFiniteBits(sum) == false)
+        return false;
+    inoutMassSum = sum;
+    outShouldSelect = mass > 0 && coin < mass / sum;
+    return true;
+}

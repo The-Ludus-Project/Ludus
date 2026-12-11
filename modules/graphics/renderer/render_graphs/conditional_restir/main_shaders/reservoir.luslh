@@ -1,0 +1,495 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "weights.luslh"
+
+// Kettunen et al.'s conditional estimator; attribution and equations are in weights.slang.
+// A suffix is an emissive endpoint, or a surface point with a cached, variable-length transport tail.
+// Its first point is sampled in world area, independently of the supporting prefix. The outgoing
+// direction at that point is also prefix independent; its BSDF is evaluated only when reconnecting.
+// All later BSDF-sampled edges and the terminal NEE are cached. The marked suffix domain is common
+// to every prefix, so the identity shift has Jacobian one and constant confidence shares suffice.
+// Independent final-gather prefixes never participate in selection or tail generation.
+
+static const uint32 RESERVOIR_WORDS = 6;
+static const uint32 IDENTITY_WORD = 3;
+static const uint32 DIRECTION_WORD = 4;
+static const uint32 RADIANCE_WORD = 5;
+// Include both depth settings in the identity: a recompiled graph cannot reuse a different integral.
+static const uint32 LAYOUT_TAG = 0x43520003 | (CRIS_SUFFIX_BOUNCES << 8) | (CRIS_PREFIX_BOUNCES << 12);
+static const uint32 FAILED_LAYOUT_TAG = 0x4352ffff;
+static const uint32 EXTENT_MASK = 0xffff;
+static const uint32 EXTENT_SHIFT = 16;
+static const float32 MINIMUM_AREA_TARGET = 0.000001;
+static const float32 MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38;
+static const float32x3 LUMINANCE_WEIGHTS = float32x3(0.2126, 0.7152, 0.0722);
+static const uint32 MATERIAL_RANDOM_SCOPE = 0x43524953;
+static const uint32 PREFIX_MATERIAL_EVENT = 0;
+static const uint32 DIRECT_MATERIAL_EVENT = 1;
+static const uint32 GATHER_MATERIAL_EVENT = 2;
+static const uint32 SUFFIX_GATHER_EVENT_OFFSET = 16;
+static const uint32 CANDIDATE_DIMENSIONS = 5;
+static const uint32 SUFFIX_DEPTH_DIMENSION = 3;
+static const uint32 SUFFIX_DIMENSION_FIRST = 4;
+static const uint32 TAIL_MATERIAL_EVENT_FIRST = 3;
+static const uint32 TAIL_VERTEX_DIMENSIONS = 3;
+static const uint32 MAXIMUM_SUFFIX_BOUNCES = 7;
+static const uint32 MAXIMUM_NEIGHBORS = 7;
+static const float32 NEIGHBOR_RADIUS_PIXELS = 8;
+
+/// A marked suffix and its conditional area UCW, plus supporting prefix and identity.
+/// Six uint4 words: first triangle/barycentric/W; M/support triangle/barycentric;
+/// support view/layout (failure reason in x on failure); scene/extent/frame;
+/// outgoing direction/suffix scattering count; cached tail coefficient/reserved.
+/// The tail coefficient excludes the first suffix BSDF, which depends on the gather prefix.
+struct Reservoir
+{
+    uint32 TriangleIndex;
+    float32x2 Barycentric;
+    float32 Weight;
+    uint32 CandidateCount;
+    uint32 SupportTriangleIndex;
+    float32x2 SupportBarycentric;
+    float32x3 SupportViewWorld;
+    uint32 LayoutTag;
+    uint32x2 SceneGeneration;
+    uint32x2 ExtentPixel;
+    uint32 SampleIndex;
+    uint32 FailureReason;
+    uint32 SuffixBounces;
+    float32x3 DirectionWorld;
+    float32x3 TailCoefficient;
+};
+
+/// A separately traced prefix endpoint and its f*cos/pdf throughput. A miss has IsValid=false.
+struct Prefix
+{
+    SurfaceHit Hit;
+    float32x3 ViewWorld;
+    float32x3 Throughput;
+    CoatingRandomContext MaterialRandom;
+    bool IsValid;
+};
+
+RandomAddress MakePassAddress(in RayLaunch launch, in uint32 dimension)
+{
+    return MakeRandomAddress(uint32x2(GetRayLaunchPixelIndex(launch), GetGraphPassIndex()), launch.SampleIndex, dimension);
+}
+
+CoatingRandomContext MakeMaterialRandom(in RayLaunch launch, in uint32 event)
+{
+    CoatingRandomContext result = 0;
+    result.Key = launch.Seed;
+    result.Address =
+        MakeRandomAddress(uint32x2(GetRayLaunchPixelIndex(launch), GetGraphPassIndex() ^ MATERIAL_RANDOM_SCOPE),
+                          launch.SampleIndex,
+                          event);
+    return result;
+}
+
+float32 SamplePassRandom(in RayLaunch launch, in uint32 dimension)
+{
+    return SampleRandomFloat01(launch.Seed, MakePassAddress(launch, dimension));
+}
+
+uint32 SamplePassIndex(in RayLaunch launch, in uint32 dimension, in uint32 count, inout RayQueryContext inoutQueries)
+{
+    uint32 index = 0;
+    if (TrySampleRandomBounded(launch.Seed, MakePassAddress(launch, dimension), count, out index) == false)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    return index;
+}
+
+bool HasCapacity(in RayLaunch launch, in bool hasSecond)
+{
+    uint32 firstWords = GraphBuffer0.GetDimensions();
+    uint32 secondWords = firstWords;
+    if (hasSecond == true)
+        secondWords = GraphBuffer1.GetDimensions();
+    if (launch.ExtentPixel.x == 0 || launch.ExtentPixel.y == 0 || any(launch.ExtentPixel > uint32x2(EXTENT_MASK)) == true)
+        return false;
+    uint32 capacity = (hasSecond == true ? min(firstWords, secondWords) : firstWords) / RESERVOIR_WORDS;
+    return launch.ExtentPixel.x <= capacity / launch.ExtentPixel.y;
+}
+
+Reservoir MakeEmptyReservoir(in SceneContext scene, in RayLaunch launch)
+{
+    Reservoir result = 0;
+    result.TriangleIndex = SCENE_INVALID_INDEX;
+    result.SupportTriangleIndex = SCENE_INVALID_INDEX;
+    result.LayoutTag = LAYOUT_TAG;
+    result.SceneGeneration = scene.Generation;
+    result.ExtentPixel = launch.ExtentPixel;
+    result.SampleIndex = launch.SampleIndex;
+    return result;
+}
+
+uint32x4 LoadWord(in uint32 pixel, in uint32 word, in bool isSecond)
+{
+    uint32 address = pixel * RESERVOIR_WORDS + word;
+    return isSecond == true ? GraphBuffer1[address] : GraphBuffer0[address];
+}
+
+void StoreWord(in uint32 pixel, in uint32 word, in bool isSecond, in uint32x4 value)
+{
+    uint32 address = pixel * RESERVOIR_WORDS + word;
+    if (isSecond == true)
+        GraphBuffer1[address] = value;
+    else
+        GraphBuffer0[address] = value;
+}
+
+Reservoir LoadReservoir(in uint32 pixel, in bool isSecond)
+{
+    uint32x4 sample = LoadWord(pixel, 0, isSecond);
+    uint32x4 support = LoadWord(pixel, 1, isSecond);
+    uint32x4 view = LoadWord(pixel, 2, isSecond);
+    uint32x4 identity = LoadWord(pixel, IDENTITY_WORD, isSecond);
+    Reservoir result = 0;
+    result.TriangleIndex = sample.x;
+    result.Barycentric = asfloat(sample.yz);
+    result.Weight = asfloat(sample.w);
+    result.CandidateCount = support.x;
+    result.SupportTriangleIndex = support.y;
+    result.SupportBarycentric = asfloat(support.zw);
+    result.SupportViewWorld = asfloat(view.xyz);
+    result.LayoutTag = view.w;
+    result.FailureReason = view.w == FAILED_LAYOUT_TAG ? view.x : 0;
+    result.SceneGeneration = identity.xy;
+    result.ExtentPixel = uint32x2(identity.z & EXTENT_MASK, identity.z >> EXTENT_SHIFT);
+    result.SampleIndex = identity.w;
+    uint32x4 direction = LoadWord(pixel, DIRECTION_WORD, isSecond);
+    result.DirectionWorld = asfloat(direction.xyz);
+    result.SuffixBounces = direction.w;
+    result.TailCoefficient = asfloat(LoadWord(pixel, RADIANCE_WORD, isSecond).xyz);
+    return result;
+}
+
+void StoreReservoir(in RayLaunch launch, in bool isSecond, in Reservoir reservoir, in RayQueryContext queries)
+{
+    uint32 pixel = GetRayLaunchPixelIndex(launch);
+    StoreWord(pixel,
+              0,
+              isSecond,
+              uint32x4(reservoir.TriangleIndex, asuint(reservoir.Barycentric), asuint(reservoir.Weight)));
+    StoreWord(pixel,
+              1,
+              isSecond,
+              uint32x4(reservoir.CandidateCount, reservoir.SupportTriangleIndex, asuint(reservoir.SupportBarycentric)));
+    StoreWord(pixel,
+              2,
+              isSecond,
+              queries.HasFailed == true ? uint32x4(queries.FailureReason, 0, 0, FAILED_LAYOUT_TAG)
+              : uint32x4(asuint(reservoir.SupportViewWorld), LAYOUT_TAG));
+    StoreWord(pixel,
+              IDENTITY_WORD,
+              isSecond,
+              uint32x4(reservoir.SceneGeneration,
+                       reservoir.ExtentPixel.x | (reservoir.ExtentPixel.y << EXTENT_SHIFT),
+                       reservoir.SampleIndex));
+    StoreWord(pixel, DIRECTION_WORD, isSecond, uint32x4(asuint(reservoir.DirectionWorld), reservoir.SuffixBounces));
+    StoreWord(pixel, RADIANCE_WORD, isSecond, uint32x4(asuint(reservoir.TailCoefficient), 0));
+}
+
+bool HasIdentity(in Reservoir source, in SceneContext scene, in RayLaunch launch)
+{
+    return source.LayoutTag == LAYOUT_TAG && all(source.SceneGeneration == scene.Generation) == true &&
+        all(source.ExtentPixel == launch.ExtentPixel) == true && source.CandidateCount <= CRIS_HISTORY_LIMIT &&
+        IsFiniteBits(source.Weight) == true && source.Weight >= 0 && source.SuffixBounces <= CRIS_SUFFIX_BOUNCES &&
+        IsFiniteBits(source.DirectionWorld) == true && IsFiniteBits(source.TailCoefficient) == true &&
+        all(source.TailCoefficient >= float32x3(0.0)) == true &&
+        (source.SuffixBounces == 0 || any(source.TailCoefficient > float32x3(0.0)) == false ||
+         abs(dot(source.DirectionWorld, source.DirectionWorld) - 1) <= SCENE_UNIT_TOLERANCE);
+}
+
+bool IsCurrentRecord(in Reservoir source, in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (source.SampleIndex == launch.SampleIndex && HasIdentity(source, scene, launch) == true)
+        return true;
+    FailSceneQuery(inout inoutQueries,
+                   source.SampleIndex == launch.SampleIndex && source.LayoutTag == FAILED_LAYOUT_TAG
+                   ? source.FailureReason
+                   : SCENE_FAILURE_STORED_RECORD);
+    return false;
+}
+
+// Thanks to the Slang authors, "noinline", core module reference,
+// https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html .
+// Value-only boundaries keep layered walks shared in emitted Metal/SPIR-V instead of duplicating
+// them at every connection and continuation site. No forwarded inout query context crosses here.
+[noinline] float32x3 EvaluateSuffixBsdf(in MaterialSample material,
+                                        in float32x3 viewWorld,
+                                        in float32x3 lightWorld,
+                                        in CoatingRandomContext random,
+                                        in bool shouldUseLayeredBsdf)
+{
+    // Glass is a delta interface: no reconnection or terminal connection reaches its lobes.
+    if (IsDielectricMaterial(material) == true)
+        return float32x3(0);
+    float32x3 value = float32x3(0.0);
+    float32 density = 0.0;
+    if (shouldUseLayeredBsdf == true)
+        EvaluateStandardBsdf(material, viewWorld, lightWorld, random, out value, out density);
+    else
+        EvaluateStandardBsdf(material, viewWorld, lightWorld, out value, out density);
+    return value;
+}
+
+[noinline] StandardBsdfTransportSample SampleSuffixBsdf(in MaterialSample material, in float32x3 viewWorld, in float32x3 random, in CoatingRandomContext materialRandom)
+{
+    return SampleStandardBsdfTransport(material, viewWorld, random, materialRandom);
+}
+
+/// One BSDF-sampled segment. Its emission is handled by primary direct lighting, never counted twice.
+/// The primary is seen along its IncomingRay, the camera ray or the last ray of a smooth-glass chain.
+Prefix TracePrefix(in SceneContext scene, in RayLaunch launch, in SurfaceHit primary, inout RayQueryContext inoutQueries)
+{
+    Prefix result = 0;
+    result.Hit = primary;
+    result.ViewWorld = -primary.IncomingRay.DirectionWorld;
+    result.Throughput = float32x3(1);
+    result.MaterialRandom = MakeMaterialRandom(launch, GATHER_MATERIAL_EVENT);
+    result.IsValid = primary.IsValid;
+    if (result.IsValid == false || CRIS_PREFIX_BOUNCES == 0)
+        return result;
+    MaterialSample material = EvaluateMaterial(scene, primary);
+    if (material.IsValid == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        result.IsValid = false;
+        return result;
+    }
+    float32x3 random = float32x3(SamplePassRandom(launch, 0), SamplePassRandom(launch, 1), SamplePassRandom(launch, 2));
+    StandardBsdfTransportSample step =
+        SampleSuffixBsdf(material, result.ViewWorld, random, MakeMaterialRandom(launch, PREFIX_MATERIAL_EVENT));
+    result.IsValid = false;
+    if (IsFiniteBits(step.Weight) == false || any(step.Weight < float32x3(0.0)) == true ||
+        IsFiniteBits(step.DirectionWorld) == false || IsFiniteBits(step.Pdf) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        return result;
+    }
+    if (step.HasSample == false || any(step.Weight > float32x3(0.0)) == false)
+        return result;
+    float32x3 directionWorld = NormalizeOrZero(step.DirectionWorld);
+    if (any(directionWorld != float32x3(0.0)) == false)
+        return result;
+    // Coatings provide a path ratio from their internal walk; never reconstruct f*cos/pdf.
+    result.Throughput = step.Weight;
+    result.ViewWorld = -directionWorld;
+    result.IsValid = TraceClosest(scene,
+                                  inout inoutQueries,
+                                  SpawnSurfaceRay(primary, directionWorld, MAXIMUM_TRACE_DISTANCE_WORLD),
+                                  out result.Hit) == SceneQuery::Surface;
+    return result;
+}
+
+Prefix LoadSupport(in SceneContext scene, in Reservoir reservoir)
+{
+    Prefix result = 0;
+    if (reservoir.SupportTriangleIndex != SCENE_INVALID_INDEX)
+    {
+        result.Hit = GetSurfaceHit(scene, reservoir.SupportTriangleIndex, reservoir.SupportBarycentric);
+        result.ViewWorld = reservoir.SupportViewWorld;
+        result.IsValid = result.Hit.IsValid;
+    }
+    return result;
+}
+
+/// RGB suffix contribution per unit world area, reevaluating both connection BSDFs for this prefix.
+float32x3 EvaluateAreaContributionBody(in SceneContext scene,
+                                       in Prefix prefix,
+                                       in Reservoir suffix,
+                                       in bool shouldUseLayeredBsdf,
+                                       inout RayQueryContext inoutQueries)
+{
+    SurfaceHit endpoint = GetSurfaceHit(scene, suffix.TriangleIndex, suffix.Barycentric);
+    if (endpoint.IsValid == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return float32x3(0);
+    }
+    if (prefix.IsValid == false || (suffix.SuffixBounces > 0 && any(suffix.TailCoefficient > float32x3(0.0)) == false))
+        return float32x3(0);
+    float32x3 offsetWorld = endpoint.PositionWorld - prefix.Hit.PositionWorld;
+    float32 distanceSquaredWorld = dot(offsetWorld, offsetWorld);
+    if (distanceSquaredWorld <= 0)
+        return float32x3(0);
+    float32x3 directionWorld = offsetWorld * rsqrt(distanceSquaredWorld);
+    MaterialSample material = EvaluateMaterial(scene, prefix.Hit);
+    float32x3 bsdfValue =
+        EvaluateSuffixBsdf(material, prefix.ViewWorld, directionWorld, prefix.MaterialRandom, shouldUseLayeredBsdf);
+    float32 receiverCosine = max(dot(NormalizeOrZero(material.ShadingNormalWorld), directionWorld), 0);
+    float32 emitterCosine = abs(dot(NormalizeOrZero(endpoint.GeometricNormalWorld), -directionWorld));
+    if (material.IsValid == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return float32x3(0);
+    }
+    float32x3 suffixRadiance = EvaluateEmission(scene, endpoint, -directionWorld);
+    if (suffix.SuffixBounces > 0)
+    {
+        MaterialSample suffixMaterial = EvaluateMaterial(scene, endpoint);
+        if (suffixMaterial.IsValid == false)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+            return float32x3(0);
+        }
+        CoatingRandomContext suffixRandom = prefix.MaterialRandom;
+        suffixRandom.Address.Dimension += SUFFIX_GATHER_EVENT_OFFSET;
+        float32x3 suffixBsdf = EvaluateSuffixBsdf(suffixMaterial,
+                                                  -directionWorld,
+                                                  suffix.DirectionWorld,
+                                                  suffixRandom,
+                                                  shouldUseLayeredBsdf);
+        suffixRadiance = suffixBsdf * suffix.TailCoefficient;
+    }
+    float32x3 contribution = bsdfValue * suffixRadiance * (receiverCosine * emitterCosine / distanceSquaredWorld);
+    if (IsFiniteBits(contribution) == false || any(contribution < float32x3(0.0)) == true)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        return float32x3(0);
+    }
+    return contribution;
+}
+
+// Slang preserves the shared boundary when the incoming context is a value and the updated context
+// is a distinct output. Forwarding inout through a noinline function can still expand the body.
+[noinline] float32x3 EvaluateAreaContributionOutOfLine(in SceneContext scene,
+                                                       in Prefix prefix,
+                                                       in Reservoir suffix,
+                                                       in bool shouldUseLayeredBsdf,
+                                                       in RayQueryContext queriesIn,
+                                                       out RayQueryContext outQueries)
+{
+    RayQueryContext queries = queriesIn;
+    float32x3 value = EvaluateAreaContributionBody(scene, prefix, suffix, shouldUseLayeredBsdf, inout queries);
+    outQueries = queries;
+    return value;
+}
+
+float32x3 EvaluateAreaContribution(in SceneContext scene,
+                                   in Prefix prefix,
+                                   in Reservoir suffix,
+                                   in bool shouldUseLayeredBsdf,
+                                   inout RayQueryContext inoutQueries)
+{
+    RayQueryContext resultQueries = 0;
+    float32x3 value =
+        EvaluateAreaContributionOutOfLine(scene, prefix, suffix, shouldUseLayeredBsdf, inoutQueries, out resultQueries);
+    inoutQueries = resultQueries;
+    return value;
+}
+
+// A prefix-independent envelope keeps retargeting between freshly sampled supporting prefixes
+// bounded. A tiny absolute floor alone allows a near-zero source target to acquire an enormous
+// weight and persist as a rare bright tail across many frames. Only the SELECTION target is bounded;
+// the final radiance and contribution weights are never clamped.
+[noinline] float32 EvaluateIntrinsicTarget(in SceneContext scene, in Reservoir suffix)
+{
+    float32x3 coefficient =
+        suffix.SuffixBounces > 0
+        ? suffix.TailCoefficient
+        : EvaluateMaterial(scene, GetSurfaceHit(scene, suffix.TriangleIndex, suffix.Barycentric)).Emission;
+    return max(dot(coefficient, LUMINANCE_WEIGHTS), MINIMUM_AREA_TARGET);
+}
+
+float32 EvaluateTarget(in SceneContext scene, in Prefix support, in Reservoir suffix, inout RayQueryContext inoutQueries)
+{
+    float32 intrinsic = EvaluateIntrinsicTarget(scene, suffix);
+    float32 connection = dot(EvaluateAreaContribution(scene, support, suffix, false, inout inoutQueries), LUMINANCE_WEIGHTS);
+    // Stable connection/(intrinsic+connection), even when both finite inputs approach float's limit.
+    float32 ratio = connection > intrinsic ? 1 / (1 + intrinsic / connection)
+        : (connection / intrinsic) / (1 + connection / intrinsic);
+    return intrinsic * (1 + ratio);
+}
+
+void StreamCandidate(in Reservoir suffix,
+                     in float32 mass,
+                     in uint32 count,
+                     in float32 coin,
+                     inout Reservoir inoutResult,
+                     inout float32 inoutMassSum,
+                     inout RayQueryContext inoutQueries)
+{
+    inoutResult.CandidateCount += count;
+    bool shouldSelect = false;
+    if (TryStreamConditionalMass(mass, coin, inout inoutMassSum, out shouldSelect) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        return;
+    }
+    if (shouldSelect == true)
+    {
+        inoutResult.TriangleIndex = suffix.TriangleIndex;
+        inoutResult.Barycentric = suffix.Barycentric;
+        inoutResult.SuffixBounces = suffix.SuffixBounces;
+        inoutResult.DirectionWorld = suffix.DirectionWorld;
+        inoutResult.TailCoefficient = suffix.TailCoefficient;
+    }
+}
+
+void MergeReservoir(in SceneContext scene,
+                    in RayLaunch launch,
+                    in Prefix support,
+                    in Reservoir source,
+                    in uint32 dimension,
+                    inout Reservoir inoutResult,
+                    inout float32 inoutMassSum,
+                    inout RayQueryContext inoutQueries)
+{
+    if (source.CandidateCount == 0)
+        return;
+    if (source.TriangleIndex == SCENE_INVALID_INDEX)
+    {
+        inoutResult.CandidateCount += source.CandidateCount;
+        return;
+    }
+    float32 target = EvaluateTarget(scene, support, source, inout inoutQueries);
+    StreamCandidate(source,
+                    ComputeConditionalMass(target, source.Weight, source.CandidateCount),
+                    source.CandidateCount,
+                    SamplePassRandom(launch, dimension),
+                    inout inoutResult,
+                    inout inoutMassSum,
+                    inout inoutQueries);
+}
+
+void FinalizeReservoir(in SceneContext scene,
+                       in Prefix support,
+                       in float32 massSum,
+                       inout Reservoir inoutResult,
+                       inout RayQueryContext inoutQueries)
+{
+    float32 target =
+        inoutResult.TriangleIndex != SCENE_INVALID_INDEX ? EvaluateTarget(scene, support, inoutResult, inout inoutQueries) : 0;
+    inoutResult.Weight = ComputeConditionalWeight(massSum, target, inoutResult.CandidateCount);
+    // Capping is a confidence policy; it must never change the finalized contribution weight.
+    inoutResult.CandidateCount = min(inoutResult.CandidateCount, CRIS_HISTORY_LIMIT);
+    if (IsFiniteBits(inoutResult.Weight) == false || inoutResult.Weight < 0)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+}
+
+/// Final gather: integrate the stored suffix with a fresh prefix and its own throughput. Visibility is
+/// evaluated HERE and excluded from the selection target, keeping the light-area domain prefix independent.
+float32x3 GatherSuffix(in SceneContext scene, in Prefix prefix, in Reservoir reservoir, inout RayQueryContext inoutQueries)
+{
+    if (prefix.IsValid == false || reservoir.TriangleIndex == SCENE_INVALID_INDEX || reservoir.Weight <= 0)
+        return float32x3(0);
+    SurfaceHit endpoint = GetSurfaceHit(scene, reservoir.TriangleIndex, reservoir.Barycentric);
+    float32x3 contribution = EvaluateAreaContribution(scene, prefix, reservoir, true, inout inoutQueries);
+    if (any(contribution > float32x3(0.0)) == false)
+        return float32x3(0);
+    float32x3 offsetWorld = endpoint.PositionWorld - prefix.Hit.PositionWorld;
+    IncidentLightSample light = 0;
+    light.TriangleIndex = reservoir.TriangleIndex;
+    light.Barycentric = reservoir.Barycentric;
+    light.PositionWorld = endpoint.PositionWorld;
+    light.DistanceWorld = length(offsetWorld);
+    light.DirectionWorld = offsetWorld / light.DistanceWorld;
+    light.HasFiniteEndpoint = true;
+    light.HasSample = true;
+    return TestVisibility(scene, inout inoutQueries, prefix.Hit, light) == SceneQuery::Miss
+        ? prefix.Throughput * contribution * reservoir.Weight
+        : float32x3(0);
+}

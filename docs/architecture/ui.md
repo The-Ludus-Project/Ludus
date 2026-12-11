@@ -11,8 +11,11 @@ At 8 px UiText keeps one atlas bitmap per glyph and raster size
 ([decision](ui-validation.md#8-pixel-raster-decision)).
 Exploratory captures with tight glyph quads found a backend difference at the
 half-pixel vertical phase, which the one-texel gutter geometry removed.
-U2-U4 below are a delivery plan, not implemented capabilities. Sandbox consumes
-U0 through the installed SDK.
+U2 adds retained semantic and modal input, bounded text editing, and the
+macOS AppKit accessibility projection. The
+[validation record](ui-validation.md#u2-modal-input-and-accessibility) tracks
+the installed-SDK Sandbox journey and its live qualification. U3 and U4 remain
+planned.
 
 ## Decision and current constraints
 
@@ -106,13 +109,11 @@ gesture. Multiple surfaces use different contexts. UI resolution and event
 routing are main-thread operations. Rendering may copy committed commands into
 its own frame storage; it cannot retain borrowed spans across document commits.
 
-The game owns domain state and localized text/semantic names. Ui owns geometry,
-paint order, focus and a single captured pointer. The first slice exposes button
-roles/IDs/geometry, not a full accessibility tree. A DOM adapter should use real
-buttons and native keyboard/assistive semantics rather than reimplement them.
-A future native accessibility bridge must include names, values, states and
-notifications, not infer semantics from color. [W3C modal guidance](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
-supports scoped focus and restoration for U2; U0 does not implement modals.
+The game owns domain state and localized names and values. Ui owns geometry,
+paint order, focus and capture. The retained tree derives from authored roles
+and names. A browser adapter can project them through real DOM controls.
+The [U2 native adapter](#u2-modal-focus-text-entry-and-accessibility) projects
+the same meaning into AppKit.
 
 ## U0 document and lifecycle contract
 
@@ -339,6 +340,53 @@ checks every pixel against a composite of the snapped fills and atlas coverage;
 natively it also rejects an atlas-exhausting label and rebuilds every GPU object
 after destroying the device, and both must reproduce the last frame byte for byte.
 Results are in [UI validation](ui-validation.md#u1-text-adapter).
+
+## U2 modal focus, text entry and accessibility
+
+Publish an active dialog ID using DocumentOptions. The active scope includes
+the dialog and its descendants. Background paint can remain visible. Tab and
+Shift+Tab wrap inside the scope, skipping disabled or hidden controls.
+Directional movement prefers controls overlapping the origin on the cross axis,
+then uses center distance and submission order. Opening prefers the declared
+initial focus and closing prefers the opener. If the opener disappeared,
+declare a fallback ID. The first eligible control in submission order is the
+final recovery target. A new dialog ID replaces the current modal scope.
+
+Route keyboard and controller commands before gameplay. Set Control to a
+stable nonzero physical identity, including the device, and supply Press,
+Repeat and Release phases. Presses consumed by Ui retain ownership across
+successful document replacement, modal closure and input-device changes. This
+also suppresses repeated activation. Focus loss resets the ownership table.
+Adapters drop held inputs at that boundary and resume on fresh presses.
+Route UI pointer ownership before dispatching pointer events to the game.
+
+A vertical scroll panel declares ScrollMaximum and ScrollOffset in logical
+pixels, with clipping enabled. Route returns a clamped absolute ScrollRequest
+for wheel events and for focus that needs revealing. Apply the request to the
+game-owned offset and republish before the next input. SemanticScrollIntoView
+reveals readable content without changing keyboard focus. Use the platform's
+usable viewport for layout and hit testing.
+
+Use TextEdit to retain bounded logical UTF-8, grapheme-aligned selection and
+a separate IME preview. Selection and deletion follow Unicode 17 extended
+grapheme boundaries, including combining marks, emoji sequences and Indic
+conjuncts. A native editor can submit a visual bidi selection mapped back to
+UTF-8 byte offsets. The text buffer preserves logical order for display shaping
+and submission. The adapter routes the physical key to TextInput while the
+focused field owns composition, then applies the host's commit or cancellation
+event. Submission needs a fresh activation after the candidate key is
+released.
+
+CocoaAccessibility attaches to a main-thread NSView and copies the current
+semantic snapshot into native accessibility objects. The active semantic tree
+contains named groups, buttons, readable text, fields and status. It omits
+decorative wrappers and background controls while a modal is active. Disabled
+controls remain inspectable. Native button and focus requests return to the
+same UI action route using stable IDs. Bind an AppKit text view to expose its
+value, selection, bidi editing and composition. Publish after semantic, layout
+or focus changes. Status changes for an existing node can request a VoiceOver
+announcement without moving keyboard focus, with identical values suppressed.
+The adapter reports unavailable on other platforms.
 
 ## Delivery sequence and acceptance
 

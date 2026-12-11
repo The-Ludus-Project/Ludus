@@ -1,0 +1,332 @@
+#pragma once
+// Tiled screen-space emitter selection shared by the tiles, prefix and shade passes.
+// Thanks to Ola Olsson and Ulf Assarsson, "Tiled Shading", Journal of Graphics, GPU,
+// and Game Tools 15(4), 2011, for per-screen-tile light work, and to Jan Boksanský,
+// Paula Jukarainen and Chris Wyman, "Rendering Many Lights with Grid-Based Reservoirs",
+// Ray Tracing Gems II, 2021, for amortizing light importance over a cell of receivers.
+// Adapted here to one exact, normalized emitter CDF per 16 x 16 pixel tile.
+//
+// Every tile owns TILED_NEE_TILE_WORDS uint32x4 words of GraphBuffer0:
+//   word 0: bin count, emitter count, total weight, layout tag (0 when invalid)
+//   word 1: scene generation
+//   words 2..: four binary32 bins per word, inclusive prefix sums after the prefix pass
+// Bin b is emitter b. When a scene has more emitters than bins, the last bin is an
+// overflow bucket whose emitters are chosen uniformly within it.
+// Unbiasedness contract: the shade pass samples an emitter and evaluates the PMF of a
+// BSDF-hit emitter from the SAME tile table within one frame. Every emitter with positive
+// area keeps a positive weight, and an invalid or absent table falls back to uniform
+// selection in both places.
+#include "scene_shader.luslh"
+
+static const uint32 TILED_NEE_TILE_SIZE_PIXELS = 16;
+static const uint32 TILED_NEE_TILE_WORDS = 256;
+static const uint32 TILED_NEE_HEADER_WORDS = 2;
+static const uint32 TILED_NEE_BINS_PER_WORD = 4;
+static const uint32 TILED_NEE_BIN_CAPACITY = (TILED_NEE_TILE_WORDS - TILED_NEE_HEADER_WORDS) * TILED_NEE_BINS_PER_WORD;
+static const uint32 TILED_NEE_LAYOUT_TAG = 0x544e4531;
+// Representative receivers form a REPRESENTATIVE_GRID x REPRESENTATIVE_GRID lattice in the tile.
+static const uint32 TILED_NEE_REPRESENTATIVE_GRID = 2;
+static const uint32 TILED_NEE_REPRESENTATIVE_COUNT = TILED_NEE_REPRESENTATIVE_GRID * TILED_NEE_REPRESENTATIVE_GRID;
+// Positive bins are raised to this fraction of the tile's mean bin weight, so emitters
+// that score poorly at the representatives stay reachable from every pixel of the tile.
+static const float32 TILED_NEE_MINIMUM_BIN_FRACTION = 0.01;
+// Clamp for the inverse-square falloff, in world units.
+static const float32 TILED_NEE_MINIMUM_DISTANCE_WORLD = 0.001;
+// Minimum orientation factor of a triangle centroid: a centroid estimate must not exclude any region.
+static const float32 TILED_NEE_ANGULAR_WEIGHT_FLOOR = 0.001;
+static const float32 TILED_NEE_TRIANGLE_VERTEX_COUNT = 3.0;
+
+struct TileLocation
+{
+    uint32 Index;
+    uint32x2 OriginPixel;
+    uint32x2 ExtentPixel;
+    uint32 LocalIndex; ///< Row-major invocation index inside the tile.
+};
+
+struct TileReceiver
+{
+    float32x3 PositionWorld;
+    float32x3 NormalWorld;
+};
+
+struct TileEmitterSelection
+{
+    uint32 EmitterIndex;
+    float32 SelectionPmf;
+    bool HasSample;
+};
+
+uint32 GetWordComponent(in uint32x4 word, in uint32 component)
+{
+    if (component == 0)
+    {
+        return word.x;
+    }
+    if (component == 1)
+    {
+        return word.y;
+    }
+    if (component == 2)
+    {
+        return word.z;
+    }
+    return word.w;
+}
+
+void SetWordComponent(inout uint32x4 inoutWord, in uint32 component, in uint32 value)
+{
+    if (component == 0)
+    {
+        inoutWord.x = value;
+    }
+    else if (component == 1)
+    {
+        inoutWord.y = value;
+    }
+    else if (component == 2)
+    {
+        inoutWord.z = value;
+    }
+    else
+    {
+        inoutWord.w = value;
+    }
+}
+
+TileLocation GetTileLocation(in RayLaunch launch)
+{
+    uint32x2 tileCount = (launch.ExtentPixel + uint32x2(TILED_NEE_TILE_SIZE_PIXELS - 1)) / TILED_NEE_TILE_SIZE_PIXELS;
+    uint32x2 tile = launch.PositionPixel / TILED_NEE_TILE_SIZE_PIXELS;
+    TileLocation result = 0;
+    result.Index = tile.y * tileCount.x + tile.x;
+    result.OriginPixel = tile * TILED_NEE_TILE_SIZE_PIXELS;
+    result.ExtentPixel = min(uint32x2(TILED_NEE_TILE_SIZE_PIXELS), launch.ExtentPixel - result.OriginPixel);
+    uint32x2 localPixel = launch.PositionPixel - result.OriginPixel;
+    result.LocalIndex = localPixel.y * result.ExtentPixel.x + localPixel.x;
+    return result;
+}
+
+/// True when the bound buffer holds this tile's complete record. Small images that cannot
+/// hold every tile use uniform selection for the tiles that do not fit.
+bool HasTileCapacity(in uint32 tileIndex)
+{
+    uint32 wordCount = GraphBuffer0.GetDimensions();
+    return tileIndex < wordCount / TILED_NEE_TILE_WORDS;
+}
+
+uint32 GetTileWord(in uint32 tileIndex, in uint32 word)
+{
+    return tileIndex * TILED_NEE_TILE_WORDS + word;
+}
+
+uint32 GetTileBinCount(in uint32 emitterCount)
+{
+    return min(emitterCount, TILED_NEE_BIN_CAPACITY);
+}
+
+/// Bins scored individually; with overflow, the last bin is filled by the prefix pass.
+uint32 GetScoredBinCount(in uint32 emitterCount)
+{
+    uint32 binCount = GetTileBinCount(emitterCount);
+    return emitterCount > binCount ? binCount - 1 : binCount;
+}
+
+float32 LoadTileBin(in uint32 tileIndex, in uint32 bin)
+{
+    uint32x4 word = GraphBuffer0[GetTileWord(tileIndex, TILED_NEE_HEADER_WORDS + bin / TILED_NEE_BINS_PER_WORD)];
+    return asfloat(GetWordComponent(word, bin % TILED_NEE_BINS_PER_WORD));
+}
+
+/// Load the reconstructed surfaces at the tile's representative pixels. Pixels that miss or
+/// cannot be reconstructed are skipped; outCount may be zero.
+void LoadTileReceivers(in SceneContext scene,
+                       in RayLaunch launch,
+                       in TileLocation tile,
+                       in RayQueryContext queries,
+                       out TileReceiver outReceivers[TILED_NEE_REPRESENTATIVE_COUNT],
+                       out uint32 outCount)
+{
+    outReceivers = 0;
+    outCount = 0;
+    for (uint32 i = 0; i < TILED_NEE_REPRESENTATIVE_COUNT; ++i)
+    {
+        uint32x2 cell = uint32x2(i % TILED_NEE_REPRESENTATIVE_GRID, i / TILED_NEE_REPRESENTATIVE_GRID);
+        RayLaunch probe = launch;
+        probe.PositionPixel =
+            tile.OriginPixel + (tile.ExtentPixel * (2 * cell + uint32x2(1))) / (2 * TILED_NEE_REPRESENTATIVE_GRID);
+        probe.CameraRay = MakeCameraRay(probe, float32x2(0.5));
+        // Reconstruction reads no query budget or random stream. A private copy keeps a
+        // silhouette failure at another pixel from rejecting this invocation.
+        RayQueryContext probeQueries = queries;
+        probeQueries.HasFailed = false;
+        SurfaceHit hit = 0;
+        if (LoadVisibilitySurface(scene, probe, inout probeQueries, out hit) != SceneQuery::Surface)
+        {
+            continue;
+        }
+        float32 normalLengthSquared = dot(hit.ShadingNormalWorld, hit.ShadingNormalWorld);
+        if (IsFiniteBits(normalLengthSquared) == false || normalLengthSquared <= 0.0)
+        {
+            continue;
+        }
+        outReceivers[outCount].PositionWorld = hit.PositionWorld;
+        outReceivers[outCount].NormalWorld = hit.ShadingNormalWorld * rsqrt(normalLengthSquared);
+        ++outCount;
+    }
+}
+
+/// Distance/orientation importance of one emitter, averaged over the tile's receivers.
+/// Positive for every emitter with positive area; zero only for emitters without area.
+float32 ScoreTileEmitter(in SceneContext scene,
+                         in uint32 emitterIndex,
+                         in TileReceiver receivers[TILED_NEE_REPRESENTATIVE_COUNT],
+                         in uint32 receiverCount)
+{
+    float32x4 emitter = GetEmitter(scene, emitterIndex);
+    if (receiverCount == 0)
+    {
+        // No surface in the tile to orient towards: every emitter with area is equally likely.
+        return emitter.z > 0.0 ? 1.0 : 0.0;
+    }
+    float32 minimumDistanceSquaredWorld = TILED_NEE_MINIMUM_DISTANCE_WORLD * TILED_NEE_MINIMUM_DISTANCE_WORLD;
+    uint32 triangleCount = uint32(emitter.y);
+    float32 weight = 0.0;
+    for (uint32 i = 0; i < triangleCount; ++i)
+    {
+        TriangleData triangle = GetEmitterTriangle(scene, emitterIndex, i);
+        if (triangle.IsValid == false || triangle.AreaWorld <= 0.0)
+        {
+            continue;
+        }
+        float32x3 centerWorld =
+            (triangle.Position0World + triangle.Position1World + triangle.Position2World) /
+            TILED_NEE_TRIANGLE_VERTEX_COUNT;
+        float32 radiusWorld =
+            max(length(triangle.Position0World - centerWorld),
+                max(length(triangle.Position1World - centerWorld), length(triangle.Position2World - centerWorld)));
+        float32x3 emitterNormalWorld = normalize(triangle.GeometricNormalWorld);
+        bool isTwoSided = GetMaterial(scene, triangle.MaterialIndex).IsEmissionTwoSided;
+        for (uint32 receiver = 0; receiver < receiverCount; ++receiver)
+        {
+            float32x3 toEmitterWorld = centerWorld - receivers[receiver].PositionWorld;
+            float32 distanceSquaredWorld = dot(toEmitterWorld, toEmitterWorld);
+            float32 angularWeight = 1.0;
+            if (distanceSquaredWorld > minimumDistanceSquaredWorld)
+            {
+                float32x3 directionWorld = toEmitterWorld * rsqrt(distanceSquaredWorld);
+                float32 cosSurface = max(dot(receivers[receiver].NormalWorld, directionWorld), 0.0);
+                float32 emitterFacing = dot(emitterNormalWorld, -directionWorld);
+                float32 cosEmitter = isTwoSided == true ? abs(emitterFacing) : max(emitterFacing, 0.0);
+                angularWeight = cosSurface * cosEmitter;
+            }
+            angularWeight = max(angularWeight, TILED_NEE_ANGULAR_WEIGHT_FLOOR);
+            float32 clampedDistanceSquaredWorld =
+                max(distanceSquaredWorld, max(radiusWorld * radiusWorld, minimumDistanceSquaredWorld));
+            weight += triangle.AreaWorld * angularWeight / clampedDistanceSquaredWorld;
+        }
+    }
+    return weight / float32(receiverCount);
+}
+
+/// True when this frame's prefix pass published a usable table for the current scene.
+bool TryLoadTileTable(in SceneContext scene,
+                      in uint32 tileIndex,
+                      out uint32 outBinCount,
+                      out float32 outTotalWeight)
+{
+    outBinCount = 0;
+    outTotalWeight = 0.0;
+    uint32 emitterCount = GetEmitterCount(scene);
+    if (emitterCount == 0 || HasTileCapacity(tileIndex) == false)
+    {
+        return false;
+    }
+    uint32x4 header = GraphBuffer0[GetTileWord(tileIndex, 0)];
+    uint32x4 identity = GraphBuffer0[GetTileWord(tileIndex, 1)];
+    outBinCount = header.x;
+    outTotalWeight = asfloat(header.z);
+    return header.w == TILED_NEE_LAYOUT_TAG && header.y == emitterCount &&
+        outBinCount == GetTileBinCount(emitterCount) && all(identity.xy == scene.Generation) == true &&
+        IsFiniteBits(outTotalWeight) == true && outTotalWeight > 0.0;
+}
+
+float32 GetTileBinPmf(in uint32 tileIndex, in uint32 bin, in float32 totalWeight)
+{
+    float32 previous = bin > 0 ? LoadTileBin(tileIndex, bin - 1) : 0.0;
+    return max(LoadTileBin(tileIndex, bin) - previous, 0.0) / totalWeight;
+}
+
+/// Number of emitters sharing a bin: one, or every remaining emitter for the overflow bin.
+uint32 GetTileBinEmitterCount(in uint32 bin, in uint32 binCount, in uint32 emitterCount)
+{
+    return bin + 1 == binCount ? emitterCount - bin : 1;
+}
+
+/// Choose an emitter from this tile's CDF, consuming one or two stream dimensions.
+TileEmitterSelection SelectTileEmitter(in SceneContext scene, in uint32 tileIndex, inout RayQueryContext inoutQueries)
+{
+    TileEmitterSelection result = 0;
+    uint32 emitterCount = GetEmitterCount(scene);
+    if (emitterCount == 0)
+    {
+        return result;
+    }
+    uint32 binCount = 0;
+    float32 totalWeight = 0.0;
+    if (TryLoadTileTable(scene, tileIndex, out binCount, out totalWeight) == false)
+    {
+        result.EmitterIndex = SampleUniformUInt(inout inoutQueries, 0, emitterCount);
+        result.SelectionPmf = 1.0 / float32(emitterCount);
+        result.HasSample = inoutQueries.HasFailed == false;
+        return result;
+    }
+    float32 target = SampleUniformFloat01(inout inoutQueries) * totalWeight;
+    // Thanks to Pharr, Jakob and Humphreys, PBRT 4e, section 2.3, sampling a discrete CDF:
+    // https://pbr-book.org/4ed/Monte_Carlo_Integration/Sampling_Using_the_Inversion_Method
+    // The first bin whose inclusive prefix exceeds the target owns it.
+    uint32 first = 0;
+    uint32 last = binCount - 1;
+    while (first < last)
+    {
+        uint32 middle = (first + last) / 2;
+        if (LoadTileBin(tileIndex, middle) > target)
+        {
+            last = middle;
+        }
+        else
+        {
+            first = middle + 1;
+        }
+    }
+    // A target rounded onto the total lands on the last bin; step back to a positive bin.
+    float32 binPmf = GetTileBinPmf(tileIndex, first, totalWeight);
+    while (binPmf <= 0.0 && first > 0)
+    {
+        --first;
+        binPmf = GetTileBinPmf(tileIndex, first, totalWeight);
+    }
+    uint32 sharedCount = GetTileBinEmitterCount(first, binCount, emitterCount);
+    result.EmitterIndex = sharedCount > 1 ? first + SampleUniformUInt(inout inoutQueries, 0, sharedCount) : first;
+    result.SelectionPmf = binPmf / float32(sharedCount);
+    result.HasSample = inoutQueries.HasFailed == false && result.SelectionPmf > 0.0;
+    return result;
+}
+
+/// The probability SelectTileEmitter assigns to emitterIndex, read from the same table in O(1).
+float32 EvaluateTileEmitterPmf(in SceneContext scene, in uint32 tileIndex, in uint32 emitterIndex)
+{
+    uint32 emitterCount = GetEmitterCount(scene);
+    if (emitterIndex >= emitterCount)
+    {
+        return 0.0;
+    }
+    uint32 binCount = 0;
+    float32 totalWeight = 0.0;
+    if (TryLoadTileTable(scene, tileIndex, out binCount, out totalWeight) == false)
+    {
+        return 1.0 / float32(emitterCount);
+    }
+    uint32 bin = min(emitterIndex, binCount - 1);
+    return GetTileBinPmf(tileIndex, bin, totalWeight) / float32(GetTileBinEmitterCount(bin, binCount, emitterCount));
+}

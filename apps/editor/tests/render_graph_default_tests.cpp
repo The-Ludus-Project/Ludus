@@ -33,7 +33,7 @@ namespace
 constexpr int32 JOB_TIMEOUT_MILLISECONDS = 120000;
 constexpr QLatin1String CONFIGURATION("Default");
 constexpr QLatin1String LIBRARY("rasterize.lurender.json");
-constexpr QLatin1String COLOR_SHADER("main_shaders/color.slang");
+constexpr QLatin1String COLOR_SHADER("main_shaders/color.lusl");
 
 QByteArray ReadFile(const QString& path)
 {
@@ -122,10 +122,10 @@ TEST_CASE("A project without a render graph shows the engine default and writes 
     CHECK(document.GetPackageRoot() == GetPackage(project));
     CHECK(document.GetFiles() == QStringList({QStringLiteral("main.lurender.json"),
                                               QStringLiteral("main.lushader.json"),
-                                              QStringLiteral("main_shaders/color.slang"),
-                                              QStringLiteral("main_shaders/depth.slang"),
-                                              QStringLiteral("main_shaders/geometry.slang"),
-                                              QStringLiteral("main_shaders/lighting.slang"),
+                                              QStringLiteral("main_shaders/color.lusl"),
+                                              QStringLiteral("main_shaders/depth.lusl"),
+                                              QStringLiteral("main_shaders/geometry.lusl"),
+                                              QStringLiteral("main_shaders/lighting.lusl"),
                                               LIBRARY}));
     // The embedded sources are the engine-owned package (its manifest is configured per host).
     const QDir engine(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/modules/graphics/renderer/render_graphs/default"));

@@ -68,7 +68,7 @@
     {
       "id": "Geometry",
       "stage": "vertex",
-      "source": "main_shaders/geometry.slang",
+      "source": "main_shaders/geometry.lusl",
       "function": "VSMain",
       "input": "RendererStatic",
       "output": "RasterVarying",
@@ -77,7 +77,7 @@
     {
       "id": "Color",
       "stage": "fragment",
-      "source": "main_shaders/color.slang",
+      "source": "main_shaders/color.lusl",
       "function": "PSMain",
       "input": "RasterVarying",
       "output": "Color",

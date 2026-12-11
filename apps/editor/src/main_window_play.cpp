@@ -9,6 +9,7 @@
 #include "internal/document_well.h"
 #include "internal/graphics_capture_panel.h"
 #include "internal/main_window.h"
+
 #include "internal/play_progress.h"
 #include "internal/play_setup_dialog.h"
 #include "internal/play_spawn_footing.h"
@@ -17,7 +18,9 @@
 #include "internal/profiling_panel.h"
 #include "internal/render_scene.h"
 #include "internal/tool_process.h"
+#include "internal/world_celestial_light.h"
 #include "internal/world_document.h"
+#include "internal/world_play_behavior.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/core.h>
@@ -438,6 +441,11 @@ void MainWindow::prepareBuiltInPlay(PlayMode mode, ToolLaunch launch)
         return;
     }
     mIsPlayProgressInViewport = window == PlayWindow::InViewport;
+    if (launch.CaptureNextFrameDirectory.isEmpty() == true &&
+        GetWorldEarthObserver(World_->Document().Draft()).value(WORLD_DAY_NIGHT_CYCLE).toBool() == true)
+    {
+        launch.SkyControlDirectory = mPlayProgressOrNull->BeginSkyControls();
+    }
     // The job's first stage writes the World snapshot; the notice follows the job from here (renderPlayProgress).
     showPlayStage(PlayProgressStage::PreparingWorld);
     launchAfterPreview(LaunchAction::BuiltInWorld, {}, false, launch.HostedWindowAddress, launch);
@@ -635,6 +643,13 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     }
     if (World_->CheckBuiltInPlaySpawn(spawn, launch.WorldPath, error) == false)
     {
+        refuse(error);
+        return;
+    }
+    const QString switchNeedingRepair = FindWorldSwitchProblem(World_->Document(), error);
+    if (switchNeedingRepair.isEmpty() == false)
+    {
+        World_->RevealSwitchRule(switchNeedingRepair, error);
         refuse(error);
         return;
     }

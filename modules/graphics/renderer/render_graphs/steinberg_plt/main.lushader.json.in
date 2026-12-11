@@ -68,7 +68,7 @@
     {
       "id": "Geometry",
       "stage": "vertex",
-      "source": "main_shaders/geometry.slang",
+      "source": "main_shaders/geometry.lusl",
       "function": "TransformGeometry",
       "input": "RendererStatic",
       "output": "RasterVarying",
@@ -77,7 +77,7 @@
     {
       "id": "Color",
       "stage": "fragment",
-      "source": "main_shaders/color.slang",
+      "source": "main_shaders/color.lusl",
       "function": "ShadeColor",
       "input": "RasterVarying",
       "output": "Color",
@@ -86,7 +86,7 @@
     {
       "id": "Depth",
       "stage": "fragment",
-      "source": "main_shaders/depth.slang",
+      "source": "main_shaders/depth.lusl",
       "function": "WriteDepth",
       "input": "RasterVarying",
       "output": "Depth",
@@ -95,7 +95,7 @@
     {
       "id": "Primary",
       "stage": "compute",
-      "source": "main_shaders/primary.slang",
+      "source": "main_shaders/primary.lusl",
       "function": "TracePrimaryHit",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -104,7 +104,7 @@
     {
       "id": "ShadeWave",
       "stage": "compute",
-      "source": "main_shaders/shade.slang",
+      "source": "main_shaders/shade.lusl",
       "function": "ShadeWave",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -113,7 +113,7 @@
     {
       "id": "ShadeGeometricOptics",
       "stage": "compute",
-      "source": "main_shaders/shade.slang",
+      "source": "main_shaders/shade.lusl",
       "function": "ShadeGeometricOptics",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -122,7 +122,7 @@
     {
       "id": "MeasureCoherence",
       "stage": "compute",
-      "source": "main_shaders/shade.slang",
+      "source": "main_shaders/shade.lusl",
       "function": "MeasureCoherence",
       "input": "RayLaunch",
       "output": "Radiance",

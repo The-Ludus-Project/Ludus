@@ -1,9 +1,8 @@
 # Runtime UI validation
 
-Implementation: U0, `Ludus::Ui`; U1 so far, `Ludus::UiRender` and `Ludus::UiText`.
-The U1 glyph raster sweeps, IME, accessibility and authoring remain U1-U4; see
-[architecture](ui.md). Validation uses isolated clones so it
-does not modify concurrent user work in either checkout.
+This record covers the retained UI, portable rendering and text adapters, and
+the U2 input and accessibility fixture. See the [architecture](ui.md) for
+contracts and feature scope.
 
 ## CPU measurement
 
@@ -40,7 +39,7 @@ controls. Do not extrapolate to AAA screens.
 
 The separate allocation regression verifies zero new/delete calls across 1000
 64-element document/event iterations after initialization. It also injects
-failure at each of ten initialization allocations and verifies successful retry.
+failure at each initialization allocation and verifies successful retry.
 Sanitizer builds run the ordinary behavior tests; replacement allocators are
 kept in a separate non-sanitized test executable.
 
@@ -565,3 +564,54 @@ placements into the browser fixture. Browser runs use a software GPU. The
 Intel Vulkan runs qualify that physical adapter for these cases. Text colour is
 opaque and the glyph edges exercise translucent coverage blending.
 
+
+## U2 modal input and accessibility
+
+The installed-SDK Sandbox fixture starts on **Open crew message**. The control
+order after opening is **Message**, **Cancel**, **Confirm**. **Keep editing**
+is present and disabled by default. Instructions and grouping are readable
+semantic content.
+
+| Task | Starting focus | Ordinary keyboard path | Shortcut path |
+| --- | --- | --- | --- |
+| Open and cancel | Open crew message | Return, Tab, Return | Return, Escape |
+| Open and confirm | Open crew message | Return, Tab, Tab, Return | Return, fresh Return |
+| Return after opener removal | Message | F3, Tab, Return, focus lands on Return to game | F3, Escape |
+| Commit an IME candidate before submitting | Message with a marked candidate | Return to commit, release, Tab, Tab, Return | Return to commit, release, fresh Return |
+
+Counts include the initiating key and exclude releases. The first two tasks
+take three and four ordinary actions, respectively, or two with shortcuts.
+Reverse Tab reaches Confirm from Message in one move. Controller D-pad Down
+moves from Message to Cancel and Right moves to Confirm. A activates, B
+cancels. Page Up and Page Down, or controller shoulders, scroll the instructions.
+Switch devices after opening to exercise ownership across devices.
+F2 changes instruction grouping, F3 removes the opener while open and F4
+enables Keep editing. Completion follows the pending state without moving
+focus and remains visible until another result supersedes it.
+
+The scripted suites exercise modal scope, disabled and hidden controls,
+keyboard/controller handoff, narrow scrolling, opener removal, semantic
+action routing and IME ownership over press, repeat and release. Text fixtures
+verify a correction in mixed-direction logical text, deletion of an emoji
+sequence as one grapheme and cancellation of composition. The Unicode suite
+checks all 766 cases in the Unicode 17 extended grapheme conformance fixture.
+
+On macOS 26.6 (25G72), Clang 23.1.3 built the installed Development SDK.
+The Sandbox built against that installation, all five Sandbox CTests passed,
+and the app presented 60 Metal frames. The in-process AppKit check exercised
+the actual accessibility elements for name, role, disabled state, field
+selection, native activation and restored focus. The Sandbox AppKit test
+injected keyboard events into the native window and verified that a scripted
+marked candidate was inserted once, with a fresh Return required to submit.
+The controller handoff used scripted controls.
+
+Live qualification records OS and input profile, screen-reader announcements,
+focus sequence, outcome and action count, together with pointer, vision and
+timing dependencies. Repeat with the display hidden for neighbor and group
+tasks and record selection and spoken value during the repeated-word
+correction. For the reading check, compare the same wording with F2 at a fixed
+narrow width and record rereads, incorrect actions and time. Check the pending
+and completed states with the same focus, then repeat with game sound muted.
+VoiceOver speech, user observations, magnification, physical controllers and
+system touch keyboards need observations on the supported host with the
+required device or participant.

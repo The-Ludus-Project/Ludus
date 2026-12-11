@@ -6,6 +6,7 @@
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/viewport_object_interaction.h"
+#include "internal/world_play_behavior.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_rotation_timeline.h"
 #include "internal/world_visibility.h"
@@ -40,6 +41,33 @@ namespace
 {
 constexpr int32 AXIS_COUNT = ViewportObjectInteraction::AXIS_COUNT;
 }
+void WorldWorkspace::setSwitchLightPickOwner(const QString& entity)
+{
+    if (mSwitchPickOwner == entity)
+    {
+        return;
+    }
+    mSwitchPickOwner = entity;
+    QHash<foundation::uint64, QString> targets;
+    if (entity.isEmpty() == false)
+    {
+        const QJsonArray entities = Document_.Draft().value(QStringLiteral("entities")).toArray();
+        for (const QJsonValue value : entities)
+        {
+            const QJsonObject candidate = value.toObject();
+            if (CanToggleWorldLight(candidate) == true)
+            {
+                const QString key = Document_.GetEntityKey(candidate);
+                targets.insert(ComputeEntitySourceId(key), key);
+            }
+        }
+    }
+    for (PreviewViewport* viewport : {&Render_->GetViewport(), &Scene_->GetViewport()})
+    {
+        viewport->GetObjectInteraction().SetLightPickTargets(targets);
+    }
+}
+
 void WorldWorkspace::bindViewportInteraction()
 {
     mEntities->installEventFilter(this);
@@ -65,7 +93,7 @@ void WorldWorkspace::bindViewportInteraction()
                     }
                 });
         connect(&interaction, &ViewportObjectInteraction::SelectionRequested, this, [this](const QString& id) {
-            if (Pending_ == true || SceneBusy() == true)
+            if (pickSwitchLight(id) == true || Pending_ == true || SceneBusy() == true)
             {
                 return;
             }

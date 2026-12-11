@@ -35,7 +35,7 @@ class WaveTracingTemplateTests(unittest.TestCase):
                               'kernel_linking': 'PerProgram'})
             self.assertNotIn('tone_mapping', passes[-1])
             # The shade program connects through the wave operators along a connection chain (#2534).
-            shade = root.parent.joinpath('main_shaders/shade.slang').read_text()
+            shade = root.parent.joinpath('main_shaders/shade.lusl').read_text()
             self.assertIn('EvaluateWaveChainConnection', shade)
             self.assertIn('EvaluateWaveEdgeChain', shade)
 
@@ -111,9 +111,10 @@ class WaveTracingTemplateTests(unittest.TestCase):
                 files = templates.template_files('wave-tracing', ('spirv',), graph)
                 comparison = templates.template_files('wave-ray-tracing', ('spirv',), graph)
             self.assertEqual(json.loads(comparison['main.lurender.json'])['default'], 'GeometricRgb')
-            self.assertEqual(comparison['main_shaders/shade.slang'], files['main_shaders/shade.slang'])
-            self.assertIn('main_shaders/shade.slang', files)
+            self.assertEqual(comparison['main_shaders/shade.lusl'], files['main_shaders/shade.lusl'])
+            self.assertIn('main_shaders/shade.lusl', files)
             self.assertNotIn('main_shaders/wave.slang', files)
+            self.assertNotIn('main_shaders/wave.luslh', files)
             build.validate_manifest(json.loads(files['main.lushader.json']))
             arguments = build_parser().parse_args(['render-graph', 'new', 'Wave', '--template', 'wave-tracing',
                                                    '--output', 'offscreen', '--renderer-static', '--profiles', 'metal'])

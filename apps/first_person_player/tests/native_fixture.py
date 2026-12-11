@@ -12,7 +12,7 @@ import tempfile
 
 def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=False, *,
                  world="room", spawn="start", eye=(0, 1.601, 0), color=(180, 130, 70, 255),
-                 renderer="raster", exceed_raster_materials=False, flicker_mode="single"):
+                 renderer="raster", exceed_raster_materials=False, flicker_mode="single", switches=False):
     # Indexed LUSCN. The wall faces +Z two metres in front of spawn.
     scene = bytearray(b"LUSCN01\0")
 
@@ -38,10 +38,10 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
         put("6I", 0, 1, 2, 0, 2, 3)
     for index in range(object_count):
         put("2I12fQ", min(index, 1), 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, index + 1)
-    put("4I3f", 1, 3 if flicker else 1, 0, 0, 0, 0, 0)
+    put("4I3f", 1, 3 if flicker or switches else 1, 0, 0, 0, 0, 0)
     sun = 1 if flicker else 100
     put("Q2I12f", 3, 0, 1, sun, sun, sun, 0, 0, 0, 0, -.8, -.6, 100, .9, .8)
-    if flicker:
+    if flicker or switches:
         for source, x in [(4, -.62), (5, .62)]:
             put("Q2I12f", source, 1, 1, 100, 100, 100, x, 1.6, -1.7, 0, 0, -1, .74, .9, .8)
     zero = [0, 0, 0]
@@ -85,6 +85,19 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
             ])
         header["entities"].append(dict(id="fixture", lightSourceId="4", light=dict(
             enabled=True, flicker=pattern)))
+    if switches:
+        sky["enabled"] = False
+        header["version"] = 11
+        header["entities"].extend([
+            dict(id="entrance-switch", name="Switch", onInteract={
+                "switch": "20", "action": "Toggle Light", "light": "4",
+                "position": [1.4, 1.6, -2.5], "reach": 2, "startsOff": True,
+            }),
+            dict(id="neighbor-switch", name="Switch", onInteract={
+                "switch": "21", "action": "Toggle Light", "light": "5",
+                "position": [2.8, 1.6, -1.5], "reach": 1.5, "startsOff": False,
+            }),
+        ])
     path.write_bytes(json.dumps(header).encode() + b"\n" + scene)
 
 
@@ -108,6 +121,37 @@ def require_rendered_toggle(output):
         return sum((color >> shift) & 255 for shift in (0, 8, 16))
     if not brightness(rgb[1]) < min(brightness(rgb[0]), brightness(rgb[6])):
         raise RuntimeError(f"The rendered center pixel did not darken and recover: {rgb}")
+
+
+def verify_switch(player):
+    with tempfile.TemporaryDirectory(prefix="ludus-switch-") as directory:
+        fixture = Path(directory) / "switches.luplay"
+        make_fixture(fixture, switches=True)
+        # The expected identities and outcomes are independent of the Editor inspector.
+        expected = [
+            ("20", "0", "out-of-reach"),
+            ("20", "0", "blocked"),
+            ("20", "4", "on"),
+            ("20", "4", "off"),
+            ("21", "5", "off"),
+        ]
+        for _ in range(2):
+            run = subprocess.run([player, fixture, "start", "--verify-fixture"],
+                                 capture_output=True, text=True, timeout=180)
+            if run.returncode != 0:
+                raise RuntimeError(run.stdout + run.stderr)
+            attempts = re.findall(r"WorldSwitchAttempt (\d+) (\d+) (\d+) ([\w-]+)", run.stdout)
+            observed = [attempt[1:] for attempt in attempts]
+            if observed != expected:
+                raise RuntimeError(f"Expected {expected}, got {attempts}.\n{run.stdout}")
+            presses = re.findall(r"WorldSwitchInput (\d+) pressed", run.stdout)
+            if [attempt[0] for attempt in attempts] != presses:
+                raise RuntimeError(f"Expected one attempt per fresh press at {presses}, got {attempts}.")
+            if " held" not in run.stdout or " cancelled" not in run.stdout:
+                raise RuntimeError(f"The held or focus-loss sample was missing.\n{run.stdout}")
+            lights = dict(re.findall(r"Switch fixture light (\d+) intensity ([\d.]+)", run.stdout))
+            if float(lights.get("4", -1)) != 0 or float(lights.get("5", -1)) != 0:
+                raise RuntimeError(f"Unexpected final light intensities: {lights}.")
 
 
 def verify_flicker_pattern(player, mode):
@@ -223,6 +267,104 @@ def verify_editor_preparation(editor, player, behavior_bundle, fixture_world):
         print("Editor preparation retained the binding and preserved the accepted snapshot after an invalid target.")
 
 
+def verify_day_night(editor, player, fixture_world):
+    """Exercise the cooked World and the Play bar's commands through accepted Metal frames."""
+    import os
+    import time
+
+    midnight = int(9668.5 * 86_400_000)
+    starting = midnight - 10_000
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        authored = json.loads(Path(fixture_world).read_text())
+        sun = next(entity for entity in authored["entities"] if entity["id"] == "sun")
+        sun["components"]["light"].update(celestialRole="Dynamic Celestial", celestialDriver="Earth Sun")
+        moon = json.loads(json.dumps(sun))
+        moon.update(id="moon", name="Earth Moon")
+        moon["components"]["light"]["celestialDriver"] = "Earth Moon"
+        authored["entities"].append(moon)
+        # The legacy fixture has no Atmosphere. Add the same built-in component used by the World inspector.
+        authored["entities"].append(dict(id="atmosphere", name="Atmosphere", components=dict(
+            transform=sun["components"]["transform"], atmosphere=dict(preset="Earth clear sky", sun="sun", moon="moon", solarRadius=.26786))))
+        authored["earth_observer"] = dict(celestialTime=starting / 86_400_000,
+                                          celestialLatitude=42.64, celestialLongitude=18.11,
+                                          celestialTimeZone="Europe/Zagreb", dayNightCycle=True, dayLengthSeconds=60)
+        world = root / "fixture.world.json"
+        saved = json.dumps(authored).encode()
+        world.write_bytes(saved)
+        snapshot = root / "fixture.luplay"
+        prepared = subprocess.run([editor, "--prepare-world", root, world.name, "raster", snapshot],
+                                  cwd=root, capture_output=True, text=True, timeout=60)
+        if prepared.returncode != 0:
+            raise RuntimeError(f"Cannot prepare the authored Earth cycle: {prepared.stdout}{prepared.stderr}")
+        accepted = snapshot.read_bytes()
+        header = json.loads(accepted.split(b"\n", 1)[0])
+        if header["version"] != 10 or len(header["earthObserver"]["cycleLights"]) != 2:
+            raise RuntimeError(f"Expected both Earth lights in the prepared cycle: {header['earthObserver']}")
+
+        # Freeze, scrub twice, step once and reset at the same simulation tick. Check forbidden updates after
+        # each scrub, in the spirit of Marelly, Harel and Kugler, Multiple Instances and Symbolic Variables
+        # in Executable Sequence Charts (OOPSLA 2002), sections 1–2.
+        for zone in ("UTC", "Pacific/Honolulu"):
+            control = root / zone.replace("/", "-")
+            control.mkdir()
+            log = control / "player.log"
+            with log.open("w") as output:
+                process = subprocess.Popen([player, snapshot, "entrance", "--sky-control", control],
+                                           stdout=output, stderr=subprocess.STDOUT, env={**os.environ, "TZ": zone})
+                try:
+                    serial = 0
+
+                    def accepted_frame(check):
+                        deadline = time.monotonic() + 30
+                        while time.monotonic() < deadline and process.poll() is None:
+                            try:
+                                frame = struct.unpack("<QqQQQQqqq", (control / "sky-presented").read_bytes())
+                            except (FileNotFoundError, struct.error):
+                                time.sleep(.025)
+                                continue
+                            if check(frame):
+                                return frame
+                            time.sleep(.025)
+                        raise RuntimeError(f"No accepted sky frame for command {serial}: {log.read_text()[-4000:]}")
+
+                    def command(kind, value=0):
+                        nonlocal serial
+                        serial += 1
+                        pending = control / "command.tmp"
+                        pending.write_bytes(struct.pack("<QQq", serial, kind, value))
+                        pending.replace(control / "sky-command")
+                        return accepted_frame(lambda frame: frame[0] == serial)
+
+                    accepted_frame(lambda frame: frame[1] > midnight and frame[4] > 1)
+                    paused = command(1)
+                    daylight = command(4, midnight + 43_200_000)
+                    repeated = command(4, midnight + 10_000)
+                    if (paused[3] != 1 or daylight[1] != midnight + 43_200_000
+                            or repeated[1] != midnight + 10_000 or paused[4:] != daylight[4:]
+                            or paused[4:] != repeated[4:]):
+                        raise RuntimeError(f"Scrub changed gameplay or missed the requested time: {paused, daylight, repeated}")
+                    speed = command(5, 200)
+                    stepped = command(3)
+                    reset = command(6)
+                    time.sleep(.15)
+                    frozen = command(5, 100)
+                    expected = starting + reset[5] * 86_400_000 / (60 * 1_000_000_000)
+                    if (speed[2] != 200 or speed[4:] != repeated[4:]
+                            or stepped[4] != paused[4] + 1 or stepped[1] != repeated[1] + 48_000
+                            or reset[2:4] != (100, 1) or reset[4:] != stepped[4:]
+                            or abs(reset[1] - expected) > 1 or frozen[1:] != reset[1:]):
+                        raise RuntimeError(f"Step or Reset diverged: {paused, speed, stepped, reset, frozen, expected}")
+                    print(f"Metal Play {zone}: paused={paused}, daylight={daylight}, repeated={repeated}, "
+                          f"stepped={stepped}, reset={reset}")
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                    process.wait(timeout=15)
+        if world.read_bytes() != saved or snapshot.read_bytes() != accepted:
+            raise RuntimeError("Sky session commands changed the saved World or the prepared snapshot")
+
+
 def verify_standalone_capture(player):
     """The editor's standalone fallback: one capture of the frame after the first playable one, then exit."""
     import os
@@ -267,6 +409,10 @@ if __name__ == "__main__":
         make_fixture(Path(sys.argv[2]))
     elif sys.argv[1] == "--flicker":
         verify_flicker(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--switch":
+        verify_switch(sys.argv[2])
+    elif sys.argv[1] == "--day-night":
+        verify_day_night(sys.argv[3], sys.argv[2], sys.argv[4])
     elif sys.argv[1] == "--standalone-capture":
         verify_standalone_capture(sys.argv[2])
     else:

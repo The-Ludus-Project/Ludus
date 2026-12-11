@@ -52,6 +52,8 @@ DescribePlayProgress(PlayProgressStage stage, const QString& world, const QStrin
 ///
 /// It shows only what it is told; MainWindow owns the Play state and decides each stage. Cancel and Stop both
 /// emit StopRequested, which the window answers with the same Stop path as **Play → Stop**. GUI thread only.
+class PlaySkyControls;
+
 class PlayProgressNotice final : public QToolBar
 {
     Q_OBJECT
@@ -63,6 +65,7 @@ public:
     void ShowStage(PlayProgressStage stage, const QString& world, const QString& spawn, bool isInViewport);
     /// Show note under the stage, such as what Engine Raster leaves out of the World; empty hides it.
     void SetNote(const QString& note);
+    [[nodiscard]] QString BeginSkyControls();
     /// The note shown under the stage; empty when none.
     [[nodiscard]] QString GetNote() const;
     /// The stage last shown; Hidden while the notice is hidden.
@@ -80,6 +83,7 @@ private:
     QLabel* mNote;
     QProgressBar* mBusy;
     QPushButton* mStop;
+    PlaySkyControls* mSkyControls;
     PlayProgressStage mStage = PlayProgressStage::Hidden;
 };
 } // namespace ludus::editor

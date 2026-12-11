@@ -257,6 +257,37 @@ bool ExtractEntities(const WorldDocument& world,
     }
     return hasSpawn;
 }
+/// Store the unsampled terms beside the shared observer. A light can start below the horizon with zero
+/// baked intensity and still illuminate the World after sunrise.
+bool EncodeDayNight(const RenderScene& scene, QJsonObject& inoutObserver, QString& outError)
+{
+    QJsonArray lights;
+    for (const PreviewEarthLight& binding : scene.EarthLights)
+    {
+        if (binding.Properties.value("enabled"_L1).toBool() == false)
+        {
+            continue;
+        }
+        const graphics::renderer::DirectLight& light = binding.Authored;
+        const foundation::math::Vector3 illuminance = light.Color * light.Intensity;
+        lights.append(QJsonObject{
+            {"sourceId"_L1, QString::number(light.SourceId)},
+            {"isSun"_L1, binding.Properties.value(WORLD_CELESTIAL_DRIVER).toString() == WORLD_CELESTIAL_EARTH_SUN},
+            {"manualPhotometry"_L1, binding.Properties.value(WORLD_CELESTIAL_MANUAL_PHOTOMETRY).toBool()},
+            {"illuminance"_L1,
+             QJsonArray{static_cast<float64>(illuminance.X),
+                        static_cast<float64>(illuminance.Y),
+                        static_cast<float64>(illuminance.Z)}}});
+    }
+    if (lights.isEmpty() == true)
+    {
+        outError = QStringLiteral("Enable an Earth Sun or Earth Moon directional light, or turn off Day–night cycle.");
+        return false;
+    }
+    inoutObserver.insert("cycleLights"_L1, lights);
+    inoutObserver.insert("moonSourceId"_L1, QString::number(scene.AtmosphereMoonSourceId));
+    return true;
+}
 } // namespace
 
 QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
@@ -269,6 +300,7 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_SEQUENCE.data()),
+                                  QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data()),
                                   GetStaticColliderComponentId(),
                                   GetWorldAtmosphereComponentId()};
     const bool shouldShipLighting =
@@ -359,11 +391,13 @@ bool PreparePlayableWorld(const QString& root,
     QJsonArray warnings;
     QJsonValue climate;
     QJsonObject behaviorPackage;
+    bool hasSwitches = false;
     uint32 manifestVersion = 0;
     RenderScene authored;
     if (CheckCancellation(cancelOrNull, outError) == false ||
         EncodeClimate(world, relativeWorld, climate, outError) == false ||
         ExtractEntities(world, entities, warnings, manifestVersion, outError) == false ||
+        EncodeWorldPlaySwitches(world, entities, hasSwitches, outError) == false ||
         EncodeWorldPlayBehaviors(world, cookedBehaviorPackage, entities, behaviorPackage, outError) == false ||
         RenderScene::Load(root, world, authored, outError, false) == false)
     {
@@ -528,6 +562,10 @@ bool PreparePlayableWorld(const QString& root,
     {
         dependencies.append(QJsonObject{{"id"_L1, entry.key()}, {"key"_L1, entry.value()}});
     }
+    if (hasSwitches == true)
+    {
+        manifestVersion = format::PLAYABLE_WORLD_SWITCH_VERSION;
+    }
     if (behaviorPackage.isEmpty() == false && manifestVersion == content::scene_format::PLAYABLE_WORLD_VERSION)
     {
         manifestVersion = content::scene_format::PLAYABLE_WORLD_BEHAVIOR_VERSION;
@@ -537,14 +575,26 @@ bool PreparePlayableWorld(const QString& root,
     if (shouldShipLighting == true)
     {
         lighting = EncodeCookedWorldLighting(QDir(root).filePath(relativeWorld), composed);
-        if (lighting.isEmpty() == false)
+        if (lighting.isEmpty() == false && hasSwitches == false)
         {
             manifestVersion = format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION;
         }
-        else
+        if (lighting.isEmpty() == true)
         {
             warnings.append(QStringLiteral("Using realtime lighting. Open the saved World in native Lit, wait for "
                                            "the current centroid bake, and save the World again before preparation."));
+        }
+    }
+    QJsonObject observer = GetWorldEarthObserver(world.Draft());
+    if (observer.value(WORLD_DAY_NIGHT_CYCLE).toBool() == true)
+    {
+        if (EncodeDayNight(authored, observer, outError) == false)
+        {
+            return false;
+        }
+        if (hasSwitches == false)
+        {
+            manifestVersion = format::PLAYABLE_WORLD_DAY_NIGHT_VERSION;
         }
     }
     QJsonObject manifest{
@@ -557,7 +607,7 @@ bool PreparePlayableWorld(const QString& root,
         {"renderer"_L1, renderer},
         {"entities"_L1, entities},
         {"objects"_L1, objects},
-        {"earthObserver"_L1, GetWorldEarthObserver(world.Draft())},
+        {"earthObserver"_L1, observer},
         {"atmosphere"_L1, EncodeAtmosphere(authored.GetAtmosphereForView())},
         {"climate"_L1, climate},
         {"artifacts"_L1, dependencies},

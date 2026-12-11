@@ -4,9 +4,14 @@
 
 #include "vulkan_fixture.hpp"
 
+#if LUDUS_MOBILE_PLAYABLE
+#    include "play_host.hpp"
+#endif
+
 #include <android/log.h>
 #include <android/native_window.h>
 #include <game-activity/native_app_glue/android_native_app_glue.h>
+#include <string_view>
 
 // Thanks to Google's "Get started with GameActivity", native_app_glue loop and
 // command ownership. https://developer.android.com/games/agdk/game-activity/get-started
@@ -23,9 +28,19 @@ constexpr int WAIT_FOR_COMMAND = -1;
 // reattaches after its predecessor's destroy handshake has completed.
 mobile::Session gSession;
 uint64 gHostIdentity = 0;
+#if LUDUS_MOBILE_PLAYABLE
+mobile::PlaySession gPlay{mobile::WritePlayRecord, mobile::GetBuildStudy()};
+#endif
 
 void ReportGraphics(const graphics::rhi::mobile::GraphicsEvent& event) noexcept
 {
+#if LUDUS_MOBILE_PLAYABLE
+    if (std::string_view{event.Name} == "play-submit")
+    {
+        gPlay.ReportSubmission(event.First);
+        return;
+    }
+#endif
     mobile::WriteGraphicsRecord(event, event.Host == 0 ? gHostIdentity : event.Host);
 }
 
@@ -41,12 +56,19 @@ struct Attachment
     bool IsFocused = false;
     bool IsResumed = false;
     bool IsStarted = false;
+#if LUDUS_MOBILE_PLAYABLE
+    bool ShouldDiscardMotion = true;
+#endif
 };
 
 void RetireWindow(Attachment& inoutAttachment) noexcept
 {
     if (inoutAttachment.WindowOrNull != nullptr)
     {
+#if LUDUS_MOBILE_PLAYABLE
+        gPlay.Suspend();
+        inoutAttachment.ShouldDiscardMotion = true;
+#endif
         gGraphics.Detach(inoutAttachment.Generation);
         (void)gSession.RetireSurface(inoutAttachment.Generation);
         ANativeWindow_release(inoutAttachment.WindowOrNull);
@@ -135,7 +157,15 @@ void HandleCommand(android_app* application, int32 command) noexcept
             return;
         case APP_CMD_WINDOW_RESIZED:
         case APP_CMD_CONFIG_CHANGED:
+#if LUDUS_MOBILE_PLAYABLE
+            attachment.ShouldDiscardMotion = true;
+#endif
             gGraphics.Resize(attachment.Generation);
+            return;
+#if LUDUS_MOBILE_PLAYABLE
+        case APP_CMD_WINDOW_INSETS_CHANGED:
+            attachment.ShouldDiscardMotion = true;
+#endif
             return;
         case APP_CMD_TERM_WINDOW:
             RetireWindow(attachment);
@@ -143,6 +173,16 @@ void HandleCommand(android_app* application, int32 command) noexcept
         default:
             return;
     }
+#if LUDUS_MOBILE_PLAYABLE
+    if (attachment.IsStarted == false || attachment.IsFocused == false || attachment.IsResumed == false)
+    {
+        if (gSession.GetSnapshot().Application == State::Active)
+        {
+            gPlay.Suspend();
+            attachment.ShouldDiscardMotion = true;
+        }
+    }
+#endif
     if (attachment.IsStarted == false)
     {
         gSession.SetState(State::Background);
@@ -205,6 +245,13 @@ extern "C" void android_main(android_app* application)
     }
     bool shouldPollRetired = gGraphics.CollectRetired();
     gSession.Start(ludus::mobile::MOBILE_BOOT_MODE);
+#if LUDUS_MOBILE_PLAYABLE
+    android_app_set_motion_event_filter(application, nullptr);
+    if (gSession.GetSnapshot().IsReady == true && gPlay.IsReady() == false)
+    {
+        (void)mobile::OpenAndroidPlay(*application->activity, gPlay);
+    }
+#endif
     gSession.Drain(ReportEvent);
     while (application->destroyRequested == 0)
     {
@@ -225,23 +272,53 @@ extern "C" void android_main(android_app* application)
             android_poll_source* source = static_cast<android_poll_source*>(sourceOrNull);
             source->process(application, source);
         }
+#if LUDUS_MOBILE_PLAYABLE
+        if (gSession.CanTick() == true && attachment.WindowOrNull != nullptr)
+        {
+            const uint64 oldGeneration = gPlay.GetGeneration();
+            gPlay.SetGeometry(
+                mobile::ReadAndroidPlayGeometry(*application, attachment.WindowOrNull, attachment.Generation));
+            attachment.ShouldDiscardMotion =
+                attachment.ShouldDiscardMotion == true || oldGeneration != gPlay.GetGeneration();
+        }
+#endif
         android_input_buffer* inputOrNull = android_app_swap_input_buffers(application);
         if (inputOrNull != nullptr)
         {
+#if LUDUS_MOBILE_PLAYABLE
+            if (gSession.CanTick() == true && attachment.ShouldDiscardMotion == false)
+            {
+                for (uint64 index = 0; index < inputOrNull->motionEventsCount; ++index)
+                {
+                    mobile::IngestAndroidMotion(inputOrNull->motionEvents[index], gPlay);
+                }
+            }
+#endif
             android_app_clear_motion_events(inputOrNull);
             android_app_clear_key_events(inputOrNull);
         }
+#if LUDUS_MOBILE_PLAYABLE
+        attachment.ShouldDiscardMotion = false;
+#endif
         gSession.Drain(ReportEvent);
         shouldPollRetired = gGraphics.CollectRetired();
         if (application->destroyRequested == 0 && gSession.CanTick() == true)
         {
+#if LUDUS_MOBILE_PLAYABLE
+            const uint64 previousTick = gSession.GetSnapshot().Ticks;
+#endif
             gSession.Advance(foundation::time::Now());
             if (attachment.HasGraphics == false && attachment.WindowOrNull != nullptr)
             {
                 attachment.HasGraphics =
                     gGraphics.Attach(attachment.WindowOrNull, attachment.Generation, gHostIdentity);
             }
+#if LUDUS_MOBILE_PLAYABLE
+            gPlay.Advance(gSession.GetSnapshot().Ticks - previousTick);
+            gGraphics.Draw(&gPlay.BuildFrame());
+#else
             gGraphics.Draw();
+#endif
         }
         gSession.Drain(ReportEvent);
     }

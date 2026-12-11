@@ -308,10 +308,10 @@ set(default_render_graph_files
     main.lurender.json
     rasterize.lurender.json
     main.lushader.json
-    main_shaders/color.slang
-    main_shaders/lighting.slang
-    main_shaders/depth.slang
-    main_shaders/geometry.slang)
+    main_shaders/color.lusl
+    main_shaders/lighting.lusl
+    main_shaders/depth.lusl
+    main_shaders/geometry.lusl)
 if(EMSCRIPTEN)
     set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "[\"wgsl\"]")
 elseif(APPLE)
@@ -598,7 +598,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         DEPENDS "${renderer_shader_directory}/renderer_gpu_preview.slang" "${renderer_shader_directory}/scene_shader.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/power_cdf_parity_layout.h")
     # Test-only kernel running the ris-projected-solid-angle template's scene-independent MIS weights.
-    set(ris_projected_solid_angle_shaders "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/ris_projected_solid_angle/main_shaders")
+    set(ris_projected_solid_angle_shaders
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ris_projected_solid_angle_slang_oracle/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME ris_projected_solid_angle_weights
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/ris_projected_solid_angle_weights.slang" COMPUTE ComputeMain
         INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
@@ -626,7 +627,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/renderer_reference_layout.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ltc_table.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ltc_table_layout.h")
     # Test-only kernel running the polygonal-light-sampling template's estimators against the CPU oracle.
-    set(polygonal_light_sampling_shaders "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/polygonal_light_sampling/main_shaders")
+    set(polygonal_light_sampling_shaders
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/polygonal_light_sampling_slang_oracle/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME polygonal_light_sampling_estimators
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/polygonal_light_sampling_estimators.slang" COMPUTE PolygonalLightEstimatorsMain
         INCLUDES "${renderer_shader_directory}" ${renderer_shader_includes} "${polygonal_light_sampling_shaders}"
@@ -638,13 +640,14 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME metropolis_parity SOFTWARE_RAY_QUERIES
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/metropolis_parity.slang" COMPUTE MetropolisParityMain
         INCLUDES "${renderer_shader_directory}" ${renderer_shader_includes}
-                 "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/rao_blackwell_mh/main_shaders"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/rao_blackwell_mh_slang_oracle/main_shaders"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/metropolis_parity_layout.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/rao_blackwell_mh/main_shaders/chain.slang"
-                "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/rao_blackwell_mh/main_shaders/path.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/rao_blackwell_mh_slang_oracle/main_shaders/chain.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/rao_blackwell_mh_slang_oracle/main_shaders/path.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/metropolis.slang")
     # Test-only kernel running the slice-sampling-luminaire template's proposals at fixed receivers.
-    set(slice_sampling_luminaire_shaders "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/slice_sampling_luminaire/main_shaders")
+    set(slice_sampling_luminaire_shaders
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/slice_sampling_luminaire_slang_oracle/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME slice_sampling_luminaire_estimators
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/slice_sampling_luminaire_estimators.slang" COMPUTE SliceSamplingEstimatorsMain
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders" "${slice_sampling_luminaire_shaders}"
@@ -668,7 +671,8 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/wave_aperture/main_shaders/wave.slang"
                 "${renderer_shader_directory}/wave_connection.slang")
     # Test-only kernel running the steinberg-physical-optics template's scattering core against its CPU oracle.
-    set(steinberg_physical_optics_shaders "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/steinberg_physical_optics/main_shaders")
+    set(steinberg_physical_optics_shaders
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/steinberg_physical_optics_slang_oracle/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME steinberg_physical_optics_parity
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/steinberg_physical_optics_parity.slang" COMPUTE PhysicalOpticsParityMain
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders" "${steinberg_physical_optics_shaders}"
@@ -678,20 +682,24 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${renderer_shader_directory}/spectral_sensor_layout.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/steinberg_physical_optics_parity_layout.h"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/math.slang")
+    set(guided_fg_oracle_shaders
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/guided_restir_fg_plus_slang_oracle/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME guided_fg_parity
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/guided_fg_parity.slang" COMPUTE ComputeMain
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
                  "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
-                 "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus/main_shaders"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus/main_shaders/core.slang"
-                "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus/main_shaders/projection.slang")
+                 "${guided_fg_oracle_shaders}"
+        DEPENDS "${guided_fg_oracle_shaders}/core.slang"
+                "${guided_fg_oracle_shaders}/projection.slang")
+    set(restir_di_oracle_shaders
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/restir_di_slang_oracle/main_shaders")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME restir_selection
         SOURCE "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/tests/restir_selection.slang" COMPUTE ComputeMain
         INCLUDES ${renderer_shader_includes}
-                 "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_di/main_shaders"
+                 "${restir_di_oracle_shaders}"
         DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/prepared_categorical.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/include/ludus/foundation/math/detail/prepared_categorical_layout.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_di/main_shaders/initial_emitter_sampling.slang"
+                "${restir_di_oracle_shaders}/initial_emitter_sampling.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/graphics/renderer/scene_shader_layout.h")
     target_sources(ludus_renderer_render_tests PRIVATE tests/anisotropic_ggx_gpu_tests.cpp)
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME anisotropic_ggx_probe
@@ -711,12 +719,12 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME pairwise_reuse
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/pairwise_reuse.slang" COMPUTE ComputeMain
         INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
-                 "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_di/main_shaders"
+                 "${restir_di_oracle_shaders}"
                  "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/graphics/renderer"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/stochastic_reuse.slang"
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
-                "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_di/main_shaders/pairwise_weights.slang"
-                "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/restir_di/main_shaders/pairwise_distribution.slang")
+                "${restir_di_oracle_shaders}/pairwise_weights.slang"
+                "${restir_di_oracle_shaders}/pairwise_distribution.slang")
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview renderer_gpu_preview_visibility_full renderer_gpu_preview_hit_cached renderer_gpu_preview_group32 renderer_gpu_preview_group64 renderer_gpu_preview_group128 renderer_gpu_preview_group8x8)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview_image)
     # The GPU preview tests draw the image pass with renderer_gpu_preview_image.lusl and its Slang original.
@@ -955,7 +963,7 @@ endfunction()
 function(ludus_add_default_render_graph_fixtures target)
     set(forward_source "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/forward_lit")
     set(forward_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/forward_lit")
-    foreach(file main.lurender.json rasterize.lurender.json main_shaders/geometry.slang main_shaders/color.slang)
+    foreach(file main.lurender.json rasterize.lurender.json main_shaders/geometry.lusl main_shaders/color.lusl)
         configure_file("${forward_source}/${file}" "${forward_staged}/${file}" COPYONLY)
     endforeach()
     set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "${RG2_TEST_PROFILES}")
@@ -1017,9 +1025,14 @@ function(ludus_add_default_render_graph_fixtures target)
     endforeach()
     set(baseline_manifest "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/clustered_slang_recipes.json")
     file(CONFIGURE OUTPUT "${baseline_manifest}" CONTENT "${baseline_recipes}\n" @ONLY)
+    set(clustered_slang_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/clustered_slang_oracle")
+    ludus_stage_render_graph_fixture(
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/default_slang_oracle"
+        "${clustered_slang_staged}")
+    ludus_disable_staged_tone_maps("${clustered_slang_staged}")
     set(_LUDUS_RENDER_GRAPH_RECIPE_MANIFEST "${baseline_manifest}")
     ludus_compile_render_graph(TARGET ${target} NAME rg2_clustered_slang
-        MANIFEST "${clustered_deferred_staged}/main.lushader.json" CONFIGURATION Default RUNTIME_PACKAGE)
+        MANIFEST "${clustered_slang_staged}/main.lushader.json" CONFIGURATION Default RUNTIME_PACKAGE)
     if(target STREQUAL "ludus_renderer_render_tests" AND TARGET ludus_renderdoc_capture_tests)
         # Reuse this fixture's owned retained-Slang recipe manifest for the G3 matched pair too.
         foreach(configuration Default ZPrepass)
@@ -1528,7 +1541,8 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET rg2_visibility_ordinary_RUNTIME_PACKAGE PARENT_PATH visibility_ordinary_package_directory)
     target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
         LUDUS_RG3_VISIBILITY_ORDINARY_DIRECTORY="${visibility_ordinary_package_directory}")
-    foreach(template_directory IN ITEMS visibility_buffer visibility_secondary_rays tiled_vbuffer_nee compute_ray_tracing
+    foreach(template_directory IN ITEMS visibility_buffer visibility_secondary_rays hybrid_shadows hybrid_reflections
+            hybrid_indirect_diffuse tiled_vbuffer_nee compute_ray_tracing
             simple_compute_ray_tracing veach_guibas_mis line_sampling ris_projected_solid_angle salesin_jarosz_lines
             polygonal_light_sampling slice_sampling_luminaire rough_pair_slice steinberg_plt steinberg_physical_optics wave_tracing restir_gi rao_blackwell_mh guided_restir_fg_plus conditional_restir one_more_vertex_nee light_transformer)
         set(template_source "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/${template_directory}")
@@ -1608,12 +1622,16 @@ if(TARGET ludus_renderer_render_tests)
         endforeach()
         file(WRITE "${guided_fg_component_staged}/main.lushader.json" "${guided_fg_component_manifest}\n")
         if(guided_fg_component STREQUAL "frozen")
-            configure_file(tests/guided_fg_frozen_histogram.slang
-                "${guided_fg_component_staged}/main_shaders/frozen_histogram.slang" COPYONLY)
-            file(READ "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus/main_shaders/guiding.slang"
+            configure_file(tests/guided_fg_frozen_histogram.luslh
+                "${guided_fg_component_staged}/main_shaders/frozen_histogram.luslh" COPYONLY)
+            file(READ "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/guided_restir_fg_plus/main_shaders/guiding.lusl"
                 guided_fg_guide_source)
-            file(WRITE "${guided_fg_component_staged}/main_shaders/guiding.slang"
-                "#include \"frozen_histogram.slang\"\n${guided_fg_guide_source}")
+            string(REPLACE
+                "GraphBuffer0[address + 1 + cell] = uint32x4(asuint(probability), 0, 0, 0);"
+                "probability = GetFgFrozenTestProbability(cell);\n            GraphBuffer0[address + 1 + cell] = uint32x4(asuint(probability), 0, 0, 0);"
+                guided_fg_guide_source "${guided_fg_guide_source}")
+            file(WRITE "${guided_fg_component_staged}/main_shaders/guiding.lusl"
+                "#include \"frozen_histogram.luslh\"\n${guided_fg_guide_source}")
         endif()
         string(TOUPPER "${guided_fg_component}" guided_fg_component_definition)
         ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME "rg2_guided_fg_component_${guided_fg_component}"
@@ -1761,6 +1779,23 @@ if(TARGET ludus_renderer_render_tests)
         opaque_resolve_slang_oracle_directory)
     target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
         "LUDUS_RG3_OPAQUE_MATERIAL_RESOLVE_SLANG_ORACLE_DIRECTORY=\"${opaque_resolve_slang_oracle_directory}\"")
+    # Slang differential oracles of migrated LUSL render-graph templates (L5d wave 3).
+    foreach(oracle_template IN ITEMS light_transformer visibility_secondary_rays hybrid_shadows hybrid_reflections
+            hybrid_indirect_diffuse tiled_vbuffer_nee veach_guibas_mis line_sampling salesin_jarosz_lines
+            polygonal_light_sampling slice_sampling_luminaire one_more_vertex_nee ris_projected_solid_angle
+            rao_blackwell_mh rough_pair_slice wave_tracing steinberg_plt steinberg_physical_optics
+            conditional_restir restir_gi guided_restir_fg_plus restir_di)
+        set(oracle_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${oracle_template}_slang_oracle")
+        ludus_stage_render_graph_fixture(
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/${oracle_template}_slang_oracle"
+            "${oracle_staged}")
+        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME "rg2_${oracle_template}_slang_oracle"
+            MANIFEST "${oracle_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        cmake_path(GET "rg2_${oracle_template}_slang_oracle_RUNTIME_PACKAGE" PARENT_PATH oracle_directory)
+        string(TOUPPER "${oracle_template}" oracle_macro)
+        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+            "LUDUS_RG3_${oracle_macro}_SLANG_ORACLE_DIRECTORY=\"${oracle_directory}\"")
+    endforeach()
     set(scene_ray_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_ray")
     set(scene_ray_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/scene_ray")
     ludus_stage_render_graph_fixture("${scene_ray_source}" "${scene_ray_staged}")
@@ -2166,15 +2201,19 @@ if(TARGET ludus_renderer_render_tests)
         LUDUS_RG3_VEACH_GUIBAS_MIS_TRIANGLE_LOOP_DIRECTORY="${veach_guibas_loop_package_directory}")
     # The opt-in [.ris-projected-solid-angle-benchmark] packages: the ris-projected-solid-angle and Veach and Guibas
     # templates with every scene compute pass on the compute BVH, so both trace with one traversal, and with the
-    # BSDF-only program replaced by tests/render_graph_query_count.slang, which runs the unchanged MIS program and
+    # BSDF-only program replaced by tests/render_graph_query_count.luslh, which runs the unchanged MIS program and
     # returns its query counts. The MIS and light-only programs are the templates' own.
     foreach(benchmark_template IN ITEMS ris_projected_solid_angle veach_guibas_mis)
         set(benchmark_source "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${benchmark_template}_template")
         set(benchmark_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${benchmark_template}_benchmark")
         ludus_stage_render_graph_inputs("${benchmark_source}" "${benchmark_staged}"
-            main.lushader.json library.lurender.json)
-        configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/render_graph_query_count.slang"
-            "${benchmark_staged}/main_shaders/query_count.slang" COPYONLY)
+            main.lushader.json library.lurender.json shade.lusl)
+        configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/render_graph_query_count.luslh"
+            "${benchmark_staged}/main_shaders/query_count.luslh" COPYONLY)
+        file(READ "${benchmark_source}/main_shaders/shade.lusl" benchmark_shade)
+        file(WRITE "${benchmark_staged}.shade.lusl" "${benchmark_shade}\n#include \"query_count.luslh\"\n")
+        file(COPY_FILE "${benchmark_staged}.shade.lusl" "${benchmark_staged}/main_shaders/shade.lusl"
+            ONLY_IF_DIFFERENT)
         file(READ "${benchmark_source}/main.lushader.json" benchmark_manifest)
         string(JSON benchmark_program_count LENGTH "${benchmark_manifest}" programs)
         math(EXPR benchmark_program_last "${benchmark_program_count} - 1")
@@ -2183,7 +2222,7 @@ if(TARGET ludus_renderer_render_tests)
             string(JSON program_id GET "${benchmark_manifest}" programs ${program_index} id)
             if(program_id STREQUAL "ShadeBsdfSampling")
                 string(JSON benchmark_manifest SET "${benchmark_manifest}"
-                    programs ${program_index} source "\"main_shaders/query_count.slang\"")
+                    programs ${program_index} source "\"main_shaders/shade.lusl\"")
                 string(JSON benchmark_manifest SET "${benchmark_manifest}"
                     programs ${program_index} function "\"CountMultipleImportanceQueries\"")
                 set(benchmark_program_found ON)
@@ -2272,9 +2311,11 @@ if(TARGET ludus_renderer_render_tests)
             set(variant_suffix "t${variant_target}_m${variant_candidates}_k${variant_normalization}")
             set(variant_staged "${benchmark_staged}_${variant_suffix}")
             ludus_stage_render_graph_inputs("${benchmark_source}" "${variant_staged}"
-                main.lushader.json library.lurender.json)
-            configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/render_graph_query_count.slang"
-                "${variant_staged}/main_shaders/query_count.slang" COPYONLY)
+                main.lushader.json library.lurender.json shade.lusl)
+            configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/render_graph_query_count.luslh"
+                "${variant_staged}/main_shaders/query_count.luslh" COPYONLY)
+            file(COPY_FILE "${benchmark_staged}.shade.lusl" "${variant_staged}/main_shaders/shade.lusl"
+                ONLY_IF_DIFFERENT)
             # Rewrite the staged files only when they change, so reconfiguring does not rebuild the package.
             file(WRITE "${variant_staged}.lushader.json" "${variant_manifest}\n")
             file(COPY_FILE "${variant_staged}.lushader.json" "${variant_staged}/main.lushader.json" ONLY_IF_DIFFERENT)
@@ -2368,7 +2409,7 @@ if(TARGET ludus_renderer_render_tests)
     set(point_line_densities_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/point_line_densities")
     file(COPY "${point_line_densities_source}/" DESTINATION "${point_line_densities_staged}" PATTERN "*.in" EXCLUDE)
     foreach(point_line_source IN ITEMS line_sampling.slang multiple_importance.slang)
-        file(COPY_FILE "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/salesin_jarosz_lines/main_shaders/${point_line_source}"
+        file(COPY_FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/salesin_jarosz_lines_slang_oracle/main_shaders/${point_line_source}"
             "${point_line_densities_staged}/main_shaders/${point_line_source}" ONLY_IF_DIFFERENT)
     endforeach()
     configure_file("${point_line_densities_source}/main.lushader.json.in"

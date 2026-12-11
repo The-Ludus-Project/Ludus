@@ -217,6 +217,7 @@ set(editor_viewport_sources
     src/viewport_screenshot.cpp
     src/internal/ray_path_overlay.h
     src/ray_path_overlay.cpp
+    src/camera_composition_preview.cpp
     src/preview_viewport.cpp
     src/internal/viewport_pass_bars.h
     src/viewport_pass_bars.cpp
@@ -952,6 +953,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/playable_world.cpp
     src/cooked_world_lighting.cpp
     src/world_play_behavior.cpp
+    src/world_switch_inspector.cpp
     src/world_play_sequence.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
@@ -985,6 +987,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_entity_search.h
     src/world_entity_search.cpp
     src/world_workspace.cpp
+    src/world_workspace_switch.cpp
     src/internal/world_json_references.h
     src/world_json_references.cpp
     src/internal/content_world_usages.h
@@ -1020,6 +1023,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/main_window_play.cpp
     src/internal/play_progress.h
     src/play_progress.cpp
+    src/play_sky_controls.cpp
     src/main_window_project_files.cpp
     src/internal/recent_project_delegate.h
     src/recent_project_delegate.cpp
@@ -1789,7 +1793,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             LUDUS_PATCH_SEAM_VERIFY="${PROJECT_SOURCE_DIR}/tests/sdk_consumer/patch_seam/verify.py"
             LUDUS_PATCH_SEAM_PYTHON="${Python3_EXECUTABLE}")
         set(editor_forward_staged "${CMAKE_CURRENT_BINARY_DIR}/forward-lit-inputs")
-        foreach(file main.lurender.json rasterize.lurender.json main_shaders/geometry.slang main_shaders/color.slang)
+        foreach(file main.lurender.json rasterize.lurender.json main_shaders/geometry.lusl main_shaders/color.lusl)
             configure_file("${editor_forward_source}/${file}" "${editor_forward_staged}/${file}" COPYONLY)
         endforeach()
         set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "[\"spirv\", \"wgsl\"]")
@@ -2040,6 +2044,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    string(APPEND editor_shard_filter "~[world-switch]")
+    add_test(NAME ludus_editor_world_switch COMMAND ludus_editor_tests "[world-switch]")
+    set_tests_properties(ludus_editor_world_switch PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     if(WIN32)
         # This journey runs in ludus_editor_hosted_play with a native viewport.

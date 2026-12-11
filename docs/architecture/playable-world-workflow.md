@@ -122,14 +122,30 @@ and command path.
 
 ### First interactive features
 
-For a World with Earth Sun and Moon linked to Atmosphere, show **Day–night cycle**,
-**Starting time** and **Day length** with the World’s shared Earth settings.
-The author can use the existing date/time as the starting time. Opening an older
-World preserves its fixed sky until the cycle is enabled. In Play, **Time of day**
-offers a scrub control and **Sky speed**, with a **Reset to World** action.
-The controls act on the session clock for celestial sampling. **Pause** and
-**Step** control the whole simulation. A 60-second day is a walkthrough test
-setting and an optional quick choice.
+Select an **Earth Sun** or **Earth Moon** light in the World and open its
+shared Earth settings. **Earth Time** is the starting date and time. Turn on
+**Day–night cycle**, then set **Day length** to the gameplay seconds per Earth
+day. A 60-second day is the default when you enable the cycle. Older Worlds
+keep their fixed sky until you enable it. Link the Earth lights from the
+Atmosphere component to show their disks as well as their direct lighting.
+
+The Play bar shows the UTC date and time of the last accepted sky frame.
+Drag **Time of day** to scrub that UTC date, or edit the date and time directly.
+**Sky speed** multiplies the authored rate. At **0×**, the sky stays fixed
+while gameplay can continue. **Pause** freezes the whole session and **Step**
+runs one 1/60-second gameplay update with neutral input while staying paused.
+Scrubbing while paused updates the sky, lighting and shadows with the player
+and gameplay tick frozen. **Reset to World** restores **1×** and evaluates
+the authored starting time at the current elapsed gameplay time. It keeps the
+current pause state.
+
+The native first-person loop samples the clock after gameplay and before
+building render inputs. The same UTC instant drives Earth lights, the
+Atmosphere disks and the night sky. The clock stops at the final supported
+Earth date. Play updates frame data and retains the prepared geometry,
+collision and shaders. Saving the World stores the authored Earth settings.
+The Play controls apply to the active session. A packaged Raster World runs
+the saved cycle at its authored rate.
 
 For a first mechanic, select a switch in the viewport and choose
 **Add Behavior → On Interact**. Pick the light from the viewport using
@@ -269,7 +285,11 @@ section hash covers the pixels and source IDs. The player verifies the scene
 independently and falls back to realtime lighting when the optional section
 is absent, damaged, belongs to another revision, or conflicts with animated
 bake participants. Versions 2 through 8 continue to load with realtime
-lighting.
+lighting. Version 10 adds the Earth observer and animated light bindings for
+the day–night cycle. It uses the version 9 payload boundary when cooked lighting
+is present. Version 11 adds World switch bindings and can carry the day–night
+cycle and cooked lighting in the same snapshot. Earth lights that animate in
+Play and lights targeted by a switch cannot participate in that bake.
 The manifest carries the applied World's digest, stable entity keys, spawn eye positions
 in metres, orientation quaternions (x, y, z, w), speeds in metres per second, light and
 Atmosphere inputs, the World's [cooked climate](../modules/gameplay/weather.md#author-a-world-climate)
@@ -480,6 +500,40 @@ checks initial aim and continued input from straight-up and straight-down spawns
 ```sh
 python3 apps/first_person_player/tests/native_fixture.py /path/to/ludus_first_person_player
 ```
+
+### Add a switch that toggles a light
+
+In the World viewport or Hierarchy, select the switch entity. In **Properties**,
+choose **Add Component → On Interact**, keep **Toggle Light** as the action, and
+choose an enabled light with positive intensity. **Pick Light in Viewport**
+binds the clicked light, and **Select Target Light** locates the saved target.
+Apply the rule and save the World. Use **Start off in Play** on the target light
+to start dark while retaining its authored brightness when it turns on. The
+same action can bind a different light on a second switch.
+
+Start **Play** and press **E** near the switch. Each fresh press turns its light
+on or off once. When the nearest switch within reach is behind a Static
+Collider, move to a clear spot and press E again. Place the switch Transform at
+the point the player can reach and see. After leaving Play focus while holding
+E, release the key before pressing again.
+
+Select the switch in the Hierarchy to read its last attempt in **On Interact**.
+The attempt shows the input tick and the light resolved by the rule. A blocked
+or out-of-reach attempt shows the targeting decision. The input row reports
+when E is held and no new attempt occurred. Restart starts a new trace and
+restores the saved light state. If a target is removed, select the switch and
+choose a replacement. A failed preparation preserves the previously cooked
+snapshot. Editor Play and the standalone Raster player use the same cooked
+rule and input update, after movement and before Raster publishes the light.
+
+For the first-use session coordinated with
+[#1218](https://github.com/The-Ludus-Project/Ludus/issues/1218), ask the author
+to make one press alternate the entrance light and predict the two toggle ticks
+before the held-input trial. Use two same-named switches with distinct targets
+and opposite starting states. Alternate isolated and grouped fixtures, record
+wrong bindings and missed changes, and ask the author to explain an out-of-reach
+or blocked attempt from its tick and targeting evidence before revealing the
+cause. Repeat the resolved binding in the standalone player.
 
 ### Attach a Luau interaction to a World entity
 

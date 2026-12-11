@@ -1,0 +1,10 @@
+#include "scene_payload.luslh"
+
+void ShadeClosest(in SceneContext scene,
+                  in SurfaceHit hit,
+                  inout RayQueryContext inoutQueries,
+                  inout ScenePayload inoutPayload)
+{
+    // The secondary ray terminates here: only authored surface emission contributes.
+    inoutPayload.Radiance = EvaluateEmission(scene, hit, -hit.IncomingRay.DirectionWorld);
+}

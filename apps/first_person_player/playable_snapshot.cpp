@@ -157,6 +157,80 @@ bool ReadVector(JsonValue value, math::Vector3& outValue) noexcept
            ReadScalar(value.At(1), outValue.Y) == true && ReadScalar(value.At(2), outValue.Z) == true;
 }
 
+bool ReadEarthSettings(JsonValue observer,
+                       const resources::SceneDefinition& scene,
+                       PlayerEarthSettings& outEarth) noexcept
+{
+    using namespace gameplay::world;
+    const auto readNumber = [observer](std::string_view field, float64& inoutValue, float64 minimum, float64 maximum) {
+        const JsonValue value = observer.Get(field);
+        return value.Valid() == false ||
+               (value.Number(inoutValue) == true && inoutValue >= minimum && inoutValue <= maximum);
+    };
+    PlayerEarthSettings candidate;
+    bool isEnabled = false;
+    const JsonValue lights = observer.Get("cycleLights");
+    if (observer.Get(format::PLAYABLE_DAY_NIGHT_ENABLED).Boolean(isEnabled) == false || isEnabled == false ||
+        readNumber("celestialTime", candidate.StartingUtcDays, -MAX_EARTH_CELESTIAL_DAYS, MAX_EARTH_CELESTIAL_DAYS) ==
+            false ||
+        readNumber("celestialLatitude",
+                   candidate.LatitudeDegrees,
+                   -MAX_EARTH_LATITUDE_DEGREES,
+                   MAX_EARTH_LATITUDE_DEGREES) == false ||
+        readNumber("celestialLongitude",
+                   candidate.LongitudeDegrees,
+                   -MAX_EARTH_LONGITUDE_DEGREES,
+                   MAX_EARTH_LONGITUDE_DEGREES) == false ||
+        readNumber(format::PLAYABLE_DAY_LENGTH,
+                   candidate.DayLengthSeconds,
+                   format::MIN_PLAYABLE_DAY_SECONDS,
+                   format::MAX_PLAYABLE_DAY_SECONDS) == false ||
+        ReadSourceId(observer.Get("moonSourceId"), candidate.MoonSourceId) == false || lights.Array() == false ||
+        lights.Count() == 0 || lights.Count() > scene.Lights.GetSize())
+    {
+        return false;
+    }
+    for (usize index = 0; index < lights.Count(); ++index)
+    {
+        const JsonValue value = lights.At(index);
+        PlayerEarthLight binding;
+        bool isSun = false;
+        if (value.Fields({"sourceId", "isSun", "manualPhotometry", "illuminance"}) == false ||
+            ReadSourceId(value.Get("sourceId"), binding.SourceId) == false || binding.SourceId == 0 ||
+            value.Get("isSun").Boolean(isSun) == false ||
+            value.Get("manualPhotometry").Boolean(binding.HasManualPhotometry) == false ||
+            ReadVector(value.Get("illuminance"), binding.AuthoredIlluminance) == false ||
+            binding.AuthoredIlluminance.X < 0 || binding.AuthoredIlluminance.Y < 0 || binding.AuthoredIlluminance.Z < 0)
+        {
+            return false;
+        }
+        bool hasLight = false;
+        for (const resources::SceneLight& light : scene.Lights)
+        {
+            if (light.SourceId == binding.SourceId && light.Kind == resources::SceneLightKind::Directional &&
+                light.IsEnabled == true)
+            {
+                hasLight = true;
+                break;
+            }
+        }
+        for (const PlayerEarthLight& previous : candidate.Lights)
+        {
+            if (previous.SourceId == binding.SourceId)
+            {
+                return false;
+            }
+        }
+        binding.Body = isSun == true ? EarthCelestialBody::Sun : EarthCelestialBody::Moon;
+        if (hasLight == false || candidate.Lights.TryAdd(binding) == false)
+        {
+            return false;
+        }
+    }
+    outEarth = Move(candidate);
+    return true;
+}
+
 bool ReadBehaviorBinding(JsonValue value, std::string_view entity, PlayerBehaviorBinding& outBinding) noexcept
 {
     PlayerBehaviorBinding candidate;
@@ -169,6 +243,26 @@ bool ReadBehaviorBinding(JsonValue value, std::string_view entity, PlayerBehavio
         ReadScalar(value.Get("reach"), candidate.ReachMetres) == false ||
         candidate.ReachMetres < format::MIN_PLAYABLE_INTERACT_REACH_METRES ||
         candidate.ReachMetres > format::MAX_PLAYABLE_INTERACT_REACH_METRES)
+    {
+        return false;
+    }
+    outBinding = candidate;
+    return true;
+}
+
+bool ReadSwitchBinding(JsonValue value, PlayerSwitchBinding& outBinding) noexcept
+{
+    std::string_view action;
+    PlayerSwitchBinding candidate;
+    if (value.Fields({"action", "switch", "light", "position", "reach", "startsOff"}) == false ||
+        value.Get("action").String(action) == false || action != format::PLAYABLE_TOGGLE_LIGHT ||
+        ReadSourceId(value.Get("switch"), candidate.SwitchSourceId) == false || candidate.SwitchSourceId == 0 ||
+        ReadSourceId(value.Get("light"), candidate.LightSourceId) == false || candidate.LightSourceId == 0 ||
+        ReadVector(value.Get("position"), candidate.PositionWorld) == false ||
+        ReadScalar(value.Get("reach"), candidate.ReachMetres) == false ||
+        candidate.ReachMetres < format::MIN_PLAYABLE_INTERACT_REACH_METRES ||
+        candidate.ReachMetres > format::MAX_PLAYABLE_INTERACT_REACH_METRES ||
+        value.Get("startsOff").Boolean(candidate.ShouldStartOff) == false)
     {
         return false;
     }
@@ -548,6 +642,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
     }
     SortedMap<std::string_view, bool> entitiesById;
     SortedMap<usize, bool> animatedObjects;
+    SortedMap<uint64, bool> switchIdentities;
     for (usize i = 0; i < entities.Count(); ++i)
     {
         const JsonValue entity = entities.At(i);
@@ -566,6 +661,17 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             PlayerBehaviorBinding binding;
             if (ReadBehaviorBinding(behavior, key, binding) == false ||
                 inoutSnapshot.Behaviors.TryAdd(binding) == false)
+            {
+                return false;
+            }
+        }
+        const JsonValue switchRule = entity.Get(format::PLAYABLE_ON_INTERACT);
+        if (switchRule.Valid() == true)
+        {
+            PlayerSwitchBinding binding;
+            if (version < format::PLAYABLE_WORLD_SWITCH_VERSION || ReadSwitchBinding(switchRule, binding) == false ||
+                switchIdentities.TryAddInPlace(binding.SwitchSourceId, true).Inserted == false ||
+                inoutSnapshot.Switches.TryAdd(binding) == false)
             {
                 return false;
             }
@@ -667,12 +773,26 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_FLICKER_INTENSITY_VERSION &&
          version != format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION &&
          version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION &&
-         version != format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION))
+         version != format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION &&
+         version != format::PLAYABLE_WORLD_DAY_NIGHT_VERSION && version != format::PLAYABLE_WORLD_SWITCH_VERSION))
     {
         return;
     }
     const bool hasFlickerFormat = version >= format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
-    const bool hasLightingFormat = version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION;
+    const JsonValue earthObserver = root.Get("earthObserver");
+    const JsonValue dayNightEnabled = earthObserver.Get(format::PLAYABLE_DAY_NIGHT_ENABLED);
+    bool isDayNightEnabled = false;
+    if (version == format::PLAYABLE_WORLD_SWITCH_VERSION && dayNightEnabled.Valid() == true &&
+        dayNightEnabled.Boolean(isDayNightEnabled) == false)
+    {
+        return;
+    }
+    const bool hasDayNightFormat = version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || isDayNightEnabled == true;
+    const JsonValue sceneBytes = root.Get("sceneBytes");
+    const bool hasLightingFormat =
+        version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION ||
+        ((version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || version == format::PLAYABLE_WORLD_SWITCH_VERSION) &&
+         sceneBytes.Valid() == true);
     const JsonValue behaviorPackage = root.Get("behaviorPackage");
     const bool hasBehaviorPackage = version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
                                     (hasFlickerFormat == true && behaviorPackage.Valid() == true &&
@@ -737,7 +857,7 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     const usize payloadSize = bytes.GetSize() - end - 1;
     const uint8* payload = bytes.GetDataOrNull() + end + 1;
     uint64 sceneSize = payloadSize;
-    if (hasLightingFormat == true && (root.Get("sceneBytes").Integer(sceneSize) == false || sceneSize > payloadSize))
+    if (hasLightingFormat == true && (sceneBytes.Integer(sceneSize) == false || sceneSize > payloadSize))
     {
         return;
     }
@@ -767,6 +887,7 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         MatchesDigest(digest, content::Hash(bundle)) == false ||
         (bundle.empty() == false &&
          resources::SceneDefinition::Decode(bundle.data(), bundle.size(), candidate.Scene) != resources::Status::Ok) ||
+        (hasDayNightFormat == true && ReadEarthSettings(earthObserver, candidate.Scene, candidate.Earth) == false) ||
         ReadAtmosphere(root.Get("atmosphere"), candidate.Atmosphere) == false ||
         ReadClimate(root.Get("climate"), candidate.Climate) == false || ReadBindings(root, version, candidate) == false)
     {

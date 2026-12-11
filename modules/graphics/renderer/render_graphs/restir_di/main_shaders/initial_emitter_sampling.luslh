@@ -1,0 +1,136 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+// Include after emitter_sampling.slang and the scene-query interface.
+
+// Thanks to Pharr, Jakob and Humphreys, Physically Based Rendering, 4e,
+// Appendix A.2, "Reservoir Sampling":
+// https://www.pbr-book.org/4ed/Sampling_Algorithms/Reservoir_Sampling
+// Adapt independent single-item weighted reservoirs to one shared emitter stream.
+// Each candidate still selects emitter e with probability weight(e) / totalWeight;
+// only receiver-dependent geometric weight evaluation is shared, never selection coins.
+static const uint32 MAX_RESTIR_INITIAL_CANDIDATES = 32;
+
+struct InitialEmitterSelection
+{
+    uint32 EmitterIndex;
+    float32 SelectionPmf;
+};
+
+#if RESTIR_EMITTER_SAMPLING_MODE == RESTIR_EMITTER_SAMPLING_MODE_DISTANCE_WEIGHTED
+// The invocation owns the table. Its weights depend on this exact receiver and scene view.
+bool TrySelectInitialEmitterPrepared(in SceneContext scene,
+                                     in SurfaceHit receiver,
+                                     in uint32 emitterCount,
+                                     inout RayQueryContext inoutQueries,
+                                     inout InitialEmitterSelection inoutSelections[MAX_RESTIR_INITIAL_CANDIDATES])
+{
+    float32 weights[PREPARED_CATEGORICAL_CAPACITY] = 0;
+    for (uint32 emitter = 0; emitter < emitterCount; ++emitter)
+    {
+        weights[emitter] = ComputeSceneEmitterWeight(scene, emitter, receiver);
+    }
+    PreparedCategoricalTable table = 0;
+    PreparedCategoricalStatus status = TryPrepareCategorical(weights, emitterCount, out table);
+    if (status == PreparedCategoricalStatus::Invalid)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    }
+    if (status != PreparedCategoricalStatus::Ready)
+    {
+        return false;
+    }
+
+    for (uint32 candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
+    {
+        float32 randomValue = SampleUniformFloat01(inout inoutQueries);
+        if (inoutQueries.HasFailed == true)
+        {
+            return false;
+        }
+        uint32 ticket = uint32(randomValue * float32(PREPARED_CATEGORICAL_TICKET_COUNT));
+        uint32 emitter = 0;
+        if (TrySelectPreparedCategorical(table, ticket, inout emitter) == false)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            return false;
+        }
+        inoutSelections[candidate].EmitterIndex = emitter;
+        inoutSelections[candidate].SelectionPmf = EvaluatePreparedCategoricalPmf(table, emitter);
+    }
+    return true;
+}
+
+#endif
+
+bool TrySelectInitialEmitters(in SceneContext scene,
+                              in SurfaceHit receiver,
+                              inout RayQueryContext inoutQueries,
+                              out InitialEmitterSelection outSelections[MAX_RESTIR_INITIAL_CANDIDATES])
+{
+    outSelections = 0;
+    uint32 emitterCount = GetEmitterCount(scene);
+    if (emitterCount == 0)
+    {
+        return false;
+    }
+#if RESTIR_EMITTER_SAMPLING_MODE == RESTIR_EMITTER_SAMPLING_MODE_UNIFORM
+    for (uint32 candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
+    {
+        outSelections[candidate].EmitterIndex = SampleUniformUInt(inout inoutQueries, 0, emitterCount);
+        outSelections[candidate].SelectionPmf = 1.0 / float32(emitterCount);
+    }
+#else
+    if (emitterCount <= PREPARED_CATEGORICAL_CAPACITY)
+    {
+        return TrySelectInitialEmitterPrepared(scene, receiver, emitterCount, inout inoutQueries, inout outSelections);
+    }
+    float32 totalWeight = 0;
+    for (uint32 emitter = 0; emitter < emitterCount; ++emitter)
+    {
+        // This can visit every triangle of the emitter. Evaluate it once per receiver,
+        // rather than once for each initial candidate. Storage is bounded by candidates,
+        // so large emitter sets require no fixed-size cache or changed proposal fallback.
+        float32 weight = ComputeSceneEmitterWeight(scene, emitter, receiver);
+        if (IsFiniteBits(weight) == false || weight < 0)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            return false;
+        }
+        if (weight == 0)
+        {
+            continue;
+        }
+        totalWeight += weight;
+        if (IsFiniteBits(totalWeight) == false)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            return false;
+        }
+        float32 replacementProbability = weight / totalWeight;
+        for (uint32 candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
+        {
+            float32 randomValue = SampleUniformFloat01(inout inoutQueries);
+            if (inoutQueries.HasFailed == true)
+            {
+                return false;
+            }
+            if (randomValue < replacementProbability)
+            {
+                outSelections[candidate].EmitterIndex = emitter;
+                // Retain the selected weight until the complete stream's normalization.
+                outSelections[candidate].SelectionPmf = weight;
+            }
+        }
+    }
+    if (totalWeight <= 0)
+    {
+        return false;
+    }
+    for (uint32 candidate = 0; candidate < RESTIR_INITIAL_CANDIDATE_COUNT; ++candidate)
+    {
+        outSelections[candidate].SelectionPmf /= totalWeight;
+    }
+#endif
+    return inoutQueries.HasFailed == false;
+}

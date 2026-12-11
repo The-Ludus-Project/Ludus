@@ -4,6 +4,11 @@
 
 #include "metal_fixture.h"
 
+#if LUDUS_MOBILE_PLAYABLE
+#    include "../play_session.hpp"
+#    include <string_view>
+#endif
+
 #import <QuartzCore/CADisplayLink.h>
 #import <UIKit/UIKit.h>
 
@@ -16,14 +21,73 @@ using ludus::mobile::ReportEvent;
 using ludus::mobile::Session;
 using ludus::mobile::State;
 uint64 gHostIdentity = 0;
+#if LUDUS_MOBILE_PLAYABLE
+using namespace ludus::mobile;
+using ludus::foundation::uint32;
+using ludus::input::ContactKind;
+using ludus::input::TouchPhase;
+PlaySession gPlay{WritePlayRecord, GetBuildStudy()};
+
+bool OpenApplePlay() noexcept
+{
+    NSFileManager* manager = NSFileManager.defaultManager;
+    NSError* errorOrNull = nil;
+    NSURL* saves = [manager URLForDirectory:NSApplicationSupportDirectory
+                                   inDomain:NSUserDomainMask
+                          appropriateForURL:nil
+                                     create:YES
+                                      error:&errorOrNull];
+    NSURL* cache = [manager URLForDirectory:NSCachesDirectory
+                                   inDomain:NSUserDomainMask
+                          appropriateForURL:nil
+                                     create:YES
+                                      error:&errorOrNull];
+    filesystem::ProviderHandle package;
+    const char* bundleOrNull = NSBundle.mainBundle.resourceURL.fileSystemRepresentation;
+    if (saves == nil || cache == nil || bundleOrNull == nullptr ||
+        filesystem::CreateDirectoryProvider(bundleOrNull, package).Succeeded() == false)
+    {
+        WritePlayRecord({"roots-error", 0, 0, 0, 0, ludus::foundation::time::Now().Nanoseconds});
+        return false;
+    }
+    return gPlay.Open(
+        package,
+        { .SaveDirectory = saves.fileSystemRepresentation, .CacheDirectory = cache.fileSystemRepresentation });
+}
+
+void UpdateApplePlayGeometry(UIView* view, uint64 surface) noexcept
+{
+    const CAMetalLayer* layer = (CAMetalLayer*)view.layer;
+    const UIEdgeInsets insets = view.safeAreaInsets;
+    const CGFloat scale = layer.contentsScale;
+    gPlay.SetGeometry({static_cast<float32>(layer.drawableSize.width),
+                       static_cast<float32>(layer.drawableSize.height),
+                       static_cast<float32>(scale),
+                       static_cast<float32>(insets.left * scale),
+                       static_cast<float32>(insets.top * scale),
+                       static_cast<float32>(insets.right * scale),
+                       static_cast<float32>(insets.bottom * scale),
+                       surface});
+}
+#endif
 
 void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) noexcept
 {
+#if LUDUS_MOBILE_PLAYABLE
+    if (std::string_view{event.Name} == "play-submit")
+    {
+        gPlay.ReportSubmission(event.First);
+        return;
+    }
+#endif
     ludus::mobile::WriteGraphicsRecord(event, gHostIdentity);
 }
 } // namespace
 
 @interface LudusDrawableView : UIView
+#if LUDUS_MOBILE_PLAYABLE
+@property(nonatomic) uint64 inputSurface;
+#endif
 @end
 
 @implementation LudusDrawableView
@@ -41,6 +105,76 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     layer.contentsScale = scale;
     layer.drawableSize = CGSizeMake(size.width * scale, size.height * scale);
 }
+
+#if LUDUS_MOBILE_PLAYABLE
+// Thanks to Apple's UITouch reference for the per-touch identity and location
+// contract. UIKit delivers these callbacks on the same thread as the tick loop.
+// https://developer.apple.com/documentation/uikit/uitouch
+- (void)ingestTouches:(NSSet<UITouch*>*)touches phase:(TouchPhase)phase
+{
+    if (self.inputSurface == 0)
+    {
+        return;
+    }
+    [self layoutIfNeeded];
+    UpdateApplePlayGeometry(self, self.inputSurface);
+    const CGFloat scale = self.layer.contentsScale;
+    for (UITouch* touch in touches)
+    {
+        const uint64 key = reinterpret_cast<uint64>((__bridge void*)touch);
+        if (touch.type != UITouchTypeDirect && touch.type != UITouchTypePencil)
+        {
+            WritePlayRecord({"ignored-pointer",
+                             gPlay.GetGeneration(),
+                             0,
+                             key,
+                             0,
+                             ludus::foundation::time::Now().Nanoseconds,
+                             {},
+                             0,
+                             static_cast<uint32>(touch.type)});
+            continue;
+        }
+        const CGPoint points = [touch locationInView:self];
+        const TouchPosition positionPixel{static_cast<float32>(points.x * scale),
+                                          static_cast<float32>(points.y * scale)};
+        const uint64 timeNanoseconds =
+            static_cast<uint64>(touch.timestamp * ludus::foundation::time::NANOSECONDS_PER_SECOND);
+        const ludus::input::TouchRecord record
+        {
+            .Source = ludus::input::RecordSource::Native,
+            .Phase = phase,
+            .Kind = touch.type == UITouchTypePencil ? ContactKind::Stylus : ContactKind::Finger,
+            .NativeContactKey = key,
+            .PositionPixel = positionPixel,
+            .HasNativeTime = timeNanoseconds != 0,
+            .NativeTimeNanoseconds = timeNanoseconds,
+        };
+        gPlay.Ingest(record);
+    }
+}
+
+- (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
+{
+    (void)event;
+    [self ingestTouches:touches phase:TouchPhase::Began];
+}
+- (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
+{
+    (void)event;
+    [self ingestTouches:touches phase:TouchPhase::Moved];
+}
+- (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
+{
+    (void)event;
+    [self ingestTouches:touches phase:TouchPhase::Ended];
+}
+- (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
+{
+    (void)event;
+    [self ingestTouches:touches phase:TouchPhase::Cancelled];
+}
+#endif
 @end
 
 @interface LudusSceneDelegate : UIResponder <UIWindowSceneDelegate>
@@ -54,6 +188,9 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     ludus::foundation::uint64 _generation;
     UIButton* _stop;
     LudusMetalFixture* _graphics;
+#if LUDUS_MOBILE_PLAYABLE
+    LudusDrawableView* _drawableView;
+#endif
 }
 - (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session options:(UISceneConnectionOptions*)options
 {
@@ -64,6 +201,10 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     UIViewController* controller = [[UIViewController alloc] init];
     LudusDrawableView* view = [[LudusDrawableView alloc] init];
     controller.view = view;
+#if LUDUS_MOBILE_PLAYABLE
+    view.multipleTouchEnabled = YES;
+    _drawableView = view;
+#endif
     controller.view.backgroundColor = UIColor.systemBackgroundColor;
     UIButton* stop = [UIButton buttonWithConfiguration:UIButtonConfiguration.borderedProminentButtonConfiguration
                                          primaryAction:nil];
@@ -84,6 +225,16 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     _generation = _session.AttachSurface();
     if (_session.GetSnapshot().IsReady == true)
     {
+#if LUDUS_MOBILE_PLAYABLE
+        if (gPlay.IsReady() == true || OpenApplePlay() == true)
+        {
+            _stop.hidden = YES;
+        }
+        else
+        {
+            [_stop setTitle:@"Rebuild and reinstall the M3 bundle" forState:UIControlStateNormal];
+        }
+#endif
         _graphics = [[LudusMetalFixture alloc] initWithLayer:(CAMetalLayer*)view.layer
                                                   generation:_generation
                                                       report:ReportGraphics];
@@ -96,16 +247,41 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
 - (void)frame:(CADisplayLink*)link
 {
     (void)link;
+#if LUDUS_MOBILE_PLAYABLE
+    const uint64 previousTick = _session.GetSnapshot().Ticks;
+#endif
     _session.Advance(ludus::foundation::time::Now());
     if (_session.CanTick() == true)
     {
-        [_graphics draw];
+#if LUDUS_MOBILE_PLAYABLE
+        UpdateApplePlayGeometry(_drawableView, _generation);
+        gPlay.Advance(_session.GetSnapshot().Ticks - previousTick);
+        [_graphics draw:&gPlay.BuildFrame()];
+#else
+        [_graphics draw:nullptr];
+#endif
     }
     _session.Drain(ReportEvent);
 }
 - (void)updateState:(State)state
 {
+#if LUDUS_MOBILE_PLAYABLE
+    if (state != State::Active)
+    {
+        _drawableView.inputSurface = 0;
+        if (_session.GetSnapshot().Application == State::Active)
+        {
+            gPlay.Suspend();
+        }
+    }
+#endif
     _session.SetState(state);
+#if LUDUS_MOBILE_PLAYABLE
+    if (_session.CanTick() == true && gPlay.IsReady() == true)
+    {
+        _drawableView.inputSurface = _generation;
+    }
+#endif
     _session.Drain(ReportEvent);
     _displayLink.paused = _session.CanTick() == false;
 }

@@ -1519,8 +1519,12 @@ class RuntimeReadyTests(unittest.TestCase):
         self.assertEqual(self.ready_count(events), 1)
         ready = next(event for event in events if event["type"] == "runtime_ready")
         self.assertEqual(ready["job"], "0000000000000001")
-        # The line itself still reaches Output before the event.
         self.assertEqual(events[-1]["type"], "output")
+
+    def test_ready_precedes_switch_records_in_the_same_output_chunk(self) -> None:
+        events = self.watch([("stdout", "World ready.\nWorldSwitchInput 2 pressed\n")])
+        self.assertEqual([event["type"] for event in events], ["runtime_ready", "output"])
+        self.assertIn("WorldSwitchInput 2 pressed", events[-1]["text"])
 
     def test_stderr_and_other_text_are_not_readiness(self) -> None:
         events = self.watch([("stderr", "World ready.\n"), ("stdout", "World is not ready yet\n")])

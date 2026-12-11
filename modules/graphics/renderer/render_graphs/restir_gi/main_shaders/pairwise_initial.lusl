@@ -1,0 +1,31 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "initial_sampling.luslh"
+
+// Fresh UCW in the source receiver's solid-angle measure, including empty outcomes.
+// No temporal history is used; null initial endpoints still represent one proposal.
+float32x3 InitializePairwiseGi(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasRecordCapacity(launch, RESERVOIR_RECORD_WORDS, 0) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    Reservoir result = MakeEmptyReservoir(scene, launch);
+    Receiver receiver = 0;
+    if (TryTraceReceiver(scene, launch, inout inoutQueries, out receiver) == true)
+    {
+        SampleRecord initial = MakeInitialGiSample(scene, launch, receiver, inout inoutQueries);
+        result.ReceiverTriangleIndex = receiver.Hit.TriangleIndex;
+        result.ReceiverBarycentric = receiver.Hit.Barycentric;
+        result.CandidateCount = 1;
+        result.Sample = initial.Sample;
+        if (initial.HasFailed == true)
+            FailSceneQuery(inout inoutQueries, initial.FailureReason);
+        else if (initial.Sample.TriangleIndex != SCENE_INVALID_INDEX &&
+                 TryComputePairwiseContributionWeight(1, initial.SourcePdf, inout result.Weight) == false)
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+    }
+    FinishReservoir(FIRST_BUFFER, launch, result, inoutQueries);
+    return float32x3(0);
+}

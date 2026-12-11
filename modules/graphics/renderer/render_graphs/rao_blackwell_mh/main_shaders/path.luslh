@@ -1,0 +1,132 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+
+// A bounded BSDF-only path integral over a uniform primary-sample cube. Thanks to
+// Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering", 4e,
+// section 13.3, https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/Path_Tracing .
+// No NEE: mesh emission and environment are reached by BSDF continuations. Delta
+// analytic lights and stochastic layered BSDFs are explicitly outside this profile.
+static const uint32 MH_PRIMARY_DIMENSIONS = MH_CAMERA_DIMENSIONS + MH_MAXIMUM_SCATTERING_DEPTH * MH_BSDF_DIMENSIONS;
+static const float32 MH_MAXIMUM_DISTANCE_WORLD = 3.402823466e38;
+static const float32x3 MH_LUMINANCE_WEIGHTS = float32x3(0.2126, 0.7152, 0.0722);
+
+struct PrimarySamples
+{
+    float32 Values[MH_PRIMARY_DIMENSIONS];
+};
+struct MetropolisPathAovs
+{
+    float32x3 Emission;
+    float32x3 Direct;
+    float32x3 Indirect;
+};
+void AddMetropolisPathAov(in float32x3 contribution, in uint32 depth, inout MetropolisPathAovs inoutAovs)
+{
+    if (depth == 0)
+        inoutAovs.Emission += contribution;
+    else if (depth == 1)
+        inoutAovs.Direct += contribution;
+    else
+        inoutAovs.Indirect += contribution;
+}
+
+Ray GenerateMetropolisCameraRay(in RayLaunch launch, in PrimarySamples primary)
+{
+    float32x2 positionUv =
+        (float32x2(launch.PositionPixel) + float32x2(primary.Values[0], primary.Values[1])) / float32x2(launch.ExtentPixel);
+    float32x4 nearClip = float32x4(positionUv.x * 2.0 - 1.0, 1.0 - positionUv.y * 2.0, 0.0, 1.0);
+    float32x4 farClip = float32x4(positionUv.x * 2.0 - 1.0, 1.0 - positionUv.y * 2.0, 1.0, 1.0);
+    float32x4 nearPositionWorld = float32x4(dot(launch.CameraClipToWorld[0], nearClip),
+                                            dot(launch.CameraClipToWorld[1], nearClip),
+                                            dot(launch.CameraClipToWorld[2], nearClip),
+                                            dot(launch.CameraClipToWorld[3], nearClip));
+    float32x4 farPositionWorld = float32x4(dot(launch.CameraClipToWorld[0], farClip),
+                                           dot(launch.CameraClipToWorld[1], farClip),
+                                           dot(launch.CameraClipToWorld[2], farClip),
+                                           dot(launch.CameraClipToWorld[3], farClip));
+    nearPositionWorld /= nearPositionWorld.w;
+    farPositionWorld /= farPositionWorld.w;
+    Ray ray = 0;
+    ray.OriginWorld = launch.IsOrthographic == true ? nearPositionWorld.xyz : launch.CameraPositionWorld;
+    ray.DirectionWorld = NormalizeOrZero(farPositionWorld.xyz - ray.OriginWorld);
+    ray.MinDistanceWorld =
+        launch.IsOrthographic == true ? 0 : dot(nearPositionWorld.xyz - ray.OriginWorld, ray.DirectionWorld);
+    ray.MaxDistanceWorld = dot(farPositionWorld.xyz - ray.OriginWorld, ray.DirectionWorld);
+    return ray;
+}
+
+float32x3 EvaluateMetropolisPath(in SceneContext scene,
+                                 in Ray ray,
+                                 in PrimarySamples primary,
+                                 inout RayQueryContext inoutQueries,
+                                 out MetropolisPathAovs outAovs)
+{
+    outAovs = 0;
+    if (MH_SCATTERING_DEPTH == 0 || MH_SCATTERING_DEPTH > MH_MAXIMUM_SCATTERING_DEPTH)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_ARGUMENT);
+        return float32x3(0);
+    }
+    float32x3 radiance = float32x3(0);
+    float32x3 throughput = float32x3(1);
+    for (uint32 depth = 0; depth <= MH_SCATTERING_DEPTH; ++depth)
+    {
+        SurfaceHit hit = 0;
+        SceneQuery status = TraceClosest(scene, inout inoutQueries, ray, out hit);
+        if (status == SceneQuery::Miss)
+        {
+            float32x3 contribution = throughput * EvaluateEnvironment(scene, ray.DirectionWorld);
+            radiance += contribution;
+            AddMetropolisPathAov(contribution, depth, inout outAovs);
+            break;
+        }
+        if (status != SceneQuery::Surface)
+            break;
+        float32x3 viewDirectionWorld = -ray.DirectionWorld;
+        float32x3 contribution = throughput * EvaluateEmission(scene, hit, viewDirectionWorld);
+        radiance += contribution;
+        AddMetropolisPathAov(contribution, depth, inout outAovs);
+        if (depth == MH_SCATTERING_DEPTH || dot(hit.GeometricNormalWorld, viewDirectionWorld) <= 0)
+            break;
+        MaterialSample material = EvaluateMaterial(scene, hit);
+        if (material.IsValid == false)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+            break;
+        }
+        uint32 dimension = MH_CAMERA_DIMENSIONS + depth * MH_BSDF_DIMENSIONS;
+        float32x3 sample = float32x3(primary.Values[dimension], primary.Values[dimension + 1], primary.Values[dimension + 2]);
+        float32x3 directionWorld = SampleStandardBsdf(material, viewDirectionWorld, sample);
+        if (IsFiniteBits(directionWorld) == false)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+            break;
+        }
+        if (dot(directionWorld, directionWorld) <= 0 || dot(hit.GeometricNormalWorld, directionWorld) <= 0)
+            break;
+        float32x3 value = float32x3(0.0);
+        float32 density = 0.0;
+        EvaluateStandardBsdf(material, viewDirectionWorld, directionWorld, out value, out density);
+        if (density <= 0)
+            break;
+        throughput *= value * (max(0, dot(material.ShadingNormalWorld, directionWorld)) / density);
+        ray = SpawnSurfaceRay(hit, directionWorld, MH_MAXIMUM_DISTANCE_WORLD);
+    }
+    if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    return radiance;
+}
+
+float32x3 EvaluateMetropolisPath(in SceneContext scene, in Ray ray, in PrimarySamples primary, inout RayQueryContext inoutQueries)
+{
+    MetropolisPathAovs aovs = 0;
+    return EvaluateMetropolisPath(scene, ray, primary, inout inoutQueries, out aovs);
+}
+
+float32 ComputeMetropolisTarget(in float32x3 radiance)
+{
+    // Positive support includes black paths. The self-normalized numerator and
+    // denominator estimate E_pi[L/p] / E_pi[1/p], avoiding a bootstrap brightness estimate.
+    return MH_TARGET_FLOOR + dot(radiance, MH_LUMINANCE_WEIGHTS);
+}

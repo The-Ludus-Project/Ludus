@@ -1,4 +1,6 @@
 #include "internal/world_workspace.h"
+
+#include "internal/world_play_behavior.h"
 #include "internal/world_rotation_timeline.h"
 
 #include "internal/document_save.h"
@@ -576,7 +578,15 @@ void ConfigureCelestialLightFields(QWidget& inoutGroup,
     {
         return;
     }
-    timeOrNull->setToolTip(QStringLiteral("The World stores one Earth date, time and location for all Earth lights."));
+    timeOrNull->setToolTip(QStringLiteral("The starting date and time for the World’s day–night cycle. "
+                                          "All Earth lights share this instant."));
+    QCheckBox* cycleOrNull = qobject_cast<QCheckBox*>(fields.value(FieldKey(component, WORLD_DAY_NIGHT_CYCLE)));
+    QWidget* lengthOrNull = fields.value(FieldKey(component, WORLD_DAY_LENGTH));
+    if (cycleOrNull != nullptr && lengthOrNull != nullptr)
+    {
+        lengthOrNull->setEnabled(cycleOrNull->isChecked());
+        QObject::connect(cycleOrNull, &QCheckBox::toggled, lengthOrNull, &QWidget::setEnabled);
+    }
     QLabel* shared = new QLabel(MakeSharedEarthObserverText(otherEarthLights), &inoutGroup);
     shared->setObjectName(QStringLiteral("worldEarthSharedObserver"));
     shared->setWordWrap(true);
@@ -1707,6 +1717,8 @@ void WorldWorkspace::SetProject(const QString& root, foundation::uint64 epoch)
     mConversionSource.clear();
     mShouldDiscardOnConversion = false;
     clearOpenFailure();
+    setSwitchLightPickOwner({});
+    mSwitchInspector = {};
     Root_ = canonical;
     Epoch_ = epoch;
     Path_.clear();
@@ -4651,6 +4663,7 @@ void WorldWorkspace::RenderInspector()
         // Finishing a scene refresh after an independent reorder must keep the staged edit and its input.
         return;
     }
+    setSwitchLightPickOwner({});
     Fields_.clear();
     Name_ = nullptr;
     mPropertyEditorOrNull = nullptr;
@@ -5005,6 +5018,8 @@ void WorldWorkspace::RenderInspector()
                     choices->addItem(QStringLiteral("None"), QString());
                     const bool isAtmosphereLight =
                         Document_.HasBuiltInSchema() == true && IsWorldAtmosphereLightField(cid, pid);
+                    const bool isSwitchLight = Document_.HasBuiltInSchema() == true &&
+                                               cid == QStringLiteral("onInteract") && pid == QStringLiteral("light");
                     const bool isFixtureMesh = Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light") &&
                                                pid == WORLD_LIGHT_FIXTURE_MESH;
                     const auto candidates = type == QStringLiteral("entity")
@@ -5022,6 +5037,10 @@ void WorldWorkspace::RenderInspector()
                         const auto entry = candidate.toObject();
                         if (type == QStringLiteral("asset") &&
                             entry.value(QStringLiteral("kind")) != p.value(QStringLiteral("asset_kind")))
+                        {
+                            continue;
+                        }
+                        if (isSwitchLight == true && CanToggleWorldLight(entry) == false)
                         {
                             continue;
                         }
@@ -5061,6 +5080,11 @@ void WorldWorkspace::RenderInspector()
                         choices->setItemData(choices->count() - 1, reference.Key, Qt::ToolTipRole);
                     }
                     const QString reference = current.toString();
+                    if (isSwitchLight == true && reference.isEmpty() == false && choices->findData(reference) < 0)
+                    {
+                        choices->addItem(QStringLiteral("Unavailable light"), reference);
+                        choices->setItemData(choices->count() - 1, reference, Qt::ToolTipRole);
+                    }
                     if (isAtmosphereLight == true && reference.isEmpty() == false && choices->findData(reference) < 0)
                     {
                         choices->addItem(style()->standardIcon(QStyle::SP_MessageBoxWarning),
@@ -5289,6 +5313,14 @@ void WorldWorkspace::RenderInspector()
         {
             group->setMinimumHeight(rows->totalHeightForWidth(WORLD_PROPERTY_LAYOUT_WIDTH));
         }
+        if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("onInteract"))
+        {
+            QComboBox* targetOrNull = qobject_cast<QComboBox*>(Fields_.value(FieldKey(cid, QStringLiteral("light"))));
+            if (targetOrNull != nullptr)
+            {
+                addSwitchInspector(*rows, *targetOrNull);
+            }
+        }
         if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("interactBehavior"))
         {
             QPushButton* openScript = new QPushButton(QStringLiteral("Open Behavior Script"), group);
@@ -5322,6 +5354,7 @@ void WorldWorkspace::RenderInspector()
     finishComponentMenu();
     addPropertyEditor();
     Inspector_->addStretch();
+    refreshSwitchTrace();
     recordAppliedFields();
     mLabelColumn->Update();
 }

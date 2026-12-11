@@ -68,7 +68,7 @@
     {
       "id": "Geometry",
       "stage": "vertex",
-      "source": "main_shaders/geometry.slang",
+      "source": "main_shaders/geometry.lusl",
       "function": "TransformGeometry",
       "input": "RendererStatic",
       "output": "RasterVarying",
@@ -77,7 +77,7 @@
     {
       "id": "Color",
       "stage": "fragment",
-      "source": "main_shaders/color.slang",
+      "source": "main_shaders/color.lusl",
       "function": "ShadeColor",
       "input": "RasterVarying",
       "output": "Color",
@@ -86,7 +86,7 @@
     {
       "id": "Depth",
       "stage": "fragment",
-      "source": "main_shaders/depth.slang",
+      "source": "main_shaders/depth.lusl",
       "function": "WriteDepth",
       "input": "RasterVarying",
       "output": "Depth",
@@ -95,7 +95,7 @@
     {
       "id": "StoreRoughPairSources",
       "stage": "compute",
-      "source": "main_shaders/rough_pair_graph.slang",
+      "source": "main_shaders/rough_pair_graph.lusl",
       "function": "StoreRoughPairSources",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -104,7 +104,7 @@
     {
       "id": "ShadeRoughPairCached",
       "stage": "compute",
-      "source": "main_shaders/rough_pair_graph.slang",
+      "source": "main_shaders/rough_pair_graph.lusl",
       "function": "ShadeRoughPairCached",
       "input": "RayLaunch",
       "output": "Radiance",
@@ -113,7 +113,7 @@
     {
       "id": "ShadeRoughPairFresh",
       "stage": "compute",
-      "source": "main_shaders/rough_pair_graph.slang",
+      "source": "main_shaders/rough_pair_graph.lusl",
       "function": "ShadeRoughPairFresh",
       "input": "RayLaunch",
       "output": "Radiance",

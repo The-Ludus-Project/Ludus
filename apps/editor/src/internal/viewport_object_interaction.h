@@ -16,6 +16,7 @@
 #include "world_probe_volume.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -122,6 +123,8 @@ public:
                          bool shouldShowSlope,
                          bool canSculpt);
     void SetTool(Tool tool);
+    /// Project and pick eligible authored lights by stable identity while assigning a World rule.
+    void SetLightPickTargets(const QHash<foundation::uint64, QString>& targets);
     [[nodiscard]] LUDUS_INLINE Tool GetTool() const noexcept
     {
         return mTool;
@@ -276,6 +279,11 @@ private:
                           const foundation::math::Matrix4& boundsToClip,
                           ViewportObjectOverlay& inoutOverlay) const;
     void appendPlayerOutline(ViewportObjectOverlay& inoutOverlay) const;
+    void appendLightPickMarkers(ViewportObjectOverlay& inoutOverlay) const;
+    [[nodiscard]] bool projectLightPickTarget(const graphics::renderer::DirectLight& light,
+                                              QPointF& outPositionPixel) const;
+    [[nodiscard]] QString pickLightTarget(QPointF positionPixel) const;
+    QHash<foundation::uint64, QString> mLightPickTargets;
     void appendProbeVolume(ViewportObjectOverlay& inoutOverlay) const;
     /// Whether the selected volume lays its probes out from the Transform scale.
     [[nodiscard]] bool isProbeVolumeLayout() const noexcept;

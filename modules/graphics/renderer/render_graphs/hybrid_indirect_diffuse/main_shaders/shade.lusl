@@ -1,0 +1,198 @@
+// Raster first hits, one cosine-weighted continuation, and one next-event sample at each vertex.
+// The first light connection includes all direct scattering. The second connects diffuse lobes only.
+// An emitter or the environment seen along the continuation is excluded from the indirect term:
+// the first light connection already accounts for that path. A camera ray that misses still shows the sky.
+#include "scene_shader.luslh"
+
+static const uint32 PRIMARY_LIGHT_SELECTION_DIMENSION = 0;
+static const uint32 PRIMARY_LIGHT_SHAPE_FIRST_DIMENSION = 1;
+static const uint32 BOUNCE_RADIUS_DIMENSION = 4;
+static const uint32 BOUNCE_ANGLE_DIMENSION = 5;
+static const uint32 BOUNCE_LIGHT_SELECTION_DIMENSION = 6;
+static const uint32 BOUNCE_LIGHT_SHAPE_FIRST_DIMENSION = 7;
+static const float32 BOUNCE_MAXIMUM_DISTANCE_WORLD = 3.402823466e38;
+
+bool HasDiffuseLobe(in MaterialSample material)
+{
+    return material.Model == MaterialModel::Diffuse ||
+        ((material.Model == MaterialModel::MetallicRoughness ||
+          material.Model == MaterialModel::DiffuseConductorMix) &&
+         material.Metallic < 1.0);
+}
+
+bool TryLoadUnitMaterial(in SceneContext scene,
+                         in SurfaceHit hit,
+                         inout RayQueryContext inoutQueries,
+                         out MaterialSample outMaterial)
+{
+    outMaterial = EvaluateMaterial(scene, hit);
+    float32 normalLengthSquared = dot(outMaterial.ShadingNormalWorld, outMaterial.ShadingNormalWorld);
+    if (outMaterial.IsValid == false || normalLengthSquared <= 0.0)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_SCENE_DATA);
+        return false;
+    }
+    outMaterial.ShadingNormalWorld *= rsqrt(normalLengthSquared);
+    return true;
+}
+
+/// Diffuse BRDF times pi, using the same diffuse terms as EvaluateScattering.
+/// For a cosine-weighted continuation this is also the complete f*cos/pdf weight.
+float32x3 EvaluateDiffuseWeight(in MaterialSample material,
+                                in float32x3 viewDirectionWorld,
+                                in float32x3 lightDirectionWorld)
+{
+    float32 viewCosine = dot(material.ShadingNormalWorld, viewDirectionWorld);
+    float32 lightCosine = dot(material.ShadingNormalWorld, lightDirectionWorld);
+    if (HasDiffuseLobe(material) == false || viewCosine <= 0.0 || lightCosine <= 0.0)
+    {
+        return float32x3(0.0);
+    }
+    if (material.Model == MaterialModel::Diffuse)
+    {
+        return material.BaseColor;
+    }
+    if (material.Model == MaterialModel::DiffuseConductorMix)
+    {
+        float32 specularProbability = ComputeMaterialSpecularProbability(material.Model, material.Metallic);
+        return material.BaseColor * (1.0 - specularProbability);
+    }
+    float32x3 fresnel =
+        EvaluateGgxReflectionTerms(material.BaseColor,
+                                   material.Metallic,
+                                   material.Model,
+                                   material.Eta,
+                                   material.K,
+                                   ComputeMaterialAlpha(material.Model, material.Roughness, material.AlphaU),
+                                   material.ShadingNormalWorld,
+                                   viewDirectionWorld,
+                                   lightDirectionWorld,
+                                   viewCosine,
+                                   lightCosine)
+        .Fresnel;
+    return material.BaseColor * (float32x3(1.0) - fresnel) * (1.0 - material.Metallic);
+}
+
+float32x3 SampleDirectLight(in SceneContext scene,
+                            in RayLaunch launch,
+                            in SurfaceHit receiver,
+                            in MaterialSample material,
+                            in float32x3 viewDirectionWorld,
+                            in bool isBounce,
+                            inout RayQueryContext inoutQueries)
+{
+    uint32 selectionDimension =
+        isBounce == true ? BOUNCE_LIGHT_SELECTION_DIMENSION : PRIMARY_LIGHT_SELECTION_DIMENSION;
+    uint32 shapeDimension =
+        isBounce == true ? BOUNCE_LIGHT_SHAPE_FIRST_DIMENSION : PRIMARY_LIGHT_SHAPE_FIRST_DIMENSION;
+    SceneLightSample sample = SampleLight(scene,
+                                          receiver,
+                                          launch,
+                                          selectionDimension,
+                                          shapeDimension,
+                                          LightSelectionPolicy::Uniform,
+                                          inout inoutQueries);
+    IncidentLightSample light = sample.Incident;
+    if (light.HasSample == false || any(light.IncidentCoefficient > float32x3(0.0)) == false)
+    {
+        return float32x3(0.0);
+    }
+    float32 cosine = ComputeStandardBsdfCosine(material, viewDirectionWorld, light.DirectionWorld);
+    if (cosine <= 0.0)
+    {
+        return float32x3(0.0);
+    }
+
+    float32x3 scattering = float32x3(0.0);
+    if (isBounce == true)
+    {
+        scattering = EvaluateDiffuseWeight(material, viewDirectionWorld, light.DirectionWorld) / PI;
+    }
+    else
+    {
+        float32 unusedPdf = 0.0;
+        EvaluateStandardBsdf(material, viewDirectionWorld, light.DirectionWorld, out scattering, out unusedPdf);
+    }
+    if (any(scattering > float32x3(0.0)) == false ||
+        TestVisibility(scene, inout inoutQueries, receiver, light) != SceneQuery::Miss)
+    {
+        return float32x3(0.0);
+    }
+
+    return scattering * light.IncidentCoefficient *
+        (cosine / (sample.Selection.SelectionPmf * light.ConditionalProbability));
+}
+
+float32x3 SampleOneDiffuseBounce(in SceneContext scene,
+                                 in RayLaunch launch,
+                                 in SurfaceHit receiver,
+                                 in MaterialSample material,
+                                 in float32x3 viewDirectionWorld,
+                                 inout RayQueryContext inoutQueries)
+{
+    if (HasDiffuseLobe(material) == false || inoutQueries.HasFailed == true)
+    {
+        return float32x3(0.0);
+    }
+
+    float32 radiusSample = SampleUniformFloat01(launch, BOUNCE_RADIUS_DIMENSION);
+    float32 angleSample = SampleUniformFloat01(launch, BOUNCE_ANGLE_DIMENSION);
+    // Probability zero selects the cosine hemisphere branch of the shared sampler.
+    float32x3 directionWorld = SampleScatteringBsdf(material.ShadingNormalWorld,
+                                                    viewDirectionWorld,
+                                                    1.0,
+                                                    0.0,
+                                                    float32x3(0.0, radiusSample, angleSample));
+    float32x3 weight = EvaluateDiffuseWeight(material, viewDirectionWorld, directionWorld);
+    if (any(weight > float32x3(0.0)) == false)
+    {
+        return float32x3(0.0);
+    }
+
+    SurfaceHit bounce = 0;
+    Ray ray = SpawnSurfaceRay(receiver, directionWorld, BOUNCE_MAXIMUM_DISTANCE_WORLD);
+    if (TraceClosest(scene, inout inoutQueries, ray, out bounce) != SceneQuery::Surface)
+    {
+        return float32x3(0.0);
+    }
+
+    MaterialSample bounceMaterial = 0;
+    if (TryLoadUnitMaterial(scene, bounce, inout inoutQueries, out bounceMaterial) == false)
+    {
+        return float32x3(0.0);
+    }
+    return weight * SampleDirectLight(scene, launch, bounce, bounceMaterial, -directionWorld, true, inout inoutQueries);
+}
+
+float32x3 ShadeIndirectDiffuse(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    SurfaceHit receiver = 0;
+    SceneQuery status = LoadVisibilitySurface(scene, launch, inout inoutQueries, out receiver);
+    if (status == SceneQuery::Miss)
+    {
+        return EvaluateEnvironment(scene, launch.CameraRay.DirectionWorld);
+    }
+    if (status != SceneQuery::Surface)
+    {
+        return float32x3(0.0);
+    }
+
+    MaterialSample material = 0;
+    if (TryLoadUnitMaterial(scene, receiver, inout inoutQueries, out material) == false)
+    {
+        return float32x3(0.0);
+    }
+
+    float32x3 viewDirectionWorld = -launch.CameraRay.DirectionWorld;
+    float32x3 direct =
+        SampleDirectLight(scene, launch, receiver, material, viewDirectionWorld, false, inout inoutQueries);
+    float32x3 indirect =
+        SampleOneDiffuseBounce(scene, launch, receiver, material, viewDirectionWorld, inout inoutQueries);
+    float32x3 radiance = EvaluateEmission(scene, receiver, viewDirectionWorld) + direct + indirect;
+    if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+        return float32x3(0.0);
+    }
+    return radiance;
+}

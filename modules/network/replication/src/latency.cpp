@@ -81,7 +81,7 @@ const ReplicationSample& ReplicationHistory::readNewest(usize offset) const noex
 
 bool ReplicationHistory::Record(const ReplicationSample& sample) noexcept
 {
-    if (sample.Id.Generation == 0 || sample.Id.Slot >= MAX_REPLICATION_OBJECTS || sample.Type == 0 ||
+    if (sample.Id.Generation == 0 || sample.Id.Slot >= MAX_CONFIGURED_REPLICATION_OBJECTS || sample.Type == 0 ||
         sample.View == 0 || sample.View > sample.Tick)
     {
         return false;

@@ -1352,6 +1352,35 @@ SDK, Sample's `VisibilityGeometry` and `VisibilityColor` (`geometry.lusl`, `colo
 cache hits, and match pre-migration Slang `vbufferRt` bit-for-bit on Metal (`0xd94d94030b6a6dfa`) while feeding Sample's
 retained Slang secondary-ray pass.
 
+The remaining 24 built-in render-graph templates (`forward_lit`, `default`, `light_transformer`,
+`visibility_secondary_rays`, `hybrid_shadows`, `hybrid_reflections`, `hybrid_indirect_diffuse`, `tiled_vbuffer_nee`,
+`veach_guibas_mis`, `line_sampling`, `salesin_jarosz_lines`, `polygonal_light_sampling`, `slice_sampling_luminaire`,
+`one_more_vertex_nee`, `ris_projected_solid_angle`, `rao_blackwell_mh`, `rough_pair_slice`, `wave_tracing`,
+`steinberg_plt`, `steinberg_physical_optics`, `conditional_restir`, `restir_gi`, `guided_restir_fg_plus` and
+`restir_di`) are now migrated to strict LUSL, completing all 27 templates in `modules/graphics/renderer/render_graphs/`
+and registering every template in `config/lusl_migration.json`'s `migrated` list with verbatim Slang differential
+oracles under `modules/graphics/renderer/tests/fixtures/<template>_slang_oracle`. Shared SDK/tooling additions cover
+`scene_shader.luslh.in` (including `EvaluateWaveConnectionToReceiver` and wave/line/polygon/metropolis/pairwise
+interfaces), `scene_payload.luslh.in`, non-generic `RWStructuredBuffer<uint4>` pairwise-reuse wrappers in
+`stochastic_reuse.slang` (`ComputeBufferReuseCellMass`, `SampleBufferReuseCellNeighbor`), and generated
+`graph_settings.luslh`, `graph_payload.luslh` and `SurfaceSample` fields in `render_graph_language.py`. On Metal, all
+26 sections of `ludus_render_graph_ray_tests "[lusl-parity]"` pass on one device (25 bit-exact FNV-1a 64-bit pixel
+hashes plus per-channel mean-radiance parity with zero failures on `guided_restir_fg_plus`, whose lock-free atomic
+photon list is non-deterministic even on Slang-vs-Slang control), alongside `ludus_render_graph_ray_tests "[restir]"`
+(`Default`, `Production` and `StochasticPairwise`), `"[pairwise-reuse]"`, `ludus_light_transformer_render_tests` and
+`ludus_renderer_render_tests` (`default` LUSL vs `default_slang_oracle` and `forward_lit`). In 1080p in-process A/B GPU
+timing on Metal (`LUDUS_RENDERER_BENCHMARK=1`, 12 blocks of 20 frames), median frame differences stayed within or faster
+than Slang-vs-Slang control noise: `hybrid_reflections` −51.8 µs (269.4 µs vs 370.1 µs; control +41.7 µs),
+`tiled_vbuffer_nee` +50.6 µs (392.6 µs vs 395.8 µs; control −32.5 µs), `veach_guibas_mis` −52.8 µs (642.3 µs vs
+741.7 µs; control −28.9 µs), `restir_gi` −495.3 µs (2545.4 µs vs 3073.0 µs; control +20.4 µs) and `restir_di`
++16.8 µs (836.8 µs vs 826.2 µs; control −21.3 µs). Against the installed wave-3 SDK, Sample's remaining template
+instances (`graphs/forward_lit/`, `graphs/HybridReflections/`, `graphs/Main/main_shaders/` and all 16 remaining
+template subdirectories under `graphs/Main/`, leaving wave-4 project-only Slang files untouched) build and pass `ctest`,
+clean-cook and warm-cook with full cache hits (`18/18` on `forward_lit`, `9/9` on `HybridReflections`, `19/19` on
+`Main`), and match pre-migration Metal baselines (`HybridReflections` bit-exact `0x9b0c90ed3df0ca08`, `Main/UtdRgb`
+bit-exact `0xd66c862922318792`, `Main/Default` and `Main/UtdWave` matching 6-digit `mean_rgb=0.255531 0.223310 0.197344`
+with zero failures). Linux Vulkan and Windows D3D12 parity remain pending batch CI qualification on `develop`.
+
 ### Acceptance
 
 For every migrated program:
