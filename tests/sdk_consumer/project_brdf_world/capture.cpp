@@ -515,6 +515,16 @@ int Render(uint32 selection,
                             "Stage the saved World without analytic lights and select its named colour export.");
             return EXIT_MISSING_DEPENDENCY;
         }
+        for (const graph_format::Pass& pass : plan.Passes)
+        {
+            if (pass.Program == graph_format::Technique::RayTracing &&
+                pass.Traversal != graph_format::RayTraversal::ComputeBvh)
+            {
+                LUDUS_LOG_ERROR(LOG_PROJECT_BRDF,
+                                "Cook the analytic radiance graph with the ComputeBvh configuration.");
+                return EXIT_MISSING_DEPENDENCY;
+            }
+        }
         settings.Output = selection;
         const ludus::content::Digest digest = ludus::content::Hash(packageData);
         static_assert(sizeof(digest.Data) == graph_format::CAPTURE_IDENTITY_BYTES);

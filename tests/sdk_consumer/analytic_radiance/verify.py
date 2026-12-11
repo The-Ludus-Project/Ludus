@@ -15,7 +15,7 @@ FIXTURE = Path(__file__).resolve().parent
 sys.path.insert(0, str(FIXTURE.parents[2] / "scripts/python"))
 from capture_hdr import decode  # noqa: E402
 
-EXPORT = "ComputeBvh/output"
+EXPORT = "ComputeRayTracing/output"
 PACKAGE = "compute_ray_tracing.lurgrt"
 APP = "bin/project_brdf_capture"
 WIDTH, HEIGHT = 64, 32

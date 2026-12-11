@@ -992,8 +992,8 @@ The dark and double-radiance variants change only the environment scale. For
 each variant the Editor exports the cooked World and camera. The relocated
 SDK app replays that export from its package.
 
-Both hosts select `ComputeBvh/output` from the same cooked compute ray-tracing
-package. The LURGCAP files hold the float32 accumulation before tone mapping.
+Both hosts select `ComputeRayTracing/output` from the same package cooked with
+the compute ray-tracing template's `ComputeBvh` configuration. The LURGCAP files hold the float32 accumulation before tone mapping.
 The paired Editor CPU oracle and GPU compute reference save scene-linear
 LUHDR01 files with the same fixed seed, depth of one, and 128 samples per
 pixel. Compute BVH uses Vulkan compute storage for traversal and does not
