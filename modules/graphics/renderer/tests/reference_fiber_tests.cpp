@@ -1,4 +1,6 @@
 #include "../src/internal/reference_fiber.h"
+#include "../src/internal/reference_strand_scene.h"
+#include "reference_strand_intersection_fixture.h"
 
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -178,4 +180,59 @@ TEST_CASE("Reference fiber absorption affects internal orders and sample weight"
         CHECK(sample.Pdf == evaluation.Pdf);
         CHECK(math::Length(sample.Weight * sample.Pdf - evaluation.Value) < ABSOLUTE_TOLERANCE);
     }
+}
+
+TEST_CASE("Compact reference strand queries agree with the scalar curved oracle",
+          "[renderer][reference-fiber][strand-intersection]")
+{
+    namespace strand = ludus::graphics::renderer::strand_intersection_fixture;
+    for (const strand::StrandProbe& probe : strand::PROBES)
+    {
+        fiber::ReferenceStrandHit hit;
+        const fiber::ReferenceStrandIntersection status = fiber::IntersectReferenceStrand(probe.Span, probe.Ray, hit);
+        strand::CheckStrandProbe(probe, hit, status);
+    }
+}
+
+TEST_CASE("Compact strand BVH publishes only an admitted replacement", "[renderer][reference-fiber][strand-bvh]")
+{
+    namespace strand = ludus::graphics::renderer::strand_intersection_fixture;
+    namespace rhi = ludus::graphics::rhi;
+    constexpr usize STRAIGHT_PROBE = 1;
+    constexpr usize SPAN_COUNT = 8;
+    constexpr float32 TRANSLATION_WORLD = 0.25F;
+    constexpr usize BUDGET = usize{1} << 20;
+    const strand::StrandProbe& probe = strand::PROBES[STRAIGHT_PROBE];
+    StaticArray<fiber::ReferenceStrandSpan, SPAN_COUNT> spans;
+    for (usize i = 0; i < spans.GetSize(); ++i)
+    {
+        spans[i] = probe.Span;
+        spans[i].Strand += static_cast<uint32>(i);
+        for (math::Vector3& controlWorld : spans[i].CurveWorld.Control)
+        {
+            controlWorld.Z += TRANSLATION_WORLD * static_cast<float32>(i);
+        }
+    }
+    fiber::ReferenceStrandScene active;
+    REQUIRE(fiber::BuildReferenceStrandScene({spans.GetData(), spans.GetSize()}, BUDGET, active) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(active.Nodes.GetSize() > 1);
+    REQUIRE(active.ResidentBytes < active.PeakBuildBytes);
+    const fiber::ReferenceStrandSpan* accepted = active.Spans.GetData();
+    CHECK(fiber::BuildReferenceStrandScene({spans.GetData(), spans.GetSize()}, active.PeakBuildBytes, active) ==
+          rhi::RasterStatus::CapacityExceeded);
+    REQUIRE(active.Spans.GetData() == accepted);
+    spans[0].StartRadiusWorld = 0;
+    CHECK(fiber::BuildReferenceStrandScene({spans.GetData(), spans.GetSize()}, BUDGET, active) ==
+          rhi::RasterStatus::InvalidDescription);
+    REQUIRE(active.Spans.GetData() == accepted);
+    fiber::ReferenceStrandHit hit;
+    const fiber::ReferenceStrandIntersection status = fiber::TraceReferenceStrandScene(active, probe.Ray, hit);
+    strand::CheckStrandProbe(probe, hit, status);
+    CHECK(hit.Primitive == 0);
+    fiber::ReferenceStrandRay clipped = probe.Ray;
+    clipped.MinimumDistanceWorld = probe.Expected.DistanceWorld + TRANSLATION_WORLD * 0.75F;
+    REQUIRE(fiber::TraceReferenceStrandScene(active, clipped, hit) == fiber::ReferenceStrandIntersection::Hit);
+    CHECK(hit.Primitive == 1);
+    CHECK(hit.Strand == probe.Expected.Strand + 1);
 }

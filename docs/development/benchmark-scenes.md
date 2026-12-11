@@ -557,6 +557,35 @@ cross-strand scattering on the complete lock before choosing an approximation.
 The existing reference capture path still needs compact curved-strand
 traversal and admission for that measurement.
 
+### Build and trace the compact curved-strand hierarchy
+
+The renderer's compact scene builder uses the same binned SAH as its triangle
+reference. The builder budgets current host data, candidate storage and scratch
+before it allocates. It publishes the candidate only after bounds validation
+and the build succeed. The packed compute hierarchy keeps source strand IDs and
+primitive order separate. Its leaves re-evaluate bounds from the cubic controls
+and radius, so the device needs no second array of primitive boxes.
+
+Both intersectors project the cubic into a ray-aligned view. They bound position
+and derivative using the Bernstein control hulls to reject each signed
+half-chord against the disc plane and finite ray interval. A simple retained
+root is refined on the degree-ten equation before recovering distance from the
+plane. The perpendicular and grazing controls also check a half-chord recovery
+against the original disc equation. An axial continuum or exhausted traversal
+limit reports an unresolved query. The binary32 control tolerances are 0.000025
+fixture units in distance and 0.002 in normal, tangent and signed offset.
+
+The compact CPU hierarchy for Hair Curls built 448,873 nodes in 1.94 s. It
+reserved 115,200,000 bytes of host scene storage. Incremental host peak,
+including the preflight's retained source and hierarchy scratch, was budgeted
+at 174,080,000 bytes. Peak process RSS was 139,832 KiB. A 16 × 16 orthographic
+grid across the lock's XY bounds traced in 0.115 s. It found 113 hits and no
+unresolved queries. This run measures a portable compact hierarchy on the CPU.
+The native Vulkan fixture compares packed BVH traversal to analytic nearest
+hits and their source IDs. Full-lock GPU timing and reference capture
+publication remain under
+[#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374).
+
 ## Measure raster hair on the character bust
 
 Compare the [raster hair-card lobe](../architecture/renderer-systems.md#raster-hair-cards)

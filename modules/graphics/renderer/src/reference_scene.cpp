@@ -1,6 +1,7 @@
 #include "internal/camera_inverse.h"
 #include "internal/reference_build_stop.h"
 #include "internal/reference_data.h"
+#include "internal/reference_strand_scene.h"
 #include "internal/reference_subsurface.h"
 #include <ludus/graphics/renderer/renderer.hpp>
 
@@ -42,17 +43,43 @@ LUDUS_INLINE math::Aabb3 TriangleBounds(const ReferenceTriangle& triangle) noexc
     }
     return bounds;
 }
-struct TriangleLess final
+struct TrianglePrimitives final
 {
-    const ReferenceSceneData& Scene;
-    usize Axis;
-    bool operator()(uint32 a, uint32 b) const noexcept
+    const Array<ReferenceTriangle>& Triangles;
+    [[nodiscard]] math::Aabb3 GetBounds(uint32 index) const noexcept
     {
-        const auto& left = Scene.Triangles[a];
-        const auto& right = Scene.Triangles[b];
-        const auto x = Component(left.Positions[0] + left.Positions[1] + left.Positions[2], Axis);
-        const auto y = Component(right.Positions[0] + right.Positions[1] + right.Positions[2], Axis);
-        return x == y ? a < b : x < y;
+        return TriangleBounds(Triangles[index]);
+    }
+    [[nodiscard]] math::Vector3 GetCentroid(uint32 index) const noexcept
+    {
+        const ReferenceTriangle& triangle = Triangles[index];
+        // Compare three times the centroid to preserve the triangle split order.
+        return triangle.Positions[0] + triangle.Positions[1] + triangle.Positions[2];
+    }
+};
+struct StrandPrimitives final
+{
+    BorrowedView<const math::Aabb3> Bounds;
+    [[nodiscard]] math::Aabb3 GetBounds(uint32 index) const noexcept
+    {
+        return Bounds[index];
+    }
+    [[nodiscard]] math::Vector3 GetCentroid(uint32 index) const noexcept
+    {
+        const math::Aabb3& bounds = Bounds[index];
+        return (bounds.Min + bounds.Max) * 0.5F;
+    }
+};
+template <typename Primitives>
+struct PrimitiveLess final
+{
+    const Primitives& Source;
+    usize Axis;
+    bool operator()(uint32 first, uint32 second) const noexcept
+    {
+        const float32 x = Component(Source.GetCentroid(first), Axis);
+        const float32 y = Component(Source.GetCentroid(second), Axis);
+        return x == y ? first < second : x < y;
     }
 };
 // Thanks to Ingo Wald, "On fast Construction of SAH-based Bounding Volume
@@ -67,11 +94,6 @@ constexpr usize SAH_BIN_COUNT = 16;
 // Relative costs of visiting one node and testing one triangle.
 constexpr float64 SAH_TRAVERSAL_COST = 1;
 constexpr float64 SAH_INTERSECTION_COST = 1;
-// Three times the centroid; TriangleLess orders by the same sum.
-math::Vector3 ComputeCentroidSum(const ReferenceTriangle& triangle) noexcept
-{
-    return triangle.Positions[0] + triangle.Positions[1] + triangle.Positions[2];
-}
 // Half the surface area; SAH compares ratios, so the factor of two cancels.
 float64 ComputeHalfArea(const math::Aabb3& bounds) noexcept
 {
@@ -106,8 +128,11 @@ usize ComputeBin(float32 centroid, float32 minimum, float32 extent) noexcept
     const float64 scaled = (float64(centroid) - float64(minimum)) / float64(extent) * float64(SAH_BIN_COUNT);
     return scaled <= 0 ? 0 : math::Min(static_cast<usize>(scaled), SAH_BIN_COUNT - 1);
 }
-SahSplit
-FindSahSplit(const ReferenceSceneData& scene, const ReferenceBvhNode& node, const math::Aabb3& centroidBounds) noexcept
+template <typename Primitives>
+SahSplit FindSahSplit(const Primitives& source,
+                      const Array<uint32>& order,
+                      const ReferenceBvhNode& node,
+                      const math::Aabb3& centroidBounds) noexcept
 {
     SahSplit best;
     const float64 area = ComputeHalfArea(node.Bounds);
@@ -131,9 +156,9 @@ FindSahSplit(const ReferenceSceneData& scene, const ReferenceBvhNode& node, cons
     }
     for (usize i = node.First; i < usize(node.First) + node.Count; ++i)
     {
-        const ReferenceTriangle& triangle = scene.Triangles[scene.Order[i]];
-        const math::Vector3 centroid = ComputeCentroidSum(triangle);
-        const math::Aabb3 bounds = TriangleBounds(triangle);
+        const uint32 index = order[i];
+        const math::Vector3 centroid = source.GetCentroid(index);
+        const math::Aabb3 bounds = source.GetBounds(index);
         for (usize axis = 0; axis < AXIS_COUNT; ++axis)
         {
             if (isAxisSplittable[axis] == true)
@@ -189,7 +214,9 @@ FindSahSplit(const ReferenceSceneData& scene, const ReferenceBvhNode& node, cons
 /// Nodes of at least this many triangles read a build's stop request: often enough that a large World's build stops
 /// within milliseconds, rarely enough that the read costs nothing measurable.
 constexpr uint32 BVH_STOP_CHECK_TRIANGLES = uint32{1} << 12;
-uint32 BuildNode(ReferenceSceneData& inoutScene,
+template <typename Scene, typename Primitives>
+uint32 BuildNode(Scene& inoutScene,
+                 const Primitives& source,
                  uint32 first,
                  uint32 count,
                  uint32 depth,
@@ -204,9 +231,9 @@ uint32 BuildNode(ReferenceSceneData& inoutScene,
     math::Aabb3 centroidBounds = math::EmptyAabb3();
     for (usize i = first; i < usize(first) + count; ++i)
     {
-        const ReferenceTriangle& triangle = inoutScene.Triangles[inoutScene.Order[i]];
-        const math::Vector3 centroid = ComputeCentroidSum(triangle);
-        value.Bounds = MergeBounds(value.Bounds, TriangleBounds(triangle));
+        const uint32 index = inoutScene.Order[i];
+        const math::Vector3 centroid = source.GetCentroid(index);
+        value.Bounds = MergeBounds(value.Bounds, source.GetBounds(index));
         centroidBounds = MergeBounds(centroidBounds, {centroid, centroid});
     }
     // Exact capacity was reserved before recursion; these additions cannot allocate.
@@ -216,8 +243,8 @@ uint32 BuildNode(ReferenceSceneData& inoutScene,
     {
         return node;
     }
-    const SahSplit split = FindSahSplit(inoutScene, value, centroidBounds);
-    if (count <= REFERENCE_BVH_MAX_LEAF_TRIANGLES &&
+    const SahSplit split = FindSahSplit(source, inoutScene.Order, value, centroidBounds);
+    if (count <= REFERENCE_BVH_MAX_LEAF_PRIMITIVES &&
         (split.IsValid == false || SAH_INTERSECTION_COST * float64(count) <= split.Cost))
     {
         return node;
@@ -233,16 +260,15 @@ uint32 BuildNode(ReferenceSceneData& inoutScene,
         uint32 rightCount = 0;
         for (usize i = first; i < usize(first) + count; ++i)
         {
-            const uint32 triangle = inoutScene.Order[i];
-            if (ComputeBin(Component(ComputeCentroidSum(inoutScene.Triangles[triangle]), axis), minimum, extent) <
-                split.Bin)
+            const uint32 index = inoutScene.Order[i];
+            if (ComputeBin(Component(source.GetCentroid(index), axis), minimum, extent) < split.Bin)
             {
-                inoutScene.Order[first + leftCount] = triangle;
+                inoutScene.Order[first + leftCount] = index;
                 ++leftCount;
             }
             else
             {
-                scratch[rightCount] = triangle;
+                scratch[rightCount] = index;
                 ++rightCount;
             }
         }
@@ -257,11 +283,12 @@ uint32 BuildNode(ReferenceSceneData& inoutScene,
         const math::Vector3 extent = value.Bounds.Max - value.Bounds.Min;
         axis = extent.X >= extent.Y && extent.X >= extent.Z ? 0 : extent.Y >= extent.Z ? 1 : 2;
         static_cast<void>(
-            StableSort(inoutScene.Order.GetData() + first, scratch, count, TriangleLess{inoutScene, axis}));
+            StableSort(inoutScene.Order.GetData() + first, scratch, count, PrimitiveLess<Primitives>{source, axis}));
         leftCount = count / 2;
     }
-    const uint32 left = BuildNode(inoutScene, first, leftCount, depth + 1, scratch, stopOrNull);
-    const uint32 right = BuildNode(inoutScene, first + leftCount, count - leftCount, depth + 1, scratch, stopOrNull);
+    const uint32 left = BuildNode(inoutScene, source, first, leftCount, depth + 1, scratch, stopOrNull);
+    const uint32 right =
+        BuildNode(inoutScene, source, first + leftCount, count - leftCount, depth + 1, scratch, stopOrNull);
     inoutScene.Nodes[node].Left = left;
     inoutScene.Nodes[node].Right = right;
     inoutScene.Nodes[node].Count = 0;
@@ -476,12 +503,46 @@ rhi::RasterStatus BuildReferenceBvh(ReferenceSceneData& inoutScene, const Refere
     {
         return rhi::RasterStatus::Ready;
     }
-    static_cast<void>(BuildNode(scene, 0, static_cast<uint32>(surfaceCount), 0, scratch.GetData(), stopOrNull));
+    static_cast<void>(BuildNode(scene,
+                                TrianglePrimitives{scene.Triangles},
+                                0,
+                                static_cast<uint32>(surfaceCount),
+                                0,
+                                scratch.GetData(),
+                                stopOrNull));
     if (stopOrNull != nullptr && stopOrNull->IsRequested.load(std::memory_order_relaxed) == true)
     {
         return rhi::RasterStatus::InvalidState;
     }
     scene.Bounds = scene.Nodes[0].Bounds;
+    return rhi::RasterStatus::Ready;
+}
+rhi::RasterStatus BuildReferenceStrandBvh(ReferenceStrandScene& inoutScene) noexcept
+{
+    const usize count = inoutScene.PrimitiveBounds.GetSize();
+    inoutScene.Bounds = math::EmptyAabb3();
+    if (count == 0)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    if (count > (~uint32{0}) / 2)
+    {
+        return rhi::RasterStatus::CapacityExceeded;
+    }
+    Array<uint32> scratch;
+    if (inoutScene.Order.TryEnsureCapacity(count) == false || scratch.TryEnsureCapacity(count) == false ||
+        inoutScene.Order.TryResize(count) == false || scratch.TryResize(count) == false ||
+        inoutScene.Nodes.TryEnsureCapacity(count * 2) == false)
+    {
+        return rhi::RasterStatus::OutOfMemory;
+    }
+    for (usize index = 0; index < count; ++index)
+    {
+        inoutScene.Order[index] = static_cast<uint32>(index);
+    }
+    const StrandPrimitives source{{inoutScene.PrimitiveBounds.GetData(), count}};
+    static_cast<void>(BuildNode(inoutScene, source, 0, static_cast<uint32>(count), 0, scratch.GetData(), nullptr));
+    inoutScene.Bounds = inoutScene.Nodes[0].Bounds;
     return rhi::RasterStatus::Ready;
 }
 // Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based
