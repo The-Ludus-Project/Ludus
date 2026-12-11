@@ -77,41 +77,45 @@ float32 EvaluateChannelProfile(float32 distanceWorld, float32 radiusWorld) noexc
     return (Exp(-radiusWorld / distanceWorld) + Exp(-radiusWorld / (FAR_DISTANCE_SCALE * distanceWorld))) /
            (PROFILE_DENOMINATOR_SCALE * math::kPiF * distanceWorld * radiusWorld * GetCapturedEnergy());
 }
+struct SubsurfaceSlab final
+{
+    float32 ThicknessWorld;
+    float32 ScaledThickness;
+    bool IsTransmission;
+};
 // The two planar faces share one diffuse albedo budget. This is a fit to the all-order slab comparator's axial
 // diffuse data. Thanks to Craig Donner and Henrik Wann Jensen, "Light Diffusion in Multi-Layered Translucent
 // Materials", SIGGRAPH 2005, section 3, https://cseweb.ucsd.edu/~henrik/papers/layered/, for treating finite-slab
 // reflectance and transmittance jointly. This fit keeps Ludus's existing lateral kernel and does not use multipoles.
-float32 ComputeSlabProfileScale(float32 albedo,
-                                float32 thicknessWorld,
-                                float32 distanceWorld,
-                                float32 scaledThickness,
-                                bool isTransmission) noexcept
+float32
+ComputeSlabProfileScale(const ReferenceSubsurfaceEntry& entry, usize channel, const SubsurfaceSlab& slab) noexcept
 {
-    if (thicknessWorld <= 0 || distanceWorld <= 0)
+    const float32 distanceWorld = GetComponent(entry.DistanceWorld, channel);
+    if (slab.ThicknessWorld <= 0 || distanceWorld <= 0)
     {
-        return isTransmission == true ? 0.0F : 1.0F;
+        return slab.IsTransmission == true ? 0.0F : 1.0F;
     }
     const float32 solidBlend =
-        math::Clamp((scaledThickness - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE) /
+        math::Clamp((slab.ScaledThickness - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE) /
                         (LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE),
                     0.0F,
                     1.0F);
     constexpr float32 SMOOTHSTEP_SCALE = 3;
     const float32 thinWeight = 1 - solidBlend * solidBlend * (SMOOTHSTEP_SCALE - 2 * solidBlend);
-    const float32 singleScatterAlbedo = math::Clamp(albedo, 0.0F, 1.0F);
-    const float32 opticalDepth = scaledThickness * LUDUS_REFERENCE_SUBSURFACE_SLAB_OPTICAL_DEPTH_SCALE;
+    const float32 singleScatterAlbedo = math::Clamp(GetComponent(entry.Albedo, channel), 0.0F, 1.0F);
+    const float32 opticalDepth = slab.ScaledThickness * LUDUS_REFERENCE_SUBSURFACE_SLAB_OPTICAL_DEPTH_SCALE;
     const float32 root = 1 + math::Sqrt(1 - singleScatterAlbedo);
     const float32 reflectionRate = LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_BASE -
                                    LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_SLOPE * singleScatterAlbedo;
     const float32 reflection = (LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_BASE +
                                 LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_SLOPE * singleScatterAlbedo) *
                                (1 - Exp(-reflectionRate * opticalDepth)) / (root * root);
-    if (isTransmission == false)
+    if (slab.IsTransmission == false)
     {
         return 1 - thinWeight * (1 - reflection);
     }
 
-    const float32 radialThickness = thicknessWorld / distanceWorld;
+    const float32 radialThickness = slab.ThicknessWorld / distanceWorld;
     if (radialThickness >= RADIUS_SCALE)
     {
         return 0;
@@ -430,13 +434,17 @@ ReferenceSubsurfaceExit SampleReferenceSubsurfaceExit(const ReferenceSceneData& 
                                                             : ReferenceSubsurfaceOutcome::Invalid;
         return result;
     }
-    const bool isTransmission =
-        math::Dot(exitTriangle.GeometricNormal, entry.NormalWorld) < 0 && math::Dot(offsetWorld, entry.NormalWorld) < 0;
-    const float32 scaledThickness = thicknessWorld / largestDistanceWorld;
+    const SubsurfaceSlab slab
+    {
+        .ThicknessWorld = thicknessWorld,
+        .ScaledThickness = thicknessWorld / largestDistanceWorld,
+        .IsTransmission = math::Dot(exitTriangle.GeometricNormal, entry.NormalWorld) < 0 &&
+                          math::Dot(offsetWorld, entry.NormalWorld) < 0,
+    };
     const math::Vector3 scale{
-        ComputeSlabProfileScale(entry.Albedo.X, thicknessWorld, entry.DistanceWorld.X, scaledThickness, isTransmission),
-        ComputeSlabProfileScale(entry.Albedo.Y, thicknessWorld, entry.DistanceWorld.Y, scaledThickness, isTransmission),
-        ComputeSlabProfileScale(entry.Albedo.Z, thicknessWorld, entry.DistanceWorld.Z, scaledThickness, isTransmission),
+        ComputeSlabProfileScale(entry, 0, slab),
+        ComputeSlabProfileScale(entry, 1, slab),
+        ComputeSlabProfileScale(entry, 2, slab),
     };
     result.Weight = math::Hadamard(math::Hadamard(entry.Albedo, profile), scale) / density;
     if (math::IsFinite(result.Weight) == false)
