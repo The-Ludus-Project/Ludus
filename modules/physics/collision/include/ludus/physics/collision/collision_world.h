@@ -447,6 +447,13 @@ public:
                                           const ContactSettings& settings,
                                           ContactPairContacts& outContacts) const noexcept;
 
+    /// Find enabled simulation colliders whose bounds overlap this enabled sensor's bounds.
+    /// Uses symmetric simulation masks, regardless of query flags. The sensor itself is excluded. Results
+    /// are in slot order and are candidates for narrowphase testing. Failure preserves outResult.
+    [[nodiscard]] Status FindSensorCandidates(ColliderHandle sensor,
+                                              foundation::BorrowedView<ColliderHandle> candidateBuffer,
+                                              ContactCandidateResult& outResult) const noexcept;
+
     /// @brief Find the colliders a moving collider may reach during a sweep.
     ///
     /// The same rule as FindContactCandidates, with a reach that may exceed the contact offset.
@@ -536,6 +543,10 @@ public:
     /// @brief Enable or disable a collider.
     /// @return Success; InvalidPhase; or InvalidHandle.
     [[nodiscard]] Status TrySetColliderEnabled(ColliderHandle collider, bool isEnabled) noexcept;
+
+    /// Replace a live collider's simulation category and mask between read phases.
+    /// A zero category, stale handle, or protected world leaves the previous filter untouched.
+    [[nodiscard]] Status TrySetColliderFilter(ColliderHandle collider, CollisionFilter filter) noexcept;
 
     /// @brief Read back a live collider's description.
     /// @param collider Handle to resolve.

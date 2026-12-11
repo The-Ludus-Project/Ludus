@@ -547,9 +547,21 @@ void RigidWorldSolver::Prepare(RigidWorld& inoutWorld) noexcept
     }
 }
 
+bool RigidWorldSolver::ShouldSolveManifold(const RigidWorld& world, const SolverManifold& manifold) noexcept
+{
+    const BodySlot& first = world.mBodies[manifold.FirstBody];
+    const BodySlot& second = world.mBodies[manifold.SecondBody];
+    return (first.Motion == MotionType::Dynamic && first.IsSleeping == false) ||
+           (second.Motion == MotionType::Dynamic && second.IsSleeping == false);
+}
+
 void RigidWorldSolver::WarmStartManifold(RigidWorld& inoutWorld, uint32 manifoldIndex) noexcept
 {
     const SolverManifold& manifold = inoutWorld.mSolverManifolds[manifoldIndex];
+    if (ShouldSolveManifold(inoutWorld, manifold) == false)
+    {
+        return;
+    }
     const Endpoints endpoints = getEndpoints(inoutWorld, manifold);
     for (uint32 index = 0; index < manifold.PointCount; ++index)
     {
@@ -566,6 +578,10 @@ void RigidWorldSolver::SolveManifold(RigidWorld& inoutWorld, uint32 manifoldInde
 {
     const RigidWorldSettings& settings = inoutWorld.mSettings;
     const SolverManifold& manifold = inoutWorld.mSolverManifolds[manifoldIndex];
+    if (ShouldSolveManifold(inoutWorld, manifold) == false)
+    {
+        return;
+    }
     const Endpoints endpoints = getEndpoints(inoutWorld, manifold);
     const internal::Softness softness = GetManifoldSoftness(settings, manifold);
     const Vector3d normal = manifold.NormalWorld;
@@ -604,6 +620,10 @@ void RigidWorldSolver::SolveManifold(RigidWorld& inoutWorld, uint32 manifoldInde
 bool RigidWorldSolver::RestituteManifold(RigidWorld& inoutWorld, uint32 manifoldIndex) noexcept
 {
     const SolverManifold& manifold = inoutWorld.mSolverManifolds[manifoldIndex];
+    if (ShouldSolveManifold(inoutWorld, manifold) == false)
+    {
+        return false;
+    }
     const float64 restitution = manifold.Mixed.Restitution;
     if (restitution == 0.0)
     {
@@ -780,6 +800,10 @@ SolverDiagnostics RigidWorldSolver::EvaluateResiduals(const RigidWorld& world) n
     foundation::StaticArray<SolverTraceRow, MAX_MANIFOLD_ROW_COUNT> rows{};
     for (uint32 manifold = 0; manifold < world.mSolverManifoldCount; ++manifold)
     {
+        if (ShouldSolveManifold(world, world.mSolverManifolds[manifold]) == false)
+        {
+            continue;
+        }
         const uint32 count = EvaluateManifold(world,
                                               manifold,
                                               false,
@@ -828,8 +852,11 @@ void RigidWorldSolver::Finish(RigidWorld& inoutWorld, uint64 tick, const SolverD
                                      manifold.TangentsWorld[SECOND_TANGENT] * point.TangentImpulses[SECOND_TANGENT];
         record.AppliedNormalImpulse = point.AppliedNormalImpulse;
         record.AppliedTangentImpulseWorld = point.AppliedTangentImpulseWorld;
-        diagnostics.WarmStartedPointCount += point.IsWarmStarted == true ? 1U : 0U;
-        diagnostics.ClampedWarmStartCount += point.IsWarmStartClamped == true ? 1U : 0U;
+        if (ShouldSolveManifold(world, manifold) == true)
+        {
+            diagnostics.WarmStartedPointCount += point.IsWarmStarted == true ? 1U : 0U;
+            diagnostics.ClampedWarmStartCount += point.IsWarmStartClamped == true ? 1U : 0U;
+        }
         diagnostics.RestitutionPointCount += point.HasRestitution == true ? 1U : 0U;
     }
     const RigidWorldSettings& settings = world.mSettings;

@@ -3,6 +3,7 @@
 #include "internal/mass_frame.h"
 #include "internal/rigid_math.h"
 #include "internal/rigid_world_motion.h"
+#include "internal/rigid_world_sleep.h"
 #include "internal/rigid_world_solver.h"
 
 #include <ludus/foundation/base/core.h>
@@ -282,6 +283,7 @@ struct ColliderPreparation final
 
 Status PrepareColliders(const collision::GeometryStore& store,
                         const BodyDescription& description,
+                        bool shouldTrackSensors,
                         ColliderPreparation& outPreparation) noexcept
 {
     const bool isComposed = description.Motion == MotionType::Dynamic && description.Mass == MassSource::Colliders;
@@ -302,6 +304,11 @@ Status PrepareColliders(const collision::GeometryStore& store,
             collider.Filter.CategoryBits == 0)
         {
             return Status::InvalidArgument;
+        }
+        if (shouldTrackSensors == true && collider.Participation.IsSensor == true &&
+            kind == collision::ShapeKind::TriangleMesh)
+        {
+            return Status::Unsupported;
         }
         if (isComposed == false || IsMassSource(collider) == false)
         {
@@ -341,10 +348,37 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     {
         return Status::InvalidPhase;
     }
+    if (settings.MaxSensorPairs > MAX_RIGID_WORLD_SENSOR_PAIRS ||
+        (settings.MaxSensorPairs == 0 && settings.ShouldEmitSensorStay == true))
+    {
+        return Status::InvalidArgument;
+    }
+    if (settings.MaxJoints > MAX_RIGID_WORLD_JOINTS)
+    {
+        return Status::CapacityExceeded;
+    }
     const Status validation = ValidateSettings(settings);
     if (validation != Status::Success)
     {
         return validation;
+    }
+    const Status sleepValidation = RigidWorldSleep::ValidateSettings(settings.Sleep);
+    if (sleepValidation != Status::Success)
+    {
+        return sleepValidation;
+    }
+    foundation::Array<SleepComponent> sleepComponents;
+    foundation::Array<SleepState> sleepStates;
+    const usize sleepCapacity = settings.Sleep.IsEnabled == true ? settings.MaxBodies : 0;
+    if (sleepComponents.TryResize(sleepCapacity) == false || sleepStates.TryResize(sleepCapacity) == false)
+    {
+        return Status::AllocationFailure;
+    }
+    foundation::Array<JointSlot> joints;
+    foundation::Array<JointState> jointStates;
+    if (joints.TryResize(settings.MaxJoints) == false || jointStates.TryResize(settings.MaxJoints) == false)
+    {
+        return Status::AllocationFailure;
     }
     foundation::Array<BodySlot> bodies;
     foundation::Array<uint32> freeBodies;
@@ -371,7 +405,17 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
             return Status::AllocationFailure;
         }
     }
-    if (settings.MaxContactPairs > 0 && contactCandidates.TryResize(settings.MaxColliders) == false)
+    foundation::Array<SensorOverlap> sensorPairs;
+    foundation::Array<SensorOverlap> sensorScratch;
+    foundation::Array<SensorEvent> sensorEvents;
+    if (sensorPairs.TryResize(settings.MaxSensorPairs) == false ||
+        sensorScratch.TryResize(settings.MaxSensorPairs) == false ||
+        sensorEvents.TryResize(static_cast<usize>(settings.MaxSensorPairs) * 2) == false)
+    {
+        return Status::AllocationFailure;
+    }
+    if ((settings.MaxContactPairs > 0 || settings.MaxSensorPairs > 0) &&
+        contactCandidates.TryResize(settings.MaxColliders) == false)
     {
         return Status::AllocationFailure;
     }
@@ -419,6 +463,10 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     {
         return ToRigidStatus(collision);
     }
+    mSleepComponents = foundation::Move(sleepComponents);
+    mSleepStates = foundation::Move(sleepStates);
+    mJoints = foundation::Move(joints);
+    mJointStates = foundation::Move(jointStates);
     mBodies = foundation::Move(bodies);
     mFreeBodies = foundation::Move(freeBodies);
     mAttachments = foundation::Move(attachments);
@@ -426,6 +474,9 @@ Status RigidWorld::TryInitialize(collision::GeometryStore& inoutStore, const Rig
     mResults = foundation::Move(results);
     mContactTables = foundation::Move(contactTables);
     mContactCandidates = foundation::Move(contactCandidates);
+    mSensorPairs = foundation::Move(sensorPairs);
+    mSensorScratch = foundation::Move(sensorScratch);
+    mSensorEvents = foundation::Move(sensorEvents);
     mSolverBodies = foundation::Move(solverBodies);
     mSolverManifolds = foundation::Move(solverManifolds);
     mSolverPoints = foundation::Move(solverPoints);
@@ -539,7 +590,7 @@ Status RigidWorld::TryCreateBody(const BodyDescription& description, BodyHandle&
         return Status::CapacityExceeded;
     }
     ColliderPreparation preparation;
-    const Status colliders = PrepareColliders(*mStoreOrNull, description, preparation);
+    const Status colliders = PrepareColliders(*mStoreOrNull, description, mSettings.MaxSensorPairs > 0, preparation);
     if (colliders != Status::Success)
     {
         return colliders;
@@ -719,6 +770,7 @@ Status RigidWorld::TryTeleportBody(BodyHandle body, const collision::RigidPose& 
     slot.PreviousPose = placed;
     // A teleport is discontinuous: contacts cached before it must not be matched after it.
     ++slot.TeleportRevision;
+    RigidWorldSleep::MarkWake(*this, body, SleepWakeReason::Teleport);
     const Status colliders = RigidWorldMotion::PoseColliders(*this, slot);
     // The pose was validated and no read view is active, so every collider accepts it.
     LUDUS_ASSERT(colliders == Status::Success);
@@ -770,6 +822,7 @@ Status RigidWorld::TrySetBodyVelocity(BodyHandle body,
     slotOrNull->LinearVelocityWorld = linearVelocityWorld;
     slotOrNull->AngularVelocityWorld = angularVelocityWorld;
     slotOrNull->IsFollowingTarget = false;
+    RigidWorldSleep::MarkWake(*this, body, SleepWakeReason::Force);
     ++mEpoch;
     return Status::Success;
 }

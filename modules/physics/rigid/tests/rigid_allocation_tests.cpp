@@ -466,3 +466,68 @@ TEST_CASE("Checkpoint reservation fails every allocation; capture, restore and h
     CHECK(gCounters.Allocations == 0);
     CHECK(gCounters.Frees == 0);
 }
+
+TEST_CASE("Joint reservations, sleep and their exports allocate nothing in an active world", "[rigid][alloc]")
+{
+    collision::GeometryStore store;
+    REQUIRE(store.TryInitialize({ .MaxShapes = CAPACITY }) == collision::Status::Success);
+    collision::ShapeHandle shape;
+    REQUIRE(store.TryAddPrimitive(collision::MakeSphereShape(0.5), shape) == collision::Status::Success);
+    RigidWorld world;
+    REQUIRE(world.TryInitialize(store,
+                                {
+                                    .MaxBodies = CAPACITY,
+                                    .MaxColliders = CAPACITY,
+                                    .MaxPendingCommands = CAPACITY,
+                                    .GravityWorld = {},
+                                    .MaxJoints = CAPACITY,
+                                    .Sleep = { .IsEnabled = true, .DwellSeconds = DEFAULT_TICK_SECONDS },
+                                }) == Status::Success);
+    const BodyColliderDescription collider{ .Shape = shape };
+    BodyHandle dynamic;
+    REQUIRE(world.TryCreateBody({ .Colliders = {&collider, 1} }, dynamic) == Status::Success);
+    gCounters = {};
+    isTrackingAllocations = true;
+    JointHandle joint;
+    const Status created = world.TryEnqueueCreateJoint(
+        {
+            .Description =
+            {
+                .Kind = JointKind::Fixed,
+                .FirstBody = dynamic,
+                .IsSecondWorld = true,
+            },
+        },
+        joint);
+    const StepResult joined = world.Step();
+    const StepResult settled = world.Step();
+    JointState jointState{};
+    JointExportResult jointExport{};
+    const Status exportedJoint = world.TryExportJoints({&jointState, 1}, jointExport);
+    SleepState sleepState{};
+    SleepExportResult sleepExport{};
+    const Status exportedSleep = world.TryExportSleep({&sleepState, 1}, sleepExport);
+    const Status destroyed = world.TryEnqueueDestroyJoint(
+    {
+        .Key =
+        {
+            .TargetTick = world.GetNextTick(),
+        },
+        .Joint = joint,
+    });
+    const StepResult detached = world.Step();
+    isTrackingAllocations = false;
+    CHECK(created == Status::Success);
+    CHECK(joined.Result == Status::Success);
+    CHECK(settled.Result == Status::Success);
+    CHECK(exportedJoint == Status::Success);
+    CHECK(jointExport.IsComplete == true);
+    CHECK(jointState.Joint == joint);
+    CHECK(exportedSleep == Status::Success);
+    CHECK(sleepExport.IsComplete == true);
+    CHECK(sleepState.IsSleeping == true);
+    CHECK(destroyed == Status::Success);
+    CHECK(detached.Result == Status::Success);
+    CHECK(gCounters.Allocations == 0);
+    CHECK(gCounters.Frees == 0);
+}
