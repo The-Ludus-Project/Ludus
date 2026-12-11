@@ -84,22 +84,27 @@ Integral IntegrateFiber(const fiber::ReferenceFiberParameters& parameters, float
     return 0.5 * (parallel * parallel + perpendicular * perpendicular);
 }
 
+struct LongitudinalLobe final
+{
+    float64 ViewRadians;
+    float64 Variance;
+};
+
 // Integrate the azimuth of the spherical longitudinal proposal directly.
 // This avoids the implementation's scaled Bessel approximation.
-[[nodiscard]] float64
-IntegrateLongitudinalProfile(float64 incidentRadians, float64 viewRadians, float64 variance) noexcept
+[[nodiscard]] float64 IntegrateLongitudinalProfile(float64 incidentRadians, const LongitudinalLobe& lobe) noexcept
 {
     constexpr usize QUADRATURE_POINTS = 128;
     constexpr float64 ANGLE_STEP = math::kTau / QUADRATURE_POINTS;
-    const float64 aligned = math::Cos(incidentRadians) * math::Abs(math::Cos(viewRadians));
-    const float64 opposite = -math::Sin(incidentRadians) * math::Sin(viewRadians);
+    const float64 aligned = math::Cos(incidentRadians) * math::Abs(math::Cos(lobe.ViewRadians));
+    const float64 opposite = -math::Sin(incidentRadians) * math::Sin(lobe.ViewRadians);
     float64 sum = 0;
     for (usize i = 0; i < QUADRATURE_POINTS; ++i)
     {
         const float64 angle = (float64(i) + 0.5) * ANGLE_STEP;
-        sum += math::Exp((aligned * math::Cos(angle) + opposite - 1) / variance);
+        sum += math::Exp((aligned * math::Cos(angle) + opposite - 1) / lobe.Variance);
     }
-    return sum / (QUADRATURE_POINTS * variance * (1 - math::Exp(-2 / variance)));
+    return sum / (QUADRATURE_POINTS * lobe.Variance * (1 - math::Exp(-2 / lobe.Variance)));
 }
 
 struct AngularProfile final
@@ -229,8 +234,11 @@ TEST_CASE("Reference fiber resolves the three directional lobes", "[renderer][re
             const float64 center = std::remainder(CAMERA_AZIMUTH - 2 * std::asin(float64(OFFSET)) +
                                                       float64(order) * (math::kPi + 2 * refracted),
                                                   math::kTau);
-            const float64 shifted = theta + TILT_SCALE[order] * float64(TILT_RADIANS);
-            const float64 variance = VARIANCE_SCALE[order] * float64(STANDARD_VARIANCE);
+            const LongitudinalLobe lobe
+            {
+                .ViewRadians = theta + TILT_SCALE[order] * float64(TILT_RADIANS),
+                .Variance = VARIANCE_SCALE[order] * float64(STANDARD_VARIANCE),
+            };
             StaticArray<float32, SHAPE_SAMPLES> longitudinal;
             StaticArray<float64, SHAPE_SAMPLES> scalarLongitudinal;
             StaticArray<float32, SHAPE_SAMPLES> azimuthal;
@@ -239,7 +247,7 @@ TEST_CASE("Reference fiber resolves the three directional lobes", "[renderer][re
                 const float64 incident = FIRST_ELEVATION + float64(i) * ELEVATION_STEP;
                 const float32 incidentSine = static_cast<float32>(math::Sin(incident));
                 const float64 phi = center - math::kPi + (float64(i) + 0.5) * AZIMUTH_STEP;
-                scalarLongitudinal[i] = IntegrateLongitudinalProfile(incident, shifted, variance);
+                scalarLongitudinal[i] = IntegrateLongitudinalProfile(incident, lobe);
                 longitudinal[i] = fiber::EvaluateReferenceFiber(parameters,
                                                                 OFFSET,
                                                                 viewTangent,
@@ -270,7 +278,7 @@ TEST_CASE("Reference fiber resolves the three directional lobes", "[renderer][re
             CHECK(math::Abs(shape.WidthRadians - expected.WidthRadians) <= 2 * ELEVATION_STEP);
             CHECK(math::Abs(azimuthShape.PeakRadians - center) <= AZIMUTH_STEP);
             CHECK(math::Abs(azimuthShape.WidthRadians - azimuthWidth) <= 2 * AZIMUTH_STEP);
-            const float64 expectedPeak = IntegrateLongitudinalProfile(expected.PeakRadians, shifted, variance);
+            const float64 expectedPeak = IntegrateLongitudinalProfile(expected.PeakRadians, lobe);
             for (usize i = 0; i < SHAPE_SAMPLES; ++i)
             {
                 CHECK(math::Abs(float64(longitudinal[i]) / scale - scalarLongitudinal[i]) <=
