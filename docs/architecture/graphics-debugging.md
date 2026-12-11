@@ -625,11 +625,28 @@ depth transfer. On Linux, the replay helper checks the same bound pipeline
 objects against the cooked IDs recorded by the fixture. Keep the captures and
 record the debugger and OS versions with the observed labels.
 
-| Backend and viewer | Pipeline-name qualification |
-| --- | --- |
-| Metal and Xcode | On 2026-12-11, all eight fixture captures passed on Apple M5 with macOS 26.6 (25G72). Default and ZPrepass trace data contains `DeferredOpaqueGBufferFragment` and `DeferredLighting`. ZPrepass also contains `DeferredDepthCopyFragment`. Inspection of the bound pipeline states in Xcode 27.2 (27B52) is pending. |
-| Linux Vulkan and RenderDoc | Pending replay with a capture from a package that carries program IDs. |
-| Windows and PIX | Pending a Windows GPU capture. |
+On 2026-12-11, all eight fixture captures passed on an Apple M5 with macOS 26.6
+(25G72), using implementation revision `36eaad947`. Xcode 27.2 (27B52) replayed
+both opaque captures on the same adapter. Selecting the binding event in the
+GPU Debug Navigator displayed the matching object under **Render Pipeline State**.
+Event numbers are local to the named capture. Xcode appends an instance suffix
+to the program name in the viewer.
+
+| Capture | Event | Bound manifest program |
+| --- | --- | --- |
+| Default | 2777 | `DeferredOpaqueGBufferFragment` |
+| Default | 2848 | `DeferredLighting` |
+| ZPrepass | 9 | `Depth` |
+| ZPrepass | 2848 | `DeferredDepthCopyFragment` |
+| ZPrepass | 2864 | `DeferredOpaqueGBufferFragment` |
+| ZPrepass | 2935 | `DeferredLighting` |
+
+The same fixture also passed with Metal capture disabled. Linux Vulkan
+[headless RenderDoc replay and the disabled-extension control](https://github.com/The-Ludus-Project/Ludus/issues/3178)
+need access to a physical Linux adapter. Windows PIX inspection is pending in
+the [physical D3D12 qualification](https://github.com/The-Ludus-Project/Ludus/issues/1273).
+The [browser graphics debugging qualification](https://github.com/The-Ludus-Project/Ludus/issues/2194)
+covers WebGPU viewer inspection.
 
 #### G3 measured headless replay evidence
 
