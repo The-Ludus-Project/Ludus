@@ -11,12 +11,16 @@
 // Usage:
 //   project_brdf_capture --lights <mask> <output.lurgcap>
 //       Render with the cooked lights whose table indices are set in the decimal bit mask switched on.
+//   project_brdf_capture --radiance <export resource index> <output.lurgcap>
+//       Replay the saved Lambertian World with its cooked environment and no analytic lights. The fixture driver
+//       resolves the named export through the matching cooked resource-name sidecar before launching the app.
 //   project_brdf_capture --check-materials
 //       Report, without rendering, whether the cooked scene carries the project material and the built-in control.
 //       A missing project material prints the repair and returns a distinct exit code.
 #include "renderer_composite.h"
 
 #include <ludus/content/content.h>
+#include <ludus/content/render_graph_format/capture.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
@@ -37,6 +41,7 @@
 #include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/graphics/rhi/measurement.h>
 #include <ludus/runtime/resources/scene.h>
 
 #include <cstring>
@@ -59,6 +64,13 @@ constexpr int EXIT_OK = 0;
 constexpr int EXIT_FAILURE_CODE = 1;
 constexpr int EXIT_MISSING_DEPENDENCY = 4;
 constexpr int EXIT_MISSING_PROJECT_MATERIAL = 5;
+
+enum class CaptureContent : uint8
+{
+    ProjectBrdf,
+    Anisotropy,
+    AnalyticRadiance,
+};
 /// The project material the World binds; its provider is tests/scenes/materials/oren-nayar-provider.luscene.json.
 constexpr std::string_view PROJECT_MATERIAL_NAME = "project/oren-nayar";
 /// Longest wait for preparing or completing the capture, in nanoseconds.
@@ -102,7 +114,7 @@ bool ReadLocalFile(std::string_view name, usize capacity, ludus::content::Bytes&
     return true;
 }
 
-bool LoadCookedScene(resources::SceneDefinition& outScene)
+bool LoadCookedScene(resources::SceneDefinition& outScene, ludus::content::Digest* outIdentityOrNull = nullptr)
 {
     ludus::content::Bytes bytes;
     if (ReadLocalFile("scene.luscn", MAX_SCENE_BYTES, bytes) == false)
@@ -114,6 +126,10 @@ bool LoadCookedScene(resources::SceneDefinition& outScene)
     {
         LUDUS_LOG_ERROR(LOG_PROJECT_BRDF, "Could not decode the cooked scene.luscn; export the World again.");
         return false;
+    }
+    if (outIdentityOrNull != nullptr)
+    {
+        *outIdentityOrNull = ludus::content::Hash(data);
     }
     return true;
 }
@@ -326,27 +342,29 @@ bool BuildSceneBinding(const resources::SceneDefinition& scene, uint32 lightMask
     return true;
 }
 
-/// Parse a decimal light mask with at most MAX_LIGHT_MASK_BITS bits. Failure preserves outMask.
-bool TryParseLightMask(std::string_view text, uint32& outMask) noexcept
+/// Parse the decimal light mask or export resource index. Failure preserves the output.
+bool TryParseSelection(std::string_view text, uint32& outSelection) noexcept
 {
     if (text.empty() == true)
     {
         return false;
     }
-    uint32 mask = 0;
+    constexpr uint32 MAX_SELECTION = (1U << MAX_LIGHT_MASK_BITS) - 1;
+    uint32 selection = 0;
     for (const char digit : text)
     {
         if (digit < '0' || digit > '9')
         {
             return false;
         }
-        mask = mask * DECIMAL_BASE + static_cast<uint32>(digit - '0');
-        if (mask >= (1U << MAX_LIGHT_MASK_BITS))
+        const uint32 value = static_cast<uint32>(digit - '0');
+        if (selection > (MAX_SELECTION - value) / DECIMAL_BASE)
         {
             return false;
         }
+        selection = selection * DECIMAL_BASE + value;
     }
-    outMask = mask;
+    outSelection = selection;
     return true;
 }
 
@@ -440,28 +458,30 @@ void ServiceWhile(renderer::RenderGraphCapture& inoutCapture, renderer::RenderGr
     }
 }
 
-int Render(uint32 lightMask,
+int Render(uint32 selection,
            std::string_view output,
            rhi::DeviceHandle device,
            rhi::SurfaceHandle surface,
-           bool shouldCaptureAnisotropy)
+           CaptureContent content)
 {
     resources::SceneDefinition scene;
     renderer::ViewDescription view;
-    if (LoadCookedScene(scene) == false || LoadView(view) == false)
+    ludus::content::Digest sceneIdentity;
+    if (LoadCookedScene(scene, content == CaptureContent::AnalyticRadiance ? &sceneIdentity : nullptr) == false ||
+        LoadView(view) == false)
     {
         return EXIT_MISSING_DEPENDENCY;
     }
     usize project = 0;
     usize control = 0;
-    if (shouldCaptureAnisotropy == true)
+    if (content == CaptureContent::Anisotropy)
     {
         if (CountAnisotropicObjects(scene, project, control) == false)
         {
             return EXIT_MISSING_PROJECT_MATERIAL;
         }
     }
-    else
+    else if (content == CaptureContent::ProjectBrdf)
     {
         CountBoards(scene, project, control);
         if (project == 0)
@@ -484,18 +504,37 @@ int Render(uint32 lightMask,
     const renderer::RenderGraphPlan plan = package.GetPlan();
     const renderer::RenderGraphPrograms programs = package.GetPrograms(ludus::shaders::renderer_composite::Vertex(),
                                                                        ludus::shaders::renderer_composite::Fragment());
-    // Capture the first exported colour, as the Editor's World graph capture does.
     renderer::RenderGraphCaptureSettings settings;
     settings.TargetSamples = CAPTURE_SAMPLES;
-    for (uint32 resource = 0; resource < plan.Resources.GetSize(); ++resource)
+    if (content == CaptureContent::AnalyticRadiance)
     {
-        if (plan.Resources[resource].IsExported == 1 && plan.Resources[resource].Kind == graph_format::Aspect::Color)
+        if (selection >= plan.Resources.GetSize() || plan.Resources[selection].IsExported != 1 ||
+            plan.Resources[selection].Kind != graph_format::Aspect::Color || scene.Lights.IsEmpty() == false)
         {
-            settings.Output = resource;
-            break;
+            LUDUS_LOG_ERROR(LOG_PROJECT_BRDF,
+                            "Stage the saved World without analytic lights and select its named colour export.");
+            return EXIT_MISSING_DEPENDENCY;
+        }
+        settings.Output = selection;
+        const ludus::content::Digest digest = ludus::content::Hash(packageData);
+        static_assert(sizeof(digest.Data) == graph_format::CAPTURE_IDENTITY_BYTES);
+        std::memcpy(settings.PackageIdentity.GetData(), digest.Data, sizeof(digest.Data));
+        std::memcpy(settings.SceneIdentity.GetData(), sceneIdentity.Data, sizeof(sceneIdentity.Data));
+    }
+    else
+    {
+        for (uint32 resource = 0; resource < plan.Resources.GetSize(); ++resource)
+        {
+            if (plan.Resources[resource].IsExported == 1 &&
+                plan.Resources[resource].Kind == graph_format::Aspect::Color)
+            {
+                settings.Output = resource;
+                break;
+            }
         }
     }
     SceneBinding binding;
+    const uint32 lightMask = content == CaptureContent::AnalyticRadiance ? 0 : selection;
     if (BuildSceneBinding(scene, lightMask, binding) == false)
     {
         LUDUS_LOG_ERROR(LOG_PROJECT_BRDF, "Out of memory building the scene binding");
@@ -568,7 +607,9 @@ int Render(uint32 lightMask,
     LUDUS_LOG_INFO(LOG_PROJECT_BRDF,
                    "Rendered '{}' on {} object(s) and the comparison materials on {} through compute_ray_tracing "
                    "at {}x{}, {} samples, {} of {} lights; SDK {} ({}, {})",
-                   shouldCaptureAnisotropy == true ? std::string_view{"Anisotropic metal"} : PROJECT_MATERIAL_NAME,
+                   content == CaptureContent::AnalyticRadiance ? std::string_view{"Lambertian environment control"}
+                   : content == CaptureContent::Anisotropy     ? std::string_view{"Anisotropic metal"}
+                                                               : PROJECT_MATERIAL_NAME,
                    project,
                    control,
                    CAPTURE_WIDTH,
@@ -582,7 +623,7 @@ int Render(uint32 lightMask,
     return EXIT_OK;
 }
 
-int RunWithDevice(uint32 lightMask, std::string_view output, bool shouldCaptureAnisotropy)
+int RunWithDevice(uint32 selection, std::string_view output, CaptureContent content)
 {
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
@@ -606,7 +647,31 @@ int RunWithDevice(uint32 lightMask, std::string_view output, bool shouldCaptureA
         rhi::Shutdown();
         return EXIT_MISSING_DEPENDENCY;
     }
-    const int result = Render(lightMask, output, device, surface, shouldCaptureAnisotropy);
+    int result = EXIT_OK;
+    if (content == CaptureContent::AnalyticRadiance)
+    {
+        rhi::DeviceInfo information;
+        rhi::MeasurementAdapter measurement;
+        if (rhi::GetDeviceInfo(device, information) != rhi::DeviceStatus::Ready ||
+            information.Startup.SelectedBackend != rhi::Backend::Vulkan ||
+            rhi::GetMeasurementAdapter(device, measurement) != Status::Ready)
+        {
+            LUDUS_LOG_ERROR(LOG_PROJECT_BRDF, "Run this fixture with the admitted Vulkan adapter.");
+            result = EXIT_FAILURE_CODE;
+        }
+        else
+        {
+            LUDUS_LOG_INFO(LOG_PROJECT_BRDF,
+                           "SDK Vulkan adapter '{}' driver version {} inline ray queries {}",
+                           information.Adapter.Name.GetData(),
+                           measurement.DriverVersion,
+                           information.Enabled.RayQueries);
+        }
+    }
+    if (result == EXIT_OK)
+    {
+        result = Render(selection, output, device, surface, content);
+    }
     static_cast<void>(rhi::DestroyDevice(device));
     rhi::Shutdown();
     return result;
@@ -623,13 +688,22 @@ int main(int argc, char** argv)
     {
         return CheckAnisotropy();
     }
-    uint32 lightMask = 0;
-    if (argc == 4 && TryParseLightMask(argv[2], lightMask) == true)
+    constexpr int CAPTURE_ARGUMENT_COUNT = 4;
+    uint32 selection = 0;
+    if (argc == CAPTURE_ARGUMENT_COUNT && TryParseSelection(argv[2], selection) == true)
     {
         const std::string_view command = argv[1];
-        if (command == "--lights" || command == "--anisotropy-lights")
+        if (command == "--lights")
         {
-            return RunWithDevice(lightMask, argv[3], command == "--anisotropy-lights");
+            return RunWithDevice(selection, argv[3], CaptureContent::ProjectBrdf);
+        }
+        if (command == "--anisotropy-lights")
+        {
+            return RunWithDevice(selection, argv[3], CaptureContent::Anisotropy);
+        }
+        if (command == "--radiance")
+        {
+            return RunWithDevice(selection, argv[3], CaptureContent::AnalyticRadiance);
         }
     }
     LUDUS_LOG_ERROR(LOG_PROJECT_BRDF,

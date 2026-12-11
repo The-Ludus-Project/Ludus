@@ -983,6 +983,51 @@ Editor's World graph capture does. A cooked scene without the project
 material makes `--check-materials` exit with code 5 and say how to assign and
 export it again.
 
+## Verify a saved World's linear radiance export on Vulkan
+
+The Linux saved World baseline also runs the analytic radiance fixture in
+`tests/sdk_consumer/analytic_radiance`. The Editor saves and reopens a World
+with one Lambertian patch, a fixed camera, and a constant RGB environment.
+The dark and double-radiance variants change only the environment scale. For
+each variant the Editor exports the cooked World and camera. The relocated
+SDK app replays that export from its package.
+
+Both hosts select `ComputeBvh/output` from the same cooked compute ray-tracing
+package. The LURGCAP files hold the float32 accumulation before tone mapping.
+The paired Editor CPU oracle and GPU compute reference save scene-linear
+LUHDR01 files with the same fixed seed, depth of one, and 128 samples per
+pixel. Compute BVH uses Vulkan compute storage for traversal and does not
+require inline ray queries. The logs report the selected adapter, driver and
+inline-query capability, and identify adapters missing compute storage.
+
+Interior pixels of the patch should average `reflectance × environment`
+per channel, since the integral of the cosine over the incident hemisphere
+cancels the Lambertian factor of 1/π. The comparison uses 192 interior
+pixels per capture and a per-channel tolerance of six standard errors for
+uniform-sphere sampling plus `1e-5` linear radiance. Unobstructed background
+pixels should see the environment directly within `1e-5`. The double
+variant puts the expected red channel above one, exercising HDR
+preservation. Increasing the base expectation's red channel by 25% must
+fail the same comparison.
+
+Build and install the consumer in
+`tests/sdk_consumer/project_brdf_world` against a relocated Vulkan SDK with
+`-DLUDUS_PROJECT_BRDF_GRAPH_CONFIGURATION=ComputeBvh`. Run the driver from
+the engine checkout.
+
+```bash
+out/host-tools/venv/bin/python tests/sdk_consumer/analytic_radiance/verify.py \
+    --editor out/build/linux-clang-development/apps/editor/ludus_editor_tests \
+    --package /path/to/staged-consumer \
+    --driver /path/to/vulkan-icd.json \
+    --evidence out/analytic-radiance
+```
+
+Use a fresh evidence directory for each run. The `analytic-radiance-vulkan`
+CI artifact includes the raw captures, World and graph identities, adapter
+logs and per-channel comparison results. An llvmpipe run is software Vulkan
+evidence for this fixture.
+
 ## Recovery and failure modes
 
 - Unresolved lock + no override → build stops with an actionable message (install
