@@ -193,7 +193,9 @@ struct CameraDirectorTrace final
 /// When the selected rig enables collision, the blended pose is constrained by TrySolveCameraCollision with the
 /// blended pivot as the boom anchor, and the constrained pose is what is published, captured by an interrupted
 /// blend and used as the last safe eye. A collision cut increments the revision with
-/// CameraCutReason::CollisionCorrection; every other cut re-primes the collision history.
+/// CameraCutReason::CollisionCorrection; every other cut re-primes the collision history. The selected rig's
+/// optional eye region applies from the first blend update, using the previous stable eye even when the
+/// outgoing rig had collision disabled. Translation effects that leave this region are suppressed.
 ///
 /// Updates are transactional: a failure publishes nothing and keeps requests pending, and the next accepted
 /// update cuts with CameraCutReason::Recovery. The trace exposes the stable base and the final presentation sample.
@@ -262,8 +264,8 @@ public:
     /// @param traceOrNull Optional checkpoint, replaced only on Success.
     /// @return InvalidInput (malformed input, invalid targets, or a collision rig without a positive viewport
     /// aspect), NoSelection, MissingTarget (the selected rig's binding is absent), OutOfRange, QueryUnavailable
-    /// (a collision rig without queries, or a failed query) or NoValidPose (collision found no safe eye). Every
-    /// failure preserves outputs, requests and history.
+    /// (a collision rig without queries, or a failed query) or NoValidPose (no candidate or held eye passes
+    /// collision and region validation). Every failure preserves outputs, requests and history.
     /// @note An outgoing endpoint whose target is lost freezes at its last sample instead of failing.
     [[nodiscard]] CameraStatus TryUpdate(const CameraFrameInput& input,
                                          CameraSample& outSample,
