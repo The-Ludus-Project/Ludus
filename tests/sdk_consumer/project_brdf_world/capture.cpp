@@ -690,9 +690,8 @@ int RunWithDevice(uint32 selection, std::string_view output, CaptureContent cont
     rhi::Shutdown();
     return result;
 }
-} // namespace
 
-int main(int argc, char** argv)
+int RunCaptureCommand(int argc, char** argv)
 {
     if (argc == 2 && std::string_view(argv[1]) == "--check-materials")
     {
@@ -724,4 +723,16 @@ int main(int argc, char** argv)
                     "Usage: project_brdf_capture --lights|--anisotropy-lights <decimal mask> <output.lurgcap> "
                     "| --check-materials | --check-anisotropy");
     return EXIT_FAILURE_CODE;
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    logging::LogConfig configuration;
+    configuration.EnableFile = false;
+    configuration.EnableDebugger = false;
+    static_cast<void>(logging::LogSystem::Initialize(configuration));
+    const int result = RunCaptureCommand(argc, argv);
+    static_cast<void>(logging::LogSystem::Shutdown());
+    return result;
 }
