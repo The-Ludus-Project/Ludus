@@ -1,0 +1,13 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "reservoir.luslh"
+#include "pairwise_distribution.luslh"
+#include "pairwise_weights.luslh"
+
+SurfaceHit GetPairwiseReceiver(in SceneContext scene, in Reservoir source)
+{
+    SurfaceHit receiver = GetSurfaceHit(scene, source.ReceiverTriangleIndex, source.ReceiverBarycentric);
+    receiver.IncomingRay.DirectionWorld = -source.ViewDirectionWorld;
+    return receiver;
+}

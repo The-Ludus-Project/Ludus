@@ -1,0 +1,13 @@
+#include "graph_schemas.luslh"
+
+RasterVarying TransformGeometry(in RendererStatic value)
+{
+    RasterVarying result = 0;
+    float32x4 positionMesh = float32x4(value.PositionMesh, 1.0);
+    result.PositionClip = float32x4(dot(value.MeshToClipRow0, positionMesh),
+                                    dot(value.MeshToClipRow1, positionMesh),
+                                    dot(value.MeshToClipRow2, positionMesh),
+                                    dot(value.MeshToClipRow3, positionMesh));
+    result.Color = value.Color;
+    return result;
+}

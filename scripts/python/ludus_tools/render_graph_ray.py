@@ -913,7 +913,8 @@ def scene_wrapper(selected, interface, snapshot, build, recipe, storage_source='
     payload = interface.get('payload', DEFAULT_PAYLOAD)
     if 'payload' in interface:
         snapshot.shader_closure(payload)
-    validate_payload(snapshot.files[payload], interface.get('local_payload_bytes'), build)
+    validate_payload(snapshot.files[payload], interface.get('local_payload_bytes'), build,
+                     is_generated=payload in snapshot.generated)
     wrapper = '''float3 EvaluateGraphRay(uint pixel);
 #define LUDUS_RENDER_GRAPH_RAY_PIPELINE 1
 #define LUDUS_SCENE_RAY_INTERFACE 1
@@ -942,8 +943,20 @@ def scene_wrapper(selected, interface, snapshot, build, recipe, storage_source='
         # Declared before the split point so persistent wrappers keep it ahead of namespaced sources.
         wrapper += VISIBILITY_SHADE_DECLARATION
     wrapper += 'SceneQuery TraceAndShade(SceneContext scene, inout RayQueryContext queries, Ray ray, inout ScenePayload payload);\n'
-    for source in sorted({program['source'] for program in selected.values()} | set(compatibility['callbacks'])):
-        wrapper += '#include "' + source + '"\n'
+    callback_sources = sorted({program['source'] for program in selected.values()} | set(compatibility['callbacks']))
+    generated_sources = [source for source in callback_sources if source in snapshot.generated]
+    # Separate lowered LUSL modules each emit top-level constants from SDK headers; namespace them
+    # when scene_wrapper links them directly (persistent_wrapper already qualifies functions).
+    namespace_generated = len(generated_sources) > 1 and all('::' not in p['function'] for p in selected.values())
+    if namespace_generated:
+        selected = {stage: (dict(program, function=f'GraphSource{callback_sources.index(program["source"])}::' +
+                                 program['function']) if program['source'] in snapshot.generated else program)
+                    for stage, program in selected.items()}
+    for index, source in enumerate(callback_sources):
+        if namespace_generated and source in snapshot.generated:
+            wrapper += f'namespace GraphSource{index}\n{{\n#include "{source}"\n}}\n'
+        else:
+            wrapper += '#include "' + source + '"\n'
     callbacks, adapters = adapt_legacy_callbacks(selected)
     wrapper += adapters
     wrapper += '''SceneQuery TraceAndShade(SceneContext scene, inout RayQueryContext queries, Ray ray, inout ScenePayload payload)
@@ -1060,14 +1073,17 @@ def adapt_legacy_callbacks(selected, suffix=''):
     return callbacks, adapters
 
 
-def validate_payload(data, budget, build):
+def validate_payload(data, budget, build, *, is_generated=False):
     """Admit a flat plain-value payload with conservative 16-byte field alignment.
 
     These are shader-local values, not a serialized native ray payload. Restricting
     the source grammar prevents resources, pointers, hidden includes and unbounded arrays.
     """
     source = re.sub(r'/\*.*?\*/|//[^\n]*', '', data.decode('utf-8'), flags=re.S)
-    source = re.sub(r'^\s*#\s*pragma\s+once\s*$', '', source, flags=re.M).strip()
+    source = re.sub(r'^\s*#\s*pragma\s+once\s*$', '', source, flags=re.M)
+    if is_generated:
+        source = re.sub(r'^\s*#\s*line\b[^\n]*$', '', source, flags=re.M)
+    source = source.strip()
     match = re.fullmatch(r'struct\s+ScenePayload\s*\{([^{}]*)\}\s*;', source, re.S)
     build.require(match is not None, 'ShaderInterface', 'ScenePayload',
                   'payload source must define only one flat struct ScenePayload with plain fields')

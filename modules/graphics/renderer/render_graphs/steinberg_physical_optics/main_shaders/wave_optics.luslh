@@ -1,0 +1,767 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+// The spectral camera (spectral_sensor.slang) and the polarization helpers (wave_polarization.slang) arrive with the
+// renderer's scene interface.
+// Physical-optics scattering of partially coherent, polarized light, following Shlomi Steinberg, Pradeep Sen and
+// Ling-Qi Yan, "Towards Practical Physical-Optics Rendering", ACM Transactions on Graphics 41(4), article 132,
+// SIGGRAPH 2022, https://doi.org/10.1145/3528223.3530119 , and its supplemental derivations. Scene-free: shade.slang
+// supplies surfaces and lights, and the parity kernel (tests/steinberg_physical_optics_parity.slang) runs these
+// functions against the CPU oracle.
+//
+// A beam (wave packet, section 3.2) carries the generalized radiance of Definition 3.1 at xi = 0: a classical
+// radiance-carrying Stokes vector in its local frame [mu] = (x, y, propagation), plus the anisotropic Gaussian
+// spatial coherence of each transverse component, the shape matrices Theta_{x,y} of Eq. (12). Theta's transverse
+// block is (r / k)^2 theta_{x,y}: theta stays constant on propagation (Property 3.1) and only the mean propagation
+// distance r grows. Its longitudinal variance is sigma_zz^2 (section 4: 1 mm). Theta_1/2 uses (theta_x + theta_y) / 2.
+//
+// Emission (section 4, Eq. (25)): a small radiator of area A emitting into a solid angle Omega has
+// theta = 2 pi Omega / A, isotropic and unpolarized (L_x = L_y). The paper's defaults are A = 1 mm^2 and
+// Omega = 1e-6 sr. For sunlight it sets Omega / A so that the characteristic coherence length on earth is about
+// sigma_sun = 50 um; we fix that length at OPTICS_REFERENCE_WAVELENGTH_NANOMETERS and keep Eq. (25)'s 1 / k^2.
+//
+// Scattering (section 3.5): the wave BSDF of Eq. (22) partitions a surface's response into a direct (specular)
+// part, weighted by alpha_direct = exp(-(k cos theta_i q)^2) with q_rel = q (section 4.1.1), and the scattering wBSDF
+// of Eq. (16). Eq. (16) applies the diffraction operator D (Eq. (15)) to each transverse component with that
+// component's shape matrix, rotated to the matter's frame and restricted to the surface plane (section 4.1.1), and
+// then the polarimetric BSDF: the Fresnel Mueller matrix of Eq. (29) in the s/p frame, after the Mueller rotation
+// of Eq. (59). For a Gaussian surface D is Eq. (28); for a sinusoidal grating it is Eq. (34) convolved with the
+// coherence Gaussian (section 4.1.3); for a perfectly diffuse surface D = 1 (Eq. (32)). The scattered beam's
+// shape matrices follow Eq. (20): mixed and rotated into the outgoing frame, then deformed by U (Eqs. (18) and
+// (30)), whose Hessians we take by finite differences with five extra Fresnel evaluations, as the paper does.
+// Importance sampling uses the maximally incoherent envelope of Eqs. (23), (24) and (31): D with Theta = sigma_min I,
+// two independent Gaussians in the half-vector analogue h, drawn through the inverse normal distribution (the paper
+// cites Winitzki's inverse error function; FoundationMath's ComputeStandardNormalQuantile is used instead).
+//
+// Units and conventions, and where they depart from the printed equations:
+// - Dimensionless frequencies: h~ = h / k = (r^ + s^), with s^ pointing towards the light (section 4.1.3's DC lobe
+//   scatters at theta_o = theta_i, so h vanishes at the mirror direction) and the coherence variance k^2 Theta.
+//   Its transverse block, r^2 theta, does not depend on the wavelength. D then needs no 1 / k^2 rescaling.
+// - Scale of D: Eq. (28)'s prefactor q^2 and Eq. (29)'s 1 / lambda^2 do not combine into a dimensionless BRDF. We
+//   normalize D to the unit-integral Gaussian N(h~; Sigma~^-1 + (k sigma_s)^-2 I) in h~, so that the scattered lobe
+//   carries the fraction 1 - alpha_direct of Eq. (22) over the propagating half vectors (d^2 h~ = cos theta_o
+//   d omega_o). The convolution of Eq. (15) preserves that integral, so coherence redistributes energy without
+//   creating it, as Fig. 5's caption requires. The same normalization makes Eq. (32)'s D = 1 the Lambertian BRDF
+//   m00 / pi.
+// - Radiance: the paper's W carries cos theta_o (Fig. 5 plots it against (1 / pi) cos theta_o); the radiance
+//   that enters Eq. (26) is W / cos theta_o, the BRDF. EvaluateScatteredRadiance returns that radiance.
+// - s/p frame: Eqs. (29), (30) and (57) give the x component |f_pp|^2, so the frame's x axis lies in the plane of
+//   scattering (p) and y is perpendicular to it (s). Section 4.1.1's text names the axes the other way round.
+// - Eq. (18) states that U has unit determinant; the printed formula divides by |U~^-1| and not its square root. We
+//   normalize to unit determinant. Binary32 cannot resolve the curvature of a nearly flat Fresnel intensity: U~'s
+//   eigenvalues below OPTICS_HESSIAN_RESOLUTION of the intensity per squared step are raised to that bound (U is the
+//   identity when both are below it), and their ratio is capped at OPTICS_MAXIMUM_DEFORMATION_ANISOTROPY; a clearly
+//   indefinite U~ also gives the identity. The paper does not discuss these cases.
+// - Eq. (59) rotates the Stokes vector by 2 phi; the sign here is the frame rotation that carries the incident x
+//   axis onto the p axis, so that linearly polarized light keeps its orientation in space.
+// - Eq. (33)'s grating phase amplitude k b / (2 cos theta_i cos theta_o) is used as printed; its cosines are
+//   clamped at OPTICS_MINIMUM_COSINE.
+
+/// Wavelength at which the sunlight coherence length is given and the surface correlation length is fitted.
+static const float32 OPTICS_REFERENCE_WAVELENGTH_NANOMETERS = 550;
+/// World positions are in metres.
+static const float32 NANOMETERS_PER_WORLD_UNIT = 1e9;
+static const float32 MICROMETERS_PER_WORLD_UNIT = 1e6;
+static const float32 WORLD_UNITS_PER_MILLIMETER = 1e-3;
+static const float32 WORLD_UNITS_PER_CENTIMETER = 1e-2;
+static const float32 WORLD_UNITS_PER_MICROMETER = 1e-6;
+static const float32 SQUARE_WORLD_UNITS_PER_SQUARE_MILLIMETER = 1e-6;
+static const float32 STERADIANS_PER_MICROSTERADIAN = 1e-6;
+/// Mean distance from the earth to the sun, in metres: the propagation distance of directional light.
+static const float32 OPTICS_SUN_DISTANCE_WORLD = 1.496e11;
+/// Smallest cosine used by the grating phase amplitude and by frame constructions.
+static const float32 OPTICS_MINIMUM_COSINE = 1e-3;
+/// Below this squared length a projected axis cannot define a frame and the next fallback is used.
+static const float32 OPTICS_MINIMUM_AXIS_LENGTH_SQUARED = 1e-6;
+/// Finite-difference step of the Hessians in Eq. (19), in radians of the outgoing direction.
+static const float32 OPTICS_HESSIAN_STEP = 0.05;
+/// Smallest second difference, relative to the intensity at the centre, that binary32 resolves.
+static const float32 OPTICS_HESSIAN_RESOLUTION = 1e-4;
+/// Largest ratio of U~'s eigenvalues; U's axes then differ by at most its square root.
+static const float32 OPTICS_MAXIMUM_DEFORMATION_ANISOTROPY = 100;
+/// Smallest probability passed to the inverse normal distribution, which needs the open interval (0, 1).
+static const float32 OPTICS_MINIMUM_NORMAL_PROBABILITY = 1e-7;
+/// Bessel arguments below this use the series' leading terms.
+static const float32 BESSEL_SMALL_ARGUMENT = 1e-4;
+/// Above this argument J_n(x) uses its leading asymptotic term (Abramowitz and Stegun 9.2.1); it is accurate to
+/// about 1e-3 there for the orders a grating renders.
+static const float32 BESSEL_ASYMPTOTIC_ARGUMENT = 64;
+/// Accuracy constant of Miller's starting order, n + sqrt(BESSEL_MILLER_ACCURACY n) (Numerical Recipes' IACC).
+static const float32 BESSEL_MILLER_ACCURACY = 40;
+/// Backward recurrence rescaling, which keeps unnormalized values within binary32 range.
+static const float32 BESSEL_RESCALE_THRESHOLD = 1e10;
+static const float32 BESSEL_RESCALE_FACTOR = 1e-10;
+/// Largest grating order the template renders; the Graph setting is clamped to it.
+static const uint32 OPTICS_GRATING_MAXIMUM_ORDER = 8;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Complex numbers for the Fresnel coefficients.
+
+struct Complex
+{
+    float32 Real;
+    float32 Imaginary;
+};
+
+Complex MakeComplex(in float32 real, in float32 imaginary)
+{
+    Complex result = 0;
+    result.Real = real;
+    result.Imaginary = imaginary;
+    return result;
+}
+
+Complex AddComplex(in Complex first, in Complex second)
+{
+    return MakeComplex(first.Real + second.Real, first.Imaginary + second.Imaginary);
+}
+
+Complex SubtractComplex(in Complex first, in Complex second)
+{
+    return MakeComplex(first.Real - second.Real, first.Imaginary - second.Imaginary);
+}
+
+Complex MultiplyComplex(in Complex first, in Complex second)
+{
+    return MakeComplex(first.Real * second.Real - first.Imaginary * second.Imaginary,
+                       first.Real * second.Imaginary + first.Imaginary * second.Real);
+}
+
+Complex ConjugateComplex(in Complex value)
+{
+    return MakeComplex(value.Real, -value.Imaginary);
+}
+
+float32 ComputeSquaredMagnitude(in Complex value)
+{
+    return value.Real * value.Real + value.Imaginary * value.Imaginary;
+}
+
+/// numerator / denominator; zero for a zero denominator.
+Complex DivideComplex(in Complex numerator, in Complex denominator)
+{
+    float32 squaredMagnitude = ComputeSquaredMagnitude(denominator);
+    if (squaredMagnitude <= 0)
+        return MakeComplex(0, 0);
+    Complex product = MultiplyComplex(numerator, ConjugateComplex(denominator));
+    return MakeComplex(product.Real / squaredMagnitude, product.Imaginary / squaredMagnitude);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Fresnel coefficients and the polarimetric BSDF (Eq. (29)): the engine's wave_polarization.slang owns the
+// coefficients, the Mueller matrix, frame rotation and the linear polarizer, in the same s/p frame (x = p).
+
+/// Unpolarized reflectance (|f_ss|^2 + |f_pp|^2) / 2, Eq. (29)'s m00 without its 1 / lambda^2.
+float32 ComputeUnpolarizedReflectance(in float32 cosine, in Complex eta)
+{
+    float32x4 fresnel = ComputeWaveFresnelCoefficients(cosine, float32x2(eta.Real, eta.Imaginary));
+    return 0.5 * (dot(fresnel.xy, fresnel.xy) + dot(fresnel.zw, fresnel.zw));
+}
+
+/// Enforce Eq. (9), S0^2 >= S1^2 + S2^2 + S3^2: Eq. (16) scales S2 and S3 by D of the 1/2 component and S0, S1 by
+/// D of the x and y components, so anisotropic coherence can leave a degree of polarization above one. The polarized
+/// part is shortened to S0; a negative S0 becomes zero.
+float32x4 EnforceRealizableStokes(in float32x4 stokes)
+{
+    float32 intensity = max(stokes.x, 0.0);
+    float32 polarized = length(stokes.yzw);
+    if (polarized <= intensity)
+        return float32x4(intensity, stokes.yzw);
+    return float32x4(intensity, stokes.yzw * (intensity / polarized));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Symmetric 2 x 2 matrices, stored as (xx, xy, yy).
+
+float32 ComputeSymmetricDeterminant(in float32x3 matrix)
+{
+    return matrix.x * matrix.z - matrix.y * matrix.y;
+}
+
+/// R m R^T for the coordinate change into axes turned by angle from x towards y; R(phi)^T m R(phi) in Eq. (20).
+float32x3 RotateSymmetric(in float32x3 matrix, in float32 angle)
+{
+    float32 cosine = cos(angle);
+    float32 sine = sin(angle);
+    float32 cosineSquared = cosine * cosine;
+    float32 sineSquared = sine * sine;
+    float32 product = cosine * sine;
+    return float32x3(cosineSquared * matrix.x + 2 * product * matrix.y + sineSquared * matrix.z,
+                     -product * matrix.x + (cosineSquared - sineSquared) * matrix.y + product * matrix.z,
+                     sineSquared * matrix.x - 2 * product * matrix.y + cosineSquared * matrix.z);
+}
+
+/// U m U^T for a general 2 x 2 matrix U given by rows (u00, u01) and (u10, u11).
+float32x3 TransformSymmetric(in float32x3 matrix, in float32x4 transform)
+{
+    float32x2 firstRow =
+        float32x2(transform.x * matrix.x + transform.y * matrix.y, transform.x * matrix.y + transform.y * matrix.z);
+    float32x2 secondRow =
+        float32x2(transform.z * matrix.x + transform.w * matrix.y, transform.z * matrix.y + transform.w * matrix.z);
+    return float32x3(firstRow.x * transform.x + firstRow.y * transform.y,
+                     firstRow.x * transform.z + firstRow.y * transform.w,
+                     secondRow.x * transform.z + secondRow.y * transform.w);
+}
+
+/// Smaller eigenvalue of a symmetric matrix.
+float32 ComputeSmallerEigenvalue(in float32x3 matrix)
+{
+    float32 mean = 0.5 * (matrix.x + matrix.z);
+    float32 halfDifference = 0.5 * (matrix.x - matrix.z);
+    return mean - sqrt(halfDifference * halfDifference + matrix.y * matrix.y);
+}
+
+/// The bivariate normal density N(offset; 0, covariance); zero for a covariance that is not positive definite.
+float32 EvaluateBivariateNormal(in float32x2 offset, in float32x3 covariance)
+{
+    float32 determinant = ComputeSymmetricDeterminant(covariance);
+    if (determinant <= 0 || covariance.x <= 0)
+        return 0;
+    float32x3 inverse = float32x3(covariance.z, -covariance.y, covariance.x) / determinant;
+    float32 exponent =
+        inverse.x * offset.x * offset.x + 2 * inverse.y * offset.x * offset.y + inverse.z * offset.y * offset.y;
+    return exp(-0.5 * exponent) / (2 * PI * sqrt(determinant));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Beams (Definition 3.1) and their emission (Eq. (25)).
+
+/// A wave packet at one wavelength, before or after an interaction.
+struct Beam
+{
+    float32x3 PropagationWorld; ///< Unit mean direction of propagation, the local z axis.
+    float32x3 TransverseXWorld; ///< Unit local x axis; y = cross(PropagationWorld, TransverseXWorld).
+    float32x4 Stokes; ///< Radiance-carrying classical Stokes vector (L0, L1, L2, L3) in the local frame.
+    float32x3 ShapeX; ///< theta_x of Eq. (12) as (xx, xy, yy), in m^-2.
+    float32x3 ShapeY; ///< theta_y.
+    float32 DistanceWorld; ///< Mean propagation distance r.
+};
+
+float32x3 GetTransverseYWorld(in Beam beam)
+{
+    return cross(beam.PropagationWorld, beam.TransverseXWorld);
+}
+
+/// A unit vector perpendicular to directionWorld.
+float32x3 MakePerpendicularWorld(in float32x3 directionWorld)
+{
+    float32x3 helperWorld = abs(directionWorld.x) < 0.9 ? float32x3(1, 0, 0) : float32x3(0, 1, 0);
+    return normalize(cross(helperWorld, directionWorld));
+}
+
+/// theta of a small radiator of area A (square metres) emitting into the solid angle Omega (steradians), Eq. (25).
+float32 ComputeRadiatorShape(in float32 radiatorAreaWorld, in float32 beamSolidAngle)
+{
+    return 2 * PI * beamSolidAngle / radiatorAreaWorld;
+}
+
+/// theta of sunlight whose characteristic coherence length at the reference wavelength is sunCoherenceWorld.
+float32 ComputeSunShape(in float32 sunCoherenceWorld)
+{
+    float32 wavenumber = 2 * PI * NANOMETERS_PER_WORLD_UNIT / OPTICS_REFERENCE_WAVELENGTH_NANOMETERS;
+    float32 ratio = wavenumber * sunCoherenceWorld / OPTICS_SUN_DISTANCE_WORLD;
+    return ratio * ratio;
+}
+
+/// Unpolarized natural light (L_x = L_y, chi = varsigma = 0, section 4) with isotropic coherence shape theta.
+Beam MakeNaturalBeam(in float32x3 propagationWorld, in float32 radiance, in float32 shape, in float32 distanceWorld)
+{
+    Beam result = 0;
+    result.PropagationWorld = propagationWorld;
+    result.TransverseXWorld = MakePerpendicularWorld(propagationWorld);
+    result.Stokes = float32x4(radiance, 0, 0, 0);
+    result.ShapeX = float32x3(shape, 0, shape);
+    result.ShapeY = result.ShapeX;
+    result.DistanceWorld = distanceWorld;
+    return result;
+}
+
+/// Free propagation over distanceWorld: only r grows (Property 3.1).
+Beam PropagateBeam(in Beam beam, in float32 distanceWorld)
+{
+    Beam result = beam;
+    result.DistanceWorld += distanceWorld;
+    return result;
+}
+
+/// Characteristic transverse coherence length, sqrt of Theta's smallest transverse eigenvalue, in world units:
+/// (r / k) sqrt(min eig theta) over both components.
+float32 ComputeCoherenceLengthWorld(in Beam beam, in float32 wavelengthNanometers)
+{
+    float32 wavenumber = 2 * PI * NANOMETERS_PER_WORLD_UNIT / wavelengthNanometers;
+    float32 smallest = min(ComputeSmallerEigenvalue(beam.ShapeX), ComputeSmallerEigenvalue(beam.ShapeY));
+    return beam.DistanceWorld * sqrt(max(smallest, 0.0)) / wavenumber;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Surfaces and the diffraction operator.
+
+/// Orthonormal frame of a scattering surface.
+struct SurfaceFrame
+{
+    float32x3 NormalWorld;
+    float32x3 TangentWorld;
+    float32x3 BitangentWorld;
+};
+
+SurfaceFrame MakeSurfaceFrame(in float32x3 normalWorld, in float32x3 tangentHintWorld)
+{
+    SurfaceFrame result = 0;
+    result.NormalWorld = normalWorld;
+    float32x3 tangentWorld = tangentHintWorld - normalWorld * dot(tangentHintWorld, normalWorld);
+    if (dot(tangentWorld, tangentWorld) < OPTICS_MINIMUM_AXIS_LENGTH_SQUARED)
+        tangentWorld = MakePerpendicularWorld(normalWorld);
+    result.TangentWorld = normalize(tangentWorld);
+    result.BitangentWorld = cross(normalWorld, result.TangentWorld);
+    return result;
+}
+
+/// h~ = r^ + s^ projected onto the surface, in (tangent, bitangent) coordinates.
+float32x2 ComputeSurfaceHalfVector(in SurfaceFrame frame, in float32x3 incidentWorld, in float32x3 outgoingWorld)
+{
+    float32x3 sumWorld = incidentWorld + outgoingWorld;
+    return float32x2(dot(sumWorld, frame.TangentWorld), dot(sumWorld, frame.BitangentWorld));
+}
+
+/// Sigma~^-1, the inverse of k^2 Xi restricted to the surface plane (section 4.1.1), for one beam component. It is
+/// held in the basis (Axis, perpendicular) whose first axis is the beam's propagation direction projected onto the
+/// surface: there the longitudinal variance (k sigma_zz)^2, about 1e8 against a transverse r^2 theta of tens, adds to
+/// one element only, and the inverse needs no difference of large numbers. In the surface's (tangent, bitangent) axes
+/// binary32 would lose the narrow direction of the lobe to cancellation.
+struct SurfaceCoherence
+{
+    float32x2 AxisSurface; ///< Unit first axis in (tangent, bitangent) coordinates.
+    float32x3 Inverse; ///< Sigma~^-1 as (axis-axis, axis-perpendicular, perpendicular-perpendicular).
+};
+
+/// The coherent limit, Sigma~^-1 = 0: the radiometric comparison's D.
+SurfaceCoherence MakeCoherentLimit()
+{
+    SurfaceCoherence result = 0;
+    result.AxisSurface = float32x2(1, 0);
+    result.Inverse = float32x3(0);
+    return result;
+}
+
+/// (tangent, bitangent) coordinates expressed in the coherence's basis.
+float32x2 RotateIntoCoherenceBasis(in SurfaceCoherence coherence, in float32x2 surface)
+{
+    float32x2 axis = coherence.AxisSurface;
+    return float32x2(dot(surface, axis), dot(surface, float32x2(-axis.y, axis.x)));
+}
+
+/// k^2 Xi of the beam component with shape theta (Eq. (14)), restricted to the surface plane and inverted. k^2 Theta
+/// is r^2 theta transversally and (k sigma_zz)^2 along the propagation direction.
+[noinline] SurfaceCoherence ComputeSurfaceCoherence(in Beam beam,
+                                                    in float32x3 shape,
+                                                    in SurfaceFrame frame,
+                                                    in float32 wavenumberPerWorld,
+                                                    in float32 longitudinalCoherenceWorld)
+{
+    SurfaceCoherence result = 0;
+    float32x2 projected =
+        float32x2(dot(frame.TangentWorld, beam.PropagationWorld), dot(frame.BitangentWorld, beam.PropagationWorld));
+    float32 projectedLength = length(projected);
+    result.AxisSurface =
+        projectedLength > OPTICS_MINIMUM_AXIS_LENGTH_SQUARED ? projected / projectedLength : float32x2(1, 0);
+    float32x3 axisWorld = result.AxisSurface.x * frame.TangentWorld + result.AxisSurface.y * frame.BitangentWorld;
+    float32x3 perpendicularWorld = cross(frame.NormalWorld, axisWorld);
+    float32x3 yWorld = GetTransverseYWorld(beam);
+    // The transverse axes in the basis: rows (axis, perpendicular), columns (beam x, beam y).
+    float32x2 axisLocal = float32x2(dot(axisWorld, beam.TransverseXWorld), dot(axisWorld, yWorld));
+    float32x2 perpendicularLocal = float32x2(dot(perpendicularWorld, beam.TransverseXWorld), dot(perpendicularWorld, yWorld));
+    float32x3 transverse = shape * (beam.DistanceWorld * beam.DistanceWorld);
+    float32 axisAxis = axisLocal.x * axisLocal.x * transverse.x + 2 * axisLocal.x * axisLocal.y * transverse.y +
+        axisLocal.y * axisLocal.y * transverse.z;
+    float32 axisPerpendicular = axisLocal.x * perpendicularLocal.x * transverse.x +
+        (axisLocal.x * perpendicularLocal.y + axisLocal.y * perpendicularLocal.x) * transverse.y +
+        axisLocal.y * perpendicularLocal.y * transverse.z;
+    float32 perpendicularPerpendicular = perpendicularLocal.x * perpendicularLocal.x * transverse.x +
+        2 * perpendicularLocal.x * perpendicularLocal.y * transverse.y +
+        perpendicularLocal.y * perpendicularLocal.y * transverse.z;
+    float32 longitudinal = wavenumberPerWorld * longitudinalCoherenceWorld * projectedLength;
+    // det of the transverse block is det(r^2 theta) det(P)^2, both without cancellation for the shapes beams carry.
+    float32 projectionDeterminant = axisLocal.x * perpendicularLocal.y - axisLocal.y * perpendicularLocal.x;
+    float32 transverseDeterminant =
+        ComputeSymmetricDeterminant(transverse) * projectionDeterminant * projectionDeterminant;
+    float32 determinant = longitudinal * longitudinal * perpendicularPerpendicular + transverseDeterminant;
+    if (determinant <= 0)
+    {
+        result.Inverse = float32x3(0);
+        return result;
+    }
+    result.Inverse =
+        float32x3(perpendicularPerpendicular, -axisPerpendicular, axisAxis + longitudinal * longitudinal) / determinant;
+    return result;
+}
+
+/// Eq. (28), normalized: N(h~; Sigma~^-1 + (k sigma_s)^-2 I), with inverseCorrelationSquared = (k sigma_s)^-2. The
+/// correlation term is isotropic, so it adds in the coherence's basis unchanged.
+float32 EvaluateGaussianSurfaceDiffraction(in float32x2 halfVector, in SurfaceCoherence coherence, in float32 inverseCorrelationSquared)
+{
+    return EvaluateBivariateNormal(RotateIntoCoherenceBasis(coherence, halfVector),
+                                   coherence.Inverse + float32x3(inverseCorrelationSquared, 0, inverseCorrelationSquared));
+}
+
+// Thanks to William H. Press, Saul A. Teukolsky, William T. Vetterling and Brian P. Flannery, Numerical Recipes in
+// C, 2nd ed., section 6.5 (bessj): Miller's backward recurrence J_{n-1} = (2n / x) J_n - J_{n+1}
+// (Abramowitz and Stegun 9.1.27), started above both the order and the argument and normalized with
+// J_0 + 2 sum_k J_2k = 1 (Abramowitz and Stegun 9.1.46), as in the steinberg-plt template.
+/// Bessel function of the first kind J_order(x) for x >= 0.
+float32 EvaluateBesselJ(in uint32 order, in float32 x)
+{
+    if (x < BESSEL_SMALL_ARGUMENT)
+        return order == 0 ? 1 - 0.25 * x * x : (order == 1 ? 0.5 * x : 0);
+    if (x > BESSEL_ASYMPTOTIC_ARGUMENT)
+        return sqrt(2 / (PI * x)) * cos(x - 0.5 * PI * float32(order) - 0.25 * PI);
+    float32 largest = max(float32(order), x);
+    uint32 start = 2 * ((uint32(largest + sqrt(BESSEL_MILLER_ACCURACY * largest)) + 2) / 2);
+    float32 twoOverArgument = 2 / x;
+    float32 higher = 0;
+    float32 current = 1;
+    float32 evenSum = 0;
+    float32 result = 0;
+    for (uint32 n = start; n > 0; --n)
+    {
+        float32 lower = float32(n) * twoOverArgument * current - higher;
+        higher = current;
+        current = lower;
+        if (abs(current) > BESSEL_RESCALE_THRESHOLD)
+        {
+            current *= BESSEL_RESCALE_FACTOR;
+            higher *= BESSEL_RESCALE_FACTOR;
+            result *= BESSEL_RESCALE_FACTOR;
+            evenSum *= BESSEL_RESCALE_FACTOR;
+        }
+        uint32 lowerOrder = n - 1;
+        if (lowerOrder == order)
+            result = current;
+        if (lowerOrder > 0 && (lowerOrder & 1) == 0)
+            evenSum += current;
+    }
+    return result / (current + 2 * evenSum);
+}
+
+/// A sinusoidal phase grating (section 4.1.3) on a surface frame.
+struct Grating
+{
+    float32x2 AxisSurface; ///< Unit direction of periodicity in (tangent, bitangent) coordinates.
+    float32 PeriodWorld; ///< Pitch Lambda.
+    float32 HeightWorld; ///< Grating height b.
+    uint32 MaximumOrder; ///< N: orders |n| <= N are rendered.
+};
+
+/// Eq. (33)'s phase amplitude k b / (2 cos theta_i cos theta_o), the argument of the Bessel weights of Eq. (34).
+float32 ComputeGratingPhaseAmplitude(in Grating grating,
+                                     in float32 wavenumberPerWorld,
+                                     in float32 incidentCosine,
+                                     in float32 outgoingCosine)
+{
+    float32 cosineProduct = max(incidentCosine, OPTICS_MINIMUM_COSINE) * max(outgoingCosine, OPTICS_MINIMUM_COSINE);
+    return wavenumberPerWorld * grating.HeightWorld / (2 * cosineProduct);
+}
+
+/// One order of Eq. (34) convolved with the coherence Gaussian: J_n(upsilon)^2 N(h~ - n (lambda / Lambda) g;
+/// Sigma~^-1).
+float32 EvaluateGratingOrder(in Grating grating,
+                             in float32x2 halfVector,
+                             in SurfaceCoherence coherence,
+                             in float32 wavelengthOverPeriod,
+                             in float32 phaseAmplitude,
+                             in int32 order)
+{
+    float32 bessel = EvaluateBesselJ(uint32(abs(order)), phaseAmplitude);
+    float32x2 offset = halfVector - grating.AxisSurface * (float32(order) * wavelengthOverPeriod);
+    return bessel * bessel * EvaluateBivariateNormal(RotateIntoCoherenceBasis(coherence, offset), coherence.Inverse);
+}
+
+/// Eq. (34) convolved with the coherence Gaussian (Eq. (15)): the sum of EvaluateGratingOrder over the orders
+/// firstOrder to lastOrder, -N to N for the whole PSD. Its weights sum to one over all orders, so with the
+/// normalization of D the whole PSD conserves energy up to the truncated and evanescent orders.
+float32 EvaluateGratingDiffraction(in Grating grating,
+                                   in float32x2 halfVector,
+                                   in SurfaceCoherence coherence,
+                                   in float32 wavelengthOverPeriod,
+                                   in float32 phaseAmplitude,
+                                   in int32 firstOrder,
+                                   in int32 lastOrder)
+{
+    float32 result = 0;
+    for (int32 order = firstOrder; order <= lastOrder; ++order)
+    {
+        result += EvaluateGratingOrder(grating, halfVector, coherence, wavelengthOverPeriod, phaseAmplitude, order);
+    }
+    return result;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The scattering interaction: Eq. (16) and Eq. (20).
+
+/// The s/p frames of one scattering event: the incident beam travels along -incidentWorld, the scattered beam
+/// along outgoingWorld. x = p lies in the plane of scattering, y = s is perpendicular to it.
+struct ScatteringFrames
+{
+    float32x3 PerpendicularWorld; ///< s, shared by both frames.
+    float32x3 IncidentParallelWorld; ///< p of the incident beam.
+    float32x3 OutgoingParallelWorld; ///< p of the scattered beam.
+};
+
+ScatteringFrames MakeScatteringFrames(in Beam incident, in float32x3 outgoingWorld)
+{
+    ScatteringFrames result = 0;
+    float32x3 perpendicularWorld = cross(incident.PropagationWorld, outgoingWorld);
+    // Forward or backward scattering has no plane of scattering; keep the incident y axis as s.
+    if (dot(perpendicularWorld, perpendicularWorld) < OPTICS_MINIMUM_AXIS_LENGTH_SQUARED)
+        perpendicularWorld = GetTransverseYWorld(incident);
+    result.PerpendicularWorld = normalize(perpendicularWorld);
+    result.IncidentParallelWorld = cross(result.PerpendicularWorld, incident.PropagationWorld);
+    result.OutgoingParallelWorld = cross(result.PerpendicularWorld, outgoingWorld);
+    return result;
+}
+
+/// Angle that turns the beam's x axis onto the incident p axis, from x towards y.
+float32 ComputeFrameRotation(in Beam incident, in ScatteringFrames frames)
+{
+    return atan2(dot(frames.IncidentParallelWorld, GetTransverseYWorld(incident)),
+                 dot(frames.IncidentParallelWorld, incident.TransverseXWorld));
+}
+
+/// The diffraction operator's values for the x, y and 1/2 components of one beam (Eq. (16)).
+struct ComponentDiffraction
+{
+    float32 X;
+    float32 Y;
+    float32 Half;
+};
+
+/// Eq. (16)'s bracket: each transverse component of the incident Stokes vector scaled by its own D. The result is a
+/// Stokes vector in the incident beam's frame, before the polarimetric BSDF acts on it.
+float32x4 ApplyComponentDiffraction(in float32x4 stokes, in ComponentDiffraction diffraction)
+{
+    float32 irradianceX = 0.5 * (stokes.x + stokes.y);
+    float32 irradianceY = 0.5 * (stokes.x - stokes.y);
+    return float32x4(irradianceX * diffraction.X + irradianceY * diffraction.Y,
+                     irradianceX * diffraction.X - irradianceY * diffraction.Y,
+                     stokes.z * diffraction.Half,
+                     stokes.w * diffraction.Half);
+}
+
+/// Eq. (20) without U: the incident shapes mixed by the frame rotation and expressed in the s/p axes. Returns the
+/// x (p) shape in outShapeX and the y (s) shape in outShapeY.
+void RotateShapesIntoScatteringFrame(in Beam incident, in float32 rotation, out float32x3 outShapeX, out float32x3 outShapeY)
+{
+    float32 cosineSquared = cos(rotation) * cos(rotation);
+    float32 sineSquared = 1 - cosineSquared;
+    outShapeX = RotateSymmetric(cosineSquared * incident.ShapeX + sineSquared * incident.ShapeY, rotation);
+    outShapeY = RotateSymmetric(sineSquared * incident.ShapeX + cosineSquared * incident.ShapeY, rotation);
+}
+
+/// (|f_pp|^2, |f_ss|^2) for light from incidentWorld scattered towards outgoingWorld, at their half vector.
+float32x2 EvaluateFresnelIntensities(in float32x3 incidentWorld, in float32x3 outgoingWorld, in Complex eta)
+{
+    float32x3 halfWorld = normalize(incidentWorld + outgoingWorld);
+    float32x4 fresnel = ComputeWaveFresnelCoefficients(dot(incidentWorld, halfWorld), float32x2(eta.Real, eta.Imaginary));
+    return float32x2(dot(fresnel.zw, fresnel.zw), dot(fresnel.xy, fresnel.xy));
+}
+
+/// U of Eq. (18) from the Hessian U~ (xx, xy, yy) of one component's intensity centerIntensity: U~^-1 scaled to
+/// unit determinant, as rows (u00, u01, u10, u11), with the resolution and anisotropy limits above. U m U^T is the same
+/// for U and -U, so a negative-definite U~ gives the same deformation as its negation.
+float32x4 ComputeShapeDeformation(in float32x3 hessian, in float32 centerIntensity)
+{
+    float32 mean = 0.5 * (hessian.x + hessian.z);
+    float32 radius = sqrt(0.25 * (hessian.x - hessian.z) * (hessian.x - hessian.z) + hessian.y * hessian.y);
+    float32 first = mean + radius;
+    float32 second = mean - radius;
+    float32 largest = max(abs(first), abs(second));
+    // Eigenvalues below the resolvable curvature are rounding noise: they are raised to it, or to the anisotropy cap.
+    float32 resolvable = OPTICS_HESSIAN_RESOLUTION * abs(centerIntensity) / (OPTICS_HESSIAN_STEP * OPTICS_HESSIAN_STEP);
+    if (largest <= resolvable)
+        return float32x4(1, 0, 0, 1);
+    float32 smallest = max(largest / OPTICS_MAXIMUM_DEFORMATION_ANISOTROPY, resolvable);
+    // Opposite signs that both exceed the anisotropy limit are a genuinely indefinite U~.
+    if (first * second < 0 && min(abs(first), abs(second)) > smallest)
+        return float32x4(1, 0, 0, 1);
+    float32 firstMagnitude = max(abs(first), smallest);
+    float32 secondMagnitude = max(abs(second), smallest);
+    // U~^-1 has eigenvalues 1 / |lambda|; at unit determinant they become sqrt(|lambda_other| / |lambda|).
+    float32 firstScale = sqrt(secondMagnitude / firstMagnitude);
+    float32 secondScale = sqrt(firstMagnitude / secondMagnitude);
+    float32 angle = 0.5 * atan2(2 * hessian.y, hessian.x - hessian.z);
+    float32 cosine = cos(angle);
+    float32 sine = sin(angle);
+    float32 offDiagonal = (firstScale - secondScale) * cosine * sine;
+    return float32x4(firstScale * cosine * cosine + secondScale * sine * sine,
+                     offDiagonal,
+                     offDiagonal,
+                     firstScale * sine * sine + secondScale * cosine * cosine);
+}
+
+/// Samples of the Hessians' finite differences: the centre, +/- the first axis, +/- the second axis and both.
+static const uint32 OPTICS_HESSIAN_SAMPLE_COUNT = 6;
+
+/// Offset of one Hessian sample, in steps along the (p, s) axes.
+float32x2 GetHessianSampleOffset(in uint32 sampleIndex)
+{
+    if (sampleIndex == 1)
+        return float32x2(1, 0);
+    if (sampleIndex == 2)
+        return float32x2(-1, 0);
+    if (sampleIndex == 3)
+        return float32x2(0, 1);
+    if (sampleIndex == 4)
+        return float32x2(0, -1);
+    if (sampleIndex == 5)
+        return float32x2(1, 1);
+    return float32x2(0, 0);
+}
+
+/// One sample's weights in the second differences (pp, ps, ss), before division by the squared step:
+/// f(+p) - 2 f(0) + f(-p), f(+p+s) - f(+p) - f(+s) + f(0) and f(+s) - 2 f(0) + f(-s).
+float32x3 GetHessianSampleWeights(in uint32 sampleIndex)
+{
+    if (sampleIndex == 1)
+        return float32x3(1, -1, 0);
+    if (sampleIndex == 2)
+        return float32x3(1, 0, 0);
+    if (sampleIndex == 3)
+        return float32x3(0, -1, 1);
+    if (sampleIndex == 4)
+        return float32x3(0, 0, 1);
+    if (sampleIndex == 5)
+        return float32x3(0, 1, 0);
+    return float32x3(-2, 1, -2);
+}
+
+/// U_x and U_y of Eq. (30) by finite differences in the scattered beam's transverse axes (p, s): five Fresnel
+/// evaluations besides the centre around outgoingWorld, with incidentWorld fixed. One loop, so the kernel inlines one
+/// Fresnel evaluation.
+[noinline] void ComputeFresnelShapeDeformations(in float32x3 incidentWorld,
+                                                in float32x3 outgoingWorld,
+                                                in ScatteringFrames frames,
+                                                in Complex eta,
+                                                out float32x4 outDeformationX,
+                                                out float32x4 outDeformationY)
+{
+    float32x3 firstAxisWorld = frames.OutgoingParallelWorld * OPTICS_HESSIAN_STEP;
+    float32x3 secondAxisWorld = frames.PerpendicularWorld * OPTICS_HESSIAN_STEP;
+    float32x2 center = float32x2(0);
+    float32x3 parallelHessian = float32x3(0);
+    float32x3 perpendicularHessian = float32x3(0);
+    for (uint32 sampleIndex = 0; sampleIndex < OPTICS_HESSIAN_SAMPLE_COUNT; ++sampleIndex)
+    {
+        float32x2 offset = GetHessianSampleOffset(sampleIndex);
+        float32x3 sampleWorld = normalize(outgoingWorld + offset.x * firstAxisWorld + offset.y * secondAxisWorld);
+        float32x2 intensities = EvaluateFresnelIntensities(incidentWorld, sampleWorld, eta);
+        if (sampleIndex == 0)
+            center = intensities;
+        float32x3 weights = GetHessianSampleWeights(sampleIndex);
+        parallelHessian += weights * intensities.x;
+        perpendicularHessian += weights * intensities.y;
+    }
+    float32 stepSquared = OPTICS_HESSIAN_STEP * OPTICS_HESSIAN_STEP;
+    // (pp, ps, ss) is already (xx, xy, yy) in the (p, s) = (x, y) axes.
+    outDeformationX = ComputeShapeDeformation(parallelHessian / stepSquared, center.x);
+    outDeformationY = ComputeShapeDeformation(perpendicularHessian / stepSquared, center.y);
+}
+
+/// What a scattering event does to one beam at one wavelength.
+struct Interaction
+{
+    ComponentDiffraction Diffraction; ///< D of each transverse component; one where the lobe has no D.
+    bool HasFresnel; ///< Apply Eq. (29) with Eta; otherwise the depolarizer-free Eq. (32).
+    Complex Eta; ///< Relative index of the interface.
+    float32 Weight; ///< Scalar factor: the lobe's partition and albedo.
+    bool HasShapeDeformation; ///< Apply Eq. (30)'s U (rough surfaces); the identity otherwise.
+};
+
+/// Scatter a beam that arrives along -incidentWorld towards outgoingWorld: Eq. (16) (or Eq. (21), (32)) for the
+/// Stokes vector, Eq. (20) for the shapes. The returned beam's Stokes vector is the scattered radiance per unit
+/// incident radiance and solid angle times the incident Stokes vector, in the s/p frame (x = p) of the scattering.
+[noinline] Beam ScatterBeam(in Beam incident, in float32x3 outgoingWorld, in Interaction interaction)
+{
+    float32x3 incidentWorld = -incident.PropagationWorld;
+    ScatteringFrames frames = MakeScatteringFrames(incident, outgoingWorld);
+    float32 rotation = ComputeFrameRotation(incident, frames);
+    float32x4 diffracted = RotateWaveStokes(ApplyComponentDiffraction(incident.Stokes, interaction.Diffraction), rotation);
+    Beam result = 0;
+    result.PropagationWorld = outgoingWorld;
+    result.TransverseXWorld = frames.OutgoingParallelWorld;
+    result.DistanceWorld = incident.DistanceWorld;
+    float32x3 halfWorld = normalize(incidentWorld + outgoingWorld);
+    if (interaction.HasFresnel == true)
+        result.Stokes = ApplyWaveFresnelMueller(
+            ComputeWaveFresnelCoefficients(dot(incidentWorld, halfWorld),
+                                           float32x2(interaction.Eta.Real, interaction.Eta.Imaginary)),
+            diffracted);
+    else
+        result.Stokes = diffracted;
+    result.Stokes = EnforceRealizableStokes(result.Stokes * interaction.Weight);
+    float32x3 shapeX = float32x3(0.0);
+    float32x3 shapeY = float32x3(0.0);
+    RotateShapesIntoScatteringFrame(incident, rotation, out shapeX, out shapeY);
+    if (interaction.HasShapeDeformation == true)
+    {
+        float32x4 deformationX = float32x4(0.0);
+        float32x4 deformationY = float32x4(0.0);
+        ComputeFresnelShapeDeformations(incidentWorld,
+                                        outgoingWorld,
+                                        frames,
+                                        interaction.Eta,
+                                        out deformationX,
+                                        out deformationY);
+        shapeX = TransformSymmetric(shapeX, deformationX);
+        shapeY = TransformSymmetric(shapeY, deformationY);
+    }
+    result.ShapeX = shapeX;
+    result.ShapeY = shapeY;
+    return result;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Partition and importance sampling: Eqs. (22), (23), (24) and (31).
+
+/// alpha_direct of Eq. (22) with q_rel = q (section 4.1.1).
+float32 ComputeDirectFraction(in float32 wavenumberPerWorld, in float32 incidentCosine, in float32 rmsHeightWorld)
+{
+    float32 phase = wavenumberPerWorld * incidentCosine * rmsHeightWorld;
+    return exp(-phase * phase);
+}
+
+/// k^2 sigma_min: the variance of the least coherent light rendered (section 4), radiator light after
+/// floorDistanceWorld at the shortest wavelength, rescaled to this wavelength.
+float32 ComputeEnvelopeCoherence(in float32 wavelengthNanometers, in float32 floorDistanceWorld, in float32 radiatorShape)
+{
+    float32 distance = floorDistanceWorld * SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS / wavelengthNanometers;
+    return distance * distance * radiatorShape;
+}
+
+/// Draw the dimensionless half vector h~ from the isotropic envelope N(0, variance I) of Eq. (31).
+float32x2 SampleEnvelopeHalfVector(in float32 variance, in float32x2 randomValues)
+{
+    float32x2 clamped = clamp(randomValues, OPTICS_MINIMUM_NORMAL_PROBABILITY, 1 - OPTICS_MINIMUM_NORMAL_PROBABILITY);
+    return sqrt(variance) * float32x2(ComputeStandardNormalQuantile(clamped.x), ComputeStandardNormalQuantile(clamped.y));
+}
+
+/// The direction on the frame's upper hemisphere whose half vector with knownWorld is halfVector:
+/// projected = halfVector - known projected. Returns false when the projection leaves the unit disk.
+bool TryMakeDirectionFromHalfVector(in SurfaceFrame frame,
+                                    in float32x3 knownWorld,
+                                    in float32x2 halfVector,
+                                    out float32x3 outDirectionWorld)
+{
+    float32x2 projected = halfVector - float32x2(dot(knownWorld, frame.TangentWorld), dot(knownWorld, frame.BitangentWorld));
+    float32 projectedSquared = dot(projected, projected);
+    outDirectionWorld = float32x3(0);
+    if (projectedSquared >= 1)
+        return false;
+    outDirectionWorld = projected.x * frame.TangentWorld + projected.y * frame.BitangentWorld +
+        sqrt(1 - projectedSquared) * frame.NormalWorld;
+    return true;
+}
+
+/// Solid-angle density of a direction drawn through a half-vector density: the Jacobian d^2 h~ = cos d omega.
+float32 ConvertHalfVectorDensity(in float32 halfVectorDensity, in SurfaceFrame frame, in float32x3 directionWorld)
+{
+    return halfVectorDensity * max(dot(directionWorld, frame.NormalWorld), 0.0);
+}

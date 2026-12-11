@@ -1,0 +1,160 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "storage.luslh"
+
+static const uint32 FG_CAMERA_DEPTH_SHIFT = 8;
+static const uint32 FG_FAILURE_SHIFT = 16;
+uint32 GetFgCameraDepth(in FgPathReservoir reservoir)
+{
+    return reservoir.CameraDepth & FG_DEPTH_MASK;
+}
+uint32 GetFgDomainPixel(in FgPathReservoir reservoir)
+{
+    return reservoir.CameraDepth >> FG_CAMERA_DEPTH_SHIFT;
+}
+void SetFgReceiver(in FgPoint point, in RayLaunch launch, inout FgPathReservoir inoutReservoir)
+{
+    inoutReservoir.ReceiverTriangle = point.Hit.TriangleIndex;
+    inoutReservoir.ReceiverBarycentric = point.Hit.Barycentric;
+    inoutReservoir.ViewDirectionWorld = point.ViewDirectionWorld;
+    inoutReservoir.Throughput = point.Throughput;
+    inoutReservoir.CameraDepth = point.Depth | (GetFgPixel(launch) << FG_CAMERA_DEPTH_SHIFT);
+}
+[noinline] FgPoint LoadFgReceiver(in SceneContext scene, in FgPathReservoir reservoir, inout RayQueryContext inoutQueries)
+{
+    FgPoint result = 0;
+    if (reservoir.ReceiverTriangle == FG_INVALID)
+        return result;
+    SurfaceHit hit = GetSurfaceHit(scene, reservoir.ReceiverTriangle, reservoir.ReceiverBarycentric);
+    if (TryMakeFgPoint(scene, hit, reservoir.ViewDirectionWorld, inout inoutQueries, out result) == true)
+    {
+        result.Throughput = reservoir.Throughput;
+        result.Depth = GetFgCameraDepth(reservoir);
+    }
+    return result;
+}
+[noinline] bool IsFgPhotonNear(in SceneContext scene, in FgPhoton photon, in FgPoint point)
+{
+    if (photon.Triangle == FG_INVALID || point.IsValid == false)
+        return false;
+    SurfaceHit hit = GetSurfaceHit(scene, photon.Triangle, photon.Barycentric);
+    float32x3 offsetWorld = hit.PositionWorld - point.Hit.PositionWorld;
+    return hit.IsValid == true && dot(offsetWorld, offsetWorld) < FG_GATHER_RADIUS_WORLD * FG_GATHER_RADIUS_WORLD &&
+        abs(dot(offsetWorld, point.Hit.GeometricNormalWorld)) <= FG_PLANE_RADIUS_FRACTION * FG_GATHER_RADIUS_WORLD &&
+        dot(hit.GeometricNormalWorld, point.Hit.GeometricNormalWorld) >= FG_NORMAL_AGREEMENT &&
+        dot(point.Material.ShadingNormalWorld, photon.IncomingWorld) > 0;
+}
+float32x3 EvaluateFgPathBody(in SceneContext scene,
+                             in FgPathReservoir reservoir,
+                             in FgPoint receiver,
+                             in bool shouldTestVisibility,
+                             inout RayQueryContext inoutQueries)
+{
+    if (receiver.IsValid == false || reservoir.Photon.Triangle == FG_INVALID)
+        return float32x3(0);
+    if ((reservoir.Flags & FG_RADIANCE_FLAG) != 0)
+    {
+        if (receiver.Depth == 0 || IsFgPhotonNear(scene, reservoir.Photon, receiver) == false)
+            return float32x3(0);
+        return receiver.Throughput *
+            EvaluateFgPhotonDensity(EvaluateFgBsdf(receiver, reservoir.Photon.IncomingWorld), reservoir.Photon.Flux);
+    }
+    SurfaceHit gatherHit = GetSurfaceHit(scene, reservoir.GatherTriangle, reservoir.GatherBarycentric);
+    float32x3 offsetWorld = gatherHit.PositionWorld - receiver.Hit.PositionWorld;
+    float32 squaredDistance = dot(offsetWorld, offsetWorld);
+    if (gatherHit.IsValid == false || squaredDistance <= 0)
+        return float32x3(0);
+    float32x3 directionWorld = offsetWorld * rsqrt(squaredDistance);
+    FgPoint gatherPoint = 0;
+    if (TryMakeFgPoint(scene, gatherHit, -directionWorld, inout inoutQueries, out gatherPoint) == false ||
+        IsFgDiffuse(gatherPoint.Material) == false || IsFgPhotonNear(scene, reservoir.Photon, gatherPoint) == false)
+        return float32x3(0);
+    float32 cosine = dot(receiver.Material.ShadingNormalWorld, directionWorld);
+    if (cosine <= 0 || dot(gatherHit.GeometricNormalWorld, -directionWorld) <= 0)
+        return float32x3(0);
+    if (shouldTestVisibility == true)
+    {
+        IncidentLightSample connection = 0;
+        connection.DirectionWorld = directionWorld;
+        connection.PositionWorld = gatherHit.PositionWorld;
+        connection.DistanceWorld = sqrt(squaredDistance);
+        connection.TriangleIndex = gatherHit.TriangleIndex;
+        connection.HasFiniteEndpoint = true;
+        connection.HasSample = true;
+        if (TestVisibility(scene, inout inoutQueries, receiver.Hit, connection) != SceneQuery::Miss)
+            return float32x3(0);
+    }
+    return receiver.Throughput * EvaluateFgBsdf(receiver, directionWorld) * cosine *
+        EvaluateFgPhotonDensity(EvaluateFgBsdf(gatherPoint, reservoir.Photon.IncomingWorld), reservoir.Photon.Flux);
+}
+// Slang ignores noinline on forwarded inout parameters, so this takes a value context
+// and returns its update explicitly: all resampling callers share one density/visibility
+// evaluator instead of expanding it at every shift site.
+// Slang authors, "noinline", core module reference:
+// https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
+[noinline] float32x3 EvaluateFgPathOutOfLine(in SceneContext scene,
+                                             in FgPathReservoir reservoir,
+                                             in FgPoint receiver,
+                                             in bool shouldTestVisibility,
+                                             in RayQueryContext queriesIn,
+                                             out RayQueryContext outQueries)
+{
+    RayQueryContext queries = queriesIn;
+    float32x3 value = EvaluateFgPathBody(scene, reservoir, receiver, shouldTestVisibility, inout queries);
+    outQueries = queries;
+    return value;
+}
+float32x3 EvaluateFgPath(in SceneContext scene,
+                         in FgPathReservoir reservoir,
+                         in FgPoint receiver,
+                         in bool shouldTestVisibility,
+                         inout RayQueryContext inoutQueries)
+{
+    RayQueryContext resultQueries = 0;
+    float32x3 value = EvaluateFgPathOutOfLine(scene, reservoir, receiver, shouldTestVisibility, inoutQueries, out resultQueries);
+    inoutQueries = resultQueries;
+    return value;
+}
+
+void FinishFgPath(in bool isSecond,
+                  in SceneContext scene,
+                  in RayLaunch launch,
+                  in FgPathReservoir reservoir,
+                  inout RayQueryContext inoutQueries)
+{
+    if (IsFiniteBits(reservoir.Weight) == false || reservoir.Weight < 0 || IsFiniteBits(reservoir.Throughput) == false)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    if (inoutQueries.HasFailed == true)
+    {
+        reservoir.Weight = 0;
+        reservoir.Flags = (inoutQueries.FailureReason + 1) << FG_FAILURE_SHIFT;
+    }
+    reservoir.Identity = MakeFgIdentity(scene, launch);
+    StoreFgPath(isSecond, GetFgPixel(launch), reservoir);
+}
+bool IsCurrentFgPath(in FgPathReservoir reservoir, in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasFgIdentity(reservoir.Identity, scene, launch, false) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORED_RECORD);
+        return false;
+    }
+    if ((reservoir.Flags >> FG_FAILURE_SHIFT) != 0)
+    {
+        FailSceneQuery(inout inoutQueries, (reservoir.Flags >> FG_FAILURE_SHIFT) - 1);
+        return false;
+    }
+    return true;
+}
+void RecordFgGuiding(in FgPhoton photon, in float32x3 contribution)
+{
+    if (photon.Triangle == FG_INVALID || photon.Light >= FG_MAXIMUM_LIGHTS || photon.Cell >= FG_DIRECTION_CELLS)
+        return;
+    float32 luminance = ComputeFgLuminance(contribution);
+    if (luminance <= 0 || IsFiniteBits(luminance) == false)
+        return;
+    uint32 discrete = uint32(clamp(luminance * FG_GUIDING_DISCRETIZATION, 1, float32(FG_MAXIMUM_GUIDING_CONTRIBUTION)));
+    uint32 previous = 0;
+    InterlockedAdd(GraphBuffer0[GetFgLightAddress(photon.Light) + 1 + photon.Cell].y, discrete, out previous);
+}

@@ -36,7 +36,8 @@ class DeferredTests(unittest.TestCase):
                 self.assertTrue(forward.is_deferred(techniques['DefaultStaticOpaque.ColorAndDepth']))
                 raise ReachedExpansion
 
-            with patch.object(forward, 'expand', side_effect=inspect), self.assertRaises(ReachedExpansion):
+            with patch.object(build.language, 'lower_sources', return_value=(None, {})), \
+                    patch.object(forward, 'expand', side_effect=inspect), self.assertRaises(ReachedExpansion):
                 fixture.run_build()
         finally:
             fixture.tearDown()

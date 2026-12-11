@@ -11,7 +11,7 @@ from . import render_graph_templates as templates
 # rather than a filename or callback-name heuristic, establish an unedited template.
 RESTIR_INITIAL_V1_SHA256 = '9e731a473fb2ff1a140b44b10c857732237040a1a67000b577204c42bc5a8d87'
 RESTIR_INITIAL_V2_SHA256 = 'c97c82bf0242b341fae9438e843b109cbb17b263b26a3fd3d3695a252a940ae6'
-RESTIR_ALIAS_HELPER = 'initial_emitter_sampling.slang'
+RESTIR_ALIAS_HELPER = 'initial_emitter_sampling.luslh'
 # Exact alias helper revisions before and after the scene sampling API rename.
 RESTIR_ALIAS_HELPER_SHA256 = (
     'b318afa75c31290067fa47808407c49b59e463b9387b217ddbe2dc407656dac1',
@@ -45,9 +45,9 @@ def update_restir_sampling(manifest_path, *, apply=False):
     manifest = build.document(snapshot.load(manifest_path.name), str(manifest_path))
     build.validate_manifest(manifest)
     canonical = templates.template_files('restir-di', manifest['profiles'], graph)
-    initial = canonical['main_shaders/initial.slang'].encode()
+    initial = canonical['main_shaders/initial.lusl'].encode()
     helpers = {name: canonical['main_shaders/' + name].encode()
-               for name in (RESTIR_ALIAS_HELPER, 'initial_reservoir.slang')}
+               for name in (RESTIR_ALIAS_HELPER, 'initial_reservoir.luslh')}
     changes = {}
     custom = []
     unchanged = []

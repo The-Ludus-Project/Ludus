@@ -1,0 +1,83 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "storage.luslh"
+
+bool HasPreviousFgPool(in SceneContext scene, in RayLaunch launch)
+{
+    return launch.SampleIndex > 0 && all(GraphBuffer0[0] == uint32x4(scene.Generation, launch.ExtentPixel)) == true &&
+        all(GraphBuffer0[1] == uint32x4(launch.Seed, launch.SampleIndex, FG_VERSION)) == true;
+}
+float32x3 UpdateGuideDirections(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasFgPoolCapacity(scene, launch, inout inoutQueries) == false)
+        return float32x3(0);
+    bool hasHistory = HasPreviousFgPool(scene, launch);
+    uint32 lightCount = GetLightCount(scene);
+    for (uint32 light = GetFgPixel(launch); light < lightCount; light += GetFgPixelCount(launch))
+    {
+        uint32 address = GetFgLightAddress(light);
+        uint32 total = 0;
+        if (hasHistory == true)
+            for (uint32 cell = 0; cell < FG_DIRECTION_CELLS; ++cell)
+            total += GraphBuffer0[address + 1 + cell].y;
+        for (uint32 cell = 0; cell < FG_DIRECTION_CELLS; ++cell)
+        {
+            uint32x4 entry = GraphBuffer0[address + 1 + cell];
+            float32 probability = hasHistory == true ? asfloat(entry.x) : 1 / float32(FG_DIRECTION_CELLS);
+            if (total > 0)
+                probability = lerp(probability, float32(entry.y) / float32(total), FG_GUIDING_ALPHA);
+            GraphBuffer0[address + 1 + cell] = uint32x4(asuint(probability), 0, 0, 0);
+        }
+        uint32x4 header = GraphBuffer0[address];
+        GraphBuffer0[address] = uint32x4(hasHistory == true ? header.x : 0, 0, total, hasHistory == true ? 1 : 0);
+    }
+    return float32x3(0);
+}
+// One serial reduction/prefix over at most FG_MAXIMUM_LIGHTS light entries. The directions
+// update is parallel; the prefix is deliberately simple and bounded, not a performance claim.
+float32x3 UpdateGuideLights(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasFgPoolCapacity(scene, launch, inout inoutQueries) == false || GetFgPixel(launch) != 0)
+        return float32x3(0);
+    uint32 lightCount = GetLightCount(scene);
+    uint32 finiteCount = 0;
+    uint32 totalContribution = 0;
+    for (uint32 light = 0; light < lightCount; ++light)
+    {
+        SceneLightKind kind = GetLightInfo(scene, light).Kind;
+        if (kind == SceneLightKind::Mesh || kind == SceneLightKind::Point || kind == SceneLightKind::Spot)
+        {
+            ++finiteCount;
+            totalContribution += GraphBuffer0[GetFgLightAddress(light)].z;
+        }
+    }
+    uint32 requestedPaths = max(finiteCount, min(FG_PHOTON_PATHS, GetFgPixelCount(launch)));
+    if (requestedPaths > GetFgPixelCount(launch))
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_PHOTON_CAPACITY);
+        return float32x3(0);
+    }
+    uint32 cumulative = 0;
+    for (uint32 light = 0; light < lightCount; ++light)
+    {
+        uint32 address = GetFgLightAddress(light);
+        uint32x4 header = GraphBuffer0[address];
+        SceneLightKind kind = GetLightInfo(scene, light).Kind;
+        bool isFinite = kind == SceneLightKind::Mesh || kind == SceneLightKind::Point || kind == SceneLightKind::Spot;
+        float32 probability = isFinite == true ? 1 / float32(finiteCount) : 0;
+        if (header.w != 0 && IS_FG_GUIDING_ENABLED == true && isFinite == true)
+        {
+            probability = asfloat(header.x);
+            if (totalContribution > 0)
+                probability = lerp(probability, float32(header.z) / float32(totalContribution), FG_GUIDING_ALPHA);
+        }
+        uint32 count = isFinite == true ? uint32(floor(1 + probability * float32(requestedPaths - finiteCount))) : 0;
+        cumulative += count;
+        GraphBuffer0[address] = uint32x4(asuint(probability), cumulative, count, 0);
+    }
+    GraphBuffer0[0] = uint32x4(scene.Generation, launch.ExtentPixel);
+    GraphBuffer0[1] = uint32x4(launch.Seed, launch.SampleIndex + 1, FG_VERSION);
+    GraphBuffer0[2] = uint32x4(lightCount, cumulative, 0, 0);
+    GraphBuffer0[3] = uint32x4(0);
+    return float32x3(0);
+}

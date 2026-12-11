@@ -55,7 +55,7 @@ class GuidedFgTemplateTests(unittest.TestCase):
         with patch.object(templates, '__file__', str(module)):
             files = templates.template_files('guided-restir-fg-plus', ('spirv',), graph)
         for name in ('core', 'storage', 'projection', 'path_evaluation', 'caustic_evaluation', 'transport'):
-            self.assertIn('main_shaders/' + name + '.slang', files)
+            self.assertIn('main_shaders/' + name + '.luslh', files)
         self.assertEqual(json.loads(files['main.lushader.json'])['profiles'], ['spirv'])
 
     def test_unsupported_target_and_existing_directory_are_transactional(self):

@@ -1791,7 +1791,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             LUDUS_PATCH_SEAM_VERIFY="${PROJECT_SOURCE_DIR}/tests/sdk_consumer/patch_seam/verify.py"
             LUDUS_PATCH_SEAM_PYTHON="${Python3_EXECUTABLE}")
         set(editor_forward_staged "${CMAKE_CURRENT_BINARY_DIR}/forward-lit-inputs")
-        foreach(file main.lurender.json rasterize.lurender.json main_shaders/geometry.slang main_shaders/color.slang)
+        foreach(file main.lurender.json rasterize.lurender.json main_shaders/geometry.lusl main_shaders/color.lusl)
             configure_file("${editor_forward_source}/${file}" "${editor_forward_staged}/${file}" COPYONLY)
         endforeach()
         set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "[\"spirv\", \"wgsl\"]")

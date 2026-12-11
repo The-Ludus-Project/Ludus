@@ -1,0 +1,46 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "reservoir.luslh"
+
+float32x3 ResampleSpatial(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasCapacity(launch, true) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    Reservoir current = LoadReservoir(GetRayLaunchPixelIndex(launch), false);
+    Reservoir result = current;
+    result.CandidateCount = 0;
+    result.Weight = 0;
+    result.TriangleIndex = SCENE_INVALID_INDEX;
+    if (IsCurrentRecord(current, scene, launch, inout inoutQueries) == true)
+    {
+        Prefix support = LoadSupport(scene, current);
+        float32 massSum = 0;
+        MergeReservoir(scene, launch, support, current, 0, inout result, inout massSum, inout inoutQueries);
+        // Read only the completed temporal buffer; never read another invocation's spatial output.
+        // Screen offsets and record identity are independent of suffixes. No radiance/visibility pruning.
+        uint32 count = IS_CRIS_SPATIAL_ENABLED == true ? min(CRIS_SPATIAL_NEIGHBORS, MAXIMUM_NEIGHBORS) : 0;
+        for (uint32 i = 0; i < count; ++i)
+        {
+            uint32 dimension = 1 + 2 * i;
+            float32 radiusPixels = NEIGHBOR_RADIUS_PIXELS * sqrt(SamplePassRandom(launch, dimension));
+            float32 angle = 2 * PI * SamplePassRandom(launch, dimension + 1);
+            int32x2 offsetPixel = int32x2(round(radiusPixels * float32x2(cos(angle), sin(angle))));
+            int32x2 positionPixel = int32x2(launch.PositionPixel) + offsetPixel;
+            if (all(offsetPixel == int32x2(0)) == true || any(positionPixel < int32x2(0)) == true ||
+                any(positionPixel >= int32x2(launch.ExtentPixel)) == true)
+                continue;
+            uint32 pixel = uint32(positionPixel.y) * launch.ExtentPixel.x + uint32(positionPixel.x);
+            Reservoir neighbor = LoadReservoir(pixel, false);
+            if (HasIdentity(neighbor, scene, launch) == false || neighbor.SampleIndex != launch.SampleIndex)
+                continue;
+            uint32 coinDimension = 1 + 2 * MAXIMUM_NEIGHBORS + i;
+            MergeReservoir(scene, launch, support, neighbor, coinDimension, inout result, inout massSum, inout inoutQueries);
+        }
+        FinalizeReservoir(scene, support, massSum, inout result, inout inoutQueries);
+    }
+    StoreReservoir(launch, true, result, inoutQueries);
+    return float32x3(0);
+}

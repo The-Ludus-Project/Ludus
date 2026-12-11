@@ -1,0 +1,12 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "hit_record.luslh"
+
+// Pass 1 of 4 (scene compute): trace one jittered camera ray per pixel and record what it hit.
+// The color written here is an intermediate; the shade passes replace it. One surface query.
+float32x3 TracePrimaryHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    // A failed query is recorded too, so the passes reading the record show the error color for this sample.
+    TraceAndStorePrimaryHit(GraphBuffer0, scene, launch, inout inoutQueries, PRIMARY_RANDOM_DIMENSION_FIRST);
+    return float32x3(0);
+}

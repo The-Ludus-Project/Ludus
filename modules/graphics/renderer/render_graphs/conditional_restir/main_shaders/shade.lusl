@@ -1,0 +1,49 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "reservoir.luslh"
+
+float32x3 ShadeConditionalRestir(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasCapacity(launch, false) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    Reservoir reservoir = LoadReservoir(GetRayLaunchPixelIndex(launch), false);
+    if (IsCurrentRecord(reservoir, scene, launch, inout inoutQueries) == false)
+        return float32x3(0);
+    SurfaceHit primary = 0;
+    SceneQuery status = TraceClosest(scene, inout inoutQueries, launch.CameraRay, out primary);
+    if (status == SceneQuery::Miss)
+        return EvaluateEnvironment(scene, launch.CameraRay.DirectionWorld);
+    if (status != SceneQuery::Surface)
+        return float32x3(0);
+    // The primary is the first surface past any smooth glass, as in the initial pass.
+    SpecularChain chain =
+        FollowSpecularChain(scene, launch, inout inoutQueries, primary, SCENE_SPECULAR_CHAIN_DEFAULT_DIMENSION_FIRST);
+    if (chain.IsSurface == false)
+        return chain.Radiance;
+    primary = chain.Hit;
+    Prefix direct = 0;
+    direct.Hit = primary;
+    direct.ViewWorld = chain.ViewDirectionWorld;
+    direct.Throughput = float32x3(1);
+    direct.MaterialRandom = MakeMaterialRandom(launch, DIRECT_MATERIAL_EVENT);
+    direct.IsValid = true;
+    float32x3 radiance = EvaluateEmission(scene, primary, direct.ViewWorld);
+    // With a delayed gather, the primary owns only direct mesh lighting. All higher scattering
+    // orders belong to the secondary prefix, preventing overlap with its variable-length suffix.
+    if (CRIS_PREFIX_BOUNCES == 0 || reservoir.SuffixBounces == 0)
+        radiance += GatherSuffix(scene, direct, reservoir, inout inoutQueries);
+    if (CRIS_PREFIX_BOUNCES > 0)
+    {
+        // Independent of the supporting prefixes AND the reservoir coins. The joint UCW is the
+        // stored conditional area weight times this new prefix's f*cos/pdf throughput (Equation 22).
+        Prefix gather = TracePrefix(scene, launch, primary, inout inoutQueries);
+        radiance += GatherSuffix(scene, gather, reservoir, inout inoutQueries);
+    }
+    radiance = chain.Radiance + chain.Throughput * radiance;
+    if (IsFiniteBits(radiance) == false || any(radiance < float32x3(0.0)) == true)
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
+    return radiance;
+}

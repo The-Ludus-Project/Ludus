@@ -1780,7 +1780,7 @@ of two patterns:
   `RayQueryContext`. Use this pattern when each pass needs a fixed number of draws.
 - **Pass-scoped addresses.** Address draws with `(pixel, GetGraphPassIndex())`, as
   `SampleReuseRandom` in the ReSTIR DI template's
-  [reservoir.slang](../../modules/graphics/renderer/render_graphs/restir_di/main_shaders/reservoir.slang)
+  [reservoir.luslh](../../modules/graphics/renderer/render_graphs/restir_di/main_shaders/reservoir.luslh)
   does. Use this when a pass's draw count is unbounded or depends on data.
 
 **Author a scene compute pass in the editor.** Each step works from Properties

@@ -425,8 +425,9 @@ def validate_manifest(value, *, check_ray_targets=True):
                 if 'kernel_linking' in scene_interface:
                     enum(scene_interface['kernel_linking'], ray.KERNEL_LINKINGS, 'kernel_linking')
                 if 'payload' in scene_interface:
-                    require(type(scene_interface['payload']) is str and scene_interface['payload'].endswith('.slang'),
-                            'Schema', 'payload', 'package-local Slang payload source required')
+                    require(type(scene_interface['payload']) is str and
+                            scene_interface['payload'].endswith(('.slang', '.lusl')),
+                            'Schema', 'payload', 'package-local Slang or LUSL payload source required')
             bounded_list(technique['recipes'], 1, 'ray recipes')
             require(len(technique['recipes']) == 1, 'Capability', ray.TECHNIQUE, 'one triangle ray recipe required')
             recipe = technique['recipes'][0]
@@ -1237,11 +1238,14 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
         require(any(target in ('metal', 'spirv', 'wgsl') for target in value['profiles']), 'Capability', 'profiles',
                 'Scene compute requires Metal, Vulkan or WebGPU; select an authored raster configuration on unsupported APIs')
     manifest_label = Path(manifest).resolve().relative_to(snapshot.root).as_posix()
-    # LUSL programs name their generated Slang module from here on.
+    # LUSL payload and programs name their generated Slang modules from here on.
+    payload_language_tool = language.lower_payload(
+        snapshot, techniques, helper, sys.modules[__name__], luslc=luslc, style=lusl_style)
     program_language_tool, snapshot.language_reports = language.lower_sources(
         snapshot, programs, helper, sys.modules[__name__], luslc=luslc, style=lusl_style,
-        specialization_budget=value['budgets'].get('specializations'), schemas=schemas, bounds_checks=bounds_checks)
-    snapshot.language_tool = program_language_tool or snapshot.language_tool
+        specialization_budget=value['budgets'].get('specializations'), schemas=schemas, bounds_checks=bounds_checks,
+        techniques=techniques, settings=value.get('settings', []))
+    snapshot.language_tool = program_language_tool or payload_language_tool or snapshot.language_tool
     visibility_helper = helper / 'visibility_buffer.slang'
     if visibility_helper.is_file():
         snapshot.capture('_ludus_visibility.slang', read(visibility_helper), external=visibility_helper)

@@ -1,0 +1,53 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "pairwise_common.luslh"
+
+float32x3 BuildPairwiseGiCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    if (HasGiPairwiseCapacity(launch) == false)
+    {
+        FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+        return float32x3(0);
+    }
+    if (any(launch.PositionPixel % uint32x2(REUSE_CELL_WIDTH) != uint32x2(0)) == true)
+        return float32x3(0);
+    uint32x2 extentPixel = GetReuseCellExtent(launch);
+    uint32 count = extentPixel.x * extentPixel.y;
+    float32 prefix = 0;
+    uint32 confidenceSum = 0;
+    for (uint32 slot = 0; slot < count; ++slot)
+    {
+        uint32 pixel = GetReuseCellPixel(launch, slot);
+        Reservoir source = LoadReservoir(FIRST_BUFFER, pixel);
+        float32 target = 0;
+        if (IsWrittenThisFrame(source, scene, launch, 1) == false)
+            FailFromStoredRecord(launch, source.SampleIndex, source.HasFailed, source.FailureReason, inout inoutQueries);
+        else if (source.CandidateCount > 0)
+        {
+            confidenceSum += source.CandidateCount;
+            if (source.Sample.TriangleIndex != SCENE_INVALID_INDEX && source.Weight > 0)
+            {
+                Receiver receiver = LoadGiPairwiseReceiver(scene, launch, source);
+                TargetContext context = 0;
+                if (TryMakeTargetContext(scene, receiver, inout inoutQueries, out context) == true)
+                    target = EvaluateGiPairwiseTarget(context,
+                                                      source.Sample,
+                                                      LoadGiPairwiseSamplePoint(scene, source.Sample));
+                prefix += float32(source.CandidateCount) * target * source.Weight;
+            }
+        }
+        if (IsPairwiseFinite(prefix) == false || prefix < 0)
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        StoreGiPairwiseCell(launch, pixel, uint32x4(asuint(prefix), asuint(target), 0, 0));
+    }
+    for (uint32 slot = 0; slot < count; ++slot)
+    {
+        uint32 pixel = GetReuseCellPixel(launch, slot);
+        uint32x4 record = LoadGiPairwiseCell(launch, pixel);
+        StoreGiPairwiseCell(
+            launch,
+            pixel,
+            uint32x4(record.xy, confidenceSum, inoutQueries.HasFailed == true ? asuint(-1.0) : asuint(prefix)));
+    }
+    return float32x3(0);
+}
