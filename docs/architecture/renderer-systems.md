@@ -7278,6 +7278,38 @@ covariance, and the deterministic kernel measures the underlying model limit.
 | −45° | G | 0.90 ± 8.77 | 3.21 ± 10.31 | 0.2007 ± 0.0208 |
 | −45° | B | 0.36 ± 2.00 | 0.35 ± 6.68 | 0.1367 ± 0.0068 |
 
+
+The independent directional walk used 12 batches of 262,144 photons for each
+channel and incidence. The two six-batch halves differed by at most 0.106 mm
+in centroid, 0.235 percentage points in imbalance, and 0.000232 sr⁻¹ in raw
+disk radiance. Three pooled standard errors were at most 0.251 mm, 0.241
+percentage points, and 0.000443 sr⁻¹, respectively. The analytic first-order
+checks passed. The normal centroid stayed within 0.10 mm of zero and the
+mirrored centroids summed to within 0.051 mm of zero.
+
+| Incidence | Channel | Walk centroid (mm) | Walk imbalance (%) | Walk raw radiance (sr⁻¹) | Diffusion raw error |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Normal | R | −0.02 ± 0.08 | 0.03 ± 0.05 | 0.23851 ± 0.00013 | +1.44 % |
+| Normal | G | −0.10 ± 0.03 | −0.11 ± 0.05 | 0.17809 ± 0.00006 | +3.00 % |
+| Normal | B | 0.01 ± 0.02 | 0.03 ± 0.05 | 0.11312 ± 0.00006 | +8.10 % |
+| +45° | R | 28.24 ± 0.07 | 44.18 ± 0.05 | 0.23909 ± 0.00015 | +1.19 % |
+| +45° | G | 17.21 ± 0.05 | 47.00 ± 0.05 | 0.18414 ± 0.00011 | −0.39 % |
+| +45° | B | 11.12 ± 0.02 | 49.87 ± 0.05 | 0.12160 ± 0.00008 | +0.56 % |
+| −45° | R | −28.18 ± 0.07 | −44.21 ± 0.06 | 0.23903 ± 0.00009 | +1.22 % |
+| −45° | G | −17.25 ± 0.04 | −46.98 ± 0.05 | 0.18419 ± 0.00010 | −0.42 % |
+| −45° | B | −11.09 ± 0.02 | −49.76 ± 0.08 | 0.12151 ± 0.00004 | +0.64 % |
+
+The diffusion error uses the midpoint of the deterministic energy bounds.
+At either oblique angle, the synthetic skin's model centroid error is
+11.09–28.24 mm against a 1 mm tolerance. Its half-plane imbalance establishes
+a 44.18–49.87 % lower bound on normalized profile error against the 10 %
+tolerance. All oblique raw radiance errors are within 1.23 %, meeting the 3 %
+energy tolerance. Under normal incidence, blue exceeds the raw tolerance by
+about five percentage points. The normal-incidence green result lies near
+the tolerance given the polygon bounds and sampling error.
+The measured profile gap motivates the directional transport comparison in
+[#3146](https://github.com/The-Ludus-Project/Ludus/issues/3146).
+
 ```bash
 ctest --preset macos-clang-profile -R 'Reference skin measures narrow-spot directionality' --verbose
 python3 scripts/python/skin_narrow_spot_transport.py --oblique
