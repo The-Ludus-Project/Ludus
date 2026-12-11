@@ -197,7 +197,8 @@ render a shader effect.
 
 ## Hosted Update timing
 
-At ordinary speed, native hosted Play calls `Update` once per loop iteration.
+At ordinary speed, native hosted Play and the static shipping player share one
+loop that calls `Update` once per running iteration.
 It passes `DeltaSeconds = 1/60` on advancing and paused render callbacks.
 `ElapsedSeconds` is the simulation time at the start of the callback. It advances
 by that fixed delta after each successful update with `Paused == 0`.
@@ -215,9 +216,62 @@ Play Session toolbar's **Fast-forward (4×)** batches up to four fixed updates p
 running iteration and presents the last update's render result once. The
 speed selection lasts for the Play session, including code reload.
 
+A module with the `ScriptDebug` capability can return `ScriptPaused` to
+suspend a partial tick. The loop retains the last successful render, keeps
+pumping platform events, and suspends calls to `Update`. Editor Play can resume
+via the debugger. The standalone shipping player retains the pause until
+window close or its frame limit. A fatal update ends the run and retires the
+instance.
+
+Browser samples share the 1/60-second frame input and completed-update
+accounting. Visible, running animation callbacks each advance one tick.
+The page schedules presentation and freezes updates while hidden or while
+its Pause button is active. A resumed page starts from the same simulation
+time. A supported script pause retains the previous clear color until
+restart. These samples use page input and graphics lifecycle, with no native
+control protocol.
+
 `FrameInput` carries the current held action mask. The Platform input reset
 suppresses keys held through a focus reset until they are released. See the
 [hosted timing decision and trace](../architecture/frame-update.md#hosted-gamehost-time-model).
+
+### Game API frame-loop fixture
+
+The [game frame fixture](../../tests/sdk_consumer/game_frame/game.cpp) checks the
+named ABI inputs at the real `Update` entry. It uses three successful callbacks
+followed by either a script pause or a fatal result. The paused callback writes
+a deliberately invalid clear color. The native presenter continues accepting the
+retained frame and Chromium shows RGBA `32,128,191,255`. The native supervisor
+also checks that frame and tick counts stay at three during the pause. The fatal
+control stops and calls `Destroy` once. The native loader test rejects a truncated
+table header before admission.
+
+At baseline `2d8c07b7a`, the Editor Play supervisor retained the suspended
+callback until Stop, and the static player returned `Internal`. After both
+use `HostSession::RunLoop`, the static player retains the pause to its explicit
+frame limit and exits successfully. A fatal callback still fails both runs,
+with a single destruction in each case.
+
+| Player | Target and compiler | Pointer bytes | `GameApiTable` bytes and Update offset | `FrameInput` bytes and ElapsedSeconds / HeldActions offsets | `RenderParams` bytes |
+| --- | --- | ---: | --- | --- | ---: |
+| Hosted Editor Play supervisor | Linux x86-64, Clang 23.1.4 | 8 | 176, 40 | 40, 16 / 32 | 32 |
+| Native static player | Linux x86-64, Clang 23.1.4 | 8 | 176, 40 | 40, 16 / 32 | 32 |
+| Browser sample player | Wasm32, Emscripten 4.0.23 / Clang 22.0.0 | 4 | 96, 28 | 40, 16 / 32 | 32 |
+
+In a configured native build with tests enabled, build
+`game_frame_fixture_host`, `game_frame_fixture_module`, and
+`game_frame_fixture_shipping`, then run
+`ctest --test-dir <build> -R '^ludus_game_frame_players$' -V`.
+The [fixture CMake project](../../tests/sdk_consumer/game_frame/CMakeLists.txt)
+also supports an installed SDK. Configure it with `CMAKE_BUILD_TYPE=Release`
+and `CMAKE_PREFIX_PATH=<sdk>` to test the optimized native player.
+
+In a browser build with probes enabled, build `game_frame_player`. Install the
+pinned browser harness with `npm ci --prefix tools/web-browser-tests` and
+`npm exec --prefix tools/web-browser-tests -- playwright install chromium`.
+Then run
+`node tests/sdk_consumer/game_frame/browser.mjs <build>/tests/sdk_consumer/game_frame`.
+This fixture records browser canvas output using Chromium with SwiftShader.
 
 ## Recover and debug
 

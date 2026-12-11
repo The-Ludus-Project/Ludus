@@ -78,3 +78,24 @@ TEST_CASE("A standalone static game runs and retires through GameHost", "[game-h
     CHECK(gGame.IsQuiesced == true);
     CHECK(gGame.IsDestroyed == true);
 }
+
+TEST_CASE("A static GameHost rejects an editor control channel", "[game-host]")
+{
+    host::HostConfig config;
+    config.Source = host::GameplaySource::Static;
+    config.Mode = host::Presentation::Headless;
+    config.MaxFrames = 1;
+    gGame = {};
+
+    SECTION("Inherited stream")
+    {
+        config.ControlFd = 0;
+    }
+    SECTION("Await load handshake")
+    {
+        config.AwaitLoad = true;
+    }
+    CHECK(host::RunStatic(config, GetApi) == host::RunResult::ProtocolError);
+    CHECK(gGame.Updates == 0);
+    CHECK(gGame.IsDestroyed == false);
+}

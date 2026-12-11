@@ -593,6 +593,9 @@ else()
     # design section 2). Native-only: it uses dlopen and the Platform/RHI
     # session. The editor never links it; a project-owned host executable does.
     add_subdirectory(modules/runtime/game_host)
+    if(LUDUS_BUILD_TESTS AND NOT WIN32)
+        add_subdirectory(tests/sdk_consumer/game_frame)
+    endif()
 
     # SQ1 sequence capture runner and its raster producer; the CLI compiles renderer shaders.
     add_subdirectory(modules/runtime/sequence_capture)
@@ -679,6 +682,9 @@ if(LUDUS_BUILD_WEB_SAMPLES)
         message(FATAL_ERROR "Web sample players require Emscripten and LUDUS_BUILD_BEHAVIOR=ON")
     endif()
     add_subdirectory(apps/web_samples)
+endif()
+if(EMSCRIPTEN AND LUDUS_BUILD_WEB_PROBES)
+    add_subdirectory(tests/sdk_consumer/game_frame EXCLUDE_FROM_ALL)
 endif()
 if(LUDUS_BUILD_SCRIPT_INTERACTION OR LUDUS_BUILD_SCRIPT_SESSION OR LUDUS_BUILD_VISUAL_SEQUENCE)
     add_subdirectory(tools/script-interaction)

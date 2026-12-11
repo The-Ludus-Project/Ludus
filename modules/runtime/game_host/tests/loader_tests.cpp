@@ -246,3 +246,17 @@ TEST_CASE("ABI 1.0 module without ScriptDebug retains its common prefix", "[load
     CHECK(module.Table().StructSize == offsetof(ludus::runtime::game_api::GameApiTable, ProcessScriptDebug));
     CHECK(module.Table().ProcessScriptDebug == nullptr);
 }
+
+TEST_CASE("a truncated gameplay table is rejected before session callbacks", "[loader]")
+{
+    REQUIRE(SetFixtureFailure("table-header-truncated"));
+    LoadedModule module;
+    CHECK(Load(LUDUS_FIXTURE_A_PATH, module, 1) == LoadStatus::AbiRejected);
+    CHECK(module.IsLoaded() == false);
+    ludus::runtime::game_host::HostConfig config;
+    config.Mode = ludus::runtime::game_host::Presentation::Headless;
+    config.ModulePath = LUDUS_FIXTURE_A_PATH;
+    config.MaxFrames = 1;
+    CHECK(ludus::runtime::game_host::Run(config) == ludus::runtime::game_host::RunResult::IncompatibleModule);
+    REQUIRE(SetFixtureFailure(nullptr));
+}

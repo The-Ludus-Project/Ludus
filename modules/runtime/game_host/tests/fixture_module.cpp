@@ -1067,6 +1067,10 @@ LudusGetGameApi(ludus::foundation::uint32 hostAbiMajor,
     // Negotiate the common table size: copy only up to the host-provided size.
     const uint32 hostSize = outTable->StructSize;
     GameApiTable full = FixtureTable();
+    if (ShouldFail("table-header-truncated") == true)
+    {
+        full.StructSize = offsetof(GameApiTable, Update);
+    }
     if (ShouldFail("script-debug-truncated"))
     {
         full.StructSize = offsetof(GameApiTable, ProcessScriptDebug);
