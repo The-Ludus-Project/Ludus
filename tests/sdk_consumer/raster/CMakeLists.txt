@@ -218,3 +218,7 @@ if(NOT EMSCRIPTEN)
     ludus_add_mip_streaming_consumer(ludus_sdk_mip_streaming_consumer)
     target_compile_options(ludus_sdk_mip_streaming_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 endif()
+
+if(EMSCRIPTEN)
+    add_subdirectory(../terrain_readback terrain_readback)
+endif()

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Installed SDK terrain readback</title>
+<output id="status">Running terrain readback…</output>
+<script>
+const statusOutput = document.querySelector('#status');
+var Module = {
+  onExit(code) {
+    statusOutput.dataset.exitCode = String(code);
+    statusOutput.textContent = code === 0 ? 'Terrain readback passed' : 'Terrain readback failed';
+  }
+};
+</script>
+<script src="terrain_readback.js"></script>
+</html>

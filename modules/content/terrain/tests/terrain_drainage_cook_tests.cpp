@@ -13,6 +13,8 @@
 // change critical points and their connections; the saddle fixture applies that distinction to the terrain height
 // codec. No source code is copied from these works.
 
+#include "terrain_drainage_fixtures.h"
+
 #include <ludus/content/terrain/terrain_cook.h>
 #include <ludus/content/terrain/terrain_fields.h>
 #include <ludus/content/terrain/terrain_rivers.h>
@@ -43,10 +45,11 @@ using ludus::foundation::uint8;
 using ludus::foundation::usize;
 using terrain::TerrainCookStatus;
 using terrain::TerrainFlowDirection;
+using namespace ludus::content::terrain::testing;
 
-constexpr uint32 COARSE_PAGE_CELLS = 16;
+constexpr uint32 COARSE_PAGE_CELLS = DRAINAGE_PAGE_CELLS;
 constexpr uint32 FINE_PAGE_CELLS = 8;
-constexpr float32 QUANTUM_METRES = 1.0F / 64.0F;
+constexpr float32 QUANTUM_METRES = DRAINAGE_QUANTUM_METRES;
 /// Every source elevation is a binary32 value and every decoded height an exact multiple of the quantum, so the
 /// decode error is at most half a quantum with no further rounding.
 constexpr float64 HALF_QUANTUM_METRES = 0.5 * static_cast<float64>(QUANTUM_METRES);
@@ -55,13 +58,6 @@ constexpr int32 HALO = static_cast<int32>(format::PAGE_HALO_SAMPLES);
 constexpr usize SHUFFLE_STRIDE = 7;
 constexpr uint64 BASE_REVISION = 1;
 constexpr uint64 EDITED_REVISION = 2;
-
-/// One complete elevation field in field coordinates: column along +X, row along +Z.
-struct Field final
-{
-    terrain::TerrainFieldGrid Grid{};
-    Array<float32> Elevations;
-};
 
 [[nodiscard]] usize GetSampleIndex(const terrain::TerrainFieldGrid& grid, uint32 column, uint32 row)
 {
@@ -115,7 +111,7 @@ struct LayoutShape final
 
 /// Cook every page independently in a shuffled order, as concurrent workers would finish them, and assemble.
 void CookShuffled(const terrain::TerrainRevisionLayout& layout,
-                  const Field& field,
+                  const TerrainReadbackField& field,
                   terrain::TerrainCookedRevision& outRevision)
 {
     const usize pageCount = GetPageCount(layout);
@@ -127,7 +123,7 @@ void CookShuffled(const terrain::TerrainRevisionLayout& layout,
         const usize index = (i * SHUFFLE_STRIDE) % pageCount;
         const terrain::TerrainTileAddress address{layout.FirstPage.X + static_cast<int64>(index % layout.PagesX),
                                                   layout.FirstPage.Z + static_cast<int64>(index / layout.PagesX)};
-        REQUIRE(terrain::TryCookTerrainPage(layout, field.Grid, field.Elevations.AsView(), address, pages[i]) ==
+        REQUIRE(terrain::TryCookTerrainPage(layout, field.Grid, field.ElevationsMetres.AsView(), address, pages[i]) ==
                 TerrainCookStatus::Success);
     }
     REQUIRE(terrain::TryAssembleTerrainRevision(layout, pages.AsView(), outRevision) == TerrainCookStatus::Success);
@@ -245,14 +241,14 @@ void DecodeRevision(const terrain::TerrainCookedRevision& revision,
 }
 
 /// Largest |decoded - source| over the field, in metres.
-[[nodiscard]] float64 GetMaximumDecodeError(const Field& source, const DecodedRevision& decoded)
+[[nodiscard]] float64 GetMaximumDecodeError(const TerrainReadbackField& source, const DecodedRevision& decoded)
 {
     float64 largest = 0;
-    for (usize i = 0; i < source.Elevations.GetSize(); ++i)
+    for (usize i = 0; i < source.ElevationsMetres.GetSize(); ++i)
     {
         largest = math::Max(
             largest,
-            math::Abs(static_cast<float64>(decoded.Elevations[i]) - static_cast<float64>(source.Elevations[i])));
+            math::Abs(static_cast<float64>(decoded.Elevations[i]) - static_cast<float64>(source.ElevationsMetres[i])));
     }
     return largest;
 }
@@ -377,144 +373,10 @@ TraceToOutlet(const terrain::TerrainFieldGrid& grid, const Drainage& drainage, u
 
 namespace
 {
-/// The basin covers 3 by 3 coarse pages: 49 by 49 samples at one metre.
-constexpr uint32 BASIN_COARSE_PAGES = 3;
-/// The single outlet, on the domain's -Z border.
-constexpr uint32 OUTLET_COLUMN = 24;
-constexpr uint32 OUTLET_ROW = 0;
-/// Where tributaries A and B join the main stem.
-constexpr uint32 CONFLUENCE_COLUMN = 24;
-constexpr uint32 CONFLUENCE_ROW = 18;
-/// Channel heads; tributary A crosses the coarse page edges at x = 16 and z = 32, B at x = 32 and z = 32.
-constexpr uint32 TRIBUTARY_A_HEAD_COLUMN = 6;
-constexpr uint32 TRIBUTARY_B_HEAD_COLUMN = 42;
-constexpr uint32 TRIBUTARY_HEAD_ROW = 42;
-/// A raised trough between the two tributaries along z = 34, with its sill at x = 24.
-constexpr float64 DIVIDE_ROW = 34;
-constexpr float64 DIVIDE_WEST_X = 12;
-constexpr float64 DIVIDE_EAST_X = 36;
-constexpr float64 DIVIDE_SILL_X = 24;
-/// The sill stands this far above the channel beds where the trough meets them.
-constexpr float64 DIVIDE_SILL_RISE_METRES = 1.5;
-/// The trough floor falls this many metres per metre from the sill toward each tributary.
-constexpr float64 DIVIDE_FALL = 0.05;
-constexpr float64 CHANNEL_BASE_METRES = 10;
-/// Channel beds rise this many metres per metre of +Z.
-constexpr float64 CHANNEL_GRADIENT = 0.1;
-/// Valley walls rise this many metres per metre of distance from the nearest channel or trough.
-constexpr float64 VALLEY_SIDE_SLOPE = 0.6;
-/// Every border sample but the outlet, above the whole interior.
-constexpr float32 RIM_METRES = 45;
-/// A dam across tributary B, below the divide: field columns 20 through 47, rows 28 through 32.
-constexpr uint32 DAM_FIRST_COLUMN = 20;
-constexpr uint32 DAM_LAST_COLUMN = 47;
-constexpr uint32 DAM_FIRST_ROW = 28;
-constexpr uint32 DAM_LAST_ROW = 32;
-/// The dam crest, above the divide's sill, so tributary B's upper reach spills across the divide into A.
-constexpr float32 DAM_CREST_METRES = 24;
 /// Contributing area that starts a channel: above the rim gullies and the divide trough, below either tributary.
 constexpr float32 BASIN_CHANNEL_CATCHMENT_SQUARE_METRES = 100;
 /// Hillslope samples whose decoded routing may pick the other of two near-tied neighbours.
 constexpr usize MAXIMUM_NEAR_TIE_FLIPS = 8;
-
-/// The main stem and the two tributaries.
-constexpr usize BASIN_CHANNEL_COUNT = 3;
-
-/// A straight channel from its upstream point to its downstream point.
-struct ChannelLine final
-{
-    float64 UpstreamX = 0;
-    float64 UpstreamZ = 0;
-    float64 DownstreamX = 0;
-    float64 DownstreamZ = 0;
-};
-
-/// Distance from (x, z) to the closest point of a line, and that point.
-struct LineProximity final
-{
-    float64 Distance = 0;
-    float64 ClosestX = 0;
-    float64 ClosestZ = 0;
-};
-
-[[nodiscard]] LineProximity MeasureLineProximity(const ChannelLine& line, float64 x, float64 z)
-{
-    const float64 directionX = line.DownstreamX - line.UpstreamX;
-    const float64 directionZ = line.DownstreamZ - line.UpstreamZ;
-    const float64 lengthSquared = (directionX * directionX) + (directionZ * directionZ);
-    const float64 projection =
-        (((x - line.UpstreamX) * directionX) + ((z - line.UpstreamZ) * directionZ)) / lengthSquared;
-    const float64 t = math::Clamp(projection, 0.0, 1.0);
-    LineProximity proximity;
-    proximity.ClosestX = line.UpstreamX + (t * directionX);
-    proximity.ClosestZ = line.UpstreamZ + (t * directionZ);
-    const float64 offsetX = x - proximity.ClosestX;
-    const float64 offsetZ = z - proximity.ClosestZ;
-    proximity.Distance = math::Sqrt((offsetX * offsetX) + (offsetZ * offsetZ));
-    return proximity;
-}
-
-/// The basin: the lowest of a cone around each channel (bed rising with +Z) and around the divide trough (floor
-/// falling from its sill to both tributaries), inside a rim broken only by the outlet.
-[[nodiscard]] float32 ComputeBasinElevation(uint32 column, uint32 row, uint32 columns, uint32 rows)
-{
-    const bool isBorder = column == 0 || row == 0 || column + 1 == columns || row + 1 == rows;
-    if (isBorder == true && (column != OUTLET_COLUMN || row != OUTLET_ROW))
-    {
-        return RIM_METRES;
-    }
-    const float64 x = static_cast<float64>(column);
-    const float64 z = static_cast<float64>(row);
-    const StaticArray<ChannelLine, BASIN_CHANNEL_COUNT> channels{{
-        {CONFLUENCE_COLUMN, CONFLUENCE_ROW, OUTLET_COLUMN, OUTLET_ROW},
-        {TRIBUTARY_A_HEAD_COLUMN, TRIBUTARY_HEAD_ROW, CONFLUENCE_COLUMN, CONFLUENCE_ROW},
-        {TRIBUTARY_B_HEAD_COLUMN, TRIBUTARY_HEAD_ROW, CONFLUENCE_COLUMN, CONFLUENCE_ROW},
-    }};
-    float64 elevation = static_cast<float64>(RIM_METRES);
-    for (const ChannelLine& channel : channels)
-    {
-        const LineProximity proximity = MeasureLineProximity(channel, x, z);
-        const float64 bed = CHANNEL_BASE_METRES + (CHANNEL_GRADIENT * proximity.ClosestZ);
-        elevation = math::Min(elevation, bed + (VALLEY_SIDE_SLOPE * proximity.Distance));
-    }
-    const ChannelLine divide{DIVIDE_WEST_X, DIVIDE_ROW, DIVIDE_EAST_X, DIVIDE_ROW};
-    const LineProximity proximity = MeasureLineProximity(divide, x, z);
-    const float64 sill = CHANNEL_BASE_METRES + (CHANNEL_GRADIENT * DIVIDE_ROW) + DIVIDE_SILL_RISE_METRES;
-    const float64 floor = sill - (DIVIDE_FALL * math::Abs(proximity.ClosestX - DIVIDE_SILL_X));
-    elevation = math::Min(elevation, floor + (VALLEY_SIDE_SLOPE * proximity.Distance));
-    return static_cast<float32>(elevation);
-}
-
-void FillBasin(const terrain::TerrainRevisionLayout& layout, Field& outField)
-{
-    outField.Grid =
-    {
-        .Columns = (layout.PagesX * layout.CellsPerPage) + 1,
-        .Rows = (layout.PagesZ * layout.CellsPerPage) + 1,
-    };
-    REQUIRE(outField.Elevations.TryResize(terrain::GetTerrainSampleCount(outField.Grid)));
-    for (uint32 row = 0; row < outField.Grid.Rows; ++row)
-    {
-        for (uint32 column = 0; column < outField.Grid.Columns; ++column)
-        {
-            outField.Elevations[GetSampleIndex(outField.Grid, column, row)] =
-                ComputeBasinElevation(column, row, outField.Grid.Columns, outField.Grid.Rows);
-        }
-    }
-}
-
-/// Raise the dam to its crest without lowering anything, as a flatten-up stamp would.
-void StampDam(Field& inoutField)
-{
-    for (uint32 row = DAM_FIRST_ROW; row <= DAM_LAST_ROW; ++row)
-    {
-        for (uint32 column = DAM_FIRST_COLUMN; column <= DAM_LAST_COLUMN; ++column)
-        {
-            float32& elevation = inoutField.Elevations[GetSampleIndex(inoutField.Grid, column, row)];
-            elevation = math::Max(elevation, DAM_CREST_METRES);
-        }
-    }
-}
 
 /// One river extraction, with storage for any network the basin can hold.
 struct Network final
@@ -634,7 +496,8 @@ AreChannelAccumulationsWithin(const Network& network, const Drainage& first, con
 /// Check every channel sample on a page edge, and both ends of every channel step that crosses one, against each
 /// page whose core or halo holds them: the pages must decode identical heights within half a quantum of the source.
 /// Returns the number of channel steps that cross between owning pages.
-[[nodiscard]] usize CheckChannelPageEdges(const Field& source, const DecodedRevision& decoded, const Network& network)
+[[nodiscard]] usize
+CheckChannelPageEdges(const TerrainReadbackField& source, const DecodedRevision& decoded, const Network& network)
 {
     const terrain::TerrainRevisionLayout& layout = decoded.Manifest.GetLayout();
     const terrain::TerrainFieldGrid& grid = source.Grid;
@@ -643,7 +506,7 @@ AreChannelAccumulationsWithin(const Network& network, const Drainage& first, con
         const uint32 column = sample % grid.Columns;
         const uint32 row = sample / grid.Columns;
         const float64 owned = ReadPageSample(decoded, GetOwningPage(layout, {column, row}), {column, row});
-        CHECK(math::Abs(owned - static_cast<float64>(source.Elevations[sample])) <= HALF_QUANTUM_METRES);
+        CHECK(math::Abs(owned - static_cast<float64>(source.ElevationsMetres[sample])) <= HALF_QUANTUM_METRES);
         for (usize page = 0; page < pageCount; ++page)
         {
             if (IsInsidePageWindow(layout, GetPageLocalSample(layout, page, {column, row}), HALO) == true)
@@ -720,8 +583,8 @@ TEST_CASE("A branching basin drains identically through cooked pages at every pa
         MakeLayout({BASIN_COARSE_PAGES, BASIN_COARSE_PAGES, COARSE_PAGE_CELLS}, BASE_REVISION);
     const terrain::TerrainRevisionLayout fineLayout =
         MakeLayout({BASIN_COARSE_PAGES, BASIN_COARSE_PAGES, FINE_PAGE_CELLS}, BASE_REVISION);
-    Field source;
-    FillBasin(coarseLayout, source);
+    TerrainReadbackField source;
+    REQUIRE(TryBuildBasinField(source) == true);
     const terrain::TerrainFieldGrid& grid = source.Grid;
     const usize samples = terrain::GetTerrainSampleCount(grid);
     const usize outlet = GetSampleIndex(grid, OUTLET_COLUMN, OUTLET_ROW);
@@ -730,7 +593,7 @@ TEST_CASE("A branching basin drains identically through cooked pages at every pa
     // The control: drainage and rivers of the complete source field. Everything drains to the one outlet, and the
     // network joins one tributary from each side of the basin in an order-two main stem.
     Drainage control;
-    ComputeDrainage(grid, source.Elevations, control);
+    ComputeDrainage(grid, source.ElevationsMetres, control);
     CHECK(control.Summary.OutletSamples == 1);
     CHECK(control.Direction[outlet] == TerrainFlowDirection::Outlet);
     CHECK(control.Accumulation[outlet] == samples);
@@ -744,7 +607,7 @@ TEST_CASE("A branching basin drains identically through cooked pages at every pa
     // Cook serially at coarse pages and shuffled at both partitions; shuffling never changes the bytes, and both
     // partitions decode the same field.
     terrain::TerrainCookedRevision coarseRevision;
-    REQUIRE(terrain::TryCookTerrainRevision(coarseLayout, grid, source.Elevations.AsView(), coarseRevision) ==
+    REQUIRE(terrain::TryCookTerrainRevision(coarseLayout, grid, source.ElevationsMetres.AsView(), coarseRevision) ==
             TerrainCookStatus::Success);
     terrain::TerrainCookedRevision coarseShuffled;
     CookShuffled(coarseLayout, source, coarseShuffled);
@@ -783,16 +646,16 @@ TEST_CASE("A branching basin drains identically through cooked pages at every pa
     CHECK(CheckChannelPageEdges(source, fineDecoded, controlNetwork) >= 8);
 
     // Commit the dam: tributary B's upper reach ponds behind it and spills across the divide into A.
-    Field edited;
-    FillBasin(coarseLayout, edited);
-    StampDam(edited);
+    TerrainReadbackField edited;
+    REQUIRE(TryBuildBasinField(edited) == true);
+    StampBasinDam(edited);
     const terrain::TerrainSampleAddress origin = GetDomainOrigin(coarseLayout);
     const terrain::TerrainSampleRegion stamp{
         {origin.X + DAM_FIRST_COLUMN, origin.Z + DAM_FIRST_ROW},
         {origin.X + DAM_LAST_COLUMN, origin.Z + DAM_LAST_ROW},
     };
     Drainage editedControl;
-    ComputeDrainage(grid, edited.Elevations, editedControl);
+    ComputeDrainage(grid, edited.ElevationsMetres, editedControl);
     CHECK(IsRoutedAcrossDivide(grid, editedControl, TRIBUTARY_B_HEAD_COLUMN, TRIBUTARY_HEAD_ROW) == true);
     CHECK(editedControl.Accumulation[outlet] == samples);
     Network editedControlNetwork;
@@ -824,7 +687,7 @@ TEST_CASE("A branching basin drains identically through cooked pages at every pa
                                                       baseRevision.GetPagePackBytes(),
                                                       editedLayout,
                                                       grid,
-                                                      edited.Elevations.AsView(),
+                                                      edited.ElevationsMetres.AsView(),
                                                       stamp,
                                                       recooked,
                                                       summary) == TerrainCookStatus::Success);
@@ -906,108 +769,12 @@ TEST_CASE("A branching basin drains identically through cooked pages at every pa
 namespace
 {
 /// The saddle domain covers 3 by 2 coarse pages: 49 by 33 samples at one metre.
-constexpr uint32 SADDLE_COARSE_PAGES_X = 3;
-constexpr uint32 SADDLE_COARSE_PAGES_Z = 2;
-/// A closed lake west of a ridge on field column 16, a page edge at both partitions.
-constexpr uint32 RIDGE_COLUMN = 16;
-constexpr uint32 LAKE_CENTRE_COLUMN = 8;
-constexpr uint32 LAKE_CENTRE_ROW = 16;
-constexpr float32 LAKE_FLOOR_METRES = 5;
-/// The lake floor rises this many metres per metre from its centre, so it has a single sink.
-constexpr float32 LAKE_FLOOR_RISE = 0.125F;
-/// Ridge, rim and every sample outside the lake and the spill channels.
-constexpr float32 HIGHLAND_METRES = 40;
-/// The two passes on the ridge. The first has the lower sample index, so it wins a tie in the flood's order.
-constexpr uint32 FIRST_PASS_ROW = 10;
-constexpr uint32 SECOND_PASS_ROW = 22;
-/// Each spill channel runs from its pass along its row to an outlet on the +X border, falling this much per metre.
-constexpr float32 SPILL_CHANNEL_FALL = 0.25F;
-/// Pass heights are set relative to this exact code boundary.
-constexpr float32 PASS_BASE_METRES = 20;
-
-/// Pass height pairs on either side of one quantum.
-constexpr usize SADDLE_CASE_COUNT = 4;
-
-/// Two pass heights and the routing they produce through the decoded pages.
-struct SaddleCase final
-{
-    const char* Name = "";
-    float32 FirstPassMetres = 0;
-    float32 SecondPassMetres = 0;
-    /// Whether both passes quantize to one code.
-    bool IsTieExpected = false;
-    /// Whether the decoded lake drains through a different pass than the source lake.
-    bool ShouldOutletChange = false;
-    /// Without an outlet change, the samples the decoded routing moves from the other outlet to the expected one.
-    int64 ExpectedOutletGain = 0;
-};
-
-[[nodiscard]] float32 ComputeSaddleElevation(const SaddleCase& saddle, uint32 column, uint32 row, uint32 rows)
-{
-    const bool isLake = column >= 1 && column < RIDGE_COLUMN && row >= 1 && row + 1 < rows;
-    if (isLake == true)
-    {
-        const uint32 columnOffset =
-            column > LAKE_CENTRE_COLUMN ? column - LAKE_CENTRE_COLUMN : LAKE_CENTRE_COLUMN - column;
-        const uint32 rowOffset = row > LAKE_CENTRE_ROW ? row - LAKE_CENTRE_ROW : LAKE_CENTRE_ROW - row;
-        return LAKE_FLOOR_METRES + (LAKE_FLOOR_RISE * static_cast<float32>(columnOffset + rowOffset));
-    }
-    if (column >= RIDGE_COLUMN && (row == FIRST_PASS_ROW || row == SECOND_PASS_ROW))
-    {
-        const float32 pass = row == FIRST_PASS_ROW ? saddle.FirstPassMetres : saddle.SecondPassMetres;
-        return pass - (SPILL_CHANNEL_FALL * static_cast<float32>(column - RIDGE_COLUMN));
-    }
-    return HIGHLAND_METRES;
-}
-
-void FillSaddle(const terrain::TerrainRevisionLayout& layout, const SaddleCase& saddle, Field& outField)
-{
-    outField.Grid =
-    {
-        .Columns = (layout.PagesX * layout.CellsPerPage) + 1,
-        .Rows = (layout.PagesZ * layout.CellsPerPage) + 1,
-    };
-    REQUIRE(outField.Elevations.TryResize(terrain::GetTerrainSampleCount(outField.Grid)));
-    for (uint32 row = 0; row < outField.Grid.Rows; ++row)
-    {
-        for (uint32 column = 0; column < outField.Grid.Columns; ++column)
-        {
-            outField.Elevations[GetSampleIndex(outField.Grid, column, row)] =
-                ComputeSaddleElevation(saddle, column, row, outField.Grid.Rows);
-        }
-    }
-}
 } // namespace
 
 TEST_CASE("A shallow saddle on a page edge keeps its spill route only when the passes differ by over one quantum",
           "[terrain][cook][drainage]")
 {
-    constexpr float32 QUARTER = QUANTUM_METRES / 4;
-    constexpr float32 EIGHTH = QUANTUM_METRES / 8;
-    // Rounding to the nearest code is monotone, so quantization can merge two pass heights into one code but never
-    // reverse them; a merged pair then resolves by the flood's tie rule, ascending sample index.
-    const StaticArray<SaddleCase, SADDLE_CASE_COUNT> cases{{
-        {"passes 1.25 quanta apart", PASS_BASE_METRES + QUANTUM_METRES, PASS_BASE_METRES - QUARTER, false, false, 0},
-        {"passes half a quantum apart in one code, the tie favouring the other route",
-         PASS_BASE_METRES + QUARTER,
-         PASS_BASE_METRES - QUARTER,
-         true,
-         true,
-         0},
-        {"passes a quarter quantum apart across a code boundary",
-         PASS_BASE_METRES + (5 * EIGHTH),
-         PASS_BASE_METRES + (3 * EIGHTH),
-         false,
-         false,
-         0},
-        {"passes half a quantum apart in one code, the tie favouring the same route",
-         PASS_BASE_METRES - QUARTER,
-         PASS_BASE_METRES + QUARTER,
-         true,
-         false,
-         -1},
-    }};
-    for (const SaddleCase& saddle : cases)
+    for (const SaddleCase& saddle : GetSaddleCases())
     {
         DYNAMIC_SECTION(saddle.Name)
         {
@@ -1015,8 +782,8 @@ TEST_CASE("A shallow saddle on a page edge keeps its spill route only when the p
                 MakeLayout({SADDLE_COARSE_PAGES_X, SADDLE_COARSE_PAGES_Z, COARSE_PAGE_CELLS}, BASE_REVISION);
             const terrain::TerrainRevisionLayout fineLayout =
                 MakeLayout({SADDLE_COARSE_PAGES_X, SADDLE_COARSE_PAGES_Z, FINE_PAGE_CELLS}, BASE_REVISION);
-            Field source;
-            FillSaddle(coarseLayout, saddle, source);
+            TerrainReadbackField source;
+            REQUIRE(TryBuildSaddleField(saddle, source) == true);
             const terrain::TerrainFieldGrid& grid = source.Grid;
             const usize samples = terrain::GetTerrainSampleCount(grid);
             const usize firstOutlet = GetSampleIndex(grid, grid.Columns - 1, FIRST_PASS_ROW);
@@ -1029,7 +796,7 @@ TEST_CASE("A shallow saddle on a page edge keeps its spill route only when the p
             const usize expectedOutlet = isFirstPassLower == true ? firstOutlet : secondOutlet;
             const usize otherOutlet = isFirstPassLower == true ? secondOutlet : firstOutlet;
             Drainage control;
-            ComputeDrainage(grid, source.Elevations, control);
+            ComputeDrainage(grid, source.ElevationsMetres, control);
             CHECK(TraceToOutlet(grid, control, LAKE_CENTRE_COLUMN, LAKE_CENTRE_ROW) == expectedOutlet);
             const uint32 lakeSamples = (RIDGE_COLUMN - 1) * (grid.Rows - 2);
             CHECK(control.Accumulation[expectedOutlet] > lakeSamples);
@@ -1038,7 +805,7 @@ TEST_CASE("A shallow saddle on a page edge keeps its spill route only when the p
             // Cook at both partitions in shuffled order, plus a serial coarse cook; every cook decodes one field,
             // within half a quantum of the source everywhere, and both pages on the ridge agree on each pass.
             terrain::TerrainCookedRevision serial;
-            REQUIRE(terrain::TryCookTerrainRevision(coarseLayout, grid, source.Elevations.AsView(), serial) ==
+            REQUIRE(terrain::TryCookTerrainRevision(coarseLayout, grid, source.ElevationsMetres.AsView(), serial) ==
                     TerrainCookStatus::Success);
             terrain::TerrainCookedRevision coarseShuffled;
             terrain::TerrainCookedRevision fineShuffled;

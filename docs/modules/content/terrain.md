@@ -137,7 +137,13 @@ an interrupted publication leaves the previous revision usable.
 
 Pages hold quantized heights, not drainage. A consumer that reads decoded
 pages and reruns `TryComputeTerrainDrainage` gets a diagnostic, not the source
-drainage. Two fixtures in `terrain_drainage_cook_tests.cpp` measure the gap.
+drainage. The branching basin and shallow saddle in the
+`terrain_readback_corpus` measure the gap. The terrain module tests vary page
+partition and cook order. The Editor and installed SDK consumer cook those same
+source fields at one-metre spacing with 16-cell pages and a 1/64 m height step.
+The consumer reads every page independently, assembles the core samples, and
+checks the pinned manifest, the traced outlet and the contributing sample
+counts at the outlet and the basin confluence or selected saddle pass.
 
 **A branching basin.** Two tributaries cross page edges, join, and drain to
 one outlet. The fixture cooks the basin at 16-cell and 8-cell pages in
@@ -152,7 +158,9 @@ carry.
 
 A dam stamp diverts one tributary across a low divide. The recook rebuilds
 only the pages the stamp reaches, and they decode exactly as a clean cook of
-the final terrain. Drainage still changes on reused pages downstream of the
+the final terrain. The Editor test starts that recook from the preview's base
+revision and compares the decoded heights with a clean inspection of the
+stamped source. Drainage still changes on reused pages downstream of the
 divide. Recompute drainage over the whole field after every edit.
 
 **A shallow saddle.** A lake can spill over two passes on a page edge. The
@@ -194,7 +202,8 @@ If a consumer needs the source drainage topology, choose one of these:
 
 In the Editor, open **Edit Terrain…** and turn on **Show cooked pages**
 ([World authoring](../../development/editor-workspace.md#s4-scene-authoring)).
-The Editor cooks the terrain mesh's heights as one revision:
+The Editor cooks the terrain mesh's heights as one revision. For generated or
+grayscale PNG terrain it uses these settings:
 
 - The field is the mesh: one source elevation per vertex, at the mesh's
   spacing. The cooked format has one spacing, so the cells must be square.
@@ -208,8 +217,51 @@ The Editor cooks the terrain mesh's heights as one revision:
   field reproduces the manifest bytes.
 
 The Editor reads every page back from its own byte range and draws the page
-borders at the decoded heights. The Terrain panel reports the largest
-quantization error from the page records.
+borders at the decoded heights over the authored terrain. The Terrain panel
+reports the largest quantization error from the page records.
+
+For a source that already has measured heights, use **Import → Choose Height
+Source…** in the native Editor and select a sampled height JSON file. The World
+embeds the source and derives Width and Depth from the spacing and sample
+counts. It can be reopened in the browser Editor. Turn off **Carve rivers** and
+clear existing sculpt strokes when inspecting the original field. Its cooked
+revision records sampled recipe version 4 and uses the file's page size and
+quantum with signed 32-bit codes around zero.
+
+```json
+{
+  "spacingMetres": 1,
+  "cellsPerPage": 1,
+  "quantumMetres": 0.015625,
+  "rows": [[4, 3], [2, 1]]
+}
+```
+
+Rows advance along local +Z and columns along local +X, starting at the
+negative corner of the footprint. Use 2–64 samples per axis, a rectangular
+grid, and an exact binary32 spacing that places every sample exactly within a
+1–256 m footprint on each axis. Supply elevations in local metres within
+±128 m. Write the exact binary32 values as JSON numbers, for example by
+promoting float values to binary64 and emitting up to 17 significant digits.
+Choose a page size that divides both cell counts and yields at most four pages
+per axis. Use an exact binary32 height quantum from 2⁻²³ m to 128 m. The import
+reports which limit needs attention when it rejects an input.
+
+To open the drainage fixtures, build the standalone terrain consumer against
+an installed SDK. Choose a fixture name and redirect its JSON into a file.
+
+```sh
+cmake -S tests/sdk_consumer/terrain_readback -B out/terrain-readback \
+  -DCMAKE_PREFIX_PATH=/path/to/ludus-sdk
+cmake --build out/terrain-readback
+out/terrain-readback/ludus_sdk_terrain_consumer --export-fixture basin > basin.json
+out/terrain-readback/ludus_sdk_terrain_consumer --export-fixture saddle-redirected > saddle.json
+```
+
+Use `dammed-basin` to inspect the final stamped field. The other saddle cases
+are `saddle-separated`, `saddle-across-code-boundary` and
+`saddle-same-outlet-tie`. Running the consumer without arguments verifies the
+readback corpus.
 
 An SDK consumer reads the same revision with the installed targets:
 
@@ -222,8 +274,8 @@ Validate the manifest with `TryReadTerrainManifest`. For each record, pass
 exactly its `ByteOffset`/`ByteSize` range of the page pack to
 `TryReadTerrainPage`, then decode samples with `TryGetTerrainPageHeight`.
 
-`tests/sdk_consumer/terrain_readback_corpus.h` pins this path for both noise
-layouts. Its field is the Editor terrain with 64 samples over 31.5 m, so the
+`tests/sdk_consumer/terrain_readback_corpus.h` also pins this path for both noise
+layouts. Its generated field is the Editor terrain with 64 samples over 31.5 m, so the
 revision has 3 × 3 pages of 21 cells. The module tests, the Editor tests and
 the installed SDK consumer each cook it and compare one manifest digest. The
 consumer reads the revision page by page, so the Editor and the SDK check the
