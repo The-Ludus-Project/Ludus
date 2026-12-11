@@ -163,6 +163,8 @@ struct RenderGraphPackage::State final
     StaticArray<format::Pass, format::MAX_PASSES> Passes{};
     StaticArray<BorrowedView<const char>, format::MAX_PASSES> PassNames{};
     bool HasPassNames = false;
+    bool HasProgramNames = false;
+    StaticArray<BorrowedView<const char>, format::STAGE_ROLE_COUNT> ProgramNames{};
     bool HasLightTransformer = false;
     /// Decoded by DecodeRayPathCapture: the ray kernel is the diagnostic capture variant.
     bool IsRayPathCapture = false;
@@ -292,17 +294,16 @@ RenderGraphPackageStatus RenderGraphPackage::State::DecodeRecipeKeys(ByteReader&
 
 RenderGraphPackageStatus RenderGraphPackage::State::ValidateProgramComputes() const noexcept
 {
-    // The cooker writes version 50 only for split kernels. Each set bit names a program that an ordered compute pass
-    // dispatches, and its kernel replaces the persistent writer, or the record reader for a reader program, on exactly
-    // that kernel's targets with the same workgroup. Native ray stages keep their merged kernel.
+    // Each bit identifies a dispatched program that replaces its writer or reader kernel on every target.
+    // Native ray stages keep their merged kernel.
     constexpr uint32 MAX_PROGRAM_COMPUTE_MASK = (uint32{1} << format::MAX_RAY_PROGRAMS) - 1;
-    if (ProgramComputeMask == 0 || ProgramComputeMask > MAX_PROGRAM_COMPUTE_MASK)
+    if (ProgramComputeMask > MAX_PROGRAM_COMPUTE_MASK)
     {
         return RenderGraphPackageStatus::Malformed;
     }
     for (const StageView& view : Stages[format::NATIVE_RAY_STAGE_ROLE])
     {
-        if (view.IsPresent == true)
+        if (view.IsPresent == true && ProgramComputeMask != 0)
         {
             return RenderGraphPackageStatus::Malformed;
         }
@@ -367,6 +368,26 @@ RenderGraphPackageStatus RenderGraphPackage::State::DecodeStages(ByteReader& ino
             (blockCount != 0 && target != static_cast<uint32>(format::ShaderTarget::GlslEs)))
         {
             return RenderGraphPackageStatus::Malformed;
+        }
+        if (HasProgramNames == true)
+        {
+            const uint32 length = inoutReader.ReadWord();
+            if (length == 0 || length >= rhi::GPU_SCOPE_NAME_BYTES)
+            {
+                return RenderGraphPackageStatus::Malformed;
+            }
+            const std::span<const uint8> name = inoutReader.ReadPadded(length);
+            const BorrowedView<const char> programName{reinterpret_cast<const char*>(name.data()), name.size()};
+            rhi::GpuDebugName validated;
+            const BorrowedView<const char> existing = ProgramNames[role];
+            if (inoutReader.IsOk() == false || rhi::MakeGpuDebugName(programName, validated) == false ||
+                (existing.IsEmpty() == false &&
+                 std::string_view{existing.GetDataOrNull(), existing.GetSize()} !=
+                     std::string_view{programName.GetDataOrNull(), programName.GetSize()}))
+            {
+                return RenderGraphPackageStatus::Malformed;
+            }
+            ProgramNames[role] = programName;
         }
         const bool isNativeRayRole = role == format::NATIVE_RAY_STAGE_ROLE;
         if (isNativeRayRole == true &&
@@ -1163,8 +1184,8 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     const uint32 magic = reader.ReadWord();
     const uint32 version = reader.ReadWord();
     if (magic != expectedMagic ||
-        (version != format::PROGRAM_COMPUTE_PACKAGE_VERSION && version != format::NAMED_UNIFORM_PACKAGE_VERSION &&
-         version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
+        (version != format::PROGRAM_NAME_PACKAGE_VERSION && version != format::PROGRAM_COMPUTE_PACKAGE_VERSION &&
+         version != format::NAMED_UNIFORM_PACKAGE_VERSION && version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
          version != format::SAMPLED_TEXTURES_PACKAGE_VERSION &&
          version != format::SHADER_TEXTURE_ACCESS_PACKAGE_VERSION && version != format::RECORD_READER_PACKAGE_VERSION &&
          version != format::NATIVE_GRAPH_RECORD_PACKAGE_VERSION && version != format::IMAGE_LAUNCH_PACKAGE_VERSION &&
@@ -1199,6 +1220,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     candidate->IsCaptureProfile = expectedMagic == format::CAPTURE_PROFILE_PACKAGE_MAGIC;
     candidate->CanHaveRecordReadCompute = version >= format::RECORD_READER_PACKAGE_VERSION;
     candidate->CanHaveProgramCompute = version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION;
+    candidate->HasProgramNames = version >= format::PROGRAM_NAME_PACKAGE_VERSION;
     candidate->CanHaveDirectionalNearCascades = version >= format::DIRECTIONAL_NEAR_PACKAGE_VERSION;
     candidate->HasRelativeSizes = version >= format::VIEW_PACKAGE_VERSION;
     candidate->HasSceneData = version >= format::SCENE_PACKAGE_VERSION;
@@ -1590,6 +1612,10 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     if (version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION)
     {
         candidate->ProgramComputeMask = reader.ReadWord();
+        if (version == format::PROGRAM_COMPUTE_PACKAGE_VERSION && candidate->ProgramComputeMask == 0)
+        {
+            return RenderGraphPackageStatus::Malformed;
+        }
         status = candidate->ValidateProgramComputes();
         if (status != RenderGraphPackageStatus::Ready)
         {
@@ -1792,6 +1818,7 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
                 result.ProgramComputeArtifacts[role - format::RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST];
             const StaticArray<State::StageView, format::SHADER_TARGET_COUNT>& views = state.Stages[role];
             artifact.Stage = rhi::ShaderStage::Compute;
+            artifact.DebugName = state.ProgramNames[role];
             const State::StageView& metal = views[static_cast<usize>(format::ShaderTarget::Metal)];
             const State::StageView& spirv = views[static_cast<usize>(format::ShaderTarget::Spirv)];
             const State::StageView& wgsl = views[static_cast<usize>(format::ShaderTarget::Wgsl)];
@@ -1831,6 +1858,7 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
                 ? *members[role]
                 : result.AdditionalRasterStages[role - format::LEGACY_STAGE_ROLE_COUNT];
         description.ShouldPrepareAsynchronously = shouldPrepareAsynchronously;
+        description.Artifact.DebugName = state.ProgramNames[role];
         const StaticArray<State::StageView, format::SHADER_TARGET_COUNT>& views = state.Stages[role];
         bool hasArtifact = false;
         for (const State::StageView& view : views)

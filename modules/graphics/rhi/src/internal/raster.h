@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/native_compute.h>
 
@@ -137,6 +138,7 @@ struct RasterShaderInfo final
     char TextureNames[RASTER_BINDINGS][64]{};
     foundation::uint32 TextureSamplers[RASTER_BINDINGS]{};
     bool ShouldPrepareAsynchronously = false;
+    GpuDebugName DebugName;
 };
 struct RasterViewSource final
 {
@@ -198,6 +200,7 @@ struct RasterPipelineInfo final
     RasterStencilFace StencilFront{}, StencilBack{};
     foundation::uint32 StencilReadMask = 255, StencilWriteMask = 255, StencilReference = 0;
     bool ShouldPrepareAsynchronously = false;
+    GpuDebugName DebugName;
 };
 struct ComputePipelineInfo final
 {
@@ -207,6 +210,7 @@ struct ComputePipelineInfo final
     foundation::usize Layout = 0;
     foundation::uint32 WorkgroupSize[3]{1, 1, 1};
     bool ShouldPrepareAsynchronously = false;
+    GpuDebugName DebugName;
 };
 struct ComputePacket final
 {

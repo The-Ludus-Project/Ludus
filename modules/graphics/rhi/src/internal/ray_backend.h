@@ -41,7 +41,7 @@ struct NativeRaySubmission final
 namespace ludus::graphics::rhi::backend
 {
 RayCapabilities RayLimits() noexcept;
-RasterStatus RayCreateProgram(foundation::usize, const ShaderDescription&) noexcept;
+RasterStatus RayCreateProgram(foundation::usize, const ShaderDescription&, const GpuDebugName&) noexcept;
 RasterStatus RayCreateGeometry(foundation::usize, const RayGeometryDescription&, RayAllocation&) noexcept;
 RasterStatus RayCreateProceduralGeometry(foundation::usize slot,
                                          const RayProceduralGeometryDescription& description,

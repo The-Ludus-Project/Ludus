@@ -86,6 +86,7 @@ struct Shader final
 struct Layout final
 {
     ComOwner<ID3D12RootSignature> Signature;
+    bool HasDebugName = false;
 };
 /// Marks a set entry that holds no descriptor of the device resource heap.
 constexpr uint32 NO_DESCRIPTOR = ~uint32{0};
@@ -1380,6 +1381,20 @@ D3D12_SHADER_BYTECODE GetShader(usize slot) noexcept
 ID3D12RootSignature* GetSignature(usize slot) noexcept
 {
     return GetRasterD3D12().Layouts[slot].Signature.Get();
+}
+void SetPipelineDebugName(ID3D12PipelineState* stateOrNull, usize layoutSlot, const GpuDebugName& name) noexcept
+{
+    if (name.Text[0] == '\0')
+    {
+        return;
+    }
+    SetD3d12Name(stateOrNull, name.Text.GetData());
+    Layout& layout = GetRasterD3D12().Layouts[layoutSlot];
+    if (layout.HasDebugName == false)
+    {
+        SetD3d12Name(layout.Signature.Get(), name.Text.GetData());
+        layout.HasDebugName = true;
+    }
 }
 Attachment GetAttachment(usize slot, uint32 mip, uint32 layer) noexcept
 {

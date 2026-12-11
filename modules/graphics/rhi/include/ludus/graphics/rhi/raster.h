@@ -779,6 +779,11 @@ struct RasterPipelineDescription final
     /// and does not force early depth/stencil tests.
     /// Coverage masks color and depth/stencil writes. A color resolve also resolves the stored alpha.
     bool ShouldUseAlphaToCoverage = false;
+    /// Optional program ID or recipe name, copied at creation or request. Empty uses the
+    /// fragment's shader name, then the vertex's. Invalid GpuDebugName text returns
+    /// InvalidDescription. Shared native pipelines keep the name of the creating request.
+    /// The name has no effect on pipeline identity or rendering.
+    ludus::foundation::BorrowedView<const char> DebugName{nullptr, 0};
 };
 /// One vertex-stream slice, borrowed during DrawIndexed and retained through submission.
 struct RasterVertexSlice final

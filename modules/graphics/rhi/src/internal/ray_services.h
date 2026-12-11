@@ -221,6 +221,11 @@ CreateRayQueryProgram(DeviceHandle device, const ShaderDescription& description,
     {
         return admission;
     }
+    GpuDebugName debugName;
+    if (MakeGpuDebugName(description.DebugName, debugName) == false)
+    {
+        return RasterStatus::InvalidDescription;
+    }
     if (backend::RayLimits().InlineQueries == false)
     {
         return RasterStatus::Unsupported;
@@ -230,8 +235,8 @@ CreateRayQueryProgram(DeviceHandle device, const ShaderDescription& description,
     {
         return RasterStatus::InvalidDescription;
     }
-    return Publish(RasterKind::RayProgram, output, [&description](usize slot, Record&) noexcept {
-        return backend::RayCreateProgram(slot, description);
+    return Publish(RasterKind::RayProgram, output, [&description, &debugName](usize slot, Record&) noexcept {
+        return backend::RayCreateProgram(slot, description, debugName);
     });
 }
 namespace

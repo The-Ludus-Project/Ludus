@@ -200,8 +200,9 @@ The Wayland row is a tool/capture-route compatibility gap, and the WebGPU row is
 available-hardware validation work; neither is a missing-hardware exemption.
 WebGL 2 retains the G0 name bookkeeping contract without native resource labels;
 [#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194) owns browser-tool
-qualification and its explicit naming limits. Shader and pipeline naming is
-separate work in [#2919](https://github.com/The-Ludus-Project/Ludus/issues/2919).
+qualification and its explicit naming limits. The G0 program-label follow-up
+records pipeline and shader inspection separately from the resource and scope
+evidence above. See [qualification with the G3 fixture](../architecture/graphics-debugging.md#g0-pipeline-name-qualification-with-the-g3-fixture).
 
 ### Detached GPU replay
 

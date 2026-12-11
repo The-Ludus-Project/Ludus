@@ -238,6 +238,7 @@ RasterStatus RasterCreatePipeline(usize slot, const RasterPipelineInfo& info, ui
     {
         return GetFailure(result);
     }
+    SetPipelineDebugName(stateOrNull, info.Layout, info.DebugName);
     GetDrawD3D12().Pipelines[slot] = {ComOwner<ID3D12PipelineState>(stateOrNull), info};
     return RasterStatus::Ready;
 }

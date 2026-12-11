@@ -6,7 +6,7 @@ RayCapabilities RayLimits() noexcept
 {
     return {};
 }
-RasterStatus RayCreateProgram(foundation::usize, const ShaderDescription&) noexcept
+RasterStatus RayCreateProgram(foundation::usize, const ShaderDescription&, const GpuDebugName&) noexcept
 {
     return RasterStatus::Unsupported;
 }

@@ -1060,14 +1060,15 @@ function(ludus_add_default_render_graph_fixtures target)
     set(_LUDUS_RENDER_GRAPH_RECIPE_MANIFEST "${baseline_manifest}")
     ludus_compile_render_graph(TARGET ${target} NAME rg2_clustered_slang
         MANIFEST "${clustered_slang_staged}/main.lushader.json" CONFIGURATION Default RUNTIME_PACKAGE)
-    if(target STREQUAL "ludus_renderer_render_tests" AND TARGET ludus_renderdoc_capture_tests)
+    if(target STREQUAL "ludus_renderer_render_tests" AND renderer_capture_fixture_target AND
+       TARGET "${renderer_capture_fixture_target}")
         # Reuse this fixture's owned retained-Slang recipe manifest for the G3 matched pair too.
         foreach(configuration Default ZPrepass)
-            ludus_compile_render_graph(TARGET ludus_renderdoc_capture_tests NAME capture_slang_${configuration}
+            ludus_compile_render_graph(TARGET ${renderer_capture_fixture_target} NAME capture_slang_${configuration}
                 MANIFEST "${capture_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
             cmake_path(GET capture_slang_${configuration}_RUNTIME_PACKAGE PARENT_PATH capture_slang_directory)
             string(TOUPPER "${configuration}" configuration_constant)
-            target_compile_definitions(ludus_renderdoc_capture_tests PRIVATE
+            target_compile_definitions(${renderer_capture_fixture_target} PRIVATE
                 LUDUS_CAPTURE_SLANG_${configuration_constant}_DIRECTORY="${capture_slang_directory}")
         endforeach()
     endif()
@@ -1081,34 +1082,38 @@ function(ludus_add_default_render_graph_fixtures target)
 endfunction()
 
 # G3: a small matched capture pair without building the complete reference renderer suite.
-# The normal GPU test also runs without RenderDoc; explicit capture is opt-in through the
-# documented destination environment variable and requires launch attachment.
-if(TARGET ludus_rhi_render_tests AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(ludus_renderdoc_capture_tests tests/renderdoc_capture_tests.cpp)
-    target_include_directories(ludus_renderdoc_capture_tests PRIVATE ../rhi/src "${PROJECT_SOURCE_DIR}/tests/support")
-    target_link_libraries(ludus_renderdoc_capture_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationFilesystem
+# The ordinary GPU test runs without an attached debugger. Explicit capture is opt-in.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(renderer_capture_fixture_target ludus_renderdoc_capture_tests)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(renderer_capture_fixture_target ludus_metal_pipeline_capture_tests)
+endif()
+if(TARGET ludus_rhi_render_tests AND renderer_capture_fixture_target)
+    add_executable(${renderer_capture_fixture_target} tests/renderdoc_capture_tests.cpp)
+    target_include_directories(${renderer_capture_fixture_target} PRIVATE ../rhi/src "${PROJECT_SOURCE_DIR}/tests/support")
+    target_link_libraries(${renderer_capture_fixture_target} PRIVATE Ludus::GraphicsRenderer Ludus::FoundationFilesystem
         Ludus::FoundationThreading Ludus::FoundationTime ludus_test_files Catch2::Catch2WithMain)
-    target_compile_definitions(ludus_renderdoc_capture_tests PRIVATE
+    target_compile_definitions(${renderer_capture_fixture_target} PRIVATE
         LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds})
-    ludus_apply_project_defaults(ludus_renderdoc_capture_tests)
-    ludus_enable_test_exceptions(ludus_renderdoc_capture_tests)
-    add_test(NAME ludus_renderdoc_capture_tests COMMAND ludus_renderdoc_capture_tests)
-    set_tests_properties(ludus_renderdoc_capture_tests PROPERTIES
+    ludus_apply_project_defaults(${renderer_capture_fixture_target})
+    ludus_enable_test_exceptions(${renderer_capture_fixture_target})
+    add_test(NAME ${renderer_capture_fixture_target} COMMAND ${renderer_capture_fixture_target})
+    set_tests_properties(${renderer_capture_fixture_target} PROPERTIES
         LABELS "renderer;rhi;gpu" TIMEOUT ${renderer_test_case_timeout_seconds})
-    ludus_add_software_vulkan_thread_stack(ludus_renderdoc_capture_tests)
-    ludus_compile_renderer_shaders(TARGET ludus_renderdoc_capture_tests SHADERS renderer_composite)
-    ludus_compile_shader(TARGET ludus_renderdoc_capture_tests NAME rg2_depth_display RASTER
+    ludus_add_software_vulkan_thread_stack(${renderer_capture_fixture_target})
+    ludus_compile_renderer_shaders(TARGET ${renderer_capture_fixture_target} SHADERS renderer_composite)
+    ludus_compile_shader(TARGET ${renderer_capture_fixture_target} NAME rg2_depth_display RASTER
         SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/depth_display.slang" VERTEX VSMain FRAGMENT PSMain)
-    ludus_compile_shader(TARGET ludus_renderdoc_capture_tests NAME rg2_depth_bits RASTER
+    ludus_compile_shader(TARGET ${renderer_capture_fixture_target} NAME rg2_depth_bits RASTER
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/depth_bits.slang" VERTEX VSMain FRAGMENT PSMain)
     set(capture_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/renderdoc")
     ludus_stage_linear_default_render_graph("${capture_staged}")
     foreach(configuration Default ZPrepass)
-        ludus_compile_render_graph(TARGET ludus_renderdoc_capture_tests NAME capture_${configuration}
+        ludus_compile_render_graph(TARGET ${renderer_capture_fixture_target} NAME capture_${configuration}
             MANIFEST "${capture_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
         cmake_path(GET capture_${configuration}_RUNTIME_PACKAGE PARENT_PATH capture_directory)
         string(TOUPPER "${configuration}" configuration_constant)
-        target_compile_definitions(ludus_renderdoc_capture_tests PRIVATE
+        target_compile_definitions(${renderer_capture_fixture_target} PRIVATE
             LUDUS_CAPTURE_${configuration_constant}_DIRECTORY="${capture_directory}")
     endforeach()
 endif()

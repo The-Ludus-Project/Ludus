@@ -136,6 +136,7 @@ RasterStatus ComputeCreatePipeline(usize slot, const ComputePipelineInfo& info, 
                : device->GetDeviceRemovedReason() != S_OK ? RasterStatus::DeviceLost
                                                           : RasterStatus::Failed;
     }
+    SetPipelineDebugName(stateOrNull, info.Layout, info.DebugName);
     GetComputeD3D12().Pipelines[slot] = { .State = ComOwner<ID3D12PipelineState>(stateOrNull), .Layout = info.Layout };
     return RasterStatus::Ready;
 }
