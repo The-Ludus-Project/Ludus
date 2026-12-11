@@ -270,7 +270,12 @@ out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_execution.
 """),
     # Links the engine ray kernels (software and native) against the SDK's staged helper files,
     # so an engine include that the helper does not stage fails here, not in user projects.
-    Check('render-graph-fixtures', 'Compile render-graph ray, compute and build fixtures with the installed helper', needs=('sdk-install',), env={'LUDUS_RG1_SLANG': '$GITHUB_WORKSPACE/out/shader-tools/slang/bin/slangc', 'LUDUS_RG1_CROSS': '$GITHUB_WORKSPACE/out/shader-tools/spirv-cross/bin/spirv-cross', 'LUDUS_RG1_HELPER': '$GITHUB_WORKSPACE/out/install/macos-clang-development/lib/cmake/Ludus/shaders'},
+    Check('render-graph-fixtures', 'Compile render-graph ray, compute, build and target code fixtures',
+          needs=('sdk-install',),
+          env={'LUDUS_RG1_SLANG': '$GITHUB_WORKSPACE/out/shader-tools/slang/bin/slangc',
+               'LUDUS_RG1_CROSS': '$GITHUB_WORKSPACE/out/shader-tools/spirv-cross/bin/spirv-cross',
+               'LUDUS_RG1_HELPER': '$GITHUB_WORKSPACE/out/install/macos-clang-development/lib/cmake/Ludus/shaders',
+               'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/install/macos-clang-development/bin/luslc'},
           run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_shader_target -v
 """),
     Check('release-packages', 'Verify signed macOS game release packages', needs=('sdk-install', 'project-tooling-cli'), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=30,
