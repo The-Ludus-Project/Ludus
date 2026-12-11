@@ -132,6 +132,9 @@ missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Vulkan | `upload-ring-accounting` | Passed | physical | Intel(R) UHD Graphics 620 (WHL GT2) | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1 LTS | manual | `d1a6dbf71` | 2026-12-11 | [#1295 installed SDK readback](https://github.com/The-Ludus-Project/Ludus/issues/1295#issuecomment-7614820401) |  |
+| Metal | `upload-ring-accounting` | Gap | physical | Hardware run pending | — | macOS | manual | `d1a6dbf71` | 2026-12-11 | [#1295 native scope](https://github.com/The-Ludus-Project/Ludus/issues/1295#issuecomment-7614820401) | [#3157](https://github.com/The-Ludus-Project/Ludus/issues/3157) |
+| D3D12 | `upload-ring-accounting` | Gap | physical | Hardware run pending | — | Windows | manual | `d1a6dbf71` | 2026-12-11 | [#1295 native scope](https://github.com/The-Ludus-Project/Ludus/issues/1295#issuecomment-7614820401) | [#3156](https://github.com/The-Ludus-Project/Ludus/issues/3156) |
 | Metal | `inline-ray-queries` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `4bf897a00` | 2026-12-08 | [#2386 DDGI editor replay](https://github.com/The-Ludus-Project/Ludus/issues/2386#issuecomment-7506982141) | |
 | Metal | `portable-raster` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `90afe4dfb` | 2026-12-10 | [#2851 hosted Play and relocated World Release](https://github.com/The-Ludus-Project/Ludus/issues/2851#issuecomment-7599891978) | |
 | Metal | `surface-presentation` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `90afe4dfb` | 2026-12-10 | [#2851 hosted Play and relocated World Release](https://github.com/The-Ludus-Project/Ludus/issues/2851#issuecomment-7599891978) | |
