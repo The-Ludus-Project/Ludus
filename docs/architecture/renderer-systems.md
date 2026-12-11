@@ -7155,10 +7155,9 @@ The two-event study follows [Nicolas Holzschuch and Jean-Dominique Gascuel,
 33(3)](https://doi.org/10.1109/MCG.2013.19).
 
 Run `ludus_renderer_render_tests "Plane-parallel skin comparator resolves escape and absorption by scattering order"`
-for the complete order breakdown. The paired fixture
-`Reference skin slab reflection and transmission compared with plane-parallel transport`
-checks 5, 15, 25 and 50 mm against axial radiance and 1 m against the original
-half-space profile. The 25 mm control is held out of calibration. Thin control
+for the complete order breakdown. The paired slab cases check 5, 15, 25 and 50 mm against axial radiance and
+1 m against the original half-space profile. Each thickness has its own
+CTest case and the renderer's existing reference-case deadline. The 25 mm control is held out of calibration. Thin control
 radiance is compared within 0.006 scene-linear radiance units plus six combined
 standard errors. The fixture also bounds the combined diffuse face power by
 the authored RGB albedo and checks raw CPU/GPU AOV parity across six matched
@@ -7166,6 +7165,68 @@ seeds. The lit-room fixture checks depths 1 and 4. Set
 `LUDUS_SKIN_BUST_CAPTURES` to an existing directory when running the
 `[skin-bust]` editor test to write the front-lit and backlit views as PNG and raw
 LUHDR01 at 1,024 samples per pixel.
+
+#### Metal finite-slab validation
+
+On Apple M5 Metal (macOS 26.6, 25G72), the CPU oracle and GPU-compute renderer
+passed the slab sweep and the original 1 m half-space and shadow-edge controls.
+The focused build rebuilt both tracing paths at commit `8a2a819aa` and linked
+against the existing macOS Development runtime. It measured 64×2 pixels at 256
+samples per pixel over six matched seeds.
+
+| Thickness | Red reflected, comparator | CPU | Metal | Red transmitted, comparator | CPU | Metal |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 mm | 0.157392 | 0.160215 | 0.160212 | 0.141431 | 0.143006 | 0.143006 |
+| 15 mm | 0.236395 | 0.236733 | 0.236729 | 0.110609 | 0.109425 | 0.109425 |
+| 25 mm | 0.243237 | 0.246216 | 0.246212 | 0.041124 | 0.043679 | 0.043679 |
+| 50 mm | 0.243619 | 0.247551 | 0.247547 | 0.001755 | 0.001639 | 0.001639 |
+
+The [full RGB measurements](../assets/renderer/reference-skin-slab-metal.json)
+include the signed errors and standard errors for both tracers. Across the four
+thin controls, the largest CPU/Metal mean difference was 0.000005. The largest
+absolute difference from the comparator was 0.00394 scene-linear radiance units.
+The highest upper bound on combined reflected and transmitted diffuse power
+was 49.4% of one channel's authored albedo, including six standard errors and
+removing the normal-incidence Fresnel scale.
+
+The lit-room fixture passed its raw emission, direct, indirect and total AOV
+checks at depths 1 and 4 with `UniformArea` and `SeparateDirectional`. The
+Slang-original and LUSL kernels committed identical pixels. The admission
+fixture passed its unsupported light estimator, medium and optical wavelength
+checks. Both tracers preserved the active capture after a rejected update.
+The adapter reported inline ray queries unavailable for the native-query
+admission check.
+
+#### Current character bust and ear
+
+The editor's character bust was captured at 96×96 pixels, 1,024 samples per pixel,
+depth 3 and seed 1373 using the same World import, case lighting and camera as
+the baseline. The focused editor fixture linked the existing macOS editor
+support libraries with the rebuilt reference transport and Metal shader.
+The table sums scene-linear Rec. 709 luminance over the whole image.
+
+| View | Skin CPU | Skin Metal | Metallic/roughness Metal | Skin / control | CPU/Metal mean pixel difference, relative to brightest pixel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Front | 619.191957 | 619.186949 | 634.571869 | 0.9758 | 8.16359e-07 |
+| Back | 33.422516 | 33.422538 | 32.919602 | 1.0153 | 8.9674e-08 |
+
+| Backlit view | Skin CPU oracle | Skin Metal | Metallic/roughness Metal |
+| --- | --- | --- | --- |
+| Bust | ![Backlit skin bust on CPU](../assets/renderer/reference-skin-bust/back-skin-cpu.png) | ![Backlit skin bust on Metal](../assets/renderer/reference-skin-bust/back-skin-gpu.png) | ![Backlit control bust on Metal](../assets/renderer/reference-skin-bust/back-control-gpu.png) |
+| Visible ear | ![Backlit skin ear on CPU](../assets/renderer/reference-skin-bust/back-ear-skin-cpu.png) | ![Backlit skin ear on Metal](../assets/renderer/reference-skin-bust/back-ear-skin-gpu.png) | ![Backlit control ear on Metal](../assets/renderer/reference-skin-bust/back-ear-control-gpu.png) |
+
+The visible ear crop covers columns 38–45 and rows 34–44, zero-based from the
+upper left. Its raw luminance totals are 8.558190 on the CPU oracle,
+8.558209 on Metal and 8.309143 for the Metal control.
+The skin crop is 3.00% brighter than the control, with the warm contribution visible
+inside the ear and along its edge. The full backlit image gain fell from about
+4% in the baseline capture to 1.53% with the finite-slab correction.
+
+The [raw RGB totals and capture hashes](../assets/renderer/reference-skin-bust/linear-totals.json)
+include the full images and the ear region. The front-lit captures are available
+for [CPU skin](../assets/renderer/reference-skin-bust/front-skin-cpu.png),
+[Metal skin](../assets/renderer/reference-skin-bust/front-skin-gpu.png), and the
+[Metal control](../assets/renderer/reference-skin-bust/front-control-gpu.png).
 
 #### Narrow-spot reflection study
 

@@ -8954,8 +8954,9 @@ TEST_CASE("Plane-parallel skin comparator resolves escape and absorption by scat
     CHECK(hasHeldOutError == true);
 }
 
-TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport",
-          "[renderer][gpu][reference-compute][skin]")
+namespace
+{
+void CheckReferenceSkinSlab(float32 thicknessWorld)
 {
     rhi::Shutdown();
     struct Guard final
@@ -8984,124 +8985,146 @@ TEST_CASE("Reference skin slab reflection and transmission compared with plane-p
     rr::ReferenceCaptureDescription capture = MakeSkinCapture(SKIN_SAMPLES, SKIN_FIRST_SEED);
     capture.LightCount = 1;
 
-    for (const float32 thicknessWorld :
-         {SLAB_THIN_WORLD, SLAB_INTERMEDIATE_WORLD, SLAB_HELD_OUT_WORLD, SLAB_THICK_WORLD, SLAB_HALF_SPACE_WORLD})
+    CAPTURE(thicknessWorld);
+    Array<SkinSceneItem> scene;
+    scene.Add(MakeSkinSlab({}, thicknessWorld));
+    math::Vector3 cpuSpecular{};
+    math::Vector3 gpuSpecular{};
+    for (const math::Vector3 albedo : {math::Vector3{}, SKIN_ALBEDO})
     {
-        CAPTURE(thicknessWorld);
-        Array<SkinSceneItem> scene;
-        scene.Add(MakeSkinSlab({}, thicknessWorld));
-        math::Vector3 cpuSpecular{};
-        math::Vector3 gpuSpecular{};
-        for (const math::Vector3 albedo : {math::Vector3{}, SKIN_ALBEDO})
-        {
-            // Black metallic/roughness isolates the common dielectric lobe. Zero-distance skin
-            // with the original base colour also blocks rear illumination, while reflecting diffuse.
-            scene[0].Surface.Model =
-                albedo == math::Vector3{} ? format::MaterialModel::MetallicRoughness : format::MaterialModel::Skin;
-            scene[0].Surface.BaseColor = albedo;
-            BuildSkinScene(devices, scene);
-            capture.TargetSamples = 1;
-            capture.Lights = &frontLight;
-            Array<rr::ReferencePixel> cpuControl;
-            Array<rr::ReferencePixel> gpuControl;
-            CaptureMediumPair(devices, capture, cpuControl, gpuControl);
-            if (albedo == math::Vector3{})
-            {
-                cpuSpecular = MeasureImage(cpuControl).Radiance;
-                if (devices.HasGpu == true)
-                {
-                    gpuSpecular = MeasureImage(gpuControl).Radiance;
-                }
-                CHECK(cpuSpecular.X > 0);
-            }
-            else
-            {
-                const math::Vector3 measured = MeasureImage(cpuControl).Radiance - cpuSpecular;
-                CheckAnalytic(measured.X, diffuse.X);
-                CheckAnalytic(measured.Y, diffuse.Y);
-                CheckAnalytic(measured.Z, diffuse.Z);
-            }
-            capture.Lights = &rearLight;
-            CaptureMediumPair(devices, capture, cpuControl, gpuControl);
-            for (const Array<rr::ReferencePixel>* pixels : {&cpuControl, &gpuControl})
-            {
-                for (const rr::ReferencePixel& pixel : *pixels)
-                {
-                    CHECK(pixel.Radiance == math::Vector3{});
-                }
-            }
-        }
-
-        scene[0].Surface = MakeSkinSurface(SKIN_DISTANCE_WORLD);
+        // Black metallic/roughness isolates the common dielectric lobe. Zero-distance skin
+        // with the original base colour also blocks rear illumination, while reflecting diffuse.
+        scene[0].Surface.Model =
+            albedo == math::Vector3{} ? format::MaterialModel::MetallicRoughness : format::MaterialModel::Skin;
+        scene[0].Surface.BaseColor = albedo;
         BuildSkinScene(devices, scene);
-        capture.TargetSamples = SKIN_SAMPLES;
-        SlabChannels cpuDiffusion;
-        SlabChannels gpuDiffusion;
-        for (const rr::DirectLight* light : {&frontLight, &rearLight})
+        capture.TargetSamples = 1;
+        capture.Lights = &frontLight;
+        Array<rr::ReferencePixel> cpuControl;
+        Array<rr::ReferencePixel> gpuControl;
+        CaptureMediumPair(devices, capture, cpuControl, gpuControl);
+        if (albedo == math::Vector3{})
         {
-            capture.Lights = light;
-            SkinSeedImages cpu;
-            SkinSeedImages gpu;
-            CaptureSkinSeeds(devices, capture, cpu, gpu);
-            const bool isFrontLit = light == &frontLight;
-            if (thicknessWorld == SLAB_HALF_SPACE_WORLD)
-            {
-                CheckSkinBins(cpu,
-                              [&](usize) { return isFrontLit == true ? diffuse + Widen(cpuSpecular) : Double3{}; });
-                CheckSkinBins(gpu,
-                              [&](usize) { return isFrontLit == true ? diffuse + Widen(gpuSpecular) : Double3{}; });
-            }
-            RecordSlabRadiance(cpu, cpuSpecular, isFrontLit, cpuDiffusion);
+            cpuSpecular = MeasureImage(cpuControl).Radiance;
             if (devices.HasGpu == true)
             {
-                RecordSlabRadiance(gpu, gpuSpecular, isFrontLit, gpuDiffusion);
+                gpuSpecular = MeasureImage(gpuControl).Radiance;
+            }
+            CHECK(cpuSpecular.X > 0);
+        }
+        else
+        {
+            const math::Vector3 measured = MeasureImage(cpuControl).Radiance - cpuSpecular;
+            CheckAnalytic(measured.X, diffuse.X);
+            CheckAnalytic(measured.Y, diffuse.Y);
+            CheckAnalytic(measured.Z, diffuse.Z);
+        }
+        capture.Lights = &rearLight;
+        CaptureMediumPair(devices, capture, cpuControl, gpuControl);
+        for (const Array<rr::ReferencePixel>* pixels : {&cpuControl, &gpuControl})
+        {
+            for (const rr::ReferencePixel& pixel : *pixels)
+            {
+                CHECK(pixel.Radiance == math::Vector3{});
             }
         }
+    }
 
+    scene[0].Surface = MakeSkinSurface(SKIN_DISTANCE_WORLD);
+    BuildSkinScene(devices, scene);
+    capture.TargetSamples = SKIN_SAMPLES;
+    SlabChannels cpuDiffusion;
+    SlabChannels gpuDiffusion;
+    for (const rr::DirectLight* light : {&frontLight, &rearLight})
+    {
+        capture.Lights = light;
+        SkinSeedImages cpu;
+        SkinSeedImages gpu;
+        CaptureSkinSeeds(devices, capture, cpu, gpu);
+        const bool isFrontLit = light == &frontLight;
         if (thicknessWorld == SLAB_HALF_SPACE_WORLD)
         {
-            continue;
+            CheckSkinBins(cpu, [&](usize) { return isFrontLit == true ? diffuse + Widen(cpuSpecular) : Double3{}; });
+            CheckSkinBins(gpu, [&](usize) { return isFrontLit == true ? diffuse + Widen(gpuSpecular) : Double3{}; });
         }
-        const float64 opticalThickness = Widen(thicknessWorld) * SLAB_EXTINCTION_PER_METRE;
-        for (usize channel = 0; channel < SLAB_CHANNELS.GetSize(); ++channel)
+        RecordSlabRadiance(cpu, cpuSpecular, isFrontLit, cpuDiffusion);
+        if (devices.HasGpu == true)
         {
-            const float64 albedo = Widen(SKIN_ALBEDO.*SLAB_CHANNELS[channel]);
-            const SlabTransport comparator =
-                MeasurePlaneParallelSlab({opticalThickness, albedo, SLAB_CONTROL_IRRADIANCE});
-            WARN("Skin slab " << thicknessWorld << " m, optical thickness " << opticalThickness << ", channel "
-                              << channel);
-            for (const SlabChannels* measured : {&cpuDiffusion, &gpuDiffusion})
-            {
-                if (measured == &gpuDiffusion && devices.HasGpu == false)
-                {
-                    continue;
-                }
-                const bool isCpu = measured == &cpuDiffusion;
-                const SlabRadiance& radiance = (*measured)[channel];
-                CheckSlabDifference(isCpu == true ? "CPU reflected" : "GPU reflected",
-                                    radiance.Reflected,
-                                    comparator.ScatteredRadiance.Reflected);
-                CheckSlabDifference(isCpu == true ? "CPU transmitted" : "GPU transmitted",
-                                    radiance.Transmitted,
-                                    comparator.ScatteredRadiance.Transmitted);
-                // Each Lambertian exit's Fresnel factor is at most 1 - F0. Undo that maximum and
-                // convert axial radiance to the corresponding angle-independent lobe power bound.
-                const float64 fluxScale = math::kPi / ((1 - NORMAL_INCIDENCE_FRESNEL) * SLAB_CONTROL_IRRADIANCE);
-                const float64 totalBound = (radiance.Reflected.GetMean() + radiance.Transmitted.GetMean() +
-                                            SLAB_STANDARD_ERRORS * (radiance.Reflected.GetStandardError() +
-                                                                    radiance.Transmitted.GetStandardError())) *
-                                           fluxScale;
-                CAPTURE(isCpu, channel, totalBound, albedo);
-                CHECK(totalBound <= albedo);
-            }
+            RecordSlabRadiance(gpu, gpuSpecular, isFrontLit, gpuDiffusion);
         }
-
-        // A pure absorber has no scattered signal. The attenuated collimated beam is a separate term.
-        const SlabRadiance zeroScatter =
-            MeasurePlaneParallelSlab({opticalThickness, 0, SLAB_CONTROL_IRRADIANCE}).ScatteredRadiance;
-        CHECK(zeroScatter.Reflected.GetMean() == 0);
-        CHECK(zeroScatter.Transmitted.GetMean() == 0);
     }
+
+    if (thicknessWorld == SLAB_HALF_SPACE_WORLD)
+    {
+        return;
+    }
+    const float64 opticalThickness = Widen(thicknessWorld) * SLAB_EXTINCTION_PER_METRE;
+    for (usize channel = 0; channel < SLAB_CHANNELS.GetSize(); ++channel)
+    {
+        const float64 albedo = Widen(SKIN_ALBEDO.*SLAB_CHANNELS[channel]);
+        const SlabTransport comparator = MeasurePlaneParallelSlab({opticalThickness, albedo, SLAB_CONTROL_IRRADIANCE});
+        WARN("Skin slab " << thicknessWorld << " m, optical thickness " << opticalThickness << ", channel " << channel);
+        for (const SlabChannels* measured : {&cpuDiffusion, &gpuDiffusion})
+        {
+            if (measured == &gpuDiffusion && devices.HasGpu == false)
+            {
+                continue;
+            }
+            const bool isCpu = measured == &cpuDiffusion;
+            const SlabRadiance& radiance = (*measured)[channel];
+            CheckSlabDifference(isCpu == true ? "CPU reflected" : "GPU reflected",
+                                radiance.Reflected,
+                                comparator.ScatteredRadiance.Reflected);
+            CheckSlabDifference(isCpu == true ? "CPU transmitted" : "GPU transmitted",
+                                radiance.Transmitted,
+                                comparator.ScatteredRadiance.Transmitted);
+            // Each Lambertian exit's Fresnel factor is at most 1 - F0. Undo that maximum and
+            // convert axial radiance to the corresponding angle-independent lobe power bound.
+            const float64 fluxScale = math::kPi / ((1 - NORMAL_INCIDENCE_FRESNEL) * SLAB_CONTROL_IRRADIANCE);
+            const float64 totalBound = (radiance.Reflected.GetMean() + radiance.Transmitted.GetMean() +
+                                        SLAB_STANDARD_ERRORS * (radiance.Reflected.GetStandardError() +
+                                                                radiance.Transmitted.GetStandardError())) *
+                                       fluxScale;
+            CAPTURE(isCpu, channel, totalBound, albedo);
+            CHECK(totalBound <= albedo);
+        }
+    }
+
+    // A pure absorber has no scattered signal. The attenuated collimated beam is a separate term.
+    const SlabRadiance zeroScatter =
+        MeasurePlaneParallelSlab({opticalThickness, 0, SLAB_CONTROL_IRRADIANCE}).ScatteredRadiance;
+    CHECK(zeroScatter.Reflected.GetMean() == 0);
+    CHECK(zeroScatter.Transmitted.GetMean() == 0);
+}
+} // namespace
+
+TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport at 5 mm",
+          "[renderer][gpu][reference-compute][skin]")
+{
+    CheckReferenceSkinSlab(SLAB_THIN_WORLD);
+}
+
+TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport at 15 mm",
+          "[renderer][gpu][reference-compute][skin]")
+{
+    CheckReferenceSkinSlab(SLAB_INTERMEDIATE_WORLD);
+}
+
+TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport at the 25 mm holdout",
+          "[renderer][gpu][reference-compute][skin]")
+{
+    CheckReferenceSkinSlab(SLAB_HELD_OUT_WORLD);
+}
+
+TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport at 50 mm",
+          "[renderer][gpu][reference-compute][skin]")
+{
+    CheckReferenceSkinSlab(SLAB_THICK_WORLD);
+}
+
+TEST_CASE("Reference skin preserves the half-space slab control", "[renderer][gpu][reference-compute][skin]")
+{
+    CheckReferenceSkinSlab(SLAB_HALF_SPACE_WORLD);
 }
 
 TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several depths",
