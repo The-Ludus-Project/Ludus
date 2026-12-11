@@ -805,6 +805,7 @@ struct Renderer::State final
     rhi::SamplerHandle CompositeSampler{};
     rhi::BufferHandle CompositeIndices{};
     rhi::RasterPipelineHandle SurfaceReverse{}, TargetOpaque{}, TargetReverse{}, TargetOverlay{}, Composite{};
+    rhi::RasterTarget ViewOffscreenTarget = rhi::RasterTarget::Rgba8Unorm;
     Status ViewsSetup = Status::NotReady;
     uint32 ViewsPhase = 0;
     uint64 Owner = 0;
@@ -1550,6 +1551,12 @@ Status Renderer::InitializeGrid(const rhi::RasterShaderDescription& vertex,
 Status Renderer::InitializeViews(const rhi::RasterShaderDescription& vertex,
                                  const rhi::RasterShaderDescription& fragment) noexcept
 {
+    return initializeViews(vertex, fragment, rhi::RasterTarget::Rgba8Unorm);
+}
+Status Renderer::initializeViews(const rhi::RasterShaderDescription& vertex,
+                                 const rhi::RasterShaderDescription& fragment,
+                                 rhi::RasterTarget offscreenTarget) noexcept
+{
     if (mState.Get() == nullptr || mState->Setup != Status::Ready)
     {
         return Status::NotReady;
@@ -1589,6 +1596,7 @@ Status Renderer::InitializeViews(const rhi::RasterShaderDescription& vertex,
         s.CompositeFragment = {};
         return status;
     }
+    s.ViewOffscreenTarget = offscreenTarget;
     s.ViewsSetup = Status::Pending;
     return PollViews();
 }
@@ -1683,7 +1691,7 @@ Status Renderer::PollViews() noexcept
                                                            {attributes, attributeCount},
                                                            s.ViewsPhase != 4,
                                                            s.ViewsPhase == 4};
-                description.Target = rhi::RasterTarget::Rgba8Unorm;
+                description.Target = s.ViewOffscreenTarget;
                 if (s.ViewsPhase == 3)
                 {
                     description.DepthCompare = rhi::RasterDepthCompare::Greater;
@@ -2196,6 +2204,7 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
     pass.ClearDepth = view.Depth == DepthConvention::ReverseZ ? 0.0F : 1.0F;
     const bool isSurface = rhi::IsNull(description.Color) == true && description.ColorCount == 0;
     bool isHdr = isGBuffer;
+    const bool isFlatHdrTarget = s.ViewOffscreenTarget == rhi::RasterTarget::Rgba16Float;
     if (isGBuffer == true && (description.ColorCount != DEFERRED_TARGET_COUNT || description.Colors == nullptr))
     {
         return Status::InvalidDescription;
@@ -2210,7 +2219,8 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
         }
         isHdr = texture.Format == rhi::RasterFormat::Rgba16Float;
         if (texture.Attachment == false || (texture.Format != rhi::RasterFormat::Rgba8Unorm && isHdr == false) ||
-            (isHdr == true && mState->LightingSetup != Status::Ready))
+            (isHdr == true && isFlatHdrTarget == false && s.LightingSetup != Status::Ready) ||
+            (isHdr == false && isFlatHdrTarget == true))
         {
             return Status::Unsupported;
         }
@@ -2333,11 +2343,13 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
                  mesh.VertexCount * (s.HasVisibilityInputs == true ? sizeof(VisibilityVertex) : sizeof(Vertex))},
                 {view.Instances, packet.First * sizeof(Instance), packet.Count * sizeof(Instance)}};
             const rhi::RasterPipelineHandle opaque =
-                isHdr == true       ? (view.Depth == DepthConvention::ReverseZ ? s.HdrFlat[1] : s.HdrFlat[0])
+                isHdr == true && isFlatHdrTarget == false
+                    ? (view.Depth == DepthConvention::ReverseZ ? s.HdrFlat[1] : s.HdrFlat[0])
                 : isSurface == true ? (view.Depth == DepthConvention::ReverseZ ? s.SurfaceReverse : s.Opaque)
                                     : (view.Depth == DepthConvention::ReverseZ ? s.TargetReverse : s.TargetOpaque);
-            const rhi::RasterPipelineHandle overlay =
-                isHdr == true ? s.HdrFlat[2] : (isSurface == true ? s.Overlay : s.TargetOverlay);
+            const rhi::RasterPipelineHandle overlay = isHdr == true && isFlatHdrTarget == false
+                                                          ? s.HdrFlat[2]
+                                                          : (isSurface == true ? s.Overlay : s.TargetOverlay);
             rhi::RasterPipelineHandle pipeline = packet.Pass == Layer::Opaque ? opaque : overlay;
             rhi::BindingSetHandle bindings =
                 packet.UniformSlot != NO_UNIFORM ? s.UniformSets.GetBindings(packet.UniformSlot) : s.Bindings;

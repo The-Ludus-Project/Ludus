@@ -163,7 +163,7 @@ enum class Technique : foundation::uint32
 // NOLINTNEXTLINE(performance-enum-size): versioned numeric fields have explicit 32-bit widths.
 enum class Aspect : foundation::uint32
 {
-    Color,  ///< RGBA8 color; stored channel interpretation belongs to its producing technique.
+    Color,  ///< Color attachment; stored channel interpretation belongs to its producing technique.
     Depth,  ///< Depth32Float private depth aspect.
     Buffer, ///< Zero-initialized persistent uint4 storage; Width is bytes and Height is one.
 };
@@ -202,6 +202,12 @@ enum class Visibility : foundation::uint32
     Fragment = 2, ///< Read by the technique's fragment stage only.
     Both = 3,     ///< Read by both stages with one identical schema and layout.
 };
+/// Authored encoding of a graph-owned color attachment.
+enum class ColorEncoding : foundation::uint32
+{
+    Rgba8Unorm,  ///< Default linear normalized color attachment.
+    Rgba16Float, ///< Linear floating-point color attachment for HDR raster output.
+};
 /// Largest resolved image dimension and scale component admitted by graph authoring.
 inline constexpr foundation::uint32 MAX_TARGET_EXTENT = 16384;
 /// Logical image requirement. Fixed extents are pixels; relative extents carry
@@ -218,6 +224,7 @@ struct Resource final
     foundation::uint32 ViewNumerator = 0;   ///< Zero selects fixed Width/Height; otherwise scale numerator.
     foundation::uint32 ViewDenominator = 1; ///< Positive scale denominator; both components at most MAX_TARGET_EXTENT.
     foundation::uint32 BytesPerPixel = 0;   ///< Buffer byte stride per RenderSize pixel; zero selects fixed capacity.
+    ColorEncoding Encoding = ColorEncoding::Rgba8Unorm; ///< Encoding for graph-owned color only.
 };
 /// Maximum named structured buffers in one native triangle-ray invocation.
 inline constexpr foundation::usize MAX_STORAGE_BUFFERS = 2;
@@ -409,7 +416,7 @@ struct Header final
 };
 static_assert(sizeof(StorageBuffer) == sizeof(foundation::uint32) * STORAGE_BUFFER_FIELD_COUNT);
 /// Number of explicitly serialized resource fields in the current runtime layout.
-inline constexpr foundation::usize RESOURCE_FIELD_COUNT = 9;
+inline constexpr foundation::usize RESOURCE_FIELD_COUNT = 10;
 static_assert(sizeof(Resource) == sizeof(foundation::uint32) * RESOURCE_FIELD_COUNT);
 static_assert(sizeof(Camera) == sizeof(foundation::uint32));
 static_assert(sizeof(UniformBinding) == sizeof(foundation::uint32) * 5);

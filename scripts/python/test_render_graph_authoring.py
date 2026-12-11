@@ -403,6 +403,8 @@ def parse_runtime(data):
     result['shader_texture_clear_masks'] = (
         [take(1)[0] for _ in range(passes)] if version >= execution.SHADER_TEXTURE_CLEAR_PACKAGE_VERSION else [])
     result['program_compute_mask'] = take(1)[0] if version >= execution.PROGRAM_COMPUTE_PACKAGE_VERSION else 0
+    if version >= execution.COLOR_ENCODING_PACKAGE_VERSION:
+        result['color_encodings'] = take(resources)
     assert offset == len(data)
     return result
 

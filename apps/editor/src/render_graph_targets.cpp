@@ -276,6 +276,7 @@ RenderGraphTargetCatalogue MakeTargetCatalogue(const renderer::RenderGraphPlan& 
         target.Backing = resource.Backing;
         target.Width = resource.Width;
         target.Height = resource.Height;
+        target.Encoding = resource.Encoding;
         target.IsDepth = resource.Kind == format::Aspect::Depth;
         target.IsBuffer = resource.Kind == format::Aspect::Buffer;
         target.IsExported = resource.IsExported == 1;
@@ -372,8 +373,11 @@ ResolveCanvasTargets(const RenderGraphTargetCatalogue& catalogue, const QString&
 
 QString DescribeTarget(const RenderGraphTarget& target)
 {
+    const QString formatName = target.IsDepth == true                                  ? QStringLiteral("Depth32Float")
+                               : target.Encoding == format::ColorEncoding::Rgba16Float ? QStringLiteral("RGBA16Float")
+                                                                                       : QStringLiteral("RGBA8Unorm");
     QStringList parts{QStringLiteral("%1 × %2").arg(target.Width).arg(target.Height),
-                      target.IsDepth == true ? QStringLiteral("Depth32Float") : QStringLiteral("RGBA8Unorm"),
+                      formatName,
                       QStringLiteral("1 mip, 1 layer")};
     parts += target.Uses;
     if (target.IsExported == false && target.IsSurface == false)

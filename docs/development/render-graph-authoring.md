@@ -9911,6 +9911,65 @@ activate, as before `Render`/`Reset`. The replaced graph's GPU uses retire throu
 RHI completion; unloading game code is a separate GameHost obligation and never
 implied by activation.
 
+### Choose a browser raster fallback
+
+Author the compute configuration and each raster alternative in the same root
+graph. A browser manifest can cook WGSL compute and WGSL/GLSL ES raster recipes.
+Give the shared World the same material and geometry inputs on each path. A flat
+raster configuration can export a linear `RGBA8Unorm` or `RGBA16Float` color
+attachment. Match the raster recipe and writable color output to the target's
+format. `RGBA16Float` is an offscreen format and needs a renderable RGBA16F
+attachment on the active device. Cooked packages with such an attachment carry
+an encoding table in version 51. Earlier packages imply `RGBA8Unorm`.
+
+```cmake
+ludus_compile_render_graph(
+    TARGET my_game NAME world MANIFEST graph/main.lushader.json
+    CONFIGURATION Compute RUNTIME_PACKAGE
+    RUNTIME_FALLBACKS Hdr16 Linear8)
+```
+
+Package `world_RUNTIME_PACKAGE`, `world_Hdr16_RUNTIME_PACKAGE` and
+`world_Linear8_RUNTIME_PACKAGE` together. The helper cooks them from one accepted
+shader inventory. On browser startup, pass their decoded packages and authored
+names to `RenderGraphActivation::StageBrowserConfiguration`, with the requested
+choice first. Use the explicit fallback order that you authored for this request.
+A compatible request wins. If WebGL 2 cannot admit it, the first compatible
+raster choice wins. An empty fallback list gives an unsupported result when the
+request cannot run. Graph declaration order and unrelated enabled capabilities
+have no effect on the order of preference.
+
+Display the actual backend, the requested name, the effective name and missing
+capabilities from `RenderGraphBrowserSelection`. On an unsupported result, offer
+to build a compatible raster choice or launch with WebGPU. Keep the requested
+name in saved project or game settings. Pass the same World extraction to the
+drawing and candidate generations through `Update`. If the effective
+configuration fails later, display its name and the activation report's failure
+stage. For a shader preparation failure, have the user fix and rebuild that
+configuration. The active generation and its frame remain available while the
+replacement prepares and after a rejection. A new launch re-evaluates the
+original request against the new device.
+
+The installed-SDK browser fixture checks one shared material and the selected
+recipe and reference pixel. The explicit hardware run uses Chromium 140 on Intel
+UHD Graphics 620 (Mesa, ANGLE Vulkan). The default CI run uses SwiftShader.
+
+| Browser route | Effective configuration | Center RGBA8 sample |
+| --- | --- | --- |
+| Forced WebGPU and Auto with WebGPU available | Compute | 124, 156, 143, 255 |
+| WebGL 2 with RGBA16F attachment support | Hdr16 | 137, 188, 225, 255 after the SDR output transform |
+| WebGL 2 without RGBA16F attachment support | Linear8 | 64, 128, 191, 255 |
+
+The WebGL 2 control disables the float attachment extension before RHI probes
+it. The fixture also reverses source declarations and enables anisotropic
+filtering without changing the selected HDR recipe.
+
+| Trigger | Phase | Response |
+| --- | --- | --- |
+| Compute needs storage and a raster choice is compatible | Capability admission | Name the selected raster configuration and the unmet compute requirements. |
+| Compute is unsupported and the only raster choice requires unavailable RGBA16F | Capability admission | Show the attachment requirement and how to build a compatible route. Retain the previous pixel. |
+| The compatible raster choice has a controlled shader error | Setup of the selected configuration | Name the configuration and failing stage. Retain the previous pixel, then publish the repaired raster configuration when ready. |
+
 ### Schema changes and parameter migration
 
 ```bash

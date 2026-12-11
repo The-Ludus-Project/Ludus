@@ -558,6 +558,9 @@ Status ValidatePlan(const RenderGraphPlan& plan) noexcept
         const format::Resource& resource = plan.Resources[i];
         if (resource.Width == 0 || resource.Height == 0 || resource.Backing >= plan.Resources.GetSize() ||
             resource.IsSurface > 1 || resource.IsExported > 1 ||
+            (resource.Encoding != format::ColorEncoding::Rgba8Unorm &&
+             (resource.Encoding != format::ColorEncoding::Rgba16Float || resource.Kind != format::Aspect::Color ||
+              resource.IsSurface != 0)) ||
             (resource.Kind != format::Aspect::Color && resource.Kind != format::Aspect::Depth &&
              resource.Kind != format::Aspect::Buffer))
         {
@@ -979,6 +982,8 @@ rhi::TextureDescription MakeAttachmentDescription(const format::Resource& backin
     rhi::TextureDescription description;
     description.Width = backing.Width;
     description.Height = backing.Height;
+    description.Format = backing.Encoding == format::ColorEncoding::Rgba16Float ? rhi::RasterFormat::Rgba16Float
+                                                                                : rhi::RasterFormat::Rgba8Unorm;
     description.Attachment = true;
     return description;
 }
@@ -1184,6 +1189,7 @@ struct RenderGraph::State final
     StaticArray<Renderer, format::TECHNIQUE_COUNT> Contexts{};
     StaticArray<bool, format::TECHNIQUE_COUNT> IsUsed{};
     StaticArray<bool, format::TECHNIQUE_COUNT> HasViews{};
+    StaticArray<bool, format::TECHNIQUE_COUNT> UsesHdrAttachment{};
     /// Recipe keys copied from Programs for this device's target; Programs.RecipeKeys is cleared after the copy.
     StaticArray<RenderGraphRecipeKey, format::TECHNIQUE_COUNT> RecipeKeys{};
     StaticArray<bool, format::TECHNIQUE_COUNT> HasRecipeKey{};
@@ -2993,13 +2999,35 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
             return Status::Unsupported;
         }
     }
+    StaticArray<bool, format::TECHNIQUE_COUNT> usesHdrAttachment{};
     StaticArray<bool, format::TECHNIQUE_COUNT> isUsed{};
-    for (usize pass = 0; pass < plan.Passes.GetSize(); ++pass)
+    bool hasHdrAttachment = false;
+    bool hasNonRasterPass = false;
+    for (const format::Pass& pass : plan.Passes)
     {
-        if (format::IsImageTechnique(plan.Passes[pass].Program) == false)
+        const bool isImage = format::IsImageTechnique(pass.Program);
+        const bool isRaster = isImage == false && pass.Program != format::Technique::RayTracing;
+        hasNonRasterPass = hasNonRasterPass == true || isRaster == false;
+        const usize technique = static_cast<usize>(pass.Program);
+        if (isRaster == true)
         {
-            isUsed[static_cast<usize>(plan.Passes[pass].Program)] = true;
+            const format::Resource& backing = plan.Resources[plan.Resources[pass.Depth].Backing];
+            const bool isHdr = backing.Encoding == format::ColorEncoding::Rgba16Float;
+            if (isUsed[technique] == true && usesHdrAttachment[technique] != isHdr)
+            {
+                return Status::Unsupported;
+            }
+            usesHdrAttachment[technique] = isHdr;
+            hasHdrAttachment = hasHdrAttachment == true || isHdr == true;
         }
+        if (isImage == false)
+        {
+            isUsed[technique] = true;
+        }
+    }
+    if (hasHdrAttachment == true && (hasNonRasterPass == true || hasForwardProfile == true))
+    {
+        return Status::Unsupported;
     }
     if (programs.HasClusteredForward == true && isUsed[static_cast<usize>(format::Technique::ColorAndDepth)] == false)
     {
@@ -3296,6 +3324,7 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         candidate->StorageBuffers[i] = plan.StorageBuffers[i];
     }
     candidate->IsUsed = isUsed;
+    candidate->UsesHdrAttachment = usesHdrAttachment;
     if (programs.HasClusteredForward == true)
     {
         candidate->IsUsed[static_cast<usize>(format::Technique::DepthOnly)] = false;
@@ -3696,8 +3725,10 @@ Status RenderGraph::pollPreparation() noexcept
         }
         if (state.HasViews[i] == false)
         {
-            status =
-                state.Contexts[i].InitializeViews(state.Programs.CompositeVertex, state.Programs.CompositeFragment);
+            status = state.Contexts[i].initializeViews(
+                state.Programs.CompositeVertex,
+                state.Programs.CompositeFragment,
+                state.UsesHdrAttachment[i] == true ? rhi::RasterTarget::Rgba16Float : rhi::RasterTarget::Rgba8Unorm);
             if (IsAccepted(status) == false)
             {
                 return status;

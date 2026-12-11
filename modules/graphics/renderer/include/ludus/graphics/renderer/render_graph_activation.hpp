@@ -5,6 +5,7 @@
 #include <ludus/content/render_graph_format/runtime_package.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/graphics/rhi/device.h>
 
 /// @file
 /// RG3 runtime generations and atomic activation of cooked render graphs.
@@ -12,6 +13,19 @@
 /// diagnostics and hot reload", for the staging/activation contract.
 namespace ludus::graphics::renderer
 {
+/// Independently reported browser graph requirements. A configuration can miss several at once.
+struct RenderGraphMissingCapabilities final
+{
+    bool IsComputeDispatchMissing = false;       ///< The graph needs compute dispatch and the device lacks it.
+    bool IsWritableStorageMissing = false;       ///< The graph needs writable shader storage and the device lacks it.
+    bool IsRgba16FloatAttachmentMissing = false; ///< The graph needs a renderable RGBA16F color attachment.
+    bool IsCookedShaderMissing = false;     ///< At least one required stage has no artifact for the admitted backend.
+    bool IsMetalFxSpatialMissing = false;   ///< The graph needs MetalFX Spatial.
+    bool IsNativeRayTracingMissing = false; ///< The graph needs native ray queries or pipeline execution.
+    /// Whether admission found any unsatisfied requirement.
+    [[nodiscard]] bool IsUnsupported() const noexcept;
+};
+
 /// Result of decoding a `.lurgrt` runtime generation.
 enum class RenderGraphPackageStatus : foundation::uint8
 {
@@ -66,6 +80,11 @@ public:
     [[nodiscard]] bool IsCaptureProfile() const noexcept;
     /// Borrow the numeric plan; empty when no generation is held. Valid until Reset.
     [[nodiscard]] RenderGraphPlan GetPlan() const noexcept;
+    /// Inspect browser requirements using only the cooked plan, stage table and the ready RHI snapshot.
+    /// @param information Ready WebGPU or WebGL 2 device information from rhi::GetDeviceInfo.
+    /// @return Missing capabilities for this package. Inspect only successfully decoded runtime packages.
+    [[nodiscard]] RenderGraphMissingCapabilities
+    GetMissingBrowserCapabilities(const rhi::DeviceInfo& information) const noexcept;
     /// Bypass every Denoise operation exactly as a disabled Denoise node cooks: each ray pass
     /// presents its accumulated color unfiltered. For hosts that would rather show an unfiltered
     /// image than have Initialize reject the graph when IsDenoisingAvailable is false.
@@ -102,6 +121,39 @@ private:
                                                   foundation::uint32 magic) noexcept;
     foundation::core::UniquePtr<State> mState;
 };
+
+/// One authored choice for a browser app. The name and package are borrowed for admission.
+struct RenderGraphBrowserConfiguration final
+{
+    foundation::BorrowedView<const char> Name;               ///< Nonempty authored configuration ID.
+    foundation::core::UniquePtr<RenderGraphPackage> Package; ///< Owned, successfully decoded runtime package.
+};
+/// Device admission result. The first entry is the requested configuration and subsequent entries
+/// are the author's raster fallback list, in preference order.
+struct RenderGraphBrowserSelection final
+{
+    rhi::Backend Backend = rhi::Backend::WebGPU;         ///< The backend selected by RHI, including after Auto.
+    foundation::BorrowedView<const char> RequestedName;  ///< Borrowed authored name of the first entry.
+    foundation::BorrowedView<const char> EffectiveName;  ///< Borrowed selected name; empty on rejection.
+    foundation::usize EffectiveIndex = NO_CONFIGURATION; ///< Index in the input list, or NO_CONFIGURATION.
+    RenderGraphMissingCapabilities RequestedMissing;     ///< Reasons the requested configuration could not run.
+    RenderGraphMissingCapabilities FallbacksMissing;     ///< Requirements missing across the attempted fallbacks.
+    /// Sentinel for an empty effective selection.
+    static constexpr foundation::usize NO_CONFIGURATION = ~foundation::usize{0};
+};
+/// Select a cooked configuration without allocating, preparing GPU resources or editing authored state.
+/// A compatible request wins on either browser backend. WebGL 2 otherwise takes the first compatible
+/// raster fallback, in the order explicitly supplied by the author. An empty fallback list disables fallback.
+/// @param device Ready WebGPU or WebGL 2 device, on its owner thread.
+/// @param configurations Requested configuration first, followed by explicitly preferred raster fallbacks.
+/// The source graph's declaration order is independent of this list. The caller retains all packages.
+/// Name storage must outlive any use of the returned names.
+/// @param outSelection Written on Ready or when the browser lacks a compatible configuration.
+/// @return Ready with an effective index, Unsupported with no compatible choice, or an operational error.
+[[nodiscard]] rhi::RasterStatus
+SelectRenderGraphBrowserConfiguration(rhi::DeviceHandle device,
+                                      foundation::BorrowedView<const RenderGraphBrowserConfiguration> configurations,
+                                      RenderGraphBrowserSelection& outSelection) noexcept;
 /// Lifecycle of the most recently staged candidate generation.
 enum class RenderGraphCandidateState : foundation::uint8
 {
@@ -263,6 +315,14 @@ public:
     StageSelected(foundation::core::UniquePtr<RenderGraphPackage> rasterPackage,
                   foundation::core::UniquePtr<RenderGraphPackage> rayPackageOrNull,
                   RenderGraphPreference preference = RenderGraphPreference::Automatic) noexcept;
+    /// Select a browser configuration with SelectRenderGraphBrowserConfiguration and stage the effective package.
+    /// @param inoutConfigurations Authored request and ordered fallbacks; only the effective package is consumed.
+    /// @param outSelection Device admission result, including the effective index even if preparation fails.
+    /// @return The admission or staging result. A valid unsupported request supersedes any earlier candidate.
+    /// The active drawable generation survives both admission and preparation failure.
+    [[nodiscard]] rhi::RasterStatus
+    StageBrowserConfiguration(foundation::BorrowedView<RenderGraphBrowserConfiguration> inoutConfigurations,
+                              RenderGraphBrowserSelection& outSelection) noexcept;
     /// Set this activation's drawable reference size, including before Stage. Relative packages
     /// require a positive reference before staging; fixed packages ignore it. For an active or
     /// staged graph, follows RenderGraph::Resize's consumer, Update and publication contract.

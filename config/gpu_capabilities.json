@@ -4,6 +4,9 @@
     "portable-raster": {
       "gate": "DeviceCapabilities::PortableRaster: the runtime raster profile renders and reads back"
     },
+    "rgba16float-color-attachment": {
+      "gate": "DeviceProfile::Formats[Rgba16Float].Uses.ColorAttachment"
+    },
     "inline-ray-queries": {
       "gate": "rhi::GetRayCapabilities returns Ready (RayCapabilities::InlineQueries, DeviceCapabilities::RayQueries)"
     },

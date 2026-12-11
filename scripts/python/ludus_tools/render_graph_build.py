@@ -477,7 +477,7 @@ def validate_manifest(value, *, check_ray_targets=True):
             name(recipe['id'], 'recipe id')
             require(recipe['id'] not in seen, 'Schema', recipe['id'], 'duplicate recipe id')
             seen.add(recipe['id'])
-            enum(recipe['color'], ('RGBA8Unorm',) if technique['configuration'] == 'ColorAndDepth' else ('None',), 'color format')
+            enum(recipe['color'], graph.FORMATS['ColorTexture'] if technique['configuration'] == 'ColorAndDepth' else ('None',), 'color format')
             enum(recipe['depth'], ('Depth32Float',), 'depth format')
             integer(recipe['samples'], 1, 1, 'samples')
             enum(recipe['topology'], ('TriangleList',), 'topology')
@@ -1717,7 +1717,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                     technique = techniques[operation['technique']]
                     matches = [r for r in technique['recipes'] if
                                ('pipeline' not in operation or all(r[key] == value for key, value in operation['pipeline']['state'].items())) and r['samples'] == 1 and r['depth'] == 'Depth32Float' and
-                               r['color'] == ('RGBA8Unorm' if operation['configuration'] == 'ColorAndDepth' else 'None')]
+                               r['color'] == (plan['resources'][operation['attachments']['color']['resource']]['format']
+                                              if 'color' in operation['attachments'] else 'None')]
                     require(matches, 'Configuration', operation['id'], 'no admitted attachment recipe')
                     routes.append({'configuration': plan['configuration'], 'node': operation['id'], 'technique': operation['technique'],
                                    'recipe_ids': sorted(r['id'] for r in matches)})
