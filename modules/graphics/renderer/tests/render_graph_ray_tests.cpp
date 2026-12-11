@@ -11262,7 +11262,7 @@ void ReportContinuationError(std::string_view proposal,
     {
         const math::Vector3 value = pixels[pixel];
         const math::Vector3 error = value - reference[pixel];
-        sum += static_cast<float64>(value.X) + value.Y + value.Z;
+        sum += static_cast<float64>(value.X) + static_cast<float64>(value.Y) + static_cast<float64>(value.Z);
         squaredError += static_cast<float64>(math::Dot(error, error));
     }
     constexpr float64 CHANNELS = 3;
