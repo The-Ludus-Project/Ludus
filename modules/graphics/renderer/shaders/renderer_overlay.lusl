@@ -42,7 +42,7 @@ float32 GetStrokeCoverage(in float32x4 coverage)
     float32 halfWidthPixels = -coverage.z;
     float32 transversePixels = abs(coverage.w);
     float32 sideIntegral = GetTentCumulative(halfWidthPixels - transversePixels) -
-                           GetTentCumulative(-halfWidthPixels - transversePixels);
+        GetTentCumulative(-halfWidthPixels - transversePixels);
     float32 endIntegral = GetTentCumulative(coverage.x) - GetTentCumulative(-coverage.y);
     return max(0.0, sideIntegral * endIntegral);
 }
