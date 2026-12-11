@@ -182,6 +182,38 @@
       "timeout_seconds": 120
     },
     {
+      "id": "editor-startup-cold",
+      "owner": "apps/editor",
+      "description": "Native Editor launch to a visible Start Page and successful Command Palette search input: fresh isolated Editor state for each launch.",
+      "target": "ludus_editor",
+      "executable": "apps/editor/ludus_editor",
+      "arguments": [],
+      "cmake_options": {"LUDUS_BUILD_EDITOR": "ON", "LUDUS_EDITOR_RENDER_PREVIEW": "ON"},
+      "environment": {},
+      "requires": ["editor", "shader-tools", "presentation"],
+      "trace": true,
+      "parser": {"kind": "editor-startup", "state": "cold"},
+      "warmup": 0,
+      "repetitions": 5,
+      "timeout_seconds": 30
+    },
+    {
+      "id": "editor-startup-warm",
+      "owner": "apps/editor",
+      "description": "Native Editor launch to a visible Start Page and successful Command Palette search input: reuse isolated workspace state after one unmeasured launch.",
+      "target": "ludus_editor",
+      "executable": "apps/editor/ludus_editor",
+      "arguments": [],
+      "cmake_options": {"LUDUS_BUILD_EDITOR": "ON", "LUDUS_EDITOR_RENDER_PREVIEW": "ON"},
+      "environment": {},
+      "requires": ["editor", "shader-tools", "presentation"],
+      "trace": true,
+      "parser": {"kind": "editor-startup", "state": "warm"},
+      "warmup": 1,
+      "repetitions": 5,
+      "timeout_seconds": 30
+    },
+    {
       "id": "editor-viewport-navigation",
       "owner": "apps/editor",
       "description": "Native editor raster viewport: analytic-light and emissive-mesh sample Worlds, warmed camera navigation, active GUI CPU work, GPU duration, interaction-to-present latency, no output readback, and idle retention. CPU Perfetto capture is retained.",

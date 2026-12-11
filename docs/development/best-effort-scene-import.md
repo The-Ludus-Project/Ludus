@@ -178,6 +178,9 @@ primitive using the material needs authored `NORMAL` and `TANGENT` attributes.
 Base-color textures remain usable. The cook resolves the tangent width as
 `mix(alpha, 1, strength²)` and the bitangent width as `alpha`, where
 `alpha` is perceptual roughness squared with the engine's positive GGX floor.
+The scalar inputs always put the wider axis on the rotated tangent. The
+width-swap equivalence check uses the typed reference material, whose two
+widths can be set independently.
 LUSCN v17 preserves the widths, authored tangent handedness and rotation
 modulo a full turn. The [reference material contract](../architecture/renderer-systems.md#typed-diffuse-and-conductor-reference-materials)
 describes the ray-traced appearance. Raster lighting uses the isotropic
@@ -198,7 +201,8 @@ Rotation** retain their scalar input profile. **Aniso Tan + Texture** and
 
 To compare the World and installed SDK, build the native Editor tests and
 install the SDK. Run the [standalone capture driver](project-sdk-workflow.md#run-the-standalone-qualification)
-with the Khronos GLB on a device with native ray queries:
+with the Khronos GLB on a device that supports compute storage. The default
+uses the compute ray-tracing template’s `ComputeBvh` configuration:
 
 ```bash
 python3 tests/sdk_consumer/project_brdf_world/verify.py \
@@ -208,12 +212,20 @@ python3 tests/sdk_consumer/project_brdf_world/verify.py \
     --evidence out/anisotropy-world
 ```
 
-The Editor imports the asset, adds two directional lights, saves and reopens
-the World, and exports one cooked scene and its camera. The driver checks that
-the installed SDK app draws exactly those bytes. It compares the SDK's raw
-graph capture with the World's graph capture for each light using a 3% bound
-on summed per-pixel RGB error relative to the World's radiance. The export
-also saves the World's paired CPU and GPU reference captures for both lights.
+Use `--preset linux-clang-development` with the corresponding Linux Editor
+and SDK paths. Add `--anisotropy-traversal Default` to test the template's
+native inline-ray configuration on a device that supports it.
+
+The Editor imports the asset, authors two directional lights, saves and
+reopens the World, and exports one cooked scene with the saved camera and an
+oblique view. The standalone app loads the exact scene bytes and traces the
+same two views with the same lights. For each view and light pair, the
+standalone and Editor graphs must agree within 3% summed per-pixel linear
+RGB error relative to the Editor graph. The export also saves paired CPU and
+GPU RT1 captures and requires the GPU and both graphs to agree with the CPU
+reference within the same relative pixel tolerance. The paths share the
+seed and camera sample dimensions so they sample the narrow highlights
+at the same subpixel positions.
 
 ### Export static 3D art for Ludus
 

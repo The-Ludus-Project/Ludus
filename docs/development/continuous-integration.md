@@ -507,6 +507,7 @@ To submit a fix while develop is red:
    `threading-windows` use `threading-platforms.yml`. The `windows` workflow is
    `windows-direct3d12.yml` and `recovery` is `filesystem-recovery.yml`.
    Branch dispatches never deploy the wiki or promote.
+   For browser compile-and-package evidence, use `-f compile_and_package_only=true`.
 
    Batches use `main`'s job names. When `develop` has merged a batch job into
    another one that runs the same tests, a branch dispatch runs only the new

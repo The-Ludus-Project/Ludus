@@ -6,6 +6,7 @@
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/runtime/game_api/api.h>
+#include <ludus/runtime/game_api/checkpoint.h>
 #include <ludus/runtime/game_host/protocol.h>
 
 namespace ludus::runtime::game_host
@@ -28,24 +29,6 @@ using protocol::ReloadPhase;
 // Checkpoint body cap (design 8): 16 MiB.
 constexpr usize MAX_CHECKPOINT_BODY_BYTES = 16'777'216;
 
-// Thanks to Glenn Fowler, Landon Curt Noll and Phong Vo, "FNV Hash",
-// "FNV-1a alternate algorithm" and "Parameters of the FNV-1/FNV-1a hash":
-// https://www.isthe.com/chongo/tech/comp/fnv/ . Adopt the XOR/multiply sequence
-// and published constants for a non-cryptographic hash; collisions remain possible.
-// FNV-1a over the body for host-side envelope digest validation.
-constexpr uint64 FNV_OFFSET_BASIS = 0xCBF29CE484222325ULL;
-constexpr uint64 FNV_PRIME = 0x100000001B3ULL;
-[[nodiscard]] uint64 ComputeCheckpointDigest(const uint8* data, usize size) noexcept
-{
-    uint64 hash = FNV_OFFSET_BASIS;
-    for (usize i = 0; i < size; ++i)
-    {
-        hash ^= data[i];
-        hash *= FNV_PRIME;
-    }
-    return hash;
-}
-
 // Validate the checkpoint envelope the module produced BEFORE trusting the body
 // (design 8; review finding 6): bounded format version, non-zero schema, body
 // length agreeing with what was written, and a matching digest. The host does
@@ -61,7 +44,7 @@ constexpr uint64 FNV_PRIME = 0x100000001B3ULL;
     {
         return false;
     }
-    return ComputeCheckpointDigest(body, written) == header.BodyDigest;
+    return game_api::ComputeCheckpointDigest({body, written}) == header.BodyDigest;
 }
 } // namespace
 

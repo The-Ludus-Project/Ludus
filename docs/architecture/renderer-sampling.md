@@ -1,8 +1,8 @@
 # Renderer Sampling Architecture
 
-**Proposed.** The first delivery is a project-authored continuation
-proposal in one render-graph template. The interfaces and filenames below
-describe that design.
+The Veach–Guibas MIS render graph exposes a project-authored continuous
+continuation proposal. The other proposal roles and sample-pattern
+experiments below describe future work.
 
 Sampling has three independently useful controls. A sample pattern determines
 how coordinates are distributed across pixels, samples, and dimensions. A
@@ -263,78 +263,64 @@ their own reuse contracts.
 
 ## Project-authored proposals
 
-Offer a named role in a working graph, starting with the continuation
-proposal of [Veach–Guibas MIS](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis).
-The generated project contains `main_shaders/continuation_proposal.slang` with
-its default binding. The shading shader includes this file. To replace the
-proposal, the author adds a project shader that supplies the draw and
-probability functions, then binds the new type in the included file.
-
-For this slot, the generic requires static methods with these roles.
+The [Veach–Guibas MIS template](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis)
+ships a binding in `main_shaders/continuation_proposal.slang`. Its LUSL
+integrator imports the binding through `extern slang`. Add a project shader
+include that implements `DirectionProposal` and point the
+`ContinuationProposal` type alias at it. The Slang compiler checks the
+provider's conformance at the binding.
 
 | Method | Contract |
 | --- | --- |
-| `TrySampleDirection` | Accept the same typed shading context and a three-coordinate block. Return a status and write the unit world-space direction on success. |
-| `EvaluatePdfSolidAngle` | Accept that conditioning context and a unit world-space direction. Return the proposal's PDF per steradian for MIS and the sampled contribution. |
+| `TrySampleDirection` | Read a `PrimaryShadingPoint` and a three-coordinate block in `[0, 1)`. Write a unit world-space direction on success. Return false to reject the draw. |
+| `EvaluatePdfSolidAngle` | Read the same shading point and a unit world-space direction. Return the proposal's density per steradian, or zero outside its support. |
 
-The first slot allows pure sampling from those three coordinates and the
-shading context. Proposals requiring extra resources, dimensions, or effects
-need a technique with that wider declared contract. The integrator obtains
-the block from its existing addressed dimensions and
-uses `Sample<ContinuationProposal>(shadingPoint, coordinates)` for a draw.
-The generic evaluates the matching PDF at the sampled direction. The
-light-sampled MIS path calls the same bound type to evaluate its PDF for
-the light direction. The initial slot covers the continuous directions of
-this template. Use separate measure-aware contracts for delta and other
-discrete outcomes.
+The default uses the standard BSDF sampler and its matching density. The
+integrator obtains the three coordinates with
+`SampleUniformFloat01(launch, dimension)` at the original addresses.
+It evaluates the bound proposal PDF for the sampled continuation and for the
+competing direction in light-sampled MIS. The material evaluation, light
+proposal and transport stay in the integrator.
 
-The Slang binding is compile-time and supports both SDK and project-defined
-types. Settings can tune parameters. When a graph needs multiple selectable
-implementations, use its [typed shader extension contract](render-graph-authoring.md#typed-shader-extension-points-proposed)
-to bind baseline and experimental variants to the same integrator before
-compilation. LUSL currently
-deduces template types from value arguments. A LUSL version can bind the
-same draw and PDF contract through fixed-signature functions in a project
-`.luslh` include. This uses the existing shader-source closure and diagnostics
-in the Editor, CLI, and installed SDK. Surface selectable implementations
-through the same editor contract as other typed shader extensions.
-[LUSL template rules](../modules/tooling/shader-language.md#interfaces-and-templates).
+Use the same probability law for the draw and its PDF, including any
+rejection probability. An estimator using this proposal alone needs support
+wherever the integrand can contribute. MIS needs the combined proposals to
+cover the contributing continuous directions. This slot takes its inputs
+from the shading point and reserved dimensions. Delta and other discrete
+outcomes require a measure-aware contract.
 
 ### Substitute cosine-weighted continuation
 
-For a purely diffuse reflective test scene, compare a uniform hemisphere
-proposal with a cosine-weighted one. Put the following implementation in
-`main_shaders/cosine_hemisphere_proposal.slang`. The template supplies
-`DirectionProposal`, `ShadingPoint`, and FoundationMath's `PI`.
+For a diffuse reflective scene, put this provider in
+`main_shaders/cosine_hemisphere_proposal.slang`. The scene shader interface
+supplies `PrimaryShadingPoint`, `MakeOrthonormalBasis` and `PI`.
 
 ```slang
 struct CosineHemisphereProposal : DirectionProposal
 {
-    static bool TrySampleDirection(ShadingPoint shadingPoint,
-                                   float3 coordinates,
-                                   out float3 outDirectionWorld)
+    static bool TrySampleDirection(PrimaryShadingPoint shadingPoint, float3 coordinates, out float3 outDirectionWorld)
     {
-        float3 normalWorld = shadingPoint.ShadingNormalWorld;
-        float3 referenceWorld = abs(normalWorld.z) > 0.5 ? float3(1, 0, 0) : float3(0, 0, 1);
-        float3 tangentWorld = normalize(cross(referenceWorld, normalWorld));
-        float3 bitangentWorld = cross(normalWorld, tangentWorld);
+        float3 normalWorld = shadingPoint.Material.ShadingNormalWorld;
+        float3 tangentWorld;
+        float3 bitangentWorld;
+        MakeOrthonormalBasis(normalWorld, tangentWorld, bitangentWorld);
         float radius = sqrt(coordinates.x);
         float azimuth = 2 * PI * coordinates.y;
         float cosine = sqrt(1 - coordinates.x);
-        outDirectionWorld = tangentWorld * (radius * cos(azimuth)) +
-                            bitangentWorld * (radius * sin(azimuth)) +
-                            normalWorld * cosine;
+        outDirectionWorld =
+            tangentWorld * (radius * cos(azimuth)) + bitangentWorld * (radius * sin(azimuth)) + normalWorld * cosine;
         return true;
     }
 
-    static float EvaluatePdfSolidAngle(ShadingPoint shadingPoint, float3 directionWorld)
+    static float EvaluatePdfSolidAngle(PrimaryShadingPoint shadingPoint, float3 directionWorld)
     {
-        return max(0, dot(shadingPoint.ShadingNormalWorld, directionWorld)) / PI;
+        return max(0, dot(shadingPoint.Material.ShadingNormalWorld, directionWorld)) / PI;
     }
 };
 ```
 
-Bind the new type in `main_shaders/continuation_proposal.slang`.
+Add the provider include after the standard provider include, and replace
+the existing alias in `main_shaders/continuation_proposal.slang`.
 
 ```slang
 #include "cosine_hemisphere_proposal.slang"
@@ -342,27 +328,63 @@ typealias ContinuationProposal = CosineHemisphereProposal;
 ```
 
 The draw uses the first two coordinates in the reserved block and the
-receiver's unit shading normal. On a light-sampled MIS path, evaluating the
-same proposal at a direction with cosine `0.5` returns `1 / (2π)` per
-steradian. The ordinary uniform hemisphere proposal has that PDF at every
-direction in its support. For an analytic control with integrand
-`cos(θ)` on the hemisphere, the cosine proposal yields a constant
+receiver's unit shading normal. The first coordinate makes
+`cos²(θ) = 1 − u` uniform, so the cosine has density `2 cos(θ)`.
+The other coordinate makes azimuth uniform over `2π`. Together these give
+`cos(θ) / π` per steradian with total mass one over the hemisphere.
+At a light-sampled direction with cosine `0.5`, that same PDF returns
+`1 / (2π)` per steradian. The ordinary uniform hemisphere proposal has that PDF at every
+direction in its support. With a uniform hemisphere as an independent
+analytic control for the integrand `cos(θ)`, the cosine proposal yields a constant
 contribution of `π` per draw in exact arithmetic. Uniform draws have
 contributions `2π cos(θ)` with the same mean. This gives the custom proposal
 a reference for its draw and PDF before measuring full-graph variance.
 
+### Continuation proposal qualification
+
+On Apple M5 Metal (macOS 26.6, build 25G72), the installed render-graph
+tools built and cooked both providers from a relocated SDK. The native
+consumer used the installed renderer libraries and the rebuilt graph shaders.
+Editing the alias or the provider invalidated the shade artifact. Broken
+bindings reported the authored source and line and retained the published
+generation.
+
+At 16 samples per pixel, the stock binding matched the previous graph's
+raw RGB output at all 6,144 pixels for each of the three views. Both
+providers recovered the Lambertian control of 0.375 scene-linear radiance at
+the center of a diffuse wall under a constant environment. This control
+exercises the cancellation of the sampled cosine with the matching PDF.
+
+The [renderer test suite](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis)
+has an opt-in `[.continuation-proposal-benchmark]` case. The table records
+the 96 × 64 glossy Cornell-style room with a ceiling emitter and a gray
+environment. The reference is the stock MIS output at 1,024 samples per
+pixel with independent seed 211600. The error is raw scene-linear RGB RMSE.
+Metal's per-pass timestamps count the primary and MIS kernels. Each
+time-matched run stops at the first completed frame that reaches the
+corresponding stock GPU time budget.
+
+| Seed | Stock 32 spp GPU ms | Stock RMSE | Cosine 32 spp GPU ms | Cosine RMSE | Time-matched cosine spp | Time-matched cosine GPU ms | Time-matched cosine RMSE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 211601 | 10.46 | 0.09312 | 12.40 | 0.12441 | 29 | 11.27 | 0.12965 |
+| 211602 | 13.47 | 0.08732 | 10.97 | 0.11549 | 32 | 14.48 | 0.11549 |
+| 211603 | 9.99 | 0.09290 | 11.51 | 0.11131 | 27 | 9.99 | 0.12242 |
+| 211604 | 16.37 | 0.09338 | 21.81 | 0.12396 | 40 | 16.44 | 0.11265 |
+
+The stock run's scene-linear mean was 0.42348 ± 0.00059 across seeds
+(mean ± standard error). The cosine run measured 0.42363 ± 0.00160 at
+32 spp and 0.42313 ± 0.00161 at the time-matched checkpoints. Cosine
+sampling had higher RMSE in all four equal-sample and time-matched
+comparisons on this scene. The time-matched runs overshot the recorded
+budgets by 0.004–1.01 ms because they stopped on frame boundaries.
+
 ## Delivery and acceptance
 
-1. **Prove one project override.** Extract the default continuation draw and
-   PDF together from the Veach–Guibas template. Preserve its three addressed
-   dimensions and the default estimator. Create the graph using an installed
-   SDK, build and render its default, then change the project binding to a
-   custom continuous proposal for a supported reflective fixture. Verify
-   that the custom proposal affects both MIS paths and that the artifact
-   rebuilds when its include changes. Show a missing or incompatible binding
-   error at the authored shader location. Compare unfiltered scene-linear
-   means against an analytic or converged reference, and report error at
-   equal sample count and render time across multiple fixed seeds.
+1. **Project override.** The Veach–Guibas template exposes its continuous
+   continuation proposal through the project binding. The
+   [qualification above](#continuation-proposal-qualification) records the
+   installed-SDK build, numerical checks, and timing comparison for the
+   stock and cosine providers.
 2. **Qualify sample patterns independently.** Use the [RT1 stratified pixel
    benchmark](https://github.com/The-Ludus-Project/Ludus/issues/1431) with
    the same pixel integral, reconstruction, and non-camera dimension addresses.

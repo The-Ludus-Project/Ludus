@@ -19,7 +19,7 @@
 @declare RandomAddress
 
 @declare ComputeErrorFunction IsFiniteBits IsNanBits IsInfBits NearlyEqual
-@declare NormalizeOrZero HasPositiveComponent ComputeArctangent
+@declare NormalizeOrZero ComputeUnitAzimuth HasPositiveComponent ComputeArctangent
 @declare ComputeStandardNormalQuantile DecodeSrgb MultiplyWide MakeRandomAddress IsRandomAddressInRange
 @declare Philox4x32 PackRandomCounter SampleRandomUInt32 RandomFloat01 SampleRandomFloat01
 @declare TrySampleRandomBounded ApplyNormalWorld

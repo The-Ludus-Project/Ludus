@@ -96,7 +96,7 @@ def shader_tool_flags(tools):
     return [f"-D{name}={Path(tools) / path}" for name, path in candidates.items() if (Path(tools) / path).exists()]
 
 
-def build_commands(tools, sdk, consumer, build, package, preset):
+def build_commands(tools, sdk, consumer, build, package, preset, configuration="Default"):
     """The exact, ordered configure/build/install commands, using only the relocated SDK."""
     toolsbin = Path(tools) / "out/host-tools/venv/bin"
     return [
@@ -105,6 +105,7 @@ def build_commands(tools, sdk, consumer, build, package, preset):
          f"-DCMAKE_PREFIX_PATH={sdk}", f"-DCMAKE_BUILD_TYPE={build_type(preset)}",
          f"-DCMAKE_CXX_COMPILER={Path(tools) / 'out/host-tools/bin/clang++'}",
          f"-DCMAKE_MAKE_PROGRAM={toolsbin / 'ninja'}",
+         f"-DLUDUS_PROJECT_BRDF_GRAPH_CONFIGURATION={configuration}",
          *shader_tool_flags(tools),
          *native_flags(tools, sdk, preset)],
         [toolsbin / "cmake", "--build", build],
@@ -235,7 +236,7 @@ def plan(editor, tools, sdk, consumer, build, package, preset):
     print("# 4. Compare each board's mean with expectations.json: analytic, editorCpu, editorGpu, editorGraph.")
 
 
-def stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, preset):
+def stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, preset, configuration="Default"):
     relocated = workspace / "relocated-sdk"
     build = workspace / "build"
     package = workspace / "package"
@@ -243,55 +244,64 @@ def stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, prese
     run([Path(tools) / "out/host-tools/venv/bin/python", "scripts/python/engine.py",
          "bundle-sdk-dependencies", preset, "--prefix", relocated],
         cwd=tools, env=env, log=evidence / "bundle.log")
-    for command in build_commands(tools, relocated, consumer, build, package, preset):
+    for command in build_commands(tools, relocated, consumer, build, package, preset, configuration):
         run(command, cwd=workspace, env=env, log=evidence / "build.log")
-    for name in ("scene.luscn", "view.bin"):
-        shutil.copyfile(export / name, package / name)
+    shutil.copyfile(export / "scene.luscn", package / "scene.luscn")
     assert_clean_dependencies(package / APP, tools, evidence)
     return package, relocated
 
 
-def verify_anisotropy(editor, tools, sdk, consumer, evidence, preset, source):
+def verify_anisotropy(editor, tools, sdk, consumer, evidence, preset, source, configuration):
+    sys.path.insert(0, str(ROOT / "scripts/python"))
+    from capture_hdr import decode
+
     evidence.mkdir(parents=True, exist_ok=True)
     export = evidence / "export"
     export.mkdir(exist_ok=False)
     env = dict(os.environ)
     export_env = dict(env, LUDUS_ANISOTROPY_GLTF=str(source), LUDUS_ANISOTROPY_EXPORT=str(export),
-                      QT_QPA_PLATFORM="offscreen")
+                      LUDUS_ANISOTROPY_TRAVERSAL=configuration, QT_QPA_PLATFORM="offscreen")
     with tempfile.TemporaryDirectory() as directory:
         workspace = Path(directory)
         run([editor, ANISOTROPY_EXPORT_TEST], cwd=workspace, env=export_env, log=evidence / "editor-export.log")
-        indices = json.loads((export / "light-indices.json").read_text())
-        for name in ("first", "second"):
-            if not (export / f"editor-{name}-graph.lurgcap").is_file():
-                raise RuntimeError("The World reference capture ran. The SDK graph comparison needs native ray queries.")
-        package, relocated = stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, preset)
+        light_indices = export / "light-indices.json"
+        if not light_indices.is_file():
+            raise RuntimeError(f"The World export did not complete on {configuration}. See {evidence / 'editor-export.log'}.")
+        indices = json.loads(light_indices.read_text())
+        package, relocated = stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, preset, configuration)
         run([package / APP, "--check-anisotropy"], cwd=package, env=env, log=evidence / "sdk.log")
         recorded = provenance(tools, relocated, export, package, issue=1397)
         recorded["source_sha256"] = sha256(source)
+        recorded["graph_configuration"] = configuration
         (evidence / "provenance.json").write_text(json.dumps(recorded, indent=2) + "\n")
-        tolerance = 0.03
+        pixel_tolerance = 0.03
         results = {}
-        for name in ("first", "second"):
-            output = f"sdk-{name}.lurgcap"
-            expected = export / f"editor-{name}-graph.lurgcap"
-            run([package / APP, "--anisotropy-lights", str(1 << indices[name]), output],
-                cwd=package, env=env, log=evidence / "sdk.log")
-            width, height, failed, pixels = read_capture(package / output)
-            expected_width, expected_height, expected_failed, reference = read_capture(expected)
-            if (width, height) != (expected_width, expected_height) or failed or expected_failed:
-                raise RuntimeError(f"{output}: capture size or failed-pixel count differs")
-            energy = sum(sum(channel * channel for channel in pixel) ** 0.5 for pixel in reference)
-            if not math.isfinite(energy) or energy <= 0:
-                raise RuntimeError(f"{expected} has no finite, positive radiance")
-            error = sum(sum((a - b) ** 2 for a, b in zip(pixel, baseline)) ** 0.5
-                        for pixel, baseline in zip(pixels, reference)) / energy
-            results[name] = error
-            shutil.copyfile(package / output, evidence / output)
+        for view in ("saved", "oblique"):
+            shutil.copyfile(export / f"view-{view}.bin", package / "view.bin")
+            for light in ("first", "second"):
+                case = f"{view}-{light}"
+                output = f"sdk-{case}.lurgcap"
+                expected = export / f"editor-{case}-graph.lurgcap"
+                run([package / APP, "--anisotropy-lights", str(1 << indices[light]), output],
+                    cwd=package, env=env, log=evidence / "sdk.log")
+                actual, pixels = decode((package / output).read_bytes())
+                results[case] = {}
+                for label, baseline_path in (("editor", expected), ("reference", export / f"editor-{case}-cpu.luhdr")):
+                    baseline, reference = decode(baseline_path.read_bytes())
+                    fields = ("width", "height", "target_samples")
+                    if (any(actual[field] != baseline[field] for field in fields) or actual["failed_pixels"] or
+                            baseline.get("failed_pixels", 0) or actual["partial"] or baseline["partial"]):
+                        raise RuntimeError(f"{output}: capture is incomplete or differs from {baseline_path.name}")
+                    energy = math.fsum(math.hypot(*pixel[:3]) for pixel in reference)
+                    if energy <= 0:
+                        raise RuntimeError(f"{baseline_path} has no positive radiance")
+                    distance = math.fsum(math.dist(pixel[:3], baseline[:3]) for pixel, baseline in zip(pixels, reference))
+                    results[case][f"{label}PixelError"] = distance / energy
+                shutil.copyfile(package / output, evidence / output)
         (evidence / "comparison.json").write_text(json.dumps(
-            {"relativeRadianceTolerance": tolerance, "relativeRadianceErrors": results}, indent=2) + "\n")
-        if any(not math.isfinite(error) or error > tolerance for error in results.values()):
-            raise RuntimeError(f"Standalone anisotropy captures differ from World: {results}")
+            {"pixelTolerance": pixel_tolerance, "cases": results}, indent=2) + "\n")
+        if any(not 0 <= error <= pixel_tolerance for case in results.values() for error in case.values()):
+            raise RuntimeError(f"Standalone anisotropy captures exceed the World or CPU reference tolerance: {results}")
 
 
 def verify(editor, tools, sdk, consumer, evidence, preset):
@@ -313,6 +323,7 @@ def verify(editor, tools, sdk, consumer, evidence, preset):
         labels = list((export / "labels.bin").read_bytes())
 
         package, relocated = stage_consumer(tools, sdk, consumer, workspace, export, env, evidence, preset)
+        shutil.copyfile(export / "view.bin", package / "view.bin")
         executable = package / APP
         (evidence / "provenance.json").write_text(
             json.dumps(provenance(tools, relocated, export, package), indent=2) + "\n")
@@ -361,12 +372,15 @@ def main():
     parser.add_argument("--evidence", type=Path, help="Directory for the export and comparison evidence.")
     parser.add_argument("--plan", action="store_true", help="Print the command sequence without executing.")
     parser.add_argument("--anisotropy", type=Path, help="Qualify the Khronos AnisotropyRotationTest.glb instead.")
+    parser.add_argument("--anisotropy-traversal", choices=("ComputeBvh", "Default"), default="ComputeBvh",
+                        help="Use ComputeBvh or the Default template configuration with native inline ray queries.")
     arguments = parser.parse_args()
     if arguments.evidence is None:
         arguments.evidence = ROOT / ("out/anisotropy-world" if arguments.anisotropy else "out/project-brdf-world")
     if arguments.plan and arguments.anisotropy is not None:
         print(f"Export {arguments.anisotropy} with the Editor test {ANISOTROPY_EXPORT_TEST!r}")
-        print(f"Build the relocated SDK consumer and compare one capture per light in {arguments.evidence}")
+        print(f"Build the relocated SDK consumer using {arguments.anisotropy_traversal} and compare "
+              f"each view and light pair in {arguments.evidence}")
         return
     if arguments.plan:
         plan(arguments.editor or Path("<ludus_editor_tests>"), arguments.tools,
@@ -381,7 +395,7 @@ def main():
             parser.error("--anisotropy needs the AnisotropyRotationTest.glb file")
         verify_anisotropy(arguments.editor.resolve(), arguments.tools.resolve(), arguments.sdk.resolve(),
                           arguments.consumer.resolve(), arguments.evidence.resolve(), arguments.preset,
-                          arguments.anisotropy.resolve())
+                          arguments.anisotropy.resolve(), arguments.anisotropy_traversal)
         return
     verify(arguments.editor.resolve(), arguments.tools.resolve(), arguments.sdk.resolve(),
            arguments.consumer.resolve(), arguments.evidence.resolve(), arguments.preset)

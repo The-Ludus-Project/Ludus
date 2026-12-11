@@ -94,6 +94,7 @@ target_link_libraries(ludus_runtime_game_host
         Ludus::FoundationContainers
         Ludus::FoundationStrings
         Ludus::FoundationTime
+        Ludus::FoundationMath
         Ludus::Input
         Ludus::Platform
         Ludus::PlatformPacing
@@ -240,6 +241,7 @@ if(LUDUS_BUILD_TESTS)
         LUDUS_FIXTURE_NEXT_PATH="$<TARGET_FILE:ludus_game_fixture_BNext>"
         LUDUS_FIXTURE_REJECTED_PATH="$<TARGET_FILE:ludus_game_fixture_BRejected>"
         LUDUS_FIXTURE_BADID_PATH="$<TARGET_FILE:ludus_game_fixture_badid>")
+    target_include_directories(ludus_game_host_session_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
     add_test(NAME ludus_game_host_session_tests COMMAND ludus_game_host_session_tests)
     set_tests_properties(ludus_game_host_session_tests PROPERTIES TIMEOUT 120 LABELS "unit;runtime;session;reload")
 

@@ -1286,6 +1286,10 @@ if(NOT EMSCRIPTEN)
 endif()
 
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
+if(NOT EMSCRIPTEN)
+    target_sources(ludus_editor PRIVATE src/startup_profile.cpp)
+    target_link_libraries(ludus_editor PRIVATE Ludus::FoundationContainers Ludus::FoundationProfiling)
+endif()
 if(TARGET ludus_first_person_player)
     add_dependencies(ludus_editor ludus_first_person_player)
     # Stage beside the native editor executable, including inside its macOS bundle.
@@ -1899,8 +1903,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ludus_stage_render_graph_fixture("${compute_ray_source}" "${compute_ray_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_ray_tracing
             MANIFEST "${compute_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_bvh
+            MANIFEST "${compute_ray_staged}/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
-            "LUDUS_EDITOR_COMPUTE_RAY_GRAPH_FIXTURE=\"${editor_compute_ray_tracing_RUNTIME_PACKAGE}\"")
+            "LUDUS_EDITOR_COMPUTE_RAY_GRAPH_FIXTURE=\"${editor_compute_ray_tracing_RUNTIME_PACKAGE}\""
+            "LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE=\"${editor_compute_bvh_RUNTIME_PACKAGE}\"")
         target_sources(ludus_editor_tests PRIVATE tests/project_material_provider_tests.cpp tests/guided_fg_world_tests.cpp)
         # The same sources' frame capture profile, as `render-graph capture-profile` cooks it.
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_progressive_ray_capture
@@ -2060,6 +2067,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]")
+    endif()
+    if(LUDUS_EDITOR_RENDER_PREVIEW AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        string(APPEND editor_shard_filter "~[resource-contract]")
+        add_test(NAME ludus_editor_resource_contract COMMAND ludus_editor_tests "[resource-contract]")
+        set_tests_properties(ludus_editor_resource_contract PROPERTIES LABELS "editor;gpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
     endif()
     ludus_add_software_vulkan_thread_stack(ludus_editor_tests)
     ludus_add_editor_test_shards(ludus_editor_tests 4 "${editor_shard_timeout}" "unit;editor" "${editor_shard_filter}")
