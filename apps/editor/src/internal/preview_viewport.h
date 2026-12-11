@@ -273,6 +273,8 @@ private:
     /// Open hand over a transform handle, closed hand while dragging one; the default cursor otherwise.
     void updateGizmoCursor();
     bool mHasGizmoCursor = false;
+    /// Keep companion buttons from starting navigation until the transform's pointer sequence ends.
+    Qt::MouseButtons mObjectPointerButtons = Qt::NoButton;
     /// Write a read screenshot to the requested path, or ask for one; reports failures as SaveScreenshot says.
     void finishScreenshot(const QImage& image);
     void failScreenshot(const QString& error);

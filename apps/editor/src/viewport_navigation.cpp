@@ -97,6 +97,17 @@ void PreviewViewport::resizeEvent(QResizeEvent* event)
 }
 void PreviewViewport::mousePressEvent(QMouseEvent* event)
 {
+    if (mObjectPointerButtons != Qt::NoButton)
+    {
+        if (mObjectInteraction->IsDragging() == true || event->buttons() != event->button())
+        {
+            mObjectPointerButtons = event->buttons();
+            event->accept();
+            return;
+        }
+        // A fresh press can arrive after a release that went to another window on cancellation.
+        mObjectPointerButtons = Qt::NoButton;
+    }
     mLastPositionGlobal = event->globalPosition();
     setFocus(Qt::MouseFocusReason);
     if (mPlayEndpointOrNull != nullptr)
@@ -151,9 +162,10 @@ void PreviewViewport::mousePressEvent(QMouseEvent* event)
         return;
     }
     if (event->button() == Qt::LeftButton && event->modifiers().testFlag(Qt::AltModifier) == false &&
-        mIsFlying == false &&
+        event->buttons() == Qt::LeftButton && mIsFlying == false && mHasContextPress == false &&
         mObjectInteraction->Press(getInteractionPosition(event->globalPosition()), getInteractionFrame()) == true)
     {
+        mObjectPointerButtons = mObjectInteraction->IsDragging() == true ? event->buttons() : Qt::NoButton;
         event->accept();
         return;
     }
@@ -178,7 +190,7 @@ void PreviewViewport::EnableWorldContextMenu() noexcept
 }
 void PreviewViewport::contextMenuEvent(QContextMenuEvent* event)
 {
-    if (Preview_->IsExploringFirstPerson() == true)
+    if (mObjectPointerButtons != Qt::NoButton || Preview_->IsExploringFirstPerson() == true)
     {
         event->accept();
         return;
@@ -230,14 +242,21 @@ void PreviewViewport::mouseReleaseEvent(QMouseEvent* event)
         event->accept();
         return;
     }
-    if (event->button() == Qt::LeftButton)
+    const bool hasObjectPointerSequence = mObjectPointerButtons != Qt::NoButton;
+    if (hasObjectPointerSequence == true)
     {
-        if (mObjectInteraction->Release() == true)
-        {
-            // The pointer is still over the handle just released; show it highlighted again.
-            static_cast<void>(
-                mObjectInteraction->Hover(getInteractionPosition(event->globalPosition()), getInteractionFrame()));
-        }
+        mObjectPointerButtons = event->buttons();
+    }
+    if (event->button() == Qt::LeftButton && mObjectInteraction->Release() == true && event->buttons() == Qt::NoButton)
+    {
+        // Reacquire hover only when the pointer is back over a handle and all buttons are up.
+        static_cast<void>(
+            mObjectInteraction->Hover(getInteractionPosition(event->globalPosition()), getInteractionFrame()));
+    }
+    if (hasObjectPointerSequence == true)
+    {
+        event->accept();
+        return;
     }
     if (event->button() == Qt::RightButton)
     {
@@ -268,6 +287,15 @@ void PreviewViewport::mouseMoveEvent(QMouseEvent* event)
         event->accept();
         return;
     }
+    if (mObjectPointerButtons != Qt::NoButton)
+    {
+        mObjectPointerButtons = event->buttons();
+        if (mObjectPointerButtons.testFlag(Qt::LeftButton) == false)
+        {
+            // A move without the primary button cannot update the candidate or substitute for release.
+            mObjectInteraction->Cancel();
+        }
+    }
     if (mHasContextPress == true && event->buttons().testFlag(Qt::RightButton) == true)
     {
         const QPointF delta = event->globalPosition() - mContextPressGlobal;
@@ -282,6 +310,11 @@ void PreviewViewport::mouseMoveEvent(QMouseEvent* event)
     }
     if (mObjectInteraction->Move(getInteractionPosition(event->globalPosition()),
                                  event->modifiers().testFlag(Qt::ShiftModifier)) == true)
+    {
+        event->accept();
+        return;
+    }
+    if (mObjectPointerButtons != Qt::NoButton)
     {
         event->accept();
         return;
@@ -371,7 +404,7 @@ void PreviewViewport::wheelEvent(QWheelEvent* event)
         event->accept();
         return;
     }
-    if (Preview_->IsExploringFirstPerson() == true)
+    if (mObjectPointerButtons != Qt::NoButton || Preview_->IsExploringFirstPerson() == true)
     {
         event->accept();
         return;
@@ -468,6 +501,12 @@ void PreviewViewport::keyPressEvent(QKeyEvent* event)
         return;
     }
     const int32 movementKey = GetMovementKey(event->key());
+    if (movementKey >= 0 && mObjectPointerButtons.testFlag(Qt::RightButton) == true)
+    {
+        // Keys in an ignored fly chord cannot switch the transform tool either.
+        event->accept();
+        return;
+    }
     if (mHasContextPress == true && movementKey >= 0 && movementKey != BOOST_KEY)
     {
         beginFlyNavigation(mContextPressGlobal, event->modifiers());

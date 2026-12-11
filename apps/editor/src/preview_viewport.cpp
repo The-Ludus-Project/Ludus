@@ -3799,6 +3799,7 @@ bool PreviewViewport::eventFilter(QObject* watched, QEvent* event)
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (watched == mState->GraphViewOrNull && event->type() == QEvent::Resize)
     {
+        mObjectInteraction->Cancel();
         resizeSurface();
     }
     if (watched == mState->MessageOrNull && (event->type() == QEvent::Show || event->type() == QEvent::Hide))
@@ -3830,8 +3831,12 @@ bool PreviewViewport::eventFilter(QObject* watched, QEvent* event)
                     stopNavigation();
                 }
                 break;
-            case QEvent::WindowDeactivate:
+            case QEvent::UngrabMouse:
+            case QEvent::Hide:
                 stopNavigation();
+                break;
+            case QEvent::Resize:
+                mObjectInteraction->Cancel();
                 break;
             case QEvent::MouseMove:
                 mouseMoveEvent(static_cast<QMouseEvent*>(event));
@@ -3862,6 +3867,7 @@ bool PreviewViewport::eventFilter(QObject* watched, QEvent* event)
                 // Thanks to Tobias Persson, "DPI-aware IMGUI", Our Machinery, "Windows API":
                 // refresh per-window scale even when the viewport keeps its logical size.
                 // https://ruby0x1.github.io/machinery_blog_archive/post/dpi-aware-imgui/index.html#windows-api
+                mObjectInteraction->Cancel();
                 resizeSurface();
                 break;
 #    endif
@@ -3960,6 +3966,7 @@ void PreviewViewport::applyViewportSize()
         return;
     }
     mAppliedViewportSize = index;
+    mObjectInteraction->Cancel();
     const ViewportSize size = GetViewportSizePreset(index);
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     mState->BrowserOrNull->SetFixedDrawableSize(

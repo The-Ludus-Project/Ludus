@@ -122,8 +122,10 @@ QPointF PlaceGizmoReadout(QPointF anchorPixel, QSizeF sizePixel, const QRectF& f
         originPixel.setY(anchorPixel.y() - ANCHOR_OFFSET_PIXELS - sizePixel.height());
     }
     // A frame narrower than the label keeps its left and top edges visible.
-    originPixel.setX(math::Max(originPixel.x(), framePixel.left()));
-    originPixel.setY(math::Max(originPixel.y(), framePixel.top()));
+    const float64 rightPixel = math::Max(framePixel.left(), framePixel.right() - sizePixel.width());
+    const float64 bottomPixel = math::Max(framePixel.top(), framePixel.bottom() - sizePixel.height());
+    originPixel.setX(math::Clamp(originPixel.x(), framePixel.left(), rightPixel));
+    originPixel.setY(math::Clamp(originPixel.y(), framePixel.top(), bottomPixel));
     return originPixel;
 }
 

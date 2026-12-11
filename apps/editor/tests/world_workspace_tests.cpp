@@ -23,6 +23,7 @@
 #include "internal/renderer_workspace.h"
 #include "internal/selection_outline_request.h"
 #include "internal/tab_modified.h"
+#include "internal/viewport_gizmo_readout.h"
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_document.h"
@@ -69,6 +70,7 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QFocusEvent>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QItemSelectionModel>
@@ -83,7 +85,9 @@
 #include <QList>
 #include <QListWidget>
 #include <QLockFile>
+#include <QMainWindow>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
@@ -97,6 +101,7 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
+#include <QStatusBar>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -3363,7 +3368,11 @@ math::Vector3 MakeRotateFixtureProbe(RotateFixtureAxis axis, float32 arcDegrees,
             scaledProbeMesh.Z / NESTED_ROTATE_SCALE.Z};
 }
 
-QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& path)
+const QString TRANSFORM_FIXTURE_PARENT = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9701");
+const QString TRANSFORM_FIXTURE_DESCENDANT = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9702");
+const QString TRANSFORM_FIXTURE_SIBLING = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9703");
+
+QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& path, bool hasExtendedHierarchy = false)
 {
     const QString external = directory.filePath(QStringLiteral("external"));
     const QString levelPath = QStringLiteral("scenes/nested.lulevel");
@@ -3375,8 +3384,7 @@ QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& pa
     REQUIRE(objects.size() == 1);
     QJsonObject child = objects[0].toObject();
     const QString childId = child.value(QStringLiteral("id")).toString();
-    const QString parentId = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9701");
-    child.insert(QStringLiteral("parent"), parentId);
+    child.insert(QStringLiteral("parent"), TRANSFORM_FIXTURE_PARENT);
     child.insert(QStringLiteral("transform"),
                  QJsonArray{1,
                             0,
@@ -3392,7 +3400,7 @@ QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& pa
                             static_cast<float64>(NESTED_ROTATE_POSITION_PARENT.Z)});
     QJsonObject parent = child;
     parent.insert(QStringLiteral("parent"), QStringLiteral(""));
-    parent.insert(QStringLiteral("id"), parentId);
+    parent.insert(QStringLiteral("id"), TRANSFORM_FIXTURE_PARENT);
     parent.insert(QStringLiteral("name"), QStringLiteral("Rotate Fixture Parent"));
     parent.insert(QStringLiteral("transform"),
                   QJsonArray{0,
@@ -3409,6 +3417,18 @@ QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& pa
                              static_cast<float64>(NESTED_ROTATE_PARENT_POSITION_WORLD.Z)});
     objects[0] = child;
     objects.append(parent);
+    if (hasExtendedHierarchy == true)
+    {
+        QJsonObject descendant = child;
+        descendant.insert(QStringLiteral("id"), TRANSFORM_FIXTURE_DESCENDANT);
+        descendant.insert(QStringLiteral("name"), QStringLiteral("Transform Fixture Descendant"));
+        descendant.insert(QStringLiteral("parent"), childId);
+        objects.append(descendant);
+        QJsonObject sibling = child;
+        sibling.insert(QStringLiteral("id"), TRANSFORM_FIXTURE_SIBLING);
+        sibling.insert(QStringLiteral("name"), QStringLiteral("Transform Fixture Sibling"));
+        objects.append(sibling);
+    }
     level.insert(QStringLiteral("objects"), objects);
 
     WorldDocument document = Document();
@@ -3425,6 +3445,14 @@ QString WriteNestedRotateWorld(const QTemporaryDir& directory, const QString& pa
     transform.insert(QStringLiteral("sy"), static_cast<float64>(NESTED_ROTATE_SCALE.Y));
     transform.insert(QStringLiteral("sz"), static_cast<float64>(NESTED_ROTATE_SCALE.Z));
     components.insert(QStringLiteral("transform"), transform);
+    if (hasExtendedHierarchy == true)
+    {
+        const QJsonObject starterComponents =
+            document.Entity(QStringLiteral("starter.cube")).value(QStringLiteral("components")).toObject();
+        const QJsonValue presentation = starterComponents.value(QStringLiteral("presentation"));
+        REQUIRE(presentation.isObject() == true);
+        components.insert(QStringLiteral("presentation"), presentation);
+    }
     REQUIRE(document.Edit(childId, components, entity.value(QStringLiteral("name")).toString(), error) == true);
     Write(path, document.Encode());
     return childId;
@@ -3655,6 +3683,405 @@ TEST_CASE("Nested World rotate rings follow projected mesh motion and preserve p
             CheckRotateFixtureTransforms(FindRotateFixtureTransform(levelOrNull->PreviewScene(), childId), original);
         }
     }
+}
+
+namespace
+{
+void SendTransformMouse(PreviewViewport& inoutViewport,
+                        QEvent::Type type,
+                        QPoint positionPixel,
+                        Qt::MouseButton button,
+                        Qt::MouseButtons buttons)
+{
+    QMouseEvent event(type,
+                      QPointF(positionPixel),
+                      QPointF(inoutViewport.mapToGlobal(positionPixel)),
+                      button,
+                      buttons,
+                      Qt::NoModifier);
+    QCoreApplication::sendEvent(&inoutViewport, &event);
+}
+
+QRectF GetTransformFrame(PreviewViewport& inoutViewport)
+{
+    REQUIRE(inoutViewport.layout() != nullptr);
+    const QLayoutItem* frameOrNull = inoutViewport.layout()->itemAt(1);
+    REQUIRE(frameOrNull != nullptr);
+    REQUIRE(frameOrNull->geometry().isEmpty() == false);
+    return frameOrNull->geometry();
+}
+
+struct PlaneFixtureTarget
+{
+    QPoint Pixel;
+    float64 AreaPixels;
+};
+
+PlaneFixtureTarget
+FindTransformPlane(const PreviewViewport& viewport, ViewportObjectInteraction& inoutInteraction, const QRectF& frame)
+{
+    ViewportObjectOverlay overlay;
+    inoutInteraction.BuildOverlay(frame, overlay);
+    for (const ViewportHandleFill& fill : overlay.HandleFills)
+    {
+        if (fill.CornerCount != 4)
+        {
+            continue;
+        }
+        const QPoint pixel = GetFillCentre(fill).toPoint();
+        if (viewport.rect().contains(pixel) == false || inoutInteraction.Hover(pixel, frame) == false)
+        {
+            continue;
+        }
+        const ViewportObjectInteraction::HandleTarget target = inoutInteraction.GetHoveredHandle();
+        if (target.Kind == ViewportObjectInteraction::HandleKind::Plane && target.Index == 2)
+        {
+            const QPointF firstEdge = fill.CornersPixel[1] - fill.CornersPixel[0];
+            const QPointF secondEdge = fill.CornersPixel[3] - fill.CornersPixel[0];
+            return {pixel, math::Abs(firstEdge.x() * secondEdge.y() - firstEdge.y() * secondEdge.x())};
+        }
+    }
+    FAIL("The fixture's XY plane could not be acquired");
+    return {};
+}
+} // namespace
+
+TEST_CASE("World transform pointer ownership survives leaving the drawable and ends in event order",
+          "[editor][world][object-interaction][transform-ownership]")
+{
+    // Thanks to Conner et al., "Three-Dimensional Widgets" (I3D 1992, pp. 183–188):
+    // https://doi.org/10.1145/147156.147199
+    // Check the visible state and the document transaction on either side of the release boundary.
+    QTemporaryDir directory;
+    const QString path = Fixture(directory);
+    const QString child = WriteNestedRotateWorld(directory, path, true);
+    QMainWindow window;
+    QWidget host;
+    QVBoxLayout layout(&host);
+    QPushButton otherControl(QStringLiteral("Other control"));
+    WorldWorkspace workspace;
+    window.setCentralWidget(&host);
+    layout.addWidget(&workspace, 1);
+    layout.addWidget(&otherControl);
+    window.resize(1000, 760);
+    static_cast<void>(window.statusBar());
+    QObject::connect(&workspace, &WorldWorkspace::StatusMessage, &window, [&window](const QString& message, bool) {
+        window.statusBar()->showMessage(message);
+    });
+    workspace.SetProject(directory.path(), 1);
+    REQUIRE(workspace.Open(path) == true);
+    QWidget* propertiesOrNull = workspace.findChild<QWidget*>(QStringLiteral("worldProperties"));
+    LevelWorkspace* levelOrNull = workspace.findChild<LevelWorkspace*>();
+    REQUIRE(propertiesOrNull != nullptr);
+    REQUIRE(levelOrNull != nullptr);
+    propertiesOrNull->hide();
+    window.show();
+    REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.CanSave(); }, WORLD_ROTATE_TIMEOUT_MILLISECONDS) == true);
+    REQUIRE(propertiesOrNull->isHidden() == true);
+
+    PreviewViewport& viewport = levelOrNull->GetViewport();
+    RenderPreview& preview = levelOrNull->GetRenderPreview();
+    ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();
+    REQUIRE(workspace.SelectEntity(child) == true);
+    interaction.SetActive(true);
+    interaction.ClearPresentedView();
+    interaction.SetImageSize({});
+    interaction.SetGpuOutlineEnabled(true);
+
+    const QJsonObject before = workspace.Document().Draft();
+    const QJsonObject childEntityBefore = workspace.Document().Entity(child);
+    const QByteArray encodedBefore = workspace.Document().Encode();
+    const WorldDocument::History& history = workspace.Document().GetHistory();
+    const usize cursorBefore = history.GetCursor();
+    const usize countBefore = history.GetCount();
+    const RenderScene originalScene = levelOrNull->PreviewScene();
+    const math::Affine3 childBefore = FindRotateFixtureTransform(originalScene, child);
+    const math::Affine3 descendantBefore = FindRotateFixtureTransform(originalScene, TRANSFORM_FIXTURE_DESCENDANT);
+    const QRectF frame = GetTransformFrame(viewport);
+    const auto setView = [&](float32 yawDegrees) {
+        RenderScene scene = originalScene;
+        scene.Identity += QByteArray::number(static_cast<float64>(yawDegrees));
+        scene.Cameras = {MakeRotateFixtureCamera(yawDegrees, 8)};
+        ConfigureInteractionPreview(preview, scene);
+    };
+    const auto send = [&](QEvent::Type type, QPoint positionPixel, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        SendTransformMouse(viewport, type, positionPixel, button, buttons);
+    };
+    const auto release = [&](QPoint positionPixel, Qt::MouseButton button, Qt::MouseButtons remaining) {
+        send(QEvent::MouseButtonRelease, positionPixel, button, remaining);
+    };
+    const auto notify = [&](QEvent::Type type) {
+        if (type == QEvent::FocusOut)
+        {
+            QFocusEvent focusOut(QEvent::FocusOut);
+            QCoreApplication::sendEvent(&viewport, &focusOut);
+            return;
+        }
+        QEvent event(type);
+        QCoreApplication::sendEvent(&viewport, &event);
+    };
+    QSignalSpy commits(&interaction, &ViewportObjectInteraction::PlacementCommitted);
+    QSignalSpy clicks(&otherControl, &QPushButton::clicked);
+    QSignalSpy menus(&viewport, &PreviewViewport::WorldContextMenuRequested);
+    ViewportObjectOverlay overlay;
+    SelectionOutlineRequest outline;
+    const auto checkIdle = [&](const QRectF& currentFrame) {
+        CHECK(interaction.IsDragging() == false);
+        CHECK(interaction.GetDraggedHandle().IsValid() == false);
+        interaction.BuildOverlay(currentFrame, overlay);
+        CHECK(overlay.ReadoutText.isEmpty() == true);
+    };
+    const auto checkCanceled = [&]() {
+        checkIdle(GetTransformFrame(viewport));
+        CHECK(workspace.Document().Encode() == encodedBefore);
+        CHECK(history.GetCursor() == cursorBefore);
+        CHECK(history.GetCount() == countBefore);
+        CHECK(commits.count() == 0);
+        REQUIRE(interaction.TryGetGpuOutlineRequest(outline) == true);
+        CheckRotateFixtureTransforms(outline.MeshToWorld, childBefore);
+    };
+
+    setView(0);
+    const PlaneFixtureTarget clear = FindTransformPlane(viewport, interaction, frame);
+    const QPoint outside = viewport.mapFromGlobal(otherControl.mapToGlobal(otherControl.rect().center()));
+    REQUIRE(frame.contains(outside) == false);
+    QPoint start = clear.Pixel;
+    bool isScale = false;
+    bool shouldCommit = false;
+    bool shouldResize = false;
+    bool shouldSendBothButtons = true;
+    bool shouldReleaseRightFirst = false;
+    QEvent::Type firstEnd = QEvent::FocusOut;
+    QEvent::Type secondEnd = QEvent::UngrabMouse;
+
+    SECTION("Release before focus loss applies one placement while a status message keeps the drawable fixed")
+    {
+        shouldCommit = true;
+    }
+    SECTION("Focus out followed by ungrab cancels before the primary release")
+    {
+        shouldReleaseRightFirst = true;
+    }
+    SECTION("Ungrab followed by focus out cancels before the secondary release")
+    {
+        firstEnd = QEvent::UngrabMouse;
+        secondEnd = QEvent::FocusOut;
+    }
+    SECTION("Window deactivation cancels Scale on the same pointer path")
+    {
+        firstEnd = QEvent::WindowDeactivate;
+        interaction.SetTool(ViewportObjectInteraction::Tool::Scale);
+        interaction.BuildOverlay(frame, overlay);
+        REQUIRE(overlay.HandleFills.IsEmpty() == false);
+        start = GetFillCentre(overlay.HandleFills[overlay.HandleFills.GetSize() - 1]).toPoint();
+        isScale = true;
+    }
+    SECTION("Resizing the drawable cancels before release")
+    {
+        shouldResize = true;
+        shouldSendBothButtons = false;
+    }
+    SECTION("The same XY target can be acquired and cancelled at a shallower angle")
+    {
+        setView(68);
+        const PlaneFixtureTarget shallow = FindTransformPlane(viewport, interaction, frame);
+        CAPTURE(clear.AreaPixels, shallow.AreaPixels);
+        CHECK(shallow.AreaPixels < clear.AreaPixels);
+        start = shallow.Pixel;
+        shouldSendBothButtons = false;
+    }
+
+    const QJsonObject navigation = preview.Navigation();
+    interaction.ClearHover();
+    send(QEvent::MouseMove, start, Qt::NoButton, Qt::NoButton);
+    const ViewportObjectInteraction::HandleTarget hovered = interaction.GetHoveredHandle();
+    REQUIRE(hovered.IsValid() == true);
+    send(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    REQUIRE(interaction.IsDragging() == true);
+    const ViewportObjectInteraction::HandleTarget held = interaction.GetDraggedHandle();
+    CHECK(held == hovered);
+    CHECK(held.Kind == (isScale == true ? ViewportObjectInteraction::HandleKind::Uniform
+                                        : ViewportObjectInteraction::HandleKind::Plane));
+    send(QEvent::MouseMove, outside, Qt::NoButton, Qt::LeftButton);
+    notify(QEvent::Leave);
+    CHECK(interaction.GetDraggedHandle() == held);
+    CHECK(workspace.Document().Encode() == encodedBefore);
+    CHECK(history.GetCursor() == cursorBefore);
+    interaction.BuildOverlay(frame, overlay);
+    REQUIRE(interaction.TryGetGpuOutlineRequest(outline) == true);
+    const math::Affine3 candidate = outline.MeshToWorld;
+    REQUIRE(overlay.ReadoutText.isEmpty() == false);
+    CHECK(viewport.cursor().shape() == Qt::ClosedHandCursor);
+    const QSizeF readoutSize = MeasureGizmoReadout(overlay.ReadoutText);
+    const QRectF readout(PlaceGizmoReadout(overlay.ReadoutAnchorPixel, readoutSize, overlay.FramePixel), readoutSize);
+    CHECK(frame.contains(readout) == true);
+    CHECK((isScale == true ? candidate.Columns[0] != childBefore.Columns[0]
+                           : candidate.Translation != childBefore.Translation));
+
+    if (shouldSendBothButtons == true)
+    {
+        send(QEvent::MouseButtonPress, outside, Qt::RightButton, Qt::LeftButton | Qt::RightButton);
+        QTest::keyClick(&viewport, Qt::Key_W);
+        send(QEvent::MouseMove, outside, Qt::NoButton, Qt::LeftButton | Qt::RightButton);
+        CHECK(preview.Navigation() == navigation);
+        REQUIRE(interaction.GetDraggedHandle() == held);
+    }
+
+    if (shouldCommit == true)
+    {
+        Q_EMIT workspace.StatusMessage(
+            QStringLiteral("A long World status message at the existing workspace width. ").repeated(6),
+            false);
+        QApplication::processEvents();
+        CHECK(GetTransformFrame(viewport) == frame);
+        REQUIRE(interaction.IsDragging() == true);
+        release(outside, Qt::LeftButton, Qt::RightButton);
+        notify(QEvent::FocusOut);
+        release(outside, Qt::RightButton, Qt::NoButton);
+        checkIdle(frame);
+        REQUIRE(commits.count() == 1);
+        CHECK(history.GetCursor() == cursorBefore + 1);
+        CHECK(history.GetCount() == countBefore + 1);
+
+        const QJsonObject accepted = workspace.Document().ScenePlacement(workspace.Document().Entity(child));
+        QJsonObject restoredDraft = workspace.Document().Draft();
+        QJsonArray entities = restoredDraft.value(QStringLiteral("entities")).toArray();
+        for (qsizetype index = 0; index < entities.size(); ++index)
+        {
+            QJsonObject entity = entities.at(index).toObject();
+            if (entity.value(QStringLiteral("id")).toString() != child)
+            {
+                continue;
+            }
+            QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+            const QJsonObject beforeComponents = childEntityBefore.value(QStringLiteral("components")).toObject();
+            QJsonObject transform = components.value(QStringLiteral("transform")).toObject();
+            const QJsonObject beforeTransform = beforeComponents.value(QStringLiteral("transform")).toObject();
+            for (const QString& axis : {QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("z")})
+            {
+                transform.insert(axis, beforeTransform.value(axis));
+            }
+            components.insert(QStringLiteral("transform"), transform);
+            entity.insert(QStringLiteral("components"), components);
+            entities.replace(index, entity);
+        }
+        restoredDraft.insert(QStringLiteral("entities"), entities);
+        CHECK(restoredDraft == before);
+        const math::Vector3 displacementWorld = candidate.Translation - childBefore.Translation;
+        math::Affine3 descendantCandidate = descendantBefore;
+        descendantCandidate.Translation = descendantBefore.Translation + displacementWorld;
+        CheckRotateFixtureTransforms(FindRotateFixtureTransform(levelOrNull->PreviewScene(), child), candidate);
+        CheckRotateFixtureTransforms(
+            FindRotateFixtureTransform(levelOrNull->PreviewScene(), TRANSFORM_FIXTURE_DESCENDANT),
+            descendantCandidate);
+        REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.CanSave(); }, WORLD_ROTATE_TIMEOUT_MILLISECONDS) ==
+                true);
+        REQUIRE(workspace.Save() == true);
+        REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.Dirty() == false; },
+                                WORLD_ROTATE_TIMEOUT_MILLISECONDS) == true);
+        QString exportError;
+        const QString cookedPath = directory.filePath(QStringLiteral("accepted.luscn"));
+        REQUIRE(ExportCookedWorldScene(directory.path(),
+                                       workspace.Document(),
+                                       cookedPath,
+                                       directory.filePath(QStringLiteral("accepted.json")),
+                                       exportError) == true);
+        const QByteArray bytes = Read(cookedPath);
+        ludus::resources::SceneDefinition cooked;
+        REQUIRE(ludus::resources::SceneDefinition::Decode(
+                    reinterpret_cast<const ludus::foundation::uint8*>(bytes.constData()),
+                    static_cast<usize>(bytes.size()),
+                    cooked) == ludus::resources::Status::Ok);
+        const auto checkCooked = [&cooked](const QString& id, const math::Affine3& expected) {
+            for (const ludus::resources::SceneObject& object : cooked.Objects)
+            {
+                if (object.SourceId == ComputeRenderSceneSourceId(id))
+                {
+                    CheckRotateFixtureTransforms(object.Transform, expected);
+                    return;
+                }
+            }
+            FAIL("The accepted placement was missing from the player's cooked scene");
+        };
+        checkCooked(child, candidate);
+        checkCooked(TRANSFORM_FIXTURE_DESCENDANT, descendantCandidate);
+        WorldWorkspace reopened;
+        reopened.SetProject(directory.path(), 2);
+        REQUIRE(reopened.Open(path) == true);
+        REQUIRE(QTest::qWaitFor([&reopened]() { return reopened.CanSave(); }, WORLD_ROTATE_TIMEOUT_MILLISECONDS) ==
+                true);
+        CHECK(reopened.Document().ScenePlacement(reopened.Document().Entity(child)) == accepted);
+        const LevelWorkspace* reopenedLevelOrNull = reopened.findChild<LevelWorkspace*>();
+        REQUIRE(reopenedLevelOrNull != nullptr);
+        CheckRotateFixtureTransforms(FindRotateFixtureTransform(reopenedLevelOrNull->PreviewScene(), child), candidate);
+        CheckRotateFixtureTransforms(
+            FindRotateFixtureTransform(reopenedLevelOrNull->PreviewScene(), TRANSFORM_FIXTURE_DESCENDANT),
+            descendantCandidate);
+        workspace.Undo();
+        CHECK(workspace.Document().Encode() == encodedBefore);
+        CHECK(history.GetCursor() == cursorBefore);
+        CheckRotateFixtureTransforms(FindRotateFixtureTransform(levelOrNull->PreviewScene(), child), childBefore);
+        CheckRotateFixtureTransforms(
+            FindRotateFixtureTransform(levelOrNull->PreviewScene(), TRANSFORM_FIXTURE_DESCENDANT),
+            descendantBefore);
+    }
+    else
+    {
+        if (shouldResize == true)
+        {
+            window.resize(window.width() + 180, window.height() + 60);
+            QApplication::processEvents();
+            REQUIRE(GetTransformFrame(viewport) != frame);
+        }
+        else
+        {
+            notify(firstEnd);
+            checkCanceled();
+            notify(secondEnd);
+        }
+        if (shouldSendBothButtons == false)
+        {
+            release(outside, Qt::LeftButton, Qt::NoButton);
+        }
+        else if (shouldReleaseRightFirst == true)
+        {
+            release(outside, Qt::RightButton, Qt::LeftButton);
+            release(outside, Qt::LeftButton, Qt::NoButton);
+        }
+        else
+        {
+            release(outside, Qt::LeftButton, Qt::RightButton);
+            release(outside, Qt::RightButton, Qt::NoButton);
+        }
+        checkCanceled();
+        CHECK(preview.Navigation() == navigation);
+    }
+    CHECK(clicks.count() == 0);
+    CHECK(menus.count() == 0);
+
+    viewport.setFocus();
+    interaction.SetTool(ViewportObjectInteraction::Tool::Move);
+    setView(0);
+    const QRectF recoveredFrame = GetTransformFrame(viewport);
+    const QJsonObject beforeNavigation = preview.Navigation();
+    const QPoint navigationStart = recoveredFrame.center().toPoint();
+    const QPoint navigationEnd = navigationStart + QPoint(24, 0);
+    send(QEvent::MouseButtonPress, navigationStart, Qt::RightButton, Qt::RightButton);
+    send(QEvent::MouseMove, navigationEnd, Qt::NoButton, Qt::RightButton);
+    release(navigationEnd, Qt::RightButton, Qt::NoButton);
+    REQUIRE(preview.Navigation() != beforeNavigation);
+    const QPoint recovered = FindTransformPlane(viewport, interaction, recoveredFrame).Pixel;
+    const QPoint moved = recovered + QPoint(25, -15);
+    const qsizetype commitsBeforeRecovery = commits.count();
+    send(QEvent::MouseButtonPress, recovered, Qt::LeftButton, Qt::LeftButton);
+    REQUIRE(interaction.IsDragging() == true);
+    send(QEvent::MouseMove, moved, Qt::NoButton, Qt::LeftButton);
+    release(moved, Qt::LeftButton, Qt::NoButton);
+    REQUIRE(commits.count() == commitsBeforeRecovery + 1);
+    CHECK(history.GetCursor() == cursorBefore + 1);
+    checkIdle(recoveredFrame);
+    workspace.Undo();
+    CHECK(workspace.Document().Encode() == encodedBefore);
 }
 
 TEST_CASE("World viewport mouse events select objects while Alt keeps camera navigation",
