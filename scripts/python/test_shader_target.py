@@ -1,6 +1,8 @@
 """Target code export and its source line maps (code editor M7): Metal `#line` directives, WGSL
 directive copies and SPIR-V `OpLine` assembly."""
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ import tempfile
 import unittest
 
 from ludus_tools import render_graph as graph, render_graph_build as build
+from ludus_tools.cli import main
 from ludus_tools.errors import ToolingError
 from ludus_tools.shader_target import (TARGET_DIRECTORY_PREFIX, align_visible_lines, export_target,
                                        map_line_directives, map_spirv_lines)
@@ -76,6 +79,11 @@ class LineDirectiveMapTests(unittest.TestCase):
         self.assertEqual([1, 7], lines[4])
         self.assertEqual('', files[2]['file'])
         self.assertEqual([2, 2], lines[6])
+
+    def test_blank_metal_lines_advance_the_source_line_without_linking(self):
+        text = '#line 2 "main_shaders/color.lusl"\nfirst;\n \nlast;'
+        _, lines = map_line_directives(text, self.root, {'main_shaders/color.lusl': 4}, skip_blank_lines=True)
+        self.assertEqual([None, [0, 2], None, [0, 4]], lines)
 
     def test_text_without_directives_has_no_map(self):
         files, lines = map_line_directives('a\nb\n', self.root, self.editable)
@@ -369,6 +377,15 @@ class LuslTargetCompileAcceptance(unittest.TestCase):
              '    float32x3 tint = Tint(material.tint * material.gain);\n'
              '    return float32x4(tint, 1.0);\n'
              '}\n')
+    DEPTH = ('#include "graph_schemas.luslh"\n'
+             '#include "tint.luslh"\n'
+             'void DepthMain(in RasterVarying value)\n'
+             '{\n'
+             '    if (Tint(value.position.xyz).x < 0.0)\n'
+             '    {\n'
+             '        discard;\n'
+             '    }\n'
+             '}\n')
     TINT = ('float32x3 Tint(in float32x3 value)\n'
             '{\n'
             '    return value * 0.5;\n'
@@ -385,13 +402,16 @@ class LuslTargetCompileAcceptance(unittest.TestCase):
         self.manifest = build.new_build_sources(graph.new_workspace(self.root / 'source'),
                                                 profiles=('metal', 'wgsl', 'spirv'))
         shaders = self.manifest.parent / 'main_shaders'
-        (shaders / 'color.slang').unlink()
-        (shaders / 'color.lusl').write_text(self.COLOR)
+        sources = {'color.slang': self.COLOR, 'depth.slang': self.DEPTH}
         (shaders / 'tint.luslh').write_text(self.TINT)
         value = json.loads(self.manifest.read_text())
         for program in value['programs']:
-            if program['source'] == 'main_shaders/color.slang':
-                program['source'] = 'main_shaders/color.lusl'
+            name = Path(program['source']).name
+            if name in sources:
+                (shaders / name).unlink()
+                path = Path(program['source']).with_suffix('.lusl')
+                (self.manifest.parent / path).write_text(sources[name])
+                program['source'] = path.as_posix()
         self.manifest.write_text(json.dumps(value, indent=2))
         self.output = self.root / 'target'
         self.options = {'helper': str(self.helper), 'compiler': os.environ['LUDUS_RG1_SLANG']}
@@ -416,12 +436,55 @@ class LuslTargetCompileAcceptance(unittest.TestCase):
                 self.assertEqual([], [path for path in self.output.iterdir()
                                       if path.name.startswith(TARGET_DIRECTORY_PREFIX)])
 
-    def test_a_lusl_header_selects_the_programs_that_include_it(self):
-        result = export_target(self.manifest, self.output, 'main_shaders/tint.luslh', target='metal', **self.options)
-        self.assertEqual('Color', result['context'])
-        self.assertEqual(['Color'], [item['id'] for item in result['contexts']])
-        # Tint's body maps to the header.
-        self.assertIn(3, self.mapped(result, 'main_shaders/tint.luslh'))
+    def test_shared_lusl_header_maps_its_statement_in_both_metal_contexts(self):
+        source = 'main_shaders/tint.luslh'
+        color = export_target(self.manifest, self.output, source, **self.options)
+        output = StringIO()
+        with redirect_stdout(output):
+            status = main(['--json', 'render-graph', 'shader-target', str(self.manifest), str(self.output),
+                           '--source', source, '--context', 'Depth', '--helper', str(self.helper),
+                           '--compiler', self.options['compiler']])
+        self.assertEqual(0, status, output.getvalue())
+        depth = json.loads(output.getvalue())
+        self.assertEqual(('Color', 'Depth'), (color['context'], depth['context']))
+        self.assertIn('return float4(', color['text'])
+        self.assertIn('discard_fragment()', depth['text'])
+        for result in (color, depth):
+            self.assertEqual(['Color', 'Depth'], [item['id'] for item in result['contexts']])
+            self.assertIn(3, self.mapped(result, source))
+            mapped_statements = [text for text, entry in zip(result['text'].split('\n'), result['lines'])
+                                 if entry is not None and entry[1] == 3 and result['files'][entry[0]]['file'] == source]
+            self.assertTrue(any('return value_' in text for text in mapped_statements))
+            self.assertIn('generated wrapper', [item['label'] for item in result['files'] if item['file'] == ''])
+
+    def test_metal_shows_the_normal_artifact_and_debug_preserves_more_statement_lines(self):
+        source = 'main_shaders/color.lusl'
+        normal = export_target(self.manifest, self.output, source, **self.options)
+        snapshot, _, schemas, programs, _, _, closures, *_ = build.prepare_sources(
+            self.manifest, self.helper, compiler=self.options['compiler'])
+        tools = {'tool/slangc': Path(self.options['compiler']).resolve()}
+        for should_debug in (False, True):
+            with self.subTest(should_debug=should_debug):
+                work = self.root / ('debug' if should_debug else 'normal')
+                program = {**programs['Color'], 'shader_debug': should_debug}
+                artifact, result = build.compile_program(program, schemas, closures['Color'], snapshot, work,
+                                                         self.helper, tools, 'metal', None)
+                text = (artifact / result['artifact']).read_text()
+                if not should_debug:
+                    self.assertEqual(text, normal['text'])
+                    self.assertIn('shader debug off', normal['line_mapping_note'])
+                    self.assertNotIn(6, self.mapped(normal, source))
+                    self.assertIn(7, self.mapped(normal, source))
+                    continue
+                self.assertNotEqual(text, normal['text'])
+                files, lines = map_line_directives(text, work / 'source', {source: len(self.COLOR.splitlines())},
+                                                  skip_blank_lines=True)
+                self.assertTrue({6, 7} <= self.mapped({'files': files, 'lines': lines, 'text': text}, source))
+
+    def test_lowered_module_cannot_be_selected_as_package_source(self):
+        with self.assertRaises(ToolingError) as raised:
+            export_target(self.manifest, self.output, 'main_shaders/color.lusl.slang', **self.options)
+        self.assertIn('authored package shader source', raised.exception.message)
 
 
 if __name__ == '__main__':
