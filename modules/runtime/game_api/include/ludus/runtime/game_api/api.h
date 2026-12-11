@@ -81,7 +81,7 @@ struct CheckpointHeader final
     uint64 GameId = 0;
     uint64 ModuleBuildId = 0;
     uint64 BodyLength = 0; ///< Bytes of body; host bounds to 16 MiB (design 8).
-    uint64 BodyDigest = 0; ///< FNV-1a of body; validated before migration use.
+    uint64 BodyDigest = 0; ///< FNV-1a 64-bit of the body, as returned by ComputeCheckpointDigest in checkpoint.h.
 };
 
 /// @brief Create parameters.

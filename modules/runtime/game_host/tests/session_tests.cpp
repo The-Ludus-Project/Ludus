@@ -7,6 +7,8 @@
 // with retired instances and zero leaked host allocations. Reload runs on a
 // background thread so the test can inject control frames and read events.
 
+#include "fixture_environment.h"
+#include "game_checkpoint_fixture.h"
 #include "internal/host_session.h"
 #include "internal/protocol_codec.h"
 #include "internal/timing_telemetry.h"
@@ -25,6 +27,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cstring>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -816,6 +819,74 @@ void CheckPausedGeneration(const Message& status, uint64 generation, uint64 tick
     CHECK(state == "Paused");
 }
 } // namespace
+
+TEST_CASE("the pre-refactor checkpoint restores through reload and tampering fails at snapshot", "[session][reload]")
+{
+    using ludus::foundation::int32;
+    using ludus::foundation::uint8;
+    using ludus::runtime::game_api::PropertyValue;
+    using ludus::tests::GAME_CHECKPOINT_BODY;
+    using ludus::tests::GAME_CHECKPOINT_BOUNCES;
+    using ludus::tests::GAME_CHECKPOINT_TICKS;
+
+    ReloadWireSockets sockets;
+    FrameReader reader;
+    HostSession session(1, 1, sockets.Host());
+    REQUIRE(session.LoadInitial(LUDUS_FIXTURE_A_PATH));
+    (void)AwaitEvent(sockets.Editor(), reader, "ModuleReady");
+    for (uint64 tick = 0; tick < GAME_CHECKPOINT_TICKS; ++tick)
+    {
+        session.AdvanceOneFrame();
+    }
+
+    constexpr usize BODY_SIZE = sizeof(GAME_CHECKPOINT_BODY);
+    std::array<uint8, BODY_SIZE> body = {};
+    REQUIRE(session.CaptureCheckpoint(body.data(), body.size()) == body.size());
+    CHECK(std::memcmp(body.data(), GAME_CHECKPOINT_BODY, body.size()) == 0);
+
+    REQUIRE(SetFixtureFailure("checkpoint-digest"));
+    const usize tamperedSize = session.CaptureCheckpoint(body.data(), body.size());
+    const protocol::CommandStatus rejected = session.ReloadTo(LUDUS_FIXTURE_B_PATH, 2);
+    REQUIRE(SetFixtureFailure(nullptr));
+    REQUIRE(tamperedSize == body.size());
+    body.back() ^= 1;
+    CHECK(std::memcmp(body.data(), GAME_CHECKPOINT_BODY, body.size()) == 0);
+    REQUIRE(rejected == protocol::CommandStatus::ReloadRejected);
+    CheckReloadPhases(AwaitEvents(sockets.Editor(),
+                                  reader,
+                                  [](const Array<Message>& events) { return HasReloadPhase(events, "Rejected"); }),
+                      {"Validate", "Quiesce", "Snapshot", "Rejected"});
+    CHECK(session.ActiveGeneration() == 1);
+    CHECK(session.State() == PlayState::Running);
+    REQUIRE(session.CaptureCheckpoint(body.data(), body.size()) == body.size());
+    CHECK(std::memcmp(body.data(), GAME_CHECKPOINT_BODY, body.size()) == 0);
+
+    REQUIRE(session.ReloadTo(LUDUS_FIXTURE_B_PATH, 2) == protocol::CommandStatus::Ok);
+    CheckReloadPublished(AwaitEvents(sockets.Editor(),
+                                     reader,
+                                     [](const Array<Message>& events) { return HasReloadPhase(events, "Done"); }),
+                         1,
+                         2);
+    CHECK(session.ActiveGeneration() == 2);
+
+    constexpr usize FIXTURE_PROPERTY_CAPACITY = 4;
+    std::array<PropertyValue, FIXTURE_PROPERTY_CAPACITY> properties = {};
+    const usize bytes = session.ReadActiveProperties(reinterpret_cast<uint8*>(properties.data()), sizeof(properties));
+    REQUIRE(bytes > 0);
+    REQUIRE(bytes <= sizeof(properties));
+    REQUIRE(bytes % sizeof(PropertyValue) == 0);
+    for (usize index = 0; index < bytes / sizeof(PropertyValue); ++index)
+    {
+        if (properties[index].PropertyId == BOUNCES_PROPERTY)
+        {
+            int32 bounces = 0;
+            std::memcpy(&bounces, &properties[index].IntOrEnum, sizeof(bounces));
+            CHECK(bounces == GAME_CHECKPOINT_BOUNCES);
+            return;
+        }
+    }
+    FAIL("missing restored Bounces property");
+}
 
 TEST_CASE("paused reload recovers, accepts ABI 1.0, and preserves migrated state on the next load", "[session][reload]")
 {
