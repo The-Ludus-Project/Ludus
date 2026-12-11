@@ -76,7 +76,7 @@ virtual GPU names itself in its class and identity, as the hosted macOS lane's
 | --- | --- |
 | `report.json` | Schema 1 report: commit, dirty state, preset, compiler, host identity, CI run and runner identity, capabilities, device identity, and per-scenario metrics (median, min, max, relative spread and every sample). With `--baseline`, also per-metric deltas. |
 | `summary.md` | The same results as Markdown tables; the workflow appends it to the job summary. |
-| `traces/<scenario>.json` | Chrome/Perfetto trace from the last measured repetition of each trace scenario. Open it at <https://ui.perfetto.dev>. |
+| `traces/` | Chrome/Perfetto JSON. Startup keeps each measured launch under `<scenario>-run-<index>.json`. Other trace scenarios keep the last measured run as `<scenario>.json`. Open these in [Perfetto](https://ui.perfetto.dev). |
 | `logs/<scenario>-<run>.log` | Combined stdout/stderr of every warmup and measured run. |
 
 Metric names are paths: `iterations=10000/workers=4/median_ns`,
@@ -1110,12 +1110,13 @@ it builds anything.
 | `input-reducer` | Input | Keyboard reducer step and batch latency | — |
 | `containers-associative` | FoundationContainers | Sorted/hash/tree lookup and insertion by element count | — |
 | `editor-texture-display` | Editor | Production RGBA8, HDR and depth display conversion at 320×180 and 1280×720, with every output pixel checked | `editor` |
+| `editor-startup-cold`, `editor-startup-warm` | Editor | Native process launch to a painted Start Page and successful Command Palette input | `editor`, `shader-tools`, `presentation` |
 | `editor-viewport-navigation` | Editor | Native raster viewport navigation with analytic and emissive mesh lights: active GUI work, GPU frame duration, interaction-to-presentation latency, CPU trace and idle retention | `editor`, `shader-tools`, `presentation`, `gpu` |
 | `renderer-view-preparation` | Renderer | Camera-view CPU preparation at 128/512/1024 ordered heterogeneous objects, with visibility and batching checks on the deterministic RHI backend | — |
 
 The world demo scenarios use the demo's `--trace-output <path>` option. With
 `--headless`, `--frames N` selects the number of simulation ticks (see the
-[world demo guide](../examples/world-demo.md#run-the-application)). The editor
+[world demo guide](../examples/world-demo.md#run-the-application)). The viewport
 scenario uses the same option of the editor test executables: their shared
 Catch2 entry point accepts `--trace-output <path>` in every editor
 configuration, records a CPU capture with the viewport wall-clock spans around
@@ -1160,6 +1161,63 @@ Prepare an optimized editor before comparing editor workloads:
 
 Use `macos-clang-profile` on macOS. `./scripts/editor --preset linux-clang-profile`
 also launches the prepared Profile editor for an interactive investigation.
+
+#### Launch to a usable Start Page
+
+Prepare the Profile Editor and the pinned shader tools as described above. Run
+both startup scenarios in an unlocked Linux or macOS desktop session. The
+window needs focus to deliver the input. The hosted macOS performance lane
+selects both scenarios with its prepared shader tools and `editor` and
+`presentation` capabilities. A Linux device
+lane can declare those capabilities when it runs in a desktop session. The
+headless hosted Ubuntu lane skips both.
+
+```bash
+./scripts/profile-engine linux-clang-profile --capability editor --capability presentation \
+  --scenario editor-startup-cold --scenario editor-startup-warm
+```
+
+Each sample starts a fresh `ludus_editor` process with no project and an
+isolated settings, workspace and recovery directory. The default Ludus keymap
+is selected for the fixture. Startup audio and the macOS crash collector and
+consent prompt are disabled during the capture. Cold runs start with empty
+Editor state. Warm runs reuse the settings and workspace layout saved by an
+unmeasured launch in the same scenario. Both collect five measured launches
+by default. Every process initializes its own Qt and built-in Render Graph
+catalog. The host may reuse OS page, loader and font caches in either scenario.
+Project, shader and viewport startup are outside this journey.
+
+The launcher starts a monotonic timer immediately before spawning the process.
+The Editor waits for the Start Page to paint in an exposed, active window. It
+opens the Command Palette through the Editor's command action. When the
+palette is exposed and its search field is focused, the probe posts a Qt key
+event and verifies that the search field accepted the expected text. The launcher stops timing when
+it reads the flushed completion record. `startup/launch_to_usable_ns` includes
+process creation and completion-record delivery. The CPU trace starts in the
+Editor before `QApplication` construction and ends at input acceptance, before
+trace export and shutdown. Its separate markers provide the time to the visible
+workspace and from the workspace to accepted input. The report includes Qt
+version, its native platform plugin, host identity and each sample. Qt input
+injection measures Editor dispatch after window exposure. Physical keyboard
+routing, compositor scanout and project loading are outside this measurement.
+
+An out-of-order or missing readiness marker, an incorrect input result, a
+failed layout save or a lost trace event rejects the sample. If the process
+exits or times out, inspect `logs/editor-startup-<state>-<run>.log` and any
+partial trace in `work/`. Time before the Editor capture and after the final
+trace marker cannot be split further by this CPU trace. Synchronous spans such
+as Qt initialization can contain both CPU work and blocking OS or storage calls.
+
+Use the trace's contiguous phases to account for launch once. The
+`EditorBuiltInRenderGraphCatalog` span is nested in window construction on the
+current path. It covers the first Qt resource read, JSON parse and validation.
+Its full elapsed span bounds the savings from removing that synchronous work
+while preserving all other measured dependencies and the same endpoint. Do
+not add it to window construction or assume every millisecond of wall time is
+CPU time. Compare the bound with the variation of the repeated launches before
+choosing whether to test build-time catalog generation.
+
+#### Texture conversion, view preparation and viewport navigation
 
 `editor-texture-display` invokes the same `MakeDisplayImage` implementation as
 the texture viewer and graph readback display. It measures 20 conversions per
@@ -1249,6 +1307,7 @@ Add an entry with every field:
 | `key-value` | `identity`, `metrics` | Lines of `key=value` tokens; identity keys name the row. |
 | `csv` | `header`, `key`, `metrics`, `ignore` | The table after the exact `header` line; rows whose key is in `ignore` are skipped. |
 | `regex` | `pattern` | Lines matching the pattern; named groups other than `label` are metrics. |
+| `editor-startup` | `state` (`cold` or `warm`) | Observed launch-to-input latency plus validated startup trace milestones. Warm state requires at least one warmup launch. |
 | `tagged-rows` | `tables`, `observe` | CSV sample lines that start with a tag, such as `R5,...`. Each table names its `tag`, positional `columns`, grouping `key`, `metrics`, a `where` filter of exact column values and the exact number of `rows` a run must print. Each group reports the median, p95 and sample count of each metric. `observe` lists identity tags (such as `R7ADAPTER`) that must appear once per run and stay identical across runs. |
 
 Keep workloads deterministic and bounded: fixed seeds and inputs, no network, and
@@ -1294,8 +1353,8 @@ after these steps:
   between image updates, and their GPU timings describe a paravirtual GPU, not
   hardware. The macOS lane presents through a virtual display; its frame
   intervals follow display pacing, not GPU cost.
-- Linux hosted runners have no display or GPU, so `world-presented` and the GPU
-  scenarios are skipped there.
+- Linux hosted runners have no display or GPU. They skip `world-presented`, both
+  Editor startup scenarios and the GPU scenarios.
 - Device lanes reduce noise but do not remove it: thermal state, background
   work and driver updates still move timings. GPU durations come from timestamp
   queries on the device clock and cover each workload, not a whole frame.

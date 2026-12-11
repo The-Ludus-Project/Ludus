@@ -4,6 +4,7 @@
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 
@@ -36,6 +37,8 @@ TEST_CASE("GPU directional GGX PDF agrees with an independent reflection Jacobia
     constexpr oracle::DistributionWidths WIDTHS{0.25, 0.7};
     StaticArray<DirectionalGgxProbe, PROBE_COUNT> probes{};
     StaticArray<float64, PROBE_COUNT> expected{};
+    constexpr StaticArray<float32, PROBE_COUNT> AZIMUTH_TURNS{{0.017F, 0.27F, 0.531F, 0.983F}};
+    constexpr float32 AZIMUTH_COMPONENT_TOLERANCE = 1e-6F;
     renderer::ReferenceBsdf conductor;
     conductor.Scattering.Model = ludus::content::scene_format::MaterialModel::Conductor;
     conductor.Scattering.AlphaU = static_cast<float32>(WIDTHS.X);
@@ -56,7 +59,7 @@ TEST_CASE("GPU directional GGX PDF agrees with an independent reflection Jacobia
         probes[index] = {
             {view.X, view.Y, view.Z, 0},
             {light.X, light.Y, light.Z, 0},
-            {conductor.Scattering.AlphaU, conductor.Scattering.AlphaV, 0, 0},
+            {conductor.Scattering.AlphaU, conductor.Scattering.AlphaV, 0, AZIMUTH_TURNS[index]},
         };
         renderer::ReferenceBsdfEvaluation evaluation;
         REQUIRE(renderer::EvaluateReferenceBsdf(conductor, normalTangent, view, light, evaluation) ==
@@ -71,5 +74,8 @@ TEST_CASE("GPU directional GGX PDF agrees with an independent reflection Jacobia
     {
         CAPTURE(index, expected[index]);
         CHECK(probes[index].WidthsAndResult.Z == Catch::Approx(expected[index]).epsilon(2e-5));
+        const float32 azimuthRadians = AZIMUTH_TURNS[index] * math::kTauF;
+        CHECK(math::Abs(probes[index].ViewTangent.W - math::Cos(azimuthRadians)) <= AZIMUTH_COMPONENT_TOLERANCE);
+        CHECK(math::Abs(probes[index].LightTangent.W - math::Sin(azimuthRadians)) <= AZIMUTH_COMPONENT_TOLERANCE);
     }
 }

@@ -53,7 +53,7 @@ RenderGraphShaderTargetWindow::RenderGraphShaderTargetWindow(QWidget* parentOrNu
     QHBoxLayout* header = new QHBoxLayout;
     mSummary->setObjectName(QStringLiteral("shaderTargetSummary"));
     mSummary->setText(
-        QStringLiteral("Run Target Code in a package Slang shader to see the code its selected context compiles to."));
+        QStringLiteral("Run Target Code in a package shader to see the code its selected context compiles to."));
     mSummary->setTextInteractionFlags(Qt::TextSelectableByMouse);
     mSummary->setWordWrap(true);
     header->addWidget(mSummary, 1);
@@ -186,13 +186,22 @@ void RenderGraphShaderTargetWindow::showCode()
     else
     {
         // Name the draft revision the code came from, so a stale or retained result says which one it shows.
-        mSummary->setText(
-            QStringLiteral("%1 · draft r%2 · context %3 · %4 entry %5 · %6%7")
-                .arg(code.Source, QString::number(code.Revision), code.Context, code.Stage, code.Entry)
-                .arg(GetRenderGraphTargetLabel(code.Target))
-                .arg(isPending == true
-                         ? QStringLiteral(" · compiling to %1…").arg(GetRenderGraphTargetLabel(GetTarget()))
-                         : QString()));
+        QString summary = QStringLiteral("%1 · draft r%2 · context %3 · %4 entry %5 · %6")
+                              .arg(code.Source,
+                                   QString::number(code.Revision),
+                                   code.Context,
+                                   code.Stage,
+                                   code.Entry,
+                                   GetRenderGraphTargetLabel(code.Target));
+        if (code.LineMappingNote.isEmpty() == false)
+        {
+            summary += QStringLiteral(" · %1").arg(code.LineMappingNote);
+        }
+        if (isPending == true)
+        {
+            summary += QStringLiteral(" · compiling to %1…").arg(GetRenderGraphTargetLabel(GetTarget()));
+        }
+        mSummary->setText(summary);
     }
     const QString message = mAssistance->GetTargetCodeMessage();
     if (message.isEmpty() == true)

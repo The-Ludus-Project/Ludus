@@ -37,6 +37,12 @@
   },
   "tests": [
     {
+      "pattern": "^ludus_renderer_reference: (GPU directional GGX PDF|RT1 directional GGX|RT1 scalar glTF metal|RT1 scalar anisotropy) ",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
       "pattern": "^ludus_graphics_terrain_gpu_tests$",
       "capabilities": [
         "portable-raster"
@@ -70,6 +76,12 @@
       "pattern": "^ludus_sdk_dedicated_ray_acceptance$",
       "capabilities": [
         "ray-pipelines"
+      ]
+    },
+    {
+      "pattern": "^ludus_reference_fiber_compute$",
+      "capabilities": [
+        "compute-storage"
       ]
     },
     {

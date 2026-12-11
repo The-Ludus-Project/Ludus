@@ -45,10 +45,10 @@ verify-before-use discipline when F3 is implemented.
 * `conan.lock` pins:
   `harfbuzz/14.5.1#e3623b9b9c8b255282b298619d005330` and
   `freetype/2.14.3#4ee27b7918b546a96d7e6898e3a02b34`.
-* The 4.0.23 Emscripten SDK port pins HarfBuzz 3.2.0 / FreeType 2.13.3, so the
-  bare `USE_HARFBUZZ`/`USE_FREETYPE` web ports are **not** used; the locked
-  sources must be built separately for wasm (F0 web path — pending here, no
-  Emscripten toolchain in this environment).
+* Browser bootstrap verifies the same FreeType 2.14.3 and HarfBuzz 14.5.1
+  archives against `config/web_toolchain.json`. CMake builds them for wasm with
+  hb-ft enabled and the optional library features disabled. Installed browser
+  SDKs with Text carry the two wasm archives and their licenses.
 
 Post-build verification of the HarfBuzz package: `hb-ft.h` is present and the
 archive exports `hb_ft_font_create_referenced` / `hb_ft_font_set_load_flags`
@@ -65,6 +65,9 @@ is made; tests load the packaged bytes directly.
 | `modules/text/tests/fixtures/NotoSans-Regular.ttf` | notofonts.github.io NotoSans hinted TTF (unmodified) | `478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823` | OFL 1.1 (`OFL-NotoSans.txt`) |
 | `modules/text/tests/fixtures/NotoSansArabic-Regular.ttf` | notofonts.github.io NotoSansArabic hinted TTF (unmodified) | `bdff3e5659d67e67def05b33f749683b9376ae819d65d3dd62ac4640b3aaef48` | OFL 1.1 (`OFL-NotoSansArabic.txt`) |
 | `modules/text/tests/fixtures/NotoSansKR-Subset-Regular.ttf` | Static subset of Google Fonts `NotoSansKR[wght].ttf` (instanced to wght=400, subset to the fixture syllables, GSUB/GPOS/GDEF retained) via `make_hangul_fixture.py` | `6ed5abe8fdd4727df1ba8fec4145a04cb8d4b14d48dac38c764cd3524939e4a9` | OFL 1.1 (`OFL-NotoSansKR.txt`) |
+| `modules/text/tests/fixtures/NotoSansDevanagari-VF.ttf` | Unmodified Google Fonts file at commit `0971bed9ebd93c249db44ee5a31ec097da47fe24` | `14ec4af41f27482216d1c2229f417ff9b1425e1babb014e57d1d40d03229853e` | OFL 1.1 (`OFL-NotoSansDevanagari.txt`) |
+| `modules/text/tests/fixtures/NotoSansHebrew-VF.ttf` | Unmodified Google Fonts file at the same commit | `7ef36a2c3593758cdb622e1bdef4f84523e92fbc3ccc667438dd80ff54c2de88` | OFL 1.1 (`OFL-NotoSansHebrew.txt`) |
+| `modules/text/tests/fixtures/NotoSansThai-VF.ttf` | Unmodified Google Fonts file at the same commit | `5a1c559bb539583c8a1fd99d1c5b9491e5e14478c9cd2bd0970d5c3096cc9ef8` | OFL 1.1 (`OFL-NotoSansThai.txt`) |
 
 The Hangul fixture is subset because upstream Noto Sans KR is only distributed
 as a large variable font; the design permits a reproducible subset that retains

@@ -50,7 +50,7 @@ target_link_libraries(ludus_renderer_probe_volume PRIVATE
 target_compile_options(ludus_renderer_probe_volume PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
 ludus_apply_project_defaults(ludus_renderer_probe_volume)
 
-add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
+add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_fiber.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/render_graph_clear_glass.cpp src/render_graph_world_features.cpp src/world_feature.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
 # (LUSL L5d wave 2). Lowering needs only luslc, so builds without offline shader tools keep them.
@@ -437,6 +437,13 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_reference_material_tests COMMAND ludus_reference_material_tests)
     set_tests_properties(ludus_reference_material_tests PROPERTIES LABELS "unit;renderer;build-contract")
 
+    add_executable(ludus_reference_fiber_tests tests/reference_fiber_tests.cpp)
+    target_link_libraries(ludus_reference_fiber_tests PRIVATE Ludus::GraphicsRenderer Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_reference_fiber_tests)
+    ludus_enable_test_exceptions(ludus_reference_fiber_tests)
+    add_test(NAME ludus_reference_fiber_tests COMMAND ludus_reference_fiber_tests "[reference-fiber]~[gpu]")
+    set_tests_properties(ludus_reference_fiber_tests PROPERTIES LABELS "unit;renderer")
+
     if(TARGET ludus_scene_cook AND NOT EMSCRIPTEN AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
         add_executable(ludus_strand_proxy_preflight_tests tests/strand_proxy_preflight_tests.cpp)
         target_include_directories(ludus_strand_proxy_preflight_tests PRIVATE
@@ -480,6 +487,26 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set_target_properties(ludus_graphics_renderer PROPERTIES
         LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}"
         LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS "${renderer_test_case_timeout_seconds}")
+endif()
+if(TARGET ludus_reference_fiber_tests AND LUDUS_SLANG_COMPILER AND
+   ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS)))
+    target_sources(ludus_reference_fiber_tests PRIVATE tests/reference_fiber_gpu_tests.cpp)
+    target_link_libraries(ludus_reference_fiber_tests PRIVATE Ludus::FoundationTime Ludus::FoundationThreading)
+    target_compile_definitions(ludus_reference_fiber_tests PRIVATE
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
+    ludus_add_software_vulkan_thread_stack(ludus_reference_fiber_tests)
+    ludus_compile_shader(TARGET ludus_reference_fiber_tests NAME reference_fiber_parity
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_fiber_parity.slang" COMPUTE ComputeMain
+        INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+                 "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/reference_fiber.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/reference_fiber_layout.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_fiber_parity_layout.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_fiber_bundle_fixture.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_fiber_bundle_layout.h")
+    add_test(NAME ludus_reference_fiber_compute COMMAND ludus_reference_fiber_tests "[reference-compute]")
+    set_tests_properties(ludus_reference_fiber_compute PROPERTIES
+        LABELS "renderer;gpu;reference-compute" TIMEOUT "${renderer_test_case_timeout_seconds}")
 endif()
 if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     add_executable(ludus_renderer_sdr_tests tests/sdr_compositor_tests.cpp)
@@ -1980,6 +2007,27 @@ if(TARGET ludus_renderer_render_tests)
     # The Veach and Guibas template once per other MIS_HEURISTIC value (the staged default is power):
     # the same sources with only that Graph setting's value replaced.
     set(veach_guibas_template_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/veach_guibas_mis_template")
+    # Stage the same project edits that an SDK author makes: add a provider and change the binding.
+    set(veach_cosine_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/veach_guibas_mis_cosine")
+    ludus_stage_render_graph_inputs("${veach_guibas_template_staged}" "${veach_cosine_staged}"
+        continuation_proposal.slang)
+    configure_file("${veach_guibas_reference_source}/cosine_hemisphere_proposal.slang"
+        "${veach_cosine_staged}/main_shaders/cosine_hemisphere_proposal.slang" COPYONLY)
+    file(READ "${veach_guibas_template_staged}/main_shaders/continuation_proposal.slang" veach_continuation_binding)
+    string(REPLACE "typealias ContinuationProposal = StandardBsdfContinuationProposal;"
+        "#include \"cosine_hemisphere_proposal.slang\"\ntypealias ContinuationProposal = CosineHemisphereProposal;"
+        veach_cosine_binding "${veach_continuation_binding}")
+    if(veach_cosine_binding STREQUAL veach_continuation_binding)
+        message(FATAL_ERROR "The Veach and Guibas template is missing its default continuation binding.")
+    endif()
+    file(CONFIGURE OUTPUT "${veach_cosine_staged}/main_shaders/continuation_proposal.slang"
+        CONTENT "${veach_cosine_binding}" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_veach_guibas_mis_cosine
+        MANIFEST "${veach_cosine_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_veach_guibas_mis_cosine_RUNTIME_PACKAGE PARENT_PATH veach_cosine_package_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        LUDUS_RG3_VEACH_GUIBAS_MIS_COSINE_DIRECTORY="${veach_cosine_package_directory}")
+
     file(READ "${veach_guibas_template_staged}/main.lushader.json" veach_guibas_manifest)
     string(JSON veach_guibas_setting_count LENGTH "${veach_guibas_manifest}" settings)
     set(mis_heuristic_index -1)

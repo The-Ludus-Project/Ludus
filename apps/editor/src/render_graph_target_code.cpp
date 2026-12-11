@@ -54,6 +54,7 @@ bool ParseRenderGraphTargetCode(const QJsonObject& payload, RenderGraphTargetCod
     code.Target = payload.value(QStringLiteral("target")).toString();
     code.Entry = payload.value(QStringLiteral("entry")).toString();
     code.Text = payload.value(QStringLiteral("text")).toString();
+    code.LineMappingNote = payload.value(QStringLiteral("line_mapping_note")).toString();
     if (code.Context.isEmpty() == true || code.Target.isEmpty() == true ||
         payload.value(QStringLiteral("text")).isString() == false)
     {

@@ -2,6 +2,7 @@
 
 import argparse
 from bisect import bisect_right
+from concurrent.futures import ProcessPoolExecutor
 from math import acos, cos, exp, log1p, pi, sin, sqrt, tan, tau
 from random import Random
 from statistics import mean, stdev
@@ -17,6 +18,10 @@ CHANNELS = (("R", 0.8, 0.04), ("G", 0.6, 0.02), ("B", 0.4, 0.01))
 NORMAL_TRANSMISSION = 0.96
 BATCH_COUNT = 6
 FIRST_SEED = 2542
+OBLIQUE_DIRECTION_X = 1 / sqrt(2)
+INCIDENCES = (("normal", 0.0), ("positive", OBLIQUE_DIRECTION_X), ("negative", -OBLIQUE_DIRECTION_X))
+# Predeclared absolute convergence targets: metres, normalized imbalance, sr⁻¹.
+CONVERGENCE_LIMITS = (0.0005, 0.005, 0.001)
 APERTURE_VERTICES = tuple(
     (SPOT_RADIUS * cos(tau * side / APERTURE_SIDES), SPOT_RADIUS * sin(tau * side / APERTURE_SIDES))
     for side in range(APERTURE_SIDES)
@@ -48,7 +53,7 @@ def exit_filter(cosine):
     return 1 - (1 - sqrt((1 + cosine) / 2)) ** 5
 
 
-def diffusion_annuli(albedo, distance, source_radius, radial_step):
+def diffusion_annuli(albedo, distance, source_radius, radial_step, normal_view=False):
     """Integrate the declared diffusion kernel for a circular source."""
     captured = 1 - 0.25 * exp(-20) - 0.75 * exp(-20 / 3)
     support = 20 * distance
@@ -77,9 +82,12 @@ def diffusion_annuli(albedo, distance, source_radius, radial_step):
                 overlap += lit_arc_fraction * density * half_width * sine * pi / azimuth_nodes
         return overlap / captured
 
-    exit_nodes = 1024
-    cosines = tuple((index + 0.5) / exit_nodes for index in range(exit_nodes))
-    exitance = sum(2 * cosine * exit_filter(cosine) for cosine in cosines) / exit_nodes
+    if normal_view:
+        exitance = 1 / pi
+    else:
+        exit_nodes = 1024
+        cosines = ((index + 0.5) / exit_nodes for index in range(exit_nodes))
+        exitance = sum(2 * cosine * exit_filter(cosine) for cosine in cosines) / exit_nodes
     incident_area = APERTURE_SIDES * sin(tau / APERTURE_SIDES) * SPOT_RADIUS**2 / 2
     scale = albedo * NORMAL_TRANSMISSION * exitance / incident_area
 
@@ -108,6 +116,25 @@ def print_diffusion_bounds():
         print(f"Max radial refinement difference: {max(abs(fine - rough) for fine, rough in zip(upper, coarse)):.8f}")
 
 
+def sample_aperture(rng):
+    # Equal-area triangles fan out from the centre of the regular aperture.
+    sector = rng.randrange(APERTURE_SIDES)
+    first, second = APERTURE_VERTICES[sector], APERTURE_VERTICES[(sector + 1) % APERTURE_SIDES]
+    radial, lateral = sqrt(rng.random()), rng.random()
+    return (
+        radial * ((1 - lateral) * first[0] + lateral * second[0]),
+        radial * ((1 - lateral) * first[1] + lateral * second[1]),
+    )
+
+
+def bulk_coefficients(albedo, distance):
+    # Thanks to Per H. Christensen and Brent Burley, "Approximate Reflectance Profiles for
+    # Efficient Subsurface Scattering", Pixar memo 15-04 (perpendicular illumination),
+    # https://www.seanet.com/~myandper/abstract/memo1504.htm. Use its distance mapping to choose
+    # optical coefficients. The walks themselves sample free flights and collisions.
+    return distance * (1.85 - albedo + 7 * abs(albedo - 0.8) ** 3), invert_surface_albedo(albedo)
+
+
 def run_batch(seed, photon_count, mean_free_path, single_scatter_albedo):
     # Thanks to Matt Pharr and Pat Hanrahan, "Monte Carlo Evaluation of Non-Linear
     # Scattering Equations for Subsurface Reflection", SIGGRAPH 2000, §§3–4,
@@ -119,12 +146,7 @@ def run_batch(seed, photon_count, mean_free_path, single_scatter_albedo):
     higher = single.copy()
     escaped_other_faces = 0
     for _ in range(photon_count):
-        # Equal-area triangles fan out from the centre of the regular aperture.
-        sector = rng.randrange(APERTURE_SIDES)
-        first, second = APERTURE_VERTICES[sector], APERTURE_VERTICES[(sector + 1) % APERTURE_SIDES]
-        radial, lateral = sqrt(draw()), draw()
-        x = radial * ((1 - lateral) * first[0] + lateral * second[0])
-        y = radial * ((1 - lateral) * first[1] + lateral * second[1])
+        x, y = sample_aperture(rng)
         z = 0.0
         direction_x, direction_y, direction_z = 0.0, 0.0, 1.0
         order = 0
@@ -174,20 +196,147 @@ def print_energy(label, batches, bins):
     print(f"{label:>13}  {estimate(single)}  {estimate(higher)}  {estimate(total)}")
 
 
+def run_directional_batch(seed, photon_count, mean_free_path, alpha, incident_x):
+    # Thanks to Shiyu Liang et al., "Efficient Photon Beam Diffusion for Directional
+    # Subsurface Scattering", TVCG 31(9), pp. 5348–5363, doi:10.1109/TVCG.2024.3447668.
+    # Their in-medium beams motivate retaining the entry direction. This walk uses the
+    # slab's index-matched effective interface and samples individual bulk collisions.
+    rng = Random(seed)
+    draw = rng.random
+    incident_z = sqrt(1 - incident_x**2)
+    # The normal-view detector sees the same single Schlick factor as the paired capture.
+    score_scale = NORMAL_TRANSMISSION * exit_filter(incident_z) / (4 * pi)
+    radius_squared = OUTER_RADII_SQUARED[-1]
+    energy = moment = half_difference = first_order = 0.0
+    for _ in range(photon_count):
+        x, y = sample_aperture(rng)
+        z = 0.0
+        direction_x, direction_y, direction_z = incident_x, 0.0, incident_z
+        is_first = True
+        while True:
+            step = -mean_free_path * log1p(-draw())
+            x += step * direction_x
+            y += step * direction_y
+            z += step * direction_z
+            if not 0 < z < SLAB_THICKNESS or max(abs(x), abs(y)) >= SLAB_HALF_EXTENT or draw() >= alpha:
+                break
+            # Next-event estimate to the front along -z. The exit projects to (x,y),
+            # and the probability of reaching it without another event is exp(-z/ℓ).
+            score = score_scale * exp(-z / mean_free_path)
+            if x * x + y * y < radius_squared:
+                energy += score
+                moment += x * score
+                half_difference += score if x > 0 else -score
+            if is_first:
+                first_order += score
+                is_first = False
+            direction_z = 2 * draw() - 1
+            azimuth = tau * draw()
+            horizontal = sqrt(1 - direction_z**2)
+            direction_x = horizontal * cos(azimuth)
+            direction_y = horizontal * sin(azimuth)
+
+    return moment / photon_count, half_difference / photon_count, energy / photon_count, first_order / photon_count
+
+
+def normalize_measurement(numerators, energies):
+    # The ratio uses the pooled profile. Linearized residuals retain batch-level uncertainty.
+    denominator = mean(energies)
+    if denominator <= 0:
+        raise ValueError("No scattered return; increase photons per batch")
+    ratio = mean(numerators) / denominator
+    return tuple(ratio + (numerator - ratio * energy) / denominator for numerator, energy in zip(numerators, energies))
+
+
+def run_directional_condition(job):
+    channel, incidence, photon_count = job
+    name, albedo, distance = CHANNELS[channel]
+    label, incident_x = INCIDENCES[incidence]
+    mean_free_path, alpha = bulk_coefficients(albedo, distance)
+    first_seed = 2546 + (channel * len(INCIDENCES) + incidence) * (2 * BATCH_COUNT)
+    batches = [
+        run_directional_batch(first_seed + batch, photon_count, mean_free_path, alpha, incident_x)
+        for batch in range(2 * BATCH_COUNT)
+    ]
+    cosine = sqrt(1 - incident_x**2)
+    decay = (1 + 1 / cosine) / mean_free_path
+    # dz density is 1/(ℓ cosθ); the normal detector adds a second exponential in z.
+    expected_first = (
+        NORMAL_TRANSMISSION * exit_filter(cosine) / (4 * pi) * alpha
+        * (1 - exp(-SLAB_THICKNESS * decay)) / (1 + cosine)
+    )
+    moment, half_difference, energy, first = zip(*batches)
+    results = (normalize_measurement(moment, energy), normalize_measurement(half_difference, energy), energy)
+    first_error = stdev(first) / sqrt(len(first))
+    if abs(mean(first) - expected_first) > 6 * first_error:
+        raise ValueError(f"{name} {label}: first-order estimate {estimate(first)} versus {expected_first}")
+    refinements = []
+
+    def summarize_half(half):
+        power = mean(energy[half])
+        if power <= 0:
+            raise ValueError("No scattered return in one replicate; increase photons per batch")
+        return mean(moment[half]) / power, mean(half_difference[half]) / power, power
+
+    initial = summarize_half(slice(BATCH_COUNT))
+    repeat = summarize_half(slice(BATCH_COUNT, None))
+    for samples, limit, left, right in zip(results, CONVERGENCE_LIMITS, initial, repeat):
+        error = stdev(samples) / sqrt(len(samples))
+        # Compare independent halves and require a tight final uncertainty as well.
+        drift = abs(left - right)
+        if drift > limit or 3 * error > limit:
+            raise ValueError(f"{name} {label}: drift {drift:g}, 3 SE {3 * error:g}, limit {limit:g}; increase photons")
+        refinements.append(drift)
+    return name, label, results, tuple(refinements)
+
+
+def print_directional_study(photon_count):
+    jobs = [(channel, incidence, photon_count)
+            for channel in range(len(CHANNELS)) for incidence in range(len(INCIDENCES))]
+    print(f"Oblique study: {2 * BATCH_COUNT} independent batches of {photon_count} photons per channel and angle.",
+          flush=True)
+    print("RGB incidence       centroid m (SE)          imbalance (SE)       raw sr^-1 (SE)             repeat drift")
+    with ProcessPoolExecutor(max_workers=len(jobs)) as pool:
+        results = list(pool.map(run_directional_condition, jobs))
+    for name, label, metrics, drift in results:
+        print(f"{name}   {label:<8}  " + "   ".join(estimate(metric) for metric in metrics[:3])
+              + "   " + ", ".join(f"{change:.6g}" for change in drift))
+    print("Deterministic diffusion (centroid and imbalance both zero), normal-view raw sr^-1 and relative error:")
+    for channel, (name, albedo, distance) in enumerate(CHANNELS):
+        offset = channel * len(INCIDENCES)
+        normal, positive, negative = (result[2] for result in results[offset:offset + len(INCIDENCES)])
+        for index, limit in enumerate(CONVERGENCE_LIMITS):
+            if index < 2:
+                disagreement = max(abs(mean(normal[index])), abs(mean(positive[index]) + mean(negative[index])))
+            else:
+                disagreement = abs(mean(positive[index]) - mean(negative[index]))
+            if disagreement > limit:
+                raise ValueError(f"{name}: normal or mirrored control disagrees for metric {index}")
+
+        inradius = SPOT_RADIUS * cos(pi / APERTURE_SIDES)
+        lower = sum(diffusion_annuli(albedo, distance, inradius, 0.00025, normal_view=True))
+        upper = sum(diffusion_annuli(albedo, distance, SPOT_RADIUS, 0.00025, normal_view=True))
+        for (label, incident_x), (_, _, metrics, _) in zip(INCIDENCES, results[offset:offset + len(INCIDENCES)]):
+            fresnel = exit_filter(sqrt(1 - incident_x**2))
+            transport = mean(metrics[2])
+            midpoint = (lower + upper) / 2 * fresnel
+            print(f"{name} {label:<8} [{lower * fresnel:.8f}, {upper * fresnel:.8f}] "
+                  f"error {(midpoint / transport - 1):+.4%}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--photons-per-batch", type=int, default=262144)
+    parser.add_argument("--oblique", action="store_true", help="run the directional normal-view comparison")
     args = parser.parse_args()
     if args.photons_per_batch <= 0:
         parser.error("--photons-per-batch must be positive")
+    if args.oblique:
+        print_directional_study(args.photons_per_batch)
+        return
     print(f"{BATCH_COUNT} batches of {args.photons_per_batch} photons per channel. Fractions of incident power, +/- SE.")
     for index, (name, albedo, distance) in enumerate(CHANNELS):
-        # Thanks to Per H. Christensen and Brent Burley, "Approximate Reflectance Profiles for
-        # Efficient Subsurface Scattering", Pixar memo 15-04 (perpendicular illumination),
-        # https://www.seanet.com/~myandper/abstract/memo1504.htm. Use its distance mapping to choose
-        # optical coefficients. The walks themselves sample free flights and collisions.
-        mean_free_path = distance * (1.85 - albedo + 7 * abs(albedo - 0.8) ** 3)
-        alpha = invert_surface_albedo(albedo)
+        mean_free_path, alpha = bulk_coefficients(albedo, distance)
         print(f"{name}: mfp {mean_free_path:.6f} m, sigma_a {(1 - alpha) / mean_free_path:.8f} /m, "
               f"sigma_s {alpha / mean_free_path:.8f} /m", flush=True)
         batches = [

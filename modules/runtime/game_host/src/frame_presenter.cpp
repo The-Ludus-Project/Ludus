@@ -1,6 +1,7 @@
 #include "internal/frame_presenter.h"
 
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/rhi/rhi.h>
 #include <ludus/input/actions.h>
 #include <ludus/input/key.h>
@@ -23,9 +24,7 @@ constexpr uint32 WINDOW_WIDTH = 800;
 constexpr uint32 WINDOW_HEIGHT = 600;
 [[nodiscard]] bool Finite(float32 value) noexcept
 {
-    uint32 bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    return (bits & 0x7f800000U) != 0x7f800000U;
+    return ludus::foundation::math::IsFinite(value);
 }
 [[nodiscard]] float64 ClampColor(float32 value) noexcept
 {
@@ -184,16 +183,7 @@ bool FramePresenter::ReplaceClearConfiguration(game_api::ByteView artifact, ludu
     {
         return false;
     }
-    // Thanks to Glenn Fowler, Landon Curt Noll and Phong Vo, "FNV Hash",
-    // "FNV-1a alternate algorithm" and "Parameters of the FNV-1/FNV-1a hash":
-    // https://www.isthe.com/chongo/tech/comp/fnv/ . Adopt the XOR/multiply sequence
-    // and published constants for a non-cryptographic hash; collisions remain possible.
-    ludus::foundation::uint64 computed = 0xCBF29CE484222325ULL;
-    for (ludus::foundation::usize i = 0; i < artifact.Size; ++i)
-    {
-        computed = (computed ^ artifact.Data[i]) * 0x100000001B3ULL;
-    }
-    if (computed != digest || digest == 0)
+    if (game_api::ComputeCheckpointDigest(artifact) != digest || digest == 0)
     {
         return false;
     }

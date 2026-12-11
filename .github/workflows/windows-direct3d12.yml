@@ -25,10 +25,14 @@ on:
         description: Run only the MSVC AddressSanitizer source-runtime job.
         type: boolean
         default: false
+      runtime_sdk_development_only:
+        description: Run only the Development runtime SDK install and consumer job.
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: windows-direct3d12-${{ inputs.batch_sha || github.ref }}${{ inputs.runtime_asan_only && '-runtime-asan' || inputs.editor_only && '-editor' || '' }}
+  group: windows-direct3d12-${{ inputs.batch_sha || github.ref }}${{ inputs.runtime_asan_only && '-runtime-asan' || inputs.runtime_sdk_development_only && '-runtime-sdk-development' || inputs.editor_only && '-editor' || '' }}
   cancel-in-progress: false
 env:
   CI: "true"
@@ -48,6 +52,8 @@ jobs:
         # The full batch includes both editor modes and every installed runtime flavor.
         include: >-
           ${{ fromJSON(inputs.runtime_asan_only && '[{"generator":"MSVC ASan"}]' ||
+          inputs.runtime_sdk_development_only &&
+          '[{"generator":"Runtime SDK","flavor":"Development","configuration":"RelWithDebInfo","preset":"windows-msvc-runtime-sdk"}]' ||
           inputs.editor_only && '[{"generator":"Editor"},{"generator":"Editor ASan"}]' ||
           '[{"generator":"Ninja"},{"generator":"MSBuild"},{"generator":"MSVC ASan"},
           {"generator":"Editor"},{"generator":"Editor ASan"},
@@ -442,7 +448,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   windows:
-    if: ${{ !inputs.runtime_asan_only && !inputs.editor_only }}
+    if: ${{ !inputs.runtime_asan_only && !inputs.runtime_sdk_development_only && !inputs.editor_only }}
     name: Windows Direct3D 12 bring-up
     runs-on: windows-2022
     timeout-minutes: 60

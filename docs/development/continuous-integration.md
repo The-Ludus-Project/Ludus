@@ -499,6 +499,7 @@ To submit a fix while develop is red:
    job. Dispatch once per declared native job; scoped dispatches of different jobs
    queue in separate groups. The Windows Editor lanes use `-f editor_only=true`.
    The MSVC source-runtime AddressSanitizer lane uses `-f runtime_asan_only=true`.
+   The Windows Development runtime SDK lane uses `-f runtime_sdk_development_only=true`.
 
    The prefix selects the workflow: `native` is `ci.yml`, `sdk` is
    `project-sdk.yml`, `wiki` is `wiki.yml`, `browser` is `webgpu-probe.yml`,
@@ -506,6 +507,7 @@ To submit a fix while develop is red:
    `threading-windows` use `threading-platforms.yml`. The `windows` workflow is
    `windows-direct3d12.yml` and `recovery` is `filesystem-recovery.yml`.
    Branch dispatches never deploy the wiki or promote.
+   For browser compile-and-package evidence, use `-f compile_and_package_only=true`.
 
    Batches use `main`'s job names. When `develop` has merged a batch job into
    another one that runs the same tests, a branch dispatch runs only the new

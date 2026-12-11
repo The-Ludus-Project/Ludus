@@ -30,13 +30,13 @@ float32x3 EvaluateStructuredWavelet(in uint32 tile, in float32x2 positionPanel, 
         float32x4 weight = lerp(1 - fraction, fraction, float32x4(upper));
         uint32 channelIndex =
             ((((tile * STRUCTURED_SHAPE.x + index.x) * STRUCTURED_SHAPE.y + index.y) * STRUCTURED_SHAPE.z + index.z) *
-                 STRUCTURED_SHAPE.w +
+             STRUCTURED_SHAPE.w +
              index.w) *
             CHANNEL_COUNT;
         result += float32x3(LoadStructuredWaveletChannel(channelIndex),
-                         LoadStructuredWaveletChannel(channelIndex + 1),
-                         LoadStructuredWaveletChannel(channelIndex + 2)) *
-                  (weight.x * weight.y * weight.z * weight.w);
+                            LoadStructuredWaveletChannel(channelIndex + 1),
+                            LoadStructuredWaveletChannel(channelIndex + 2)) *
+            (weight.x * weight.y * weight.z * weight.w);
     }
     return result;
 }
@@ -73,7 +73,7 @@ float32x3 EvaluateStructuredAnalytic(in Luminaire luminaire, in LuminaireLightSa
     float32x2 hotPositionPanel = (light.PositionPanelTangent - STRUCTURED_HOT_POSITION) / STRUCTURED_HOT_POSITION_WIDTH;
     float32x2 hotSlopePanel = (light.SlopePanel - STRUCTURED_HOT_SLOPE) / STRUCTURED_HOT_SLOPE_WIDTH;
     float32 hot = STRUCTURED_HOT_INTENSITY *
-                exp(-0.5 * (dot(hotPositionPanel, hotPositionPanel) + dot(hotSlopePanel, hotSlopePanel)));
+        exp(-0.5 * (dot(hotPositionPanel, hotPositionPanel) + dot(hotSlopePanel, hotSlopePanel)));
     return luminaire.RadianceScale * tile.Strength * tile.Tint * density + hot * STRUCTURED_HOT_TINT;
 }
 
@@ -94,8 +94,8 @@ LuminaireLightSample SampleStructuredLuminaire(in Luminaire luminaire,
     if (light.HasSample == false)
         return light;
     float32x3 radiance = isReference == true
-                          ? EvaluateStructuredAnalytic(luminaire, light)
-                          : EvaluateStructuredWavelet(light.Tile, light.PositionPanelTangent, light.SlopePanel);
+        ? EvaluateStructuredAnalytic(luminaire, light)
+        : EvaluateStructuredWavelet(light.Tile, light.PositionPanelTangent, light.SlopePanel);
     float32x3 offsetWorld = light.PositionWorld - receiver.PositionWorld;
     float32 inverseDistanceSquaredWorld = 1 / dot(offsetWorld, offsetWorld);
     float32 cosinePanel = dot(-light.DirectionWorld, luminaire.NormalWorld);

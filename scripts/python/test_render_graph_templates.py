@@ -895,8 +895,14 @@ class VeachGuibasMisTemplateTests(unittest.TestCase):
         shade = shaders.joinpath('shade.lusl').read_text()
         weights = shaders.joinpath('multiple_importance.luslh').read_text()
         self.assertIn('#include "multiple_importance.luslh"', shade)
-        for call in ('SampleStandardBsdf', 'TraceClosest', 'TestVisibility', 'ComputeMisWeight'):
+        binding = shaders.joinpath('continuation_proposal.slang').read_text()
+        default = shaders.joinpath('standard_bsdf_proposal.slang').read_text()
+        self.assertIn('typealias ContinuationProposal = StandardBsdfContinuationProposal;', binding)
+        self.assertIn('SampleStandardBsdf(', default)
+        for call in ('TrySampleContinuationDirection', 'TraceClosest', 'TestVisibility', 'ComputeMisWeight'):
             self.assertRegex(shade, rf'\b{call}\(')
+        self.assertIn('EvaluateContinuationPdfSolidAngle(shadingPoint, light.DirectionWorld)', shade)
+        self.assertIn('EvaluateContinuationPdfSolidAngle(shadingPoint, directionWorld)', shade)
         # Light sampling and the competing BSDF density must use the same selection policy.
         for call in ('SampleLight', 'EvaluateLightAlongRay'):
             self.assertRegex(shade, rf'\b{call}\([^;]*\bVEACH_LIGHT_SELECTION_POLICY\b')

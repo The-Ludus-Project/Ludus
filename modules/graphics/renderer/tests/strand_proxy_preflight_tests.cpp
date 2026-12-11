@@ -11,8 +11,10 @@
 
 #include <ludus/content/content.h>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/cubic.hpp>
+#include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/time/time.hpp>
@@ -21,6 +23,7 @@
 
 #include <cstdlib>
 #include <string_view>
+#include <utility>
 
 namespace
 {
@@ -39,8 +42,38 @@ constexpr usize COARSE_PROXY_SIDES = 4;
 constexpr usize FINE_PROXY_SIDES = 8;
 constexpr uint64 GEOMETRY_BUDGET_BYTES = uint64{1} << 30;
 constexpr uint64 PACKED_TRIANGLE_BYTES = LUDUS_GPU_PREVIEW_TRIANGLE_WORDS * sizeof(math::Vector4);
+constexpr uint32 FIRST_CAP = 1;
+constexpr uint32 LAST_CAP = 1U << 1;
+
+struct CompactSpan final
+{
+    math::CubicBezier3 Curve;
+    float32 StartRadius = 0;
+    float32 EndRadius = 0;
+    uint32 Strand = 0;
+    uint32 Caps = 0;
+};
+static_assert(sizeof(CompactSpan) == CUBIC_CONTROL_COUNT * sizeof(math::Vector4));
+
+struct CompactGroom final
+{
+    Array<CompactSpan> Spans;
+    Array<math::Aabb3> Bounds;
+};
+
+// The experiment holds both host input arrays and their device copies. The
+// backend's hierarchy and build scratch require separate measurements.
+constexpr uint64 GEOMETRY_INPUT_BYTES_PER_SPAN = 2 * (sizeof(CompactSpan) + sizeof(math::Aabb3));
 
 using ControlPoints = StaticArray<math::Vector3, CONTROL_CAPACITY>;
+
+struct StrandInput final
+{
+    const ControlPoints& Controls;
+    usize SpanCount;
+    float32 Radius;
+    uint32 Index;
+};
 
 struct GroomCounts final
 {
@@ -125,15 +158,16 @@ void RequireToken(pbrt::Tokenizer& inoutTokens, pbrt::TokenKind kind, std::strin
     return static_cast<float32>(value);
 }
 
-[[nodiscard]] GroomCounts CountGroom(importers::ByteSource& inoutSource)
+template <typename AcceptStrand>
+[[nodiscard]] usize ReadGroom(importers::ByteSource& inoutSource, const AcceptStrand& acceptStrand)
 {
     pbrt::Tokenizer tokens(inoutSource);
     REQUIRE(tokens.Advance() == pbrt::TokenizerStatus::Ok);
-    GroomCounts counts;
+    usize strands = 0;
     while (tokens.GetCurrent().Kind != pbrt::TokenKind::End)
     {
         INFO("Source line " << tokens.GetCurrent().Line);
-        REQUIRE(counts.Strands < GROOM_STRAND_LIMIT);
+        REQUIRE(strands < GROOM_STRAND_LIMIT);
         RequireToken(tokens, pbrt::TokenKind::Word, "Shape");
         RequireToken(tokens, pbrt::TokenKind::String, "curve");
         RequireToken(tokens, pbrt::TokenKind::String, "string type");
@@ -163,19 +197,123 @@ void RequireToken(pbrt::Tokenizer& inoutTokens, pbrt::TokenKind kind, std::strin
         RequireToken(tokens, pbrt::TokenKind::OpenBracket);
         const float32 radius = 0.5F * ReadNumber(tokens);
         RequireToken(tokens, pbrt::TokenKind::CloseBracket);
+        REQUIRE(math::IsFinite(radius) == true);
         REQUIRE(radius > 0);
-        const usize spanCount = controlCount - CUBIC_DEGREE;
-        uint64 segmentCount = 0;
-        for (usize span = 0; span < spanCount; ++span)
+        const StrandInput strand
         {
-            REQUIRE(CountSegments(ConvertSpan(controls, span), radius * CHORD_ERROR_IN_RADII, 0, segmentCount) == true);
+            .Controls = controls,
+            .SpanCount = controlCount - CUBIC_DEGREE,
+            .Radius = radius,
+            .Index = static_cast<uint32>(strands),
+        };
+        if (acceptStrand(strand) == false)
+        {
+            return 0;
         }
-        ++counts.Strands;
-        counts.Spans += spanCount;
-        counts.Segments += segmentCount;
+        ++strands;
     }
-    REQUIRE(counts.Strands != 0);
+    REQUIRE(strands != 0);
+    return strands;
+}
+
+[[nodiscard]] GroomCounts CountGroom(importers::ByteSource& inoutSource, bool shouldCountProxy = true)
+{
+    GroomCounts counts;
+    counts.Strands = ReadGroom(inoutSource, [&](const StrandInput& strand) {
+        counts.Spans += strand.SpanCount;
+        if (shouldCountProxy == false)
+        {
+            return true;
+        }
+        for (usize span = 0; span < strand.SpanCount; ++span)
+        {
+            REQUIRE(CountSegments(ConvertSpan(strand.Controls, span),
+                                  strand.Radius * CHORD_ERROR_IN_RADII,
+                                  0,
+                                  counts.Segments) == true);
+        }
+        return true;
+    });
     return counts;
+}
+
+[[nodiscard]] bool TryBoundCompactSpan(const CompactSpan& span, math::Aabb3& outBounds) noexcept
+{
+    // The Bezier centerline lies inside the control hull and every disc lies
+    // within max(radius) of its center. Round the bounds outward after adding
+    // the radius so a very thin fiber cannot collapse to a zero-width box.
+    math::Vector3 lower = span.Curve.Control[0];
+    math::Vector3 upper = lower;
+    for (const math::Vector3 control : span.Curve.Control)
+    {
+        if (math::IsFinite(control) == false)
+        {
+            return false;
+        }
+        lower = {math::Min(lower.X, control.X), math::Min(lower.Y, control.Y), math::Min(lower.Z, control.Z)};
+        upper = {math::Max(upper.X, control.X), math::Max(upper.Y, control.Y), math::Max(upper.Z, control.Z)};
+    }
+    const float32 radius = math::Max(span.StartRadius, span.EndRadius);
+    const math::Vector3 minimum{math::NextFloatDown(lower.X - radius),
+                                math::NextFloatDown(lower.Y - radius),
+                                math::NextFloatDown(lower.Z - radius)};
+    const math::Vector3 maximum{-math::NextFloatDown(-upper.X - radius),
+                                -math::NextFloatDown(-upper.Y - radius),
+                                -math::NextFloatDown(-upper.Z - radius)};
+    if (math::IsFinite(minimum) == false || math::IsFinite(maximum) == false)
+    {
+        return false;
+    }
+    outBounds = {minimum, maximum};
+    return true;
+}
+
+[[nodiscard]] bool
+TryCookCompactGroom(importers::ByteSource& inoutSource, usize spanCount, uint64 byteBudget, CompactGroom& inoutActive)
+{
+    const uint64 activeInputs =
+        inoutActive.Spans.GetCapacity() * sizeof(CompactSpan) + inoutActive.Bounds.GetCapacity() * sizeof(math::Aabb3);
+    if (activeInputs > byteBudget || spanCount > (byteBudget - activeInputs) / GEOMETRY_INPUT_BYTES_PER_SPAN)
+    {
+        return false;
+    }
+    CompactGroom candidate;
+    if (candidate.Spans.TryEnsureCapacity(spanCount) == false || candidate.Bounds.TryEnsureCapacity(spanCount) == false)
+    {
+        return false;
+    }
+    const usize strands = ReadGroom(inoutSource, [&](const StrandInput& strand) {
+        if (strand.SpanCount > spanCount - candidate.Spans.GetSize())
+        {
+            return false;
+        }
+        for (usize index = 0; index < strand.SpanCount; ++index)
+        {
+            const uint32 firstCap = index == 0 ? FIRST_CAP : 0;
+            const uint32 lastCap = index + 1 == strand.SpanCount ? LAST_CAP : 0;
+            const CompactSpan span
+            {
+                .Curve = ConvertSpan(strand.Controls, index),
+                .StartRadius = strand.Radius,
+                .EndRadius = strand.Radius,
+                .Strand = strand.Index,
+                .Caps = firstCap | lastCap,
+            };
+            math::Aabb3 bounds;
+            if (TryBoundCompactSpan(span, bounds) == false || candidate.Spans.TryAdd(span) == false ||
+                candidate.Bounds.TryAdd(bounds) == false)
+            {
+                return false;
+            }
+        }
+        return true;
+    });
+    if (strands == 0 || candidate.Spans.GetSize() != spanCount)
+    {
+        return false;
+    }
+    inoutActive = std::move(candidate);
+    return true;
 }
 } // namespace
 
@@ -236,4 +374,65 @@ TEST_CASE("Hair Curls black lock exceeds the packed triangle geometry cap", "[.s
              << refined.Triangles << " refined_packed_triangle_bytes=" << refined.PackedTriangleBytes
              << " budget_bytes=" << GEOMETRY_BUDGET_BYTES);
     }
+}
+
+TEST_CASE("Compact strand cook keeps stable IDs and preserves accepted data on rejection", "[renderer][strand-proxy]")
+{
+    constexpr char SOURCE[] =
+        R"(Shape "curve" "string type" ["cylinder"] "string basis" ["bspline"]
+          "point3 P" [0 0 0 0 1 0 0 2 0 0 3 0 0 4 0] "float width" [0.2]
+          Shape "curve" "string type" ["cylinder"] "string basis" ["bspline"]
+          "point3 P" [2 0 0 2 1 0 2 2 0 2 3 0] "float width" [0.2])";
+    const BorrowedView<const uint8> bytes{reinterpret_cast<const uint8*>(SOURCE), sizeof(SOURCE) - 1};
+    importers::MemoryByteSource input(bytes);
+    constexpr usize SPANS = 3;
+    CompactGroom groom;
+    REQUIRE(TryCookCompactGroom(input, SPANS, SPANS * GEOMETRY_INPUT_BYTES_PER_SPAN, groom) == true);
+    REQUIRE(groom.Spans.GetSize() == SPANS);
+    REQUIRE(groom.Bounds.GetSize() == SPANS);
+    CHECK(groom.Spans[0].Caps == FIRST_CAP);
+    CHECK(groom.Spans[1].Caps == LAST_CAP);
+    CHECK(groom.Spans[2].Caps == (FIRST_CAP | LAST_CAP));
+    CHECK(groom.Spans[1].Strand == 0);
+    CHECK(groom.Spans[2].Strand == 1);
+    CHECK(groom.Bounds[2].Min.X < 1.9F);
+    CHECK(groom.Bounds[2].Max.X > 2.1F);
+    CHECK(groom.Bounds[2].Min.Y < 0.9F);
+    CHECK(groom.Bounds[2].Max.Y > 2.1F);
+    const CompactSpan* accepted = groom.Spans.GetData();
+    importers::MemoryByteSource overBudget(bytes);
+    CHECK(TryCookCompactGroom(overBudget, SPANS, SPANS * GEOMETRY_INPUT_BYTES_PER_SPAN, groom) == false);
+    CHECK(groom.Spans.GetData() == accepted);
+    importers::MemoryByteSource wrongCount(bytes);
+    CHECK(TryCookCompactGroom(wrongCount, SPANS - 1, GEOMETRY_BUDGET_BYTES, groom) == false);
+    CHECK(groom.Spans.GetData() == accepted);
+}
+
+TEST_CASE("Pack compact Hair Curls spans and conservative procedural bounds", "[.strand-compact-asset]")
+{
+    const char* pathOrNull = std::getenv("LUDUS_HAIR_CURLS_GEOMETRY");
+    REQUIRE(pathOrNull != nullptr);
+    scene_cook::detail::SequentialFile countFile;
+    REQUIRE(countFile.Open(pathOrNull) == ludus::content::Status::Ok);
+    importers::FileByteSource countSource(countFile);
+    const uint64 start = time::NowTicks();
+    const GroomCounts counts = CountGroom(countSource, false);
+    REQUIRE(counts.Strands == GROOM_STRAND_LIMIT);
+    REQUIRE(counts.Spans == 640000);
+    const uint64 countNanoseconds = time::NowTicks() - start;
+    scene_cook::detail::SequentialFile cookFile;
+    REQUIRE(cookFile.Open(pathOrNull) == ludus::content::Status::Ok);
+    importers::FileByteSource cookSource(cookFile);
+    CompactGroom groom;
+    const uint64 cookStart = time::NowTicks();
+    REQUIRE(TryCookCompactGroom(cookSource, counts.Spans, GEOMETRY_BUDGET_BYTES, groom) == true);
+    const uint64 cookNanoseconds = time::NowTicks() - cookStart;
+    REQUIRE(groom.Spans.GetSize() == counts.Spans);
+    REQUIRE(groom.Bounds.GetSize() == counts.Spans);
+    const usize spanBytes = groom.Spans.GetCapacity() * sizeof(CompactSpan);
+    const usize boundsBytes = groom.Bounds.GetCapacity() * sizeof(math::Aabb3);
+    WARN("Packed Hair Curls lock: strands="
+         << counts.Strands << " spans=" << counts.Spans << " count_ns=" << countNanoseconds
+         << " cook_ns=" << cookNanoseconds << " host_span_bytes=" << spanBytes << " host_aabb_bytes=" << boundsBytes
+         << " host_and_reserved_device_input_bytes=" << 2 * (spanBytes + boundsBytes));
 }

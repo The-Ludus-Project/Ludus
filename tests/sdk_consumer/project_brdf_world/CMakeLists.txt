@@ -51,8 +51,10 @@ foreach(file IN LISTS _pbw_template_files)
     endif()
 endforeach()
 configure_file("${_pbw_template}/main.lushader.json.in" "${_pbw_staged}/main.lushader.json" @ONLY)
+set(LUDUS_PROJECT_BRDF_GRAPH_CONFIGURATION "Default" CACHE STRING "Compute ray-tracing template configuration")
+set_property(CACHE LUDUS_PROJECT_BRDF_GRAPH_CONFIGURATION PROPERTY STRINGS Default ComputeBvh)
 ludus_compile_render_graph(TARGET project_brdf_capture NAME compute_ray_tracing
-    MANIFEST "${_pbw_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    MANIFEST "${_pbw_staged}/main.lushader.json" CONFIGURATION "${LUDUS_PROJECT_BRDF_GRAPH_CONFIGURATION}" RUNTIME_PACKAGE)
 
 if(APPLE)
     set_target_properties(project_brdf_capture PROPERTIES INSTALL_RPATH "@executable_path/../lib")

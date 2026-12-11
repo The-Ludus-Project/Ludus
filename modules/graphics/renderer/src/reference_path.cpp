@@ -488,10 +488,12 @@ ReferenceIncidentLight SampleEnvironmentIncidentLightAt(const ReferenceJob& job,
         result.EnvironmentPdfSolidAngle = sample.Pdf;
         return result;
     }
-    const float32 z = 1 - 2 * first;
-    const float32 radius = math::Sqrt(math::Max(0.0F, 1 - z * z));
-    const float32 angle = math::kTauF * second;
-    result.DirectionWorld = {radius * math::Cos(angle), radius * math::Sin(angle), z};
+    const float32 cosine = 1 - 2 * first;
+    const float32 radius = math::Sqrt(math::Max(0.0F, 1 - cosine * cosine));
+    const float32 azimuth = math::kTauF * second;
+    const math::Vector2 direction{math::Cos(azimuth), math::Sin(azimuth)};
+    const math::Vector2 radial = direction * (radius / math::Length(direction));
+    result.DirectionWorld = {radial.X, radial.Y, cosine};
     result.Radiance = job.Description.Environment;
     result.EnvironmentPdfSolidAngle = 1 / (SPHERE_SOLID_ANGLE_FACTOR * math::kPiF);
     return result;

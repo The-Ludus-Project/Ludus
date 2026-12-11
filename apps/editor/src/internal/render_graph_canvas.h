@@ -259,7 +259,10 @@ public:
     /// Missing ports fall back to their owner. Display only; cleared by the next rebuild.
     /// Returns false when no displayed owner exists; never changes document/history.
     /// isWarning selects an amber Warning outline/label instead of the error presentation.
-    [[nodiscard]] bool ShowDiagnostic(const QJsonObject& location, const QString& description, bool isWarning = false);
+    [[nodiscard]] bool ShowDiagnostic(const QJsonObject& location,
+                                      const QString& description,
+                                      bool isWarning = false,
+                                      const QString& comparison = {});
     /// Current display marker, empty after a rebuild or when its owner is absent.
     [[nodiscard]] QJsonObject GetDiagnosticLocation() const;
 
@@ -439,6 +442,7 @@ private:
     bool mIsOverview = false;
     QGraphicsRectItem* mDiagnosticMarkerOrNull = nullptr;
     QGraphicsSimpleTextItem* mDiagnosticLabelOrNull = nullptr;
+    QGraphicsSimpleTextItem* mDiagnosticComparisonOrNull = nullptr;
     QString mDiagnosticText;
     QJsonObject mDiagnosticLocation;
     QString mFile;

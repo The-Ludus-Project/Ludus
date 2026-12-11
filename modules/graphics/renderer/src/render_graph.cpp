@@ -4013,8 +4013,8 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
     // conventional rewrite is exact for a finite projection: reverse-Z depth z/w becomes (w - z)/w.
     const bool canUseReverseDepth = state.CanUseReverseDepth();
     // An Atmosphere is an optional World feature. Only the clustered deferred programs compose it in raster passes; a
-    // ray kernel draws it through the World-feature tables when it calls their scene functions. Every other graph
-    // draws the World without it and reports what is missing (render_graph_world_features.cpp).
+    // ray kernel draws the sky and haze through World-feature tables when it calls their scene functions. Report
+    // any enabled effects the graph omits before removing the Atmosphere from non-deferred raster inputs.
     WorldFeatureMask unrenderedWorldFeatures = 0;
     const bool hasWorldTables = state.Programs.HasAtmosphereSky == true || state.Programs.HasAerialPerspective == true;
     // The ray scene is shared by every ray pass, so its tables follow the first ray pass's camera.
@@ -4055,6 +4055,12 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                     WorldFeatureSupport::NotRendered)
             {
                 unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::Aurora);
+            }
+            if (admittedCamera.Atmosphere.Clouds.IsEnabled == true &&
+                renderer::GetWorldFeatureSupport(state.Programs, WorldFeature::CloudLayer) ==
+                    WorldFeatureSupport::NotRendered)
+            {
+                unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::CloudLayer);
             }
         }
         if (state.Programs.HasClusteredDeferred == false)
