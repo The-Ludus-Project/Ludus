@@ -8544,14 +8544,14 @@ constexpr usize SKIN_SPOT_ANNULUS_COUNT = 7;
 constexpr StaticArray<uint32, SKIN_SPOT_ANNULUS_COUNT> SKIN_SPOT_OUTER_COLUMNS{{10, 25, 50, 100, 200, 350, 500}};
 static_assert(SKIN_SPOT_OUTER_COLUMNS[SKIN_SPOT_ANNULUS_COUNT - 1] == SKIN_SPOT_COLUMNS);
 
-SkinSceneItem MakeSkinSpotAperture()
+SkinSceneItem MakeSkinSpotAperture(float32 centerXWorld = 0)
 {
     SkinSceneItem aperture;
     aperture.Surface.Model = format::MaterialModel::Diffuse;
     aperture.Surface.BaseColor = {};
-    const auto makeCorner = [](uint32 side, float32 radiusWorld) {
+    const auto makeCorner = [centerXWorld](uint32 side, float32 radiusWorld) {
         const float64 angle = 2 * math::kPi * (side % SKIN_SPOT_APERTURE_SIDES) / SKIN_SPOT_APERTURE_SIDES;
-        return math::Vector3{radiusWorld * static_cast<float32>(math::Cos(angle)),
+        return math::Vector3{centerXWorld + radiusWorld * static_cast<float32>(math::Cos(angle)),
                              radiusWorld * static_cast<float32>(math::Sin(angle)),
                              SKIN_SPOT_APERTURE_Z_WORLD};
     };
@@ -8564,6 +8564,14 @@ SkinSceneItem MakeSkinSpotAperture()
                               makeCorner(side + 1, innerRadiusWorld)}});
     }
     return aperture;
+}
+
+float64 GetSkinSpotIncidentPower()
+{
+    const float64 sideAngle = 2 * math::kPi / SKIN_SPOT_APERTURE_SIDES;
+    const float64 spotAreaWorld =
+        .5 * SKIN_SPOT_APERTURE_SIDES * math::Sin(sideAngle) * SKIN_SPOT_RADIUS_WORLD * SKIN_SPOT_RADIUS_WORLD;
+    return Widen(SKIN_LIGHT_INTENSITY) * spotAreaWorld;
 }
 
 /// Convert the normal-view diffuse radiance to exitance by integrating the common Schlick factor over the hemisphere.
@@ -8626,10 +8634,7 @@ void CheckSkinSpotEnergy(const SkinSeedImages& cpu,
                          const SkinSeedImages& gpu,
                          const Array<rr::ReferencePixel>& specular)
 {
-    const float64 sideAngle = 2 * math::kPi / SKIN_SPOT_APERTURE_SIDES;
-    const float64 spotAreaWorld =
-        .5 * SKIN_SPOT_APERTURE_SIDES * math::Sin(sideAngle) * SKIN_SPOT_RADIUS_WORLD * SKIN_SPOT_RADIUS_WORLD;
-    const float64 incidentPower = Widen(SKIN_LIGHT_INTENSITY) * spotAreaWorld;
+    const float64 incidentPower = GetSkinSpotIncidentPower();
     const float64 exitancePerRadiance = GetSkinSpotExitancePerNormalRadiance();
     for (float32 math::Vector3::* channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
     {
@@ -8729,6 +8734,281 @@ TEST_CASE("Reference skin matches CPU and GPU reflected energy around a narrow l
     SkinSeedImages gpu;
     CaptureSkinSeeds(devices, capture, cpu, gpu);
     CheckSkinSpotEnergy(cpu, gpu, specular);
+}
+
+namespace
+{
+constexpr uint32 SKIN_SPOT_RADIAL_PROBES = 100;
+constexpr uint32 SKIN_SPOT_AZIMUTH_PROBES = 16;
+constexpr uint32 SKIN_SPOT_DIRECTIONAL_SAMPLES = 32;
+constexpr usize SKIN_SPOT_PROBE_COUNT = SKIN_SPOT_RADIAL_PROBES * SKIN_SPOT_AZIMUTH_PROBES;
+constexpr float64 SKIN_SPOT_PROBE_STEP_WORLD = SKIN_SPOT_OUTER_RADIUS_WORLD / SKIN_SPOT_RADIAL_PROBES;
+constexpr float32 SKIN_SPOT_PROBE_ORIGIN_Z_WORLD = -.25F;
+constexpr float64 SKIN_SPOT_CENTROID_PARITY_WORLD = .0001;
+constexpr float64 SKIN_SPOT_IMBALANCE_PARITY = .0002;
+constexpr float64 SKIN_SPOT_POWER_PARITY = 5e-5;
+
+using SkinSpotProbes = StaticArray<rr::ReferenceProbeRay, SKIN_SPOT_PROBE_COUNT>;
+
+float64 GetSkinSpotProbeRadiusWorld(usize probe)
+{
+    return (static_cast<float64>(probe % SKIN_SPOT_RADIAL_PROBES) + .5) * SKIN_SPOT_PROBE_STEP_WORLD;
+}
+
+SkinSpotProbes MakeSkinSpotDiskProbes()
+{
+    SkinSpotProbes probes;
+    for (usize probe = 0; probe < probes.GetSize(); ++probe)
+    {
+        const usize spoke = probe / SKIN_SPOT_RADIAL_PROBES;
+        const float64 angle = 2 * math::kPi * (static_cast<float64>(spoke) + .5) / SKIN_SPOT_AZIMUTH_PROBES;
+        const float64 radiusWorld = GetSkinSpotProbeRadiusWorld(probe);
+        probes[probe].OriginWorld = {static_cast<float32>(radiusWorld * math::Cos(angle)),
+                                     static_cast<float32>(radiusWorld * math::Sin(angle)),
+                                     SKIN_SPOT_PROBE_ORIGIN_Z_WORLD};
+    }
+    return probes;
+}
+
+// Keep the area-weighted raw radiance and the two signed numerators for each matched seed.
+struct SkinSpotDirectionalMoments final
+{
+    SkinSpotSeedEnergies Radiance{};
+    SkinSpotSeedEnergies MomentXWorld{};
+    SkinSpotSeedEnergies HalfPlaneDifference{};
+};
+
+SkinSpotDirectionalMoments MeasureSkinSpotDirectionalMoments(const SkinSpotProbes& probes,
+                                                             const SkinSeedImages& images,
+                                                             const Array<rr::ReferencePixel>& specular,
+                                                             float32 math::Vector3::* channel)
+{
+    SkinSpotDirectionalMoments moments;
+    for (usize probe = 0; probe < probes.GetSize(); ++probe)
+    {
+        const float64 xWorld = Widen(probes[probe].OriginWorld.X);
+        const float64 areaWorld =
+            2 * math::kPi * GetSkinSpotProbeRadiusWorld(probe) * SKIN_SPOT_PROBE_STEP_WORLD / SKIN_SPOT_AZIMUTH_PROBES;
+        for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+        {
+            const float64 scattered =
+                Widen(images[seed][probe].Radiance.*channel) - Widen(specular[probe].Radiance.*channel);
+            const float64 weighted = scattered * areaWorld;
+            moments.Radiance[seed] += weighted;
+            moments.MomentXWorld[seed] += xWorld * weighted;
+            moments.HalfPlaneDifference[seed] += xWorld > 0 ? weighted : -weighted;
+        }
+    }
+    return moments;
+}
+
+// Normalize the mean profile once. Linearized seed residuals carry the uncertainty of this ratio of sums.
+SkinSpotSeedEnergies NormalizeSkinSpotMeasurement(const SkinSpotSeedEnergies& numerator,
+                                                  const SkinSpotSeedEnergies& radiance)
+{
+    const float64 meanRadiance = MeasureSkinSpotEnergy(radiance).Mean;
+    REQUIRE(meanRadiance > 0);
+    const float64 ratio = MeasureSkinSpotEnergy(numerator).Mean / meanRadiance;
+    SkinSpotSeedEnergies samples{};
+    for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+    {
+        samples[seed] = ratio + (numerator[seed] - ratio * radiance[seed]) / meanRadiance;
+    }
+    return samples;
+}
+
+enum class SkinSpotMetric : uint8
+{
+    RadiancePerIncidentPower,
+    CentroidXWorld,
+    HalfPlaneImbalance,
+};
+
+SkinSpotSeedEnergies GetSkinSpotMeasurement(const SkinSpotDirectionalMoments& moments, SkinSpotMetric metric)
+{
+    switch (metric)
+    {
+        case SkinSpotMetric::RadiancePerIncidentPower: {
+            const float64 incidentPower = GetSkinSpotIncidentPower();
+            SkinSpotSeedEnergies fractions = moments.Radiance;
+            for (float64& fraction : fractions)
+            {
+                fraction /= incidentPower;
+            }
+            return fractions;
+        }
+        case SkinSpotMetric::CentroidXWorld:
+            return NormalizeSkinSpotMeasurement(moments.MomentXWorld, moments.Radiance);
+        case SkinSpotMetric::HalfPlaneImbalance:
+            return NormalizeSkinSpotMeasurement(moments.HalfPlaneDifference, moments.Radiance);
+    }
+    LUDUS_UNREACHABLE();
+}
+
+EnclosureEstimate MeasureSkinSpotDifference(const SkinSpotSeedEnergies& left, const SkinSpotSeedEnergies& right)
+{
+    SkinSpotSeedEnergies differences{};
+    for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+    {
+        differences[seed] = left[seed] - right[seed];
+    }
+    return MeasureSkinSpotEnergy(differences);
+}
+
+void CheckSkinSpotDirectionalMetric(const char* incidenceName,
+                                    usize channel,
+                                    const char* name,
+                                    const SkinSpotSeedEnergies& cpu,
+                                    const SkinSpotSeedEnergies& gpu,
+                                    float64 parityFloor)
+{
+    const EnclosureEstimate cpuEstimate = MeasureSkinSpotEnergy(cpu);
+    const EnclosureEstimate gpuEstimate = MeasureSkinSpotEnergy(gpu);
+    const EnclosureEstimate difference = MeasureSkinSpotDifference(gpu, cpu);
+    WARN(incidenceName << ", RGB channel " << channel << ", " << name << ": CPU " << cpuEstimate.Mean << " +/- "
+                       << cpuEstimate.StandardError << ", GPU " << gpuEstimate.Mean << " +/- "
+                       << gpuEstimate.StandardError << ", GPU minus CPU " << difference.Mean << " +/- "
+                       << difference.StandardError << " (SE)");
+    CHECK(math::Abs(difference.Mean) <= parityFloor + SKIN_STANDARD_ERRORS * difference.StandardError);
+}
+
+struct SkinSpotIncidence final
+{
+    const char* Name;
+    math::Vector3 DirectionWorld;
+};
+constexpr usize SKIN_SPOT_INCIDENCE_COUNT = 3;
+constexpr StaticArray<SkinSpotIncidence, SKIN_SPOT_INCIDENCE_COUNT> SKIN_SPOT_INCIDENCES{{
+    {"normal", {0, 0, 1}},
+    {"positive", SKIN_OBLIQUE_LIGHT_DIRECTION},
+    {"negative", {-SKIN_OBLIQUE_LIGHT_DIRECTION.X, 0, SKIN_OBLIQUE_LIGHT_DIRECTION.Z}},
+}};
+using SkinSpotIncidenceMoments = StaticArray<SkinSpotDirectionalMoments, SKIN_SPOT_INCIDENCE_COUNT>;
+
+void CheckSkinSpotDirectionalSymmetry(const SkinSpotIncidenceMoments& byIncidence)
+{
+    for (const SkinSpotMetric metric : {SkinSpotMetric::CentroidXWorld, SkinSpotMetric::HalfPlaneImbalance})
+    {
+        CAPTURE(static_cast<uint8>(metric));
+        const SkinSpotSeedEnergies normal = GetSkinSpotMeasurement(byIncidence[0], metric);
+        const SkinSpotSeedEnergies positive = GetSkinSpotMeasurement(byIncidence[1], metric);
+        const SkinSpotSeedEnergies negative = GetSkinSpotMeasurement(byIncidence[2], metric);
+        // The three directions share random addresses. Subtract the normal capture to retain the covariance.
+        // Both tilted profiles should retain its shape, within the matched-seed error and numerical floor.
+        const float64 floor =
+            metric == SkinSpotMetric::CentroidXWorld ? SKIN_SPOT_CENTROID_PARITY_WORLD : SKIN_SPOT_IMBALANCE_PARITY;
+        const EnclosureEstimate isotropic = MeasureSkinSpotEnergy(normal);
+        CHECK(math::Abs(isotropic.Mean) <= floor + SKIN_STANDARD_ERRORS * isotropic.StandardError);
+        const EnclosureEstimate mirrorDifference = MeasureSkinSpotDifference(positive, negative);
+        CHECK(math::Abs(mirrorDifference.Mean) <= floor + SKIN_STANDARD_ERRORS * mirrorDifference.StandardError);
+        for (const SkinSpotSeedEnergies* tilted : {&positive, &negative})
+        {
+            const EnclosureEstimate displacement = MeasureSkinSpotDifference(*tilted, normal);
+            CHECK(math::Abs(displacement.Mean) <= floor + SKIN_STANDARD_ERRORS * displacement.StandardError);
+        }
+    }
+    const EnclosureEstimate mirrorRadiance =
+        MeasureSkinSpotDifference(byIncidence[1].Radiance, byIncidence[2].Radiance);
+    const float64 floor = SKIN_SPOT_POWER_PARITY * GetSkinSpotIncidentPower() / GetSkinSpotExitancePerNormalRadiance();
+    CHECK(math::Abs(mirrorRadiance.Mean) <= floor + SKIN_STANDARD_ERRORS * mirrorRadiance.StandardError);
+}
+} // namespace
+
+TEST_CASE("Reference skin measures narrow-spot directionality on CPU and GPU",
+          "[renderer][gpu][reference-compute][skin][skin-oblique-spot]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false || devices.HasGpu == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] A compute adapter is required for the paired skin capture");
+    }
+
+    using ChannelMoments = StaticArray<SkinSpotIncidenceMoments, SLAB_CHANNEL_COUNT>;
+    ChannelMoments cpuMoments;
+    ChannelMoments gpuMoments;
+    const SkinSpotProbes probes = MakeSkinSpotDiskProbes();
+    for (usize incidence = 0; incidence < SKIN_SPOT_INCIDENCES.GetSize(); ++incidence)
+    {
+        const SkinSpotIncidence& setup = SKIN_SPOT_INCIDENCES[incidence];
+        CAPTURE(setup.Name);
+        rr::DirectLight light = MakeSkinLight(setup.DirectionWorld);
+        // The cosine at the slab multiplies directional irradiance. Hold their product fixed.
+        light.Intensity /= setup.DirectionWorld.Z;
+        const float32 apertureXWorld = SKIN_SPOT_APERTURE_Z_WORLD * setup.DirectionWorld.X / setup.DirectionWorld.Z;
+        rr::ReferenceCaptureDescription capture = MakeSkinCapture(1, SKIN_FIRST_SEED);
+        capture.Width = SKIN_SPOT_RADIAL_PROBES;
+        capture.Height = SKIN_SPOT_AZIMUTH_PROBES;
+        capture.ProbeRays = {probes.GetData(), probes.GetSize()};
+        capture.Lights = &light;
+        capture.LightCount = 1;
+        Array<SkinSceneItem> scene;
+        scene.Add(MakeSkinSlab({}, 1));
+        scene[0].Surface.Model = format::MaterialModel::MetallicRoughness;
+        scene[0].Surface.BaseColor = {};
+        scene.Add(MakeSkinSpotAperture(apertureXWorld));
+        BuildSkinScene(devices, scene);
+        Array<rr::ReferencePixel> cpuSpecular;
+        Array<rr::ReferencePixel> gpuSpecular;
+        CaptureMediumPair(devices, capture, cpuSpecular, gpuSpecular);
+
+        REQUIRE(cpuSpecular.GetSize() == probes.GetSize());
+        for (usize probe = 0; probe < probes.GetSize(); ++probe)
+        {
+            // No midpoint is between the polygon's inradius and circumradius.
+            const bool isInSpot = GetSkinSpotProbeRadiusWorld(probe) < SKIN_SPOT_RADIUS_WORLD;
+            CHECK((cpuSpecular[probe].Radiance.X > 0) == isInSpot);
+        }
+
+        scene[0].Surface = MakeSkinSurface(SKIN_DISTANCE_WORLD);
+        BuildSkinScene(devices, scene);
+        capture.TargetSamples = SKIN_SPOT_DIRECTIONAL_SAMPLES;
+        SkinSeedImages cpu;
+        SkinSeedImages gpu;
+        CaptureSkinSeeds(devices, capture, cpu, gpu);
+        for (usize channel = 0; channel < SLAB_CHANNEL_COUNT; ++channel)
+        {
+            const SkinSpotDirectionalMoments cpuMeasurement =
+                MeasureSkinSpotDirectionalMoments(probes, cpu, cpuSpecular, SLAB_CHANNELS[channel]);
+            const SkinSpotDirectionalMoments gpuMeasurement =
+                MeasureSkinSpotDirectionalMoments(probes, gpu, gpuSpecular, SLAB_CHANNELS[channel]);
+            cpuMoments[channel][incidence] = cpuMeasurement;
+            gpuMoments[channel][incidence] = gpuMeasurement;
+            // The narrow-spot raw parity floor is in power fractions. The normal detector uses sr^-1.
+            CheckSkinSpotDirectionalMetric(setup.Name,
+                                           channel,
+                                           "Centroid m",
+                                           GetSkinSpotMeasurement(cpuMeasurement, SkinSpotMetric::CentroidXWorld),
+                                           GetSkinSpotMeasurement(gpuMeasurement, SkinSpotMetric::CentroidXWorld),
+                                           SKIN_SPOT_CENTROID_PARITY_WORLD);
+            CheckSkinSpotDirectionalMetric(setup.Name,
+                                           channel,
+                                           "Half-plane imbalance",
+                                           GetSkinSpotMeasurement(cpuMeasurement, SkinSpotMetric::HalfPlaneImbalance),
+                                           GetSkinSpotMeasurement(gpuMeasurement, SkinSpotMetric::HalfPlaneImbalance),
+                                           SKIN_SPOT_IMBALANCE_PARITY);
+            CheckSkinSpotDirectionalMetric(
+                setup.Name,
+                channel,
+                "Integrated scene-linear radiance per incident power (sr^-1)",
+                GetSkinSpotMeasurement(cpuMeasurement, SkinSpotMetric::RadiancePerIncidentPower),
+                GetSkinSpotMeasurement(gpuMeasurement, SkinSpotMetric::RadiancePerIncidentPower),
+                SKIN_SPOT_POWER_PARITY / GetSkinSpotExitancePerNormalRadiance());
+        }
+    }
+    for (usize channel = 0; channel < SLAB_CHANNEL_COUNT; ++channel)
+    {
+        CAPTURE(channel);
+        CheckSkinSpotDirectionalSymmetry(cpuMoments[channel]);
+        CheckSkinSpotDirectionalSymmetry(gpuMoments[channel]);
+    }
 }
 
 TEST_CASE("Reference skin scatters only within its connected region on CPU and GPU",
