@@ -231,14 +231,40 @@ payload contract needs its own explicitly versioned callback and payload or a
 new ABI major with explicit rejection before Update.
 
 [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787) owns the shared
-player implementation. Its native hosted regression should replay the delayed
-frame, hidden/restore and paused Step rows through the ordinary player with
-an unchanged archived ABI 1 module and a newly built control. Compare the
-independently expected callback ordinals, timestep, starting simulation time,
-position and one derived press across the focus reset. Use a compatible SDK
-identity for both admitted fixtures and verify that a mismatched ABI or SDK
-identity rejects before the first Update. A different count, start time or
-position for the admitted older module would invalidate the preservation claim.
+player implementation. The [native hosted replay](../../modules/runtime/game_host/tests/hosted_timing_replay_tests.cpp)
+loads an ABI 1.0 module and an ABI 1.1 control through the ordinary loader and
+runs the same `HostSession::RunLoop` used by Editor Play. It drives the native
+keyboard sink with normalized key and focus events, reports visibility from a
+scripted window, and sends Pause and Step over the real control stream. The
+headless presenter validates the callback's render result. The replay measures
+the native pacer's response to a 300 ms stall and checks each callback's
+ordinal, delta, starting simulation time, held actions, pause flag and position.
+
+| Phase end | Completed callbacks | Advancing ticks | Position |
+| --- | ---: | ---: | ---: |
+| Delayed frame | 5 | 5 | 0.05 |
+| Hidden at 10 Hz | 8 | 8 | 0.08 |
+| Restored at 60 Hz | 11 | 11 | 0.11 |
+| Paused | 12 | 11 | 0.11 |
+| Step and the regular paused render | 14 | 12 | 0.12 |
+| Still paused | 15 | 12 | 0.12 |
+
+Space produces one derived press on tick 5. The restore baseline carries Space
+as physically held and suppresses it until release. Both visibility transitions
+re-anchor the next pace. The stalled sample advances one tick.
+
+To replay against an archived `BLegacy` fixture, set
+`LUDUS_HOSTED_TIMING_ARCHIVE` to its absolute path and run
+`ludus_game_host_session_tests '[timing][abi]'` from a configured native build.
+The session loader requires the archive to carry that build's exact test SDK
+identity. Linux x86-64 qualification used Clang 23.1.4 and an ABI 1.0 fixture
+built from the source and ABI headers at pre-consolidation revision `2d8c07b7a`
+with the validation host's `9bdcad3d1` SDK identity. The archived binary stayed at SHA-256
+`367a7cfcca91360178d6c04df63ec6560572e316da4aa6efd60d7893cad8a628`
+through the replay. The [loader controls](../../modules/runtime/game_host/tests/loader_tests.cpp)
+verify that an invalid table header or mismatched SDK identity is rejected
+before any player update.
+
 If the product requires simulation to track wall time at both display cadences,
 the cadence trace invalidates frame coupling for that requirement and should
 drive a new versioned contract.
