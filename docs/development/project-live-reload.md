@@ -158,6 +158,10 @@ The host replaces code between frames through Validate, Quiesce, Snapshot,
 Stage, Commit and Retire. An ordinary pre-commit error preserves the old instance
 and its checkpoint. Explicit tagged checkpoint schemas define migrations;
 unsupported changes require a restart. Paused state survives successful reload.
+When writing a checkpoint, set `BodyDigest` with
+`ComputeCheckpointDigest(ByteView)` from `ludus/runtime/game_api/checkpoint.h`.
+Pass the exact serialized body bytes. The host verifies the 64-bit FNV-1a digest
+before handing the body to the candidate module.
 
 Modules must cooperate with retirement. Create/staging cannot start deferred
 work. Acquire a work lease before publishing a code reference, join workers in
