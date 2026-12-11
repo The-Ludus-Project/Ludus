@@ -4775,8 +4775,16 @@ void RendererWorkspace::renderSourceStatus()
             (mLastResult.HasSourceSites() == false || isCurrentDiagnosticRevision(mLastResult.Request) == true) &&
             mLastResult.Request.InputIdentity.isEmpty() == false &&
             mLastResult.Request.InputIdentity == getBuildIdentity(RenderGraphSource::Draft);
-        state += isCurrent == true ? QStringLiteral(" Build / validation failed; see Error List.")
-                                   : QStringLiteral(" Earlier build / validation failed; validate current edits.");
+        if (isCurrent == true && mLastResult.Code == QStringLiteral("RenderGraphBuildResourceContract"))
+        {
+            state += QStringLiteral(" Draft revision %1 rejected. See Error List for the binding and repair.")
+                         .arg(mLastResult.Request.DraftRevision);
+        }
+        else
+        {
+            state += isCurrent == true ? QStringLiteral(" Build / validation failed; see Error List.")
+                                       : QStringLiteral(" Earlier build / validation failed; validate current edits.");
+        }
     }
     else if (GetRenderProblem().isEmpty() == false)
     {
@@ -6243,10 +6251,32 @@ bool RendererWorkspace::ActivateDiagnostic(int32 row)
         description.prepend(
             QStringLiteral("This report has no captured source identity; its freshness is unverified.\n"));
     }
+    const QJsonObject contract = diagnostic.value(QStringLiteral("resource_contract")).toObject();
+    if (contract.isEmpty() == false)
+    {
+        description += QStringLiteral("\nDraft revision %1 rejected.").arg(mLastResult.Request.DraftRevision);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        if (mPreviewOrNull != nullptr && mPreviewOrNull->GetPresentedGeneration() != 0)
+        {
+            description += QStringLiteral(" Showing generation %1.").arg(mPreviewOrNull->GetPresentedGeneration());
+        }
+#endif
+    }
     mStatus->setText(description);
     if (isSelected == true)
     {
-        static_cast<void>(mCanvas->ShowDiagnostic(target, description, isWarning));
+        QString comparison;
+        if (contract.isEmpty() == false)
+        {
+            const QJsonObject expected = contract.value(QStringLiteral("expected")).toObject();
+            const QJsonObject actual = contract.value(QStringLiteral("actual")).toObject();
+            comparison = QStringLiteral("Graph input  %1 (%2)\nShader reflection  %3 (%4)")
+                             .arg(expected.value(QStringLiteral("kind")).toString(),
+                                  expected.value(QStringLiteral("access")).toString(),
+                                  actual.value(QStringLiteral("kind")).toString(),
+                                  actual.value(QStringLiteral("access")).toString());
+        }
+        static_cast<void>(mCanvas->ShowDiagnostic(target, description, isWarning, comparison));
         const QString field = location.value(QStringLiteral("field")).toString();
         if (field.isEmpty() == false && selectedNode().isEmpty() == false)
         {
