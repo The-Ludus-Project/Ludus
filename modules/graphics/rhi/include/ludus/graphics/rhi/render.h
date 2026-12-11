@@ -102,7 +102,7 @@ struct ShaderDescription final
     /// Optional program ID or recipe name for the raster/compute shader and ray query pipeline.
     /// Copied at creation. Empty leaves the shader unnamed. Invalid GpuDebugName text returns
     /// InvalidDescription. Backends without object naming ignore valid names.
-    ludus::foundation::BorrowedView<const char> DebugName{};
+    ludus::foundation::BorrowedView<const char> DebugName{nullptr, 0};
 };
 /// One binding: set/group 0, binding 0, visible to vertex and fragment.
 struct PipelineDescription final

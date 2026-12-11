@@ -627,7 +627,7 @@ record the debugger and OS versions with the observed labels.
 
 | Backend and viewer | Pipeline-name qualification |
 | --- | --- |
-| Metal and Xcode | Pending capture inspection. |
+| Metal and Xcode | On 2026-12-11, all eight fixture captures passed on Apple M5 with macOS 26.6 (25G72). Default and ZPrepass trace data contains `DeferredOpaqueGBufferFragment` and `DeferredLighting`. ZPrepass also contains `DeferredDepthCopyFragment`. Inspection of the bound pipeline states in Xcode 27.2 (27B52) is pending. |
 | Linux Vulkan and RenderDoc | Pending replay with a capture from a package that carries program IDs. |
 | Windows and PIX | Pending a Windows GPU capture. |
 
