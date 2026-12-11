@@ -22,6 +22,20 @@
 
 using namespace ludus::editor;
 
+#if !defined(Q_OS_WASM)
+namespace
+{
+constexpr int DAP_START_TIMEOUT_MILLISECONDS = 5000;
+
+bool AwaitProcessStarts(const QSignalSpy& started, qsizetype expectedStarts)
+{
+    // QProcess can emit started synchronously on Windows. Count an already delivered signal.
+    return QTest::qWaitFor([&started, expectedStarts]() { return started.size() >= expectedStarts; },
+                           DAP_START_TIMEOUT_MILLISECONDS);
+}
+} // namespace
+#endif
+
 TEST_CASE("Debugger watches only project the current selected frame", "[editor][debugger]")
 {
     DebugInspection inspection;
@@ -107,7 +121,7 @@ TEST_CASE("DAP correlates replies and recovers after disconnect and malformed in
     const QString python = QString::fromUtf8(LUDUS_TEST_PYTHON);
     const QString fixture = QString::fromUtf8(LUDUS_DAP_FIXTURE);
     client.Start(python, {fixture, QStringLiteral("normal")});
-    REQUIRE(started.wait(5000));
+    REQUIRE(AwaitProcessStarts(started, 1));
     const int request = client.Request(QStringLiteral("initialize"));
     REQUIRE(request > 0);
     REQUIRE(reply.wait(5000));
@@ -124,7 +138,7 @@ TEST_CASE("DAP correlates replies and recovers after disconnect and malformed in
     CHECK(client.IsActive() == false);
 
     client.Start(python, {fixture, QStringLiteral("oversize")});
-    REQUIRE(started.wait(5000));
+    REQUIRE(AwaitProcessStarts(started, 2));
     REQUIRE(client.Request(QStringLiteral("initialize")) > request);
     REQUIRE(ended.wait(5000));
     CHECK(ended.last().at(0).toString().contains(QStringLiteral("size")));
@@ -258,7 +272,7 @@ TEST_CASE("lldb-dap resolves a real source breakpoint and reads its live local",
         }
     });
     client.Start(adapter);
-    REQUIRE(started.wait(5000));
+    REQUIRE(AwaitProcessStarts(started, 1));
     REQUIRE(client.Request(
                 QStringLiteral("initialize"),
                 {{QStringLiteral("adapterID"), QStringLiteral("lldb")}, {QStringLiteral("linesStartAt1"), true}}) > 0);
