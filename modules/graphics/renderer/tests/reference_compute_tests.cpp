@@ -5843,7 +5843,7 @@ const char* StartPairedSessions(PairedSessions& outSessions)
     const S enabled = Prepare(outSessions.Device, rr::ReferenceTraversal::GpuCompute, outSessions.Gpu);
     if (enabled == S::Unsupported)
     {
-        return "Compute storage is unavailable on this device";
+        return "[capability-unavailable:compute-storage] Compute storage is unavailable on this device";
     }
     REQUIRE(enabled == S::Ready);
     REQUIRE(Prepare(outSessions.Device, rr::ReferenceTraversal::CpuOracle, outSessions.Cpu) == S::Ready);
