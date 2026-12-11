@@ -1,6 +1,4 @@
 #pragma once
-#include "scene_shader.luslh"
-#include "graph_settings.luslh"
 // The directional luminaire that lights this template's scene: an analytic, position-dependent LED panel after
 // Shlomi Steinberg, "Slice Sampling: Importance sampling with an auxiliary map" (draft, University of Waterloo),
 // section 6.2, "An analytic implementation without iterative root finding", and the controlled experiment of section
