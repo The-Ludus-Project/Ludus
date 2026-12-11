@@ -6,35 +6,37 @@
 # includes (Conan marks them SYSTEM) so the project warning/tidy policy is not
 # applied to vendored code (requirement T15, design section 2).
 
-find_package(freetype CONFIG REQUIRED)
-find_package(harfbuzz CONFIG REQUIRED)
+if(NOT EMSCRIPTEN)
+    find_package(freetype CONFIG REQUIRED)
+    find_package(harfbuzz CONFIG REQUIRED)
 
-# Integration correction (recorded in the F0 evidence): the FreeType 2.14.3
-# ConanCenter package consumed in this environment does not propagate its
-# `include/freetype2` directory through the imported target's interface include
-# dirs (the generated `freetype_INCLUDE_DIRS_*` is empty even though the recipe
-# appends it). FreeType headers live at `<pkg>/include/freetype2/ft2build.h`.
-# Resolve that directory robustly via find_path, seeded with the per-config
-# package folder Conan does record, and attach it as a SYSTEM include so vendor
-# headers stay outside the project warning/tidy policy.
-set(_ludus_ft_hints "")
-foreach(_cfg RELWITHDEBINFO DEBUG RELEASE MINSIZEREL "")
-    if(_cfg STREQUAL "")
-        set(_var freetype_PACKAGE_FOLDER)
-    else()
-        set(_var freetype_PACKAGE_FOLDER_${_cfg})
+    # Integration correction (recorded in the F0 evidence): the FreeType 2.14.3
+    # ConanCenter package consumed in this environment does not propagate its
+    # `include/freetype2` directory through the imported target's interface include
+    # dirs (the generated `freetype_INCLUDE_DIRS_*` is empty even though the recipe
+    # appends it). FreeType headers live at `<pkg>/include/freetype2/ft2build.h`.
+    # Resolve that directory robustly via find_path, seeded with the per-config
+    # package folder Conan does record, and attach it as a SYSTEM include so vendor
+    # headers stay outside the project warning/tidy policy.
+    set(_ludus_ft_hints "")
+    foreach(_cfg RELWITHDEBINFO DEBUG RELEASE MINSIZEREL "")
+        if(_cfg STREQUAL "")
+            set(_var freetype_PACKAGE_FOLDER)
+        else()
+            set(_var freetype_PACKAGE_FOLDER_${_cfg})
+        endif()
+        if(DEFINED ${_var})
+            list(APPEND _ludus_ft_hints "${${_var}}/include/freetype2" "${${_var}}/include")
+        endif()
+    endforeach()
+    find_path(LUDUS_FREETYPE_INCLUDE_DIR
+        NAMES ft2build.h
+        HINTS ${_ludus_ft_hints}
+        NO_DEFAULT_PATH
+    )
+    if(NOT LUDUS_FREETYPE_INCLUDE_DIR)
+        message(FATAL_ERROR "Ludus::Text could not locate ft2build.h from the FreeType package")
     endif()
-    if(DEFINED ${_var})
-        list(APPEND _ludus_ft_hints "${${_var}}/include/freetype2" "${${_var}}/include")
-    endif()
-endforeach()
-find_path(LUDUS_FREETYPE_INCLUDE_DIR
-    NAMES ft2build.h
-    HINTS ${_ludus_ft_hints}
-    NO_DEFAULT_PATH
-)
-if(NOT LUDUS_FREETYPE_INCLUDE_DIR)
-    message(FATAL_ERROR "Ludus::Text could not locate ft2build.h from the FreeType package")
 endif()
 
 add_library(ludus_text STATIC)
@@ -61,7 +63,6 @@ target_sources(ludus_text
 )
 
 target_include_directories(ludus_text PRIVATE src)
-target_include_directories(ludus_text SYSTEM PRIVATE "${LUDUS_FREETYPE_INCLUDE_DIR}")
 
 target_link_libraries(ludus_text
     PUBLIC
@@ -69,9 +70,30 @@ target_link_libraries(ludus_text
     PRIVATE
         Ludus::FoundationContainers
         Ludus::FoundationLogging
-        Freetype::Freetype
-        harfbuzz::harfbuzz
 )
+
+if(EMSCRIPTEN)
+    enable_language(C)
+    include("${PROJECT_SOURCE_DIR}/cmake/WebTextDependencies.cmake")
+    ludus_prepare_web_text()
+    target_link_libraries(ludus_text PRIVATE "$<BUILD_INTERFACE:harfbuzz>" "$<BUILD_INTERFACE:freetype>"
+        "$<INSTALL_INTERFACE:LudusWebTextHarfBuzz>")
+    install(FILES "$<TARGET_FILE:harfbuzz>" "$<TARGET_FILE:freetype>"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/Ludus/text")
+    install(FILES "${LUDUS_WEB_FREETYPE_LICENSE}" "${LUDUS_WEB_HARFBUZZ_LICENSE}"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/licenses/Text")
+else()
+    target_include_directories(ludus_text SYSTEM PRIVATE "${LUDUS_FREETYPE_INCLUDE_DIR}")
+    target_link_libraries(ludus_text PRIVATE Freetype::Freetype harfbuzz::harfbuzz)
+endif()
+
+if(LUDUS_BUILD_UNICODE)
+    target_sources(ludus_text PRIVATE src/paragraph.cpp)
+    target_sources(ludus_text PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
+        include/ludus/text/paragraph.h)
+    target_link_libraries(ludus_text PRIVATE Ludus::FoundationMath Ludus::Unicode
+        "$<BUILD_INTERFACE:ludus_unicode_internal>")
+endif()
 
 if(APPLE)
     # The pinned HarfBuzz archive enables CoreText on Apple; its local Conan
@@ -138,4 +160,28 @@ if(LUDUS_BUILD_TESTS)
         add_test(NAME ludus_text_alloc_tests COMMAND ludus_text_alloc_tests)
         set_tests_properties(ludus_text_alloc_tests PROPERTIES LABELS "unit;text;alloc" TIMEOUT 120)
     endif()
+endif()
+
+if(LUDUS_BUILD_UNICODE AND (LUDUS_BUILD_TESTS OR EMSCRIPTEN))
+    add_executable(ludus_text_paragraph_probe tests/paragraph_probe.cpp)
+    target_link_libraries(ludus_text_paragraph_probe PRIVATE Ludus::Text Ludus::Unicode Ludus::FoundationContainers)
+    ludus_apply_project_defaults(ludus_text_paragraph_probe)
+    if(EMSCRIPTEN)
+        set_target_properties(ludus_text_paragraph_probe PROPERTIES OUTPUT_NAME paragraph-probe SUFFIX ".js")
+        target_compile_definitions(ludus_text_paragraph_probe PRIVATE LUDUS_TEXT_FIXTURE_DIR="/fonts")
+        target_link_options(ludus_text_paragraph_probe PRIVATE
+            -sENVIRONMENT=web,node -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1)
+        foreach(font IN ITEMS NotoSans-Regular.ttf NotoSansArabic-Regular.ttf NotoSansKR-Subset-Regular.ttf
+                NotoSansHebrew-VF.ttf NotoSansDevanagari-VF.ttf NotoSansThai-VF.ttf)
+            set(font_file "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/${font}")
+            target_link_options(ludus_text_paragraph_probe PRIVATE "SHELL:--embed-file \"${font_file}@/fonts/${font}\"")
+            set_property(TARGET ludus_text_paragraph_probe APPEND PROPERTY LINK_DEPENDS "${font_file}")
+        endforeach()
+        configure_file(tests/paragraph-probe.html paragraph-probe.html COPYONLY)
+    else()
+        target_compile_definitions(ludus_text_paragraph_probe PRIVATE
+            LUDUS_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    endif()
+    add_test(NAME ludus_text_paragraph_probe COMMAND ludus_text_paragraph_probe)
+    set_tests_properties(ludus_text_paragraph_probe PROPERTIES LABELS "text;localization" TIMEOUT 60)
 endif()

@@ -2354,8 +2354,13 @@ TEST_CASE("Target Code links generated lines and shader source both ways and goe
     const QString colorFile = QStringLiteral("main_shaders/color.slang");
     // A LUSL program: its target code maps to the LUSL lines through the lowered module.
     const QString luslFile = QStringLiteral("main_shaders/edges.lusl");
+    const QString luslHeader = QStringLiteral("main_shaders/shared.luslh");
+    WriteFile(QDir(package).filePath(luslHeader),
+              QByteArrayLiteral("float32 Lift(in float32 value)\n"
+                                "{ return value * 0.5; }\n"));
     WriteFile(QDir(package).filePath(luslFile),
               QByteArrayLiteral("#include \"scene_shader.luslh\"\n"
+                                "#include \"shared.luslh\"\n"
                                 "float32x3 ShaderMain(in SceneContext scene, in RayLaunch launch)\n"
                                 "{ return float32x3(0); }\n"));
     const QString manifestFile = QDir(package).filePath(QStringLiteral("main.lushader.json"));
@@ -2389,7 +2394,9 @@ if arguments[arguments.index('render-graph') + 1] != 'shader-target':
     sys.exit(1)
 source = option('--source')
 draft = base64.b64decode(json.load(sys.stdin)['files'][source]).decode()
-context = option('--context', 'Geometry')
+is_header = source.endswith('.luslh')
+default_context = 'Color' if is_header else 'Geometry'
+context = option('--context', default_context)
 target = option('--target', 'missing')
 if 'broken' in draft:
     print(json.dumps({'schema': 1, 'error': {'code': 'CompileFailed', 'message': 'bad shader'}}))
@@ -2397,12 +2404,22 @@ if 'broken' in draft:
 if 'slow' in draft:
     time.sleep(2)
 text = '\n'.join(['// ' + context + ' ' + target, 'source 1', 'source 2', 'color 1', 'wrapper', 'source 1 again'])
-print(json.dumps({'schema': 1, 'version': 1, 'contexts': [{'id': context, 'stage': 'vertex', 'programs': []}],
-                  'context': context, 'stage': 'vertex', 'target': target, 'entry': 'VSMain', 'text': text,
-                  'files': [{'file': source, 'label': source},
-                            {'file': 'main_shaders/color.slang', 'label': 'main_shaders/color.slang'},
-                            {'file': '', 'label': 'generated wrapper'}],
-                  'lines': [None, [0, 1], [0, 2], [1, 1], [2, 4], [0, 1]]}))
+include = 'main_shaders/shared.luslh' if source.endswith('.lusl') else 'main_shaders/color.slang'
+payload = {'schema': 1, 'version': 1, 'contexts': [{'id': context, 'stage': 'vertex', 'programs': []}],
+           'context': context, 'stage': 'vertex', 'target': target, 'entry': 'VSMain', 'text': text,
+           'files': [{'file': source, 'label': source}, {'file': include, 'label': include},
+                     {'file': '', 'label': 'generated wrapper'}],
+           'lines': [None, [0, 1], [0, 2], [1, 1], [2, 4], [0, 1]]}
+if is_header:
+    payload['contexts'] = [{'id': identity, 'stage': 'fragment', 'programs': []}
+                           for identity in ('Color', 'Depth')]
+if source.endswith(('.lusl', '.luslh')) and target == 'metal':
+    payload['line_mapping_note'] = 'Build artifact with shader debug off. Optimization can combine or omit source statements.'
+    for label in ('edges.lusl.slang', 'graph_schemas.luslh', 'buffer_layout.luslh', 'scene_shader.luslh'):
+        payload['text'] += '\n' + label
+        payload['lines'].append([len(payload['files']), 1])
+        payload['files'].append({'file': '', 'label': label})
+print(json.dumps(payload))
 )PY"));
     CodeEditorArea codeArea;
     RendererWorkspace workspace({FindPython(), {}, tooling.path()});
@@ -2564,11 +2581,60 @@ print(json.dumps({'schema': 1, 'version': 1, 'contexts': [{'id': context, 'stage
                             TARGET_WAIT_MILLISECONDS));
     CHECK(luslAssistance->IsTargetCodeCurrent() == true);
     CHECK(window.GetStatus().isEmpty() == true);
+    REQUIRE(window.SelectTarget(QStringLiteral("metal")) == true);
+    REQUIRE(QTest::qWaitFor([luslAssistance]() { return luslAssistance->IsTargetCodePending() == false; },
+                            TARGET_WAIT_MILLISECONDS));
+    REQUIRE(luslAssistance->IsTargetCodeCurrent() == true);
+    CHECK(window.GetSummary().contains(QStringLiteral("shader debug off")) == true);
     moveCaret(luslTab->GetEditor(), 1);
     CHECK(window.GetLinkedLines() == QList<int32>{2});
     REQUIRE(window.ActivateGeneratedLine(5) == true);
     CHECK(codeArea.GetActiveTabOrNull() == luslTab);
     CHECK(luslTab->GetEditor().textCursor().blockNumber() == 0);
+    for (const QString& label : {QStringLiteral("edges.lusl.slang"),
+                                 QStringLiteral("graph_schemas.luslh"),
+                                 QStringLiteral("buffer_layout.luslh"),
+                                 QStringLiteral("scene_shader.luslh")})
+    {
+        const QTextBlock block = generated.document()->find(label).block();
+        REQUIRE(block.isValid() == true);
+        CHECK(window.ActivateGeneratedLine(block.blockNumber()) == false);
+        CHECK(window.GetStatus().contains(label) == true);
+        CHECK(codeArea.GetActiveTabOrNull() == luslTab);
+    }
+    moveCaret(generated, 3);
+    QTest::keyClick(&generated, Qt::Key_Return);
+    CodeDocumentTab* headerTab = codeArea.GetActiveTabOrNull();
+    REQUIRE(headerTab != nullptr);
+    CHECK(headerTab->GetSessionKey().endsWith(luslHeader) == true);
+    CHECK(headerTab->GetEditor().textCursor().blockNumber() == 0);
+    CHECK(window.GetStatus().isEmpty() == true);
+
+    // A header's Target Code result populates the same context picker shown in the source tab.
+    REQUIRE(workspace.ShowShaderTargetCode(luslHeader) == true);
+    RenderGraphShaderAssistance* headerAssistance = headerTab->findChild<RenderGraphShaderAssistance*>();
+    REQUIRE(headerAssistance != nullptr);
+    const auto waitForHeader = [headerAssistance]() {
+        return QTest::qWaitFor([headerAssistance]() { return headerAssistance->IsTargetCodePending() == false; },
+                               TARGET_WAIT_MILLISECONDS);
+    };
+    REQUIRE(waitForHeader() == true);
+    CHECK(window.GetSummary().contains(QStringLiteral("context Color")) == true);
+    QComboBox* contexts = headerAssistance->findChild<QComboBox*>(QStringLiteral("shaderProgramContext"));
+    REQUIRE(contexts != nullptr);
+    REQUIRE(contexts->count() == 2);
+    const int32 depthIndex = contexts->findData(QStringLiteral("Depth"));
+    REQUIRE(depthIndex >= 0);
+    Q_EMIT contexts->activated(depthIndex);
+    CHECK(headerAssistance->IsTargetCodeCurrent() == false);
+    CHECK(window.GetLinkedLines().isEmpty() == true);
+    REQUIRE(window.Refresh() == true);
+    REQUIRE(waitForHeader() == true);
+    CHECK(headerAssistance->IsTargetCodeCurrent() == true);
+    CHECK(generated.toPlainText().startsWith(QStringLiteral("// Depth metal")) == true);
+    CHECK(window.GetSummary().contains(QStringLiteral("context Depth")) == true);
+
+    codeArea.CloseSessionTab(*headerTab);
     codeArea.CloseSessionTab(*luslTab);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 

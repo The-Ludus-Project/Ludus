@@ -47,6 +47,16 @@ if(NOT "@CMAKE_SYSTEM_NAME@" STREQUAL "Emscripten" AND
     find_dependency(harfbuzz CONFIG)
 endif()
 
+if("@CMAKE_SYSTEM_NAME@" STREQUAL "Emscripten" AND @LUDUS_BUILD_WEB_TEXT@ AND NOT TARGET LudusWebTextHarfBuzz)
+    add_library(LudusWebTextFreeType STATIC IMPORTED)
+    set_target_properties(LudusWebTextFreeType PROPERTIES IMPORTED_LOCATION
+        "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/Ludus/text/libfreetype.a")
+    add_library(LudusWebTextHarfBuzz STATIC IMPORTED)
+    set_target_properties(LudusWebTextHarfBuzz PROPERTIES
+        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/Ludus/text/libharfbuzz.a"
+        INTERFACE_LINK_LIBRARIES LudusWebTextFreeType)
+endif()
+
 # Renderer links the OIDN denoiser runtime when the SDK was built with it (the
 # ./init.sh default on Apple silicon). The SDK bundles that release under its own
 # prefix; prefer it so consumers link and package the exact runtime it was built with.

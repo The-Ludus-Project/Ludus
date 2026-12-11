@@ -1,11 +1,17 @@
 # CI builds genuine sample sources into static players; the browser needs no SDK.
+add_library(ludus_web_game_player OBJECT game_player.cpp)
+target_include_directories(ludus_web_game_player PRIVATE "${PROJECT_SOURCE_DIR}/modules/runtime/game_api/src")
+target_link_libraries(ludus_web_game_player PRIVATE
+    Ludus::FoundationBase Ludus::Platform Ludus::GraphicsRhi Ludus::GameApi)
+ludus_apply_project_defaults(ludus_web_game_player)
+
 include(LudusReflection)
 ludus_require_python("Web sample cooking")
 ludus_generate_reflection(TARGET sample_game_reflection
     SCHEMA "${PROJECT_SOURCE_DIR}/examples/live-edit-game/body.schema.json"
     BASELINE "${PROJECT_SOURCE_DIR}/examples/live-edit-game/body.schema.baseline.json")
-add_executable(ludus_web_live_edit game_player.cpp "${PROJECT_SOURCE_DIR}/examples/live-edit-game/src/game.cpp")
-target_link_libraries(ludus_web_live_edit PRIVATE sample_game_reflection Ludus::GamePropertyBinding)
+add_executable(ludus_web_live_edit "${PROJECT_SOURCE_DIR}/examples/live-edit-game/src/game.cpp")
+target_link_libraries(ludus_web_live_edit PRIVATE ludus_web_game_player sample_game_reflection Ludus::GamePropertyBinding)
 
 set(scripted "${PROJECT_SOURCE_DIR}/examples/scripted-game/behaviors")
 set(cooked "${CMAKE_CURRENT_BINARY_DIR}/encounter")
@@ -17,10 +23,10 @@ add_custom_target(ludus_web_encounter_cook
         --analyzer "${PROJECT_SOURCE_DIR}/out/luau-probe/host-compiler/luau-analyze"
     BYPRODUCTS "${cooked}/contract.h" "${cooked}/package.h" "${cooked}/debug_maps.h"
     VERBATIM)
-add_executable(ludus_web_scripted game_player.cpp "${PROJECT_SOURCE_DIR}/examples/scripted-game/src/game.cpp")
+add_executable(ludus_web_scripted "${PROJECT_SOURCE_DIR}/examples/scripted-game/src/game.cpp")
 add_dependencies(ludus_web_scripted ludus_web_encounter_cook)
 target_include_directories(ludus_web_scripted PRIVATE "${cooked}")
-target_link_libraries(ludus_web_scripted PRIVATE Ludus::Behavior)
+target_link_libraries(ludus_web_scripted PRIVATE ludus_web_game_player Ludus::Behavior)
 
 option(LUDUS_BUILD_WEB_CORNELL "Build the shader-tool-dependent Cornell web player" ON)
 if(LUDUS_BUILD_WEB_CORNELL)

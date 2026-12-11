@@ -31,7 +31,9 @@ math::Vector3 MakeDirectionWorld(math::Vector2 longitudeCosine) noexcept
 {
     const float32 radius = math::Sqrt(math::Max(0.0F, 1 - longitudeCosine.Y * longitudeCosine.Y));
     const float32 longitude = math::kTauF * longitudeCosine.X;
-    return {radius * math::Cos(longitude), longitudeCosine.Y, radius * math::Sin(longitude)};
+    const math::Vector2 direction{math::Cos(longitude), math::Sin(longitude)};
+    const math::Vector2 radial = direction * (radius / math::Length(direction));
+    return {radial.X, longitudeCosine.Y, radial.Y};
 }
 math::Vector2 ComputeEnvironmentUv(math::Vector3 direction) noexcept
 {

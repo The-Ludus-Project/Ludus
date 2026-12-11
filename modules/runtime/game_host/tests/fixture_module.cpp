@@ -220,21 +220,6 @@ uint64 NextRng(uint64& state) noexcept
     return state;
 }
 
-// Thanks to Glenn Fowler, Landon Curt Noll and Phong Vo, "FNV Hash",
-// "FNV-1a alternate algorithm" and "Parameters of the FNV-1/FNV-1a hash":
-// https://www.isthe.com/chongo/tech/comp/fnv/ . Adopt the XOR/multiply sequence
-// and published constants for a non-cryptographic hash; collisions remain possible.
-[[nodiscard]] uint64 Fnv1a(const uint8* data, usize size) noexcept
-{
-    uint64 hash = 0xCBF29CE484222325ULL;
-    for (usize i = 0; i < size; ++i)
-    {
-        hash ^= data[i];
-        hash *= 0x100000001B3ULL;
-    }
-    return hash;
-}
-
 void HostLog(const SimState* state, LogSeverity severity, const char* text) noexcept
 {
     if (state != nullptr && state->Services != nullptr && state->Services->Log != nullptr)
@@ -617,7 +602,12 @@ Status FixtureWriteCheckpoint(GameInstance* instance,
     outHeader->GameId = state->GameId;
     outHeader->ModuleBuildId = state->BuildId;
     outHeader->BodyLength = writer.Offset;
-    outHeader->BodyDigest = Fnv1a(body.Data, writer.Offset);
+    outHeader->BodyDigest = ComputeCheckpointDigest({body.Data, writer.Offset});
+    if (ShouldFail("checkpoint-digest") == true)
+    {
+        // Alter the last revision payload byte after hashing, leaving the framing and digest intact.
+        body.Data[writer.Offset - 1] ^= 1;
+    }
     *outBytesWritten = writer.Offset;
     return Status::Ok;
 }
@@ -629,7 +619,7 @@ Status FixtureCreateCandidate(const CreateInfo* info,
 {
     if (info == nullptr || header == nullptr || outCandidate == nullptr || body.Data == nullptr ||
         header->FormatVersion != 1 || header->ProjectId != info->ProjectId || header->GameId != info->GameId ||
-        header->BodyLength != body.Size || Fnv1a(body.Data, body.Size) != header->BodyDigest)
+        header->BodyLength != body.Size || ComputeCheckpointDigest(body) != header->BodyDigest)
     {
         return Status::InvalidArgument;
     }
@@ -1002,7 +992,7 @@ Status FixtureReloadAsset(GameInstance* instance,
     {
         return Status::InvalidArgument;
     }
-    if (Fnv1a(cookedArtifact.Data, cookedArtifact.Size) != artifactDigest)
+    if (ComputeCheckpointDigest(cookedArtifact) != artifactDigest)
     {
         return Status::InvalidArgument; // validation failed -> old asset retained
     }
@@ -1067,6 +1057,10 @@ LudusGetGameApi(ludus::foundation::uint32 hostAbiMajor,
     // Negotiate the common table size: copy only up to the host-provided size.
     const uint32 hostSize = outTable->StructSize;
     GameApiTable full = FixtureTable();
+    if (ShouldFail("table-header-truncated") == true)
+    {
+        full.StructSize = offsetof(GameApiTable, Update);
+    }
     if (ShouldFail("script-debug-truncated"))
     {
         full.StructSize = offsetof(GameApiTable, ProcessScriptDebug);

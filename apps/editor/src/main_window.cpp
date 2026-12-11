@@ -2676,6 +2676,7 @@ void MainWindow::ShowShortcuts()
 
 void MainWindow::showCommandPalette(bool isEnabledOnly)
 {
+    LUDUS_PROFILE_SCOPE(EditorOpenCommandPalette);
     // Built on demand and deleted on close, so a closed palette costs nothing.
     CommandPalette* palette = new CommandPalette(CollectWindowPaletteEntries(*this), isEnabledOnly, this);
     palette->open();

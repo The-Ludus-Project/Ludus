@@ -1329,10 +1329,9 @@ Trade-offs:
   ready. Each kernel compiles separately and in parallel on the shader worker.
   Configuration switching is unchanged: each configuration is a separately
   prepared runtime package, so a switch never compiles a pipeline while drawing.
-- **Format.** A package with per-program kernels is runtime package version 50
-  (see [Edit and reload graphs](#edit-and-reload-graphs-rg3)). Older renderers
-  reject it, so recook. Packages with one program, or with `"Merged"`, keep their
-  earlier version and bytes.
+- **Format.** Version 50 introduced per-program kernels. Current packages also carry
+  program IDs for GPU captures. See [Edit and reload graphs](#edit-and-reload-graphs-rg3)
+  for the runtime package contract.
 
 The [wave-tracing template](#trace-scene-optical-connections) uses
 `"PerProgram"`. Its single configuration runs four ordered programs:
@@ -3444,10 +3443,10 @@ outputs. The package requires a native Metal or Vulkan ray profile.
 It reuses that template's `primary` pass and 32-byte hit record, then runs three
 shade passes over every pixel. They read the same record and reserve the same random
 dimensions, `[2, 9)`: one for light selection, three for the incident proposal,
-and three for `SampleStandardBsdf`. So each MIS sample combines exactly the light and
-BSDF samples shown in the two comparison images.
+and three for the continuation proposal. Each MIS sample combines the same light
+and continuation draws shown in the two comparison images.
 
-| Pipeline node | Function in `main_shaders/shade.slang` | Estimate | Output |
+| Pipeline node | Function in `main_shaders/shade.lusl` | Estimate | Output |
 | --- | --- | --- | --- |
 | `shade` | `ShadeMultipleImportance` | Emission plus one light sample and one BSDF sample, MIS-weighted | `color` → `output` export |
 | `shadeLight` | `ShadeLightSampling` | Emission plus the light sample alone | `lightSampling` → `lightSamplingOutput` |
@@ -3461,18 +3460,32 @@ Every pass makes at most one surface query and one visibility query.
 The **light strategy** selects a light from the scene catalog, proposes a point
 or direction with `SampleIncidentLight` and traces the shadow ray with
 `TestVisibility`. It multiplies the source PMF by the incident sample's
-conditional probability. The **BSDF strategy** samples `SampleStandardBsdf` and
+conditional probability. The **continuation strategy** samples the bound proposal and
 follows the direction with `TraceClosest`. It collects emission from the surface
 it hits, or the environment on a miss. For MIS it resolves the hit or environment
 light index and multiplies that source's PMF by the conditional solid-angle
 density at the receiver. `ComputeMisWeight` in
-`main_shaders/multiple_importance.slang` binds the Graph settings to FoundationMath's
+`main_shaders/multiple_importance.luslh` binds the Graph settings to FoundationMath's
 [`ComputeMultipleImportanceWeight`](../modules/foundation/math.md#multiple-importance-sampling-weights)
 and weights each sample against the other strategy's density, and the MIS pass sums the two weighted estimates. A directional,
 point or spot light is a delta light that BSDF sampling never reaches: its light
 sample keeps weight one under MIS, and it is absent from the BSDF-sampling image. An
 emitter or environment outside the light set has light density zero, so a BSDF
 sample that reaches it keeps weight one.
+
+To override the continuation proposal, add a Slang provider under
+`main_shaders/` and change the include and `ContinuationProposal` alias in
+`main_shaders/continuation_proposal.slang`. Keep the standard provider include
+for the interface. Rebuild the graph after editing either file. The Editor's
+shader diagnostic identifies the authored source and line for a bad binding.
+The previous drawable graph remains available while you repair the candidate.
+
+The draw returns a direction and the PDF describes how often that same
+proposal produces directions around it, per steradian. The integrator uses
+that PDF both to weight the continuation draw and to compete with the light
+proposal. Use this slot for continuous directions. The output keeps the
+`bsdfSampling` ID when you change its proposal. See the
+[cosine hemisphere example](../architecture/renderer-sampling.md#substitute-cosine-weighted-continuation).
 
 | Graph setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
@@ -9126,6 +9139,81 @@ exhaustion and Flanagan et al.'s approach of showing the evidence behind a
 derived result. [Hardware Shading: State-of-the-Art and Future Challenges, GH '00](https://www.graphicshardware.org/previous/www_2000/presentations/invited.pdf#page=39) ·
 [Static Debugging: Browsing the Web of Program Invariants, PLDI '96, §§2–3](https://doi.org/10.1145/231379.231387)
 
+#### Diagnose a reflected texture conflict
+
+In the Vulkan scene-compute build, a handwritten shader declaration can overlap
+a graph-owned sampled color binding. When both declarations are live, the
+target reflection check rejects the duplicate slot before descriptor budgets,
+runtime cooking, or pipeline creation. The diagnostic identifies the selected
+configuration, qualified pass, input and slot. It shows the expected graph
+binding and the conflicting shader kind and access together at the input
+on the canvas. The diagnostic's source links lead to declarations verified
+against the build's source snapshot. Follow the repair for the identified
+consumer when the graph's producer and input are intentional.
+
+Direct pass-through subgraphs can name their selected instance and ports. The
+diagnostic verifies the producer against the exact lowered resource version
+before displaying that path. Unsupported paths are marked unavailable.
+Stock Slang emits an overlap warning with a source caret. Reflection alone
+supplies the declaration and slot, so a compiler response without a caret
+can leave the location unavailable. The RHI still owns device-specific
+capability, synchronization and resource-state checks.
+
+The Editor reports the rejected draft and the generation that produced the
+retained preview. Open the binding diagnostic from the canvas with Properties
+hidden to compare the graph input and reflected declaration, then use the
+source links to reach the conflicting shader. On the SDK route, read the
+first `error.diagnostics` record with code
+`RenderGraphBuildResourceContract`. Its `resource_contract` object reports
+the same binding and declarations. The failed candidate leaves the prior
+build pointer and runtime package readable.
+
+The two-pass Vulkan fixture uses binding 12 for `weights` and keeps the
+adjacent mask at binding 16. `NamedColorInputs` reads a forwarded
+`Texture2D<float4>`. The fixture replaces that read with a live
+`Texture2D<float>` or `RWTexture2D<float4>` declaration at binding 12. Both
+drawables initially render cyan at (0, 0) and black at (95, 63). Once the
+consumer reads the graph-owned texture again, changing the producer's weights
+color changes the selected consumer's first pixel to blue. The package
+qualification checks the kind and access variants, including the kind
+declaration in both source orders.
+
+From a clean installed SDK and installed `ludus` CLI, run the fixture with
+a new output directory.
+
+```sh
+python3 tests/sdk_consumer/verify_resource_contract.py \
+  --cli "$LUDUS_CLI" --sdk "$LUDUS_SDK" --compiler "$SLANGC" \
+  --validator "$SPIRV_VAL" --output out/resource-contract
+```
+
+The fixture writes the exact one-shot invocation, SDK source revision,
+per-variant exit statuses and the diagnostic excerpt to `acceptance.json`.
+The invocation has this form.
+
+```sh
+"$LUDUS_CLI" --json render-graph build \
+  out/resource-contract/source/main.lushader.json out/resource-contract/build \
+  --runtime-package out/resource-contract/published.lurgrt --configuration NamedColorInputs \
+  --helper "$LUDUS_SDK/lib/cmake/Ludus/shaders" --compiler "$SLANGC" --validator "$SPIRV_VAL"
+```
+
+In a Linux Editor build, `ctest --test-dir out/build/linux-clang-development
+-R ludus_editor_resource_contract --output-on-failure` exercises the same
+sources through Build & Preview with Properties hidden. Set
+`LUDUS_RESOURCE_CONTRACT_EVIDENCE` to an output directory to capture the
+accepted, rejected and repaired views, with grayscale and compact views of
+the binding comparison. For the formative walkthrough, give a reviewer the
+rejected canvas and visible preview, then
+give them the SDK excerpt in a separate pass. Ask them to point to the evidence
+for the failing pass, declaration to change, failed draft and displayed
+generation. Compare the canvas at normal and smallest readable scales with
+color removed, and score confusion about the displayed generation separately
+from binding, field and repair accuracy. Record the time for each repair
+choice in the canvas and text presentations. Keep the kind-only and
+access-only variants separate. Record the reviewer observations
+alongside the fixture's generation and pixel evidence.
+
 #### Masked color and depth fixture record
 
 Measured on 14 November 2026 on an Apple M5 (10 CPUs) under a load average of
@@ -9859,14 +9947,16 @@ headers also export `INTERFACE_IDENTITY`, which covers the vertex/instance
 interface and the per-draw uniform schemas with their target layouts. With CMake, add `RUNTIME_PACKAGE` to
 `ludus_compile_render_graph`; it sets `<NAME>_RUNTIME_PACKAGE` to the cooked file.
 
-A graph cooked with [one kernel per ray program](#link-one-kernel-per-ray-program) is
-version 50. It carries each extra program's kernel in its own stage role, one per
+Runtime packages from version 51 carry a bounded program ID with each
+stage for [native graphics capture labels](../architecture/graphics-debugging.md#delivered-g0-names-and-nested-scopes).
+Version 50 introduced [one kernel per ray program](#link-one-kernel-per-ray-program).
+A graph using that option carries each extra program's kernel in its own stage role, one per
 `Pass::RayProgram`, and ends with a mask of those programs. Each extra kernel shares the
 bindings and workgroup of the persistent compute kernel, or of the record reader kernel
 for a reader program. `RenderGraphPrograms::ProgramComputeArtifacts` and
 `ProgramComputeMask` expose them, from decoding and from `emit-runtime` headers alike. The
 decoder rejects a mask bit without a kernel, a kernel without a bit, a bit that no pass
-dispatches and a version 50 package with native ray stages.
+dispatches and a split-kernel package with native ray stages.
 
 At runtime, decode the file into a `RenderGraphPackage` (bytes are copied, so the
 source buffer may be released immediately) and pass it to a
@@ -9920,7 +10010,7 @@ raster configuration can export a linear `RGBA8Unorm` or `RGBA16Float` color
 attachment. Match the raster recipe and writable color output to the target's
 format. `RGBA16Float` is an offscreen format and needs a renderable RGBA16F
 attachment on the active device. Cooked packages with such an attachment carry
-an encoding table in version 51. Earlier packages imply `RGBA8Unorm`.
+an encoding table in version 52. Earlier packages imply `RGBA8Unorm`.
 
 ```cmake
 ludus_compile_render_graph(

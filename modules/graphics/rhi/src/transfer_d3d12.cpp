@@ -2,6 +2,8 @@
 #include "internal/d3d12_transfer.h"
 #include "internal/owner.h"
 
+#include <ludus/graphics/rhi/lifetime.h>
+
 #include <ludus/foundation/containers/static_array.hpp>
 
 #include <cstring>
@@ -312,6 +314,19 @@ RasterStatus CreateInitialBuffer(const LifetimeUploadTarget& target,
 }
 } // namespace d3d12
 
+UploadRingBackingScope GetUploadRingBacking(uint64& outBytes) noexcept
+{
+    outBytes = 0;
+    for (const Transfer& transfer : GetTransferD3D12().Transfers[0])
+    {
+        if (AddAllocationBytes(transfer.Staging.Get(), outBytes) == false)
+        {
+            outBytes = 0;
+            return UploadRingBackingScope::Unavailable;
+        }
+    }
+    return UploadRingBackingScope::SeparateApiAllocations;
+}
 bool LifetimeTransferAvailable(bool isReadback, usize slot) noexcept
 {
     Transfer& transfer = GetTransferD3D12().Transfers[isReadback == true ? 1 : 0][slot];

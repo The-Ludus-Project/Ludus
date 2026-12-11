@@ -100,8 +100,8 @@ paces it; `Pace` returns without waiting.
 | Executable | Loop owner | Time model | Rendering path |
 | --- | --- | --- | --- |
 | Game host, editor play session | `HostSession::RunLoop` ([host_session.cpp](../../modules/runtime/game_host/src/host_session.cpp)) | One fixed 1/60 s `Update` per frame (four with debug fast-forward); `FrameClock` is diagnostic only | `FramePresenter::Present`: global RHI session, clear colour only |
-| Shipping static game | `RunStatic` ([static_session.cpp](../../modules/runtime/game_host/src/static_session.cpp)) | One fixed 1/60 s `Update` per frame | Same presenter |
-| Browser game player | `Frame` from `emscripten_set_main_loop` ([game_player.cpp](../../apps/web_samples/game_player.cpp)) | Variable step: wall-clock delta clamped to 0.1 s | Global RHI session, clear colour only |
+| Shipping static game | `RunStatic` enters `HostSession::RunLoop` ([static_session.cpp](../../modules/runtime/game_host/src/static_session.cpp)) | One fixed 1/60 s `Update` per running iteration | Same presenter |
+| Browser game player | `Frame` from `emscripten_set_main_loop` ([game_player.cpp](../../apps/web_samples/game_player.cpp)) | One fixed 1/60 s `Update` per visible, running callback | Global RHI session, clear colour only |
 | World reference (native, browser, editor-hosted window) | `Application::Frame` ([application.cpp](../../apps/world_demo/application.cpp)) | Bounded fixed-step accumulator with interpolation | Explicit `DeviceHandle` and engine `Renderer` |
 | Smoke (native, browser) | `Application::Tick` ([application.cpp](../../apps/smoke/application.cpp)) | Variable step from the clamped `FrameClock` | Global RHI session through the smoke renderer |
 | Editor | Qt event loop plus `QTimer`s and worker threads | Per-preview timers; the walk preview runs its own 120 Hz accumulator | Editor viewports; see the [editor architecture](editor-architecture.md) |
@@ -330,32 +330,18 @@ what each must verify.
 
 #### 5. Three game-API frame loops
 
-Three loops build a `FrameInput` and call a module's `Update`:
+At assessment, hosted Play and shipping each built a 1/60-second
+`FrameInput` in separate native loops. The browser sample used wall time
+clamped to 0.1 seconds. Native shipping also terminated on `ScriptPaused`,
+while hosted Play retained a suspended module with ScriptDebug capability.
 
-| Loop | Delta passed to `Update` |
-| --- | --- |
-| `HostSession::updateGame` | Fixed 1/60 s |
-| `RunStatic` ([static_session.cpp](../../modules/runtime/game_host/src/static_session.cpp)) | Fixed 1/60 s |
-| web_samples `Frame` ([game_player.cpp](../../apps/web_samples/game_player.cpp)) | Wall-clock delta clamped to 0.1 s |
-
-The same game module therefore gets different time semantics natively and in
-the browser.
-
-[host.h](../../modules/runtime/game_host/include/ludus/runtime/game_host/host.h)
-says "the same host run loop drives" the static path, but `RunStatic`
-re-implements it, and the copies already differ:
-
-- The static loop treats any non-Ok status, including `ScriptPaused`, as an
-  `Internal` failure that ends the session.
-- It has no telemetry.
-- It derives `ElapsedSeconds` from the frame index.
-- It duplicates the 60 Hz and 800×600 constants.
-
-**Recommendation.** Let `HostSession` accept an in-process function table as
-its module source, with no reload capability and no control channel. Then
-`RunStatic` becomes `HostSession::RunLoop`, and shipping games run the same
-frame as editor play. Make the browser player fill `FrameInput` with the same
-helper and the same time model, which finding 2 decides.
+Both native paths now run through `HostSession::RunLoop`. The in-process
+standalone source provides the API table without a dynamic loader handle or
+control channel. Both paths retain the last completed render on a supported
+script pause, and neither a partial update nor its uncommitted render
+advances the frame sequence. The browser sample uses that same sequence and
+timestep with browser-owned presentation and page visibility. See the
+[callback contract and fixture](../development/project-live-reload.md#hosted-update-timing).
 
 #### 6. `HostSession` concentrates five responsibilities
 

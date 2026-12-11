@@ -812,8 +812,8 @@ void SampleEnvironmentWorld(float selector,
     {
         float cosine = 1 - 2 * selector;
         float radius = sqrt(max(0, 1 - cosine * cosine));
-        float angle = 2 * PI * latitude;
-        outDirectionWorld = float3(radius * cos(angle), radius * sin(angle), cosine);
+        float2 radial = ComputeUnitAzimuth(latitude) * radius;
+        outDirectionWorld = float3(radial, cosine);
         outRadiance = Environment.xyz;
         outPdf = 1 / (4 * PI);
         return;
@@ -833,11 +833,12 @@ void SampleEnvironmentWorld(float selector,
     float4 value = SceneValue(SurfaceLayout.w + low);
     float previous = low == 0 ? 0 : SceneValue(SurfaceLayout.w + low - 1).w;
     float probability = value.w - previous;
-    float longitude = (float(low % width) + (selector - previous) / probability) * (2 * PI / float(width));
+    float longitudeTurns = (float(low % width) + (selector - previous) / probability) / float(width);
     float row = float(low / width);
     float cosine = lerp(cos(PI * row / float(height)), cos(PI * (row + 1) / float(height)), latitude);
     float radius = sqrt(max(0, 1 - cosine * cosine));
-    outDirectionWorld = float3(radius * cos(longitude), cosine, radius * sin(longitude));
+    float2 radial = ComputeUnitAzimuth(longitudeTurns) * radius;
+    outDirectionWorld = float3(radial.x, cosine, radial.y);
     outRadiance = value.xyz;
     outPdf = probability / ComputeEnvironmentSolidAngle(low / width, width, height);
 }
@@ -1059,9 +1060,9 @@ float3 SampleBsdfDirection(Bsdf bsdf, float3 normalWorld, float3 viewWorld, floa
         NormalizeOrZero(cross(abs(normalWorld.z) < BASIS_POLE_COSINE ? float3(0, 0, 1) : float3(0, 1, 0), normalWorld));
     float3 axisYWorld = cross(normalWorld, axisXWorld);
     float radius = sqrt(samples.y);
-    float angle = 2 * PI * samples.z;
-    float diskX = radius * cos(angle);
-    float diskY = radius * sin(angle);
+    float2 disk = ComputeUnitAzimuth(samples.z) * radius;
+    float diskX = disk.x;
+    float diskY = disk.y;
     if (HasDirectionalGgx(bsdf) == true)
         return SampleDirectionalGgxReflection(float2(bsdf.Alpha, bsdf.AlphaV),
                                               normalWorld,

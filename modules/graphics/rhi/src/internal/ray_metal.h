@@ -142,7 +142,7 @@ void BindRayMetalScene(id<MTLComputeCommandEncoder> encoder, const RayMetalScene
         [encoder useResource:GetRayMetal().Geometry[scene.Geometries[i]].Structure usage:MTLResourceUsageRead];
     }
 }
-RasterStatus RayCreateProgram(usize slot, const ShaderDescription& description) noexcept
+RasterStatus RayCreateProgram(usize slot, const ShaderDescription& description, const GpuDebugName& debugName) noexcept
 {
     if (GetRayMetal().Programs.EnsureSlots(slot + 1) == false)
     {
@@ -181,6 +181,12 @@ RasterStatus RayCreateProgram(usize slot, const ShaderDescription& description) 
         }
         MTLComputePipelineReflection* reflection = nil;
         MTLComputePipelineDescriptor* descriptor = [MTLComputePipelineDescriptor new];
+        if (debugName.Text[0] != '\0')
+        {
+            NSString* labelOrNull = [NSString stringWithUTF8String:debugName.Text.GetData()];
+            function.label = labelOrNull;
+            descriptor.label = labelOrNull;
+        }
         descriptor.computeFunction = function;
         id<MTLComputePipelineState> pipeline =
             CreateMetalComputePipeline(GetMetal().Device, descriptor, BINDING_INFO, &reflection, &error);

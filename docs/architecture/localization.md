@@ -25,7 +25,8 @@ copy complete output, and generated descriptors gain typed helpers. L3 implement
 from an application-selected, verified catalog set. The L5 workflow adds
 [Editor and XLIFF review](../modules/localization.md#exchange-and-review-translations)
 and [localized assets and dialogue](../modules/localization.md#cook-localized-assets-and-dialogue).
-Locale negotiation, paragraph layout and remote web acquisition remain future work. The
+L4 adds [paragraph layout and explicit font stacks](../modules/localization.md#lay-out-localized-paragraphs)
+on native and wasm. Locale negotiation and remote web acquisition remain future work. The
 original design baseline was `52e29ce` and implementation began from `afe3b78`
 with FoundationMemory and FoundationStrings available.
 
@@ -76,9 +77,9 @@ for displaying shipped text. More elaborate mechanisms need measured consumers.
 | --- | --- |
 | `modules/content/` owns bounded resource IDs, paths, byte acquisition, and explicit statuses | Reuse acquisition and identity rules through an adapter; extend supported resource kinds deliberately |
 | `modules/text/` owns HarfBuzz shaping and FreeType rasterization | Preserve that owner and its generation-checked font/layout lifetimes |
-| `FontSystem::ShapeRun` accepts one font, script, language, and explicit direction | Paragraph bidi, itemization, wrapping, and automatic font fallback remain additional work |
-| `RunSpec::Language` currently has 16 bytes and describes truncation | A paragraph integration must introduce checked locale transfer; never silently truncate a localization tag into this field |
-| Root CMake currently excludes Text from Emscripten until its dependency bootstrap exists | Native text exists; browser localization and browser text delivery are separate implementation gates |
+| Text builds a paragraph as positioned, font-selected run layouts | Use one provider locale and an explicit stack of loaded faces per paragraph |
+| `RunSpec::LanguageTag` and `ParagraphSpec::Language` accept counted locale labels | Transfer the actual provider label without truncation |
+| Text builds for Emscripten using pinned FreeType and HarfBuzz archives | The wasm probe shapes and rasterizes real fixture fonts and can present their coverage in a browser canvas |
 | FoundationMemory and FoundationStrings now ship allocator domains, immutable shared bytes and UTF-8 validation | The static slice reuses these APIs; Unicode formatting remains separate |
 
 Propose the following owners, all with public headers in `include/` and private
@@ -711,7 +712,7 @@ architecture-only change does not configure, repair, or build such a project.
 | L1 | Source validation, static cooker/reader, exact bindings and generated descriptors | Static escaping/UTF-8, corruption/collision/lifetime tests, reproducible packages and CLI inspection. [Implemented](../modules/localization.md#release-cooking-ludus-icu-mf1-v1); typed helpers wait for L2 `Format` |
 | L2 | Typed ICU formatting, context preparation and consumer caches | Grammar corpus, failure injection, native/wasm formatting parity and measured dynamic cost. [Implemented](../modules/localization.md#formatting-messages-with-arguments). L3 caches complete visible text by revision. ICU allocation failure is fail-stop |
 | L3 | Candidate loading, visible-view readiness and generation publication | [Implemented](../modules/localization.md#publish-a-locale-and-its-visible-text) with headless cancellation, old-plus-new budgets, consistent visible switch, hot reload and multi-context tests |
-| L4 | Text paragraph/locale-transfer extension and font policy | Conformance tests and real rendered language coverage; actual web Text integration |
+| L4 | Text paragraph/locale-transfer extension and font policy | [Paragraph probe and browser coverage](../modules/localization.md#lay-out-localized-paragraphs) exercise Unicode boundaries, bidi, font fallback and rasterized samples |
 | L5 | Editor/XLIFF workflow, localized assets, dialogue coordination | [Exchange and package workflows](../modules/localization.md#exchange-and-review-translations) with stale-import, package completeness and native cue/playback checks |
 | L6 | Workload-driven optimization and optional richer profile | Representative improvements with unchanged semantics and maintained failure/lifetime guarantees |
 

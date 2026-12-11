@@ -357,7 +357,11 @@ TEST_CASE("semantic zoom keeps diagnostics visible on inactive nodes at every sc
                                {QStringLiteral("direction"), QStringLiteral("output")}};
     const QString description = QStringLiteral("Texture contract needs attention");
     canvas.ResetZoom();
-    REQUIRE(canvas.ShowDiagnostic(location, description) == true);
+    const QString comparison =
+        QStringLiteral("Graph input  Texture2D (read)\nShader reflection  Texture2D (readWrite)");
+    REQUIRE(canvas.ShowDiagnostic(location, description, false, comparison) == true);
+    QGraphicsSimpleTextItem* contractOrNull = FindNodeText(canvas, QStringLiteral("depth"), comparison);
+    REQUIRE(contractOrNull != nullptr);
     QGraphicsSimpleTextItem* label = FindNodeText(canvas, QStringLiteral("depth"), QStringLiteral("Error:"));
     REQUIRE(label != nullptr);
     QGraphicsRectItem* marker = qgraphicsitem_cast<QGraphicsRectItem*>(label->parentItem());
@@ -374,6 +378,8 @@ TEST_CASE("semantic zoom keeps diagnostics visible on inactive nodes at every sc
         CHECK(label->boundingRect().height() * label->scale() * scale >= 11);
         CHECK(label->text().isEmpty() == false);
         CHECK(label->toolTip() == description);
+        CHECK(contractOrNull->text() == comparison);
+        CHECK(contractOrNull->isVisible() == (scale >= 0.4));
         CHECK(canvas.GetDiagnosticLocation() == location);
         CHECK(canvas.accessibleDescription() == description);
     }

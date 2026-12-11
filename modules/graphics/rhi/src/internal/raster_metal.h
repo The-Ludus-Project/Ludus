@@ -402,10 +402,22 @@ struct MetalShaderPreparation final : NativePreparationTask
             if (functionOrNull != nil && functionOrNull.functionType == expected)
             {
                 Shader.Function = functionOrNull;
+                NSString* labelOrNull = Shader.Info.DebugName.Text[0] == '\0'
+                                            ? nil
+                                            : [NSString stringWithUTF8String:Shader.Info.DebugName.Text.GetData()];
+                functionOrNull.label = labelOrNull;
                 if (Shader.Info.HasNativeRayStages == false ||
                     (DeviceOrNull.supportsFunctionPointers == true &&
                      LoadMetalRayFunctions(libraryOrNull, Shader.RayFunctions) == true))
                 {
+                    if (Shader.Info.HasNativeRayStages == true)
+                    {
+                        for (id<MTLFunction> function : Shader.RayFunctions.Stages)
+                        {
+                            function.label = labelOrNull;
+                        }
+                        Shader.RayFunctions.IntersectionOrNull.label = labelOrNull;
+                    }
                     Outcome = RasterStatus::Ready;
                 }
             }
@@ -494,6 +506,10 @@ RasterStatus MetalComputePreparation::Build() noexcept
         MTLComputePipelineReflection* reflectionOrNull = nil;
         NSError* errorOrNull = nil;
         MTLComputePipelineDescriptor* descriptor = [MTLComputePipelineDescriptor new];
+        if (info.DebugName.Text[0] != '\0')
+        {
+            descriptor.label = [NSString stringWithUTF8String:info.DebugName.Text.GetData()];
+        }
         descriptor.computeFunction = Shader.Function;
         if (Shader.Info.HasNativeRayStages == true)
         {
@@ -961,6 +977,10 @@ RasterStatus MetalRasterPreparation::Build() noexcept
     @autoreleasepool
     {
         MTLRenderPipelineDescriptor* descriptor = [MTLRenderPipelineDescriptor new];
+        if (info.DebugName.Text[0] != '\0')
+        {
+            descriptor.label = [NSString stringWithUTF8String:info.DebugName.Text.GetData()];
+        }
         descriptor.vertexFunction = Vertex.Function;
         descriptor.fragmentFunction = Fragment.Function;
         descriptor.colorAttachments[0].pixelFormat =

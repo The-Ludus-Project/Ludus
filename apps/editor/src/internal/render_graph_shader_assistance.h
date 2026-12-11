@@ -60,11 +60,12 @@ public:
     void RequestResourceApi();
     [[nodiscard]] QJsonArray GetResourceApi() const;
 
-    /// Analyze the source in context `identity` (one of the last accepted preparation's context
-    /// IDs), as the Shader context row and the status bar's picker do, then prepare it at once.
-    /// Cancels any preparation still running for the previous context, so its late result is
-    /// never published for the new one. An empty identity keeps the selection and prepares the
-    /// list. No document or file changes; GUI thread only.
+    /// Select the source's program context for shader assistance and Target Code.
+    /// For a LUSL header, Target Code supplies the list and Refresh compiles the selection.
+    /// For other shader sources, analyze the source in context `identity` (one of the last accepted preparation's
+    /// context IDs), as the Shader context row and the status bar's picker do, then prepare it at once. Cancels any
+    /// preparation still running for the previous context, so its late result is never published for the new one. An
+    /// empty identity keeps the selection and prepares the list. No document or file changes; GUI thread only.
     void SelectContext(const QString& identity);
 
     /// Compile the edited source's selected context from the current drafts to `target` (a
@@ -72,7 +73,7 @@ public:
     /// (code editor M7, CE14), through the real build stage compiler. Cancels a target compile
     /// still running, so a late result for an older draft, context or target is never shown.
     /// TargetCodeChanged reports the outcome; a failure keeps the last code and sets the
-    /// message. Unavailable in the browser editor and for a non-Slang source.
+    /// message. Available for Slang and LUSL package sources in the native editor.
     void RequestTargetCode(const QString& target);
     /// The last accepted target code; check IsTargetCodeCurrent before mapping lines with it.
     [[nodiscard]] LUDUS_INLINE const RenderGraphTargetCode& GetTargetCode() const noexcept
@@ -108,6 +109,7 @@ Q_SIGNALS:
 
 private:
     void setStatus(const QString& message);
+    void setContexts(const QJsonObject& payload);
     void publishContexts();
     void prepare();
     void accept(const RenderGraphJobResult& result);

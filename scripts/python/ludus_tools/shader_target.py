@@ -32,6 +32,7 @@ LINE_SOURCES = {'wgsl': 'artifact.lines.wgsl', 'spirv': 'artifact.lines.spvasm'}
 MAX_TARGET_TEXT_BYTES = build.MAX_BYTES
 TARGET_DIRECTORY_PREFIX = 'target-'
 WRAPPER = 'wrapper.slang'
+LUSL_METAL_MAPPING_NOTE = 'Build artifact with shader debug off. Optimization can combine or omit source statements.'
 LINE_DIRECTIVE = re.compile(r'^[ \t]*#[ \t]*line[ \t]+(\d+)(?:[ \t]+"((?:[^"\\]|\\.)*)")?[ \t]*$')
 ESCAPE = re.compile(r'\\(.)')
 SPIRV_STRING = re.compile(r'^[ \t]*(%[\w.]+)[ \t]*=[ \t]*OpString[ \t]+"((?:[^"\\]|\\.)*)"')
@@ -90,7 +91,7 @@ class SourceFiles:
         return [index, number] if name == '' or number <= self.editable.get(name, 0) else None
 
 
-def map_line_directives(text, source_root, editable, keep_directives=True):
+def map_line_directives(text, source_root, editable, keep_directives=True, *, skip_blank_lines=False):
     """Map each line of generated `text` to the source line its `#line` directives name.
 
     `editable` maps package-relative source paths to their line counts. Returns (files, lines).
@@ -100,7 +101,8 @@ def map_line_directives(text, source_root, editable, keep_directives=True):
     file is under `source_root` and in `editable`, else empty (the generated wrapper or an SDK
     include), and 'label' is the path as shown. A `#line N` without a name keeps the file.
     Without keep_directives, directive lines have no entry, so `lines` describes the text with
-    its directives removed.
+    its directives removed. With skip_blank_lines, blank lines still advance the source line
+    counter but do not participate in navigation.
     """
     sources = SourceFiles(source_root, editable)
     lines = []
@@ -115,7 +117,7 @@ def map_line_directives(text, source_root, editable, keep_directives=True):
             if keep_directives is True:
                 lines.append(None)
             continue
-        lines.append(sources.entry(current, number))
+        lines.append(None if skip_blank_lines and not line.strip() else sources.entry(current, number))
         number += 1
     return sources.files, lines
 
@@ -173,6 +175,11 @@ def map_spirv_lines(text, source_root, editable):
     return sources.files, lines
 
 
+def is_editable_source(snapshot, relative):
+    """Only authored package files can be selected or opened in the source editor."""
+    return relative in snapshot.files and relative not in snapshot.external and relative not in snapshot.generated
+
+
 def add_language_closures(snapshot, programs, closures, helper):
     """Add to each LUSL program's closure the package LUSL files its lowering read.
 
@@ -188,8 +195,7 @@ def add_language_closures(snapshot, programs, closures, helper):
             continue
         if authored not in read:
             files = language._collect(snapshot, helper, build, authored)
-            read[authored] = [relative for relative in files
-                              if relative not in snapshot.external and relative not in snapshot.generated]
+            read[authored] = [relative for relative in files if is_editable_source(snapshot, relative)]
         closures[identity] = sorted({*closures[identity], *read[authored]})
     return closures
 
@@ -211,7 +217,8 @@ def export_target(manifest, output, source, *, helper, compiler, context=None, r
                   'the target code view shows Metal, WGSL and SPIR-V; other targets have no source line map')
     snapshot, value, schemas, programs, _, _, closures, _, _, _, _ = build.prepare_sources(
         manifest, helper, root=root, compiler=compiler, cancel=cancel, allow_resource_upgrades=True)
-    build.require(source in snapshot.files, 'Source', source, 'source is outside the selected build closure')
+    build.require(is_editable_source(snapshot, source), 'Source', source,
+                  'choose an authored package shader source in the build closure')
     profiles = [profile for profile in MAPPED_TARGETS if profile in value['profiles']]
     build.require(target in value['profiles'], 'Source', target,
                   f'the package does not build {target}; choose {" or ".join(profiles) or "a target it builds"}, '
@@ -219,6 +226,7 @@ def export_target(manifest, output, source, *, helper, compiler, context=None, r
     closures = add_language_closures(snapshot, programs, dict(closures), Path(helper).resolve())
     candidates, selected = select_program_context(value, programs, closures, source, context)
     program = programs[selected]
+    is_lusl = 'language_source' in program
     build.require(not (program.get('native_ray_pipeline') or program.get('native_ray_queries') or
                        program.get('software_ray_queries')), 'Source', selected,
                   'ray program target code is translated or legalized after compilation and has no source map')
@@ -240,7 +248,7 @@ def export_target(manifest, output, source, *, helper, compiler, context=None, r
                                                  Path(helper).resolve(), tools, target, cancel,
                                                  line_map=target in LINE_SOURCES)
         editable = {relative: len(snapshot.files[relative].decode('utf-8', errors='replace').splitlines())
-                    for relative in closures[selected] if relative in snapshot.files}
+                    for relative in closures[selected] if is_editable_source(snapshot, relative)}
 
         def read_text(name):
             data = (artifact / name).read_bytes()
@@ -258,11 +266,14 @@ def export_target(manifest, output, source, *, helper, compiler, context=None, r
             lines = align_visible_lines(text, visible, mapped_lines)
         else:
             text = read_text(result['artifact'])
-            files, lines = map_line_directives(text, work / 'source', editable)
+            files, lines = map_line_directives(text, work / 'source', editable, skip_blank_lines=is_lusl)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     snapshot.verify()
-    return {'version': 1, 'contexts': candidates, 'context': selected, 'stage': program['stage'],
-            'target': target, 'profiles': profiles, 'entry': result.get('entry', ''),
-            'manifest': Path(manifest).resolve().relative_to(snapshot.root).as_posix(),
-            'text': text, 'files': files, 'lines': lines}
+    payload = {'version': 1, 'contexts': candidates, 'context': selected, 'stage': program['stage'],
+               'target': target, 'profiles': profiles, 'entry': result.get('entry', ''),
+               'manifest': Path(manifest).resolve().relative_to(snapshot.root).as_posix(),
+               'text': text, 'files': files, 'lines': lines}
+    if target == 'metal' and is_lusl and not program.get('shader_debug'):
+        payload['line_mapping_note'] = LUSL_METAL_MAPPING_NOTE
+    return payload

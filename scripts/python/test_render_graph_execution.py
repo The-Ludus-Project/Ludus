@@ -215,7 +215,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(2, len(colors))
         self.assertNotEqual(colors[0], colors[1])
         runtime = execution.encode_runtime_package(contents)
-        self.assertEqual(execution.PACKAGE_VERSION, struct.unpack_from('<I', runtime, 4)[0])
+        self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, struct.unpack_from('<I', runtime, 4)[0])
         header = self.root / 'independent.h'
         execution.emit_runtime(self.output, header, name='IndependentGraph')
         text = header.read_text()
@@ -304,7 +304,7 @@ class ExecutionTests(unittest.TestCase):
         data = execution.encode_runtime_package(contents)
         for index, resource in enumerate(contents['resources']):
             self.assertEqual((resource['ViewNumerator'], resource['ViewDenominator']), (2, 3))
-            self.assertEqual(struct.unpack_from('<9I', data, 104 + index * execution.RESOURCE_RECORD_BYTES)[6:8], (2, 3))
+            self.assertEqual(struct.unpack_from('<9I', data, 104 + execution.IDENTITY_BYTES + index * execution.RESOURCE_RECORD_BYTES)[6:8], (2, 3))
         configuration['nodes'][-2]['extent'] = [1921, 1081]
         self.graph.write_bytes(graph.canonical_asset(value))
         self.run_build()
@@ -329,7 +329,7 @@ class ExecutionTests(unittest.TestCase):
         data = execution.encode_runtime_package(contents)
         for index, resource in enumerate(contents['resources']):
             self.assertEqual((resource['ViewNumerator'], resource['ViewDenominator']), (1, 2))
-            self.assertEqual(struct.unpack_from('<9I', data, 104 + index * execution.RESOURCE_RECORD_BYTES)[6:8], (1, 2))
+            self.assertEqual(struct.unpack_from('<9I', data, 104 + execution.IDENTITY_BYTES + index * execution.RESOURCE_RECORD_BYTES)[6:8], (1, 2))
         destination = self.root / 'relative.h'
         execution.emit_runtime(self.output, destination, name='RelativeGraph')
         self.assertIn('1, 2, 0}', destination.read_text())
@@ -471,8 +471,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(runtime['interface_identity'], result['interface_identity'])
         data = (self.root / 'bound.lurgrt').read_bytes()
         header = struct.unpack('<10I', data[:40])
-        # Uniform values select the version that also carries the vertex interface identity.
-        self.assertEqual(header[:2], (execution.PACKAGE_MAGIC, execution.NAMED_UNIFORM_PACKAGE_VERSION))
+        self.assertEqual(header[:2], (execution.PACKAGE_MAGIC, execution.PROGRAM_NAME_PACKAGE_VERSION))
         self.assertEqual(header[5:9], (4, 1, 2, 4))
         identities = 3 * 32
         records = 40 + identities + execution.RESOURCE_RECORD_BYTES * 2 + 4 + execution.PASS_RECORD_BYTES
@@ -492,9 +491,9 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(names['runtime_sha256'], runtime['sha256'])
         contents = execution._runtime_contents(self.output, 'Default')
         pass_names = [p['id'] for p in contents['plan']['passes'] if p['kind'] in ('Raster', 'RayTracing')]
-        suffix = b''.join(struct.pack('<I', len(name.encode())) + name.encode() + bytes(-len(name.encode()) % 4)
-                          for name in pass_names)
-        self.assertTrue(destination.read_bytes().endswith(suffix))
+        from test_render_graph_authoring import parse_runtime
+        parsed = parse_runtime(destination.read_bytes())
+        self.assertEqual(pass_names, parsed['pass_names'])
         self.assertEqual(names['gpu_scopes'], [
             {'scope_identity': index, 'operations': [name]}
             for index, name in enumerate(pass_names, start=1)

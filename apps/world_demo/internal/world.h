@@ -600,8 +600,7 @@ private:
     usize mCommandOutcomeCount = 0;
 };
 /// Rate the sample's game rules are authored for. The sample uses the driver's default cadence.
-inline constexpr uint64 TICKS_PER_SECOND = 60;
-static_assert(TICKS_PER_SECOND == gameplay::world::TickPolicy{}.TicksPerSecond);
+inline constexpr uint64 TICKS_PER_SECOND = gameplay::world::DEFAULT_TICKS_PER_SECOND;
 
 /// Adapt a borrowed World to the driver for the duration of Advance or Step.
 [[nodiscard]] TickCallback MakeWorldTickCallback(GameWorld& inoutWorld) noexcept;

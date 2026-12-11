@@ -1775,9 +1775,10 @@ work unchanged once the LUSL files count as the program's sources.
 - **Contexts list programs by their authored source.** `select_program_context`
   compares `language_source` before `source`, so a LUSL context lists the
   programs written in that file rather than none.
-- **The generated module is not a source.** Its path is one of the snapshot's
-  generated files, which are never editable, and the tests check that it never
-  appears among the window's sources.
+- **Navigation uses authored files.** The selected program's closure includes
+  its lowered module and SDK dependencies for compilation. The line map offers
+  navigation only to authored package files. When a compiler line directive
+  names generated code or an SDK dependency, the window shows its origin.
 - **The editor follows the shader-source rule.** The Target Code button,
   command and request accept every render-graph shader source
   (`IsRenderGraphShaderSource`: `.slang`, `.lusl` and `.luslh`), instead of
@@ -1787,6 +1788,19 @@ work unchanged once the LUSL files count as the program's sources.
   and SPIR-V and check that PSMain's body maps to the `.lusl` lines. The
   header selects the including program's context, and its function body maps
   to the `.luslh` line in Metal.
+
+**Metal mapping qualification (#3015).** A shared `.luslh` helper is used
+by two LUSL programs. The Color and Depth contexts generate different Metal,
+and both map the helper's return to its authored line. The pinned Slang
+2026.1.2 stage compiler at `-O1 -g0` combines the Color program's local
+assignment and return into one generated return. At `-O1 -g2` it emits and
+maps both statements, and the artifact bytes differ. Target Code shows the
+normal `-g0` artifact and identifies its mapping limits in the summary.
+Only generated lines with text take part in LUSL Metal navigation. Blank
+lines still advance the compiler's line counter. For a shared header, the
+accepted Target Code result supplies the context picker. Selecting a different
+program makes the displayed map stale until Refresh. WGSL and SPIR-V use the
+checked line information from batch 11.
 
 Not in this batch: DXIL and GLSL, as in batch 11.
 

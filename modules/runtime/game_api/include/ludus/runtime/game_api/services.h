@@ -41,14 +41,15 @@ enum class LogSeverity : uint32
 /// @brief Per-frame data handed to Update.
 ///
 /// Fixed-width, POD. Input is the current held state, normalized by the host from Platform input.
-/// Native hosted Play at ordinary speed advances one fixed tick per running loop iteration, including the
-/// 10 Hz pacing target while minimized or occluded. A delayed iteration or window restore adds no catch-up.
+/// At ordinary speed, the players advance one fixed tick per running callback. Native players continue at
+/// the 10 Hz pacing target while minimized or occluded. Browser sample players suspend updates while the page
+/// is hidden. A delayed iteration or visibility restore adds no catch-up.
 /// @see GameApiTable::Update
 struct FrameInput final
 {
-    /// Zero-based ordinal of completed Update callbacks in native hosted Play, including paused renders.
+    /// Zero-based ordinal of completed Update callbacks, including any paused renders.
     uint64 FrameIndex = 0;
-    /// Simulation timestep in seconds. Native hosted Play passes 1/60 even on paused render callbacks.
+    /// Simulation timestep in seconds. Native and browser sample players pass 1/60 even on paused render callbacks.
     float64 DeltaSeconds = 0;
     /// Host-owned simulation seconds at the start of the update, excluding paused time.
     float64 ElapsedSeconds = 0;

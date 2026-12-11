@@ -985,7 +985,7 @@ def build_parser() -> argparse.ArgumentParser:
                                help="compile one shader program context to target text with its source line map")
     target.add_argument("manifest")
     target.add_argument("output", help="separate owned temporary directory")
-    target.add_argument("--source", required=True, help="package-relative Slang source")
+    target.add_argument("--source", required=True, help="package-relative Slang or LUSL source or header")
     target.add_argument("--draft-stdin", action="store_true", help="read an immutable captured package from stdin into a new temporary --root")
     target.add_argument("--context", help="explicit linked program identity")
     target.add_argument("--target", default="metal", choices=("metal", "wgsl", "spirv"),

@@ -1,6 +1,5 @@
 #pragma once
-#include "scene_shader.luslh"
-#include "graph_settings.luslh"
+#include "math.luslh"
 #include "luminaire.luslh"
 // Direct-light proposals for the luminaire of luminaire.slang. Thanks to Shlomi Steinberg, "Slice Sampling: Importance
 // sampling with an auxiliary map" (draft, University of Waterloo); section and equation numbers below are the draft's.

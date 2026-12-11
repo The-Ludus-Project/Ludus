@@ -1,0 +1,105 @@
+{
+  "width": 96,
+  "height": 96,
+  "samplesPerPixel": 1024,
+  "maxDepth": 3,
+  "seed": 1373,
+  "earRegion": {
+    "xBegin": 38,
+    "yBegin": 34,
+    "xEndExclusive": 46,
+    "yEndExclusive": 45
+  },
+  "linearMeasurements": {
+    "front-skin-cpu": {
+      "fullImage": {
+        "rgbSum": [
+          950.4935343185716,
+          540.9690376282706,
+          418.5038145982362
+        ],
+        "luminanceSum": 619.1919565218601
+      },
+      "rawCaptureSha256": "f79fbcd378810cf6daf63009bff5d4d178fc873e12e3c035242fda141bb5bf38"
+    },
+    "front-skin-gpu": {
+      "fullImage": {
+        "rgbSum": [
+          950.4850093063196,
+          540.9649890902529,
+          418.49966022652006
+        ],
+        "luminanceSum": 619.1869486442272
+      },
+      "rawCaptureSha256": "c26d17704bd4e4403d31147c077b78fa77b82bd6e75fd61011503b564ba61e81"
+    },
+    "front-control-gpu": {
+      "fullImage": {
+        "rgbSum": [
+          977.7347523227509,
+          553.4961946268741,
+          427.2158224080631
+        ],
+        "luminanceSum": 634.5718691188193
+      },
+      "rawCaptureSha256": "408f478567b1a1b641f49fa431ed033e2e23de81ec771d2cb035b2bb5d65f799"
+    },
+    "back-skin-cpu": {
+      "fullImage": {
+        "rgbSum": [
+          46.86484425909293,
+          29.99486154417469,
+          27.793971363675226
+        ],
+        "luminanceSum": 33.42251559833424
+      },
+      "rawCaptureSha256": "1d0af0508245988abf3e8104019b3e8a95dc5d05a10310e221dcd31a3a4e2080",
+      "earRegion": {
+        "rgbSum": [
+          11.898690547794104,
+          7.694435105659068,
+          7.277951649855822
+        ],
+        "luminanceSum": 8.558189707147982
+      }
+    },
+    "back-skin-gpu": {
+      "fullImage": {
+        "rgbSum": [
+          46.864897235188,
+          29.994876084681067,
+          27.793975160607516
+        ],
+        "luminanceSum": 33.42253753456073
+      },
+      "rawCaptureSha256": "c7431f41de124e0b550f11dc45125a7f803fbf91fc9be9fb43783c6ebd423df5",
+      "earRegion": {
+        "rgbSum": [
+          11.8987504132092,
+          7.694443681277335,
+          7.2779533988796175
+        ],
+        "luminanceSum": 8.558208694096933
+      }
+    },
+    "back-control-gpu": {
+      "fullImage": {
+        "rgbSum": [
+          45.330944205581545,
+          29.747971756998595,
+          27.790780161120665
+        ],
+        "luminanceSum": 32.91960246634495
+      },
+      "rawCaptureSha256": "e5485b5a9acae08894393c1eacdaa89ad99034463e10221126360b0b470e3743",
+      "earRegion": {
+        "rgbSum": [
+          11.21615708898753,
+          7.552463726140559,
+          7.244681263808161
+        ],
+        "luminanceSum": 8.309143041301425
+      }
+    }
+  }
+}

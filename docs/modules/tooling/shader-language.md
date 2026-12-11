@@ -1142,10 +1142,13 @@ test "LUSL debug views name LUSL files and lines on each target":
 | DXIL | Not yet qualified | Needs Windows evidence of the DXC debug parts; the option is passed through unchanged |
 
 Qualification checks the artifacts; no interactive frame-debugger session is
-part of it. Without the option, SPIR-V carries no debug records, and Metal
-keeps only function-level `#line` directives. The option changes artifact bytes, so a
-caller that sets it must include it in its build identity. Render-graph
-builds do not set it yet.
+part of it. Without the option, SPIR-V carries no debug records. Metal retains
+line directives, and optimization can combine or remove statements and their
+source locations. The option changes artifact bytes, so callers include it
+in the build identity. Render-graph builds default to shader debug off. To
+produce a debug artifact, pass the build command's `--shader-debug` option. The
+Editor's [Target Code](../../development/code-editor.md#target-code) view shows
+normal build Metal with shader debug off.
 
 ### Current limits
 

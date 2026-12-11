@@ -37,6 +37,7 @@ TILE_WIDTH = 2 / 3
 RECORD = np.dtype([('index', '<u4'), ('rgb', '<f4', (CHANNELS,))])
 RECORD_BYTES = RECORD.itemsize
 DEFENSIVE_FRACTION = .1
+HELD_OUT_LIMITS = dict(joint_nrmse=.25, relative_flux_l2_error=.1)
 WAVELET_SLOPE_SPAN = .2
 WAVELET_WARP = np.dtype([('affine', '<f4', (2, 2)), ('offset', '<f4', (9, 2)),
                          ('span', '<f4'), ('cutoff', '<f4'), ('padding', 'V16')])
@@ -252,6 +253,15 @@ def measure_emission(emission, evaluators, seed):
                 held_out_seed=seed, samples=count, comparisons=records)
 
 
+def record_held_out_budget(report):
+    reference_flux = np.linalg.norm(report['reference_flux_rgb'])
+    for trial in report['comparisons'].values():
+        flux_error = np.linalg.norm(trial['signed_flux_error_rgb'])
+        trial['held_out_budget_passed'] = bool(
+            trial['held_out_joint_nrmse'] <= HELD_OUT_LIMITS['joint_nrmse'] and
+            flux_error <= HELD_OUT_LIMITS['relative_flux_l2_error'] * reference_flux)
+
+
 def integrate_receiver(panel, emission, point, lower, upper, order):
     """Product rule split at the geometry edge and the structured emission cutoff."""
     nodes, weights = np.polynomial.legendre.leggauss(order)
@@ -449,12 +459,8 @@ def run(room, output, count, seed):
             report['strata'][method] = dict(with_blocker=with_blocker, without_blocker=without_blocker,
                                             profiles=profiles)
     report['fixed_proposal'] = 'Same tensor-product area quadrature for every reconstruction'
-    structured_trials = report['structured']['comparisons']
-    for name, trial in structured_trials.items():
-        trial['held_out_budget_passed'] = (
-            trial['held_out_joint_nrmse'] <= .25
-            and np.linalg.norm(trial['signed_flux_error_rgb']) <= .1 * np.linalg.norm(report['structured']['reference_flux_rgb']))
-    report['held_out_limits'] = dict(joint_nrmse=.25, relative_flux_l2_error=.1)
+    record_held_out_budget(report['structured'])
+    report['held_out_limits'] = HELD_OUT_LIMITS
     selected = [next(p for p in probes if p['distance'] == distance and p['stratum'] == stratum)
                 for distance in DISTANCES for stratum in STRATA]
     report['joint_emission_proposal'] = verify_joint_proposal(evaluators['wavelet'], seed)

@@ -157,7 +157,7 @@ def compare(room, wavelet, package, editor, sdk, output, samples):
                              native={host: {name: image[y, x].tolist() for name, (image, _) in entries.items()}
                                      for host, entries in inputs.items()}))
     peak = max(np.linalg.norm(row['cpu']['reference']['open_rgb']) for row in rows)
-    failures, profiles = [], {}
+    failures, profiles, native_profiles = [], {}, {}
     strata = summarize_reconstruction(rows, peak * .001)
     for row in rows:
         for host, entries in row['native'].items():
@@ -171,15 +171,20 @@ def compare(room, wavelet, package, editor, sdk, output, samples):
                                          allowance=float(allowance)))
     for distance in DISTANCES:
         selected = [row for row in rows if row['distance'] == distance]
-        profiles[distance] = {
-            name: penumbra(selected, np.array([row['cpu'][name]['shadowed_rgb'] for row in selected]),
-                           np.array([row['cpu'][name]['open_rgb'] for row in selected]), peak * .001)
-            for name in CAPTURE_NAMES
-        }
+        open_profiles = {name: np.array([row['cpu'][name]['open_rgb'] for row in selected])
+                         for name in CAPTURE_NAMES}
+        profiles[distance] = {name: penumbra(selected, np.array([row['cpu'][name]['shadowed_rgb']
+                                                               for row in selected]), open_rgb, peak * .001)
+                              for name, open_rgb in open_profiles.items()}
+        native_profiles[distance] = {
+            host: {name: penumbra(selected, np.array([row['native'][host][name] for row in selected]),
+                                  open_rgb, peak * .001) for name, open_rgb in open_profiles.items()}
+            for host in ('editor', 'sdk')}
     passed = not failures and all(check['normalized_rgb_rmse'] <= IMAGE_PARITY_LIMIT for check in host_checks)
     output.mkdir(parents=True, exist_ok=False)
     report = dict(passed=passed, fixture_sha256=panel.identity(), wavelet_sha256=fingerprint(wavelet),
                   samples=samples, captures=captures, probes=rows, strata=strata, profiles=profiles,
+                  native_profiles=native_profiles,
                   host_checks=host_checks,
                   image_parity_limit=IMAGE_PARITY_LIMIT, pixel_parity_failures=failures,
                   uncertainty=dict(draws=ORACLE_DRAWS, seed=ORACLE_SEED, standard_errors=PIXEL_STANDARD_ERRORS,

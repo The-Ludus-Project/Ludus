@@ -6078,7 +6078,16 @@ cosine-azimuth midpoint grid, with a total-mass tolerance of 0.002. It compares
 the upper-hemisphere mass with accepted proposals from the CPU sampler and
 from paired RT1 captures. The paired environment captures use 16 × 16 pixels,
 64 samples per pixel, two seeds, and a tolerance of 0.018 for acceptance rate
-and 0.001 for raw pixel radiance.
+and 0.001 for raw pixel radiance. The uniform and equirectangular environment
+samplers normalize the azimuth pair before scaling it by the latitude radius.
+This preserves the sampled latitude and solid-angle density while keeping the
+incident direction within the transport unit-length tolerance. On Intel UHD
+Graphics 620 with Mesa 26.2.4, a 1,024-direction shader probe measured a maximum
+squared-length error of `1.08e-4` before normalization. The shader evaluates
+sine and cosine in the nearest quadrant and normalizes the resulting pair.
+The probe measured a maximum squared-length error of `2.38e-7` and a
+maximum azimuth-vector error of `1.83e-7` against CPU sine and cosine. The
+visible-normal disk sampler uses the same shader azimuth function.
 
 Thanks to Eric Heitz, [*Understanding the Masking-Shadowing Function in
 Microfacet-Based BRDFs*, §§3.4 and 5.4](https://jcgt.org/published/0003/02/03/paper.pdf),
@@ -6855,7 +6864,7 @@ accumulation stay on the device.
 surface lobes plus
 
 ```text
-L_d(x_o, w_o) = ∫_A Σ_c A_c R_c(|x_i - x_o|) ∫ (1 - F(w_o', w_i)) / π L_i(x_i, w_i) cos θ_i dw_i dA(x_i)
+L_d(x_o, w_o) = ∫_A Σ_c A_c S_c(x_o, x_i) R_c(|x_i - x_o|) ∫ (1 - F(w_o', w_i)) / π L_i(x_i, w_i) cos θ_i dw_i dA(x_i)
 ```
 
 over the connected skin region `A` of `x_o`, per RGB channel `c`:
@@ -6867,6 +6876,8 @@ over the connected skin region `A` of `x_o`, per RGB channel `c`:
   truncated at `20d` and renormalized by the energy it keeps there, 0.99905.
   `r` is the world-space distance between the points.
 - `A_c` is the base colour at `x_o`, texture and vertex colour included.
+- `S_c` allocates the diffuse budget between the two sides of a locally planar
+  thin feature. See [Finite-slab correction](#finite-slab-correction).
 - The surface lobes at `x_o` are the metallic/roughness dielectric's specular
   lobe (and, with `MultipleScatteringGgx`, its compensation), plus the diffuse
   lobe of every channel whose distance is zero.
@@ -6909,7 +6920,7 @@ Christopher Kulla, Alejandro Conty and Marcos Fajardo,
    on that axis's own chord through the exit. Ludus counts each axis's chord;
    pbrt-v3 reuses the sampled axis's count. The result is the exact one-sample
    balance heuristic.
-4. The continuation weight is `A_c R_c(r) / p_A(x_i)` per channel. The exit
+4. The continuation weight is `A_c S_c(x_o, x_i) R_c(r) / p_A(x_i)` per channel. The exit
    then lights the path with next-event estimation and continues with cosine
    sampling, at the same depth: the entry-to-exit transport is part of one
    scattering event.
@@ -6923,7 +6934,7 @@ dimensions. A probe stack overflow fails the path with
 `InvalidBsdfSample` or `InvalidThroughput`. Probe traversals are not counted in
 `ClosestQueries`.
 
-**GPU layout.** Reference kernel version 16 reads a subsurface block after the
+**GPU layout.** Reference kernel version 20 reads the subsurface block after the
 packed scene words, at the one-based word offset in `BoundsMinimumWorld.w`: one
 word per instance with its distance, then four region identities per word. The
 kernels call the same probe walk as `ray_bvh_traversal.slang`'s, without
@@ -6936,12 +6947,57 @@ wavelength. `NativeQueries`, the resampled estimators, a medium and a positive
 and render-graph ray scenes shade skin as its surface lobes, like the forward
 raster profiles. A back-facing skin hit scatters by its surface lobes.
 
-**Limits.** The profile assumes a flat half-space under the entry point. It
-does not conserve energy on thin features: a slab lit from behind transmits
-`1 − CDF(t)/CDF(20d)` of the flat-surface diffuse through thickness `t`, in
-addition to its full front reflection. There is no directional single
-scattering, no refraction of the incident direction and no medium between the
-points. Curved regions take the profile's distance through the interior.
+**Limits.** The finite-slab correction assumes the neighbourhood is locally flat.
+Curvature, grazing rays, folds, open seams and varying thickness can depart
+from that slab integral. A region still uses the original Euclidean profile
+for lateral spread. The model omits a ballistic lobe, angle-dependent medium
+scattering and refraction, and material parameters for separate volume
+absorption and scattering.
+
+#### Finite-slab correction
+
+At each sampled skin entry, an inward geometric-normal segment queries the
+nearest triangle of the same subsurface region. It ignores distances below
+`0.0001d_max`. A boundary with an outward normal within 60° of the segment
+direction supplies thickness `t`. An exit behind the entry plane whose normal
+opposes the entry normal is a transmitted exit. Without a qualifying boundary,
+the reflecting side keeps the half-space profile and the transmitted weight
+is zero. The measurement consumes no random dimensions and the original probe
+density stays in the denominator.
+
+The fit uses effective optical depth `τ = 8t/d_max`, where `d_max` is the
+largest authored channel distance. For the slab fixture this yields the
+comparator's 200 m⁻¹ extinction. Let `a` be the channel's clamped base colour.
+In units of that channel's diffuse albedo, the two fitted fractions are
+
+```text
+R = (0.42 + 0.35a) (1 − exp(−(2.3 − 1.57a)τ)) / (1 + sqrt(1 − a))²
+T = (0.24 + 0.15a) (1 − exp(−τ)) exp(−(0.64 − 0.60a)τ^(0.99 + 0.64a))
+```
+
+The 5 mm and 50 mm controls determine the approximate amplitudes and rates.
+The 15 mm control determines the curvature of the transmission falloff. These are empirical fits to the comparator's
+all-order axial diffuse radiance for the synthetic albedos and index-matched
+boundaries below. The fit includes the conversion to Ludus's Lambertian exit
+with its existing Schlick factor. Characterizing human skin with measured optical
+coefficients would need additional material data.
+
+For a slab, the original profile integrates to one on the near face and to
+`Q = 1 − CDF(t)/CDF(20d_c)` on the far face of each channel. The near-face scale
+is `1 − w(1 − R)`. The far-face scale is `w min(Q, T, 1 − R) / Q`, or zero
+when the channel's tail vanishes. Thus the two planar integrals sum to at most
+one before the diffuse Fresnel factor. The smooth weight `w` falls from one
+at `t/d_max = 1.25` to zero at `4`, recovering the original reflection profile
+on the thick control. The cap at `Q` avoids amplifying a nearly vanished
+channel profile.
+
+Thanks to Craig Donner and Henrik Wann Jensen for treating reflection and
+transmission jointly at finite-slab boundaries. Their multipole model also
+changes the lateral profile. Ludus uses the measured slab fractions with its
+existing lateral kernel. [*Light Diffusion in Multi-Layered Translucent
+Materials*, SIGGRAPH 2005, §3](https://cseweb.ucsd.edu/~henrik/papers/layered/).
+
+#### Baseline diffusion and parity evidence
 
 **Evidence.** On Apple M5 Metal (macOS 26.6, `macos-clang-profile`), the
 `[skin][reference-compute]` cases of the
@@ -6982,7 +7038,7 @@ per pixel and six seeds, on both implementations:
   `CapacityExceeded`) keeps the completed capture's revision and pixels. Native
   queries were unavailable on the test device, so their rejection is unchecked.
 
-**Character bust.** The editor's `[reference-compute][skin-bust]` case imports
+**Baseline character bust.** The editor's `[reference-compute][skin-bust]` case imports
 the [engine's bust](scene-source-format.md#character-bust) with its key and fill
 lights into a World, applies **Make Skin** (human skin's (1.50, 0.94, 0.57) mm),
 and captures the World's presented scene through `ViewportReferenceCapture`
@@ -7005,7 +7061,7 @@ tangent probes of a nearly flat neighbourhood rarely hit it.
 
 #### Plane-parallel slab comparison
 
-A controlled slab test isolates the thickness effect seen in the backlit ear.
+The baseline slab study isolates the thickness effect seen in the backlit ear.
 Both slabs use base colour (0.8, 0.6, 0.4), roughness 0.5 and scattering
 distances (40, 20, 10) mm. The 5 mm and 50 mm boxes differ only in thickness.
 The camera views the central face at normal incidence. Each capture uses one
@@ -7079,14 +7135,119 @@ model differences.
 
 **Backlit-ear decision.** For the selected slab material, a thin-feature model
 must reduce far-side diffuse transmission as optical thickness grows and
-share its energy budget with front reflection. The current profile keeps the
+share its energy budget with front reflection. The baseline profile keeps the
 full half-space reflection even when it sends substantial diffuse light to
 the opposite face. The 4% backlit bust brightening therefore leaves the ear's
 true transmitted amount unresolved. Use the slab comparison for the controlled
 thickness trend and calibrate the optical coefficients and interfaces before
 using absolute values as skin targets. Validate the hemispherical energy budget
-and recapture the authored ear for the visual decision. That work is tracked in
-[#2552](https://github.com/The-Ludus-Project/Ludus/issues/2552).
+and recapture the authored ear for the visual decision.
+
+#### Scattering-order diagnostic
+
+The offline comparator additionally tallies hemispherical escape power by
+zero, one, exactly two, and at least three medium collisions. Zero-event
+transmission is ballistic. The analog walks assign the incident power to one
+exit or to absorption, and the check sums both exits and absorption to the
+incident 3 W/m². The [raw order measurements](../assets/renderer/reference-skin-slab-orders.json)
+include the standard error of each bucket. All orders use the
+same index-matched boundary and optical coefficients. The axial detector scores
+scattered radiance separately from hemispherical escape power.
+
+For each RGB channel, the diagnostic fits a multiplier of the exactly-two-event
+escape power to the three-or-more bucket at normal incidence and 5 mm.
+Reflection and transmission are fitted separately, and the combined prediction
+is capped by the power left after ballistic escape and the first two orders.
+The 50 mm and 1 m thicknesses and a 60° incident beam at 5 mm check how the fit
+transfers. Errors are in W/m² for 3 W/m² of incident power and have the sign
+estimate minus all-order comparator.
+
+| Control | Reflected error (R, G, B) | Transmitted error (R, G, B) |
+| --- | --- | --- |
+| 50 mm, normal | `(-0.12689, -0.02477, -0.00402)` | `(-0.00299, -0.00023, -0.00003)` |
+| 1 m, normal | `(-0.12685, -0.02474, -0.00403)` | `(+0.00000, +0.00000, +0.00000)` |
+| 5 mm, 60° | `(+0.01102, +0.00422, +0.00153)` | `(-0.00742, -0.00375, -0.00083)` |
+
+The red channel underestimates reflected power by about 4.2% of incident
+power on both thick controls. That exceeds the diagnostic tolerance of 1.5%.
+The production fit therefore uses the converged all-order axial comparator.
+The two-event study follows [Nicolas Holzschuch and Jean-Dominique Gascuel,
+*Double- and Multiple-Scattering Effects in Translucent Materials*, IEEE CG&A
+33(3)](https://doi.org/10.1109/MCG.2013.19).
+
+Run `ludus_renderer_render_tests "Plane-parallel skin comparator resolves escape and absorption by scattering order"`
+for the complete order breakdown. The paired slab cases check 5, 15, 25 and 50 mm against axial radiance and
+1 m against the original half-space profile. Each thickness has its own
+CTest case and the renderer's existing reference-case deadline. The 25 mm control is held out of calibration. Thin control
+radiance is compared within 0.006 scene-linear radiance units plus six combined
+standard errors. The fixture also bounds the combined diffuse face power by
+the authored RGB albedo and checks raw CPU/GPU AOV parity across six matched
+seeds. The lit-room fixture checks depths 1 and 4. Set
+`LUDUS_SKIN_BUST_CAPTURES` to an existing directory when running the
+`[skin-bust]` editor test to write the front-lit and backlit views as PNG and raw
+LUHDR01 at 1,024 samples per pixel.
+
+#### Metal finite-slab validation
+
+On Apple M5 Metal (macOS 26.6, 25G72), the CPU oracle and GPU-compute renderer
+passed the slab sweep and the original 1 m half-space and shadow-edge controls.
+The focused build rebuilt both tracing paths at commit `8a2a819aa` and linked
+against the existing macOS Development runtime. It measured 64×2 pixels at 256
+samples per pixel over six matched seeds.
+
+| Thickness | Red reflected, comparator | CPU | Metal | Red transmitted, comparator | CPU | Metal |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 mm | 0.157392 | 0.160215 | 0.160212 | 0.141431 | 0.143006 | 0.143006 |
+| 15 mm | 0.236395 | 0.236733 | 0.236729 | 0.110609 | 0.109425 | 0.109425 |
+| 25 mm | 0.243237 | 0.246216 | 0.246212 | 0.041124 | 0.043679 | 0.043679 |
+| 50 mm | 0.243619 | 0.247551 | 0.247547 | 0.001755 | 0.001639 | 0.001639 |
+
+The [full RGB measurements](../assets/renderer/reference-skin-slab-metal.json)
+include the signed errors and standard errors for both tracers. Across the four
+thin controls, the largest CPU/Metal mean difference was 0.000005. The largest
+absolute difference from the comparator was 0.00394 scene-linear radiance units.
+The highest upper bound on combined reflected and transmitted diffuse power
+was 49.4% of one channel's authored albedo, including six standard errors and
+removing the normal-incidence Fresnel scale.
+
+The lit-room fixture passed its raw emission, direct, indirect and total AOV
+checks at depths 1 and 4 with `UniformArea` and `SeparateDirectional`. The
+Slang-original and LUSL kernels committed identical pixels. The admission
+fixture passed its unsupported light estimator, medium and optical wavelength
+checks. Both tracers preserved the active capture after a rejected update.
+The adapter reported inline ray queries unavailable for the native-query
+admission check.
+
+#### Current character bust and ear
+
+The editor's character bust was captured at 96×96 pixels, 1,024 samples per pixel,
+depth 3 and seed 1373 using the same World import, case lighting and camera as
+the baseline. The focused editor fixture linked the existing macOS editor
+support libraries with the rebuilt reference transport and Metal shader.
+The table sums scene-linear Rec. 709 luminance over the whole image.
+
+| View | Skin CPU | Skin Metal | Metallic/roughness Metal | Skin / control | CPU/Metal mean pixel difference, relative to brightest pixel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Front | 619.191957 | 619.186949 | 634.571869 | 0.9758 | 8.16359e-07 |
+| Back | 33.422516 | 33.422538 | 32.919602 | 1.0153 | 8.9674e-08 |
+
+| Backlit view | Skin CPU oracle | Skin Metal | Metallic/roughness Metal |
+| --- | --- | --- | --- |
+| Bust | ![Backlit skin bust on CPU](../assets/renderer/reference-skin-bust/back-skin-cpu.png) | ![Backlit skin bust on Metal](../assets/renderer/reference-skin-bust/back-skin-gpu.png) | ![Backlit control bust on Metal](../assets/renderer/reference-skin-bust/back-control-gpu.png) |
+| Visible ear | ![Backlit skin ear on CPU](../assets/renderer/reference-skin-bust/back-ear-skin-cpu.png) | ![Backlit skin ear on Metal](../assets/renderer/reference-skin-bust/back-ear-skin-gpu.png) | ![Backlit control ear on Metal](../assets/renderer/reference-skin-bust/back-ear-control-gpu.png) |
+
+The visible ear crop covers columns 38–45 and rows 34–44, zero-based from the
+upper left. Its raw luminance totals are 8.558190 on the CPU oracle,
+8.558209 on Metal and 8.309143 for the Metal control.
+The skin crop is 3.00% brighter than the control, with the warm contribution visible
+inside the ear and along its edge. The full backlit image gain fell from about
+4% in the baseline capture to 1.53% with the finite-slab correction.
+
+The [raw RGB totals and capture hashes](../assets/renderer/reference-skin-bust/linear-totals.json)
+include the full images and the ear region. The front-lit captures are available
+for [CPU skin](../assets/renderer/reference-skin-bust/front-skin-cpu.png),
+[Metal skin](../assets/renderer/reference-skin-bust/front-skin-gpu.png), and the
+[Metal control](../assets/renderer/reference-skin-bust/front-control-gpu.png).
 
 #### Narrow-spot reflection study
 
@@ -7210,6 +7371,74 @@ transport script from the repository root.
 ```bash
 ctest --preset macos-clang-profile -R 'Reference skin matches CPU and GPU reflected energy around a narrow light spot' --verbose
 python3 scripts/python/skin_narrow_spot_transport.py
+```
+
+#### Jensen dipole comparison
+
+[#2543](https://github.com/The-Ludus-Project/Ludus/issues/2543) evaluates
+[Jensen, Marschner, Levoy and Hanrahan, *A Practical Model for Subsurface Light
+Transport*, SIGGRAPH 2001, §§2.1–2.4](https://graphics.stanford.edu/papers/bssrdf/)
+on the same normally illuminated 64-sided aperture, RGB bulk coefficients
+and isotropic phase function as the photon walk. Both Jensen terms are
+evaluated for a half-space. The walk uses the finite slab described above
+and records losses to its other faces. The red walk sends 1.54 % of
+photons through those faces, much smaller than the 14.25 percentage
+point difference in red disk energy.
+
+The [offline evaluator](../../scripts/python/skin_narrow_spot_dipole.py)
+uses the fixture's index-matched directions and zero diffuse internal
+reflection, which sets Jensen's boundary parameter to 1. It applies the
+walk's single transmission weight `0.96 × exit_filter(μ)` to both terms.
+Equation 6 integrates the entry and exit attenuation along the refracted
+ray. Here the directions pass straight through the boundary. For exit cosine
+`μ` and depth `z`, the lateral displacement is `z sqrt(1 − μ²) / μ`.
+The hemispherical integral weights the outgoing radiance by `μ`. For the
+multiple-scattering term, take the normal gradient of the dipole fluence
+in §2.1 and integrate the outgoing Lambertian lobe with the same transmission
+weight. The real and virtual source depths are `ℓ` and `7ℓ/3`. The code
+averages both terms over uniform incident power on the polygon and
+subtracts cumulative disk integrals to obtain the annuli. It uses the
+amplitudes implied by the shared coefficients directly.
+
+Each cell gives RGB percentages of incident power. The normalized-diffusion
+columns reuse the paired CPU and Metal capture and the midpoint of the
+deterministic kernel bounds above. The walk column gives the total across
+all scattering orders. Doubling the polygon, azimuth and exit-angle
+quadrature resolutions changed each Jensen term by at most 0.0094 percentage
+points in any annulus.
+
+| Radius (mm) | Jensen single | Jensen dipole | Jensen sum | Walk total | Diffusion capture | Diffusion integral |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0–10 | 5.510 / 7.063 / 7.612 | 1.473 / 3.193 / 4.376 | 6.983 / 10.257 / 11.988 | 7.721 / 10.827 / 11.894 | 7.626 / 10.479 / 11.988 | 7.431 / 10.227 / 11.701 |
+| 10–25 | 5.137 / 5.085 / 4.417 | 6.419 / 11.357 / 12.321 | 11.555 / 16.443 / 16.738 | 11.276 / 14.067 / 12.728 | 12.141 / 14.530 / 13.224 | 11.895 / 14.216 / 12.885 |
+| 25–50 | 2.642 / 1.663 / 0.960 | 13.706 / 16.547 / 11.738 | 16.348 / 18.211 / 12.697 | 12.581 / 12.918 / 8.328 | 13.723 / 12.911 / 8.124 | 13.853 / 13.052 / 8.220 |
+| 50–100 | 1.139 / 0.399 / 0.137 | 20.482 / 15.675 / 6.010 | 21.620 / 16.074 / 6.146 | 15.850 / 11.891 / 4.476 | 19.232 / 13.233 / 5.005 | 17.011 / 11.863 / 4.596 |
+| 100–200 | 0.202 / 0.028 / 0.004 | 19.030 / 7.687 / 1.015 | 19.233 / 7.714 / 1.019 | 15.332 / 6.444 / 0.905 | 17.411 / 7.379 / 1.088 | 15.669 / 6.765 / 1.008 |
+| 200–350 | 0.008 / 0.000 / 0.000 | 9.514 / 1.457 / 0.030 | 9.523 / 1.457 / 0.030 | 8.446 / 1.366 / 0.032 | 11.417 / 1.918 / 0.012 | 7.911 / 1.424 / 0.003 |
+| 350–500 | 0.000 / 0.000 / 0.000 | 3.243 / 0.141 / 0.000 | 3.244 / 0.141 / 0.000 | 3.044 / 0.144 / 0.000 | 0.000 / 0.000 / 0.000 | 2.232 / 0.072 / 0.000 |
+| Near, 0–25 | 10.647 / 12.149 / 12.029 | 7.891 / 14.550 / 16.696 | 18.538 / 26.699 / 28.726 | 18.997 / 24.894 / 24.622 | 19.767 / 25.009 / 25.212 | 19.326 / 24.443 / 24.586 |
+| Far, 25–500 | 3.991 / 2.090 / 1.100 | 65.976 / 41.507 / 18.791 | 69.966 / 43.597 / 19.892 | 55.254 / 32.763 / 13.741 | 61.783 / 35.441 / 14.229 | 56.676 / 33.176 / 13.827 |
+| Disk, 0–500 | 14.638 / 14.239 / 13.130 | 73.867 / 56.057 / 35.488 | 88.505 / 70.296 / 48.617 | 74.250 / 57.657 / 38.363 | 81.550 / 60.449 / 39.442 | 76.003 / 57.619 / 38.413 |
+
+The Jensen single-scattering disk estimate is within 0.042 percentage
+points of the walk's first-order estimate in each channel. In the first red
+annulus, the dipole underestimates higher-order return by 0.71 percentage
+points. Across 25–500 mm, its higher-order estimate exceeds the walk by
+14.72 / 10.84 / 6.15 percentage points (RGB). The combined Jensen
+model overshoots the walk's disk energy by 19.2 / 21.9 / 26.7 %.
+
+At 350–500 mm the dipole accounts for almost the entire Jensen red result.
+Its red sum is 6.6 % above the walk, while normalized diffusion is 26.7 %
+below it. This tail discrepancy concerns higher orders of scattering. Over
+the full disk, normalized diffusion is closer to the independent transport
+estimate in all three channels. Both reference renderers continue to use
+normalized diffusion, including for editor captures and SDK consumers.
+
+Run the evaluator from the repository root. The commands in the preceding
+section reproduce the walk and the paired captures.
+
+```bash
+python3 scripts/python/skin_narrow_spot_dipole.py
 ```
 
 #### Oblique narrow-spot reflection study

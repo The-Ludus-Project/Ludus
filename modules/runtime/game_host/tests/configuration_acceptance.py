@@ -71,12 +71,12 @@ def run_standalone_checks(host, module):
         run(host, module, launch, rejection=b"Cannot read configuration")
 
 
-def prepare_project(project):
-    """A fixture project that launches GameHost with no manual configuration flags."""
+def prepare_project(project, *, with_startup=True):
+    """Create metadata for the real Editor Play supervisor and a prebuilt fixture."""
     preset = "linux-clang-development"
     write(project / "ludus.project.json", dict(
         version=1, name="Configuration fixture", provider="cmake", source_dir=".", preset=preset,
-        target="host", run=dict(cwd=".", args=[])))
+        target="host", run=dict(cwd=".", args=[] if with_startup else ["--headless"])))
     write(project / "ludus.play.json", dict(version=1, host_target="host", module_target="game", watch_roots=["src"]))
     write(project / "CMakePresets.json", dict(
         version=3, cmakeMinimumRequired=dict(major=3, minor=29, patch=0),
@@ -86,6 +86,8 @@ def prepare_project(project):
     (project / "CMakeLists.txt").write_text("# Fixture launches the prebuilt acceptance artifacts.\n", encoding="utf-8")
     (project / "src").mkdir()
     (project / "src/fixture.cpp").write_text("// Native fixture source identity.\n", encoding="utf-8")
+    if not with_startup:
+        return
     (project / "config").mkdir()
     (project / "config/startup.toml").write_text(
         'version = 1\nproject = ["game.toml"]\n[profiles.default]\nfiles = []\n', encoding="utf-8")

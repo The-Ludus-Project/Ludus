@@ -8,6 +8,8 @@
 #include "internal/measurement.h"
 #include "internal/metal_compile_retry.h"
 
+#include <ludus/graphics/rhi/lifetime.h>
+
 #include "internal/native_interop.h"
 #include "internal/native_preparation.h"
 #include "internal/owner.h"

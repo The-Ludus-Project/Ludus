@@ -466,7 +466,8 @@ NAMED_UNIFORM_PACKAGE_VERSION = 49
 # Version 50 appends the per-program compute mask: bit k means Pass::RayProgram k dispatches its own kernel, cooked in
 # role RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + k (scene_interface.kernel_linking "PerProgram").
 PROGRAM_COMPUTE_PACKAGE_VERSION = 50
-COLOR_ENCODING_PACKAGE_VERSION = 51
+PROGRAM_NAME_PACKAGE_VERSION = 51
+COLOR_ENCODING_PACKAGE_VERSION = 52
 # Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
 RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
 RAY_STAGE_PROGRAMS = ('RayTracing', 'NativeRayStages', 'RecordReadCompute', *RAY_PROGRAM_COMPUTES)
@@ -755,7 +756,11 @@ def _runtime_contents(path, configuration):
         names = _block_names(descriptor) if target == 'glsl' else []
         build.require(target != 'glsl' or is_forward or [n[0] for n in names] == sorted(b['slot'] for b in _stage_bindings(program_name, stage, bindings)),
                       'Package', program['id'], 'GLSL ES uniform blocks differ from the stage bindings')
-        artifacts[key] = {'ordinal': ordinal, 'descriptor': descriptor, 'bytes': artifact, 'entry': entry, 'blocks': names, 'textures': descriptor['interface'].get('textures', {}) if target == 'glsl' else {}}
+        program_id = program['id']
+        encoded_id = program_id.encode('utf-8')
+        build.require(0 < len(encoded_id) <= MAX_PASS_NAME_BYTES and b'\0' not in encoded_id,
+                      'Capacity', program_id, 'program debug name exceeds the runtime UTF-8 bound')
+        artifacts[key] = {'ordinal': ordinal, 'program_id': program_id, 'descriptor': descriptor, 'bytes': artifact, 'entry': entry, 'blocks': names, 'textures': descriptor['interface'].get('textures', {}) if target == 'glsl' else {}}
     # CPU-visible interface: normalize only the renderer-supported visibility suffix
     # and repeated input contracts. Uniform schemas/bindings/layouts remain exact.
     reader_masks = {recipe.get('record_reader_mask', 0) for recipe in ray_recipes}
@@ -1084,7 +1089,9 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
         member = f'ProgramComputeArtifacts[{RAY_PROGRAM_COMPUTES.index(program_name)}]'
         field = TARGET_FIELDS[target]
         value = f'{{{label}.GetData(), {label}.GetSize()}};' if target == 'spirv' else label + ';'
+        name = json.dumps(item['program_id'])
         lines += [f'    result.{member}.Stage = rhi::ShaderStage::Compute;',
+                  f'    result.{member}.DebugName = {{{name}, sizeof({name}) - 1}};',
                   f'    result.{member}.{field} = ' + value,
                   f'    result.{member}.{field}Entry = ' + json.dumps(item['entry']) + ';']
     for program_name in (*PROGRAM_CODES, *forward.SUPPORT, *RAY_SUPPORT_PROGRAMS):
@@ -1100,6 +1107,8 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
             if program_name == 'NativeRayStages':
                 lines.append('    result.NativeRayStages.Artifact.HasNativeRayStages = true;')
             lines.append('    result.' + member + '.Artifact.Stage = rhi::ShaderStage::' + stage.title() + ';')
+            name = json.dumps(contents['artifacts'][keys[0]]['program_id'])
+            lines.append(f'    result.{member}.Artifact.DebugName = {{{name}, sizeof({name}) - 1}};')
             if stage == 'vertex':
                 input_values = ray.IMAGE_INPUTS if program_name in RAY_STAGE_PROGRAMS else stage_inputs(contents['artifacts'][keys[0]])
                 constant = declaration.upper() + '_INPUT_COUNT'
@@ -1191,7 +1200,10 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     has_shader_texture_access = has_named_textures or any(p.get('HasStorageTexture') for p in contents['passes'])
     has_additional_sampled = any(p.get('AdditionalSampledTextures') for p in contents['passes'])
     has_shader_texture_clear = any(p.get('ShaderTextureClearMask') for p in contents['passes'])
-    version = (COLOR_ENCODING_PACKAGE_VERSION if any('Encoding' in resource for resource in contents['resources']) else
+    has_color_encodings = any('Encoding' in resource for resource in contents['resources'])
+    has_program_names = any('program_id' in item for _, item in stages)
+    version = (COLOR_ENCODING_PACKAGE_VERSION if has_color_encodings else
+               PROGRAM_NAME_PACKAGE_VERSION if has_program_names else
                PROGRAM_COMPUTE_PACKAGE_VERSION if program_compute_mask else
                NAMED_UNIFORM_PACKAGE_VERSION if contents['uniform_values'] else
                SHADER_TEXTURE_CLEAR_PACKAGE_VERSION if has_shader_texture_clear else
@@ -1236,6 +1248,9 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
                           else role('ForwardSurfaceChart', 'fragment') + 1)
         data += u32(stage_role, TARGET_CODES[target], len(inputs), len(entry), len(item['bytes']),
                     len(item['blocks']))
+        if version >= PROGRAM_NAME_PACKAGE_VERSION:
+            name = item['program_id'].encode('utf-8')
+            data += u32(len(name)) + name + bytes(-len(name) % 4)
         if program_name in RAY_STAGE_PROGRAMS and stage == 'compute':
             workgroup = item['descriptor']['interface']['workgroup']
             build.require(workgroup in ray.SUPPORTED_WORKGROUP_SIZES, 'ShaderInterface', program_name,
