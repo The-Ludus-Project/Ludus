@@ -80,8 +80,11 @@ struct RunSpec final
     Direction TextDirection = Direction::LeftToRight;
     /// Exactly four bytes of ISO 15924 script tag; unused trailing bytes are ' '.
     char Script[4] = {'L', 'a', 't', 'n'};
-    /// Bounded language tag storage; NUL-terminated, truncated past the bound.
+    /// Legacy NUL-terminated language field, used when LanguageTag is empty. Missing termination is rejected.
     char Language[16] = {'u', 'n', 'd', '\0'};
+    /// Counted ASCII language tag, borrowed for the call. Overrides Language when supplied.
+    /// Tags over 128 bytes and malformed subtags return InvalidArgument.
+    std::string_view LanguageTag;
 };
 
 /// @brief One shaped glyph.
@@ -180,7 +183,7 @@ struct FontSystemConfig final
 ///
 /// On failure, including OutOfMemory for that metadata, publishes no owner (outSystem = nullptr).
 [[nodiscard]] Status CreateFontSystem(const FontSystemConfig& config, FontSystem** outSystem) noexcept;
-/// @brief Returns Busy if a renderer still references the system.
+/// @brief Returns Busy if a renderer or paragraph owner still references the system.
 ///
 /// Safe after partial creation and idempotent for a null pointer.
 [[nodiscard]] Status DestroyFontSystem(FontSystem* system) noexcept;
