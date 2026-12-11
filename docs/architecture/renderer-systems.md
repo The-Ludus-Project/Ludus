@@ -4073,8 +4073,11 @@ steel, held-out scene-linear RGB RMS error was 21.87% for single scattering and
 21.90% with compensation. Its sphere-image error increased from 30.57% to
 31.38% under the compact light and decreased from 32.83% to 30.11% under the
 broad light. The smoother aluminum bronze control changed by less than 0.02
-percentage points in either image. Blinded reviewer observations for the
-matched-exposure panels remain pending.
+percentage points in either image. In a blinded review of the matched-exposure
+panels, one reviewer tentatively preferred single scattering under compact
+light and compensation under broad light for steel. For bronze, the reviewer
+preferred compensation under compact light and single scattering under broad
+light. The preferences were mixed across lighting conditions in this review.
 [Measured-material results](https://github.com/The-Ludus-Project/Ludus/issues/1365#issuecomment-7366722699).
 
 #### White furnace sphere scene
