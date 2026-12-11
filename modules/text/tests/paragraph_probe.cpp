@@ -280,6 +280,47 @@ CheckArabic(FontSystem& inoutSystem, const FontStack& fonts, const ParagraphLayo
     return lines.GetSize() > 1 && lines[0].SourceEnd == THAI_BYTE_LIMIT && lines[1].SourceBegin == THAI_BYTE_LIMIT;
 }
 
+[[nodiscard]] bool CheckScaleAndEmojiBoundaries(FontSystem& inoutSystem, const FontStack& fonts)
+{
+    ParagraphSpec spec;
+    spec.FontPolicy.Fonts = {fonts.GetData(), 1};
+    spec.PixelHeight = TEXT_HEIGHT;
+    const Sample& latin = SAMPLES[0];
+    spec.Language = latin.Locale;
+    Paragraph small;
+    Paragraph large;
+    if (Check(ShapeParagraph(inoutSystem, latin.Text, spec, small) == Status::Ok, "initial pixel size") == false)
+    {
+        return false;
+    }
+    const ParagraphLine initial = GetParagraphLines(*small)[0];
+    spec.PixelHeight = TEXT_HEIGHT * 2;
+    if (Check(ShapeParagraph(inoutSystem, latin.Text, spec, large) == Status::Ok &&
+                  GetParagraphLines(*large)[0].AdvanceX > initial.AdvanceX &&
+                  GetParagraphLines(*large)[0].Height > initial.Height &&
+                  GetParagraphLines(*small)[0].AdvanceX == initial.AdvanceX,
+              "scale change keeps the earlier layout intact") == false)
+    {
+        return false;
+    }
+
+    // UAX #29, GB11: do not divide the pictographs linked by a ZWJ at a line break.
+    // The fixture deliberately uses the explicit missing-glyph policy for the outline font.
+    spec.WrapWidth = NARROW_WIDTH;
+    spec.FontPolicy.MissingGlyphs = MissingGlyphPolicy::UseNotdef;
+    const std::string_view emoji = "a \U0001f469\u200d\U0001f52c b";
+    if (Check(ShapeParagraph(inoutSystem, emoji, spec, small) == Status::Ok, "emoji grapheme layout") == false)
+    {
+        return false;
+    }
+    const BorrowedView<const ParagraphLine> lines = GetParagraphLines(*small);
+    constexpr usize EXPECTED_LINES = 3;
+    constexpr usize EMOJI_BEGIN = std::string_view("a ").size();
+    return Check(lines.GetSize() == EXPECTED_LINES && lines[1].SourceBegin == EMOJI_BEGIN &&
+                     lines[1].SourceEnd == emoji.size() - 1 && lines[2].SourceBegin == lines[1].SourceEnd,
+                 "emoji ZWJ sequence stays on one line at a narrow width");
+}
+
 [[nodiscard]] bool CheckLayoutContracts(FontSystem& inoutSystem, const FontStack& fonts, Paragraph& inoutParagraph)
 {
     ParagraphSpec spec;
@@ -395,7 +436,8 @@ CheckArabic(FontSystem& inoutSystem, const FontStack& fonts, const ParagraphLayo
         }
     }
 
-    isPassed = isPassed == true && CheckLayoutContracts(inoutSystem, fonts, paragraph) == true;
+    isPassed = isPassed == true && CheckLayoutContracts(inoutSystem, fonts, paragraph) == true &&
+               CheckScaleAndEmojiBoundaries(inoutSystem, fonts) == true;
     isPassed = Check(unicode::ShutdownUnicodeHost() == unicode::UnicodeStatus::Ok, "Unicode teardown") == true &&
                isPassed == true;
 #ifdef __EMSCRIPTEN__
