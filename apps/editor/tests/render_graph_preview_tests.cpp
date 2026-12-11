@@ -1786,6 +1786,14 @@ TEST_CASE("a graph that omits World features names them, the functions that draw
     CHECK(omittedAurora.contains(QStringLiteral("Force raster")) == true);
     CHECK(omittedAurora.contains(QStringLiteral("turn off Northern lights")) == true);
     CHECK(omittedAurora.contains(QStringLiteral("ray callback")) == false);
+    const renderer::WorldFeatureMask clouds = renderer::GetWorldFeatureBit(renderer::WorldFeature::CloudLayer);
+    const QString omittedClouds = DescribeUnrenderedWorldFeatures(QStringLiteral("Forward"), clouds);
+    CHECK(omittedClouds.contains(QStringLiteral("Cloud layer")) == true);
+    CHECK(omittedClouds.contains(QStringLiteral("The cloud layer and its shadows are absent.")) == true);
+    CHECK(omittedClouds.contains(QStringLiteral("Force raster")) == true);
+    CHECK(omittedClouds.contains(QStringLiteral("ray callback")) == false);
+    CHECK(DescribeUnrenderedWorldFeatures(QStringLiteral("Forward"), aurora | clouds)
+              .contains(QStringLiteral("turn off Northern lights")) == false);
     CHECK(line.contains(QLatin1Char('\n')) == false);
 }
 
@@ -7443,7 +7451,7 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
 {
     // A project graph without a RayTracing pass (an authored raster graph, or one tracing rays in compute
     // pipelines) used to ignore Force raster. A graph without the clustered deferred programs draws a World with an
-    // Atmosphere without its sky; Force raster draws the sky with the engine default graph.
+    // Atmosphere without its cloud layer. Force raster uses the engine default graph to draw clouds.
     DeviceFixture device;
     if (device.IsAvailable == false)
     {
@@ -7454,12 +7462,57 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
         shaders::renderer_composite::Vertex(),
         shaders::renderer_composite::Fragment());
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
-    const auto isSkyOmitted = [&preview]() {
+    const auto isCloudLayerOmitted = [&preview]() {
         return (preview.GetUnrenderedWorldFeatures() &
-                renderer::GetWorldFeatureBit(renderer::WorldFeature::AtmosphereSky)) != 0;
+                renderer::GetWorldFeatureBit(renderer::WorldFeature::CloudLayer)) != 0;
     };
-    RenderGraphExtraction extraction = MakeExtraction({.25F, .5F, .75F, 1}, 1);
-    extraction.View.Atmosphere.IsEnabled = true;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument document;
+    REQUIRE(document.LoadSchema(schema, error) == true);
+    REQUIRE(document.New(error) == true);
+    const identity::EntropySource entropy = ludus::platform::GetSystemEntropySource();
+    QString cubeId;
+    QString sunId;
+    QString atmosphereId;
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Cube"), cubeId, error) == true);
+    constexpr float32 SUN_ILLUMINANCE_LUX = 120000;
+    const WorldSunPlacement placement
+    {
+        .RotationDegrees = ComputeWorldLightRotationDegrees({0, -1, 0}),
+        .IlluminanceLux = SUN_ILLUMINANCE_LUX,
+    };
+    REQUIRE(CreateWorldSun(document, entropy, placement, sunId, error) == true);
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Atmosphere"), atmosphereId, error) == true);
+    const QJsonObject entity = document.Entity(atmosphereId);
+    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    const QString atmosphereComponent = GetWorldAtmosphereComponentId();
+    QJsonObject atmosphere = components.value(atmosphereComponent).toObject();
+    atmosphere.insert(QStringLiteral("sun"), sunId);
+    const auto extractSavedWorld = [&](bool hasClouds, uint64 revision, RenderGraphExtraction& outExtraction) {
+        atmosphere.insert(QStringLiteral("clouds"), hasClouds);
+        components.insert(atmosphereComponent, atmosphere);
+        REQUIRE(document.Edit(atmosphereId, components, entity.value(QStringLiteral("name")).toString(), error) ==
+                true);
+        QFile savedWorld(WriteBytes(directory, QStringLiteral("clouds.world.json"), document.Encode()));
+        REQUIRE(savedWorld.open(QIODevice::ReadOnly) == true);
+        WorldDocument loaded;
+        REQUIRE(loaded.LoadSchema(schema, error) == true);
+        REQUIRE(loaded.Load(savedWorld.readAll(), error) == true);
+        RenderScene scene;
+        REQUIRE(RenderScene::Load(directory.path(), loaded, scene, error) == true);
+        renderer::ViewDescription view;
+        REQUIRE(scene.View({ .Width = WIDTH, .Height = HEIGHT, .ShouldUseConventionalDepth = true }, view, error) ==
+                true);
+        REQUIRE(MakeRenderGraphExtraction(scene, view, revision, outExtraction, error) == true);
+        CHECK(outExtraction.View.Atmosphere.IsEnabled == true);
+        CHECK(outExtraction.View.Atmosphere.Clouds.IsEnabled == hasClouds);
+    };
+    RenderGraphExtraction extraction;
+    extractSavedWorld(true, 1, extraction);
     preview.SetExtraction(extraction);
     const QString forward = QStringLiteral(LUDUS_EDITOR_FORWARD_GRAPH_FIXTURE);
     const QString raster = GetDefaultRenderGraphRuntime();
@@ -7483,7 +7536,7 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     INFO(preview.GetStatus().toStdString());
     REQUIRE(hasForwardFrame == true);
     CHECK(preview.WasExtractionRejected(1) == false);
-    CHECK(isSkyOmitted() == true);
+    CHECK(isCloudLayerOmitted() == true);
     CHECK(preview.GetActivePackagePath() == forward);
     CHECK(preview.CanSwitchToRasterFallback() == true);
 
@@ -7491,21 +7544,23 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     const QImage forwardImage = preview.GetImage();
     const QString forwardWarning = preview.GetWorldFeatureWarning();
     CHECK(forwardWarning.contains(QStringLiteral("Graph configuration “Forward”")) == true);
-    CHECK(forwardWarning.contains(QStringLiteral("Atmosphere sky")) == true);
+    // Thanks to Fan Lei et al., "GeoLinter: A Linting Framework for Choropleth Maps", IEEE TVCG 30(2), 2024,
+    // https://arxiv.org/abs/2310.13707. This fixture checks the warning's diagnosis and applies its suggested repair.
+    CHECK(forwardWarning.contains(QStringLiteral("Cloud layer")) == true);
+    CHECK(forwardWarning.contains(QStringLiteral("Force raster")) == true);
     renderer::WorldFeatureSupport support{};
-    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::CloudLayer, support) == true);
     CHECK(support == renderer::WorldFeatureSupport::NotRendered);
 
-    QTemporaryDir directory;
-    REQUIRE(directory.isValid() == true);
     RenderGraphPreviewSource replacement = source;
     replacement.Configuration = QStringLiteral("Rejected");
     const QString rejected = WriteBytes(directory, QStringLiteral("truncated.lurgrt"), bytes.left(TRUNCATED_BYTES));
     CHECK(preview.Load(rejected, raster, replacement) == RenderGraphPreviewLoad::Malformed);
+    CHECK(preview.GetLoadProblem().contains(QStringLiteral("The runtime generation was rejected")) == true);
     CHECK(preview.GetImage() == forwardImage);
     CHECK(preview.GetPresentedGeneration() == forwardGeneration);
     CHECK(preview.GetWorldFeatureWarning() == forwardWarning);
-    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::CloudLayer, support) == true);
     CHECK(support == renderer::WorldFeatureSupport::NotRendered);
 
     preview.SetForceRaster(true);
@@ -7519,9 +7574,9 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     CHECK(preview.GetActivePackagePath() == raster);
     CHECK(preview.GetRequestedPackagePath() == rejected);
     CHECK(preview.GetReport().ActiveRenderer == renderer::RenderGraphRenderer::Raster);
-    CHECK(isSkyOmitted() == false);
+    CHECK(isCloudLayerOmitted() == false);
     CHECK(preview.GetWorldFeatureWarning().isEmpty() == true);
-    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::CloudLayer, support) == true);
     CHECK(support == renderer::WorldFeatureSupport::Supported);
     CHECK(preview.GetStatus().contains(QStringLiteral("Force raster")) == true);
     CHECK(preview.CanSwitchToRasterFallback() == false);
@@ -7536,8 +7591,15 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     REQUIRE(hasRequestedFrame == true);
     CHECK(preview.GetPresentedRevision() == 1);
     CHECK(preview.GetActivePackagePath() == forward);
-    CHECK(isSkyOmitted() == true);
+    CHECK(isCloudLayerOmitted() == true);
     CHECK(preview.CanSwitchToRasterFallback() == true);
+
+    extractSavedWorld(false, 2, extraction);
+    preview.SetExtraction(extraction);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == extraction.Revision; }) == true);
+    CHECK(isCloudLayerOmitted() == false);
+    CHECK(preview.GetWorldFeatureWarning().contains(QStringLiteral("Cloud layer")) == false);
+    CHECK(preview.GetWorldFeatureWarning().contains(QStringLiteral("Atmosphere sky")) == true);
     preview.Detach();
 }
 TEST_CASE("Raster recovery loads the default package when the project package is missing",

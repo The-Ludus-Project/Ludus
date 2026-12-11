@@ -6423,7 +6423,10 @@ operation that can also reduce noise.
 A World can contain optional features, such as an **Atmosphere**, that a render
 graph may draw. The builder records ray support from the engine-owned scene
 functions called by the compiled kernel. The clustered deferred renderer also
-draws native raster features.
+draws native raster features. The **Cloud layer** is a raster-only World
+feature with no ray scene function. An enabled cloud layer in an enabled
+Atmosphere is reported when the drawing graph lacks clustered deferred support,
+even when its ray kernels draw the Atmosphere sky and aerial perspective.
 
 <!-- BEGIN GENERATED WORLD FEATURES -->
 
@@ -6432,6 +6435,7 @@ draws native raster features.
 | Atmosphere sky | `EvaluateEnvironment(scene, directionWorld)` | Return it where a ray leaves the scene: in the miss callback, or where ray generation finds no surface. EvaluateLightAlongRay, SampleLight and FollowSpecularChain call it for you. | The background is the World environment, and the Atmosphere's Sun is not dimmed by the air. | A distant sky resolved at the camera's altitude when the scene is prepared, without the night sky, replaces the World environment; the linked Sun keeps the illuminance that reaches the camera. |
 | Aerial perspective | `ApplyAerialPerspective(scene, originWorld, hitWorld, radiance)` | Call it on the radiance a camera ray brings back from a surface, in the closest-hit callback or in ray generation after shading, with the ray origin and the hit position. | Distant surfaces are neither hazed nor dimmed by the air. | Every segment uses the haze seen from the camera's altitude, read from a table resolved when the scene is prepared, up to 32 km. |
 | Northern lights | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The sky has no auroral curtains. | — |
+| Cloud layer | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The cloud layer and its shadows are absent. | — |
 
 <!-- END GENERATED WORLD FEATURES -->
 
@@ -6500,16 +6504,17 @@ follow the camera of the graph's first ray pass.
 When the World uses a feature that the drawing graph does not render, the
 Error List shows a **World features not rendered** warning with code
 `RenderGraphFeatureNotRendered`. It names each missing feature, what you see
-instead and the function to call. The World viewport shows one short line, such
+instead and the function to call for features with ray support. The World viewport shows one short line, such
 as "Aerial perspective not rendered by this graph · Details"; click it to open
 the Error List at that warning. The graph still draws the rest of the World.
 Activate the warning row to open **Render Preview** at its **World features**
 list. The list shows every feature with the drawing graph's support, marking
 the features this World uses. Select a feature to read its scene function and
 where to call it below the list. Hover over a support cell to see what the
-graph shows instead, or the limits of its approximation. Other
-repairs are to turn on **Force raster** in the viewport toolbar, or to disable
-the Atmosphere entity.
+graph shows instead, or the limits of its approximation. To see clouds, turn
+on **Force raster** in the viewport toolbar to use the default clustered
+deferred graph and use a perspective camera inside the clear-air shell. See
+[the cloud layer limits](../architecture/world-environment.md#controlled-cloud-layer).
 
 These render graph templates are not reference path tracers. The RT1 reference
 capture consumes the same CPU sky in its CPU oracle and its GPU compute path

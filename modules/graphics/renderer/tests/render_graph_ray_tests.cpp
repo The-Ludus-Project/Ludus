@@ -3802,9 +3802,24 @@ TEST_CASE("A ray template draws a World's Atmosphere sky through EvaluateEnviron
         CHECK(std::abs(drawn.Y - expected.Y) <= ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * expected.Y);
         CHECK(std::abs(drawn.Z - expected.Z) <= ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * expected.Z);
     }
+    // Clouds are a raster-only feature. They leave this ray graph drawable and its sky intact.
+    const Array<uint8> clearPixels = Move(pixels);
+    atmosphere.Clouds.IsEnabled = true;
+    update(2);
+    CHECK(fixture.Graph.GetReport().IsReady == true);
+    CHECK(report.UnrenderedWorldFeatures == (renderer::GetWorldFeatureBit(renderer::WorldFeature::AerialPerspective) |
+                                             renderer::GetWorldFeatureBit(renderer::WorldFeature::CloudLayer)));
+    RenderExport(fixture.Graph, fixture, output, {}, pixels);
+    REQUIRE(pixels.GetSize() == clearPixels.GetSize());
+    for (const usize pixel : {GetPixel(0, 0), GetPixel(WIDTH / 2, HEIGHT / 2), GetPixel(WIDTH - 1, HEIGHT - 1)})
+    {
+        CHECK(pixels[pixel] == clearPixels[pixel]);
+        CHECK(pixels[pixel + 1] == clearPixels[pixel + 1]);
+        CHECK(pixels[pixel + 2] == clearPixels[pixel + 2]);
+    }
     // Disabling the Atmosphere prepares the scene again with the World environment, black by default.
     atmosphere.IsEnabled = false;
-    update(2);
+    update(3);
     CHECK(report.UnrenderedWorldFeatures == 0);
     RenderExport(fixture.Graph, fixture, output, {}, pixels);
     const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);

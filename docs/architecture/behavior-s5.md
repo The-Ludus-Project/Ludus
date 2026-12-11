@@ -73,15 +73,22 @@ execution identity.
 Inspect obtains a fresh cursor. Select a source line or sequence node, set a
 breakpoint, and Interact or press Space. Continue, Into, Over and Out resume an
 exact stop. The inspector copies bounded frames and primitive locals; active
-source/node highlighting uses the cook's generated source spans. New stops have
-monotonic identities across VM loads of a provider owner. No Lua object pointer
-or stack reference escapes into Qt.
+source/node highlighting uses the cook's generated source spans. The graph
+preview uses the exact numbered text passed to the compiler, published and
+hashed alongside the source maps. Step Over Node skips repeated compiled stops
+for the current node and generated stops without an authored node. Each
+explicit breakpoint is surfaced. The bounded operation keeps the raw location
+available when the mapping is missing. New stops have monotonic identities
+across VM loads of a provider owner. No Lua object pointer or stack reference
+escapes into Qt.
 
 A pause holds copied invocation inputs, candidate state, command buffer and bridge
 context until completion or Close. Simulation does not publish the partial tick.
 GameHost exposes `script_paused`; native reload is unavailable until the invocation
 completes or explicitly restarts. Completed invocations publish validated state
-and admitted commands once. Faults discard the candidate and retire the VM;
+and admitted commands once. The sample reports the number of commands staged
+for the paused invocation alongside its committed door state and tick.
+Faults discard the candidate and retire the VM;
 explicit restart or native reload is required to run again.
 
 The existing ABI 1.1 ScriptDebug channel fences the outer play session, project

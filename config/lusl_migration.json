@@ -375,6 +375,10 @@
       "reason": "export_compute.py splices it into the slice_sampling_luminaire render-graph template's Slang shading; it migrates with that template (L5d wave 3)"
     },
     {
+      "path": "tools/luminaire-benchmark/shaders/structured_wavelet.slang",
+      "reason": "export_wavelet.py specializes the retained slice_sampling_luminaire template's Slang hit and visibility path; the benchmark moves with that template"
+    },
+    {
       "path": "tests/sdk_consumer/shaders/uniforms.slang",
       "reason": "Uniform block of diagnostic.slang that the helper contract scripts edit to check include rebuilds and the 16 KiB uniform bound"
     },

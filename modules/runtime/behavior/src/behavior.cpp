@@ -1075,6 +1075,10 @@ bool LuauProvider::Inspect(DebugSnapshot& output) const noexcept
         candidate.Stop = mImpl->DebugStop;
         candidate.FrameCount = source.FrameCount;
         candidate.LocalCount = source.LocalCount;
+        if (mImpl->Pending != nullptr)
+        {
+            candidate.StagedCommandCount = mImpl->Pending->mCandidate.Count;
+        }
         candidate.Truncated = source.Truncated;
         candidate.IsBreakpoint = source.IsBreakpoint;
         for (uint32 i = 0; i < source.FrameCount; ++i)
