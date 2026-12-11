@@ -114,6 +114,9 @@ def consume_behavior(sdk, workspace):
     evidence = cook / json.loads(original_pointer)["directory"] / "evidence.json"
     script = source / "behaviors/encounter.luau"
     valid_source = script.read_text(encoding="utf-8")
+    anchor_lines = [number for number, line in enumerate(valid_source.splitlines(), start=1)
+                    if line.strip() == "amount += 1"]
+    require(len(anchor_lines) == 1, "Expected exactly one helper update in encounter.luau")
     script.write_text("--!strict\nreturn function(\n", encoding="utf-8")
     run("cmake", "--build", build, "--config", configuration, "--target", "scripted_game_module",
         contains="SyntaxError", should_fail=True)
@@ -128,7 +131,8 @@ def consume_behavior(sdk, workspace):
         "--a", first_generation, "--a-pdb", first_generation.with_suffix(".pdb"),
         "--b", module, "--b-pdb", module.with_suffix(".pdb"))
     run(sys.executable, acceptance / "windows_supervisor_acceptance.py", "--host", build / "scripted_game_host.exe",
-        "--scripted-module", first_generation, "--scripted-replacement", module, "--script-evidence", evidence)
+        "--scripted-module", first_generation, "--scripted-replacement", module, "--script-evidence", evidence,
+        "--script-anchor-line", anchor_lines[0])
 
 
 def run_project(*arguments, contains=None):

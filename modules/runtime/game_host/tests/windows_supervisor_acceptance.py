@@ -217,12 +217,11 @@ def check_published_generation(root, host, module):
             session.close()
 
 
-def check_script_debug_session(host, module, replacement, evidence_path):
+def check_script_debug_session(host, module, replacement, evidence_path, authored_line):
     """Drive the installed SDK sample through the Windows host and the real Luau VM."""
     evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
     program = next(item for item in evidence["programs"] if item["path"] == "encounter.luau")
     # Stop inside keepAmount before its assignment. The cooker replaces the strict line with its contract prelude.
-    authored_line = 6
     compiled_line = program["first_line"] + authored_line - 2
     asset = program["asset"]
     session = Session(host, module, 1)
@@ -303,11 +302,13 @@ def main():
     parser.add_argument("--scripted-module", type=Path)
     parser.add_argument("--scripted-replacement", type=Path)
     parser.add_argument("--script-evidence", type=Path)
+    parser.add_argument("--script-anchor-line", type=int)
     args = parser.parse_args()
-    scripted = (args.scripted_module, args.scripted_replacement, args.script_evidence)
-    if any(scripted):
-        if not all(scripted):
-            parser.error("provide --scripted-module, --scripted-replacement and --script-evidence together")
+    scripted = (args.scripted_module, args.scripted_replacement, args.script_evidence, args.script_anchor_line)
+    if any(value is not None for value in scripted):
+        if not all(scripted) or args.script_anchor_line < 2:
+            parser.error("provide --scripted-module, --scripted-replacement, --script-evidence and an authored "
+                         "--script-anchor-line after the strict header")
         check_script_debug_session(args.host, *scripted)
         return
     if not all((args.a, args.b, args.incompatible)):
