@@ -1,0 +1,6 @@
+function(ludus_add_upload_ring_consumer target)
+    add_executable(${target} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/upload_ring.cpp")
+    target_link_libraries(${target} PRIVATE Ludus::GraphicsRhi Ludus::FoundationLogging Ludus::FoundationTime Ludus::FoundationThreading)
+    add_test(NAME ${target} COMMAND ${target})
+    set_tests_properties(${target} PROPERTIES LABELS "rhi;gpu;build-contract" TIMEOUT 60 SKIP_RETURN_CODE 77)
+endfunction()

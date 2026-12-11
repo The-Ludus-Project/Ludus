@@ -138,21 +138,6 @@ RasterD3D12State& GetRasterD3D12() noexcept
     return gRasterD3D12States[internal::GetBoundOwnerSlot()];
 }
 
-// Thanks to Microsoft, "ID3D12Device::GetResourceAllocationInfo", Direct3D 12 API
-// reference: query this adapter's padded allocation size for each committed backing.
-// https://learn.microsoft.com/windows/win32/api/d3d12/nf-d3d12-id3d12device-getresourceallocationinfo(uint_uint_constd3d12_resource_desc)
-// These are resource allocation requirements, not physical residency or descriptor bytes.
-[[nodiscard]] bool AddAllocationBytes(ID3D12Resource* resourceOrNull, uint64& inoutBytes) noexcept
-{
-    if (resourceOrNull == nullptr)
-    {
-        return true;
-    }
-    const D3D12_RESOURCE_DESC description = resourceOrNull->GetDesc();
-    const D3D12_RESOURCE_ALLOCATION_INFO allocation = GetDeviceOrNull()->GetResourceAllocationInfo(0, 1, &description);
-    return allocation.SizeInBytes != ~uint64{0} && TryAdd(inoutBytes, allocation.SizeInBytes, inoutBytes) == true;
-}
-
 [[nodiscard]] RasterStatus GetFailure(HRESULT result) noexcept
 {
     return result == E_OUTOFMEMORY                               ? RasterStatus::OutOfMemory
@@ -389,6 +374,22 @@ void TransitionWholeResource(ID3D12Resource* resource,
     inoutState = next;
 }
 } // namespace
+
+// Thanks to Microsoft, "ID3D12Device::GetResourceAllocationInfo", Direct3D 12 API
+// reference: query this adapter's padded allocation size for each committed backing.
+// https://learn.microsoft.com/windows/win32/api/d3d12/nf-d3d12-id3d12device-getresourceallocationinfo(uint_uint_constd3d12_resource_desc)
+// These are resource allocation requirements, not physical residency or descriptor bytes.
+bool d3d12::AddAllocationBytes(ID3D12Resource* resourceOrNull, foundation::uint64& inoutBytes) noexcept
+{
+    if (resourceOrNull == nullptr)
+    {
+        return true;
+    }
+    const D3D12_RESOURCE_DESC description = resourceOrNull->GetDesc();
+    const D3D12_RESOURCE_ALLOCATION_INFO allocation = GetDeviceOrNull()->GetResourceAllocationInfo(0, 1, &description);
+    return allocation.SizeInBytes != ~foundation::uint64{0} &&
+           foundation::TryAdd(inoutBytes, allocation.SizeInBytes, inoutBytes) == true;
+}
 
 RasterCapabilities RasterLimits() noexcept
 {

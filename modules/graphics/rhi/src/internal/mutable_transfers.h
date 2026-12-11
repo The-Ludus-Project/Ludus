@@ -119,6 +119,7 @@ void PublishMutation(usize slot,
     {
         Retain(RasterKind::Texture, source);
     }
+    RecordUploadHighWater();
     LifetimeAccess::Set(output, {DeviceOwner(), slot, request.Generation});
 }
 RasterStatus TextureDestination(Record& texture, const TextureRegion& region) noexcept
@@ -198,6 +199,9 @@ RasterStatus RequestBufferUpdate(DeviceHandle device,
         std::memcpy(buffer->Indices.GetData() + offset, gUploadBytes[slot], size);
     }
     PublishMutation(slot, RasterKind::Buffer, RasterAccess::Slot(handle), RASTER_INVALID, {}, output);
+    TransferRecord& request = GetLifetimeState().Uploads[slot];
+    request.Size = size;
+    request.NativeSize = size;
     return RasterStatus::Pending;
 }
 RasterStatus RequestTextureUpdate(DeviceHandle device,
@@ -263,6 +267,9 @@ RasterStatus RequestTextureUpdate(DeviceHandle device,
         return started;
     }
     PublishMutation(slot, RasterKind::Texture, info.Destination, RASTER_INVALID, region, output);
+    TransferRecord& request = GetLifetimeState().Uploads[slot];
+    request.Size = usize{region.Width} * TRANSFER_TEXEL_BYTES * region.Height;
+    request.NativeSize = size;
     return RasterStatus::Pending;
 }
 RasterStatus RequestTextureCopy(DeviceHandle device,

@@ -4,6 +4,9 @@
     "portable-raster": {
       "gate": "DeviceCapabilities::PortableRaster: the runtime raster profile renders and reads back"
     },
+    "upload-ring-accounting": {
+      "gate": "Native SDK upload lifetime, padding, backing and readback checks pass"
+    },
     "inline-ray-queries": {
       "gate": "rhi::GetRayCapabilities returns Ready (RayCapabilities::InlineQueries, DeviceCapabilities::RayQueries)"
     },
@@ -36,6 +39,12 @@
     }
   },
   "tests": [
+    {
+      "pattern": "^(ludus_rhi|ludus_sdk)_upload_ring_consumer$",
+      "capabilities": [
+        "upload-ring-accounting"
+      ]
+    },
     {
       "pattern": "^ludus_graphics_terrain_gpu_tests$",
       "capabilities": [

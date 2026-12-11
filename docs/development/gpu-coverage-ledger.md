@@ -42,6 +42,7 @@ checks it.
 | Capability | Gate |
 | --- | --- |
 | `portable-raster` | `DeviceCapabilities::PortableRaster`: the runtime raster profile renders and reads back |
+| `upload-ring-accounting` | Native SDK upload lifetime, padding, backing and readback checks pass |
 | `inline-ray-queries` | `rhi::GetRayCapabilities` returns Ready (`RayCapabilities::InlineQueries`, `DeviceCapabilities::RayQueries`) |
 | `ray-pipelines` | `RayCapabilities::RayPipelines` |
 | `procedural-intersections` | `RayCapabilities::ProceduralIntersections` |

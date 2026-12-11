@@ -86,12 +86,33 @@ struct LifetimeState final
     TransferRecord Uploads[LIFETIME_TRANSFERS];
     TransferRecord Readbacks[LIFETIME_TRANSFERS];
     StorageTable<PipelineLease> PipelineLeases;
+    usize PeakUploadOccupiedBytes = 0;
 };
 StaticArray<LifetimeState, MAX_DEVICE_OWNERS> gLifetimeStates{};
 /// The lifetime records of the bound owner slot.
 LifetimeState& GetLifetimeState() noexcept
 {
     return gLifetimeStates[GetBoundOwnerSlot()];
+}
+// Thanks to Aiken, Fähndrich and Levien, "Better Static Memory Management: Improving Region-Based
+// Analysis of Higher-Order Languages", PLDI 1995, §1/Fig. 1, for overlapping region lifetimes.
+// https://www.microsoft.com/en-us/research/wp-content/uploads/1995/06/afl-pldi95.pdf
+// This ring observes runtime completion ownership instead of inferring lifetime from caller scope.
+void RecordUploadHighWater() noexcept
+{
+    LifetimeState& state = GetLifetimeState();
+    usize occupiedBytes = 0;
+    for (const TransferRecord& record : state.Uploads)
+    {
+        if (record.Owner != 0)
+        {
+            occupiedBytes += CurrentStorageLimits().TransferBytes;
+        }
+    }
+    if (occupiedBytes > state.PeakUploadOccupiedBytes)
+    {
+        state.PeakUploadOccupiedBytes = occupiedBytes;
+    }
 }
 // Transfer scratch is shared by every owner: an operation fills it and the backend copies it
 // into its own staging before returning to the owner thread, so no owner's bytes outlive the call.
@@ -410,6 +431,7 @@ namespace internal
 {
 void ResetLifetimeRecords() noexcept
 {
+    GetLifetimeState().PeakUploadOccupiedBytes = 0;
     for (BatchRecord& batch : GetLifetimeState().Batches)
     {
         ResetLifetime(batch);
@@ -428,6 +450,66 @@ void ResetLifetimeRecords() noexcept
     }
 }
 } // namespace internal
+RasterStatus GetUploadRingUsage(DeviceHandle device, UploadRingUsage& outUsage) noexcept
+{
+    const RasterStatus status = Admission(device, false);
+    if (status == RasterStatus::InvalidHandle)
+    {
+        return status;
+    }
+    outUsage = {};
+    if (status != RasterStatus::Ready)
+    {
+        return status;
+    }
+
+    // Thanks to Mitchell and Sevitsky, "The Causes of Bloat, The Limits of Health", OOPSLA 2007,
+    // §§2–3, for separating useful payload from structural overhead.
+    // https://ftp.barfooze.de/pub/sabotage/tmp/oopsla2007-bloat.pdf
+    // Each transfer reserves a fixed slice. Copy padding and unused slice capacity are distinct.
+    const LifetimeState& state = GetLifetimeState();
+    const StorageLimits& limits = CurrentStorageLimits();
+    UploadRingUsage sample;
+    sample.Owner = device;
+    sample.SampleNanoseconds = time::NowTicks();
+    sample.Observation = UploadRingObservation::Complete;
+    sample.CapacityBytes = limits.TransferSlices * limits.TransferBytes;
+    sample.PeakOccupiedBytes = state.PeakUploadOccupiedBytes;
+    for (usize slot = 0; slot < limits.TransferSlices; ++slot)
+    {
+        const TransferRecord& record = state.Uploads[slot];
+        if (record.Owner != 0)
+        {
+            sample.OccupiedBytes += limits.TransferBytes;
+            sample.AlignmentPaddingBytes += record.NativeSize - record.Size;
+            if (record.Published == true)
+            {
+                sample.LivePayloadBytes += record.Size;
+            }
+            else
+            {
+                sample.CancelledRetainedPayloadBytes += record.Size;
+                sample.CancelledOccupiedBytes += limits.TransferBytes;
+            }
+        }
+        else if (backend::LifetimeTransferAvailable(false, slot) == false)
+        {
+            sample.Observation = UploadRingObservation::Incomplete;
+            sample.UnavailableBytes += limits.TransferBytes;
+        }
+        else if (record.Generation == 0)
+        {
+            sample.UnavailableBytes += limits.TransferBytes;
+        }
+        else
+        {
+            sample.ReusableBytes += limits.TransferBytes;
+        }
+    }
+    sample.BackingScope = backend::GetUploadRingBacking(sample.BackingBytes);
+    outUsage = sample;
+    return RasterStatus::Ready;
+}
 RasterStatus GetLifetimeCapabilities(DeviceHandle device, LifetimeCapabilities& output) noexcept
 {
     const auto admission = Admission(device, false);
@@ -1003,7 +1085,8 @@ RasterStatus RequestBufferUpload(DeviceHandle device,
         return reserved;
     }
     std::memcpy(gUploadBytes[slot], bytes, byteCount);
-    const usize padded = (byteCount + 3) & ~usize{3};
+    constexpr usize COPY_ALIGNMENT_MASK = internal::BUFFER_ALIGNMENT_BYTES - 1;
+    const usize padded = (byteCount + COPY_ALIGNMENT_MASK) & ~COPY_ALIGNMENT_MASK;
     std::memset(gUploadBytes[slot] + byteCount, 0, padded - byteCount);
     BufferHandle buffer;
     const auto created = Publish(
@@ -1038,7 +1121,9 @@ RasterStatus RequestBufferUpload(DeviceHandle device,
     request.Published = true;
     request.Source = RasterAccess::Slot(buffer);
     request.Size = byteCount;
+    request.NativeSize = padded;
     request.Upload = buffer;
+    RecordUploadHighWater();
     LifetimeAccess::Set(output, {DeviceOwner(), slot, request.Generation});
     return RasterStatus::Pending;
 }

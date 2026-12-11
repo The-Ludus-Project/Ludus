@@ -14,6 +14,8 @@
 #include <ludus/graphics/rhi/rhi.h>
 #include <ludus/platform/browser/window.h>
 
+#include <ludus/graphics/rhi/lifetime.h>
+
 #include <webgpu/webgpu.h>
 
 // Browser Auto dispatcher. It routes the backend:: facade contract to one of two
@@ -637,6 +639,11 @@ void RasterDiscardSubmission() noexcept
     {
         webgpu::RasterDiscardSubmission();
     }
+}
+UploadRingBackingScope GetUploadRingBacking(foundation::uint64& outBytes) noexcept
+{
+    outBytes = 0;
+    return UploadRingBackingScope::Unavailable;
 }
 bool LifetimeTransferAvailable(bool readback, foundation::usize slot) noexcept
 {

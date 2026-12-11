@@ -11,6 +11,7 @@
 
 #include <ludus/graphics/rhi/frame_producer.h>
 #include <ludus/graphics/rhi/graph.h>
+#include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/pipeline_preparation.h>
 
 #include "internal/lifecycle.h"
