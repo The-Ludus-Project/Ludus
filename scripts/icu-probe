@@ -338,24 +338,28 @@ def main() -> None:
         # L2 formatting shares the verified ICU build, so the same run proves Ludus::Unicode.
         options = ["-DLUDUS_BUILD_ICU_PROBE=ON", "-DLUDUS_BUILD_UNICODE=ON", "-DLUDUS_WARNINGS_AS_ERRORS=ON"]
         if args.preset.startswith("web-"):
-            options += ["-DLUDUS_BUILD_SMOKE_APP=OFF", "-DLUDUS_BUILD_WEB_PROBES=OFF"]
+            options += ["-DLUDUS_BUILD_SMOKE_APP=OFF", "-DLUDUS_BUILD_WEB_PROBES=OFF", "-DLUDUS_BUILD_WEB_TEXT=ON"]
             # The browser tree has no luslc target, and the renderer library takes its recipes'
             # slot tables from luslc, so the configure needs the host build (scripts/bootstrap-luslc).
             sys.path.insert(0, str(ROOT / "scripts/python"))
             import host_luslc
+            from web_build import prepare_font_archives
+            web_pin = json.loads((ROOT / "config/web_toolchain.json").read_text())
+            prepare_font_archives(ROOT, web_pin["font_sources"])
             options.append(f"-DLUDUS_LUSLC={host_luslc.ensure(ROOT)}")
         if args.preset.endswith(("release", "profile")):
             options.append("-DLUDUS_COMPILED_LOG_LEVEL=2")
         run([host_tool("cmake"), "--preset", args.preset, *options])
-        targets = ["ludus_icu_probe", "ludus_icu_probe_baseline", "ludus_localization_format_probe"]
-        tests = "^(ludus_icu_probe|ludus_localization_format_probe)$"
+        targets = ["ludus_icu_probe", "ludus_icu_probe_baseline", "ludus_localization_format_probe",
+                   "ludus_text_paragraph_probe"]
+        tests = "^(ludus_icu_probe|ludus_localization_format_probe|ludus_text_paragraph_probe)$"
         if not args.preset.startswith("web-"):
             # The L1 profile checker is a cooking-host tool; browsers never run it.
             targets += ["ludus_localization_profile", "ludus_foundation_unicode_tests", "ludus_localization_tests",
                         "ludus_localized_dialogue_tests"]
             tests = ("^(ludus_icu_probe|ludus_localization_profile|ludus_localization_xliff_and_package|"
                      "ludus_localized_dialogue_tests|ludus_localization_format_probe|"
-                     "ludus_foundation_unicode_tests|ludus_localization_tests)$")
+                     "ludus_foundation_unicode_tests|ludus_localization_tests|ludus_text_paragraph_probe)$")
         run([host_tool("cmake"), "--build", "--preset", args.preset, "--target", *targets,
              "-j", str(os.cpu_count() or 2)])
         run([host_tool("ctest"), "--preset", args.preset, "-R", tests, "--no-tests=error", "--output-on-failure"])
