@@ -2894,6 +2894,60 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     return true;
 }
 #endif
+#if LUDUS_REFERENCE_STRAND_CAPTURE != 0
+#include "renderer_reference_strand_bridge.luslh"
+#include "reference_strand_layout.luslh"
+
+PathSample TraceStrandPath(Ray ray, uint32 pixel, uint32 sample, PathSample path)
+{
+    float32x3 throughput = float32x3(1);
+    uint32 excluded = LUDUS_REFERENCE_STRAND_NO_PRIMITIVE;
+    for (uint32 depth = 0; depth <= Dimensions.z; ++depth)
+    {
+        CountQuery(inout path, false);
+        BvhRay strandRay = void;
+        strandRay.OriginWorld = ray.OriginWorld;
+        strandRay.DirectionWorld = ray.DirectionWorld;
+        strandRay.MinimumDistanceWorld = ray.MinimumDistanceWorld;
+        strandRay.MaximumDistanceWorld = ray.MaximumDistanceWorld;
+        uint32 dimension = LUDUS_REFERENCE_STRAND_FIRST_RANDOM_DIMENSION + depth * LUDUS_REFERENCE_STRAND_RANDOM_DIMENSIONS;
+        float32x4 draws = float32x4(RandomValue(pixel, sample, dimension),
+                                   RandomValue(pixel, sample, dimension + 1),
+                                   RandomValue(pixel, sample, dimension + 2),
+                                   RandomValue(pixel, sample, dimension + LUDUS_REFERENCE_STRAND_RANDOM_DIMENSIONS - 1));
+        ReferenceStrandStep step = SampleReferenceStrandStep(strandRay, excluded, draws);
+        if (step.Status == LUDUS_REFERENCE_STRAND_MISS)
+        {
+            float32x3 radiance = throughput * EvaluateEnvironmentWorld(ray.DirectionWorld, false).xyz;
+            if (IsValidContribution(radiance) == false)
+                MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
+            else
+                AddTransport(inout path, radiance, depth, true);
+            return path;
+        }
+        if (step.Status == LUDUS_REFERENCE_STRAND_UNRESOLVED)
+        {
+            MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED);
+            return path;
+        }
+        if (step.HasSample == false || depth == Dimensions.z)
+            return path;
+        throughput *= step.Weight;
+        if (IsValidContribution(throughput) == false)
+        {
+            MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_THROUGHPUT);
+            return path;
+        }
+        excluded = step.Primitive;
+        ray.OriginWorld = step.PositionWorld;
+        ray.DirectionWorld = step.DirectionWorld;
+        ray.MinimumDistanceWorld = 0;
+        ray.MaximumDistanceWorld = Options.x;
+    }
+    return path;
+}
+#endif
+
 PathSample TracePath(uint32 pixel, uint32 sample)
 {
     PathSample path = void;
@@ -2925,6 +2979,19 @@ PathSample TracePath(uint32 pixel, uint32 sample)
     if (GenerateCameraRay(pixel, sample, out ray) == false)
     {
         MarkInvalid(inout path, 0, LUDUS_REFERENCE_FAILURE_INVALID_CAMERA_RAY);
+        return path;
+    }
+#if LUDUS_REFERENCE_STRAND_CAPTURE != 0
+    if ((Sampling.z & LUDUS_REFERENCE_STRAND_FLAG) == 0)
+    {
+        MarkInvalid(inout path, 0, LUDUS_REFERENCE_FAILURE_INVALID_SCENE_LAYOUT);
+        return path;
+    }
+    return TraceStrandPath(ray, pixel, sample, path);
+#else
+    if ((Sampling.z & LUDUS_REFERENCE_STRAND_FLAG) != 0)
+    {
+        MarkInvalid(inout path, 0, LUDUS_REFERENCE_FAILURE_INVALID_SCENE_LAYOUT);
         return path;
     }
     float32x3 throughput = float32x3(1);
@@ -3476,6 +3543,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
         ray = next;
     }
     return path;
+#endif
 }
 
 // Kahan-compensated committed sum, matching ReferenceSum::Add.

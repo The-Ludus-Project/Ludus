@@ -357,6 +357,39 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
         }
         uniform.BoundsMinimumWorld.W = GpuBits(static_cast<uint32>(first) + 1);
     }
+    if (inoutJob.StrandScene.Spans.IsEmpty() == false)
+    {
+        const usize first = data.GetSize();
+        const usize sceneWords = internal::GetReferenceStrandSceneWordCount(inoutJob.StrandScene);
+        const usize appendWords = LUDUS_REFERENCE_STRAND_MATERIAL_WORDS + sceneWords;
+        const usize availableWords = cpuRemaining / sizeof(math::Vector4);
+        // Reserve the new block while the old scene words and texture staging
+        // are still live. Charge both host staging and device geometry copies.
+        const usize liveWords = data.GetCapacity() + texels.GetCapacity();
+        const usize geometryBytes = inoutJob.StrandScene.ResidentBytes;
+        if (appendWords > ~uint32{0} || first > ~uint32{0} - appendWords || liveWords > availableWords ||
+            first + appendWords > availableWords - liveWords || geometryBytes > inoutJob.StrandGeometryByteBudget ||
+            appendWords > (inoutJob.StrandGeometryByteBudget - geometryBytes) / (2 * sizeof(math::Vector4)))
+        {
+            return Status::CapacityExceeded;
+        }
+        if (data.TryEnsureCapacity(first + appendWords) == false || data.TryResize(first + appendWords) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        const internal::ReferenceFiberParameters& material = inoutJob.StrandMaterial;
+        data[first] = {material.Absorption.X, material.Absorption.Y, material.Absorption.Z, material.Index};
+        data[first + 1] = {material.Variance, material.AzimuthalScale, material.TiltRadians, 0};
+        const usize sceneStart = first + LUDUS_REFERENCE_STRAND_MATERIAL_WORDS;
+        if (internal::PackReferenceStrandScene(inoutJob.StrandScene, {data.GetData() + sceneStart, sceneWords}) ==
+            false)
+        {
+            return Status::Failed;
+        }
+        uniform.Sampling[2] |= LUDUS_REFERENCE_STRAND_FLAG;
+        uniform.Tile[1] = static_cast<uint32>(sceneStart);
+        uniform.Tile[2] = static_cast<uint32>(first);
+    }
     const usize packedBytes = (data.GetSize() + texels.GetSize()) * sizeof(math::Vector4);
     const usize pixels = usize(inoutJob.Description.Width) * inoutJob.Description.Height;
     usize zeroBytes = 0;
@@ -389,6 +422,43 @@ bool SameReferenceLight(const DirectLight& a, const DirectLight& b) noexcept
            a.OuterCos == b.OuterCos && a.AngularRadiusRadians == b.AngularRadiusRadians &&
            a.CoherenceWidthMeters == b.CoherenceWidthMeters;
 }
+[[nodiscard]] bool IsSameStrandProfile(const ReferenceJob& job,
+                                       const ReferenceStrandCaptureDescription* strandsOrNull) noexcept
+{
+    if (strandsOrNull == nullptr)
+    {
+        return job.StrandScene.Spans.IsEmpty();
+    }
+    const ReferenceStrandCaptureDescription& description = *strandsOrNull;
+    const internal::ReferenceFiberParameters& material = job.StrandMaterial;
+    if (description.Spans.IsValid() == false || description.Spans.GetSize() != job.StrandScene.Spans.GetSize() ||
+        description.GeometryByteBudget != job.StrandGeometryByteBudget ||
+        description.Absorption != material.Absorption || description.Index != material.Index ||
+        description.Variance != material.Variance || description.AzimuthalScale != material.AzimuthalScale ||
+        description.TiltRadians != material.TiltRadians)
+    {
+        return false;
+    }
+    for (usize index = 0; index < description.Spans.GetSize(); ++index)
+    {
+        const ReferenceStrandSpan& a = description.Spans[index];
+        const ReferenceStrandSpan& b = job.StrandScene.Spans[index];
+        if (a.StartRadiusWorld != b.StartRadiusWorld || a.EndRadiusWorld != b.EndRadiusWorld || a.Strand != b.Strand ||
+            a.Caps != b.Caps)
+        {
+            return false;
+        }
+        constexpr usize CONTROL_COUNT = sizeof(math::CubicBezier3::Control) / sizeof(math::Vector3);
+        for (usize control = 0; control < CONTROL_COUNT; ++control)
+        {
+            if (a.CurveWorld.Control[control] != b.CurveWorld.Control[control])
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
 bool SameReferenceIntegral(const ReferenceJob& a,
                            const ReferenceCaptureDescription& b,
                            const LightSelection& lights,
@@ -409,7 +479,8 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.OpticalAnalyzerAxisWorld != b.OpticalAnalyzerAxisWorld ||
         d.OpticalLightPolarizerAxisWorld != b.OpticalLightPolarizerAxisWorld ||
         d.EnvironmentCoherenceWidthMeters != b.EnvironmentCoherenceWidthMeters || a.Sky.Words != sky.Words ||
-        d.LightCount != lights.Count || internal::IsSameReferenceMedium(a.Medium, b.MediumOrNull) == false)
+        d.LightCount != lights.Count || internal::IsSameReferenceMedium(a.Medium, b.MediumOrNull) == false ||
+        IsSameStrandProfile(a, b.StrandsOrNull) == false)
     {
         return false;
     }
@@ -841,6 +912,38 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
     const foundation::Fingerprint128 fingerprint = foundation::StableFingerprint128({stream.GetData(), offset});
     inoutJob.Scene.FingerprintLow = fingerprint.Low;
     inoutJob.Scene.FingerprintHigh = fingerprint.High;
+    if (inoutJob.StrandScene.Spans.IsEmpty() == false)
+    {
+        const Array<ReferenceStrandSpan>& spans = inoutJob.StrandScene.Spans;
+        const uint8* packedSpans = reinterpret_cast<const uint8*>(spans.GetData());
+        const foundation::Fingerprint128 geometry =
+            foundation::StableFingerprint128({packedSpans, spans.GetSize() * sizeof(ReferenceStrandSpan)});
+        constexpr usize PAIR_BYTES = 2 * sizeof(uint64);
+        constexpr usize MATERIAL_SCALARS = 7;
+        constexpr usize STRAND_SIGNATURE_BYTES = 2 * PAIR_BYTES + MATERIAL_SCALARS * sizeof(float32);
+        StaticArray<uint8, STRAND_SIGNATURE_BYTES> signature;
+        usize at = 0;
+        for (const uint64 value : {fingerprint.Low, fingerprint.High, geometry.Low, geometry.High})
+        {
+            Put64(signature.GetData() + at, value);
+            at += sizeof(value);
+        }
+        const internal::ReferenceFiberParameters& material = inoutJob.StrandMaterial;
+        for (const float32 value : {material.Absorption.X,
+                                    material.Absorption.Y,
+                                    material.Absorption.Z,
+                                    material.Index,
+                                    material.Variance,
+                                    material.AzimuthalScale,
+                                    material.TiltRadians})
+        {
+            PutFloat(signature.GetData() + at, value);
+            at += sizeof(value);
+        }
+        const foundation::Fingerprint128 combined = foundation::StableFingerprint128({signature.GetData(), at});
+        inoutJob.Scene.FingerprintLow = combined.Low;
+        inoutJob.Scene.FingerprintHigh = combined.High;
+    }
     return true;
 }
 } // namespace
@@ -1165,8 +1268,12 @@ Status Renderer::enableReferenceCompute(const rhi::RasterShaderDescription& trac
         return Status::CapacityExceeded;
     }
     state->GpuBytes = TABLE_BYTES;
-    Status status =
-        internal::CreateReferenceComputePipelines(mState->Device, trace, opticalTraceOrNull, reduce, state->Compute);
+    Status status = internal::CreateReferenceComputePipelines(mState->Device,
+                                                              trace,
+                                                              opticalTraceOrNull,
+                                                              reduce,
+                                                              options.HasStrandTrace,
+                                                              state->Compute);
     if (status != Status::Ready)
     {
         return status;
@@ -1261,6 +1368,21 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     }
     if (description.ProbeRays.IsEmpty() == false &&
         (gpuSetup == true || Reference->Options.Traversal == ReferenceTraversal::NativeQueries))
+    {
+        return Status::Unsupported;
+    }
+    const ReferenceStrandCaptureDescription* strandsOrNull = description.StrandsOrNull;
+    if (gpuSetup == false && Reference->Options.Traversal == ReferenceTraversal::GpuCompute &&
+        Reference->Options.HasStrandTrace != (strandsOrNull != nullptr))
+    {
+        return Status::Unsupported;
+    }
+    if (strandsOrNull != nullptr &&
+        (gpuSetup == true || Reference->Options.Traversal == ReferenceTraversal::NativeQueries ||
+         description.LightCount != 0 || description.MediumOrNull != nullptr ||
+         description.OpticalWavelengthWorld != 0 || description.LightSampling != ReferenceLightSampling::UniformArea ||
+         sky.IsEnabled() == true || description.RouletteDepth < description.MaxDepth ||
+         description.InfiniteFar == true))
     {
         return Status::Unsupported;
     }
@@ -1367,6 +1489,10 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         }
         ++instances;
     }
+    if (strandsOrNull != nullptr && instances != 0)
+    {
+        return Status::Unsupported;
+    }
     // Subsurface transport needs the oracle BVH for its exit probes and estimates the declared integral only with the
     // UniformArea and SeparateDirectional light proposals, in vacuum, without optical connections. GPU preview and
     // render-graph scenes (gpuSetup) shade skin with its surface lobes, as their raster counterparts do.
@@ -1456,6 +1582,27 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     job->Description.ProbeRays = {job->ProbeRayStorage.GetData(), job->ProbeRayStorage.GetSize()};
     job->Description.EnvironmentTextureOrNull = nullptr;
     job->Description.MediumOrNull = nullptr;
+    job->Description.StrandsOrNull = nullptr;
+    if (strandsOrNull != nullptr)
+    {
+        const ReferenceStrandCaptureDescription& strands = *strandsOrNull;
+        job->StrandMaterial = {strands.Absorption,
+                               strands.Index,
+                               strands.Variance,
+                               strands.AzimuthalScale,
+                               strands.TiltRadians};
+        if (strands.Spans.IsEmpty() == true || internal::IsReferenceFiberValid(job->StrandMaterial) == false)
+        {
+            return Status::InvalidDescription;
+        }
+        job->StrandGeometryByteBudget = strands.GeometryByteBudget;
+        const usize geometryBudget = math::Min(strands.GeometryByteBudget, remaining - fixed);
+        status = internal::BuildReferenceStrandScene(strands.Spans, geometryBudget, job->StrandScene);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+    }
     job->Description.AtmosphereBackgroundOrNull = nullptr;
     job->Sky = sky;
     if (description.MediumOrNull != nullptr)
@@ -1672,6 +1819,10 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
             return status;
         }
     }
+    if (job->StrandScene.Spans.IsEmpty() == false)
+    {
+        job->Scene.Bounds = job->StrandScene.Bounds;
+    }
     // Every traversal shares the CPU light proposal, so the CDF does not depend on the oracle BVH.
     status = internal::BuildReferenceEmitterSelection(job->Scene);
     if (status != Status::Ready)
@@ -1683,7 +1834,7 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     {
         return status;
     }
-    if (ReferenceFingerprint(*job, remaining - fixed) == false)
+    if (ReferenceFingerprint(*job, remaining - fixed - job->StrandScene.ResidentBytes) == false)
     {
         return Status::OutOfMemory;
     }
@@ -1704,11 +1855,12 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
                                 job->Scene.Emitters.GetCapacity() * sizeof(uint32) +
                                 job->Scene.EmitterCdf.GetCapacity() * sizeof(uint32) +
                                 job->Scene.Nodes.GetCapacity() * sizeof(internal::ReferenceBvhNode);
-    job->Info.CpuBytes =
-        sizeof(ReferenceJob) + sceneCpuBytes + job->Pixels.GetCapacity() * sizeof(internal::ReferenceAccumulator) +
-        job->Paths.GetCapacity() * sizeof(internal::ReferencePath) + job->Rays.GetCapacity() * sizeof(rhi::RayInput) +
-        job->Hits.GetCapacity() * sizeof(rhi::RayResult) +
-        job->ProbeRayStorage.GetCapacity() * sizeof(ReferenceProbeRay);
+    job->Info.CpuBytes = sizeof(ReferenceJob) + sceneCpuBytes + job->StrandScene.ResidentBytes +
+                         job->Pixels.GetCapacity() * sizeof(internal::ReferenceAccumulator) +
+                         job->Paths.GetCapacity() * sizeof(internal::ReferencePath) +
+                         job->Rays.GetCapacity() * sizeof(rhi::RayInput) +
+                         job->Hits.GetCapacity() * sizeof(rhi::RayResult) +
+                         job->ProbeRayStorage.GetCapacity() * sizeof(ReferenceProbeRay);
     if (job->Info.CpuBytes > remaining || transient > remaining - job->Info.CpuBytes)
     {
         return Status::CapacityExceeded;
@@ -2126,6 +2278,19 @@ Status Renderer::AdvanceReferenceCapture(ReferenceCapture handle, rhi::SurfaceHa
                 return fail(status);
             }
             job.Rays[i] = path.Ray;
+        }
+        if (job.StrandScene.Spans.IsEmpty() == false)
+        {
+            for (usize i = 0; i < job.PathCount; ++i)
+            {
+                const Status traced = internal::TraceReferenceStrandPath(job, job.Info, job.Paths[i]);
+                if (traced != Status::Ready)
+                {
+                    return fail(traced);
+                }
+            }
+            job.Stage = ReferenceStage::Commit;
+            return Status::Pending;
         }
         const auto status = ReferenceQuery(job, state.Program, state.Options.Traversal, state.Options.RayByteBudget);
         if (Accepted(status) == false)

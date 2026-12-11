@@ -174,7 +174,8 @@ bool PackReferenceStrandScene(const ReferenceStrandScene& scene, BorrowedView<ma
 
 ReferenceStrandIntersection TraceReferenceStrandScene(const ReferenceStrandScene& scene,
                                                       const ReferenceStrandRay& ray,
-                                                      ReferenceStrandHit& outHit) noexcept
+                                                      ReferenceStrandHit& outHit,
+                                                      foundation::uint32 excludedPrimitive) noexcept
 {
     if (scene.Nodes.IsEmpty() == true)
     {
@@ -216,6 +217,10 @@ ReferenceStrandIntersection TraceReferenceStrandScene(const ReferenceStrandScene
         for (usize i = node.First; i < usize(node.First) + node.Count; ++i)
         {
             const uint32 index = scene.Order[i];
+            if (index == excludedPrimitive)
+            {
+                continue;
+            }
             math::RayHit primitiveInterval;
             if (math::TryRayAabb(ray.RayWorld,
                                  scene.PrimitiveBounds[index],

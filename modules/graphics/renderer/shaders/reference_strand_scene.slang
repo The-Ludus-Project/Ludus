@@ -44,8 +44,10 @@ bool IntersectReferenceStrandBounds(in ReferenceStrandSpan span,
     return TryIntersectBvhBox(ray, lowerWorld, upperWorld, closest, outEntryDistanceWorld);
 }
 
-ReferenceStrandIntersection
-TraceReferenceStrandScene(uint firstWord, in ReferenceStrandRay ray, out ReferenceStrandHit outHit)
+ReferenceStrandIntersection TraceReferenceStrandScene(uint firstWord,
+                                                      in ReferenceStrandRay ray,
+                                                      out ReferenceStrandHit outHit,
+                                                      uint excludedPrimitive = LUDUS_REFERENCE_STRAND_NO_PRIMITIVE)
 {
     uint4 header = ReadReferenceStrandWord(firstWord);
     outHit = (ReferenceStrandHit)0;
@@ -85,6 +87,8 @@ TraceReferenceStrandScene(uint firstWord, in ReferenceStrandRay ray, out Referen
             uint index = ReadReferenceStrandWord(firstWord + header.w + i).x;
             if (index >= header.x)
                 return ReferenceStrandIntersection::Unresolved;
+            if (index == excludedPrimitive)
+                continue;
             ReferenceStrandSpan span = LoadReferenceStrand(firstWord + LUDUS_REFERENCE_STRAND_HEADER_WORDS +
                                                            index * LUDUS_REFERENCE_STRAND_SPAN_WORDS);
             float primitiveNear;

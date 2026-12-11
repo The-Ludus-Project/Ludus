@@ -41,7 +41,9 @@ struct ReferenceStrandScene final
 /// The closest hit in the finite ray interval. A potentially closer ambiguous
 /// primitive reports Unresolved, with no hit published. Strand and primitive
 /// identities remain stable when the hierarchy partitions its index array.
-[[nodiscard]] ReferenceStrandIntersection TraceReferenceStrandScene(const ReferenceStrandScene& scene,
-                                                                    const ReferenceStrandRay& ray,
-                                                                    ReferenceStrandHit& outHit) noexcept;
+[[nodiscard]] ReferenceStrandIntersection
+TraceReferenceStrandScene(const ReferenceStrandScene& scene,
+                          const ReferenceStrandRay& ray,
+                          ReferenceStrandHit& outHit,
+                          foundation::uint32 excludedPrimitive = LUDUS_REFERENCE_STRAND_NO_PRIMITIVE) noexcept;
 } // namespace ludus::graphics::renderer::internal

@@ -22,9 +22,11 @@
 #include "../../shaders/wave_connection_layout.h"
 #include "environment_data.h"
 #include "reference_bvh.h"
+#include "reference_fiber.h"
 #include "reference_light_sampling.h"
 #include "reference_medium.h"
 #include "reference_sky.h"
+#include "reference_strand_scene.h"
 #include "wave_polarization.h"
 
 namespace ludus::graphics::renderer::internal
@@ -244,6 +246,11 @@ inline constexpr usize REFERENCE_COMPUTE_STATUS_BYTES = LUDUS_REFERENCE_STATUS_W
 /// failing sample and returns Failed or CapacityExceeded when any pixel was rejected.
 rhi::RasterStatus ApplyReferenceComputeStatus(const StaticArray<uint8, REFERENCE_COMPUTE_STATUS_BYTES>& bytes,
                                               ReferenceCaptureInfo& inoutInfo) noexcept;
+struct ReferenceJob;
+struct ReferencePath;
+[[nodiscard]] rhi::RasterStatus
+TraceReferenceStrandPath(const ReferenceJob& job, ReferenceCaptureInfo& inoutInfo, ReferencePath& inoutPath) noexcept;
+
 /// Shared GPU-compute kernels and layout, created by EnableReferenceRendering.
 struct ReferenceComputePipelines final
 {
@@ -317,6 +324,9 @@ struct ReferenceJob final
     math::Matrix4 ClipToEye;
     math::RandomKey Key;
     ReferenceSceneData Scene;
+    ReferenceStrandScene StrandScene;
+    ReferenceFiberParameters StrandMaterial;
+    usize StrandGeometryByteBudget = 0;
     Array<ReferenceSurfaceData> FlatSurfaces;
     uint64 SourceGeneration = 0;
     uint32 SceneData = ::ludus::content::render_graph_format::SCENE_DATA_ALL;
@@ -645,6 +655,7 @@ struct ReferenceProbeAddress final
                                                                 const rhi::RasterShaderDescription& trace,
                                                                 const rhi::RasterShaderDescription* opticalTraceOrNull,
                                                                 const rhi::RasterShaderDescription& reduce,
+                                                                bool hasStrandTrace,
                                                                 ReferenceComputePipelines& outPipelines) noexcept;
 /// Advance layout/pipeline creation without waiting; Ready once every created pipeline is.
 [[nodiscard]] rhi::RasterStatus PollReferenceComputePipelines(rhi::DeviceHandle device,

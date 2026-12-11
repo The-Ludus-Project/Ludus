@@ -554,8 +554,8 @@ absorbing control it is `0.03 × max(0.000005, |CPU|)` to resolve its small
 nonzero cross-strand contribution. Cross-strand paths carry 19% of the sparse
 red output and 69% of the dense red output. This fixture motivates measuring
 cross-strand scattering on the complete lock before choosing an approximation.
-The existing reference capture path still needs compact curved-strand
-traversal and admission for that measurement.
+The [static strand capture profile](../architecture/renderer-systems.md#static-strands-in-reference-captures)
+runs compact curved geometry through the reference renderer.
 
 ### Build and trace the compact curved-strand hierarchy
 
@@ -582,9 +582,16 @@ at 174,080,000 bytes. Peak process RSS was 139,832 KiB. A 16 × 16 orthographic
 grid across the lock's XY bounds traced in 0.115 s. It found 113 hits and no
 unresolved queries. This run measures a portable compact hierarchy on the CPU.
 The native Vulkan fixture compares packed BVH traversal to analytic nearest
-hits and their source IDs. Full-lock GPU timing and reference capture
-publication remain under
-[#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374).
+hits and their source IDs. The packed lock uses 72,745,920 bytes. The total
+peak budget including two packed copies is 319,571,840 bytes.
+
+A manual Vulkan dispatch on Intel UHD Graphics 620 used the same 256 rays
+and the full packed lock. Five GPU timestamp measurements took 51.4–53.3 ms
+for closest-hit traversal, excluding allocation, upload and readback. All
+statuses, primitive IDs and strand IDs matched the CPU. The maximum distance
+difference was 0.00000012 metres. This timing covers closest-hit queries.
+The separate capture fixture exercises multiple scattering and linear
+accumulation at matched seeds.
 
 ## Measure raster hair on the character bust
 

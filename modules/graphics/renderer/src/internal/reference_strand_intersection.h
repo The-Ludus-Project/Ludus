@@ -4,19 +4,13 @@
 
 #include <ludus/foundation/math/cubic.hpp>
 #include <ludus/foundation/math/geometry.hpp>
+#include <ludus/graphics/renderer/reference_strand.hpp>
 
 namespace ludus::graphics::renderer::internal
 {
-/// One cubic sweep of normal-plane discs with linearly interpolated radius.
-/// Adjacent spans of the same strand omit their caps at shared endpoints.
-struct ReferenceStrandSpan final
-{
-    foundation::math::CubicBezier3 CurveWorld;
-    foundation::float32 StartRadiusWorld = 0;
-    foundation::float32 EndRadiusWorld = 0;
-    foundation::uint32 Strand = 0;
-    foundation::uint32 Caps = 0;
-};
+using ::ludus::graphics::renderer::ReferenceStrandSpan;
+static_assert(REFERENCE_STRAND_START_CAP == LUDUS_REFERENCE_STRAND_CAP_START);
+static_assert(REFERENCE_STRAND_END_CAP == LUDUS_REFERENCE_STRAND_CAP_END);
 static_assert(sizeof(ReferenceStrandSpan) == LUDUS_REFERENCE_STRAND_SPAN_WORDS * sizeof(foundation::math::Vector4));
 
 struct ReferenceStrandRay final
