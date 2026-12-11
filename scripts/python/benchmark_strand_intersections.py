@@ -196,8 +196,35 @@ def decimal(value):
     return Decimal(value.numerator) / Decimal(value.denominator)
 
 
-def scalar_roots(polynomial, lower, upper, counters):
-    """Find distinct roots by derivative partition and scalar bisection."""
+def refine_monotone(coefficients, slope, start, end, is_negative, counters, residual_tolerance):
+    """Keep the sign bracket and accept a Newton proposal only inside it."""
+    point = (start + end) / 2
+    for _ in range(MAX_BISECTIONS):
+        counters[0] += 1
+        value = evaluate(coefficients, point)
+        if value == 0 or end - start <= PARAMETER_TOLERANCE:
+            return point
+        if (value < 0) == is_negative:
+            start = point
+        else:
+            end = point
+        trial = (start + end) / 2
+        if slope:
+            counters[1] += 1
+            gradient = evaluate(slope, point)
+            if gradient:
+                correction = value / gradient
+                if abs(correction) <= PARAMETER_TOLERANCE and abs(value) <= residual_tolerance:
+                    return point
+                proposal = point - correction
+                if start < proposal < end:
+                    trial = proposal
+        point = trial
+    raise RuntimeError("Decimal root refinement exhausted its iteration budget")
+
+
+def scalar_roots(polynomial, lower, upper, counters, *, should_use_newton=False):
+    """Find distinct roots by derivative partition and bounded refinement."""
     coefficients = trim_polynomial(polynomial)
     degree = len(coefficients) - 1
     if degree == 0:
@@ -205,7 +232,8 @@ def scalar_roots(polynomial, lower, upper, counters):
     if degree == 1:
         root = -coefficients[0] / coefficients[1]
         return (min(upper, max(lower, root)),) if lower - PARAMETER_TOLERANCE <= root <= upper + PARAMETER_TOLERANCE else ()
-    critical = scalar_roots(derivative(coefficients), lower, upper, counters)
+    slope = derivative(coefficients)
+    critical = scalar_roots(slope, lower, upper, counters, should_use_newton=should_use_newton)
     points = sorted({lower, upper, *critical})
     scale_value = max(abs(coefficient) for coefficient in coefficients)
     values = [evaluate(coefficients, point) for point in points]
@@ -214,21 +242,8 @@ def scalar_roots(polynomial, lower, upper, counters):
     for i in range(len(points) - 1):
         if near_zero[i] or near_zero[i + 1] or (values[i] < 0) == (values[i + 1] < 0):
             continue
-        start, end = points[i], points[i + 1]
-        is_negative = values[i] < 0
-        for _ in range(MAX_BISECTIONS):
-            counters[0] += 1
-            midpoint = (start + end) / 2
-            value = evaluate(coefficients, midpoint)
-            if value == 0 or end - start <= PARAMETER_TOLERANCE:
-                roots.append(midpoint)
-                break
-            if (value < 0) == is_negative:
-                start = midpoint
-            else:
-                end = midpoint
-        else:
-            raise RuntimeError("Decimal root refinement exhausted its bisection budget")
+        roots.append(refine_monotone(coefficients, slope if should_use_newton else (), points[i], points[i + 1],
+                                     values[i] < 0, counters, scale_value * ROOT_RESIDUAL))
     return tuple(sorted(set(roots)))
 
 
@@ -300,7 +315,7 @@ def compare_intervals(probe):
         coordinates = tuple(tuple(map(decimal, coordinate)) for coordinate in coordinates)
         radius = tuple(map(decimal, radius))
         projected = tuple(map(decimal, polynomial))
-        oracle_counters, candidate_counters = [0], [0]
+        oracle_counters, candidate_counters, newton_counters = [0], [0], [0, 0]
         oracle_roots = scalar_roots(projected, Decimal(0), Decimal(1), oracle_counters)
         intervals, nodes, is_resolved = retain_intervals(polynomial)
         if not is_resolved:
@@ -310,8 +325,19 @@ def compare_intervals(probe):
         candidate_roots = tuple(sorted({root for lower, upper in intervals
                                        for root in scalar_roots(projected, decimal(lower), decimal(upper),
                                                                 candidate_counters)}))
+        newton_roots = tuple(sorted({root for lower, upper in intervals
+                                    for root in scalar_roots(projected, decimal(lower), decimal(upper),
+                                                             newton_counters, should_use_newton=True)}))
+        if len(candidate_roots) != len(newton_roots) or any(
+                abs(bisection - refined) > 4 * PARAMETER_TOLERANCE
+                for bisection, refined in zip(candidate_roots, newton_roots, strict=True)):
+            raise RuntimeError(f"{probe.name}: safeguarded refinement changed the accepted roots")
         oracle = recover_hits(probe, coordinates, radius, oracle_roots)
         candidate = recover_hits(probe, coordinates, radius, candidate_roots)
+        refined = recover_hits(probe, coordinates, radius, newton_roots)
+        if len(candidate) != len(refined) or any(abs(first.distance - second.distance) > 1e-10
+                                                 for first, second in zip(candidate, refined, strict=True)):
+            raise RuntimeError(f"{probe.name}: safeguarded refinement changed accepted hits")
         return oracle, candidate, {
             "oracle_roots": len(oracle_roots),
             "retained_intervals": len(intervals),
@@ -319,6 +345,9 @@ def compare_intervals(probe):
             "missed_intervals": missed,
             "candidate_bisections": candidate_counters[0],
             "oracle_bisections": oracle_counters[0],
+            "newton_value_evaluations": newton_counters[0],
+            "newton_slope_evaluations": newton_counters[1],
+            "max_newton_side_residual": max((hit.residual for hit in refined if not hit.is_cap), default=0),
             "max_side_residual": max((hit.residual for hit in candidate if not hit.is_cap), default=0),
         }
 

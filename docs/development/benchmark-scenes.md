@@ -418,8 +418,20 @@ roots later excluded by the finite ray interval or surface checks. It visited
 distance from the computed hit to its cross-section rim, was about
 `1.8e-59` in fixture units. The curved double crossing selected distances
 2.960446 and 4.958868 when the near plane moved from 0 to 4. Reversing candidate
-order preserved the accepted hit. The tangency fixture checks offsets at,
-and 0.000001 fixture units either side of, the 0.1-radius silhouette.
+order preserved the accepted hit.
+
+A second refinement pass keeps the same intervals and derivative partition. It
+uses a Newton step only inside the sign bracket and otherwise takes the
+midpoint. Against the 3,696 interval bisections, it used 107 polynomial and
+106 derivative evaluations, preserved the accepted roots and hit distances,
+and gave a maximum side residual of about `1.5e-65` in fixture units. A factored
+polynomial checks close roots, a repeated root, an endpoint and a nearly
+vanishing leading coefficient against their known roots. These are
+high-precision solver work counts. Native execution cost and the numerical
+thresholds of a finite-precision implementation remain to be measured.
+
+The tangency fixture checks offsets at, and 0.000001 fixture units either side
+of, the 0.1-radius silhouette.
 
 | Proxy | Straight control triangles | Largest fixture triangles | Maximum common-hit distance error | Maximum normal-angle error |
 | --- | ---: | ---: | ---: | ---: |
