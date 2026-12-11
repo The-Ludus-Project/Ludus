@@ -1,5 +1,7 @@
 #include "internal/play_sky_controls.h"
 
+#include "internal/world_earth_time_zone.h"
+
 #include <ludus/gameplay/world/celestial_transform.hpp>
 
 #include <QComboBox>
@@ -43,7 +45,7 @@ PlaySkyControls::PlaySkyControls(QWidget* parent)
     row->addWidget(timeLabel);
     mTime->setObjectName(QStringLiteral("playSkyTime"));
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
-    mTime->setTimeZone(QTimeZone::utc());
+    mTime->setTimeZone(GetUtcTimeZone());
 #else
     mTime->setTimeSpec(Qt::UTC);
 #endif
@@ -101,7 +103,7 @@ PlaySkyControls::PlaySkyControls(QWidget* parent)
     connect(mScrub, &QSlider::sliderReleased, this, [this]() { mDragDate = {}; });
     connect(mScrub, &QSlider::valueChanged, this, [this](int seconds) {
         const QDate date = mDragDate.isValid() == true ? mDragDate : mPresentedDate;
-        scrub(QDateTime(date, QTime(0, 0), QTimeZone::utc()).toMSecsSinceEpoch() +
+        scrub(QDateTime(date, QTime(0, 0), GetUtcTimeZone()).toMSecsSinceEpoch() +
               static_cast<int64>(seconds) * MILLISECONDS_PER_SECOND);
     });
     mPoll->setInterval(POLL_MILLISECONDS);
@@ -213,7 +215,7 @@ void PlaySkyControls::poll()
     }
     constexpr usize PAUSE_WORD = 3;
     const QDateTime instant =
-        QDateTime::fromMSecsSinceEpoch(J2000_UNIX_MILLISECONDS + static_cast<int64>(record[1]), QTimeZone::utc());
+        QDateTime::fromMSecsSinceEpoch(J2000_UNIX_MILLISECONDS + static_cast<int64>(record[1]), GetUtcTimeZone());
     mAcknowledged = record[0];
     mPresentedDate = instant.date();
     mIsPaused = record[PAUSE_WORD] != 0;

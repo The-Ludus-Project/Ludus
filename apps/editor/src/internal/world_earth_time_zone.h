@@ -9,6 +9,7 @@
 
 QT_BEGIN_NAMESPACE
 class QComboBox;
+class QTimeZone;
 class QWidget;
 QT_END_NAMESPACE
 
@@ -16,6 +17,9 @@ namespace ludus::editor
 {
 /// Time zone of a World that names none. The stored Earth time is UTC whichever zone the editor shows.
 inline constexpr QLatin1StringView WORLD_EARTH_UTC_TIME_ZONE{"UTC"};
+
+/// Return UTC for Editor clocks, including browser Qt builds without timezone data.
+[[nodiscard]] QTimeZone GetUtcTimeZone();
 
 /// IANA time zone identifiers listed in the editor's bundled tzdb `zone.tab`, sorted, without UTC.
 /// Empty when the resource cannot be read. Call from the GUI thread.
