@@ -21,7 +21,7 @@ namespace fiber = ludus::graphics::renderer::internal;
 
 namespace
 {
-constexpr usize WORDS = LUDUS_FIBER_PARITY_THREADS * LUDUS_FIBER_PARITY_WORDS;
+constexpr usize WORDS = usize{LUDUS_FIBER_PARITY_THREADS} * LUDUS_FIBER_PARITY_WORDS;
 constexpr usize BYTES = WORDS * sizeof(math::Vector4);
 constexpr time::Duration POLL_INTERVAL = time::Milliseconds(1);
 constexpr float32 ABSOLUTE_OR_RELATIVE_TOLERANCE = 0.002F;
@@ -75,7 +75,8 @@ void PrepareRecords(Records& outRecords) noexcept
     {
         const usize offset = i * LUDUS_FIBER_PARITY_WORDS;
         const usize profile = i % OPTICAL_PROFILES;
-        const float32 bin = (static_cast<float32>(i / OPTICAL_PROFILES) + 0.5F) / CASES_PER_PROFILE;
+        const usize profileCase = i / OPTICAL_PROFILES;
+        const float32 bin = (static_cast<float32>(profileCase) + 0.5F) / CASES_PER_PROFILE;
         const float32 absorption = profile == 0 ? 0.0F : static_cast<float32>(profile);
         outRecords[offset + LUDUS_FIBER_PARITY_MATERIAL_WORD] = {absorption * 0.25F,
                                                                  absorption,
