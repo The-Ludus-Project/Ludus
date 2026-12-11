@@ -18,6 +18,8 @@
 #include <QColor>
 #include <QComboBox>
 #include <QCryptographicHash>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -177,6 +179,9 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     Nodes_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     Nodes_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
     layout->addWidget(Nodes_);
+    mShowGeneratedSource = new QPushButton(QStringLiteral("Show Generated Luau"), this);
+    layout->addWidget(mShowGeneratedSource, 0, Qt::AlignLeft);
+    connect(mShowGeneratedSource, &QPushButton::clicked, this, &ScriptWorkspace::showGeneratedSource);
     auto* debugActions = new QHBoxLayout;
     layout->addLayout(debugActions);
     auto control = [this](QHBoxLayout* row, const std::pair<QString, QString>& spec) {
@@ -209,6 +214,11 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     {
         control(steps, pair);
     }
+    mStepOverNode = new QPushButton(QStringLiteral("Step Over Node"), this);
+    mStepOverNode->setToolTip(
+        QStringLiteral("Advance to the next authored node. Use Over for one compiled Luau step."));
+    steps->addWidget(mStepOverNode);
+    connect(mStepOverNode, &QPushButton::clicked, this, &ScriptWorkspace::stepOverNode);
     mRunToCursor = new QPushButton(QStringLiteral("Run to Cursor"), this);
     steps->addWidget(mRunToCursor);
     connect(mRunToCursor, &QPushButton::clicked, this, &ScriptWorkspace::runToCursor);
@@ -216,6 +226,7 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
         "Luau supports line and node breakpoints. Conditions, hit counts and logpoints are unavailable."));
     mDebugInspection = new DebugInspection(this);
     mDebugInspection->setObjectName(QStringLiteral("scriptDebug"));
+    mDebugInspection->BindStackShortcut(*Text_);
     connect(mDebugInspection, &DebugInspection::FrameChanged, this, [this](foundation::int32 index) {
         if (index >= 0 && index < mFrames.size() && mFrames.at(index).Path != Path_ && Dirty_ == false &&
             mFrameAssets.at(index).isEmpty() == false)
@@ -890,7 +901,22 @@ QJsonObject ScriptWorkspace::Cursor(const QString& action) const
 }
 void ScriptWorkspace::Send(const QString& action)
 {
-    auto command = Cursor(action);
+    mNodeStep = {};
+    mNodeStepMessage.clear();
+    if (action == QStringLiteral("continue") || action == QStringLiteral("restart"))
+    {
+        sendDebugExecution(action);
+        return;
+    }
+    if (action == QStringLiteral("into") || action == QStringLiteral("over") || action == QStringLiteral("out"))
+    {
+        const QString command = action == QStringLiteral("into")   ? QStringLiteral("stepIn")
+                                : action == QStringLiteral("over") ? QStringLiteral("next")
+                                                                   : QStringLiteral("stepOut");
+        sendDebugExecution(command);
+        return;
+    }
+    QJsonObject command = Cursor(action);
     if (action == QStringLiteral("interact"))
     {
         command.insert(QStringLiteral("asset"), Program_.value(QStringLiteral("asset")));
@@ -935,35 +961,22 @@ void ScriptWorkspace::Breakpoint(bool enabled)
         {
             continue;
         }
-        foundation::int32 line =
-            Text_->textCursor().blockNumber() + 1 + program.value(QStringLiteral("first_line")).toInt() - 2;
-        if (Graph_ == true)
+        const foundation::int32 row = Nodes_->currentRow();
+        if (row < 0 || Nodes_->item(row, 0) == nullptr)
         {
-            const foundation::int32 row = Nodes_->currentRow();
-            if (row < 0 || Nodes_->item(row, 0) == nullptr)
+            return;
+        }
+        for (const QJsonValue entry : program.value(QStringLiteral("maps")).toArray())
+        {
+            const QJsonObject span = entry.toObject();
+            if (span.value(QStringLiteral("node")).toString() == Nodes_->item(row, 0)->text())
             {
-                return;
-            }
-            line = 0;
-            for (const auto& entry : program.value(QStringLiteral("maps")).toArray())
-            {
-                const auto span = entry.toObject();
-                if (span.value(QStringLiteral("node")).toString() == Nodes_->item(row, 0)->text())
-                {
-                    line = span.value(QStringLiteral("compiled_line")).toInt();
-                    break;
-                }
-            }
-            if (line == 0)
-            {
-                return;
+                const QJsonObject breakpoint{{QStringLiteral("line"), span.value(QStringLiteral("compiled_line"))}};
+                const QString asset = Program_.value(QStringLiteral("asset")).toString();
+                Controller_->ScriptCommand(LuauDebugAdapter::MakeBreakpointChange(asset, breakpoint, enabled, status));
+                break;
             }
         }
-        auto command = Cursor(QStringLiteral("breakpoint"));
-        command.insert(QStringLiteral("asset"), Program_.value(QStringLiteral("asset")));
-        command.insert(QStringLiteral("line"), line);
-        command.insert(QStringLiteral("enabled"), enabled);
-        Controller_->ScriptCommand(command);
         return;
     }
 }
@@ -1002,6 +1015,81 @@ bool ScriptWorkspace::MapsMatch() const
     }
     return false;
 }
+void ScriptWorkspace::showGeneratedSource()
+{
+    if (mGeneratedDialogOrNull == nullptr)
+    {
+        mGeneratedDialogOrNull = new QDialog(this);
+        mGeneratedDialogOrNull->setWindowTitle(QStringLiteral("Generated Luau"));
+        QVBoxLayout* layout = new QVBoxLayout(mGeneratedDialogOrNull);
+        mGeneratedStatusOrNull = new QLabel(mGeneratedDialogOrNull);
+        mGeneratedStatusOrNull->setTextFormat(Qt::PlainText);
+        mGeneratedStatusOrNull->setWordWrap(true);
+        layout->addWidget(mGeneratedStatusOrNull);
+        mGeneratedSourceOrNull = new CodeEditor(mGeneratedDialogOrNull);
+        mGeneratedSourceOrNull->setObjectName(QStringLiteral("scriptGeneratedSource"));
+        mGeneratedSourceOrNull->setAccessibleName(QStringLiteral("Generated Luau source"));
+        mGeneratedSourceOrNull->setReadOnly(true);
+        layout->addWidget(mGeneratedSourceOrNull);
+        QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Close, mGeneratedDialogOrNull);
+        layout->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::rejected, mGeneratedDialogOrNull, &QDialog::close);
+    }
+    mGeneratedDialogOrNull->show();
+    refreshGeneratedSource();
+}
+
+void ScriptWorkspace::refreshGeneratedSource()
+{
+    if (mGeneratedDialogOrNull == nullptr || mGeneratedDialogOrNull->isVisible() == false)
+    {
+        return;
+    }
+    const QJsonObject program = getCookedProgram(Program_.value(QStringLiteral("asset")));
+    const QString filename = program.value(QStringLiteral("generated")).toString();
+    const QString path = Graph_ == true && MapsMatch() == true && mCookDirectory.isEmpty() == false
+                             ? Within(mCookDirectory, filename)
+                             : QString();
+    const bool hasChangedSource = path != mPreviewPath;
+    if (hasChangedSource == true)
+    {
+        mPreviewPath.clear();
+        const QByteArray bytes = Read(path);
+        const QString expected = Evidence_.value(QStringLiteral("outputs")).toObject().value(filename).toString();
+        const QString digest = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        if (bytes.isEmpty() == false && expected == digest)
+        {
+            mPreviewPath = path;
+        }
+        mGeneratedSourceOrNull->setPlainText(mPreviewPath.isEmpty() == true ? QString() : QString::fromUtf8(bytes));
+    }
+    if (mPreviewPath.isEmpty() == true)
+    {
+        mGeneratedStatusOrNull->setText(
+            QStringLiteral("Generated Luau is unavailable for this draft. Save and cook the "
+                           "graph to preview its executable source."));
+        mGeneratedSourceOrNull->SetDebugLocation(0, {});
+        return;
+    }
+    const foundation::int32 index = mDebugInspection->GetFrameIndex();
+    const bool isCurrentFrame = index >= 0 && index < mFrames.size() && mFrames.at(index).Path == Path_ &&
+                                Controller_->PlayState().ScriptStatus.value(QStringLiteral("package")) ==
+                                    Evidence_.value(QStringLiteral("key"));
+    const foundation::int32 line = isCurrentFrame == true ? mCompiledLines.at(index) : 0;
+    mGeneratedStatusOrNull->setText(line > 0 ? QStringLiteral("Current executable line %1").arg(line)
+                                             : QStringLiteral("No current frame in this generated source."));
+    const bool hasMoved = line != mGeneratedSourceOrNull->GetDebugLine();
+    mGeneratedSourceOrNull->SetDebugLocation(line, {});
+    if (line > 0 && (hasChangedSource == true || hasMoved == true))
+    {
+        const QTextBlock block = mGeneratedSourceOrNull->document()->findBlockByNumber(line - 1);
+        if (block.isValid() == true)
+        {
+            mGeneratedSourceOrNull->RevealTextCursor(QTextCursor(block));
+        }
+    }
+}
+
 void ScriptWorkspace::Refresh()
 {
     const QString selected = Controller_->State().EnginePin.Installation;
@@ -1016,6 +1104,7 @@ void ScriptWorkspace::Refresh()
     const auto pointer = Object(Read(QDir(output).filePath(QStringLiteral("current.json"))));
     const auto key = pointer.value(QStringLiteral("key")).toString();
     Evidence_ = {};
+    mCookDirectory.clear();
     if (key.size() == 64 && [&key]() {
             for (QChar c : key)
             {
@@ -1028,7 +1117,12 @@ void ScriptWorkspace::Refresh()
             return true;
         }())
     {
-        Evidence_ = Object(Read(Within(output, key + QStringLiteral("/evidence.json"))));
+        const QString evidencePath = Within(output, key + QStringLiteral("/evidence.json"));
+        Evidence_ = Object(Read(evidencePath));
+        if (Evidence_.value(QStringLiteral("key")).toString() == key)
+        {
+            mCookDirectory = QFileInfo(evidencePath).absolutePath();
+        }
     }
     applyScriptAvailability();
     const auto& play = Controller_->PlayState();
@@ -1052,7 +1146,11 @@ void ScriptWorkspace::Refresh()
     ClearBreak_->setEnabled(Break_->isEnabled());
     mRunToCursor->setEnabled(Break_->isEnabled() == true && Graph_ == false && play.ScriptPaused == true &&
                              mTemporaryBreakpointPath.isEmpty() == true);
+    mShowGeneratedSource->setVisible(Graph_ == true);
+    mShowGeneratedSource->setEnabled(Graph_ == true && Path_.isEmpty() == false);
+    mStepOverNode->setVisible(Graph_ == true);
     refreshDebugInspection();
+    refreshGeneratedSource();
 #if defined(Q_OS_WASM)
     Cook_->setEnabled(false);
     Reload_->setEnabled(false);

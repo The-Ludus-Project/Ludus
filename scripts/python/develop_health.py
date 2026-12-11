@@ -44,6 +44,7 @@ DOCUMENTATION_SUITES = frozenset({"wiki", "wiki-macos", "wiki-macos-intel"})
 # Windows lanes that windows-direct3d12.yml's editor_only dispatch runs by themselves.
 WINDOWS_EDITOR_JOBS = frozenset({"MSVC host and D3D12 / Editor", "MSVC host and D3D12 / Editor ASan"})
 WINDOWS_RUNTIME_ASAN_JOB = "MSVC host and D3D12 / MSVC ASan"
+WINDOWS_RUNTIME_SDK_DEVELOPMENT_JOB = "MSVC host and D3D12 / Runtime SDK (Development)"
 # Batch jobs that develop merged into another job. Batches run main's workflow definitions, so
 # until promotion a batch can fail a job that no branch dispatch runs any more; the successor runs
 # the same tests. Remove an entry once main defines the successor.
@@ -265,8 +266,8 @@ def native_job_id(workflow: str, job_name: str) -> str | None:
 def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None = None) -> str:
     """Return the dispatch that proves one failed batch job with the fewest runners.
 
-    CI uses evidence_job for native jobs. Windows uses editor_only or runtime_asan_only
-    for their matching lanes. Other jobs use the whole workflow.
+    Native CI uses evidence_job. Browser compile-and-package and supported Windows lanes
+    have dedicated flags. Other jobs use the whole workflow.
     """
     workflow = BATCH_WORKFLOWS[suite]
     options = ""
@@ -279,10 +280,14 @@ def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None =
         job_id = native_job_id(text, job) if job else None
         if job_id is not None:
             options += f" -f evidence_job={job_id}"
+    elif suite == "browser" and job == "compile-and-package":
+        options = " -f compile_and_package_only=true"
     elif suite == "windows" and job in WINDOWS_EDITOR_JOBS:
         options = " -f editor_only=true"
     elif suite == "windows" and job == WINDOWS_RUNTIME_ASAN_JOB:
         options = " -f runtime_asan_only=true"
+    elif suite == "windows" and job == WINDOWS_RUNTIME_SDK_DEVELOPMENT_JOB:
+        options = " -f runtime_sdk_development_only=true"
     return f"gh workflow run {workflow} --ref {branch}{options}"
 
 

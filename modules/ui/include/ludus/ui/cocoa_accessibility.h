@@ -8,7 +8,8 @@ namespace ludus::ui
 {
 /// macOS accessibility projection for one runtime UI surface. All methods and host actions run on the main thread.
 /// Attach to a view whose accessibility children are owned by the application. The bridge owns one child view and
-/// does not own the window. Detach before destroying the view or event callback context.
+/// does not own the window. When the host view is first responder, the bridge can forward native keyboard focus to
+/// the retained control or bound editor. Detach before destroying the view or event callback context.
 class CocoaAccessibility final
 {
 public:

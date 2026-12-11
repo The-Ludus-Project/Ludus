@@ -23,7 +23,7 @@ inline constexpr foundation::usize RENDER_GRAPH_TARGET_COUNT = 3;
 [[nodiscard]] QString GetRenderGraphTargetLabel(const QString& name);
 
 /// A file named by the generated text's line directives. File is the package-relative path of
-/// an editable package source, or empty for the generated wrapper or an SDK include; Label is
+/// an editable package source, or empty for generated code and SDK files. Label is
 /// what the view shows.
 struct RenderGraphTargetFile final
 {
@@ -52,6 +52,8 @@ struct RenderGraphTargetCode final
     QString Entry;
     foundation::uint64 Revision = 0;
     QString Text;
+    /// Optional explanation of how this artifact was built and which statements it can map.
+    QString LineMappingNote;
     QList<RenderGraphTargetFile> Files;
     /// One entry per generated line, in order.
     QList<RenderGraphTargetLine> Lines;
@@ -68,8 +70,8 @@ ParseRenderGraphTargetCode(const QJsonObject& payload, RenderGraphTargetCode& ou
 FindRenderGraphTargetLines(const RenderGraphTargetCode& code, const QString& file, foundation::int32 line);
 
 /// The editable package source and 1-based line that 0-based generated line `index` maps to.
-/// False, leaving the outputs unchanged, for an unmapped line or one in the generated wrapper
-/// or an SDK include.
+/// False, leaving the outputs unchanged, for an unmapped line or one from generated code
+/// or an SDK file.
 [[nodiscard]] bool GetRenderGraphTargetSource(const RenderGraphTargetCode& code,
                                               foundation::int32 index,
                                               QString& outFile,

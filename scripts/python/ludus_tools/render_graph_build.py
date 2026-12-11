@@ -80,8 +80,8 @@ SOURCE_LIMIT_REPAIR = ('Remove shader programs and sources that the package no l
                        'and Library, or right-click the canvas and choose Remove Unused Shaders) and build again.')
 
 
-def fail(code, where, message):
-    raise ToolingError('RenderGraphBuild' + code, (f'{where}: {message}')[:4096])
+def fail(code, where, message, *, location=None):
+    raise ToolingError('RenderGraphBuild' + code, (f'{where}: {message}')[:4096], location=location)
 
 
 def require(condition, code, where, message):
@@ -225,17 +225,18 @@ class Snapshot:
             fail('Source', relative, str(error))
         # Restrict source discovery to literal local includes. Conditional includes
         # are conservatively captured, so a disabled dependency still invalidates.
-        text = re.sub(r'/\*.*?\*/|//[^\n]*', '', text, flags=re.S)
+        text = re.sub(r'/\*.*?\*/|//[^\n]*', lambda comment: ' ' + '\n' * comment[0].count('\n'),
+                      text, flags=re.S)
         # A module lowered from LUSL maps its lines back with #line and includes SDK files through
         # `..`; authored Slang keeps the stricter grammar.
         is_generated = relative in self.generated
         remapping = r'^\s*#\s*include_next\b' if is_generated else r'^\s*#\s*(?:line|include_next)\b'
         require(not re.search(r'\b(?:import|__include|__import)\b|' + remapping, text, re.M),
                 'Source', relative, 'RG1 uses literal local includes; module imports and source remapping are unsupported')
-        include_lines = re.findall(r'^\s*#\s*include\b([^\n]*)', text, re.M)
+        include_lines = re.finditer(r'^\s*#\s*include\b([^\n]*)', text, re.M)
         closure = {relative}
         for line in include_lines:
-            match = re.fullmatch(r'\s*"([^"\n]+)"\s*', line)
+            match = re.fullmatch(r'\s*"([^"\n]+)"\s*', line[1])
             require(match is not None, 'Source', relative, 'only literal quoted includes are supported')
             child = (Path(relative).parent / match[1]).as_posix()
             if is_generated:
@@ -249,10 +250,21 @@ class Snapshot:
                 # local file shadows it in the package.
                 if child not in self.files and not (self.root / child).is_file():
                     continue
-            if child not in self.files:
-                self.path(child)
+            if child not in self.files and not self.path(child).is_file():
+                source_line = text.count('\n', 0, line.start(1)) + 1
+                fail('Source', relative, f'cannot find shader include {child!r}; restore the file or repair the include',
+                     location={'source': relative, 'line': source_line})
             closure.update(self.shader_closure(child, (*active, relative), visited))
         require(not re.search(r'#\s*include\s*\\', text), 'Source', relative, 'continued include directives unsupported')
+        if relative.endswith(language.LANGUAGE_FILES):
+            for name in language.EXTERN_SLANG_PATH.findall(text):
+                for candidate in (posixpath.join(posixpath.dirname(relative), name), name):
+                    child = posixpath.normpath(candidate)
+                    if child == '..' or child.startswith('../'):
+                        continue
+                    if child in self.files or self.path(child).is_file():
+                        closure.update(self.shader_closure(child, (*active, relative), visited))
+                        break
         visited.add(relative)
         return sorted(closure)
 
@@ -1033,6 +1045,12 @@ def compile_program(program, schemas, closure, snapshot, work, helper, tools, ta
         if error.code == 'RenderGraphBuildShader':
             output = error.message.removeprefix('shader helper: ')
             error.diagnostics = map_shader_diagnostics(output, program, target, closure, compiled)
+            reflection = work / 'artifact' / 'reflection.json'
+            duplicate = sampled_resources.DUPLICATE_BINDING.search(output)
+            if (duplicate is not None and target == 'spirv' and program.get('sampled_texture_count') and
+                    reflection.is_file()):
+                error.binding_conflict = sampled_resources.find_conflict(
+                    document(read(reflection), 'target reflection'), int(duplicate[1]), program, error.diagnostics, compiled)
             native_layout = buffers.map_native_layout_error(output, program, target, snapshot)
             if native_layout is not None:
                 error.message = native_layout['message']
@@ -1610,6 +1628,12 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             built = {}
             for (program, _, target, key, key_data), outcome in zip(pending, outcomes):
                 if isinstance(outcome, BaseException):
+                    conflict = getattr(outcome, 'binding_conflict', None)
+                    if conflict is not None:
+                        diagnosed = sampled_resources.diagnose_conflict(
+                            conflict, plans, ray_profiles, program['id'], authored_programs_by_identity, snapshot.files)
+                        if diagnosed is not None:
+                            raise diagnosed from outcome
                     raise outcome
                 artifacts, result, files, seconds = outcome
                 compile_seconds[key] = seconds

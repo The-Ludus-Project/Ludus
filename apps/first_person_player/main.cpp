@@ -799,10 +799,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         {
             if (frames == SWITCH_FIXTURE_END)
             {
+#if LUDUS_COMPILED_LOG_LEVEL <= LUDUS_LOG_LEVEL_INFO
                 for (const rr::DirectLight& light : world.Scene.Lights)
                 {
                     LUDUS_LOG_INFO(LOG_PLAYER, "Switch fixture light {} intensity {}", light.SourceId, light.Intensity);
                 }
+#endif
                 return true;
             }
         }

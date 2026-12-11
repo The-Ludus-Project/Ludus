@@ -20,9 +20,11 @@ enum class WorldFeature : foundation::uint8
     AerialPerspective,
     /// Auroral curtains in the native clustered deferred atmosphere.
     Aurora,
+    /// The bounded cloud layer and its lighting contribution in the native clustered deferred atmosphere.
+    CloudLayer,
 };
 /// Number of WorldFeature values.
-inline constexpr foundation::usize WORLD_FEATURE_COUNT = 3;
+inline constexpr foundation::usize WORLD_FEATURE_COUNT = 4;
 /// One bit per WorldFeature, bit index equal to the enum value.
 using WorldFeatureMask = foundation::uint32;
 
@@ -95,6 +97,13 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
             "Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell.",
         .Omission = "The sky has no auroral curtains.",
     };
+    constexpr WorldFeatureDescription CLOUD_LAYER
+    {
+        .Name = "Cloud layer",
+        .Callback =
+            "Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell.",
+        .Omission = "The cloud layer and its shadows are absent.",
+    };
     switch (feature)
     {
         case WorldFeature::AtmosphereSky:
@@ -103,6 +112,8 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
             return AERIAL_PERSPECTIVE;
         case WorldFeature::Aurora:
             return AURORA;
+        case WorldFeature::CloudLayer:
+            return CLOUD_LAYER;
     }
     return {};
 }

@@ -367,6 +367,22 @@ AABBs on the qualified
 [Metal profile](fullscreen-rendering.md#procedural-bounds-and-triangle-motion-r16cr17c).
 BVH build, tracing time and matched CPU/GPU strand captures remain pending.
 
+The compact host cook retains one 64-byte record per cubic span with four
+Bézier points, two radii, a stable strand ID and endpoint cap flags. It derives
+one 24-byte procedural box per span from the control hull expanded by the
+maximum radius and rounds the box outward. The offline test counts spans
+before allocating the candidate and charges both host arrays and equivalent
+device upload space against the same geometry budget. Over-budget and
+incomplete replacements preserve the accepted host arrays.
+
+On the complete black lock, the 640,000 records occupy 40,960,000 bytes and
+the boxes occupy 15,360,000 bytes. Equal-size device copies bring the input
+allowance to 112,640,000 bytes, about 107.4 MiB. With concurrent host build
+load, the count took 2.89 s and the pack took 9.90 s. Peak process RSS was
+59,436 KiB. The count and pack include parsing the geometry stream. The
+input allowance leaves room for a hierarchy within the 1 GiB ceiling. Native
+hierarchy, scratch, and traversal costs require a separate measurement.
+
 To reproduce the count, build the test target with `LUDUS_BUILD_TESTS=ON`:
 
 ```bash
@@ -380,7 +396,130 @@ unzip -p out/hair-curls/hair-curl.zip hair-curl/models/black_hair.pbrt \
 LUDUS_HAIR_CURLS_GEOMETRY=out/hair-curls/black_hair.pbrt \
     /usr/bin/time -v out/build/linux-clang-development/modules/graphics/renderer/ludus_strand_proxy_preflight_tests \
     '[.strand-proxy-asset]'
+LUDUS_HAIR_CURLS_GEOMETRY=out/hair-curls/black_hair.pbrt \
+    /usr/bin/time -v out/build/linux-clang-development/modules/graphics/renderer/ludus_strand_proxy_preflight_tests \
+    '[.strand-compact-asset]'
 ```
+
+### Compare compact strand intersections offline
+
+The [strand geometry comparison](#check-the-hair-curls-strand-proxy-budget)
+uses the proxy's flat end caps and the same cubic controls and radii in both
+representations. The compact candidate defines the side as the boundary of a
+sweep of circular discs in the tangent's normal plane. Its radius varies
+linearly over the cubic parameter. Degenerate or folded side parameterizations
+are outside this test.
+
+In a coordinate frame where the ray is the positive Z axis, write the
+centerline as `(x(u), y(u), z(u))` and the radius as `r(u)`. The side must
+satisfy the disc-plane equation and its circular boundary equation. Eliminating
+ray distance leaves the polynomial
+`(x² + y² - r²) z′² + (x x′ + y y′)²`. Recover the ray distance in the original
+equations and check the finite ray interval. If the ray lies in a plane of a
+side cross-section, solve the circle in that plane. An endpoint disc hit
+requires a unique crossing of its plane. The side owns a rim point for a ray
+coplanar with the cap.
+
+The candidate subdivides the polynomial in exact rational Bernstein form.
+When every coefficient has the same weak sign, strictly positive interior
+Bernstein weights rule out an interior root unless the polynomial is
+identically zero. Endpoint roots remain eligible. A work limit or a continuum
+of roots produces an unresolved query. An independent 80-digit scalar solve
+partitions the original polynomial at derivative roots and bisects each
+monotone interval. The candidate uses the same scalar refinement only after
+it has rejected intervals. The straight-cylinder distances and cap normal
+provide an independent geometry control.
+
+On 13 probes, interval rejection retained all 27 scalar roots, including
+roots later excluded by the finite ray interval or surface checks. It visited
+707 intervals and used 3,696 scalar bisections after pruning, compared with
+9,235 in the full scalar solve. The maximum side residual, measured as the
+distance from the computed hit to its cross-section rim, was about
+`1.8e-59` in fixture units. The curved double crossing selected distances
+2.960446 and 4.958868 when the near plane moved from 0 to 4. Reversing candidate
+order preserved the accepted hit.
+
+A second refinement pass keeps the same intervals and derivative partition. It
+uses a Newton step only inside the sign bracket and otherwise takes the
+midpoint. Against the 3,696 interval bisections, it used 107 polynomial and
+106 derivative evaluations, preserved the accepted roots and hit distances,
+and gave a maximum side residual of about `1.5e-65` in fixture units. A factored
+polynomial checks close roots, a repeated root, an endpoint and a nearly
+vanishing leading coefficient against their known roots. These are
+high-precision solver work counts. Native execution cost and the numerical
+thresholds of a finite-precision implementation remain to be measured.
+
+The tangency fixture checks offsets at, and 0.000001 fixture units either side
+of, the 0.1-radius silhouette.
+
+| Proxy | Straight control triangles | Largest fixture triangles | Maximum common-hit distance error | Maximum normal-angle error |
+| --- | ---: | ---: | ---: | ---: |
+| Four sides | 12 | 2,052 | 0.04000 | 45.001° |
+| Eight sides | 28 | 4,108 | 0.01124 | 22.502° |
+
+The triangle counts include both caps. At 256 packed bytes per triangle the
+largest fixture requires about 0.50 MiB and 1.00 MiB respectively. These
+synthetic measurements test the geometry and pruning contract. The exact
+rational candidate provides a control for a finite-precision implementation.
+Runtime traversal, full-lock cost, GPU execution and fiber transport remain
+part of [#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374).
+
+```bash
+python3 scripts/python/benchmark_strand_intersections.py
+python3 -m unittest discover -s scripts/python -p test_benchmark_strand_intersections.py -v
+```
+
+The projection and polynomial rejection build on [Reshetov, *Exploiting
+Budan-Fourier and Vincent's Theorems for Ray Tracing 3D Bézier Curves*,
+HPG 2017, §§3–5](https://doi.org/10.1145/3105762.3105783). The scalar comparator
+uses derivative partitioning from [Yuksel, *High-Performance Polynomial Root
+Finding for Graphics*, HPG 2022, §3](https://www.cemyuksel.com/research/polynomials/).
+
+### Check paired fiber scattering at a fixed hit
+
+The circular Chiang fiber control uses a unit tangent along X. Azimuth is
+`atan2(Z, Y)` and the signed offset is the transverse hit offset divided by
+the fiber radius. The evaluator returns the scattering integrand per solid
+angle, with the fiber measure included. It exposes R, TT, TRT and the sum of
+the higher internal orders. Componentwise absorption is measured per fiber
+radius. At the tangent pole the azimuth is zero. The sampler selects a lobe
+by its summed RGB attenuation, then returns the total integrand divided by
+the marginal density of the selected direction.
+
+The scalar tests integrate in sine elevation and azimuth. They check the
+lossless lobe energies against binary64 Fresnel and a geometric series at
+normal and 80° elevations, for narrow and broad widths. The absolute energy
+and density tolerance is 0.005. Two sets of 16,384 draws at grazing test the
+marginal density in the lowest elevation bin. Absorption attenuates the
+longer internal path more strongly than TT and leaves R unchanged.
+
+The compute control compares 64 matched directional inputs and proposal
+samples. It also compares raw linear angular integrals with common random
+numbers, using eight seeds of 512 samples for each combination of optical
+profile and illumination. The directional distribution drops from 1 to
+0.125 below sine elevation −0.96875. The per-component matched tolerance
+is `0.002 × max(1, |CPU|)`. Independent midpoint quadrature on a 2,048 × 128
+grid checks each estimator's mean within six standard errors plus 0.003.
+
+Physical Vulkan results on Intel UHD Graphics 620, Mesa 26.0.8, are shown below
+for the red channel. The uncertainty is one standard error across seeds.
+
+| View and light | Quadrature | Fiber sampling | Uniform light sampling | Balance MIS |
+| --- | ---: | ---: | ---: | ---: |
+| Normal, lossless, dome | 1.00000 | 1.00000 ± 0.00000 | 0.83118 ± 0.12332 | 0.99593 ± 0.00182 |
+| Grazing, absorbing, dome | 0.53021 | 0.53574 ± 0.00356 | 0.44287 ± 0.13338 | 0.53611 ± 0.00367 |
+| Grazing, absorbing, directional | 0.24719 | 0.25148 ± 0.00212 | 0.21483 ± 0.05752 | 0.25105 ± 0.00205 |
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_reference_fiber_tests
+ctest --preset linux-clang-development -R '^ludus_reference_fiber_(tests|compute)$' --output-on-failure
+```
+
+The angular control exercises native compute storage and produces no scene
+images. Bounded strand cooking, runtime hit recovery, bundle transport,
+and render capture qualification remain with
+[#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374). The control
+also builds for the Metal test path. Its physical Metal run remains pending.
 
 ## Measure raster hair on the character bust
 
@@ -1478,13 +1617,15 @@ region. See [Heidrich et al., Canned Lightsources](https://vccimaging.org/Public
 and [Condor and Jarabo, A Learned Radiance-Field Representation for Complex Luminaires](https://arcanous98.github.io/projectPages/complexLum.html).
 
 The sparse fit stores a coarse ancestor table plus indexed residuals. The
-wavelet fit keeps the strongest indexed separable Haar coefficients. The dense
+wavelet fit centres each tile's slope coordinates on the analytic panel's
+affine beam. It keeps the strongest indexed separable Haar coefficients and
+encodes the authored dark cutoff with the coordinate transform. The dense
 table, sparse fit and wavelet fit each use 27,648 bytes of little-endian
-payload. The reports give decoded resident bytes separately. Fit, decode and
-CPU lookup are timed separately. Independent held-out positions and directions
-evaluate interpolation, flux and dark leakage. Fixed-area quadrature compares
-scene-linear receiver profiles, with and without the blocker. This tests the
-emission reconstructions independently of their sampling proposals.
+payload, including the wavelet warp. The reports give decoded resident bytes
+separately. Fit, decode and CPU lookup are timed separately. Independent
+held-out positions and directions evaluate interpolation, flux and dark
+leakage. Fixed-area quadrature compares scene-linear receiver profiles, with
+and without the blocker, independently of the sampling proposals.
 
 In the 17-probe-per-distance run, the analytic table had 82.16% joint
 held-out RGB NRMSE and 64.51% relative RGB flux error over the admitted slopes.
@@ -1508,7 +1649,12 @@ cost for a 65,536-query NumPy batch was 2.79, 3.60 and 3.34 µs per query for
 table, sparse and wavelet. The absolute RGB RMSE on dark emission samples
 was 15.06, 9.97 and 10.52, respectively.
 
-The wavelet proposal experiment holds reconstructed radiance fixed, checks
+The earlier unwarped wavelet missed both limits in the table above. The warped
+fit measured 24.08% joint held-out RGB NRMSE and 1.49% relative RGB flux error
+at the same byte budget. The sparse result still needs fit work before native
+qualification.
+
+The CPU proposal experiment holds reconstructed radiance fixed, checks
 normalization and sample/PDF replay, then compares uniform and decoded
 importance sampling at a paired 0.25 s CPU budget. The measured budget
 includes amortized decode, proposal build, sampling and integrand evaluation.
@@ -1522,6 +1668,50 @@ The three nonzero receiver pairs that matched wall time within 5% had
 11–241 times lower estimated variance with the decoded proposal. Two
 fully blocked pairs had zero variance, and one lit pair exceeded the
 wall-time tolerance. The report preserves the unmatched pair.
+
+#### Capture the structured wavelet on Metal
+
+Generate and cook a benchmark graph from the same frozen room. The exporter
+decodes the saved wavelet once and embeds a binary16 lattice. Report the
+compressed payload, decoded shader lattice and cooked package sizes separately.
+The GPU guide is the reconstructed joint emission's area marginal with
+defensive uniform probability in every cell. Sampling and weight evaluation
+read the same stored CDF. The benchmark keeps the panel, unit Lambertian
+receiver, camera and shadow query fixed. [Wavelet light-field study](https://www.chaos.com/papers/wavelet-representation-and-sampling-of-complex-luminaires)
+
+```sh
+python tools/luminaire-benchmark/emission_comparison.py \
+  --room out/luminaire-room --output out/structured-cpu
+python tools/luminaire-benchmark/export_wavelet.py --room out/luminaire-room \
+  --wavelet out/structured-cpu/wavelet.bin --output out/structured-graph
+./scripts/ludus render-graph build out/structured-graph/main.lushader.json \
+  out/structured-build --helper "$SDK/lib/cmake/Ludus/shaders" \
+  --compiler "$SLANGC" --spirv-cross "$SPIRV_CROSS" \
+  --runtime-package out/structured-build/room.lurgrt
+```
+
+Capture the same near and far Worlds at 128 × 128 and 512 samples on both the
+Editor and standalone installed SDK, using the camera and capture procedure
+above. Use the resource sidecar to match `waveletUniformOutput`,
+`waveletGuidedOutput` and `structuredReferenceOutput` to the actual package.
+Save each host's near and far captures as `uniform.lurgcap`, `guided.lurgcap`
+and `reference.lurgcap` in separate `near` and `far` directories.
+
+```sh
+python tools/luminaire-benchmark/wavelet_native_report.py \
+  --room out/luminaire-room --wavelet out/structured-cpu/wavelet.bin \
+  --package out/structured-build/room.lurgrt \
+  --editor out/structured-editor --sdk out/structured-sdk --output out/structured-report
+```
+
+The report validates identities and the full-image replay, then checks each
+route against independently sampled CPU pixel footprints and rectangle
+visibility. Its uncertainty covers the CPU oracle and the completed native
+sample count. The uniform structured reference and uniform wavelet isolate
+reconstruction error. The two wavelet outputs hold reconstructed radiance
+fixed and change the area proposal. CPU equal-time variance for the
+receiver-conditioned proposal and GPU replay for the area marginal describe
+different proposals.
 
 The polygonal control fits an angular Gaussian to each of the panel’s 18
 triangles and normalizes the substitute to the same independently integrated

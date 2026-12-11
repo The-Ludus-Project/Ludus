@@ -44,15 +44,6 @@ QDateTime ConvertDaysToUtc(float64 daysSinceEpoch)
     return GetEarthEpoch().addMSecs(qRound64(daysSinceEpoch * static_cast<float64>(MILLISECONDS_PER_DAY)));
 }
 
-QTimeZone GetUtcTimeZone()
-{
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    return QTimeZone(QTimeZone::UTC);
-#else
-    return QTimeZone::utc();
-#endif
-}
-
 /// The clock reading of an instant in a zone, held as a UTC date and time so the editor shows it unchanged.
 QDateTime ConvertInstantToClock(const QDateTime& instant, const QTimeZone& timeZone)
 {

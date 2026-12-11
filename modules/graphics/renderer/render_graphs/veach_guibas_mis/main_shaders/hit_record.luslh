@@ -22,7 +22,7 @@
 static const uint32 PRIMARY_RANDOM_DIMENSION_FIRST = 0;
 static const uint32 PRIMARY_RANDOM_DIMENSION_COUNT = PRIMARY_HIT_RANDOM_DIMENSION_COUNT;
 // Shade passes, all three with one layout: light selection, the three SampleIncidentLight shape
-// coordinates, then the three SampleStandardBsdf coordinates (lobe, radius, angle).
+// coordinates, then the three continuation coordinates (lobe, radius, angle in the default provider).
 static const uint32 SHADE_RANDOM_DIMENSION_FIRST = PRIMARY_RANDOM_DIMENSION_FIRST + PRIMARY_RANDOM_DIMENSION_COUNT;
 static const uint32 SHADE_RANDOM_DIMENSION_COUNT = 7;
 static const uint32 SHADE_LIGHT_SELECTION_DIMENSION = SHADE_RANDOM_DIMENSION_FIRST;

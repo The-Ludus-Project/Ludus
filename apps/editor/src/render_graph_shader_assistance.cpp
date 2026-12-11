@@ -218,7 +218,12 @@ void RenderGraphShaderAssistance::SelectContext(const QString& identity)
         publishContexts();
         Q_EMIT TargetCodeChanged();
     }
-    prepare();
+    // Target Code discovers the including programs of a header. Language assistance
+    // requires a program source.
+    if (mFile.endsWith(QStringLiteral(".luslh")) == false)
+    {
+        prepare();
+    }
 #endif
 }
 
@@ -226,8 +231,9 @@ void RenderGraphShaderAssistance::publishContexts()
 {
     CodeShaderContextState state;
 #if !defined(Q_OS_WASM)
-    state.IsAvailable =
-        mFile.endsWith(QStringLiteral(".slang")) == true || mFile.endsWith(QStringLiteral(".lusl")) == true;
+    state.IsAvailable = mFile.endsWith(QStringLiteral(".slang")) == true ||
+                        mFile.endsWith(QStringLiteral(".lusl")) == true ||
+                        (mFile.endsWith(QStringLiteral(".luslh")) == true && mContexts->count() > 0);
 #endif
     state.Selected = mSelectedContext;
     state.Message = mStatus->toolTip();
@@ -589,6 +595,10 @@ void RenderGraphShaderAssistance::acceptTarget(const RenderGraphJobResult& resul
     code.Revision = result.Request.Revision;
     mTargetCode = Move(code);
     mTargetMessage.clear();
+    if (mFile.endsWith(QStringLiteral(".luslh")) == true && IsTargetCodeCurrent() == true)
+    {
+        setContexts(result.Payload);
+    }
     Q_EMIT TargetCodeChanged();
 }
 
@@ -659,10 +669,16 @@ void RenderGraphShaderAssistance::accept(const RenderGraphJobResult& result)
     mResult = result.Payload;
     mResourceApiRevision = result.Request.Revision;
     Q_EMIT ResourceApiChanged();
-    mSelectedContext = mResult.value(QStringLiteral("context")).toString();
+    setContexts(mResult);
+    publish();
+}
+
+void RenderGraphShaderAssistance::setContexts(const QJsonObject& payload)
+{
+    mSelectedContext = payload.value(QStringLiteral("context")).toString();
     const QSignalBlocker blocker(mContexts);
     mContexts->clear();
-    for (const QJsonValueConstRef value : mResult.value(QStringLiteral("contexts")).toArray())
+    for (const QJsonValueConstRef value : payload.value(QStringLiteral("contexts")).toArray())
     {
         const QJsonObject context = value.toObject();
         const QString identity = context.value(QStringLiteral("id")).toString();
@@ -697,7 +713,6 @@ void RenderGraphShaderAssistance::accept(const RenderGraphJobResult& result)
                                    mContexts->currentText().isEmpty() == true ? QString() : QStringLiteral("\n\n"),
                                    mManifest));
     publishContexts();
-    publish();
 }
 
 void RenderGraphShaderAssistance::publish()

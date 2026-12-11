@@ -1,0 +1,181 @@
+#include "../src/internal/reference_fiber.h"
+
+#include <ludus/foundation/math/addressed_random.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+using namespace ludus::foundation;
+namespace fiber = ludus::graphics::renderer::internal;
+
+namespace
+{
+constexpr float32 INDEX = 1.55F;
+constexpr float32 STANDARD_VARIANCE = 0.085F;
+constexpr float32 NARROW_VARIANCE = 0.002F;
+constexpr float32 AZIMUTHAL_SCALE = 0.11F;
+constexpr float32 TILT_RADIANS = 0.035F;
+constexpr float32 OFFSET = 0.42F;
+constexpr float32 NORMAL_VIEW_SINE = 0.25F;
+constexpr float32 GRAZING_VIEW_SINE = 0.98480775F;
+constexpr float32 ENERGY_TOLERANCE = 0.005F;
+constexpr usize LONGITUDINAL_CELLS = 2048;
+constexpr usize AZIMUTH_CELLS = 128;
+constexpr float32 GRAZING_BIN_END = -0.96875F;
+constexpr uint32 BIN_SAMPLES = 16384;
+
+math::Vector3 MakeFiberDirection(float32 sine, float32 azimuth) noexcept
+{
+    const float32 cosine = math::Sqrt((1 - sine) * (1 + sine));
+    return {sine, cosine * math::Cos(azimuth), cosine * math::Sin(azimuth)};
+}
+
+struct Integral final
+{
+    float64 Pdf = 0;
+    float64 GrazingBinPdf = 0;
+    StaticArray<math::Vector3d, LUDUS_FIBER_LOBE_COUNT> Lobes;
+};
+
+Integral IntegrateFiber(const fiber::ReferenceFiberParameters& parameters, float32 viewSine)
+{
+    const math::Vector3 viewTangent = MakeFiberDirection(viewSine, 0);
+    constexpr float32 SINE_STEP = 2.0F / LONGITUDINAL_CELLS;
+    constexpr float32 PHI_STEP = math::kTauF / AZIMUTH_CELLS;
+    constexpr float64 SOLID_ANGLE = float64(SINE_STEP) * float64(PHI_STEP);
+    Integral integral;
+    for (usize elevation = 0; elevation < LONGITUDINAL_CELLS; ++elevation)
+    {
+        const float32 sine = -1 + (static_cast<float32>(elevation) + 0.5F) * SINE_STEP;
+        for (usize azimuth = 0; azimuth < AZIMUTH_CELLS; ++azimuth)
+        {
+            const float32 phi = (static_cast<float32>(azimuth) + 0.5F) * PHI_STEP;
+            const fiber::ReferenceFiberEvaluation evaluation =
+                fiber::EvaluateReferenceFiber(parameters, OFFSET, viewTangent, MakeFiberDirection(sine, phi));
+            integral.Pdf += SOLID_ANGLE * float64(evaluation.Pdf);
+            if (sine < GRAZING_BIN_END)
+            {
+                integral.GrazingBinPdf += SOLID_ANGLE * float64(evaluation.Pdf);
+            }
+            for (usize order = 0; order < LUDUS_FIBER_LOBE_COUNT; ++order)
+            {
+                const math::Vector3 value = evaluation.Lobes[order];
+                integral.Lobes[order] =
+                    integral.Lobes[order] +
+                    math::Vector3d{float64(value.X), float64(value.Y), float64(value.Z)} * SOLID_ANGLE;
+            }
+        }
+    }
+    return integral;
+}
+[[nodiscard]] float64 ComputeLosslessReflectance(float32 viewSine) noexcept
+{
+    const float64 sine = float64(viewSine);
+    const float64 offset = float64(OFFSET);
+    const float64 index = float64(INDEX);
+    const float64 incidence = math::Sqrt((1 - sine * sine) * (1 - offset * offset));
+    const float64 transmitted = math::Sqrt(1 - (1 - incidence * incidence) / (index * index));
+    const float64 parallel = (index * incidence - transmitted) / (index * incidence + transmitted);
+    const float64 perpendicular = (incidence - index * transmitted) / (incidence + index * transmitted);
+    return 0.5 * (parallel * parallel + perpendicular * perpendicular);
+}
+
+void CheckGrazingBin(const fiber::ReferenceFiberParameters& parameters, float64 expected)
+{
+    constexpr math::RandomKey KEY{0x6669626572706466ULL};
+    constexpr uint64 FIRST_SEED = 17;
+    constexpr uint64 SECOND_SEED = 71;
+    constexpr float64 STATISTICAL_DEVIATIONS = 6;
+    constexpr float64 QUADRATURE_TOLERANCE = 0.002;
+    const math::Vector3 viewTangent = MakeFiberDirection(GRAZING_VIEW_SINE, 0);
+    for (const uint64 scope : {FIRST_SEED, SECOND_SEED})
+    {
+        uint32 observed = 0;
+        for (uint32 i = 0; i < BIN_SAMPLES; ++i)
+        {
+            const math::Vector4 draws{math::SampleFloat01(KEY, {scope, i, 0}),
+                                      math::SampleFloat01(KEY, {scope, i, 1}),
+                                      math::SampleFloat01(KEY, {scope, i, 2}),
+                                      math::SampleFloat01(KEY, {scope, i, 3})};
+            const fiber::ReferenceFiberSample sample =
+                fiber::SampleReferenceFiber(parameters, OFFSET, viewTangent, draws);
+            REQUIRE(math::IsFinite(sample.Weight) == true);
+            REQUIRE(sample.Pdf > 0);
+            observed += sample.DirectionTangent.X < GRAZING_BIN_END ? 1u : 0u;
+        }
+        const float64 empirical = float64(observed) / BIN_SAMPLES;
+        const float64 uncertainty = math::Sqrt(expected * (1 - expected) / BIN_SAMPLES);
+        CAPTURE(scope, empirical, expected, uncertainty);
+        CHECK(math::Abs(empirical - expected) <= STATISTICAL_DEVIATIONS * uncertainty + QUADRATURE_TOLERANCE);
+    }
+}
+} // namespace
+
+TEST_CASE("Reference fiber normalizes its proposal and preserves lossless energy", "[renderer][reference-fiber]")
+{
+    for (const float32 viewSine : {NORMAL_VIEW_SINE, GRAZING_VIEW_SINE})
+    {
+        for (const float32 variance : {NARROW_VARIANCE, STANDARD_VARIANCE})
+        {
+            CAPTURE(viewSine, variance);
+            const fiber::ReferenceFiberParameters parameters{{}, INDEX, variance, AZIMUTHAL_SCALE, TILT_RADIANS};
+            REQUIRE(fiber::IsReferenceFiberValid(parameters) == true);
+            const Integral integral = IntegrateFiber(parameters, viewSine);
+            const float64 reflection = ComputeLosslessReflectance(viewSine);
+            const float64 transmission = (1 - reflection) * (1 - reflection);
+            const float64 oneInternalReflection = transmission * reflection;
+            const float64 tail = oneInternalReflection * reflection / (1 - reflection);
+            const StaticArray<float64, LUDUS_FIBER_LOBE_COUNT> expected{
+                {reflection, transmission, oneInternalReflection, tail}};
+            float64 energy = 0;
+            for (usize order = 0; order < expected.GetSize(); ++order)
+            {
+                const float64 value = integral.Lobes[order].X;
+                CAPTURE(order, value, expected[order]);
+                CHECK(math::Abs(value - expected[order]) < float64(ENERGY_TOLERANCE));
+                energy += value;
+            }
+            CHECK(math::Abs(energy - 1) < float64(ENERGY_TOLERANCE));
+            CHECK(math::Abs(integral.Pdf - 1) < float64(ENERGY_TOLERANCE));
+            if (viewSine == GRAZING_VIEW_SINE)
+            {
+                CheckGrazingBin(parameters, integral.GrazingBinPdf);
+            }
+        }
+    }
+}
+
+TEST_CASE("Reference fiber absorption affects internal orders and sample weight", "[renderer][reference-fiber]")
+{
+    const fiber::ReferenceFiberParameters clear{{}, INDEX, STANDARD_VARIANCE, AZIMUTHAL_SCALE, TILT_RADIANS};
+    constexpr math::Vector3 ABSORPTION{0.45F, 0.9F, 1.3F};
+    fiber::ReferenceFiberParameters absorbing = clear;
+    absorbing.Absorption = ABSORPTION;
+    const math::Vector3 viewTangent = MakeFiberDirection(NORMAL_VIEW_SINE, 0);
+    const math::Vector3 lightTangent = MakeFiberDirection(-NORMAL_VIEW_SINE, 0);
+    const fiber::ReferenceFiberEvaluation unfiltered =
+        fiber::EvaluateReferenceFiber(clear, OFFSET, viewTangent, lightTangent);
+    const fiber::ReferenceFiberEvaluation filtered =
+        fiber::EvaluateReferenceFiber(absorbing, OFFSET, viewTangent, lightTangent);
+    const float32 transmission =
+        filtered.Lobes[LUDUS_FIBER_TRANSMISSION].X / unfiltered.Lobes[LUDUS_FIBER_TRANSMISSION].X;
+    const float32 internal =
+        filtered.Lobes[LUDUS_FIBER_INTERNAL_REFLECTION].X / unfiltered.Lobes[LUDUS_FIBER_INTERNAL_REFLECTION].X;
+    CHECK(filtered.Lobes[LUDUS_FIBER_REFLECTION] == unfiltered.Lobes[LUDUS_FIBER_REFLECTION]);
+    CHECK(transmission > internal);
+    CHECK(internal > 0);
+
+    constexpr float32 QUANTILE = 0.173F;
+    constexpr float32 ABSOLUTE_TOLERANCE = 1e-5F;
+    for (const float32 selector : {0.0F, 0.25F, 0.5F, 0.75F})
+    {
+        const fiber::ReferenceFiberSample sample =
+            fiber::SampleReferenceFiber(absorbing, OFFSET, viewTangent, {selector, QUANTILE, 0.5F, QUANTILE});
+        REQUIRE(math::IsFinite(sample.Weight) == true);
+        REQUIRE(sample.Pdf > 0);
+        const fiber::ReferenceFiberEvaluation evaluation =
+            fiber::EvaluateReferenceFiber(absorbing, OFFSET, viewTangent, sample.DirectionTangent);
+        CHECK(sample.Pdf == evaluation.Pdf);
+        CHECK(math::Length(sample.Weight * sample.Pdf - evaluation.Value) < ABSOLUTE_TOLERANCE);
+    }
+}

@@ -580,13 +580,6 @@ void ConfigureCelestialLightFields(QWidget& inoutGroup,
     }
     timeOrNull->setToolTip(QStringLiteral("The starting date and time for the World’s day–night cycle. "
                                           "All Earth lights share this instant."));
-    QCheckBox* cycleOrNull = qobject_cast<QCheckBox*>(fields.value(FieldKey(component, WORLD_DAY_NIGHT_CYCLE)));
-    QWidget* lengthOrNull = fields.value(FieldKey(component, WORLD_DAY_LENGTH));
-    if (cycleOrNull != nullptr && lengthOrNull != nullptr)
-    {
-        lengthOrNull->setEnabled(cycleOrNull->isChecked());
-        QObject::connect(cycleOrNull, &QCheckBox::toggled, lengthOrNull, &QWidget::setEnabled);
-    }
     QLabel* shared = new QLabel(MakeSharedEarthObserverText(otherEarthLights), &inoutGroup);
     shared->setObjectName(QStringLiteral("worldEarthSharedObserver"));
     shared->setWordWrap(true);
@@ -5618,9 +5611,17 @@ void WorldWorkspace::Changed(const QString& message)
     {
         Name_->setEnabled(canEditSingleFields);
     }
+    const QString lightComponent = QStringLiteral("light");
+    const QCheckBox* cycleOrNull =
+        Document_.HasBuiltInSchema() == true
+            ? qobject_cast<QCheckBox*>(Fields_.value(FieldKey(lightComponent, WORLD_DAY_NIGHT_CYCLE)))
+            : nullptr;
+    const QWidget* lengthOrNull =
+        cycleOrNull != nullptr ? Fields_.value(FieldKey(lightComponent, WORLD_DAY_LENGTH)) : nullptr;
+    const bool canEditDayLength = cycleOrNull == nullptr || cycleOrNull->isChecked() == true;
     for (QWidget* field : Fields_)
     {
-        field->setEnabled(canEditSingleFields);
+        field->setEnabled(canEditSingleFields == true && (field != lengthOrNull || canEditDayLength == true));
     }
     if (mPropertyEditorOrNull != nullptr)
     {

@@ -1,8 +1,10 @@
 #include "internal/debug_inspection.h"
 
 #include <QAccessible>
+#include <QAction>
 #include <QCheckBox>
 #include <QDir>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -27,6 +29,7 @@ DebugInspection::DebugInspection(QWidget* parentOrNull)
       mValueStatus(new QLabel(this)), mNames(new QLineEdit(this))
 {
     QVBoxLayout* layout = new QVBoxLayout(this);
+    mStop->setObjectName(QStringLiteral("debugStop"));
     mStop->setTextFormat(Qt::PlainText);
     mStop->setWordWrap(true);
     mStop->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -45,6 +48,7 @@ DebugInspection::DebugInspection(QWidget* parentOrNull)
     mVariables->setRootIsDecorated(false);
     tables->addWidget(mStack);
     tables->addWidget(mVariables);
+    mValueStatus->setObjectName(QStringLiteral("debugValueStatus"));
     mValueStatus->setTextFormat(Qt::PlainText);
     mValueStatus->setWordWrap(true);
     layout->addWidget(mValueStatus);
@@ -57,12 +61,25 @@ DebugInspection::DebugInspection(QWidget* parentOrNull)
     watches->addWidget(label);
     watches->addWidget(mNames, 1);
     QCheckBox* announcements = new QCheckBox(QStringLiteral("Announce stops"), this);
+    announcements->setObjectName(QStringLiteral("debugAnnouncements"));
     announcements->setChecked(QSettings().value(ANNOUNCE_STOPS_SETTING, true).toBool());
     connect(announcements, &QCheckBox::toggled, this, [](bool isEnabled) {
         QSettings().setValue(ANNOUNCE_STOPS_SETTING, isEnabled);
     });
     watches->addWidget(announcements);
     layout->addLayout(watches);
+    QAction* focusVariables = new QAction(QStringLiteral("Focus Variables"), mStack);
+    focusVariables->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F9));
+    focusVariables->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    mStack->setToolTip(QStringLiteral("Press Ctrl+Shift+F9 to focus Variables."));
+    mStack->addAction(focusVariables);
+    connect(focusVariables, &QAction::triggered, this, [this]() {
+        if (mVariables->currentItem() == nullptr)
+        {
+            mVariables->setCurrentItem(mVariables->topLevelItem(0));
+        }
+        mVariables->setFocus(Qt::ShortcutFocusReason);
+    });
     connect(mStack, &QTreeWidget::currentItemChanged, this, [this]() {
         SetValues({}, QStringLiteral("Reading selected frame…"));
         Q_EMIT FrameChanged(GetFrameIndex());
@@ -71,14 +88,28 @@ DebugInspection::DebugInspection(QWidget* parentOrNull)
     connect(mNames, &QLineEdit::textChanged, this, &DebugInspection::ValuesChanged);
 }
 
-void DebugInspection::SetStop(const QString& identity, const QString& summary, const QList<DebugFrameLocation>& frames)
+void DebugInspection::BindStackShortcut(QWidget& inoutSource)
 {
-    mStop->setText(summary);
-    if (identity == mIdentity)
+    QAction* focusStack = new QAction(QStringLiteral("Focus Call Stack"), &inoutSource);
+    focusStack->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F9));
+    focusStack->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    inoutSource.addAction(focusStack);
+    connect(focusStack, &QAction::triggered, this, [this]() {
+        if (mStack->isVisible() == true && mStack->currentItem() != nullptr)
+        {
+            mStack->setFocus(Qt::ShortcutFocusReason);
+        }
+    });
+}
+
+void DebugInspection::SetStop(const DebugStopPresentation& stop, const QList<DebugFrameLocation>& frames)
+{
+    mStop->setText(stop.Summary);
+    if (stop.Identity == mIdentity)
     {
         return;
     }
-    mIdentity = identity;
+    mIdentity = stop.Identity;
     mStop->setAccessibleDescription({});
     {
         const QSignalBlocker blocker(mStack);
@@ -101,16 +132,33 @@ void DebugInspection::SetStop(const QString& identity, const QString& summary, c
     if (mIdentity.isEmpty() == false && isVisible() == true && QAccessible::isActive() == true &&
         QSettings().value(ANNOUNCE_STOPS_SETTING, true).toBool() == true)
     {
-        const QString location = frames.isEmpty() == false ? mStack->topLevelItem(0)->text(1)
-                                                           : QStringLiteral("Source location unavailable");
-        const QString announcementText = summary + QStringLiteral(" · ") + location;
+        QString location = QStringLiteral("Source location unavailable");
+        if (frames.isEmpty() == false)
+        {
+            const DebugFrameLocation& frame = frames.constFirst();
+            const QString file = QFileInfo(frame.Path).fileName();
+            if (file.isEmpty() == false && frame.Node.isEmpty() == false)
+            {
+                location = QStringLiteral("%1, node %2").arg(file, frame.Node);
+            }
+            else if (file.isEmpty() == false && frame.Line > 0)
+            {
+                location = QStringLiteral("%1, line %2").arg(file).arg(frame.Line);
+            }
+            else if (frame.Detail.isEmpty() == false)
+            {
+                location = frame.Detail;
+            }
+        }
+        const QString text = stop.Announcement.isEmpty() == false ? stop.Announcement : stop.Summary;
+        const QString announcementText = text + QStringLiteral(". ") + location;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-        QAccessibleAnnouncementEvent announcement(mStop, announcementText);
+        QAccessibleAnnouncementEvent event(mStop, announcementText);
 #else
         mStop->setAccessibleDescription(announcementText);
-        QAccessibleEvent announcement(mStop, QAccessible::Alert);
+        QAccessibleEvent event(mStop, QAccessible::Alert);
 #endif
-        QAccessible::updateAccessibility(&announcement);
+        QAccessible::updateAccessibility(&event);
     }
 }
 
@@ -129,7 +177,7 @@ void DebugInspection::SetValues(const QList<DebugValue>& values, const QString& 
 
 void DebugInspection::Clear(const QString& message)
 {
-    SetStop({}, message, {});
+    SetStop({ .Identity = {}, .Summary = message, .Announcement = {} }, {});
 }
 
 foundation::int32 DebugInspection::GetFrameIndex() const

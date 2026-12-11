@@ -616,6 +616,7 @@ add_library(ludus_editor_code STATIC
     src/internal/code_document_tab.h src/code_document_tab.cpp
     src/internal/code_editor_area.h src/code_editor_area.cpp
     src/internal/code_status_bar.h src/code_status_bar.cpp
+    src/internal/luau_debug_adapter.h src/luau_debug_adapter.cpp
     src/internal/script_code_document.h src/script_code_document.cpp
     src/internal/code_syntax_highlighter.h src/code_syntax_highlighter.cpp
     src/internal/code_syntax_grammars.h
@@ -1285,6 +1286,10 @@ if(NOT EMSCRIPTEN)
 endif()
 
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
+if(NOT EMSCRIPTEN)
+    target_sources(ludus_editor PRIVATE src/startup_profile.cpp)
+    target_link_libraries(ludus_editor PRIVATE Ludus::FoundationContainers Ludus::FoundationProfiling)
+endif()
 if(TARGET ludus_first_person_player)
     add_dependencies(ludus_editor ludus_first_person_player)
     # Stage beside the native editor executable, including inside its macOS bundle.
@@ -2059,6 +2064,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
         string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]")
+    endif()
+    if(LUDUS_EDITOR_RENDER_PREVIEW AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        string(APPEND editor_shard_filter "~[resource-contract]")
+        add_test(NAME ludus_editor_resource_contract COMMAND ludus_editor_tests "[resource-contract]")
+        set_tests_properties(ludus_editor_resource_contract PROPERTIES LABELS "editor;gpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
     endif()
     ludus_add_software_vulkan_thread_stack(ludus_editor_tests)
     ludus_add_editor_test_shards(ludus_editor_tests 4 "${editor_shard_timeout}" "unit;editor" "${editor_shard_filter}")

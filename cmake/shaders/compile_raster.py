@@ -229,6 +229,14 @@ def is_storage_texture(resource):
     return shape.get('kind') == 'resource' and shape.get('baseShape') == 'texture2D' and shape.get('access') in ('write', 'readWrite')
 
 
+class DuplicateRasterBinding(RuntimeError):
+    """Two live reflection entries occupy the same bounded descriptor slot."""
+
+    def __init__(self, binding):
+        super().__init__('Raster binding is duplicated or outside the bounded profile')
+        self.binding = binding
+
+
 def raster_interface(document, stage, metal=False, native_arrays=False, runtime_arrays=False, structured_records=False, dxil=False, raster_storage=False, storage_slots=None, graph_storage_texture=False):
     points = [x for x in document['entryPoints'] if x['stage'] == stage]
     if len(points) != 1:
@@ -272,8 +280,10 @@ def raster_interface(document, stage, metal=False, native_arrays=False, runtime_
             if storage_slots is None or resource['name'] not in storage_slots:
                 raise RuntimeError('Metal storage textures require their authored descriptor slot')
             index = storage_slots[resource['name']]
-        if not 0 <= index < slot_count or any(e['binding'] == index for e in entries):
+        if not 0 <= index < slot_count:
             raise RuntimeError('Raster binding is duplicated or outside the bounded profile')
+        if any(e['binding'] == index for e in entries):
+            raise DuplicateRasterBinding(index)
         resource_type = resource['type']
         count = 1
         is_runtime = False

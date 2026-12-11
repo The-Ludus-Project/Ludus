@@ -85,7 +85,11 @@ revision paired with the running build.
   state and effects when it completes. The GameHost provider supports
   unconditional line and node breakpoints plus top-frame locals. Conditions,
   hit counts, logpoints, and caller-frame locals are unavailable for this
-  provider.
+  provider. In a graph, **Step Over Node** advances to the next authored node
+  reached by execution, a breakpoint, or the end of the invocation. **Over**
+  takes a single compiled step. **Show Generated Luau** shows the exact cooked
+  source and the selected frame's compiled line, including lines without an
+  authored node. Save and cook the graph to refresh that preview.
 - **Native C/C++.** Install `lldb-dap` from the pinned LLVM toolchain and
   open **View → Native Debugger**. Choose **Attach to Live Play** or
   **Start Live Play and Attach**. The latter builds and starts the GameHost
@@ -98,14 +102,21 @@ revision paired with the running build.
   stop Live Play, and start it again from the debugger. On Linux, use a
   current GameHost so it can authorize the local adapter PID for this process.
 
-Select a Call Stack frame to inspect its authored location and the copied
-Variables for that frame. **Inline watches** takes up to four comma-separated
+Press **Shift+F9** in paused source to focus Call Stack. Use the arrow keys
+to select a frame and inspect its authored location. From Call Stack, press
+**Ctrl+Shift+F9** to focus Variables. **Inline watches** takes up to four comma-separated
 local names and shows their current values beside the statement. A missing
 value is marked unavailable. The full Variables table remains available.
 **Announce stops** enables a screen-reader alert with the reason and source
 location. Source decorations clear on resume and follow the current stop and
 matching source revision. These controls leave the source and undo history
 intact.
+
+The scripted-game fixture shows the current invocation's staged command count
+beside the committed tick and door state. A false guard leaves the staged
+count at zero. A paused invocation can report a staged command while the door
+is still closed. Continue to completion to see the command applied and the
+fixture's clear color change.
 
 ## Language services
 
@@ -384,7 +395,7 @@ graphs, so its list stays empty.
 ### Target code
 
 **Target Code** shows the code that the real build stage compiler generates
-for a package Slang or LUSL shader, linked to the source line by line. Run it from the
+for a package Slang or LUSL shader. The compiler’s line information links it to the source. Run it from the
 **Target Code** button above the shader, or from the command palette while the
 shader has focus. The **Target Code** window opens beside Used By. Its summary
 names the source, the draft revision the code was compiled from (for example
@@ -393,7 +404,10 @@ the stage and entry function, and the target.
 
 Choose the target in the window's **Target** list:
 
-- **Metal** shows the Metal the build compiles.
+- **Metal** shows the normal build’s Metal with shader debug off. For LUSL, the
+  summary explains that optimization can combine or omit statements and their
+  line mappings. A build with shader debug enabled can preserve more statements
+  and change the generated Metal. See [Debug views](../modules/tooling/shader-language.md#debug-views).
 - **WGSL** shows the WGSL the build compiles for WebGPU.
 - **SPIR-V assembly** shows the build's SPIR-V as text, with an `OpLine`
   before the instructions of each source line. It is compiled with line
@@ -415,8 +429,8 @@ context that never calls the shader's functions may show no lines from it.
 - **Generated to source.** Moving the caret in the generated code moves the
   shader's caret to that line's source. Double-click a line, or press Return,
   to open its source; a line from another package shader opens that shader.
-  Lines from the generated wrapper or an SDK include say where they came from
-  and open nothing.
+  Lines the compiler attributes to the generated wrapper, lowered Slang module,
+  generated schema or layout headers, or SDK files name their origin and open nothing.
 - **Stale code.** Editing the draft, or choosing another context or target,
   turns the mapping off and says so, because the lines no longer match. After
   an edit the message names both revisions: the one the code came from and the
@@ -428,9 +442,9 @@ context that never calls the shader's functions may show no lines from it.
 
 For a LUSL shader, the build first lowers it to a generated Slang module, and
 the window shows the code compiled from that module. Its lines still link to
-the `.lusl` source and to the package `.luslh` headers it includes; the
-generated module never appears as a source. A `.luslh` header shows the code of
-a context whose program includes it.
+the `.lusl` source and to the authored `.luslh` headers it includes. When
+several programs share a header, run **Target Code** in the header to populate
+the context picker. Choose a program and select **Refresh**.
 
 Ray programs, SPIR-V with shader debug information, and the DXIL and GLSL
 targets have no line map yet and are refused with that reason. The browser editor does not compile

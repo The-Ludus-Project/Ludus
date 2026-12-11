@@ -110,6 +110,10 @@ class CookTests(unittest.TestCase):
         evidence=cook.read_json(first/'evidence.json')
         graph=next(p for p in evidence['programs'] if p['asset']=='0000000000000100')
         self.assertTrue(graph['maps'])
+        generated = (first / graph['generated']).read_bytes()
+        self.assertEqual(evidence['outputs'][graph['generated']], cook.sha(generated))
+        first_span = graph['maps'][0]
+        self.assertIn(b'state.Interactions += event.Amount', generated.splitlines()[first_span['compiled_line'] - 1])
         self.assertTrue(all(span['compiled_line']==span['line']+graph['first_line']-2 for span in graph['maps']))
         self.assertIn('SOURCE_SPANS',(first/'debug_maps.h').read_text())
         value=cook.read_json(self.root/'encounter.json')
