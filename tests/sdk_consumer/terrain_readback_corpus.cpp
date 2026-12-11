@@ -423,8 +423,8 @@ bool TryVerifyDrainageReadback(DrainageReadbackFixture fixture,
         TryCookDrainageReadbackRevision(field, revision) == false ||
         foundation::StableFingerprint128(foundation::MakeSpan(revision.GetManifestBytes())) != expected.Digest ||
         TryReadTerrainReadback(GetRevisionBytes(revision), readback) == false ||
-        readback.PagesRead !=
-            ((field.Grid.Columns - 1) / DRAINAGE_PAGE_CELLS) * ((field.Grid.Rows - 1) / DRAINAGE_PAGE_CELLS) ||
+        readback.PagesRead != static_cast<usize>((field.Grid.Columns - 1) / DRAINAGE_PAGE_CELLS) *
+                                  ((field.Grid.Rows - 1) / DRAINAGE_PAGE_CELLS) ||
         TryComputeDrainageReadback(fixture, readback.Grid, readback.HeightsMetres.AsView(), drainage) == false ||
         drainage.Summary.OutletAccumulation != GetTerrainSampleCount(field.Grid) ||
         drainage.OutletIndex != GetSampleIndex(field.Grid, expected.OutletColumn, expected.OutletRow) ||
