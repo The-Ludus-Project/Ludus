@@ -217,6 +217,7 @@ set(editor_viewport_sources
     src/viewport_screenshot.cpp
     src/internal/ray_path_overlay.h
     src/ray_path_overlay.cpp
+    src/camera_composition_preview.cpp
     src/preview_viewport.cpp
     src/internal/viewport_pass_bars.h
     src/viewport_pass_bars.cpp

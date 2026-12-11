@@ -1,4 +1,6 @@
 #include "internal/preview_viewport.h"
+
+#include "internal/camera_composition_preview.h"
 #include "internal/editor_icons.h"
 #include "internal/editor_style.h"
 #include "internal/empty_world_view.h"
@@ -2282,6 +2284,11 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
         }
     });
     viewMenu->addSeparator();
+    QAction* composition = viewMenu->addAction(QStringLiteral("Camera composition…"));
+    composition->setObjectName(QStringLiteral("viewportCameraComposition"));
+    connect(composition, &QAction::triggered, this, [this, preview]() {
+        ShowCameraCompositionPreview(*preview, *this);
+    });
     QAction* screenshot = viewMenu->addAction(QStringLiteral("Save screenshot…"));
     screenshot->setObjectName(QStringLiteral("viewportSaveScreenshot"));
     screenshot->setToolTip(QStringLiteral("Save the rendered image this viewport shows as a PNG file, at the "
