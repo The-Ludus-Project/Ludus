@@ -54,6 +54,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QDir>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
@@ -1442,6 +1443,103 @@ TEST_CASE("RT1 captures the saved adjoint-scattering World on CPU and Metal",
 #else
     SKIP("This saved World fixture qualifies native Metal Editor and SDK captures");
 #endif
+}
+
+TEST_CASE("RT1 captures the cooked skin retessellation fixtures on CPU and Metal",
+          "[.skin-retessellation][reference-compute]")
+{
+    const QString output = qEnvironmentVariable("LUDUS_SKIN_RETESS_CAPTURE");
+    if (output.isEmpty() == true)
+    {
+        SKIP("Run tests/sdk_consumer/skin_retessellation/verify.py to cook the fixtures and compare SDK captures.");
+    }
+    const QDir root(output);
+    CAPTURE(root.dirName().toStdString());
+    RenderScene scene;
+    QString error;
+    const QByteArray cooked = tests::ReadTestFile(root.filePath(QStringLiteral("scene.luscn")));
+    const bool hasLoadedScene = RenderScene::LoadCooked(cooked, {}, scene, error, {});
+    INFO(error.toStdString());
+    REQUIRE(hasLoadedScene == true);
+    REQUIRE(scene.Definition.Get() != nullptr);
+    REQUIRE(FindReferenceSubsurfaceMaterialName(scene) == QStringLiteral("Skin"));
+
+    // Match the installed reference_scene application's perspective, depth and jitter.
+    constexpr int32 EXTENT = 112;
+    constexpr uint32 SAMPLES = 64;
+    constexpr uint32 DEPTH = 4;
+    constexpr uint64 FIRST_SEED = 871;
+    constexpr uint64 STUDY_SEEDS = 6;
+    constexpr float32 NEAR_WORLD = .05F;
+    constexpr float32 FAR_WORLD = 100;
+    const ludus::resources::SceneDefinition& definition = *scene.Definition;
+    math::Matrix4 worldToView;
+    math::Matrix4 viewToClip;
+    REQUIRE(math::TryLookAt(definition.Eye, definition.Target, definition.Up, worldToView) ==
+            math::MathStatus::Success);
+    REQUIRE(math::TryPerspectiveReverseZ(definition.VerticalFov, 1, NEAR_WORLD, FAR_WORLD, viewToClip) ==
+            math::MathStatus::Success);
+    renderer::ViewDescription view;
+    view.WorldToClip = viewToClip * worldToView;
+    view.CameraPosition = definition.Eye;
+    view.Depth = renderer::DepthConvention::ReverseZ;
+    const QSize extent(EXTENT, EXTENT);
+    ViewportReferenceSettings settings;
+    settings.LongSide = EXTENT;
+    settings.Samples = SAMPLES;
+    settings.MaxDepth = DEPTH;
+    settings.ShouldCenterRays = false;
+    settings.Traversal = renderer::ReferenceTraversal::NativeQueries;
+    {
+        ViewportReferenceCapture capture;
+        REQUIRE(capture.Start({}, {}, scene, view, extent, settings, error) == false);
+        REQUIRE(error.contains(QStringLiteral("CPU oracle or GPU compute")) == true);
+        WARN(error.toStdString());
+    }
+
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] A Metal adapter is required for the paired skin capture");
+    }
+    rhi::DeviceInfo deviceInfo;
+    REQUIRE(rhi::GetDeviceInfo(device.Device, deviceInfo) == rhi::DeviceStatus::Ready);
+    REQUIRE(deviceInfo.Startup.SelectedBackend == rhi::Backend::Metal);
+    WARN("Metal adapter " << deviceInfo.Adapter.Name.GetData());
+    const uint64 seedCount = root.dirName() == QStringLiteral("disconnected") ? 1 : STUDY_SEEDS;
+    for (const renderer::ReferenceTraversal traversal :
+         {renderer::ReferenceTraversal::CpuOracle, renderer::ReferenceTraversal::GpuCompute})
+    {
+        settings.Traversal = traversal;
+        const QString mode =
+            traversal == renderer::ReferenceTraversal::CpuOracle ? QStringLiteral("cpu") : QStringLiteral("gpu");
+        for (uint64 seed = FIRST_SEED; seed < FIRST_SEED + seedCount; ++seed)
+        {
+            CAPTURE(seed, mode.toStdString());
+            settings.Seed = seed;
+            ViewportReferenceCapture capture;
+            const bool isStarted = capture.Start(device.Device, device.Surface, scene, view, extent, settings, error);
+            INFO(error.toStdString());
+            REQUIRE(isStarted == true);
+            const ViewportReferencePhase phase = RunToEnd(capture, GetCaptureTimeoutMilliseconds(traversal));
+            INFO(capture.GetError().toStdString());
+            REQUIRE(phase == ViewportReferencePhase::Complete);
+            renderer::ReferenceCaptureInfo information;
+            REQUIRE(capture.GetInfo(information) == true);
+            REQUIRE(information.Traversal == traversal);
+            REQUIRE(information.InvalidContributions == 0);
+            REQUIRE(information.SkippedTriangles == 0);
+            REQUIRE(information.MinimumSamples == SAMPLES);
+            REQUIRE(information.MaximumSamples == SAMPLES);
+
+            QByteArray bytes;
+            REQUIRE(capture.EncodeHdr(bytes, error) == true);
+            QSaveFile file(root.filePath(QStringLiteral("editor-%1-%2.luhdr").arg(mode).arg(seed)));
+            REQUIRE(file.open(QIODevice::WriteOnly) == true);
+            REQUIRE(file.write(bytes) == bytes.size());
+            REQUIRE(file.commit() == true);
+        }
+    }
 }
 
 TEST_CASE("RT1 skin scatters light under the character bust's surface on CPU and GPU",
