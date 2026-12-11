@@ -43,7 +43,9 @@
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/render_graph_capture.hpp>
+#include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/ray.h>
 #include <ludus/platform/entropy.h>
 #include <ludus/runtime/resources/scene.h>
 
@@ -644,7 +646,9 @@ Array<math::Vector3> CaptureReference(const CaptureDevice& device,
                                       const RenderScene& scene,
                                       const renderer::ViewDescription& view,
                                       renderer::ReferenceTraversal traversal,
-                                      const QString& savePath = {})
+                                      const QString& savePath = {},
+                                      bool shouldCenterRays = true,
+                                      uint64 seed = CAPTURE_SEED)
 {
     ViewportReferenceSettings settings;
     settings.LongSide = CAPTURE_WIDTH;
@@ -652,8 +656,8 @@ Array<math::Vector3> CaptureReference(const CaptureDevice& device,
     // One scattering event: the direct response of each board.
     settings.MaxDepth = 1;
     settings.Traversal = traversal;
-    settings.Seed = CAPTURE_SEED;
-    settings.ShouldCenterRays = true;
+    settings.Seed = seed;
+    settings.ShouldCenterRays = shouldCenterRays;
     const QSize extent(static_cast<int32>(CAPTURE_WIDTH), static_cast<int32>(CAPTURE_HEIGHT));
     ViewportReferenceCapture capture;
     QString error;
@@ -694,15 +698,24 @@ Array<math::Vector3> CaptureReference(const CaptureDevice& device,
     return radiance;
 }
 
+enum class RayGraphConfiguration : uint8
+{
+    NativeQuery,
+    ComputeBvh,
+};
+
 /// Capture the World through the compute ray-tracing template, the general graph, as the Editor's World graph
 /// capture does. Optionally save its LURGCAP file.
 Array<math::Vector3> CaptureGraph(const CaptureDevice& device,
                                   const RenderScene& scene,
                                   const renderer::ViewDescription& view,
-                                  const QString& savePath = {})
+                                  const QString& savePath = {},
+                                  RayGraphConfiguration configuration = RayGraphConfiguration::NativeQuery)
 {
     ViewportRasterSource source;
-    source.PackagePath = QStringLiteral(LUDUS_EDITOR_COMPUTE_RAY_GRAPH_FIXTURE);
+    source.PackagePath = configuration == RayGraphConfiguration::NativeQuery
+                             ? QStringLiteral(LUDUS_EDITOR_COMPUTE_RAY_GRAPH_FIXTURE)
+                             : QStringLiteral(LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE);
     ViewportGraphCapture capture;
     QSize extent;
     QString error;
@@ -1223,6 +1236,20 @@ TEST_CASE("The Khronos anisotropy World exports its cooked scene and matched cap
         WaitForValidatedScene(world);
         REQUIRE(world.Dirty() == false);
         world.StopPreview();
+
+        // Frame the bands from the lit side. The import's overview leaves the backlit bands a few pixels across.
+        constexpr float64 CAMERA_DISTANCE_WORLD = 8;
+        constexpr float32 VERTICAL_FOV_RADIANS = 0.65F;
+        const PreviewStartView camera
+        {
+            .EyeWorld = {0, 0, CAMERA_DISTANCE_WORLD},
+            .TargetWorld = {},
+            .VerticalFov = VERTICAL_FOV_RADIANS,
+        };
+        WorldDocument authored = world.Document();
+        QString error;
+        REQUIRE(authored.SetSceneStartView(MakeStartViewJson(camera), error) == true);
+        WriteFile(worldPath, authored.Encode());
     }
 
     RenderScene saved;
@@ -1271,42 +1298,94 @@ TEST_CASE("The Khronos anisotropy World exports its cooked scene and matched cap
 
     CaptureDevice device;
     REQUIRE(device.IsAvailable == true);
-    renderer::ViewDescription referenceView;
-    renderer::ViewDescription graphView;
-    QString error;
-    REQUIRE(saved.DescribeSavedView(CAPTURE_WIDTH, CAPTURE_HEIGHT, false, referenceView, error) == true);
-    REQUIRE(saved.DescribeSavedView(CAPTURE_WIDTH, CAPTURE_HEIGHT, true, graphView, error) == true);
-    WriteFile(output.filePath(QStringLiteral("view.bin")), EncodeView(graphView));
+    rhi::ComputeCapabilities computeCapabilities;
+    const rhi::RasterStatus computeStatus = rhi::GetComputeCapabilities(device.Device, computeCapabilities);
+    if (computeStatus == rhi::RasterStatus::Unsupported)
+    {
+        SKIP("[capability-unavailable:compute-storage] The World graph and GPU reference need compute storage");
+    }
+    REQUIRE(computeStatus == rhi::RasterStatus::Ready);
+    const bool shouldUseNativeQueries = qEnvironmentVariable("LUDUS_ANISOTROPY_TRAVERSAL") == QStringLiteral("Default");
+    if (shouldUseNativeQueries == true)
+    {
+        rhi::RayCapabilities capabilities;
+        const rhi::RasterStatus status = rhi::GetRayCapabilities(device.Device, capabilities);
+        if (status == rhi::RasterStatus::Unsupported)
+        {
+            SKIP("[capability-unavailable:inline-ray-queries] The selected World graph needs native ray queries");
+        }
+        REQUIRE(status == rhi::RasterStatus::Ready);
+    }
+    const RayGraphConfiguration configuration =
+        shouldUseNativeQueries == true ? RayGraphConfiguration::NativeQuery : RayGraphConfiguration::ComputeBvh;
     WriteFile(output.filePath(QStringLiteral("light-indices.json")),
               QJsonDocument(GetCookedLightIndices(saved)).toJson(QJsonDocument::Indented));
-    for (const LightSet set : {LIGHT_SETS[0], LIGHT_SETS[1]})
+    constexpr float64 OBLIQUE_VIEW_OFFSET_FRACTION = 0.25;
+    constexpr float64 RELATIVE_PIXEL_ERROR = 0.03;
+    // ViewportGraphCapture::Begin uses scene revision 1 as the graph seed. Both paths draw
+    // camera jitter from dimensions 0 and 1, so the sharp highlights receive the same samples.
+    constexpr uint64 GRAPH_CAPTURE_SEED = 1;
+    QJsonObject comparisons;
+    for (const bool isOblique : {false, true})
     {
-        const RenderScene presented = SwitchLights(saved, set);
-        const QString stem = output.filePath(QStringLiteral("editor-%1").arg(QLatin1String(GetLightSetName(set))));
-        const Array<math::Vector3> cpu = CaptureReference(device,
-                                                          presented,
-                                                          referenceView,
-                                                          renderer::ReferenceTraversal::CpuOracle,
-                                                          stem + QStringLiteral("-cpu.luhdr"));
-        const Array<math::Vector3> gpu = CaptureReference(device,
-                                                          presented,
-                                                          referenceView,
-                                                          renderer::ReferenceTraversal::GpuCompute,
-                                                          stem + QStringLiteral("-gpu.luhdr"));
-        REQUIRE(cpu.GetSize() == gpu.GetSize());
-        float64 radiance = 0;
-        float64 difference = 0;
-        for (usize index = 0; index < cpu.GetSize(); ++index)
+        RenderScene posed = saved;
+        if (isOblique == true)
         {
-            radiance += float64(math::Length(cpu[index]));
-            difference += float64(math::Distance(cpu[index], gpu[index]));
+            posed.StartView.EyeWorld.X +=
+                math::Distance(posed.StartView.EyeWorld, posed.StartView.TargetWorld) * OBLIQUE_VIEW_OFFSET_FRACTION;
         }
-        CAPTURE(radiance, difference);
-        CHECK(radiance > 0);
-        CHECK(difference <= radiance * 0.03);
-        if (CanCaptureGraph(device) == true)
+        const QString name = isOblique == true ? QStringLiteral("oblique") : QStringLiteral("saved");
+        renderer::ViewDescription referenceView;
+        renderer::ViewDescription graphView;
+        QString error;
+        REQUIRE(posed.DescribeSavedView(CAPTURE_WIDTH, CAPTURE_HEIGHT, false, referenceView, error) == true);
+        REQUIRE(posed.DescribeSavedView(CAPTURE_WIDTH, CAPTURE_HEIGHT, true, graphView, error) == true);
+        WriteFile(output.filePath(QStringLiteral("view-%1.bin").arg(name)), EncodeView(graphView));
+        for (const LightSet set : {LIGHT_SETS[0], LIGHT_SETS[1]})
         {
-            static_cast<void>(CaptureGraph(device, presented, graphView, stem + QStringLiteral("-graph.lurgcap")));
+            const RenderScene presented = SwitchLights(posed, set);
+            const QString stem =
+                output.filePath(QStringLiteral("editor-%1-%2").arg(name, QLatin1String(GetLightSetName(set))));
+            const Array<math::Vector3> cpu = CaptureReference(device,
+                                                              presented,
+                                                              referenceView,
+                                                              renderer::ReferenceTraversal::CpuOracle,
+                                                              stem + QStringLiteral("-cpu.luhdr"),
+                                                              false,
+                                                              GRAPH_CAPTURE_SEED);
+            const Array<math::Vector3> gpu = CaptureReference(device,
+                                                              presented,
+                                                              referenceView,
+                                                              renderer::ReferenceTraversal::GpuCompute,
+                                                              stem + QStringLiteral("-gpu.luhdr"),
+                                                              false,
+                                                              GRAPH_CAPTURE_SEED);
+            const Array<math::Vector3> graph =
+                CaptureGraph(device, presented, graphView, stem + QStringLiteral("-graph.lurgcap"), configuration);
+            REQUIRE(cpu.GetSize() == gpu.GetSize());
+            REQUIRE(cpu.GetSize() == graph.GetSize());
+            float64 referenceRadiance = 0;
+            float64 gpuDifference = 0;
+            float64 graphDifference = 0;
+            for (usize index = 0; index < cpu.GetSize(); ++index)
+            {
+                referenceRadiance += static_cast<float64>(math::Length(cpu[index]));
+                gpuDifference += static_cast<float64>(math::Distance(cpu[index], gpu[index]));
+                graphDifference += static_cast<float64>(math::Distance(cpu[index], graph[index]));
+            }
+            CAPTURE(isOblique, referenceRadiance, gpuDifference, graphDifference);
+            REQUIRE(referenceRadiance > 0);
+            const float64 relativeGpuError = gpuDifference / referenceRadiance;
+            const float64 relativeGraphError = graphDifference / referenceRadiance;
+            CAPTURE(relativeGpuError, relativeGraphError);
+            CHECK(relativeGpuError <= RELATIVE_PIXEL_ERROR);
+            CHECK(relativeGraphError <= RELATIVE_PIXEL_ERROR);
+            const QString comparison = QStringLiteral("%1-%2").arg(name, QLatin1String(GetLightSetName(set)));
+            comparisons.insert(comparison,
+                               QJsonObject{{QStringLiteral("gpuPixelError"), relativeGpuError},
+                                           {QStringLiteral("graphPixelError"), relativeGraphError}});
         }
     }
+    WriteFile(output.filePath(QStringLiteral("reference-comparison.json")),
+              QJsonDocument(comparisons).toJson(QJsonDocument::Indented));
 }

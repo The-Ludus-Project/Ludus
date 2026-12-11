@@ -6078,7 +6078,16 @@ cosine-azimuth midpoint grid, with a total-mass tolerance of 0.002. It compares
 the upper-hemisphere mass with accepted proposals from the CPU sampler and
 from paired RT1 captures. The paired environment captures use 16 × 16 pixels,
 64 samples per pixel, two seeds, and a tolerance of 0.018 for acceptance rate
-and 0.001 for raw pixel radiance.
+and 0.001 for raw pixel radiance. The uniform and equirectangular environment
+samplers normalize the azimuth pair before scaling it by the latitude radius.
+This preserves the sampled latitude and solid-angle density while keeping the
+incident direction within the transport unit-length tolerance. On Intel UHD
+Graphics 620 with Mesa 26.2.4, a 1,024-direction shader probe measured a maximum
+squared-length error of `1.08e-4` before normalization. The shader evaluates
+sine and cosine in the nearest quadrant and normalizes the resulting pair.
+The probe measured a maximum squared-length error of `2.38e-7` and a
+maximum azimuth-vector error of `1.83e-7` against CPU sine and cosine. The
+visible-normal disk sampler uses the same shader azimuth function.
 
 Thanks to Eric Heitz, [*Understanding the Masking-Shadowing Function in
 Microfacet-Based BRDFs*, §§3.4 and 5.4](https://jcgt.org/published/0003/02/03/paper.pdf),

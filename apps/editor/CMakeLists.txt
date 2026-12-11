@@ -1899,8 +1899,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         ludus_stage_render_graph_fixture("${compute_ray_source}" "${compute_ray_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_ray_tracing
             MANIFEST "${compute_ray_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_compute_bvh
+            MANIFEST "${compute_ray_staged}/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
-            "LUDUS_EDITOR_COMPUTE_RAY_GRAPH_FIXTURE=\"${editor_compute_ray_tracing_RUNTIME_PACKAGE}\"")
+            "LUDUS_EDITOR_COMPUTE_RAY_GRAPH_FIXTURE=\"${editor_compute_ray_tracing_RUNTIME_PACKAGE}\""
+            "LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE=\"${editor_compute_bvh_RUNTIME_PACKAGE}\"")
         target_sources(ludus_editor_tests PRIVATE tests/project_material_provider_tests.cpp tests/guided_fg_world_tests.cpp)
         # The same sources' frame capture profile, as `render-graph capture-profile` cooks it.
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_progressive_ray_capture
