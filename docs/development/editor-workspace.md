@@ -3812,6 +3812,13 @@ realtime fallback established in issue
 [#1391](https://github.com/The-Ludus-Project/Ludus/issues/1391).
 Use the built-in Engine Raster player to exercise the new load path.
 
+The built-in player was qualified through native Play and a relocated signed
+Release on a physical Apple M5. The baked World matched the viewport at
+11 fixed-exposure patches. The saved bake cache can be absent or stale and
+both cases cook a realtime World. The qualification records the package sizes,
+startup observations and GPU frame timings.
+[Built-in Engine Raster qualification](https://github.com/The-Ludus-Project/Ludus/issues/2851#issuecomment-7599891978)
+
 ### Qualifying baked lighting in Lighting Room
 
 Open the `examples/lighting-room` project, then open
