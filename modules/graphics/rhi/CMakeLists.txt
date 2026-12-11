@@ -366,6 +366,17 @@ if(TARGET ludus_rhi_render_tests)
         VERTEX VertexMain FRAGMENT FragmentMain)
 endif()
 
+if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/upload_ring.cmake")
+    ludus_add_upload_ring_consumer(ludus_rhi_upload_ring_consumer)
+    ludus_apply_project_defaults(ludus_rhi_upload_ring_consumer)
+    if(WIN32)
+        ludus_configure_win32_target(ludus_rhi_upload_ring_consumer)
+        ludus_attach_d3d12_agility(ludus_rhi_upload_ring_consumer "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
+            "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+    endif()
+endif()
+
 if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN AND NOT WIN32 AND LUDUS_SLANG_COMPILER AND (APPLE OR LUDUS_SPIRV_VALIDATOR))
     include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/native_interop.cmake")
     ludus_add_native_interop_fixture(ludus_rhi_native_interop_consumer "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")

@@ -42,6 +42,7 @@ checks it.
 | Capability | Gate |
 | --- | --- |
 | `portable-raster` | `DeviceCapabilities::PortableRaster`: the runtime raster profile renders and reads back |
+| `upload-ring-accounting` | Native SDK upload lifetime, padding, backing and readback checks pass |
 | `inline-ray-queries` | `rhi::GetRayCapabilities` returns Ready (`RayCapabilities::InlineQueries`, `DeviceCapabilities::RayQueries`) |
 | `ray-pipelines` | `RayCapabilities::RayPipelines` |
 | `procedural-intersections` | `RayCapabilities::ProceduralIntersections` |
@@ -174,6 +175,9 @@ missing evidence.
 | Vulkan | `surface-presentation` | Passed | physical | Intel UHD Graphics 620 (WHL GT2); native World signed charts | Mesa ANV | Ubuntu, Wayland | manual | `60477ea9b` | 2026-12-02 | [#2759 native seam replay](https://github.com/The-Ludus-Project/Ludus/pull/2759), [fixed-camera panel measurements](../architecture/renderer-systems.md#native-viewport-comparison) | |
 | Metal | `surface-presentation` | Passed | physical | Apple M5; native World signed charts | Metal | macOS, Cocoa | manual | `dfa023362` | 2026-12-04 | [#1378 signed charts and saved-bake replay](https://github.com/The-Ludus-Project/Ludus/issues/1378#issuecomment-7415201395) | |
 | D3D12 | `surface-presentation` | Gap | physical | No physical Windows adapter available; native World signed charts | — | Windows (pending) | manual | `e57c923b9` | 2026-12-11 | [Windows Editor WARP scope](editor-workspace.md#windows-authoring-viewport) | [#3124](https://github.com/The-Ludus-Project/Ludus/issues/3124) |
+| Vulkan | `upload-ring-accounting` | Passed | physical | Intel(R) UHD Graphics 620 (WHL GT2) | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1 LTS | manual | `d1a6dbf71` | 2026-12-11 | [#1295 installed SDK readback](https://github.com/The-Ludus-Project/Ludus/issues/1295#issuecomment-7614820401) |  |
+| Metal | `upload-ring-accounting` | Gap | physical | Hardware run pending | — | macOS | manual | `d1a6dbf71` | 2026-12-11 | [#1295 native scope](https://github.com/The-Ludus-Project/Ludus/issues/1295#issuecomment-7614820401) | [#3157](https://github.com/The-Ludus-Project/Ludus/issues/3157) |
+| D3D12 | `upload-ring-accounting` | Gap | physical | Hardware run pending | — | Windows | manual | `d1a6dbf71` | 2026-12-11 | [#1295 native scope](https://github.com/The-Ludus-Project/Ludus/issues/1295#issuecomment-7614820401) | [#3156](https://github.com/The-Ludus-Project/Ludus/issues/3156) |
 
 ### GPU annotation capture routes
 

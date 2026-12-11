@@ -948,6 +948,27 @@ across shutdown until late callbacks drain safely.
 Admission skips those occupied callback cells so the remaining free slices stay
 usable after restart.
 
+Use `GetUploadRingUsage(device, sample)` on the owner thread to observe this
+device's upload-side ring. Poll transfers separately when you need a sample
+after retirement. `LivePayloadBytes` covers published tickets,
+`CancelledRetainedPayloadBytes` follows completion ownership, and
+`AlignmentPaddingBytes` counts the extra copy bytes across both. Compare their
+sum with `OccupiedBytes` to measure fixed-slice slack. A GPU-only texture copy
+also holds a slice and contributes zero staging payload. `ReusableBytes`
+counts immediately usable slices. Check `Observation` before treating the
+logical totals as complete and check `BackingScope` before using
+`BackingBytes`. The [memory profiling design](../architecture/memory-profiling.md#rhi-upload-ring)
+describes how those bytes relate to existing allocator telemetry.
+
+The deterministic RHI fixture holds completion while two uploads overlap,
+destroys the caller's source, cancels a ticket and verifies safe reuse and
+readback. It also submits the same texels in one and two texture updates and
+checks the copy padding, occupied capacity and every readback byte. The
+installed SDK raster project runs the same accounting and readback controls
+against real native completion with
+`ctest --test-dir <sdk-raster-build> -R ludus_sdk_upload_ring_consumer -V`.
+The [GPU coverage ledger](gpu-coverage-ledger.md#ledger) records adapter evidence.
+
 ### Pipeline requests
 
 `RequestPipeline` copies the description and retains immutable shader/layout

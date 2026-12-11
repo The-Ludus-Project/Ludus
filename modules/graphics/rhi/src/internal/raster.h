@@ -9,6 +9,11 @@
 #include "storage.h"
 #include "texture.h"
 
+namespace ludus::graphics::rhi
+{
+enum class UploadRingBackingScope : foundation::uint8;
+}
+
 namespace ludus::graphics::rhi::internal
 {
 inline constexpr foundation::usize RASTER_CAPACITY = 64;
@@ -452,6 +457,7 @@ void RasterReset() noexcept;
 void RasterShutdown() noexcept;
 // Logical records can reset while an old browser callback still owns its cell.
 bool LifetimeTransferAvailable(bool, foundation::usize) noexcept;
+UploadRingBackingScope GetUploadRingBacking(foundation::uint64& outBytes) noexcept;
 RasterStatus LifetimeUpload(foundation::usize,
                             const BufferDescription&,
                             const internal::LifetimeUploadTarget&,

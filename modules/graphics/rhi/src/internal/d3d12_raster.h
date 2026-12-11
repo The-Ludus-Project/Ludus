@@ -7,6 +7,9 @@
 // retains every referenced slot through its accepted submission's queue fence.
 namespace ludus::graphics::rhi::backend::d3d12
 {
+/// Add the adapter's committed allocation size for a live resource; null contributes zero.
+[[nodiscard]] bool AddAllocationBytes(ID3D12Resource* resourceOrNull, foundation::uint64& inoutBytes) noexcept;
+
 inline constexpr usize MAX_COLOR_ATTACHMENTS = 4;
 inline constexpr uint32 MAX_VERTEX_STRIDE_BYTES = 256;
 struct Attachment final

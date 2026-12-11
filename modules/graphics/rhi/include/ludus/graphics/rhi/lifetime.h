@@ -32,6 +32,57 @@ struct StorageUsage final
 /// Copy current accounting without waiting or allocating; owner-thread only.
 /// Invalid handles preserve output. Other unavailable states zero output and report their status.
 [[nodiscard]] RasterStatus GetStorageUsage(DeviceHandle, StorageUsage&) noexcept;
+/// Coverage of the owner-thread upload-ring observation.
+enum class UploadRingObservation : ludus::foundation::uint8
+{
+    Unavailable, ///< No current ring could be observed.
+    Complete,    ///< All occupied slices have current owner records.
+    Incomplete,  ///< A backend still holds slices whose payload or owner is no longer observable.
+};
+/// Relationship of upload staging backing to allocation telemetry.
+enum class UploadRingBackingScope : ludus::foundation::uint8
+{
+    Unavailable,            ///< Native backing size is opaque or could not be determined.
+    AllocatorBlocks,        ///< API allocation spans already included in AllocationTelemetry::AllocatorBlockBytes.
+    SeparateApiAllocations, ///< API allocation sizes outside AllocationTelemetry's resource-only API total.
+};
+/// Byte accounting for one device's upload ring at an owner-thread observation boundary.
+struct UploadRingUsage final
+{
+    /// Completion owner of this sample. Device incarnations distinguish restarted rings.
+    DeviceHandle Owner{};
+    /// Process monotonic CPU time in nanoseconds at observation.
+    ludus::foundation::uint64 SampleNanoseconds = 0;
+    /// Whether the logical byte totals cover the entire ring.
+    UploadRingObservation Observation = UploadRingObservation::Unavailable;
+    /// Coverage and accounting relationship of BackingBytes.
+    UploadRingBackingScope BackingScope = UploadRingBackingScope::Unavailable;
+    /// Configured byte capacity across all slices in this ring.
+    ludus::foundation::usize CapacityBytes = 0;
+    /// Payload owned by published upload or update tickets, including Ready tickets awaiting release.
+    ludus::foundation::usize LivePayloadBytes = 0;
+    /// Payload retained by the completion owner after its ticket was cancelled.
+    ludus::foundation::usize CancelledRetainedPayloadBytes = 0;
+    /// Bytes added to known payloads for copy or row alignment, including cancelled operations.
+    ludus::foundation::usize AlignmentPaddingBytes = 0;
+    /// Whole-slice capacity held by known requests, including fixed-slice slack and GPU-only copies.
+    ludus::foundation::usize OccupiedBytes = 0;
+    /// Portion of OccupiedBytes still held by cancelled requests.
+    ludus::foundation::usize CancelledOccupiedBytes = 0;
+    /// Capacity immediately admissible by the ring, subject to other resource budgets.
+    ludus::foundation::usize ReusableBytes = 0;
+    /// Capacity outside OccupiedBytes and ReusableBytes, including late backend work or exhausted identities.
+    ludus::foundation::usize UnavailableBytes = 0;
+    /// Maximum known OccupiedBytes since this device started, updated on accepted requests.
+    ludus::foundation::usize PeakOccupiedBytes = 0;
+    /// Current native staging allocation sizes, including cached slices, when BackingScope is available.
+    /// Excludes destination resources, readback slices, CPU scratch, and residency.
+    ludus::foundation::uint64 BackingBytes = 0;
+};
+/// Copy the upload-ring owner sample without allocating, polling transfers or waiting for GPU work.
+/// Call on the device owner thread. Ready can return an Incomplete logical observation or
+/// Unavailable native backing. InvalidHandle preserves output; other rejected states reset it.
+[[nodiscard]] RasterStatus GetUploadRingUsage(DeviceHandle device, UploadRingUsage& outUsage) noexcept;
 /// Owned retained draw batch, scoped to one device incarnation. Copies do not transfer ownership.
 /// Main-thread use only. Submit or discard exactly once; stale copies are rejected.
 struct CommandBatch final
