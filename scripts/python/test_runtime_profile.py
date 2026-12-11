@@ -5,6 +5,7 @@ import os
 import runpy
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -99,6 +100,15 @@ def trace_document(tick_microseconds=1.0, frame_count=3):
             {"pid": 1, "tid": 0, "ts": start + 4, "ph": "i", "name": "FrameMark", "s": "t"},
         ]
     return {"traceEvents": events, "displayTimeUnit": "ns"}
+
+
+def startup_trace():
+    events = [{"pid": 1, "tid": 1, "ph": "i", "name": name, "ts": index * 10}
+              for index, name in enumerate(runtime_profile.STARTUP_BOUNDARIES, 1)]
+    events.insert(-3, {"pid": 1, "tid": 1, "ph": "i", "name": runtime_profile.STARTUP_PAINT_MARK, "ts": 85})
+    events[5:5] = [{"pid": 1, "tid": 1, "ph": phase, "name": runtime_profile.STARTUP_CATALOG_SCOPE, "ts": stamp}
+                   for phase, stamp in (("B", 51), ("E", 54))]
+    return {"traceEvents": events}
 
 
 def scenario_entry(**overrides):
@@ -269,6 +279,89 @@ class Workflow(unittest.TestCase):
         self.assertIn("name: runtime-profile-${{ matrix.lane }}", workflow)
         self.assertIn("path: out/runtime-profile/${{ matrix.lane }}/", workflow)
         self.assertNotIn("pull_request", workflow, "timings must not become a pull-request gate")
+
+
+@unittest.skipUnless(os.name == "posix", "native startup launcher uses POSIX pipes")
+class EditorStartup(unittest.TestCase):
+    def test_launch_timestamp_precedes_trace_export_and_teardown(self):
+        child = "import time; print('EDSTART,StartPage,CommandPaletteSearch,wayland,6.6.3', flush=True); time.sleep(0.2)"
+        before = runtime_profile.time.perf_counter_ns()
+        result, input_elapsed = runtime_profile.run_editor_startup(
+            [sys.executable, "-c", child], ROOT, os.environ, 5)
+        total = runtime_profile.time.perf_counter_ns() - before
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("EDSTART,StartPage,CommandPalette", result.stdout)
+        self.assertGreaterEqual(total - input_elapsed, 100_000_000)
+
+    def test_startup_timeout_retains_the_child_diagnostic(self):
+        child = "import time; print('waiting for Start Page', flush=True); time.sleep(10)"
+        with self.assertRaises(subprocess.TimeoutExpired) as stopped:
+            runtime_profile.run_editor_startup([sys.executable, "-c", child], ROOT, os.environ, 1)
+        self.assertIn("waiting for Start Page", stopped.exception.output)
+
+    def test_startup_requires_same_thread_ordered_readiness_and_input(self):
+        trace = startup_trace()
+        metrics = runtime_profile.parse_editor_startup(trace)
+        self.assertEqual(metrics["startup/catalog_interval_ns"], 3000)
+        self.assertEqual(metrics["startup/catalog_ready_before_workspace"], 1)
+        self.assertEqual(metrics["startup/capture_to_input_ns"], 100000)
+        self.assertEqual(metrics["startup/palette_to_input_ns"], 10000)
+        for name, change in (("EditorStartupInputAccepted", {"ts": 80}),
+                             ("EditorStartupWorkspaceVisible", {"tid": 2}),
+                             (runtime_profile.STARTUP_PAINT_MARK, {"name": "UnrelatedPaint"}),
+                             (runtime_profile.STARTUP_CATALOG_SCOPE, {"args": {"incomplete": True}})):
+            with self.subTest(name=name):
+                malformed = copy.deepcopy(trace)
+                next(event for event in malformed["traceEvents"] if event["name"] == name).update(change)
+                with self.assertRaises(runtime_profile.ProfileError):
+                    runtime_profile.parse_editor_startup(malformed)
+
+    def test_launch_state_and_trace_retention(self):
+        for state, warmup in (("cold", 0), ("warm", 1)):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                executable = root / "editor"
+                executable.touch()
+                scenario = runtime_profile.load_manifest(write_manifest(root, scenario_entry(
+                    executable="editor", trace=True, parser={"kind": "editor-startup", "state": state},
+                    warmup=warmup, repetitions=2)))[0]
+                seen = []
+
+                def launch(command, cwd, env, timeout):
+                    state_directory = Path(command[command.index("--profile-startup") + 1])
+                    existing_state = state_directory / "workspace.json"
+                    seen.append((state_directory, existing_state.exists()))
+                    existing_state.touch()
+                    Path(command[-1]).write_text(json.dumps(startup_trace()), encoding="utf-8")
+                    return SimpleNamespace(returncode=0, stdout="EDSTART,StartPage,CommandPaletteSearch,xcb,6.8.3\n"), 120000
+
+                with patch.object(runtime_profile, "run_editor_startup", side_effect=launch), patch.object(
+                    runtime_profile.time, "perf_counter_ns", side_effect=[0, 200000] * (warmup + 2)
+                ):
+                    result = runtime_profile.run_scenario(scenario, root, root / "out")
+                self.assertEqual(result["status"], "passed", result.get("reason"))
+                self.assertEqual(len({path for path, _ in seen}), 2 if state == "cold" else 1)
+                self.assertEqual([exists for _, exists in seen], [False, False] if state == "cold" else [False, True, True])
+                self.assertEqual(result["metrics"]["startup/launch_to_usable_ns"]["samples"], [120000, 120000])
+                self.assertEqual(len(result["traces"]), 2)
+                self.assertTrue(all((root / "out" / path).is_file() for path in result["traces"]))
+
+    def test_startup_rejects_missing_or_unexpected_input_completion(self):
+        scenario = next(scenario for scenario in runtime_profile.load_manifest(ROOT / runtime_profile.MANIFEST_PATH)
+                        if scenario.id == "editor-startup-cold")
+        for output in ("", "EDSTART,OtherWorkspace,CommandPaletteSearch,xcb,6.8.3\n",
+                       "EDSTART,StartPage,Unknown,xcb,6.8.3\n", "EDSTART,StartPage,CommandPaletteSearch,offscreen,6.8.3\n"):
+            with self.subTest(output=output), self.assertRaises(runtime_profile.ProfileError):
+                runtime_profile.parse_observations(scenario, output)
+
+    def test_macos_launch_resolves_the_cmake_bundle_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor"
+            path.parent.mkdir(parents=True)
+            path.touch()
+            with patch.object(runtime_profile.platform, "system", return_value="Darwin"):
+                self.assertEqual(runtime_profile.scenario_executable(root, "apps/editor/ludus_editor"), path)
 
 
 class Selection(unittest.TestCase):

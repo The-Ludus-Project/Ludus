@@ -34,6 +34,11 @@ using ludus::ui::WidgetId;
     return YES;
 }
 
+- (BOOL)acceptsFirstResponder
+{
+    return YES;
+}
+
 - (BOOL)isAccessibilityElement
 {
     return NO;
@@ -181,6 +186,12 @@ void CocoaAccessibility::Detach() noexcept
     container->RouteOrNull = nullptr;
     container->Nodes = nil;
     container->Roots = nil;
+    NSWindow* windowOrNull = container.window;
+    NSResponder* responderOrNull = windowOrNull.firstResponder;
+    if (responderOrNull != nil && (responderOrNull == container || responderOrNull == container->NativeField))
+    {
+        [windowOrNull makeFirstResponder:container.superview];
+    }
     [container->NativeField removeFromSuperview];
     container->NativeField = nil;
     [container removeFromSuperview];
@@ -209,6 +220,12 @@ void CocoaAccessibility::Publish(const Context& context) noexcept
         return;
     }
     LudusRuntimeAccessibilityView* container = (__bridge LudusRuntimeAccessibilityView*)mContainerOrNull;
+    NSWindow* windowOrNull = container.window;
+    NSView* hostOrNull = container.superview;
+    NSResponder* responderOrNull = windowOrNull.firstResponder;
+    const bool hasSurfaceResponder =
+        responderOrNull != nil &&
+        (responderOrNull == hostOrNull || responderOrNull == container || responderOrNull == container->NativeField);
     NSArray* previousRoots = container->Roots;
     NSMutableDictionary<NSNumber*, LudusRuntimeAccessibilityNode*>* previousNodes = container->Nodes;
     NSMutableDictionary<NSNumber*, LudusRuntimeAccessibilityNode*>* nextNodes = [NSMutableDictionary dictionary];
@@ -243,7 +260,6 @@ void CocoaAccessibility::Publish(const Context& context) noexcept
                                         static_cast<CGFloat>(bounds.Y),
                                         static_cast<CGFloat>(bounds.Width),
                                         static_cast<CGFloat>(bounds.Height));
-        NSWindow* windowOrNull = container.window;
         const NSRect screenFrame = windowOrNull == nil
                                        ? NSZeroRect
                                        : [windowOrNull convertRectToScreen:[container convertRect:frame toView:nil]];
@@ -317,19 +333,30 @@ void CocoaAccessibility::Publish(const Context& context) noexcept
     }
     container->Nodes = nextNodes;
     container->Roots = roots;
+    const bool hasFocusChanged = context.GetFocused() != container->Focus;
+    container->Focus = context.GetFocused();
+    id focusedElementOrNull = container.accessibilityFocusedUIElement;
+    if (hasSurfaceResponder == true)
+    {
+        // AppKit resolves window accessibility focus through the first responder. The child view lets
+        // AppKit find a retained control without exposing a decorative wrapper in the semantic tree.
+        NSView* nextResponderOrNull = hostOrNull;
+        if (focusedElementOrNull != nil)
+        {
+            nextResponderOrNull = focusedElementOrNull == container->NativeField ? container->NativeField : container;
+        }
+        if (windowOrNull.firstResponder != nextResponderOrNull)
+        {
+            [windowOrNull makeFirstResponder:nextResponderOrNull];
+        }
+    }
     if (hasChangedStructure == true || [roots isEqualToArray:previousRoots] == NO)
     {
         NSAccessibilityPostNotification(container, NSAccessibilityLayoutChangedNotification);
     }
-    const WidgetId focused = context.GetFocused();
-    if (focused != container->Focus)
+    if (hasFocusChanged == true && focusedElementOrNull != nil)
     {
-        container->Focus = focused;
-        id focusedElementOrNull = container.accessibilityFocusedUIElement;
-        if (focusedElementOrNull != nil)
-        {
-            NSAccessibilityPostNotification(focusedElementOrNull, NSAccessibilityFocusedUIElementChangedNotification);
-        }
+        NSAccessibilityPostNotification(focusedElementOrNull, NSAccessibilityFocusedUIElementChangedNotification);
     }
     for (NSString* announcement in announcements)
     {

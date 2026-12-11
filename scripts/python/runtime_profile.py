@@ -24,6 +24,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import selectors
 import shutil
 import subprocess
 import time
@@ -33,7 +34,7 @@ SCHEMA_VERSION = 1
 PERCENTILE_METHOD = "nearest-rank"
 MANIFEST_PATH = Path("config/runtime_profile_scenarios.json")
 OUTPUT_MARKER = ".ludus-runtime-profile"
-PARSER_KINDS = ("perfetto-scopes", "key-value", "csv", "regex", "tagged-rows")
+PARSER_KINDS = ("perfetto-scopes", "key-value", "csv", "regex", "tagged-rows", "editor-startup")
 SCENARIO_KEYS = frozenset({
     "id", "owner", "description", "target", "executable", "arguments", "cmake_options",
     "environment", "requires", "trace", "parser", "warmup", "repetitions", "timeout_seconds",
@@ -44,6 +45,7 @@ PARSER_KEYS = {
     "csv": frozenset({"kind", "header", "key", "metrics", "ignore"}),
     "regex": frozenset({"kind", "pattern"}),
     "tagged-rows": frozenset({"kind", "tables", "observe"}),
+    "editor-startup": frozenset({"kind", "state"}),
 }
 TABLE_KEYS = frozenset({"tag", "columns", "key", "metrics", "where", "rows"})
 # Capabilities the runner detects itself; anything else (presentation, a GPU
@@ -70,6 +72,22 @@ MAX_WARMUP = 10
 MAX_TIMEOUT_SECONDS = 1800
 NANOSECONDS_PER_MICROSECOND = 1000.0
 FRAME_MARK = "FrameMark"
+STARTUP_READY_TAG = "EDSTART"
+STARTUP_CATALOG_SCOPE = "EditorBuiltInRenderGraphCatalog"
+STARTUP_BOUNDARIES = {
+    "EditorStartupCaptureBegan": "capture_begin",
+    "EditorStartupBeforeQt": "before_qt",
+    "EditorStartupQtReady": "qt_ready",
+    "EditorStartupBeforeController": "before_controller",
+    "EditorStartupBeforeWindow": "before_window",
+    "EditorStartupWindowConstructed": "window_constructed",
+    "EditorStartupBeforeShow": "before_show",
+    "EditorStartupEventLoop": "event_loop",
+    "EditorStartupWorkspaceVisible": "workspace_visible",
+    "EditorStartupPaletteVisible": "palette_visible",
+    "EditorStartupInputAccepted": "input_accepted",
+}
+STARTUP_PAINT_MARK = "EditorStartupStartPagePaint"
 # A median shift is called out only above this relative size, and only when the
 # repetition ranges do not overlap. It is a reporting aid, not a gate.
 DEFAULT_NOTICE_FRACTION = 0.10
@@ -77,7 +95,7 @@ DEFAULT_NOTICE_FRACTION = 0.10
 # timebase is 41.67 ns per tick), so smaller trace-derived shifts are resolution
 # noise rather than a practical effect.
 TRACE_MINIMUM_EFFECT_NS = 250.0
-TRACE_METRIC_PREFIXES = ("scope=", "frames/")
+TRACE_METRIC_PREFIXES = ("scope=", "frames/", "startup/")
 NANOSECOND_SUFFIXES = ("_ns", "ns_per_operation")
 
 
@@ -159,6 +177,8 @@ def validate_parser(parser: object, where: str) -> Mapping[str, object]:
         observed = require_strings(parser["observe"], f"{where}.observe")
         if any(not ROW_TAG.match(tag) for tag in observed) or len(set(tags) | set(observed)) != len(tags) + len(observed):
             raise ProfileError(f"{where} table and observation tags must be distinct and match {ROW_TAG.pattern}")
+    elif kind == "editor-startup" and parser["state"] not in ("cold", "warm"):
+        raise ProfileError(f"{where}.state must be cold or warm")
     return dict(parser)
 
 
@@ -226,8 +246,10 @@ def load_manifest(path: Path) -> list[Scenario]:
         if not isinstance(entry["trace"], bool):
             raise ProfileError(f"{where}.trace must be a boolean")
         parser = validate_parser(entry["parser"], f"{where}.parser")
-        if parser["kind"] == "perfetto-scopes" and entry["trace"] is False:
-            raise ProfileError(f"{where} perfetto-scopes requires trace to be true")
+        if parser["kind"] in ("perfetto-scopes", "editor-startup") and entry["trace"] is False:
+            raise ProfileError(f"{where} {parser['kind']} requires trace to be true")
+        if parser["kind"] == "editor-startup" and parser["state"] == "warm" and entry["warmup"] == 0:
+            raise ProfileError(f"{where} must seed warm state with at least one warmup launch")
         scenarios.append(Scenario(
             id=scenario_id,
             owner=entry["owner"],
@@ -446,6 +468,14 @@ def parse_tagged_rows(output: str, tables: Sequence[Mapping[str, object]]) -> di
 
 def parse_observations(scenario: Scenario, output: str) -> dict[str, list[str]]:
     """Identity lines a tagged-rows scenario declares in ``observe``; each must appear exactly once."""
+    if scenario.parser["kind"] == "editor-startup":
+        lines = tagged_lines(output, STARTUP_READY_TAG)
+        if len(lines) != 1 or len(lines[0]) != 4 or lines[0][:2] != ["StartPage", "CommandPaletteSearch"]:
+            raise ProfileError("expected one Start Page and Command Palette search input completion record")
+        platform_name, qt_version = lines[0][2:]
+        if not re.fullmatch(r"cocoa|xcb|wayland[\w-]*", platform_name) or not re.fullmatch(r"[0-9.]+", qt_version):
+            raise ProfileError("startup requires a native Qt desktop platform and a Qt version")
+        return {STARTUP_READY_TAG: lines[0]}
     if scenario.parser["kind"] != "tagged-rows":
         return {}
     observations: dict[str, list[str]] = {}
@@ -524,6 +554,61 @@ def parse_perfetto_scopes(trace: Mapping[str, object] | Sequence[object]) -> dic
     return metrics
 
 
+def parse_editor_startup(trace: Mapping[str, object]) -> dict[str, float]:
+    """Verify ordered GUI milestones and measure the non-overlapping startup chain."""
+    events = trace["traceEvents"]
+    markers = {}
+    for name in (*STARTUP_BOUNDARIES, STARTUP_PAINT_MARK):
+        matches = [event for event in events if event.get("ph") in ("i", "I") and event.get("name") == name]
+        if len(matches) != 1:
+            raise ProfileError(f"expected one startup trace marker {name}, found {len(matches)}")
+        markers[name] = matches[0]
+    thread = (markers["EditorStartupCaptureBegan"].get("pid"), markers["EditorStartupCaptureBegan"].get("tid"))
+    if any((event.get("pid"), event.get("tid")) != thread for event in markers.values()):
+        raise ProfileError("startup milestones must be recorded on the same GUI thread")
+    times = {boundary: number(str(markers[name].get("ts")), name) for name, boundary in STARTUP_BOUNDARIES.items()}
+    if list(times.values()) != sorted(times.values()) or times["workspace_visible"] >= times["input_accepted"]:
+        raise ProfileError("startup trace milestones are out of order")
+    paint = number(str(markers[STARTUP_PAINT_MARK].get("ts")), STARTUP_PAINT_MARK)
+    if not times["before_show"] <= paint <= times["workspace_visible"]:
+        raise ProfileError("Start Page paint must precede workspace readiness")
+    # Thanks to Gene Amdahl, Validity of the Single Processor Approach to Achieving Large Scale
+    # Computing Capabilities (AFIPS 1967, pp. 483-485, https://doi.org/10.1145/1465482.1465560).
+    # Keep contiguous wall-clock phases and one nested candidate so a savings bound counts overlap once.
+    pairs = (
+        ("capture_to_visible", "capture_begin", "workspace_visible"),
+        ("capture_to_input", "capture_begin", "input_accepted"),
+        ("before_qt", "capture_begin", "before_qt"),
+        ("qt_initialization", "before_qt", "qt_ready"),
+        ("shell_setup", "qt_ready", "before_controller"),
+        ("controller_construction", "before_controller", "before_window"),
+        ("window_construction", "before_window", "window_constructed"),
+        ("prepare_to_show", "window_constructed", "before_show"),
+        ("show_to_event_loop", "before_show", "event_loop"),
+        ("event_loop_to_visible", "event_loop", "workspace_visible"),
+        ("visible_to_palette", "workspace_visible", "palette_visible"),
+        ("palette_to_input", "palette_visible", "input_accepted"),
+    )
+    metrics = {f"startup/{name}_ns": (times[end] - times[begin]) * NANOSECONDS_PER_MICROSECOND
+               for name, begin, end in pairs}
+    catalog = [event for event in events if event.get("name") == STARTUP_CATALOG_SCOPE]
+    metrics["startup/catalog_initializations"] = float(bool(catalog))
+    metrics["startup/catalog_interval_ns"] = 0.0
+    metrics["startup/catalog_ready_before_workspace"] = 0.0
+    if catalog:
+        if ([event.get("ph") for event in catalog] != ["B", "E"] or
+                any((event.get("pid"), event.get("tid")) != thread or
+                    (isinstance(event.get("args"), dict) and event["args"].get("incomplete") is True)
+                    for event in catalog)):
+            raise ProfileError("startup catalog initialization must be a complete GUI-thread scope")
+        start, end = (number(str(event.get("ts")), STARTUP_CATALOG_SCOPE) for event in catalog)
+        if not times["capture_begin"] <= start < end <= times["input_accepted"]:
+            raise ProfileError("startup catalog scope must complete between capture and accepted input")
+        metrics["startup/catalog_interval_ns"] = (end - start) * NANOSECONDS_PER_MICROSECOND
+        metrics["startup/catalog_ready_before_workspace"] = float(end <= times["workspace_visible"])
+    return metrics
+
+
 def parse_metrics(scenario: Scenario, output: str, trace_path: Path | None) -> dict[str, float]:
     parser = scenario.parser
     kind = parser["kind"]
@@ -536,7 +621,11 @@ def parse_metrics(scenario: Scenario, output: str, trace_path: Path | None) -> d
         except (OSError, ValueError) as error:
             raise ProfileError(f"trace is not valid JSON: {error}") from error
         trace_metrics = parse_perfetto_scopes(trace)
-    if kind == "perfetto-scopes":
+    if kind == "editor-startup":
+        if not isinstance(trace, dict):
+            raise ProfileError("startup trace must be a traceEvents document")
+        metrics = parse_editor_startup(trace)
+    elif kind == "perfetto-scopes":
         metrics = trace_metrics
     elif kind == "key-value":
         metrics = parse_key_value(output, parser["identity"], parser["metrics"])
@@ -567,6 +656,54 @@ def summarize(samples: Sequence[float]) -> dict[str, object]:
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
+def run_editor_startup(command: list[str], work: Path, environment: Mapping[str, str], timeout: int
+                       ) -> tuple[subprocess.CompletedProcess, int | None]:
+    """Timestamp the flushed input record on the launcher's clock while retaining the full log."""
+    output = bytearray()
+    pending = b""
+    input_elapsed = None
+    if os.name != "posix":
+        raise ProfileError("Editor startup profiling requires a Linux or macOS desktop")
+    ready_prefix = f"{STARTUP_READY_TAG},".encode("ascii")
+    with selectors.DefaultSelector() as selector:
+        started = time.perf_counter_ns()
+        with subprocess.Popen(command, cwd=work, env=environment, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT) as process:
+            try:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                deadline = started + timeout * 1_000_000_000
+                while selector.select(max(0, deadline - time.perf_counter_ns()) / 1_000_000_000):
+                    chunk = os.read(process.stdout.fileno(), 65536)
+                    observed = time.perf_counter_ns()
+                    if not chunk:
+                        remaining = max(0, deadline - observed) / 1_000_000_000
+                        code = process.wait(timeout=remaining)
+                        return subprocess.CompletedProcess(command, code, output.decode("utf-8", "replace")), input_elapsed
+                    output.extend(chunk)
+                    *lines, pending = (pending + chunk).split(b"\n")
+                    if input_elapsed is None and any(line.startswith(ready_prefix) for line in lines):
+                        input_elapsed = observed - started
+                    if observed >= deadline:
+                        break
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                if process.poll() is None:
+                    process.kill()
+            raise subprocess.TimeoutExpired(command, timeout, output=output.decode("utf-8", "replace"))
+
+
+def scenario_executable(build_dir: Path, relative: str) -> Path:
+    executable = build_dir / relative
+    if os.name == "nt":
+        return executable.with_suffix(".exe")
+    if platform.system() == "Darwin":
+        bundle = executable.parent / f"{executable.name}.app" / "Contents" / "MacOS" / executable.name
+        if bundle.is_file():
+            return bundle
+    return executable
+
+
 def run_scenario(scenario: Scenario, build_dir: Path, output_dir: Path,
                  repetitions: int | None = None, runner: Runner = subprocess.run,
                  controlled_environment: frozenset[str] = frozenset()) -> dict[str, object]:
@@ -576,9 +713,8 @@ def run_scenario(scenario: Scenario, build_dir: Path, output_dir: Path,
     the scenario's own ``environment`` is applied.
     """
     count = repetitions if repetitions is not None else scenario.repetitions
-    executable = build_dir / scenario.executable
-    if os.name == "nt":
-        executable = executable.with_suffix(".exe")
+    executable = scenario_executable(build_dir, scenario.executable)
+    is_startup = scenario.parser["kind"] == "editor-startup"
     work = output_dir / "work" / scenario.id
     logs = output_dir / "logs"
     traces = output_dir / "traces"
@@ -604,35 +740,50 @@ def run_scenario(scenario: Scenario, build_dir: Path, output_dir: Path,
         label = f"{scenario.id}-{'run' if measured else 'warmup'}-{index - scenario.warmup if measured else index}"
         trace_path = work / f"{label}.json" if scenario.trace else None
         command = [str(executable), *scenario.arguments]
+        if is_startup:
+            state = work / ("warm-state" if scenario.parser["state"] == "warm" else label)
+            state.mkdir(exist_ok=scenario.parser["state"] == "warm")
+            command.extend(["--profile-startup", str(state)])
         if trace_path is not None:
             command.extend(["--trace-output", str(trace_path)])
         log_path = logs / f"{label}.log"
         result["logs"].append(log_path.relative_to(output_dir).as_posix())
         started = time.perf_counter_ns()
+        input_elapsed = None
         try:
-            process = runner(command, cwd=work, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, errors="replace", timeout=scenario.timeout_seconds, check=False)
+            if is_startup:
+                process, input_elapsed = run_editor_startup(command, work, environment, scenario.timeout_seconds)
+            else:
+                process = runner(command, cwd=work, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, errors="replace", timeout=scenario.timeout_seconds, check=False)
         except subprocess.TimeoutExpired as error:
             log_path.write_text(str(error.output or ""), encoding="utf-8")
             result["reason"] = f"{label} exceeded {scenario.timeout_seconds}s"
             return result
-        except OSError as error:
+        except (OSError, ProfileError) as error:
             result["reason"] = f"{label} could not start: {error}"
             return result
         elapsed = time.perf_counter_ns() - started
         log_path.write_text(process.stdout or "", encoding="utf-8")
         if process.returncode != 0:
             result["reason"] = f"{label} exited with {process.returncode}"
+            if is_startup:
+                result["reason"] += f". See {log_path.relative_to(output_dir).as_posix()} for the startup failure"
             return result
         try:
             metrics = parse_metrics(scenario, process.stdout or "", trace_path)
             observed = parse_observations(scenario, process.stdout or "")
             adapter = decode_adapter(observed[ADAPTER_TAG]) if ADAPTER_TAG in observed else None
+            if is_startup:
+                if input_elapsed is None or not metrics["startup/capture_to_input_ns"] <= input_elapsed <= elapsed:
+                    raise ProfileError("no valid timed Start Page and Command Palette completion was observed")
+                metrics["startup/launch_to_usable_ns"] = float(input_elapsed)
         except ProfileError as error:
             result["reason"] = f"{label}: {error}"
             return result
         if observations is not None and observed != observations:
-            result["reason"] = f"{label} observed a different adapter, profile or backend than earlier runs"
+            changed_observation = "Qt desktop profile" if is_startup else "adapter, profile or backend"
+            result["reason"] = f"{label} observed a different {changed_observation} than earlier runs"
             return result
         observations = observed
         if adapter is not None and GPU_CAPABILITY in scenario.requires and adapter["software"] is True:
@@ -651,9 +802,11 @@ def run_scenario(scenario: Scenario, build_dir: Path, output_dir: Path,
         for name, value in metrics.items():
             per_metric.setdefault(name, []).append(value)
         if trace_path is not None:
-            kept = traces / f"{scenario.id}.json"
+            kept = traces / (f"{label}.json" if is_startup else f"{scenario.id}.json")
             shutil.move(str(trace_path), kept)
             result["trace"] = kept.relative_to(output_dir).as_posix()
+            if is_startup:
+                result.setdefault("traces", []).append(result["trace"])
     shutil.rmtree(work, ignore_errors=True)
     result["metrics"] = {name: summarize(values) for name, values in sorted(per_metric.items())}
     result["status"] = "passed"
@@ -797,7 +950,8 @@ def compare(report: Mapping[str, object], baseline: Mapping[str, object],
                 continue
             fraction = (current["median"] - before["median"]) / before["median"]
             separated = current["min"] > before["max"] or current["max"] < before["min"]
-            resolvable = (not name.startswith(TRACE_METRIC_PREFIXES) or not name.endswith(NANOSECOND_SUFFIXES)
+            trace_derived = name.startswith(TRACE_METRIC_PREFIXES) and name != "startup/launch_to_usable_ns"
+            resolvable = (not trace_derived or not name.endswith(NANOSECOND_SUFFIXES)
                           or abs(current["median"] - before["median"]) >= TRACE_MINIMUM_EFFECT_NS)
             deltas.setdefault(entry["id"], {})[name] = {
                 "baseline_median": before["median"],
@@ -854,14 +1008,17 @@ def render_summary(report: Mapping[str, object]) -> str:
                   + ("" if baseline.get("same_host") else " (different host identity; deltas are indicative only)") + "."]
         if baseline.get("same_percentiles", True) is False:
             lines += ["Percentile convention changed; p95 deltas are omitted until the next matching baseline."]
-    lines += ["", "| Scenario | Status | Runs | Wall median | Notable changes |", "| --- | --- | --- | --- | --- |"]
+    lines += ["", "| Scenario | Status | Runs | Median elapsed | Notable changes |", "| --- | --- | --- | --- | --- |"]
     deltas = report.get("comparison", {})
     for entry in scenarios:
         wall = entry["metrics"].get("process/wall_ns") if entry["status"] == "passed" else None
+        startup = entry["metrics"].get("startup/launch_to_usable_ns")
         notable = [name for name, delta in deltas.get(entry["id"], {}).items() if delta["notable"]]
         detail = entry.get("reason", "") if entry["status"] != "passed" else (", ".join(notable) or "none")
-        lines.append(f"| `{entry['id']}` | {entry['status']} | {entry['repetitions']} | "
-                     f"{format_value('wall_ns', wall['median']) if wall else '-'} | {detail} |")
+        duration = format_value("wall_ns", wall["median"]) if wall else "-"
+        if startup:
+            duration = f"{format_value('launch_to_usable_ns', startup['median'])} to usable"
+        lines.append(f"| `{entry['id']}` | {entry['status']} | {entry['repetitions']} | {duration} | {detail} |")
     for entry in scenarios:
         if entry["status"] != "passed":
             continue

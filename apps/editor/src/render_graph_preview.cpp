@@ -258,13 +258,13 @@ QString DescribeUnrenderedWorldFeatures(const QString& configuration, renderer::
     const QString graph = configuration.isEmpty() == true
                               ? QStringLiteral("The drawing graph")
                               : QStringLiteral("Graph configuration “%1”").arg(configuration);
-    const bool hasMissingAurora = (features & renderer::GetWorldFeatureBit(renderer::WorldFeature::Aurora)) != 0;
+    const bool hasOnlyMissingAurora = features == renderer::GetWorldFeatureBit(renderer::WorldFeature::Aurora);
     const QString rayHelp = functions.isEmpty() == true
                                 ? QString{}
                                 : QStringLiteral(" Call %1 from a ray callback, as the World features table in "
                                                  "Render Preview shows.")
                                       .arg(functions.join(QStringLiteral(" and ")));
-    const QString disableHelp = hasMissingAurora == true && functions.isEmpty() == true
+    const QString disableHelp = hasOnlyMissingAurora == true
                                     ? QStringLiteral("turn off Northern lights in Atmosphere Properties")
                                     : QStringLiteral("disable the Atmosphere entity in the World");
     return QStringLiteral("World features not rendered: %1. %2 draws the World without them. %3%4 Turn on Force "

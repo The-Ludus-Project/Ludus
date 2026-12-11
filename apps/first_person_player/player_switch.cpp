@@ -127,29 +127,29 @@ void PlayerSwitches::ObserveInput(const input::ActionState& action, [[maybe_unus
         return;
     }
     const bool isHeld = action.Value != 0;
-    [[maybe_unused]] std::string_view state;
+    [[maybe_unused]] const char* transition;
     if (action.Pressed == true)
     {
-        state = "pressed";
+        transition = "pressed";
     }
     else if (action.Cancelled == true)
     {
-        state = "cancelled";
+        transition = "cancelled";
     }
     else if (isHeld == true && mWasHeld == false)
     {
-        state = "held";
+        transition = "held";
     }
     else if (action.Released == true)
     {
-        state = "released";
+        transition = "released";
     }
     else
     {
         mWasHeld = isHeld;
         return;
     }
-    LUDUS_LOG_INFO(LOG_SWITCH, "WorldSwitchInput {} {}", tick, state);
+    LUDUS_LOG_INFO(LOG_SWITCH, "WorldSwitchInput {} {}", tick, transition);
     static_cast<void>(logging::LogSystem::Flush());
     // On the step after a fresh press, publish that the key is now held, without another attempt.
     mWasHeld = isHeld == true && action.Pressed == false;

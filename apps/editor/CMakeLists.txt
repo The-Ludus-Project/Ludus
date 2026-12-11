@@ -1286,6 +1286,10 @@ if(NOT EMSCRIPTEN)
 endif()
 
 qt_add_executable(ludus_editor main.cpp src/main_window.cpp)
+if(NOT EMSCRIPTEN)
+    target_sources(ludus_editor PRIVATE src/startup_profile.cpp)
+    target_link_libraries(ludus_editor PRIVATE Ludus::FoundationContainers Ludus::FoundationProfiling)
+endif()
 if(TARGET ludus_first_person_player)
     add_dependencies(ludus_editor ludus_first_person_player)
     # Stage beside the native editor executable, including inside its macOS bundle.
