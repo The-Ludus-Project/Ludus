@@ -29,14 +29,15 @@ namespace ludus::graphics::renderer::internal
 /// triangle keeps LUDUS_REFERENCE_SUBSURFACE_NO_REGION. Returns OutOfMemory, leaving the regions unchanged, when the
 /// scratch cannot be allocated.
 [[nodiscard]] rhi::RasterStatus BuildReferenceSubsurfaceRegions(ReferenceSceneData& inoutScene) noexcept;
-/// One probe segment of the exit search: OriginWorld + t DirectionWorld for t in [0, LengthWorld], meeting only the
-/// triangles of Region.
+/// One probe segment of the exit search: OriginWorld + t DirectionWorld for t in [MinimumDistanceWorld, LengthWorld],
+/// meeting only the triangles of Region.
 struct ReferenceSubsurfaceProbe final
 {
     foundation::math::Vector3 OriginWorld{};
     foundation::math::Vector3 DirectionWorld{};
     foundation::float32 LengthWorld = 0;
     foundation::uint32 Region = LUDUS_REFERENCE_SUBSURFACE_NO_REGION;
+    foundation::float32 MinimumDistanceWorld = 0;
 };
 /// A probe's hit: its scene triangle and barycentric (U, V).
 struct ReferenceSubsurfaceHit final
@@ -56,6 +57,11 @@ struct ReferenceSubsurfaceHit final
                                                            const ReferenceSubsurfaceProbe& probe,
                                                            foundation::uint32 index,
                                                            ReferenceSubsurfaceHit& outHit) noexcept;
+/// Measure the first same-region boundary along an inward segment, provided its geometric normal faces along
+/// the ray. Zero means no such boundary within the segment. Propagates the counting function's failures.
+[[nodiscard]] rhi::RasterStatus MeasureReferenceSubsurfaceThickness(const ReferenceSceneData& scene,
+                                                                    const ReferenceSubsurfaceProbe& probe,
+                                                                    foundation::float32& outThicknessWorld) noexcept;
 /// Christensen and Burley's normalized diffusion profile of each channel at `radiusWorld`, truncated at
 /// LUDUS_REFERENCE_SUBSURFACE_RADIUS_SCALE scattering distances and renormalized, per square world metre. Zero for a
 /// channel without a positive distance, at a nonpositive radius and beyond the truncation.

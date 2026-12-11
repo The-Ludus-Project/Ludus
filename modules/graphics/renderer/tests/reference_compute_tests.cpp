@@ -8129,17 +8129,6 @@ float64 IntegrateLitFraction(float64 distanceWorld, float64 x)
     const float64 split = math::Min(math::Abs(depth), radius);
     return simpson(0, split) + simpson(split, radius);
 }
-/// Each channel's truncated profile integrated over the back face of a slab of `thicknessWorld`, seen from a front
-/// point far from its rim: 1 - CDF(thickness) / CDF(radius) of the radial distribution.
-float64 IntegrateTransmittedFraction(float64 distanceWorld, float64 thicknessWorld)
-{
-    const float64 captured = LUDUS_REFERENCE_SUBSURFACE_NEAR_WEIGHT * LUDUS_REFERENCE_SUBSURFACE_NEAR_CAPTURED +
-                             (1 - LUDUS_REFERENCE_SUBSURFACE_NEAR_WEIGHT) * LUDUS_REFERENCE_SUBSURFACE_FAR_CAPTURED;
-    const float64 cumulative =
-        1 - LUDUS_REFERENCE_SUBSURFACE_NEAR_WEIGHT * math::Exp(-thicknessWorld / distanceWorld) -
-        (1 - LUDUS_REFERENCE_SUBSURFACE_NEAR_WEIGHT) * math::Exp(-thicknessWorld / (3 * distanceWorld));
-    return 1 - cumulative / captured;
-}
 // Thanks to Pat Hanrahan and Wolfgang Krueger, "Reflection from Layered Surfaces due to
 // Subsurface Scattering", SIGGRAPH '93, §§5–6, pp. 169–171,
 // https://www.cs.cornell.edu/courses/cs667/2004sp/readings/hanrahan-krueger.pdf.
@@ -8151,14 +8140,38 @@ struct SlabRadiance final
     SampleSums Transmitted;
 };
 
+constexpr usize SLAB_SCATTER_ORDER_COUNT = 4;
+constexpr usize SLAB_TWO_EVENTS = 2;
+constexpr usize SLAB_HIGHER_EVENTS = SLAB_SCATTER_ORDER_COUNT - 1;
+constexpr float64 SLAB_EXTINCTION_PER_METRE = 200;
+constexpr float64 SLAB_STANDARD_ERRORS = 6;
+constexpr float32 SLAB_THIN_WORLD = .005F;
+constexpr float32 SLAB_INTERMEDIATE_WORLD = .015F;
+constexpr float32 SLAB_HELD_OUT_WORLD = .025F;
+constexpr float32 SLAB_THICK_WORLD = .05F;
+constexpr float32 SLAB_HALF_SPACE_WORLD = 1;
+constexpr float64 SLAB_CONTROL_IRRADIANCE = static_cast<float64>(SKIN_LIGHT_INTENSITY);
+
+struct SlabTransport final
+{
+    SlabRadiance ScatteredRadiance;
+    StaticArray<SlabRadiance, SLAB_SCATTER_ORDER_COUNT> RadianceByOrder;
+    StaticArray<SlabRadiance, SLAB_SCATTER_ORDER_COUNT> EscapePowerByOrder;
+    SampleSums AbsorbedPower;
+};
+
 struct PlaneParallelSlab final
 {
     float64 OpticalThickness;
     float64 SingleScatteringAlbedo;
     float64 IncidentIrradiance;
+    float64 IncidentCosine = 1;
 };
 
-SlabRadiance MeasurePlaneParallelSlab(const PlaneParallelSlab& slab)
+// Thanks to Nicolas Holzschuch and Jean-Dominique Gascuel, "Double- and Multiple-Scattering Effects in Translucent
+// Materials", IEEE CG&A 33(3), 2013, pp. 66–76, https://doi.org/10.1109/MCG.2013.19, for testing two-event
+// scattering as a predictor of higher orders. Track each energy term per walk as well as the two axial detectors.
+SlabTransport MeasurePlaneParallelSlab(const PlaneParallelSlab& slab)
 {
     constexpr uint32 WALK_COUNT = 1U << 20U;
     constexpr uint64 COMPARATOR_SEED = 2541;
@@ -8167,17 +8180,14 @@ SlabRadiance MeasurePlaneParallelSlab(const PlaneParallelSlab& slab)
     const float64 scoreScale = slab.IncidentIrradiance * ISOTROPIC_PHASE_PER_STERADIAN;
     math::RandomStream random;
     REQUIRE(random.TryReseed(COMPARATOR_SEED, 0) == true);
-    SlabRadiance radiance;
-    SlabRadiance firstScatter;
+    SlabTransport transport;
     for (uint32 walk = 0; walk < WALK_COUNT; ++walk)
     {
         float64 depth = 0;
-        float64 cosine = 1;
-        float64 reflected = 0;
-        float64 transmitted = 0;
-        float64 firstReflected = 0;
-        float64 firstTransmitted = 0;
-        bool isFirst = true;
+        float64 cosine = slab.IncidentCosine;
+        usize order = 0;
+        StaticArray<float64, SLAB_SCATTER_ORDER_COUNT> reflected{};
+        StaticArray<float64, SLAB_SCATTER_ORDER_COUNT> transmitted{};
         while (true)
         {
             const float64 unit = (static_cast<float64>(random.NextUInt32()) + 0.5) * OPEN_UNIT_SCALE;
@@ -8188,36 +8198,86 @@ SlabRadiance MeasurePlaneParallelSlab(const PlaneParallelSlab& slab)
                 break;
             }
 
+            order = math::Min(order + 1, SLAB_HIGHER_EVENTS);
             // Both detectors view along the normal, so the projected area factor is one.
-            const float64 reflectedAtCollision = scoreScale * math::Exp(-depth);
-            const float64 transmittedAtCollision = scoreScale * math::Exp(depth - slab.OpticalThickness);
-            reflected += reflectedAtCollision;
-            transmitted += transmittedAtCollision;
-            if (isFirst == true)
-            {
-                firstReflected = reflectedAtCollision;
-                firstTransmitted = transmittedAtCollision;
-                isFirst = false;
-            }
+            reflected[order] += scoreScale * math::Exp(-depth);
+            transmitted[order] += scoreScale * math::Exp(depth - slab.OpticalThickness);
             cosine = 2 * Widen(random.NextFloat01()) - 1;
         }
-        radiance.Reflected.Add(reflected);
-        radiance.Transmitted.Add(transmitted);
-        firstScatter.Reflected.Add(firstReflected);
-        firstScatter.Transmitted.Add(firstTransmitted);
+
+        float64 totalReflected = 0;
+        float64 totalTransmitted = 0;
+        for (usize bucket = 0; bucket < SLAB_SCATTER_ORDER_COUNT; ++bucket)
+        {
+            transport.RadianceByOrder[bucket].Reflected.Add(reflected[bucket]);
+            transport.RadianceByOrder[bucket].Transmitted.Add(transmitted[bucket]);
+            totalReflected += reflected[bucket];
+            totalTransmitted += transmitted[bucket];
+            transport.EscapePowerByOrder[bucket].Reflected.Add(bucket == order && depth <= 0 ? slab.IncidentIrradiance
+                                                                                             : 0);
+            transport.EscapePowerByOrder[bucket].Transmitted.Add(
+                bucket == order && depth >= slab.OpticalThickness ? slab.IncidentIrradiance : 0);
+        }
+        transport.ScatteredRadiance.Reflected.Add(totalReflected);
+        transport.ScatteredRadiance.Transmitted.Add(totalTransmitted);
+        transport.AbsorbedPower.Add(depth > 0 && depth < slab.OpticalThickness ? slab.IncidentIrradiance : 0);
     }
 
-    // Check the first scattering order against the axial forms of §5 before using the all-order sum.
+    const float64 cosine = slab.IncidentCosine;
+    const float64 opticalPath = slab.OpticalThickness / cosine;
+    const float64 ballistic = math::Exp(-opticalPath);
     const float64 expectedFirstReflection =
-        scoreScale * slab.SingleScatteringAlbedo * (1 - math::Exp(-2 * slab.OpticalThickness)) / 2;
-    const float64 expectedFirstTransmission =
-        scoreScale * slab.SingleScatteringAlbedo * slab.OpticalThickness * math::Exp(-slab.OpticalThickness);
-    constexpr float64 COMPARATOR_STANDARD_ERRORS = 6;
+        scoreScale * slab.SingleScatteringAlbedo * (1 - math::Exp(-opticalPath - slab.OpticalThickness)) / (1 + cosine);
+    const float64 transmissionIntegral = cosine == 1 ? slab.OpticalThickness * ballistic
+                                                     : (math::Exp(-slab.OpticalThickness) - ballistic) / (1 - cosine);
+    const float64 expectedFirstTransmission = scoreScale * slab.SingleScatteringAlbedo * transmissionIntegral;
+    const SlabRadiance& firstScatter = transport.RadianceByOrder[1];
     CHECK(math::Abs(firstScatter.Reflected.GetMean() - expectedFirstReflection) <=
-          COMPARATOR_STANDARD_ERRORS * firstScatter.Reflected.GetStandardError());
-    CHECK(math::Abs(firstScatter.Transmitted.GetMean() - expectedFirstTransmission) <=
-          COMPARATOR_STANDARD_ERRORS * firstScatter.Transmitted.GetStandardError());
-    return radiance;
+          SLAB_STANDARD_ERRORS * firstScatter.Reflected.GetStandardError());
+    const SampleSums& ballisticPower = transport.EscapePowerByOrder[0].Transmitted;
+    // Beyond one expected uncollided walk, the opaque control needs an upper bound rather than a relative
+    // error check of exponentially rare escape events.
+    if (ballistic * WALK_COUNT >= 1)
+    {
+        CHECK(math::Abs(firstScatter.Transmitted.GetMean() - expectedFirstTransmission) <=
+              SLAB_STANDARD_ERRORS * firstScatter.Transmitted.GetStandardError());
+        CHECK(math::Abs(ballisticPower.GetMean() - slab.IncidentIrradiance * ballistic) <=
+              SLAB_STANDARD_ERRORS * ballisticPower.GetStandardError());
+    }
+    else
+    {
+        CHECK(ballisticPower.GetMean() <= SLAB_STANDARD_ERRORS * slab.IncidentIrradiance / WALK_COUNT);
+    }
+    return transport;
+}
+
+// Fit a bounded multiplier of the exactly-two-event escape power to the higher orders at one control.
+float64 FitSlabHigherOrders(const SampleSums& secondOrder, const SampleSums& higherOrders)
+{
+    constexpr float64 MAXIMUM_ORDER_MULTIPLIER = 8;
+    const float64 second = secondOrder.GetMean();
+    REQUIRE(second > 0);
+    return math::Min(higherOrders.GetMean() / second, MAXIMUM_ORDER_MULTIPLIER);
+}
+
+struct SlabPower final
+{
+    float64 Reflected;
+    float64 Transmitted;
+};
+
+SlabPower ExtrapolateSlabPower(const SlabTransport& transport, SlabPower multiplier, float64 diffuseBudget)
+{
+    const SlabRadiance& first = transport.EscapePowerByOrder[1];
+    const SlabRadiance& second = transport.EscapePowerByOrder[SLAB_TWO_EVENTS];
+    const float64 reflected = first.Reflected.GetMean() + second.Reflected.GetMean();
+    const float64 transmitted = first.Transmitted.GetMean() + second.Transmitted.GetMean();
+    const float64 predictedReflection = multiplier.Reflected * second.Reflected.GetMean();
+    const float64 predictedTransmission = multiplier.Transmitted * second.Transmitted.GetMean();
+    const float64 predicted = predictedReflection + predictedTransmission;
+    const float64 remaining = math::Max(0.0, diffuseBudget - (reflected + transmitted));
+    const float64 scale = predicted > remaining ? remaining / predicted : 1;
+    return {reflected + scale * predictedReflection, transmitted + scale * predictedTransmission};
 }
 
 constexpr uint32 SKIN_SAMPLES = 256;
@@ -8325,10 +8385,10 @@ void CheckSlabDifference(const char* measurement, const SampleSums& capture, con
     const float64 comparatorError = comparator.GetStandardError();
     // The capture and comparator use independent random streams.
     const float64 combinedError = math::Sqrt(captureError * captureError + comparatorError * comparatorError);
-    constexpr float64 MINIMUM_GAP_STANDARD_ERRORS = 6;
+    constexpr float64 AXIAL_MODEL_ERROR = .006;
     WARN(measurement << " capture " << capture.GetMean() << " (SE " << captureError << "), comparator "
                      << comparator.GetMean() << " (SE " << comparatorError << "), signed difference " << modelError);
-    CHECK(modelError > MINIMUM_GAP_STANDARD_ERRORS * combinedError);
+    CHECK(math::Abs(modelError) <= AXIAL_MODEL_ERROR + SLAB_STANDARD_ERRORS * combinedError);
 }
 
 // Columns per bin of a column profile; a bin also averages the rows.
@@ -8822,6 +8882,78 @@ TEST_CASE("Reference skin scatters only within its connected region on CPU and G
     }
 }
 
+TEST_CASE("Plane-parallel skin comparator resolves escape and absorption by scattering order", "[renderer][skin]")
+{
+    constexpr float64 OBLIQUE_INCIDENT_COSINE = .5;
+    constexpr float64 POWER_ROUNDING_TOLERANCE = 1e-10;
+    constexpr float64 LOW_ORDER_POWER_TOLERANCE = .015 * SLAB_CONTROL_IRRADIANCE;
+    bool hasHeldOutError = false;
+    for (usize channel = 0; channel < SLAB_CHANNELS.GetSize(); ++channel)
+    {
+        const float64 albedo = Widen(SKIN_ALBEDO.*SLAB_CHANNELS[channel]);
+        const SlabTransport calibration = MeasurePlaneParallelSlab(
+            {Widen(SLAB_THIN_WORLD) * SLAB_EXTINCTION_PER_METRE, albedo, SLAB_CONTROL_IRRADIANCE});
+        const float64 reflectionMultiplier =
+            FitSlabHigherOrders(calibration.EscapePowerByOrder[SLAB_TWO_EVENTS].Reflected,
+                                calibration.EscapePowerByOrder[SLAB_HIGHER_EVENTS].Reflected);
+        const float64 transmissionMultiplier =
+            FitSlabHigherOrders(calibration.EscapePowerByOrder[SLAB_TWO_EVENTS].Transmitted,
+                                calibration.EscapePowerByOrder[SLAB_HIGHER_EVENTS].Transmitted);
+
+        for (const PlaneParallelSlab slab :
+             {PlaneParallelSlab{Widen(SLAB_THIN_WORLD) * SLAB_EXTINCTION_PER_METRE, albedo, SLAB_CONTROL_IRRADIANCE},
+              PlaneParallelSlab{Widen(SLAB_THICK_WORLD) * SLAB_EXTINCTION_PER_METRE, albedo, SLAB_CONTROL_IRRADIANCE},
+              PlaneParallelSlab{Widen(SLAB_HALF_SPACE_WORLD) * SLAB_EXTINCTION_PER_METRE,
+                                albedo,
+                                SLAB_CONTROL_IRRADIANCE},
+              PlaneParallelSlab{Widen(SLAB_THIN_WORLD) * SLAB_EXTINCTION_PER_METRE,
+                                albedo,
+                                SLAB_CONTROL_IRRADIANCE,
+                                OBLIQUE_INCIDENT_COSINE}})
+        {
+            const bool isCalibration =
+                slab.OpticalThickness == Widen(SLAB_THIN_WORLD) * SLAB_EXTINCTION_PER_METRE && slab.IncidentCosine == 1;
+            const SlabTransport transport = isCalibration == true ? calibration : MeasurePlaneParallelSlab(slab);
+            float64 reflected = 0;
+            float64 transmitted = 0;
+            for (usize order = 0; order < SLAB_SCATTER_ORDER_COUNT; ++order)
+            {
+                const SlabRadiance& escape = transport.EscapePowerByOrder[order];
+                reflected += escape.Reflected.GetMean();
+                transmitted += escape.Transmitted.GetMean();
+                WARN("tau " << slab.OpticalThickness << " cosine " << slab.IncidentCosine << " channel " << channel
+                            << " order " << order << " reflected " << escape.Reflected.GetMean() << " (SE "
+                            << escape.Reflected.GetStandardError() << ") transmitted " << escape.Transmitted.GetMean()
+                            << " (SE " << escape.Transmitted.GetStandardError() << ")");
+            }
+            const float64 absorbed = transport.AbsorbedPower.GetMean();
+            CHECK(math::Abs(reflected + transmitted + absorbed - SLAB_CONTROL_IRRADIANCE) <= POWER_ROUNDING_TOLERANCE);
+            const float64 ballistic = transport.EscapePowerByOrder[0].Transmitted.GetMean();
+            const float64 available = SLAB_CONTROL_IRRADIANCE - ballistic;
+            const SlabPower estimate =
+                ExtrapolateSlabPower(transport, {reflectionMultiplier, transmissionMultiplier}, available);
+            const float64 reflectedError = estimate.Reflected - reflected;
+            const float64 transmittedError = estimate.Transmitted - (transmitted - ballistic);
+            CHECK(estimate.Reflected + estimate.Transmitted <= available + POWER_ROUNDING_TOLERANCE);
+            WARN("tau " << slab.OpticalThickness << " cosine " << slab.IncidentCosine << " channel " << channel
+                        << " absorbed " << absorbed << " (SE " << transport.AbsorbedPower.GetStandardError()
+                        << ") signed extrapolation error reflected " << reflectedError << " transmitted "
+                        << transmittedError);
+            if (isCalibration == true)
+            {
+                CHECK(math::Abs(reflectedError) <= POWER_ROUNDING_TOLERANCE);
+                CHECK(math::Abs(transmittedError) <= POWER_ROUNDING_TOLERANCE);
+            }
+            else
+            {
+                hasHeldOutError = hasHeldOutError || math::Abs(reflectedError) > LOW_ORDER_POWER_TOLERANCE ||
+                                  math::Abs(transmittedError) > LOW_ORDER_POWER_TOLERANCE;
+            }
+        }
+    }
+    CHECK(hasHeldOutError == true);
+}
+
 TEST_CASE("Reference skin slab reflection and transmission compared with plane-parallel transport",
           "[renderer][gpu][reference-compute][skin]")
 {
@@ -8836,12 +8968,13 @@ TEST_CASE("Reference skin slab reflection and transmission compared with plane-p
     MediumDevice devices;
     if (StartMediumDevice(devices) == false)
     {
-        SKIP("No supported reference renderer adapter");
+        SKIP("[capability-unavailable:compute-storage] No supported reference renderer adapter");
+    }
+    if (devices.HasGpu == false)
+    {
+        WARN("[capability-unavailable:compute-storage] Only the CPU skin slab sweep is available");
     }
 
-    constexpr float32 THIN_WORLD = .005F;
-    constexpr float32 THICK_WORLD = .05F;
-    constexpr float64 EXTINCTION_PER_METRE = 200;
     constexpr float64 NORMAL_INCIDENCE_FRESNEL = .04;
     // This Lambertian scale is the existing half-space profile's closed form.
     const Double3 diffuse =
@@ -8851,8 +8984,8 @@ TEST_CASE("Reference skin slab reflection and transmission compared with plane-p
     rr::ReferenceCaptureDescription capture = MakeSkinCapture(SKIN_SAMPLES, SKIN_FIRST_SEED);
     capture.LightCount = 1;
 
-    SlabChannels thinComparator;
-    for (const float32 thicknessWorld : {THIN_WORLD, THICK_WORLD})
+    for (const float32 thicknessWorld :
+         {SLAB_THIN_WORLD, SLAB_INTERMEDIATE_WORLD, SLAB_HELD_OUT_WORLD, SLAB_THICK_WORLD, SLAB_HALF_SPACE_WORLD})
     {
         CAPTURE(thicknessWorld);
         Array<SkinSceneItem> scene;
@@ -8904,10 +9037,6 @@ TEST_CASE("Reference skin slab reflection and transmission compared with plane-p
         capture.TargetSamples = SKIN_SAMPLES;
         SlabChannels cpuDiffusion;
         SlabChannels gpuDiffusion;
-        const Double3 transmitted{
-            diffuse.X * IntegrateTransmittedFraction(Widen(SKIN_DISTANCE_WORLD.X), Widen(thicknessWorld)),
-            diffuse.Y * IntegrateTransmittedFraction(Widen(SKIN_DISTANCE_WORLD.Y), Widen(thicknessWorld)),
-            diffuse.Z * IntegrateTransmittedFraction(Widen(SKIN_DISTANCE_WORLD.Z), Widen(thicknessWorld))};
         for (const rr::DirectLight* light : {&frontLight, &rearLight})
         {
             capture.Lights = light;
@@ -8915,45 +9044,61 @@ TEST_CASE("Reference skin slab reflection and transmission compared with plane-p
             SkinSeedImages gpu;
             CaptureSkinSeeds(devices, capture, cpu, gpu);
             const bool isFrontLit = light == &frontLight;
-            const Double3 cpuExpected = isFrontLit == true ? diffuse + Widen(cpuSpecular) : transmitted;
-            CheckSkinBins(cpu, [&](usize) { return cpuExpected; });
+            if (thicknessWorld == SLAB_HALF_SPACE_WORLD)
+            {
+                CheckSkinBins(cpu,
+                              [&](usize) { return isFrontLit == true ? diffuse + Widen(cpuSpecular) : Double3{}; });
+                CheckSkinBins(gpu,
+                              [&](usize) { return isFrontLit == true ? diffuse + Widen(gpuSpecular) : Double3{}; });
+            }
             RecordSlabRadiance(cpu, cpuSpecular, isFrontLit, cpuDiffusion);
             if (devices.HasGpu == true)
             {
-                const Double3 gpuExpected = isFrontLit == true ? diffuse + Widen(gpuSpecular) : transmitted;
-                CheckSkinBins(gpu, [&](usize) { return gpuExpected; });
                 RecordSlabRadiance(gpu, gpuSpecular, isFrontLit, gpuDiffusion);
             }
         }
 
-        const float64 opticalThickness = Widen(thicknessWorld) * EXTINCTION_PER_METRE;
+        if (thicknessWorld == SLAB_HALF_SPACE_WORLD)
+        {
+            continue;
+        }
+        const float64 opticalThickness = Widen(thicknessWorld) * SLAB_EXTINCTION_PER_METRE;
         for (usize channel = 0; channel < SLAB_CHANNELS.GetSize(); ++channel)
         {
-            CAPTURE(channel);
-            const SlabRadiance comparator = MeasurePlaneParallelSlab(
-                {opticalThickness, Widen(SKIN_ALBEDO.*SLAB_CHANNELS[channel]), Widen(SKIN_LIGHT_INTENSITY)});
-            if (thicknessWorld == THIN_WORLD)
-            {
-                thinComparator[channel] = comparator;
-            }
-            else
-            {
-                CHECK(comparator.Reflected.GetMean() > thinComparator[channel].Reflected.GetMean());
-                CHECK(comparator.Transmitted.GetMean() < thinComparator[channel].Transmitted.GetMean());
-            }
+            const float64 albedo = Widen(SKIN_ALBEDO.*SLAB_CHANNELS[channel]);
+            const SlabTransport comparator =
+                MeasurePlaneParallelSlab({opticalThickness, albedo, SLAB_CONTROL_IRRADIANCE});
             WARN("Skin slab " << thicknessWorld << " m, optical thickness " << opticalThickness << ", channel "
                               << channel);
-            CheckSlabDifference("CPU reflected", cpuDiffusion[channel].Reflected, comparator.Reflected);
-            CheckSlabDifference("CPU transmitted", cpuDiffusion[channel].Transmitted, comparator.Transmitted);
-            if (devices.HasGpu == true)
+            for (const SlabChannels* measured : {&cpuDiffusion, &gpuDiffusion})
             {
-                CheckSlabDifference("GPU reflected", gpuDiffusion[channel].Reflected, comparator.Reflected);
-                CheckSlabDifference("GPU transmitted", gpuDiffusion[channel].Transmitted, comparator.Transmitted);
+                if (measured == &gpuDiffusion && devices.HasGpu == false)
+                {
+                    continue;
+                }
+                const bool isCpu = measured == &cpuDiffusion;
+                const SlabRadiance& radiance = (*measured)[channel];
+                CheckSlabDifference(isCpu == true ? "CPU reflected" : "GPU reflected",
+                                    radiance.Reflected,
+                                    comparator.ScatteredRadiance.Reflected);
+                CheckSlabDifference(isCpu == true ? "CPU transmitted" : "GPU transmitted",
+                                    radiance.Transmitted,
+                                    comparator.ScatteredRadiance.Transmitted);
+                // Each Lambertian exit's Fresnel factor is at most 1 - F0. Undo that maximum and
+                // convert axial radiance to the corresponding angle-independent lobe power bound.
+                const float64 fluxScale = math::kPi / ((1 - NORMAL_INCIDENCE_FRESNEL) * SLAB_CONTROL_IRRADIANCE);
+                const float64 totalBound = (radiance.Reflected.GetMean() + radiance.Transmitted.GetMean() +
+                                            SLAB_STANDARD_ERRORS * (radiance.Reflected.GetStandardError() +
+                                                                    radiance.Transmitted.GetStandardError())) *
+                                           fluxScale;
+                CAPTURE(isCpu, channel, totalBound, albedo);
+                CHECK(totalBound <= albedo);
             }
         }
 
         // A pure absorber has no scattered signal. The attenuated collimated beam is a separate term.
-        const SlabRadiance zeroScatter = MeasurePlaneParallelSlab({opticalThickness, 0, Widen(SKIN_LIGHT_INTENSITY)});
+        const SlabRadiance zeroScatter =
+            MeasurePlaneParallelSlab({opticalThickness, 0, SLAB_CONTROL_IRRADIANCE}).ScatteredRadiance;
         CHECK(zeroScatter.Reflected.GetMean() == 0);
         CHECK(zeroScatter.Transmitted.GetMean() == 0);
     }
@@ -9094,6 +9239,13 @@ TEST_CASE("Reference skin rejects unsupported profiles and preserves the active 
             variant = capture;
             variant.MediumOrNull = &medium;
             CHECK(isExpected(begin(variant)));
+            constexpr float32 OPTICAL_WAVELENGTH_WORLD = .001F;
+            variant = capture;
+            variant.OpticalWavelengthWorld = OPTICAL_WAVELENGTH_WORLD;
+            if (hasDistance == true)
+            {
+                CHECK(begin(variant) == S::Unsupported);
+            }
             const S admitted = begin(capture);
             CHECK((admitted == S::Ready || admitted == S::Pending));
         }

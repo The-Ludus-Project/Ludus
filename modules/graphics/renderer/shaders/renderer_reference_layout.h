@@ -4,7 +4,7 @@
 // renderer_reference.slang. The packed scene and Parameters block reuse the GPU
 // preview layout (renderer_gpu_preview_layout.h); strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 19
+#define LUDUS_REFERENCE_KERNEL_VERSION 20
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -134,6 +134,27 @@
 #define LUDUS_REFERENCE_SUBSURFACE_FAR_CAPTURED 0.99872736620
 // Weight of the near component (rate 1 / d) in the normalized profile; the far component (rate 1 / 3d) has the rest.
 #define LUDUS_REFERENCE_SUBSURFACE_NEAR_WEIGHT 0.25
+// Finite-slab correction. Thickness is measured along the entry's inward geometric normal and normalized by the
+// largest RGB diffusion distance. Probe offsets ignore intersections below MIN_SCALE in these units. SOLID_SCALE
+// ends the smooth return to the original half-space profile, begun at THIN_SCALE. Orientation restricts the
+// thickness measurement to a back-facing boundary.
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_MIN_SCALE 0.0001f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE 1.25f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE 4.0f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_NORMAL_COSINE 0.5f
+// Effective optical depth per normalized thickness and bounded fits of the plane-parallel diffuse RGB response.
+// The fits use the plane-parallel calibration in renderer-systems.md, "Finite-slab correction".
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_OPTICAL_DEPTH_SCALE 8.0f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_BASE 0.42f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_SLOPE 0.35f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_BASE 2.3f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_SLOPE 1.57f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_BASE 0.24f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_SLOPE 0.15f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_RATE_BASE 0.64f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_RATE_SLOPE 0.60f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_POWER_BASE 0.99f
+#define LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_POWER_SLOPE 0.64f
 // The exit lobe's Fresnel factor reads the entry view rotated into the exit's frame by the smallest rotation between
 // the two oriented geometric normals. Below this value of 1 + cos(angle between them), the normals count as opposed and
 // the rotation is a half turn about the entry frame's first tangent.
