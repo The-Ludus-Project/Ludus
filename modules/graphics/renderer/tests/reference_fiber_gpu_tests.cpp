@@ -30,7 +30,8 @@ constexpr usize OPTICAL_PROFILES = 4;
 constexpr usize ANGULAR_SCENARIOS = OPTICAL_PROFILES * 2;
 constexpr usize ANGULAR_SEEDS = LUDUS_FIBER_PARITY_THREADS / ANGULAR_SCENARIOS;
 constexpr float32 ANGULAR_OFFSET = 0.42F;
-constexpr StaticArray<usize, 3> ANGULAR_ESTIMATOR_WORDS{
+constexpr usize ANGULAR_ESTIMATOR_COUNT = 3;
+constexpr StaticArray<usize, ANGULAR_ESTIMATOR_COUNT> ANGULAR_ESTIMATOR_WORDS{
     {LUDUS_FIBER_PARITY_FIBER_MEAN_WORD, LUDUS_FIBER_PARITY_LIGHT_MEAN_WORD, LUDUS_FIBER_PARITY_MIS_MEAN_WORD}};
 constexpr float32 NARROW_VARIANCE = 0.002F;
 constexpr float32 BROAD_VARIANCE = 0.2F;
@@ -275,7 +276,9 @@ void CheckVector(math::Vector4 packed, math::Vector3 expected)
 void CheckAngularQuadrature(const Records& records)
 {
     using Channel = float64 math::Vector3d::*;
-    constexpr StaticArray<Channel, 3> CHANNELS{{&math::Vector3d::X, &math::Vector3d::Y, &math::Vector3d::Z}};
+    constexpr usize COLOR_CHANNEL_COUNT = 3;
+    constexpr StaticArray<Channel, COLOR_CHANNEL_COUNT> CHANNELS{
+        {&math::Vector3d::X, &math::Vector3d::Y, &math::Vector3d::Z}};
     constexpr float64 QUADRATURE_TOLERANCE = 0.003;
     constexpr float64 STATISTICAL_DEVIATIONS = 6;
     for (usize scenario = 0; scenario < ANGULAR_SCENARIOS; ++scenario)
