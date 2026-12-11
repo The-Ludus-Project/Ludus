@@ -126,8 +126,7 @@ not. Logs recorded before the tag existed are read through the script's
 ## Ledger
 
 One row per backend, capability and adapter kind, with the latest evidence.
-For `gpu-annotations` and `detached-gpu-replay`, the capture route further qualifies
-the row and appears in its Device cell. Gap rows link the issue that tracks the
+A row for a specific capture route or workload names it in the Device cell. Gap rows link the issue that tracks the
 missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
@@ -156,6 +155,9 @@ missing evidence.
 | Vulkan | `detached-gpu-replay` | Passed | physical | Intel UHD Graphics 620; headless installed SDK in RenderDoc 1.47 | Mesa 26.2.4 | Ubuntu | manual | `5c80ee72a` | 2026-12-02 | [#1260 SDK resolve, texture, shader-revision and debugger checks](https://github.com/The-Ludus-Project/Ludus/issues/1260#issuecomment-7365616941) | |
 | Vulkan | `detached-gpu-replay` | Gap | physical | Intel UHD Graphics 620; selected-World Editor route pending runner and agent device access | — | Linux | manual | `e57c923b9` | 2026-12-10 | [#1260 backend scope](https://github.com/The-Ludus-Project/Ludus/issues/1260#issuecomment-7599213551) | [#3117](https://github.com/The-Ludus-Project/Ludus/issues/3117) |
 | D3D12 | `detached-gpu-replay` | Gap | physical | No physical Windows adapter available; installed SDK and Editor or hosted PIX replay pending | — | Windows | manual | `e57c923b9` | 2026-12-10 | [#1260 backend scope](https://github.com/The-Ludus-Project/Ludus/issues/1260#issuecomment-7599213551) | [#3116](https://github.com/The-Ludus-Project/Ludus/issues/3116) |
+| Vulkan | `surface-presentation` | Passed | physical | Intel UHD Graphics 620 (WHL GT2); native World signed charts | Mesa ANV | Ubuntu, Wayland | manual | `60477ea9b` | 2026-12-02 | [#2759 native seam replay](https://github.com/The-Ludus-Project/Ludus/pull/2759), [fixed-camera panel measurements](../architecture/renderer-systems.md#native-viewport-comparison) | |
+| Metal | `surface-presentation` | Passed | physical | Apple M5; native World signed charts | Metal | macOS, Cocoa | manual | `dfa023362` | 2026-12-04 | [#1378 signed charts and saved-bake replay](https://github.com/The-Ludus-Project/Ludus/issues/1378#issuecomment-7415201395) | |
+| D3D12 | `surface-presentation` | Gap | physical | No physical Windows adapter available; native World signed charts | — | Windows (pending) | manual | `e57c923b9` | 2026-12-11 | [Windows Editor WARP scope](editor-workspace.md#windows-authoring-viewport) | [#3124](https://github.com/The-Ludus-Project/Ludus/issues/3124) |
 
 ### GPU annotation capture routes
 
@@ -196,6 +198,17 @@ in [#3117](https://github.com/The-Ludus-Project/Ludus/issues/3117); agent device
 access is tracked by [#2970](https://github.com/The-Ludus-Project/Ludus/issues/2970).
 Physical Windows DXIL and PIX qualification is tracked by
 [#3116](https://github.com/The-Ludus-Project/Ludus/issues/3116).
+
+### Native World signed chart presentation
+
+These rows record the native Editor Lit replay for the opt-in signed RGBA16Float
+charts evaluated in [#1363](https://github.com/The-Ludus-Project/Ludus/issues/1363).
+They supplement the general presentation rows above. The WebGPU editor profile
+has no native bake worker. The cooked World and installed SDK consumption
+path has its own deliverable in [#2851](https://github.com/The-Ludus-Project/Ludus/issues/2851).
+
+The original Vulkan panel capture and CSV were local to the validation worktree.
+The linked renderer record preserves the measured values.
 
 ## Issues checked against the rule
 

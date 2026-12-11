@@ -7707,6 +7707,50 @@ the profile mean absolute error rose from 0.01210 to 0.01591. The same
 trigger excluded the broad control at 0.8 m height. The bound assumes an
 unoccluded finite panel parallel to the receiver.
 
+#### Native viewport comparison
+
+The Vulkan Wayland Lit replay in [#1363](https://github.com/The-Ludus-Project/Ludus/issues/1363)
+loaded the offline panel profiles through the Editor's signed bake sidecar.
+The fixed camera and the four-triangle, 512-byte layout were shared across
+each comparison. Centroid profiles stored three equal corner codes, so all
+four variants used the same texture format. Black and flat-irradiance
+controls calibrated the scene-linear receiver readings from the presented frames.
+
+| Reconstruction | Shadow mean absolute error, uniform / aligned | Maximum false light, uniform / aligned | Smooth mean absolute error, uniform / aligned |
+| --- | ---: | ---: | ---: |
+| Centroid | 0.00316 / 0.00144 | 0.00781 / 0 | 0.00322 / 0.00343 |
+| Corners | 0.00270 / 0.00428 | 0.000124 / 0.00781 | 0.00457 / 0.00523 |
+
+The viewport reproduced the offline error ordering. None of the shadow
+variants reached half the reference peak at the transition. Across all
+measured variants, the largest mean absolute difference between the
+calibrated viewport readings and the corresponding decoded chart was
+`9.36e-5` irradiance units. On the unoccluded receiver, the bound-guided
+split raised the narrow peak from 0.00065 to 0.02443 against a reference of
+0.15175. Its position moved from 0 to 0.3375 m, toward the 0.3625 m reference.
+The mean profile error rose from 0.01257 to 0.01652. The broad control kept
+its uniform split. These are recorded results from the fixed-camera
+experiment with precomputed panel radiance. The Editor's normal always-on
+worker uses selected analytic lights.
+
+The separate native bake replay in [#2759](https://github.com/The-Ludus-Project/Ludus/pull/2759)
+exercised the actual worker on the same two-plane World and camera for both
+modes. The accepted extraction identity was
+`644dab82dcaae6342bcd34a729da27e7b94e0c36922091eec9375cd031bff379`.
+Both modes used lighting key
+`5e06aacd025e605b079dab98c4a8dd28f2cd5adcd30d38764d1653f154d19a27`.
+The reported floor placement was `12905356496135840163`, source triangles 0
+and 1. The decoded edge midpoint red irradiance was 0.5986 and 3.8158 for
+the centroid bake, and 0.2426 and 0.2510 for the corner bake.
+The presented seam dropped from 0.5095 to 0.0126 in scene-linear red. Total
+chart payload doubled from 256 to 512 bytes. In that run, median GPU frame
+time was 5.91 and 5.95 ms and bake worker wall time was 1.64 and 1.37 ms.
+The replay covered pending, rejected and accepted replacements. A fresh
+Cocoa/Metal viewport on Apple M5 reused the exact saved charts in the
+[save/reopen replay](https://github.com/The-Ludus-Project/Ludus/issues/1378#issuecomment-7415201395).
+See the [GPU coverage ledger](../development/gpu-coverage-ledger.md#native-world-signed-chart-presentation)
+for the backend evidence.
+
 The experimental bounce-only profile uses the same signed level-zero tiles.
 For selected analytic sources it omits their direct connection at the
 virtual receiver. Subsequent material vertices still sample those lights.
