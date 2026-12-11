@@ -456,6 +456,52 @@ HPG 2017, §§3–5](https://doi.org/10.1145/3105762.3105783). The scalar compar
 uses derivative partitioning from [Yuksel, *High-Performance Polynomial Root
 Finding for Graphics*, HPG 2022, §3](https://www.cemyuksel.com/research/polynomials/).
 
+### Check paired fiber scattering at a fixed hit
+
+The circular Chiang fiber control uses a unit tangent along X. Azimuth is
+`atan2(Z, Y)` and the signed offset is the transverse hit offset divided by
+the fiber radius. The evaluator returns the scattering integrand per solid
+angle, with the fiber measure included. It exposes R, TT, TRT and the sum of
+the higher internal orders. Componentwise absorption is measured per fiber
+radius. At the tangent pole the azimuth is zero. The sampler selects a lobe
+by its summed RGB attenuation, then returns the total integrand divided by
+the marginal density of the selected direction.
+
+The scalar tests integrate in sine elevation and azimuth. They check the
+lossless lobe energies against binary64 Fresnel and a geometric series at
+normal and 80° elevations, for narrow and broad widths. The absolute energy
+and density tolerance is 0.005. Two sets of 16,384 draws at grazing test the
+marginal density in the lowest elevation bin. Absorption attenuates the
+longer internal path more strongly than TT and leaves R unchanged.
+
+The compute control compares 64 matched directional inputs and proposal
+samples. It also compares raw linear angular integrals with common random
+numbers, using eight seeds of 512 samples for each combination of optical
+profile and illumination. The directional distribution drops from 1 to
+0.125 below sine elevation −0.96875. The per-component matched tolerance
+is `0.002 × max(1, |CPU|)`. Independent midpoint quadrature on a 2,048 × 128
+grid checks each estimator's mean within six standard errors plus 0.003.
+
+Physical Vulkan results on Intel UHD Graphics 620, Mesa 26.0.8, are shown below
+for the red channel. The uncertainty is one standard error across seeds.
+
+| View and light | Quadrature | Fiber sampling | Uniform light sampling | Balance MIS |
+| --- | ---: | ---: | ---: | ---: |
+| Normal, lossless, dome | 1.00000 | 1.00000 ± 0.00000 | 0.83118 ± 0.12332 | 0.99593 ± 0.00182 |
+| Grazing, absorbing, dome | 0.53021 | 0.53574 ± 0.00356 | 0.44287 ± 0.13338 | 0.53611 ± 0.00367 |
+| Grazing, absorbing, directional | 0.24719 | 0.25148 ± 0.00212 | 0.21483 ± 0.05752 | 0.25105 ± 0.00205 |
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_reference_fiber_tests
+ctest --preset linux-clang-development -R '^ludus_reference_fiber_(tests|compute)$' --output-on-failure
+```
+
+The angular control exercises native compute storage and produces no scene
+images. Bounded strand cooking, runtime hit recovery, bundle transport,
+and render capture qualification remain with
+[#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374). The control
+also builds for the Metal test path. Its physical Metal run remains pending.
+
 ## Measure raster hair on the character bust
 
 Compare the [raster hair-card lobe](../architecture/renderer-systems.md#raster-hair-cards)

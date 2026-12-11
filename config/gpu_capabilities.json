@@ -73,6 +73,12 @@
       ]
     },
     {
+      "pattern": "^ludus_reference_fiber_compute$",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
       "pattern": "^ludus_ray_traversal_profiles$",
       "capabilities": [
         "procedural-intersections",
