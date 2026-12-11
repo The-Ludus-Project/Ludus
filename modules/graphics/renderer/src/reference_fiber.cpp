@@ -28,6 +28,12 @@ constexpr float32 MIN_AZIMUTHAL_SCALE = 0.05F;
 constexpr float32 MAX_AZIMUTHAL_SCALE = math::kPiF;
 constexpr float32 MAX_TILT_RADIANS = 0.25F;
 
+struct FiberInclination final
+{
+    float32 Sine;
+    float32 Cosine;
+};
+
 struct FiberOrder final
 {
     math::Vector3 Attenuation;
@@ -102,12 +108,12 @@ struct FiberDistribution final
     return sum * EvaluateExponential(-value);
 }
 
-[[nodiscard]] float32 EvaluateLongitudinal(const FiberOrder& order, float32 sine, float32 cosine) noexcept
+[[nodiscard]] float32 EvaluateLongitudinal(const FiberOrder& order, FiberInclination incident) noexcept
 {
-    const float32 sineSum = sine + order.Sine;
-    const float32 cosineDifference = cosine - order.Cosine;
+    const float32 sineSum = incident.Sine + order.Sine;
+    const float32 cosineDifference = incident.Cosine - order.Cosine;
     const float32 exponent = -0.5F * (sineSum * sineSum + cosineDifference * cosineDifference) / order.Variance;
-    return EvaluateExponential(exponent) * EvaluateScaledBessel(cosine * order.Cosine / order.Variance) /
+    return EvaluateExponential(exponent) * EvaluateScaledBessel(incident.Cosine * order.Cosine / order.Variance) /
            (order.Variance * (1 - EvaluateExponential(-2 / order.Variance)));
 }
 
@@ -188,7 +194,7 @@ MakeDistribution(const ReferenceFiberParameters& parameters, float32 signedOffse
                                                             math::Vector3 lightTangent) noexcept
 {
     const float32 sine = math::Clamp(lightTangent.X, -1.0F, 1.0F);
-    const float32 cosine = ComputeCosine(sine);
+    const FiberInclination incident{ .Sine = sine, .Cosine = ComputeCosine(sine) };
     const float32 azimuth = ComputeFiberAzimuth(lightTangent);
     ReferenceFiberEvaluation evaluation;
     for (usize i = 0; i < distribution.Orders.GetSize(); ++i)
@@ -197,7 +203,7 @@ MakeDistribution(const ReferenceFiberParameters& parameters, float32 signedOffse
         const float32 azimuthal = i == LUDUS_FIBER_INTERNAL_TAIL
                                       ? 1 / math::kTauF
                                       : EvaluateAzimuthal(distribution, azimuth, order.AzimuthRadians);
-        evaluation.Lobes[i] = order.Attenuation * (EvaluateLongitudinal(order, sine, cosine) * azimuthal);
+        evaluation.Lobes[i] = order.Attenuation * (EvaluateLongitudinal(order, incident) * azimuthal);
         evaluation.Value = evaluation.Value + evaluation.Lobes[i];
     }
     evaluation.Pdf = SumChannels(evaluation.Value) / distribution.AttenuationSum;
