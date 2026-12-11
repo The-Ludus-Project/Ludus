@@ -1458,7 +1458,11 @@ TEST_CASE("RT1 captures the cooked skin retessellation fixtures on CPU and Metal
     RenderScene scene;
     QString error;
     const QByteArray cooked = tests::ReadTestFile(root.filePath(QStringLiteral("scene.luscn")));
-    const bool hasLoadedScene = RenderScene::LoadCooked(cooked, {}, scene, error, {});
+    // The cooked bundle owns the ordered geometry and material bindings. Give the three preview objects stable IDs.
+    constexpr char LEVEL[] =
+        R"({"id":"skin-retessellation","objects":[{"id":"fixture-0"},{"id":"fixture-1"},{"id":"fixture-2"}]})";
+    const bool hasLoadedScene =
+        RenderScene::LoadCooked(cooked, QJsonDocument::fromJson(LEVEL).object(), scene, error, {});
     INFO(error.toStdString());
     REQUIRE(hasLoadedScene == true);
     REQUIRE(scene.Definition.Get() != nullptr);
