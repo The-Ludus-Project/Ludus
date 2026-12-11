@@ -199,18 +199,19 @@ TEST_CASE("Compact curved strands render through CPU and GPU reference capture",
                 Pixels compute;
                 CaptureAndRejectReplacement(cpu, description, surface, scalar);
                 CaptureAndRejectReplacement(gpu, description, surface, compute);
-                if (count > 1)
-                {
-                    CHECK(scalar[0].Indirect.X + scalar[1].Indirect.X + scalar[2].Indirect.X + scalar[3].Indirect.X >
-                          0);
-                }
+                float32 indirectRed = 0;
                 for (usize pixel = 0; pixel < PIXELS; ++pixel)
                 {
+                    indirectRed += scalar[pixel].Indirect.X;
                     CAPTURE(pixel, scalar[pixel].Radiance.X, compute[pixel].Radiance.X);
                     CHECK(scalar[pixel].Radiance.X > 0);
                     CHECK(math::Length(scalar[pixel].Radiance - compute[pixel].Radiance) <= LINEAR_TOLERANCE);
                     CHECK(math::Length(scalar[pixel].Direct - compute[pixel].Direct) <= LINEAR_TOLERANCE);
                     CHECK(math::Length(scalar[pixel].Indirect - compute[pixel].Indirect) <= LINEAR_TOLERANCE);
+                }
+                if (count > 1)
+                {
+                    CHECK(indirectRed > 0);
                 }
             }
         }
