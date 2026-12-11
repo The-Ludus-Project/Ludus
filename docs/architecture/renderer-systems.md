@@ -4061,12 +4061,21 @@ irradiance. This is the cost of the trial shader and its frame setup.
 Polygon integration, environment baking, material decoding and a
 full World frame require separate measurements on any admitted variant.
 
-The tested candidate stays in the offline and offscreen trials. The added lobe fails the
-finite-light quality budget and the split-sum route loses the grazing
-shape. No candidate qualified for an Editor World or installed SDK graph
-replay. Measured-material fitting and a blinded appearance comparison
-remain open. They would inform the choice of a qualified candidate or any
-change to the default shading of authored materials.
+The tested candidate stays in the offline and offscreen trials. Its added
+lobe exceeded the finite-light error budget and the Apple M5 frame-time
+budget. The split-sum route also lost the grazing highlight shape. The
+Editor World and installed SDK graph replays apply to a candidate that
+meets those budgets. [Physical Vulkan timing follow-up](https://github.com/The-Ludus-Project/Ludus/issues/3122).
+
+In the offline measured-material comparison, each model was fit independently
+to the same MERL directions with the same parameter bounds. For black oxidized
+steel, held-out scene-linear RGB RMS error was 21.87% for single scattering and
+21.90% with compensation. Its sphere-image error increased from 30.57% to
+31.38% under the compact light and decreased from 32.83% to 30.11% under the
+broad light. The smoother aluminum bronze control changed by less than 0.02
+percentage points in either image. Blinded reviewer observations for the
+matched-exposure panels remain pending.
+[Measured-material results](https://github.com/The-Ludus-Project/Ludus/issues/1365#issuecomment-7366722699).
 
 #### White furnace sphere scene
 
