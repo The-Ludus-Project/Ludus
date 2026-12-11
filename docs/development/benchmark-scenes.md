@@ -382,6 +382,68 @@ LUDUS_HAIR_CURLS_GEOMETRY=out/hair-curls/black_hair.pbrt \
     '[.strand-proxy-asset]'
 ```
 
+### Compare compact strand intersections offline
+
+The [strand geometry comparison](#check-the-hair-curls-strand-proxy-budget)
+uses the proxy's flat end caps and the same cubic controls and radii in both
+representations. The compact candidate defines the side as the boundary of a
+sweep of circular discs in the tangent's normal plane. Its radius varies
+linearly over the cubic parameter. Degenerate or folded side parameterizations
+are outside this test.
+
+In a coordinate frame where the ray is the positive Z axis, write the
+centerline as `(x(u), y(u), z(u))` and the radius as `r(u)`. The side must
+satisfy the disc-plane equation and its circular boundary equation. Eliminating
+ray distance leaves the polynomial
+`(x² + y² - r²) z′² + (x x′ + y y′)²`. Recover the ray distance in the original
+equations and check the finite ray interval. If the ray lies in a plane of a
+side cross-section, solve the circle in that plane. An endpoint disc hit
+requires a unique crossing of its plane. The side owns a rim point for a ray
+coplanar with the cap.
+
+The candidate subdivides the polynomial in exact rational Bernstein form.
+When every coefficient has the same weak sign, strictly positive interior
+Bernstein weights rule out an interior root unless the polynomial is
+identically zero. Endpoint roots remain eligible. A work limit or a continuum
+of roots produces an unresolved query. An independent 80-digit scalar solve
+partitions the original polynomial at derivative roots and bisects each
+monotone interval. The candidate uses the same scalar refinement only after
+it has rejected intervals. The straight-cylinder distances and cap normal
+provide an independent geometry control.
+
+On 13 probes, interval rejection retained all 27 scalar roots, including
+roots later excluded by the finite ray interval or surface checks. It visited
+707 intervals and used 3,696 scalar bisections after pruning, compared with
+9,235 in the full scalar solve. The maximum side residual, measured as the
+distance from the computed hit to its cross-section rim, was about
+`1.8e-59` in fixture units. The curved double crossing selected distances
+2.960446 and 4.958868 when the near plane moved from 0 to 4. Reversing candidate
+order preserved the accepted hit. The tangency fixture checks offsets at,
+and 0.000001 fixture units either side of, the 0.1-radius silhouette.
+
+| Proxy | Straight control triangles | Largest fixture triangles | Maximum common-hit distance error | Maximum normal-angle error |
+| --- | ---: | ---: | ---: | ---: |
+| Four sides | 12 | 2,052 | 0.04000 | 45.001° |
+| Eight sides | 28 | 4,108 | 0.01124 | 22.502° |
+
+The triangle counts include both caps. At 256 packed bytes per triangle the
+largest fixture requires about 0.50 MiB and 1.00 MiB respectively. These
+synthetic measurements test the geometry and pruning contract. The exact
+rational candidate provides a control for a finite-precision implementation.
+Runtime traversal, full-lock cost, GPU execution and fiber transport remain
+part of [#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374).
+
+```bash
+python3 scripts/python/benchmark_strand_intersections.py
+python3 -m unittest discover -s scripts/python -p test_benchmark_strand_intersections.py -v
+```
+
+The projection and polynomial rejection build on [Reshetov, *Exploiting
+Budan-Fourier and Vincent's Theorems for Ray Tracing 3D Bézier Curves*,
+HPG 2017, §§3–5](https://doi.org/10.1145/3105762.3105783). The scalar comparator
+uses derivative partitioning from [Yuksel, *High-Performance Polynomial Root
+Finding for Graphics*, HPG 2022, §3](https://www.cemyuksel.com/research/polynomials/).
+
 ## Measure raster hair on the character bust
 
 Compare the [raster hair-card lobe](../architecture/renderer-systems.md#raster-hair-cards)
