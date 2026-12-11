@@ -65,10 +65,15 @@ void WriteLayout(const char* name, usize value) noexcept
     constexpr usize CAPACITY = 96;
     char line[CAPACITY] = {};
     const usize length = std::strlen(name);
-    std::memcpy(line, name, length);
+    if (length >= CAPACITY - 1)
+    {
+        return;
+    }
+    std::memcpy(line, name, length + 1);
     const std::to_chars_result result = std::to_chars(line + length, line + CAPACITY - 1, value);
     if (result.ec == std::errc{})
     {
+        *result.ptr = '\0';
         WriteTrace(line);
     }
 }
@@ -167,3 +172,4 @@ extern "C" LUDUS_GAME_API_EXPORT Status LudusGetGameApi(uint32 hostAbiMajor,
     };
     return Status::Ok;
 }
+// NOLINTEND(bugprone-easily-swappable-parameters)
