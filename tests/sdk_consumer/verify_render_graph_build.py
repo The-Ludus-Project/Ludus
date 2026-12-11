@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from verify_resource_contract import qualify as qualify_resource_contract
 from verify_sampled_resource_limit import qualify as qualify_sampled_limit
 
 
@@ -116,6 +117,7 @@ def main():
     run_cli('verify-package', relocated)
     if 'spirv' in args.profiles:
         qualify_sampled_limit(cli, flags, output / 'sampled-resource-limit', luslc=sdk / 'bin/luslc')
+        qualify_resource_contract(cli, flags, output / 'resource-contract', sdk=sdk)
     print('Installed RG1 CLI/SDK, clean/warm/invalidation/failure, relocation and CPU packing passed.')
 
 

@@ -9126,6 +9126,81 @@ exhaustion and Flanagan et al.'s approach of showing the evidence behind a
 derived result. [Hardware Shading: State-of-the-Art and Future Challenges, GH '00](https://www.graphicshardware.org/previous/www_2000/presentations/invited.pdf#page=39) ·
 [Static Debugging: Browsing the Web of Program Invariants, PLDI '96, §§2–3](https://doi.org/10.1145/231379.231387)
 
+#### Diagnose a reflected texture conflict
+
+In the Vulkan scene-compute build, a handwritten shader declaration can overlap
+a graph-owned sampled color binding. When both declarations are live, the
+target reflection check rejects the duplicate slot before descriptor budgets,
+runtime cooking, or pipeline creation. The diagnostic identifies the selected
+configuration, qualified pass, input and slot. It shows the expected graph
+binding and the conflicting shader kind and access together at the input
+on the canvas. The diagnostic's source links lead to declarations verified
+against the build's source snapshot. Follow the repair for the identified
+consumer when the graph's producer and input are intentional.
+
+Direct pass-through subgraphs can name their selected instance and ports. The
+diagnostic verifies the producer against the exact lowered resource version
+before displaying that path. Unsupported paths are marked unavailable.
+Stock Slang emits an overlap warning with a source caret. Reflection alone
+supplies the declaration and slot, so a compiler response without a caret
+can leave the location unavailable. The RHI still owns device-specific
+capability, synchronization and resource-state checks.
+
+The Editor reports the rejected draft and the generation that produced the
+retained preview. Open the binding diagnostic from the canvas with Properties
+hidden to compare the graph input and reflected declaration, then use the
+source links to reach the conflicting shader. On the SDK route, read the
+first `error.diagnostics` record with code
+`RenderGraphBuildResourceContract`. Its `resource_contract` object reports
+the same binding and declarations. The failed candidate leaves the prior
+build pointer and runtime package readable.
+
+The two-pass Vulkan fixture uses binding 12 for `weights` and keeps the
+adjacent mask at binding 16. `NamedColorInputs` reads a forwarded
+`Texture2D<float4>`. The fixture replaces that read with a live
+`Texture2D<float>` or `RWTexture2D<float4>` declaration at binding 12. Both
+drawables initially render cyan at (0, 0) and black at (95, 63). Once the
+consumer reads the graph-owned texture again, changing the producer's weights
+color changes the selected consumer's first pixel to blue. The package
+qualification checks the kind and access variants, including the kind
+declaration in both source orders.
+
+From a clean installed SDK and installed `ludus` CLI, run the fixture with
+a new output directory.
+
+```sh
+python3 tests/sdk_consumer/verify_resource_contract.py \
+  --cli "$LUDUS_CLI" --sdk "$LUDUS_SDK" --compiler "$SLANGC" \
+  --validator "$SPIRV_VAL" --output out/resource-contract
+```
+
+The fixture writes the exact one-shot invocation, SDK source revision,
+per-variant exit statuses and the diagnostic excerpt to `acceptance.json`.
+The invocation has this form.
+
+```sh
+"$LUDUS_CLI" --json render-graph build \
+  out/resource-contract/source/main.lushader.json out/resource-contract/build \
+  --runtime-package out/resource-contract/published.lurgrt --configuration NamedColorInputs \
+  --helper "$LUDUS_SDK/lib/cmake/Ludus/shaders" --compiler "$SLANGC" --validator "$SPIRV_VAL"
+```
+
+In a Linux Editor build, `ctest --test-dir out/build/linux-clang-development
+-R ludus_editor_resource_contract --output-on-failure` exercises the same
+sources through Build & Preview with Properties hidden. Set
+`LUDUS_RESOURCE_CONTRACT_EVIDENCE` to an output directory to capture the
+accepted, rejected and repaired views, with grayscale and compact views of
+the binding comparison. For the formative walkthrough, give a reviewer the
+rejected canvas and visible preview, then
+give them the SDK excerpt in a separate pass. Ask them to point to the evidence
+for the failing pass, declaration to change, failed draft and displayed
+generation. Compare the canvas at normal and smallest readable scales with
+color removed, and score confusion about the displayed generation separately
+from binding, field and repair accuracy. Record the time for each repair
+choice in the canvas and text presentations. Keep the kind-only and
+access-only variants separate. Record the reviewer observations
+alongside the fixture's generation and pixel evidence.
+
 #### Masked color and depth fixture record
 
 Measured on 14 November 2026 on an Apple M5 (10 CPUs) under a load average of

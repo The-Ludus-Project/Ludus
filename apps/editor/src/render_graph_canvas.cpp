@@ -1903,6 +1903,10 @@ void RenderGraphCanvas::updateSemanticZoom(bool shouldForce)
             }
         }
     }
+    if (mDiagnosticComparisonOrNull != nullptr)
+    {
+        mDiagnosticComparisonOrNull->setVisible(hasReadableCards == true);
+    }
     if (mDiagnosticLabelOrNull != nullptr)
     {
         SetScaledLabel(*mDiagnosticLabelOrNull,
@@ -2902,12 +2906,16 @@ void RenderGraphCanvas::ClearDiagnostic()
     delete mDiagnosticMarkerOrNull;
     mDiagnosticMarkerOrNull = nullptr;
     mDiagnosticLabelOrNull = nullptr;
+    mDiagnosticComparisonOrNull = nullptr;
     mDiagnosticText.clear();
     mDiagnosticLocation = {};
     setAccessibleDescription({});
 }
 
-bool RenderGraphCanvas::ShowDiagnostic(const QJsonObject& location, const QString& description, bool isWarning)
+bool RenderGraphCanvas::ShowDiagnostic(const QJsonObject& location,
+                                       const QString& description,
+                                       bool isWarning,
+                                       const QString& comparison)
 {
     ClearDiagnostic();
     const bool isOutput = location.value(QStringLiteral("direction")).toString() == QStringLiteral("output");
@@ -2956,8 +2964,18 @@ bool RenderGraphCanvas::ShowDiagnostic(const QJsonObject& location, const QStrin
     label->setBrush(diagnosticColour);
     label->setPos(NODE_PADDING, viewOrNull->Frame->rect().bottom() + NODE_PADDING);
     label->setToolTip(description.toHtmlEscaped());
+    QRectF diagnosticBounds = mDiagnosticMarkerOrNull->sceneBoundingRect().united(label->sceneBoundingRect());
+    if (comparison.isEmpty() == false)
+    {
+        mDiagnosticComparisonOrNull = new QGraphicsSimpleTextItem(comparison, mDiagnosticMarkerOrNull);
+        mDiagnosticComparisonOrNull->setAcceptedMouseButtons(Qt::NoButton);
+        mDiagnosticComparisonOrNull->setBrush(label->brush());
+        mDiagnosticComparisonOrNull->setPos(label->x(), label->y() + label->boundingRect().height());
+        mDiagnosticComparisonOrNull->setToolTip(description.toHtmlEscaped());
+        diagnosticBounds = diagnosticBounds.united(mDiagnosticComparisonOrNull->sceneBoundingRect());
+    }
     updateSemanticZoom(true);
-    ensureVisible(mDiagnosticMarkerOrNull->sceneBoundingRect().united(label->sceneBoundingRect()));
+    ensureVisible(diagnosticBounds);
     return true;
 }
 

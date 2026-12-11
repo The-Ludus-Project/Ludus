@@ -1033,6 +1033,12 @@ def compile_program(program, schemas, closure, snapshot, work, helper, tools, ta
         if error.code == 'RenderGraphBuildShader':
             output = error.message.removeprefix('shader helper: ')
             error.diagnostics = map_shader_diagnostics(output, program, target, closure, compiled)
+            reflection = work / 'artifact' / 'reflection.json'
+            duplicate = sampled_resources.DUPLICATE_BINDING.search(output)
+            if (duplicate is not None and target == 'spirv' and program.get('sampled_texture_count') and
+                    reflection.is_file()):
+                error.binding_conflict = sampled_resources.find_conflict(
+                    document(read(reflection), 'target reflection'), int(duplicate[1]), program, error.diagnostics, compiled)
             native_layout = buffers.map_native_layout_error(output, program, target, snapshot)
             if native_layout is not None:
                 error.message = native_layout['message']
@@ -1610,6 +1616,12 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             built = {}
             for (program, _, target, key, key_data), outcome in zip(pending, outcomes):
                 if isinstance(outcome, BaseException):
+                    conflict = getattr(outcome, 'binding_conflict', None)
+                    if conflict is not None:
+                        diagnosed = sampled_resources.diagnose_conflict(
+                            conflict, plans, ray_profiles, program['id'], authored_programs_by_identity, snapshot.files)
+                        if diagnosed is not None:
+                            raise diagnosed from outcome
                     raise outcome
                 artifacts, result, files, seconds = outcome
                 compile_seconds[key] = seconds

@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import struct
 
-from compile_raster import (glsl_interface, glsl_varyings, raster_interface,
+from compile_raster import (DuplicateRasterBinding, glsl_interface, glsl_varyings, raster_interface,
                             share_glsl_fetch_samplers, uniform_shape, wgsl_contract)
 from compile_shader import compact_metal_indentation, entry, relative_line_directives, restore_metal_noinline, run
 
@@ -381,11 +381,12 @@ def compile_graph_stage(args, lock):
         variant_options = [variant_debug if option == debug_level and variant_debug else option for option in options]
         run([args.compiler, args.source, '-target', variant_target, '-profile', profile, '-entry', args.name,
              '-stage', stage, '-o', str(path), *extra, *variant_options])
+    compiler_diagnostics = ''
     if getattr(args, 'worker_socket', None) and not native_pipeline:
         from native_worker import compile_stage
         compile_stage(args.worker_socket, args, lock, intermediate, reflection, depfile)
     else:
-        run(command)
+        compiler_diagnostics = run(command)
     document = json.loads(reflection.read_text())
     points = document.get('entryPoints', [])
     if len(points) != 1 or points[0].get('stage') != stage or points[0].get('name') != args.name:
@@ -395,9 +396,14 @@ def compile_graph_stage(args, lock):
         code, document = legalize(artifact.read_text(), document, Path(args.source).parent / '_ludus_ray/metal_ray_pipeline_layout.h', json.loads(args.native_ray_storage))
         artifact.write_text(code)
         reflection.write_text(json.dumps(document))
-    interface = raster_interface(document, stage, metal and not translated_compute and not native_pipeline,
-                                 structured_records=software_rays or native_rays or native_pipeline, dxil=dxil,
-                                 graph_storage_texture=getattr(args, 'graph_storage_texture', False))
+    try:
+        interface = raster_interface(document, stage, metal and not translated_compute and not native_pipeline,
+                                     structured_records=software_rays or native_rays or native_pipeline, dxil=dxil,
+                                     graph_storage_texture=getattr(args, 'graph_storage_texture', False))
+    except DuplicateRasterBinding as error:
+        # Slang can emit a usable reflection record and a source caret for an overlapping binding.
+        # Preserve that evidence on failure so the graph build can name the authored declaration.
+        raise RuntimeError(f'Raster binding {error.binding} is duplicated\n' + compiler_diagnostics) from error
     if translated_compute:
         from compile_raster import verify_storage_record_strides
         verify_storage_record_strides(intermediate.read_bytes(), interface)

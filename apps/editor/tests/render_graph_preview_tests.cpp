@@ -117,6 +117,7 @@
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QHash>
 #include <QImage>
 #include <QJsonArray>
@@ -127,6 +128,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QObject>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
@@ -2821,6 +2823,222 @@ TEST_CASE("Vulkan sampled resource diagnostics locate the binding and preserve t
     CHECK(repeated.first().toObject().value(QStringLiteral("bindings")).toArray() == bindings);
     requireFrameAfter(repairedGeneration);
     CHECK(previewOrNull->GetImage() == image);
+}
+
+TEST_CASE("Vulkan reflected texture conflicts identify the forwarded consumer and retain its drawable",
+          "[editor][render-graph][resource-contract]")
+{
+    const QString compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+    const QString validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+    const QString python = QString::fromUtf8(LUDUS_TEST_PYTHON);
+    if (QFileInfo(compiler).isExecutable() == false || QFileInfo(validator).isExecutable() == false ||
+        QFileInfo(python).isExecutable() == false)
+    {
+        SKIP("Pinned SPIR-V shader tools are required.");
+    }
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No Vulkan adapter on this host.");
+    }
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString source = project.filePath(QStringLiteral("graphs"));
+    constexpr int32 BUILD_TIMEOUT_MILLISECONDS = 60000;
+    QProcess prepare;
+    prepare.start(python,
+                  {QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/sdk_consumer/verify_resource_contract.py"),
+                   QStringLiteral("--prepare"),
+                   source});
+    REQUIRE(prepare.waitForFinished(BUILD_TIMEOUT_MILLISECONDS) == true);
+    INFO(prepare.readAllStandardError().toStdString());
+    REQUIRE(prepare.exitCode() == 0);
+
+    QWidget propertiesWindow;
+    QWidget evidenceWindow;
+    RendererWorkspace workspace({python, {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetProject(project.path(), 1);
+    const QString graph = QStringLiteral("main.lurender.json");
+    REQUIRE(workspace.OpenGraph(QDir(source).filePath(graph)) == true);
+    workspace.SetLivePreview(false);
+    workspace.SetConfiguration(QStringLiteral("NamedColorInputs"));
+    QWidget* inspectorOrNull = workspace.TakeInspectorPanel(&propertiesWindow);
+    REQUIRE(inspectorOrNull != nullptr);
+    inspectorOrNull->hide();
+    const QString evidencePath = qEnvironmentVariable("LUDUS_RESOURCE_CONTRACT_EVIDENCE");
+    if (evidencePath.isEmpty() == false)
+    {
+        REQUIRE(QDir().mkpath(evidencePath) == true);
+        QHBoxLayout* layout = new QHBoxLayout(&evidenceWindow);
+        layout->addWidget(&workspace, 2);
+        layout->addWidget(workspace.TakePreviewPanel(&evidenceWindow), 1);
+        evidenceWindow.resize(1440, 900);
+        evidenceWindow.show();
+        workspace.GetCanvas().ResetZoom();
+    }
+    const auto capture = [&](const QString& name) {
+        if (evidencePath.isEmpty() == false)
+        {
+            QCoreApplication::processEvents();
+            const QImage screenshot = evidenceWindow.grab().toImage();
+            REQUIRE(screenshot.save(QDir(evidencePath).filePath(name + QStringLiteral(".png"))) == true);
+            const QImage grayscale = screenshot.convertToFormat(QImage::Format_Grayscale8);
+            REQUIRE(grayscale.save(QDir(evidencePath).filePath(name + QStringLiteral("-grayscale.png"))) == true);
+        }
+    };
+    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
+    settings.ShouldOverrideTools = true;
+    settings.WorkerSocket.clear();
+    settings.Tools.Helper = CopyShaderHelperFixture(project);
+    settings.Tools.Compiler = compiler;
+    settings.Tools.Validator = validator;
+    workspace.SetBuildSettings(settings);
+
+    RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    REQUIRE(previewOrNull->Attach(device.Device, device.Surface) == true);
+    previewOrNull->SetReferenceSize({WIDTH, HEIGHT});
+    RenderGraphExtraction extraction = MakeExtraction({1, 1, 1, 1}, 1);
+    extraction.View.OrthographicCamera = true;
+    previewOrNull->SetExtraction(extraction);
+    rhi::DeviceInfo deviceInfo;
+    REQUIRE(rhi::GetDeviceInfo(device.Device, deviceInfo) == rhi::DeviceStatus::Ready);
+    REQUIRE(deviceInfo.Startup.SelectedBackend == rhi::Backend::Vulkan);
+    INFO(deviceInfo.Adapter.Name.GetData());
+    QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
+    const auto build = [&]() {
+        finished.clear();
+        REQUIRE(workspace.BuildAndPreview() == true);
+        REQUIRE((finished.count() != 0 || finished.wait(BUILD_TIMEOUT_MILLISECONDS) == true));
+        INFO(workspace.GetLastResult().Message.toStdString());
+    };
+    const auto requireFrameAfter = [&](uint64 previous) {
+        static_cast<void>(TickUntil(*previewOrNull, [&]() {
+            return previewOrNull->GetPresentedGeneration() > previous ||
+                   previewOrNull->GetLoadProblem().isEmpty() == false;
+        }));
+        INFO(previewOrNull->GetDisplayStatus().toStdString());
+        REQUIRE(previewOrNull->GetPresentedGeneration() > previous);
+        return previewOrNull->GetPresentedGeneration();
+    };
+    const auto readPackage = [&]() {
+        QFile file(workspace.GetRuntimePackagePath());
+        REQUIRE(file.open(QIODevice::ReadOnly) == true);
+        return file.readAll();
+    };
+
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    uint64 generation = requireFrameAfter(0);
+    const QImage accepted = previewOrNull->GetImage();
+    constexpr int32 FULL_CHANNEL = 255;
+    REQUIRE(accepted.size() == QSize(WIDTH, HEIGHT));
+    CHECK(accepted.pixelColor(0, 0) == QColor(0, FULL_CHANNEL, FULL_CHANNEL));
+    CHECK(accepted.pixelColor(WIDTH - 1, HEIGHT - 1) == QColor(0, 0, 0));
+    QByteArray retainedPackage = readPackage();
+    capture(QStringLiteral("accepted"));
+    const QString shader = QStringLiteral("main_shaders/resource_contract.slang");
+    const QString control = QStringLiteral("main_shaders/resource_contract_control.slang");
+    const QByteArray acceptedShader = workspace.GetDocument().GetDraft(shader);
+    const QByteArray acceptedControl = workspace.GetDocument().GetDraft(control);
+    const QByteArray expectedDeclaration("#define Weights GraphColorInput");
+    const QByteArray adjacentDeclaration("#define Mask GraphSampledTexture1");
+    const QByteArray kindConflict("[[vk::binding(12, 0)]] Texture2D<float> Weights;");
+    const QByteArray accessConflict("[[vk::binding(12, 0)]] [format(\"rgba8\")] RWTexture2D<float4> Weights;");
+    REQUIRE(acceptedShader.count(expectedDeclaration) == 1);
+    enum class Conflict
+    {
+        Kind,
+        ReorderedKind,
+        Access,
+    };
+    for (const Conflict conflict : {Conflict::Kind, Conflict::ReorderedKind, Conflict::Access})
+    {
+        const bool isReordered = conflict == Conflict::ReorderedKind;
+        const QByteArray& conflictingDeclaration = conflict == Conflict::Access ? accessConflict : kindConflict;
+        QByteArray broken = acceptedShader;
+        broken.replace(expectedDeclaration, conflictingDeclaration);
+        if (isReordered == true)
+        {
+            broken.replace(conflictingDeclaration + '\n' + adjacentDeclaration,
+                           adjacentDeclaration + '\n' + conflictingDeclaration);
+        }
+        REQUIRE(workspace.GetDocument().SetText(shader, broken) == RenderGraphDocumentStatus::Ok);
+        build();
+        const RenderGraphJobResult& result = workspace.GetLastResult();
+        REQUIRE(result.Code == QStringLiteral("RenderGraphBuildResourceContract"));
+        REQUIRE(result.GetDiagnosticCount() == 1);
+        const QJsonObject issue = result.GetDiagnostic(0);
+        const QJsonObject contract = issue.value(QStringLiteral("resource_contract")).toObject();
+        CHECK(contract.value(QStringLiteral("root_configuration")).toString() == QStringLiteral("NamedColorInputs"));
+        CHECK(contract.value(QStringLiteral("pass")).toString() == QStringLiteral("Main/shade"));
+        CHECK(contract.value(QStringLiteral("binding")).toInt() == 12);
+        CHECK(contract.value(QStringLiteral("resource")).toString() == QStringLiteral("Main/weights"));
+        CHECK(issue.value(QStringLiteral("expected")).toString().contains(QStringLiteral("Texture2D (read")));
+        const QString actual = conflict == Conflict::Access ? QStringLiteral("Texture2D (readWrite")
+                                                            : QStringLiteral("TextureDepth2D (read");
+        CHECK(issue.value(QStringLiteral("actual")).toString().contains(actual));
+        CHECK(issue.value(QStringLiteral("repair")).toString().contains(QStringLiteral("GraphColorInput")));
+        REQUIRE(workspace.ActivateDiagnostic(0) == true);
+        CHECK(workspace.GetSelection() == graph + QStringLiteral("#NamedColorInputs/shade"));
+        CHECK(workspace.GetStatusText().contains(
+            QStringLiteral("Draft revision %1 rejected").arg(result.Request.DraftRevision)));
+        CHECK(workspace.GetStatusText().contains(QStringLiteral("Showing generation %1").arg(generation)));
+        if (evidencePath.isEmpty() == false && conflict != Conflict::ReorderedKind)
+        {
+            const QString name = conflict == Conflict::Kind ? QStringLiteral("rejected") : QStringLiteral("access");
+            capture(name);
+            const RenderGraphViewState normal = workspace.GetCanvas().CaptureViewState();
+            RenderGraphViewState smaller = normal;
+            smaller.Zoom = 0.4;
+            REQUIRE(workspace.GetCanvas().RestoreViewState(smaller) == true);
+            capture(name + QStringLiteral("-small"));
+            REQUIRE(workspace.GetCanvas().RestoreViewState(normal) == true);
+        }
+        const QJsonArray sites = issue.value(QStringLiteral("sites")).toArray();
+        REQUIRE(sites.size() == 4);
+        REQUIRE(workspace.ActivateDiagnosticSite(result.Request.Request, 0, static_cast<int32>(sites.size() - 1)) ==
+                true);
+        CHECK(workspace.GetSourceFile() == shader);
+        CHECK(workspace.GetSourceLine() == (isReordered == true ? 2 : 1));
+        CHECK(inspectorOrNull->isVisible() == false);
+        CHECK(readPackage() == retainedPackage);
+        CHECK(previewOrNull->GetPresentedGeneration() == generation);
+        CHECK(previewOrNull->GetImage() == accepted);
+
+        broken.replace(conflictingDeclaration, expectedDeclaration);
+        REQUIRE(workspace.GetDocument().SetText(shader, broken) == RenderGraphDocumentStatus::Ok);
+        build();
+        REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+        generation = requireFrameAfter(generation);
+        retainedPackage = readPackage();
+        CHECK(previewOrNull->GetImage() == accepted);
+        CHECK(workspace.GetCanvas().GetDiagnostics().GetErrorCount() == 0);
+        CHECK(workspace.GetDocument().GetDraft(control) == acceptedControl);
+    }
+
+    capture(QStringLiteral("repaired"));
+    workspace.SetConfiguration(QStringLiteral("Control"));
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    generation = requireFrameAfter(generation);
+    CHECK(previewOrNull->GetImage() == accepted);
+    workspace.SetConfiguration(QStringLiteral("NamedColorInputs"));
+    const QString producer = QStringLiteral("main_shaders/named_sampled_colors.slang");
+    QByteArray changed = workspace.GetDocument().GetDraft(producer);
+    const QByteArray color("resources.Weights[launch.PositionPixel] = float4(1, 0, 0, 1)");
+    REQUIRE(changed.count(color) == 1);
+    changed.replace(color, "resources.Weights[launch.PositionPixel] = float4(0, 0, 0, 1)");
+    REQUIRE(workspace.GetDocument().SetText(producer, changed) == RenderGraphDocumentStatus::Ok);
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    generation = requireFrameAfter(generation);
+    CHECK(previewOrNull->GetImage().pixelColor(0, 0) == QColor(0, 0, FULL_CHANNEL));
+    workspace.SetConfiguration(QStringLiteral("Control"));
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    static_cast<void>(requireFrameAfter(generation));
+    CHECK(previewOrNull->GetImage() == accepted);
 }
 #endif
 
