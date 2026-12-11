@@ -1,4 +1,5 @@
 #include "../src/internal/reference_fiber.h"
+#include "reference_fiber_bundle_fixture.h"
 #include "reference_fiber_parity.h"
 #include "reference_fiber_parity_layout.h"
 
@@ -18,6 +19,7 @@
 using namespace ludus::foundation;
 namespace rhi = ludus::graphics::rhi;
 namespace fiber = ludus::graphics::renderer::internal;
+namespace bundle = ludus::graphics::renderer::fiber_bundle_fixture;
 
 namespace
 {
@@ -30,7 +32,8 @@ constexpr usize OPTICAL_PROFILES = 4;
 constexpr usize ANGULAR_SCENARIOS = OPTICAL_PROFILES * 2;
 constexpr usize ANGULAR_SEEDS = LUDUS_FIBER_PARITY_THREADS / ANGULAR_SCENARIOS;
 constexpr float32 ANGULAR_OFFSET = 0.42F;
-constexpr StaticArray<usize, 3> ANGULAR_ESTIMATOR_WORDS{
+constexpr usize ANGULAR_ESTIMATOR_COUNT = 3;
+constexpr StaticArray<usize, ANGULAR_ESTIMATOR_COUNT> ANGULAR_ESTIMATOR_WORDS{
     {LUDUS_FIBER_PARITY_FIBER_MEAN_WORD, LUDUS_FIBER_PARITY_LIGHT_MEAN_WORD, LUDUS_FIBER_PARITY_MIS_MEAN_WORD}};
 constexpr float32 NARROW_VARIANCE = 0.002F;
 constexpr float32 BROAD_VARIANCE = 0.2F;
@@ -275,7 +278,9 @@ void CheckVector(math::Vector4 packed, math::Vector3 expected)
 void CheckAngularQuadrature(const Records& records)
 {
     using Channel = float64 math::Vector3d::*;
-    constexpr StaticArray<Channel, 3> CHANNELS{{&math::Vector3d::X, &math::Vector3d::Y, &math::Vector3d::Z}};
+    constexpr usize COLOR_CHANNEL_COUNT = 3;
+    constexpr StaticArray<Channel, COLOR_CHANNEL_COUNT> CHANNELS{
+        {&math::Vector3d::X, &math::Vector3d::Y, &math::Vector3d::Z}};
     constexpr float64 QUADRATURE_TOLERANCE = 0.003;
     constexpr float64 STATISTICAL_DEVIATIONS = 6;
     for (usize scenario = 0; scenario < ANGULAR_SCENARIOS; ++scenario)
@@ -314,6 +319,88 @@ void CheckAngularQuadrature(const Records& records)
             }
         }
     }
+}
+[[nodiscard]] math::Vector4 ComputeAnalyticCylinderProbe(uint32 probe) noexcept
+{
+    const bundle::Ray ray = bundle::GetCylinderProbeRay(probe);
+    constexpr float64 RADIUS = float64(LUDUS_FIBER_BUNDLE_RADIUS);
+    constexpr float64 HALF_LENGTH = float64(LUDUS_FIBER_BUNDLE_HALF_LENGTH);
+    const float64 y = float64(ray.OriginWorld.Y);
+    if (math::Abs(y) > RADIUS)
+    {
+        return {};
+    }
+    if (ray.DirectionWorld.Z == 0)
+    {
+        const float64 capDistance = (-HALF_LENGTH - float64(ray.OriginWorld.X)) / float64(ray.DirectionWorld.X);
+        return {-1, 0, 0, static_cast<float32>(capDistance)};
+    }
+    const float64 halfChord = math::Sqrt((RADIUS - y) * (RADIUS + y));
+    for (const float64 sign : {-1.0, 1.0})
+    {
+        const float64 distance = (sign * halfChord - float64(ray.OriginWorld.Z)) / float64(ray.DirectionWorld.Z);
+        const float64 x = float64(ray.OriginWorld.X) + float64(ray.DirectionWorld.X) * distance;
+        if (distance >= float64(ray.NearWorld) && math::Abs(x) <= HALF_LENGTH)
+        {
+            return {0, float32(y / RADIUS), float32(sign * halfChord / RADIUS), float32(distance)};
+        }
+    }
+    return {};
+}
+
+void CheckCylinderProbes(const Records& records)
+{
+    constexpr float32 DISTANCE_TOLERANCE_WORLD = 0.000003F;
+    constexpr float32 NORMAL_TOLERANCE = 0.00003F;
+    for (uint32 probe = 0; probe < LUDUS_FIBER_BUNDLE_CYLINDER_PROBES; ++probe)
+    {
+        const math::Vector4 expected = ComputeAnalyticCylinderProbe(probe);
+        const math::Vector4 cpu = bundle::ReadCylinderProbe(probe);
+        const math::Vector4 gpu = records[probe * LUDUS_FIBER_PARITY_WORDS + LUDUS_FIBER_PARITY_CYLINDER_WORD];
+        CAPTURE(probe);
+        CHECK(math::Abs(cpu.W - expected.W) <= DISTANCE_TOLERANCE_WORLD);
+        CHECK(math::Abs(gpu.W - expected.W) <= DISTANCE_TOLERANCE_WORLD);
+        CHECK(math::Length(ReadVector(cpu) - ReadVector(expected)) <= NORMAL_TOLERANCE);
+        CHECK(math::Length(ReadVector(gpu) - ReadVector(expected)) <= NORMAL_TOLERANCE);
+    }
+}
+
+void CheckBundleRadiance(math::Vector3 actual, math::Vector3 expected, uint32 scenario)
+{
+    if (scenario != LUDUS_FIBER_BUNDLE_ABSORBING)
+    {
+        CheckVector({actual.X, actual.Y, actual.Z, 0}, expected);
+        return;
+    }
+    constexpr float32 DIM_RELATIVE_TOLERANCE = 0.03F;
+    constexpr float32 RADIANCE_FLOOR = 0.000005F;
+    const auto checkDim = [](float32 measured, float32 reference) {
+        REQUIRE(math::IsFinite(measured) == true);
+        const float32 tolerance = DIM_RELATIVE_TOLERANCE * math::Max(math::Abs(reference), RADIANCE_FLOOR);
+        CHECK(math::Abs(measured - reference) <= tolerance);
+    };
+    checkDim(actual.X, expected.X);
+    checkDim(actual.Y, expected.Y);
+    checkDim(actual.Z, expected.Z);
+}
+
+void CheckBundleContributions(const Records& records)
+{
+    StaticArray<math::Vector3, LUDUS_FIBER_BUNDLE_SCENARIOS> radiance;
+    StaticArray<math::Vector3, LUDUS_FIBER_BUNDLE_SCENARIOS> crossStrand;
+    for (usize i = 0; i < LUDUS_FIBER_PARITY_THREADS; ++i)
+    {
+        const usize offset = i * LUDUS_FIBER_PARITY_WORDS;
+        const usize scenario = (i / LUDUS_FIBER_BUNDLE_PIXELS) % LUDUS_FIBER_BUNDLE_SCENARIOS;
+        radiance[scenario] = radiance[scenario] + ReadVector(records[offset + LUDUS_FIBER_PARITY_BUNDLE_WORD]);
+        crossStrand[scenario] =
+            crossStrand[scenario] + ReadVector(records[offset + LUDUS_FIBER_PARITY_CROSS_STRAND_WORD]);
+    }
+    CHECK(crossStrand[0] == math::Vector3{});
+    CHECK(crossStrand[LUDUS_FIBER_BUNDLE_SPARSE].X > 0);
+    CHECK(crossStrand[LUDUS_FIBER_BUNDLE_DENSE].X > crossStrand[LUDUS_FIBER_BUNDLE_SPARSE].X);
+    CHECK(radiance[LUDUS_FIBER_BUNDLE_DENSE].X > radiance[LUDUS_FIBER_BUNDLE_ABSORBING].X);
+    CHECK(crossStrand[LUDUS_FIBER_BUNDLE_DENSE].X > crossStrand[LUDUS_FIBER_BUNDLE_ABSORBING].X);
 }
 } // namespace
 
@@ -359,6 +446,17 @@ TEST_CASE("Reference fiber evaluation and sampling agree on native compute",
         CheckVector(records[offset + LUDUS_FIBER_PARITY_FIBER_MEAN_WORD], means.Fiber);
         CheckVector(records[offset + LUDUS_FIBER_PARITY_LIGHT_MEAN_WORD], means.Light);
         CheckVector(records[offset + LUDUS_FIBER_PARITY_MIS_MEAN_WORD], means.Mis);
+        const uint32 invocation = static_cast<uint32>(i);
+        const uint32 scenario = (invocation / LUDUS_FIBER_BUNDLE_PIXELS) % LUDUS_FIBER_BUNDLE_SCENARIOS;
+        const uint32 pixel = invocation % LUDUS_FIBER_BUNDLE_PIXELS;
+        const bundle::LinearCapture capture = bundle::Render(scenario, pixel, invocation);
+        CAPTURE(scenario, pixel);
+        CheckBundleRadiance(ReadVector(records[offset + LUDUS_FIBER_PARITY_BUNDLE_WORD]), capture.Radiance, scenario);
+        CheckBundleRadiance(ReadVector(records[offset + LUDUS_FIBER_PARITY_CROSS_STRAND_WORD]),
+                            capture.CrossStrand,
+                            scenario);
     }
     CheckAngularQuadrature(records);
+    CheckCylinderProbes(records);
+    CheckBundleContributions(records);
 }

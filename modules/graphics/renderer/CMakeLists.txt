@@ -501,7 +501,9 @@ if(TARGET ludus_reference_fiber_tests AND LUDUS_SLANG_COMPILER AND
                  "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/reference_fiber.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/reference_fiber_layout.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_fiber_parity_layout.h")
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_fiber_parity_layout.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_fiber_bundle_fixture.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_fiber_bundle_layout.h")
     add_test(NAME ludus_reference_fiber_compute COMMAND ludus_reference_fiber_tests "[reference-compute]")
     set_tests_properties(ludus_reference_fiber_compute PROPERTIES
         LABELS "renderer;gpu;reference-compute" TIMEOUT "${renderer_test_case_timeout_seconds}")

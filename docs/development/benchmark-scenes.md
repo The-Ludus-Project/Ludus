@@ -490,6 +490,42 @@ and render capture qualification remain with
 [#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374). The control
 also builds for the Metal test path. Its physical Metal run remains pending.
 
+### Trace paired straight-fiber bundle controls
+
+The native compute test traces four orthographic pixels through one, two or
+six flat-capped cylinders using identical seeds on the CPU and GPU. Each pixel
+uses 512 paths per seed and four seeds. The maximum depth is eight fiber
+scattering events. The caps absorb, and the background is a unit backlight
+with a squared cosine falloff. The origin at each side hit continues along
+the sampled direction. The next query excludes that cylinder because the
+near-field event already includes its internal propagation. A path that
+interacts with at least two distinct strand IDs contributes to the
+cross-strand channel. The sparse and dense light controls share the same
+material, and the strongly absorbing control reuses the dense layout.
+
+Eight probe rays check the cylindrical intersection against binary64
+closed-form distances and normals. These include an end cap, near clipping
+that reveals the second side, exact tangency, and ±0.000001 around the
+silhouette of the 0.1-radius cylinder. The distance tolerance is 0.000003 in
+fixture units and the Euclidean normal tolerance is 0.00003.
+
+| Fixture | CPU transmitted RGB | Vulkan transmitted RGB | Vulkan cross-strand RGB | Vulkan red standard error |
+| --- | --- | --- | --- | ---: |
+| Single dark fiber | (0.12628, 0.05943, 0.02339) | (0.12629, 0.05944, 0.02339) | (0, 0, 0) | 0.00079 |
+| Sparse light bundle | (0.57356, 0.53621, 0.49056) | (0.57353, 0.53619, 0.49054) | (0.10741, 0.09597, 0.08262) | 0.00174 |
+| Dense light bundle | (0.37786, 0.33865, 0.29365) | (0.37779, 0.33860, 0.29361) | (0.25948, 0.22658, 0.18947) | 0.00533 |
+| Dense absorbing bundle | (0.001010, 0.000530, 0.000453) | (0.001010, 0.000530, 0.000453) | (0.000040, 0.000010, 0.000006) | 0.000053 |
+
+The values are raw linear averages on Intel UHD Graphics 620. The largest
+per-pixel, per-seed CPU/GPU difference in any transmitted or cross-strand
+channel was 0.00124. The general absolute tolerance is 0.002. For the strongly
+absorbing control it is `0.03 × max(0.000005, |CPU|)` to resolve its small
+nonzero cross-strand contribution. Cross-strand paths carry 19% of the sparse
+red output and 69% of the dense red output. This fixture motivates measuring
+cross-strand scattering on the complete lock before choosing an approximation.
+The existing reference capture path still needs compact curved-strand
+traversal and admission for that measurement.
+
 ## Measure raster hair on the character bust
 
 Compare the [raster hair-card lobe](../architecture/renderer-systems.md#raster-hair-cards)
