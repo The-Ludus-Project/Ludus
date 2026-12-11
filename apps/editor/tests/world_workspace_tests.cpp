@@ -3702,15 +3702,6 @@ void SendTransformMouse(PreviewViewport& inoutViewport,
     QCoreApplication::sendEvent(&inoutViewport, &event);
 }
 
-QRectF GetTransformFrame(PreviewViewport& inoutViewport)
-{
-    REQUIRE(inoutViewport.layout() != nullptr);
-    const QLayoutItem* frameOrNull = inoutViewport.layout()->itemAt(1);
-    REQUIRE(frameOrNull != nullptr);
-    REQUIRE(frameOrNull->geometry().isEmpty() == false);
-    return frameOrNull->geometry();
-}
-
 struct PlaneFixtureTarget
 {
     QPoint Pixel;
@@ -3787,6 +3778,10 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
     interaction.ClearPresentedView();
     interaction.SetImageSize({});
     interaction.SetGpuOutlineEnabled(true);
+    preview.SetViewportSize(0);
+    QApplication::processEvents();
+    REQUIRE(viewport.isVisible() == true);
+    REQUIRE(viewport.isEnabled() == true);
 
     const QJsonObject before = workspace.Document().Draft();
     const QJsonObject childEntityBefore = workspace.Document().Entity(child);
@@ -3797,7 +3792,8 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
     const RenderScene originalScene = levelOrNull->PreviewScene();
     const math::Affine3 childBefore = FindRotateFixtureTransform(originalScene, child);
     const math::Affine3 descendantBefore = FindRotateFixtureTransform(originalScene, TRANSFORM_FIXTURE_DESCENDANT);
-    const QRectF frame = GetTransformFrame(viewport);
+    const QRectF frame = viewport.GetInteractionFrame();
+    REQUIRE(frame.isEmpty() == false);
     const auto setView = [&](float32 yawDegrees) {
         RenderScene scene = originalScene;
         scene.Identity += QByteArray::number(static_cast<float64>(yawDegrees));
@@ -3832,7 +3828,7 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
         CHECK(overlay.ReadoutText.isEmpty() == true);
     };
     const auto checkCanceled = [&]() {
-        checkIdle(GetTransformFrame(viewport));
+        checkIdle(viewport.GetInteractionFrame());
         CHECK(workspace.Document().Encode() == encodedBefore);
         CHECK(history.GetCursor() == cursorBefore);
         CHECK(history.GetCount() == countBefore);
@@ -3883,7 +3879,7 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
     }
     SECTION("The same XY target can be acquired and cancelled at a shallower angle")
     {
-        setView(68);
+        setView(48);
         const PlaneFixtureTarget shallow = FindTransformPlane(viewport, interaction, frame);
         CAPTURE(clear.AreaPixels, shallow.AreaPixels);
         CHECK(shallow.AreaPixels < clear.AreaPixels);
@@ -3933,7 +3929,7 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
             QStringLiteral("A long World status message at the existing workspace width. ").repeated(6),
             false);
         QApplication::processEvents();
-        CHECK(GetTransformFrame(viewport) == frame);
+        CHECK(viewport.GetInteractionFrame() == frame);
         REQUIRE(interaction.IsDragging() == true);
         release(outside, Qt::LeftButton, Qt::RightButton);
         notify(QEvent::FocusOut);
@@ -3967,6 +3963,11 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
         }
         restoredDraft.insert(QStringLiteral("entities"), entities);
         CHECK(restoredDraft == before);
+        for (const QString& id : {TRANSFORM_FIXTURE_PARENT, TRANSFORM_FIXTURE_SIBLING})
+        {
+            CheckRotateFixtureTransforms(FindRotateFixtureTransform(levelOrNull->PreviewScene(), id),
+                                         FindRotateFixtureTransform(originalScene, id));
+        }
         const math::Vector3 displacementWorld = candidate.Translation - childBefore.Translation;
         math::Affine3 descendantCandidate = descendantBefore;
         descendantCandidate.Translation = descendantBefore.Translation + displacementWorld;
@@ -3979,13 +3980,26 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
         REQUIRE(workspace.Save() == true);
         REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.Dirty() == false; },
                                 WORLD_ROTATE_TIMEOUT_MILLISECONDS) == true);
+        for (const QString& file :
+             {QStringLiteral("render.preview.json"), QStringLiteral("cube.mesh.json"), QStringLiteral("ludus.png")})
+        {
+            const QString relative = QStringLiteral("authoring/") + file;
+            Write(directory.filePath(relative), Read(QStringLiteral(":/samples/live-edit-game/") + relative));
+        }
         QString exportError;
+        WorldDocument saved;
+        const QDir project(QFileInfo(directory.path()).canonicalFilePath());
+        const bool isLoaded = LoadSavedProjectWorld(project.path(), project.relativeFilePath(path), saved, exportError);
+        INFO(exportError.toStdString());
+        REQUIRE(isLoaded == true);
         const QString cookedPath = directory.filePath(QStringLiteral("accepted.luscn"));
-        REQUIRE(ExportCookedWorldScene(directory.path(),
-                                       workspace.Document(),
-                                       cookedPath,
-                                       directory.filePath(QStringLiteral("accepted.json")),
-                                       exportError) == true);
+        const bool isExported = ExportCookedWorldScene(directory.path(),
+                                                       saved,
+                                                       cookedPath,
+                                                       directory.filePath(QStringLiteral("accepted.json")),
+                                                       exportError);
+        INFO(exportError.toStdString());
+        REQUIRE(isExported == true);
         const QByteArray bytes = Read(cookedPath);
         ludus::resources::SceneDefinition cooked;
         REQUIRE(ludus::resources::SceneDefinition::Decode(
@@ -4031,7 +4045,7 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
         {
             window.resize(window.width() + 180, window.height() + 60);
             QApplication::processEvents();
-            REQUIRE(GetTransformFrame(viewport) != frame);
+            REQUIRE(viewport.GetInteractionFrame() != frame);
         }
         else
         {
@@ -4062,10 +4076,10 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
     viewport.setFocus();
     interaction.SetTool(ViewportObjectInteraction::Tool::Move);
     setView(0);
-    const QRectF recoveredFrame = GetTransformFrame(viewport);
+    const QRectF recoveredFrame = viewport.GetInteractionFrame();
     const QJsonObject beforeNavigation = preview.Navigation();
     const QPoint navigationStart = recoveredFrame.center().toPoint();
-    const QPoint navigationEnd = navigationStart + QPoint(24, 0);
+    const QPoint navigationEnd = navigationStart + QPoint(QApplication::startDragDistance() + 1, 0);
     send(QEvent::MouseButtonPress, navigationStart, Qt::RightButton, Qt::RightButton);
     send(QEvent::MouseMove, navigationEnd, Qt::NoButton, Qt::RightButton);
     release(navigationEnd, Qt::RightButton, Qt::NoButton);

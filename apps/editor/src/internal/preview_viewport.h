@@ -200,6 +200,8 @@ public:
     [[nodiscard]] bool IsOrientationWidgetShown() const noexcept;
     /// Global rectangle reserved for the axis widget, whether or not it is currently drawn.
     [[nodiscard]] QRect GetOrientationWidgetGlobalRect() const;
+    /// Drawable bounds in viewport-local logical pixels, as used by selection and transform handles.
+    [[nodiscard]] QRectF GetInteractionFrame() const;
     /// Text of the GPU/CPU statistics overlay as currently shown; empty while Stats is off.
     [[nodiscard]] QString GetStatisticsText() const;
     /// Live shader status shown below the statistics (reload notices and errors); empty when none.
@@ -285,7 +287,6 @@ private:
     /// Draw the selection outline on the GPU into the shown graph frame while that is possible, and on the CPU in the
     /// overlay otherwise; keeps the GPU request in step with the selection and its drag preview.
     void updateGpuSelectionOutline();
-    [[nodiscard]] QRectF getInteractionFrame() const;
     [[nodiscard]] QPointF getInteractionPosition(QPointF globalPosition) const;
     enum class PowerPickTarget : foundation::uint8
     {

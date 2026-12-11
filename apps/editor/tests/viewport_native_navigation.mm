@@ -284,7 +284,6 @@ protected:
 
 void CheckNativeTransformInput(PreviewViewport& inoutViewport,
                                QQuickWindow& inoutSurface,
-                               QLineEdit& inoutFocusTarget,
                                QPushButton& inoutOutsideControl,
                                const WorldDocument& world)
 {
@@ -297,10 +296,8 @@ void CheckNativeTransformInput(PreviewViewport& inoutViewport,
     ViewportObjectInteraction& interaction = inoutViewport.GetObjectInteraction();
     const QString selected = QStringLiteral("starter.cube");
     interaction.SetWorld(world, selected, true);
-    REQUIRE(inoutViewport.layout() != nullptr);
-    const QLayoutItem* frameOrNull = inoutViewport.layout()->itemAt(1);
-    REQUIRE(frameOrNull != nullptr);
-    const QRectF frame = frameOrNull->geometry();
+    const QRectF frame = inoutViewport.GetInteractionFrame();
+    REQUIRE(frame.isEmpty() == false);
     const auto getHandleInSurface = [&](ViewportObjectInteraction::HandleKind kind) {
         ViewportObjectOverlay overlay;
         interaction.BuildOverlay(frame, overlay);
@@ -349,19 +346,44 @@ void CheckNativeTransformInput(PreviewViewport& inoutViewport,
     const QPoint moved = scale + QPoint(24, -20);
     SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDragged, moved);
     REQUIRE(interaction.IsDragging() == true);
-    inoutFocusTarget.setFocus(Qt::OtherFocusReason);
-    QApplication::processEvents();
+    QWidget focusTarget;
+    focusTarget.setWindowTitle(QStringLiteral("Transform focus target"));
+    focusTarget.resize(240, 120);
+    focusTarget.show();
+    QWindow* focusWindowOrNull = focusTarget.windowHandle();
+    REQUIRE(focusWindowOrNull != nullptr);
+    NSWindow* cocoaFocusTarget = GetNativeView(*focusWindowOrNull).window;
+    REQUIRE(cocoaFocusTarget != nil);
+    [cocoaFocusTarget makeKeyAndOrderFront:nil];
+    const bool hasNativeActivation =
+        WaitForNativeCondition([&focusTarget]() { return focusTarget.isActiveWindow(); }, 1000);
+    if (hasNativeActivation == false)
+    {
+        // A background test process can present frames without macOS granting key-window activation.
+        trace.Events.append(QStringLiteral("Replayed window deactivation"));
+        QEvent deactivate(QEvent::WindowDeactivate);
+        QCoreApplication::sendEvent(&inoutSurface, &deactivate);
+    }
     CAPTURE(trace.Events.join(QStringLiteral(" | ")).toStdString());
     REQUIRE(interaction.IsDragging() == false);
     interaction.BuildOverlay(frame, overlay);
     CHECK(overlay.ReadoutText.isEmpty() == true);
     SendNativeMouse(inoutSurface, NSEventTypeLeftMouseUp, moved);
     CHECK(commits.count() == 1);
+    focusTarget.close();
+    NSWindow* cocoaViewport = GetNativeView(inoutSurface).window;
+    REQUIRE(cocoaViewport != nil);
+    [cocoaViewport makeKeyAndOrderFront:nil];
+    if (hasNativeActivation == true)
+    {
+        REQUIRE(WaitForNativeCondition([&inoutViewport]() { return inoutViewport.window()->isActiveWindow(); }, 5000) ==
+                true);
+    }
 
     SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDown, scale);
     SendNativeMouse(inoutSurface, NSEventTypeLeftMouseDragged, moved);
     REQUIRE(interaction.IsDragging() == true);
-    // Cocoa focus transfer is native above. Replay capture loss on the actual embedded receiver.
+    // Replay capture loss on the actual embedded receiver.
     QEvent ungrab(QEvent::UngrabMouse);
     QCoreApplication::sendEvent(&inoutSurface, &ungrab);
     REQUIRE(interaction.IsDragging() == false);
@@ -556,7 +578,7 @@ void RunNativeViewportFixture(const QString& runtime, NativeViewportFixture fixt
     QTest::qWait(100);
     if (shouldVerifyTransform == true)
     {
-        CheckNativeTransformInput(viewport, surface, field, outsideControl, world);
+        CheckNativeTransformInput(viewport, surface, outsideControl, world);
         preview.Stop();
         return;
     }
@@ -846,7 +868,7 @@ TEST_CASE("Cocoa embedded Metal viewport routes native navigation and releases c
     RunNativeViewportFixture(qEnvironmentVariable("LUDUS_NATIVE_GRAPH_RUNTIME"), NativeViewportFixture::Navigation);
 }
 
-TEST_CASE("Cocoa embedded viewport retains an outside transform drag and cancels on focus transfer",
+TEST_CASE("Cocoa embedded viewport retains an outside transform drag and cancels on deactivation",
           "[.render-native][transform-ownership]")
 {
     RunNativeViewportFixture({}, NativeViewportFixture::Transform);
