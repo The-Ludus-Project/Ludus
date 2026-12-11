@@ -24,6 +24,12 @@
 #include "internal/theme_fonts.h"
 #include "internal/window_size.h"
 
+#if !defined(Q_OS_WASM)
+#    include "internal/startup_profile.h"
+
+#    include <ludus/foundation/profiling/profiling.hpp>
+#endif
+
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/types.h>
 
@@ -130,11 +136,34 @@ int main(int argc, char** argv)
         }
         return 0;
     }
+#if !defined(Q_OS_WASM)
+    ludus::editor::StartupProfile startupProfile;
+    if (startupProfile.Prepare(argc, argv) == false)
+    {
+        return 2;
+    }
+    const bool isStartupProfile = startupProfile.IsEnabled();
+#endif
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
     // Register before Cocoa/Qt platform initialization, including Finder/IDE launches.
-    ludus::editor::InitializeEditorCrashReporting();
+    if (isStartupProfile == false)
+    {
+        ludus::editor::InitializeEditorCrashReporting();
+    }
+#endif
+#if !defined(Q_OS_WASM)
+    if (isStartupProfile == true)
+    {
+        LUDUS_PROFILE_MARK(EditorStartupBeforeQt);
+    }
 #endif
     QApplication app(argc, argv);
+#if !defined(Q_OS_WASM)
+    if (isStartupProfile == true)
+    {
+        LUDUS_PROFILE_MARK(EditorStartupQtReady);
+    }
+#endif
     QApplication::setApplicationName(QStringLiteral("Ludus Editor"));
     QApplication::setWindowIcon(ludus::editor::MakeApplicationIcon());
     ludus::editor::ApplyThemeFonts();
@@ -144,7 +173,8 @@ int main(int argc, char** argv)
     // Keep Info operation records (ToolProcess) as breadcrumbs for crash reports, not only warnings.
     logConfig.BreadcrumbLevel = logging::LogLevel::Info;
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
-    const QByteArray logDirectory = ludus::editor::GetEditorLogDirectory().toUtf8();
+    const QByteArray logDirectory =
+        (isStartupProfile == true ? startupProfile.GetLogDirectory() : ludus::editor::GetEditorLogDirectory()).toUtf8();
     logConfig.Directory =
         std::string_view(logDirectory.constData(), static_cast<ludus::foundation::usize>(logDirectory.size()));
     logConfig.MaxFileSizeBytes = MAX_EDITOR_LOG_FILE_BYTES;
@@ -204,8 +234,36 @@ int main(int argc, char** argv)
     tooling.PythonPath = parser.value(pythonOption);
     tooling.AdapterPath = parser.value(adapterOption);
 
+#if !defined(Q_OS_WASM)
+    if (isStartupProfile == true)
+    {
+        if (startupProfile.PreparePreferences() == false)
+        {
+            logging::LogSystem::Shutdown();
+            return 1;
+        }
+        LUDUS_PROFILE_MARK(EditorStartupBeforeController);
+    }
+#endif
     ludus::editor::EditorController controller(tooling);
+#if !defined(Q_OS_WASM)
+    if (isStartupProfile == true)
+    {
+        LUDUS_PROFILE_MARK(EditorStartupBeforeWindow);
+    }
+#endif
+#if defined(Q_OS_WASM)
     ludus::editor::MainWindow window(&controller);
+#else
+    ludus::editor::MainWindow window(&controller,
+                                     nullptr,
+                                     isStartupProfile == true ? startupProfile.GetWorkspaceSettingsFile() : QString{});
+    if (isStartupProfile == true)
+    {
+        LUDUS_PROFILE_MARK(EditorStartupWindowConstructed);
+        startupProfile.Observe(window);
+    }
+#endif
     const QScreen* const screenOrNull = QApplication::primaryScreen();
     window.resize(screenOrNull == nullptr ? ludus::editor::FALLBACK_WINDOW_SIZE
                                           : ludus::editor::ComputeDefaultWindowSize(screenOrNull->availableSize()));
@@ -217,12 +275,19 @@ int main(int argc, char** argv)
         controller.OpenProject(sample);
     }
 #else
+    if (isStartupProfile == true)
+    {
+        LUDUS_PROFILE_MARK(EditorStartupBeforeShow);
+    }
     window.show();
     // Plays once on its own worker; joined (after a short fade if still playing) when main returns.
     ludus::editor::StartupSoundPlayer startupSound;
     ludus::editor::PlayStartupSoundIfEnabled(startupSound);
 #    if defined(LUDUS_EDITOR_CRASH_CAPTURE)
-    QTimer::singleShot(0, &window, [&window]() { ludus::editor::PresentEditorCrashReportingNotice(&window); });
+    if (isStartupProfile == false)
+    {
+        QTimer::singleShot(0, &window, [&window]() { ludus::editor::PresentEditorCrashReportingNotice(&window); });
+    }
 #    endif
 #endif
 
@@ -231,8 +296,22 @@ int main(int argc, char** argv)
         controller.OpenProject(parser.value(projectOption));
     }
 
+#if !defined(Q_OS_WASM)
+    if (isStartupProfile == true)
+    {
+        LUDUS_PROFILE_MARK(EditorStartupEventLoop);
+    }
+#endif
     const int code = app.exec();
     logging::LogSystem::Shutdown();
+#if !defined(Q_OS_WASM)
+    if (isStartupProfile == true && code == 0 && QFileInfo(startupProfile.GetWorkspaceSettingsFile()).isFile() == false)
+    {
+        QTextStream(stderr) << QStringLiteral("The Editor did not save its startup workspace layout. Check that the "
+                                              "isolated state directory is writable.\n");
+        return 1;
+    }
+#endif
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
     if (window.ShouldRestart() == true)
     {

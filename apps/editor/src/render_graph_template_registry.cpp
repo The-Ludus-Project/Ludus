@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/logging/category.hpp>
 #include <ludus/foundation/logging/log.hpp>
+#include <ludus/foundation/profiling/profiling.hpp>
 
 #include "internal/render_graph_upscale_node.h"
 
@@ -376,6 +377,10 @@ bool RenderGraphTemplateRegistry::Parse(const QByteArray& source,
 const RenderGraphTemplateRegistry& RenderGraphTemplateRegistry::GetBuiltIn()
 {
     static const RenderGraphTemplateRegistry BUILT_IN_REGISTRY = []() {
+        // Thanks to Wimmer et al., Initialize Once, Start Fast: Application Initialization at Build Time
+        // (OOPSLA 2019, section 1, https://doi.org/10.1145/3360610). Measure the one-time, build-known
+        // work before considering generation of a catalog. Qt still reads and validates the resource here.
+        LUDUS_PROFILE_SCOPE(EditorBuiltInRenderGraphCatalog);
         RenderGraphTemplateRegistry loaded;
         QFile file(QStringLiteral(":/render-graph/render_graph_templates.json"));
         QString error;
