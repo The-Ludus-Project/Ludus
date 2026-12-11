@@ -22,6 +22,7 @@ WorldFeatureSupport GetWorldFeatureSupport(const RenderGraphPrograms& programs, 
             return programs.HasAerialPerspective == true ? WorldFeatureSupport::Approximated
                                                          : WorldFeatureSupport::NotRendered;
         case WorldFeature::Aurora:
+        case WorldFeature::CloudLayer:
             return WorldFeatureSupport::NotRendered;
     }
     return WorldFeatureSupport::NotRendered;
