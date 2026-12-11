@@ -7404,6 +7404,174 @@ ctest --preset macos-clang-profile -R 'Reference skin measures narrow-spot direc
 python3 scripts/python/skin_narrow_spot_transport.py --oblique
 ```
 
+#### Photon beam diffusion cross-check
+
+[#2547](https://github.com/The-Ludus-Project/Ludus/issues/2547) compares
+normalized diffusion, offline photon beam diffusion (PBD), and an independent
+finite-box photon walk. It uses the same 64-sided, 10 mm spot, 6 m square face,
+calibrated RGB coefficients, and 0° and ±45° directions described above.
+All measurements divide by the common incident power of 0.000940965 per
+channel. The 5 mm stress case changes only the slab thickness. Its optical
+depths at normal incidence are 0.119, 0.191 and 0.263 (RGB), compared with
+23.81, 38.28 and 52.69 for the 1 m slab.
+
+Thanks to Ralf Habel, Per H. Christensen and Wojciech Jarosz,
+[*Photon Beam Diffusion: A Hybrid Monte Carlo Method for Subsurface Scattering*, EGSR 2013](https://cs.dartmouth.edu/~wjarosz/publications/habel13pbd.html),
+§§2.2 and 3.2–3.5. The [offline evaluator](../../scripts/python/skin_narrow_spot_beam.py)
+integrates their extended source along the in-medium beam. It uses the fluence
+and normal-flux terms of Grosjean diffusion, the near-source correction from
+Eq. (12), and a mirrored image series between the two extrapolated planes.
+The series includes negative image sources with the opposite sign and the
+beam stops at the rear face. This planar model omits the lateral walls of
+the 6 m square. Single scattering uses exactly one unreduced
+source factor `σ_s exp(−σ_t t)` per the
+[July 2013 errata](https://cs.dartmouth.edu/~wjarosz/publications/habel13pbd-errata.pdf).
+It projects the actual outgoing flight to the front for hemispherical
+measurements. The normal-view detector evaluates the single flight along
+the normal and uses a diffuse exit lobe for the PBD multiple-scattering term.
+
+Both offline methods retain the fixture's effective index-matched directions,
+isotropic bulk scattering and single Schlick weight. The hemispherical
+detector weights by the outgoing cosine through the projected solid angle,
+and the normal-view detector uses the incident cosine in the half-vector
+factor. The photon walk samples real flights and absorption, separates one
+from two or more collisions, and discards rays escaping the other box faces.
+Each surviving collision also scores `exp(−σ_t z)/(4π)` toward the front
+normal, before the common Schlick weight. Normalized diffusion supplies one
+aggregate profile with zero centroid and equal directional widths. Its
+front-lit profile is thickness independent for this planar setup.
+
+Annulus values and energy are raw hemispherical fractions of incident power.
+The oblique centroid and widths use the 500 mm disk and the same normal-view
+detector as the paired capture above. Width is one standard deviation of the
+normalized spatial profile along X (centered on its centroid) or across Y
+(centered on zero by reflection symmetry). The normal-view disk integral
+retains its raw units of sr⁻¹.
+
+The evaluator checks independent halves of 12 photon batches per channel and
+angle. Each batch launches 262,144 photons for the 1 m slab and 1,048,576
+for the 5 mm slab, where higher-order reflection is rarer. It also compares
+six scrambled Sobol replicates at 131,072 and 262,144 points. The image
+series doubles from four to eight pairs on each side for the 1 m slab and
+from 24 to 48 for the 5 mm slab. Absolute convergence limits are 0.10 percentage
+points per annulus, 0.15 percentage points per disk, 0.001 sr⁻¹ for the
+normal-view disk and 0.5 mm for the centroid and widths. The checks cover
+the split terms and their sum. The first-order annuli from PBD must agree
+with the walk within six combined standard errors and an absolute floor of
+0.001 percentage points. The first-order normal-view return is also checked
+against the integrated entry and exit exponential. A normal centroid and
+mirrored oblique measurements check the detector orientation.
+
+The walk's largest half-run drifts were 0.069 percentage points in an
+annulus, 0.071 percentage points over the disk, 0.000319 sr⁻¹ in normal-view
+radiance and 0.472 mm in centroid or width. Its largest three-standard-error
+bounds were 0.084 percentage points in an annulus, 0.113 percentage points
+over the disk, 0.000419 sr⁻¹ and 0.355 mm. Doubling the beam integration
+resolution and image count changed an annulus by at most 0.014 percentage
+points and a centroid or width by at most 0.019 mm. All single-scattering
+checks passed. For the red 5 mm slab, the slowest-decaying image series,
+doubling from 24 to 48 image pairs at fixed beam samples changed the
+multiple-scattering width by at most 0.019 mm.
+
+**Normal incidence.** Each cell gives RGB percentages of incident power.
+The walk columns separate one bulk collision from two or more. The last
+column integrates the existing normalized-diffusion kernel over the
+same source polygon and measurement disk.
+
+| Radius (mm) | Walk single | Walk multiple | PBD single | PBD multiple | PBD total | Normalized diffusion |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0–10 | 5.522 / 7.042 / 7.592 | 2.164 / 3.746 / 4.287 | 5.518 / 7.069 / 7.617 | 2.670 / 4.552 / 5.114 | 8.188 / 11.621 / 12.730 | 7.429 / 10.222 / 11.699 |
+| 10–25 | 5.113 / 5.089 / 4.398 | 6.157 / 9.000 / 8.339 | 5.127 / 5.080 / 4.413 | 7.415 / 10.836 / 10.104 | 12.542 / 15.916 / 14.517 | 11.895 / 14.209 / 12.877 |
+| 25–50 | 2.645 / 1.661 / 0.951 | 9.952 / 11.240 / 7.401 | 2.643 / 1.663 / 0.959 | 12.193 / 13.750 / 9.221 | 14.836 / 15.414 / 10.181 | 13.841 / 13.046 / 8.216 |
+| 50–100 | 1.146 / 0.400 / 0.139 | 14.727 / 11.458 / 4.352 | 1.138 / 0.399 / 0.137 | 17.594 / 13.328 / 5.356 | 18.732 / 13.727 / 5.493 | 17.006 / 11.862 / 4.593 |
+| 100–200 | 0.203 / 0.027 / 0.004 | 15.157 / 6.403 / 0.904 | 0.202 / 0.028 / 0.004 | 16.668 / 6.932 / 1.116 | 16.871 / 6.960 / 1.120 | 15.662 / 6.762 / 1.009 |
+| 200–350 | 0.007 / 0.000 / 0.000 | 8.448 / 1.365 / 0.036 | 0.008 / 0.000 / 0.000 | 8.697 / 1.434 / 0.046 | 8.705 / 1.434 / 0.046 | 7.908 / 1.422 / 0.003 |
+| 350–500 | 0.000 / 0.000 / 0.000 | 3.048 / 0.140 / 0.000 | 0.000 / 0.000 / 0.000 | 3.077 / 0.151 / 0.000 | 3.078 / 0.151 / 0.000 | 2.231 / 0.072 / 0.000 |
+| **Disk** | 14.636 / 14.219 / 13.083 | 59.654 / 43.352 / 25.319 | 14.637 / 14.239 / 13.129 | 68.314 / 50.985 / 30.957 | 82.951 / 65.224 / 44.086 | 75.972 / 57.595 / 38.397 |
+
+The 1 m walk returns 74.29 / 57.57 / 38.40 % over the disk. Normalized
+diffusion's signed disk errors are +2.27 / +0.04 / −0.01 %. Its relative
+annulus L1 errors are 4.65 / 2.76 / 1.30 % at 0–25 mm and
+7.31 / 1.85 / 2.70 % at 25–500 mm. The PBD disk errors are
++11.66 / +13.29 / +14.80 %. Its L1 errors in the same intervals are
+9.36 / 10.69 / 10.69 % and 12.45 / 15.27 / 22.15 %. First-order estimates
+agree, so the excess energy lies in PBD's multiple-scattering term.
+
+The 5 mm slab returns much less power. The table gives the thin-slab
+profile in the same units. Normalized diffusion retains the values in
+the 1 m table.
+
+| Radius (mm) | Walk single | Walk multiple | PBD single | PBD multiple | PBD total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0–10 | 3.127 / 4.509 / 5.309 | 0.390 / 0.885 / 1.291 | 3.134 / 4.521 / 5.310 | 0.579 / 1.349 / 1.940 | 3.713 / 5.871 / 7.250 |
+| 10–25 | 1.088 / 1.423 / 1.527 | 0.364 / 0.762 / 1.025 | 1.084 / 1.424 / 1.531 | 0.831 / 1.768 / 2.255 | 1.916 / 3.192 / 3.785 |
+| 25–50 | 0.135 / 0.127 / 0.103 | 0.146 / 0.239 / 0.249 | 0.134 / 0.129 / 0.102 | 0.769 / 1.066 / 0.979 | 0.904 / 1.195 / 1.081 |
+| 50–100 | 0.028 / 0.016 / 0.008 | 0.062 / 0.062 / 0.043 | 0.028 / 0.017 / 0.009 | 0.428 / 0.272 / 0.153 | 0.456 / 0.289 / 0.161 |
+| 100–200 | 0.003 / 0.001 / 0.000 | 0.013 / 0.005 / 0.002 | 0.003 / 0.001 / 0.000 | 0.051 / 0.009 / 0.002 | 0.054 / 0.010 / 0.002 |
+| 200–350 | 0.000 / 0.000 / 0.000 | 0.001 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.001 / 0.000 / 0.000 |
+| 350–500 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 |
+| **Disk** | 4.381 / 6.076 / 6.948 | 0.975 / 1.953 / 2.609 | 4.384 / 6.092 / 6.951 | 2.659 / 4.464 / 5.329 | 7.043 / 10.556 / 12.280 |
+
+The thin-slab walk returns 5.36 / 8.03 / 9.56 % over the disk. PBD's
+multiple-scattering return is 2.73 / 2.29 / 2.04 times the walk's. Its
+first-order return still agrees with the walk. The mirrored diffusion
+sources account for the rear plane in the analytic boundary condition.
+At less than one extinction mean free path, few photons scatter repeatedly
+before escape. The extrapolated boundary and diffuse exit lobe
+overestimate both the energy and spread of that low-order return. This comparison measures front
+reflection only. Thin-feature transmission and its energy budget are
+tracked in [#2552](https://github.com/The-Ludus-Project/Ludus/issues/2552).
+
+**Oblique incidence.** Rows give RGB values at +45°. At −45° the centroid
+reverses and the widths agree. The maximum mirror residuals across the
+two slab thicknesses, methods and orders are 0.030 mm in centroid and
+0.203 mm in either width. At normal incidence, the profile centroid is
+zero by symmetry.
+
+| Slab | Method and scattering order | X centroid (mm) | Along X (mm) | Across Y (mm) | Disk radiance (sr⁻¹) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 m | walk 1 | 17.40 / 10.81 / 7.86 | 18.10 / 11.91 / 9.31 | 5.00 / 5.00 / 5.00 | 0.04446 / 0.04329 / 0.03988 |
+| 1 m | walk 2+ | 30.71 / 19.09 / 12.74 | 113.33 / 59.52 / 31.02 | 110.33 / 57.20 / 28.86 | 0.19460 / 0.14092 / 0.08165 |
+| 1 m | walk total | 28.24 / 17.15 / 11.14 | 102.68 / 52.50 / 26.08 | 99.56 / 50.08 / 23.82 | 0.23907 / 0.18421 / 0.12153 |
+| 1 m | PBD 1 | 17.40 / 10.82 / 7.86 | 18.10 / 11.92 / 9.31 | 5.00 / 5.00 / 5.00 | 0.04448 / 0.04327 / 0.03990 |
+| 1 m | PBD 2+ | 26.91 / 16.46 / 10.85 | 104.07 / 56.12 / 31.65 | 101.30 / 54.00 / 30.02 | 0.22416 / 0.17259 / 0.10859 |
+| 1 m | PBD total | 25.33 / 15.33 / 10.05 | 95.42 / 50.52 / 27.52 | 92.56 / 48.33 / 25.80 | 0.26864 / 0.21586 / 0.14848 |
+| 1 m | diffusion | 0.00 / 0.00 / 0.00 | 94.92 / 52.20 / 26.46 | 94.92 / 52.20 / 26.46 | 0.24185 / 0.18335 / 0.12223 |
+| 5 mm | walk 1 | 2.38 / 2.31 / 2.24 | 5.20 / 5.20 / 5.19 | 5.00 / 5.00 / 5.00 | 0.01111 / 0.01601 / 0.01879 |
+| 5 mm | walk 2+ | 2.38 / 2.41 / 2.33 | 19.25 / 13.95 / 11.41 | 19.27 / 13.86 / 11.32 | 0.00248 / 0.00517 / 0.00710 |
+| 5 mm | walk total | 2.38 / 2.34 / 2.26 | 9.47 / 8.24 / 7.43 | 9.39 / 8.11 / 7.30 | 0.01359 / 0.02117 / 0.02589 |
+| 5 mm | PBD 1 | 2.38 / 2.31 / 2.24 | 5.20 / 5.20 / 5.20 | 5.00 / 5.00 / 5.00 | 0.01111 / 0.01601 / 0.01877 |
+| 5 mm | PBD 2+ | 2.63 / 2.58 / 2.52 | 27.28 / 18.49 / 15.13 | 27.24 / 18.44 / 15.06 | 0.01214 / 0.02012 / 0.02365 |
+| 5 mm | PBD total | 2.51 / 2.46 / 2.39 | 20.04 / 14.23 / 11.81 | 19.99 / 14.15 / 11.73 | 0.02325 / 0.03613 / 0.04242 |
+
+On the 1 m slab, normalized diffusion misses the walk's 11.14–28.24 mm
+oblique displacement. PBD reduces the centroid error to 1.08–2.91 mm
+across both tilts. The remaining error exceeds the 1 mm tolerance in
+every channel. PBD overestimates +45° disk radiance by
+12.37 / 17.18 / 22.18 %, against the 3 % tolerance. Normalized diffusion
+is within 1.17 % at +45°. At 5 mm, the two split PBD terms still
+produce a centroid within 0.14 mm of the walk once combined. The
+multiple-scattering term makes the combined widths 59–112 % too large
+and the +45° disk radiance 64–71 % too high.
+
+The measured shift justifies a separate directional reference transport
+extension under [#3146](https://github.com/The-Ludus-Project/Ludus/issues/3146).
+The candidate needs to improve the oblique profile while retaining the
+normal-incidence energy and profile bounds. These results leave normalized
+diffusion as the selected production estimator for engine, editor reference
+captures and SDK consumers. Any directional material would need the paired
+CPU oracle and GPU-compute implementation and a matched raw comparison.
+Backend evidence for the selected material comes from the existing
+[Metal parity capture](#oblique-narrow-spot-reflection-study).
+
+To reproduce the comparison from the repository root:
+
+```bash
+python3 -m venv out/skin-beam
+out/skin-beam/bin/python -m pip install numpy==2.3.5 scipy==1.16.3
+out/skin-beam/bin/python -W error scripts/python/skin_narrow_spot_beam.py
+```
+
 ## Implementation phases and acceptance
 
 Complete prepared-scene acceptance uses the existing installed-SDK reference

@@ -49,8 +49,8 @@ def invert_surface_albedo(albedo):
 
 
 def exit_filter(cosine):
-    """Schlick transmission relative to its normal value, with normal incidence."""
-    return 1 - (1 - sqrt((1 + cosine) / 2)) ** 5
+    """Schlick transmission relative to its normal value with one direction along the normal."""
+    return 1 - (1 - ((1 + cosine) / 2) ** 0.5) ** 5
 
 
 def diffusion_annuli(albedo, distance, source_radius, radial_step, normal_view=False):
