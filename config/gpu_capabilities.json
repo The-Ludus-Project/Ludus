@@ -37,6 +37,12 @@
   },
   "tests": [
     {
+      "pattern": "^ludus_sdk_prepared_categorical$",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
       "pattern": "^ludus_graphics_terrain_gpu_tests$",
       "capabilities": [
         "portable-raster"
