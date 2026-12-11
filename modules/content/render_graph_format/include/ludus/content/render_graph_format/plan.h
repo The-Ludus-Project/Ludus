@@ -203,6 +203,7 @@ enum class Visibility : foundation::uint32
     Both = 3,     ///< Read by both stages with one identical schema and layout.
 };
 /// Authored encoding of a graph-owned color attachment.
+// NOLINTNEXTLINE(performance-enum-size): The versioned render graph encoding is a 32-bit word.
 enum class ColorEncoding : foundation::uint32
 {
     Rgba8Unorm,  ///< Default linear normalized color attachment.
