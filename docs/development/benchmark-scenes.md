@@ -460,9 +460,8 @@ of, the 0.1-radius silhouette.
 The triangle counts include both caps. At 256 packed bytes per triangle the
 largest fixture requires about 0.50 MiB and 1.00 MiB respectively. These
 synthetic measurements test the geometry and pruning contract. The exact
-rational candidate provides a control for a finite-precision implementation.
-Runtime traversal, full-lock cost, GPU execution and fiber transport remain
-part of [#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374).
+rational candidate provides a control for the
+[compact curved-strand hierarchy](#build-and-trace-the-compact-curved-strand-hierarchy).
 
 ```bash
 python3 scripts/python/benchmark_strand_intersections.py
@@ -493,6 +492,31 @@ and density tolerance is 0.005. Two sets of 16,384 draws at grazing test the
 marginal density in the lowest elevation bin. Absorption attenuates the
 longer internal path more strongly than TT and leaves R unchanged.
 
+A directional sweep compares each separated lobe with binary64
+quadrature of the spherical longitudinal proposal and the closed-form
+trimmed logistic azimuth. The control uses a 1.55 index, a signed offset
+of 0.42, a 0.035-radian tilt, a 0.085 first-order variance and a
+0.11-radian azimuth scale. Linear RGB absorption per radius is
+(0.45, 0.9, 1.3). Lobe widths are measured above half-maximum and
+clipped at the elevation limits. All three azimuthal widths are 22.22°.
+
+| View elevation | Order | Azimuth peak relative to view | Incident elevation peak | Longitudinal width | Red integrated energy |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0° | R | −49.67° | 4.125° | 40.25° | 0.04723 |
+| 0° | TT | 161.77° | −2.125° | 19.50° | 0.38171 |
+| 0° | TRT | 13.22° | −9.875° | 94.00° | 0.00758 |
+| 80° | R | −49.67° | −89.875° | 24.00° | 0.42862 |
+| 80° | TT | 137.32° | −89.875° | 12.50° | 0.10201 |
+| 80° | TRT | −35.70° | −89.875° | 40.00° | 0.01366 |
+
+The longitudinal profile must agree within 0.2% of peak height after
+matching the scale. Peak and width tolerances are one and two elevation
+bins, respectively. The azimuth tolerances use the corresponding
+azimuth bins. The folded pole at grazing has the first bin as the
+reported peak. The distinct azimuth peaks are consistent with the
+out-of-plane highlight separation in
+[Marschner et al.’s measurements](https://www.cs.cornell.edu/~srm/research/hair.html).
+
 The compute control compares 64 matched directional inputs and proposal
 samples. It also compares raw linear angular integrals with common random
 numbers, using eight seeds of 512 samples for each combination of optical
@@ -516,10 +540,9 @@ ctest --preset linux-clang-development -R '^ludus_reference_fiber_(tests|compute
 ```
 
 The angular control exercises native compute storage and produces no scene
-images. Bounded strand cooking, runtime hit recovery, bundle transport,
-and render capture qualification remain with
-[#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374). The control
-also builds for the Metal test path. Its physical Metal run remains pending.
+images. It also builds for the Metal test path. The
+[compact hierarchy and capture fixture](#build-and-trace-the-compact-curved-strand-hierarchy)
+cover cooking, curved hit recovery and end-to-end transport on Vulkan.
 
 ### Trace paired straight-fiber bundle controls
 
@@ -591,7 +614,11 @@ for closest-hit traversal, excluding allocation, upload and readback. All
 statuses, primitive IDs and strand IDs matched the CPU. The maximum distance
 difference was 0.00000012 metres. This timing covers closest-hit queries.
 The separate capture fixture exercises multiple scattering and linear
-accumulation at matched seeds.
+accumulation on single fibers and six-strand bundles. It compares raw RGB,
+direct and indirect outputs for four probe rays, 64 paths per ray, two
+seeds and a six-event limit. Each channel group uses an absolute RGB vector
+tolerance of 0.008. A rigid rotation of the single-strand geometry and
+all its rays preserves the raw RGB in both traversals.
 
 ## Measure raster hair on the character bust
 

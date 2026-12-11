@@ -109,6 +109,39 @@ void CaptureAndRejectReplacement(CaptureFixture& inoutFixture,
     }
     REQUIRE(inoutFixture.Renderer.Release(capture) == Status::Ready);
 }
+[[nodiscard]] math::Vector3 RotateFixtureWorld(math::Vector3 valueWorld) noexcept
+{
+    return {valueWorld.Z, -valueWorld.Y, valueWorld.X};
+}
+
+void CheckRotatedCapture(CaptureFixture& inoutFixture,
+                         const rr::ReferenceCaptureDescription& description,
+                         rhi::SurfaceHandle surface,
+                         const Pixels& baseline)
+{
+    rr::ReferenceStrandSpan span = description.StrandsOrNull->Spans[0];
+    for (math::Vector3& controlWorld : span.CurveWorld.Control)
+    {
+        controlWorld = RotateFixtureWorld(controlWorld);
+    }
+    rr::ReferenceStrandCaptureDescription material = *description.StrandsOrNull;
+    material.Spans = {&span, 1};
+    rr::ReferenceCaptureDescription rotated = description;
+    StaticArray<rr::ReferenceProbeRay, PIXELS> probes;
+    for (usize i = 0; i < probes.GetSize(); ++i)
+    {
+        const rr::ReferenceProbeRay& ray = description.ProbeRays[i];
+        probes[i] = {RotateFixtureWorld(ray.OriginWorld), RotateFixtureWorld(ray.DirectionWorld)};
+    }
+    rotated.ProbeRays = {probes.GetData(), probes.GetSize()};
+    rotated.StrandsOrNull = &material;
+    Pixels pixels;
+    CaptureAndRejectReplacement(inoutFixture, rotated, surface, pixels);
+    for (usize i = 0; i < PIXELS; ++i)
+    {
+        CHECK(math::Length(pixels[i].Radiance - baseline[i].Radiance) <= LINEAR_TOLERANCE);
+    }
+}
 } // namespace
 
 TEST_CASE("Compact curved strands render through CPU and GPU reference capture",
@@ -199,6 +232,11 @@ TEST_CASE("Compact curved strands render through CPU and GPU reference capture",
                 Pixels compute;
                 CaptureAndRejectReplacement(cpu, description, surface, scalar);
                 CaptureAndRejectReplacement(gpu, description, surface, compute);
+                if (count == 1 && absorption == DARK && seed == 7)
+                {
+                    CheckRotatedCapture(cpu, description, surface, scalar);
+                    CheckRotatedCapture(gpu, description, surface, compute);
+                }
                 float32 indirectRed = 0;
                 for (usize pixel = 0; pixel < PIXELS; ++pixel)
                 {
