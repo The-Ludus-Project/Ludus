@@ -6972,9 +6972,10 @@ explore with the free camera. It is not a GPU frame debugger.
    orange for hits, blue for misses (drawn to the scene bounds with a faded tail),
    green and red for unoccluded and occluded visibility rays, yellow for raster
    first hits, and magenta for failures. Hits get small markers. Segments are
-   depth-tested against the scene; **X-ray** draws them through geometry. The
-   overlay passes through the viewport's display conversion, so its colors look
-   slightly muted.
+   depth-tested against the scene. Enable **X-ray** to see them
+   through geometry. Enable **Prefilter strokes** to smooth ray edges during
+   camera movement. The overlay passes through the viewport's display
+   conversion, so its colors look slightly muted.
 6. The panel groups events by sample, then invocation (pass), then sequence.
    The first sample starts expanded, as do failed or truncated samples so their
    warnings remain visible. Use **Expand all** or **Collapse all** to explore

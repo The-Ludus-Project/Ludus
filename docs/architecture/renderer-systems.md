@@ -247,6 +247,16 @@ Homogeneous lines clip the positive-W and canonical near/far planes before
 perspective division; physical widths have a one-pixel minimum. Butt caps and a
 square for zero projected length are deliberate baseline choices. Each view builds
 its own expanded list using that view's clip coordinates and actual viewport size.
+Pass `OverlayStrokeFilter::Tent` to opt into prefiltered lines. The fragment
+shader integrates a unit-area separable tent aligned with the stroke axes, with
+one physical pixel of support on either side of each axis. It uses signed
+distances to both ends and both sides of the ideal rectangle. The padded quad
+keeps six 48-byte vertices and shares the existing bindings and draw runs.
+Its depth plane agrees with the hard stroke throughout the rectangle.
+Depth-tested end padding stops at the canonical near/far planes. X-ray keeps
+the full fringe around the already-clipped ideal rectangle. Scissoring and
+premultiplication apply to the fringe just as they do to the stroke interior.
+
 World-unit widths, joins, persistent timed commands, worker merging and x-ray
 convenience helpers remain later debug features.
 
@@ -305,6 +315,47 @@ checks old bytes and texture retention, exercises capacity recovery, and invalid
 stale handles on release/restart. CPU fixtures cover Latin, Hangul and Arabic shaping,
 cluster provenance, warm cache reuse, transparent gutters and atlas pressure.
 These are correctness checks; no throughput or physical GPU speedup is claimed.
+
+#### Prefiltered debug stroke qualification
+
+The [readback regression](../../modules/graphics/renderer/tests/overlay_stroke_render_tests.cpp)
+integrates the declared tent by 256-step midpoint quadrature along each stroke
+axis. It compares 16 diagonal phases at requested widths 0.5, 1 and 4 pixels on
+64-square and 128-square framebuffers. On Apple M5 Metal (macOS 26.6, build
+25G72), a requested 0.5 pixels gives the same result as 1 pixel. These are
+worst results over the tested widths, phases and scales. Integrated contrast
+is the sum of linear pixel intensities over a stroke's tile.
+
+| Metric | Hard | Tent |
+| --- | ---: | ---: |
+| Worst interior absolute pixel error | 0.496 | 0.00329 |
+| Worst endpoint absolute pixel error | 0.692 | 0.00297 |
+| Worst absolute integrated contrast error | 1.214 | 0.0527 |
+| Largest integrated contrast range across phases | 2.000 | 0.0510 |
+
+The regression also reads back the clipped cap and zero-length square, reverse
+endpoint order on overlapping translucent strokes, half-open scissors, occluded
+and X-ray fringes, and a subsequent depth-tested stroke. It checks the
+premultiplied blend on the fringe and verifies that the earlier stroke leaves
+scene depth available to the later draw.
+
+The acceptance budget allows no extra vertices, bindings or backing and at most
+0.10 ms of added mean GPU overlay pass time on each matched route. The native
+[World route](../../apps/editor/tests/ray_path_inspection_tests.cpp) replays three
+orbit steps from a saved camera and samples the built-in raster preview's
+`Viewport/Overlay` scope. The installed-SDK fixture uses Portable Raster and
+cycles four quarter-pixel camera offsets over 120 accepted frames at 96 × 64.
+Run the fixture with `--profile-strokes` for Tent and add `--hard-strokes` for
+Hard. It reports the sum of overlay pass times per timed frame and the RHI
+host and logical-resource backing peaks.
+
+On the same Metal adapter, the SDK fixture timed 115 frames per mode in each
+of two runs with reversed run order. Hard and Tent averaged 154 and 93 µs in
+the first pair and 127 and 155 µs in the second. Each mode used 24 vertices
+for the fixture. Both modes recorded identical backing within each pair. The
+larger peaks were 3,083,118 host bytes and 75,018 logical resource bytes. The
+consumer was built against a staged installed SDK with this change's overlay
+object, public header and recipe.
 
 ### Selection outline on the GPU
 

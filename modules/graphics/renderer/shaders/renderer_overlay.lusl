@@ -1,4 +1,4 @@
-// One ordered triangle path for debug solids and single-channel glyph coverage. The overlay
+// One ordered triangle path for debug solids, filtered strokes and single-channel glyph coverage. The overlay
 // renderer binds the atlas, its sampler and the vertex inputs by the generated
 // renderer_overlay_slots.h constants.
 Texture2D<float32x4> coverageAtlas;
@@ -14,21 +14,47 @@ struct OverlayInput
 struct OverlayVarying
 {
     float32x4 Position : ClipPosition;
-    float32x3 Coverage;
+    float32x4 Coverage;
     float32x4 Color;
 };
 
 [stage(vertex)]
 OverlayVarying VertexMain(in OverlayInput input)
 {
-    OverlayVarying output = { .Position = input.Clip, .Coverage = input.Coverage.xyz, .Color = input.Color };
+    OverlayVarying output = { .Position = input.Clip, .Coverage = input.Coverage, .Color = input.Color };
     return output;
+}
+
+// Integral of max(0, 1 - |x|) from -infinity to the signed distance.
+float32 GetTentCumulative(in float32 distancePixels)
+{
+    float32 remainingPixels = max(0.0, 1.0 - abs(distancePixels));
+    float32 tail = 0.5 * remainingPixels * remainingPixels;
+    if (distancePixels < 0.0)
+    {
+        return tail;
+    }
+    return 1.0 - tail;
+}
+
+float32 GetStrokeCoverage(in float32x4 coverage)
+{
+    float32 halfWidthPixels = -coverage.z;
+    float32 transversePixels = abs(coverage.w);
+    float32 sideIntegral = GetTentCumulative(halfWidthPixels - transversePixels) -
+                           GetTentCumulative(-halfWidthPixels - transversePixels);
+    float32 endIntegral = GetTentCumulative(coverage.x) - GetTentCumulative(-coverage.y);
+    return max(0.0, sideIntegral * endIntegral);
 }
 
 [stage(fragment)]
 float32x4 FragmentMain(in OverlayVarying input)
 {
     float32 mask = lerp(1.0, coverageAtlas.Sample(coverageSampler, input.Coverage.xy).r, input.Coverage.z);
+    if (input.Coverage.z < 0.0)
+    {
+        mask = GetStrokeCoverage(input.Coverage);
+    }
     float32 alpha = input.Color.a * mask;
     return float32x4(input.Color.rgb * alpha, alpha);
 }
