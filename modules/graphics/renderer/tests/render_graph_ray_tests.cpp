@@ -11214,12 +11214,28 @@ ContinuationTiming RenderTimedContinuation(const GraphGpuFixture& fixture,
     ContinuationTiming result;
     for (uint32 frame = 0; frame < maximumFrames; ++frame)
     {
-        REQUIRE(rhi::ArmGpuTiming(fixture.Device) == rhi::RasterStatus::Ready);
+        REQUIRE(rhi::ArmGpuPassTimings(fixture.Device) == rhi::RasterStatus::Ready);
         RenderFrame(graph.Graph, fixture);
-        rhi::GpuTiming timing;
-        REQUIRE(rhi::GetGpuTiming(fixture.Device, timing) == rhi::RasterStatus::Ready);
-        REQUIRE(timing.State == rhi::GpuTimingState::Available);
-        result.GpuNanoseconds += timing.DurationNanoseconds;
+        rhi::GpuPassTimings timings;
+        REQUIRE(rhi::GetGpuPassTimings(fixture.Device, timings) == rhi::RasterStatus::Ready);
+        REQUIRE(timings.State == rhi::GpuTimingState::Available);
+        // Time only the primary and MIS kernels. The two comparison outputs have their own dispatches.
+        constexpr usize MIS_KERNEL = VEACH_GUIBAS_FIRST_SHADE_PASS + VEACH_GUIBAS_MIS;
+        usize kernel = 0;
+        for (usize index = 0; index < timings.Count; ++index)
+        {
+            const rhi::GpuPassTiming& pass = timings.Passes[index];
+            if (pass.Kind == rhi::GpuPassKind::Compute)
+            {
+                if (kernel == 0 || kernel == MIS_KERNEL)
+                {
+                    REQUIRE(pass.Timing.State == rhi::GpuTimingState::Available);
+                    result.GpuNanoseconds += pass.Timing.DurationNanoseconds;
+                }
+                ++kernel;
+            }
+        }
+        REQUIRE(kernel == graph.Plan.Passes.GetSize());
         ++result.Frames;
         if (gpuBudgetNanoseconds > 0 && result.GpuNanoseconds >= gpuBudgetNanoseconds)
         {

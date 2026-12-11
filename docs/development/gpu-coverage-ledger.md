@@ -132,7 +132,8 @@ missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Metal | `inline-ray-queries` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `4bf897a00` | 2026-12-08 | [#2386 DDGI editor replay](https://github.com/The-Ludus-Project/Ludus/issues/2386#issuecomment-7506982141) | |
+| Metal | `inline-ray-queries` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `e1e967155` | 2026-12-11 | [#2116 relocated SDK and continuation proposal qualification](../architecture/renderer-sampling.md#continuation-proposal-qualification) | |
+| Metal | `timestamp-queries` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `e1e967155` | 2026-12-11 | [#2116 primary and MIS kernel benchmark](../architecture/renderer-sampling.md#continuation-proposal-qualification) | |
 | Metal | `portable-raster` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `90afe4dfb` | 2026-12-10 | [#2851 hosted Play and relocated World Release](https://github.com/The-Ludus-Project/Ludus/issues/2851#issuecomment-7599891978) | |
 | Metal | `surface-presentation` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `90afe4dfb` | 2026-12-10 | [#2851 hosted Play and relocated World Release](https://github.com/The-Ludus-Project/Ludus/issues/2851#issuecomment-7599891978) | |
 | Vulkan | `inline-ray-queries` | Gap | software | llvmpipe (LLVM 20.1.2, 256 bits) | Mesa 25.2.8-0ubuntu0.24.04.5 | Ubuntu 24.04.5 LTS | hosted-ci | `e57c923b9` | 2026-12-05 | [Development and SDK](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145627062410) | [#2997](https://github.com/The-Ludus-Project/Ludus/issues/2997) |

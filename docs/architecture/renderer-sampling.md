@@ -340,18 +340,51 @@ contribution of `π` per draw in exact arithmetic. Uniform draws have
 contributions `2π cos(θ)` with the same mean. This gives the custom proposal
 a reference for its draw and PDF before measuring full-graph variance.
 
+### Continuation proposal qualification
+
+On Apple M5 Metal (macOS 26.6, build 25G72), the installed render-graph
+tools built and cooked both providers from a relocated SDK. The native
+consumer used the installed renderer libraries and the rebuilt graph shaders.
+Editing the alias or the provider invalidated the shade artifact. Broken
+bindings reported the authored source and line and retained the published
+generation.
+
+At 16 samples per pixel, the stock binding matched the previous graph's
+raw RGB output at all 6,144 pixels for each of the three views. Both
+providers recovered the Lambertian control of 0.375 scene-linear radiance at
+the center of a diffuse wall under a constant environment. This control
+exercises the cancellation of the sampled cosine with the matching PDF.
+
+The [renderer test suite](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis)
+has an opt-in `[.continuation-proposal-benchmark]` case. The table records
+the 96 × 64 glossy Cornell-style room with a ceiling emitter and a gray
+environment. The reference is the stock MIS output at 1,024 samples per
+pixel with independent seed 211600. The error is raw scene-linear RGB RMSE.
+Metal's per-pass timestamps count the primary and MIS kernels. Each
+time-matched run stops at the first completed frame that reaches the
+corresponding stock GPU time budget.
+
+| Seed | Stock 32 spp GPU ms | Stock RMSE | Cosine 32 spp GPU ms | Cosine RMSE | Time-matched cosine spp | Time-matched cosine GPU ms | Time-matched cosine RMSE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 211601 | 10.46 | 0.09312 | 12.40 | 0.12441 | 29 | 11.27 | 0.12965 |
+| 211602 | 13.47 | 0.08732 | 10.97 | 0.11549 | 32 | 14.48 | 0.11549 |
+| 211603 | 9.99 | 0.09290 | 11.51 | 0.11131 | 27 | 9.99 | 0.12242 |
+| 211604 | 16.37 | 0.09338 | 21.81 | 0.12396 | 40 | 16.44 | 0.11265 |
+
+The stock run's scene-linear mean was 0.42348 ± 0.00059 across seeds
+(mean ± standard error). The cosine run measured 0.42363 ± 0.00160 at
+32 spp and 0.42313 ± 0.00161 at the time-matched checkpoints. Cosine
+sampling had higher RMSE in all four equal-sample and time-matched
+comparisons on this scene. The time-matched runs overshot the recorded
+budgets by 0.004–1.01 ms because they stopped on frame boundaries.
+
 ## Delivery and acceptance
 
-1. **Prove one project override.** Extract the default continuation draw and
-   PDF together from the Veach–Guibas template. Preserve its three addressed
-   dimensions and the default estimator. Create the graph using an installed
-   SDK, build and render its default, then change the project binding to a
-   custom continuous proposal for a supported reflective fixture. Verify
-   that the custom proposal affects both MIS paths and that the artifact
-   rebuilds when its include changes. Show a missing or incompatible binding
-   error at the authored shader location. Compare unfiltered scene-linear
-   means against an analytic or converged reference, and report error at
-   equal sample count and render time across multiple fixed seeds.
+1. **Project override.** The Veach–Guibas template exposes its continuous
+   continuation proposal through the project binding. The
+   [qualification above](#continuation-proposal-qualification) records the
+   installed-SDK build, numerical checks, and timing comparison for the
+   stock and cosine providers.
 2. **Qualify sample patterns independently.** Use the [RT1 stratified pixel
    benchmark](https://github.com/The-Ludus-Project/Ludus/issues/1431) with
    the same pixel integral, reconstruction, and non-camera dimension addresses.
