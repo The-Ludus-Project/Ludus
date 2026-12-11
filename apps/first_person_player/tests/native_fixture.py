@@ -12,7 +12,7 @@ import tempfile
 
 def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=False, *,
                  world="room", spawn="start", eye=(0, 1.601, 0), color=(180, 130, 70, 255),
-                 renderer="raster", exceed_raster_materials=False, flicker_mode="single"):
+                 renderer="raster", exceed_raster_materials=False, flicker_mode="single", switches=False):
     # Indexed LUSCN. The wall faces +Z two metres in front of spawn.
     scene = bytearray(b"LUSCN01\0")
 
@@ -38,10 +38,10 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
         put("6I", 0, 1, 2, 0, 2, 3)
     for index in range(object_count):
         put("2I12fQ", min(index, 1), 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, index + 1)
-    put("4I3f", 1, 3 if flicker else 1, 0, 0, 0, 0, 0)
+    put("4I3f", 1, 3 if flicker or switches else 1, 0, 0, 0, 0, 0)
     sun = 1 if flicker else 100
     put("Q2I12f", 3, 0, 1, sun, sun, sun, 0, 0, 0, 0, -.8, -.6, 100, .9, .8)
-    if flicker:
+    if flicker or switches:
         for source, x in [(4, -.62), (5, .62)]:
             put("Q2I12f", source, 1, 1, 100, 100, 100, x, 1.6, -1.7, 0, 0, -1, .74, .9, .8)
     zero = [0, 0, 0]
@@ -85,6 +85,19 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
             ])
         header["entities"].append(dict(id="fixture", lightSourceId="4", light=dict(
             enabled=True, flicker=pattern)))
+    if switches:
+        sky["enabled"] = False
+        header["version"] = 11
+        header["entities"].extend([
+            dict(id="entrance-switch", name="Switch", onInteract={
+                "switch": "20", "action": "Toggle Light", "light": "4",
+                "position": [1.4, 1.6, -2.5], "reach": 2, "startsOff": True,
+            }),
+            dict(id="neighbor-switch", name="Switch", onInteract={
+                "switch": "21", "action": "Toggle Light", "light": "5",
+                "position": [2.8, 1.6, -1.5], "reach": 1.5, "startsOff": False,
+            }),
+        ])
     path.write_bytes(json.dumps(header).encode() + b"\n" + scene)
 
 
@@ -108,6 +121,37 @@ def require_rendered_toggle(output):
         return sum((color >> shift) & 255 for shift in (0, 8, 16))
     if not brightness(rgb[1]) < min(brightness(rgb[0]), brightness(rgb[6])):
         raise RuntimeError(f"The rendered center pixel did not darken and recover: {rgb}")
+
+
+def verify_switch(player):
+    with tempfile.TemporaryDirectory(prefix="ludus-switch-") as directory:
+        fixture = Path(directory) / "switches.luplay"
+        make_fixture(fixture, switches=True)
+        # The expected identities and outcomes are independent of the Editor inspector.
+        expected = [
+            ("20", "0", "out-of-reach"),
+            ("20", "0", "blocked"),
+            ("20", "4", "on"),
+            ("20", "4", "off"),
+            ("21", "5", "off"),
+        ]
+        for _ in range(2):
+            run = subprocess.run([player, fixture, "start", "--verify-fixture"],
+                                 capture_output=True, text=True, timeout=180)
+            if run.returncode != 0:
+                raise RuntimeError(run.stdout + run.stderr)
+            attempts = re.findall(r"WorldSwitchAttempt (\d+) (\d+) (\d+) ([\w-]+)", run.stdout)
+            observed = [attempt[1:] for attempt in attempts]
+            if observed != expected:
+                raise RuntimeError(f"Expected {expected}, got {attempts}.\n{run.stdout}")
+            presses = re.findall(r"WorldSwitchInput (\d+) pressed", run.stdout)
+            if [attempt[0] for attempt in attempts] != presses:
+                raise RuntimeError(f"Expected one attempt per fresh press at {presses}, got {attempts}.")
+            if " held" not in run.stdout or " cancelled" not in run.stdout:
+                raise RuntimeError(f"The held or focus-loss sample was missing.\n{run.stdout}")
+            lights = dict(re.findall(r"Switch fixture light (\d+) intensity ([\d.]+)", run.stdout))
+            if float(lights.get("4", -1)) != 0 or float(lights.get("5", -1)) != 0:
+                raise RuntimeError(f"Unexpected final light intensities: {lights}.")
 
 
 def verify_flicker_pattern(player, mode):
@@ -365,6 +409,8 @@ if __name__ == "__main__":
         make_fixture(Path(sys.argv[2]))
     elif sys.argv[1] == "--flicker":
         verify_flicker(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--switch":
+        verify_switch(sys.argv[2])
     elif sys.argv[1] == "--day-night":
         verify_day_night(sys.argv[3], sys.argv[2], sys.argv[4])
     elif sys.argv[1] == "--standalone-capture":

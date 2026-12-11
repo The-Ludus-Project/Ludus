@@ -951,6 +951,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/playable_world.cpp
     src/cooked_world_lighting.cpp
     src/world_play_behavior.cpp
+    src/world_switch_inspector.cpp
     src/world_play_sequence.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
@@ -984,6 +985,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_entity_search.h
     src/world_entity_search.cpp
     src/world_workspace.cpp
+    src/world_workspace_switch.cpp
     src/internal/world_json_references.h
     src/world_json_references.cpp
     src/internal/content_world_usages.h
@@ -2040,6 +2042,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    string(APPEND editor_shard_filter "~[world-switch]")
+    add_test(NAME ludus_editor_world_switch COMMAND ludus_editor_tests "[world-switch]")
+    set_tests_properties(ludus_editor_world_switch PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     if(WIN32)
         # This journey runs in ludus_editor_hosted_play with a native viewport.

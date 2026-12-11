@@ -300,6 +300,7 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_BEHAVIOR.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_FLUID_SURFACE.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_SEQUENCE.data()),
+                                  QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data()),
                                   GetStaticColliderComponentId(),
                                   GetWorldAtmosphereComponentId()};
     const bool shouldShipLighting =
@@ -390,11 +391,13 @@ bool PreparePlayableWorld(const QString& root,
     QJsonArray warnings;
     QJsonValue climate;
     QJsonObject behaviorPackage;
+    bool hasSwitches = false;
     uint32 manifestVersion = 0;
     RenderScene authored;
     if (CheckCancellation(cancelOrNull, outError) == false ||
         EncodeClimate(world, relativeWorld, climate, outError) == false ||
         ExtractEntities(world, entities, warnings, manifestVersion, outError) == false ||
+        EncodeWorldPlaySwitches(world, entities, hasSwitches, outError) == false ||
         EncodeWorldPlayBehaviors(world, cookedBehaviorPackage, entities, behaviorPackage, outError) == false ||
         RenderScene::Load(root, world, authored, outError, false) == false)
     {
@@ -559,6 +562,10 @@ bool PreparePlayableWorld(const QString& root,
     {
         dependencies.append(QJsonObject{{"id"_L1, entry.key()}, {"key"_L1, entry.value()}});
     }
+    if (hasSwitches == true)
+    {
+        manifestVersion = format::PLAYABLE_WORLD_SWITCH_VERSION;
+    }
     if (behaviorPackage.isEmpty() == false && manifestVersion == content::scene_format::PLAYABLE_WORLD_VERSION)
     {
         manifestVersion = content::scene_format::PLAYABLE_WORLD_BEHAVIOR_VERSION;
@@ -568,11 +575,11 @@ bool PreparePlayableWorld(const QString& root,
     if (shouldShipLighting == true)
     {
         lighting = EncodeCookedWorldLighting(QDir(root).filePath(relativeWorld), composed);
-        if (lighting.isEmpty() == false)
+        if (lighting.isEmpty() == false && hasSwitches == false)
         {
             manifestVersion = format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION;
         }
-        else
+        if (lighting.isEmpty() == true)
         {
             warnings.append(QStringLiteral("Using realtime lighting. Open the saved World in native Lit, wait for "
                                            "the current centroid bake, and save the World again before preparation."));
@@ -585,7 +592,10 @@ bool PreparePlayableWorld(const QString& root,
         {
             return false;
         }
-        manifestVersion = format::PLAYABLE_WORLD_DAY_NIGHT_VERSION;
+        if (hasSwitches == false)
+        {
+            manifestVersion = format::PLAYABLE_WORLD_DAY_NIGHT_VERSION;
+        }
     }
     QJsonObject manifest{
         {"version"_L1, static_cast<int32>(manifestVersion)},

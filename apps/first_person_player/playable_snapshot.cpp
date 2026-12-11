@@ -250,6 +250,26 @@ bool ReadBehaviorBinding(JsonValue value, std::string_view entity, PlayerBehavio
     return true;
 }
 
+bool ReadSwitchBinding(JsonValue value, PlayerSwitchBinding& outBinding) noexcept
+{
+    std::string_view action;
+    PlayerSwitchBinding candidate;
+    if (value.Fields({"action", "switch", "light", "position", "reach", "startsOff"}) == false ||
+        value.Get("action").String(action) == false || action != format::PLAYABLE_TOGGLE_LIGHT ||
+        ReadSourceId(value.Get("switch"), candidate.SwitchSourceId) == false || candidate.SwitchSourceId == 0 ||
+        ReadSourceId(value.Get("light"), candidate.LightSourceId) == false || candidate.LightSourceId == 0 ||
+        ReadVector(value.Get("position"), candidate.PositionWorld) == false ||
+        ReadScalar(value.Get("reach"), candidate.ReachMetres) == false ||
+        candidate.ReachMetres < format::MIN_PLAYABLE_INTERACT_REACH_METRES ||
+        candidate.ReachMetres > format::MAX_PLAYABLE_INTERACT_REACH_METRES ||
+        value.Get("startsOff").Boolean(candidate.ShouldStartOff) == false)
+    {
+        return false;
+    }
+    outBinding = candidate;
+    return true;
+}
+
 /// A snapshot written before the climate drove the cloud layer has no "weather" object and keeps it homogeneous.
 /// Play integrates the map's displacement from zero, so the snapshot carries none.
 bool ReadCloudWeather(JsonValue weather, graphics::renderer::CloudLayerWeather& outWeather) noexcept
@@ -622,6 +642,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
     }
     SortedMap<std::string_view, bool> entitiesById;
     SortedMap<usize, bool> animatedObjects;
+    SortedMap<uint64, bool> switchIdentities;
     for (usize i = 0; i < entities.Count(); ++i)
     {
         const JsonValue entity = entities.At(i);
@@ -640,6 +661,17 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             PlayerBehaviorBinding binding;
             if (ReadBehaviorBinding(behavior, key, binding) == false ||
                 inoutSnapshot.Behaviors.TryAdd(binding) == false)
+            {
+                return false;
+            }
+        }
+        const JsonValue switchRule = entity.Get(format::PLAYABLE_ON_INTERACT);
+        if (switchRule.Valid() == true)
+        {
+            PlayerSwitchBinding binding;
+            if (version < format::PLAYABLE_WORLD_SWITCH_VERSION || ReadSwitchBinding(switchRule, binding) == false ||
+                switchIdentities.TryAddInPlace(binding.SwitchSourceId, true).Inserted == false ||
+                inoutSnapshot.Switches.TryAdd(binding) == false)
             {
                 return false;
             }
@@ -742,14 +774,25 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION &&
          version != format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION &&
          version != format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION &&
-         version != format::PLAYABLE_WORLD_DAY_NIGHT_VERSION))
+         version != format::PLAYABLE_WORLD_DAY_NIGHT_VERSION && version != format::PLAYABLE_WORLD_SWITCH_VERSION))
     {
         return;
     }
     const bool hasFlickerFormat = version >= format::PLAYABLE_WORLD_LIGHT_FLICKER_VERSION;
+    const JsonValue earthObserver = root.Get("earthObserver");
+    const JsonValue dayNightEnabled = earthObserver.Get(format::PLAYABLE_DAY_NIGHT_ENABLED);
+    bool isDayNightEnabled = false;
+    if (version == format::PLAYABLE_WORLD_SWITCH_VERSION && dayNightEnabled.Valid() == true &&
+        dayNightEnabled.Boolean(isDayNightEnabled) == false)
+    {
+        return;
+    }
+    const bool hasDayNightFormat = version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || isDayNightEnabled == true;
     const JsonValue sceneBytes = root.Get("sceneBytes");
-    const bool hasLightingFormat = version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION ||
-                                   (version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION && sceneBytes.Valid() == true);
+    const bool hasLightingFormat =
+        version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION ||
+        ((version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || version == format::PLAYABLE_WORLD_SWITCH_VERSION) &&
+         sceneBytes.Valid() == true);
     const JsonValue behaviorPackage = root.Get("behaviorPackage");
     const bool hasBehaviorPackage = version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
                                     (hasFlickerFormat == true && behaviorPackage.Valid() == true &&
@@ -844,8 +887,7 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         MatchesDigest(digest, content::Hash(bundle)) == false ||
         (bundle.empty() == false &&
          resources::SceneDefinition::Decode(bundle.data(), bundle.size(), candidate.Scene) != resources::Status::Ok) ||
-        (version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION &&
-         ReadEarthSettings(root.Get("earthObserver"), candidate.Scene, candidate.Earth) == false) ||
+        (hasDayNightFormat == true && ReadEarthSettings(earthObserver, candidate.Scene, candidate.Earth) == false) ||
         ReadAtmosphere(root.Get("atmosphere"), candidate.Atmosphere) == false ||
         ReadClimate(root.Get("climate"), candidate.Climate) == false || ReadBindings(root, version, candidate) == false)
     {

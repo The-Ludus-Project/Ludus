@@ -1376,7 +1376,8 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS ||
-                          property == WORLD_LIGHT_FIXTURE_MESH)))
+                          property == WORLD_LIGHT_FIXTURE_MESH ||
+                          property == QString::fromLatin1(content::scene_format::PLAYABLE_LIGHT_STARTS_OFF.data()))))
                     {
                         continue;
                     }
@@ -1407,11 +1408,14 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                 }
                 const auto type = p.value(QStringLiteral("type")).toString();
                 hasAuthoredNumberList = hasAuthoredNumberList == true || type == WORLD_NUMBER_LIST_TYPE;
-                // An atmosphere keeps its authored references when a linked light is deleted.
-                const bool isAtmosphereLight =
-                    HasBuiltInSchema() == true && IsWorldAtmosphereLightField(c.key(), property);
+                // These built-in fields keep the authored identity so the Inspector can repair a missing light.
+                const bool canKeepMissingLight =
+                    HasBuiltInSchema() == true &&
+                    (IsWorldAtmosphereLightField(c.key(), property) == true ||
+                     (c.key() == QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data()) &&
+                      property == QStringLiteral("light")));
                 if (v.toString().isEmpty() == false &&
-                    ((type == QStringLiteral("entity") && isAtmosphereLight == false &&
+                    ((type == QStringLiteral("entity") && canKeepMissingLight == false &&
                       ids.contains(v.toString()) == false) ||
                      (type == QStringLiteral("asset") && assets.contains(v.toString()) == false)))
                 {

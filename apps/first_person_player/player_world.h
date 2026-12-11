@@ -6,6 +6,7 @@
 #include "player_renderer.h"
 #include "player_sequence.h"
 #include "player_sky_clock.h"
+#include "player_switch.h"
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/gameplay/camera/control.hpp>
@@ -48,6 +49,7 @@ public:
     PlayerScene Scene;
     PlayerBehavior Behavior;
     PlayerSequences Sequences;
+    PlayerSwitches Switches;
     PlayerRenderer Renderer;
     gameplay::camera::CameraControlView Aim;
     foundation::math::Vector3d EyeWorld;

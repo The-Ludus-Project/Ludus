@@ -138,6 +138,62 @@ void NameCapturedWorld(rhi::HostedGraphicsCapture& inoutCapture, const PlayerWor
     }
 }
 
+constexpr uint32 SWITCH_FIXTURE_END = 12;
+
+bool DriveSwitchFixture(Controls& inoutControls,
+                        gameplay::traversal::WalkingController& inoutWalk,
+                        uint32 frame) noexcept
+{
+    using gameplay::traversal::WalkingController;
+    constexpr math::Vector3d BLOCKED_EYE_WORLD{0, 1.6, -1.25};
+    constexpr math::Vector3d CLEAR_EYE_WORLD{1.5, 1.6, -1.5};
+    constexpr math::Vector3d NEIGHBOR_EYE_WORLD{2.8, 1.6, -0.6};
+    constexpr uint32 PREPARE_BLOCKED = 3;
+    constexpr uint32 BLOCKED_PRESS = 4;
+    constexpr uint32 FIRST_TOGGLE = 6;
+    constexpr uint32 FOCUS_LOST = 7;
+    constexpr uint32 FOCUS_RETURNED = 8;
+    constexpr uint32 SECOND_TOGGLE = 10;
+    constexpr uint32 PREPARE_NEIGHBOR = 11;
+    switch (frame)
+    {
+        case 1:
+        case BLOCKED_PRESS:
+        case FIRST_TOGGLE:
+        case SECOND_TOGGLE:
+        case SWITCH_FIXTURE_END:
+            Record(&inoutControls, { .PhysicalKey = input::Key::KeyE });
+            break;
+        case 2:
+            Record(&inoutControls, { .PhysicalKey = input::Key::KeyE, .Repeat = true });
+            return inoutWalk.Place(CLEAR_EYE_WORLD) == WalkingController::StartStatus::Ready;
+        case PREPARE_BLOCKED:
+            Record(&inoutControls, { .Transition = input::KeyTransition::Up, .PhysicalKey = input::Key::KeyE });
+            return inoutWalk.Place(BLOCKED_EYE_WORLD) == WalkingController::StartStatus::Ready;
+        case PREPARE_NEIGHBOR:
+            Record(&inoutControls, { .Transition = input::KeyTransition::Up, .PhysicalKey = input::Key::KeyE });
+            return inoutWalk.Place(NEIGHBOR_EYE_WORLD) == WalkingController::StartStatus::Ready;
+        case FOCUS_LOST:
+            ResetControls(&inoutControls, input::ResetReason::FocusLost, {});
+            break;
+        case FOCUS_RETURNED: {
+            input::FocusBaseline baseline{ .Focused = true };
+            baseline.Keys[static_cast<usize>(input::Key::KeyE)] = true;
+            ResetControls(&inoutControls, input::ResetReason::FocusEntered, baseline);
+            Record(&inoutControls, { .PhysicalKey = input::Key::KeyE, .Repeat = true });
+            break;
+        }
+        default:
+            Record(&inoutControls, { .Transition = input::KeyTransition::Up, .PhysicalKey = input::Key::KeyE });
+            if (frame == BLOCKED_PRESS + 1)
+            {
+                return inoutWalk.Place(CLEAR_EYE_WORLD) == WalkingController::StartStatus::Ready;
+            }
+            break;
+    }
+    return true;
+}
+
 constexpr uint32 ROUTE_FIXTURE_FIRST_DOOR = 17;
 constexpr uint32 ROUTE_FIXTURE_RETURN_DOOR = 21;
 constexpr uint32 ROUTE_FIXTURE_END = 30;
@@ -315,7 +371,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     bool hasPresented = false;
     uint64 previous = time::NowTicks();
     uint32 firstWorldFrame = 0;
+    DoorPrompt prompt = DoorPrompt::None;
     const WorldDoorway* promptedDoorwayOrNull = nullptr;
+    uint32 nextSwitchFixtureFrame = 0;
     const bool shouldVerifyRoute = shouldVerifyFixture == true && routeOrNull != nullptr;
     while (gShouldStop == 0 && inoutWindow.HandleEvent({}) == true)
     {
@@ -402,6 +460,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         constexpr uint32 FIRST_INTERACT_FRAME = 1;
         constexpr uint32 FIRST_INTERACT_RELEASE_FRAME = 4;
         constexpr uint32 SECOND_INTERACT_FRAME = 6;
+        const bool shouldVerifySwitch =
+            shouldVerifyFixture == true && shouldVerifyRoute == false && world.Snapshot.Switches.IsEmpty() == false;
         const bool shouldVerifySequence =
             shouldVerifyFixture == true && shouldVerifyRoute == false && world.Snapshot.Sequences.IsEmpty() == false;
         const bool shouldVerifyBehavior = shouldVerifyFixture == true && world.Snapshot.Behaviors.IsEmpty() == false;
@@ -413,6 +473,17 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             if (hitchTrialOrNull != nullptr)
             {
                 hitchTrialOrNull->RecordProbe(frames, ROUTE_FIXTURE_FIRST_DOOR);
+            }
+        }
+        else if (shouldVerifySwitch == true)
+        {
+            if (frames == nextSwitchFixtureFrame)
+            {
+                ++nextSwitchFixtureFrame;
+                if (DriveSwitchFixture(controls, world.Walk, frames) == false)
+                {
+                    return false;
+                }
             }
         }
         else if (shouldVerifySequence == true)
@@ -461,6 +532,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const math::Vector3d priorEyeWorld = world.EyeWorld;
         bool hasSequenceChange = false;
         bool hasBehaviorChange = false;
+        bool hasSwitchChange = false;
         if (shouldSimulate == true)
         {
             if (camera::TryAdvanceControlView(world.Aim,
@@ -499,9 +571,25 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             const WorldDoorway* doorwayOrNull = routeOrNull != nullptr && hasPresented == true
                                                     ? routeOrNull->FindDoorway(world.GetIdentity(), world.EyeWorld)
                                                     : nullptr;
-            if (doorwayOrNull != promptedDoorwayOrNull)
+            const SwitchProbe switchProbe =
+                hasPresented == true ? world.Switches.Probe(world.EyeWorld, world.Walk) : SwitchProbe{};
+            const bool hasPressedInteract =
+                hasPresented == true && interact.Pressed == true && doorwayOrNull == nullptr;
+            constexpr float64 MAX_INTERACT_REACH =
+                static_cast<float64>(content::scene_format::MAX_PLAYABLE_INTERACT_REACH_METRES);
+            constexpr float64 MAX_INTERACT_REACH_SQUARED = MAX_INTERACT_REACH * MAX_INTERACT_REACH;
+            const float64 behaviorDistanceSquared =
+                hasPressedInteract == true || switchProbe.Decision == SwitchDecision::Ready
+                    ? world.Behavior.GetReachableDistanceSquared(world.EyeWorld)
+                    : MAX_INTERACT_REACH_SQUARED + 1;
+            const bool isSwitchReachable =
+                switchProbe.Decision == SwitchDecision::Ready && switchProbe.DistanceSquared <= behaviorDistanceSquared;
+            const DoorPrompt nextPrompt = doorwayOrNull != nullptr    ? DoorPrompt::Interact
+                                          : isSwitchReachable == true ? DoorPrompt::ToggleLight
+                                                                      : DoorPrompt::None;
+            if (nextPrompt != prompt || doorwayOrNull != promptedDoorwayOrNull)
             {
-                ShowDoorPrompt(native, doorwayOrNull != nullptr ? DoorPrompt::Interact : DoorPrompt::None);
+                ShowDoorPrompt(native, nextPrompt);
                 if (shouldVerifyRoute == true && doorwayOrNull != nullptr)
                 {
                     LUDUS_LOG_INFO(LOG_PLAYER,
@@ -509,7 +597,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                    doorwayOrNull->Destination.World,
                                    frames);
                 }
+                prompt = nextPrompt;
                 promptedDoorwayOrNull = doorwayOrNull;
+            }
+            if (hasPresented == true)
+            {
+                world.Switches.ObserveInput(interact, inputStep);
             }
             if (doorwayOrNull != nullptr && interact.Pressed == true)
             {
@@ -530,6 +623,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     firstWorldFrame = frames;
                     controls.IsDown = {};
                     controls.ShouldJump = false;
+                    prompt = DoorPrompt::None;
                     promptedDoorwayOrNull = nullptr;
                     ShowDoorPrompt(native, DoorPrompt::None);
                     LUDUS_LOG_INFO(LOG_PLAYER,
@@ -550,20 +644,24 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             simulationSeconds =
                 shouldVerifyFixture == true ? (frames - firstWorldFrame) * TICK_SECONDS : simulationSeconds + elapsed;
-            const bool hasPressedInteract =
-                hasPresented == true && interact.Pressed == true && doorwayOrNull == nullptr;
             const bool hasSequenceInteraction =
                 hasPressedInteract == true &&
                 world.Sequences.Interact(
                 {
                     .EyeWorld = world.EyeWorld,
                     .SimulationSeconds = simulationSeconds,
-                    .OtherDistanceSquared = world.Behavior.GetReachableDistanceSquared(world.EyeWorld),
+                    .OtherDistanceSquared =
+                        isSwitchReachable == true ? switchProbe.DistanceSquared : behaviorDistanceSquared,
                 }) == true;
-            hasBehaviorChange = hasPressedInteract == true && hasSequenceInteraction == false &&
+            const bool hasUnclaimedPress = hasPressedInteract == true && hasSequenceInteraction == false;
+            const bool hasProjectBehavior = behaviorDistanceSquared <= MAX_INTERACT_REACH_SQUARED;
+            hasSwitchChange = hasUnclaimedPress == true && (isSwitchReachable == true || hasProjectBehavior == false) &&
+                              world.Switches.Stage(switchProbe, inputStep, world.Scene) == true;
+            hasBehaviorChange = hasUnclaimedPress == true && isSwitchReachable == false &&
                                 world.Behavior.Interact(world.EyeWorld, inputStep, world.Scene);
             hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene);
         }
+        const bool hasInteractionLightChange = hasSwitchChange == true || hasBehaviorChange == true;
         const float64 utcDays = world.SkyClock.GetUtcDays(simulationSeconds);
         const bool hasSkyChange =
             world.Snapshot.Earth.Lights.IsEmpty() == false && (utcDays != stagedUtcDays || hasBehaviorChange == true);
@@ -573,7 +671,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         const bool hasFlickerChange = (shouldSimulate == true || hasSkyChange == true) &&
                                       world.Scene.SampleLightFlicker(simulationSeconds) == true;
-        if (hasSequenceChange == true || hasBehaviorChange == true || hasFlickerChange == true ||
+        if (hasSequenceChange == true || hasInteractionLightChange == true || hasFlickerChange == true ||
             hasFluidChange == true || isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
             (shouldSimulate == true &&
              (motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)) ||
@@ -584,21 +682,25 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 return false;
             }
-            rhi::RasterStatus updated =
-                world.Renderer.Update(world.Scene,
-                                      view,
-                                      world.Fluids.GetRevision(),
-                                      hasBehaviorChange == true || hasFlickerChange == true || hasSkyChange == true,
-                                      hasSequenceChange);
+            rhi::RasterStatus updated = world.Renderer.Update(world.Scene,
+                                                              view,
+                                                              world.Fluids.GetRevision(),
+                                                              hasInteractionLightChange == true ||
+                                                                  hasFlickerChange == true || hasSkyChange == true,
+                                                              hasSequenceChange);
             if (hasBehaviorChange == true)
             {
                 world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
+            }
+            if (hasSwitchChange == true)
+            {
+                world.Switches.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
             }
             if (hasSequenceChange == true)
             {
                 world.Sequences.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
             }
-            if ((hasBehaviorChange == true || hasSequenceChange == true) && updated != rhi::RasterStatus::Ready)
+            if ((hasInteractionLightChange == true || hasSequenceChange == true) && updated != rhi::RasterStatus::Ready)
             {
                 if (hasSkyChange == true && (world.SampleEarthSky(utcDays) == false ||
                                              world.BuildView({ .Width = width, .Height = height }, 0, view) == false))
@@ -606,12 +708,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     return false;
                 }
                 static_cast<void>(world.Scene.SampleLightFlicker(simulationSeconds));
-                updated =
-                    world.Renderer.Update(world.Scene,
-                                          view,
-                                          world.Fluids.GetRevision(),
-                                          hasBehaviorChange == true || hasFlickerChange == true || hasSkyChange == true,
-                                          hasSequenceChange);
+                updated = world.Renderer.Update(world.Scene,
+                                                view,
+                                                world.Fluids.GetRevision(),
+                                                hasInteractionLightChange == true || hasFlickerChange == true ||
+                                                    hasSkyChange == true,
+                                                hasSequenceChange);
             }
             if (updated == rhi::RasterStatus::CapacityExceeded)
             {
@@ -658,6 +760,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             // The Editor's Play job reads "World ready." on stdout as the first controllable frame
             // (BUILTIN_PLAYER_READY_MARKER in scripts/python/editor_tool.py); keep the words and the Info level.
             LUDUS_LOG_TEXT(LOG_PLAYER, Info, "World ready. WASD moves and Space jumps.");
+            static_cast<void>(logging::LogSystem::Flush());
             if (native.System == platform::WindowSystem::Cocoa)
             {
                 LUDUS_LOG_INFO(LOG_PLAYER, "Press Enter for mouse look and Escape to release the pointer.");
@@ -689,6 +792,17 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             if (frames == ROUTE_FIXTURE_END)
             {
+                return true;
+            }
+        }
+        else if (shouldVerifySwitch == true)
+        {
+            if (frames == SWITCH_FIXTURE_END)
+            {
+                for (const rr::DirectLight& light : world.Scene.Lights)
+                {
+                    LUDUS_LOG_INFO(LOG_PLAYER, "Switch fixture light {} intensity {}", light.SourceId, light.Intensity);
+                }
                 return true;
             }
         }

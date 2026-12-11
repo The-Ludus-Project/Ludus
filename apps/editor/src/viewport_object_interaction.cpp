@@ -32,6 +32,7 @@ namespace math = foundation::math;
 namespace rr = graphics::renderer;
 namespace
 {
+constexpr float64 LIGHT_PICK_HALF_PIXELS = 8;
 constexpr int32 AXIS_COUNT = ViewportObjectInteraction::AXIS_COUNT;
 constexpr usize TRIANGLE_VERTICES = ViewportObjectOverlay::TRIANGLE_VERTICES;
 /// Corners of a mesh's bounding box, as the combinations of its three axis bits.
@@ -1691,12 +1692,75 @@ bool ViewportObjectInteraction::beginPlaneDrag(QPointF positionPixel)
            TryMakePixelRay(mDragClipToWorld, mFramePixel, positionPixel, pressRay) == true &&
            TryIntersectPlane(pressRay, mDragPlaneOriginWorld, mDragPlaneNormalWorld, mDragPlaneStartWorld) == true;
 }
+void ViewportObjectInteraction::SetLightPickTargets(const QHash<uint64, QString>& targets)
+{
+    if (mLightPickTargets != targets)
+    {
+        mLightPickTargets = targets;
+        Q_EMIT Changed();
+    }
+}
+
+bool ViewportObjectInteraction::projectLightPickTarget(const rr::DirectLight& light, QPointF& outPositionPixel) const
+{
+    return mLightPickTargets.contains(light.SourceId) == true && project(light.Position, outPositionPixel) == true &&
+           mFramePixel.contains(outPositionPixel) == true;
+}
+
+QString ViewportObjectInteraction::pickLightTarget(QPointF positionPixel) const
+{
+    const rr::LightSelection& lights = mPreviewOrNull->Scene().AuthoredLights;
+    float64 nearestSquared = LIGHT_PICK_HALF_PIXELS * LIGHT_PICK_HALF_PIXELS;
+    QString selected;
+    for (usize index = 0; index < lights.Count; ++index)
+    {
+        const rr::DirectLight& light = lights.Lights[index];
+        QPointF centerPixel;
+        if (projectLightPickTarget(light, centerPixel) == true)
+        {
+            const QPointF offsetPixel = centerPixel - positionPixel;
+            const float64 distanceSquared = QPointF::dotProduct(offsetPixel, offsetPixel);
+            if (distanceSquared < nearestSquared)
+            {
+                nearestSquared = distanceSquared;
+                selected = mLightPickTargets.value(light.SourceId);
+            }
+        }
+    }
+    return selected;
+}
+
+void ViewportObjectInteraction::appendLightPickMarkers(ViewportObjectOverlay& inoutOverlay) const
+{
+    const rr::LightSelection& lights = mPreviewOrNull->Scene().AuthoredLights;
+    for (usize index = 0; index < lights.Count; ++index)
+    {
+        QPointF centerPixel;
+        if (projectLightPickTarget(lights.Lights[index], centerPixel) == true)
+        {
+            const QPointF horizontal(LIGHT_PICK_HALF_PIXELS, 0);
+            const QPointF vertical(0, LIGHT_PICK_HALF_PIXELS);
+            inoutOverlay.OutlineLinesPixel.Add(QLineF(centerPixel - horizontal, centerPixel + horizontal));
+            inoutOverlay.OutlineLinesPixel.Add(QLineF(centerPixel - vertical, centerPixel + vertical));
+        }
+    }
+}
+
 bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outerFramePixel)
 {
     const QRectF framePixel = resolveFrame(outerFramePixel);
     if (mIsActive == false || framePixel.contains(positionPixel) == false)
     {
         return false;
+    }
+    if (mLightPickTargets.isEmpty() == false)
+    {
+        mFramePixel = framePixel;
+        if (describe(framePixel, mWorldToClip) == true)
+        {
+            Q_EMIT SelectionRequested(pickLightTarget(positionPixel));
+        }
+        return true;
     }
     if (mTerrainBrushKey.isEmpty() == false)
     {
@@ -2167,6 +2231,11 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     }
     mFramePixel = framePixel;
     outOverlay.FramePixel = framePixel;
+    if (mLightPickTargets.isEmpty() == false)
+    {
+        appendLightPickMarkers(outOverlay);
+        return;
+    }
     if (IsDragging() == true)
     {
         outOverlay.ReadoutText = mReadoutText;

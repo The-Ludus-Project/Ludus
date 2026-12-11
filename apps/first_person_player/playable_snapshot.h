@@ -44,6 +44,16 @@ struct PlayerBehaviorBinding final
     foundation::uint64 Revision = 0;
 };
 
+/// One typed On Interact rule, with both identities resolved by preparation.
+struct PlayerSwitchBinding final
+{
+    foundation::uint64 SwitchSourceId = 0;
+    foundation::uint64 LightSourceId = 0;
+    foundation::math::Vector3 PositionWorld;
+    foundation::float32 ReachMetres = 0;
+    bool ShouldStartOff = false;
+};
+
 /// A cooked Interact Sequence and the object assembly resolved by World preparation.
 struct PlayerSequenceBinding final
 {
@@ -101,6 +111,7 @@ struct PlayableSnapshot final
     PlayerEarthSettings Earth;
     foundation::Array<PlayerSpawn> Spawns;
     foundation::Array<PlayerBehaviorBinding> Behaviors;
+    foundation::Array<PlayerSwitchBinding> Switches;
     foundation::Array<foundation::uint8> BehaviorPackage;
     foundation::Array<foundation::usize> ColliderObjects;
     /// Analytic sources whose authored light component disables raster shadow casting.

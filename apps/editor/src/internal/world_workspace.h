@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world_switch_inspector.h"
+
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/identity/uuid.hpp>
@@ -267,6 +269,10 @@ public:
     /// Select one entity of the open World by ID, as a hierarchy click does.
     /// @return False when the World has no such entity (for example an imported scene object).
     [[nodiscard]] bool SelectEntity(const QString& id);
+    void RevealSwitchRule(const QString& entity, const QString& repair);
+    void BeginSwitchTrace(const QString& world);
+    void AppendSwitchTrace(const QString& chunk);
+    void EndSwitchTrace();
     /// Select a World entity and open its Material section, preserving any pending inspector edits.
     /// Returns a message for the requesting surface if navigation is unavailable.
     [[nodiscard]] QString RevealPowerMaterial(const QString& entityId);
@@ -666,6 +672,12 @@ private:
     WorldPropertyEditor* mPropertyEditorOrNull = nullptr;
     WorldLightFlickerEditor* mLightFlickerEditorOrNull = nullptr;
     QString Selected_;
+    WorldSwitchInspector mSwitchInspector;
+    QString mSwitchPickOwner;
+    void addSwitchInspector(QFormLayout& inoutRows, QComboBox& inoutTarget);
+    void refreshSwitchTrace();
+    [[nodiscard]] bool pickSwitchLight(const QString& target);
+    void setSwitchLightPickOwner(const QString& entity);
     QStringList mSelectedEntities;
     QByteArray Disk_;
 #if defined(Q_OS_WASM)

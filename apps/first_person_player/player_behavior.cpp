@@ -1,5 +1,7 @@
 #include "player_behavior.h"
 
+#include "player_switch.h"
+
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
@@ -215,7 +217,7 @@ bool PlayerBehavior::Interact([[maybe_unused]] math::Vector3d eyeWorld,
     }
     else
     {
-        target.Intensity = target.Intensity > 0 ? 0 : nearestOrNull->AuthoredIntensity;
+        TogglePlayerLight(nearestOrNull->AuthoredIntensity, target);
     }
     return true;
 #else
