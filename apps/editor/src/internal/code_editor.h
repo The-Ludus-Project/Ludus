@@ -256,6 +256,10 @@ public:
     bool RequestShaderContext(const QString& identity);
     /// Update the transient breakpoint gutter without editing the buffer.
     void SetBreakpointMarkers(const QList<CodeBreakpointMarker>& markers, bool isEnabled);
+    [[nodiscard]] LUDUS_INLINE const QList<CodeBreakpointMarker>& GetBreakpointMarkers() const noexcept
+    {
+        return mBreakpointMarkers;
+    }
     /// Mark the one-based current statement and its copied values. Zero clears the decoration.
     void SetDebugLocation(foundation::int32 line, const QString& values);
     /// Return the one-based paused statement line, or zero when no decoration is shown.

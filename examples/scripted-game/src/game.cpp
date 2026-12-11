@@ -553,6 +553,13 @@ Status Control(GameInstance* instance, ByteView bytes, ByteSpan response, usize*
     }
     writer.Raw(",\"applied\":");
     writer.Integer(owner.Applied);
+    writer.Raw(",\"door_open\":");
+    writer.Boolean(owner.Applied != 0);
+    if (snapshot.Paused == true)
+    {
+        writer.Raw(",\"staged_commands\":");
+        writer.Integer(snapshot.StagedCommandCount);
+    }
     writer.Raw(",\"interactions\":");
     writer.Integer(owner.State.Items[0].Data.Scalar);
     writer.Raw(",\"faulted\":");

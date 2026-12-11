@@ -434,46 +434,57 @@ Preview.
 
 Requirements: CE16. Prerequisite: M5, M6.
 
-- [ ] Implement the DAP client and the fake DAP fixture.
-- [ ] Implement the Luau adapter over the GameHost debug capability.
-- [ ] Add `lldb-dap` launch and attach from the project's play description.
-- [ ] Add the breakpoint lane (conditions, hit counts, logpoints), the current
-  statement, Call Stack, Variables, Watch, inline values and Run to Cursor.
-
-The shared call stack and copied-value view for
-[#1267](https://github.com/The-Ludus-Project/Ludus/issues/1267) serves Scripts
-and Native Debugger. The native workspace attaches through DAP after the Play supervisor
-starts GameHost. On Linux, GameHost authorizes the adapter PID for its own
-process and revokes that authorization on detach. Luau currently uses the
-versioned GameHost capability directly. It exposes top-frame locals and
-unconditional line or node breakpoints.
+- [x] Implement the DAP client and the fake DAP fixture.
+- [x] Implement the in-process Luau adapter over GameHost.
+- [x] Start the supervised GameHost from the project's Play description and
+  support attaching and disconnecting with pinned `lldb-dap`.
+- [x] Implement the breakpoint lane, current statement, Call Stack, Variables,
+  inline watches and Run to Cursor. Native breakpoint conditions, hit counts
+  and logpoints depend on the adapter's advertised capabilities.
+- [x] Step between authored graph nodes and retain the compiled location in
+  the read-only generated Luau view.
 
 On Linux with `lldb-dap` 23.1.8 and Clang 23.1.4, the real GameHost
 attach journey resolved and hit the fixture source breakpoint, retrieved its
-stack and locals, detached, and confirmed the host still answered Status and
-exited cleanly on Stop. The DAP transport also resolved the source anchor and
-returned `amount = 42` in both the `-O0 -g` and `-O2 -g` native fixtures.
-The optimized fixture reported its unused local as unavailable. The real
-Linux GameHost ran the cooked scripted-game fixture through the nested helper.
-It copied `amount = 1` at the breakpoint, `amount = 2` after Step Into
-and the caller's `amount = 1` after Step Out. Step Over reached a fresh
-stop. A second invocation hit the same line with a distinct identity and
-applied one door command on completion. GameHost rejected the stale stop
-and restarted the behavior under a new execution identity. A separate native
-attach with the same cooked package and inputs `1, 2` stopped in GameHost's
-scripted game publication callback. It showed all threads stopped and one
-command with operation `200`, entity slot `0`, and amount `2`. After
-detach, the host published one command at tick `2`, matching the Luau run.
-Generated Luau stopped on the Increment and If nodes on both branches, the
-DoorOpen node on the true branch, and compiled line `27` with no authored
-node on either branch. The two invocations published one command in total.
+stack and locals, detached, and confirmed that the host answered Status and
+exited cleanly on Stop. A separate native attach with inputs `1, 2` stopped in
+GameHost's scripted-game publication callback. It reported all threads
+stopped and one command with operation `200`, entity slot `0` and amount `2`.
+After detach, the host published one command at tick `2`. The Luau journey
+with the same inputs produced the same outcome. The nested helper copied
+`amount = 1` at its breakpoint, `amount = 2` after Step Into and the caller's
+`amount = 1` after Step Out.
 
-Pending qualification includes the interactive editor journeys, the authored
-node stepping sequence, the paired Luau-to-native door trace in the Editor, and the author
-and screen-reader sessions in #1267.
+For the generated graph on the same Linux host, the false branch stopped at
+compiled lines `20, 21, 27, 30` and the true branch at `20, 21, 22, 23, 24,
+27, 30`. The authored node sequences were Increment, If, next If and
+Increment, If, DoorOpen, next If. Compiled line 30 has no authored node.
+The two invocations applied one door command in total.
 
-Gate: the `[lldb-dap]` tests and the Luau adapter tests pass; a recorded run
-stops at a Luau breakpoint and at a native breakpoint.
+The Linux installed-SDK Editor journey passed with Clang 23.1.4 and pinned
+`lldb-dap` 23.1.8 for the Development game module (`-O2 -g`) and the same
+module compiled with `-O0 -g`. It verified the Luau breakpoint relocation,
+the compiled location without an authored node, stack selection and copied
+locals, reconnect and reload, the unpublished door command and its committed
+outcome. In the native editor, the input `1` completed without a stop and
+input `2` hit the conditional breakpoint in `Control`. The selected local
+and inline watch both showed `amount = 2`. Continue applied one command
+at tick `2`, and detach cleared debugger values.
+
+On X11 with Orca 50.3, the hosted Luau breakpoint kept focus in source
+and Orca spoke the stop reason and `encounter.luau`, line `7`, once.
+AT-SPI recorded no breakpoint announcement for the next invocation with
+alerts disabled. Shift+F9 focused Call Stack and keyboard navigation selected
+the caller and returned to the helper. Ctrl+Shift+F9 moved to Variables,
+where the copied local value was `1`.
+
+Set `LUDUS_TEST_NATIVE_DEBUG_JOURNEY=1` to include the supervised native
+conditional-breakpoint and detach path. Set it to `unoptimized` to run the
+game module with `-O0 -g`. Record the author walkthroughs in
+[#1267](https://github.com/The-Ludus-Project/Ludus/issues/1267).
+
+Gate: the `[lldb-dap]` tests and the Luau adapter tests pass, and a recorded
+Editor run stops at a Luau breakpoint and at a native breakpoint.
 
 ## M9 - Polish and qualification
 

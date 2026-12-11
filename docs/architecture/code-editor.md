@@ -419,24 +419,27 @@ Replace preserves case when asked. Replace All is one `EditSet`.
 The editor shares a call stack and copied-value presentation across two
 separately scoped debugger connections.
 
-- **Luau**: the Scripts workspace uses the versioned GameHost debug capability
-  that the
-  [scripting debugging contract](scripting.md#debugging-contract) defines. That
-  contract owns the semantics (safepoints, pause scope, bounded watches with no
-  side effects); this page owns the presentation. The GameHost path uses its
-  existing v1 payload. DAP translation remains part of the M8 integration gate.
-- **Native C/C++**: `lldb-dap` from the pinned LLVM, attached to or launching
-  the GameHost process that the editor already supervises. It is optional, and
-  RAD Debugger remains the external choice on Linux, as
-  [developer tools](developer-tools.md) describes.
+- **Luau.** An in-process adapter supplies DAP stack, scope and variable
+  responses from the current GameHost snapshot. Frame and scope handles are
+  bound to the Play generation, execution and stop. Execution requests and
+  breakpoint changes use the version-one GameHost debug capability. Its
+  [scripting debugging contract](scripting.md#debugging-contract) defines the
+  safepoints, invocation scope and bounds.
+- **Native C/C++.** The existing Play description supplies the GameHost launch
+  configuration. The Play supervisor starts the process and the editor uses
+  pinned `lldb-dap` to attach to it. The optional external RAD Debugger workflow
+  on Linux is described in [developer tools](developer-tools.md).
 
 Presentation:
 
 - The breakpoint lane in the gutter supports conditions, hit counts and
   logpoints. Breakpoints that did not bind are drawn hollow, with the reason.
-- The current-statement line is highlighted.
-- Call Stack, Variables and Watch tool windows; inline values on the paused
-  lines; Run to Cursor; and a Debug toolbar.
+- The current statement is highlighted. **Step Over Node** advances a graph
+  invocation to the next reached authored node, a breakpoint or completion.
+  The read-only generated Luau view shows the actual compiled line even when
+  it has no authored node.
+- Call Stack, Variables, inline watches, Run to Cursor and execution controls
+  share the current stop and selected frame.
 - A pause never blocks the UI thread. The scope of a stop (script invocation or
   the whole process) is always shown.
 

@@ -2,6 +2,7 @@
 #include "internal/code_editor.h"
 #include "internal/dap_client.h"
 #include "internal/debug_inspection.h"
+#include "internal/luau_debug_adapter.h"
 #include "internal/script_code_document.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -58,7 +59,9 @@ TEST_CASE("Debugger watches only project the current selected frame", "[editor][
             .Node = {},
         },
     };
-    inspection.SetStop(QStringLiteral("run1/stop1"), QStringLiteral("Luau invocation"), frames);
+    inspection.SetStop(
+        { .Identity = QStringLiteral("run1/stop1"), .Summary = QStringLiteral("Luau invocation"), .Announcement = {} },
+        frames);
     inspection.SetValues({{ .Name = QStringLiteral("amount"), .Value = QStringLiteral("42") }}, {});
     CHECK(inspection.GetInlineValues() == QStringLiteral("amount = 42   missing = unavailable"));
     QTreeWidget* stack = inspection.findChild<QTreeWidget*>(QStringLiteral("debugStack"));
@@ -66,7 +69,9 @@ TEST_CASE("Debugger watches only project the current selected frame", "[editor][
     stack->setCurrentItem(stack->topLevelItem(1));
     CHECK(inspection.GetFrameIndex() == 1);
     CHECK(inspection.GetInlineValues() == QStringLiteral("amount = unavailable   missing = unavailable"));
-    inspection.SetStop(QStringLiteral("run1/stop2"), QStringLiteral("Luau step"), frames);
+    inspection.SetStop(
+        { .Identity = QStringLiteral("run1/stop2"), .Summary = QStringLiteral("Luau step"), .Announcement = {} },
+        frames);
     CHECK(inspection.GetFrameIndex() == 0);
     inspection.SetValues({{ .Name = QStringLiteral("amount"), .Value = QStringLiteral("43") }}, {});
     CHECK(inspection.GetInlineValues() == QStringLiteral("amount = 43   missing = unavailable"));
@@ -110,6 +115,84 @@ TEST_CASE("Debugger decorations and F9 leave source revision and history intact"
     CHECK(source.IsDirty() == false);
 }
 
+TEST_CASE("Hosted Luau DAP scopes reject handles from an expired stop", "[editor][debugger][dap]")
+{
+    LuauDebugAdapter adapter;
+    const auto request = [&adapter](const QString& command, const QJsonObject& arguments, const QString& stop) {
+        return adapter.Request({{QStringLiteral("type"), QStringLiteral("request")},
+                                {QStringLiteral("seq"), 21},
+                                {QStringLiteral("command"), command},
+                                {QStringLiteral("arguments"), arguments}},
+                               stop);
+    };
+    const QJsonObject firstFrame{{QStringLiteral("source"), QStringLiteral("@asset/42")},
+                                 {QStringLiteral("function"), QStringLiteral("keepAmount")},
+                                 {QStringLiteral("line"), 27}};
+    const QJsonObject caller{{QStringLiteral("source"), QStringLiteral("@asset/42")}, {QStringLiteral("line"), 32}};
+    const QJsonObject local{{QStringLiteral("name"), QStringLiteral("amount")},
+                            {QStringLiteral("kind"), 2},
+                            {QStringLiteral("number"), 41}};
+    const QJsonObject paused{{QStringLiteral("partial"), true},
+                             {QStringLiteral("frames"), QJsonArray{firstFrame, caller}},
+                             {QStringLiteral("locals"), QJsonArray{local}}};
+    const QString firstStop = QStringLiteral("run1/stop1");
+    adapter.SetSnapshot(firstStop, paused);
+    const QJsonObject capabilities =
+        request(QStringLiteral("initialize"), {}, {}).value(QStringLiteral("body")).toObject();
+    CHECK(capabilities.value(QStringLiteral("supportsConditionalBreakpoints")).toBool() == false);
+    CHECK(capabilities.value(QStringLiteral("supportsRestartRequest")).toBool() == true);
+    const QJsonObject stack = request(QStringLiteral("stackTrace"), {{QStringLiteral("threadId"), 1}}, firstStop);
+    CHECK(stack.value(QStringLiteral("request_seq")).toInt() == 21);
+    REQUIRE(stack.value(QStringLiteral("success")).toBool() == true);
+    const QJsonArray frames =
+        stack.value(QStringLiteral("body")).toObject().value(QStringLiteral("stackFrames")).toArray();
+    REQUIRE(frames.size() == 2);
+    CHECK(frames.at(0).toObject().value(QStringLiteral("line")).toInt() == 27);
+    const QJsonObject callerScope = request(QStringLiteral("scopes"), {{QStringLiteral("frameId"), 2}}, firstStop);
+    CHECK(callerScope.value(QStringLiteral("success")).toBool() == false);
+    CHECK(callerScope.value(QStringLiteral("message")).toString().contains(QStringLiteral("top frame only")));
+    const QJsonObject scope = request(QStringLiteral("scopes"), {{QStringLiteral("frameId"), 1}}, firstStop);
+    REQUIRE(scope.value(QStringLiteral("success")).toBool() == true);
+    const QJsonValue handle = scope.value(QStringLiteral("body"))
+                                  .toObject()
+                                  .value(QStringLiteral("scopes"))
+                                  .toArray()
+                                  .at(0)
+                                  .toObject()
+                                  .value(QStringLiteral("variablesReference"));
+    const QJsonObject arguments{{QStringLiteral("variablesReference"), handle}};
+    const QJsonObject values = request(QStringLiteral("variables"), arguments, firstStop);
+    CHECK(values.value(QStringLiteral("body"))
+              .toObject()
+              .value(QStringLiteral("variables"))
+              .toArray()
+              .at(0)
+              .toObject()
+              .value(QStringLiteral("value"))
+              .toString() == QStringLiteral("41"));
+
+    // A new execution can reuse both the line and the local scope handle.
+    const QString newStop = QStringLiteral("run2/stop1");
+    QJsonObject newSnapshot = paused;
+    newSnapshot.insert(QStringLiteral("locals"), QJsonArray{});
+    adapter.SetSnapshot(newStop, newSnapshot);
+    CHECK(request(QStringLiteral("variables"), arguments, firstStop).value(QStringLiteral("success")).toBool() ==
+          false);
+    CHECK(request(QStringLiteral("variables"), arguments, newStop)
+              .value(QStringLiteral("body"))
+              .toObject()
+              .value(QStringLiteral("variables"))
+              .toArray()
+              .isEmpty() == true);
+    CHECK(request(QStringLiteral("evaluate"), {}, newStop).value(QStringLiteral("success")).toBool() == false);
+
+    const QJsonObject conditional{{QStringLiteral("line"), 27},
+                                  {QStringLiteral("condition"), QStringLiteral("amount > 1")}};
+    CHECK(LuauDebugAdapter::MakeBreakpointChange(QStringLiteral("42"), conditional, true, {}).isEmpty() == true);
+    CHECK(LuauDebugAdapter::MakeExecutionCommand(QStringLiteral("next"), {{QStringLiteral("stop"), firstStop}})
+              .value(QStringLiteral("stop")) == firstStop);
+}
+
 #if !defined(Q_OS_WASM)
 TEST_CASE("DAP correlates replies and recovers after disconnect and malformed input", "[editor][debugger][dap]")
 {
@@ -144,6 +227,40 @@ TEST_CASE("DAP correlates replies and recovers after disconnect and malformed in
     CHECK(ended.last().at(0).toString().contains(QStringLiteral("size")));
     CHECK(reply.size() == 1);
 }
+
+TEST_CASE("DAP drops a previous run's breakpoint reply after reopening the same source", "[editor][debugger][dap]")
+{
+    DapClient client;
+    QSignalSpy started(&client, &DapClient::Started);
+    QSignalSpy reply(&client, &DapClient::Reply);
+    QSignalSpy ended(&client, &DapClient::Ended);
+    const QString python = QString::fromUtf8(LUDUS_TEST_PYTHON);
+    const QString fixture = QString::fromUtf8(LUDUS_DAP_FIXTURE);
+    const QJsonObject source{{QStringLiteral("path"), QStringLiteral("/project/door.cpp")}};
+    const QJsonObject arguments{{QStringLiteral("source"), source},
+                                {QStringLiteral("breakpoints"), QJsonArray{QJsonObject{{QStringLiteral("line"), 2}}}}};
+    client.Start(python, {fixture, QStringLiteral("hold-breakpoints")});
+    REQUIRE(AwaitProcessStarts(started, 1));
+    const int oldRequest = client.Request(QStringLiteral("setBreakpoints"), arguments);
+    REQUIRE(oldRequest > 0);
+    client.Disconnect(false);
+    REQUIRE(ended.wait(5000));
+    REQUIRE(reply.isEmpty());
+
+    client.Start(python, {fixture, QStringLiteral("replay-breakpoints"), QString::number(oldRequest)});
+    REQUIRE(AwaitProcessStarts(started, 2));
+    const int current = client.Request(QStringLiteral("setBreakpoints"), arguments);
+    REQUIRE(current > oldRequest);
+    REQUIRE(reply.wait(5000));
+    REQUIRE(reply.size() == 1);
+    CHECK(reply.first().at(0).toInt() == current);
+    const QJsonObject body = reply.first().at(2).toJsonObject();
+    const QJsonObject breakpoint = body.value(QStringLiteral("breakpoints")).toArray().at(0).toObject();
+    CHECK(breakpoint.value(QStringLiteral("line")).toInt() == 3);
+    CHECK(breakpoint.value(QStringLiteral("verified")).toBool() == true);
+    client.Disconnect(false);
+    REQUIRE(ended.wait(5000));
+}
 #endif
 
 #if defined(Q_OS_LINUX)
@@ -171,9 +288,12 @@ TEST_CASE("lldb-dap resolves a real source breakpoint and reads its live local",
     QSignalSpy started(&client, &DapClient::Started);
     QSignalSpy ended(&client, &DapClient::Ended);
     QString error;
-    QString amount;
+    QList<QString> amounts;
+    QList<QString> unusedValues;
+    QList<int> stoppedLines;
+    QList<QString> stoppedSources;
+    QJsonValue thread;
     int resolvedLine = 0;
-    int stoppedLine = 0;
     QFile fixture(source);
     REQUIRE(fixture.open(QIODevice::ReadOnly));
     int anchorLine = 0;
@@ -223,14 +343,16 @@ TEST_CASE("lldb-dap resolves a real source breakpoint and reads its live local",
                 if (frames.isEmpty() == false)
                 {
                     const QJsonObject frame = frames.first().toObject();
-                    stoppedLine = frame.value(QStringLiteral("line")).toInt();
+                    stoppedLines.append(frame.value(QStringLiteral("line")).toInt());
+                    stoppedSources.append(
+                        frame.value(QStringLiteral("source")).toObject().value(QStringLiteral("path")).toString());
                     static_cast<void>(client.Request(QStringLiteral("scopes"),
                                                      {{QStringLiteral("frameId"), frame.value(QStringLiteral("id"))}}));
                 }
             }
             else if (command == QStringLiteral("scopes"))
             {
-                for (const QJsonValue& entry : body.value(QStringLiteral("scopes")).toArray())
+                for (const QJsonValue entry : body.value(QStringLiteral("scopes")).toArray())
                 {
                     const QJsonObject scope = entry.toObject();
                     if (scope.value(QStringLiteral("presentationHint")) == QStringLiteral("locals") ||
@@ -245,15 +367,31 @@ TEST_CASE("lldb-dap resolves a real source breakpoint and reads its live local",
             }
             else if (command == QStringLiteral("variables"))
             {
-                for (const QJsonValue& entry : body.value(QStringLiteral("variables")).toArray())
+                QString amount;
+                QString unused;
+                for (const QJsonValue entry : body.value(QStringLiteral("variables")).toArray())
                 {
                     const QJsonObject value = entry.toObject();
                     if (value.value(QStringLiteral("name")) == QStringLiteral("amount"))
                     {
                         amount = value.value(QStringLiteral("value")).toString();
                     }
+                    else if (value.value(QStringLiteral("name")) == QStringLiteral("unused"))
+                    {
+                        unused = value.value(QStringLiteral("value")).toString();
+                    }
                 }
-                client.Disconnect(true);
+                amounts.append(amount);
+                unusedValues.append(unused);
+                if (amounts.size() == 1)
+                {
+                    static_cast<void>(
+                        client.Request(QStringLiteral("continue"), {{QStringLiteral("threadId"), thread}}));
+                }
+                else
+                {
+                    client.Disconnect(true);
+                }
             }
         });
     QObject::connect(&client, &DapClient::Event, &client, [&](const QString& event, const QJsonObject& body) {
@@ -266,9 +404,9 @@ TEST_CASE("lldb-dap resolves a real source breakpoint and reads its live local",
         }
         else if (event == QStringLiteral("stopped"))
         {
-            static_cast<void>(client.Request(
-                QStringLiteral("stackTrace"),
-                {{QStringLiteral("threadId"), body.value(QStringLiteral("threadId"))}, {QStringLiteral("levels"), 8}}));
+            thread = body.value(QStringLiteral("threadId"));
+            static_cast<void>(client.Request(QStringLiteral("stackTrace"),
+                                             {{QStringLiteral("threadId"), thread}, {QStringLiteral("levels"), 8}}));
         }
     });
     client.Start(adapter);
@@ -280,7 +418,24 @@ TEST_CASE("lldb-dap resolves a real source breakpoint and reads its live local",
     INFO(error.toStdString());
     REQUIRE(error.isEmpty());
     CHECK(resolvedLine == anchorLine);
-    CHECK(stoppedLine == resolvedLine);
-    CHECK(amount == QStringLiteral("42"));
+    CHECK(stoppedLines == QList<int>{resolvedLine, resolvedLine});
+    CHECK(stoppedSources == QList<QString>{source, source});
+    CHECK(amounts == QList<QString>{QStringLiteral("42"), QStringLiteral("47")});
+    REQUIRE(unusedValues.size() == 2);
+    if (optimization == QStringLiteral("-O0"))
+    {
+        CHECK(unusedValues == QList<QString>{QStringLiteral("141"), QStringLiteral("146")});
+    }
+    else
+    {
+        const QList<QString> expected{QStringLiteral("141"), QStringLiteral("146")};
+        for (qsizetype index = 0; index < unusedValues.size(); ++index)
+        {
+            const QString& observed = unusedValues.at(index);
+            CHECK((observed.isEmpty() == true || observed == expected.at(index) ||
+                   observed.contains(QStringLiteral("available"), Qt::CaseInsensitive) == true ||
+                   observed.contains(QStringLiteral("optimized"), Qt::CaseInsensitive) == true));
+        }
+    }
 }
 #endif

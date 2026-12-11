@@ -85,7 +85,11 @@ revision paired with the running build.
   state and effects when it completes. The GameHost provider supports
   unconditional line and node breakpoints plus top-frame locals. Conditions,
   hit counts, logpoints, and caller-frame locals are unavailable for this
-  provider.
+  provider. In a graph, **Step Over Node** advances to the next authored node
+  reached by execution, a breakpoint, or the end of the invocation. **Over**
+  takes a single compiled step. **Show Generated Luau** shows the exact cooked
+  source and the selected frame's compiled line, including lines without an
+  authored node. Save and cook the graph to refresh that preview.
 - **Native C/C++.** Install `lldb-dap` from the pinned LLVM toolchain and
   open **View → Native Debugger**. Choose **Attach to Live Play** or
   **Start Live Play and Attach**. The latter builds and starts the GameHost
@@ -98,14 +102,21 @@ revision paired with the running build.
   stop Live Play, and start it again from the debugger. On Linux, use a
   current GameHost so it can authorize the local adapter PID for this process.
 
-Select a Call Stack frame to inspect its authored location and the copied
-Variables for that frame. **Inline watches** takes up to four comma-separated
+Press **Shift+F9** in paused source to focus Call Stack. Use the arrow keys
+to select a frame and inspect its authored location. From Call Stack, press
+**Ctrl+Shift+F9** to focus Variables. **Inline watches** takes up to four comma-separated
 local names and shows their current values beside the statement. A missing
 value is marked unavailable. The full Variables table remains available.
 **Announce stops** enables a screen-reader alert with the reason and source
 location. Source decorations clear on resume and follow the current stop and
 matching source revision. These controls leave the source and undo history
 intact.
+
+The scripted-game fixture shows the current invocation's staged command count
+beside the committed tick and door state. A false guard leaves the staged
+count at zero. A paused invocation can report a staged command while the door
+is still closed. Continue to completion to see the command applied and the
+fixture's clear color change.
 
 ## Language services
 
