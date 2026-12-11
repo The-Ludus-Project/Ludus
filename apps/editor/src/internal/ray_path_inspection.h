@@ -65,6 +65,8 @@ public:
 
     void SetXRay(bool isXRay);
     [[nodiscard]] bool IsXRay() const noexcept;
+    void SetPrefilterStrokes(bool shouldPrefilterStrokes);
+    [[nodiscard]] bool ShouldPrefilterStrokes() const noexcept;
     void SetColorMode(RayPathColorMode mode);
     [[nodiscard]] RayPathColorMode GetColorMode() const noexcept;
     /// Draw only one progressive sample; negative draws every sample.
@@ -94,6 +96,7 @@ private:
     RayPathTarget mTarget;
     foundation::math::Vector2 mPixel{};
     bool mIsXRay = false;
+    bool mShouldPrefilterStrokes = false;
     RayPathColorMode mColorMode = RayPathColorMode::Kind;
     foundation::int32 mSampleFilter = -1;
     foundation::int32 mSelectedEvent = -1;

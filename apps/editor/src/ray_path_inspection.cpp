@@ -183,6 +183,20 @@ bool RayPathInspection::IsXRay() const noexcept
     return mIsXRay;
 }
 
+void RayPathInspection::SetPrefilterStrokes(bool shouldPrefilterStrokes)
+{
+    if (mShouldPrefilterStrokes != shouldPrefilterStrokes)
+    {
+        mShouldPrefilterStrokes = shouldPrefilterStrokes;
+        Q_EMIT OverlayChanged();
+    }
+}
+
+bool RayPathInspection::ShouldPrefilterStrokes() const noexcept
+{
+    return mShouldPrefilterStrokes;
+}
+
 void RayPathInspection::SetColorMode(RayPathColorMode mode)
 {
     if (mColorMode != mode)
@@ -260,10 +274,12 @@ RayPathOverlay RayPathInspection::BuildOverlay(const math::Aabb3* sceneBoundsOrN
     }
     const QVector<renderer::RayPathEvent>& events = capture.GetEvents();
     const QVector<renderer::RayPathSummary>& summaries = capture.GetSummaries();
-    return BuildRayPathOverlay(camera,
-                               {events.constData(), static_cast<usize>(events.size())},
-                               {summaries.constData(), static_cast<usize>(summaries.size())},
-                               options);
+    RayPathOverlay overlay = BuildRayPathOverlay(camera,
+                                                 {events.constData(), static_cast<usize>(events.size())},
+                                                 {summaries.constData(), static_cast<usize>(summaries.size())},
+                                                 options);
+    overlay.ShouldPrefilterStrokes = mShouldPrefilterStrokes;
+    return overlay;
 }
 
 void RayPathInspection::setStage(RayPathInspectionStage stage)

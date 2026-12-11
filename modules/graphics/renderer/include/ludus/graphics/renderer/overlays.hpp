@@ -19,12 +19,23 @@ enum class OverlayDepth : foundation::uint8
     /// Reverse-Z [0,1] depth, accepting equality.
     ReverseZ,
 };
+/// Coverage filter for a physical-pixel butt-capped debug stroke.
+enum class OverlayStrokeFilter : foundation::uint8
+{
+    /// Sample the original rectangle at the rasterizer's sample locations.
+    Hard,
+    /// Convolve the stroke with a separable tent of radius one physical pixel.
+    Tent,
+};
 /// One generic overlay vertex, independent of fonts and native GPU objects.
 struct OverlayVertex final
 {
     /// Homogeneous canonical clip position; W must be positive, Z in [0,W].
     foundation::math::Vector4 Clip;
-    /// Top-left normalized atlas UV; Z is 0 for solid geometry or 1 for coverage.
+    /// Z is 0 for solid geometry or 1 for coverage with top-left normalized atlas UV in XY.
+    /// For a prefiltered stroke, XY are signed inward distances from its two ends,
+    /// Z is the negative half-width and W is the signed transverse offset, all in physical pixels.
+    /// Use OverlayList::Line to generate a complete stroke with these distances.
     foundation::math::Vector4 Coverage;
     /// Straight linear display RGBA in [0,1]; shader premultiplies after coverage.
     foundation::math::Vector4 Color{1, 1, 1, 1};
@@ -102,6 +113,19 @@ public:
                                          foundation::uint32 width,
                                          foundation::uint32 height,
                                          const OverlayStyle& style = {}) noexcept;
+    /// Expand a line with an explicit coverage filter. Hard is equivalent to the overload above.
+    /// Tent retains the same ideal rectangle (or square), adds at most one physical pixel of
+    /// fringe per edge and shares the original draw order, vertex count and scissor. In
+    /// depth-tested modes the fringe follows the stroke depth plane within canonical clip depth.
+    /// Invalid filter values preserve the list and return InvalidDescription.
+    [[nodiscard]] rhi::RasterStatus Line(foundation::math::Vector4 start,
+                                         foundation::math::Vector4 end,
+                                         foundation::math::Vector4 color,
+                                         foundation::float32 physicalWidth,
+                                         foundation::uint32 width,
+                                         foundation::uint32 height,
+                                         const OverlayStyle& style,
+                                         OverlayStrokeFilter filter) noexcept;
     /// Borrow contiguous vertices until Clear, Append, or destruction.
     [[nodiscard]] const OverlayVertex* Vertices() const noexcept;
     /// Active vertex count; zero before initialization.
@@ -154,7 +178,7 @@ public:
     /// Drop prepared versions and fixed resources, between frames.
     void Reset() noexcept;
     /// Copy a list and schedule a complete vertex-buffer upload before return.
-    /// atlas is a ready immutable sampled R8 texture; null selects solid-only white.
+    /// atlas is a ready immutable sampled R8 texture. Null is valid for solids and strokes.
     /// Captures its exact view/binding version. Null output required; Pending owns
     /// a ticket, caller may immediately Clear/reuse the CPU list. Failures preserve
     /// output. Retained earlier versions are never overwritten or evicted.
