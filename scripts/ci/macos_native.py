@@ -159,6 +159,20 @@ out/host-tools/venv/bin/ctest --test-dir out/sdk-memory-capture --output-on-fail
     Check('metal-shader-helper', 'Verify installed Metal shader helper', needs=('sdk-install',),
           run=r"""out/host-tools/venv/bin/python tests/sdk_consumer/verify_metal_shader_build.py --sdk "$PWD/out/install/macos-clang-development" --cmake "$PWD/out/host-tools/venv/bin/cmake" --ninja "$PWD/out/host-tools/venv/bin/ninja" --cxx "$PWD/out/host-tools/bin/clang++" --slang "$PWD/out/shader-tools/slang/bin/slangc" --conan "$PWD/out/conan/macos-clang-development" --sysroot "$PWD/out/host-tools/macos-sdk" --libcxx "$PWD/out/host-tools/libcxx-include"
 """),
+    Check('cloud-world-feature-sdk', 'Verify cloud reporting in the installed forward and default graphs', needs=('sdk-install',),
+          run=r"""out/host-tools/venv/bin/cmake -S tests/sdk_consumer/world_features -B out/sdk-world-features -G Ninja \
+  -DCMAKE_OBJCXX_COMPILER="$PWD/out/host-tools/bin/clang++" \
+  -DCMAKE_OBJCXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $PWD/out/host-tools/libcxx-include" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
+  -DCMAKE_PREFIX_PATH="$PWD/out/install/macos-clang-development;$PWD/out/conan/macos-clang-development" \
+  -DCMAKE_OSX_SYSROOT="$PWD/out/host-tools/macos-sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $PWD/out/host-tools/libcxx-include" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+  -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
+out/host-tools/venv/bin/cmake --build out/sdk-world-features
+out/host-tools/venv/bin/ctest --test-dir out/sdk-world-features --output-on-failure --no-tests=error
+"""),
     Check('renderer-consumers', 'Verify installed L0/L1/L2/L3/L4/L5 renderer consumers', needs=('sdk-install',),
           run=r"""out/host-tools/venv/bin/cmake -S tests/sdk_consumer/renderer -B out/renderer-sdk -G Ninja \
   -DCMAKE_OBJCXX_COMPILER="$PWD/out/host-tools/bin/clang++" \
@@ -256,7 +270,12 @@ out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_execution.
 """),
     # Links the engine ray kernels (software and native) against the SDK's staged helper files,
     # so an engine include that the helper does not stage fails here, not in user projects.
-    Check('render-graph-fixtures', 'Compile render-graph ray, compute and build fixtures with the installed helper', needs=('sdk-install',), env={'LUDUS_RG1_SLANG': '$GITHUB_WORKSPACE/out/shader-tools/slang/bin/slangc', 'LUDUS_RG1_CROSS': '$GITHUB_WORKSPACE/out/shader-tools/spirv-cross/bin/spirv-cross', 'LUDUS_RG1_HELPER': '$GITHUB_WORKSPACE/out/install/macos-clang-development/lib/cmake/Ludus/shaders'},
+    Check('render-graph-fixtures', 'Compile render-graph ray, compute, build and target code fixtures',
+          needs=('sdk-install',),
+          env={'LUDUS_RG1_SLANG': '$GITHUB_WORKSPACE/out/shader-tools/slang/bin/slangc',
+               'LUDUS_RG1_CROSS': '$GITHUB_WORKSPACE/out/shader-tools/spirv-cross/bin/spirv-cross',
+               'LUDUS_RG1_HELPER': '$GITHUB_WORKSPACE/out/install/macos-clang-development/lib/cmake/Ludus/shaders',
+               'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/install/macos-clang-development/bin/luslc'},
           run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_shader_target -v
 """),
     Check('release-packages', 'Verify signed macOS game release packages', needs=('sdk-install', 'project-tooling-cli'), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=30,

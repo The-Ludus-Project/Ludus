@@ -3444,10 +3444,10 @@ outputs. The package requires a native Metal or Vulkan ray profile.
 It reuses that template's `primary` pass and 32-byte hit record, then runs three
 shade passes over every pixel. They read the same record and reserve the same random
 dimensions, `[2, 9)`: one for light selection, three for the incident proposal,
-and three for `SampleStandardBsdf`. So each MIS sample combines exactly the light and
-BSDF samples shown in the two comparison images.
+and three for the continuation proposal. Each MIS sample combines the same light
+and continuation draws shown in the two comparison images.
 
-| Pipeline node | Function in `main_shaders/shade.slang` | Estimate | Output |
+| Pipeline node | Function in `main_shaders/shade.lusl` | Estimate | Output |
 | --- | --- | --- | --- |
 | `shade` | `ShadeMultipleImportance` | Emission plus one light sample and one BSDF sample, MIS-weighted | `color` → `output` export |
 | `shadeLight` | `ShadeLightSampling` | Emission plus the light sample alone | `lightSampling` → `lightSamplingOutput` |
@@ -3461,18 +3461,32 @@ Every pass makes at most one surface query and one visibility query.
 The **light strategy** selects a light from the scene catalog, proposes a point
 or direction with `SampleIncidentLight` and traces the shadow ray with
 `TestVisibility`. It multiplies the source PMF by the incident sample's
-conditional probability. The **BSDF strategy** samples `SampleStandardBsdf` and
+conditional probability. The **continuation strategy** samples the bound proposal and
 follows the direction with `TraceClosest`. It collects emission from the surface
 it hits, or the environment on a miss. For MIS it resolves the hit or environment
 light index and multiplies that source's PMF by the conditional solid-angle
 density at the receiver. `ComputeMisWeight` in
-`main_shaders/multiple_importance.slang` binds the Graph settings to FoundationMath's
+`main_shaders/multiple_importance.luslh` binds the Graph settings to FoundationMath's
 [`ComputeMultipleImportanceWeight`](../modules/foundation/math.md#multiple-importance-sampling-weights)
 and weights each sample against the other strategy's density, and the MIS pass sums the two weighted estimates. A directional,
 point or spot light is a delta light that BSDF sampling never reaches: its light
 sample keeps weight one under MIS, and it is absent from the BSDF-sampling image. An
 emitter or environment outside the light set has light density zero, so a BSDF
 sample that reaches it keeps weight one.
+
+To override the continuation proposal, add a Slang provider under
+`main_shaders/` and change the include and `ContinuationProposal` alias in
+`main_shaders/continuation_proposal.slang`. Keep the standard provider include
+for the interface. Rebuild the graph after editing either file. The Editor's
+shader diagnostic identifies the authored source and line for a bad binding.
+The previous drawable graph remains available while you repair the candidate.
+
+The draw returns a direction and the PDF describes how often that same
+proposal produces directions around it, per steradian. The integrator uses
+that PDF both to weight the continuation draw and to compete with the light
+proposal. Use this slot for continuous directions. The output keeps the
+`bsdfSampling` ID when you change its proposal. See the
+[cosine hemisphere example](../architecture/renderer-sampling.md#substitute-cosine-weighted-continuation).
 
 | Graph setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
@@ -6409,7 +6423,10 @@ operation that can also reduce noise.
 A World can contain optional features, such as an **Atmosphere**, that a render
 graph may draw. The builder records ray support from the engine-owned scene
 functions called by the compiled kernel. The clustered deferred renderer also
-draws native raster features.
+draws native raster features. The **Cloud layer** is a raster-only World
+feature with no ray scene function. An enabled cloud layer in an enabled
+Atmosphere is reported when the drawing graph lacks clustered deferred support,
+even when its ray kernels draw the Atmosphere sky and aerial perspective.
 
 <!-- BEGIN GENERATED WORLD FEATURES -->
 
@@ -6418,6 +6435,7 @@ draws native raster features.
 | Atmosphere sky | `EvaluateEnvironment(scene, directionWorld)` | Return it where a ray leaves the scene: in the miss callback, or where ray generation finds no surface. EvaluateLightAlongRay, SampleLight and FollowSpecularChain call it for you. | The background is the World environment, and the Atmosphere's Sun is not dimmed by the air. | A distant sky resolved at the camera's altitude when the scene is prepared, without the night sky, replaces the World environment; the linked Sun keeps the illuminance that reaches the camera. |
 | Aerial perspective | `ApplyAerialPerspective(scene, originWorld, hitWorld, radiance)` | Call it on the radiance a camera ray brings back from a surface, in the closest-hit callback or in ray generation after shading, with the ray origin and the hit position. | Distant surfaces are neither hazed nor dimmed by the air. | Every segment uses the haze seen from the camera's altitude, read from a table resolved when the scene is prepared, up to 32 km. |
 | Northern lights | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The sky has no auroral curtains. | — |
+| Cloud layer | — | Use the native clustered deferred raster graph with a perspective camera inside the clear-air shell. | The cloud layer and its shadows are absent. | — |
 
 <!-- END GENERATED WORLD FEATURES -->
 
@@ -6486,16 +6504,17 @@ follow the camera of the graph's first ray pass.
 When the World uses a feature that the drawing graph does not render, the
 Error List shows a **World features not rendered** warning with code
 `RenderGraphFeatureNotRendered`. It names each missing feature, what you see
-instead and the function to call. The World viewport shows one short line, such
+instead and the function to call for features with ray support. The World viewport shows one short line, such
 as "Aerial perspective not rendered by this graph · Details"; click it to open
 the Error List at that warning. The graph still draws the rest of the World.
 Activate the warning row to open **Render Preview** at its **World features**
 list. The list shows every feature with the drawing graph's support, marking
 the features this World uses. Select a feature to read its scene function and
 where to call it below the list. Hover over a support cell to see what the
-graph shows instead, or the limits of its approximation. Other
-repairs are to turn on **Force raster** in the viewport toolbar, or to disable
-the Atmosphere entity.
+graph shows instead, or the limits of its approximation. To see clouds, turn
+on **Force raster** in the viewport toolbar to use the default clustered
+deferred graph and use a perspective camera inside the clear-air shell. See
+[the cloud layer limits](../architecture/world-environment.md#controlled-cloud-layer).
 
 These render graph templates are not reference path tracers. The RT1 reference
 capture consumes the same CPU sky in its CPU oracle and its GPU compute path
@@ -9120,6 +9139,81 @@ The fixture follows Seidel and Heidrich's discussion of abrupt shader resource
 exhaustion and Flanagan et al.'s approach of showing the evidence behind a
 derived result. [Hardware Shading: State-of-the-Art and Future Challenges, GH '00](https://www.graphicshardware.org/previous/www_2000/presentations/invited.pdf#page=39) ·
 [Static Debugging: Browsing the Web of Program Invariants, PLDI '96, §§2–3](https://doi.org/10.1145/231379.231387)
+
+#### Diagnose a reflected texture conflict
+
+In the Vulkan scene-compute build, a handwritten shader declaration can overlap
+a graph-owned sampled color binding. When both declarations are live, the
+target reflection check rejects the duplicate slot before descriptor budgets,
+runtime cooking, or pipeline creation. The diagnostic identifies the selected
+configuration, qualified pass, input and slot. It shows the expected graph
+binding and the conflicting shader kind and access together at the input
+on the canvas. The diagnostic's source links lead to declarations verified
+against the build's source snapshot. Follow the repair for the identified
+consumer when the graph's producer and input are intentional.
+
+Direct pass-through subgraphs can name their selected instance and ports. The
+diagnostic verifies the producer against the exact lowered resource version
+before displaying that path. Unsupported paths are marked unavailable.
+Stock Slang emits an overlap warning with a source caret. Reflection alone
+supplies the declaration and slot, so a compiler response without a caret
+can leave the location unavailable. The RHI still owns device-specific
+capability, synchronization and resource-state checks.
+
+The Editor reports the rejected draft and the generation that produced the
+retained preview. Open the binding diagnostic from the canvas with Properties
+hidden to compare the graph input and reflected declaration, then use the
+source links to reach the conflicting shader. On the SDK route, read the
+first `error.diagnostics` record with code
+`RenderGraphBuildResourceContract`. Its `resource_contract` object reports
+the same binding and declarations. The failed candidate leaves the prior
+build pointer and runtime package readable.
+
+The two-pass Vulkan fixture uses binding 12 for `weights` and keeps the
+adjacent mask at binding 16. `NamedColorInputs` reads a forwarded
+`Texture2D<float4>`. The fixture replaces that read with a live
+`Texture2D<float>` or `RWTexture2D<float4>` declaration at binding 12. Both
+drawables initially render cyan at (0, 0) and black at (95, 63). Once the
+consumer reads the graph-owned texture again, changing the producer's weights
+color changes the selected consumer's first pixel to blue. The package
+qualification checks the kind and access variants, including the kind
+declaration in both source orders.
+
+From a clean installed SDK and installed `ludus` CLI, run the fixture with
+a new output directory.
+
+```sh
+python3 tests/sdk_consumer/verify_resource_contract.py \
+  --cli "$LUDUS_CLI" --sdk "$LUDUS_SDK" --compiler "$SLANGC" \
+  --validator "$SPIRV_VAL" --output out/resource-contract
+```
+
+The fixture writes the exact one-shot invocation, SDK source revision,
+per-variant exit statuses and the diagnostic excerpt to `acceptance.json`.
+The invocation has this form.
+
+```sh
+"$LUDUS_CLI" --json render-graph build \
+  out/resource-contract/source/main.lushader.json out/resource-contract/build \
+  --runtime-package out/resource-contract/published.lurgrt --configuration NamedColorInputs \
+  --helper "$LUDUS_SDK/lib/cmake/Ludus/shaders" --compiler "$SLANGC" --validator "$SPIRV_VAL"
+```
+
+In a Linux Editor build, `ctest --test-dir out/build/linux-clang-development
+-R ludus_editor_resource_contract --output-on-failure` exercises the same
+sources through Build & Preview with Properties hidden. Set
+`LUDUS_RESOURCE_CONTRACT_EVIDENCE` to an output directory to capture the
+accepted, rejected and repaired views, with grayscale and compact views of
+the binding comparison. For the formative walkthrough, give a reviewer the
+rejected canvas and visible preview, then
+give them the SDK excerpt in a separate pass. Ask them to point to the evidence
+for the failing pass, declaration to change, failed draft and displayed
+generation. Compare the canvas at normal and smallest readable scales with
+color removed, and score confusion about the displayed generation separately
+from binding, field and repair accuracy. Record the time for each repair
+choice in the canvas and text presentations. Keep the kind-only and
+access-only variants separate. Record the reviewer observations
+alongside the fixture's generation and pixel evidence.
 
 #### Masked color and depth fixture record
 

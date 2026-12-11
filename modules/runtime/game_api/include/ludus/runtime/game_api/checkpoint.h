@@ -1,10 +1,33 @@
 #pragma once
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
+
 #include <ludus/runtime/game_api/api.h>
 
 namespace ludus::runtime::game_api
 {
+// Thanks to Glenn Fowler, Landon Curt Noll and Phong Vo, "FNV Hash",
+// "FNV-1a alternate algorithm" and "Parameters of the FNV-1/FNV-1a hash":
+// https://www.isthe.com/chongo/tech/comp/fnv/ . Adopt the XOR/multiply sequence
+// and published constants for a non-cryptographic hash; collisions remain possible.
+/// @brief Compute the FNV-1a 64-bit digest used by checkpoint bodies and frame-clear artifacts.
+/// @param bytes Exact serialized bytes, excluding any checkpoint envelope. The caller keeps the buffer
+/// alive for the call. A nonempty view must have readable storage for all Size bytes.
+/// @return The digest of those bytes. An empty view, including {}, returns the FNV offset basis.
+[[nodiscard]] LUDUS_INLINE constexpr uint64 ComputeCheckpointDigest(ByteView bytes) noexcept
+{
+    constexpr uint64 FNV_OFFSET_BASIS = 0xCBF29CE484222325ULL;
+    constexpr uint64 FNV_PRIME = 0x100000001B3ULL;
+    uint64 digest = FNV_OFFSET_BASIS;
+    for (usize index = 0; index < bytes.Size; ++index)
+    {
+        digest ^= bytes.Data[index];
+        digest *= FNV_PRIME;
+    }
+    return digest;
+}
+
 // Flat tagged records: uint16 field ID, uint16 payload size, payload bytes.
 // Integer/IEEE float bits use little endian, independently of native padding.
 // Readers own schema, duplicate, required-field, type and semantic validation.

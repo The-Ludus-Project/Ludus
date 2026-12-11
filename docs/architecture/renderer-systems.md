@@ -6078,7 +6078,16 @@ cosine-azimuth midpoint grid, with a total-mass tolerance of 0.002. It compares
 the upper-hemisphere mass with accepted proposals from the CPU sampler and
 from paired RT1 captures. The paired environment captures use 16 × 16 pixels,
 64 samples per pixel, two seeds, and a tolerance of 0.018 for acceptance rate
-and 0.001 for raw pixel radiance.
+and 0.001 for raw pixel radiance. The uniform and equirectangular environment
+samplers normalize the azimuth pair before scaling it by the latitude radius.
+This preserves the sampled latitude and solid-angle density while keeping the
+incident direction within the transport unit-length tolerance. On Intel UHD
+Graphics 620 with Mesa 26.2.4, a 1,024-direction shader probe measured a maximum
+squared-length error of `1.08e-4` before normalization. The shader evaluates
+sine and cosine in the nearest quadrant and normalizes the resulting pair.
+The probe measured a maximum squared-length error of `2.38e-7` and a
+maximum azimuth-vector error of `1.83e-7` against CPU sine and cosine. The
+visible-normal disk sampler uses the same shader azimuth function.
 
 Thanks to Eric Heitz, [*Understanding the Masking-Shadowing Function in
 Microfacet-Based BRDFs*, §§3.4 and 5.4](https://jcgt.org/published/0003/02/03/paper.pdf),
@@ -7210,6 +7219,189 @@ transport script from the repository root.
 ```bash
 ctest --preset macos-clang-profile -R 'Reference skin matches CPU and GPU reflected energy around a narrow light spot' --verbose
 python3 scripts/python/skin_narrow_spot_transport.py
+```
+
+#### Jensen dipole comparison
+
+[#2543](https://github.com/The-Ludus-Project/Ludus/issues/2543) evaluates
+[Jensen, Marschner, Levoy and Hanrahan, *A Practical Model for Subsurface Light
+Transport*, SIGGRAPH 2001, §§2.1–2.4](https://graphics.stanford.edu/papers/bssrdf/)
+on the same normally illuminated 64-sided aperture, RGB bulk coefficients
+and isotropic phase function as the photon walk. Both Jensen terms are
+evaluated for a half-space. The walk uses the finite slab described above
+and records losses to its other faces. The red walk sends 1.54 % of
+photons through those faces, much smaller than the 14.25 percentage
+point difference in red disk energy.
+
+The [offline evaluator](../../scripts/python/skin_narrow_spot_dipole.py)
+uses the fixture's index-matched directions and zero diffuse internal
+reflection, which sets Jensen's boundary parameter to 1. It applies the
+walk's single transmission weight `0.96 × exit_filter(μ)` to both terms.
+Equation 6 integrates the entry and exit attenuation along the refracted
+ray. Here the directions pass straight through the boundary. For exit cosine
+`μ` and depth `z`, the lateral displacement is `z sqrt(1 − μ²) / μ`.
+The hemispherical integral weights the outgoing radiance by `μ`. For the
+multiple-scattering term, take the normal gradient of the dipole fluence
+in §2.1 and integrate the outgoing Lambertian lobe with the same transmission
+weight. The real and virtual source depths are `ℓ` and `7ℓ/3`. The code
+averages both terms over uniform incident power on the polygon and
+subtracts cumulative disk integrals to obtain the annuli. It uses the
+amplitudes implied by the shared coefficients directly.
+
+Each cell gives RGB percentages of incident power. The normalized-diffusion
+columns reuse the paired CPU and Metal capture and the midpoint of the
+deterministic kernel bounds above. The walk column gives the total across
+all scattering orders. Doubling the polygon, azimuth and exit-angle
+quadrature resolutions changed each Jensen term by at most 0.0094 percentage
+points in any annulus.
+
+| Radius (mm) | Jensen single | Jensen dipole | Jensen sum | Walk total | Diffusion capture | Diffusion integral |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0–10 | 5.510 / 7.063 / 7.612 | 1.473 / 3.193 / 4.376 | 6.983 / 10.257 / 11.988 | 7.721 / 10.827 / 11.894 | 7.626 / 10.479 / 11.988 | 7.431 / 10.227 / 11.701 |
+| 10–25 | 5.137 / 5.085 / 4.417 | 6.419 / 11.357 / 12.321 | 11.555 / 16.443 / 16.738 | 11.276 / 14.067 / 12.728 | 12.141 / 14.530 / 13.224 | 11.895 / 14.216 / 12.885 |
+| 25–50 | 2.642 / 1.663 / 0.960 | 13.706 / 16.547 / 11.738 | 16.348 / 18.211 / 12.697 | 12.581 / 12.918 / 8.328 | 13.723 / 12.911 / 8.124 | 13.853 / 13.052 / 8.220 |
+| 50–100 | 1.139 / 0.399 / 0.137 | 20.482 / 15.675 / 6.010 | 21.620 / 16.074 / 6.146 | 15.850 / 11.891 / 4.476 | 19.232 / 13.233 / 5.005 | 17.011 / 11.863 / 4.596 |
+| 100–200 | 0.202 / 0.028 / 0.004 | 19.030 / 7.687 / 1.015 | 19.233 / 7.714 / 1.019 | 15.332 / 6.444 / 0.905 | 17.411 / 7.379 / 1.088 | 15.669 / 6.765 / 1.008 |
+| 200–350 | 0.008 / 0.000 / 0.000 | 9.514 / 1.457 / 0.030 | 9.523 / 1.457 / 0.030 | 8.446 / 1.366 / 0.032 | 11.417 / 1.918 / 0.012 | 7.911 / 1.424 / 0.003 |
+| 350–500 | 0.000 / 0.000 / 0.000 | 3.243 / 0.141 / 0.000 | 3.244 / 0.141 / 0.000 | 3.044 / 0.144 / 0.000 | 0.000 / 0.000 / 0.000 | 2.232 / 0.072 / 0.000 |
+| Near, 0–25 | 10.647 / 12.149 / 12.029 | 7.891 / 14.550 / 16.696 | 18.538 / 26.699 / 28.726 | 18.997 / 24.894 / 24.622 | 19.767 / 25.009 / 25.212 | 19.326 / 24.443 / 24.586 |
+| Far, 25–500 | 3.991 / 2.090 / 1.100 | 65.976 / 41.507 / 18.791 | 69.966 / 43.597 / 19.892 | 55.254 / 32.763 / 13.741 | 61.783 / 35.441 / 14.229 | 56.676 / 33.176 / 13.827 |
+| Disk, 0–500 | 14.638 / 14.239 / 13.130 | 73.867 / 56.057 / 35.488 | 88.505 / 70.296 / 48.617 | 74.250 / 57.657 / 38.363 | 81.550 / 60.449 / 39.442 | 76.003 / 57.619 / 38.413 |
+
+The Jensen single-scattering disk estimate is within 0.042 percentage
+points of the walk's first-order estimate in each channel. In the first red
+annulus, the dipole underestimates higher-order return by 0.71 percentage
+points. Across 25–500 mm, its higher-order estimate exceeds the walk by
+14.72 / 10.84 / 6.15 percentage points (RGB). The combined Jensen
+model overshoots the walk's disk energy by 19.2 / 21.9 / 26.7 %.
+
+At 350–500 mm the dipole accounts for almost the entire Jensen red result.
+Its red sum is 6.6 % above the walk, while normalized diffusion is 26.7 %
+below it. This tail discrepancy concerns higher orders of scattering. Over
+the full disk, normalized diffusion is closer to the independent transport
+estimate in all three channels. Both reference renderers continue to use
+normalized diffusion, including for editor captures and SDK consumers.
+
+Run the evaluator from the repository root. The commands in the preceding
+section reproduce the walk and the paired captures.
+
+```bash
+python3 scripts/python/skin_narrow_spot_dipole.py
+```
+
+#### Oblique narrow-spot reflection study
+
+The oblique study repeats the normal-incidence narrow spot alongside light travelling at +45° and −45° in
+the world XZ plane. The baffle moves by −0.5 m and +0.5 m along X, respectively,
+to keep the same 64-sided aperture footprint on the slab. The light intensity
+is divided by the incident cosine, so the surface irradiance is 3 and the
+incident power per RGB channel is 0.000940965 in scene-linear units for all
+three directions. The material and bulk coefficients are those of the
+synthetic narrow-spot skin slab above. [#2546](https://github.com/The-Ludus-Project/Ludus/issues/2546)
+
+The `[skin-oblique-spot]` fixture uses the production CPU and GPU-compute
+captures at depth one, with 16 evenly spaced azimuths and 100 radial midpoints
+every 5 mm over a disk of radius 500 mm. Probes point along +Z from just behind
+the baffle. Each traversal subtracts its own black-surface specular control at
+the same incidence. The area weights are `2πr Δr / 16`. The raw metric is
+integrated normal-view scene-linear scattered radiance divided by the common
+incident power, in sr⁻¹. Multiply by that power to recover the raw integral
+for the authored light. Centroid and signed half-plane imbalance use a copy of
+the mean profile normalized by its total. Imbalance is the normalized weight
+on +X minus the weight on −X. Positive centroid and imbalance indicate a shift
+in the direction of the +45° beam.
+
+The same six seeds drive both tracers and all three directions. The raw pixel
+and AOV checks reuse the skin fixture's tolerances. For disk radiance, the
+narrow-spot parity floor of 0.005 percentage points of incident power is
+converted to normal-view units. The centroid and imbalance floors are 0.1 mm
+and 0.02 percentage points. Each floor is added to six standard errors of the
+matched difference. The same paired comparisons check that either oblique
+profile retains the normal profile's shape and that the two tilted profiles
+have equal raw disk radiance.
+
+Thanks to Shiyu Liang, Yang Gao, Chonghao Hu, Aimin Hao and Hong Qin for
+[*Efficient Photon Beam Diffusion for Directional Subsurface Scattering*,
+TVCG 31(9), pp. 5348–5363](https://doi.org/10.1109/TVCG.2024.3447668). Their
+in-medium beams motivate testing the entry direction. The independent
+directional study retains that direction in a finite-slab photon walk. It
+uses the calibrated, isotropically scattering bulk and the same effective
+index-matched boundary as the normal-incidence comparison. At each collision,
+a next-event score follows the normal back to the front, weighted by the
+probability of no further collision, `exp(−z/ℓ)`, the isotropic phase density
+`1/(4π)`, and the same single Schlick factor as the normal-view production
+measurement. An analytic first-order integral checks the detector and the
+incident cosine. All orders contribute to the disk measurements. Independent
+batch halves check convergence. The displacement applies to this synthetic
+material and effective boundary. A dielectric interface with refraction or
+anisotropic scatter would require its own measurement.
+
+The study uses a centroid tolerance of 1 mm, one tenth of the source radius.
+It carries over the normal-spot study's 10 % normalized profile and 3 %
+relative raw energy tolerances. The absolute half-plane imbalance is a lower
+bound on the normalized profile's `L1` error against any symmetric model.
+The deterministic radial kernel has zero centroid and imbalance for all
+three directions. Its raw energy uses the same inscribed and circumscribed
+source disks and 0.25 mm quadrature as the normal-spot study, scored in
+normal-view units. This avoids using aperture-hit noise to decide whether a
+model tolerance is exceeded.
+
+On Apple M5 Metal (macOS 26.6), the paired capture used 32 samples per probe
+for seeds 1373–1378. The CPU and GPU values agree at the displayed precision.
+The largest matched difference was `3.2e-06` mm
+for centroid, `1e-05` percentage points for imbalance and
+`7.8e-09` sr⁻¹ for raw disk radiance. Error bars are one standard error
+across the six seeds. Rare aperture hits at large radii contribute substantial
+variance to the absolute measurements. Matched-angle differences retain the
+covariance, and the deterministic kernel measures the underlying model limit.
+
+| Incidence | Channel | CPU and GPU centroid (mm) | CPU and GPU imbalance (%) | CPU and GPU raw radiance (sr⁻¹) |
+| --- | --- | ---: | ---: | ---: |
+| Normal | R | -5.48 ± 24.31 | 3.07 ± 17.27 | 0.2610 ± 0.0429 |
+| Normal | G | -2.96 ± 8.92 | 0.73 ± 9.33 | 0.2017 ± 0.0211 |
+| Normal | B | 0.01 ± 1.93 | 0.25 ± 6.29 | 0.1352 ± 0.0070 |
+| +45° | R | -5.48 ± 24.23 | 2.70 ± 17.22 | 0.2618 ± 0.0430 |
+| +45° | G | -2.97 ± 8.88 | 0.27 ± 9.31 | 0.2026 ± 0.0213 |
+| +45° | B | -0.02 ± 1.91 | -0.43 ± 6.39 | 0.1361 ± 0.0071 |
+| −45° | R | 4.65 ± 23.98 | 9.19 ± 18.15 | 0.2514 ± 0.0429 |
+| −45° | G | 0.90 ± 8.77 | 3.21 ± 10.31 | 0.2007 ± 0.0208 |
+| −45° | B | 0.36 ± 2.00 | 0.35 ± 6.68 | 0.1367 ± 0.0068 |
+
+
+The independent directional walk used 12 batches of 262,144 photons for each
+channel and incidence. The two six-batch halves differed by at most 0.106 mm
+in centroid, 0.235 percentage points in imbalance, and 0.000232 sr⁻¹ in raw
+disk radiance. Three pooled standard errors were at most 0.251 mm, 0.241
+percentage points, and 0.000443 sr⁻¹, respectively. The analytic first-order
+checks passed. The normal centroid stayed within 0.10 mm of zero and the
+mirrored centroids summed to within 0.051 mm of zero.
+
+| Incidence | Channel | Walk centroid (mm) | Walk imbalance (%) | Walk raw radiance (sr⁻¹) | Diffusion raw error |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Normal | R | −0.02 ± 0.08 | 0.03 ± 0.05 | 0.23851 ± 0.00013 | +1.44 % |
+| Normal | G | −0.10 ± 0.03 | −0.11 ± 0.05 | 0.17809 ± 0.00006 | +3.00 % |
+| Normal | B | 0.01 ± 0.02 | 0.03 ± 0.05 | 0.11312 ± 0.00006 | +8.10 % |
+| +45° | R | 28.24 ± 0.07 | 44.18 ± 0.05 | 0.23909 ± 0.00015 | +1.19 % |
+| +45° | G | 17.21 ± 0.05 | 47.00 ± 0.05 | 0.18414 ± 0.00011 | −0.39 % |
+| +45° | B | 11.12 ± 0.02 | 49.87 ± 0.05 | 0.12160 ± 0.00008 | +0.56 % |
+| −45° | R | −28.18 ± 0.07 | −44.21 ± 0.06 | 0.23903 ± 0.00009 | +1.22 % |
+| −45° | G | −17.25 ± 0.04 | −46.98 ± 0.05 | 0.18419 ± 0.00010 | −0.42 % |
+| −45° | B | −11.09 ± 0.02 | −49.76 ± 0.08 | 0.12151 ± 0.00004 | +0.64 % |
+
+The diffusion error uses the midpoint of the deterministic energy bounds.
+At either oblique angle, the synthetic skin's model centroid error is
+11.09–28.24 mm against a 1 mm tolerance. Its half-plane imbalance establishes
+a 44.18–49.87 % lower bound on normalized profile error against the 10 %
+tolerance. All oblique raw radiance errors are within 1.23 %, meeting the 3 %
+energy tolerance. Under normal incidence, blue exceeds the raw tolerance by
+about five percentage points. The normal-incidence green result lies near
+the tolerance given the polygon bounds and sampling error.
+The measured profile gap motivates the directional transport comparison in
+[#3146](https://github.com/The-Ludus-Project/Ludus/issues/3146).
+
+```bash
+ctest --preset macos-clang-profile -R 'Reference skin measures narrow-spot directionality' --verbose
+python3 scripts/python/skin_narrow_spot_transport.py --oblique
 ```
 
 ## Implementation phases and acceptance

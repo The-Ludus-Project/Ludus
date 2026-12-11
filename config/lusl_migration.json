@@ -147,6 +147,14 @@
   ],
   "retained": [
     {
+      "path": "modules/graphics/renderer/render_graphs/veach_guibas_mis/main_shaders/continuation_proposal.slang",
+      "reason": "Project-authored continuation binding (#2116), using a Slang type alias and static interface checks behind shade.lusl's extern Slang declaration"
+    },
+    {
+      "path": "modules/graphics/renderer/render_graphs/veach_guibas_mis/main_shaders/standard_bsdf_proposal.slang",
+      "reason": "Static Slang continuation proposal interface and default required by the template's project-authored type binding (#2116)"
+    },
+    {
       "path": "modules/graphics/rhi/shaders",
       "reason": "RHI interface vocabulary that LUSL lowering writes against (raster_bindings.slang, ray_query.slang, runtime_bindings.slang)"
     },

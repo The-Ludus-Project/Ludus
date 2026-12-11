@@ -3802,9 +3802,24 @@ TEST_CASE("A ray template draws a World's Atmosphere sky through EvaluateEnviron
         CHECK(std::abs(drawn.Y - expected.Y) <= ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * expected.Y);
         CHECK(std::abs(drawn.Z - expected.Z) <= ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * expected.Z);
     }
+    // Clouds are a raster-only feature. They leave this ray graph drawable and its sky intact.
+    const Array<uint8> clearPixels = Move(pixels);
+    atmosphere.Clouds.IsEnabled = true;
+    update(2);
+    CHECK(fixture.Graph.GetReport().IsReady == true);
+    CHECK(report.UnrenderedWorldFeatures == (renderer::GetWorldFeatureBit(renderer::WorldFeature::AerialPerspective) |
+                                             renderer::GetWorldFeatureBit(renderer::WorldFeature::CloudLayer)));
+    RenderExport(fixture.Graph, fixture, output, {}, pixels);
+    REQUIRE(pixels.GetSize() == clearPixels.GetSize());
+    for (const usize pixel : {GetPixel(0, 0), GetPixel(WIDTH / 2, HEIGHT / 2), GetPixel(WIDTH - 1, HEIGHT - 1)})
+    {
+        CHECK(pixels[pixel] == clearPixels[pixel]);
+        CHECK(pixels[pixel + 1] == clearPixels[pixel + 1]);
+        CHECK(pixels[pixel + 2] == clearPixels[pixel + 2]);
+    }
     // Disabling the Atmosphere prepares the scene again with the World environment, black by default.
     atmosphere.IsEnabled = false;
-    update(2);
+    update(3);
     CHECK(report.UnrenderedWorldFeatures == 0);
     RenderExport(fixture.Graph, fixture, output, {}, pixels);
     const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);
@@ -11170,6 +11185,109 @@ void ReadAccumulation(const renderer::RenderGraph& graph,
     }
 }
 
+constexpr PackageLocation VEACH_DEFAULT_PROPOSAL{LUDUS_RG3_VEACH_GUIBAS_MIS_TEMPLATE_DIRECTORY,
+                                                 "rg2_veach_guibas_mis_template.lurgrt"};
+constexpr PackageLocation VEACH_COSINE_PROPOSAL{LUDUS_RG3_VEACH_GUIBAS_MIS_COSINE_DIRECTORY,
+                                                "rg2_veach_guibas_mis_cosine.lurgrt"};
+
+void ReadContinuationMean(const PreparedGraph& graph,
+                          const GraphGpuFixture& fixture,
+                          usize output,
+                          uint32 frameCount,
+                          Array<math::Vector3>& outPixels)
+{
+    Array<math::Vector4> records;
+    ReadAccumulation(graph.Graph,
+                     fixture,
+                     static_cast<uint32>(VEACH_GUIBAS_FIRST_SHADE_PASS + output),
+                     records,
+                     graph.Extent);
+    REQUIRE(outPixels.TryResize(usize{graph.Extent.Width} * graph.Extent.Height) == true);
+    for (usize pixel = 0; pixel < outPixels.GetSize(); ++pixel)
+    {
+        const math::Vector4& sum = records[pixel * renderer::RENDER_GRAPH_ACCUMULATION_WORDS];
+        const float32 reciprocal = 1.0F / static_cast<float32>(frameCount);
+        outPixels[pixel] = {sum.X * reciprocal, sum.Y * reciprocal, sum.Z * reciprocal};
+    }
+}
+
+struct ContinuationTiming final
+{
+    uint32 Frames = 0;
+    float64 GpuNanoseconds = 0;
+};
+
+ContinuationTiming RenderTimedContinuation(const GraphGpuFixture& fixture,
+                                           const PackageLocation& location,
+                                           const CornellBox& room,
+                                           uint64 seed,
+                                           uint32 maximumFrames,
+                                           float64 gpuBudgetNanoseconds,
+                                           Array<math::Vector3>& outPixels)
+{
+    PreparedGraph graph(fixture, location, room, seed);
+    ContinuationTiming result;
+    for (uint32 frame = 0; frame < maximumFrames; ++frame)
+    {
+        REQUIRE(rhi::ArmGpuPassTimings(fixture.Device) == rhi::RasterStatus::Ready);
+        RenderFrame(graph.Graph, fixture);
+        rhi::GpuPassTimings timings;
+        REQUIRE(rhi::GetGpuPassTimings(fixture.Device, timings) == rhi::RasterStatus::Ready);
+        REQUIRE(timings.State == rhi::GpuTimingState::Available);
+        // Time only the primary and MIS kernels. The two comparison outputs have their own dispatches.
+        constexpr usize MIS_KERNEL = VEACH_GUIBAS_FIRST_SHADE_PASS + VEACH_GUIBAS_MIS;
+        usize kernel = 0;
+        for (usize index = 0; index < timings.Count; ++index)
+        {
+            const rhi::GpuPassTiming& pass = timings.Passes[index];
+            if (pass.Kind == rhi::GpuPassKind::Compute)
+            {
+                if (kernel == 0 || kernel == MIS_KERNEL)
+                {
+                    REQUIRE(pass.Timing.State == rhi::GpuTimingState::Available);
+                    result.GpuNanoseconds += pass.Timing.DurationNanoseconds;
+                }
+                ++kernel;
+            }
+        }
+        REQUIRE(kernel == graph.Plan.Passes.GetSize());
+        ++result.Frames;
+        if (gpuBudgetNanoseconds > 0 && result.GpuNanoseconds >= gpuBudgetNanoseconds)
+        {
+            break;
+        }
+    }
+    ReadContinuationMean(graph, fixture, VEACH_GUIBAS_MIS, result.Frames, outPixels);
+    REQUIRE(result.GpuNanoseconds > 0);
+    return result;
+}
+
+void ReportContinuationError(std::string_view proposal,
+                             std::string_view budget,
+                             uint64 seed,
+                             const ContinuationTiming& timing,
+                             const Array<math::Vector3>& pixels,
+                             const Array<math::Vector3>& reference,
+                             Array<float64>& inoutMeans)
+{
+    REQUIRE(pixels.GetSize() == reference.GetSize());
+    float64 sum = 0;
+    float64 squaredError = 0;
+    for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
+    {
+        const math::Vector3 value = pixels[pixel];
+        const math::Vector3 error = value - reference[pixel];
+        sum += static_cast<float64>(value.X) + static_cast<float64>(value.Y) + static_cast<float64>(value.Z);
+        squaredError += static_cast<float64>(math::Dot(error, error));
+    }
+    constexpr float64 CHANNELS = 3;
+    const float64 count = static_cast<float64>(pixels.GetSize()) * CHANNELS;
+    REQUIRE(inoutMeans.TryAdd(sum / count) == true);
+    WARN(proposal << ' ' << budget << " seed=" << seed << " spp=" << timing.Frames
+                  << " GPU ns=" << timing.GpuNanoseconds << " linear mean=" << sum / count
+                  << " RGB RMSE=" << math::Sqrt(squaredError / count));
+}
+
 uint32 ReadFileUint32(const Array<uint8>& bytes, usize offset)
 {
     uint32 value = 0;
@@ -11177,6 +11295,105 @@ uint32 ReadFileUint32(const Array<uint8>& bytes, usize offset)
     return value;
 }
 } // namespace
+
+TEST_CASE("Both Veach continuation proposals recover Lambertian reflection of a constant environment",
+          "[render-graph][gpu][veach-guibas][template]")
+{
+    GraphGpuFixture fixture;
+    CornellBox room;
+    constexpr usize BACK_WALL_QUAD = 2;
+    constexpr usize QUAD_INDEX_COUNT = 6;
+    room.Meshes[0].Geometry.Indices = room.Indices.GetData() + BACK_WALL_QUAD * QUAD_INDEX_COUNT;
+    room.Meshes[0].Geometry.IndexCount = QUAD_INDEX_COUNT;
+    room.Meshes[0].MaterialSlots = {room.Slots.GetData(), 2};
+    constexpr float32 REFLECTANCE = .5F;
+    constexpr float32 ENVIRONMENT = .75F;
+    room.Materials[CORNELL_WHITE].BaseColor = {REFLECTANCE, REFLECTANCE, REFLECTANCE};
+    room.Materials[CORNELL_WHITE].Scattering.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    room.Inputs.Environment = {ENVIRONMENT, ENVIRONMENT, ENVIRONMENT};
+    constexpr uint32 FRAME_COUNT = 8;
+    constexpr uint64 SEED = 2116;
+    constexpr float32 RADIANCE_TOLERANCE = 1.0e-5F;
+    constexpr StaticArray<PackageLocation, 2> LOCATIONS{{VEACH_DEFAULT_PROPOSAL, VEACH_COSINE_PROPOSAL}};
+    for (const PackageLocation& location : LOCATIONS)
+    {
+        PreparedGraph graph(fixture, location, room, SEED);
+        for (uint32 frame = 0; frame < FRAME_COUNT; ++frame)
+        {
+            RenderFrame(graph.Graph, fixture);
+        }
+        Array<math::Vector3> pixels;
+        ReadContinuationMean(graph, fixture, VEACH_GUIBAS_BSDF_SAMPLING, FRAME_COUNT, pixels);
+        const math::Vector3 actual = pixels[usize{HEIGHT / 2} * WIDTH + WIDTH / 2];
+        constexpr float32 EXPECTED = REFLECTANCE * ENVIRONMENT;
+        // The draw's cosine cancels its solid-angle PDF, making the center-pixel control deterministic.
+        CHECK(math::Abs(actual.X - EXPECTED) <= RADIANCE_TOLERANCE);
+        CHECK(math::Abs(actual.Y - EXPECTED) <= RADIANCE_TOLERANCE);
+        CHECK(math::Abs(actual.Z - EXPECTED) <= RADIANCE_TOLERANCE);
+    }
+}
+
+TEST_CASE("Measure Veach continuation proposal error at equal samples and GPU time",
+          "[.continuation-proposal-benchmark]")
+{
+    const GraphGpuFixture fixture(true);
+    CornellBox room;
+    MakeRoomGlossy(room);
+    constexpr uint32 REFERENCE_FRAMES = 1024;
+    constexpr uint64 REFERENCE_SEED = 211600;
+    Array<math::Vector3> reference;
+    {
+        PreparedGraph graph(fixture, VEACH_DEFAULT_PROPOSAL, room, REFERENCE_SEED);
+        for (uint32 frame = 0; frame < REFERENCE_FRAMES; ++frame)
+        {
+            RenderFrame(graph.Graph, fixture);
+        }
+        ReadContinuationMean(graph, fixture, VEACH_GUIBAS_MIS, REFERENCE_FRAMES, reference);
+    }
+
+    constexpr StaticArray<uint64, 4> SEEDS{{211601, 211602, 211603, 211604}};
+    constexpr uint32 FRAME_COUNT = 32;
+    constexpr uint32 MAXIMUM_MATCHED_FRAMES = 128;
+    Array<float64> defaultMeans;
+    Array<float64> cosineMeans;
+    Array<float64> matchedMeans;
+    for (uint64 seed : SEEDS)
+    {
+        Array<math::Vector3> pixels;
+        const ContinuationTiming defaultTime =
+            RenderTimedContinuation(fixture, VEACH_DEFAULT_PROPOSAL, room, seed, FRAME_COUNT, 0, pixels);
+        ReportContinuationError("default", "equal samples/time", seed, defaultTime, pixels, reference, defaultMeans);
+        const ContinuationTiming cosineTime =
+            RenderTimedContinuation(fixture, VEACH_COSINE_PROPOSAL, room, seed, FRAME_COUNT, 0, pixels);
+        ReportContinuationError("cosine", "equal samples", seed, cosineTime, pixels, reference, cosineMeans);
+        const ContinuationTiming matchedTime = RenderTimedContinuation(fixture,
+                                                                       VEACH_COSINE_PROPOSAL,
+                                                                       room,
+                                                                       seed,
+                                                                       MAXIMUM_MATCHED_FRAMES,
+                                                                       defaultTime.GpuNanoseconds,
+                                                                       pixels);
+        REQUIRE(matchedTime.GpuNanoseconds >= defaultTime.GpuNanoseconds);
+        ReportContinuationError("cosine", "equal time", seed, matchedTime, pixels, reference, matchedMeans);
+    }
+
+    for (const Array<float64>* means : {&defaultMeans, &cosineMeans, &matchedMeans})
+    {
+        float64 mean = 0;
+        for (float64 value : *means)
+        {
+            mean += value / static_cast<float64>(SEEDS.GetSize());
+        }
+        float64 sumSquared = 0;
+        for (float64 value : *means)
+        {
+            const float64 difference = value - mean;
+            sumSquared += difference * difference;
+        }
+        const float64 degreesOfFreedom = static_cast<float64>(SEEDS.GetSize() * (SEEDS.GetSize() - 1));
+        WARN("Across-seed linear mean=" << mean << " standard error=" << math::Sqrt(sumSquared / degreesOfFreedom));
+    }
+}
 
 TEST_CASE("A render graph capture reaches its target past the authored limit and saves the graph's own mean",
           "[render-graph][gpu][render-graph-capture]")

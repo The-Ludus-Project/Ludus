@@ -724,8 +724,9 @@ struct RenderGraphReport final
     bool IsReady = false;                      ///< Accepted scene is drawable; producer completion is separate.
     /// World features the accepted extraction uses and this graph does not render (GetWorldFeatureSupport returns
     /// NotRendered). A camera that enables an Atmosphere uses AtmosphereSky; one whose Atmosphere also lights the scene
-    /// uses AerialPerspective. The graph still draws the rest of the World, so callers can tell the user what is
-    /// missing (DescribeWorldFeature). Zero when nothing is missing and before an extraction is accepted.
+    /// uses AerialPerspective. An enabled cloud layer under an enabled Atmosphere uses CloudLayer. The graph still
+    /// draws the rest of the World, so callers can tell the user what is missing (DescribeWorldFeature). Zero when
+    /// nothing is missing and before an extraction is accepted.
     WorldFeatureMask UnrenderedWorldFeatures = 0;
     /// An accepted view requested procedural water and used its assigned opaque material instead.
     bool HasUnrenderedRasterWater = false;

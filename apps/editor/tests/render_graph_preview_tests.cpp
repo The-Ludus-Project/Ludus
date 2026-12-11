@@ -117,6 +117,7 @@
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QHash>
 #include <QImage>
 #include <QJsonArray>
@@ -127,6 +128,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QObject>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
@@ -1786,6 +1788,14 @@ TEST_CASE("a graph that omits World features names them, the functions that draw
     CHECK(omittedAurora.contains(QStringLiteral("Force raster")) == true);
     CHECK(omittedAurora.contains(QStringLiteral("turn off Northern lights")) == true);
     CHECK(omittedAurora.contains(QStringLiteral("ray callback")) == false);
+    const renderer::WorldFeatureMask clouds = renderer::GetWorldFeatureBit(renderer::WorldFeature::CloudLayer);
+    const QString omittedClouds = DescribeUnrenderedWorldFeatures(QStringLiteral("Forward"), clouds);
+    CHECK(omittedClouds.contains(QStringLiteral("Cloud layer")) == true);
+    CHECK(omittedClouds.contains(QStringLiteral("The cloud layer and its shadows are absent.")) == true);
+    CHECK(omittedClouds.contains(QStringLiteral("Force raster")) == true);
+    CHECK(omittedClouds.contains(QStringLiteral("ray callback")) == false);
+    CHECK(DescribeUnrenderedWorldFeatures(QStringLiteral("Forward"), aurora | clouds)
+              .contains(QStringLiteral("turn off Northern lights")) == false);
     CHECK(line.contains(QLatin1Char('\n')) == false);
 }
 
@@ -2813,6 +2823,222 @@ TEST_CASE("Vulkan sampled resource diagnostics locate the binding and preserve t
     CHECK(repeated.first().toObject().value(QStringLiteral("bindings")).toArray() == bindings);
     requireFrameAfter(repairedGeneration);
     CHECK(previewOrNull->GetImage() == image);
+}
+
+TEST_CASE("Vulkan reflected texture conflicts identify the forwarded consumer and retain its drawable",
+          "[editor][render-graph][resource-contract]")
+{
+    const QString compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+    const QString validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+    const QString python = QString::fromUtf8(LUDUS_TEST_PYTHON);
+    if (QFileInfo(compiler).isExecutable() == false || QFileInfo(validator).isExecutable() == false ||
+        QFileInfo(python).isExecutable() == false)
+    {
+        SKIP("Pinned SPIR-V shader tools are required.");
+    }
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No Vulkan adapter on this host.");
+    }
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString source = project.filePath(QStringLiteral("graphs"));
+    constexpr int32 BUILD_TIMEOUT_MILLISECONDS = 60000;
+    QProcess prepare;
+    prepare.start(python,
+                  {QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/sdk_consumer/verify_resource_contract.py"),
+                   QStringLiteral("--prepare"),
+                   source});
+    REQUIRE(prepare.waitForFinished(BUILD_TIMEOUT_MILLISECONDS) == true);
+    INFO(prepare.readAllStandardError().toStdString());
+    REQUIRE(prepare.exitCode() == 0);
+
+    QWidget propertiesWindow;
+    QWidget evidenceWindow;
+    RendererWorkspace workspace({python, {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetProject(project.path(), 1);
+    const QString graph = QStringLiteral("main.lurender.json");
+    REQUIRE(workspace.OpenGraph(QDir(source).filePath(graph)) == true);
+    workspace.SetLivePreview(false);
+    workspace.SetConfiguration(QStringLiteral("NamedColorInputs"));
+    QWidget* inspectorOrNull = workspace.TakeInspectorPanel(&propertiesWindow);
+    REQUIRE(inspectorOrNull != nullptr);
+    inspectorOrNull->hide();
+    const QString evidencePath = qEnvironmentVariable("LUDUS_RESOURCE_CONTRACT_EVIDENCE");
+    if (evidencePath.isEmpty() == false)
+    {
+        REQUIRE(QDir().mkpath(evidencePath) == true);
+        QHBoxLayout* layout = new QHBoxLayout(&evidenceWindow);
+        layout->addWidget(&workspace, 2);
+        layout->addWidget(workspace.TakePreviewPanel(&evidenceWindow), 1);
+        evidenceWindow.resize(1440, 900);
+        evidenceWindow.show();
+        workspace.GetCanvas().ResetZoom();
+    }
+    const auto capture = [&](const QString& name) {
+        if (evidencePath.isEmpty() == false)
+        {
+            QCoreApplication::processEvents();
+            const QImage screenshot = evidenceWindow.grab().toImage();
+            REQUIRE(screenshot.save(QDir(evidencePath).filePath(name + QStringLiteral(".png"))) == true);
+            const QImage grayscale = screenshot.convertToFormat(QImage::Format_Grayscale8);
+            REQUIRE(grayscale.save(QDir(evidencePath).filePath(name + QStringLiteral("-grayscale.png"))) == true);
+        }
+    };
+    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
+    settings.ShouldOverrideTools = true;
+    settings.WorkerSocket.clear();
+    settings.Tools.Helper = CopyShaderHelperFixture(project);
+    settings.Tools.Compiler = compiler;
+    settings.Tools.Validator = validator;
+    workspace.SetBuildSettings(settings);
+
+    RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    REQUIRE(previewOrNull->Attach(device.Device, device.Surface) == true);
+    previewOrNull->SetReferenceSize({WIDTH, HEIGHT});
+    RenderGraphExtraction extraction = MakeExtraction({1, 1, 1, 1}, 1);
+    extraction.View.OrthographicCamera = true;
+    previewOrNull->SetExtraction(extraction);
+    rhi::DeviceInfo deviceInfo;
+    REQUIRE(rhi::GetDeviceInfo(device.Device, deviceInfo) == rhi::DeviceStatus::Ready);
+    REQUIRE(deviceInfo.Startup.SelectedBackend == rhi::Backend::Vulkan);
+    INFO(deviceInfo.Adapter.Name.GetData());
+    QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
+    const auto build = [&]() {
+        finished.clear();
+        REQUIRE(workspace.BuildAndPreview() == true);
+        REQUIRE((finished.count() != 0 || finished.wait(BUILD_TIMEOUT_MILLISECONDS) == true));
+        INFO(workspace.GetLastResult().Message.toStdString());
+    };
+    const auto requireFrameAfter = [&](uint64 previous) {
+        static_cast<void>(TickUntil(*previewOrNull, [&]() {
+            return previewOrNull->GetPresentedGeneration() > previous ||
+                   previewOrNull->GetLoadProblem().isEmpty() == false;
+        }));
+        INFO(previewOrNull->GetDisplayStatus().toStdString());
+        REQUIRE(previewOrNull->GetPresentedGeneration() > previous);
+        return previewOrNull->GetPresentedGeneration();
+    };
+    const auto readPackage = [&]() {
+        QFile file(workspace.GetRuntimePackagePath());
+        REQUIRE(file.open(QIODevice::ReadOnly) == true);
+        return file.readAll();
+    };
+
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    uint64 generation = requireFrameAfter(0);
+    const QImage accepted = previewOrNull->GetImage();
+    constexpr int32 FULL_CHANNEL = 255;
+    REQUIRE(accepted.size() == QSize(WIDTH, HEIGHT));
+    CHECK(accepted.pixelColor(0, 0) == QColor(0, FULL_CHANNEL, FULL_CHANNEL));
+    CHECK(accepted.pixelColor(WIDTH - 1, HEIGHT - 1) == QColor(0, 0, 0));
+    QByteArray retainedPackage = readPackage();
+    capture(QStringLiteral("accepted"));
+    const QString shader = QStringLiteral("main_shaders/resource_contract.slang");
+    const QString control = QStringLiteral("main_shaders/resource_contract_control.slang");
+    const QByteArray acceptedShader = workspace.GetDocument().GetDraft(shader);
+    const QByteArray acceptedControl = workspace.GetDocument().GetDraft(control);
+    const QByteArray expectedDeclaration("#define Weights GraphColorInput");
+    const QByteArray adjacentDeclaration("#define Mask GraphSampledTexture1");
+    const QByteArray kindConflict("[[vk::binding(12, 0)]] Texture2D<float> Weights;");
+    const QByteArray accessConflict("[[vk::binding(12, 0)]] [format(\"rgba8\")] RWTexture2D<float4> Weights;");
+    REQUIRE(acceptedShader.count(expectedDeclaration) == 1);
+    enum class Conflict
+    {
+        Kind,
+        ReorderedKind,
+        Access,
+    };
+    for (const Conflict conflict : {Conflict::Kind, Conflict::ReorderedKind, Conflict::Access})
+    {
+        const bool isReordered = conflict == Conflict::ReorderedKind;
+        const QByteArray& conflictingDeclaration = conflict == Conflict::Access ? accessConflict : kindConflict;
+        QByteArray broken = acceptedShader;
+        broken.replace(expectedDeclaration, conflictingDeclaration);
+        if (isReordered == true)
+        {
+            broken.replace(conflictingDeclaration + '\n' + adjacentDeclaration,
+                           adjacentDeclaration + '\n' + conflictingDeclaration);
+        }
+        REQUIRE(workspace.GetDocument().SetText(shader, broken) == RenderGraphDocumentStatus::Ok);
+        build();
+        const RenderGraphJobResult& result = workspace.GetLastResult();
+        REQUIRE(result.Code == QStringLiteral("RenderGraphBuildResourceContract"));
+        REQUIRE(result.GetDiagnosticCount() == 1);
+        const QJsonObject issue = result.GetDiagnostic(0);
+        const QJsonObject contract = issue.value(QStringLiteral("resource_contract")).toObject();
+        CHECK(contract.value(QStringLiteral("root_configuration")).toString() == QStringLiteral("NamedColorInputs"));
+        CHECK(contract.value(QStringLiteral("pass")).toString() == QStringLiteral("Main/shade"));
+        CHECK(contract.value(QStringLiteral("binding")).toInt() == 12);
+        CHECK(contract.value(QStringLiteral("resource")).toString() == QStringLiteral("Main/weights"));
+        CHECK(issue.value(QStringLiteral("expected")).toString().contains(QStringLiteral("Texture2D (read")));
+        const QString actual = conflict == Conflict::Access ? QStringLiteral("Texture2D (readWrite")
+                                                            : QStringLiteral("TextureDepth2D (read");
+        CHECK(issue.value(QStringLiteral("actual")).toString().contains(actual));
+        CHECK(issue.value(QStringLiteral("repair")).toString().contains(QStringLiteral("GraphColorInput")));
+        REQUIRE(workspace.ActivateDiagnostic(0) == true);
+        CHECK(workspace.GetSelection() == graph + QStringLiteral("#NamedColorInputs/shade"));
+        CHECK(workspace.GetStatusText().contains(
+            QStringLiteral("Draft revision %1 rejected").arg(result.Request.DraftRevision)));
+        CHECK(workspace.GetStatusText().contains(QStringLiteral("Showing generation %1").arg(generation)));
+        if (evidencePath.isEmpty() == false && conflict != Conflict::ReorderedKind)
+        {
+            const QString name = conflict == Conflict::Kind ? QStringLiteral("rejected") : QStringLiteral("access");
+            capture(name);
+            const RenderGraphViewState normal = workspace.GetCanvas().CaptureViewState();
+            RenderGraphViewState smaller = normal;
+            smaller.Zoom = 0.4;
+            REQUIRE(workspace.GetCanvas().RestoreViewState(smaller) == true);
+            capture(name + QStringLiteral("-small"));
+            REQUIRE(workspace.GetCanvas().RestoreViewState(normal) == true);
+        }
+        const QJsonArray sites = issue.value(QStringLiteral("sites")).toArray();
+        REQUIRE(sites.size() == 4);
+        REQUIRE(workspace.ActivateDiagnosticSite(result.Request.Request, 0, static_cast<int32>(sites.size() - 1)) ==
+                true);
+        CHECK(workspace.GetSourceFile() == shader);
+        CHECK(workspace.GetSourceLine() == (isReordered == true ? 2 : 1));
+        CHECK(inspectorOrNull->isVisible() == false);
+        CHECK(readPackage() == retainedPackage);
+        CHECK(previewOrNull->GetPresentedGeneration() == generation);
+        CHECK(previewOrNull->GetImage() == accepted);
+
+        broken.replace(conflictingDeclaration, expectedDeclaration);
+        REQUIRE(workspace.GetDocument().SetText(shader, broken) == RenderGraphDocumentStatus::Ok);
+        build();
+        REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+        generation = requireFrameAfter(generation);
+        retainedPackage = readPackage();
+        CHECK(previewOrNull->GetImage() == accepted);
+        CHECK(workspace.GetCanvas().GetDiagnostics().GetErrorCount() == 0);
+        CHECK(workspace.GetDocument().GetDraft(control) == acceptedControl);
+    }
+
+    capture(QStringLiteral("repaired"));
+    workspace.SetConfiguration(QStringLiteral("Control"));
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    generation = requireFrameAfter(generation);
+    CHECK(previewOrNull->GetImage() == accepted);
+    workspace.SetConfiguration(QStringLiteral("NamedColorInputs"));
+    const QString producer = QStringLiteral("main_shaders/named_sampled_colors.slang");
+    QByteArray changed = workspace.GetDocument().GetDraft(producer);
+    const QByteArray color("resources.Weights[launch.PositionPixel] = float4(1, 0, 0, 1)");
+    REQUIRE(changed.count(color) == 1);
+    changed.replace(color, "resources.Weights[launch.PositionPixel] = float4(0, 0, 0, 1)");
+    REQUIRE(workspace.GetDocument().SetText(producer, changed) == RenderGraphDocumentStatus::Ok);
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    generation = requireFrameAfter(generation);
+    CHECK(previewOrNull->GetImage().pixelColor(0, 0) == QColor(0, 0, FULL_CHANNEL));
+    workspace.SetConfiguration(QStringLiteral("Control"));
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    static_cast<void>(requireFrameAfter(generation));
+    CHECK(previewOrNull->GetImage() == accepted);
 }
 #endif
 
@@ -7443,7 +7669,7 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
 {
     // A project graph without a RayTracing pass (an authored raster graph, or one tracing rays in compute
     // pipelines) used to ignore Force raster. A graph without the clustered deferred programs draws a World with an
-    // Atmosphere without its sky; Force raster draws the sky with the engine default graph.
+    // Atmosphere without its cloud layer. Force raster uses the engine default graph to draw clouds.
     DeviceFixture device;
     if (device.IsAvailable == false)
     {
@@ -7454,12 +7680,57 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
         shaders::renderer_composite::Vertex(),
         shaders::renderer_composite::Fragment());
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
-    const auto isSkyOmitted = [&preview]() {
+    const auto isCloudLayerOmitted = [&preview]() {
         return (preview.GetUnrenderedWorldFeatures() &
-                renderer::GetWorldFeatureBit(renderer::WorldFeature::AtmosphereSky)) != 0;
+                renderer::GetWorldFeatureBit(renderer::WorldFeature::CloudLayer)) != 0;
     };
-    RenderGraphExtraction extraction = MakeExtraction({.25F, .5F, .75F, 1}, 1);
-    extraction.View.Atmosphere.IsEnabled = true;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument document;
+    REQUIRE(document.LoadSchema(schema, error) == true);
+    REQUIRE(document.New(error) == true);
+    const identity::EntropySource entropy = ludus::platform::GetSystemEntropySource();
+    QString cubeId;
+    QString sunId;
+    QString atmosphereId;
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Cube"), cubeId, error) == true);
+    constexpr float32 SUN_ILLUMINANCE_LUX = 120000;
+    const WorldSunPlacement placement
+    {
+        .RotationDegrees = ComputeWorldLightRotationDegrees({0, -1, 0}),
+        .IlluminanceLux = SUN_ILLUMINANCE_LUX,
+    };
+    REQUIRE(CreateWorldSun(document, entropy, placement, sunId, error) == true);
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Atmosphere"), atmosphereId, error) == true);
+    const QJsonObject entity = document.Entity(atmosphereId);
+    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    const QString atmosphereComponent = GetWorldAtmosphereComponentId();
+    QJsonObject atmosphere = components.value(atmosphereComponent).toObject();
+    atmosphere.insert(QStringLiteral("sun"), sunId);
+    const auto extractSavedWorld = [&](bool hasClouds, uint64 revision, RenderGraphExtraction& outExtraction) {
+        atmosphere.insert(QStringLiteral("clouds"), hasClouds);
+        components.insert(atmosphereComponent, atmosphere);
+        REQUIRE(document.Edit(atmosphereId, components, entity.value(QStringLiteral("name")).toString(), error) ==
+                true);
+        QFile savedWorld(WriteBytes(directory, QStringLiteral("clouds.world.json"), document.Encode()));
+        REQUIRE(savedWorld.open(QIODevice::ReadOnly) == true);
+        WorldDocument loaded;
+        REQUIRE(loaded.LoadSchema(schema, error) == true);
+        REQUIRE(loaded.Load(savedWorld.readAll(), error) == true);
+        RenderScene scene;
+        REQUIRE(RenderScene::Load(directory.path(), loaded, scene, error) == true);
+        renderer::ViewDescription view;
+        REQUIRE(scene.View({ .Width = WIDTH, .Height = HEIGHT, .ShouldUseConventionalDepth = true }, view, error) ==
+                true);
+        REQUIRE(MakeRenderGraphExtraction(scene, view, revision, outExtraction, error) == true);
+        CHECK(outExtraction.View.Atmosphere.IsEnabled == true);
+        CHECK(outExtraction.View.Atmosphere.Clouds.IsEnabled == hasClouds);
+    };
+    RenderGraphExtraction extraction;
+    extractSavedWorld(true, 1, extraction);
     preview.SetExtraction(extraction);
     const QString forward = QStringLiteral(LUDUS_EDITOR_FORWARD_GRAPH_FIXTURE);
     const QString raster = GetDefaultRenderGraphRuntime();
@@ -7483,7 +7754,7 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     INFO(preview.GetStatus().toStdString());
     REQUIRE(hasForwardFrame == true);
     CHECK(preview.WasExtractionRejected(1) == false);
-    CHECK(isSkyOmitted() == true);
+    CHECK(isCloudLayerOmitted() == true);
     CHECK(preview.GetActivePackagePath() == forward);
     CHECK(preview.CanSwitchToRasterFallback() == true);
 
@@ -7491,21 +7762,23 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     const QImage forwardImage = preview.GetImage();
     const QString forwardWarning = preview.GetWorldFeatureWarning();
     CHECK(forwardWarning.contains(QStringLiteral("Graph configuration “Forward”")) == true);
-    CHECK(forwardWarning.contains(QStringLiteral("Atmosphere sky")) == true);
+    // Thanks to Fan Lei et al., "GeoLinter: A Linting Framework for Choropleth Maps", IEEE TVCG 30(2), 2024,
+    // https://arxiv.org/abs/2310.13707. This fixture checks the warning's diagnosis and applies its suggested repair.
+    CHECK(forwardWarning.contains(QStringLiteral("Cloud layer")) == true);
+    CHECK(forwardWarning.contains(QStringLiteral("Force raster")) == true);
     renderer::WorldFeatureSupport support{};
-    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::CloudLayer, support) == true);
     CHECK(support == renderer::WorldFeatureSupport::NotRendered);
 
-    QTemporaryDir directory;
-    REQUIRE(directory.isValid() == true);
     RenderGraphPreviewSource replacement = source;
     replacement.Configuration = QStringLiteral("Rejected");
     const QString rejected = WriteBytes(directory, QStringLiteral("truncated.lurgrt"), bytes.left(TRUNCATED_BYTES));
     CHECK(preview.Load(rejected, raster, replacement) == RenderGraphPreviewLoad::Malformed);
+    CHECK(preview.GetLoadProblem().contains(QStringLiteral("The runtime generation was rejected")) == true);
     CHECK(preview.GetImage() == forwardImage);
     CHECK(preview.GetPresentedGeneration() == forwardGeneration);
     CHECK(preview.GetWorldFeatureWarning() == forwardWarning);
-    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::CloudLayer, support) == true);
     CHECK(support == renderer::WorldFeatureSupport::NotRendered);
 
     preview.SetForceRaster(true);
@@ -7519,9 +7792,9 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     CHECK(preview.GetActivePackagePath() == raster);
     CHECK(preview.GetRequestedPackagePath() == rejected);
     CHECK(preview.GetReport().ActiveRenderer == renderer::RenderGraphRenderer::Raster);
-    CHECK(isSkyOmitted() == false);
+    CHECK(isCloudLayerOmitted() == false);
     CHECK(preview.GetWorldFeatureWarning().isEmpty() == true);
-    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::AtmosphereSky, support) == true);
+    REQUIRE(preview.GetWorldFeatureSupport(renderer::WorldFeature::CloudLayer, support) == true);
     CHECK(support == renderer::WorldFeatureSupport::Supported);
     CHECK(preview.GetStatus().contains(QStringLiteral("Force raster")) == true);
     CHECK(preview.CanSwitchToRasterFallback() == false);
@@ -7536,8 +7809,15 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     REQUIRE(hasRequestedFrame == true);
     CHECK(preview.GetPresentedRevision() == 1);
     CHECK(preview.GetActivePackagePath() == forward);
-    CHECK(isSkyOmitted() == true);
+    CHECK(isCloudLayerOmitted() == true);
     CHECK(preview.CanSwitchToRasterFallback() == true);
+
+    extractSavedWorld(false, 2, extraction);
+    preview.SetExtraction(extraction);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == extraction.Revision; }) == true);
+    CHECK(isCloudLayerOmitted() == false);
+    CHECK(preview.GetWorldFeatureWarning().contains(QStringLiteral("Cloud layer")) == false);
+    CHECK(preview.GetWorldFeatureWarning().contains(QStringLiteral("Atmosphere sky")) == true);
     preview.Detach();
 }
 TEST_CASE("Raster recovery loads the default package when the project package is missing",

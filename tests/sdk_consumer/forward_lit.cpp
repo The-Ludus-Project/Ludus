@@ -1,21 +1,23 @@
-// Installed-SDK forward-lit consumer: prepare real scene inputs, render, then
-// replace material values while retaining immutable mesh/texture resources.
+// Installed-SDK graph consumer: compare cloud reporting on the forward and default configurations.
+// The forward graph also checks mesh reuse after a material update.
 #include "forward_lit.h"
+#include "default_with_clouds.h"
 #include "renderer_composite.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/graphics/renderer/world_feature.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/graphics/rhi/raster.h>
 
 namespace
 {
 using namespace ludus::foundation;
 namespace renderer = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
-namespace graph = ludus::render_graph_packages::forward_lit;
 constexpr uint32 WIDTH = 640;
 constexpr uint32 HEIGHT = 360;
 constexpr usize TRIANGLE_CORNERS = 3;
@@ -28,22 +30,14 @@ bool WaitForGraph(renderer::RenderGraph& inoutGraph, rhi::RasterStatus status) n
     }
     return status == rhi::RasterStatus::Ready;
 }
-int Run() noexcept
+int CheckGraph(rhi::DeviceHandle device,
+               rhi::SurfaceHandle surface,
+               const renderer::RenderGraphPlan& plan,
+               const renderer::RenderGraphPrograms& programs,
+               bool shouldOmitClouds) noexcept
 {
-    rhi::DeviceHandle device;
-    rhi::SurfaceHandle surface;
-    rhi::DeviceDescription description;
-    description.Required.PortableRaster = true;
-    if (rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, device, surface) !=
-        rhi::DeviceStatus::Ready)
-    {
-        return 1;
-    }
     renderer::RenderGraph rendererGraph;
-    const renderer::RenderGraphPrograms programs = graph::MakePrograms(ludus::shaders::renderer_composite::Vertex(),
-                                                                       ludus::shaders::renderer_composite::Fragment());
-    if (WaitForGraph(rendererGraph,
-                     rendererGraph.Initialize(device, graph::MakePlan(), programs, nullptr, WIDTH, HEIGHT)) == false)
+    if (WaitForGraph(rendererGraph, rendererGraph.Initialize(device, plan, programs, nullptr, WIDTH, HEIGHT)) == false)
     {
         return 1;
     }
@@ -65,6 +59,9 @@ int Run() noexcept
     renderer::SceneShaderInputs inputs;
     inputs.Materials = {&material, 1};
     renderer::ViewDescription camera;
+    camera.Atmosphere.IsEnabled = true;
+    camera.Atmosphere.Clouds.IsEnabled = true;
+    const renderer::WorldFeatureMask cloudLayerBit = renderer::GetWorldFeatureBit(renderer::WorldFeature::CloudLayer);
     renderer::RenderGraphSceneRevisions revisions{1, 1, 1, 1, 1};
     renderer::RenderGraphReport report;
     const auto update = [&](uint64 revision) noexcept {
@@ -79,7 +76,8 @@ int Run() noexcept
                                                  0,
                                                  revisions));
     };
-    if (update(1) == false)
+    if (update(1) == false ||
+        ((rendererGraph.GetReport().UnrenderedWorldFeatures & cloudLayerBit) != 0) != shouldOmitClouds)
     {
         return 1;
     }
@@ -98,14 +96,37 @@ int Run() noexcept
     {
         return 1;
     }
+    camera.Atmosphere.Clouds.IsEnabled = false;
     material.Emission = {0, 1, 0};
     revisions.Materials = 2;
-    if (update(2) == false)
+    if (update(2) == false || (rendererGraph.GetReport().UnrenderedWorldFeatures & cloudLayerBit) != 0)
     {
         return 1;
     }
     const renderer::RenderGraphSceneResourceReport resources = rendererGraph.GetReport().Resources;
-    return resources.CreatedMeshes == 1 && resources.ReusedMeshes == 1 ? 0 : 1;
+    return shouldOmitClouds == false || (resources.CreatedMeshes == 1 && resources.ReusedMeshes == 1) ? 0 : 1;
+}
+
+int Run() noexcept
+{
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    if (rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, device, surface) !=
+        rhi::DeviceStatus::Ready)
+    {
+        return 1;
+    }
+    namespace forward = ludus::render_graph_packages::forward_lit;
+    namespace deferred = ludus::render_graph_packages::default_with_clouds;
+    const rhi::RasterShaderDescription vertex = ludus::shaders::renderer_composite::Vertex();
+    const rhi::RasterShaderDescription fragment = ludus::shaders::renderer_composite::Fragment();
+    if (CheckGraph(device, surface, forward::MakePlan(), forward::MakePrograms(vertex, fragment), true) != 0)
+    {
+        return 1;
+    }
+    return CheckGraph(device, surface, deferred::MakePlan(), deferred::MakePrograms(vertex, fragment), false);
 }
 } // namespace
 int main()

@@ -26,7 +26,10 @@ namespace
 constexpr usize CHANNEL_COUNT = 3;
 constexpr float64 METRES_PER_KILOMETRE = 1000;
 constexpr StaticArray<renderer::WorldFeature, renderer::WORLD_FEATURE_COUNT> FEATURES{
-    {renderer::WorldFeature::AtmosphereSky, renderer::WorldFeature::AerialPerspective, renderer::WorldFeature::Aurora}};
+    {renderer::WorldFeature::AtmosphereSky,
+     renderer::WorldFeature::AerialPerspective,
+     renderer::WorldFeature::Aurora,
+     renderer::WorldFeature::CloudLayer}};
 
 renderer::AtmosphereDescription MakeAtmosphere()
 {
@@ -55,7 +58,8 @@ TEST_CASE("World features describe themselves and their available scene function
         const renderer::WorldFeatureDescription description = renderer::DescribeWorldFeature(FEATURES[i]);
         INFO("feature " << i);
         CHECK(std::string_view(description.Name).empty() == false);
-        const bool hasRayImplementation = FEATURES[i] != renderer::WorldFeature::Aurora;
+        const bool hasRayImplementation = FEATURES[i] == renderer::WorldFeature::AtmosphereSky ||
+                                          FEATURES[i] == renderer::WorldFeature::AerialPerspective;
         CHECK((std::string_view(description.Function).find('(') != std::string_view::npos) == hasRayImplementation);
         CHECK(std::string_view(description.Callback).empty() == false);
         CHECK(std::string_view(description.Omission).empty() == false);
@@ -90,6 +94,8 @@ TEST_CASE("World-feature support follows the compiled kernel's calls", "[render-
     programs.HasAerialPerspective = true;
     CHECK(renderer::GetWorldFeatureSupport(programs, renderer::WorldFeature::AerialPerspective) ==
           renderer::WorldFeatureSupport::Approximated);
+    CHECK(renderer::GetWorldFeatureSupport(programs, renderer::WorldFeature::CloudLayer) ==
+          renderer::WorldFeatureSupport::NotRendered);
     // The clustered deferred resolve composes the whole Atmosphere.
     renderer::RenderGraphPrograms deferred;
     deferred.HasClusteredDeferred = true;

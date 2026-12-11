@@ -21,10 +21,11 @@
 #include <hb.h>
 
 #include "internal/raster_layout.h"
+#include "internal/shape_range.h"
 #include "internal/utf8.h"
 
+#include <climits>
 #include <new>
-#include <string>
 
 namespace ludus::text
 {
@@ -93,7 +94,7 @@ struct LayoutSlot final
     FontId Font;
     uint32 PixelHeight = 0;
     Direction TextDirection = Direction::LeftToRight;
-    std::string Source;
+    foundation::Array<char> Source;
     foundation::Array<ShapedGlyph> Glyphs;
     LayoutMetrics Metrics;
 };
@@ -114,6 +115,7 @@ struct FontSystem final
     usize OwnedFontBytes = 0;
     // Rasterization scratch, valid only until the next raster call.
     foundation::Array<uint8> RasterScratch;
+    uint64 ParagraphOwners = 0;
     uint32 RendererRefCount = 0; // set by GraphicsText; blocks destruction.
 };
 
@@ -294,7 +296,7 @@ Status DestroyFontSystem(FontSystem* system) noexcept
     {
         return Status::Ok; // idempotent
     }
-    if (system->RendererRefCount != 0)
+    if (system->RendererRefCount != 0 || system->ParagraphOwners != 0)
     {
         return Status::Busy;
     }
@@ -462,50 +464,47 @@ Status GetGlyphCount(FontSystem* system, FontId font, uint32* outCount) noexcept
 // ---------------------------------------------------------------------------
 namespace
 {
+[[nodiscard]] std::string_view GetRunLanguage(const RunSpec& spec) noexcept
+{
+    if (spec.LanguageTag.empty() == false)
+    {
+        return spec.LanguageTag;
+    }
+    for (usize count = 0; count < sizeof(spec.Language); ++count)
+    {
+        if (spec.Language[count] == '\0')
+        {
+            return {spec.Language, count};
+        }
+    }
+    return {};
+}
+
 Status ShapeInternal(FontSystem* system,
-                     FontSlot& fontSlot,
+                     FontSlot& inoutFontSlot,
                      FontId font,
-                     std::string_view utf8,
+                     std::string_view line,
+                     uint32 begin,
+                     uint32 end,
                      const RunSpec& runSpec,
+                     hb_buffer_flags_t flags,
                      LayoutId* outLayout) noexcept
 {
-    const uint32 maxInput = ResolveLimit(system->Config.MaxRunInputBytes, kDefaultMaxRunInputBytes);
     const uint32 maxGlyphs = ResolveLimit(system->Config.MaxGlyphsPerLayout, kDefaultMaxGlyphsPerLayout);
     const uint32 maxRetained = ResolveLimit(system->Config.MaxRetainedGlyphs, kDefaultMaxRetainedGlyphs);
-
-    if (runSpec.PixelHeight < kMinPixelHeight || runSpec.PixelHeight > kMaxPixelHeight)
+    const hb_script_t runScript =
+        hb_script_from_iso15924_tag(HB_TAG(runSpec.Script[0], runSpec.Script[1], runSpec.Script[2], runSpec.Script[3]));
+    const std::string_view language = GetRunLanguage(runSpec);
+    if (runSpec.PixelHeight < kMinPixelHeight || runSpec.PixelHeight > kMaxPixelHeight ||
+        internal::IsLanguageTag(language) == false ||
+        (runSpec.TextDirection != Direction::LeftToRight && runSpec.TextDirection != Direction::RightToLeft))
     {
         return Status::InvalidArgument;
     }
-    if (utf8.size() > maxInput)
+
+    if (line.size() > internal::GetMaximumTextBytes(*system))
     {
         return Status::ResourceLimit;
-    }
-
-    // Strict UTF-8 validation first.
-    const internal::Utf8Result validation = internal::ValidateUtf8(utf8);
-    if (validation.Valid == false)
-    {
-        return Status::InvalidUtf8;
-    }
-
-    const hb_script_t runScript =
-        hb_script_from_iso15924_tag(HB_TAG(runSpec.Script[0], runSpec.Script[1], runSpec.Script[2], runSpec.Script[3]));
-
-    // Control/script validation over all scalars.
-    for (usize offset = 0; offset < utf8.size();)
-    {
-        uint32 codePoint = 0;
-        const usize consumed = internal::DecodeUtf8(utf8, offset, &codePoint);
-        offset += consumed;
-        if (IsRejectedControl(codePoint))
-        {
-            return Status::UnsupportedText;
-        }
-        if (ScriptMatchesRun(codePoint, runScript) == false)
-        {
-            return Status::UnsupportedText;
-        }
     }
 
     // Find a free layout slot before shaping so a late failure publishes nothing.
@@ -525,7 +524,7 @@ Status ShapeInternal(FontSystem* system,
         return Status::ResourceLimit;
     }
 
-    const Status sizeStatus = SyncFaceSize(fontSlot, runSpec.PixelHeight);
+    const Status sizeStatus = SyncFaceSize(inoutFontSlot, runSpec.PixelHeight);
     if (IsOk(sizeStatus) == false)
     {
         return sizeStatus;
@@ -553,16 +552,29 @@ Status ShapeInternal(FontSystem* system,
     hb_buffer_set_direction(buffer,
                             runSpec.TextDirection == Direction::RightToLeft ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     hb_buffer_set_script(buffer, runScript);
-    hb_buffer_set_language(buffer, hb_language_from_string(runSpec.Language, -1));
+    const hb_language_t backendLanguage = hb_language_from_string(language.data(), static_cast<int>(language.size()));
+    if (backendLanguage == HB_LANGUAGE_INVALID)
+    {
+        hb_buffer_destroy(buffer);
+        return Status::OutOfMemory;
+    }
+    hb_buffer_set_language(buffer, backendLanguage);
+    hb_buffer_set_flags(buffer, flags);
 
-    hb_buffer_add_utf8(buffer, utf8.data(), static_cast<int>(utf8.size()), 0, static_cast<int>(utf8.size()));
+    // Thanks to the HarfBuzz contributors, “hb_buffer_add_utf8”, HarfBuzz Manual:
+    // https://harfbuzz.github.io/harfbuzz-hb-buffer.html#hb-buffer-add-utf8 .
+    // Pass the full line so shaping can see neighboring characters across item boundaries.
+    if (end != begin)
+    {
+        hb_buffer_add_utf8(buffer, line.data(), static_cast<int>(line.size()), begin, static_cast<int>(end - begin));
+    }
     if (hb_buffer_allocation_successful(buffer) == 0)
     {
         hb_buffer_destroy(buffer);
         return Status::OutOfMemory;
     }
 
-    hb_shape(fontSlot.HbFont, buffer, nullptr, 0);
+    hb_shape(inoutFontSlot.HbFont, buffer, nullptr, 0);
     if (hb_buffer_allocation_successful(buffer) == 0)
     {
         hb_buffer_destroy(buffer);
@@ -593,7 +605,12 @@ Status ShapeInternal(FontSystem* system,
         hb_buffer_destroy(buffer);
         return Status::OutOfMemory;
     }
-    staging.Source.assign(utf8.data(), utf8.size());
+    const std::string_view source = line.substr(begin, end - begin);
+    if (staging.Source.TryAddRange({source.data(), source.size()}) == false)
+    {
+        hb_buffer_destroy(buffer);
+        return Status::OutOfMemory;
+    }
 
     // Thanks to Nicolas P. Rougier, “Higher Quality 2D Text Rendering,” JCGT 2(1), §2.4,
     // https://jcgt.org/published/0002/01/04/paper.pdf#page=7, for preserving fractional advances.
@@ -611,7 +628,7 @@ Status ShapeInternal(FontSystem* system,
     {
         ShapedGlyph glyph;
         glyph.GlyphId = infos[i].codepoint; // post-shaping this is a glyph index
-        glyph.Cluster = infos[i].cluster;
+        glyph.Cluster = infos[i].cluster - begin;
         glyph.XAdvance = static_cast<int32>(positions[i].x_advance);
         glyph.YAdvance = static_cast<int32>(positions[i].y_advance);
         glyph.XOffset = static_cast<int32>(positions[i].x_offset);
@@ -623,9 +640,9 @@ Status ShapeInternal(FontSystem* system,
         }
 
         // Ink extent from glyph bbox at the current pen (via FreeType).
-        if (FT_Load_Glyph(fontSlot.Face, glyph.GlyphId, kLoadFlags) == 0)
+        if (FT_Load_Glyph(inoutFontSlot.Face, glyph.GlyphId, kLoadFlags) == 0)
         {
-            const FT_GlyphSlot glyphSlot = fontSlot.Face->glyph;
+            const FT_GlyphSlot glyphSlot = inoutFontSlot.Face->glyph;
             if (glyphSlot->metrics.width > 0 && glyphSlot->metrics.height > 0)
             {
                 const foundation::float64 originX =
@@ -664,7 +681,7 @@ Status ShapeInternal(FontSystem* system,
     hb_buffer_destroy(buffer);
 
     // Face-level metrics (sized).
-    const FT_Size_Metrics& sizeMetrics = fontSlot.Face->size->metrics;
+    const FT_Size_Metrics& sizeMetrics = inoutFontSlot.Face->size->metrics;
     staging.Metrics.Ascent = static_cast<float32>(ConvertTextUnitsToPixels(sizeMetrics.ascender));
     staging.Metrics.Descent = static_cast<float32>(-ConvertTextUnitsToPixels(sizeMetrics.descender));
     staging.Metrics.LineAdvance = static_cast<float32>(ConvertTextUnitsToPixels(sizeMetrics.height));
@@ -684,11 +701,11 @@ Status ShapeInternal(FontSystem* system,
     slot.Font = font;
     slot.PixelHeight = runSpec.PixelHeight;
     slot.TextDirection = runSpec.TextDirection;
-    slot.Source = std::move(staging.Source);
+    slot.Source = foundation::Move(staging.Source);
     slot.Glyphs = std::move(staging.Glyphs);
     slot.Metrics = staging.Metrics;
 
-    ++fontSlot.LiveLayouts;
+    ++inoutFontSlot.LiveLayouts;
     system->RetainedGlyphRecords += glyphCount;
     system->MissingGlyphs += missing;
     ++system->ShapeCalls;
@@ -706,12 +723,41 @@ ShapeRun(FontSystem* system, FontId font, std::string_view utf8, const RunSpec& 
         return Status::InvalidArgument;
     }
     *outLayout = LayoutId{};
-    FontSlot* fontSlot = ResolveFont(system, font);
-    if (fontSlot == nullptr)
+    FontSlot* fontSlotOrNull = ResolveFont(system, font);
+    if (fontSlotOrNull == nullptr)
     {
         return Status::InvalidHandle;
     }
-    return ShapeInternal(system, *fontSlot, font, utf8, runSpec, outLayout);
+    if (utf8.size() > internal::GetMaximumTextBytes(*system))
+    {
+        return Status::ResourceLimit;
+    }
+    const internal::Utf8Result validation = internal::ValidateUtf8(utf8);
+    if (validation.Valid == false)
+    {
+        return Status::InvalidUtf8;
+    }
+
+    const hb_script_t runScript =
+        hb_script_from_iso15924_tag(HB_TAG(runSpec.Script[0], runSpec.Script[1], runSpec.Script[2], runSpec.Script[3]));
+    for (usize offset = 0; offset < utf8.size();)
+    {
+        uint32 codePoint = 0;
+        offset += internal::DecodeUtf8(utf8, offset, &codePoint);
+        if (IsRejectedControl(codePoint) == true || ScriptMatchesRun(codePoint, runScript) == false)
+        {
+            return Status::UnsupportedText;
+        }
+    }
+    return ShapeInternal(system,
+                         *fontSlotOrNull,
+                         font,
+                         utf8,
+                         0,
+                         static_cast<uint32>(utf8.size()),
+                         runSpec,
+                         HB_BUFFER_FLAG_DEFAULT,
+                         outLayout);
 }
 
 Status
@@ -719,17 +765,87 @@ ShapeLatin(FontSystem* system, FontId font, std::string_view utf8, uint32 pixelH
 {
     RunSpec spec;
     spec.PixelHeight = pixelHeight;
-    spec.TextDirection = Direction::LeftToRight;
-    spec.Script[0] = 'L';
-    spec.Script[1] = 'a';
-    spec.Script[2] = 't';
-    spec.Script[3] = 'n';
-    spec.Language[0] = 'u';
-    spec.Language[1] = 'n';
-    spec.Language[2] = 'd';
-    spec.Language[3] = '\0';
     return ShapeRun(system, font, utf8, spec, outLayout);
 }
+
+namespace internal
+{
+bool IsLanguageTag(std::string_view language) noexcept
+{
+    constexpr usize MAX_LANGUAGE_BYTES = 128;
+    constexpr usize MAX_SUBTAG_BYTES = 8;
+    if (language.empty() == true || language.size() > MAX_LANGUAGE_BYTES)
+    {
+        return false;
+    }
+
+    usize subtagBytes = 0;
+    for (char character : language)
+    {
+        if (character == '-' && subtagBytes != 0)
+        {
+            subtagBytes = 0;
+            continue;
+        }
+        const bool isLetter = (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z');
+        const bool isDigit = character >= '0' && character <= '9';
+        if ((isLetter == false && isDigit == false) || ++subtagBytes > MAX_SUBTAG_BYTES)
+        {
+            return false;
+        }
+    }
+    return subtagBytes != 0;
+}
+
+Status ShapeRange(FontSystem& inoutSystem,
+                  FontId font,
+                  std::string_view line,
+                  uint32 begin,
+                  uint32 end,
+                  const RunSpec& spec,
+                  LayoutId& outLayout) noexcept
+{
+    FontSlot* fontSlotOrNull = ResolveFont(&inoutSystem, font);
+    if (fontSlotOrNull == nullptr)
+    {
+        return Status::InvalidHandle;
+    }
+    unsigned int flags = HB_BUFFER_FLAG_REMOVE_DEFAULT_IGNORABLES;
+    if (begin == 0)
+    {
+        flags |= HB_BUFFER_FLAG_BOT;
+    }
+    if (end == line.size())
+    {
+        flags |= HB_BUFFER_FLAG_EOT;
+    }
+    return ShapeInternal(&inoutSystem,
+                         *fontSlotOrNull,
+                         font,
+                         line,
+                         begin,
+                         end,
+                         spec,
+                         static_cast<hb_buffer_flags_t>(flags),
+                         &outLayout);
+}
+
+uint32 GetMaximumTextBytes(const FontSystem& system) noexcept
+{
+    const uint32 maximum = ResolveLimit(system.Config.MaxRunInputBytes, kDefaultMaxRunInputBytes);
+    return maximum < INT_MAX ? maximum : INT_MAX;
+}
+
+void RetainParagraph(FontSystem& inoutSystem) noexcept
+{
+    ++inoutSystem.ParagraphOwners;
+}
+
+void ReleaseParagraph(FontSystem& inoutSystem) noexcept
+{
+    --inoutSystem.ParagraphOwners;
+}
+} // namespace internal
 
 Status GetLayout(FontSystem* system, LayoutId layout, LayoutView* outView) noexcept
 {
@@ -747,7 +863,7 @@ Status GetLayout(FontSystem* system, LayoutId layout, LayoutView* outView) noexc
     outView->PixelHeight = slot->PixelHeight;
     outView->TextDirection = slot->TextDirection;
     outView->Glyphs = foundation::MakeSpan(slot->Glyphs);
-    outView->SourceUtf8 = std::string_view(slot->Source.data(), slot->Source.size());
+    outView->SourceUtf8 = std::string_view(slot->Source.GetData(), slot->Source.GetSize());
     outView->Metrics = slot->Metrics;
     return Status::Ok;
 }
