@@ -257,9 +257,28 @@ is 8, the candidate count is 2, and the integration multiplier for B is
 `8 / (2 × 3) = 4/3`. A uniform source proposal would instead report `1/2`
 for either light and give candidate weights 2 and 6. In a ReSTIR pass that
 also samples points on an emitter, include the emitter-point PDF with the
-light PMF in the measure used by its estimator. This example ends at
-initialization. Temporal and spatial passes consume the reservoir under
-their own reuse contracts.
+light PMF in the measure used by its estimator.
+
+Give the two lights area to see that coupling. A and B are disjoint uniform
+emitter patches of 1 and 4 square world units. The proposal keeps the masses
+`1/4` and `3/4` and draws a uniform point on the chosen patch, so the
+conditional point densities are `1` and `1/4` per square world unit. The
+target densities stay 1 on A and 3 on B, and the target integrates to
+`1 × 1 + 3 × 4 = 13`.
+
+| Candidate | Emitter PMF | Point PDF (per world unit²) | Joint area density | Target density | Candidate weight |
+| --- | --- | --- | --- | --- | --- |
+| A | `1/4` | `1` | `1/4` | `1` | `1 / (1/4) = 4` |
+| B | `3/4` | `1/4` | `3/16` | `3` | `3 / (3/16) = 16` |
+
+One draw from each patch has total weight 20. The reservoir keeps A with
+probability `4/20 = 1/5` and B with `4/5`. When B wins, its multiplier is
+`20 / (2 × 3) = 10/3`. The expected candidate weight is
+`1/4 × 4 + 3/4 × 16 = 13`, the integral. A provider that reported the
+emitter PMF alone would weight both candidates 4 and estimate 4. The
+[initial candidate oracle](#initial-candidate-proposal-qualification) runs
+this case on the GPU. Both examples end at initialization. Temporal and
+spatial passes consume the reservoir under their own reuse contracts.
 
 ## Project-authored proposals
 
@@ -378,13 +397,140 @@ sampling had higher RMSE in all four equal-sample and time-matched
 comparisons on this scene. The time-matched runs overshot the recorded
 budgets by 0.004–1.01 ms because they stopped on frame boundaries.
 
+### Bind ReSTIR DI's initial candidate proposal
+
+The [ReSTIR DI template](../development/render-graph-authoring.md#use-the-built-in-restir-di-template)
+uses `main_shaders/initial_candidate_proposal.luslh` for Default and
+StochasticPairwise. The stock `StandardEmitterProposal` keeps the
+[prepared emitter selector](#prepared-emitter-selection-in-restir-di),
+triangle sampling mode and draw order. Production uses its presampled pool.
+Reservoir draw patterns are tracked in [#1453](https://github.com/The-Ludus-Project/Ludus/issues/1453).
+
+To use the prepared categorical example, copy `authored_emitter_proposal.luslh`
+and `authored_emitter_weights.luslh` from
+`tests/sdk_consumer/rg2/restir_di_proposal/` into the project's
+`main_shaders/`. In the binding, keep the standard include and the conformance
+assertion. Replace the default definition with these two lines.
+
+```c
+#include "authored_emitter_proposal.luslh"
+#define INITIAL_CANDIDATE_PROPOSAL AuthoredEmitterProposal
+```
+
+Implement `EmitterCandidateProposal` from `standard_emitter_proposal.luslh`
+to customize the distribution. The graph calls the mutating `TryPrepare`
+once per eligible receiver. Store shared state in the provider. Returning
+false leaves an empty reservoir with count zero. For each requested draw,
+`TrySample` consumes the invocation's random stream and writes an
+`EmitterCandidate` with triangle index, barycentrics and joint density per
+unit world area. A rejected draw counts once at zero weight. Latch invalid
+inputs with `FailSceneQuery`.
+
+Use `TryDrawEmitterPoint` to combine the actual emitter PMF with the
+conditional point density. The graph checks the point and finite positive
+density, evaluates the target and streams the weight `target / PdfArea`.
+Visibility, normalization and both reuse passes remain graph operations.
+Every contributing point must have positive proposal density.
+
+The example assigns weights 1 and 3 in scene emitter order and 1 to each
+additional emitter. It draws tickets and reads back the represented PMF
+from the same [categorical table](../modules/foundation/math.md#prepared-categorical-choices).
+It rejects partial support, invalid weights and catalogs beyond the 16-entry
+capacity. All-zero weights deliberately produce an empty proposal.
+
+Rebuild after changing the binding, provider or weight source. Their contents
+participate in the compiled generation identity. A failed binding identifies
+the project source and line while the last accepted preview stays drawable.
+An accepted replacement starts with fresh history. In the live SDK replay,
+switching from stock to authored starts at two candidates. Temporal reuse
+then reaches four and six. Reversing the two weights starts at two again
+with the new distribution. The empty replacement starts at zero.
+
+### Initial candidate proposal qualification
+
+The installed-SDK consumer stages project copies, selects the provider and
+builds runtime packages with `ludus_compile_render_graph`. Use the SDK's
+matching C++ toolchain, Conan dependency prefix (including Catch2), Slang
+and SPIRV-Cross. The `restir-proposal-sdk` step in `scripts/ci/macos_native.py`
+gives the complete macOS toolchain flags. With those tools configured, run
+
+```bash
+cmake -S tests/sdk_consumer/rg2/restir_di_proposal -B out/replay -G Ninja \
+  -DCMAKE_PREFIX_PATH="$SDK;$CONAN_PREFIX"
+cmake --build out/replay
+ctest --test-dir out/replay --output-on-failure
+out/replay/restir_replay '[.initial-proposal-benchmark],[.cell-benchmark]'
+```
+
+The following measurements used a physical Apple M5 on Metal, macOS 26.6
+(25G72), on 2026-12-12. The stock oracle checks each pixel against the two
+triangle-centroid distances per patch. For the authored table, forcing one draw from
+each patch gave weights 4 and 16, count two and multipliers 10 and 10/3.
+With random draws and reuse disabled on the first frame, patch B won
+14,780 of 18,380 mixed pairs (expected 80%). Eight seeds of 6,144 pixels
+gave a mean of 12.9951 with standard error 0.0166 (expected 13).
+A third patch exercised positive fallback and the integral 31.
+
+The fixed `ManyEmitterRoom` has 16 equal-area lights. Both estimates used
+96 × 64 pixel-center rays, eight initial draws, no temporal or spatial reuse
+and raw scene-linear RGB before denoising. An independent Veach–Guibas MIS
+estimate with the same camera averaged 0.113097 at 4,096 samples per pixel
+(standard error 0.00000591 across four disjoint 1,024-frame blocks).
+The table reports sample variance and standard error of the whole-image
+RGB mean across seeds 211901 through 211904. The power table uses each
+tile's authored intensity and tint. Equal time stops at the first whole
+frame reaching that seed's stock GPU budget across all three passes.
+
+| Proposal | Frames | GPU ms | Mean | Variance | Standard error | RGB RMSE range |
+| --- | --- | --- | --- | --- | --- | --- |
+| Stock | 64 | 90.26–91.35 | 0.113090 | 2.905e-9 | 2.695e-5 | 0.00616–0.00628 |
+| Power | 64 | 70.40–70.61 | 0.113100 | 6.540e-10 | 1.279e-5 | 0.00502–0.00542 |
+| Power, equal time | 82–84 | 90.52–92.36 | 0.113079 | 3.979e-10 | 9.974e-6 | 0.00458–0.00477 |
+
+First setup including pipeline preparation took 2,141 ms for stock and
+1,775 ms for power. Subsequent 64-frame runs took 36–40 ms and 35–37 ms
+to set up. Per-receiver preparation is timed in the initial pass. Across
+64 frames that pass took 68–69 ms and 49–50 ms respectively. Both graphs
+used 4,133,464 logical RHI resource bytes. The native ray counter reported
+13,440 resident bytes for buffers and acceleration structures. These are
+separate counters. Driver, pipeline and backing-page overhead are unknown.
+The invocation-local table adds no persistent allocation. Timings and
+variance describe this scene and device with four seeds.
+
+#### Frozen world cells
+
+The offline example in `cell_weights.luslh` uses two four-index lists
+(32 bytes of literal indices), inspired by
+[Jukarainen, Boksansky and Wyman's I3D 2021 poster](https://i3dsymposium.org/2021/posters/jukarainen2021_rendering_of_many_lights_with_regir_poster.pdf).
+These are fixed categorical inputs without a prior resampling step.
+Each registered emitter gets one vote plus four per occurrence. For scene
+revision 211901, the lists are `[1,1,9,13]` for world x in [−0.6, −0.2)
+and `[5,9,9,13]` for [−0.2, 0.2). The measured masses of emitters 1, 9
+and 0 were (9, 5, 1)/32 and (1, 9, 1)/32 respectively. Missing cells,
+stale revisions and mismatched catalogs revert to uniform weights over
+the current emitters (1/16, then 1/15 after removal within ticket precision).
+
+The camera moved the center receiver across the boundary near bright tile
+9. The next accepted scene revision removed its emission. Each row uses
+128 raw center-pixel RGB averages with reuse disabled. Setup includes the
+first pipeline build on the left and the scene update on the last row.
+
+| Receiver x | Mean | Frame variance | Setup or update ms | Logical bytes | Resident ray bytes |
+| --- | --- | --- | --- | --- | --- |
+| −0.3 | 0.162155 | 0.00522948 | 5,486.27 | 4,133,464 | 13,440 |
+| −0.1 | 0.162389 | 0.00411661 | 34.06 | 4,133,464 | 13,440 |
+| −0.1 after removal | 0.134060 | 0.00358927 | 13.27 | 4,133,208 | 13,440 |
+
 ## Delivery and acceptance
 
 1. **Project override.** The Veach–Guibas template exposes its continuous
    continuation proposal through the project binding. The
    [qualification above](#continuation-proposal-qualification) records the
    installed-SDK build, numerical checks, and timing comparison for the
-   stock and cosine providers.
+   stock and cosine providers. The ReSTIR DI template exposes its
+   [initial emitter candidates](#bind-restir-dis-initial-candidate-proposal)
+   the same way, with its own
+   [qualification](#initial-candidate-proposal-qualification).
 2. **Qualify sample patterns independently.** Use the [RT1 stratified pixel
    benchmark](https://github.com/The-Ludus-Project/Ludus/issues/1431) with
    the same pixel integral, reconstruction, and non-camera dimension addresses.

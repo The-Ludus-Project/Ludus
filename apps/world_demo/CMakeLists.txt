@@ -154,6 +154,11 @@ if(LUDUS_BUILD_WORLD_DEMO)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/packed_world.py"
                 ${packed_world_arguments})
         set_tests_properties(ludus_world_packed_room PROPERTIES LABELS "world-demo;content" TIMEOUT 120)
+        # Every rejection happens before a window or GPU device opens.
+        add_test(NAME ludus_world_demo_argument_errors
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/argument_errors.py"
+                "$<TARGET_FILE:ludus_world_demo>" "${CMAKE_CURRENT_SOURCE_DIR}/levels")
+        set_tests_properties(ludus_world_demo_argument_errors PROPERTIES LABELS "world-demo" TIMEOUT 60)
         if(WIN32)
             add_test(NAME ludus_world_packed_room_d3d12
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/packed_world.py"

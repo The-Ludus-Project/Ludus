@@ -3049,7 +3049,7 @@ void WorldWorkspace::addMaterialGroup()
     ConfigureInspectorForm(*rows);
     const RenderScene& presented = Scene_->PreviewScene();
     const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presented, Selected_);
-    const QJsonObject scene = Document_.Entity(Selected_).value(QStringLiteral("scene")).toObject();
+    const QJsonObject scene = ReadWorldSceneSlot(Document_.Entity(Selected_));
     const QJsonObject localCoating = scene.value(QStringLiteral("coating")).toObject();
     const QJsonObject sharedCoating = Document_.GetSharedCoating(Document_.GetInheritedMaterialId(scene));
     const QJsonObject coating = localCoating.isEmpty() == true ? sharedCoating : localCoating;
@@ -3362,7 +3362,7 @@ void WorldWorkspace::assignHairCard(bool isAssigned)
         return;
     }
     const QJsonObject entity = Document_.Entity(Selected_);
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     if (isAssigned == true && scene.contains(QStringLiteral("coating")) == true)
     {
         QMessageBox confirmation(QMessageBox::Question,
@@ -3529,7 +3529,7 @@ void WorldWorkspace::assignEye(bool isAssigned)
         return;
     }
     const QJsonObject entity = Document_.Entity(Selected_);
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     if (isAssigned == true)
     {
         content::scene_format::EyeParameters eye;
@@ -3709,7 +3709,7 @@ void WorldWorkspace::assignSkin(bool isAssigned)
         return;
     }
     const QJsonObject entity = Document_.Entity(Selected_);
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     if (isAssigned == true && scene.contains(QStringLiteral("coating")) == true)
     {
         QMessageBox confirmation(QMessageBox::Question,
@@ -3895,7 +3895,7 @@ void WorldWorkspace::addProjectBrdfControls(QFormLayout& inoutRows,
     for (const QJsonValue value : entities)
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject slot = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject slot = ReadWorldSceneSlot(entity);
         if (slot.isEmpty() == false)
         {
             // A default World keys entities by UUID; GetEntityKey matches the presented object IDs either way.
@@ -3959,7 +3959,7 @@ void WorldWorkspace::assignProjectBrdf(const QString& material)
         return;
     }
     const QJsonObject entity = Document_.Entity(Selected_);
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     if (material.isEmpty() == true)
     {
         scene.remove(QStringLiteral("project_brdf"));
@@ -4010,7 +4010,7 @@ void WorldWorkspace::addMaterialRepair(QFormLayout& inoutRows)
     for (const QJsonValue value : entities)
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject placement = ReadWorldSceneSlot(entity);
         if (placement.isEmpty() == false && placement.contains(QStringLiteral("project_brdf")) == false)
         {
             bindings.insert(entity.value(QStringLiteral("id")).toString(),
@@ -4117,7 +4117,7 @@ void WorldWorkspace::createImportedMaterial(const QString& source, const QString
     for (const QJsonValue value : Document_.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject placement = ReadWorldSceneSlot(entity);
         if (placement.isEmpty() == false && placement.contains(QStringLiteral("project_brdf")) == false &&
             Document_.GetInheritedMaterialId(placement) == source)
         {
@@ -4166,7 +4166,7 @@ void WorldWorkspace::mapImportedMaterial(const QString& source, const QString& r
     for (const QJsonValue value : Document_.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject placement = ReadWorldSceneSlot(entity);
         if (placement.value(QStringLiteral("material")).toString() == source)
         {
             affected.append(entity.value(QStringLiteral("name")).toString() + QStringLiteral(" · ") +
@@ -4224,8 +4224,7 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
     }
     const RenderScene& presentedScene = Scene_->GetPresentedScene();
     const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presentedScene, entityId);
-    const QString resourceId =
-        Document_.GetMaterialResourceId(Document_.Entity(entityId).value(QStringLiteral("scene")).toObject());
+    const QString resourceId = Document_.GetMaterialResourceId(ReadWorldSceneSlot(Document_.Entity(entityId)));
     if (materialOrNull == nullptr || content::scene_format::IsCoatedModel(materialOrNull->Scattering.Model) == false ||
         resourceId.isEmpty() == true ||
         GetPresentedMaterialSlot(Scene_->GetPresentedLevel(), entityId, resourceId).isEmpty() == true)
@@ -4276,8 +4275,7 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
     mMaterialDocumentOrNull = view;
     const auto isTargetCurrent = [this, generation, entityId, resourceId]() {
         return DocumentGeneration_ == generation &&
-               Document_.GetMaterialResourceId(Document_.Entity(entityId).value(QStringLiteral("scene")).toObject()) ==
-                   resourceId;
+               Document_.GetMaterialResourceId(ReadWorldSceneSlot(Document_.Entity(entityId))) == resourceId;
     };
     const auto refresh = [this, view, isTargetCurrent, entityId, resourceId, materialName, model]() {
         MaterialDocumentState state;
@@ -4367,7 +4365,7 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
 bool WorldWorkspace::setSlotCoating(const QString& entityId, const QJsonObject& coating, QString& outError)
 {
     const QJsonObject entity = Document_.Entity(entityId);
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     if (Pending_ == true || SceneBusy() == true || scene.isEmpty() == true)
     {
         outError = QStringLiteral("The slot cannot be edited now. Finish pending World edits or wait for the scene.");
@@ -4391,7 +4389,7 @@ bool WorldWorkspace::setSlotCoating(const QString& entityId, const QJsonObject& 
 
 void WorldWorkspace::restoreInheritedCoating()
 {
-    const QJsonObject scene = Document_.Entity(Selected_).value(QStringLiteral("scene")).toObject();
+    const QJsonObject scene = ReadWorldSceneSlot(Document_.Entity(Selected_));
     if (scene.contains(QStringLiteral("coating")) == false)
     {
         return;
@@ -4412,7 +4410,7 @@ void WorldWorkspace::applySharedCoating()
     {
         return;
     }
-    const QJsonObject placement = Document_.Entity(Selected_).value(QStringLiteral("scene")).toObject();
+    const QJsonObject placement = ReadWorldSceneSlot(Document_.Entity(Selected_));
     const QString material = Document_.GetInheritedMaterialId(placement);
     if (material.isEmpty() == true || placement.contains(QStringLiteral("coating")) == true)
     {
@@ -4443,7 +4441,7 @@ void WorldWorkspace::applySharedCoating()
     for (const QJsonValue value : Document_.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject slot = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject slot = ReadWorldSceneSlot(entity);
         if (Document_.GetInheritedMaterialId(slot) == material && slot.contains(QStringLiteral("coating")) == false &&
             slot.contains(QStringLiteral("project_brdf")) == false)
         {
@@ -5041,9 +5039,8 @@ void WorldWorkspace::RenderInspector()
                         {
                             continue;
                         }
-                        if (isFixtureMesh == true &&
-                            entry.value(QStringLiteral("scene")).toObject().value(QStringLiteral("emission_mode")) !=
-                                QJsonValue(QStringLiteral("display_only")))
+                        if (isFixtureMesh == true && ReadWorldSceneSlot(entry).value(QStringLiteral("emission_mode")) !=
+                                                         QJsonValue(QStringLiteral("display_only")))
                         {
                             continue;
                         }

@@ -8,6 +8,7 @@
 // in binary32 (wave_polarization.cpp, and its twin wave_polarization.slang on the GPU). The two share only the declared
 // conventions: Stokes frames (x, y = P x x, P), x = p and the normalized (1, b, c, d) Mueller matrices.
 #include "../src/internal/wave_polarization.h"
+#include "fresnel_reference.h"
 #include "wave_polarization_sweep_layout.h"
 
 #include <ludus/foundation/base/core.h>
@@ -21,65 +22,6 @@ namespace ludus::renderer_tests::wave_polarization_sweep
 {
 using namespace foundation;
 namespace internal = graphics::renderer::internal;
-
-/// A binary64 complex number for the independent Fresnel references.
-struct Complex64 final
-{
-    float64 Real = 0;
-    float64 Imaginary = 0;
-};
-inline Complex64 Multiply(Complex64 first, Complex64 second) noexcept
-{
-    return {first.Real * second.Real - first.Imaginary * second.Imaginary,
-            first.Real * second.Imaginary + first.Imaginary * second.Real};
-}
-inline Complex64 Divide(Complex64 numerator, Complex64 denominator) noexcept
-{
-    const float64 squared = denominator.Real * denominator.Real + denominator.Imaginary * denominator.Imaginary;
-    const Complex64 product = Multiply(numerator, {denominator.Real, -denominator.Imaginary});
-    return {product.Real / squared, product.Imaginary / squared};
-}
-inline float64 GetSquaredMagnitude(Complex64 value) noexcept
-{
-    return value.Real * value.Real + value.Imaginary * value.Imaginary;
-}
-/// The square root whose real part is nonnegative, from the polar form.
-inline Complex64 ComputeSquareRoot(Complex64 value) noexcept
-{
-    const float64 magnitude = math::Sqrt(math::Sqrt(GetSquaredMagnitude(value)));
-    const float64 angle = math::Atan2(value.Imaginary, value.Real) / 2;
-    return {magnitude * math::Cos(angle), magnitude * math::Sin(angle)};
-}
-/// The textbook amplitude reflection coefficients r_s and r_p for light from vacuum onto index n + i kappa at the
-/// incident cosine `cosine`.
-inline void ComputeReferenceFresnelAtCosine(float64 cosine,
-                                            Complex64 eta,
-                                            // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): r_s then r_p.
-                                            Complex64& outPerpendicular,
-                                            Complex64& outParallel) noexcept
-{
-    const float64 sineSquared = 1 - cosine * cosine;
-    const Complex64 etaSquared = Multiply(eta, eta);
-    // eta cos_t = sqrt(eta^2 - sin^2).
-    const Complex64 etaTransmittedCosine = ComputeSquareRoot({etaSquared.Real - sineSquared, etaSquared.Imaginary});
-    outPerpendicular = Divide({cosine - etaTransmittedCosine.Real, -etaTransmittedCosine.Imaginary},
-                              {cosine + etaTransmittedCosine.Real, etaTransmittedCosine.Imaginary});
-    // r_p = (eta^2 cos_i - eta cos_t) / (eta^2 cos_i + eta cos_t).
-    const Complex64 etaSquaredCosine{etaSquared.Real * cosine, etaSquared.Imaginary * cosine};
-    outParallel = Divide({etaSquaredCosine.Real - etaTransmittedCosine.Real,
-                          etaSquaredCosine.Imaginary - etaTransmittedCosine.Imaginary},
-                         {etaSquaredCosine.Real + etaTransmittedCosine.Real,
-                          etaSquaredCosine.Imaginary + etaTransmittedCosine.Imaginary});
-}
-/// ComputeReferenceFresnelAtCosine at the incidence angle incidentRadians.
-inline void ComputeReferenceFresnel(float64 incidentRadians,
-                                    Complex64 eta,
-                                    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): r_s then r_p.
-                                    Complex64& outPerpendicular,
-                                    Complex64& outParallel) noexcept
-{
-    ComputeReferenceFresnelAtCosine(math::Cos(incidentRadians), eta, outPerpendicular, outParallel);
-}
 
 /// The events of the sweep, as the transport builds them.
 enum class SweepEventKind : uint32

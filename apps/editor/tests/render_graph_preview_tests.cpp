@@ -3411,6 +3411,83 @@ TEST_CASE("Graph viewport Stats toggle is visible and persists with navigation",
     workspace.SetPreviewSource(nullptr);
 }
 
+#if defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+TEST_CASE("ReSTIR DI reports a rejected provider at the project binding and keeps the preview",
+          "[editor][render-graph][restir-proposal-preview]")
+{
+    DeviceFixture device({}, true);
+    rhi::RayCapabilities capabilities;
+    if (device.IsAvailable == false ||
+        rhi::GetRayCapabilities(device.Device, capabilities) == rhi::RasterStatus::Unsupported)
+    {
+        SKIP("[capability-unavailable:inline-ray-queries] ReSTIR DI requires native ray queries");
+    }
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetProject(project.path(), 1);
+    workspace.SetLivePreview(false);
+    QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
+    constexpr int32 BUILD_TIMEOUT_MILLISECONDS = 120000;
+    REQUIRE(workspace.CreateGraph(QStringLiteral("Proposal"), QStringLiteral("restir-di")) == true);
+    REQUIRE((finished.isEmpty() == false || finished.wait(BUILD_TIMEOUT_MILLISECONDS) == true));
+    INFO(workspace.GetStatusText().toStdString());
+    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
+    settings.ShouldOverrideTools = true;
+    settings.WorkerSocket.clear();
+    settings.Tools.Helper = CopyShaderHelperFixture(project);
+    settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+#    if defined(Q_OS_MACOS)
+    settings.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
+#    else
+    settings.Tools.Validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+#    endif
+    workspace.SetBuildSettings(settings);
+    RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    REQUIRE(previewOrNull->Attach(device.Device, device.Surface) == true);
+    previewOrNull->SetReferenceSize({WIDTH, HEIGHT});
+    RenderGraphExtraction extraction = MakeExtraction({1, 1, 1, 1}, 1);
+    extraction.View.OrthographicCamera = true;
+    previewOrNull->SetExtraction(extraction);
+    const auto build = [&]() {
+        finished.clear();
+        REQUIRE(workspace.BuildAndPreview() == true);
+        REQUIRE((finished.count() != 0 || finished.wait(BUILD_TIMEOUT_MILLISECONDS) == true));
+    };
+    const QString binding = QStringLiteral("main_shaders/initial_candidate_proposal.luslh");
+    RenderGraphDocument& document = workspace.GetDocument();
+    const QByteArray accepted = document.GetDraft(binding);
+    REQUIRE(accepted.contains("StandardEmitterProposal") == true);
+    build();
+    INFO(workspace.GetLastResult().Message.toStdString());
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    const bool hasPresented = TickUntil(*previewOrNull, [&]() { return previewOrNull->GetPresentedGeneration() != 0; });
+    INFO(previewOrNull->GetStatus().toStdString());
+    REQUIRE(hasPresented == true);
+    const uint64 generation = previewOrNull->GetPresentedGeneration();
+    const QImage image = previewOrNull->GetImage();
+    REQUIRE(image.isNull() == false);
+    QByteArray incompatible = accepted;
+    incompatible.replace("StandardEmitterProposal", "InitialEmitterSelection");
+    REQUIRE(document.SetText(binding, incompatible) == RenderGraphDocumentStatus::Ok);
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == false);
+    REQUIRE(workspace.ActivateDiagnostic(0) == true);
+    CHECK(workspace.GetSourceFile() == binding);
+    CHECK(workspace.GetSourceLine() > 0);
+    CHECK(previewOrNull->GetPresentedGeneration() == generation);
+    CHECK(previewOrNull->GetImage() == image);
+    REQUIRE(document.SetText(binding, accepted) == RenderGraphDocumentStatus::Ok);
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    // A successful build retains its informational summary in the Error List.
+    CHECK(workspace.GetLastResult().Diagnostics.isEmpty() == true);
+    CHECK(workspace.GetLastResult().GetDiagnostic(0).isEmpty() == true);
+    CHECK(TickUntil(*previewOrNull, [&]() { return previewOrNull->GetPresentedGeneration() > generation; }) == true);
+}
+#endif
+
 TEST_CASE("World viewport follows project shaders and keeps drawable output after a failed edit",
           "[editor][render-graph][world-graph]")
 {

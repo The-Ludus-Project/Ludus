@@ -1,6 +1,6 @@
-#include "playable_lighting.h"
+#include <ludus/gameplay/playable_world/playable_lighting.h>
 
-#include "playable_snapshot.h"
+#include <ludus/gameplay/playable_world/playable_snapshot.h>
 
 #include <ludus/content/content.h>
 #include <ludus/content/scene_format/cooked_world_lighting.h>

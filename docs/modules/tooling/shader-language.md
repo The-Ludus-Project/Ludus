@@ -207,8 +207,8 @@ the name.
 | LUSL0310 | `syntax-node-limit` | `MAX_SYNTAX_NODES` exceeded |
 | LUSL0311 | `syntax-depth-limit` | `MAX_SYNTAX_DEPTH` exceeded |
 | LUSL0401 | `formatted-source-limit` | The formatted text would exceed `shader_compiler::MAX_SOURCE_BYTES` |
-| LUSL0501 | `unknown-name` | No visible declaration of the name |
-| LUSL0502 | `unknown-type` | Not a built-in or declared type |
+| LUSL0501 | `unknown-name` | No visible declaration of the name; [HLSL spellings](#hlsl-spellings) name their LUSL repair |
+| LUSL0502 | `unknown-type` | Not a built-in or declared type; [HLSL spellings](#hlsl-spellings) name their LUSL repair |
 | LUSL0503 | `redeclaration` | A name declared twice in one scope, or a function signature defined twice |
 | LUSL0504 | `type-mismatch` | A value of the wrong type; LUSL has no implicit conversions |
 | LUSL0505 | `constant-out-of-range` | An untyped constant its target cannot represent exactly, or a constant index out of range |
@@ -506,6 +506,24 @@ directly when the test should require all three components to be finite.
 In the two-, three-operand element-wise rows, a scalar may stand beside vectors:
 `lerp(a, b, 0.5)`, `max(v, 0)`.
 
+#### HLSL spellings
+
+Authors coming from HLSL, including Unity-style shader tutorials, reach first for
+spellings that LUSL replaces. The checker reports each with its LUSL form. Where
+the rewrite keeps the meaning, it also attaches a [fix](#fixes).
+
+| HLSL | Diagnostic | Repair |
+| --- | --- | --- |
+| `mul(matrix, vector)`, `mul(matrix, matrix)`, `mul` with a scalar | LUSL0501 | Fix to `(a * b)`. When an operand would need parentheses, such as `mul(m, a + b)`, the message gives the form without a fix |
+| `mul(vector, vector)` | LUSL0501 | Fix to `dot(a, b)` |
+| `mul(vector, matrix)`, the row-vector product | LUSL0501 | Message only: write `transpose(matrix) * vector`. `vector * matrix` gets the same advice as LUSL0507 |
+| `fixed`, `fixed4`, `fixed3x3` as a type or construction | LUSL0502 | Fix to the `float` spelling of the same shape. Use the `half` form only where the target profile has `float16` |
+| `tex2D`, `tex2Dlod`, `texCUBE` and the other `tex*` reads | LUSL0501 | Message only: read the binding with `texture.Sample(sampler, uv)` or `texture.SampleLevel(sampler, uv, level)` |
+| `sampler2D`, `samplerCUBE` and the other combined samplers | LUSL0502 | Message only: declare a texture such as `Texture2D<float32x4>` and a `SamplerState` |
+
+`!condition`, C casts and `if (count)` have their own diagnostics:
+LUSL0001, LUSL0306 and LUSL0508.
+
 ### Entry points and attributes
 
 **Compute entry points:**
@@ -677,6 +695,10 @@ A `Diagnostic` may carry a `DiagnosticFix`:
 - **When it is offered:** only when the affected tokens are spelled in a file,
   not produced by a macro or a configuration value, and when the repair keeps
   the expression's grouping.
+- **How authors apply it:** the [language server](#language-server) offers each
+  fix as a preferred `quickfix` code action. In the Editor's code editor, rest
+  the caret on the diagnostic and choose the light bulb or press Ctrl+.; the
+  repair is one undoable edit. `luslc check` prints the diagnostic's message only.
 
 | Diagnostic | Fix |
 | --- | --- |
@@ -687,6 +709,8 @@ A `Diagnostic` may carry a `DiagnosticFix`:
 | `use-before-assignment` | Initialize the declaration with ` = 0` |
 | `groupshared-initializer` without an initializer | Append ` = 0` |
 | `bare-bool-operand` | Append ` == true` |
+| `unknown-name` for `mul(a, b)` | `(a * b)` when both operands bind tighter than `*`; `dot(a, b)` for two vectors |
+| `unknown-type` for `fixed`, `fixedN`, `fixedNxM` | The `float` spelling of the same shape |
 
 Capability-gated types (`float16`, `int16`, 64-bit types) are accepted here;
 target profiles gate them when LUSL lowers to Slang.
@@ -1232,16 +1256,29 @@ luslc lsp --root shaders --include-directory _ludus_ray
   | `textDocument/documentSymbol` | Module-level declarations, with struct, enum and interface members |
   | `textDocument/formatting` | One edit with the [formatter](#formatting)'s layout, or none |
   | `textDocument/completion` | After `.`, the fields and methods of the struct; otherwise keywords, built-in and resource types, and the module's names |
+  | `textDocument/codeAction` | One preferred `quickfix` per diagnostic in the range whose [fix](#fixes) the server can offer, titled with the change (``Change `fixed4` to `float4` ``) |
 
   Other requests answer `MethodNotFound`. `shutdown` then `exit` ends the
   server with status 0; `exit` alone, or the end of input, with 1.
+- **Code actions.** `initialize` advertises `codeActionProvider` with the
+  `quickfix` kind. Each action carries the diagnostic as published and a
+  `WorkspaceEdit` with the fix's edits in UTF-16 positions. The server checks
+  its current text before it answers, so the edits match the latest change it
+  received. When the client supports `documentChanges`, the edit names that
+  document version and the client refuses it if its text has moved on. A
+  document whose last change the server could not apply gets no actions until
+  the client sends its full text. A diagnostic without a fix, a fix that a
+  macro or configuration value withdrew, a fix in an included file and a
+  request whose `context.only` excludes `quickfix` get no action.
 - **Limits.** Messages are bounded by twice `shader_compiler::MAX_SOURCE_BYTES`,
   and the snapshot keeps the compiler's file and byte limits. Built-in
   functions have no declaration to navigate to.
 - **Evidence.** `luslc_tests` drives the server as a client would: diagnostics
   after opening, an incremental fix, definition in an included header, hover,
   symbols, member and name completion, formatting, unknown requests and the
-  exit status.
+  exit status. It applies the `logical-not`, `mul(matrix, vector)` and `fixed4`
+  code actions, one after non-ASCII text on its line, until the document checks
+  clean, and checks versioned answers after a change and the cases with no action.
 
 **In the editor.** The code editor registers LUSL (`.lusl`, `.luslh`; a
 generated `.lusl.slang` module stays Slang):
@@ -1251,8 +1288,10 @@ generated `.lusl.slang` module stays Slang):
   for Slang.
 - **Format Document** runs the LUSL formatter in process as one undoable edit;
   a source that does not lex is retained, with the reason in the status bar.
-- **Completion, signature help and Go to Definition** in a render-graph
-  program's LUSL source use `luslc lsp`. `ludus render-graph shader-context`
+- **Completion, signature help, Go to Definition and quick fixes** in a
+  render-graph program's LUSL source use `luslc lsp`. A quick fix applies as one
+  undoable edit, and the next check clears its diagnostic
+  (`ludus_code_editor_tests`). `ludus render-graph shader-context`
   stages what the program's lowering reads (the source, its headers, the SDK
   headers below `_ludus_ray` and the generated `_ludus_graph/graph_schemas.luslh`)
   and returns `luslc lsp --root <context> --include-directory ...` as the server

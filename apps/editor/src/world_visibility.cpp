@@ -12,7 +12,6 @@ namespace ludus::editor
 {
 namespace
 {
-const QString SCENE_MEMBER = QStringLiteral("scene");
 const QString PARENT_MEMBER = QStringLiteral("parent");
 const QString COMPONENTS_MEMBER = QStringLiteral("components");
 const QString VISIBLE_PROPERTY = QStringLiteral("visible");
@@ -40,11 +39,6 @@ RenderableVisibilityTarget GetRenderableVisibilityTarget(const WorldDocument& wo
         .Property = binding.value(QStringLiteral("properties")).toObject().value(VISIBLE_PROPERTY).toString(),
     };
 }
-
-bool IsMarkedHidden(const QJsonObject& entity)
-{
-    return entity.value(WORLD_ENTITY_VISIBLE) == QJsonValue(false);
-}
 } // namespace
 
 QSet<QString> GetHiddenSceneEntityKeys(const QJsonObject& draft)
@@ -55,13 +49,13 @@ QSet<QString> GetHiddenSceneEntityKeys(const QJsonObject& draft)
     for (const QJsonValue value : draft.value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        if (entity.value(SCENE_MEMBER).isObject() == false)
+        if (HasWorldSceneSlot(entity) == false)
         {
             continue;
         }
         const QString key = entity.value(QStringLiteral("id")).toString();
-        parents.insert(key, entity.value(SCENE_MEMBER).toObject().value(PARENT_MEMBER).toString());
-        if (IsMarkedHidden(entity) == true)
+        parents.insert(key, ReadWorldSceneSlot(entity).value(PARENT_MEMBER).toString());
+        if (IsWorldSceneSlotMarkedHidden(entity) == true)
         {
             marked.insert(key);
         }
@@ -93,9 +87,9 @@ WorldEntityVisibility GetWorldEntityVisibility(const WorldDocument& world,
                                                const QJsonObject& renderableBinding,
                                                const QSet<QString>& hiddenSceneKeys)
 {
-    if (entity.value(SCENE_MEMBER).isObject() == true)
+    if (HasWorldSceneSlot(entity) == true)
     {
-        if (IsMarkedHidden(entity) == true)
+        if (IsWorldSceneSlotMarkedHidden(entity) == true)
         {
             return WorldEntityVisibility::Hidden;
         }
@@ -136,16 +130,9 @@ bool SetWorldEntitiesVisible(WorldDocument& inoutWorld,
         {
             continue;
         }
-        if (entity.value(SCENE_MEMBER).isObject() == true)
+        if (HasWorldSceneSlot(entity) == true)
         {
-            if (isVisible == true)
-            {
-                entity.remove(WORLD_ENTITY_VISIBLE);
-            }
-            else
-            {
-                entity.insert(WORLD_ENTITY_VISIBLE, false);
-            }
+            SetWorldSceneSlotVisible(entity, isVisible);
         }
         else
         {
@@ -180,13 +167,13 @@ bool IsWorldEntityVisibleMemberValid(const QJsonObject& entity, QString& outErro
     {
         return true;
     }
-    if (entity.value(SCENE_MEMBER).isObject() == false)
+    if (GetWorldSceneSlotRecord(entity) != WorldSceneSlotRecord::SceneMember)
     {
-        outError = QStringLiteral("Only an imported scene instance has an entity-level \"visible\" member. Hide an "
-                                  "authored mesh with its Renderable component's Visible property.");
+        outError = QStringLiteral("Only a legacy imported scene instance has an entity-level \"visible\" member. "
+                                  "Hide a mesh with its Renderable component's Visible property.");
         return false;
     }
-    if (IsMarkedHidden(entity) == false)
+    if (entity.value(WORLD_ENTITY_VISIBLE) != QJsonValue(false))
     {
         outError = QStringLiteral("An imported instance's \"visible\" member is written only as false. Remove it to "
                                   "show the instance.");

@@ -4,9 +4,15 @@
 
 namespace ludus::first_person
 {
+inline constexpr foundation::uint32 MARKER_SIDE_PIXELS = 24;
+inline constexpr foundation::uint32 MARKER_INSET_PIXELS = 48;
+inline constexpr foundation::uint32 MIN_TRIAL_EXTENT = 2 * (MARKER_INSET_PIXELS + MARKER_SIDE_PIXELS);
 class PlayerRenderer final
 {
 public:
+    // Trial only. Both colors are prepared before the first frame, then drawn in the same surface pass sequence.
+    [[nodiscard]] bool PrepareResponseMarker(bool isLower) noexcept;
+    void LightResponseMarker() noexcept;
     [[nodiscard]] bool Open(graphics::rhi::DeviceHandle device) noexcept;
     [[nodiscard]] bool Resize(foundation::uint32 width, foundation::uint32 height) noexcept;
     /// Publish the scene and view to the Raster graph and wait for it. Ready once drawable; CapacityExceeded when the
@@ -29,6 +35,11 @@ private:
     graphics::renderer::RenderGraph mGraph;
     graphics::renderer::Renderer mCompositor;
     graphics::renderer::Presentation mPresentation;
+    graphics::renderer::PreparedView mDarkMarker;
+    graphics::renderer::PreparedView mLightMarker;
+    bool mHasMarker = false;
+    bool mIsLower = false;
+    bool mIsLit = false;
     foundation::uint32 mColorResource = 0;
     foundation::uint64 mViewRevision = 0;
     foundation::uint64 mLightRevision = 1;

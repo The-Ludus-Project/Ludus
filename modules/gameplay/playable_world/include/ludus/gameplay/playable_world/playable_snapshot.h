@@ -1,8 +1,12 @@
 #pragma once
 
-#include "playable_lighting.h"
-#include <ludus/content/scene_format/cooked_world_lighting.h>
+// Decoded cooked first-person playable World (.luplay). The format and its preparation are owned by
+// docs/architecture/playable-world-workflow.md#prepare-a-first-person-world-snapshot. The namespace names the
+// first-person route whose players consume this content.
 
+#include <ludus/foundation/base/types.h>
+
+#include <ludus/content/scene_format/cooked_world_lighting.h>
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -10,6 +14,7 @@
 #include <ludus/foundation/parsing/json.hpp>
 #include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
+#include <ludus/gameplay/playable_world/playable_lighting.h>
 #include <ludus/gameplay/weather/climate.h>
 #include <ludus/gameplay/world/celestial_transform.hpp>
 #include <ludus/gameplay/world/light_flicker.h>
@@ -28,96 +33,99 @@ inline constexpr foundation::usize MAX_PLAYABLE_SNAPSHOT_BYTES = content::scene_
 /// Spawn identity borrows the snapshot's manifest. Position is the eye in metres.
 struct PlayerSpawn final
 {
-    std::string_view Entity;
-    gameplay::camera::CameraPose Pose;
-    foundation::float32 Speed = 0;
+    std::string_view Entity;           ///< Authored spawn entity identifier, borrowed from the manifest.
+    gameplay::camera::CameraPose Pose; ///< Starting eye pose in World space.
+    foundation::float32 Speed = 0;     ///< Walking speed in metres per second.
 };
 
 /// One cooked interaction, addressed by the authored entity, package entrypoint, and resolved light identity.
 struct PlayerBehaviorBinding final
 {
-    std::string_view Entity;
-    foundation::math::Vector3 PositionWorld;
-    foundation::float32 ReachMetres = 0;
-    foundation::uint64 LightSourceId = 0;
-    foundation::uint64 Asset = 0;
-    foundation::uint64 Revision = 0;
+    std::string_view Entity;                 ///< Authored entity identifier, borrowed from the manifest.
+    foundation::math::Vector3 PositionWorld; ///< Interaction point in World space, in metres.
+    foundation::float32 ReachMetres = 0;     ///< Largest eye distance that can interact, in metres.
+    foundation::uint64 LightSourceId = 0;    ///< Stable source identifier of the light the behavior controls.
+    foundation::uint64 Asset = 0;            ///< Behavior package asset identity.
+    foundation::uint64 Revision = 0;         ///< Behavior package revision.
 };
 
 /// One typed On Interact rule, with both identities resolved by preparation.
 struct PlayerSwitchBinding final
 {
-    foundation::uint64 SwitchSourceId = 0;
-    foundation::uint64 LightSourceId = 0;
-    foundation::math::Vector3 PositionWorld;
-    foundation::float32 ReachMetres = 0;
-    bool ShouldStartOff = false;
+    foundation::uint64 SwitchSourceId = 0;   ///< Stable source identifier of the switch object.
+    foundation::uint64 LightSourceId = 0;    ///< Stable source identifier of the light it toggles.
+    foundation::math::Vector3 PositionWorld; ///< Interaction point in World space, in metres.
+    foundation::float32 ReachMetres = 0;     ///< Largest eye distance that can interact, in metres.
+    bool ShouldStartOff = false;             ///< Whether the light starts switched off.
 };
 
 /// A cooked Interact Sequence and the object assembly resolved by World preparation.
 struct PlayerSequenceBinding final
 {
-    std::string_view Entity;
-    foundation::float32 ReachMetres = 0;
-    foundation::math::Affine3 PivotToWorld;
-    foundation::math::Affine3 WorldToRest;
-    foundation::Array<foundation::usize> Objects;
-    foundation::Array<foundation::uint8> Clip;
+    std::string_view Entity;                      ///< Authored entity identifier, borrowed from the manifest.
+    foundation::float32 ReachMetres = 0;          ///< Largest eye distance that can interact, in metres.
+    foundation::math::Affine3 PivotToWorld;       ///< Sequence pivot frame in World space.
+    foundation::math::Affine3 WorldToRest;        ///< Inverse of the assembly's rest pose.
+    foundation::Array<foundation::usize> Objects; ///< Indices into the decoded scene's objects.
+    foundation::Array<foundation::uint8> Clip;    ///< Cooked sequence clip bytes.
 };
 
 /// Enabled flicker for an enabled authored light, addressed by the cooked scene's stable source ID.
 struct PlayerLightFlicker final
 {
-    foundation::uint64 SourceId = 0;
-    gameplay::world::LightFlicker Settings;
+    foundation::uint64 SourceId = 0;        ///< Stable source identifier of the flickering light.
+    gameplay::world::LightFlicker Settings; ///< Authored flicker settings.
 };
 
 /// Fluid settings applied to one object in the decoded scene.
 struct PlayerFluidSurface final
 {
-    foundation::usize ObjectIndex = 0;
-    foundation::float64 RestingDepth = 0;
-    foundation::float64 InitialRipple = 0;
-    foundation::float64 Damping = 0;
-    bool ShouldUseProceduralWater = false;
+    foundation::usize ObjectIndex = 0;     ///< Index into the decoded scene's objects.
+    foundation::float64 RestingDepth = 0;  ///< Still-water depth in metres.
+    foundation::float64 InitialRipple = 0; ///< Starting ripple height in metres.
+    foundation::float64 Damping = 0;       ///< Wave damping per second.
+    bool ShouldUseProceduralWater = false; ///< Whether Raster draws the surface with procedural water.
 };
 
 /// Authored Earth light data survives cooking even when the light starts below the horizon.
 struct PlayerEarthLight final
 {
-    foundation::uint64 SourceId = 0;
+    foundation::uint64 SourceId = 0; ///< Stable source identifier of the light.
+    /// The celestial body whose position drives the light.
     gameplay::world::EarthCelestialBody Body = gameplay::world::EarthCelestialBody::Sun;
-    foundation::math::Vector3 AuthoredIlluminance{};
-    bool HasManualPhotometry = false;
+    foundation::math::Vector3 AuthoredIlluminance{}; ///< Authored RGB illuminance in lux.
+    bool HasManualPhotometry = false;                ///< Whether the author set the illuminance explicitly.
 };
 
+/// The Earth observer and day/night cycle the World authors. Lights is empty without one.
 struct PlayerEarthSettings final
 {
-    foundation::float64 StartingUtcDays = 0;
-    foundation::float64 LatitudeDegrees = 0;
-    foundation::float64 LongitudeDegrees = 0;
+    foundation::float64 StartingUtcDays = 0;  ///< Play's starting instant in UTC days.
+    foundation::float64 LatitudeDegrees = 0;  ///< Observer latitude in degrees.
+    foundation::float64 LongitudeDegrees = 0; ///< Observer longitude in degrees.
+    /// Real seconds per simulated day.
     foundation::float64 DayLengthSeconds = content::scene_format::DEFAULT_PLAYABLE_DAY_SECONDS;
-    foundation::uint64 MoonSourceId = 0;
-    foundation::Array<PlayerEarthLight> Lights;
+    foundation::uint64 MoonSourceId = 0;        ///< Stable source identifier of the Moon light, or zero.
+    foundation::Array<PlayerEarthLight> Lights; ///< Lights driven by celestial bodies.
 };
 
 /// CPU-owned runtime content, independent of the editor, source files and asset cooker.
 /// Object records in Manifest are indexed in Scene.Objects order. Collider indices select that table.
 struct PlayableSnapshot final
 {
-    foundation::parsing::JsonDocument Manifest;
-    resources::SceneDefinition Scene;
-    graphics::renderer::AtmosphereDescription Atmosphere;
-    PlayerEarthSettings Earth;
-    foundation::Array<PlayerSpawn> Spawns;
-    foundation::Array<PlayerBehaviorBinding> Behaviors;
-    foundation::Array<PlayerSwitchBinding> Switches;
-    foundation::Array<foundation::uint8> BehaviorPackage;
-    foundation::Array<foundation::usize> ColliderObjects;
+    foundation::parsing::JsonDocument Manifest;           ///< The parsed manifest that string views borrow.
+    resources::SceneDefinition Scene;                     ///< The decoded, digest-checked cooked scene.
+    graphics::renderer::AtmosphereDescription Atmosphere; ///< Sky and clouds the World authors.
+    PlayerEarthSettings Earth;                            ///< Earth observer and celestial lights.
+    foundation::Array<PlayerSpawn> Spawns;                ///< Spawn points in manifest order.
+    foundation::Array<PlayerBehaviorBinding> Behaviors;   ///< Cooked interactions.
+    foundation::Array<PlayerSwitchBinding> Switches;      ///< Typed On Interact rules.
+    foundation::Array<foundation::uint8> BehaviorPackage; ///< Cooked behavior package bytes, or empty.
+    foundation::Array<foundation::usize> ColliderObjects; ///< Scene object indices that collide with the player.
     /// Analytic sources whose authored light component disables raster shadow casting.
     foundation::Array<foundation::uint64> RasterUnshadowedLightIds;
-    foundation::Array<PlayerLightFlicker> LightFlickers;
-    foundation::Array<PlayerFluidSurface> FluidSurfaces;
+    foundation::Array<PlayerLightFlicker> LightFlickers; ///< Flickering lights.
+    foundation::Array<PlayerFluidSurface> FluidSurfaces; ///< Fluid surface settings.
     /// The World's validated cooked climate; empty when the World authors no climate.
     gameplay::weather::Climate Climate;
     /// Optional cooked sequence bindings. Older readers discard the optional entity member.

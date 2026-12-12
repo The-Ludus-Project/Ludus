@@ -17,6 +17,18 @@ RESTIR_ALIAS_HELPER_SHA256 = (
     'b318afa75c31290067fa47808407c49b59e463b9387b217ddbe2dc407656dac1',
     'ff5ca1ddff32a77054993370aa51fc835a7e899b4d575d555931b2ebaa10efb2',
 )
+RESTIR_INITIAL_RESERVOIR = 'initial_reservoir.luslh'
+# The initial reservoir helper shipped before the initial candidate proposal binding.
+RESTIR_INITIAL_RESERVOIR_SHA256 = ('00a651e9d7b1441f2a473e5c55fe741caf7cdacd6f7207e9c5b854920e695371',)
+# The project's proposal binding. The upgrade publishes it when missing and never replaces it.
+RESTIR_PROPOSAL_BINDING = 'initial_candidate_proposal.luslh'
+RESTIR_HELPERS = (RESTIR_ALIAS_HELPER, 'standard_emitter_proposal.luslh', RESTIR_PROPOSAL_BINDING,
+                  RESTIR_INITIAL_RESERVOIR)
+# Exact shipped revisions of each helper that the upgrade may replace, after backing them up.
+RESTIR_SHIPPED_HELPER_SHA256 = {
+    RESTIR_ALIAS_HELPER: RESTIR_ALIAS_HELPER_SHA256,
+    RESTIR_INITIAL_RESERVOIR: RESTIR_INITIAL_RESERVOIR_SHA256,
+}
 
 
 def publish_new(path, data):
@@ -38,6 +50,10 @@ def update_restir_sampling(manifest_path, *, apply=False):
     Save and close the editor graph first. Package-confined snapshots detect disk changes;
     the include is published before its callback. A failed write rolls back this operation's
     bytes when they have not changed externally. Backups remain under the package's out/.
+
+    The upgrade also delivers the initial candidate proposal binding: it replaces an unedited
+    previous initial reservoir helper, adds the default provider and adds the binding file when
+    the package has none. An existing binding file keeps the project's provider.
     """
     from . import render_graph as graph
     manifest_path = Path(manifest_path).resolve()
@@ -46,8 +62,7 @@ def update_restir_sampling(manifest_path, *, apply=False):
     build.validate_manifest(manifest)
     canonical = templates.template_files('restir-di', manifest['profiles'], graph)
     initial = canonical['main_shaders/initial.lusl'].encode()
-    helpers = {name: canonical['main_shaders/' + name].encode()
-               for name in (RESTIR_ALIAS_HELPER, 'initial_reservoir.luslh')}
+    helpers = {name: canonical['main_shaders/' + name].encode() for name in RESTIR_HELPERS}
     changes = {}
     custom = []
     unchanged = []
@@ -68,10 +83,11 @@ def update_restir_sampling(manifest_path, *, apply=False):
             target = snapshot.path(helper_path)
             if target.exists():
                 previous_helper = snapshot.load(helper_path)
-                if previous_helper != helper:
-                    is_shipped_alias = (name == RESTIR_ALIAS_HELPER
-                                        and hashlib.sha256(previous_helper).hexdigest() in RESTIR_ALIAS_HELPER_SHA256)
-                    build.require(is_shipped_alias, 'Conflict', helper_path,
+                # An existing binding is the project's choice of provider, whatever it names.
+                if previous_helper != helper and name != RESTIR_PROPOSAL_BINDING:
+                    is_shipped = (hashlib.sha256(previous_helper).hexdigest()
+                                  in RESTIR_SHIPPED_HELPER_SHA256.get(name, ()))
+                    build.require(is_shipped, 'Conflict', helper_path,
                                   'existing helper differs; no files changed')
                     changes[helper_path] = (previous_helper, helper)
             else:
@@ -87,7 +103,7 @@ def update_restir_sampling(manifest_path, *, apply=False):
     lock = snapshot.root / '.ludus-editor-render-graph.lock'
     build.require(not lock.exists(), 'Conflict', str(lock), 'editor Save is active; retry after closing the graph')
     snapshot.verify()
-    backup_root = snapshot.path('out/template-updates/restir-initial-sampling-v4')
+    backup_root = snapshot.path('out/template-updates/restir-initial-sampling-v5')
     # Prepare every backup before changing any authored bytes. Never replace another backup.
     for relative, (previous, _) in changes.items():
         if previous is None:

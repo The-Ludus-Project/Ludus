@@ -1663,6 +1663,12 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
         }
         // No volkLoadDevice: other owners' devices dispatch through the same table
         // (SharedVulkanInstance), so device commands keep the instance's loader trampolines.
+        // Thanks to Anteru, "Codegen for fast Vulkan" (2018), and LunarG's loader guide,
+        // "Best Application Performance Setup": a per-device table from vkGetDeviceProcAddr
+        // skips the trampoline. A per-owner VolkDeviceTable waits for a CPU trace that
+        // shows the cost (#3213).
+        // https://anteru.net/blog/2018/codegen-for-fast-vulkan/
+        // https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderApplicationInterface.md#best-application-performance-setup
 #if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
         GetVulkan().HasReportedDeviceFault = false;
         GetVulkan().GetDeviceFaultInfoOrNull =

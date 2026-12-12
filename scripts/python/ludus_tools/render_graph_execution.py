@@ -486,6 +486,7 @@ PROGRAM_COMPUTE_PACKAGE_VERSION = 50
 PROGRAM_NAME_PACKAGE_VERSION = 51
 COLOR_ENCODING_PACKAGE_VERSION = 52
 DRAW_SELECTION_PACKAGE_VERSION = 53
+POINT_SHADOW_FACE_PACKAGE_VERSION = 54
 DRAW_SELECTIONS = ('OpaqueAndMasked', 'Opaque', 'Masked', 'Transparent')
 # Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
 RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
@@ -863,7 +864,11 @@ def _runtime_contents(path, configuration):
             record_strides.add(entries[0]['size'])
         build.require(len(record_strides) == 1, 'Package', configuration,
                       'native record stride differs between target artifacts')
-    return {'recipe_keys': recipe_keys, 'capture_warmup_samples': capture_warmup_samples, 'light_transformer': has_light_transformer, 'ltc_table': has_ltc_table, 'atmosphere_sky': has_atmosphere_sky, 'aerial_perspective': has_aerial_perspective, 'failure_summary': failure_profiles == {True}, 'clustered_deferred': any(recipe.get('clustered_deferred', False) for recipe in package['recipes'] if recipe['technique'] in selected_techniques), 'clustered_forward': is_clustered_forward, 'forward_lit': has_forward, 'persistent_buffers': persistent, 'ray_path_capture': ray_path_capture, 'capture_profile': capture_profile, 'visibility_buffer': has_visibility, 'scene_interface': scene_versions == {1}, 'path': path, 'package': package, 'plan': plan, 'resources': resources, 'passes': passes,
+    deferred = [recipe for recipe in package['recipes'] if recipe['technique'] in selected_techniques
+                and recipe.get('clustered_deferred', False)]
+    can_refine = bool(deferred) and all(recipe.get('point_shadow_face_refinement', False) for recipe in deferred)
+    return {'clustered_deferred': bool(deferred), 'point_shadow_face_refinement': can_refine,
+            'recipe_keys': recipe_keys, 'capture_warmup_samples': capture_warmup_samples, 'light_transformer': has_light_transformer, 'ltc_table': has_ltc_table, 'atmosphere_sky': has_atmosphere_sky, 'aerial_perspective': has_aerial_perspective, 'failure_summary': failure_profiles == {True}, 'clustered_forward': is_clustered_forward, 'forward_lit': has_forward, 'persistent_buffers': persistent, 'ray_path_capture': ray_path_capture, 'capture_profile': capture_profile, 'visibility_buffer': has_visibility, 'scene_interface': scene_versions == {1}, 'path': path, 'package': package, 'plan': plan, 'resources': resources, 'passes': passes,
             'cameras': cameras, 'camera_targets': camera_targets, 'artifacts': artifacts,
             'uniform_values': value_count, 'bindings': bindings, 'blocks': blocks, 'fields': fields,
             'storage_buffers': storage_buffers, 'uniform_interface': uniform_interface,
@@ -1078,6 +1083,8 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
         lines.append('    result.RecipeKeys = {RECIPE_KEYS.GetData(), RECIPE_KEYS.GetSize()};')
     if contents.get('clustered_deferred', False):
         lines.extend(('    result.HasClusteredDeferred = true;', '    result.HasDirectionalNearCascades = true;'))
+    if contents.get('point_shadow_face_refinement', False):
+        lines.append('    result.HasPointShadowFaceRefinement = true;')
     if contents.get('clustered_forward', False):
         lines.append('    result.HasClusteredForward = true;')
     if contents.get('light_transformer', False):
@@ -1225,7 +1232,8 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     has_color_encodings = any('Encoding' in resource for resource in contents['resources'])
     has_program_names = any('program_id' in item for _, item in stages)
     has_selection = any('Selection' in record for record in contents['passes'])
-    version = (DRAW_SELECTION_PACKAGE_VERSION if has_selection else
+    version = (POINT_SHADOW_FACE_PACKAGE_VERSION if contents.get('point_shadow_face_refinement', False) else
+               DRAW_SELECTION_PACKAGE_VERSION if has_selection else
                COLOR_ENCODING_PACKAGE_VERSION if has_color_encodings else
                PROGRAM_NAME_PACKAGE_VERSION if has_program_names else
                PROGRAM_COMPUTE_PACKAGE_VERSION if program_compute_mask else

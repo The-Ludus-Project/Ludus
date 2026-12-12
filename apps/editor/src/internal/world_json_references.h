@@ -57,10 +57,10 @@ protected:
 /// What a World reference names.
 enum class WorldReferenceKind : foundation::uint8
 {
-    Mesh,     ///< An instance's `scene/mesh`: a catalog mesh.
+    Mesh,     ///< An instance's `scene/mesh` or canonical Renderable `mesh`: a catalog mesh.
     Material, ///< An instance's `scene/material` or project BRDF material, or a material mapping.
     Scene,    ///< One of `scene/imports`: a catalog scene.
-    Entity,   ///< An instance's `scene/parent`, or a component property of schema type `entity`.
+    Entity,   ///< An instance's `scene/parent` or canonical Renderable `parent`, or a schema `entity` property.
     Asset,    ///< A component property of schema type `asset`: an asset the World schema declares.
 };
 
@@ -69,10 +69,14 @@ enum class WorldReferenceKind : foundation::uint8
 
 /// The catalog kind of the World JSON string at `pointer`: Mesh for an instance's `scene/mesh`;
 /// Material for its `scene/material` or `scene/project_brdf/material` and for a
-/// `scene/material_mappings` value; Scene for a `scene/imports` entry. WorldJsonReferences and
-/// Used By share this list.
+/// `scene/material_mappings` value; Scene for a `scene/imports` entry. A canonical imported slot's
+/// `components/renderable/mesh`, `material` and `project_brdf/material` count when `value` is an
+/// imported resource ID (`mesh/...` or `material/...`); there a World asset ID is a schema asset.
+/// WorldJsonReferences and Used By share this list.
+/// @param pointer The JSON Pointer of the string.
+/// @param value The string's decoded value.
 /// @return False, leaving `outKind` unchanged, when the value names no catalog asset.
-[[nodiscard]] bool FindWorldCatalogReferenceKind(QStringView pointer, WorldReferenceKind& outKind);
+[[nodiscard]] bool FindWorldCatalogReferenceKind(QStringView pointer, QStringView value, WorldReferenceKind& outKind);
 
 /// The references of one World JSON file (code editor M7, CE14):
 /// - each instance's `scene/mesh`, `scene/material` and `scene/project_brdf/material`, each

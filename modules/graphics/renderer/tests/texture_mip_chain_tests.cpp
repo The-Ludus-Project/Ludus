@@ -103,6 +103,56 @@ TEST_CASE("sRGB checker levels average in linear light while data averages its c
     }
 }
 
+// A linear 8-bit intermediate would map the darkest sRGB codes to black and merge
+// others. Alan "demofox" Wolfe, "Don't Convert sRGB U8 to Linear U8!", The blog at the
+// bottom of the sea, 10 March 2018:
+// https://blog.demofox.org/2018/03/10/dont-convert-srgb-u8-to-linear-u8/
+TEST_CASE("uniform sRGB footprints reproduce every byte code in the next level", "[texture-mips]")
+{
+    constexpr usize CODE_COUNT = 256;
+    constexpr usize BLOCK_EXTENT = 2;
+    constexpr usize WIDTH = CODE_COUNT * BLOCK_EXTENT;
+    constexpr usize ROW_BYTES = WIDTH * CHANNEL_COUNT;
+    StaticArray<uint8, ROW_BYTES * BLOCK_EXTENT> blocks{};
+    for (usize row = 0; row < BLOCK_EXTENT; ++row)
+    {
+        for (usize column = 0; column < WIDTH; ++column)
+        {
+            const usize offset = row * ROW_BYTES + column * CHANNEL_COUNT;
+            const uint8 code = static_cast<uint8>(column / BLOCK_EXTENT);
+            blocks[offset] = code;
+            blocks[offset + 1] = code;
+            blocks[offset + 2] = code;
+            blocks[offset + 3] = CODE_MAXIMUM;
+        }
+    }
+    rhi::TextureCpuContent source;
+    source.Bytes = blocks.GetData();
+    source.Size = blocks.GetSize();
+    source.RowPitch = ROW_BYTES;
+    source.Width = WIDTH;
+    source.Height = BLOCK_EXTENT;
+    source.Format = rhi::RasterFormat::Rgba8Srgb;
+    renderer::Rgba8MipChain chain;
+    REQUIRE(renderer::BuildRgba8MipChain(source, 2, chain) == rhi::RasterStatus::Ready);
+    REQUIRE(chain.Mips.GetSize() == 2);
+    REQUIRE(chain.Mips[1].Offset == blocks.GetSize());
+    REQUIRE(chain.Bytes.GetSize() == blocks.GetSize() + CODE_COUNT * CHANNEL_COUNT);
+    usize changedCodeCount = 0;
+    for (usize code = 0; code < CODE_COUNT; ++code)
+    {
+        for (usize channel = 0; channel < CHANNEL_COUNT; ++channel)
+        {
+            const usize expected = channel == 3 ? CODE_MAXIMUM : code;
+            if (chain.Bytes[blocks.GetSize() + code * CHANNEL_COUNT + channel] != expected)
+            {
+                ++changedCodeCount;
+            }
+        }
+    }
+    CHECK(changedCodeCount == 0);
+}
+
 TEST_CASE("odd extents include every parent texel and invalid chains preserve output", "[texture-mips]")
 {
     constexpr usize WIDTH = 3;

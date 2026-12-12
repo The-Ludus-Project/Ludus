@@ -87,6 +87,12 @@ extern slang "renderer_reference_bindings.slang"
         float32x3 Weight;
         bool HasSample;
     };
+    struct SmoothConductorSample
+    {
+        float32x3 DirectionWorld;
+        float32x3 Weight;
+        bool HasSample;
+    };
     enum class MaterialModel : uint32
     {
         MetallicRoughness = 0,
@@ -228,6 +234,11 @@ extern slang "renderer_reference_bindings.slang"
     float32 EvaluateUpliftedSpectrum(in float32x3 linearRgb, in float32 wavelengthNanometers);
     float32x3 GetSubsurfaceDistanceWorld(in uint32 instance);
     bool HasReservoirSelection(in WeightedReservoir reservoir);
+    bool IsSmoothConductorModel(in MaterialModel model, in float32 alphaU, in float32 alphaV);
+    SmoothConductorSample SampleSmoothConductor(in float32x3 eta,
+                                                in float32x3 extinction,
+                                                in float32x3 normalWorld,
+                                                in float32x3 viewWorld);
     bool HasRoughConductorLobe(in MaterialModel model);
     bool IsCoatedModel(in MaterialModel model);
     bool IsDielectricModel(in MaterialModel model);

@@ -752,7 +752,13 @@ PIX Timing Capture of the same optimized workload and record the available
 local and non-local memory usage and budgets with the frame-time intervals.
 The RHI allocation ledger reports API-accounted bytes. PIX's memory counters
 have their own scope, so record the counters used and compare changes in the
-same workload when investigating paging or allocation pressure.
+same workload when investigating paging or allocation pressure. For example,
+PIX 1803.25 added pipeline states, command allocators and descriptor heaps to
+the Timing Capture GPU memory view, while the
+[ledger](windows-direct3d12.md#physical-runtime-evidence) counts
+committed buffers and textures, depth and retained uploads, and excludes
+descriptor heaps.
+[Microsoft PIX 1803.25 release notes](https://devblogs.microsoft.com/pix/pix-1803-25/)
 [Microsoft PIX Timing Captures](https://learn.microsoft.com/en-us/windows/pix/timing-captures/timing-captures-overview)
 
 To see the regions, place a trusted, architecture-matched

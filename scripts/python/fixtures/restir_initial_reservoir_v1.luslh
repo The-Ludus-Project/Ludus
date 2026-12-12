@@ -1,0 +1,56 @@
+#pragma once
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "reservoir.luslh"
+
+// The selector consumes emitter modes and helpers declared by reservoir.slang.
+#include "initial_emitter_sampling.luslh"
+
+void GenerateInitialReservoir(in SceneContext scene, in SurfaceHit hit, in RayLaunch launch, inout RayQueryContext inoutQueries)
+{
+    Reservoir result = MakeReceiverReservoir(scene, launch, hit);
+    float32 weightSum = 0;
+    MaterialSample material = EvaluateMaterial(scene, hit);
+    float32x3 surfaceEmission = EvaluateEmission(scene, hit, result.ViewDirectionWorld);
+    if (material.IsValid == true && any(surfaceEmission > float32x3(0.0)) == false && GetEmitterCount(scene) > 0)
+    {
+        InitialEmitterSelection selections[MAX_RESTIR_INITIAL_CANDIDATES] = 0;
+        bool hasSelections = TrySelectInitialEmitters(scene, hit, inout inoutQueries, out selections);
+        for (uint32 i = 0; hasSelections == true && i < RESTIR_INITIAL_CANDIDATE_COUNT; ++i)
+        {
+            uint32 emitterIndex = selections[i].EmitterIndex;
+            float32 selectionPmf = selections[i].SelectionPmf;
+            TriangleData triangle = 0;
+            float32 conditionalPdfArea = 0.0;
+            if (TrySampleEmitterTriangle(scene, emitterIndex, inout inoutQueries, out triangle, out conditionalPdfArea) == false)
+            {
+                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_LIGHT_SAMPLE);
+                break;
+            }
+            float32 u = SampleUniformFloat01(inout inoutQueries);
+            float32 v = SampleUniformFloat01(inout inoutQueries);
+            float32 root = sqrt(u);
+            float32x2 barycentric = float32x2(root * (1 - v), root * v);
+            float32 proposalPdfArea = selectionPmf * conditionalPdfArea;
+            if (IsFiniteBits(proposalPdfArea) == false || proposalPdfArea <= 0)
+            {
+                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                break;
+            }
+            float32 weight = EvaluateSampleTarget(scene, hit, triangle.TriangleIndex, barycentric) / proposalPdfArea;
+            StreamReservoir(triangle.TriangleIndex,
+                            barycentric,
+                            weight,
+                            1,
+                            SampleUniformFloat01(inout inoutQueries),
+                            inout result,
+                            inout weightSum,
+                            inout inoutQueries);
+        }
+        FinalizeReservoir(scene, hit, weightSum, inout result, inout inoutQueries);
+    }
+    if (inoutQueries.HasFailed == false)
+    {
+        StoreReservoir(inoutQueries.RandomPixel, false, result);
+    }
+}

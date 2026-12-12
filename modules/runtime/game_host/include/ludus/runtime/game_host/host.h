@@ -91,6 +91,13 @@ struct HostConfig final
     uint64 ProjectEpoch = 1;
     uint64 InitialGeneration = 1;
     game_api::ByteView AuthoredDocument;
+    /// @brief Complete Editor-prepared `.luplay` file the session draws through Engine Raster.
+    ///
+    /// Borrowed for the duration of Run or RunStatic. GameHost decodes it before the module's Create and resolves
+    /// the logical resource keys of a WorldFrame module's snapshots against it. Empty runs without prepared
+    /// content. An unreadable file or one prepared for another renderer returns BadArguments before Create; a
+    /// windowed session on a build without Engine Raster World presentation returns RenderingUnavailable.
+    game_api::ByteView PreparedWorld;
     bool AwaitLoad = false; ///< Editor startup: Hello precedes any gameplay Create.
 
     /// @brief Maximum completed Update calls for a dynamic session or loop iterations for a static session.

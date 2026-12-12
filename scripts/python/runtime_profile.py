@@ -97,6 +97,21 @@ DEFAULT_NOTICE_FRACTION = 0.10
 # noise rather than a practical effect.
 TRACE_MINIMUM_EFFECT_NS = 250.0
 TRACE_METRIC_PREFIXES = ("scope=", "frames/", "startup/")
+# Thanks to Jeremy Cowles, "Performance Profiling" (Medium, 18 March 2018,
+# "Choosing Metrics", https://medium.com/@jcowles/performance-profiling-d5f44b4b6f33),
+# for preferring the share of dropped frames to a median when the goal is a smooth
+# experience. A frame interval longer than this multiple of its run's median is a
+# long frame: under FIFO presentation a missed refresh doubles the interval while
+# ordinary jitter stays well below the ratio, so no refresh rate is needed.
+LONG_FRAME_INTERVAL_RATIO = 1.5
+# Metrics named *_fraction are shares in [0, 1]. They compare by absolute
+# difference, since a zero baseline has no relative change, and a shift below
+# one percentage point (about 2 of 240 presented frames) is not called out.
+SHARE_SUFFIX = "_fraction"
+SHARE_MINIMUM_EFFECT = 0.01
+# Host state that moves timings between sessions (the same article's "Quiescence"
+# and "Recording Data" sections). Recorded best effort; None means not reported.
+COMPARED_HOST_CONDITIONS = ("power_source", "cpu_frequency_governors", "cpu_boost", "low_power_mode")
 NANOSECOND_SUFFIXES = ("_ns", "ns_per_operation")
 
 
@@ -563,6 +578,9 @@ def parse_perfetto_scopes(trace: Mapping[str, object] | Sequence[object]) -> dic
         metrics["frames/interval_median_ns"] = median(intervals)
         metrics["frames/interval_p95_ns"] = percentile(intervals, 0.95)
         metrics["frames/interval_max_ns"] = max(intervals)
+        typical = median(intervals)
+        long_intervals = sum(interval > LONG_FRAME_INTERVAL_RATIO * typical for interval in intervals)
+        metrics["frames/long_interval_fraction"] = long_intervals / len(intervals)
     if not metrics:
         raise ProfileError("trace contains no scopes or frame marks")
     return metrics
@@ -908,6 +926,92 @@ def observe_system_gpus(system: str, runner: Runner = subprocess.run) -> list[di
     return parse(completed.stdout or "") if completed.returncode == 0 else []
 
 
+def read_text_or_none(path: Path) -> str | None:
+    try:
+        return path.read_text(errors="replace").strip()
+    except OSError:
+        return None
+
+
+def observe_linux_conditions(sysfs: Path) -> dict[str, object]:
+    """Power source, cpufreq governors and boost from sysfs; a value is None when sysfs does not report it."""
+    mains = [read_text_or_none(supply / "online") for supply in sorted((sysfs / "class/power_supply").glob("*"))
+             if read_text_or_none(supply / "type") == "Mains"]
+    power_source = None
+    if mains:
+        power_source = "ac" if "1" in mains else "battery"
+    governors = sorted({governor for governor in (
+        read_text_or_none(path) for path in (sysfs / "devices/system/cpu").glob("cpu[0-9]*/cpufreq/scaling_governor"))
+        if governor})
+    boost = read_text_or_none(sysfs / "devices/system/cpu/cpufreq/boost")
+    no_turbo = read_text_or_none(sysfs / "devices/system/cpu/intel_pstate/no_turbo")
+    cpu_boost = None
+    if boost in ("0", "1"):
+        cpu_boost = boost == "1"
+    elif no_turbo in ("0", "1"):
+        cpu_boost = no_turbo == "0"
+    return {"power_source": power_source, "cpu_frequency_governors": governors or None, "cpu_boost": cpu_boost,
+            "low_power_mode": None}
+
+
+def observe_macos_conditions(runner: Runner) -> dict[str, object]:
+    """Power source and Low Power Mode from ``pmset``; a value is None when pmset does not report it."""
+    def pmset(*arguments: str) -> str:
+        try:
+            completed = runner(["pmset", "-g", *arguments], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               text=True, errors="replace", timeout=SYSTEM_PROBE_TIMEOUT_SECONDS, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return (completed.stdout or "") if completed.returncode == 0 else ""
+
+    battery = pmset("batt")
+    power_source = "ac" if "'AC Power'" in battery else "battery" if "'Battery Power'" in battery else None
+    low_power = re.search(r"^\s*lowpowermode\s+([01])\s*$", pmset(), re.MULTILINE)
+    return {"power_source": power_source, "cpu_frequency_governors": None, "cpu_boost": None,
+            "low_power_mode": low_power.group(1) == "1" if low_power else None}
+
+
+def observe_host_conditions(system: str, sysfs: Path = Path("/sys"), runner: Runner = subprocess.run
+                            ) -> dict[str, object]:
+    """Best-effort host state that moves timings between sessions. Never raises."""
+    if system == "Linux":
+        return observe_linux_conditions(sysfs)
+    if system == "Darwin":
+        return observe_macos_conditions(runner)
+    return {name: None for name in COMPARED_HOST_CONDITIONS}
+
+
+def read_load_average() -> float | None:
+    try:
+        return os.getloadavg()[0]
+    except (AttributeError, OSError):
+        return None
+
+
+def condition_differences(report: Mapping[str, object], baseline: Mapping[str, object]) -> list[str]:
+    """Compared host conditions both reports know and that differ; older reports record none."""
+    current = report.get("host_conditions") or {}
+    previous = baseline.get("host_conditions") or {}
+    return [name for name in COMPARED_HOST_CONDITIONS
+            if current.get(name) is not None and previous.get(name) is not None and current[name] != previous[name]]
+
+
+def describe_host_conditions(conditions: Mapping[str, object]) -> str:
+    parts = []
+    if conditions.get("power_source") is not None:
+        parts.append(f"power {conditions['power_source']}")
+    if conditions.get("cpu_frequency_governors"):
+        parts.append(f"CPU governor {', '.join(conditions['cpu_frequency_governors'])}")
+    if conditions.get("cpu_boost") is not None:
+        parts.append(f"boost {'on' if conditions['cpu_boost'] else 'off'}")
+    if conditions.get("low_power_mode") is not None:
+        parts.append(f"Low Power Mode {'on' if conditions['low_power_mode'] else 'off'}")
+    load = conditions.get("load_average_1m") or {}
+    if load.get("start") is not None and load.get("end") is not None:
+        parts.append(f"1-minute load average {load['start']:.2f} at start, {load['end']:.2f} at end")
+    return "; ".join(parts) or "not reported by this host"
+
+
 def device_identity(declared: str | None, capabilities: set[str], system_gpus: Sequence[Mapping[str, str]],
                     results: Sequence[Mapping[str, object]]) -> dict[str, object]:
     adapters: list[object] = []
@@ -960,10 +1064,21 @@ def compare(report: Mapping[str, object], baseline: Mapping[str, object],
             if is_tail and report.get("percentile_method") != baseline.get("percentile_method"):
                 continue
             before = old.get("metrics", {}).get(name)
-            if not isinstance(before, dict) or not before.get("median"):
+            if not isinstance(before, dict) or not isinstance(before.get("median"), (int, float)):
                 continue
-            fraction = (current["median"] - before["median"]) / before["median"]
             separated = current["min"] > before["max"] or current["max"] < before["min"]
+            difference = current["median"] - before["median"]
+            if name.endswith(SHARE_SUFFIX):
+                deltas.setdefault(entry["id"], {})[name] = {
+                    "baseline_median": before["median"],
+                    "fraction": difference / before["median"] if before["median"] else None,
+                    "difference": difference,
+                    "notable": separated and abs(difference) >= SHARE_MINIMUM_EFFECT,
+                }
+                continue
+            if not before["median"]:
+                continue
+            fraction = difference / before["median"]
             trace_derived = name.startswith(TRACE_METRIC_PREFIXES) and name != "startup/launch_to_usable_ns"
             resolvable = (not trace_derived or not name.endswith(NANOSECOND_SUFFIXES)
                           or abs(current["median"] - before["median"]) >= TRACE_MINIMUM_EFFECT_NS)
@@ -984,6 +1099,8 @@ def same_host(report: Mapping[str, object], baseline: Mapping[str, object]) -> b
 
 
 def format_value(name: str, value: float) -> str:
+    if name.endswith(SHARE_SUFFIX):
+        return f"{value:.1%}"
     if name.endswith(NANOSECOND_SUFFIXES):
         for unit, scale in (("s", 1e9), ("ms", 1e6), ("µs", 1e3)):
             if abs(value) >= scale:
@@ -1013,6 +1130,8 @@ def render_summary(report: Mapping[str, object]) -> str:
             for adapter in device.get("engine_adapters", [])
         ) or "not observed"
         lines += ["", f"Device: {device['declared']} ({classes}). Engine-selected adapter: {adapters}."]
+    if "host_conditions" in report:
+        lines += ["", f"Host conditions: {describe_host_conditions(report['host_conditions'])}."]
     lines += [
         "",
         "Timings are report-only until a device lane calibrates a variability bound. A change is marked notable when the "
@@ -1023,6 +1142,9 @@ def render_summary(report: Mapping[str, object]) -> str:
     if baseline:
         lines += ["", f"Baseline: commit `{(baseline.get('commit') or 'unknown')[:12]}`"
                   + ("" if baseline.get("same_host") else " (different host identity; deltas are indicative only)") + "."]
+        if baseline.get("condition_differences"):
+            lines += [f"Host conditions differ from the baseline ({', '.join(baseline['condition_differences'])}); "
+                      "rerun both sides under the same conditions before acting on a change."]
         if baseline.get("same_percentiles", True) is False:
             lines += ["Percentile convention changed; p95 deltas are omitted until the next matching baseline."]
     lines += ["", "| Scenario | Status | Runs | Median elapsed | Notable changes |", "| --- | --- | --- | --- | --- |"]
@@ -1046,7 +1168,9 @@ def render_summary(report: Mapping[str, object]) -> str:
             spread = f"{metric['spread']:.1%}" if metric["spread"] is not None else "-"
             change = "-"
             if delta:
-                change = f"{delta['fraction']:+.1%}{' **notable**' if delta['notable'] else ''}"
+                shift = (f"{delta['difference'] * 100:+.1f} points" if "difference" in delta
+                         else f"{delta['fraction']:+.1%}")
+                change = f"{shift}{' **notable**' if delta['notable'] else ''}"
             lines.append(f"| `{name}` | {format_value(name, metric['median'])} | {format_value(name, metric['min'])} | "
                          f"{format_value(name, metric['max'])} | {spread} | "
                          f"{format_value(name, delta['baseline_median']) if delta else '-'} | {change} |")
@@ -1059,17 +1183,20 @@ def run_scenarios(root: Path, preset: str, build_dir: Path, output_dir: Path,
                   compiler: str, repetitions: int | None = None, baseline_path: Path | None = None,
                   device: str | None = None, controlled_environment: frozenset[str] | None = None,
                   runner: Runner = subprocess.run,
-                  system_gpus: Callable[[], list[dict[str, str]]] | None = None) -> dict[str, object]:
+                  system_gpus: Callable[[], list[dict[str, str]]] | None = None,
+                  host_conditions: Callable[[], dict[str, object]] | None = None) -> dict[str, object]:
     """Run the selected scenarios into a fresh output directory and write report.json and summary.md.
 
     ``device`` is the lane's declared adapter/driver identity. ``controlled_environment``
     defaults to the variables the selected scenarios set. ``system_gpus`` overrides
-    the OS GPU probe (tests pass a stub).
+    the OS GPU probe and ``host_conditions`` the power/CPU-frequency probe (tests pass stubs).
     """
     if controlled_environment is None:
         controlled_environment = environment_names([scenario for scenario, _ in selection])
     baseline = load_report(baseline_path) if baseline_path is not None else None
     prepare_output(output_dir)
+    conditions = dict(host_conditions() if host_conditions is not None else observe_host_conditions(platform.system()))
+    load_at_start = read_load_average()
     results: list[dict[str, object]] = []
     for scenario, skip_reason in selection:
         if skip_reason is not None:
@@ -1083,6 +1210,7 @@ def run_scenarios(root: Path, preset: str, build_dir: Path, output_dir: Path,
         print(f"  {result['status']}{': ' + str(result['reason']) if result.get('reason') else ''}", flush=True)
         results.append(result)
     shutil.rmtree(output_dir / "work", ignore_errors=True)
+    conditions["load_average_1m"] = {"start": load_at_start, "end": read_load_average()}
     report: dict[str, object] = {
         "schema": SCHEMA_VERSION,
         "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1092,6 +1220,7 @@ def run_scenarios(root: Path, preset: str, build_dir: Path, output_dir: Path,
         "compiler": compiler,
         "git": git_identity(root),
         "host": host_identity(),
+        "host_conditions": conditions,
         "ci": ci_identity(),
         "capabilities": sorted(capabilities),
         "device": device_identity(device, capabilities,
@@ -1102,7 +1231,8 @@ def run_scenarios(root: Path, preset: str, build_dir: Path, output_dir: Path,
     if baseline is not None:
         report["baseline"] = {"commit": baseline.get("git", {}).get("commit"), "created_utc": baseline.get("created_utc"),
                               "same_host": same_host(report, baseline),
-                              "same_percentiles": report["percentile_method"] == baseline.get("percentile_method")}
+                              "same_percentiles": report["percentile_method"] == baseline.get("percentile_method"),
+                              "condition_differences": condition_differences(report, baseline)}
         report["comparison"] = compare(report, baseline)
     (output_dir / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (output_dir / "summary.md").write_text(render_summary(report), encoding="utf-8")

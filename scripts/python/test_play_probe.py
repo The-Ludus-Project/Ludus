@@ -67,7 +67,13 @@ class ProbeTests(unittest.TestCase):
 
     def test_script_debug_requires_abi_1_1(self):
         self.assertEqual(validate_metadata(dict(METADATA, abi_minor=1, capabilities=11))["capabilities"], 11)
-        for fields in ({"abi_minor": 2}, {"capabilities": 16}, {"capabilities": 11}):
+        for fields in ({"abi_minor": 3}, {"capabilities": 32}, {"capabilities": 11}):
+            with self.subTest(fields=fields), self.assertRaises(ProbeError):
+                validate_metadata(dict(METADATA, **fields))
+
+    def test_world_frame_requires_abi_1_2(self):
+        self.assertEqual(validate_metadata(dict(METADATA, abi_minor=2, capabilities=19))["capabilities"], 19)
+        for fields in ({"abi_minor": 1, "capabilities": 19}, {"capabilities": 19}):
             with self.subTest(fields=fields), self.assertRaises(ProbeError):
                 validate_metadata(dict(METADATA, **fields))
 

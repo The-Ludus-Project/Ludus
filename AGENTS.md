@@ -408,6 +408,18 @@ rejects the explicit `== true`/`== false` style.
   `config/gpu_capabilities.json`. `scripts/python/gpu_coverage.py` turns a ctest
   log and device record into ledger rows.
 
+### Screen-reader evidence is not required
+
+- Ludus builds visual games. Do not require, plan or request live
+  screen-reader runs (VoiceOver, Narrator, Orca, TalkBack) or captured speech as
+  acceptance evidence, and do not hold an issue for them.
+- Do not add screen-reader journeys to issue acceptance criteria, validation
+  records or reference-review follow-up tasks. Treat existing screen-reader
+  wording in an issue as dropped, not as a coverage gap.
+- Existing semantic-accessibility code (for example CocoaAccessibility) stays
+  covered by its automated tests, such as the in-process AppKit tree checks.
+  Validate UI work with keyboard, controller and host IME journeys.
+
 ### Shared shader functions for render graphs
 
 - Template render graphs are copied into user projects; keep only their technique

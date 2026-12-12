@@ -1,4 +1,5 @@
 #include "internal/world_probe_volume.h"
+#include "internal/world_renderable.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -89,8 +90,7 @@ bool WorldGiProbeVolume::IsCoverageLimited() const noexcept
 bool IsStandaloneWorldGiProbeVolume(const QJsonObject& entity, const QJsonObject& components)
 {
     return components.size() == 2 && components.contains(GetGiProbeVolumeComponentId()) == true &&
-           components.contains(QStringLiteral("transform")) == true &&
-           entity.contains(QStringLiteral("scene")) == false;
+           components.contains(QStringLiteral("transform")) == true && HasWorldSceneSlot(entity) == false;
 }
 
 bool TryReadStandaloneProbeEdit(const QJsonObject& before,

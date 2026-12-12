@@ -441,6 +441,7 @@ struct ForwardSceneResources::State final
     MaterialProgram ProbeProgram{};
     bool IsClustered = false;
     bool HasMeshLights = false;
+    bool CanRefinePointShadowFaces = false;
     bool HasSurfaceCharts = false;
     bool HasProbeGi = false;
     StaticArray<MeshEntry, CACHE_MESH_COUNT> Meshes{};
@@ -959,7 +960,8 @@ Status ForwardSceneResources::Initialize(rhi::DeviceHandle device,
                                          bool isClustered,
                                          bool hasMeshLights,
                                          MaterialProgram surfaceChartProgram,
-                                         MaterialProgram probeProgram) noexcept
+                                         MaterialProgram probeProgram,
+                                         bool canRefinePointShadowFaces) noexcept
 {
     if (mState.Get() != nullptr)
     {
@@ -979,6 +981,7 @@ Status ForwardSceneResources::Initialize(rhi::DeviceHandle device,
     allocationOrNull->HasProbeGi = inoutRenderer.GetStatus(probeProgram) == Status::Ready;
     allocationOrNull->IsClustered = isClustered;
     allocationOrNull->HasMeshLights = hasMeshLights;
+    allocationOrNull->CanRefinePointShadowFaces = canRefinePointShadowFaces;
     mState.Reset(allocationOrNull);
     return Status::Ready;
 }
@@ -1797,7 +1800,8 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                                                                       reservedSquares,
                                                                       candidate.MeshLightShadowCasters,
                                                                       atlas.PunctualWords,
-                                                                      candidate.UnshadowedPunctualLights);
+                                                                      candidate.UnshadowedPunctualLights,
+                                                                      owner.CanRefinePointShadowFaces);
             if (punctual != Status::Ready)
             {
                 return punctual;
@@ -1806,9 +1810,10 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 static_cast<uint32>(candidate.MeshLightShadowCasters.GetSize() - meshCasterCount);
             if (candidate.MeshLightShadowCasters.IsEmpty() == false)
             {
-                if (AllocateRasterMeshLightShadowFaces(candidate.MeshLightShadowCasters,
-                                                       MESH_LIGHT_SHADOW_ATLAS_TEXELS,
-                                                       reservedSquares) == false)
+                if (AllocateRasterMeshLightShadowFaces(
+                        candidate.MeshLightShadowCasters,
+                        MESH_LIGHT_SHADOW_ATLAS_TEXELS,
+                        { .ReservedSquareCount = reservedSquares, .NearTileCount = atlas.DirectionalCount }) == false)
                 {
                     return Status::OutOfMemory;
                 }

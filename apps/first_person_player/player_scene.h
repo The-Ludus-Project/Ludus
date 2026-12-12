@@ -1,6 +1,6 @@
 #pragma once
 
-#include "playable_snapshot.h"
+#include <ludus/gameplay/playable_world/playable_snapshot.h>
 #include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/graphics/renderer/render_graph.hpp>
 

@@ -84,7 +84,8 @@ public:
                                                bool isClustered = false,
                                                bool hasMeshLights = false,
                                                MaterialProgram surfaceChartProgram = {},
-                                               MaterialProgram probeProgram = {}) noexcept;
+                                               MaterialProgram probeProgram = {},
+                                               bool canRefinePointShadowFaces = false) noexcept;
     /// Consume every input before returning. Failure preserves a null generation.
     [[nodiscard]] rhi::RasterStatus Prepare(const RenderGraphSceneDescription& scene,
                                             foundation::core::UniquePtr<ForwardSceneGeneration>& outGeneration,

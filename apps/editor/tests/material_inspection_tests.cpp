@@ -301,3 +301,190 @@ TEST_CASE("Material inspection preserves output without a cooked definition or o
     CHECK(DescribeSceneObjectMaterial(scene, QString(COATED_ID), rows) == false);
     CHECK(rows[0].Value == previous[0].Value);
 }
+
+namespace
+{
+constexpr QLatin1StringView RANGE_ID{"00000000-0000-4000-8000-000000000004"};
+/// Byte count of one RGBA8 texel in the range fixtures.
+constexpr usize RANGE_TEXEL_BYTES = format::TEXEL_BYTES;
+
+/// Append a width × 1 texture whose texel i has grey colour greys[i] and alpha alphas[i]; returns its index.
+ludus::foundation::uint32 AppendRangeTexture(ludus::resources::SceneDefinition& inoutDefinition,
+                                             const QVector<ludus::foundation::uint8>& greys,
+                                             const QVector<ludus::foundation::uint8>& alphas,
+                                             bool isLinear)
+{
+    REQUIRE(greys.size() == alphas.size());
+    const usize index = inoutDefinition.Textures.GetSize();
+    REQUIRE(inoutDefinition.Textures.TryResize(index + 1) == true);
+    ludus::resources::SceneTexture& texture = inoutDefinition.Textures[index];
+    texture.Width = static_cast<ludus::foundation::uint32>(greys.size());
+    texture.Height = 1;
+    texture.IsLinear = isLinear;
+    REQUIRE(texture.Pixels.TryResize(static_cast<usize>(greys.size()) * RANGE_TEXEL_BYTES) == true);
+    for (qsizetype texel = 0; texel < greys.size(); ++texel)
+    {
+        const usize offset = static_cast<usize>(texel) * RANGE_TEXEL_BYTES;
+        texture.Pixels[offset] = greys[texel];
+        texture.Pixels[offset + 1] = greys[texel];
+        texture.Pixels[offset + 2] = greys[texel];
+        texture.Pixels[offset + 3] = alphas[texel];
+    }
+    return static_cast<ludus::foundation::uint32>(index);
+}
+
+/// A cooked scene of one metallic/roughness object, RANGE_ID, whose material a test fills in.
+RenderScene MakeRangeScene(ludus::foundation::SharedPtr<ludus::resources::SceneDefinition>& outDefinition)
+{
+    using namespace ludus::foundation;
+    REQUIRE(TryMakeShared<ludus::resources::SceneDefinition>(GetSystemAllocationDomain(), outDefinition) ==
+            OwnershipStatus::Ok);
+    REQUIRE(outDefinition->Materials.TryResize(1) == true);
+    ludus::resources::SceneMaterial& material = outDefinition->Materials[0];
+    material.HasSourceMaterial = true;
+    material.Scattering.Model = format::MaterialModel::MetallicRoughness;
+    RenderScene scene;
+    scene.Definition = outDefinition;
+    PreviewObject object;
+    object.Id = QString(RANGE_ID);
+    object.Surface = 0;
+    scene.Objects.append(object);
+    return scene;
+}
+} // namespace
+
+TEST_CASE("Base colour range sorts non-metal samples by the PBR Guide's brightness range",
+          "[editor][world][material][pbr-range]")
+{
+    ludus::foundation::SharedPtr<ludus::resources::SceneDefinition> definition;
+    const RenderScene scene = MakeRangeScene(definition);
+    ludus::resources::SceneMaterial& material = definition->Materials[0];
+    // Below 30, between 30 and 50, mid grey and above 240; the white factor keeps the sRGB codes as authored.
+    material.Texture = AppendRangeTexture(*definition, {20, 40, 128, 250}, {255, 255, 255, 255}, false);
+    BaseColourRange range;
+    REQUIRE(AssessBaseColourRange(*definition, material, range) == true);
+    CHECK(range.SampleCount == 4);
+    CHECK(range.NonMetalCount == 4);
+    CHECK(range.DarkCount == 1);
+    CHECK(range.StrictDarkCount == 2);
+    CHECK(range.BrightCount == 1);
+    CHECK(range.RawMetalCount == 0);
+    CHECK(range.TransitionCount == 0);
+
+    QVector<MaterialPropertyRow> rows;
+    REQUIRE(DescribeSceneObjectMaterial(scene, QString(RANGE_ID), rows) == true);
+    const MaterialPropertyRow* rowOrNull = FindRowOrNull(rows, QStringLiteral("Base colour range"));
+    REQUIRE(rowOrNull != nullptr);
+    CHECK(rowOrNull->Value == QStringLiteral("25% too dark · 25% too bright"));
+    // The failure names its counts and the repair.
+    CHECK(rowOrNull->Detail.contains(QStringLiteral("Non-metal: 4 samples; 1 below 30, 2 below 50, 1 above 240.")) ==
+          true);
+    CHECK(rowOrNull->Detail.contains(QStringLiteral("re-import")) == true);
+
+    // The ends of the tolerant range are inside it despite the sRGB transfer's rounding.
+    material.Texture = AppendRangeTexture(*definition, {30, 240}, {255, 255}, false);
+    REQUIRE(AssessBaseColourRange(*definition, material, range) == true);
+    CHECK(range.DarkCount == 0);
+    CHECK(range.StrictDarkCount == 1);
+    CHECK(range.BrightCount == 0);
+    REQUIRE(DescribeSceneObjectMaterial(scene, QString(RANGE_ID), rows) == true);
+    rowOrNull = FindRowOrNull(rows, QStringLiteral("Base colour range"));
+    REQUIRE(rowOrNull != nullptr);
+    CHECK(rowOrNull->Value == QStringLiteral("Within the tolerant range"));
+    CHECK(rowOrNull->Detail.contains(QStringLiteral("re-import")) == false);
+
+    // The linear factor scales the decoded map: half of linear 0.5 grey (code 188) is code 137, within range.
+    material.Texture = AppendRangeTexture(*definition, {188}, {255}, false);
+    material.Reflectance = {.5F, .5F, .5F};
+    REQUIRE(AssessBaseColourRange(*definition, material, range) == true);
+    CHECK(range.StrictDarkCount == 0);
+    CHECK(range.BrightCount == 0);
+}
+
+TEST_CASE("Base colour range checks raw metal and skips transitional metallic", "[editor][world][material][pbr-range]")
+{
+    ludus::foundation::SharedPtr<ludus::resources::SceneDefinition> definition;
+    const RenderScene scene = MakeRangeScene(definition);
+    ludus::resources::SceneMaterial& material = definition->Materials[0];
+    material.Metallic = 1;
+    // Bright and dim raw metal (metallic codes 255 and 235), then a dirt-like blend at 128.
+    material.Texture = AppendRangeTexture(*definition, {200, 100, 60}, {255, 255, 255}, false);
+    material.SurfaceTexture = AppendRangeTexture(*definition, {128, 128, 128}, {255, 235, 128}, true);
+    BaseColourRange range;
+    REQUIRE(AssessBaseColourRange(*definition, material, range) == true);
+    CHECK(range.SampleCount == 3);
+    CHECK(range.NonMetalCount == 0);
+    CHECK(range.RawMetalCount == 2);
+    CHECK(range.DimMetalCount == 1);
+    CHECK(range.TransitionCount == 1);
+    QVector<MaterialPropertyRow> rows;
+    REQUIRE(DescribeSceneObjectMaterial(scene, QString(RANGE_ID), rows) == true);
+    CHECK(FindValue(rows, QStringLiteral("Base colour range")) == QStringLiteral("50% of raw metal too dim"));
+
+    // Only transitional metallic: nothing is compared, and the row says so.
+    material.Metallic = .5F;
+    material.SurfaceTexture = format::NO_TEXTURE;
+    REQUIRE(DescribeSceneObjectMaterial(scene, QString(RANGE_ID), rows) == true);
+    CHECK(FindValue(rows, QStringLiteral("Base colour range")) ==
+          QStringLiteral("Not checked: metallic between ranges"));
+
+    // A Diffuse material has no metallic lobe, so the same record is all non-metal.
+    material.Scattering.Model = format::MaterialModel::Diffuse;
+    REQUIRE(AssessBaseColourRange(*definition, material, range) == true);
+    CHECK(range.NonMetalCount == 3);
+    CHECK(range.RawMetalCount == 0);
+}
+
+TEST_CASE("Base colour range skips masked texels and bounds its samples", "[editor][world][material][pbr-range]")
+{
+    ludus::foundation::SharedPtr<ludus::resources::SceneDefinition> definition;
+    static_cast<void>(MakeRangeScene(definition));
+    ludus::resources::SceneMaterial& material = definition->Materials[0];
+    material.IsAlphaMasked = true;
+    material.AlphaCutoff = .5F;
+    // The black texel is cut out, so only the mid grey is compared.
+    material.Texture = AppendRangeTexture(*definition, {0, 128}, {0, 255}, false);
+    BaseColourRange range;
+    REQUIRE(AssessBaseColourRange(*definition, material, range) == true);
+    CHECK(range.SampleCount == 2);
+    CHECK(range.NonMetalCount == 1);
+    CHECK(range.DarkCount == 0);
+
+    // A map wider than the sample grid is sampled at most BASE_COLOUR_RANGE_SAMPLE_EXTENT times along that axis.
+    material.IsAlphaMasked = false;
+    const QVector<ludus::foundation::uint8> wide(static_cast<qsizetype>(2 * BASE_COLOUR_RANGE_SAMPLE_EXTENT), 128);
+    material.Texture = AppendRangeTexture(*definition, wide, wide, false);
+    REQUIRE(AssessBaseColourRange(*definition, material, range) == true);
+    CHECK(range.SampleCount == BASE_COLOUR_RANGE_SAMPLE_EXTENT);
+
+    // An untextured material is one sample of its factor.
+    material.Texture = format::NO_TEXTURE;
+    material.Reflectance = {0, 0, 0};
+    REQUIRE(AssessBaseColourRange(*definition, material, range) == true);
+    CHECK(range.SampleCount == 1);
+    CHECK(range.DarkCount == 1);
+}
+
+TEST_CASE("Base colour range preserves output for other models and malformed textures",
+          "[editor][world][material][pbr-range]")
+{
+    ludus::foundation::SharedPtr<ludus::resources::SceneDefinition> definition;
+    static_cast<void>(MakeRangeScene(definition));
+    ludus::resources::SceneMaterial& material = definition->Materials[0];
+    material.Texture = AppendRangeTexture(*definition, {20}, {255}, false);
+    BaseColourRange range;
+    range.SampleCount = 7;
+    material.Texture = 9;
+    CHECK(AssessBaseColourRange(*definition, material, range) == false);
+    CHECK(range.SampleCount == 7);
+    material.Texture = 0;
+    REQUIRE(definition->Textures[0].Pixels.TryResize(1) == true);
+    CHECK(AssessBaseColourRange(*definition, material, range) == false);
+    CHECK(range.SampleCount == 7);
+
+    // A conductor's base colour is not metallic/roughness data; its inspector has no range row.
+    const RenderScene other = MakeScene();
+    QVector<MaterialPropertyRow> rows;
+    REQUIRE(DescribeSceneObjectMaterial(other, QString(CONDUCTOR_ID), rows) == true);
+    CHECK(FindRowOrNull(rows, QStringLiteral("Base colour range")) == nullptr);
+}
