@@ -1102,6 +1102,8 @@ TEST_CASE("Legacy software ray packages require recooking", "[render-graph][ray-
     constexpr usize UNIFORM_BLOCK_COUNT_OFFSET = 7 * WORD_BYTES;
     constexpr usize UNIFORM_FIELD_COUNT_OFFSET = 8 * WORD_BYTES;
     constexpr usize STAGE_COUNT_OFFSET = 9 * WORD_BYTES;
+    const uint32 sourceVersion = readWord(WORD_BYTES);
+    bytes.RemoveRange(format::HEADER_BYTES, format::GetPackageHeaderBytes(sourceVersion));
     const uint32 resourceCount = readWord(RESOURCE_COUNT_OFFSET);
     const uint32 cameraCount = readWord(CAMERA_COUNT_OFFSET);
     REQUIRE(readWord(PASS_COUNT_OFFSET) == 1);
@@ -1124,6 +1126,11 @@ TEST_CASE("Legacy software ray packages require recooking", "[render-graph][ray-
         // Forward stages carry a texture-name table this walk does not skip; none are expected here.
         REQUIRE((role < format::FORWARD_STAGE_ROLE_FIRST || role == format::NATIVE_RAY_STAGE_ROLE) == true);
         usize end = stage + format::STAGE_FIELD_COUNT * WORD_BYTES;
+        if (sourceVersion >= format::PROGRAM_NAME_PACKAGE_VERSION)
+        {
+            const uint32 programNameBytes = readWord(end);
+            bytes.RemoveRange(end, end + WORD_BYTES + padWord(programNameBytes));
+        }
         if (role == static_cast<uint32>(format::StageRole::RayCompute) ||
             role == static_cast<uint32>(format::StageRole::SceneRayCompute) ||
             role == static_cast<uint32>(format::StageRole::PersistentRayCompute) ||
@@ -1148,6 +1155,17 @@ TEST_CASE("Legacy software ray packages require recooking", "[render-graph][ray-
         }
     }
     REQUIRE(TryWriteLittleEndian(legacyStageCount, {bytes.GetData() + STAGE_COUNT_OFFSET, WORD_BYTES}) == true);
+    // Legacy packages have no native graph record or per-program reader mask.
+    if (sourceVersion >= format::RECORD_READER_PACKAGE_VERSION)
+    {
+        REQUIRE(readWord(stage + WORD_BYTES) == 0);
+        bytes.RemoveRange(stage + WORD_BYTES, stage + 2 * WORD_BYTES);
+    }
+    if (sourceVersion >= format::NATIVE_GRAPH_RECORD_PACKAGE_VERSION)
+    {
+        REQUIRE(readWord(stage) == 0);
+        bytes.RemoveRange(stage, stage + WORD_BYTES);
+    }
     // This fixture has no storage records. Keep the count for the version 8 decode.
     REQUIRE(readWord(stage) == 0);
     const usize sceneResourceOffset = stage + WORD_BYTES;
@@ -1165,7 +1183,9 @@ TEST_CASE("Legacy software ray packages require recooking", "[render-graph][ray-
     const uint32 nameBytes = readWord(passNameOffset);
     REQUIRE(nameBytes == package.GetPlan().PassNames[0].GetSize());
     const usize nameRecordBytes = WORD_BYTES + padWord(nameBytes);
-    REQUIRE(passNameOffset + nameRecordBytes == bytes.GetSize());
+    REQUIRE(passNameOffset + nameRecordBytes <= bytes.GetSize());
+    // The source decoded successfully, so its optional tables can be discarded as a unit.
+    bytes.RemoveRange(passNameOffset + nameRecordBytes, bytes.GetSize());
     bytes.RemoveRange(sceneResourceOffset, passNameOffset);
     // Versions 6 through 8 lack the three per-pass words added in version 9.
     constexpr usize LEGACY_PASS_FIELDS = 10;
@@ -1425,13 +1445,19 @@ TEST_CASE("Per-program ray kernels decode only with a mask that names exactly th
 {
     const Array<uint8> valid =
         ReadPackageBytes({LUDUS_RG3_ORDERED_RAY_PER_PROGRAM_DIRECTORY, "rg2_ordered_ray_per_program.lurgrt"});
-    constexpr usize VERSION_OFFSET = sizeof(uint32);
-    REQUIRE(valid.GetSize() > VERSION_OFFSET + sizeof(uint32));
+    constexpr usize WORD_BYTES = sizeof(uint32);
+    constexpr usize VERSION_OFFSET = WORD_BYTES;
+    constexpr usize RESOURCE_COUNT_OFFSET = 2 * WORD_BYTES;
+    REQUIRE(valid.GetSize() >= RESOURCE_COUNT_OFFSET + WORD_BYTES);
     uint32 version = 0;
-    REQUIRE(TryReadLittleEndian({valid.GetData() + VERSION_OFFSET, sizeof(uint32)}, version) == true);
-    REQUIRE(version == format::PROGRAM_COMPUTE_PACKAGE_VERSION);
-    // The cooker writes the program compute mask as the package's last word.
-    const usize maskOffset = valid.GetSize() - sizeof(uint32);
+    REQUIRE(TryReadLittleEndian({valid.GetData() + VERSION_OFFSET, WORD_BYTES}, version) == true);
+    REQUIRE(version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION);
+    uint32 resourceCount = 0;
+    REQUIRE(TryReadLittleEndian({valid.GetData() + RESOURCE_COUNT_OFFSET, WORD_BYTES}, resourceCount) == true);
+    const usize encodingBytes =
+        version >= format::COLOR_ENCODING_PACKAGE_VERSION ? usize{resourceCount} * WORD_BYTES : 0;
+    REQUIRE(valid.GetSize() >= encodingBytes + WORD_BYTES);
+    const usize maskOffset = valid.GetSize() - encodingBytes - WORD_BYTES;
     const auto decode = [&valid, maskOffset](uint32 mask, uint32 packageVersion) {
         Array<uint8> bytes = Array<uint8>::FromRange(valid.AsView());
         REQUIRE(TryWriteLittleEndian(mask, {bytes.GetData() + maskOffset, sizeof(uint32)}) == true);
@@ -1441,12 +1467,12 @@ TEST_CASE("Per-program ray kernels decode only with a mask that names exactly th
     };
     constexpr uint32 PROGRAM_KERNEL_MASK = 0b110;
     CHECK(decode(PROGRAM_KERNEL_MASK, version) == renderer::RenderGraphPackageStatus::Ready);
-    // Every set bit needs a kernel, every kernel needs its bit, and a version 50 package needs a nonzero mask.
+    // Every set bit needs a kernel and every kernel needs its bit.
     CHECK(decode(0, version) == renderer::RenderGraphPackageStatus::Malformed);
     CHECK(decode(0b010, version) == renderer::RenderGraphPackageStatus::Malformed);
     CHECK(decode(0b111, version) == renderer::RenderGraphPackageStatus::Malformed);
     CHECK(decode(0b1110, version) == renderer::RenderGraphPackageStatus::Malformed);
-    // Earlier versions have no per-program roles.
+    // A package cannot claim a format predating its per-program data.
     CHECK(decode(PROGRAM_KERNEL_MASK, format::NAMED_UNIFORM_PACKAGE_VERSION) ==
           renderer::RenderGraphPackageStatus::Malformed);
 }

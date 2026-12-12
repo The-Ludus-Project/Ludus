@@ -28,20 +28,35 @@
     "timestamp-queries": {
       "gate": "rhi::ArmGpuPassTimings returns Ready"
     },
+    "raster-pass-statistics": {
+      "gate": "Per-pass vertex and fragment invocations and precise passing samples match the layered triangle fixture"
+    },
     "surface-presentation": {
       "gate": "A native surface presents to a window system"
     },
     "device-loss-recovery": {
       "gate": "The device recovers from an actual GPU hardware loss (reset or removal), not an injected one"
     },
+    "gpu-fault-diagnostics": {
+      "gate": "A controlled physical GPU fault reports the available native fault evidence before teardown"
+    },
     "gpu-annotations": {
       "gate": "External capture inspection shows resource names and the backend's supported nested execution labels; qualification states the inspected resource kinds and capture route"
+    },
+    "dual-driver-selection": {
+      "gate": "Explicit Vulkan device creation selects each of two drivers exposing one physical GPU"
     },
     "detached-gpu-replay": {
       "gate": "The native viewer reopens a verified bundle outside the producer tree and reproduces a checked output on the named capture route"
     }
   },
   "tests": [
+    {
+      "pattern": "^ludus_rhi_vulkan_dual_driver_selection$",
+      "capabilities": [
+        "dual-driver-selection"
+      ]
+    },
     {
       "pattern": "^ludus_sdk_prepared_categorical$",
       "capabilities": [

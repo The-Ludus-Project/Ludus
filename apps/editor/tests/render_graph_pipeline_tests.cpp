@@ -470,6 +470,45 @@ TEST_CASE("pipeline nodes edit custom interfaces with connection-safe undo and s
     CHECK(reloaded.GetDraft(ROOT_GRAPH) == document.GetDraft(ROOT_GRAPH));
 }
 
+TEST_CASE("A migrated draw switches to blended loads in one undoable edit",
+          "[editor][render-graph][pipeline][draw-selection]")
+{
+    QTemporaryDir project;
+    RenderGraphDocument document;
+    REQUIRE(document.Load(MakePackage(project), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    const QString configuration = QStringLiteral("ColorAndDepth");
+    const QJsonObject original = GetConfiguration(document, LIBRARY, configuration);
+    const QJsonObject manifest =
+        QJsonDocument::fromJson(document.GetDraft(QStringLiteral("main.lushader.json"))).object();
+    QJsonObject node;
+    REQUIRE(MigrateRasterNode(original.value(QStringLiteral("nodes")).toArray().first().toObject(), manifest, node) ==
+            true);
+    RenderGraphPipelineEditor editor(node);
+    QJsonObject applied;
+    QObject::connect(&editor, &RenderGraphPipelineEditor::Edited, &editor, [&applied](const QJsonObject& candidate) {
+        applied = candidate;
+    });
+    QComboBox* selectionOrNull = editor.findChild<QComboBox*>(QStringLiteral("renderGraphDrawSelection"));
+    REQUIRE(selectionOrNull != nullptr);
+    CHECK(selectionOrNull->currentData() == QStringLiteral("Both"));
+    selectionOrNull->setCurrentIndex(selectionOrNull->findData(QStringLiteral("Transparent")));
+    REQUIRE(applied.value(QStringLiteral("state")).toObject().value(QStringLiteral("blend")) ==
+            QStringLiteral("Premultiplied"));
+    QString error;
+    const RenderGraphDocumentStatus status = document.ReplaceNode(LIBRARY, configuration, applied, &error);
+    INFO(error.toStdString());
+    REQUIRE(status == RenderGraphDocumentStatus::Ok);
+    const QByteArray accepted = document.GetDraft(LIBRARY);
+    QJsonObject invocation = applied.value(QStringLiteral("invocation")).toObject();
+    invocation.insert(QStringLiteral("order"), QStringLiteral("State"));
+    applied.insert(QStringLiteral("invocation"), invocation);
+    CHECK(document.ReplaceNode(LIBRARY, configuration, applied, &error) == RenderGraphDocumentStatus::InvalidEdit);
+    CHECK(error.contains(QStringLiteral("Back to front")) == true);
+    CHECK(document.GetDraft(LIBRARY) == accepted);
+    REQUIRE(document.Undo() == true);
+    CHECK(GetConfiguration(document, LIBRARY, configuration) == original);
+}
+
 TEST_CASE("legacy raster conversion retains shader state and resource ports", "[editor][render-graph][pipeline]")
 {
     QTemporaryDir project;

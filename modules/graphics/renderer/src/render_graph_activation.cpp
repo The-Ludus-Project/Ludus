@@ -1185,9 +1185,10 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     const uint32 magic = reader.ReadWord();
     const uint32 version = reader.ReadWord();
     if (magic != expectedMagic ||
-        (version != format::POINT_SHADOW_FACE_PACKAGE_VERSION && version != format::COLOR_ENCODING_PACKAGE_VERSION &&
-         version != format::PROGRAM_NAME_PACKAGE_VERSION && version != format::PROGRAM_COMPUTE_PACKAGE_VERSION &&
-         version != format::NAMED_UNIFORM_PACKAGE_VERSION && version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
+        (version != format::POINT_SHADOW_FACE_PACKAGE_VERSION && version != format::DRAW_SELECTION_PACKAGE_VERSION &&
+         version != format::COLOR_ENCODING_PACKAGE_VERSION && version != format::PROGRAM_NAME_PACKAGE_VERSION &&
+         version != format::PROGRAM_COMPUTE_PACKAGE_VERSION && version != format::NAMED_UNIFORM_PACKAGE_VERSION &&
+         version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
          version != format::SAMPLED_TEXTURES_PACKAGE_VERSION &&
          version != format::SHADER_TEXTURE_ACCESS_PACKAGE_VERSION && version != format::RECORD_READER_PACKAGE_VERSION &&
          version != format::NATIVE_GRAPH_RECORD_PACKAGE_VERSION && version != format::IMAGE_LAUNCH_PACKAGE_VERSION &&
@@ -1637,6 +1638,18 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
                 return RenderGraphPackageStatus::Malformed;
             }
             resource.Encoding = static_cast<format::ColorEncoding>(encoding);
+        }
+    }
+    if (version >= format::DRAW_SELECTION_PACKAGE_VERSION)
+    {
+        for (usize index = 0; index < candidate->Header.PassCount; ++index)
+        {
+            format::Pass& pass = candidate->Passes[index];
+            pass.Selection = static_cast<format::DrawSelection>(reader.ReadWord());
+            if (format::IsDrawSelectionValid(pass) == false)
+            {
+                return RenderGraphPackageStatus::Malformed;
+            }
         }
     }
     if (reader.IsComplete() == false)

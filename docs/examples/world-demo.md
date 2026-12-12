@@ -488,6 +488,94 @@ outside an idle boundary or while commands/completions await the next tick.
 A replay file format and
 cross-platform floating-point determinism are future work.
 
+### Spawn dust fixture
+
+A completed runtime Spawn event carries the anchor for one dust puff. The
+application consumes the outbox before acquiring the next image. An event's room,
+completed tick and sequence address its random samples under the session seed.
+The application samples motion at the latest completed tick, including when a
+presentation repeats a tick or catches up across several. World activation
+retires the previous pool. Particle state belongs to the application, and replay
+hashes cover authoritative World state.
+
+The puff lasts 25 ticks (about 0.42 s at 60 Hz). Its six clumps start in a
+shallow band under the spawn anchor. Their centres are 0.10–0.33 world units
+to either side and 0.38–0.54 units below. They spread sideways and rise as
+they grow and fade, travelling 0.32–0.72 units out and 0.28–0.50 units up over
+the nominal lifetime. The last sample is at age 24, and age 25 returns no
+draws. [KinemaFX §4.1.1](https://arxiv.org/html/2507.19782v1#S4.SS1.SSS1)
+
+The pool holds eight whole bursts (48 particles). A full pool preserves
+its current bursts and drops the incoming burst. Admission uses each event's own
+tick, so a skipped image cannot change which burst gets the last slot.
+
+The clumps use the unit quad and the existing straight-alpha Painter input over
+the room's Linear8 target. The renderer associates the colour when preparing
+the draw. For this untextured puff, the colour contract is one alpha-blended
+Painter layer with straight linear RGBA tints. A second consumer or measured
+bottleneck would justify revisiting that choice.
+
+To see the fixture on a native build, package the checked-in rooms and use the
+first room with its fixed camera. The guard appears at world position (2.5, 2.2)
+on tick 120, two seconds after activation. Leave the controls idle for a
+repeatable comparison.
+
+```bash
+python scripts/pack apps/world_demo/levels out/world-levels.lupak
+player=out/build/linux-clang-development/apps/world_demo/ludus_world_demo
+"$player" --level-pack out/world-levels.lupak first-room.world.json --spawn-dust-fixture
+"$player" --level-pack out/world-levels.lupak first-room.world.json --spawn-dust-baseline
+```
+
+Both runs issue the same Spawn at the same tick with the same room seed and
+camera. The baseline hides the dust. For an observed comparison, alternate
+which run each participant sees first. Ask what happened and where before
+explaining the cue. Record events they miss or misattribute, and whether the
+dust makes the new guard harder to see. Judge those observations alongside the
+scene raster cost within the 16.67 ms frame interval at 60 Hz.
+[How does Juicy Game Feedback Motivate?](https://people.csail.mit.edu/dkao/pdf/3613904.3642656.pdf)
+[User Experience Research and Design in Video Games](https://portal.findresearcher.sdu.dk/en/publications/user-experience-research-and-design-in-video-games/)
+
+The `[spawn-dust]` cases in `ludus_world_render_items_tests` compare the initial,
+early, middle and final samples at 30 and 144 Hz, stress overflow at expiry,
+compare World hashes against a presentation-free control, and exercise reset
+and World replacement. The GPU pixel check compares overlapping Painter draws
+against an independent straight-alpha blend and display transform.
+
+#### Native Vulkan evidence
+
+On an Intel UHD Graphics 620 with Mesa 26.0.8, both relocated package runs
+presented 175 frames and logged one Spawn at tick 120. The 960 × 640 Wayland
+readback sequence below uses the packaged room, a fixed 60 Hz fixture clock
+and the same crop around the spawn in every frame. Both modes had matching
+World hashes at the sampled ticks. The cue changed 162 pixels at birth, 236
+at the early sample, 340 at the middle sample and 626 at the final sample.
+The two images matched pixel for pixel before Spawn and from the first
+post-expiry sample. The guard remained visible above the clumps at birth and
+through the fading trail during visual inspection.
+
+![Cropped Vulkan frames showing the spawn before the event, a baseline at birth, and the cue at birth, early, middle, final and expired ticks](images/world-demo-spawn-dust.png)
+
+For cost, a local instrumented run held the same completed tick after the
+spawn and sampled the existing `Viewport/Scene` GPU scope. Each row contains
+at least 138 samples. The stress run queued ten Spawn events before tick 120
+and applied the same commands in visible and baseline runs. The CPU update at
+birth took 2.6 µs for one burst and 15.0 µs for stress in the visible run.
+Stress reached 48 particles and rejected two incoming bursts. The median CPU
+draw extraction time at the held tick was 0.86 µs for six particles and
+1.66 µs for 48.
+
+| Workload | Visible scene instances | Scene draw packets | GPU median | GPU p95 |
+| --- | ---: | ---: | ---: | ---: |
+| One Spawn, baseline | 61 | 1 | 0.425 ms | 0.775 ms |
+| One Spawn, cue visible | 67 | 2 | 0.452 ms | 0.789 ms |
+| Ten Spawns, baseline | 70 | 1 | 0.447 ms | 0.782 ms |
+| Ten Spawns, cue visible | 118 | 2 | 0.456 ms | 0.795 ms |
+
+The scope covers the scene raster pass. Its measured cost stays below 0.8 ms
+at p95 for this workload. Keep the effect demo-owned given the single consumer
+and the measured cost. The observed comparison with players is still pending.
+
 ## Rendering and validation
 
 The player draws each frame through the engine

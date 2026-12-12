@@ -38,7 +38,7 @@ struct HostedFrameTraceAccess
 {
     static void AttachWindow(FramePresenter& inoutPresenter, core::UniquePtr<platform::Window> window) noexcept
     {
-        inoutPresenter.Window_ = core::Move(window);
+        inoutPresenter.mWindow = core::Move(window);
         inoutPresenter.attachKeyboardSink();
     }
 

@@ -8,6 +8,7 @@
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/profiling/profiling.hpp>
+#include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/rhi.h>
@@ -242,9 +243,15 @@ TEST_CASE("Editor viewport reports navigation CPU GPU and presentation latency",
     // accepts exactly one adapter observation for this process.
     if (hasMeshLights == true)
     {
+        const rhi::AdapterDriverInfo& driver = adapter.Driver;
+        const rhi::DriverConformanceVersion& version = driver.ConformanceVersion;
         output << "R7ADAPTER," << QByteArray(adapter.Name).toHex() << ',' << adapter.VendorId << ',' << adapter.DeviceId
                << ',' << adapter.DriverVersion << ',' << (adapter.SoftwareKnown == true ? 1 : 0) << ','
-               << (adapter.Software == true ? 1 : 0) << '\n';
+               << (adapter.Software == true ? 1 : 0) << ',' << static_cast<uint32>(driver.Kind) << ','
+               << driver.NativeId << ',' << QByteArray(driver.Name.GetData()).toHex() << ','
+               << QByteArray(driver.Info.GetData()).toHex() << ',' << static_cast<uint32>(version.Major) << '.'
+               << static_cast<uint32>(version.Minor) << '.' << static_cast<uint32>(version.Subminor) << '.'
+               << static_cast<uint32>(version.Patch) << '\n';
     }
     // An unchanged on-demand graph must stop producing GPU frames while retaining its image.
     QTest::qWait(IDLE_MILLISECONDS);

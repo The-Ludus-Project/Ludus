@@ -176,6 +176,7 @@ def lower_plan(package, configuration):
             resource_records[-1]['Encoding'] = 'Rgba16Float'
     pass_records = []
     raster_encodings = {}
+    raster_blends = {}
     color_defined = {r: False for r in resources}
     sampled_texture_count = max((len(buffers.get_sampled_textures(operation)) for operation in operations), default=0)
     has_storage_texture = any(operation.get('storage_texture', False) for operation in operations)
@@ -260,12 +261,24 @@ def lower_plan(package, configuration):
         technique = operation['technique']
         build.require(raster_encodings.setdefault(technique, encoding) == encoding,
                       'Configuration', operation['id'], 'Use a separate raster technique for each color format.')
+        invocation = operation.get('pipeline', {}).get('invocation', {})
+        coverage = invocation.get('coverage', graph.pipeline.DEFAULT_COVERAGE)
+        transparent = 'Transparent' in coverage
+        build.require(raster_blends.setdefault(technique, transparent) == transparent,
+                      'Configuration', operation['id'], 'Use separate technique IDs for opaque and blended recipes.')
+        build.require(not transparent or (color and color['load'] == attachment['depth']['load'] == 'Load' and
+                      all(entry['kind'] == 'Raster' for entry in operations) and
+                      not any('forward_stages' in recipe for recipe in package['recipes']
+                              if recipe['technique'] in plan['techniques'])), 'Configuration', operation['id'],
+                      'Load both color and depth from a flat raster pass before drawing Transparent.')
         choices = [r for r in package['recipes'] if r['technique'] == technique and
                    r['state']['color'] == (encoding if color else 'None') and
                    ('pipeline' not in operation or all(r['state'][key] == value
                     for key, value in operation['pipeline']['state'].items()))]
         build.require(choices and all(r['state']['depth'] == 'Depth32Float' and r['state']['samples'] == 1 and r['state']['topology'] == 'TriangleList' and r['state']['cull'] == 'None' and r['state']['front'] == 'CounterClockwise' and
-                      r['state']['depth_compare'] == ('LessEqual' if r.get('clustered_forward', False) and operation['configuration'] == 'ColorAndDepth' else 'Less') and r['state']['depth_write'] and r['state']['blend'] == 'Opaque'
+                      r['state']['depth_compare'] == ('LessEqual' if r.get('clustered_forward', False) and operation['configuration'] == 'ColorAndDepth' else 'Less') and
+                      r['state']['depth_write'] != transparent and
+                      r['state']['blend'] == ('Premultiplied' if transparent else 'Opaque')
                       for r in choices), 'Configuration', operation['id'], 'recipe differs from admitted static Renderer state')
         color_load = color['load'] if color else ('Load' if color_defined[physical] else 'Discard')
         color_store = color['store'] if color else ('Store' if color_defined[physical] else 'Discard')
@@ -334,6 +347,10 @@ def lower_plan(package, configuration):
         clear_mask = sum(1 << slot for slot, texture in enumerate(textures) if texture.get('load') == 'Clear')
         if clear_mask:
             record['ShaderTextureClearMask'] = clear_mask
+        if operation['kind'] == 'Raster':
+            coverage = operation.get('pipeline', {}).get('invocation', {}).get('coverage', graph.pipeline.DEFAULT_COVERAGE)
+            if len(coverage) == 1:
+                record['Selection'] = coverage[0]
         for attachment in operation.get('attachments', {}).values():
             build.require(not plan['resources'][attachment['resource']].get('storage_texture') or
                           operation.get('storage_texture', False), 'Capability', operation['id'],
@@ -468,7 +485,9 @@ NAMED_UNIFORM_PACKAGE_VERSION = 49
 PROGRAM_COMPUTE_PACKAGE_VERSION = 50
 PROGRAM_NAME_PACKAGE_VERSION = 51
 COLOR_ENCODING_PACKAGE_VERSION = 52
-POINT_SHADOW_FACE_PACKAGE_VERSION = 53
+DRAW_SELECTION_PACKAGE_VERSION = 53
+POINT_SHADOW_FACE_PACKAGE_VERSION = 54
+DRAW_SELECTIONS = ('OpaqueAndMasked', 'Opaque', 'Masked', 'Transparent')
 # Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
 RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
 RAY_STAGE_PROGRAMS = ('RayTracing', 'NativeRayStages', 'RecordReadCompute', *RAY_PROGRAM_COMPUTES)
@@ -736,6 +755,9 @@ def _runtime_contents(path, configuration):
                       'Configuration', program['id'], 'runtime profile admits only verified uniform bindings')
         expected = (ray.IMAGE_INPUTS
                     if is_ray and stage == 'vertex' else stage_inputs(program) if stage == 'vertex' else [])
+        if stage == 'vertex' and any(p['Program'] == program_name and p.get('Selection') == 'Transparent' for p in passes):
+            build.require(expected == STATIC_INPUTS, 'Configuration', program['id'],
+                          'Use the flat RendererStatic vertex interface for Transparent draws.')
         build.require(stage != 'vertex' or is_ray or is_forward or expected in (STATIC_INPUTS, VISIBILITY_INPUTS),
                       'Configuration', program['id'], 'unsupported static/visibility vertex interface')
         build.require([{k: v for k, v in x.items() if k != 'name'} for x in descriptor['interface']['inputs']] == expected,
@@ -974,7 +996,7 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
     lines += _uniform_constants(contents)
     kinds = {'Kind': 'Aspect', 'Program': 'Technique', 'ColorLoad': 'Load', 'DepthLoad': 'Load', 'ColorStore': 'Store',
              'DepthStore': 'Store', 'Stages': 'Visibility', 'Target': 'ShaderTarget', 'Traversal': 'RayTraversal',
-             'ToneMappingCurve': 'DisplayCurve', 'Encoding': 'ColorEncoding'}
+             'ToneMappingCurve': 'DisplayCurve', 'Encoding': 'ColorEncoding', 'Selection': 'DrawSelection'}
     tables = [('STORAGE_BUFFERS', contents['storage_buffers'], 'StorageBuffer', 'STORAGE_BUFFER_COUNT'), ('RESOURCES', resources, 'Resource', 'RESOURCE_COUNT'), ('PASSES', passes, 'Pass', 'PASS_COUNT'),
               ('UNIFORM_BINDINGS', contents['bindings'], 'UniformBinding', 'UNIFORM_BINDING_COUNT'),
               ('UNIFORM_BLOCKS', contents['blocks'], 'UniformBlock', 'UNIFORM_BLOCK_COUNT'),
@@ -1209,7 +1231,9 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     has_shader_texture_clear = any(p.get('ShaderTextureClearMask') for p in contents['passes'])
     has_color_encodings = any('Encoding' in resource for resource in contents['resources'])
     has_program_names = any('program_id' in item for _, item in stages)
+    has_selection = any('Selection' in record for record in contents['passes'])
     version = (POINT_SHADOW_FACE_PACKAGE_VERSION if contents.get('point_shadow_face_refinement', False) else
+               DRAW_SELECTION_PACKAGE_VERSION if has_selection else
                COLOR_ENCODING_PACKAGE_VERSION if has_color_encodings else
                PROGRAM_NAME_PACKAGE_VERSION if has_program_names else
                PROGRAM_COMPUTE_PACKAGE_VERSION if program_compute_mask else
@@ -1320,6 +1344,8 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
         data += u32(program_compute_mask)
     if version >= COLOR_ENCODING_PACKAGE_VERSION:
         data += u32(*(int(resource.get('Encoding') == 'Rgba16Float') for resource in contents['resources']))
+    if version >= DRAW_SELECTION_PACKAGE_VERSION:
+        data += u32(*(DRAW_SELECTIONS.index(record.get('Selection', 'OpaqueAndMasked')) for record in contents['passes']))
     build.require(len(data) <= MAX_RUNTIME_BYTES, 'Capacity', 'runtime package', 'runtime generation exceeds 16 MiB')
     return bytes(data)
 

@@ -4,8 +4,10 @@
 // The runtime and the Editor's World viewport both draw a RenderFrame through
 // these functions, so edit and play show the same geometry from the same
 // extraction. See docs/architecture/editor-gui-systems.md#world-demo-on-the-engine-renderer.
+#include "spawn_dust.h"
 #include "world.h"
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -38,8 +40,9 @@ inline constexpr foundation::math::Vector3 UNIT_QUAD_POSITIONS[UNIT_QUAD_VERTEX_
 };
 /// Triangle list over UNIT_QUAD_POSITIONS.
 inline constexpr uint32 UNIT_QUAD_INDICES[UNIT_QUAD_INDEX_COUNT] = {0, 1, 2, 0, 2, 3};
-/// Scene items for one frame; capacity matches the extraction's draw bound.
-using FrameItems = foundation::StaticArray<graphics::renderer::SceneItem, MAX_RENDER_DRAWS>;
+/// Scene items for the full extraction and a full dust pool in the same frame.
+inline constexpr usize MAX_FRAME_ITEMS = MAX_RENDER_DRAWS + MAX_SPAWN_DUST_PARTICLES;
+using FrameItems = foundation::StaticArray<graphics::renderer::SceneItem, MAX_FRAME_ITEMS>;
 
 /// Describe the shared unit quad for Renderer::CreateMesh.
 /// @return A description borrowing the static UNIT_QUAD_* arrays, which never expire.
@@ -53,17 +56,20 @@ using FrameItems = foundation::StaticArray<graphics::renderer::SceneItem, MAX_RE
 /// at or beyond MAX_RENDER_DRAWS.
 [[nodiscard]] graphics::rhi::RasterStatus
 TryBuildDrawTransform(const Draw& draw, usize order, foundation::math::Affine3& outTransform) noexcept;
-/// Convert every draw of a frame into opaque flat-material items over one quad mesh.
+/// Convert extracted opaque draws and optional straight-alpha dust into items over one quad mesh.
 /// @param frame Extraction to convert; its draws must be opaque (alpha one).
 /// @param quad Ready mesh created from GetUnitQuadMesh, borrowed into each item.
 /// @param outItems Items in draw order, with source identities 1..count; written only on Ready.
 /// @param outCount Number of meaningful items in outItems, written only on Ready.
-/// @return Ready, or InvalidDescription for a count above MAX_RENDER_DRAWS, a translucent or
-/// out-of-range colour, or a draw TryBuildDrawTransform rejects. Failure preserves both outputs.
-[[nodiscard]] graphics::rhi::RasterStatus TryBuildFrameItems(const RenderFrame& frame,
-                                                             graphics::renderer::Mesh quad,
-                                                             FrameItems& outItems,
-                                                             usize& outCount) noexcept;
+/// @param overlays Borrowed world-space dust draws, applied over opaque draws in input order.
+/// @return Ready, or InvalidDescription for excess or invalid input, including translucency in the
+/// opaque extraction. Failure preserves both outputs.
+[[nodiscard]] graphics::rhi::RasterStatus
+TryBuildFrameItems(const RenderFrame& frame,
+                   graphics::renderer::Mesh quad,
+                   FrameItems& outItems,
+                   usize& outCount,
+                   foundation::BorrowedView<const Draw> overlays = {}) noexcept;
 /// Build the reverse-Z orthographic view of a frame's gameplay camera for a drawable.
 /// Uses the game's checked camera_view builder, so the visible span follows the lens and
 /// level minimum width exactly as the simulation's camera evaluates it.

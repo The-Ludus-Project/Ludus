@@ -143,9 +143,9 @@ if(NOT EMSCRIPTEN)
         renderer_clustered_clear_coat_trial renderer_clustered_authored_shadow)
 endif()
 
-# RG3: the installed render-graph helper cooks two offscreen graphs into compiled headers and their
+# RG3: the installed render-graph helper cooks offscreen graphs into compiled headers and their
 # `.lurgrt` runtime generations, here for this platform's only native or browser target: the opaque
-# static graph and the masked graph with per-draw uniform values. The consumer activates each
+# static graph, the masked graph with per-draw uniforms and a native blended graph. The consumer activates each
 # generation twice and requires byte-identical exported pixels (render_graph_runtime.cpp).
 if(EMSCRIPTEN)
     set(RG2_TEST_PROFILES "[\"wgsl\"]")
@@ -197,15 +197,24 @@ target_compile_options(ludus_sdk_render_graph_runtime_consumer PRIVATE -Wall -We
 ludus_compile_renderer_shaders(TARGET ludus_sdk_render_graph_runtime_consumer SHADERS renderer_composite)
 set(rg3_embedded "${CMAKE_CURRENT_BINARY_DIR}/rg3-embedded")
 file(MAKE_DIRECTORY "${rg3_embedded}")
-foreach(rg3_fixture offscreen masked_color)
+set(rg3_fixtures offscreen masked_color)
+if(NOT EMSCRIPTEN)
+    list(APPEND rg3_fixtures transparent)
+endif()
+foreach(rg3_fixture IN LISTS rg3_fixtures)
     if(rg3_fixture STREQUAL "offscreen")
         set(rg3_name rg3_runtime)
+    elseif(rg3_fixture STREQUAL "transparent")
+        set(rg3_name rg3_transparent)
     else()
         set(rg3_name rg3_masked)
     endif()
     set(rg3_input "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/${rg3_fixture}")
     set(rg3_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/${rg3_fixture}")
     file(COPY "${rg3_input}/" DESTINATION "${rg3_staged}" PATTERN "*.in" EXCLUDE)
+    if(rg3_fixture STREQUAL "transparent")
+        file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/offscreen/main_shaders" DESTINATION "${rg3_staged}")
+    endif()
     if(rg3_fixture STREQUAL "masked_color")
         configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../rg2/masked_coverage.slang"
             "${rg3_staged}/main_shaders/coverage.slang" COPYONLY)
@@ -375,8 +384,8 @@ endif()
 if(NOT EMSCRIPTEN AND NOT WIN32)
     set(diffuse_source "${Ludus_DIR}/render_graph/templates/hybrid_indirect_diffuse")
     set(diffuse_staged "${CMAKE_CURRENT_BINARY_DIR}/hybrid_indirect_diffuse_source")
-    foreach(file main.lurender.json library.lurender.json main_shaders/geometry.slang main_shaders/color.slang
-            main_shaders/depth.slang main_shaders/shade.slang main_shaders/closest.slang main_shaders/miss.slang)
+    foreach(file main.lurender.json library.lurender.json main_shaders/geometry.lusl main_shaders/color.lusl
+            main_shaders/depth.lusl main_shaders/shade.lusl main_shaders/closest.lusl main_shaders/miss.lusl)
         configure_file("${diffuse_source}/${file}" "${diffuse_staged}/${file}" COPYONLY)
     endforeach()
     if(APPLE)
@@ -417,8 +426,7 @@ if(NOT EMSCRIPTEN AND NOT WIN32)
     # The layout and sensitivity checks run the SDK's Python verifier.
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     set(storage_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/ray_storage_bindings")
-    foreach(storage_language lusl slang)
-        set(name ray_storage_${storage_language})
+    function(compile_ray_storage name storage_language storage_function)
         set(staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/${name}")
         foreach(stage geometry color depth)
             configure_file("${scene_ray_source}/main_shaders/${stage}.slang" "${staged}/main_shaders/${stage}.slang" COPYONLY)
@@ -430,21 +438,31 @@ if(NOT EMSCRIPTEN AND NOT WIN32)
         configure_file("${storage_source}/main.lushader.json.in" "${staged}/main.lushader.json" @ONLY)
         ludus_compile_render_graph(TARGET ludus_sdk_ray_storage_consumer NAME ${name}
             MANIFEST "${staged}/main.lushader.json" RUNTIME_PACKAGE)
+        set(${name}_RUNTIME_PACKAGE "${${name}_RUNTIME_PACKAGE}" PARENT_SCOPE)
+    endfunction()
+
+    string(JSON storage_profile GET "${RG2_TEST_PROFILES}" 0)
+    set(verifier "${CMAKE_CURRENT_SOURCE_DIR}/../verify_ray_storage.py")
+    foreach(storage_language lusl slang)
+        set(name ray_storage_${storage_language})
+        compile_ray_storage(${name} ${storage_language} GenerateRay)
+        compile_ray_storage(${name}_mixed ${storage_language} GenerateMixedRay)
         cmake_path(GET ${name}_RUNTIME_PACKAGE PARENT_PATH package_directory)
-        string(JSON storage_profile GET "${RG2_TEST_PROFILES}" 0)
-        set(verifier "${CMAKE_CURRENT_SOURCE_DIR}/../verify_ray_storage.py")
+        cmake_path(GET ${name}_mixed_RUNTIME_PACKAGE PARENT_PATH mixed_directory)
         add_test(NAME ludus_sdk_${name}_layout COMMAND "${Python3_EXECUTABLE}" -O "${verifier}"
-            layout "${package_directory}/package" "${storage_profile}")
+            layout "${package_directory}/package" "${storage_profile}" "${mixed_directory}/package")
         if(APPLE AND storage_language STREQUAL "lusl")
             add_test(NAME ludus_sdk_ray_storage_sensitivity COMMAND "${CMAKE_COMMAND}" -E env
                 "PYTHONPATH=${Ludus_DIR}/render_graph" "${Python3_EXECUTABLE}" -O "${verifier}" sensitivity
-                "${staged}/main.lushader.json" "${Ludus_DIR}/shaders" "${LUDUS_SLANG_COMPILER}"
+                "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/${name}/main.lushader.json"
+                "${Ludus_DIR}/shaders" "${LUDUS_SLANG_COMPILER}"
                 "${LUDUS_SPIRV_CROSS}" "$<TARGET_FILE:ludus_sdk_ray_storage_consumer>")
             # Without native ray queries (the hosted runners' Apple Paravirtual device) the
             # consumer reports 77, and the check skips with it.
             set_tests_properties(ludus_sdk_ray_storage_sensitivity PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
         endif()
-        add_test(NAME ludus_sdk_${name} COMMAND ludus_sdk_ray_storage_consumer "${package_directory}" "${name}.lurgrt")
+        add_test(NAME ludus_sdk_${name} COMMAND ludus_sdk_ray_storage_consumer
+            "${package_directory}" "${name}.lurgrt" "${mixed_directory}" "${name}_mixed.lurgrt")
         # An adapter without native ray queries, including Apple's Paravirtual device, skips with 77.
         set_tests_properties(ludus_sdk_${name} PROPERTIES TIMEOUT 210 SKIP_RETURN_CODE 77)
     endforeach()

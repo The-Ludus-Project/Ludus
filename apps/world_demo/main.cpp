@@ -303,6 +303,7 @@ int main(int argc, char** argv)
     LevelReadTiming levelReadTiming;
     std::string_view startupPackEntry;
     bool isStartupReported = false;
+    SpawnDustFixture spawnDustFixture = SpawnDustFixture::Off;
     bool headless = false;
     bool follow = false;
     uint64 frameLimit = 0;
@@ -319,6 +320,10 @@ int main(int argc, char** argv)
         else if (flag == "--follow-camera")
         {
             follow = true;
+        }
+        else if (flag == "--spawn-dust-fixture" || flag == "--spawn-dust-baseline")
+        {
+            spawnDustFixture = flag == "--spawn-dust-fixture" ? SpawnDustFixture::Visible : SpawnDustFixture::Baseline;
         }
         else if (flag == "--frames" && argument + 1 < argc)
         {
@@ -414,6 +419,19 @@ int main(int argc, char** argv)
         LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
                         "Use --startup-report with --level-pack and --frames 1 in a native window.");
         return 1;
+    }
+    if (spawnDustFixture != SpawnDustFixture::Off)
+    {
+        if constexpr (LUDUS_TARGET_OS == LUDUS_OS_WEB)
+        {
+            return 1;
+        }
+        else if (headless == true || follow == true)
+        {
+            LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                            "Run the Spawn dust fixture in a native window with the default fixed camera.");
+            return 1;
+        }
     }
     const std::string_view source = levelSize != 0 ? std::string_view(levelBytes.GetData(), levelSize) : ExampleLevel();
 #if LUDUS_TARGET_OS == LUDUS_OS_WEB
@@ -523,6 +541,7 @@ int main(int argc, char** argv)
 #else
     Application application;
     application.SetCameraFollow(follow);
+    application.SetSpawnDustFixture(spawnDustFixture);
     if (application.SetFrameRateLimit(static_cast<uint32>(frameRateLimit)) == false)
     {
         return 1;

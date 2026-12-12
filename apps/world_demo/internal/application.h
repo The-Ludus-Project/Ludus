@@ -1,6 +1,7 @@
 #pragma once
 #include "frame_pacing.h"
 #include "frame_renderer.h"
+#include "spawn_dust.h"
 #include "world.h"
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/pointer.hpp>
@@ -19,6 +20,13 @@ enum class AppState : uint8
     Loading,
     Playing,
     Failed
+};
+/// Optional fixed-tick Spawn in the first room, with a matching baseline for visual comparison.
+enum class SpawnDustFixture : uint8
+{
+    Off,
+    Visible,
+    Baseline
 };
 /// The World-demo player: one window, one explicit RHI device and the engine Renderer.
 ///
@@ -39,6 +47,10 @@ public:
     void SetCameraFollow(bool enabled) noexcept
     {
         mCameraFollow = enabled;
+    }
+    LUDUS_INLINE void SetSpawnDustFixture(SpawnDustFixture fixture) noexcept
+    {
+        mSpawnDustFixture = fixture;
     }
     [[nodiscard]] const Session& GetSession() const noexcept
     {
@@ -106,6 +118,10 @@ private:
     foundation::UniquePtr<platform::Window> mWindow;
     Session mSession;
     RenderFrame mFrame;
+    SpawnDust mSpawnDust;
+    SpawnDustDraws mSpawnDustDraws;
+    usize mSpawnDustDrawCount = 0;
+    SpawnDustFixture mSpawnDustFixture = SpawnDustFixture::Off;
     graphics::rhi::DeviceHandle mDevice;
     graphics::rhi::SurfaceHandle mSurface;
     graphics::rhi::Backend mSelectedBackend = graphics::rhi::Backend::Vulkan;

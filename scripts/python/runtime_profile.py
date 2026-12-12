@@ -62,10 +62,11 @@ ENVIRONMENT_NAME = CMAKE_OPTION
 ROW_TAG = re.compile(r"^[A-Z][A-Z0-9]{0,15}$")
 MAX_ROWS = 100_000
 MAX_DEVICE_TEXT = 200
-# ludus_rhi_render_tests prints the selected adapter as
-# R7ADAPTER,<hex name>,<vendor>,<device>,<driver>,<software known>,<software>.
+# R7ADAPTER,<hex name>,<vendor>,<device>,<raw version>,<software known>,<software>,
+# <driver kind>,<native driver ID>,<hex driver name>,<hex driver info>,<CTS version>.
 ADAPTER_TAG = "R7ADAPTER"
-ADAPTER_FIELDS = 6
+LEGACY_ADAPTER_FIELDS = 6
+ADAPTER_FIELDS = 11
 SYSTEM_PROBE_TIMEOUT_SECONDS = 30
 MAX_REPETITIONS = 50
 MAX_WARMUP = 10
@@ -489,15 +490,28 @@ def parse_observations(scenario: Scenario, output: str) -> dict[str, list[str]]:
 
 def decode_adapter(fields: Sequence[str]) -> dict[str, object]:
     """The selected RHI adapter from an R7ADAPTER observation."""
-    if len(fields) != ADAPTER_FIELDS:
+    if len(fields) not in (LEGACY_ADAPTER_FIELDS, ADAPTER_FIELDS):
         raise ProfileError(f"{ADAPTER_TAG} has {len(fields)} fields, expected {ADAPTER_FIELDS}")
     try:
         name = bytes.fromhex(fields[0]).decode("utf-8", errors="replace")
-        vendor, device, driver, software_known, software = (int(field) for field in fields[1:])
+        vendor, device, driver, software_known, software = (int(field) for field in fields[1:LEGACY_ADAPTER_FIELDS])
+        driver_kind = driver_id = 0
+        driver_name = driver_info = conformance_version = None
+        if len(fields) == ADAPTER_FIELDS:
+            kind_text, id_text, name_hex, info_hex, version_text = fields[LEGACY_ADAPTER_FIELDS:]
+            driver_kind, driver_id = int(kind_text), int(id_text)
+            driver_name = bytes.fromhex(name_hex).decode("utf-8") or None
+            driver_info = bytes.fromhex(info_hex).decode("utf-8") or None
+            version = version_text.split(".")
+            if len(version) != 4 or any(not part.isascii() or not part.isdecimal() or int(part) > 255 for part in version):
+                raise ValueError("expected a four-component CTS version")
+            conformance_version = version_text if driver_id else None
     except ValueError as error:
         raise ProfileError(f"{ADAPTER_TAG} is malformed: {error}") from error
     return {"name": name, "vendor_id": vendor, "device_id": device, "driver_version_raw": driver or None,
-            "software": bool(software) if software_known else None}
+            "software": bool(software) if software_known else None, "driver_kind": driver_kind or None,
+            "driver_id": driver_id or None, "driver_name": driver_name, "driver_info": driver_info,
+            "driver_conformance_version": conformance_version}
 
 
 def parse_perfetto_scopes(trace: Mapping[str, object] | Sequence[object]) -> dict[str, float]:
@@ -993,8 +1007,11 @@ def render_summary(report: Mapping[str, object]) -> str:
     device = report.get("device") or {}
     if device.get("declared"):
         classes = ", ".join(f"`{name}`" for name in device.get("gpu_classes", [])) or "no GPU class"
-        adapters = "; ".join(f"{adapter['name']}{' (software)' if adapter.get('software') else ''}"
-                             for adapter in device.get("engine_adapters", [])) or "not observed"
+        adapters = "; ".join(
+            f"{adapter['name']}{' (software)' if adapter.get('software') else ''}"
+            + (f", driver {adapter['driver_name']}" if adapter.get("driver_name") else "")
+            for adapter in device.get("engine_adapters", [])
+        ) or "not observed"
         lines += ["", f"Device: {device['declared']} ({classes}). Engine-selected adapter: {adapters}."]
     lines += [
         "",

@@ -39,13 +39,15 @@ bool AllocatorBlockBytes(uint64& bytes) noexcept
 }
 MeasurementAdapter TimingAdapter() noexcept
 {
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(GetVulkan().Physical, &properties);
+    const VulkanAdapterProperties native =
+        ReadVulkanAdapterProperties(GetVulkan().Physical, GetVulkan().NativeInstanceVersion);
+    const VkPhysicalDeviceProperties& properties = native.Device;
     MeasurementAdapter output;
     internal::CopyMeasurementName(properties.deviceName, sizeof(properties.deviceName), output.Name);
     output.VendorId = properties.vendorID;
     output.DeviceId = properties.deviceID;
     output.DriverVersion = properties.driverVersion;
+    output.Driver = DescribeVulkanDriver(native);
     output.Software = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
     output.SoftwareKnown = output.Software || properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
                            properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
@@ -78,6 +80,7 @@ GpuTiming TimingPoll() noexcept
             GetMeasurementVulkan().Timing.State = GpuTimingState::Failed;
             if (fence == VK_ERROR_DEVICE_LOST)
             {
+                static_cast<void>(Check(fence));
                 internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
             }
             return GetMeasurementVulkan().Timing;
@@ -110,6 +113,7 @@ GpuTiming TimingPoll() noexcept
             GetMeasurementVulkan().Timing.State = GpuTimingState::Failed;
             if (result == VK_ERROR_DEVICE_LOST)
             {
+                static_cast<void>(Check(result));
                 internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
             }
         }
@@ -151,6 +155,7 @@ RasterStatus TimingArm() noexcept
             GetMeasurementVulkan().Pool = VK_NULL_HANDLE;
             if (result == VK_ERROR_DEVICE_LOST)
             {
+                static_cast<void>(Check(result));
                 internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
                 return RasterStatus::DeviceLost;
             }

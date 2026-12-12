@@ -83,7 +83,8 @@
 /// per ray program".
 /// Version 51 adds a length-prefixed, padded program ID to each stage record.
 /// Version 52 appends ResourceCount ColorEncoding words after the program compute mask.
-/// Version 53 keeps that layout and identifies deferred resolves that read per-face point shadow sizes.
+/// Version 53 appends one DrawSelection word per pass after the resource encodings. Earlier passes use OpaqueAndMasked.
+/// Version 54 keeps that layout and identifies deferred resolves that read per-face point shadow sizes.
 namespace ludus::content::render_graph_format
 {
 /// "LURG" read as a little-endian uint32.
@@ -195,8 +196,10 @@ inline constexpr foundation::uint32 PROGRAM_COMPUTE_PACKAGE_VERSION = 50;
 inline constexpr foundation::uint32 PROGRAM_NAME_PACKAGE_VERSION = 51;
 /// First package carrying the color attachment encoding of each resource.
 inline constexpr foundation::uint32 COLOR_ENCODING_PACKAGE_VERSION = 52;
+/// First package carrying the draw selection and its fixed order per pass.
+inline constexpr foundation::uint32 DRAW_SELECTION_PACKAGE_VERSION = 53;
 /// First clustered deferred package whose punctual resolve supports one doubled cube face per point light.
-inline constexpr foundation::uint32 POINT_SHADOW_FACE_PACKAGE_VERSION = 53;
+inline constexpr foundation::uint32 POINT_SHADOW_FACE_PACKAGE_VERSION = 54;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.
@@ -304,8 +307,13 @@ inline constexpr foundation::usize MAX_STAGES = STAGE_ROLE_COUNT * SHADER_TARGET
 inline constexpr foundation::usize STATIC_INPUT_COUNT = 6;
 /// Fixed uint32 fields before the identities.
 inline constexpr foundation::usize HEADER_FIELD_COUNT = 10;
-/// Serialized header width.
+/// Serialized header width before the version that adds the vertex interface identity.
 inline constexpr foundation::usize HEADER_BYTES = HEADER_FIELD_COUNT * sizeof(foundation::uint32) + 2 * IDENTITY_BYTES;
+/// Return the header width for a package version, including its serialized interface identities.
+[[nodiscard]] LUDUS_INLINE constexpr foundation::usize GetPackageHeaderBytes(foundation::uint32 version) noexcept
+{
+    return HEADER_BYTES + (version >= NAMED_UNIFORM_PACKAGE_VERSION ? IDENTITY_BYTES : 0);
+}
 /// Serialized resource record width, derived from the explicit field schema.
 inline constexpr foundation::usize RESOURCE_RECORD_BYTES = (RESOURCE_FIELD_COUNT - 1) * sizeof(foundation::uint32);
 /// Serialized resource width for relative-size package versions 4 through 10.

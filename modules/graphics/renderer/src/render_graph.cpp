@@ -135,8 +135,14 @@ bool IsMaskedTechnique(format::Technique technique) noexcept
            format::GetTechniqueFamily(technique) == format::Technique::MaskedDepthOnly;
 }
 /// Whether a technique's authored family covers the item's declared static coverage contract.
-bool IsCompatible(format::Technique technique, const RenderGraphItem& item, const RenderGraphMesh& mesh) noexcept
+bool IsCompatible(const format::Pass& pass, const RenderGraphItem& item, const RenderGraphMesh& mesh) noexcept
 {
+    const format::Technique technique = pass.Program;
+    if (pass.Selection == format::DrawSelection::Transparent)
+    {
+        return item.Coverage == RenderGraphMaterial::Transparent && mesh.Layout == RenderGraphLayout::Static;
+    }
+    // Admission checks that an explicit solid selection includes the technique's sole compatible class.
     return format::IsImageTechnique(technique) == false && mesh.Layout == RenderGraphLayout::Static &&
            ((item.Coverage == RenderGraphMaterial::Opaque && IsMaskedTechnique(technique) == false) ||
             (item.Coverage == RenderGraphMaterial::Masked && IsMaskedTechnique(technique) == true));
@@ -414,11 +420,13 @@ RenderGraphExecutionReport MakeExecutionReport(RenderGraphExecution execution) n
 /// Editor overlays belong to display color, never the visibility codec's triangle/instance IDs.
 ViewDescription MakeRasterPassView(const ViewDescription& source,
                                    const RenderGraphPrograms& programs,
-                                   format::Technique technique) noexcept
+                                   const format::Pass& pass) noexcept
 {
+    const format::Technique technique = pass.Program;
     ViewDescription view = source;
     if (GetStage(programs, technique, rhi::ShaderStage::Vertex).Inputs.GetSize() == format::VISIBILITY_INPUT_COUNT ||
-        format::GetTechniqueFamily(technique) == format::Technique::DepthOnly)
+        format::GetTechniqueFamily(technique) == format::Technique::DepthOnly ||
+        pass.Selection == format::DrawSelection::Transparent)
     {
         view.WorldGrid.IsVisible = false;
     }
@@ -621,6 +629,10 @@ Status ValidatePlan(const RenderGraphPlan& plan) noexcept
     for (usize passIndex = 0; passIndex < plan.Passes.GetSize(); ++passIndex)
     {
         const format::Pass& pass = plan.Passes[passIndex];
+        if (static_cast<uint32>(pass.Program) > MAX_TECHNIQUE || format::IsDrawSelectionValid(pass) == false)
+        {
+            return Status::InvalidDescription;
+        }
         const bool isBufferDispatch = pass.WorkItemCount != 0;
         const bool isStorageDispatch = format::UsesStorageTexture(pass) == true;
         const bool hasExplicitImageLaunch = pass.ImageLaunchWidth != 0;
@@ -746,8 +758,7 @@ Status ValidatePlan(const RenderGraphPlan& plan) noexcept
         {
             return Status::InvalidDescription;
         }
-        if (static_cast<uint32>(pass.Program) > MAX_TECHNIQUE ||
-            (isBufferDispatch == false && pass.Camera >= plan.Description.CameraCount) ||
+        if ((isBufferDispatch == false && pass.Camera >= plan.Description.CameraCount) ||
             (pass.Program != format::Technique::RayTracing && pass.Depth >= plan.Resources.GetSize()) ||
             pass.AllowsRepeatedCoverage > 1 ||
             static_cast<uint32>(pass.ColorLoad) > static_cast<uint32>(format::Load::Discard) ||
@@ -1525,8 +1536,7 @@ struct RenderGraph::State final
             else
             {
                 ViewReport viewReport;
-                const ViewDescription view =
-                    MakeRasterPassView(candidate->Cameras[pass.Camera], Programs, pass.Program);
+                const ViewDescription view = MakeRasterPassView(candidate->Cameras[pass.Camera], Programs, pass);
                 status =
                     GetContext(pass.Program).PrepareView(Current->Snapshots[i], view, candidate->Views[i], viewReport);
             }
@@ -2006,7 +2016,7 @@ struct RenderGraph::State final
             {
                 ViewReport report;
                 const ViewDescription view =
-                    MakeRasterPassView(inoutScene.Cameras[Passes[i].Camera], Programs, Passes[i].Program);
+                    MakeRasterPassView(inoutScene.Cameras[Passes[i].Camera], Programs, Passes[i]);
                 const Status prepared = context.PrepareView(inoutScene.Snapshots[i], view, inoutScene.Views[i], report);
                 if (IsAccepted(prepared) == false)
                 {
@@ -3000,6 +3010,8 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         }
     }
     StaticArray<bool, format::TECHNIQUE_COUNT> usesHdrAttachment{};
+    StaticArray<bool, format::TECHNIQUE_COUNT> isTransparent{};
+    bool hasTransparent = false;
     StaticArray<bool, format::TECHNIQUE_COUNT> isUsed{};
     bool hasHdrAttachment = false;
     bool hasNonRasterPass = false;
@@ -3013,10 +3025,16 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         {
             const format::Resource& backing = plan.Resources[plan.Resources[pass.Depth].Backing];
             const bool isHdr = backing.Encoding == format::ColorEncoding::Rgba16Float;
-            if (isUsed[technique] == true && usesHdrAttachment[technique] != isHdr)
+            const bool shouldBlend = pass.Selection == format::DrawSelection::Transparent;
+            if ((isUsed[technique] == true &&
+                 (usesHdrAttachment[technique] != isHdr || isTransparent[technique] != shouldBlend)) ||
+                (shouldBlend == true && GetStage(programs, pass.Program, rhi::ShaderStage::Vertex).Inputs.GetSize() !=
+                                            format::STATIC_INPUT_COUNT))
             {
                 return Status::Unsupported;
             }
+            isTransparent[technique] = shouldBlend;
+            hasTransparent = hasTransparent == true || shouldBlend == true;
             usesHdrAttachment[technique] = isHdr;
             hasHdrAttachment = hasHdrAttachment == true || isHdr == true;
         }
@@ -3025,7 +3043,7 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
             isUsed[technique] = true;
         }
     }
-    if (hasHdrAttachment == true && (hasNonRasterPass == true || hasForwardProfile == true))
+    if ((hasHdrAttachment == true || hasTransparent == true) && (hasNonRasterPass == true || hasForwardProfile == true))
     {
         return Status::Unsupported;
     }
@@ -3392,10 +3410,11 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
             limits.MaterialPrograms = static_cast<uint32>(FORWARD_MATERIAL_PROGRAM_COUNT);
         }
         limits.UniformSets = static_cast<uint32>(format::MAX_UNIFORM_SETS * MAX_RETAINED_SCENES);
-        status = candidate->Contexts[i].Initialize(device,
-                                                   GetStage(programs, technique, rhi::ShaderStage::Vertex),
-                                                   GetStage(programs, technique, rhi::ShaderStage::Fragment),
-                                                   limits);
+        status = candidate->Contexts[i].initializeFlat(device,
+                                                       GetStage(programs, technique, rhi::ShaderStage::Vertex),
+                                                       GetStage(programs, technique, rhi::ShaderStage::Fragment),
+                                                       limits,
+                                                       isTransparent[i]);
         if (IsAccepted(status) == false)
         {
             return status;
@@ -4342,7 +4361,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                     if (operation.Camera == camera &&
                         ((role == 1 && operation.Program != format::Technique::RayTracing) ||
                          (role == 0 && IsColorTechnique(operation.Program) == true)) &&
-                        IsCompatible(operation.Program, item, mesh) == true)
+                        IsCompatible(operation, item, mesh) == true)
                     {
                         ++compatibleCount;
                         isRepeatedAllowed =
@@ -4379,6 +4398,15 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                         role == 0 && policy == RenderGraphCoveragePolicy::DiagnosticColor &&
                         state.HasDiagnosticContext() == true &&
                         (mesh.Layout == RenderGraphLayout::Static || mesh.HasDiagnosticBounds == true);
+                    if (role == 0 && item.Coverage == RenderGraphMaterial::Transparent)
+                    {
+                        if (state.Report.UnsupportedTransparent == 0)
+                        {
+                            state.Report.TransparentSourceId = item.SourceId;
+                            state.Report.TransparentCamera = record.Camera;
+                        }
+                        ++state.Report.UnsupportedTransparent;
+                    }
                     ++state.Report.Unsupported;
                 }
                 else
@@ -4420,7 +4448,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         bool isDrawn = false;
         for (usize pass = 0; pass < state.Header.PassCount; ++pass)
         {
-            isDrawn = isDrawn == true || IsCompatible(state.Passes[pass].Program, item, mesh) == true;
+            isDrawn = isDrawn == true || IsCompatible(state.Passes[pass], item, mesh) == true;
         }
         return isDrawn;
     };
@@ -4432,7 +4460,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         {
             const format::Pass& operation = state.Passes[pass];
             hasRoute = hasRoute == true || (operation.Camera == camera && IsColorTechnique(operation.Program) == true &&
-                                            IsCompatible(operation.Program, item, mesh) == true);
+                                            IsCompatible(operation, item, mesh) == true);
         }
         return hasRoute;
     };
@@ -4583,10 +4611,25 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             continue;
         }
         const format::Technique technique = static_cast<format::Technique>(context);
+        // All passes sharing a context have the same family and blend state, checked at initialization.
+        const format::Pass* routeOrNull = nullptr;
+        for (usize pass = 0; pass < state.Header.PassCount; ++pass)
+        {
+            if (state.Passes[pass].Program == technique)
+            {
+                routeOrNull = &state.Passes[pass];
+                break;
+            }
+        }
+        if (routeOrNull == nullptr)
+        {
+            continue;
+        }
         for (usize itemIndex = 0; itemIndex < items.GetSize(); ++itemIndex)
         {
             const RenderGraphItem& item = items[itemIndex];
-            if (item.IsIntentionallyExcluded == true || IsCompatible(technique, item, meshes[item.MeshIndex]) == false)
+            if (item.IsIntentionallyExcluded == true ||
+                IsCompatible(*routeOrNull, item, meshes[item.MeshIndex]) == false)
             {
                 continue;
             }
@@ -4648,7 +4691,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             {
                 continue;
             }
-            const bool isCompatible = IsCompatible(operation.Program, item, mesh);
+            const bool isCompatible = IsCompatible(operation, item, mesh);
             const bool isDiagnostic = isCompatible == false && hasDiagnostic == true &&
                                       operation.Program == format::Technique::ColorAndDepth &&
                                       candidate->HasMeshes[item.MeshIndex] == true &&
@@ -4659,6 +4702,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             }
             SceneItem drawing;
             drawing.SourceId = item.SourceId;
+            drawing.SortLayer = item.SortLayer;
             drawing.DrawIndex = item.MeshIndex;
             drawing.InstanceIndex = static_cast<uint32>(itemIndex);
             drawing.Geometry = candidate->Meshes[context][item.MeshIndex];

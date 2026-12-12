@@ -7,6 +7,19 @@ The first supported path is the native macOS Metal supervised Play viewport
 using Engine Raster. [#2791](https://github.com/The-Ludus-Project/Ludus/issues/2791)
 tracks runtime implementation and qualification.
 
+### Implementation status
+
+The runtime lands in stages. Each row names what the engine does today.
+
+| Part of this decision | State |
+| --- | --- |
+| [Explicit device and surface](#explicit-device-and-surface) for the clear-only compatibility path, with startup rollback, skipped acquisition and the headless profile | Implemented in `FramePresenter` ([frame_presenter.cpp](../../modules/runtime/game_host/src/frame_presenter.cpp)) and checked by `ludus_game_host_session_tests` (`[presenter]`). The device cases need a physical graphics device and skip without one. |
+| RenderFrame writer, snapshot slots and admission | Not implemented. GameHost still presents the clear colour only. |
+| Renderer admission, resource leases and Engine Raster drawing | Not implemented. |
+| Hosted frame identity, consumer return and presentation acknowledgement | Not implemented. The hosted channel reports image releases only. |
+| Supervised Play reload and capacity traces | Not implemented. |
+| World Demo build boundary and closure check | Not implemented. The Editor still links the demo libraries. |
+
 ## Context
 
 The GameHost ABI returns a clear colour and four reserved scalars.

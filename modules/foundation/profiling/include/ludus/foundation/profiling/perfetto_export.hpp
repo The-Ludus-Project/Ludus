@@ -4,6 +4,8 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 
+#include <ludus/foundation/profiling/gpu_pass_statistics.hpp>
+
 namespace ludus::foundation::profiling
 {
 /// One completed device-clock duration, attributed to its CPU submission marker.
@@ -42,6 +44,8 @@ struct GpuTraceSample final
     uint64 ExecutionEndTicks = 0;
     /// Calibration error bound for the execution interval, in nanoseconds.
     uint64 ClockUncertaintyNanoseconds = 0;
+    /// Optional hardware counts for this named raster pass, including duration-only traces.
+    GpuPassStatistics Statistics{};
 };
 
 /// Coverage of the GPU sampling window. Missing results never become zero-duration samples.
@@ -72,7 +76,8 @@ struct GpuTraceCoverage final
 /// embedded zero; ScopeIdentity must be nonzero exactly when PassName is nonempty. An execution
 /// interval requires a named pass and must not end before it starts. Calibrated passes are also
 /// emitted as named "X" slices on GPU execution lanes; overlapping passes use separate lanes
-/// rather than inventing nesting. No native objects are retained.
+/// rather than inventing nesting. Only named raster samples may carry statistics.
+/// Each available count adds a counter at submission time. No native objects are retained.
 /// @param coverage GPU sampling coverage included in the exported artifact.
 /// @param shouldIncludeCpu When true, drains the most recent stopped CPU recording. When false,
 /// does not drain CPU events or serialize CPU thread metadata, allowing GPU-only export

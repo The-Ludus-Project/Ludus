@@ -518,7 +518,61 @@ TEST_CASE("RG2 culling never hides incompatible streamed material slots", "[rend
     CHECK(report.Covered == 2);
     CHECK(report.Unsupported == 2);
     CHECK(fixture.Graph.GetCoverage().GetSize() == 4);
+    CHECK(report.UnsupportedTransparent == 1);
+    CHECK(report.TransparentSourceId == items[1].SourceId);
+    CHECK(report.TransparentCamera == 0);
 }
+TEST_CASE("RG2 rejects invalid draw selection before pipeline setup", "[render-graph][draw-selection]")
+{
+    GraphFixture fixture;
+    fixture.Passes[0].Selection = format::DrawSelection::Masked;
+    CHECK(fixture.Initialize() == rhi::RasterStatus::InvalidDescription);
+    fixture.Passes[0].Selection = format::DrawSelection::Transparent;
+    CHECK(fixture.Initialize() == rhi::RasterStatus::InvalidDescription);
+    fixture.Passes[0].Selection = static_cast<format::DrawSelection>(format::ABSENT);
+    CHECK(fixture.Initialize() == rhi::RasterStatus::InvalidDescription);
+    fixture.Passes[0].Selection = format::DrawSelection::Opaque;
+    REQUIRE(fixture.Initialize() == rhi::RasterStatus::Ready);
+}
+TEST_CASE("RG2 blended coverage is disjoint and tests the opaque depth without writing it",
+          "[render-graph][draw-selection]")
+{
+    GraphFixture fixture;
+    constexpr usize MIXED_COUNT = 2;
+    StaticArray<format::Pass, MIXED_COUNT> passes{{fixture.Passes[0], fixture.Passes[0]}};
+    passes[1].Program = static_cast<format::Technique>(format::LEGACY_TECHNIQUE_COUNT);
+    passes[1].Selection = format::DrawSelection::Transparent;
+    passes[1].DepthLoad = format::Load::Load;
+    passes[1].ColorLoad = format::Load::Load;
+    renderer::RenderGraphPlan plan = fixture.MakePlan();
+    plan.Description.PassCount = MIXED_COUNT;
+    plan.Passes = {passes.GetData(), passes.GetSize()};
+    renderer::RenderGraphPrograms programs = fixture.MakePrograms();
+    programs.AdditionalRasterStages[0] = programs.ColorVertex;
+    programs.AdditionalRasterStages[1] = programs.ColorFragment;
+    REQUIRE(fixture.Graph.Initialize(fixture.Device, plan, programs) == rhi::RasterStatus::Ready);
+    StaticArray<renderer::RenderGraphItem, MIXED_COUNT> items{{fixture.Items[0], fixture.Items[0]}};
+    items[1].SourceId = 43;
+    items[1].Coverage = renderer::RenderGraphMaterial::Transparent;
+    items[1].Material.Color.W = .5F;
+    renderer::RenderGraphReport report;
+    REQUIRE(fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                 {items.GetData(), items.GetSize()},
+                                 {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                 1,
+                                 renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                 report) == rhi::RasterStatus::Ready);
+    CHECK(report.Covered == 4);
+    CHECK(report.Conflicting == 0);
+    rhi::SubmissionToken completion;
+    REQUIRE(fixture.Graph.Render(fixture.Surface, 96, 64, completion) == rhi::RasterStatus::Ready);
+    CHECK(rhi::reference::Draws == MIXED_COUNT);
+    const rhi::internal::RasterPipelineInfo& pipeline = rhi::reference::Pipelines[rhi::reference::Packet.Pipeline];
+    CHECK(pipeline.Blend == true);
+    CHECK(pipeline.DepthWrite == false);
+    CHECK(pipeline.DepthCompare == rhi::RasterDepthCompare::Less);
+}
+
 TEST_CASE("RG2 required camera target cannot be replaced by an unrelated export", "[render-graph]")
 {
     GraphFixture fixture;

@@ -12,6 +12,7 @@ set_target_properties(ludus_graphics_rhi PROPERTIES
 
 target_sources(ludus_graphics_rhi
     PRIVATE
+        src/metal_encoder_diagnostics.cpp
         src/rhi.cpp
         src/adapter.cpp
         src/device.cpp
@@ -87,7 +88,7 @@ elseif(WIN32)
     ludus_configure_win32_target(ludus_graphics_rhi)
     target_link_libraries(ludus_graphics_rhi PRIVATE d3d12 dxgi dxguid user32)
 else()
-    target_sources(ludus_graphics_rhi PRIVATE src/rhi_vulkan.cpp src/surface_formats_vulkan.cpp src/volk_impl.cpp src/vma.cpp src/hosted_vulkan.cpp src/hosted_consumer_vulkan.cpp)
+    target_sources(ludus_graphics_rhi PRIVATE src/rhi_vulkan.cpp src/device_fault_vulkan.cpp src/surface_formats_vulkan.cpp src/volk_impl.cpp src/vma.cpp src/hosted_vulkan.cpp src/hosted_consumer_vulkan.cpp)
     target_link_libraries(ludus_graphics_rhi PRIVATE volk::volk_headers ${CMAKE_DL_LIBS})
     file(READ "${PROJECT_SOURCE_DIR}/config/vulkan_memory_allocator.json" vma_pin)
     string(JSON vma_header_sha GET "${vma_pin}" sha256 "vk_mem_alloc.h")
@@ -122,6 +123,10 @@ endif()
 if(NOT APPLE)
     target_sources(ludus_graphics_rhi PRIVATE src/spatial_upscale_unsupported.cpp)
 endif()
+option(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS "Record native GPU fault diagnostics in Debug and Development" ON)
+if(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS AND NOT EMSCRIPTEN AND NOT WIN32)
+    target_compile_definitions(ludus_graphics_rhi PRIVATE LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS)
+endif()
 ludus_apply_project_defaults(ludus_graphics_rhi)
 
 # Vulkan structs intentionally use partial designated initializers; omitted output
@@ -138,20 +143,33 @@ if(LUDUS_BUILD_TESTS AND NOT APPLE AND NOT WIN32)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_graphics_rhi_tests
         tests/rhi_tests.cpp
+        tests/vulkan_adapter_driver_tests.cpp
         tests/buffer_access_vulkan_tests.cpp
         tests/buffer_range_vulkan_tests.cpp
         tests/surface_formats_vulkan_tests.cpp
         tests/depth_barrier_vulkan_tests.cpp)
     target_include_directories(ludus_graphics_rhi_tests PRIVATE src)
+    if(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS)
+        target_compile_definitions(ludus_graphics_rhi_tests PRIVATE LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS)
+    endif()
     target_link_libraries(ludus_graphics_rhi_tests PRIVATE
-        Ludus::GraphicsRhi Ludus::FoundationLogging volk::volk_headers Catch2::Catch2WithMain)
+        Ludus::GraphicsRhi Ludus::FoundationLogging ludus_test_files volk::volk_headers Catch2::Catch2WithMain)
     if(LUDUS_PLATFORM_ENABLE_WAYLAND)
         target_compile_definitions(ludus_graphics_rhi_tests PRIVATE VK_USE_PLATFORM_WAYLAND_KHR)
     endif()
     ludus_apply_project_defaults(ludus_graphics_rhi_tests)
     ludus_enable_test_exceptions(ludus_graphics_rhi_tests)
-    add_test(NAME ludus_graphics_rhi_tests COMMAND ludus_graphics_rhi_tests)
+    add_test(NAME ludus_graphics_rhi_tests COMMAND ludus_graphics_rhi_tests "~[driver-records]~[dual-driver-selection]")
     set_tests_properties(ludus_graphics_rhi_tests PROPERTIES TIMEOUT 60)
+    add_test(NAME ludus_rhi_vulkan_driver_records COMMAND ludus_graphics_rhi_tests "[driver-records]" --success)
+    # A skip must be identified by its message. Catch2 also returns 4 for four failed assertions.
+    set_tests_properties(ludus_rhi_vulkan_driver_records PROPERTIES
+        LABELS "rhi;gpu;linux" TIMEOUT 60
+        SKIP_REGULAR_EXPRESSION "No Vulkan adapter (on this host|meets the backend baseline)")
+    add_test(NAME ludus_rhi_vulkan_dual_driver_selection COMMAND ludus_graphics_rhi_tests "[dual-driver-selection]")
+    set_tests_properties(ludus_rhi_vulkan_dual_driver_selection PROPERTIES
+        LABELS "rhi;gpu;linux" TIMEOUT 60
+        SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:dual-driver-selection\]]=])
 endif()
 
 if(LUDUS_BUILD_TESTS)
@@ -168,6 +186,7 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_rhi_lifecycle_tests
         tests/lifecycle_tests.cpp
         tests/gpu_scope_tests.cpp
+        tests/metal_encoder_diagnostics_tests.cpp
         tests/graphics_capture_tests.cpp
         tests/device_tests.cpp
         tests/frame_producer_tests.cpp

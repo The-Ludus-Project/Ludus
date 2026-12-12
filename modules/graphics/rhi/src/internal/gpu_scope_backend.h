@@ -5,7 +5,7 @@
 
 namespace ludus::graphics::rhi::backend
 {
-RasterStatus ArmPassTimings() noexcept;
+RasterStatus ArmPassTimings(bool shouldCollectStatistics) noexcept;
 GpuPassTimings PollPassTimings() noexcept;
 /// Push a native region and the scope stack entry. CapacityExceeded when MAX_GPU_SCOPE_DEPTH
 /// scopes are open; InvalidState outside a recording frame.

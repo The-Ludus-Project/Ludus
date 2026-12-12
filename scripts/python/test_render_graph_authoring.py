@@ -410,6 +410,8 @@ def parse_runtime(data):
     result['program_compute_mask'] = take(1)[0] if version >= execution.PROGRAM_COMPUTE_PACKAGE_VERSION else 0
     if version >= execution.COLOR_ENCODING_PACKAGE_VERSION:
         result['color_encodings'] = take(resources)
+    if version >= execution.DRAW_SELECTION_PACKAGE_VERSION:
+        result['draw_selections'] = take(passes)
     assert offset == len(data)
     return result
 
@@ -488,7 +490,11 @@ class RuntimePackageTests(BuildFixture):
                 execution.cook_runtime(package, destination)
                 expected = (execution.POINT_SHADOW_FACE_PACKAGE_VERSION if supported else
                             execution.PROGRAM_NAME_PACKAGE_VERSION)
-                self.assertEqual(expected, parse_runtime(destination.read_bytes())['version'])
+                parsed = parse_runtime(destination.read_bytes())
+                self.assertEqual(expected, parsed['version'])
+                if supported:
+                    self.assertGreater(parsed['version'], execution.DRAW_SELECTION_PACKAGE_VERSION)
+                    self.assertEqual((0,) * len(parsed['passes']), parsed['draw_selections'])
 
     def test_hdr_runtime_package_preserves_stage_program_ids(self):
         document = graph._root_asset('offscreen')

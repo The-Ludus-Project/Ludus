@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/raster.h>
 
 namespace ludus::graphics::rhi
@@ -68,6 +69,8 @@ struct MeasurementAdapter final
     bool SoftwareKnown = false;
     /// True only for an explicitly identified CPU/software adapter; inspect SoftwareKnown.
     bool Software = false;
+    /// Copied implementation details of the measured adapter, subject to backend availability.
+    AdapterDriverInfo Driver{};
 };
 /// Copy backend adapter identity, without allocation/wait; owner-thread only.
 /// InvalidHandle preserves output; unavailable device states zero it. Ready may still contain

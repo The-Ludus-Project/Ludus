@@ -42,6 +42,30 @@ class PipelineDocumentTests(unittest.TestCase):
         self.assertEqual('RenderGraph' + code, failure.exception.code)
         self.assertEqual('work', failure.exception.location['node'])
 
+    def test_draw_selection_requires_a_compatible_technique_order_and_depth_state(self):
+        source = fixtures.ROOT / 'tests/sdk_consumer/rg2/transparent/main.lurender.json'
+        panes = json.loads(source.read_text())['configurations'][0]['nodes'][5]
+        self.write(panes)
+        for section, key, value in (
+                ('invocation', 'coverage', []), ('invocation', 'coverage', ['Transparent', 'Opaque']),
+                ('invocation', 'coverage', ['Transparent', 'Transparent']),
+                ('invocation', 'order', 'State'), ('invocation', 'mode', 'DepthOnly'),
+                ('invocation', 'material', 'DefaultMasked'), ('state', 'depth_write', True),
+                ('state', 'blend', 'Alpha'), ('state', 'depth_compare', 'Always')):
+            with self.subTest(key=key, value=value), self.assertRaises(ToolingError):
+                node = copy.deepcopy(panes)
+                node[section][key] = value
+                self.write(node)
+        node = pipeline.new_node('GraphicsPipeline', 'draw')
+        node['invocation'].update(coverage=['Masked'], order='State')
+        with self.assertRaises(ToolingError):
+            self.write(node)
+        node['invocation']['material'] = 'DefaultMasked'
+        self.write(node)
+        node['invocation']['order'] = 'BackToFront'
+        with self.assertRaises(ToolingError):
+            self.write(node)
+
     def test_three_empty_drafts_save_and_inspect_but_do_not_execute(self):
         for kind in pipeline.KINDS:
             with self.subTest(kind=kind):

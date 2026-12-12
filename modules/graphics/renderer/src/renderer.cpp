@@ -610,6 +610,7 @@ struct Candidate final
     usize UniformSlot = NO_UNIFORM;
     bool Coarse = false;
     Rect Bounds;
+    float64 BoundsDepth = 0;
     Instance Data;
 };
 struct MeshLess final
@@ -816,6 +817,7 @@ struct Renderer::State final
     /// Bound flat program layout (empty when unbound), its zero-filled defaults and per-draw sets.
     internal::FlatUniformLayout FlatUniforms;
     bool HasVisibilityInputs = false;
+    bool IsTransparent = false;
     rhi::BufferHandle DefaultUniforms{};
     internal::UniformSetTable UniformSets;
     rhi::RasterPipelineHandle Opaque{}, Overlay{};
@@ -1312,7 +1314,15 @@ Status Renderer::Initialize(rhi::DeviceHandle device,
                             const rhi::RasterShaderDescription& fragment,
                             const Limits& limits) noexcept
 {
-    if (mState)
+    return initializeFlat(device, vertex, fragment, limits, false);
+}
+Status Renderer::initializeFlat(rhi::DeviceHandle device,
+                                const rhi::RasterShaderDescription& vertex,
+                                const rhi::RasterShaderDescription& fragment,
+                                const Limits& limits,
+                                bool isTransparent) noexcept
+{
+    if (mState.Get() != nullptr)
     {
         return Status::InvalidState;
     }
@@ -1360,6 +1370,7 @@ Status Renderer::Initialize(rhi::DeviceHandle device,
     mState.Reset(state);
     state->Device = device;
     state->FlatUniforms = uniforms;
+    state->IsTransparent = isTransparent;
     state->HasVisibilityInputs = vertex.Inputs.GetSize() == VISIBILITY_ATTRIBUTE_COUNT;
     status = state->ReserveStorage(limits);
     if (status != Status::Ready)
@@ -1458,7 +1469,10 @@ Status Renderer::Poll() noexcept
                                                         state.Layout,
                                                         {streams.GetData(), streams.GetSize()},
                                                         {attributes, attributeCount},
-                                                        true},
+                                                        true,
+                                                        state.IsTransparent,
+                                                        rhi::RasterTarget::Surface,
+                                                        state.IsTransparent == false},
                                                        state.Opaque);
                     ++state.Phase;
                 }
@@ -1673,6 +1687,8 @@ Status Renderer::PollViews() noexcept
                                                            {streams.GetData(), streams.GetSize()},
                                                            {attributes, attributeCount},
                                                            true};
+                description.Blend = s.IsTransparent;
+                description.DepthWrite = s.IsTransparent == false;
                 description.DepthCompare = rhi::RasterDepthCompare::Greater;
                 status = rhi::CreateRasterPipeline(s.Device, description, s.SurfaceReverse);
                 ++s.ViewsPhase;
@@ -1692,6 +1708,11 @@ Status Renderer::PollViews() noexcept
                                                            s.ViewsPhase != 4,
                                                            s.ViewsPhase == 4};
                 description.Target = s.ViewOffscreenTarget;
+                if (s.IsTransparent == true)
+                {
+                    description.Blend = true;
+                    description.DepthWrite = false;
+                }
                 if (s.ViewsPhase == 3)
                 {
                     description.DepthCompare = rhi::RasterDepthCompare::Greater;
@@ -4210,7 +4231,8 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
         if (item.SourceId == 0 || math::IsFinite(item.Transform) == false ||
             (item.Pass != Layer::Opaque && item.Pass != Layer::Overlay) ||
             (Access::Owner(item.Surface) == 0 &&
-             (ValidColor(item.Material.Color) == false || (item.Pass == Layer::Opaque && item.Material.Color.W != 1))))
+             (ValidColor(item.Material.Color) == false ||
+              (item.Pass == Layer::Opaque && mState->IsTransparent == false && item.Material.Color.W != 1))))
         {
             return Status::InvalidDescription;
         }
@@ -4677,7 +4699,24 @@ Status Renderer::PrepareView(Snapshot handle,
                 candidate.Data.Eye.Z = -cameraForward.Z;
                 candidate.Data.Eye.W += 2;
             }
-            if (pass == Layer::Overlay)
+            if (mState->IsTransparent == true && pass == Layer::Opaque)
+            {
+                // Project the world bounds center with this view, including camera-only updates.
+                const math::Vector3 centerWorld = item.Bounds.Min * 0.5F + item.Bounds.Max * 0.5F;
+                const math::Vector4 centerClip =
+                    description.WorldToClip * math::Vector4{centerWorld.X, centerWorld.Y, centerWorld.Z, 1};
+                if (math::IsFinite(centerClip) == false)
+                {
+                    return Status::InvalidDescription;
+                }
+                // A near-plane crossing whose center lies behind the eye sorts nearest.
+                const float64 depth =
+                    centerClip.W > 0 ? static_cast<float64>(centerClip.Z) / static_cast<float64>(centerClip.W) : 0;
+                candidate.BoundsDepth = centerClip.W <= 0                                ? 0
+                                        : description.Depth == DepthConvention::ReverseZ ? 1 - depth
+                                                                                         : depth;
+            }
+            if (pass == Layer::Overlay || mState->IsTransparent == true)
             {
                 candidate.Data.Color.X *= candidate.Data.Color.W;
                 candidate.Data.Color.Y *= candidate.Data.Color.W;
@@ -4720,8 +4759,25 @@ Status Renderer::PrepareView(Snapshot handle,
     // GPU Pro 3, V.4, sections 4.4-4.8. Thanks for the explicit pass-context distinction;
     // Ludus uses copied concrete packets rather than the chapter's general object/XML pipeline.
     // See docs/architecture/renderer-systems-gems-review.md for consulted source details.
+    if (mState->IsTransparent == true && opaqueCount > 1)
+    {
+        const auto drawsEarlier = [snapshot](const Candidate& left, const Candidate& right) noexcept {
+            const SceneItem& first = snapshot->Items[left.Item].Input;
+            const SceneItem& second = snapshot->Items[right.Item].Input;
+            if (first.SortLayer != second.SortLayer)
+            {
+                return first.SortLayer < second.SortLayer;
+            }
+            return left.BoundsDepth == right.BoundsDepth ? first.SourceId < second.SourceId
+                                                         : left.BoundsDepth > right.BoundsDepth;
+        };
+        if (StableSort(candidates.GetData(), scratch.GetData(), opaqueCount, drawsEarlier) == false)
+        {
+            return Status::CapacityExceeded;
+        }
+    }
     bool isOrdered = true;
-    for (usize i = 1; i < opaqueCount; ++i)
+    for (usize i = 1; mState->IsTransparent == false && i < opaqueCount; ++i)
     {
         if (MeshLess{}(candidates[i], candidates[i - 1]) == true)
         {
