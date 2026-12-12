@@ -3,7 +3,7 @@
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/scalar.hpp>
-#include <ludus/graphics/rhi/rhi.h>
+#include <ludus/graphics/rhi/device.h>
 #include <ludus/input/actions.h>
 #include <ludus/input/key.h>
 #include <ludus/input/keyboard_event.h>
@@ -31,19 +31,28 @@ using ludus::foundation::uint32;
 } // namespace
 FramePresenter::~FramePresenter() noexcept
 {
-    if (Window_)
+    Stop();
+}
+void FramePresenter::Stop() noexcept
+{
+    if (mWindow)
     {
-        Window_->DetachKeyboardSink();
+        mWindow->DetachKeyboardSink();
     }
-    if (Rendering_)
+    // The device borrows the window's native target, so it is destroyed first; that retires its primary surface.
+    if (mHasDevice == true)
     {
-        graphics::rhi::Shutdown();
+        static_cast<void>(graphics::rhi::DestroyDevice(mDevice));
+        mHasDevice = false;
     }
-    Window_.Reset();
+    mDevice = {};
+    mSurface = {};
+    mIsDeviceReady = false;
+    mWindow.Reset();
 }
 RunResult FramePresenter::Start(Presentation mode) noexcept
 {
-    if (Input_.IsValid() == false)
+    if (mInput.IsValid() == false || mWindow.Get() != nullptr || mHasDevice == true)
     {
         return RunResult::Internal;
     }
@@ -54,7 +63,7 @@ RunResult FramePresenter::Start(Presentation mode) noexcept
         { .Action = 1, .PhysicalKey = input::Key::ArrowRight },
         { .Action = 2, .PhysicalKey = input::Key::Space },
     };
-    if (Input_.ReplaceBindings({bindings}) != input::BindingStatus::Ok)
+    if (mInput.ReplaceBindings({bindings}) != input::BindingStatus::Ok)
     {
         return RunResult::Internal;
     }
@@ -69,23 +78,71 @@ RunResult FramePresenter::Start(Presentation mode) noexcept
                                                    .Width = game_api::GAME_WINDOW_WIDTH,
                                                    .Height = game_api::GAME_WINDOW_HEIGHT,
                                                },
-                                               Window_) == false)
+                                               mWindow) == false)
     {
+        mWindow.Reset();
         return RunResult::WindowUnavailable;
     }
+    return startOnWindow();
+}
+RunResult FramePresenter::startOnWindow() noexcept
+{
     attachKeyboardSink();
-    const graphics::rhi::StartStatus started = graphics::rhi::Start(
+    const RunResult started = startDevice();
+    if (started != RunResult::Ok)
+    {
+        // Keep the first error; release the window that the failed device start left behind.
+        Stop();
+    }
+    return started;
+}
+RunResult FramePresenter::startDevice() noexcept
+{
+    namespace rhi = graphics::rhi;
+    const rhi::DeviceStatus created = rhi::CreateDevice(
         {
             .Name = "Ludus GameHost",
             .Version = 1,
         },
-        Window_->GetNativeWindowInfo());
-    Rendering_ = true; // Failed startup still owns an RHI session until Shutdown.
-    return started == graphics::rhi::StartStatus::Ready ? RunResult::Ok : RunResult::RenderingUnavailable;
+        mWindow->GetNativeWindowInfo(),
+        rhi::DeviceDescription{},
+        mDevice,
+        mSurface);
+    if (created != rhi::DeviceStatus::Ready && created != rhi::DeviceStatus::Pending)
+    {
+        // A rejected or failed start publishes no handles, so there is no device to destroy.
+        mDevice = {};
+        mSurface = {};
+        return RunResult::RenderingUnavailable;
+    }
+    mHasDevice = true;
+    mIsDeviceReady = created == rhi::DeviceStatus::Ready;
+    return RunResult::Ok;
+}
+bool FramePresenter::pollDeviceReady(RunResult& outResult) noexcept
+{
+    namespace rhi = graphics::rhi;
+    outResult = RunResult::Ok;
+    if (mIsDeviceReady == true)
+    {
+        return true;
+    }
+    rhi::DeviceInfo info;
+    const rhi::DeviceStatus status = rhi::GetDeviceInfo(mDevice, info);
+    if (status == rhi::DeviceStatus::Ready)
+    {
+        mIsDeviceReady = true;
+        return true;
+    }
+    if (status != rhi::DeviceStatus::Pending)
+    {
+        outResult = RunResult::RenderingUnavailable;
+    }
+    return false;
 }
 void FramePresenter::attachKeyboardSink() noexcept
 {
-    Window_->AttachKeyboardSink(
+    mWindow->AttachKeyboardSink(
     {
         .OnRecord =
             [](void* user, const input::KeyboardRecord& record) noexcept {
@@ -95,40 +152,40 @@ void FramePresenter::attachKeyboardSink() noexcept
             [](void* user, input::ResetReason reason, const input::FocusBaseline& baseline) noexcept {
                 static_cast<input::InputSystem*>(user)->RequestReset(reason, baseline);
             },
-        .UserData = &Input_,
+        .UserData = &mInput,
     });
 }
 bool FramePresenter::Poll() noexcept
 {
-    if (Window_ && Window_->HandleEvent({}) == false)
+    if (mWindow && mWindow->HandleEvent({}) == false)
     {
         return false;
     }
-    return Input_.ConsumeStep(++InputStep_) == input::StepStatus::Ok;
+    return mInput.ConsumeStep(++mInputStep) == input::StepStatus::Ok;
 }
 void FramePresenter::ResetInput() noexcept
 {
     input::FocusBaseline baseline;
-    baseline.Focused = Input_.GetKeyboardSnapshot().Focused;
+    baseline.Focused = mInput.GetKeyboardSnapshot().Focused;
     for (ludus::foundation::usize i = 1; i < input::KEY_COUNT; ++i)
     {
-        baseline.Keys[i] = Input_.GetLiveDown(static_cast<input::Key>(i));
+        baseline.Keys[i] = mInput.GetLiveDown(static_cast<input::Key>(i));
     }
-    Input_.RequestReset(input::ResetReason::ExplicitLive, baseline);
+    mInput.RequestReset(input::ResetReason::ExplicitLive, baseline);
 }
 void FramePresenter::FillInput(game_api::FrameInput& frame) const noexcept
 {
     for (input::ActionId i = 0; i < 3; ++i)
     {
         input::ActionState state;
-        if (Input_.GetAction(i, state) == input::ActionStatus::Ok && state.Value != 0)
+        if (mInput.GetAction(i, state) == input::ActionStatus::Ok && state.Value != 0)
         {
             frame.HeldActions |= ludus::foundation::uint32{1} << i;
         }
     }
-    if (Window_)
+    if (mWindow)
     {
-        const auto window = Window_->GetNativeWindowInfo();
+        const auto window = mWindow->GetNativeWindowInfo();
         frame.Width = window.Width;
         frame.Height = window.Height;
     }
@@ -141,40 +198,47 @@ RunResult FramePresenter::Present(const game_api::RenderParams& render) noexcept
     {
         return RunResult::Internal;
     }
-    if (Rendering_ == false)
+    if (mHasDevice == false)
     {
         return RunResult::Ok;
+    }
+    RunResult startup = RunResult::Ok;
+    if (pollDeviceReady(startup) == false)
+    {
+        return startup;
     }
     namespace rhi = graphics::rhi;
-    const auto& clear = ClearDigest_ == 0 ? render : ClearConfiguration_;
-    const auto window = Window_->GetNativeWindowInfo();
-    const auto target = rhi::SetFrameTarget(
-    {
-        .Width = window.Width,
-        .Height = window.Height,
-        .Red = ClampColor(clear.ClearRed),
-        .Green = ClampColor(clear.ClearGreen),
-        .Blue = ClampColor(clear.ClearBlue),
-        .Alpha = ClampColor(clear.ClearAlpha),
-    });
-    if (target == rhi::FrameStatus::Skipped)
-    {
-        return RunResult::Ok;
-    }
-    if (target != rhi::FrameStatus::Ready)
-    {
-        return RunResult::RenderingUnavailable;
-    }
-    const auto begun = rhi::BeginFrameStatus();
-    if (begun == rhi::FrameStatus::Skipped)
+    const auto& clear = mClearDigest == 0 ? render : mClearConfiguration;
+    const auto window = mWindow->GetNativeWindowInfo();
+    const rhi::DeviceStatus target = rhi::SetFrameTarget(mDevice,
+                                                         mSurface,
+                                                         {
+                                                             .Width = window.Width,
+                                                             .Height = window.Height,
+                                                             .Red = ClampColor(clear.ClearRed),
+                                                             .Green = ClampColor(clear.ClearGreen),
+                                                             .Blue = ClampColor(clear.ClearBlue),
+                                                             .Alpha = ClampColor(clear.ClearAlpha),
+                                                         });
+    if (target == rhi::DeviceStatus::Skipped)
     {
         return RunResult::Ok;
     }
-    if (begun != rhi::FrameStatus::Ready || rhi::EndFrameStatus() != rhi::FrameStatus::Ready)
+    if (target != rhi::DeviceStatus::Ready)
     {
         return RunResult::RenderingUnavailable;
     }
-    ++PresentedFrames_;
+    // A skipped acquisition opens no frame, so there is nothing to end.
+    const rhi::DeviceStatus begun = rhi::BeginFrame(mDevice, mSurface);
+    if (begun == rhi::DeviceStatus::Skipped)
+    {
+        return RunResult::Ok;
+    }
+    if (begun != rhi::DeviceStatus::Ready || rhi::EndFrame(mDevice) != rhi::DeviceStatus::Ready)
+    {
+        return RunResult::RenderingUnavailable;
+    }
+    ++mPresentedFrames;
     return RunResult::Ok;
 }
 
@@ -207,8 +271,8 @@ bool FramePresenter::ReplaceClearConfiguration(game_api::ByteView artifact, ludu
     // Called between frames. SetFrameTarget copies scalar values; GPU work
     // retains no pointer into this configuration. Replacing the host copy is
     // therefore the complete retirement of the old CPU configuration.
-    ClearConfiguration_ = staged;
-    ClearDigest_ = digest;
+    mClearConfiguration = staged;
+    mClearDigest = digest;
     return true;
 }
 } // namespace ludus::runtime::game_host

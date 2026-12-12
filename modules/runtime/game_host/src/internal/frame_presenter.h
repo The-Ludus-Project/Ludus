@@ -1,8 +1,10 @@
 #pragma once
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/graphics/rhi/device.h>
 #include <ludus/input/keyboard.h>
 #include <ludus/platform/base/window.h>
 #include <ludus/runtime/game_api/services.h>
@@ -13,50 +15,74 @@ namespace ludus::runtime::game_host
 namespace tests
 {
 struct HostedFrameTraceAccess;
+struct FramePresenterAccess;
 } // namespace tests
 
-// Owns the native surface. Shutdown precedes window destruction on every path.
-// The same presenter drives dynamic editor sessions and static shipping games.
+// Owns the Platform window, one explicit RHI device and its borrowed primary surface
+// (ADR 0028, "Explicit device and surface"). A headless presenter acquires neither.
+// Startup failure keeps the first error and releases what it acquired in reverse
+// dependency order: device, which retires the surface, then the window. The same
+// presenter drives dynamic editor sessions and static shipping games.
 class FramePresenter final
 {
 public:
+    FramePresenter() noexcept = default;
     ~FramePresenter() noexcept;
+    FramePresenter(const FramePresenter&) = delete;
+    FramePresenter& operator=(const FramePresenter&) = delete;
+
+    /// Acquire the window and device for a windowed session. A failure releases both before returning.
     [[nodiscard]] RunResult Start(Presentation mode) noexcept;
+    /// Release the device, then the window. Idempotent; the destructor calls it.
+    void Stop() noexcept;
     [[nodiscard]] bool Poll() noexcept;
+    /// Clear and present one frame. A device still starting, a zero-size target and a skipped
+    /// acquisition open no frame and return Ok without counting a presented frame.
     [[nodiscard]] RunResult Present(const game_api::RenderParams& render) noexcept;
     void FillInput(game_api::FrameInput& frame) const noexcept;
     void ResetInput() noexcept;
     [[nodiscard]] bool ReplaceClearConfiguration(game_api::ByteView artifact,
                                                  ludus::foundation::uint64 digest) noexcept;
-    [[nodiscard]] ludus::foundation::uint64 ClearConfigurationGeneration() const noexcept
+    [[nodiscard]] LUDUS_INLINE ludus::foundation::uint64 ClearConfigurationGeneration() const noexcept
     {
-        return ClearDigest_;
+        return mClearDigest;
     }
-    [[nodiscard]] ludus::foundation::uint64 PresentedFrames() const noexcept
+    [[nodiscard]] LUDUS_INLINE ludus::foundation::uint64 PresentedFrames() const noexcept
     {
-        return PresentedFrames_;
+        return mPresentedFrames;
     }
-    [[nodiscard]] bool Windowed() const noexcept
+    /// Whether this presenter owns a device. False for a headless session and after Stop.
+    [[nodiscard]] LUDUS_INLINE bool Windowed() const noexcept
     {
-        return Rendering_;
+        return mHasDevice;
     }
     /// Whether the window can be seen as of the latest Poll(); a headless presenter is always visible.
     /// The host lowers its pacing rate while this is false (high-resolution-time.md, "Native frame pacing").
-    [[nodiscard]] bool IsWindowVisible() const noexcept
+    [[nodiscard]] LUDUS_INLINE bool IsWindowVisible() const noexcept
     {
-        return Window_.Get() == nullptr || Window_->GetVisibility() == platform::WindowVisibility::Visible;
+        return mWindow.Get() == nullptr || mWindow->GetVisibility() == platform::WindowVisibility::Visible;
     }
 
 private:
     friend struct tests::HostedFrameTraceAccess;
+    friend struct tests::FramePresenterAccess;
     void attachKeyboardSink() noexcept;
+    // Attach input and start the device on the owned window; a failure releases the window and returns the error.
+    [[nodiscard]] RunResult startOnWindow() noexcept;
+    // Create the device on the owned window. Failure leaves no device and keeps the window for the caller to release.
+    [[nodiscard]] RunResult startDevice() noexcept;
+    // Whether the owned device finished starting. Pending keeps outResult Ok; failure or loss sets it.
+    [[nodiscard]] bool pollDeviceReady(RunResult& outResult) noexcept;
 
-    ludus::input::InputSystem Input_;
-    ludus::foundation::uint64 InputStep_ = 0;
-    ludus::foundation::core::UniquePtr<ludus::platform::Window> Window_;
-    bool Rendering_ = false;
-    game_api::RenderParams ClearConfiguration_ = {};
-    ludus::foundation::uint64 ClearDigest_ = 0;
-    ludus::foundation::uint64 PresentedFrames_ = 0;
+    ludus::input::InputSystem mInput;
+    ludus::foundation::uint64 mInputStep = 0;
+    ludus::foundation::core::UniquePtr<ludus::platform::Window> mWindow;
+    graphics::rhi::DeviceHandle mDevice;
+    graphics::rhi::SurfaceHandle mSurface;
+    bool mHasDevice = false;
+    bool mIsDeviceReady = false;
+    game_api::RenderParams mClearConfiguration = {};
+    ludus::foundation::uint64 mClearDigest = 0;
+    ludus::foundation::uint64 mPresentedFrames = 0;
 };
 } // namespace ludus::runtime::game_host
