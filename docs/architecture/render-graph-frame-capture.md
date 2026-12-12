@@ -462,7 +462,11 @@ between runs, so compare within a run.
   estimated time, at the measured cost per light per pixel times its pixels, stays
   under a dispatch target of about 0.25 s, well under the two-second TDR default. This
   needs a renderer extension: a pass dispatched over a pixel sub-rectangle with
-  accumulation unchanged.
+  accumulation unchanged. The target protects the watchdog, not Editor
+  responsiveness: a band on the viewport's device can delay the Editor's next
+  frame, and a second or high-priority queue does not guarantee preemption.
+  [#3214](https://github.com/The-Ludus-Project/Ludus/issues/3214) measures the
+  Editor's frame interval during a capture.
 - **Polygonal-light template.** It declares `capture_visibility_queries: 256`. Peters'
   protocol then covers up to 128 emissive triangles in a capture. At 512 × 512 and 64
   triangles, one clamped-MIS sample is about 0.25 s, and 1024 samples of the four
