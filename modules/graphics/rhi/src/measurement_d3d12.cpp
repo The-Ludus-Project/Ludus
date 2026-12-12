@@ -26,13 +26,21 @@ constexpr uint32 FRAME_QUERY_COUNT = TIMESTAMPS_PER_INTERVAL;
 constexpr uint64 UNKNOWN_SUBMISSION_FENCE = ~uint64{0};
 constexpr uint32 PASS_QUERY_COUNT = static_cast<uint32>(MAX_GPU_TIMED_PASSES) * TIMESTAMPS_PER_INTERVAL;
 
-// Each probe owns one heap and one readback buffer for the session. An armed
+// Each query type owns one heap and one readback buffer for the session. An armed
 // probe records into them once; no later frame writes them until the fence
 // completes and the result is copied. Frame and pass probes can overlap.
-struct QueryStorage final
+struct QueryBuffers final
 {
     ComOwner<ID3D12QueryHeap> Heap;
     ComOwner<ID3D12Resource> Readback;
+};
+
+// All optional buffers retire together with the pass timestamps, even after a failed Signal.
+struct QueryStorage final
+{
+    QueryBuffers Timestamps;
+    QueryBuffers Invocations;
+    QueryBuffers Occlusion;
     ComOwner<ID3D12Fence> CompletionFence;
     uint64 Frequency = 0;
     uint64 StartNanoseconds = 0;
@@ -72,11 +80,53 @@ bool CanReleaseQueries(const QueryStorage& storage) noexcept
     return storage.Fence == 0 || storage.CompletionFence->GetCompletedValue() >= storage.Fence;
 }
 
+RasterStatus
+CreateQueryBuffers(uint32 count, D3D12_QUERY_HEAP_TYPE type, uint64 stride, QueryBuffers& inoutStorage) noexcept
+{
+    if (inoutStorage.Heap.Get() != nullptr)
+    {
+        return RasterStatus::Ready;
+    }
+    ID3D12Device* device = GetDeviceOrNull();
+    const D3D12_QUERY_HEAP_DESC query{ .Type = type, .Count = count };
+    ID3D12QueryHeap* heapOrNull = nullptr;
+    const HRESULT queryResult = device->CreateQueryHeap(&query, IID_ID3D12QueryHeap, GetInterfaceOutput(heapOrNull));
+    if (FAILED(queryResult) == true)
+    {
+        return GetQueryFailure(queryResult);
+    }
+    ComOwner<ID3D12QueryHeap> heap(heapOrNull);
+    const D3D12_HEAP_PROPERTIES properties{ .Type = D3D12_HEAP_TYPE_READBACK };
+    D3D12_RESOURCE_DESC description{};
+    description.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    description.Width = count * stride;
+    description.Height = 1;
+    description.DepthOrArraySize = 1;
+    description.MipLevels = 1;
+    description.SampleDesc.Count = 1;
+    description.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12Resource* resourceOrNull = nullptr;
+    const HRESULT bufferResult = device->CreateCommittedResource(&properties,
+                                                                 D3D12_HEAP_FLAG_NONE,
+                                                                 &description,
+                                                                 D3D12_RESOURCE_STATE_COPY_DEST,
+                                                                 nullptr,
+                                                                 GetInterfaceId(resourceOrNull),
+                                                                 GetInterfaceOutput(resourceOrNull));
+    if (FAILED(bufferResult) == true)
+    {
+        return GetQueryFailure(bufferResult);
+    }
+    inoutStorage.Heap = Move(heap);
+    inoutStorage.Readback = ComOwner<ID3D12Resource>(resourceOrNull);
+    return RasterStatus::Ready;
+}
+
 RasterStatus PrepareQueries(uint32 count, QueryStorage& inoutStorage) noexcept
 {
     ID3D12Fence* fence = GetFenceOrNull();
     LUDUS_ASSERT(fence != nullptr);
-    if (inoutStorage.Heap.Get() != nullptr && inoutStorage.CompletionFence.Get() != fence)
+    if (inoutStorage.Timestamps.Heap.Get() != nullptr && inoutStorage.CompletionFence.Get() != fence)
     {
         // A timed-out device may still be using this probe's bounded storage.
         // A new session can render and retry arming once the old fence retires.
@@ -98,41 +148,14 @@ RasterStatus PrepareQueries(uint32 count, QueryStorage& inoutStorage) noexcept
                    ? RasterStatus::Unsupported
                    : RasterStatus::Failed;
     }
-    if (inoutStorage.Heap.Get() == nullptr)
+    if (inoutStorage.Timestamps.Heap.Get() == nullptr)
     {
-        ID3D12Device* device = GetDeviceOrNull();
-        const D3D12_QUERY_HEAP_DESC query{ .Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP, .Count = count };
-        ID3D12QueryHeap* heapOrNull = nullptr;
-        const HRESULT queryResult =
-            device->CreateQueryHeap(&query, IID_ID3D12QueryHeap, GetInterfaceOutput(heapOrNull));
-        if (FAILED(queryResult) == true)
+        const RasterStatus status =
+            CreateQueryBuffers(count, D3D12_QUERY_HEAP_TYPE_TIMESTAMP, sizeof(uint64), inoutStorage.Timestamps);
+        if (status != RasterStatus::Ready)
         {
-            return GetQueryFailure(queryResult);
+            return status;
         }
-        ComOwner<ID3D12QueryHeap> heap(heapOrNull);
-        const D3D12_HEAP_PROPERTIES properties{ .Type = D3D12_HEAP_TYPE_READBACK };
-        D3D12_RESOURCE_DESC description{};
-        description.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        description.Width = count * sizeof(uint64);
-        description.Height = 1;
-        description.DepthOrArraySize = 1;
-        description.MipLevels = 1;
-        description.SampleDesc.Count = 1;
-        description.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        ID3D12Resource* resourceOrNull = nullptr;
-        const HRESULT bufferResult = device->CreateCommittedResource(&properties,
-                                                                     D3D12_HEAP_FLAG_NONE,
-                                                                     &description,
-                                                                     D3D12_RESOURCE_STATE_COPY_DEST,
-                                                                     nullptr,
-                                                                     GetInterfaceId(resourceOrNull),
-                                                                     GetInterfaceOutput(resourceOrNull));
-        if (FAILED(bufferResult) == true)
-        {
-            return GetQueryFailure(bufferResult);
-        }
-        inoutStorage.Heap = Move(heap);
-        inoutStorage.Readback = ComOwner<ID3D12Resource>(resourceOrNull);
         fence->AddRef();
         inoutStorage.CompletionFence = ComOwner<ID3D12Fence>(fence);
     }
@@ -143,12 +166,17 @@ RasterStatus PrepareQueries(uint32 count, QueryStorage& inoutStorage) noexcept
 
 void WriteTimestamp(ID3D12GraphicsCommandList& inoutCommands, const QueryStorage& storage, uint32 index) noexcept
 {
-    inoutCommands.EndQuery(storage.Heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, index);
+    inoutCommands.EndQuery(storage.Timestamps.Heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, index);
 }
 
 void ResolveTimestamps(ID3D12GraphicsCommandList& inoutCommands, const QueryStorage& storage, uint32 count) noexcept
 {
-    inoutCommands.ResolveQueryData(storage.Heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, count, storage.Readback.Get(), 0);
+    inoutCommands.ResolveQueryData(storage.Timestamps.Heap.Get(),
+                                   D3D12_QUERY_TYPE_TIMESTAMP,
+                                   0,
+                                   count,
+                                   storage.Timestamps.Readback.Get(),
+                                   0);
 }
 
 GpuTimingState ReadTimestamps(const QueryStorage& storage, BorrowedView<uint64> output) noexcept
@@ -166,7 +194,7 @@ GpuTimingState ReadTimestamps(const QueryStorage& storage, BorrowedView<uint64> 
     }
     const D3D12_RANGE read{ .Begin = 0, .End = output.GetSize() * sizeof(uint64) };
     void* dataOrNull = nullptr;
-    const HRESULT result = storage.Readback->Map(0, &read, &dataOrNull);
+    const HRESULT result = storage.Timestamps.Readback->Map(0, &read, &dataOrNull);
     if (FAILED(result) == true)
     {
         static_cast<void>(CheckDeviceRemoval());
@@ -178,7 +206,7 @@ GpuTimingState ReadTimestamps(const QueryStorage& storage, BorrowedView<uint64> 
         output[index] = data[index];
     }
     const D3D12_RANGE written{};
-    storage.Readback->Unmap(0, &written);
+    storage.Timestamps.Readback->Unmap(0, &written);
     return GpuTimingState::Available;
 }
 
@@ -269,7 +297,7 @@ void TimingReset() noexcept
     GetMeasurementD3D12().FrameTiming = {};
 }
 
-RasterStatus ArmPassTimings() noexcept
+RasterStatus ArmPassTimings(bool shouldCollectStatistics) noexcept
 {
     static_cast<void>(PollPassTimings());
     if (GetDeviceOrNull() == nullptr)
@@ -283,13 +311,63 @@ RasterStatus ArmPassTimings() noexcept
     const RasterStatus status = PrepareQueries(PASS_QUERY_COUNT, GetMeasurementD3D12().PassQueries);
     if (status == RasterStatus::Ready)
     {
-        GetMeasurementD3D12().PassTimings.Arm();
+        MeasurementD3D12State& state = GetMeasurementD3D12();
+        if (shouldCollectStatistics == true)
+        {
+            constexpr uint32 COUNT = static_cast<uint32>(MAX_GPU_TIMED_PASSES);
+            const RasterStatus invocations = CreateQueryBuffers(COUNT,
+                                                                D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS,
+                                                                sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS),
+                                                                state.PassQueries.Invocations);
+            if (invocations == RasterStatus::DeviceLost)
+            {
+                return invocations;
+            }
+            const RasterStatus occlusion =
+                CreateQueryBuffers(COUNT, D3D12_QUERY_HEAP_TYPE_OCCLUSION, sizeof(uint64), state.PassQueries.Occlusion);
+            if (occlusion == RasterStatus::DeviceLost)
+            {
+                return occlusion;
+            }
+        }
+        state.PassTimings.Arm();
+        GpuPassTimings& report = state.PassTimings.GetReport();
+        report.HasVertexQueries =
+            shouldCollectStatistics == true && state.PassQueries.Invocations.Heap.Get() != nullptr;
+        // A single query returns both invocation counts.
+        report.HasFragmentQueries = report.HasVertexQueries;
+        report.HasOcclusionQueries =
+            shouldCollectStatistics == true && state.PassQueries.Occlusion.Heap.Get() != nullptr;
     }
     else if (status == RasterStatus::Unsupported)
     {
         GetMeasurementD3D12().PassTimings.GetReport() = { .State = GpuTimingState::Unavailable };
     }
     return status;
+}
+
+// Thanks to Microsoft, "D3D12_QUERY_DATA_PIPELINE_STATISTICS structure (d3d12.h)",
+// https://learn.microsoft.com/windows/win32/api/d3d12/ns-d3d12-d3d12_query_data_pipeline_statistics
+// VS/PS invocations count shader work. The separate non-binary occlusion heap counts passing samples.
+template <typename Result, typename Publish>
+void ReadRasterResults(const QueryBuffers& buffers, GpuPassTimings& inoutReport, Publish publish) noexcept
+{
+    const D3D12_RANGE read{ .Begin = 0, .End = inoutReport.Count * sizeof(Result) };
+    void* dataOrNull = nullptr;
+    if (FAILED(buffers.Readback->Map(0, &read, &dataOrNull)) == true)
+    {
+        return;
+    }
+    const Result* values = static_cast<const Result*>(dataOrNull);
+    for (usize index = 0; index < inoutReport.Count; ++index)
+    {
+        if (inoutReport.Passes[index].Kind == GpuPassKind::Raster)
+        {
+            publish(values[index], inoutReport.Passes[index].Statistics);
+        }
+    }
+    const D3D12_RANGE written{};
+    buffers.Readback->Unmap(0, &written);
 }
 
 GpuPassTimings PollPassTimings() noexcept
@@ -305,6 +383,29 @@ GpuPassTimings PollPassTimings() noexcept
     if (state == GpuTimingState::Pending || GetDeviceOrNull() == nullptr)
     {
         return report;
+    }
+    // ReadTimestamps already proved the shared submission fence complete.
+    const QueryStorage& storage = GetMeasurementD3D12().PassQueries;
+    if (state == GpuTimingState::Available && report.HasVertexQueries == true)
+    {
+        ReadRasterResults<D3D12_QUERY_DATA_PIPELINE_STATISTICS>(
+            storage.Invocations,
+            report,
+            [](const D3D12_QUERY_DATA_PIPELINE_STATISTICS& value, profiling::GpuPassStatistics& inoutCounts) noexcept {
+                inoutCounts.VertexInvocations = value.VSInvocations;
+                inoutCounts.FragmentInvocations = value.PSInvocations;
+                inoutCounts.HasVertexInvocations = true;
+                inoutCounts.HasFragmentInvocations = true;
+            });
+    }
+    if (state == GpuTimingState::Available && report.HasOcclusionQueries == true)
+    {
+        ReadRasterResults<uint64>(storage.Occlusion,
+                                  report,
+                                  [](uint64 value, profiling::GpuPassStatistics& inoutCounts) noexcept {
+                                      inoutCounts.PassingSamples = value;
+                                      inoutCounts.HasPassingSamples = true;
+                                  });
     }
     const GpuTimingState clock =
         state == GpuTimingState::Available ? ValidateFrequency(GetMeasurementD3D12().PassQueries) : state;
@@ -431,6 +532,33 @@ void EndTimingFrame(ID3D12GraphicsCommandList& inoutCommands) noexcept
         ResolveTimestamps(inoutCommands,
                           GetMeasurementD3D12().PassQueries,
                           static_cast<uint32>(report.Count) * TIMESTAMPS_PER_INTERVAL);
+        // Never resolve unwritten holes left by compute passes.
+        const QueryStorage& storage = GetMeasurementD3D12().PassQueries;
+        for (uint32 index = 0; index < report.Count; ++index)
+        {
+            if (report.Passes[index].Kind != GpuPassKind::Raster)
+            {
+                continue;
+            }
+            if (report.HasVertexQueries == true)
+            {
+                inoutCommands.ResolveQueryData(storage.Invocations.Heap.Get(),
+                                               D3D12_QUERY_TYPE_PIPELINE_STATISTICS,
+                                               index,
+                                               1,
+                                               storage.Invocations.Readback.Get(),
+                                               index * sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS));
+            }
+            if (report.HasOcclusionQueries == true)
+            {
+                inoutCommands.ResolveQueryData(storage.Occlusion.Heap.Get(),
+                                               D3D12_QUERY_TYPE_OCCLUSION,
+                                               index,
+                                               1,
+                                               storage.Occlusion.Readback.Get(),
+                                               index * sizeof(uint64));
+            }
+        }
     }
 }
 
@@ -487,6 +615,19 @@ void BeginPhysicalPassTiming(ID3D12GraphicsCommandList& inoutCommands, GpuPassKi
         WriteTimestamp(inoutCommands,
                        GetMeasurementD3D12().PassQueries,
                        static_cast<uint32>(GetMeasurementD3D12().ActivePass) * TIMESTAMPS_PER_INTERVAL);
+        const MeasurementD3D12State& state = GetMeasurementD3D12();
+        const uint32 index = static_cast<uint32>(state.ActivePass);
+        const GpuPassTimings& report = state.PassTimings.GetReport();
+        if (kind == GpuPassKind::Raster && report.HasVertexQueries == true)
+        {
+            inoutCommands.BeginQuery(state.PassQueries.Invocations.Heap.Get(),
+                                     D3D12_QUERY_TYPE_PIPELINE_STATISTICS,
+                                     index);
+        }
+        if (kind == GpuPassKind::Raster && report.HasOcclusionQueries == true)
+        {
+            inoutCommands.BeginQuery(state.PassQueries.Occlusion.Heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, index);
+        }
     }
 }
 
@@ -494,6 +635,19 @@ void EndPhysicalPassTiming(ID3D12GraphicsCommandList& inoutCommands) noexcept
 {
     if (GetMeasurementD3D12().ActivePass < MAX_GPU_TIMED_PASSES)
     {
+        const MeasurementD3D12State& state = GetMeasurementD3D12();
+        const uint32 index = static_cast<uint32>(state.ActivePass);
+        const GpuPassTimings& report = state.PassTimings.GetReport();
+        if (report.Passes[index].Kind == GpuPassKind::Raster && report.HasOcclusionQueries == true)
+        {
+            inoutCommands.EndQuery(state.PassQueries.Occlusion.Heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, index);
+        }
+        if (report.Passes[index].Kind == GpuPassKind::Raster && report.HasVertexQueries == true)
+        {
+            inoutCommands.EndQuery(state.PassQueries.Invocations.Heap.Get(),
+                                   D3D12_QUERY_TYPE_PIPELINE_STATISTICS,
+                                   index);
+        }
         WriteTimestamp(inoutCommands,
                        GetMeasurementD3D12().PassQueries,
                        static_cast<uint32>(GetMeasurementD3D12().ActivePass) * TIMESTAMPS_PER_INTERVAL + 1);

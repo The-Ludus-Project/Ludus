@@ -113,6 +113,7 @@ target_link_libraries(
     ludus_platform
     PUBLIC
         Ludus::FoundationBase
+        Ludus::FoundationProfiling
         Ludus::PlatformEntropy
         Ludus::PlatformPacing
         Ludus::FoundationLogging

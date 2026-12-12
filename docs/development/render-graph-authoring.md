@@ -1019,7 +1019,7 @@ These marks are view-only and never change the draft, selection or undo history.
 | Needs GPU compute | Software traversal on a device without compute and storage buffers | Preview on a GPU with compute support |
 | Bypassed · no denoiser | A Denoise node in an editor set up without OIDN; the preview skips it | Run init with `--with-denoiser` |
 | Not supported yet | A ComputePipeline without a Scene input, or a GraphicsPipeline with stages other than vertex/fragment or a vertex layout other than `RendererStatic`; Build rejects these on every device | Right-click › **Add Scene and View Inputs**, or remove the other stages |
-| Desktop editor only | Ray tracing, compute and denoising never run in the browser editor | Open the project in the desktop editor |
+| Desktop editor only | A native ray stage, native ray query or Denoise node requires a desktop device or tool | Open the project in the desktop editor, or cook software traversal for WebGPU when the node supports it |
 | N nested nodes can't run | A Subgraph whose imported configuration holds any of the above | **Open Subgraph** and repair the named nodes |
 
 Disabled nodes are not marked, because the compiler bypasses them. Before a viewport
@@ -9505,8 +9505,8 @@ marker route for unsupported material/layout inputs. Known static positions use
 magenta overlay geometry; an unknown vertex layout requires explicit finite
 mesh bounds and uses a bounds proxy without reading unknown vertex data.
 Diagnostic overlay draws never write required depth, and the coverage record
-stays Unsupported. Transparent, masked and deformation contracts remain
-unsupported even when invisible or rendered diagnostically. Explicit exclusions
+stays Unsupported. Missing transparent, masked or deformation routes remain
+unsupported even for items outside the view. Explicit exclusions
 are reported separately. Duplicate source identities or unapproved repeated
 camera/role coverage remain conflicting under either policy.
 
@@ -9616,15 +9616,66 @@ void ApplyCoverage(RasterVarying value)
 }
 ```
 
-Masked techniques cover only items declared `RenderGraphMaterial::Masked`, and
-opaque techniques cover only `Opaque` items. A graph with both families serves
-mixed scenes, each item drawn only by its own family's passes. `Transparent`,
-`Unsupported` and deformation contracts are still rejected under either family.
+Masked techniques cover only items declared `RenderGraphMaterial::Masked`.
+An ordinary opaque technique covers only `Opaque` items. A flat color pass can
+instead select [transparent draws](#select-and-order-draw-items). Deformation
+and `Unsupported` items still need a compatible route.
 Renderer rejects a masked depth-only fragment identical to the opaque depth
 fragment, or a masked geometry stage that differs between the masked techniques. Renderer prewarms additional
 finite built-in state combinations; these physical PSOs are separate from RG1’s
 authored recipe budget. RG2 makes no scheduling/memory/performance improvement
 claim. Interactive editor adoption, graph editing and reload are RG3.
+
+#### Select and order draw items
+
+In **Properties → Invocation** or the canvas node's **Details → Invocation**,
+choose **Coverage / Order** on a Graphics Pipeline. This edits the invocation
+and associated pipeline state in one undo step. The optional version-2 JSON
+fields are `invocation.coverage` (a nonempty array of distinct classes) and
+`invocation.order` (a string). The defaults are `["Opaque", "Masked"]` and
+`"State"`. The selection narrows the material technique. A single technique
+still handles just one compatible class.
+
+| Coverage | Order | Technique and behavior |
+| --- | --- | --- |
+| Opaque, Masked or both | State | Include Opaque for DefaultOpaque or Masked for DefaultMasked. Keep the existing overlap-aware state sort and depth writes. |
+| Transparent alone | BackToFront | Use DefaultOpaque's flat ColorAndDepth vertex and color interface with premultiplied blending and read-only depth testing. |
+
+To add panes, connect the opaque pass's stored color and depth outputs to a
+second Graphics Pipeline with the same Scene and View. Choose **Transparent /
+Back to front** and export its color. The preset sets both loads to `Load`,
+`blend` to `Premultiplied`, `depth_compare` to `Less` and `depth_write` to
+`false`. These settings must match the manifest recipe. Use a separate
+technique ID for each blend state even if both reuse the same shader programs.
+See the [two-pass graph](../../tests/sdk_consumer/rg2/transparent/main.lurender.json)
+and its [recipes](../../tests/sdk_consumer/rg2/transparent/main.lushader.json.in).
+
+Pass straight linear RGBA through `RenderGraphItem::Material.Color`. The
+renderer multiplies RGB by alpha before the vertex stage. Return premultiplied
+RGBA from the fragment shader. Within each view, smaller `SortLayer` values
+draw first (default zero), then farther projected world bounds centers, then
+ascending source ID for deterministic ties. Changing the camera recomputes
+depth. Opaque depth occludes the panes. Transparent draws leave depth intact.
+Object sorting cannot resolve intersecting geometry or order triangles within
+one mesh. This pass supports flat RendererStatic raster graphs only. It
+provides no refraction, lighting, visibility IDs or authored layer masks.
+
+Selection never removes an intended item from coverage reporting. An unmatched
+pane reports Unsupported with its camera and source. Restore the blended pass
+or explicitly exclude the item. Existing Raster nodes, migrated nodes and
+older packages retain state order. Rebuild with the updated SDK to use the
+new selection. Runtime package 53 appends one selection word per pass after
+the color encodings. The selection determines the only legal order. Older
+readers require an SDK update to load version 53.
+
+At `f8e8b8a17` on an Apple M5 using Metal, the editor's `[draw-selection]`
+test rendered this graph from the World extraction. Removing the blended
+pass reported both panes and retained the displayed frame until repair.
+The relocated SDK's `ludus_sdk_render_graph_runtime_consumer` compared all
+768 covered pixels against a CPU source-over composite within two linear
+RGBA8 codes per channel. Reversing submission between the compiled plan
+and each of two runtime activations preserved every exported byte. The
+checks also covered an opaque blocker, equal depths and a layer override.
 
 #### Masked visibility producers
 
@@ -11563,9 +11614,11 @@ has updated. By default the viewport shows the configuration's first exported
 `ColorTexture`, using the World's current camera or orbit. Its output selector can
 instead show any attachment after producer completion. Each World object becomes one static
 item with its flat tint (object tint times the surface's flat tint); a
-straight tint with alpha below one is declared `Transparent`, and the editor's
-`DiagnosticColor` coverage policy draws unsupported items in magenta instead of
-hiding them. Textures, lights and other materials are outside the current static
+straight tint with alpha below one is declared `Transparent` unless explicitly
+masked. A World containing panes requires complete coverage. A replacement
+missing their [blended pass](#select-and-order-draw-items) reports the repair
+and keeps the last drawable view. Otherwise the editor can draw unsupported
+items in magenta under `DiagnosticColor`. Textures, lights and other materials are outside the current static
 profile. An authored surface's flat tint is its schema tint.
 
 Triangle-ray graphs on 64-bit hosts admit up to **6 GiB of CPU preparation** and

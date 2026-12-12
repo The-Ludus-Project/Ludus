@@ -5,9 +5,11 @@ set -euo pipefail
 python3 scripts/python/llvm_apt_source.py
 packages=(gdb clang-23 llvm-23 lld-23 clang-format-23 clang-tidy-23 libclang-rt-23-dev python3-venv ccache libwayland-dev wayland-protocols libwayland-bin)
 if [[ "$WITH_EDITOR" == true ]]; then
-  # Preview is included in editor setup; offscreen rendering tests
-  # still need a Vulkan loader and Mesa's software device.
-  packages+=(qt6-base-dev qt6-declarative-dev qt6-wayland libvulkan1 mesa-vulkan-drivers)
+  packages+=(qt6-base-dev qt6-declarative-dev qt6-wayland)
+fi
+# Both editor preview and the Development batch's RHI CTest suite use software Vulkan.
+if [[ "$WITH_EDITOR" == true || "${GITHUB_JOB:-}" == development ]]; then
+  packages+=(libvulkan1 mesa-vulkan-drivers)
 fi
 # Bound each network attempt, including mirrors that keep sending data
 # slowly enough to avoid APT's inactivity timeout.
