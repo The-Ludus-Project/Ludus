@@ -31,6 +31,11 @@ void Reset(void* context, input::ResetReason reason, const input::FocusBaseline&
 {
     static_cast<input::InputSystem*>(context)->RequestReset(reason, baseline);
 }
+Status RunFixtureTick(void* contextOrNull, TickInput input) noexcept
+{
+    LUDUS_ASSERT(contextOrNull != nullptr);
+    return RunSpawnDustFixtureTick(*static_cast<GameWorld*>(contextOrNull), input);
+}
 Key MapKey(platform::browser::Key key) noexcept
 {
     using BrowserKey = platform::browser::Key;
@@ -207,6 +212,8 @@ void Application::processFlowBoundary() noexcept
     // Activation restarts pacing: a slow activation frame is not judged against the loading schedule.
     if (change.Cause == FlowRequestKind::CandidateReady)
     {
+        mSpawnDust.Reset();
+        mSpawnDustDrawCount = 0;
         if (mFirstWorldActivation.Nanoseconds == 0)
         {
             mFirstWorldActivation = foundation::time::Now();
@@ -222,6 +229,8 @@ void Application::processFlowBoundary() noexcept
 }
 void Application::Shutdown() noexcept
 {
+    mSpawnDust.Reset();
+    mSpawnDustDrawCount = 0;
     // A recording in progress ends without a Stop acknowledgement; the editor marks it incomplete.
     mRecorder.Detach();
     // An active capture is cancelled before the device it records is destroyed.
@@ -314,7 +323,11 @@ bool Application::render(const platform::browser::WindowState& window) noexcept
     {
         return false;
     }
-    const rhi::RasterStatus updated = mFrameRenderer.Update(mFrame, window.FramebufferWidth, window.FramebufferHeight);
+    const rhi::RasterStatus updated = mFrameRenderer.Update(mFrame,
+                                                            window.FramebufferWidth,
+                                                            window.FramebufferHeight,
+                                                            nullptr,
+                                                            {mSpawnDustDraws.GetData(), mSpawnDustDrawCount});
     if (updated != rhi::RasterStatus::Ready && updated != rhi::RasterStatus::NotReady)
     {
         // This is a presentation failure, never an authoritative simulation fault.
@@ -477,9 +490,20 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
         requestFlow(FlowRequestKind::Load);
     }
     processFlowBoundary();
-    if (actions[STEP_ACTION].Pressed && mSession.GetFlowPolicy().CanStep == true)
+    GameWorld& world = mSession.World();
+    const TickCallback tick = mSpawnDustFixture == SpawnDustFixture::Off
+                                  ? MakeWorldTickCallback(world)
+                                  : TickCallback{ .Run = RunFixtureTick, .ContextOrNull = &world };
+    if (actions[STEP_ACTION].Pressed == true && mSession.GetFlowPolicy().CanStep == true)
     {
-        (void)mSession.StepFlow();
+        if (mSpawnDustFixture == SpawnDustFixture::Off)
+        {
+            (void)mSession.StepFlow();
+        }
+        else
+        {
+            (void)mSession.Driver.Step(tick);
+        }
     }
     TickInput input
     {
@@ -489,7 +513,7 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
         .IsReleased = actions[2].Released,
         .IsCancelled = actions[0].Cancelled == true || actions[1].Cancelled == true || actions[2].Cancelled == true,
     };
-    if (mSession.Driver.Advance(MakeWorldTickCallback(mSession.World()), now, input, window.Visible) != Status::Success)
+    if (mSession.Driver.Advance(tick, now, input, window.Visible) != Status::Success)
     {
         LUDUS_LOG_ERROR(logging::LOG_CORE, "Simulation fault at tick {}", mSession.World().GetTick());
     }
@@ -505,16 +529,20 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
                        "Frame stall discarded {} ns beyond the accepted delta",
                        frameSample.Discarded.Nanoseconds);
     }
+    // Advance and drain event delivery even if image acquisition is skipped.
+    mSpawnDust.Update(world);
     if (mSession.Driver.GetMode() != TickMode::Faulted)
     {
-        if (mSession.World().Extract(mSession.Driver.GetAlpha(), mFrame, mCameraFollow, mInputFrame) == false)
+        if (world.Extract(mSession.Driver.GetAlpha(), mFrame, mCameraFollow, mInputFrame) == false)
         {
             LUDUS_LOG_WARN(logging::LOG_CORE, "Camera extraction failed; retaining previous frame");
         }
+        else if (mSpawnDustFixture != SpawnDustFixture::Baseline)
+        {
+            mSpawnDustDrawCount = mSpawnDust.WriteDraws(mSpawnDustDraws);
+        }
     }
-    // Presentation delivery is independent of image acquisition. This adapter
-    // logs copied facts once; audio and particle assets are a later game feature.
-    for ([[maybe_unused]] const auto& event : mSession.World().GetOutbox())
+    for ([[maybe_unused]] const PresentationEvent& event : world.GetOutbox())
     {
         LUDUS_LOG_INFO(logging::LOG_CORE,
                        "World {} tick {} event {}",
@@ -522,7 +550,7 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
                        event.Tick,
                        static_cast<uint32>(event.Kind));
     }
-    mSession.World().ConsumeOutbox();
+    world.ConsumeOutbox();
     // The reference game posts no addressed commands; consuming keeps their reserved outcome capacity free.
     mSession.World().ConsumeCommandOutcomes();
     mSession.ConsumeRetiredCommandOutcomes();
