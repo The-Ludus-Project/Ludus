@@ -851,6 +851,36 @@ fails, the title offers a retry and the player log names the failing snapshot,
 spawn or Raster stage. Repair or replace that snapshot, then press **E** again.
 The route file is read at launch. Relaunch to apply changes to the route itself.
 
+#### Fade a doorway to black
+
+Add a `fade` object to an individual doorway in the route file. The game
+chooses the opacity for each presented frame and how long to wait before
+changing Worlds. For example, this doorway spends two frames at full black
+before starting the load.
+
+```json
+{
+  "from": "blue", "to": "green", "spawn": "from-blue",
+  "position": [0, 1.6, -1.1], "reach": 0.5,
+  "fade": { "out": [0.25, 0.5, 0.75, 1, 1], "in": [0.75, 0.5, 0.25, 0] }
+}
+```
+
+Both arrays take 1 to 128 finite numbers in [0, 1]. End `out` at 1 and
+`in` at 0. A fresh press selects the destination once. Skipped presentations
+consume no samples. The last black frame stays on screen during synchronous
+preparation. The player presents the destination spawn under full black
+before consuming `in`. If preparation fails, the same reveal shows the
+retained World. Wait for the reveal to finish before pressing **E** again.
+Durations depend on presentation rate.
+
+The macOS Raster player blends one solid black overlay over the composed
+drawable at its current backing-pixel extent. Tone mapping and graph exports
+are unchanged. Zero opacity skips the overlay. Omit `fade` for an immediate
+doorway with no overlay setup. To verify drawable pixels, resize and resource
+retirement, run the route fixture below with `--fade` against a player built
+with tests and Info logs enabled.
+
 This SDK entry point covers doorway activation. The project's authored
 geometry supplies the closed door. To replay the original validation fixture
 against an installed player built with Info logs, pass its path to
