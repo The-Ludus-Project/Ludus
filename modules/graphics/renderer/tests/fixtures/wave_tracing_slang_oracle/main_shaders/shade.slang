@@ -565,8 +565,9 @@ float ComputeWaveNextEventWeight(SceneContext scene,
         FailSceneQuery(outQueries, LUDUS_SCENE_FAILURE_SCENE_DATA);
         return float3(0);
     }
-    if (IsDielectricMaterial(vertexMaterial) == true)
-        return float3(0); // Coherent relays through glass stay with the camera strategies.
+    // Coherent relays through glass and smooth conductors stay with the camera strategies.
+    if (IsDielectricMaterial(vertexMaterial) == true || IsSmoothConductorMaterial(vertexMaterial) == true)
+        return float3(0);
     if (dot(vertexMaterial.ShadingNormalWorld, vertexViewWorld) < 0)
         vertexMaterial.ShadingNormalWorld = -vertexMaterial.ShadingNormalWorld;
     float3 vertexGeometricNormalWorld = dot(vertex.GeometricNormalWorld, vertexViewWorld) < 0
@@ -727,6 +728,10 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
         bool isDielectric = IsDielectricMaterial(material);
         if (isDielectric == false)
             material.ShadingNormalWorld = shadingNormalWorld;
+        // A smooth conductor is a mirror here, as in optical reference captures: optical connections cannot reach a
+        // light through its near-delta GGX lobe. Glass and mirrors skip light samples and relay coherently.
+        bool isSmoothConductor = IsSmoothConductorMaterial(material);
+        bool isSpecular = isDielectric == true || isSmoothConductor == true;
         float3 geometricNormalWorld =
             dot(hit.GeometricNormalWorld, viewWorld) < 0 ? -hit.GeometricNormalWorld : hit.GeometricNormalWorld;
         uint dimension = SHADE_RANDOM_DIMENSION_FIRST + depth * WAVE_RANDOM_VERTEX_STRIDE;
@@ -736,7 +741,7 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
         SceneLightSample waveLight = (SceneLightSample)0;
         WaveSamplingModel waveModel = MakeClassicalWaveSamplingModel();
         bool shouldSampleWaveLight =
-            isWaveSampling == true && isDielectric == false && (isBidirectional == false || hasRoughPrevious == false);
+            isWaveSampling == true && isSpecular == false && (isBidirectional == false || hasRoughPrevious == false);
         // Keep one solver call site: separate branches can duplicate the complete solver and its live workspace
         // in native kernels. Preserve next-event, light-vertex and continuation order, including sample addresses
         // and query charging. Do not unroll these stages back into separate solver calls.
@@ -798,7 +803,7 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                     light = sample.Incident;
                     probability = sample.Selection.SelectionPmf * light.ConditionalProbability * densityRatio;
                     cosine = dot(shadingNormalWorld, light.DirectionWorld);
-                    if (isDielectric == false && light.HasSample == true && probability > 0 && cosine > 0 &&
+                    if (isSpecular == false && light.HasSample == true && probability > 0 && cosine > 0 &&
                         dot(geometricNormalWorld, light.DirectionWorld) > 0 &&
                         any(light.IncidentCoefficient > 0) == true)
                     {
@@ -845,7 +850,7 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                 }
                 if (isBidirectional == true && phase == WAVE_LIGHT_VERTEX_CONNECTION_STAGE)
                 {
-                    if (isDielectric == false)
+                    if (isSpecular == false)
                     {
                         RayQueryContext lightVertexQueries;
                         contribution = PrepareWaveLightVertex(scene,
@@ -871,12 +876,15 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                     float3 samples = float3(SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST),
                                             SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 1),
                                             SampleUniformFloat01(launch, dimension + WAVE_CONTINUATION_FIRST + 2));
-                    StandardBsdfTransportSample continuation =
-                        SampleStandardBsdfTransport(material,
-                                                    viewWorld,
-                                                    samples,
-                                                    MakeWaveMaterialRandom(launch, depth),
-                                                    wavelengthNanometers);
+                    StandardBsdfTransportSample continuation = (StandardBsdfTransportSample)0;
+                    if (isSmoothConductor == true)
+                        continuation = SampleSmoothConductorTransport(material, viewWorld);
+                    else
+                        continuation = SampleStandardBsdfTransport(material,
+                                                                   viewWorld,
+                                                                   samples,
+                                                                   MakeWaveMaterialRandom(launch, depth),
+                                                                   wavelengthNanometers);
                     bool isContinuationAbove = dot(geometricNormalWorld, continuation.DirectionWorld) > 0;
                     if (continuation.HasSample == false || isContinuationAbove == continuation.IsTransmission)
                     {
@@ -886,7 +894,12 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                     throughput *= ProjectWaveSpectrum(wavelengthNanometers, continuation.Weight);
                     if (WT_POLARIZATION == WAVE_POLARIZATION)
                     {
-                        if (continuation.IsSpecular == true)
+                        if (isSmoothConductor == true)
+                            ScatterSmoothConductorPolarization(polarization,
+                                                               material,
+                                                               viewWorld,
+                                                               continuation.DirectionWorld);
+                        else if (continuation.IsSpecular == true)
                             ScatterDielectricPolarization(polarization,
                                                           material,
                                                           viewWorld,
@@ -908,13 +921,16 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                     previousWorld = hit.PositionWorld;
                     previousPdf = continuation.Pdf;
                     ray = SpawnSurfaceRay(hit, continuation.DirectionWorld, WAVE_MAXIMUM_TRACE_DISTANCE_WORLD);
+                    // A smooth conductor is a reflecting surface event, like a thin pane's reflection: both legs lie
+                    // outside.
                     if (continuation.IsSpecular == true)
-                        AppendWaveRelayEvent(relay,
-                                             material.Model == MaterialModel::Dielectric,
-                                             GetDielectricIndex(material, wavelengthNanometers),
-                                             dot(material.ShadingNormalWorld, viewWorld) < 0,
-                                             continuation.IsTransmission == false,
-                                             hit.PositionWorld);
+                        AppendWaveRelayEvent(
+                            relay,
+                            material.Model == MaterialModel::Dielectric,
+                            isSmoothConductor == true ? 1.0 : GetDielectricIndex(material, wavelengthNanometers),
+                            dot(material.ShadingNormalWorld, viewWorld) < 0,
+                            continuation.IsTransmission == false,
+                            hit.PositionWorld);
                     else
                         relay = BeginWaveRelay(ray.OriginWorld);
                     SceneQuery query = TraceClosest(scene, queries, ray, hit);
