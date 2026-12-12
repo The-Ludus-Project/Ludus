@@ -501,7 +501,17 @@ class Parsers(unittest.TestCase):
         observations = runtime_profile.parse_observations(scenario, RHI_OUTPUT)
         self.assertEqual(observations["R5BACKEND"], ["3"])
         self.assertEqual(runtime_profile.decode_adapter(observations["R7ADAPTER"]), {
-            "name": "Apple M5", "vendor_id": 0, "device_id": 0, "driver_version_raw": None, "software": False})
+            "name": "Apple M5", "vendor_id": 0, "device_id": 0, "driver_version_raw": None, "software": False,
+            "driver_kind": None, "driver_id": None, "driver_name": None, "driver_info": None,
+            "driver_conformance_version": None})
+        fields = SOFTWARE_ADAPTER_LINE.split(",")[1:] + [
+            "13", "13", "llvmpipe".encode().hex(), "Mesa 26, LLVM 21".encode().hex(), "1.3.1.1"]
+        self.assertEqual(runtime_profile.decode_adapter(fields), {
+            "name": "llvmpipe", "vendor_id": 65541, "device_id": 0, "driver_version_raw": None, "software": True,
+            "driver_kind": 13, "driver_id": 13, "driver_name": "llvmpipe", "driver_info": "Mesa 26, LLVM 21",
+            "driver_conformance_version": "1.3.1.1"})
+        with self.assertRaisesRegex(runtime_profile.ProfileError, "CTS version"):
+            runtime_profile.decode_adapter(fields[:-1] + ["1.3.1.256"])
         self.assertIsNone(runtime_profile.decode_adapter(["00", "0", "0", "0", "0", "1"])["software"],
                           "software state is unknown unless the backend reports it")
         with self.assertRaisesRegex(runtime_profile.ProfileError, "one R5BACKEND"):

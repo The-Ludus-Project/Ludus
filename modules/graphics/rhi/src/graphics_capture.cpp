@@ -7,6 +7,7 @@
 #include <ludus/foundation/strings/utf8.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
+#include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/graphics_capture.h>
 
 #include "internal/backend.h"
@@ -39,8 +40,6 @@ namespace time = foundation::time;
 constexpr std::string_view EXTERNAL_FRAME_SCOPE = "external frame on the device";
 /// Version of the manifest record written beside each completed capture.
 constexpr uint64 MANIFEST_VERSION = 4;
-/// Bound on a serialized manifest, in bytes; all fields are bounded well below it.
-constexpr usize MANIFEST_BYTES = 4096;
 /// Artifact stem capacity, in bytes: "ludus-capture-" and two 20-digit decimal identities.
 constexpr usize ARTIFACT_STEM_BYTES = 64;
 /// Digits of the largest uint64 value in decimal.
@@ -52,6 +51,13 @@ constexpr uint8 HEXADECIMAL_DIGIT_BITS = 4;
 constexpr uint8 HEXADECIMAL_DIGIT_MASK = 0xF;
 /// Bytes of a JSON "\\u00XX" control-character escape.
 constexpr usize CONTROL_ESCAPE_BYTES = 6;
+/// The existing capture fields fit within this JSON byte bound.
+constexpr usize BASE_MANIFEST_BYTES = 4096;
+/// Bound for the driver field names, numeric values and conformance version.
+constexpr usize DRIVER_MANIFEST_OVERHEAD_BYTES = 256;
+/// Reserve worst-case JSON escape expansion for both driver strings.
+constexpr usize MANIFEST_BYTES =
+    BASE_MANIFEST_BYTES + 2 * MAX_ADAPTER_NAME_BYTES * CONTROL_ESCAPE_BYTES + DRIVER_MANIFEST_OVERHEAD_BYTES;
 /// UTF-8 continuation bytes are 10xxxxxx.
 constexpr uint8 UTF8_CONTINUATION_MASK = 0xC0;
 constexpr uint8 UTF8_CONTINUATION_TAG = 0x80;
@@ -444,6 +450,23 @@ void PublishManifest() noexcept
     writer.WriteNumber({"vendorId"}, gpu.VendorId);
     writer.WriteNumber({"deviceId"}, gpu.DeviceId);
     writer.WriteNumber({"driverVersion"}, gpu.DriverVersion);
+    writer.WriteNumber({"driverKind"}, static_cast<uint32>(gpu.Driver.Kind));
+    writer.WriteNumber({"driverId"}, gpu.Driver.NativeId);
+    writer.WriteText({"driverName"}, gpu.Driver.Name.GetView());
+    writer.WriteText({"driverInfo"}, gpu.Driver.Info.GetView());
+    ArtifactStem conformanceVersion;
+    if (gpu.Driver.NativeId != 0)
+    {
+        const DriverConformanceVersion& version = gpu.Driver.ConformanceVersion;
+        static_cast<void>(AppendDecimal(version.Major, conformanceVersion));
+        static_cast<void>(conformanceVersion.TryAppend("."));
+        static_cast<void>(AppendDecimal(version.Minor, conformanceVersion));
+        static_cast<void>(conformanceVersion.TryAppend("."));
+        static_cast<void>(AppendDecimal(version.Subminor, conformanceVersion));
+        static_cast<void>(conformanceVersion.TryAppend("."));
+        static_cast<void>(AppendDecimal(version.Patch, conformanceVersion));
+    }
+    writer.WriteText({"driverConformanceVersion"}, conformanceVersion.GetView());
     writer.WriteText({"captureScope"}, GetText(GetCapture().Record.NativeScope));
     writer.WriteNumber({"requestedFrame"}, GetCapture().Record.Report.RequestedFrame);
     writer.WriteNumber({"capturedFrame"}, GetCapture().Record.Report.CapturedFrame);

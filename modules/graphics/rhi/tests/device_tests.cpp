@@ -532,6 +532,95 @@ TEST_CASE("R14a explicit adapters are admitted only from the native catalog", "[
     CHECK(device == DeviceHandle{});
 }
 
+TEST_CASE("Vulkan UUIDs can select a driver explicitly or resolve a unique saved choice", "[rhi][device][adapter]")
+{
+    const AdapterFixture fixture;
+    backend::ActiveKind = Backend::Vulkan;
+    backend::CatalogStatus = AdapterStatus::Ready;
+    backend::Catalog.Api = Backend::Vulkan;
+    backend::Catalog.Count = backend::Catalog.ReportedCount = 2;
+    AdapterInfo& first = backend::Catalog.Adapters[0];
+    AdapterInfo& second = backend::Catalog.Adapters[1];
+    const AdapterIdentity saved = MakeAdapter(Backend::Vulkan, FIRST_ADAPTER_BYTE);
+    first.Identity = second.Identity = saved;
+    first.Identity.DriverId = 17;
+    second.Identity.DriverId = 23;
+    first.HasBackendBaseline = second.HasBackendBaseline = true;
+    REQUIRE(first.Driver.Name.TryAssign("First driver") == ludus::foundation::StringStatus::Ok);
+    REQUIRE(second.Driver.Name.TryAssign("Second driver") == ludus::foundation::StringStatus::Ok);
+    backend::ShouldCompleteDuringStart = true;
+    backend::HasSelectedAdapter = true;
+
+    DeviceHandle device;
+    SurfaceHandle surface;
+    DeviceDescription description;
+    SECTION("each driver is selectable even though both entries have the same UUID")
+    {
+        for (const AdapterInfo* requested : {&first, &second})
+        {
+            description.Adapter = requested->Identity;
+            backend::SelectedAdapter = *requested;
+            REQUIRE(CreateDevice({}, {}, description, device, surface) == DeviceStatus::Ready);
+            CHECK(backend::StartedAdapter == requested->Identity);
+            REQUIRE(DestroyDevice(device) == DeviceStatus::Ready);
+            surface = {};
+        }
+    }
+    SECTION("a prior saved UUID resolves to the current catalog driver when unique")
+    {
+        second.Identity.Bytes[0] = SECOND_ADAPTER_BYTE;
+        description.Adapter = saved;
+        backend::SelectedAdapter = first;
+        REQUIRE(CreateDevice({}, {}, description, device, surface) == DeviceStatus::Ready);
+        CHECK(backend::StartedAdapter == first.Identity);
+        DeviceInfo info;
+        REQUIRE(GetDeviceInfo(device, info) == DeviceStatus::Ready);
+        CHECK(info.Adapter.Identity == first.Identity);
+        CHECK(info.Description.Adapter == saved);
+        REQUIRE(DestroyDevice(device) == DeviceStatus::Ready);
+    }
+    SECTION("a driver-specific request cannot fall back to a different driver")
+    {
+        description.Adapter = second.Identity;
+        backend::SelectedAdapter = first;
+        StartupInfo failure;
+        REQUIRE(CreateDevice({}, {}, description, device, surface, &failure) == DeviceStatus::Failed);
+        CHECK(failure.Error == StartupError::AdapterUnavailable);
+        CHECK(backend::StartedAdapter == second.Identity);
+        CHECK(device == DeviceHandle{});
+        CHECK(surface == SurfaceHandle{});
+    }
+    SECTION("a saved UUID cannot choose between several drivers")
+    {
+        description.Adapter = saved;
+        StartupInfo failure;
+        const ludus::foundation::uint32 token = backend::PendingToken;
+        REQUIRE(CreateDevice({}, {}, description, device, surface, &failure) == DeviceStatus::Failed);
+        CHECK(failure.Error == StartupError::AdapterUnavailable);
+        CHECK(failure.AdapterSelectionMessage.GetView().contains("First driver"));
+        CHECK(failure.AdapterSelectionMessage.GetView().contains("Second driver"));
+        CHECK(failure.AdapterSelectionMessage.GetView().contains("VK_DRIVER_FILES"));
+        CHECK(backend::PendingToken == token);
+        CHECK(device == DeviceHandle{});
+        CHECK(surface == SurfaceHandle{});
+    }
+    SECTION("an exact duplicate is rejected before startup even if only one qualifies")
+    {
+        second.Identity = first.Identity;
+        second.HasBackendBaseline = false;
+        description.Adapter = first.Identity;
+        StartupInfo failure;
+        const ludus::foundation::uint32 token = backend::PendingToken;
+        REQUIRE(CreateDevice({}, {}, description, device, surface, &failure) == DeviceStatus::Failed);
+        CHECK(failure.Error == StartupError::AdapterUnavailable);
+        CHECK(failure.AdapterSelectionMessage.GetView().contains("First driver"));
+        CHECK(failure.AdapterSelectionMessage.GetView().contains("Second driver"));
+        CHECK(backend::PendingToken == token);
+        CHECK(device == DeviceHandle{});
+        CHECK(surface == SurfaceHandle{});
+    }
+}
+
 TEST_CASE("R14a selected adapters are reported apart from the enabled profile", "[rhi][device][adapter]")
 {
     const AdapterFixture fixture;

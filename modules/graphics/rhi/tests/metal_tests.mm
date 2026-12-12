@@ -672,6 +672,16 @@ TEST_CASE("R14a Metal lists system adapters and starts on the selected one", "[r
     REQUIRE(rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready);
     CHECK(info.Adapter.Identity == adapter.Identity);
     CHECK(info.Adapter.Name.GetView() == adapter.Name.GetView());
+    CHECK(info.Adapter.Identity.DriverId == 0);
+    CHECK(info.Adapter.Driver.Kind == rhi::AdapterDriverKind::Unavailable);
+    CHECK(info.Adapter.DriverVersion == 0);
+    rhi::MeasurementAdapter measurement;
+    REQUIRE(rhi::GetMeasurementAdapter(device, measurement) == rhi::RasterStatus::Ready);
+    CHECK(measurement.Driver.Kind == rhi::AdapterDriverKind::Unavailable);
+    CHECK(measurement.Driver.NativeId == 0);
+    CHECK(measurement.Driver.Name.IsEmpty() == true);
+    CHECK(measurement.Driver.Info.IsEmpty() == true);
+    CHECK(measurement.DriverVersion == 0);
     // Enabled limits come from the negotiated profile, never above the raw claim.
     CHECK(info.Startup.Capabilities.MaxFrameDimension2D <= adapter.MaxTextureDimension2D);
     // The catalog stays available, unchanged, while a session is live.
