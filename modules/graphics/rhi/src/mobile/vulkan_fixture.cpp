@@ -304,6 +304,14 @@ bool VulkanFixture::createSwapchain(Surface& inoutSurface) noexcept
         report(inoutSurface, "unsupported", "surface format, alpha, color attachment or image capacity", requested);
         return false;
     }
+    // GameActivity touch coordinates and the fixture draw list already use
+    // the window orientation. Leave display rotation to the compositor.
+    if ((capabilities.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) == 0)
+    {
+        inoutSurface.HasFailed = true;
+        report(inoutSurface, "unsupported", "Identity surface transform. Use a compatible Android Vulkan device.");
+        return false;
+    }
     const VkSwapchainCreateInfoKHR info
     {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
@@ -315,7 +323,7 @@ bool VulkanFixture::createSwapchain(Surface& inoutSurface) noexcept
         .imageArrayLayers = 1,
         .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
-        .preTransform = inoutSurface.Transform,
+        .preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
         .compositeAlpha = alpha,
         .presentMode = VK_PRESENT_MODE_FIFO_KHR,
         .clipped = VK_TRUE,
