@@ -3,6 +3,7 @@
 // navigation and GPU diagnostics. This module supplies its authoring workload.
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
 import {PNG} from 'pngjs';
 
 export const worldFile = 'gpu.world.json';
@@ -183,6 +184,18 @@ export async function readSavedWorld(page) {
   }, worldFile);
 }
 
+export async function waitForSavedWorld(page, matches) {
+  // Playwright's page predicate treats an outstanding promise as truthy.
+  // Read the host folder to completion on every attempt.
+  const deadline = performance.now() + timeLimit;
+  do {
+    const saved = await readSavedWorld(page);
+    if (saved !== null && matches(JSON.parse(saved))) return saved;
+    await wait(100);
+  } while (performance.now() < deadline);
+  assert.fail('The mounted project folder did not receive the expected World save');
+}
+
 function getPlacement(world, id) {
   const object = world.entities.find(entity => entity.id === id || entity.uuid === id);
   assert.ok(object?.scene, `World is missing imported placement ${id}`);
@@ -288,18 +301,9 @@ async function applyField(page) {
   return page.evaluate(() => window.qaWorld.input);
 }
 
-async function waitForSavedPlacement(page, id, x) {
-  await page.waitForFunction(async ({worldFile, id, x}) => {
-    try {
-      const handle = await window.qaWorld.folder.getFileHandle(worldFile);
-      const world = JSON.parse(await (await handle.getFile()).text());
-      return id === null || world.entities.some(entity => (entity.id === id || entity.uuid === id) &&
-        entity.scene?.position[0] === x);
-    } catch (error) {
-      if (error.name === 'NotFoundError') return false;
-      throw error;
-    }
-  }, {worldFile, id, x}, {timeout: timeLimit});
+function waitForSavedPlacement(page, id, x) {
+  return waitForSavedWorld(page, world => id === null || world.entities.some(entity =>
+    (entity.id === id || entity.uuid === id) && entity.scene?.position[0] === x));
 }
 
 export async function qualifyWorldEdits({browser, canvas, click, importScene, open, rendered, output, report}) {
@@ -360,8 +364,7 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
       await importScene(seed);
       await rendered(seed);
       await click(seed, 142, 157); // Save the seed World.
-      await waitForSavedPlacement(seed, null, 0);
-      const world = JSON.parse(await readSavedWorld(seed));
+      const world = JSON.parse(await waitForSavedPlacement(seed, null, 0));
       const id = repeatPlacements(world, placementCount);
       await seed.evaluate(async ({worldFile, world}) => {
         const handle = await window.qaWorld.folder.getFileHandle(worldFile);
@@ -497,8 +500,7 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
       await readMarker(page, surface, offset => offset > initial.offsetPixels + 120 && offset < initial.offsetPixels + 200);
       await page.evaluate(() => { window.qaWorld.isWriteRefused = false; });
       await click(page, 142, 157); // Save World.
-      await waitForSavedPlacement(page, id, finalEdit);
-      const recovered = JSON.parse(await readSavedWorld(page));
+      const recovered = JSON.parse(await waitForSavedPlacement(page, id, finalEdit));
       for (const original of placements) {
         const originalId = original.id || original.uuid;
         assert.deepEqual(getPlacement(recovered, originalId), originalId === id ? [finalEdit, 0, 0] : original.scene.position);

@@ -5,7 +5,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {exposeEditor, openProject, readControlPoint, readSavedWorld, worldFile} from './editor_world_edit.mjs';
+import {exposeEditor, openProject, readControlPoint, waitForSavedWorld, worldFile} from './editor_world_edit.mjs';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const fixture = resolve(repo, 'tests/sdk_consumer/rg2/browser_fallback');
@@ -157,13 +157,8 @@ export async function qualifyAuthoredGraph({browser, click, open, output, report
       const apply = await readControlPoint(page, 'worldApplyPoint');
       await click(page, apply.x, apply.y);
       await click(page, 142, 157); // Save the edited World through the normal toolbar action.
-      await page.waitForFunction(async worldFile => {
-        const file = await window.qaWorld.folder.getFileHandle(worldFile);
-        const saved = JSON.parse(await (await file.getFile()).text());
-        return saved.entities.some(entity => entity.components?.renderable?.r === 0.5);
-      }, worldFile, {timeout: 30000});
-      const saved = await readSavedWorld(page);
-      assert.ok(saved);
+      const saved = await waitForSavedWorld(page,
+        world => world.entities.some(entity => entity.components?.renderable?.r === 0.5));
       return {...captured, saved};
     } catch (error) {
       await page.screenshot({path: resolve(output, label + '-failure.png')});
