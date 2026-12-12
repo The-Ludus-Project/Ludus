@@ -1684,6 +1684,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_EDITOR_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\""
         "LUDUS_EDITOR_PROJECT_ROOT=\"${PROJECT_SOURCE_DIR}\""
         "LUDUS_EDITOR_TEST_SLANG=\"${LUDUS_SLANG_COMPILER}\""
+        "LUDUS_EDITOR_TEST_SPIRV_CROSS=\"${LUDUS_SPIRV_CROSS}\""
         # The configured spirv-val (empty without one), for tests that build SPIR-V profiles.
         "LUDUS_EDITOR_TEST_SPIRV_VALIDATOR=\"${LUDUS_SPIRV_VALIDATOR}\"")
     target_compile_definitions(ludus_editor_tests PRIVATE

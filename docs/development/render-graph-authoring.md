@@ -2298,11 +2298,11 @@ package's required static setup; the three ray callbacks own direct lighting.
 
 | Pipeline node | Closest-hit source | Shader slots and work |
 | --- | --- | --- |
-| `initial` | `main_shaders/initial.slang` | Generate eight mesh-light candidates and write initial RIS into scratch |
-| `temporal` | `main_shaders/temporal.slang` | Read old history, merge with this pixel's initial RIS, update scratch in place |
-| `shade` | `main_shaders/spatial.slang` | Read scratch neighbours, write history, test final visibility and output radiance |
+| `initial` | `main_shaders/initial.lusl` | Generate eight mesh-light candidates and write initial RIS into scratch |
+| `temporal` | `main_shaders/temporal.lusl` | Read old history, merge with this pixel's initial RIS, update scratch in place |
+| `shade` | `main_shaders/spatial.lusl` | Read scratch neighbours, write history, test final visibility and output radiance |
 
-All three use `generate.slang` and `miss.slang`. The ray-generation callback
+All three use `generate.lusl` and `miss.lusl`. The ray-generation callback
 copies `RayLaunch` into the shared payload and traces the camera ray once, so the
 closest-hit callbacks have the pixel/extent and current receiver. Misses clear
 the current pass's destination record. Emissive primary hits retain their authored
@@ -2312,7 +2312,7 @@ bounces and the old separate BSDF-light sampler are not included.
 
 Use **Buffer** nodes for this ordered profile. Its fixed shader resources are
 `RWStructuredBuffer<uint4> GraphBuffer0` and `GraphBuffer1`; this is distinct from
-the single-job **StructuredBuffer** schema profile. `reservoir.slang` defines a
+the single-job **StructuredBuffer** schema profile. `reservoir.luslh` defines a
 named logical `Reservoir` and explicitly encodes it into four sixteen-byte words
 per pixel, preserving full binary32 barycentrics and weights:
 
@@ -2364,7 +2364,7 @@ the working view. Automatic sizing does not bypass resource budgets. Merely
 changing `RESERVOIR_WORD_COUNT` or buffer stride does not redesign the encoding.
 
 The original emitter-selection and uniform/area-weighted triangle proposal modes
-remain in `emitter_sampling.slang`. All RIS densities use area measure:
+remain in `emitter_sampling.luslh`. All RIS densities use area measure:
 `q = emitterSelectionPmf × conditionalPdfArea`. The target is the luminance of
 `emission × BSDF × cosReceiver × cosEmitter / distanceSquared`, with a small
 positive floor to retain proposal support at other receivers. Visibility is
@@ -2387,7 +2387,7 @@ Moving the camera normally rejects that pixel's history and starts with fresh RI
 There is no motion-vector reprojection or history reuse across World generations.
 Spatial reuse checks the four immediate axial neighbours, matching material,
 normal cosine and world-space distance. The thresholds and history/candidate
-limits are named constants in `reservoir.slang`; tune distance in your scene's
+limits are named constants in `reservoir.luslh`; tune distance in your scene's
 world units. Reprojection, denoising and reduction of correlations from overlapping history remain
 separate shader improvements.
 
@@ -2402,6 +2402,22 @@ produces statistically comparable images under a different draw sequence.
 Conditional triangle sampling scans the chosen emitter's triangles per
 candidate, and three passes trace their camera rays.
 
+That proposal is the default of a project binding. To draw initial candidates
+your own way, add a LUSL provider under `main_shaders/` and set
+`INITIAL_CANDIDATE_PROPOSAL` to its type in
+`main_shaders/initial_candidate_proposal.luslh`. Keep the standard provider
+include for the interface. The provider prepares its shared state once per
+receiver, then returns each candidate's emitter point with its joint area
+density: the emitter's selection mass times the density of the point on that
+emitter. The template keeps the target, the candidate weight, visibility and
+temporal and spatial reuse. Default and StochasticPairwise use the binding.
+Production keeps its presampled light pool. Rebuild the graph after editing the
+binding, the provider or a table inside it. Each such edit starts a new runtime
+generation with empty history. The Editor's shader diagnostic identifies the
+authored source and line for a bad binding, and the previous drawable graph
+remains available while you repair the candidate. See the
+[interface contract and the authored-weight example](../architecture/renderer-sampling.md#bind-restir-dis-initial-candidate-proposal).
+
 Created template shaders are project-owned copies. Upgrading the SDK updates the
 built-in template for future imports, but does not overwrite those copies. To
 upgrade an existing package, save and close its graph in the editor, then use the
@@ -2412,12 +2428,15 @@ ludus --json render-graph update-template graphs/Main/main.lushader.json
 ludus --json render-graph update-template graphs/Main/main.lushader.json --apply
 ```
 
-This operation recognizes shipped initial-RIS callbacks and the shipped alias
-helper by exact content hash. It updates standalone and imported/prefixed programs
+This operation recognizes shipped initial-RIS callbacks, the shipped alias
+helper and the initial-reservoir helper shipped before the proposal binding by
+exact content hash. It updates standalone and imported/prefixed programs
 and publishes the emitter selector and initial-reservoir helper before replacing
-an older callback. The JSON report lists customized callbacks for manual adaptation.
+an older callback. It adds the default provider and, when the package has none,
+the proposal binding. An existing `initial_candidate_proposal.luslh` is never
+replaced, so a project keeps its bound provider. The JSON report lists customized callbacks for manual adaptation.
 A conflicting helper aborts the update. Backups preserve relative paths under
-`out/template-updates/restir-initial-sampling-v4/`. Earlier backups are retained.
+`out/template-updates/restir-initial-sampling-v5/`. Earlier backups are retained.
 Repeated application is harmless; a missing helper beside an already-current
 callback is repaired. Failed publication rolls back this operation's writes if
 those bytes have not changed externally. Keep the graph closed during the update,

@@ -1,0 +1,29 @@
+#pragma once
+
+// Thanks to Paula Jukarainen, Jakub Boksansky and Chris Wyman, "Rendering of Many Lights with Grid-Based
+// Reservoirs", I3D 2021 poster, https://i3dsymposium.org/2021/posters/jukarainen2021_rendering_of_many_lights_with_regir_poster.pdf
+// This offline experiment freezes two short emitter lists in world space. They are literal proposals,
+// not resampled reservoirs. Count every occurrence and give every emitter one fallback vote.
+static const uint32 CELL_REVISION = 211901;
+static const uint32 CELL_EMITTER_COUNT = 16;
+static const float32 CELL_BOUNDARY_WORLD = -0.2;
+static const float32 CELL_WIDTH_WORLD = 0.4;
+static const uint32x4 LEFT_EMITTERS = uint32x4(1, 1, 9, 13);
+static const uint32x4 RIGHT_EMITTERS = uint32x4(5, 9, 9, 13);
+
+float32 GetAuthoredEmitterWeight(in SceneContext scene, in SurfaceHit receiver, in uint32 emitter)
+{
+    const float32 offsetWorld = receiver.PositionWorld.x - CELL_BOUNDARY_WORLD;
+    if (any(scene.Generation != uint32x2(CELL_REVISION, 0)) == true ||
+        GetEmitterCount(scene) != CELL_EMITTER_COUNT || offsetWorld < -CELL_WIDTH_WORLD || offsetWorld >= CELL_WIDTH_WORLD)
+    {
+        return 1.0;
+    }
+    const uint32x4 entries = offsetWorld < 0.0 ? LEFT_EMITTERS : RIGHT_EMITTERS;
+    float32 weight = 1.0;
+    for (uint32 slot = 0; slot < 4; ++slot)
+    {
+        weight += entries[slot] == emitter ? 4.0 : 0.0;
+    }
+    return weight;
+}

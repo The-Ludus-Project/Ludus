@@ -1,0 +1,7 @@
+#pragma once
+
+// Alternative two-patch table for the generation replay.
+float32 GetAuthoredEmitterWeight(in SceneContext scene, in SurfaceHit receiver, in uint32 emitter)
+{
+    return 0.0;
+}
