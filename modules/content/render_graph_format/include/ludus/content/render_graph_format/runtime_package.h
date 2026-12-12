@@ -301,8 +301,13 @@ inline constexpr foundation::usize MAX_STAGES = STAGE_ROLE_COUNT * SHADER_TARGET
 inline constexpr foundation::usize STATIC_INPUT_COUNT = 6;
 /// Fixed uint32 fields before the identities.
 inline constexpr foundation::usize HEADER_FIELD_COUNT = 10;
-/// Serialized header width.
+/// Serialized header width before the version that adds the vertex interface identity.
 inline constexpr foundation::usize HEADER_BYTES = HEADER_FIELD_COUNT * sizeof(foundation::uint32) + 2 * IDENTITY_BYTES;
+/// Return the header width for a package version, including its serialized interface identities.
+[[nodiscard]] LUDUS_INLINE constexpr foundation::usize GetPackageHeaderBytes(foundation::uint32 version) noexcept
+{
+    return HEADER_BYTES + (version >= NAMED_UNIFORM_PACKAGE_VERSION ? IDENTITY_BYTES : 0);
+}
 /// Serialized resource record width, derived from the explicit field schema.
 inline constexpr foundation::usize RESOURCE_RECORD_BYTES = (RESOURCE_FIELD_COUNT - 1) * sizeof(foundation::uint32);
 /// Serialized resource width for relative-size package versions 4 through 10.
