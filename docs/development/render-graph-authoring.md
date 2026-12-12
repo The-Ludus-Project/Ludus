@@ -7919,6 +7919,69 @@ resource report counts admitted and capacity-limited lights in
 still illuminates and shows cyan in the shadow coverage view. Directional shadow
 maps and coarse sky visibility keep their atlas reservations.
 
+#### Point-light floor replay on Metal
+
+Renderer revision `65e082f50` ran on an Apple M5 with macOS 26.6 (25G72).
+The [#2885](https://github.com/The-Ludus-Project/Ludus/issues/2885)
+comparison used ANIMA’s saved opening World at `0fab4ab`, a 2048 × 2048
+atlas and the same four comparison taps for all three policies. Only the
+slot allocation changed. The ceiling light was 2.6 m above the floor.
+After subtracting the gutters, a 90° face projects 5.2 m across 248 or
+504 texels directly below the light.
+
+The side light kept six 256 × 256 faces. The saved flashlight direction
+intersected +X and +Z, each 512 × 512. All three lights remained shadowed.
+Occupancy includes one reserved 1024 × 1024 square. The ceiling column
+lists slot sides in texels in +X, −X, +Y, −Y, +Z, −Z order.
+
+| Allocation | Ceiling | Occupancy | Floor texel | Floor MAE | Thin blocker MAE |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Uniform | 256, 256, 256, 256, 256, 256 | 56.25% | 2.10 cm | 0.06732 | 0.08333 |
+| Whole-light control | 512, 512, 512, 512, 512, 512 | 84.38% | 1.03 cm | 0.03396 | 0.02516 |
+| One face | 256, 256, 256, 512, 256, 256 | 60.94% | 1.03 cm | 0.03392 | 0.02516 |
+
+The three strips show the same shadow edge in table order. Each is a
+272 × 56 crop at (440, 346) from the first dolly frame, without resampling.
+
+![Floor shadow edge with uniform slots, the whole-light control and one upgraded face](../assets/renderer/point-shadow-floor.png)
+
+At 1280 × 720, the opening view looked from (0, 1.6, 1.908) towards
+(1.2, 1.25, −1.6) with a vertical field of view of 1.13446 radians.
+For the dolly, the camera looked from (x, 0.18, −0.82) towards
+(x, 0, −1.25) with a vertical field of view of 0.7 radians. The 12 frames
+started at x = 0.25 m and advanced 2 mm per frame.
+
+The floor measurement used **Shadow coverage** for the ceiling light.
+Projecting the pickup and lens triangles from the light onto y = 0 gave a
+binary visibility reference. Projecting them from the camera excluded the
+pickup itself. At 700,380 visible floor pixel centres in a 640 × 120
+rectangle starting at (320, 320), the mean absolute error (MAE) of linear
+visibility fell by 49.6%. The independent `[deferred-shadow-parity]` test
+checks 96 rays against a 3.8 mm wide offscreen strip at two flashlight
+angles, then moves the light across a mixed-resolution seam. LUSL and
+Slang produced identical frames.
+
+The Editor presented both **Final** and **Shadow coverage**. A clean SDK
+install cooked its own default graph with tone mapping disabled. Given
+the same exported World and direct lights, its linear RGBA8 output
+matched the Editor’s linear graph byte for byte in both views at the
+opening pose and the first dolly pose (14,745,600 bytes). Native Raster
+Play captured frame 2 at `opening-spawn` with the standard player graph.
+
+| Allocation | Cold GPU p95 | Warm GPU p95 | Peak live logical resource bytes |
+| --- | ---: | ---: | ---: |
+| Uniform | 8.742 ms | 3.779 ms | 191,939,192 |
+| Whole-light control | 8.541 ms | 3.781 ms | 191,939,192 |
+| One face | 8.206 ms | 3.778 ms | 191,939,192 |
+
+The SDK harness timed **Final** at the opening pose. Cold means the first
+draw of each of 21 fresh graphs on one device. Warm uses the next three
+draws after one additional warmup per graph (63 samples). Times are
+nearest-rank GPU frame percentiles, excluding preparation and readback.
+All three runs also reported 194,237,832 API bytes at frame completion.
+These measurements establish comparable warm cost on this device.
+They do not establish a cold-start speedup.
+
 #### Doorway replay on Metal
 
 At renderer revision `6203b7168`, the arm64 Development build on an Apple M5
