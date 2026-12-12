@@ -563,7 +563,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     endif()
     set_source_files_properties(tests/reference_compute_tests.cpp tests/render_graph_clear_glass_tests.cpp
         tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
-        tests/restir_selection_tests.cpp
+        tests/restir_selection_tests.cpp tests/wave_polarization_sweep_gpu_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
@@ -748,6 +748,14 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                  "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
                  "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
         DEPENDS shaders/material_scattering.slang)
+    target_sources(ludus_renderer_render_tests PRIVATE tests/wave_polarization_sweep_gpu_tests.cpp)
+    # Issue #2954: the engine's polarimetric helpers on the frame-singularity sweep, against the CPU oracle.
+    ludus_compile_shader(TARGET ludus_renderer_render_tests NAME wave_polarization_sweep_gpu
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_polarization_sweep_gpu.slang" COMPUTE WavePolarizationSweepMain
+        INCLUDES "${renderer_shader_directory}" "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
+                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+        DEPENDS "${renderer_shader_directory}/wave_polarization.slang" "${renderer_shader_directory}/wave_field.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_polarization_sweep_layout.h")
     target_sources(ludus_renderer_render_tests PRIVATE tests/orthonormal_basis_gpu_tests.cpp)
     # FoundationMath's shader orthonormal basis, which the ReSTIR GI template samples hemispheres with.
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME orthonormal_basis_gpu

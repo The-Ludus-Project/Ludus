@@ -461,6 +461,31 @@ TEST_CASE("Oblique refraction makes a relayed mode astigmatic as a tilted plate 
     CHECK(stigmatic.DistanceWorld.YY == stigmatic.DistanceWorld.XX);
 }
 
+TEST_CASE("The symmetric decomposition resolves equal diagonals without atan2", "[renderer][wave-astigmatic]")
+{
+    // Issue #2954: a leg the interfaces barely turn has an isotropic footprint. Metal's atan2(0, 0) is NaN and its
+    // atan2(1, -0) is -pi/2, so both implementations resolve a zero half difference explicitly: an isotropic matrix
+    // keeps the first axis, and equal diagonals put the larger axis on the diagonal the off-diagonal term selects.
+    const float64 diagonal = math::Sqrt(0.5);
+    const internal::WaveSymmetricAxes isotropic = internal::DecomposeWaveSymmetric({ .XX = 2, .XY = 0, .YY = 2 });
+    CHECK(isotropic.Larger == 2);
+    CHECK(isotropic.Smaller == 2);
+    CHECK(isotropic.Cosine == 1);
+    CHECK(isotropic.Sine == 0);
+    const internal::WaveSymmetricAxes rising = internal::DecomposeWaveSymmetric({ .XX = 2, .XY = 0.5, .YY = 2 });
+    CHECK(rising.Larger == 2.5);
+    CHECK(rising.Smaller == 1.5);
+    CHECK(math::Abs(rising.Cosine - diagonal) <= MATRIX_TOLERANCE);
+    CHECK(math::Abs(rising.Sine - diagonal) <= MATRIX_TOLERANCE);
+    const internal::WaveSymmetricAxes falling = internal::DecomposeWaveSymmetric({ .XX = 2, .XY = -0.5, .YY = 2 });
+    CHECK(math::Abs(falling.Cosine - diagonal) <= MATRIX_TOLERANCE);
+    CHECK(math::Abs(falling.Sine + diagonal) <= MATRIX_TOLERANCE);
+    // A negative-zero half difference selects the same axis as a positive zero.
+    const internal::WaveSymmetricAxes signedZero = internal::DecomposeWaveSymmetric({ .XX = -0.0, .XY = 1, .YY = 0 });
+    CHECK(math::Abs(signedZero.Cosine - diagonal) <= MATRIX_TOLERANCE);
+    CHECK(math::Abs(signedZero.Sine - diagonal) <= MATRIX_TOLERANCE);
+}
+
 TEST_CASE("The astigmatic envelope is an elliptical cone that holds three amplitude radii of the mode",
           "[renderer][wave-astigmatic]")
 {
