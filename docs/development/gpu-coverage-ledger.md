@@ -53,6 +53,7 @@ checks it.
 | `surface-presentation` | A native surface presents to a window system |
 | `device-loss-recovery` | The device recovers from an actual GPU hardware loss (reset or removal), not an injected one |
 | `gpu-annotations` | External capture inspection shows resource names and the backend's supported nested execution labels; qualification states the inspected resource kinds and capture route |
+| `dual-driver-selection` | Explicit Vulkan device creation selects each of two drivers exposing one physical GPU |
 | `detached-gpu-replay` | The native viewer reopens a verified bundle outside the producer tree and reproduces a checked output on the named capture route |
 
 ## Skip a test on a missing capability
@@ -133,6 +134,7 @@ missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Vulkan | `dual-driver-selection` | Gap | physical | One GPU exposed by two Vulkan implementations | Two drivers required | Linux | manual | — | 2026-12-11 | [#2989](https://github.com/The-Ludus-Project/Ludus/issues/2989) | [#3181](https://github.com/The-Ludus-Project/Ludus/issues/3181) |
 | Metal | `compute-storage` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `97ef0b2` | 2026-12-11 | [Oblique skin CPU/GPU capture](../architecture/renderer-systems.md#oblique-narrow-spot-reflection-study) | |
 | Metal | `compute-storage` | Passed | physical | Apple M5 (skin retessellation) | Metal (25G72) | macOS 26.6 | manual | `ad598c9e8` | 2026-12-11 | [RT1 Editor and installed-SDK skin captures](../architecture/renderer-systems.md#surface-area-integration-under-retessellation) | |
 | Metal | `compute-storage` | Passed | physical | Apple M5 | Metal (25G72) | macOS 26.6 | manual | `a2b610c4b` | 2026-12-11 | [#1302 LUSL structured luminaire World and SDK captures](https://github.com/The-Ludus-Project/Ludus/issues/1302#issuecomment-7613678501) | |
