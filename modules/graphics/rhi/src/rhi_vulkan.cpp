@@ -789,7 +789,11 @@ static_assert(VK_UUID_SIZE == ADAPTER_IDENTITY_BYTES);
 struct VulkanAdapterProperties final
 {
     VkPhysicalDeviceProperties Device{};
-    VkPhysicalDeviceDriverProperties Driver{};
+    VkPhysicalDeviceDriverProperties Driver
+    {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
+        .driverID = VK_DRIVER_ID_MAX_ENUM,
+    };
     AdapterIdentity Identity{};
 };
 
@@ -807,7 +811,6 @@ VulkanAdapterProperties ReadVulkanAdapterProperties(VkPhysicalDevice device, uin
         HasDeviceExtension(device, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME) == true;
     if (hasDriverProperties == true)
     {
-        output.Driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
         properties.pNext = &output.Driver;
     }
     // Vulkan 1.0 adapters can report driver details through the extension, but
@@ -823,7 +826,10 @@ VulkanAdapterProperties ReadVulkanAdapterProperties(VkPhysicalDevice device, uin
         vkGetPhysicalDeviceProperties2(device, &properties);
         std::memcpy(output.Identity.Bytes.GetData(), identity.deviceUUID, ADAPTER_IDENTITY_BYTES);
     }
-    output.Identity.DriverId = static_cast<uint32>(output.Driver.driverID);
+    if (output.Driver.driverID != VK_DRIVER_ID_MAX_ENUM)
+    {
+        output.Identity.DriverId = static_cast<uint32>(output.Driver.driverID);
+    }
     return output;
 }
 
