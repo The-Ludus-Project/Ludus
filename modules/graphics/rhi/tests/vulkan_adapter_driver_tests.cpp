@@ -9,6 +9,7 @@
 #include <ludus/graphics/rhi/graphics_capture.h>
 #include <ludus/graphics/rhi/measurement.h>
 
+#include <cstdlib>
 #include <string>
 #include <string_view>
 
@@ -149,14 +150,18 @@ void CheckLlvmPipeCapture(DriverTestSession& inoutSession, const AdapterInfo& ad
 }
 } // namespace
 
-TEST_CASE("Vulkan driver records agree across the catalog, session and capture", "[rhi][adapter]")
+TEST_CASE("Vulkan driver records agree across the catalog, session and capture", "[rhi][adapter][driver-records]")
 {
+    const bool shouldRequireLlvmPipe = std::getenv("LUDUS_TEST_VULKAN_LLVMPIPE") != nullptr;
     AdapterCatalog catalog;
     if (GetAdapterCatalog(catalog) != AdapterStatus::Ready || catalog.Count == 0)
     {
+        INFO("The Linux Development batch requires Lavapipe. Check VK_DRIVER_FILES and mesa-vulkan-drivers.");
+        REQUIRE(shouldRequireLlvmPipe == false);
         SKIP("No Vulkan adapter on this host");
     }
     bool hasBaseline = false;
+    bool hasLlvmPipe = false;
     for (usize index = 0; index < catalog.Count; ++index)
     {
         const AdapterInfo& adapter = catalog.Adapters[index];
@@ -168,10 +173,17 @@ TEST_CASE("Vulkan driver records agree across the catalog, session and capture",
         DriverTestSession session;
         session.Start(adapter.Identity);
         CheckReportedDriver(session.Device, adapter);
-        if (adapter.Name.GetView().starts_with("llvmpipe"))
+        if (adapter.Name.GetView().starts_with("llvmpipe") == true)
         {
             CheckLlvmPipeCapture(session, adapter);
+            hasLlvmPipe = true;
         }
+    }
+    if (shouldRequireLlvmPipe == true)
+    {
+        INFO(
+            "The Linux Development batch requires an llvmpipe adapter. Check VK_DRIVER_FILES and mesa-vulkan-drivers.");
+        REQUIRE(hasLlvmPipe == true);
     }
     if (hasBaseline == false)
     {

@@ -151,11 +151,17 @@ if(LUDUS_BUILD_TESTS AND NOT APPLE AND NOT WIN32)
     endif()
     ludus_apply_project_defaults(ludus_graphics_rhi_tests)
     ludus_enable_test_exceptions(ludus_graphics_rhi_tests)
-    add_test(NAME ludus_graphics_rhi_tests COMMAND ludus_graphics_rhi_tests "~[dual-driver-selection]")
+    add_test(NAME ludus_graphics_rhi_tests COMMAND ludus_graphics_rhi_tests "~[driver-records]~[dual-driver-selection]")
     set_tests_properties(ludus_graphics_rhi_tests PROPERTIES TIMEOUT 60)
+    add_test(NAME ludus_rhi_vulkan_driver_records COMMAND ludus_graphics_rhi_tests "[driver-records]" --success)
+    # A skip must be identified by its message. Catch2 also returns 4 for four failed assertions.
+    set_tests_properties(ludus_rhi_vulkan_driver_records PROPERTIES
+        LABELS "rhi;gpu;linux" TIMEOUT 60
+        SKIP_REGULAR_EXPRESSION "No Vulkan adapter (on this host|meets the backend baseline)")
     add_test(NAME ludus_rhi_vulkan_dual_driver_selection COMMAND ludus_graphics_rhi_tests "[dual-driver-selection]")
     set_tests_properties(ludus_rhi_vulkan_dual_driver_selection PROPERTIES
-        LABELS "rhi;gpu;linux" TIMEOUT 60 SKIP_RETURN_CODE 4)
+        LABELS "rhi;gpu;linux" TIMEOUT 60
+        SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:dual-driver-selection\]]=])
 endif()
 
 if(LUDUS_BUILD_TESTS)
