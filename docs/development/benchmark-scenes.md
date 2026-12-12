@@ -460,9 +460,8 @@ of, the 0.1-radius silhouette.
 The triangle counts include both caps. At 256 packed bytes per triangle the
 largest fixture requires about 0.50 MiB and 1.00 MiB respectively. These
 synthetic measurements test the geometry and pruning contract. The exact
-rational candidate provides a control for a finite-precision implementation.
-Runtime traversal, full-lock cost, GPU execution and fiber transport remain
-part of [#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374).
+rational candidate provides a control for the
+[compact curved-strand hierarchy](#build-and-trace-the-compact-curved-strand-hierarchy).
 
 ```bash
 python3 scripts/python/benchmark_strand_intersections.py
@@ -493,6 +492,31 @@ and density tolerance is 0.005. Two sets of 16,384 draws at grazing test the
 marginal density in the lowest elevation bin. Absorption attenuates the
 longer internal path more strongly than TT and leaves R unchanged.
 
+A directional sweep compares each separated lobe with binary64
+quadrature of the spherical longitudinal proposal and the closed-form
+trimmed logistic azimuth. The control uses a 1.55 index, a signed offset
+of 0.42, a 0.035-radian tilt, a 0.085 first-order variance and a
+0.11-radian azimuth scale. Linear RGB absorption per radius is
+(0.45, 0.9, 1.3). Lobe widths are measured above half-maximum and
+clipped at the elevation limits. All three azimuthal widths are 22.22°.
+
+| View elevation | Order | Azimuth peak relative to view | Incident elevation peak | Longitudinal width | Red integrated energy |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0° | R | −49.67° | 4.125° | 40.25° | 0.04723 |
+| 0° | TT | 161.77° | −2.125° | 19.50° | 0.38171 |
+| 0° | TRT | 13.22° | −9.875° | 94.00° | 0.00758 |
+| 80° | R | −49.67° | −89.875° | 24.00° | 0.42862 |
+| 80° | TT | 137.32° | −89.875° | 12.50° | 0.10201 |
+| 80° | TRT | −35.70° | −89.875° | 40.00° | 0.01366 |
+
+The longitudinal profile must agree within 0.2% of peak height after
+matching the scale. Peak and width tolerances are one and two elevation
+bins, respectively. The azimuth tolerances use the corresponding
+azimuth bins. The folded pole at grazing has the first bin as the
+reported peak. The distinct azimuth peaks are consistent with the
+out-of-plane highlight separation in
+[Marschner et al.’s measurements](https://www.cs.cornell.edu/~srm/research/hair.html).
+
 The compute control compares 64 matched directional inputs and proposal
 samples. It also compares raw linear angular integrals with common random
 numbers, using eight seeds of 512 samples for each combination of optical
@@ -516,10 +540,9 @@ ctest --preset linux-clang-development -R '^ludus_reference_fiber_(tests|compute
 ```
 
 The angular control exercises native compute storage and produces no scene
-images. Bounded strand cooking, runtime hit recovery, bundle transport,
-and render capture qualification remain with
-[#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374). The control
-also builds for the Metal test path. Its physical Metal run remains pending.
+images. It also builds for the Metal test path. The
+[compact hierarchy and capture fixture](#build-and-trace-the-compact-curved-strand-hierarchy)
+cover cooking, curved hit recovery and end-to-end transport on Vulkan.
 
 ### Trace paired straight-fiber bundle controls
 
@@ -554,8 +577,48 @@ absorbing control it is `0.03 × max(0.000005, |CPU|)` to resolve its small
 nonzero cross-strand contribution. Cross-strand paths carry 19% of the sparse
 red output and 69% of the dense red output. This fixture motivates measuring
 cross-strand scattering on the complete lock before choosing an approximation.
-The existing reference capture path still needs compact curved-strand
-traversal and admission for that measurement.
+The [static strand capture profile](../architecture/renderer-systems.md#static-strands-in-reference-captures)
+runs compact curved geometry through the reference renderer.
+
+### Build and trace the compact curved-strand hierarchy
+
+The renderer's compact scene builder uses the same binned SAH as its triangle
+reference. The builder budgets current host data, candidate storage and scratch
+before it allocates. It publishes the candidate only after bounds validation
+and the build succeed. The packed compute hierarchy keeps source strand IDs and
+primitive order separate. Its leaves re-evaluate bounds from the cubic controls
+and radius, so the device needs no second array of primitive boxes.
+
+Both intersectors project the cubic into a ray-aligned view. They bound position
+and derivative using the Bernstein control hulls to reject each signed
+half-chord against the disc plane and finite ray interval. A simple retained
+root is refined on the degree-ten equation before recovering distance from the
+plane. The perpendicular and grazing controls also check a half-chord recovery
+against the original disc equation. An axial continuum or exhausted traversal
+limit reports an unresolved query. The binary32 control tolerances are 0.000025
+fixture units in distance and 0.002 in normal, tangent and signed offset.
+
+The compact CPU hierarchy for Hair Curls built 448,873 nodes in 1.94 s. It
+reserved 115,200,000 bytes of host scene storage. Incremental host peak,
+including the preflight's retained source and hierarchy scratch, was budgeted
+at 174,080,000 bytes. Peak process RSS was 139,832 KiB. A 16 × 16 orthographic
+grid across the lock's XY bounds traced in 0.115 s. It found 113 hits and no
+unresolved queries. This run measures a portable compact hierarchy on the CPU.
+The native Vulkan fixture compares packed BVH traversal to analytic nearest
+hits and their source IDs. The packed lock uses 72,745,920 bytes. The total
+peak budget including two packed copies is 319,571,840 bytes.
+
+A manual Vulkan dispatch on Intel UHD Graphics 620 used the same 256 rays
+and the full packed lock. Five GPU timestamp measurements took 51.4–53.3 ms
+for closest-hit traversal, excluding allocation, upload and readback. All
+statuses, primitive IDs and strand IDs matched the CPU. The maximum distance
+difference was 0.00000012 metres. This timing covers closest-hit queries.
+The separate capture fixture exercises multiple scattering and linear
+accumulation on single fibers and six-strand bundles. It compares raw RGB,
+direct and indirect outputs for four probe rays, 64 paths per ray, two
+seeds and a six-event limit. Each channel group uses an absolute RGB vector
+tolerance of 0.008. A rigid rotation of the single-strand geometry and
+all its rays preserves the raw RGB in both traversals.
 
 ## Measure raster hair on the character bust
 

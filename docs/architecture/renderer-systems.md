@@ -2516,24 +2516,38 @@ clustered deferred profile for skin. See
 and the [`hair_skin_bust` fixture](https://github.com/The-Ludus-Project/Ludus/tree/develop/tests/sdk_consumer/hair_skin_bust).
 [Installed SDK #1400](https://github.com/The-Ludus-Project/Ludus/issues/1400)
 
-Defer strand production work until a named static groom and memory budget
-justify a paired CPU and GPU prototype. The candidate is Matt Jen-Yuan Chiang,
-Benedikt Bitterli, Chuck Tappan and Brent Burley, *A Practical and
-Controllable Hair and Fur Model for Production Path Tracing* (Computer
-Graphics Forum, 2016). Its near-field model needs the tangent and signed
-offset at the fiber hit. Try bounded triangle proxies using
-[FoundationMath cubic evaluation](curves-surfaces.md#implemented-kernel-g1), then
-measure cook expansion, build cost, peak memory and tracing cost before
-considering native procedural traversal. Revisit real-time strands and groom
-authoring when those measurements are available and a game or editor workflow
-needs them. Animated raster integration follows the skinned character
-renderer. Live deformed ray scenes follow RT3.
+### Static strands in reference captures
 
-The [Hair Curls preflight](../development/benchmark-scenes.md#check-the-hair-curls-strand-proxy-budget)
-selects one complete black lock and a 1 GiB geometry budget. Its four- and
-eight-sided tube candidates exceed the budget in packed GPU triangle records
-alone. Evaluate a compact curve representation on an admitted procedural
-profile before allocating either candidate’s triangle mesh.
+The Hair Curls prototype uses compact cubic sweeps. Its
+[geometry preflight](../development/benchmark-scenes.md#check-the-hair-curls-strand-proxy-budget)
+rejected the four- and eight-sided triangle tubes against the 1 GiB budget.
+The compact hierarchy fits the entire black lock and preserves the tangent
+and signed cross-section offset needed by Chiang's near-field model.
+It uses an ordinary compute pipeline and shader BVH traversal. The physical
+acceptance target for this prototype is Vulkan with compute storage.
+
+Supply `ReferenceCaptureDescription::StrandsOrNull` with a nonempty borrowed
+array of world-space cubic spans, shared Chiang parameters and a geometry
+budget. Give every physical strand a stable ID and set cap flags only at
+its endpoints. Begin and Update copy the inputs. Set `RouletteDepth` to
+`MaxDepth`. Start from an empty snapshot, keep a finite camera range and
+supply a constant RGB environment or an HDR environment map. For
+`GpuCompute`, compile the `renderer_reference_strand` and
+`renderer_reference_reduce` SDK recipes and enable reference rendering with
+`HasStrandTrace` set. The usual `CpuOracle` setup takes the same description.
+
+The profile estimates a bounded-depth RGB integral with continuation samples
+from the Chiang mixture and the environment evaluated on escape. Flat caps
+absorb and the first continuation query excludes the just-hit span, whose
+internal scattering the fiber event already estimates. Unresolved bounded
+intersections fail the capture with a traversal diagnostic. Native hardware
+ray queries, interactive preview, triangle instances, analytic lights,
+atmosphere backgrounds, participating media, optical connections and active
+roulette return `Unsupported`. Geometry that exceeds its budget returns
+`CapacityExceeded`; a rejected update preserves the previously accepted
+capture and its samples. Real-time strands, groom authoring and live
+deformation remain separate work.
+
 [Strand prototype #1374](https://github.com/The-Ludus-Project/Ludus/issues/1374) ·
 [Chiang et al.](https://media.disneyanimation.com/uploads/production/publication_asset/152/asset/eurographics2016Fur_Smaller.pdf) ·
 [Procedural traversal #1246](https://github.com/The-Ludus-Project/Ludus/issues/1246) ·
