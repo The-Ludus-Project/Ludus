@@ -2009,6 +2009,72 @@ TEST_CASE("A resolved code action applies its edit; one touching generated text 
     CHECK(session.Host.CanUndo() == false);
 }
 
+TEST_CASE("A LUSL diagnostic fix from luslc applies as one undoable edit and clears the diagnostic",
+          "[editor][text][assistance][lusl]")
+{
+    // The build tree's luslc, as render-graph LUSL sources start it (`luslc lsp --root <context>`).
+    const QString server = qEnvironmentVariable("LUDUS_LUSLC");
+    if (server.isEmpty() == true)
+    {
+        SKIP("Set LUDUS_LUSLC to exercise the LUSL language server.");
+    }
+    const QByteArray source = "bool Invert(in bool isLit)\n{\n    return !isLit;\n}\n";
+    MemoryCodeDocument host(source);
+    CodeEditor editor;
+    CodeDocumentController document(editor);
+    document.Bind(&host);
+    editor.SetLanguage(CodeLanguage::Lusl);
+    QTemporaryDir temporary;
+    const QString root = QFileInfo(temporary.path()).canonicalFilePath();
+    QFile unit(QDir(root).filePath(QStringLiteral("program.lusl")));
+    REQUIRE(unit.open(QIODevice::WriteOnly) == true);
+    REQUIRE(unit.write(source) == source.size());
+    unit.close();
+    CodeAssistance assistance(editor, document);
+    QSignalSpy status(&assistance, &CodeAssistance::StatusChanged);
+    QObject::connect(&assistance, &CodeAssistance::ContextRequested, &editor, [&]() {
+        assistance.SetContext(server,
+                              root,
+                              QUrl::fromLocalFile(unit.fileName()).toString(),
+                              {},
+                              {},
+                              {QStringLiteral("lsp"), QStringLiteral("--root"), root},
+                              {},
+                              GetLuslServerProfile());
+    });
+    editor.resize(800, 400);
+    editor.show();
+    editor.setFocus();
+    editor.moveCursor(QTextCursor::End);
+    assistance.Request(false);
+    const auto hasLogicalNot = [&editor]() {
+        return editor.GetAnalysisDiagnosticCount() == 1 &&
+               editor.GetAnalysisDiagnostic(0).Message.contains(QStringLiteral("logical-not"));
+    };
+    REQUIRE(QTest::qWaitFor(hasLogicalNot));
+    QTest::keyClick(&editor, Qt::Key_Escape);
+    QTextCursor cursor(editor.document());
+    cursor.setPosition(static_cast<int32>(editor.toPlainText().indexOf(QLatin1Char('!'))));
+    editor.setTextCursor(cursor);
+
+    QMenu& menu = OpenCodeActionMenu(editor);
+    const QList<QAction*> entries = menu.actions();
+    REQUIRE(entries.size() == 1);
+    CHECK(entries.at(0)->text() == QStringLiteral("Change `!isLit` to `isLit == false`"));
+    CHECK(entries.at(0)->font().bold() == true);
+    ChooseCodeAction(menu, entries.at(0)->text());
+    REQUIRE(host.GetState().Text == "bool Invert(in bool isLit)\n{\n    return isLit == false;\n}\n");
+    CHECK(status.last().first().toString().startsWith(QStringLiteral("Applied 'Change")) == true);
+    // The server checks the repaired draft and withdraws the diagnostic.
+    REQUIRE(QTest::qWaitFor([&editor]() { return editor.GetAnalysisDiagnosticCount() == 0; }));
+    QTest::qWait(500);
+    CHECK(editor.GetAnalysisDiagnosticCount() == 0);
+    // One undo step restores the authored source.
+    REQUIRE(host.Undo() == true);
+    CHECK(host.GetState().Text == source);
+    CHECK(host.CanUndo() == false);
+}
+
 TEST_CASE("Replies for a document the editor no longer shows are discarded", "[editor][text][assistance]")
 {
     QStringList options{

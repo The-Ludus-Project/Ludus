@@ -1513,6 +1513,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         Ludus::FoundationBase Ludus::ShaderLanguage Catch2::Catch2 ludus_editor_tree_sitter)
     ludus_apply_project_defaults(ludus_code_editor_tests)
     ludus_enable_test_exceptions(ludus_code_editor_tests)
+    # The LUSL code action case starts this tree's `luslc lsp` through LUDUS_LUSLC.
+    if(TARGET luslc)
+        add_dependencies(ludus_code_editor_tests luslc)
+    endif()
     add_test(NAME ludus_code_editor_tests COMMAND ludus_code_editor_tests)
     # Linear-work and search cases assert wall-clock ceilings; keep them off a
     # runner shared with parallel CTest GPU cases.

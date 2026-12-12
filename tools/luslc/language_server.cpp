@@ -1,9 +1,11 @@
 // The LUSL language server (docs/modules/tooling/shader-language.md#language-server).
 //
 // Thanks to Microsoft, Language Server Protocol 3.17 (Base Protocol, text synchronization,
-// publishDiagnostics, definition, hover, documentSymbol, formatting and completion),
+// publishDiagnostics, definition, hover, documentSymbol, formatting, completion and codeAction),
 // https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/,
-// whose message shapes this follows. Positions are UTF-16, the protocol's default encoding.
+// whose message shapes this follows. Positions are UTF-16, the protocol's default encoding. Code
+// actions follow its "Code Action Request" and "TextDocumentEdit": a quick fix carries the
+// diagnostic it repairs and a WorkspaceEdit versioned for the checked text.
 
 #include "language_server.hpp"
 
@@ -83,6 +85,10 @@ constexpr std::string_view RESOURCE_NAMES[] = {"Texture2D",
                                                "RWStructuredBuffer"};
 constexpr uint32 MIN_COMPONENTS = 2;
 constexpr uint32 MAX_COMPONENTS = 4;
+/// The LSP CodeActionKind of every action the server offers.
+constexpr std::string_view QUICK_FIX_KIND = "quickfix";
+/// Longest before or after spelling a code action title quotes; longer repairs name the diagnostic.
+constexpr usize MAX_TITLE_SPAN_BYTES = 64;
 
 [[nodiscard]] bool IsIdentifierByte(char value) noexcept
 {
@@ -244,6 +250,11 @@ struct Document final
     /// Path relative to the workspace root, as the snapshot names it.
     Array<char> Path;
     Array<char> Text;
+    /// The client's version of Text, from the last didOpen or didChange that set it.
+    uint64 Version = 0;
+    bool HasVersion = false;
+    /// False after a change that could not be applied: Text then differs from the client's text.
+    bool IsTextCurrent = true;
     bool IsInsideRoot = false;
 };
 
@@ -528,6 +539,10 @@ private:
         {
             respondCompletion(request);
         }
+        else if (method == "textDocument/codeAction")
+        {
+            respondCodeActions(request);
+        }
         else if (isRequest == true)
         {
             respondError(id, ErrorCode::MethodNotFound, "the LUSL language server does not implement this method");
@@ -560,14 +575,23 @@ private:
         {
             (void)openRoot(GetView(path));
         }
+        // Versioned edits let the client refuse a fix computed for text it has since changed.
+        bool canVersionEdits = false;
+        mCanVersionEdits = parameters.Get("capabilities")
+                                   .Get("workspace")
+                                   .Get("workspaceEdit")
+                                   .Get("documentChanges")
+                                   .Boolean(canVersionEdits) == true &&
+                           canVersionEdits == true;
         parsing::JsonWriter writer = makeWriter();
         beginResponse(writer, id);
         writer.Raw("{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,"
                    "\"change\":");
         writer.Integer(SYNC_INCREMENTAL);
-        writer.Raw("},\"definitionProvider\":true,\"hoverProvider\":true,\"documentSymbolProvider\":true,"
-                   "\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}},"
-                   "\"serverInfo\":{\"name\":\"luslc\"}}}");
+        writer.Raw(
+            "},\"definitionProvider\":true,\"hoverProvider\":true,\"documentSymbolProvider\":true,"
+            "\"documentFormattingProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},"
+            "\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]}},\"serverInfo\":{\"name\":\"luslc\"}}}");
         writeMessage(writer);
     }
 
@@ -630,8 +654,11 @@ private:
             }
             index = mDocuments.GetSize() - 1;
         }
-        mDocuments[index].Text.Clear();
-        if (AppendText(text, mDocuments[index].Text) == true)
+        Document& opened = mDocuments[index];
+        opened.HasVersion = item.Get("version").Integer(opened.Version) == true;
+        opened.Text.Clear();
+        opened.IsTextCurrent = AppendText(text, opened.Text) == true;
+        if (opened.IsTextCurrent == true)
         {
             publish(index);
         }
@@ -645,6 +672,8 @@ private:
         {
             return;
         }
+        Document& changed = mDocuments[index];
+        changed.HasVersion = parameters.Get("textDocument").Get("version").Integer(changed.Version) == true;
         for (usize i = 0; i < changes.Count(); ++i)
         {
             const parsing::JsonValue change = changes.At(i);
@@ -653,7 +682,7 @@ private:
             {
                 continue;
             }
-            Array<char>& current = mDocuments[index].Text;
+            Array<char>& current = changed.Text;
             const parsing::JsonValue range = change.Get("range");
             Position start;
             Position end;
@@ -661,7 +690,7 @@ private:
                 readPosition(range.Get("end"), end) == false)
             {
                 current.Clear();
-                (void)AppendText(text, current);
+                changed.IsTextCurrent = AppendText(text, current) == true;
                 continue;
             }
             const usize first = GetOffset(GetView(current), start);
@@ -670,6 +699,9 @@ private:
             if (AppendText(GetView(current).substr(0, first), edited) == false || AppendText(text, edited) == false ||
                 AppendText(GetView(current).substr(last < first ? first : last), edited) == false)
             {
+                // The server's copy no longer matches the client's: offer no edits until a full replacement.
+                changed.IsTextCurrent = false;
+                mAnalysis.Document = MAX_DOCUMENTS;
                 return;
             }
             current = Move(edited);
@@ -784,44 +816,54 @@ private:
         return end == offset && offset < text.size() ? offset + 1 : end;
     }
 
+    /// The byte offset in the analyzed document where `diagnostic` is shown. A problem in an included
+    /// file is shown on the document's first line.
+    [[nodiscard]] static usize getDiagnosticStart(const language::Diagnostic& diagnostic) noexcept
+    {
+        return diagnostic.Location.FileIndex == 0 ? diagnostic.Location.ByteOffset : 0;
+    }
+
+    /// Write `diagnostic` as publishDiagnostics reports it.
+    void writeDiagnostic(parsing::JsonWriter& inoutWriter, const language::Diagnostic& diagnostic) noexcept
+    {
+        const std::string_view text = GetView(mDocuments[mAnalysis.Document].Text);
+        const usize first = getDiagnosticStart(diagnostic);
+        Line message;
+        // A problem in an included file names its place.
+        if (diagnostic.Location.FileIndex != 0 && diagnostic.Location.IsValid() == true &&
+            diagnostic.Location.FileIndex != language::CONFIGURATION_SOURCE)
+        {
+            message.Append(mAnalysis.Files.GetPath(diagnostic.Location.FileIndex));
+            message.Append(":");
+            message.AppendUnsigned(diagnostic.Location.Line);
+            message.Append(": ");
+        }
+        message.Append(language::GetDiagnosticCodeName(diagnostic.Code));
+        message.Append(": ");
+        message.Append(diagnostic.Message.GetView());
+        Line code;
+        code.Append("LUSL");
+        code.AppendUnsigned(static_cast<uint64>(diagnostic.Code), DIAGNOSTIC_CODE_DIGITS);
+        inoutWriter.Raw("{\"range\":");
+        writeRange(inoutWriter, text, first, getWordEnd(text, first));
+        inoutWriter.Raw(",\"severity\":");
+        inoutWriter.Integer(diagnostic.Level == language::Severity::Error ? SEVERITY_ERROR : SEVERITY_WARNING);
+        inoutWriter.Raw(",\"code\":");
+        inoutWriter.String(code.GetView());
+        inoutWriter.Raw(",\"source\":\"luslc\",\"message\":");
+        inoutWriter.String(message.GetView());
+        inoutWriter.Raw("}");
+    }
+
     void writeDiagnostics(parsing::JsonWriter& inoutWriter,
                           const Array<language::Diagnostic>& diagnostics,
                           bool& inoutIsFirst) noexcept
     {
-        const std::string_view text = GetView(mDocuments[mAnalysis.Document].Text);
         for (const language::Diagnostic& diagnostic : diagnostics)
         {
-            usize first = 0;
-            Line message;
-            // A problem in an included file is shown on the document's first line, naming its place.
-            if (diagnostic.Location.FileIndex == 0)
-            {
-                first = diagnostic.Location.ByteOffset;
-            }
-            else if (diagnostic.Location.IsValid() == true &&
-                     diagnostic.Location.FileIndex != language::CONFIGURATION_SOURCE)
-            {
-                message.Append(mAnalysis.Files.GetPath(diagnostic.Location.FileIndex));
-                message.Append(":");
-                message.AppendUnsigned(diagnostic.Location.Line);
-                message.Append(": ");
-            }
-            message.Append(language::GetDiagnosticCodeName(diagnostic.Code));
-            message.Append(": ");
-            message.Append(diagnostic.Message.GetView());
-            Line code;
-            code.Append("LUSL");
-            code.AppendUnsigned(static_cast<uint64>(diagnostic.Code), DIAGNOSTIC_CODE_DIGITS);
-            inoutWriter.Raw(inoutIsFirst == true ? "{\"range\":" : ",{\"range\":");
+            inoutWriter.Raw(inoutIsFirst == true ? "" : ",");
             inoutIsFirst = false;
-            writeRange(inoutWriter, text, first, getWordEnd(text, first));
-            inoutWriter.Raw(",\"severity\":");
-            inoutWriter.Integer(diagnostic.Level == language::Severity::Error ? SEVERITY_ERROR : SEVERITY_WARNING);
-            inoutWriter.Raw(",\"code\":");
-            inoutWriter.String(code.GetView());
-            inoutWriter.Raw(",\"source\":\"luslc\",\"message\":");
-            inoutWriter.String(message.GetView());
-            inoutWriter.Raw("}");
+            writeDiagnostic(inoutWriter, diagnostic);
         }
     }
 
@@ -1400,12 +1442,295 @@ private:
         }
     }
 
+    // ----- Code actions ---------------------------------------------------------------------------
+
+    /// A byte range of the analyzed document, end exclusive.
+    struct ByteSpan final
+    {
+        usize First = 0;
+        usize Last = 0;
+    };
+
+    /// True unless the request's `context.only` excludes quick fixes.
+    [[nodiscard]] static bool isQuickFixRequested(parsing::JsonValue context) noexcept
+    {
+        const parsing::JsonValue only = context.Get("only");
+        if (only.Array() == false)
+        {
+            return true;
+        }
+        for (usize i = 0; i < only.Count(); ++i)
+        {
+            std::string_view kind;
+            // The empty kind is the parent of every kind.
+            if (only.At(i).String(kind) == true && (kind == QUICK_FIX_KIND || kind.empty() == true))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// The bytes the fix of `diagnostic` edits, or false when the fix cannot be offered as an edit of
+    /// the analyzed document: it has no edits, or one targets another file or leaves the text.
+    [[nodiscard]] static bool
+    getFixSpan(const language::Diagnostic& diagnostic, std::string_view text, ByteSpan& outSpan) noexcept
+    {
+        const language::DiagnosticFix& fix = diagnostic.Fix;
+        if (fix.EditCount == 0 || fix.EditCount > language::MAX_FIX_EDITS || diagnostic.Location.FileIndex != 0)
+        {
+            return false;
+        }
+        outSpan = ByteSpan{ .First = text.size(), .Last = 0 };
+        for (usize i = 0; i < fix.EditCount; ++i)
+        {
+            const language::TextEdit& edit = fix.Edits[i];
+            const usize end = usize{edit.ByteOffset} + edit.RemovedBytes;
+            if (edit.FileIndex != 0 || end > text.size())
+            {
+                return false;
+            }
+            outSpan.First = edit.ByteOffset < outSpan.First ? edit.ByteOffset : outSpan.First;
+            outSpan.Last = end > outSpan.Last ? end : outSpan.Last;
+        }
+        return true;
+    }
+
+    /// `text` with leading and trailing spaces and tabs removed.
+    [[nodiscard]] static std::string_view trimSpaces(std::string_view text) noexcept
+    {
+        constexpr std::string_view SPACES = " \t";
+        const usize first = text.find_first_not_of(SPACES);
+        if (first == std::string_view::npos)
+        {
+            return {};
+        }
+        return text.substr(first, text.find_last_not_of(SPACES) - first + 1);
+    }
+
+    /// The bytes of `span` in `text` after the edits of `fix`, which all lie inside it.
+    [[nodiscard]] static bool applyFix(const language::DiagnosticFix& fix,
+                                       std::string_view text,
+                                       const ByteSpan& span,
+                                       Array<char>& outText) noexcept
+    {
+        outText.Clear();
+        // Edits never overlap; visit them in offset order.
+        StaticArray<usize, language::MAX_FIX_EDITS> order{};
+        for (usize i = 0; i < fix.EditCount; ++i)
+        {
+            usize slot = i;
+            while (slot > 0 && fix.Edits[order[slot - 1]].ByteOffset > fix.Edits[i].ByteOffset)
+            {
+                order[slot] = order[slot - 1];
+                --slot;
+            }
+            order[slot] = i;
+        }
+        usize cursor = span.First;
+        for (usize i = 0; i < fix.EditCount; ++i)
+        {
+            const language::TextEdit& edit = fix.Edits[order[i]];
+            if (edit.ByteOffset < cursor ||
+                AppendText(text.substr(cursor, edit.ByteOffset - cursor), outText) == false ||
+                AppendText(edit.Inserted.GetView(), outText) == false)
+            {
+                return false;
+            }
+            cursor = usize{edit.ByteOffset} + edit.RemovedBytes;
+        }
+        return AppendText(text.substr(cursor, span.Last - cursor), outText) == true;
+    }
+
+    /// Extend `inoutSpan` to the `)` that closes each `(` it opens on the same line, so a title
+    /// quotes a whole call such as `mul(a, b)`.
+    static void closeParentheses(std::string_view text, ByteSpan& inoutSpan) noexcept
+    {
+        usize depth = 0;
+        for (usize i = inoutSpan.First; i < inoutSpan.Last; ++i)
+        {
+            depth += text[i] == '(' ? 1 : 0;
+            depth -= text[i] == ')' && depth > 0 ? 1 : 0;
+        }
+        while (depth > 0 && inoutSpan.Last < text.size() && text[inoutSpan.Last] != '\n')
+        {
+            depth += text[inoutSpan.Last] == '(' ? 1 : 0;
+            depth -= text[inoutSpan.Last] == ')' ? 1 : 0;
+            ++inoutSpan.Last;
+        }
+    }
+
+    /// Write "Change `before` to `after`" for the repair of `span`; false when either spelling
+    /// is too long or spans lines.
+    [[nodiscard]] static bool describeChange(const language::DiagnosticFix& fix,
+                                             std::string_view text,
+                                             const ByteSpan& span,
+                                             Line& outTitle) noexcept
+    {
+        Array<char> repaired;
+        if (applyFix(fix, text, span, repaired) == false)
+        {
+            return false;
+        }
+        const std::string_view before = trimSpaces(text.substr(span.First, span.Last - span.First));
+        const std::string_view after = trimSpaces(GetView(repaired));
+        const bool isQuotable = before.size() <= MAX_TITLE_SPAN_BYTES && after.size() <= MAX_TITLE_SPAN_BYTES &&
+                                before.find('\n') == std::string_view::npos &&
+                                after.find('\n') == std::string_view::npos && after.empty() == false;
+        if (isQuotable == false)
+        {
+            return false;
+        }
+        outTitle = Line{};
+        outTitle.Append(before.empty() == true ? "Insert `" : "Change `");
+        outTitle.Append(before.empty() == true ? after : before);
+        if (before.empty() == false)
+        {
+            outTitle.Append("` to `");
+            outTitle.Append(after);
+        }
+        outTitle.Append("`");
+        return true;
+    }
+
+    /// The title of the fix of `diagnostic`: the spelling it changes and what it becomes, quoted
+    /// with the diagnostic's own token where they share a line.
+    [[nodiscard]] static Line
+    makeFixTitle(const language::Diagnostic& diagnostic, std::string_view text, const ByteSpan& fixSpan) noexcept
+    {
+        const usize start = getDiagnosticStart(diagnostic);
+        ByteSpan span
+        {
+            .First = start < fixSpan.First ? start : fixSpan.First,
+            .Last = getWordEnd(text, start) > fixSpan.Last ? getWordEnd(text, start) : fixSpan.Last,
+        };
+        closeParentheses(text, span);
+        Line title;
+        if (describeChange(diagnostic.Fix, text, span, title) == true)
+        {
+            return title;
+        }
+        // The diagnostic lies apart from its repair, as a read is from its declaration.
+        span = fixSpan;
+        closeParentheses(text, span);
+        if (describeChange(diagnostic.Fix, text, span, title) == true)
+        {
+            return title;
+        }
+        title = Line{};
+        title.Append("Apply the suggested ");
+        title.Append(language::GetDiagnosticCodeName(diagnostic.Code));
+        title.Append(" repair");
+        return title;
+    }
+
+    /// Write a quick fix for each diagnostic in `diagnostics` whose place or repair touches `range`.
+    void writeCodeActions(parsing::JsonWriter& inoutWriter,
+                          const Array<language::Diagnostic>& diagnostics,
+                          const ByteSpan& range,
+                          bool& inoutIsFirst) noexcept
+    {
+        const Document& document = mDocuments[mAnalysis.Document];
+        const std::string_view text = GetView(document.Text);
+        for (const language::Diagnostic& diagnostic : diagnostics)
+        {
+            ByteSpan fixSpan;
+            if (getFixSpan(diagnostic, text, fixSpan) == false)
+            {
+                continue;
+            }
+            const usize start = getDiagnosticStart(diagnostic);
+            const usize first = start < fixSpan.First ? start : fixSpan.First;
+            const usize last = getWordEnd(text, start) > fixSpan.Last ? getWordEnd(text, start) : fixSpan.Last;
+            // Both ends are inclusive, so a caret just after the diagnostic's token still finds it.
+            if (range.Last < first || last < range.First)
+            {
+                continue;
+            }
+            const Line title = makeFixTitle(diagnostic, text, fixSpan);
+            inoutWriter.Raw(inoutIsFirst == true ? "{\"title\":" : ",{\"title\":");
+            inoutIsFirst = false;
+            inoutWriter.String(title.GetView());
+            inoutWriter.Raw(",\"kind\":");
+            inoutWriter.String(QUICK_FIX_KIND);
+            inoutWriter.Raw(",\"isPreferred\":true,\"diagnostics\":[");
+            writeDiagnostic(inoutWriter, diagnostic);
+            inoutWriter.Raw("],\"edit\":");
+            if (mCanVersionEdits == true)
+            {
+                inoutWriter.Raw("{\"documentChanges\":[{\"textDocument\":{\"uri\":");
+                inoutWriter.String(GetView(document.Uri));
+                inoutWriter.Raw(",\"version\":");
+                if (document.HasVersion == true)
+                {
+                    inoutWriter.Integer(document.Version);
+                }
+                else
+                {
+                    inoutWriter.Raw("null");
+                }
+                inoutWriter.Raw("},\"edits\":[");
+            }
+            else
+            {
+                inoutWriter.Raw("{\"changes\":{");
+                inoutWriter.String(GetView(document.Uri));
+                inoutWriter.Raw(":[");
+            }
+            for (usize i = 0; i < diagnostic.Fix.EditCount; ++i)
+            {
+                const language::TextEdit& edit = diagnostic.Fix.Edits[i];
+                inoutWriter.Raw(i == 0 ? "{\"range\":" : ",{\"range\":");
+                writeRange(inoutWriter, text, edit.ByteOffset, usize{edit.ByteOffset} + edit.RemovedBytes);
+                inoutWriter.Raw(",\"newText\":");
+                inoutWriter.String(edit.Inserted.GetView());
+                inoutWriter.Raw("}");
+            }
+            inoutWriter.Raw(mCanVersionEdits == true ? "]}]}}" : "]}}}");
+        }
+    }
+
+    /// Quick fixes for the diagnostics in the requested range, computed from a check of the text the
+    /// server holds now and versioned with it. A document whose last change could not be applied
+    /// gets none: its text is not the client's.
+    void respondCodeActions(const Message& message) noexcept
+    {
+        const parsing::JsonValue parameters = message.Parameters;
+        const parsing::JsonValue range = parameters.Get("range");
+        const usize document = getDocument(parameters);
+        Position start;
+        Position end;
+        parsing::JsonWriter writer = makeWriter();
+        beginResponse(writer, message.Id);
+        writer.Raw("[");
+        if (document != MAX_DOCUMENTS && mDocuments[document].IsTextCurrent == true &&
+            isQuickFixRequested(parameters.Get("context")) == true && readPosition(range.Get("start"), start) == true &&
+            readPosition(range.Get("end"), end) == true && ensureAnalysis(document) == true)
+        {
+            const std::string_view text = GetView(mDocuments[document].Text);
+            const usize first = GetOffset(text, start);
+            const usize last = GetOffset(text, end);
+            const ByteSpan requested{ .First = first, .Last = last < first ? first : last };
+            bool isFirst = true;
+            writeCodeActions(writer, mAnalysis.Preprocessed.Diagnostics, requested, isFirst);
+            writeCodeActions(writer, mAnalysis.Tree.Diagnostics, requested, isFirst);
+            if (mAnalysis.HasTree == true)
+            {
+                writeCodeActions(writer, mAnalysis.Model.Diagnostics, requested, isFirst);
+            }
+        }
+        writer.Raw("]}");
+        writeMessage(writer);
+    }
+
     const LanguageServerOptions& mOptions;
     filesystem::Directory mRoot;
     Array<char> mRootPath;
     bool mHasRoot = false;
     bool mHasShutDown = false;
     bool mHasExited = false;
+    /// The client applies `documentChanges`, whose versions guard against stale edits.
+    bool mCanVersionEdits = false;
     Array<char> mInput;
     Array<uint8> mOutput;
     Array<Document> mDocuments;
