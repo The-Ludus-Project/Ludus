@@ -1,5 +1,6 @@
 #include "internal/raster_mesh_light_shadows.h"
 
+#include "internal/directional_near_cascade.h"
 #include "internal/raster_mesh_light_grid.h"
 #include "internal/raster_mesh_lights.h"
 
@@ -487,7 +488,8 @@ Status AppendRasterPunctualShadowCasters(BorrowedView<const DirectLight> lights,
                                          uint32 reservedSquareCount,
                                          Array<MeshLightShadowCaster>& inoutCasters,
                                          StaticArray<uint32, MAX_DIRECT_LIGHTS>& outCasterKeys,
-                                         uint32& outUnshadowed) noexcept
+                                         uint32& outUnshadowed,
+                                         bool canRefinePointShadowFaces) noexcept
 {
     constexpr uint32 ATLAS_CELLS_PER_SIDE = MESH_LIGHT_SHADOW_ATLAS_TEXELS / MIN_MESH_LIGHT_SHADOW_FACE_TEXELS;
     constexpr uint32 RESERVED_CELLS_PER_SIDE = DIRECTIONAL_SHADOW_TEXELS / MIN_MESH_LIGHT_SHADOW_FACE_TEXELS;
@@ -533,6 +535,7 @@ Status AppendRasterPunctualShadowCasters(BorrowedView<const DirectLight> lights,
         // The light's finite range is also the far plane of each face.
         MeshLightShadowCaster caster;
         caster.PositionWorld = light.Position;
+        caster.CanRefineFloor = canRefinePointShadowFaces == true && light.Kind == LightKind::Point;
         caster.NearMeters = math::Min(NEAR_LIMIT_METRES, light.Range * SHORT_RANGE_NEAR_FRACTION);
         caster.RangeMeters = light.Range;
         caster.Flux = light.Intensity * math::Max(light.Color.X, math::Max(light.Color.Y, light.Color.Z));
@@ -549,7 +552,8 @@ Status AppendRasterPunctualShadowCasters(BorrowedView<const DirectLight> lights,
 
 bool AllocateRasterMeshLightShadowFaces(Array<MeshLightShadowCaster>& inoutCasters,
                                         uint32 atlasTexels,
-                                        uint32 reservedSquareCount) noexcept
+                                        uint32 reservedSquareCount,
+                                        uint32 nearTileCount) noexcept
 {
     const uint32 atlasCells = atlasTexels / MIN_MESH_LIGHT_SHADOW_FACE_TEXELS;
     if (atlasTexels % MIN_MESH_LIGHT_SHADOW_FACE_TEXELS != 0 || atlasCells == 0 ||
@@ -587,9 +591,10 @@ bool AllocateRasterMeshLightShadowFaces(Array<MeshLightShadowCaster>& inoutCaste
     const uint32 reservedCells = reservedSquareCount * DIRECTIONAL_CELL_COUNT;
     const uint64 atlasArea = uint64{atlasTexels} * atlasTexels;
     const uint64 reservedArea = uint64{reservedSquareCount} * DIRECTIONAL_SHADOW_TEXELS * DIRECTIONAL_SHADOW_TEXELS;
+    uint64 area = 0;
     while (true)
     {
-        uint64 area = reservedArea;
+        area = reservedArea;
         bool canHalve = false;
         for (usize caster = 0; caster < inoutCasters.GetSize(); ++caster)
         {
@@ -609,15 +614,41 @@ bool AllocateRasterMeshLightShadowFaces(Array<MeshLightShadowCaster>& inoutCaste
             size = math::Max(size / 2, MIN_MESH_LIGHT_SHADOW_FACE_TEXELS);
         }
     }
+    // The -Y face covers the floor under an overhead point light. Spend at most one tier on the brightest
+    // eligible point (source order breaks ties), independent of the camera. The near tiles are the final
+    // Morton squares. Never force another halving, move a reservation or sacrifice an admitted face for detail.
+    constexpr uint32 FLOOR_FACE = 3;
+    static_assert(FACE_BASES[FLOOR_FACE].ForwardWorld.Y == -1);
+    const uint64 nearArea = uint64{nearTileCount} * DIRECTIONAL_NEAR_TILE_TEXELS * DIRECTIONAL_NEAR_TILE_TEXELS;
+    usize refined = inoutCasters.GetSize();
+    for (usize index = 0; index < inoutCasters.GetSize(); ++index)
+    {
+        const MeshLightShadowCaster& caster = inoutCasters[index];
+        const uint64 side = sizes[index];
+        const uint64 extraArea = (2 * side) * (2 * side) - side * side;
+        if (caster.CanRefineFloor == true && (caster.FaceMask & (1U << FLOOR_FACE)) != 0 &&
+            side < MAX_MESH_LIGHT_SHADOW_FACE_TEXELS && area + nearArea + extraArea <= atlasArea &&
+            (refined == inoutCasters.GetSize() || caster.Flux > inoutCasters[refined].Flux))
+        {
+            refined = index;
+        }
+    }
+    Array<MeshLightShadowCaster> casters;
+    if (casters.TryAddRange({inoutCasters.GetData(), inoutCasters.GetSize()}) == false)
+    {
+        return false;
+    }
     // Power-of-two squares taken largest first along a Morton curve of the smallest slots each start on a multiple of
     // their own cell count, so each is an aligned square and none overlap.
     Array<FaceSlot> slots;
     for (usize caster = 0; caster < inoutCasters.GetSize(); ++caster)
     {
+        casters[caster].FaceTexels = sizes[caster];
+        casters[caster].RefinedFaceKey = caster == refined ? FLOOR_FACE + 1 : 0;
         for (uint32 face = 0; face < MESH_LIGHT_SHADOW_FACE_COUNT; ++face)
         {
-            if ((inoutCasters[caster].FaceMask & (1U << face)) != 0 &&
-                slots.TryAdd({sizes[caster], static_cast<uint32>(caster), face}) == false)
+            if ((casters[caster].FaceMask & (1U << face)) != 0 &&
+                slots.TryAdd({casters[caster].GetFaceTexels(face), static_cast<uint32>(caster), face}) == false)
             {
                 return false;
             }
@@ -629,11 +660,6 @@ bool AllocateRasterMeshLightShadowFaces(Array<MeshLightShadowCaster>& inoutCaste
     {
         return false;
     }
-    Array<MeshLightShadowCaster> casters;
-    if (casters.TryAddRange({inoutCasters.GetData(), inoutCasters.GetSize()}) == false)
-    {
-        return false;
-    }
     uint32 cursor = reservedCells;
     for (const FaceSlot& slot : slots)
     {
@@ -641,10 +667,6 @@ bool AllocateRasterMeshLightShadowFaces(Array<MeshLightShadowCaster>& inoutCaste
         casters[slot.Caster].FaceOrigins[slot.Face] = {GetMortonAxis(cursor, 0) * MIN_MESH_LIGHT_SHADOW_FACE_TEXELS,
                                                        GetMortonAxis(cursor, 1) * MIN_MESH_LIGHT_SHADOW_FACE_TEXELS};
         cursor += cellsPerSide * cellsPerSide;
-    }
-    for (usize caster = 0; caster < casters.GetSize(); ++caster)
-    {
-        casters[caster].FaceTexels = sizes[caster];
     }
     inoutCasters = Move(casters);
     return true;
@@ -672,10 +694,11 @@ Status AppendRasterMeshLightShadowTable(Array<math::Vector4>& inoutWords,
         const MeshLightShadowCaster& caster = casters[index];
         const math::Vector3 positionWorld = caster.PositionWorld;
         static_cast<void>(inoutWords.TryAdd({positionWorld.X, positionWorld.Y, positionWorld.Z, caster.RangeMeters}));
-        static_cast<void>(inoutWords.TryAdd({caster.LightRadiusMeters,
-                                             caster.NearMeters / caster.RangeMeters,
-                                             static_cast<float32>(caster.FaceTexels),
-                                             GetRasterMeshLightShadowTangent(caster.FaceTexels)}));
+        static_cast<void>(inoutWords.TryAdd(
+            {caster.RefinedFaceKey != 0 ? static_cast<float32>(caster.RefinedFaceKey) : caster.LightRadiusMeters,
+             caster.NearMeters / caster.RangeMeters,
+             static_cast<float32>(caster.FaceTexels),
+             GetRasterMeshLightShadowTangent(caster.FaceTexels)}));
         // A face that receives no light is never rendered; (-1, -1) marks it for the resolve.
         const auto getOrigin = [&caster](uint32 face) noexcept -> math::Vector2 {
             const bool isRendered = (caster.FaceMask & (1U << face)) != 0;
@@ -716,7 +739,7 @@ Status MakeRasterMeshLightShadowFaceToClip(const MeshLightShadowCaster& caster,
         return Status::InvalidDescription;
     }
     const math::Vector3 eyeWorld = caster.PositionWorld;
-    const float32 fieldOfView = 2.0F * math::Atan2(GetRasterMeshLightShadowTangent(caster.FaceTexels), 1.0F);
+    const float32 fieldOfView = 2.0F * math::Atan2(GetRasterMeshLightShadowTangent(caster.GetFaceTexels(face)), 1.0F);
     math::Matrix4 worldToView;
     math::Matrix4 viewToClip;
     if (math::TryLookAt(eyeWorld, eyeWorld + FACE_BASES[face].ForwardWorld, FACE_UP_HINTS[face], worldToView) !=
@@ -767,10 +790,10 @@ bool LocateRasterMeshLightShadowTexel(const MeshLightShadowCaster& caster,
     const uint32 face = 2 * axis + (components[axis] < 0 ? 1U : 0U);
     const FaceBasis& basis = FACE_BASES[face];
     const float32 forward = math::Dot(deltaWorld, basis.ForwardWorld);
-    const float32 tangent = GetRasterMeshLightShadowTangent(caster.FaceTexels);
+    const float32 tangent = GetRasterMeshLightShadowTangent(caster.GetFaceTexels(face));
     const float32 ndcX = math::Dot(deltaWorld, basis.RightWorld) / (forward * tangent);
     const float32 ndcY = math::Dot(deltaWorld, basis.UpWorld) / (forward * tangent);
-    const float32 texels = static_cast<float32>(caster.FaceTexels);
+    const float32 texels = static_cast<float32>(caster.GetFaceTexels(face));
     outFace = face;
     outTexel = {static_cast<float32>(caster.FaceOrigins[face].X) + (ndcX * 0.5F + 0.5F) * texels,
                 static_cast<float32>(caster.FaceOrigins[face].Y) + (0.5F - ndcY * 0.5F) * texels};

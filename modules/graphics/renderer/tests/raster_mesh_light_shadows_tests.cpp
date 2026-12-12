@@ -118,7 +118,8 @@ TEST_CASE("punctual shadow admission preserves mesh tiles and skips lights that 
                                                         RESERVED_SQUARES,
                                                         casters,
                                                         casterKeys,
-                                                        unshadowed) == rhi::RasterStatus::Ready);
+                                                        unshadowed,
+                                                        true) == rhi::RasterStatus::Ready);
     CHECK(unshadowed == 1);
     CHECK(casterKeys[0] == 0);
     CHECK(casterKeys[1] == MESH_CASTERS + 1);
@@ -127,6 +128,98 @@ TEST_CASE("punctual shadow admission preserves mesh tiles and skips lights that 
     CHECK(internal::AllocateRasterMeshLightShadowFaces(casters,
                                                        renderer::MESH_LIGHT_SHADOW_ATLAS_TEXELS,
                                                        RESERVED_SQUARES) == true);
+}
+
+TEST_CASE("one point floor face spends spare atlas space after light and near tile admission",
+          "[mesh-light-shadows][punctual-shadows]")
+{
+    constexpr uint32 FLOOR_FACE = 3;
+    constexpr uint32 ATLAS = renderer::MESH_LIGHT_SHADOW_ATLAS_TEXELS;
+    constexpr uint32 LARGE = renderer::MAX_MESH_LIGHT_SHADOW_FACE_TEXELS;
+    constexpr uint32 BASE = LARGE / 2;
+    constexpr usize LIGHT_COUNT = 3;
+    StaticArray<renderer::DirectLight, LIGHT_COUNT> lights{};
+    for (renderer::DirectLight& light : lights)
+    {
+        light.Kind = renderer::LightKind::Point;
+        light.Intensity = 28;
+        light.Position = {0, 2.6F, .078F};
+        light.Range = 9;
+    }
+    renderer::DirectLight& flashlight = lights[2];
+    flashlight.Kind = renderer::LightKind::Spot;
+    flashlight.Intensity = 32.9F;
+    flashlight.Direction = {0, 0, -1};
+    flashlight.OuterCos = .99F;
+    flashlight.InnerCos = 1;
+    StaticArray<uint32, renderer::MAX_DIRECT_LIGHTS> keys{};
+    uint32 unshadowed = 0;
+    Array<internal::MeshLightShadowCaster> casters;
+    const auto prepare = [&](bool canRefine = true) {
+        casters.Clear();
+        REQUIRE(internal::AppendRasterPunctualShadowCasters(lights.AsView(), 1, casters, keys, unshadowed, canRefine) ==
+                rhi::RasterStatus::Ready);
+        REQUIRE(casters.GetSize() == LIGHT_COUNT);
+        REQUIRE(unshadowed == 0);
+        REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters, ATLAS, 1) == true);
+    };
+    prepare(false);
+    CHECK(casters[0].GetFaceTexels(FLOOR_FACE) == BASE);
+    CHECK(casters[1].GetFaceTexels(FLOOR_FACE) == BASE);
+    prepare();
+    // Ties follow admission order. The other point and the spot have no override.
+    CHECK(casters[0].RefinedFaceKey == FLOOR_FACE + 1);
+    CHECK(casters[1].RefinedFaceKey == 0);
+    CHECK(casters[2].RefinedFaceKey == 0);
+    CHECK(casters[2].FaceTexels == LARGE);
+    for (uint32 face = 0; face < renderer::MESH_LIGHT_SHADOW_FACE_COUNT; ++face)
+    {
+        CHECK(casters[0].GetFaceTexels(face) == (face == FLOOR_FACE ? LARGE : BASE));
+        CHECK(casters[1].GetFaceTexels(face) == BASE);
+    }
+    Array<math::Vector4> table;
+    uint32 word = 0;
+    REQUIRE(internal::AppendRasterMeshLightShadowTable(table, casters.AsView(), ATLAS, word) ==
+            rhi::RasterStatus::Ready);
+    const usize shape = word + renderer::MESH_LIGHT_SHADOW_HEADER_WORDS + 1;
+    CHECK(table[shape].X == FLOOR_FACE + 1);
+    CHECK(table[shape].Z == BASE);
+    CHECK(table[shape + renderer::MESH_LIGHT_SHADOW_CASTER_WORDS].X == 0);
+
+    // Twelve base faces and one large spot exactly fill the last square. The previous upgrade must disappear.
+    constexpr uint32 THREE_SQUARES = internal::MAX_RESERVED_SHADOW_SQUARES - 1;
+    for (uint32 repeat = 0; repeat < 2; ++repeat)
+    {
+        REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters, ATLAS, THREE_SQUARES) == true);
+        CHECK(casters[0].RefinedFaceKey == 0);
+        CHECK(casters[0].GetFaceTexels(FLOOR_FACE) == BASE);
+        CHECK(casters[1].FaceTexels == BASE);
+        CHECK(casters[2].FaceTexels == LARGE);
+        CHECK(casters[2].FaceOrigins[renderer::MESH_LIGHT_SHADOW_FACE_COUNT - 1].X ==
+              internal::DIRECTIONAL_SHADOW_TEXELS);
+    }
+    // Runtime flicker changes only shading. Rotating the beam adds a second face without changing priority.
+    flashlight.Direction = {.70710678F, 0, -.70710678F};
+    lights[0].RasterIntensityMultiplier = .2F;
+    prepare();
+    CHECK(casters[0].RefinedFaceKey == FLOOR_FACE + 1);
+    CHECK(casters[2].FaceMask == ((1U << 0) | (1U << 5)));
+    // Changing authored intensity transfers the one upgrade to the brighter point.
+    lights[0].Intensity *= .2F;
+    prepare();
+    CHECK(casters[0].RefinedFaceKey == 0);
+    CHECK(casters[1].RefinedFaceKey == FLOOR_FACE + 1);
+    lights[0].Intensity = lights[1].Intensity;
+    prepare();
+    REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters, ATLAS, 2, 2) == true);
+    CHECK(internal::HasDirectionalNearSpace(casters.AsView(), 2) == true);
+    CHECK(casters[0].RefinedFaceKey == FLOOR_FACE + 1);
+    // A third beam face consumes the remaining slack. Keep the two near tiles and both points at base size.
+    casters[2].FaceMask |= 1U << 2;
+    REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters, ATLAS, 2, 2) == true);
+    CHECK(internal::HasDirectionalNearSpace(casters.AsView(), 2) == true);
+    CHECK(casters[0].RefinedFaceKey == 0);
+    CHECK(casters[1].RefinedFaceKey == 0);
 }
 
 TEST_CASE("mesh-light shadow casters merge nearby emitters and separate distant ones",
@@ -529,6 +622,8 @@ TEST_CASE("mesh-light shadow lookup matches the face projections", "[mesh-area][
     caster.NearMeters = .1F;
     caster.RangeMeters = 20;
     caster.FaceTexels = 256;
+    constexpr uint32 FLOOR_FACE = 3;
+    caster.RefinedFaceKey = FLOOR_FACE + 1;
     caster.FaceMask = (1U << renderer::MESH_LIGHT_SHADOW_FACE_COUNT) - 1;
     for (uint32 face = 0; face < renderer::MESH_LIGHT_SHADOW_FACE_COUNT; ++face)
     {
@@ -552,7 +647,7 @@ TEST_CASE("mesh-light shadow lookup matches the face projections", "[mesh-area][
         const float32 ndcX = clip.X / clip.W;
         const float32 ndcY = clip.Y / clip.W;
         // The receiver lies in its face's 90-degree interior, inside the gutter-widened slot.
-        const float32 interior = 1.0F / internal::GetRasterMeshLightShadowTangent(caster.FaceTexels);
+        const float32 interior = 1.0F / internal::GetRasterMeshLightShadowTangent(caster.GetFaceTexels(face));
         CHECK(math::Abs(ndcX) <= interior + 1e-4F);
         CHECK(math::Abs(ndcY) <= interior + 1e-4F);
         // Rasterized depth stays conventional; clip z itself is the linear depth the face stores.
@@ -561,7 +656,7 @@ TEST_CASE("mesh-light shadow lookup matches the face projections", "[mesh-area][
         CHECK(math::Abs(depth - clip.Z) < 1e-5F);
         const float32 forward = math::Dot(positionWorld - caster.PositionWorld, FACE_FORWARD_WORLD[face]);
         CHECK(math::Abs(depth - (forward - caster.NearMeters) / (caster.RangeMeters - caster.NearMeters)) < 1e-5F);
-        const float32 texels = static_cast<float32>(caster.FaceTexels);
+        const float32 texels = static_cast<float32>(caster.GetFaceTexels(face));
         CHECK(math::Abs(texel.X - (static_cast<float32>(caster.FaceOrigins[face].X) + (ndcX * .5F + .5F) * texels)) <
               1e-2F);
         CHECK(math::Abs(texel.Y - (static_cast<float32>(caster.FaceOrigins[face].Y) + (.5F - ndcY * .5F) * texels)) <

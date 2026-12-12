@@ -7900,13 +7900,24 @@ cube-face boundary the filter reads the face's rendered gutter. Visibility
 applies to that light's own diffuse and specular terms. Opaque and alpha-masked
 geometry cast shadows.
 
-When the atlas is crowded, face resolution decreases to its existing minimum.
+The allocator first fits uniform power-of-two slots by relative flux, halving
+them together as needed. It then uses spare area to double the side of **one
+downward (−Y) point-light face**. It chooses the brightest point whose next
+tier fits, breaking ties by source ID. This gives floors under overhead lights
+more detail without tracking the camera. The other five faces, spot cones and
+mesh emitters keep their base sizes. The four-texel gutter stays the same
+width. Realtime flicker preserves the choice. Moving the camera does too.
+
+The extra tier never displaces a light, reduces another face or uses a
+directional near tile. If space runs out, the point keeps its uniform slots.
+Older cooked graphs retain uniform face sizes. Recook the graph to use the
+updated lighting resolve (clustered deferred runtime package version 53).
+
 Local lights are admitted in source-ID order after the mesh-light faces. The
 resource report counts admitted and capacity-limited lights in
 `PunctualShadowLights` and `UnshadowedPunctualLights`. A light that cannot fit
 still illuminates and shows cyan in the shadow coverage view. Directional shadow
-maps and coarse sky visibility keep their atlas reservations. Recook existing
-Raster packages with the updated renderer shaders to enable these shadows.
+maps and coarse sky visibility keep their atlas reservations.
 
 #### Doorway replay on Metal
 

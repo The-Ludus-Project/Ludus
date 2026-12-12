@@ -1651,6 +1651,7 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
     const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
     const renderer::RenderGraphPrograms programs =
         package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(programs.HasPointShadowFaceRefinement == true);
     const auto poll = [&](rhi::RasterStatus status) {
         for (usize attempt = 0; attempt < POLL_ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
         {
@@ -1884,6 +1885,65 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
             }
         }
         CHECK(selfShadowed == 0);
+    }
+    SECTION("a thin offscreen blocker resolves on the finer point face across flashlight turns")
+    {
+        // At y = .5 the blocker is halfway to the light, well outside the zoomed view. Its projected strip
+        // straddles the two central samples of the 504-texel interior but falls between samples at 248.
+        constexpr float32 HALF_WIDTH_METRES = .0019F;
+        constexpr float32 CAMERA_ZOOM = 24;
+        constexpr float32 FULL_VISIBILITY = 255;
+        constexpr float32 MAX_ROW_MEAN_ERROR = .035F;
+        const StaticArray<math::Vector3, WALL_VERTEX_COUNT> stripWorld{{{-HALF_WIDTH_METRES, .5F, .5F},
+                                                                        {HALF_WIDTH_METRES, .5F, .5F},
+                                                                        {HALF_WIDTH_METRES, .5F, 1},
+                                                                        {-HALF_WIDTH_METRES, .5F, 1}}};
+        meshes[2].Geometry.Positions = stripWorld.GetData();
+        materials[1].Emission = {};
+        StaticArray<renderer::DirectLight, 2> lights{};
+        lights[0].SourceId = 1;
+        lights[0].Kind = renderer::LightKind::Point;
+        lights[0].Position = {0, 1, .75F};
+        lights[0].Range = 9;
+        lights[1].SourceId = 2;
+        lights[1].Kind = renderer::LightKind::Spot;
+        lights[1].Intensity = 2 * lights[0].Intensity;
+        lights[1].Position = {0, 1, 1};
+        lights[1].InnerCos = 1;
+        lights[1].OuterCos = .99F;
+        inputs.Lights = lights.AsView();
+        renderer::ViewDescription& camera = fixture.Cameras[0];
+        camera.LightingView = renderer::DeferredLightingView::ShadowCoverage;
+        camera.LightingViewSourceId = lights[0].SourceId;
+        camera.WorldToClip.Columns[0].X = CAMERA_ZOOM;
+        camera.WorldToClip.Columns[1].Y = CAMERA_ZOOM;
+        for (const float32 turn : {0.F, 1.F})
+        {
+            lights[1].Direction = {turn, 0, -1};
+            REQUIRE(update(SCENE_COUNT) == rhi::RasterStatus::Ready);
+            render();
+            REQUIRE(fixture.Graph.GetReport().Resources.PunctualShadowLights == 2);
+            float32 error = 0;
+            for (usize column = 0; column < WIDTH; ++column)
+            {
+                const float32 xWorld = ((2 * static_cast<float32>(column) + 1) / WIDTH - 1) / CAMERA_ZOOM;
+                const float32 yWorld = -1 / (CAMERA_ZOOM * HEIGHT);
+                const float32 xAtBlocker = xWorld * .5F / (1 - yWorld);
+                const float32 exact = math::Abs(xAtBlocker) < HALF_WIDTH_METRES ? 0.F : 1.F;
+                const float32 visibility = fixture.Pixels[GetPixel(column, HEIGHT / 2)] / FULL_VISIBILITY;
+                error += math::Abs(visibility - exact);
+            }
+            CHECK(error / WIDTH < MAX_ROW_MEAN_ERROR);
+        }
+        // Move the point so the visible receiver straddles -Y (refined) and -Z (base). Without the strip,
+        // both sides of the seam and the tie must remain fully lit.
+        lights[0].Position.Z = 1.5F;
+        REQUIRE(update(1) == rhi::RasterStatus::Ready);
+        render();
+        for (usize row = 0; row < HEIGHT; ++row)
+        {
+            CHECK(fixture.Pixels[GetPixel(WIDTH / 2, row)] == FULL_VISIBILITY);
+        }
     }
     SECTION("a magnified point shadow has fractional coverage at the blocker edge")
     {

@@ -83,6 +83,7 @@
 /// per ray program".
 /// Version 51 adds a length-prefixed, padded program ID to each stage record.
 /// Version 52 appends ResourceCount ColorEncoding words after the program compute mask.
+/// Version 53 keeps that layout and identifies deferred resolves that read per-face point shadow sizes.
 namespace ludus::content::render_graph_format
 {
 /// "LURG" read as a little-endian uint32.
@@ -194,6 +195,8 @@ inline constexpr foundation::uint32 PROGRAM_COMPUTE_PACKAGE_VERSION = 50;
 inline constexpr foundation::uint32 PROGRAM_NAME_PACKAGE_VERSION = 51;
 /// First package carrying the color attachment encoding of each resource.
 inline constexpr foundation::uint32 COLOR_ENCODING_PACKAGE_VERSION = 52;
+/// First clustered deferred package whose punctual resolve supports one doubled cube face per point light.
+inline constexpr foundation::uint32 POINT_SHADOW_FACE_PACKAGE_VERSION = 53;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.

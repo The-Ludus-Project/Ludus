@@ -482,9 +482,12 @@ float ComputePunctualShadowVisibility(uint casterWord,
 
     const float3 rightWorld = MESH_LIGHT_SHADOW_RIGHT[face];
     const float3 downWorld = -MESH_LIGHT_SHADOW_UP[face];
-    const float projectionScale = view.Texels * 0.5 / (forward * view.Tangent);
+    // Punctual lights have no emitter radius. Its channel selects the one face with a doubled slot.
+    // Only the interior projects the 90-degree face. The rendered gutter keeps its width in texels.
+    const float faceTexels = uint(shape.x) == face + 1 ? 2 * view.Texels : view.Texels;
+    const float projectionScale = (faceTexels * 0.5 - MESH_LIGHT_SHADOW_GUTTER_TEXELS) / forward;
     const float2 lateral = float2(dot(offsetWorld, rightWorld), dot(offsetWorld, downWorld));
-    const float2 receiverPixel = originPixel + view.Texels * 0.5 + lateral * projectionScale;
+    const float2 receiverPixel = originPixel + faceTexels * 0.5 + lateral * projectionScale;
     const float2 firstPixel = floor(receiverPixel - 0.5);
     const float2 fraction = receiverPixel - (firstPixel + 0.5);
 

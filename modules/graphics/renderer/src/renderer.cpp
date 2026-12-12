@@ -6195,11 +6195,13 @@ Status Renderer::prepareDeferredShadows(Snapshot snapshot,
                     return projection;
                 }
                 internal::MeshLightShadowFaceDraw draw;
-                const Status status = buildFace(
-                    worldToClip,
-                    {caster.FaceOrigins[face].X, caster.FaceOrigins[face].Y, caster.FaceTexels, caster.FaceTexels},
-                    &caster,
-                    draw);
+                const Status status = buildFace(worldToClip,
+                                                {caster.FaceOrigins[face].X,
+                                                 caster.FaceOrigins[face].Y,
+                                                 caster.GetFaceTexels(face),
+                                                 caster.GetFaceTexels(face)},
+                                                &caster,
+                                                draw);
                 if (status != Status::Ready)
                 {
                     return status;

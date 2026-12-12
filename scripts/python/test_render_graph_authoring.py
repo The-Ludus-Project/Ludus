@@ -470,6 +470,26 @@ class RuntimePackageTests(BuildFixture):
                 self.assertEqual([], stage['inputs'])
             self.assertEqual('rgEntry', stage['entry'])
 
+    def test_repackaging_preserves_the_deferred_resolves_point_shadow_layout(self):
+        package = Path(self.run_build()['package'])
+        generation = build.verify_package(package)
+        # Simulate repackaging an existing generation. Only the new resolve understands mixed face sizes.
+        for recipe in generation['recipes']:
+            recipe['clustered_deferred'] = True
+        header = self.root / 'Graph.h'
+        with patch.object(build, 'verify_package', return_value=generation):
+            for supported in (False, True):
+                if supported:
+                    for recipe in generation['recipes']:
+                        recipe['point_shadow_face_refinement'] = True
+                execution.emit_runtime(package, header, name='Graph')
+                self.assertEqual(supported, 'result.HasPointShadowFaceRefinement = true;' in header.read_text())
+                destination = self.root / 'graph.lurgrt'
+                execution.cook_runtime(package, destination)
+                expected = (execution.POINT_SHADOW_FACE_PACKAGE_VERSION if supported else
+                            execution.PROGRAM_NAME_PACKAGE_VERSION)
+                self.assertEqual(expected, parse_runtime(destination.read_bytes())['version'])
+
     def test_hdr_runtime_package_preserves_stage_program_ids(self):
         document = graph._root_asset('offscreen')
         color = next(node for node in document['configurations'][0]['nodes'] if node['id'] == 'color')
