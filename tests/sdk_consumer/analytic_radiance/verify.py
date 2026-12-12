@@ -77,7 +77,7 @@ def compare(mean, expected, relative):
                 passed=all(delta <= limit for delta, limit in zip(error, tolerance)))
 
 
-def measure(path, incident, expected, *, traversal=None, graph=None, scene_hash=None):
+def measure(path, incident, expected, *, traversal=None, graph=None, scene_identity=None):
     metadata, pixels = decode(path.read_bytes())
     require((metadata["width"], metadata["height"]) == (WIDTH, HEIGHT), f"{path}: unexpected extent")
     require(not metadata["partial"] and metadata["target_samples"] == SAMPLES
@@ -94,8 +94,8 @@ def measure(path, incident, expected, *, traversal=None, graph=None, scene_hash=
         identity, resource = graph
         require(metadata["kind"] == "render_graph" and metadata["package_identity"] == identity
                 and metadata["output_resource"] == resource and metadata["failed_pixels"] == 0
-                and metadata["scene_identity"] == scene_hash,
-                f"{path}: graph identity, named route or failure count differs")
+                and metadata["scene_identity"] == scene_identity,
+                f"{path}: graph or scene identity, named route or failure count differs")
 
     mean = tuple(math.fsum(pixels[index][channel] for index in PATCH) / len(PATCH) for channel in range(3))
     patch = compare(mean, expected, RELATIVE_TOLERANCE)
@@ -182,15 +182,17 @@ def verify(editor, installed, driver, evidence):
                                                     captures["editor_cpu"]["patch"]["mean"], 0.01)
                 if not entry["reference_parity"]["passed"]:
                     failures.append(f"{name}: CPU and GPU region means differ by more than 1%")
+                # The Editor's World identity guards its frozen extraction. The SDK hashes the bundle it reads.
+                editor_identity = (case / "editor-scene-identity.txt").read_text().strip()
                 captures["editor_graph"] = measure(case / "editor-graph.lurgcap", incident, expected,
-                                                   graph=graph, scene_hash=scene_hash)
+                                                   graph=graph, scene_identity=editor_identity)
                 for asset in ("scene.luscn", "view.bin"):
                     shutil.copyfile(case / asset, package / asset)
                 sdk_log = run([package / APP, "--radiance", str(graph[1]), "sdk.lurgcap"], package, env, case / "sdk.log")
                 require("SDK Vulkan adapter" in sdk_log, f"{case}: no SDK Vulkan adapter reported")
                 shutil.move(package / "sdk.lurgcap", case / "sdk.lurgcap")
                 captures["sdk_graph"] = measure(case / "sdk.lurgcap", incident, expected,
-                                                graph=graph, scene_hash=scene_hash)
+                                                graph=graph, scene_identity=scene_hash)
                 for key in ("world_to_clip", "accumulation_pass"):
                     require(captures["editor_graph"]["metadata"][key] == captures["sdk_graph"]["metadata"][key],
                             f"{case}: Editor and SDK graphs disagree on {key}")

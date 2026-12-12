@@ -52,7 +52,6 @@
 
 #include <QApplication>
 #include <QComboBox>
-#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
@@ -732,7 +731,9 @@ Array<math::Vector3> CaptureGraph(const CaptureDevice& device,
     INFO(error.toStdString());
     REQUIRE(isLoaded == true);
     REQUIRE(extent == QSize(static_cast<int32>(CAPTURE_WIDTH), static_cast<int32>(CAPTURE_HEIGHT)));
-    REQUIRE(capture.Begin(scene, view, error) == true);
+    const bool hasBegun = capture.Begin(scene, view, error);
+    INFO(error.toStdString());
+    REQUIRE(hasBegun == true);
     QElapsedTimer timer;
     timer.start();
     while (capture.IsRunning() == true && timer.elapsed() < CAPTURE_WAIT_MILLISECONDS)
@@ -1517,11 +1518,12 @@ TEST_CASE("A saved Lambertian World exports raw environment radiance", "[.analyt
                                                                     &graph.OutputTarget);
     INFO(error.toStdString());
     REQUIRE(hasExport == true);
-    const QByteArray sceneIdentity = QCryptographicHash::hash(ReadFile(cookedScene), QCryptographicHash::Sha256);
+    REQUIRE(saved.Identity.isEmpty() == false);
+    WriteFile(output.filePath(QStringLiteral("editor-scene-identity.txt")), saved.Identity.toHex());
     static_cast<void>(CaptureGraph(device,
                                    saved,
                                    graphView,
                                    graph,
                                    output.filePath(QStringLiteral("editor-graph.lurgcap")),
-                                   sceneIdentity));
+                                   saved.Identity));
 }
