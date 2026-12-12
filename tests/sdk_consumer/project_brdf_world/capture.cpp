@@ -676,7 +676,7 @@ int RunWithDevice(uint32 selection, std::string_view output, CaptureContent cont
         else
         {
             LUDUS_LOG_INFO(LOG_PROJECT_BRDF,
-                           "SDK Vulkan adapter '{}' driver version {} inline ray queries {}",
+                           "SDK Vulkan adapter '{}' driver version {} inlineRayQueries={}",
                            information.Adapter.Name.GetData(),
                            measurement.DriverVersion,
                            information.Enabled.RayQueries);

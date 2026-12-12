@@ -1438,7 +1438,12 @@ TEST_CASE("A saved Lambertian World exports raw environment radiance", "[.analyt
         REQUIRE(workspace.Open(worldPath) == true);
         REQUIRE(workspace.ImportScene(importedPath) == true);
         WaitForValidatedScene(workspace);
+        INFO(GetStatusText(workspace).toStdString());
+        REQUIRE(workspace.Document().SceneLevel().isEmpty() == false);
         REQUIRE(workspace.Save() == true);
+        WaitForValidatedScene(workspace);
+        INFO(GetStatusText(workspace).toStdString());
+        REQUIRE(workspace.Dirty() == false);
         workspace.StopPreview();
     }
 
@@ -1446,7 +1451,19 @@ TEST_CASE("A saved Lambertian World exports raw environment radiance", "[.analyt
     reopened.SetProject(root.path(), 2);
     REQUIRE(reopened.Open(worldPath) == true);
     WaitForValidatedScene(reopened);
-    const RenderScene saved = GetLevel(reopened).PreviewScene();
+    REQUIRE(QFile::copy(worldPath, output.filePath(QStringLiteral("patch.world.json"))) == true);
+    const QString cookedScene = output.filePath(QStringLiteral("scene.luscn"));
+    RenderScene saved;
+    const bool hasCookedScene = ExportCookedWorldScene(root.path(),
+                                                       reopened.Document(),
+                                                       cookedScene,
+                                                       output.filePath(QStringLiteral("scene.manifest.json")),
+                                                       error,
+                                                       &saved);
+    INFO(error.toStdString());
+    REQUIRE(hasCookedScene == true);
+    reopened.StopPreview();
+
     REQUIRE(saved.Definition.Get() != nullptr);
     REQUIRE(saved.Definition->Objects.GetSize() == 1);
     REQUIRE(saved.Definition->Lights.IsEmpty() == true);
@@ -1454,16 +1471,6 @@ TEST_CASE("A saved Lambertian World exports raw environment radiance", "[.analyt
     const resources::SceneMaterial& material = saved.Definition->Materials[saved.Definition->Objects[0].Material];
     REQUIRE(material.Scattering.Model == format::MaterialModel::Diffuse);
     REQUIRE(material.Emission == math::Vector3{});
-    REQUIRE(QFile::copy(worldPath, output.filePath(QStringLiteral("patch.world.json"))) == true);
-    const QString cookedScene = output.filePath(QStringLiteral("scene.luscn"));
-    const bool hasCookedScene = ExportCookedWorldScene(root.path(),
-                                                       reopened.Document(),
-                                                       cookedScene,
-                                                       output.filePath(QStringLiteral("scene.manifest.json")),
-                                                       error);
-    INFO(error.toStdString());
-    REQUIRE(hasCookedScene == true);
-    reopened.StopPreview();
 
     renderer::ViewDescription referenceView;
     renderer::ViewDescription graphView;
