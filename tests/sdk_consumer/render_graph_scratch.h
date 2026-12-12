@@ -193,35 +193,51 @@ struct ScratchShape final
         bytes.Add(static_cast<uint8>(SCRATCH_NAME_PADDING));
     }
     // Pass names precede every table whose row count tracks the resized plan.
-    const auto appendTable =
-        [&offscreen, &bytes, &tableOffset](usize sourceWords, usize addedWords, uint32 defaultWord) {
-            const usize end = tableOffset + sourceWords * sizeof(uint32);
-            for (; tableOffset < end; ++tableOffset)
-            {
-                bytes.Add(offscreen[tableOffset]);
-            }
-            for (usize index = 0; index < addedWords; ++index)
-            {
-                WriteWord(bytes, defaultWord);
-            }
-        };
+    struct TableExtension final
+    {
+        usize SourceWords = 0;
+        usize AddedWords = 0;
+        uint32 DefaultWord = 0;
+    };
+    const auto appendTable = [&offscreen, &bytes, &tableOffset](const TableExtension& table) {
+        const usize end = tableOffset + table.SourceWords * sizeof(uint32);
+        for (; tableOffset < end; ++tableOffset)
+        {
+            bytes.Add(offscreen[tableOffset]);
+        }
+        for (usize index = 0; index < table.AddedWords; ++index)
+        {
+            WriteWord(bytes, table.DefaultWord);
+        }
+    };
     if (hasPassTables == true)
     {
-        appendTable(usize{passes} * format::MAX_SHADER_TEXTURES,
-                    usize{scratchCount} * format::MAX_SHADER_TEXTURES,
-                    format::ABSENT);
-        appendTable(usize{passes} * format::MAX_ADDITIONAL_SAMPLED_TEXTURES,
-                    usize{scratchCount} * format::MAX_ADDITIONAL_SAMPLED_TEXTURES,
-                    format::ABSENT);
-        appendTable(passes, scratchCount, 0);
+        appendTable(
+        {
+            .SourceWords = usize{passes} * format::MAX_SHADER_TEXTURES,
+            .AddedWords = usize{scratchCount} * format::MAX_SHADER_TEXTURES,
+            .DefaultWord = format::ABSENT,
+        });
+        appendTable(
+        {
+            .SourceWords = usize{passes} * format::MAX_ADDITIONAL_SAMPLED_TEXTURES,
+            .AddedWords = usize{scratchCount} * format::MAX_ADDITIONAL_SAMPLED_TEXTURES,
+            .DefaultWord = format::ABSENT,
+        });
+        appendTable({ .SourceWords = passes, .AddedWords = scratchCount });
     }
     if (hasProgramMask == true)
     {
-        appendTable(1, 0, 0);
+        appendTable({ .SourceWords = 1 });
     }
     if (hasColorEncodings == true)
     {
-        appendTable(resources, usize{2} * scratchCount, static_cast<uint32>(format::ColorEncoding::Rgba8Unorm));
+        appendTable(
+        {
+            .SourceWords = resources,
+            .AddedWords = usize{2} * scratchCount,
+            .DefaultWord = static_cast<uint32>(format::ColorEncoding::Rgba8Unorm),
+        });
     }
     outBytes = Move(bytes);
     return true;
