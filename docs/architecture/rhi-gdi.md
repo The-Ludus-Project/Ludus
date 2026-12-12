@@ -233,6 +233,55 @@ is an API constraint reference. Extension availability and the pinned Emscripten
 surface must be checked during implementation; do not treat experimental WebGL
 compute specifications as the deployed WebGL 2 baseline.
 
+### Subgroup operations
+
+Subgroup operations exchange or combine values among the invocations that one
+GPU SIMD unit runs together. Vulkan calls the unit a subgroup, Direct3D 12 a
+wave, Metal a SIMD-group and WebGPU a subgroup. Ludus does not admit them yet:
+no profile reports a subgroup size, stage or operation set, and LUSL has no
+syntax for them. Engine shaders must not depend on a subgroup width. No measured
+workload needs them today, as the following cases show:
+
+- The light-transformer encoder deliberately has no subgroup-width requirement.
+- The tiled-NEE prefix loop accounted for at most 4.9% of a many-emitter frame
+  ([profile](../development/render-graph-authoring.md#profile-tile-preparation)).
+- Ray-path capture's per-record atomic append is diagnostic-only.
+
+[Issue 3226](https://github.com/The-Ludus-Project/Ludus/issues/3226) tracks
+admission. Its trigger is a named workload that measures the cost these
+operations would remove, such as the
+[rough-pair exchange trial](https://github.com/The-Ludus-Project/Ludus/issues/2008)
+or a GPU visibility/indirect proposal's compaction counter.
+
+Admission must follow these rules:
+
+- Query each operation category and stage separately. Vulkan 1.1 guarantees
+  only the basic category in compute. Vote, ballot, arithmetic, shuffle,
+  relative shuffle, clustered and quad operations are optional on every
+  backend. WebGPU exposes subgroups only through its optional `subgroups`
+  feature, which the pinned emdawnwebgpu port declares. WebGL 2 has none.
+- Treat subgroup size as a reported range, not a constant. Vendors differ,
+  and Vulkan size control, Direct3D 12 `WaveLaneCountMin/Max` and WebGPU's
+  `subgroupMinSize/MaxSize` allow more than one size on a device. Algorithms
+  must stay correct at every reported size and must not assume that a workgroup
+  equals one subgroup.
+- Operations combine only active invocations. Early returns, divergent branches
+  and partial edge workgroups therefore change their results. A render-graph
+  pixel callback runs after the generated entry point has dropped out-of-range
+  and finished pixels, and an authored workgroup shape changes which pixels
+  share a subgroup.
+- Keep a workgroup-memory or atomic control path for unsupported categories.
+  It must match the subgroup path's raw output, and adoption requires a timing
+  gain beyond an A/A control on a physical adapter.
+
+Thanks to Neil Henning for the query, guarantee and active-invocation model in
+[*Vulkan Subgroup Tutorial*](https://www.khronos.org/blog/vulkan-subgroup-tutorial)
+(Khronos blog, March 13, 2018), from its sections "How to Query for Subgroup
+Support" and "Active Invocations are Happy Invocations", and for the
+ballot/arithmetic stream-compaction example that motivates the compaction
+trigger. The tutorial predates subgroup size control and WebGPU subgroups.
+Ludus adds the size-range and fallback rules above.
+
 ## Resource and command contracts
 
 Expose only the concepts needed by real consumers. This table describes target

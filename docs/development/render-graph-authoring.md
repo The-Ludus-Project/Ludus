@@ -1692,6 +1692,10 @@ barrier in the callback or any helper it calls would require those invocations
 to reach it too. For a reduction across a workgroup, use a standalone compute
 entry point where every invocation reaches each barrier and out-of-range lanes
 contribute the reduction's identity value (for example, zero for a sum).
+Subgroup (wave) operations have the same problem: they combine only active
+invocations, so in a callback the result would depend on edge filtering,
+finished pixels and the workgroup shape. Ludus does not admit subgroup
+operations yet; see [subgroup operations](../architecture/rhi-gdi.md#subgroup-operations).
 Thanks to Mark Harris and Kyrylo Perelygin for the helper-call example in the
 “Modularity” section of [*Cooperative Groups: Flexible CUDA Thread Programming*](https://developer.nvidia.com/blog/cooperative-groups/).
 
