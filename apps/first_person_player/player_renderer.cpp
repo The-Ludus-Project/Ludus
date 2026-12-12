@@ -28,10 +28,13 @@ template <typename Poll>
 Status AwaitStatus(Status status, const Poll& poll) noexcept
 {
     constexpr uint64 PREPARE_TIMEOUT = 60 * time::NANOSECONDS_PER_SECOND;
+    // On macOS yielding between Metal polls can cost a full scheduler quantum.
+    // Request a short sleep on both the ordinary and instrumented player paths.
+    constexpr time::Duration POLL_INTERVAL = time::Microseconds(250);
     const uint64 start = time::NowTicks();
     while (status == Status::Pending && time::NowTicks() - start < PREPARE_TIMEOUT)
     {
-        threading::YieldThread();
+        threading::SleepFor(POLL_INTERVAL);
         status = poll();
     }
     return status;
