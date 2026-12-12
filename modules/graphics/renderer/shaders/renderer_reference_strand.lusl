@@ -1,0 +1,7 @@
+// Opt-in compact strand reference transport, using the reference accumulation ABI.
+#define LUDUS_REFERENCE_REPEATED_CLOSEST_TRAVERSALS 0
+#define LUDUS_REFERENCE_REPEATED_VISIBILITY_TRAVERSALS 0
+#define LUDUS_REFERENCE_PERMUTED_PIXELS 0
+#define LUDUS_REFERENCE_OPTICAL_CONNECTIONS 0
+#define LUDUS_REFERENCE_STRAND_CAPTURE 1
+#include "renderer_reference_transport.luslh"

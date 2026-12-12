@@ -10,6 +10,7 @@
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
+#include <ludus/graphics/renderer/reference_strand.hpp>
 #include <ludus/graphics/rhi/ray.h>
 
 namespace ludus::graphics::renderer
@@ -303,6 +304,9 @@ struct ReferenceRenderingOptions final
     /// is enabled. Excludes RHI registries, transfer rings, pipelines and driver padding. At
     /// least both tables' size for GpuCompute; other traversals ignore it.
     ludus::foundation::usize GpuByteBudget = 0;
+    /// True only when GpuCompute receives the renderer_reference_strand trace kernel.
+    /// That kernel exclusively admits compact static strand captures.
+    bool HasStrandTrace = false;
 };
 /// Corners of one ReferenceMediumDescription boundary triangle.
 inline constexpr ludus::foundation::usize REFERENCE_MEDIUM_TRIANGLE_CORNERS = 3;
@@ -499,6 +503,11 @@ struct ReferenceCaptureDescription final
     /// SecondaryDistance. The scene, BSDF, light sampling and continuation integrals use the normal RT1 pipeline.
     /// CpuOracle and GpuCompute support this mode. Pixel readback returns radiance; LUHDR camera export is unsupported.
     foundation::BorrowedView<const ReferenceProbeRay> ProbeRays = {nullptr, 0};
+    /// Optional environment-only capture of static strands with an otherwise empty
+    /// scene. CpuOracle and the explicit GpuCompute strand kernel are supported.
+    /// Closed caps absorb and transport uses fiber-only continuation sampling.
+    /// Analytic lights, medium, optical connections and active roulette are unsupported.
+    const ReferenceStrandCaptureDescription* StrandsOrNull = nullptr;
 };
 /// Renderer-scoped progressive job identity; copies borrow, Release cancels future
 /// work and detaches accepted query uses through their native completion.
