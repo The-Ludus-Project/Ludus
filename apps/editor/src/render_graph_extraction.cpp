@@ -154,6 +154,16 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                             source.EmissionTexture >= extraction.Scene.Textures.size();
         extraction.Materials.append(material);
     }
+    uint32 untexturedMaterial = renderer::DEFAULT_SCENE_MATERIAL;
+    if (materialSource == RenderGraphMaterialSource::World)
+    {
+        // A schema-bound World supplies the complete reflectance in the object tint.
+        // Use a neutral multiplier when it has no separate imported surface.
+        renderer::SceneShaderMaterial tintMaterial;
+        tintMaterial.BaseColor = {1, 1, 1};
+        untexturedMaterial = static_cast<uint32>(extraction.Materials.size());
+        extraction.Materials.append(tintMaterial);
+    }
     extraction.MaterialOverrides.reserve(extraction.Scene.Objects.size());
     for (qsizetype i = 0; i < extraction.Scene.Objects.size(); ++i)
     {
@@ -185,8 +195,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                         : color.W < OPAQUE_ALPHA      ? renderer::RenderGraphMaterial::Transparent
                                                       : renderer::RenderGraphMaterial::Opaque;
         item.SurfaceTint = object.Tint;
-        uint32 resolvedMaterial =
-            object.Surface < 0 ? renderer::DEFAULT_SCENE_MATERIAL : static_cast<uint32>(object.Surface);
+        uint32 resolvedMaterial = object.Surface < 0 ? untexturedMaterial : static_cast<uint32>(object.Surface);
         if (extraction.Scene.Lit == false && materialSource == RenderGraphMaterialSource::Preview)
         {
             // The lit default displays the unlit tint as emission over a black base.
