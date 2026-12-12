@@ -5193,6 +5193,84 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
     };
     checkReflection(math::Atan2(GLASS_INDEX, 1.0), "Brewster's angle");
     checkReflection(math::DegreesToRadians(30.0), "thirty degrees");
+
+    // Issue #2954: Malus's law through glass at and near normal incidence, where the plane of incidence is undefined
+    // and ScatterWavePolarization falls back from i x n to i x P and then to the frame's y axis. Glass tilted about y
+    // by `tilt` either relays the camera's rays through a slab to a panel behind it, or reflects them to a panel behind
+    // the camera. Near normal incidence both keep linear polarization (to second order in the tilt), so every pixel
+    // reads (1/2) cos^2(theta) of the scalar capture between a light polarizer along x and an analyzer at theta. The
+    // tilts straddle the switches at sine 5e-6 (i x P of a reflection) and 1e-5 (i x n).
+    const auto checkNormalIncidence = [&](float64 tilt, bool isRelay) {
+        CAPTURE(tilt, isRelay);
+        const float32 sine = static_cast<float32>(math::Sin(tilt));
+        const float32 cosine = static_cast<float32>(math::Cos(tilt));
+        const math::Vector3 tangentWorld{cosine, 0, -sine};
+        const math::Vector3 bitangentWorld{0, 1, 0};
+        const math::Vector3 normalWorld{-sine, 0, -cosine};
+        const auto corner = [&](math::Vector3 centerWorld, math::Vector3 u, math::Vector3 v, float32 a, float32 b) {
+            return centerWorld + u * (a * PANEL_HALF_EXTENT_WORLD) + v * (b * PANEL_HALF_EXTENT_WORLD);
+        };
+        constexpr float32 SLAB_THICKNESS_WORLD = 0.1F;
+        constexpr float32 RELAY_PANEL_DEPTH_WORLD = 1;
+        constexpr float32 REFLECTED_PANEL_DEPTH_WORLD = -1;
+        StaticArray<QuadItem, 3> quads{};
+        usize quadCount = 0;
+        // The front face looks at the camera: cross(c1 - c0, c3 - c0) = cross(v, u) = normalWorld.
+        quads[quadCount].CornersWorld = {{corner({}, tangentWorld, bitangentWorld, -1, -1),
+                                          corner({}, tangentWorld, bitangentWorld, -1, 1),
+                                          corner({}, tangentWorld, bitangentWorld, 1, 1),
+                                          corner({}, tangentWorld, bitangentWorld, 1, -1)}};
+        quads[quadCount].Model = format::MaterialModel::Dielectric;
+        quads[quadCount].Eta = GLASS_ETA;
+        ++quadCount;
+        if (isRelay == true)
+        {
+            // The back face, wound the other way, faces away from the camera.
+            const math::Vector3 backWorld = normalWorld * -SLAB_THICKNESS_WORLD;
+            quads[quadCount].CornersWorld = {{corner(backWorld, tangentWorld, bitangentWorld, -1, -1),
+                                              corner(backWorld, tangentWorld, bitangentWorld, 1, -1),
+                                              corner(backWorld, tangentWorld, bitangentWorld, 1, 1),
+                                              corner(backWorld, tangentWorld, bitangentWorld, -1, 1)}};
+            quads[quadCount].Model = format::MaterialModel::Dielectric;
+            quads[quadCount].Eta = GLASS_ETA;
+            ++quadCount;
+        }
+        const float32 panelDepthWorld = isRelay == true ? RELAY_PANEL_DEPTH_WORLD : REFLECTED_PANEL_DEPTH_WORLD;
+        const math::Vector3 panelCenterWorld{0, 0, panelDepthWorld};
+        quads[quadCount].CornersWorld = {{corner(panelCenterWorld, {1, 0, 0}, bitangentWorld, -1, -1),
+                                          corner(panelCenterWorld, {1, 0, 0}, bitangentWorld, 1, -1),
+                                          corner(panelCenterWorld, {1, 0, 0}, bitangentWorld, 1, 1),
+                                          corner(panelCenterWorld, {1, 0, 0}, bitangentWorld, -1, 1)}};
+        quads[quadCount].Emission = {1, 1, 1};
+        quads[quadCount].IsEmissionTwoSided = true;
+        quads[quadCount].BaseColor = {};
+        quads[quadCount].Model = format::MaterialModel::Diffuse;
+        ++quadCount;
+        setScene(quads.GetData(), quadCount);
+        rr::ReferenceCaptureDescription normal = capture;
+        // Relayed paths may also reflect inside the slab before they leave it.
+        constexpr uint32 RELAY_MAX_DEPTH = 6;
+        normal.MaxDepth = isRelay == true ? RELAY_MAX_DEPTH : 2;
+        normal.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+        normal.HasOpticalLightPolarizer = true;
+        normal.OpticalLightPolarizerAxisWorld = {1, 0, 0};
+        normal.HasOpticalAnalyzer = true;
+        constexpr int32 NORMAL_ANALYZER_DEGREES[]{0, 60, 90};
+        for (const int32 degrees : NORMAL_ANALYZER_DEGREES)
+        {
+            const float64 theta = math::DegreesToRadians(static_cast<float64>(degrees));
+            normal.OpticalAnalyzerAxisWorld = {static_cast<float32>(math::Cos(theta)),
+                                               static_cast<float32>(math::Sin(theta)),
+                                               0};
+            captureRatio(normal, 0.5 * math::Cos(theta) * math::Cos(theta), "Malus through glass near normal");
+        }
+    };
+    constexpr float64 NORMAL_TILTS_RADIANS[]{0, 4.9e-6, 5.1e-6, 9.9e-6, 1.01e-5, 1e-3};
+    for (const float64 tilt : NORMAL_TILTS_RADIANS)
+    {
+        checkNormalIncidence(tilt, true);
+        checkNormalIncidence(tilt, false);
+    }
 }
 
 TEST_CASE("A grain-masked closure program matches between CPU and GPU reference transport",

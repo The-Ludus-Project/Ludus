@@ -722,7 +722,12 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain,
     float mean = (farEllipse.x + farEllipse.z) * 0.5;
     float halfDifference = (farEllipse.x - farEllipse.z) * 0.5;
     float radius = sqrt(halfDifference * halfDifference + farEllipse.y * farEllipse.y);
-    float angle = atan2(farEllipse.y, halfDifference) * 0.5;
+    // Twice the major axis's angle (DecomposeWaveSymmetric in wave_connection.cpp). Metal's atan2 returns NaN for
+    // atan2(0, 0), the isotropic ellipse of a leg the interfaces barely turned (issue #2954), and -pi/2 for
+    // atan2(1, -0); the zero denominator is resolved without it.
+    float doubledAngle = halfDifference == 0 ? (farEllipse.y > 0 ? 0.5 * PI : (farEllipse.y < 0 ? -0.5 * PI : 0))
+                                             : atan2(farEllipse.y, halfDifference);
+    float angle = doubledAngle * 0.5;
     float majorWorld = sqrt(mean + radius);
     EllipticalCone cone = (EllipticalCone)0;
     cone.OriginWorld = chain.BeginWorld[leg];

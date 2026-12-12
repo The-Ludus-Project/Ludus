@@ -34,12 +34,14 @@ void ComputeWaveFresnelCoefficients(float32 cosine,
 /// The normalized (1, b, c, d) Mueller matrix of a conductor of complex relative index eta at `cosine`.
 [[nodiscard]] math::Vector4 MakeWaveConductorMueller(float32 cosine, math::Vector2 eta) noexcept;
 /// The normalized Mueller matrix of a smooth solid (isThin false) or thin glass event; see wave_polarization.slang.
+/// Transmission reaches its limit at grazing incidence; one without a transmitted wave is the identity.
 [[nodiscard]] math::Vector4
 MakeWaveDielectricMueller(float32 cosine, float32 eta, bool isThin, bool isViewerInside, bool isReflected) noexcept;
 /// Gulbrandsen's (n, kappa) of normal reflectance `reflectance`, with edge tint g = r.
 [[nodiscard]] math::Vector2 ConvertWaveReflectanceToIndex(float32 reflectance) noexcept;
 /// The camera ray's measurement for light travelling along propagationWorld: an ideal analyzer along
-/// analyzerAxisWorld when hasAnalyzer, otherwise the unpolarized sensor.
+/// analyzerAxisWorld when hasAnalyzer, otherwise the unpolarized sensor. An analyzer axis along the propagation
+/// measures the average over the analyzer's orientations, (1/2, 0, 0, 0).
 [[nodiscard]] WavePolarization
 MakeWaveSensorPolarization(math::Vector3 propagationWorld, math::Vector3 analyzerAxisWorld, bool hasAnalyzer) noexcept;
 /// Scatter the measurement backward through an event at which light arriving along incidentWorld leaves along the
@@ -51,6 +53,7 @@ void ScatterWavePolarization(WavePolarization& inoutState,
                              float32 polarizingWeight) noexcept;
 /// The measured fraction of unpolarized unit light arriving along the state's propagation.
 [[nodiscard]] float32 MeasureWaveUnpolarized(const WavePolarization& state) noexcept;
-/// The measured fraction of unpolarized unit light that passed an ideal linear polarizer along axisWorld.
+/// The measured fraction of unpolarized unit light that passed an ideal linear polarizer along axisWorld; for an axis
+/// along the propagation, the average over the polarizer's orientations, (1/2) c0.
 [[nodiscard]] float32 MeasureWaveLinearPolarizer(const WavePolarization& state, math::Vector3 axisWorld) noexcept;
 } // namespace ludus::graphics::renderer::internal
