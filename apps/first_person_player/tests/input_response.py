@@ -181,7 +181,7 @@ def summarize(trace):
                         or row["forward"] != int(90 < row["frame"] <= 150)):
                     missing.append("unexpected scripted movement")
                     break
-    if trace["mode"] in ("walk", "route"):
+    if trace["mode"] in ("walk", "route", "agent-route"):
         result.update(route(active, first_input or start, trace["rate"]))
     else:
         for label, tolerance in (("narrow", NARROW), ("wide", WIDE)):

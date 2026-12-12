@@ -617,6 +617,31 @@ covers stale samples and hitches. The walk adds one second of forward input.
 It must reach the stripe without a jamb contact. Script timing and the
 provisional app-side delay establish neither physical latency nor player cost.
 
+**Check automated steering without a participant.** Use the same player
+and the successful scripted series above. Include `display` and
+`display_mode` in its setup. Preserve unobserved fields as such.
+
+```sh
+python3 "$tests/input_controller.py" "$player" out/response out/controller
+```
+
+The runner skips a path whose scripted timing failed and records the
+reason in `controller.json`. The controller reads the previous frame's
+internal pose after Present returns. Starting 250 ms into the sequence,
+each tick corrects one third
+of the yaw error toward zero, capped at 40 pointer units, with a 0.005 rad
+deadband. In `agent-route` it also holds forward while within ±0.05 rad
+and short of the near edge of the stripe at 3.9 m. It has no knowledge of
+the queued inputs or trial condition. Input ends at three seconds, followed
+by a half-second drain.
+
+`controller.json` keeps the three `agent-aim` pairs and the left and right
+route pairs per launch path, with alternating delay order. It scores both
+tolerances on each fixed-turn trace. Inspect exclusions, corrections,
+checkpoint times and missed stops. These differences describe one feedback
+rule acting on internal pose. They cannot measure device delivery, displayed
+latency or perceived responsiveness. Participant reports reject agent traces.
+
 **Calibrate before collecting player outcomes.** Record a private `setup.json`
 with the wired USB `device`, `connection` including any hub, observed
 `report_hz`, `display`, `display_mode` including refresh, `instrument` and
@@ -629,9 +654,12 @@ python3 "$tests/input_fixture.py" "$player" out/study/b1 turn --path native --se
 python3 "$tests/input_pairs.py" out/study/study.json
 ```
 
-Press Enter to capture the pointer. Turn from +0.5 rad to center the vertical
-mark at yaw zero, then hold. Close the window after settling and allowing the
-queue to drain. Use three or more fresh upper-marker runs at baseline. Start
+For live trials, click the game window if it opens in the background. The
+first frame stays visible for up to 30 seconds while the window acquires
+keyboard focus. Once focused, keep the window active through the trial.
+Allow half a second for warm-up, then press Enter to capture the pointer.
+Turn from +0.5 rad to center the vertical mark at yaw zero, then hold.
+Close the window after settling and allowing the queue to drain. Use three or more fresh upper-marker runs at baseline. Start
 the manifest with `{"calibration":[{"run":"b1"},{"run":"b2"},{"run":"b3"}]}`.
 Names are relative to the manifest. For each externally measured turn add
 `optical` beside `run` with the matching `input`, `tick`, `frame`,

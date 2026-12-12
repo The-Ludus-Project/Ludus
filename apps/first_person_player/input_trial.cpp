@@ -1,10 +1,12 @@
 #include "input_trial.h"
+#include "player_world.h"
 
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/parse_number.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 #include <ludus/foundation/time/time.hpp>
 
@@ -24,6 +26,28 @@ constexpr usize MAX_ROWS = RATE * 30;
 constexpr usize WALK_START = RATE;
 constexpr usize WALK_END = WALK_START + RATE;
 constexpr float32 TURN_UNITS = 100;
+constexpr usize CONTROLLER_TICKS = RATE * 3;
+
+// A deterministic feedback probe. It sees only the last presented pose, never the queue or delay setting.
+TrialInput ComputeControllerInput(float32 yaw, float64 positionWorldZ, bool shouldWalk) noexcept
+{
+    constexpr float32 MAX_LOOK_UNITS = 40;
+    constexpr float32 CORRECTION_DIVISOR = 3;
+    constexpr float32 AIM_DEADBAND_RADIANS = 0.005F;
+    constexpr float32 WALK_TOLERANCE_RADIANS = 0.05F;
+    constexpr float64 STRIPE_NEAR_EDGE_METRES = 3.9;
+    TrialInput sample{};
+    if (math::Abs(yaw) > AIM_DEADBAND_RADIANS)
+    {
+        const float32 units = yaw / (CORRECTION_DIVISOR * LOOK_SETTINGS.PointerRadiansPerUnit);
+        sample.Look.Horizontal = math::Clamp(units, -MAX_LOOK_UNITS, MAX_LOOK_UNITS);
+    }
+    if (shouldWalk == true && math::Abs(yaw) <= WALK_TOLERANCE_RADIANS && -positionWorldZ < STRIPE_NEAR_EDGE_METRES)
+    {
+        sample.Forward = 1;
+    }
+    return sample;
+}
 
 // Thanks to Lin et al., "Improving Accuracy of Automated GUI Testing for Embedded Systems",
 // IEEE Software 31(1), pp. 39-45, and Gomez et al., RERAN (doi:10.1109/ICSE.2013.6606553).
@@ -47,7 +71,8 @@ bool InputTrial::Configure(std::string_view mode,
                            std::string_view directory) noexcept
 {
     uint64 delay = 0;
-    if ((mode != "script" && mode != "walk" && mode != "turn" && mode != "route") ||
+    if ((mode != "script" && mode != "walk" && mode != "turn" && mode != "route" && mode != "agent-aim" &&
+         mode != "agent-route") ||
         (location != "upper" && location != "lower") ||
         ParseUint64(delayTicks.data(), delayTicks.size(), delay) != NumberParseStatus::Success || delay > MAX_DELAY ||
         mPacer.Configure({ .Interval = {PERIOD}, .MaximumLateness = {} }) != platform::PacingStatus::Ok ||
@@ -86,7 +111,15 @@ TrialInput InputTrial::Sample(TrialInput input, uint64 tick) noexcept
         static_cast<void>(logging::LogSystem::Flush());
     }
     row.Received = time::NowTicks();
-    if (mStart != 0 && IsScripted() == true)
+    if (mStart != 0 && usesController() == true)
+    {
+        if (row.Received - mStart >= TURN[0].Offset && mCount < WARMUP + CONTROLLER_TICKS)
+        {
+            const SampleRow& previous = mRows[mCount - 1];
+            row.Input = ComputeControllerInput(previous.Yaw, previous.EyeWorld.Z, mMode == "agent-route");
+        }
+    }
+    else if (mStart != 0 && IsScripted() == true)
     {
         if (mNextEvent < EVENT_COUNT && row.Received - mStart >= TURN[mNextEvent].Offset)
         {
@@ -136,7 +169,8 @@ bool InputTrial::FinishFrame(uint64 returned) noexcept
 {
     mRows[mCount].Returned = returned;
     ++mCount;
-    const usize scriptLength = mMode == "walk" ? WALK_END + RATE / 2 : RATE;
+    const usize scriptLength =
+        usesController() == true ? CONTROLLER_TICKS : (mMode == "walk" ? WALK_END + RATE / 2 : RATE);
     return mCount == MAX_ROWS || (IsScripted() == true && mCount >= WARMUP + scriptLength + MAX_DELAY);
 }
 

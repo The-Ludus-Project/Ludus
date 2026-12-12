@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from input_fixture import make_fixture
+from input_controller import collect as collect_controller, schedule as controller_schedule
+from input_fixture import make_fixture, record
 from input_pairs import calibrate, compare_pair, measure, report
 from input_qualification import choose_delay, comparable, qualify, verify_qualification
 from input_session import collect, schedule
@@ -216,6 +217,82 @@ class ResponseTests(unittest.TestCase):
             self.assertEqual(pairs[2]["slower"], "unsure")
             self.assertEqual([call.args[3] for call in record.call_args_list],
                              [delay for _, _, delays in plan for delay in delays])
+
+    def test_controller_comparisons_are_separate(self):
+        plan = list(controller_schedule())
+        for path in ("native", "supervised"):
+            pairs = [(mode, side, order) for launch, _, mode, side, order in plan if launch == path]
+            self.assertEqual([(mode, side) for mode, side, _ in pairs],
+                             [("agent-aim", "left")] * 3 + [("agent-route", "left"), ("agent-route", "right")])
+            self.assertTrue(all(a[2] != b[2] for a, b in zip(pairs, pairs[1:])))
+        self.assertNotEqual(plan[0][-1], plan[1][-1])
+        baseline, delayed = turn(), turn(2)
+        baseline["identity"].update(mode="agent-aim", source="agent", trace_sha256="controller")
+        with self.assertRaisesRegex(ValueError, "separate"):
+            compare_pair(baseline, delayed, "wide", 2)
+        delayed["identity"].update(mode="agent-aim", source="agent")
+        with self.assertRaisesRegex(ValueError, "perceived delay"):
+            compare_pair(baseline, delayed, "blind", 2)
+        self.assertEqual(compare_pair(baseline, delayed, "wide", 2)["primary_ns"], 100 * MS)
+        self.assertEqual(compare_pair(baseline, delayed, "narrow", 2)["primary_ns"], 160 * MS)
+        with patch("input_pairs.read_run", return_value=baseline), self.assertRaisesRegex(ValueError, "separate"):
+            report({"calibration": [{"run": "agent"}]}, Path("."))
+
+    def test_controller_skips_failed_calibration(self):
+        def read(path):
+            return turn(2 if path.name == "delay0" else 0)
+
+        with tempfile.TemporaryDirectory() as folder, patch("input_controller.read_run", side_effect=read), \
+                patch("input_controller.verify_qualification", side_effect=ValueError("cadence")), \
+                patch("input_controller.record") as launch:
+            output = Path(folder) / "results"
+            report = collect_controller(Path(__file__), Path(folder), output)
+            launch.assert_not_called()
+            self.assertEqual(report["pairs"], [])
+            self.assertEqual(report["participants"], 0)
+            self.assertEqual(report["qualification"]["supervised"]["excluded"], "cadence")
+            self.assertEqual(json.loads((output / "controller.json").read_text()), report)
+
+    def test_controller_keeps_only_the_qualified_path(self):
+        runs = {}
+
+        def launch(player, directory, mode, delay, path, side, setup):
+            run = turn(delay)
+            run["identity"].update(mode=mode, source="agent", path=path, side=side)
+            if mode == "agent-route":
+                run.update(steering=dict(settling_ns=200 * MS), completion_ns=None,
+                           segments={key: dict(elapsed_ns=None) for key in ("turn", "doorway", "stop")})
+            runs[directory] = run
+
+        def read(path):
+            return runs[path] if path in runs else turn(2 if path.name == "delay0" else 0)
+
+        with tempfile.TemporaryDirectory() as folder, patch("input_controller.read_run", side_effect=read), \
+                patch("input_controller.verify_qualification", side_effect=[ValueError("cadence"), {"delay_ticks": 2}]), \
+                patch("input_controller.digest", return_value="player"), patch("builtins.print"), \
+                patch("input_controller.record", side_effect=launch):
+            report = collect_controller(Path("player"), Path(folder), Path(folder) / "results")
+            self.assertEqual(len(report["pairs"]), 5)
+            self.assertEqual(len(runs), 10)
+            self.assertTrue(all(pair["path"] == "supervised" for pair in report["pairs"]))
+            self.assertEqual(report["pairs"][0]["differences"]["narrow"]["primary_ns"], 160 * MS)
+            self.assertIsNone(report["pairs"][-1]["differences"]["route"]["primary_ns"])
+
+    def test_controller_launch_identity_and_mirrored_start(self):
+        def launch(player, world, directory, mode, delay, location, path, pause):
+            (directory / "frames.json").write_text("{}")
+            return []
+
+        with tempfile.TemporaryDirectory() as folder, patch("input_fixture.launch", side_effect=launch):
+            root = Path(folder)
+            for side in ("left", "right"):
+                record(Path(__file__), root / side, "agent-route", 2, "native", side=side)
+                metadata = json.loads((root / side / "identity.json").read_text())
+                self.assertEqual(metadata["source"], "agent")
+                self.assertEqual(metadata["side"], side)
+            self.assertNotEqual((root / "left/doorway.luplay").read_bytes(), (root / "right/doorway.luplay").read_bytes())
+            with self.assertRaisesRegex(ValueError, "setup"):
+                record(Path(__file__), root / "live", "route", 2, "native")
 
     def test_cooked_world_identity(self):
         with tempfile.TemporaryDirectory() as directory:

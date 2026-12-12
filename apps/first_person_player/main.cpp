@@ -53,11 +53,36 @@ void RequestStop(int) noexcept
     gShouldStop = 1;
 }
 
+// Cocoa synchronizes a newly attached sink before dispatching pending activation events.
+// Only a loss after the first acquisition interrupts a live trial.
+enum class TrialFocus : uint8
+{
+    Waiting,
+    Focused,
+    Interrupted,
+};
+
+constexpr TrialFocus AdvanceTrialFocus(TrialFocus state, input::ResetReason reason) noexcept
+{
+    if (state == TrialFocus::Waiting && reason == input::ResetReason::FocusLost)
+    {
+        return TrialFocus::Waiting;
+    }
+    return state != TrialFocus::Interrupted && reason == input::ResetReason::FocusEntered ? TrialFocus::Focused
+                                                                                          : TrialFocus::Interrupted;
+}
+
+static_assert(AdvanceTrialFocus(TrialFocus::Waiting, input::ResetReason::FocusLost) == TrialFocus::Waiting);
+static_assert(AdvanceTrialFocus(TrialFocus::Waiting, input::ResetReason::FocusEntered) == TrialFocus::Focused);
+static_assert(AdvanceTrialFocus(TrialFocus::Focused, input::ResetReason::FocusLost) == TrialFocus::Interrupted);
+static_assert(AdvanceTrialFocus(TrialFocus::Interrupted, input::ResetReason::FocusEntered) == TrialFocus::Interrupted);
+static_assert(AdvanceTrialFocus(TrialFocus::Waiting, input::ResetReason::Overflow) == TrialFocus::Interrupted);
+
 struct Controls final
 {
     input::InputSystem Actions;
     StaticArray<bool, static_cast<usize>(input::Key::Count)> IsDown{};
-    bool HasLostInput = false;
+    TrialFocus Focus = TrialFocus::Waiting;
     bool ShouldJump = false;
     bool ShouldCapture = false;
     bool ShouldRelease = false;
@@ -90,7 +115,7 @@ void Record(void* context, const input::KeyboardRecord& record) noexcept
 void ResetControls(void* context, input::ResetReason reason, const input::FocusBaseline& baseline) noexcept
 {
     Controls& controls = *static_cast<Controls*>(context);
-    controls.HasLostInput |= reason != input::ResetReason::FocusEntered;
+    controls.Focus = AdvanceTrialFocus(controls.Focus, reason);
     controls.Actions.RequestReset(reason, baseline);
     controls.IsDown = {};
     controls.ShouldJump = false;
@@ -384,6 +409,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     uint32 frames = 0;
     bool hasPresented = false;
     uint64 previous = time::NowTicks();
+    uint64 trialFocusStart = 0;
     uint32 firstWorldFrame = 0;
     DoorPrompt prompt = DoorPrompt::None;
     const WorldDoorway* promptedDoorwayOrNull = nullptr;
@@ -405,6 +431,24 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const HostedCaptureFrame hostedCaptureFrame{inoutHostedCapture, device};
         const uint64 now = time::NowTicks();
         constexpr float64 TICK_SECONDS = 1.0 / content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
+        if (isTrial == true && (native.Width < MIN_TRIAL_EXTENT || native.Height < MIN_TRIAL_EXTENT ||
+                                (hasPresented == true && (width != native.Width || height != native.Height ||
+                                                          controls.Focus == TrialFocus::Interrupted))))
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER, "Input trial interrupted. Repeat with the window focused and its size fixed.");
+            return false;
+        }
+        if (isTrial == true && gTrial.IsScripted() == false && hasPresented == true &&
+            controls.Focus == TrialFocus::Waiting)
+        {
+            constexpr uint64 FOCUS_TIMEOUT = 30 * time::NANOSECONDS_PER_SECOND;
+            if (now - trialFocusStart >= FOCUS_TIMEOUT)
+            {
+                LUDUS_LOG_ERROR(LOG_PLAYER, "No keyboard focus. Restart the trial and click the game window.");
+                return false;
+            }
+            continue;
+        }
         const float64 frameSeconds = static_cast<float64>(now - previous) / time::NANOSECONDS_PER_SECOND;
         previous = now;
         PlayerWorld& world = *inoutActive;
@@ -435,13 +479,6 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             return false;
         }
         const bool hasFluidChange = previousFluidRevision != world.Fluids.GetRevision();
-        if (isTrial == true && (native.Width < MIN_TRIAL_EXTENT || native.Height < MIN_TRIAL_EXTENT ||
-                                (hasPresented == true &&
-                                 (width != native.Width || height != native.Height || controls.HasLostInput == true))))
-        {
-            LUDUS_LOG_ERROR(LOG_PLAYER, "Input trial interrupted. Repeat with the window focused and its size fixed.");
-            return false;
-        }
         if (native.Width == 0 || native.Height == 0)
         {
             threading::SleepFor(time::Milliseconds(1));
@@ -810,6 +847,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             else
             {
+                trialFocusStart = previous;
                 inoutWindow.AttachKeyboardSink({Record, ResetControls, &controls});
             }
             // The Editor's Play job reads "World ready." on stdout as the first controllable frame
@@ -1174,7 +1212,8 @@ int main(int argc, char** argv)
         else
         {
             LUDUS_LOG_ERROR(LOG_PLAYER,
-                            "Use --input-trial <script|walk|turn|route> <0-30 ticks> <upper|lower> <empty directory>.");
+                            "Use --input-trial <script|walk|turn|route|agent-aim|agent-route> <0-30 ticks> "
+                            "<upper|lower> <empty directory>.");
         }
     }
     else if (argc == ROUTE_HITCH_ARGUMENT_COUNT && std::string_view(argv[1]) == "--world-route" &&
