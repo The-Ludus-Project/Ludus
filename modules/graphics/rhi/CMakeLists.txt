@@ -138,20 +138,24 @@ if(LUDUS_BUILD_TESTS AND NOT APPLE AND NOT WIN32)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_graphics_rhi_tests
         tests/rhi_tests.cpp
+        tests/vulkan_adapter_driver_tests.cpp
         tests/buffer_access_vulkan_tests.cpp
         tests/buffer_range_vulkan_tests.cpp
         tests/surface_formats_vulkan_tests.cpp
         tests/depth_barrier_vulkan_tests.cpp)
     target_include_directories(ludus_graphics_rhi_tests PRIVATE src)
     target_link_libraries(ludus_graphics_rhi_tests PRIVATE
-        Ludus::GraphicsRhi Ludus::FoundationLogging volk::volk_headers Catch2::Catch2WithMain)
+        Ludus::GraphicsRhi Ludus::FoundationLogging ludus_test_files volk::volk_headers Catch2::Catch2WithMain)
     if(LUDUS_PLATFORM_ENABLE_WAYLAND)
         target_compile_definitions(ludus_graphics_rhi_tests PRIVATE VK_USE_PLATFORM_WAYLAND_KHR)
     endif()
     ludus_apply_project_defaults(ludus_graphics_rhi_tests)
     ludus_enable_test_exceptions(ludus_graphics_rhi_tests)
-    add_test(NAME ludus_graphics_rhi_tests COMMAND ludus_graphics_rhi_tests)
+    add_test(NAME ludus_graphics_rhi_tests COMMAND ludus_graphics_rhi_tests "~[dual-driver-selection]")
     set_tests_properties(ludus_graphics_rhi_tests PROPERTIES TIMEOUT 60)
+    add_test(NAME ludus_rhi_vulkan_dual_driver_selection COMMAND ludus_graphics_rhi_tests "[dual-driver-selection]")
+    set_tests_properties(ludus_rhi_vulkan_dual_driver_selection PROPERTIES
+        LABELS "rhi;gpu;linux" TIMEOUT 60 SKIP_RETURN_CODE 4)
 endif()
 
 if(LUDUS_BUILD_TESTS)

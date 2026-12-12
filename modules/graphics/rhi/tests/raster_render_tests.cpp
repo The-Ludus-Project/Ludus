@@ -7,11 +7,13 @@
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
+#include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/pipeline_preparation.h>
+#include <string_view>
 
 #include "cull.h"
 #include "cull_slots.h"
@@ -313,17 +315,32 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
             {
                 rhi::MeasurementAdapter adapter;
                 REQUIRE(rhi::GetMeasurementAdapter(device, adapter) == rhi::RasterStatus::Ready);
+                const auto printHex = [](std::string_view text) {
+                    for (const char byte : text)
+                    {
+                        std::printf("%02x", static_cast<uint32>(static_cast<uint8>(byte)));
+                    }
+                };
                 std::printf("R7ADAPTER,");
-                for (usize byte = 0; byte < sizeof(adapter.Name) && adapter.Name[byte] != '\0'; ++byte)
-                {
-                    std::printf("%02x", static_cast<uint32>(static_cast<uint8>(adapter.Name[byte])));
-                }
-                std::printf(",%u,%u,%u,%u,%u\n",
+                printHex(adapter.Name);
+                const rhi::AdapterDriverInfo& driver = adapter.Driver;
+                std::printf(",%u,%u,%u,%u,%u,%u,%u,",
                             adapter.VendorId,
                             adapter.DeviceId,
                             adapter.DriverVersion,
-                            adapter.SoftwareKnown ? 1U : 0U,
-                            adapter.Software ? 1U : 0U);
+                            adapter.SoftwareKnown == true ? 1U : 0U,
+                            adapter.Software == true ? 1U : 0U,
+                            static_cast<uint32>(driver.Kind),
+                            driver.NativeId);
+                printHex(driver.Name.GetView());
+                std::printf(",");
+                printHex(driver.Info.GetView());
+                const rhi::DriverConformanceVersion& version = driver.ConformanceVersion;
+                std::printf(",%u.%u.%u.%u\n",
+                            static_cast<uint32>(version.Major),
+                            static_cast<uint32>(version.Minor),
+                            static_cast<uint32>(version.Subminor),
+                            static_cast<uint32>(version.Patch));
                 rhi::DeviceInfo profile;
                 REQUIRE(rhi::GetDeviceInfo(device, profile) == rhi::DeviceStatus::Ready);
                 std::printf("R7PROFILE,%u,%u,%u,%u,%u\n",

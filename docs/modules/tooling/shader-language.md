@@ -1803,21 +1803,8 @@ float32x3 ShadeMiss(in Ray ray)
     declarations. A GPU test renders a room with nested blocks through both
     packages; every pixel encodes exact hit, secondary-hit and visibility
     outcomes, and the images are identical.
-  - The installed-SDK `ray_storage_lusl` and `ray_storage_slang` fixtures use the
-    same two-by-two graph and storage schema. The Editor's shader-assistance
-    test opens the authored generation callback and checks its generated
-    read-only and writable declarations. Both cooks check target reflection
-    for slots 6 and 7, field offsets 0 and 8, and a 16-byte record stride.
-    The runtime consumer activates each cooked package. The first submission
-    writes four records, one per pixel. After it completes, each pixel reads
-    its neighbor's record and the zero-initialized read-only buffer. The four
-    raw RGB sums and sample counts must match independent host expectations.
-    On Apple M5 both Metal packages matched. Redirecting one field read in the
-    lowered LUSL module also cooked successfully and changed pixel zero from
-    `(14, 6, 10)` to `(6, 6, 10)`, which the consumer rejected. Run
-    `ctest --test-dir out/renderer-sdk -V -R '^ludus_sdk_ray_storage_'` after
-    building the native renderer SDK consumers. Vulkan execution requires a
-    device with inline ray queries and remains pending.
+  - The [installed SDK ray-storage comparison](#ray-storage-comparison) runs
+    uniform and mixed control flow in LUSL and hand-authored Slang.
   - `rg2_bound_lusl` is the L3 acceptance graph. It is the raster graph
     `rg2_bound` with its vertex, color and depth callbacks ported to LUSL,
     reading `graph_schemas.luslh`. A GPU test renders both packages with two
@@ -1827,6 +1814,56 @@ float32x3 ShadeMiss(in Ray ray)
     from its parameters. It keeps the original arithmetic and bindings. The
     test also compares every output byte of the two LUSL packages on the same
     backend.
+
+### Ray-storage comparison
+
+Build `ludus_sdk_ray_storage_consumer` in the native renderer SDK suite and run
+`ctest --test-dir out/renderer-sdk -V --no-tests=error -R '^ludus_sdk_ray_storage_'`.
+Each language runs its uniform control and mixed package on one device. Both
+use the same two-by-two graph. The Editor's shader-assistance test checks
+the generated read-only and writable declarations. Each cook checks reflection
+at slots 6 and 7, field offsets 0 and 8, and a 16-byte stride. The consumer
+checks the decoded bindings and activates each package separately.
+
+The sample index is uniform. Each pixel writes its own record on the first
+submission. After completion the host checks four black sums with count one.
+On the second submission each pixel reads its horizontal neighbor and its
+own zero-initialized reference. The control reads the same components in
+every lane. In the mixed callback even pixels add a scalar to the second
+field and odd pixels take the first field. Both use the scalar for blue.
+The two pixels in each row take opposite paths in the same 64 × 1 × 1
+workgroup. This adapts the divergence and liveness ideas from
+[Xiao et al., PLDI 2025, §§4.2–4.3](https://daoyuan14.github.io/papers/PLDI25_ShaDiv.pdf)
+to deterministic inputs.
+
+On 2026-12-11, Metal on Apple M5 (macOS 26.6, driver build `25G72`) matched
+the independent host sums below with count two in both languages. Redirecting
+the control's red read in lowered LUSL still cooked and the host rejected
+pixel zero at `(6, 6, 10)`.
+
+| Pixel in row order | Uniform RGB | Mixed RGB |
+| --- | --- | --- |
+| 0 | (14, 6, 10) | (26, 30, 16) |
+| 1 | (13, 5, 9) | (1, 5, 14) |
+| 2 | (16, 8, 12) | (32, 36, 20) |
+| 3 | (15, 7, 11) | (3, 7, 18) |
+
+Both mixed kernels retained `OpBranchConditional` on pixel parity in the
+Metal build's SPIR-V intermediate. The emitted Metal source retained
+`if/else` with the scalar computed before the branch and used after it.
+Neither stage converted that branch to a select. The driver's final machine
+code was not inspected.
+
+| Package | Emitted Metal `GraphRayCompute` SHA-256 |
+| --- | --- |
+| `ray_storage_lusl` | `f60485bb6ed4bf7b958dadf2792c06b7b41a0aedab78c3bc02f9daf01a5f9e1e` |
+| `ray_storage_lusl_mixed` | `dfb1523ba94115840208780720cf7c3cb5c892f11a8a54a4368e4dccc0f7404d` |
+| `ray_storage_slang` | `9749b478d5741f6f61269d91a7c1d19112d6ffdf31b3f1f19a1f6f4a9564bbe1` |
+| `ray_storage_slang_mixed` | `54922e6091ad5c1794d573793598247192395f7055e1ed9e424976adf815533a` |
+
+The same tests run on Vulkan. [Issue 2997](https://github.com/The-Ludus-Project/Ludus/issues/2997)
+tracks execution on a physical device with inline ray queries. A capability
+skip or inspection of the Metal intermediate leaves that gap open.
 
 ## Tests and fuzzing
 

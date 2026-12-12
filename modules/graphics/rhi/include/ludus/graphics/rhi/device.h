@@ -145,8 +145,9 @@ struct DeviceDescription final
     BackendSelection Selection = BackendSelection::Auto;
     /// Native adapter to start on, from GetAdapterCatalog (R14a). All-zero bytes keep the
     /// automatic choice. A foreign backend returns InvalidDescription, browser builds
-    /// Unsupported, and an identity absent from the catalog or below its backend baseline
-    /// fails with StartupError::AdapterUnavailable before any device is published.
+    /// Unsupported, and an absent, ambiguous or below-baseline identity fails with
+    /// StartupError::AdapterUnavailable before publication. A saved Vulkan UUID-only
+    /// selection is accepted when it resolves to exactly one catalog entry.
     AdapterIdentity Adapter{};
     /// Minimum effective fullscreen limits; checked on each backend attempt.
     DeviceRequirements Limits;
