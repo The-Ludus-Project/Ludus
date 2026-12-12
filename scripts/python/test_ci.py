@@ -550,7 +550,7 @@ class NativePrerequisiteTests(unittest.TestCase):
     def native_prerequisite_command(self):
         return (self.ROOT / ".github/actions/native-setup/install-packages.sh").read_text()
 
-    def test_rendered_editor_setup_installs_software_vulkan_before_initialization(self):
+    def test_development_and_editor_setup_install_software_vulkan_before_initialization(self):
         command = self.native_prerequisite_command()
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -559,16 +559,19 @@ class NativePrerequisiteTests(unittest.TestCase):
                 tool = root / name
                 tool.write_text("#!/bin/sh\n" + body + "\n")
                 tool.chmod(0o755)
-            for editor in ("false", "true"):
-                environment = {**os.environ, "PATH": str(root), "WITH_EDITOR": editor}
+            for job, editor in (("", "false"), ("build-budget", "false"), ("development", "false"),
+                                ("editor", "true"), ("sanitizers", "true")):
+                environment = {**os.environ, "PATH": str(root), "WITH_EDITOR": editor, "GITHUB_JOB": job}
                 result = subprocess.run(["/bin/bash", "-e", "-c", command], env=environment,
                                         capture_output=True, text=True, check=True)
                 arguments = result.stdout.splitlines()
                 # The pinned LLVM suite is registered before apt resolves clang-<major>.
                 self.assertEqual(arguments[0], "python3 scripts/python/llvm_apt_source.py")
                 self.assertIn(f"clang-{LLVM_MAJOR}", arguments)
-                for package in ("qt6-base-dev", "qt6-declarative-dev", "qt6-wayland", "libvulkan1", "mesa-vulkan-drivers"):
-                    self.assertEqual(package in arguments, editor == "true", package)
+                for package in ("qt6-base-dev", "qt6-declarative-dev", "qt6-wayland"):
+                    self.assertEqual(package in arguments, editor == "true", (job, package))
+                for package in ("libvulkan1", "mesa-vulkan-drivers"):
+                    self.assertEqual(package in arguments, editor == "true" or job == "development", (job, package))
 
     def write_apt_tools(self, root, apt_body, *, should_mock_timeout):
         tools = [("python3", "exit 0"), ("sudo", 'exec "$@"'), ("apt-get", apt_body),

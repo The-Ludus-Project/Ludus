@@ -1255,6 +1255,11 @@ reports the operation, status, elapsed time and deadline, and retires the RHI
 even when a test assertion aborts the case. The numerical and
 image assertions are unchanged by this partition.
 
+Linux Development and SDK installs the Vulkan loader and Mesa software driver
+during native setup. Its upload-ring consumer already needs a device in the
+first CTest run. The later shader SDK step adds the validation layers for
+the [physical raster counts fixture](../architecture/profiling-final.md#physical-raster-counts).
+
 The captured `native-setup` action sets `GALLIVM_PERF=nopt` for the Linux
 Development/SDK, sanitizer and Editor job/preset pairs. This placement also
 repairs batches using older trusted workflow definitions on `main`: the action
