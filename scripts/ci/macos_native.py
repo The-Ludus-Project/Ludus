@@ -222,22 +222,32 @@ path = Path('examples/reference-scene/src/main.cpp')
 assert format_source(path.read_text(), path, 'out/host-tools/bin/clang-format') == path.read_text()
 PYFORMAT
 """),
-    Check('adjoint-scattering', 'Qualify RT1 adjoint fixtures in the Editor and relocated SDK on Metal',
+    Check('rt1-sdk-capture-build', 'Build the RT1 reference-scene consumer against the relocated SDK',
           needs=('sdk-install',),
-          run=r"""mkdir -p out/adjoint-scattering/relocated-sdk
-cp -R out/install/macos-clang-development/. out/adjoint-scattering/relocated-sdk
-out/host-tools/venv/bin/cmake -S examples/reference-scene -B out/adjoint-scattering/consumer -G Ninja \
+          run=r"""mkdir -p out/rt1-sdk/relocated-sdk
+cp -R out/install/macos-clang-development/. out/rt1-sdk/relocated-sdk
+out/host-tools/venv/bin/cmake -S examples/reference-scene -B out/rt1-sdk/consumer -G Ninja \
   -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_MAKE_PROGRAM="$PWD/out/host-tools/venv/bin/ninja" \
   -DCMAKE_OSX_SYSROOT="$PWD/out/host-tools/macos-sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
   -DCMAKE_CXX_FLAGS="-stdlib=libc++ -nostdinc++ -isystem $PWD/out/host-tools/libcxx-include" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF \
-  -DCMAKE_PREFIX_PATH="$PWD/out/adjoint-scattering/relocated-sdk" \
+  -DCMAKE_PREFIX_PATH="$PWD/out/rt1-sdk/relocated-sdk" \
   -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
   -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
-out/host-tools/venv/bin/cmake --build out/adjoint-scattering/consumer
-out/host-tools/venv/bin/python tests/sdk_consumer/adjoint_scattering/verify.py \
+out/host-tools/venv/bin/cmake --build out/rt1-sdk/consumer
+"""),
+    Check('adjoint-scattering', 'Qualify RT1 adjoint fixtures in the Editor and relocated SDK on Metal',
+          needs=('rt1-sdk-capture-build',),
+          run=r"""out/host-tools/venv/bin/python tests/sdk_consumer/adjoint_scattering/verify.py \
   --editor-tests out/build/macos-clang-development/apps/editor/ludus_editor_tests \
-  --sdk-capture out/adjoint-scattering/consumer/reference_scene --output out/adjoint-scattering/captures
+  --sdk-capture out/rt1-sdk/consumer/reference_scene --output out/adjoint-scattering/captures
+"""),
+    Check('skin-retessellation', 'Compare RT1 skin retessellation in the Editor and relocated SDK on Metal',
+          needs=('rt1-sdk-capture-build',), timeout_minutes=30,
+          run=r"""out/host-tools/venv/bin/python tests/sdk_consumer/skin_retessellation/verify.py \
+  --cook out/build/macos-clang-development/modules/content/scene_cook/ludus-cook \
+  --editor-tests out/build/macos-clang-development/apps/editor/ludus_editor_tests \
+  --sdk-capture out/rt1-sdk/consumer/reference_scene --output out/skin-retessellation
 """),
     Check('mesh-light-seams', 'Measure mesh-light cube seams on Metal', needs=('renderer-consumers',),
           run=r"""out/host-tools/venv/bin/python -m venv out/shadow-analysis

@@ -7124,6 +7124,72 @@ glow red-orange, and the image gains about 4 %. At 64 samples the skin images ar
 dominated by variance: half of the events scatter below the surface, and the
 tangent probes of a nearly flat neighbourhood rarely hit it.
 
+#### Surface-area integration under retessellation
+
+The [retessellation study](../../tests/sdk_consumer/skin_retessellation/verify.py)
+compares two closed 6 m × 6 m × 1 m slabs with the same skin optics as the
+front-lit slab above. The 72 front triangles have equal areas in one mesh and a
+10,000:1 area ratio in the other. Matching subdivisions on the side walls preserve
+the closed connected region. A 64-sided aperture projects a 10 mm radius spot
+from the centre of a 36 mm square emitter onto the slab. The finite emitter widens
+the spot's support to 18.5 mm and the surrounding surface stays in geometric
+shadow. The camera and light stay fixed across the study. The leak control moves
+the slab's right edge to 39 mm from the spot centre and adds a separate patch in
+the same mesh across a 1 mm gap. The dark probes are within the scattering radius
+and the same probes in the connected slab see diffusion in geometric shadow.
+
+The native Editor captures each cooked fixture through **Reference…**'s capture
+pipeline with both `CpuOracle` and `GpuCompute`. It checks that the positive-distance
+`Skin` slot rejects `NativeQueries`. The installed `reference_scene` app loads the
+same LUSCN bytes and replays the first seed in both admitted modes. The comparison
+reads complete scene-linear LUHDR, verifies the camera and profile metadata, and
+compares every raw RGB pixel. The Metal check runs in the macOS native check plan.
+
+The detector averages matched front-plane pixel cells in six radial bins out to
+0.5 m and integrates RGB radiance using the cells' equal world-space areas. The
+total includes surface reflection in the spot. A separate spill integral starts
+at 30 mm, clear of directly lit pixel footprints. These are fixed-view reflected
+energy measurements in radiance × m². Six matched seeds at 64 samples per pixel
+give the standard error of each mean and of the paired differences. Retessellation
+and CPU/GPU parity each use five paired standard errors plus a rounding floor.
+Five paired standard errors for each energy integral must resolve a 5% change.
+The measured uncertainty covers sampling of the selected diffusion integral.
+The slab's finite aperture, angular viewing response, radial binning and the
+diffusion model's physical limits are shared by both tessellations.
+
+Run the study with a native Metal Editor test build, `ludus-cook`, and
+[`reference_scene`](../examples/reference-scene.md) built against an installed SDK:
+
+```sh
+python3 tests/sdk_consumer/skin_retessellation/verify.py \
+  --cook <build>/modules/content/scene_cook/ludus-cook \
+  --editor-tests <build>/apps/editor/ludus_editor_tests \
+  --sdk-capture <sdk-consumer-build>/reference_scene \
+  --output out/skin-retessellation
+```
+
+Each run retains the cooked scenes, raw captures and `evidence.json` with
+per-channel means, paired errors, profile admission and leak probe counts.
+
+On physical Apple M5 Metal (macOS 26.6, Clang 23.1.3, Development),
+the largest retessellation shift across the fixed-view RGB energy integrals
+and spill integrals was `1.42e-8` relative. The largest relative standard
+error of those paired differences was `1.87e-8`. The largest radial-bin
+shift was `8.15e-10` in scene-linear radiance. CPU/Metal differences across
+the energy and spill integrals stayed below `1.20e-7` relative. The absolute
+estimates varied more across seeds, with standard errors of 4.2–5.6% for
+total energy and 8.9–10.3% for spill.
+
+All 24 disconnected probes were exactly black in both modes in the Editor
+and the standalone SDK app. The same probes on the uniform slab received
+scattered light. The installed SDK replay differed from the Editor by at most
+`4e-8` of peak radiance per RGB component across the three fixtures.
+
+Thanks to Nathan A. Carr, Jesse D. Hall and John C. Hart for the surface-area
+invariant in [*GPU Algorithms for Radiosity and Subsurface Scattering*,
+GH '03, §4, Eqs. 5–10 and §4.1](https://people.computing.clemson.edu/~geist/seminar/p51-carr.pdf).
+The study applies it to RT1's normalized diffusion and surface queries.
+
 #### Plane-parallel slab comparison
 
 The baseline slab study isolates the thickness effect seen in the backlit ear.
