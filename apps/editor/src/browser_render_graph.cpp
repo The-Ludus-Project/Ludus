@@ -70,9 +70,11 @@ constexpr qsizetype MAX_BROWSER_SET_BYTES = 4 * static_cast<qsizetype>(format::M
     switch (report.CandidateFailureStage)
     {
         case Stage::Setup:
+            return QStringLiteral("Graph setup rejected the cooked passes or programs. Check the selected "
+                                  "configuration's attachments and shader profiles, then recook and reload.");
         case Stage::PipelinePreparation:
-            return QStringLiteral("Shader and pipeline preparation failed. Fix the selected configuration's shader "
-                                  "build, recook its browser profiles, and reopen the World.");
+            return QStringLiteral("Shader pipeline preparation failed. Fix the selected configuration's shader "
+                                  "build, recook its browser profiles, and reload the Editor.");
         case Stage::Resize:
             return QStringLiteral("Graph target allocation failed. Reduce the configuration's target size and recook.");
         case Stage::None:
@@ -212,12 +214,12 @@ void BrowserRenderGraph::stage(const RenderScene& scene)
     const QString requestedMissing = DescribeMissing(selection.RequestedMissing);
     if (requestedMissing.isEmpty() == false)
     {
-        mSelection += QStringLiteral(" · Missing for %1: %2").arg(mChoices.first().Name, requestedMissing);
+        mSelection += QStringLiteral(" · %1 needs %2").arg(mChoices.first().Name, requestedMissing);
     }
     if (selected == Status::Unsupported)
     {
         const QString missing = DescribeMissing(selection.FallbacksMissing);
-        reject((missing.isEmpty() == false ? QStringLiteral("Fallback requirements: %1. ").arg(missing) : QString{}) +
+        reject((missing.isEmpty() == false ? QStringLiteral("Fallbacks need %1. ").arg(missing) : QString{}) +
                QStringLiteral("No compatible authored configuration. Cook a compatible raster fallback or reopen "
                               "the World on WebGPU."));
         return;

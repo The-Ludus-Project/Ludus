@@ -249,7 +249,7 @@ readback view; see [Select and transform objects in the World viewport](editor-w
 Cook the requested configuration and its raster alternatives together with
 [the installed SDK](render-graph-authoring.md#choose-a-browser-raster-fallback).
 Put the runtime files in the project folder. Add `browserGraph` to the existing
-`authoring/render.preview.json` alongside its World bindings:
+`authoring/render.preview.json` alongside its World bindings, as shown here.
 
 ```json
 {

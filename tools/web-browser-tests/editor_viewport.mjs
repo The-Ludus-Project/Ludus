@@ -19,7 +19,10 @@ const defaultOutput = shouldMeasureState ? '../../out/webgl-state-qa' : '../../o
 const output = resolve(outputPath || defaultOutput);
 await mkdir(output, {recursive: true});
 const launchArgs = process.env.LUDUS_QA_GPU === 'hardware'
-  ? ['--enable-unsafe-webgpu', '--no-proxy-server', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])]
+  ? ['--enable-unsafe-webgpu', '--no-proxy-server',
+     ...(process.platform === 'darwin' ? ['--use-angle=metal'] :
+         shouldTestAuthoredGraph && process.platform === 'linux'
+           ? ['--enable-features=Vulkan,VulkanFromANGLE', '--use-angle=vulkan'] : [])]
   : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-webgpu-adapter=swiftshader',
     '--use-angle=swiftshader', '--use-vulkan=swiftshader', '--disable-vulkan-surface', '--enable-unsafe-swiftshader'];
 const report = {kind: process.env.LUDUS_QA_GPU || 'software-GPU', launchArgs, cases: [], errors: []};

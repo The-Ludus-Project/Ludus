@@ -36,11 +36,14 @@ async function seedFolder(page, world, packages, choices) {
   const binding = JSON.parse(await asset('render.preview.json', 'utf8'));
   binding.meshes = [{id: 'mesh.panel', path: 'authoring/panel.mesh.json'}];
   binding.browserGraph = choices.map(name => ({name, package: packagePath(name)}));
+  const schema = JSON.parse(await asset('world.schema.json', 'utf8'));
+  schema.assets = [{id: 'mesh.panel', label: 'Panel mesh', kind: 'mesh'}];
   const files = {
     ...packages,
     [worldFile]: Buffer.from(world).toString('base64'),
     'authoring/panel.mesh.json': (await asset('cube.mesh.json')).toString('base64'),
     'authoring/render.preview.json': Buffer.from(JSON.stringify(binding)).toString('base64'),
+    'authoring/world.schema.json': Buffer.from(JSON.stringify(schema)).toString('base64'),
   };
   await page.evaluate(async files => {
     for (const [name, base64] of Object.entries(files)) {
@@ -71,8 +74,9 @@ async function sample(page, scenario, output, statusPattern, shouldShowImage = t
       .getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data));
   }
   const backend = await page.locator('.ludus-gpu-viewport').last().getAttribute('data-api');
+  const adapter = await page.evaluate(() => window.qaGraphAdapter ?? null);
   await page.screenshot({path: resolve(output, scenario + '.png')});
-  return {scenario, backend, message, pixel};
+  return {scenario, backend, adapter, message, pixel};
 }
 
 export async function qualifyAuthoredGraph({browser, click, open, output, report, sdk}) {
@@ -89,9 +93,22 @@ export async function qualifyAuthoredGraph({browser, click, open, output, report
       await exposeEditor(page);
       await page.addInitScript(({backend}) => {
         if (backend === 'auto') Object.defineProperty(navigator, 'gpu', {value: undefined});
+        const requestAdapter = globalThis.GPU?.prototype.requestAdapter;
+        if (requestAdapter) GPU.prototype.requestAdapter = async function (...parameters) {
+          const adapter = await requestAdapter.apply(this, parameters);
+          if (adapter) {
+            const {vendor, architecture, isFallbackAdapter} = adapter.info;
+            window.qaGraphAdapter = {vendor, architecture, isFallbackAdapter};
+          }
+          return adapter;
+        };
         if (backend !== 'webgpu') {
           const getExtension = WebGL2RenderingContext.prototype.getExtension;
           WebGL2RenderingContext.prototype.getExtension = function (name) {
+            if (name === 'EXT_color_buffer_float' && this.canvas.classList.contains('ludus-gpu-viewport')) {
+              const debug = getExtension.call(this, 'WEBGL_debug_renderer_info');
+              if (debug) window.qaGraphAdapter = this.getParameter(debug.UNMASKED_RENDERER_WEBGL);
+            }
             return name === 'EXT_color_buffer_float' ? null : getExtension.call(this, name);
           };
         }
@@ -116,13 +133,14 @@ export async function qualifyAuthoredGraph({browser, click, open, output, report
         : isCompute ? /Requested Compute · Effective Compute$/ : /Requested Compute · Effective Linear8.*writable shader storage/;
       const captured = await sample(page, label, output, expected, !isUnsupported);
       assert.equal(captured.backend, isCompute ? 'webgpu' : 'webgl2');
+      if (process.env.LUDUS_QA_GPU === 'hardware') {
+        if (isCompute) assert.equal(captured.adapter?.isFallbackAdapter, false);
+        else assert.match(captured.adapter, /^(?!.*(?:SwiftShader|llvmpipe|software)).+$/i);
+      }
       samples.push(captured);
       if (!shouldEdit) return {...captured, saved: worldBytes};
 
-      // Select the renderable in the viewport, then use the actual inspector control.
-      const image = page.locator('.ludus-render-graph-image:visible').last();
-      const box = await image.boundingBox();
-      await click(page, box.x + box.width / 2, box.y + box.height / 2);
+      await click(page, 415, 371); // Select the fixture's renderable in the World hierarchy.
       // The schema's transform fields precede the renderable's tint in the scrollable inspector.
       await page.mouse.move(1320, 620);
       for (let attempt = 0; attempt < 8; ++attempt) {

@@ -72,8 +72,8 @@ axes, which remain colored in Solid mode. Reports retain those RGB samples and
 failure screenshots so an overlay or layout change cannot silently qualify a
 material result.
 
-Run the authored-graph acceptance with the browser Editor payload and an
-installed browser SDK:
+The authored-graph acceptance takes the browser Editor payload and an
+installed browser SDK.
 
 ```sh
 node tools/web-browser-tests/editor_viewport.mjs --authored-graph \
