@@ -40,6 +40,10 @@ ludus_apply_project_defaults(ludus_player_switches)
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+    ludus_require_python("First-person response trace analysis")
+    add_test(NAME ludus_first_person_response_analysis
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_input_response.py")
+    set_tests_properties(ludus_first_person_response_analysis PROPERTIES LABELS "unit;world" TIMEOUT 30)
 
     add_executable(ludus_player_switch_tests tests/player_switch_tests.cpp)
     target_link_libraries(ludus_player_switch_tests PRIVATE ludus_player_switches Catch2::Catch2WithMain)
@@ -107,7 +111,7 @@ endif()
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
         main.cpp player_capture.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp
-        player_route.cpp player_prompt.mm route_hitch.cpp player_sky_control.cpp)
+        player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_route.h player_world.h
         route_hitch.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
