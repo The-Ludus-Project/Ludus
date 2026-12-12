@@ -7281,6 +7281,109 @@ thickness trend and calibrate the optical coefficients and interfaces before
 using absolute values as skin targets. Validate the hemispherical energy budget
 and recapture the authored ear for the visual decision.
 
+#### Nearest-exit sampling on the slab
+
+[Study #2548](https://github.com/The-Ludus-Project/Ludus/issues/2548) asks whether
+biasing a walk toward escape makes the independent comparator cheaper. The
+baseline transmission gap motivated the finite-slab correction measured below.
+This experiment changes only the sampling of the offline control.
+
+Use the plane-parallel geometry, extinction, boundary and 3 W/m² axial beam
+above. Raise the single-scattering albedo to 0.95 in **all** trials to stress
+long walks (190 m⁻¹ scattering, 10 m⁻¹ absorption). Keep the detector at the
+front. By reciprocity, launch along its inward normal and score normal
+illumination from either face. Depth `z` runs from 0 to optical thickness
+`τ`. The 50 mm front-lit case targets reflection and the 5 mm backlit case
+targets transmission. The 25 mm backlit stress case conditions the first
+collision on `z < τ/2`, so the nearest exit always points away from the useful
+light at that collision. Its two means are conditional. They cannot be
+compared directly with the full 25 mm capture.
+
+**Proposal and score.** Draw independent uniform variates. The first flight is
+normal with depth `−log(1−u)`. For the conditional case use
+`−log(1−u(1−exp(−τ/2)))` under both laws. At each interior collision, absorb
+with probability 0.05. On scattering, add
+`3 w (exp(−z), exp(z−τ)) / (4π)` to the reflected and transmitted axial
+radiance before choosing the next direction. Start with `w = 1`. These
+next-event estimates exclude the ballistic beam.
+
+- The ordinary walk samples a uniform sphere. The guided walk reselects
+  the nearest face at every scatter (front on a tie), chooses its hemisphere
+  with probability 0.6 and the opposite one with probability 0.4. Within
+  each, the absolute normal cosine is uniform on [0, 1] and azimuth is
+  uniform on [0, 2π). The slab integrates out azimuth. For hemisphere
+  probability `p`, the solid-angle density is `p/(2π)`. Multiply `w` by
+  `1/(2p)` for the continuation. Ordinary sampling has `p = 0.5`.
+- Both laws sample independent optical lengths with density `exp(−s)`
+  for `s ≥ 0`. Advance by signed cosine times length. Reaching either
+  plane terminates the path, with no internal reflection or extra score.
+  The flight likelihood ratio is one for both collisions and the entire
+  escape tail `exp(−distance to boundary)` along the ray. Absorption also
+  cancels. There is no weight clamp or depth cutoff.
+
+The nearest-face choice adapts [Meng, Hanika and Dachsbacher, *Improving the
+Dwivedi Sampling Scheme*, §3.1](https://doi.org/10.1111/cgf.12947).
+Recomputing a plane is cheap here. The two hemisphere probabilities isolate
+direction selection from changes to free flight.
+
+Run `python3 scripts/python/skin_slab_walks.py` to repeat the study and
+`python3 scripts/python/test_skin_slab_walks.py` for the sampling checks.
+The [trial data](../assets/renderer/reference-skin-slab-walks.json) record
+seeds, counts, CPU seconds, score sums and diagnostics. For each slab the
+ordinary reference uses 16 independent batches of 524,288 walks. Require
+its standard error (SE) to be below 0.5% of each mean. Compare each method
+with it using 16 more independent trials per method, alternating which
+runs first. Use 0.2 seconds of single-process CPU time per trial, finishing
+the last 256-walk block. Counts vary by machine. Report the mean of trial
+means ± their sample standard deviation divided by four. Require agreement
+within four combined SEs (root sum of squared SEs). RMSE uses each timed
+trial's deviation from the independent reference mean, including reference
+noise. All radiance values are in W/(m² sr).
+
+| Slab | Walk | Reflected | Transmitted | RMSE R / T |
+| --- | --- | ---: | ---: | ---: |
+| 50 mm | Reference | 0.488938 ± 0.000181 | 0.024408 ± 0.000047 | — |
+| 50 mm | Ordinary | 0.488240 ± 0.000384 | 0.024372 ± 0.000212 | 0.001642 / 0.000822 |
+| 50 mm | Nearest | 0.488588 ± 0.000820 | 0.024871 ± 0.000442 | 0.003195 / 0.001774 |
+| 5 mm | Reference | 0.226870 ± 0.000100 | 0.206623 ± 0.000095 | — |
+| 5 mm | Ordinary | 0.226695 ± 0.000198 | 0.206461 ± 0.000177 | 0.000786 / 0.000703 |
+| 5 mm | Nearest | 0.226958 ± 0.000262 | 0.206664 ± 0.000284 | 0.001019 / 0.001099 |
+| 25 mm, near first | Reference | 0.499812 ± 0.000148 | 0.125950 ± 0.000068 | — |
+| 25 mm, near first | Ordinary | 0.499067 ± 0.000372 | 0.125925 ± 0.000311 | 0.001624 / 0.001204 |
+| 25 mm, near first | Nearest | 0.501226 ± 0.000582 | 0.126125 ± 0.000439 | 0.002662 / 0.001708 |
+
+Flights include the initial beam and the final flight. Exits are raw counts as
+percentages of launched walks, including ballistic escape. The remainder
+ended in absorption. Peak weight is the largest cumulative likelihood ratio
+seen on any flight, including those that escaped.
+
+| Slab | Walk | CPU s | Walks | Flights/walk | Front / rear exits | Peak weight |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 50 mm | Ordinary | 3.210 | 674,048 | 9.445 | 53.50% / 1.93% | 1.00 |
+| 50 mm | Nearest | 3.212 | 611,584 | 7.523 | 64.09% / 1.56% | 276.49 |
+| 5 mm | Ordinary | 3.202 | 3,178,240 | 2.438 | 30.16% / 62.26% | 1.00 |
+| 5 mm | Nearest | 3.203 | 2,487,808 | 2.329 | 31.41% / 61.64% | 18.19 |
+| 25 mm, near first | Ordinary | 3.208 | 864,256 | 7.493 | 55.69% / 10.04% | 1.00 |
+| 25 mm, near first | Nearest | 3.208 | 756,224 | 6.219 | 64.52% / 8.08% | 113.25 |
+
+**Decision.** Keep the ordinary walk as the offline comparator. On Apple M5
+(macOS 26.6, CPython 3.12.15), all timed means were within 2.36 combined
+SEs of the independent reference. Its largest relative SE was 0.192%.
+The nearest-face proposal shortened walks but completed fewer of them
+per CPU second. Its measured RMSE was higher for both detectors on all
+three slabs. On the opposite-exit control it reduced rear exits from
+10.04% to 8.08% and raised transmitted RMSE by 42%. These timing results
+apply to this Python implementation. The maxima describe observed tails,
+not bounds on future weights.
+
+Retain this proposal as a control for the separate
+[Dwivedi study](https://github.com/The-Ludus-Project/Ludus/issues/2550).
+The comparison leaves the paired reference tracers and the editor's
+front/back bust captures unchanged. The
+[standalone bust](../development/hair-skin-standalone-qualification.md)
+uses clustered-deferred raster diffusion, so these timings do not predict
+game performance.
+
 #### Scattering-order diagnostic
 
 The offline comparator additionally tallies hemispherical escape power by
