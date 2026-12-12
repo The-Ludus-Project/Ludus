@@ -6,7 +6,6 @@ add_library(ludus_world_provider MODULE world_provider.cpp)
 target_link_libraries(ludus_world_provider PRIVATE
     Ludus::GameApi
     Ludus::GameplayPlayableWorld
-    Ludus::GraphicsRenderer
     Ludus::FoundationFilesystem
     Ludus::FoundationMath
     Ludus::FoundationParsingJson)
@@ -25,3 +24,14 @@ if(WIN32)
     ludus_configure_win32_target(ludus_world_provider)
 endif()
 ludus_apply_project_defaults(ludus_world_provider)
+
+# A native game module is a shared library, so every static library member it loads must be
+# position-independent (see the root CMakeLists.txt). Decoding a prepared World loads members of these
+# libraries, in addition to the ones the root already builds that way; the renderer contributes only its
+# position-independent probe-grid object. Keep the provider off logging, profiling, threading, RHI and the
+# rest of the renderer: their thread-local state cannot be linked into a shared library on Linux.
+if(NOT EMSCRIPTEN)
+    set_target_properties(ludus_content ludus_foundation_containers ludus_foundation_filesystem ludus_foundation_hash
+        ludus_foundation_strings ludus_resources ludus_gameplay_camera ludus_gameplay_playable_world
+        ludus_gameplay_weather ludus_gameplay_world PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
