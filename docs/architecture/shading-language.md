@@ -40,8 +40,9 @@ L3 is in progress:
   constants, and scene-interface callbacks in LUSL whose query outcomes match
   their Slang originals on the GPU.
 
-L3 ray storage has installed-SDK execution evidence on Metal (Apple M5).
-The [ray-storage fixture](../modules/tooling/shader-language.md#render-graph-programs)
+L3 ray storage has installed-SDK execution evidence for uniform and mixed
+control flow on Metal (Apple M5).
+The [ray-storage fixture](../modules/tooling/shader-language.md#ray-storage-comparison)
 also targets SPIR-V. Execution on a Vulkan device with inline ray queries remains open;
 the [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger) records it as a gap.
 
