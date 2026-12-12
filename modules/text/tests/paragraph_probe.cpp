@@ -440,6 +440,9 @@ CheckArabic(FontSystem& inoutSystem, const FontStack& fonts, const ParagraphLayo
                CheckScaleAndEmojiBoundaries(inoutSystem, fonts) == true;
     isPassed = Check(unicode::ShutdownUnicodeHost() == unicode::UnicodeStatus::Ok, "Unicode teardown") == true &&
                isPassed == true;
+    isPassed = Check(unicode::GetUnicodeAllocationStatistics().LiveBlocks == 0,
+                     "Unicode teardown releases every allocation") == true &&
+               isPassed == true;
 #ifdef __EMSCRIPTEN__
     return isPassed == true && Check(PresentCoverage(coverage.GetData(), IMAGE_WIDTH, IMAGE_HEIGHT, SAMPLE_COUNT),
                                      "Canvas alpha readback") == true;

@@ -269,32 +269,6 @@ ResourceStatus ResourceResult(ResourceStatus result) noexcept
 {
     return State() == DeviceStatus::DeviceLost ? ResourceStatus::DeviceLost : result;
 }
-// R14a: an explicit adapter must be a catalog entry meeting its backend baseline,
-// checked before any backend request so failure publishes no device.
-bool IsRequestedAdapterAvailable(const AdapterIdentity& adapter) noexcept
-{
-    AdapterCatalog catalog;
-    if (GetAdapterCatalog(catalog) != AdapterStatus::Ready)
-    {
-        return false;
-    }
-    for (foundation::usize i = 0; i < catalog.Count; ++i)
-    {
-        if (catalog.Adapters[i].Identity == adapter)
-        {
-            return catalog.Adapters[i].HasBackendBaseline;
-        }
-    }
-    return false;
-}
-// The backend honours the request during selection; an imported native device or a
-// backend that ignored it is caught here after Ready.
-bool IsSelectedAdapterRequested(const AdapterIdentity& adapter) noexcept
-{
-    AdapterInfo selected;
-    return adapter.IsAutomatic() == true ||
-           (backend::GetSelectedAdapter(selected) == true && selected.Identity == adapter);
-}
 void ReportAdapterUnavailable(StartupInfo* failureOrNull) noexcept
 {
     if (failureOrNull != nullptr)
@@ -304,6 +278,72 @@ void ReportAdapterUnavailable(StartupInfo* failureOrNull) noexcept
         failureOrNull->State = StartupState::Failed;
         failureOrNull->Error = StartupError::AdapterUnavailable;
     }
+}
+
+// Resolve UUID-only Vulkan requests once, before opening a session. The backend and the
+// post-start check then use the exact catalog identity, including the reported driver ID.
+bool ResolveRequestedAdapter(const AdapterIdentity& adapter,
+                             AdapterIdentity& outIdentity,
+                             StartupInfo* failureOrNull) noexcept
+{
+    if (adapter.IsAutomatic() == true)
+    {
+        outIdentity = adapter;
+        return true;
+    }
+    AdapterCatalog catalog;
+    if (GetAdapterCatalog(catalog) != AdapterStatus::Ready)
+    {
+        ReportAdapterUnavailable(failureOrNull);
+        return false;
+    }
+
+    const bool isUuidOnly = adapter.Api == Backend::Vulkan && adapter.DriverId == 0;
+    const AdapterInfo* matchOrNull = nullptr;
+    for (foundation::usize index = 0; index < catalog.Count; ++index)
+    {
+        const AdapterInfo& entry = catalog.Adapters[index];
+        if (entry.Identity.Api != adapter.Api || entry.Identity.Bytes != adapter.Bytes ||
+            (isUuidOnly == false && entry.Identity.DriverId != adapter.DriverId))
+        {
+            continue;
+        }
+        if (matchOrNull != nullptr && adapter.Api == Backend::Vulkan)
+        {
+            ReportAdapterUnavailable(failureOrNull);
+            internal::ReportAmbiguousAdapter(matchOrNull->Driver, entry.Driver, failureOrNull);
+            return false;
+        }
+        if (matchOrNull == nullptr)
+        {
+            matchOrNull = &entry;
+        }
+    }
+    if (isUuidOnly == true && matchOrNull != nullptr && catalog.ReportedCount > catalog.Count)
+    {
+        ReportAdapterUnavailable(failureOrNull);
+        internal::ReportAdapterSelectionMessage(
+            "The Vulkan catalog is truncated, so this UUID-only selection cannot be resolved. "
+            "Select an entry with a driver ID, or restrict Vulkan to one driver with VK_DRIVER_FILES and retry.",
+            failureOrNull);
+        return false;
+    }
+    if (matchOrNull == nullptr || matchOrNull->HasBackendBaseline == false)
+    {
+        ReportAdapterUnavailable(failureOrNull);
+        return false;
+    }
+    outIdentity = matchOrNull->Identity;
+    return true;
+}
+
+// The backend honours the request during selection; an imported native device or a
+// backend that ignored it is caught here after Ready.
+bool IsSelectedAdapterRequested(const AdapterIdentity& adapter) noexcept
+{
+    AdapterInfo selected;
+    return adapter.IsAutomatic() == true ||
+           (backend::GetSelectedAdapter(selected) == true && selected.Identity == adapter);
 }
 } // namespace
 DeviceStatus ValidateDeviceDescription(const DeviceDescription& description) noexcept
@@ -389,13 +429,13 @@ DeviceStatus CreateBoundDevice(const ApplicationInfo& application,
     {
         return DeviceStatus::IdentityExhausted;
     }
-    if (description.Adapter.IsAutomatic() == false && IsRequestedAdapterAvailable(description.Adapter) == false)
+    AdapterIdentity selectedIdentity;
+    if (ResolveRequestedAdapter(description.Adapter, selectedIdentity, failureOrNull) == false)
     {
-        ReportAdapterUnavailable(failureOrNull);
         return DeviceStatus::Failed;
     }
     internal::SetGpuTimingRequest(description.EnableGpuTiming);
-    internal::SetAdapterRequest(description.Adapter);
+    internal::SetAdapterRequest(selectedIdentity);
     internal::SetBindlessRequest(description.Required.BindlessTextureIndexing == true ||
                                      description.Preferred.BindlessTextureIndexing == true,
                                  description.Required.BindlessTextureIndexing);
@@ -430,7 +470,7 @@ DeviceStatus CreateBoundDevice(const ApplicationInfo& application,
         internal::Shutdown();
         return DeviceStatus::Failed;
     }
-    if (result == StartStatus::Ready && IsSelectedAdapterRequested(description.Adapter) == false)
+    if (result == StartStatus::Ready && IsSelectedAdapterRequested(selectedIdentity) == false)
     {
         internal::Shutdown();
         ReportAdapterUnavailable(failureOrNull);
