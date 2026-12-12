@@ -104,12 +104,13 @@ and command path.
   **Shift+F1** convention to return focus and release the pointer, with the hint
   visible when capture begins. Focus loss and Stop both release capture and
   clear held inputs.
-- Play the latest applied World snapshot, including applied edits that are
-  still unsaved. Show **Playing unsaved edits** beside the session status when
-  applicable. An incomplete inspector edit has to be applied or corrected
-  before launch. If the World has never been saved, prompt for its path before
-  persisting it as the project start. Export uses the saved project and Worlds
-  and offers **Save and Continue** for valid unsaved documents.
+- Play starts from the saved World. When the open World has unsaved edits,
+  **Save World Before Play** offers **Save and Play**; **Cancel** keeps the file
+  and starts nothing. Playing applied but unsaved edits, with **Playing unsaved
+  edits** beside the session status, is planned and not yet available. If the
+  World has never been saved, prompt for its path before persisting it as the
+  project start. Export uses the saved project and Worlds and offers **Save and
+  Continue** for valid unsaved documents.
 - **Restart** starts from the same accepted launch snapshot. An explicit
   **Play With Latest Edits** prepares a replacement. If preparation fails, show
   the failure and keep the accepted session available. **Stop** returns to the
@@ -188,10 +189,31 @@ samples and script results. The fixture packages two saved bindings through
 the Editor Release adapter and checks that a missing World preserves the prior
 archive. `--offline` also denies network access during one relocated run.
 
+The fixture also packages an Earth day–night World three times. The first
+package has no switch. Its relocated walk starts at the saved spawn, stops at
+the gate and strafes clear while the Sun sets: the Sun and Moon cast shadows at
+the first sample and only the Moon at the last. The other two saved revisions
+bind an **On Interact** switch to **Lamp A** and then **Lamp B**. Each relocated
+app must report the blocked, out-of-reach and toggled outcomes for its own
+target and leave the other lamp unchanged. The Lamp A app also pauses, scrubs,
+steps and resets its running sky. `--cycle-only` runs just these packages.
+
 ```sh
 python3 apps/first_person_player/tests/release_fixture.py \
   --editor /absolute/path/to/ludus_editor --sdk /absolute/path/to/release-sdk \
   --workspace /absolute/path/to/new-fixture-directory --offline
+```
+
+The Cocoa Editor journey uses the actual **Package Release** dialog. It
+packages Lamp A, applies an unsaved retarget to Lamp B and cancels both the
+Play and Release save prompts. The World file must stay at revision A, the A
+archive must keep its digest and no package may appear. **Save and Continue**
+then writes revision B and packages it beside the unchanged A package. Each
+package is replayed from a moved extraction.
+
+```sh
+QT_QPA_PLATFORM=cocoa LUDUS_RELEASE_TEST_SDK=/absolute/path/to/release-sdk \
+  out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-world-release-journey]'
 ```
 
 ## Architecture and ownership
