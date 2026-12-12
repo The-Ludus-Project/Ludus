@@ -706,15 +706,15 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             self.assertEqual(9232, contents['native_record_stride'])
             runtime = root / 'native-edges.lurgrt'
             execution.cook_runtime(package, runtime)
-            expected_version = (execution.SHADER_TEXTURE_ACCESS_PACKAGE_VERSION if has_named_texture else
-                                execution.NATIVE_GRAPH_RECORD_PACKAGE_VERSION if is_hardware_reader else
-                                execution.RECORD_READER_PACKAGE_VERSION)
-            self.assertEqual(expected_version, int.from_bytes(runtime.read_bytes()[4:8], 'little'))
+            # Named stages select a newer layout than the record and texture extensions.
+            # Decode their payloads to verify each feature independently of version selection.
+            from test_render_graph_authoring import parse_runtime
+            parsed = parse_runtime(runtime.read_bytes())
+            self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
+            self.assertEqual(9232, parsed['native_record_stride'])
+            self.assertEqual(0 if is_hardware_reader else 1 << reader['RayProgram'], parsed['record_reader_mask'])
+            self.assertTrue(any(stage['program_id'] for stage in parsed['stages']))
             if has_named_texture:
-                from test_render_graph_authoring import parse_runtime
-                parsed = parse_runtime(runtime.read_bytes())
-                self.assertEqual(9232, parsed['native_record_stride'])
-                self.assertEqual(1 << reader['RayProgram'], parsed['record_reader_mask'])
                 self.assertEqual(writer['ShaderTextures'], list(parsed['shader_textures'][0][:1]))
                 self.assertIn((ray.buffers.FIRST_TEXTURE_SLOT, 'StorageTexture2DReadWrite'),
                               [(entry['binding'], entry['kind']) for entry in writer_entries])
