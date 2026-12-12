@@ -50,7 +50,8 @@ struct TerrainCookedInspection final
 /// Cook a terrain recipe's final heights, after rivers and sculpt strokes, and decode them page by page.
 ///
 /// The field is the terrain mesh's: its positions are the source elevations and its grid the cooked domain. The
-/// manifest records the recipe's noise layout as its RecipeVersion and TryComputeTerrainFieldDigest of the field
+/// manifest records the source version (the noise layout or the sampled recipe version) as its RecipeVersion
+/// and TryComputeTerrainFieldDigest of the field
 /// as its SourceDigest, so a consumer that regenerates the field reproduces the manifest bytes.
 /// @param recipe A terrain recipe that BuildTerrainMesh accepts.
 /// @param outInspection Written only on success.
@@ -58,6 +59,6 @@ struct TerrainCookedInspection final
 [[nodiscard]] bool
 CookTerrainForInspection(const QJsonObject& recipe, TerrainCookedInspection& outInspection, QString& outError);
 
-/// One-paragraph summary for the Terrain panel: revision, pages, height step, largest error and noise layout.
+/// One-paragraph summary for the Terrain panel: revision, pages, height step, largest error and source version.
 [[nodiscard]] QString DescribeTerrainCookedInspection(const TerrainCookedInspection& inspection);
 } // namespace ludus::editor

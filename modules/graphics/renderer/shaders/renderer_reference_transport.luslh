@@ -776,8 +776,8 @@ void SampleEnvironmentWorld(float32 selector,
     {
         float32 cosine = 1 - 2 * selector;
         float32 radius = sqrt(max(0, 1 - cosine * cosine));
-        float32 angle = 2 * PI * latitude;
-        outDirectionWorld = float32x3(radius * cos(angle), radius * sin(angle), cosine);
+        float32x2 radial = ComputeUnitAzimuth(latitude) * radius;
+        outDirectionWorld = float32x3(radial, cosine);
         outRadiance = Environment.xyz;
         outPdf = 1 / (4 * PI);
         return;
@@ -797,11 +797,12 @@ void SampleEnvironmentWorld(float32 selector,
     float32x4 value = SceneValue(SurfaceLayout.w + low);
     float32 previous = low == 0 ? 0 : SceneValue(SurfaceLayout.w + low - 1).w;
     float32 probability = value.w - previous;
-    float32 longitude = (float32(low % width) + (selector - previous) / probability) * (2 * PI / float32(width));
+    float32 longitudeTurns = (float32(low % width) + (selector - previous) / probability) / float32(width);
     float32 row = float32(low / width);
     float32 cosine = lerp(cos(PI * row / float32(height)), cos(PI * (row + 1) / float32(height)), latitude);
     float32 radius = sqrt(max(0, 1 - cosine * cosine));
-    outDirectionWorld = float32x3(radius * cos(longitude), cosine, radius * sin(longitude));
+    float32x2 radial = ComputeUnitAzimuth(longitudeTurns) * radius;
+    outDirectionWorld = float32x3(radial.x, cosine, radial.y);
     outRadiance = value.xyz;
     outPdf = probability / ComputeEnvironmentSolidAngle(low / width, width, height);
 }
@@ -1022,9 +1023,9 @@ float32x3 SampleBsdfDirection(Bsdf bsdf, float32x3 normalWorld, float32x3 viewWo
         NormalizeOrZero(cross(abs(normalWorld.z) < BASIS_POLE_COSINE ? float32x3(0, 0, 1) : float32x3(0, 1, 0), normalWorld));
     float32x3 axisYWorld = cross(normalWorld, axisXWorld);
     float32 radius = sqrt(samples.y);
-    float32 angle = 2 * PI * samples.z;
-    float32 diskX = radius * cos(angle);
-    float32 diskY = radius * sin(angle);
+    float32x2 disk = ComputeUnitAzimuth(samples.z) * radius;
+    float32 diskX = disk.x;
+    float32 diskY = disk.y;
     if (HasDirectionalGgx(bsdf) == true)
         return SampleDirectionalGgxReflection(float32x2(bsdf.Alpha, bsdf.AlphaV),
                                               normalWorld,

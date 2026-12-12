@@ -57,7 +57,7 @@ LEGACY_MESSAGES = {
     "Hardware ray queries unavailable": "inline-ray-queries",
 }
 
-BACKENDS = ("Metal", "Vulkan", "D3D12", "WebGPU")
+BACKENDS = ("Metal", "Vulkan", "D3D12", "WebGPU", "WebGL 2")
 ADAPTER_KINDS = ("physical", "software", "paravirtual")
 SOURCES = ("hosted-ci", "device-lane", "manual", "contributor")
 IDENTITY_FIELDS = ("backend", "adapter", "device", "driver", "os", "source", "commit", "date", "evidence")
@@ -82,7 +82,7 @@ TEST_RESULT = re.compile(r"^\s*\d+/\d+\s+Test\s+#(?P<number>\d+):\s+(?P<body>.*?
                          r"(?:\*{3}(?P<bad>Not Run|[A-Za-z]+)|(?<=[\s.])(?P<good>Passed))\b(?P<rest>.*?)"
                          r"\s+[0-9.]+\s+sec\s*$")
 TEST_OUTPUT = re.compile(r"^(\d+): ?(.*)$")
-ADAPTER_LINE = re.compile(r"\b(Vulkan|Metal|D3D12|WebGPU) adapter: (.+?)\s*$")
+ADAPTER_LINE = re.compile(r"\b(" + "|".join(re.escape(backend) for backend in BACKENDS) + r") adapter: (.+?)\s*$")
 
 
 class InputError(Exception):

@@ -1329,10 +1329,9 @@ Trade-offs:
   ready. Each kernel compiles separately and in parallel on the shader worker.
   Configuration switching is unchanged: each configuration is a separately
   prepared runtime package, so a switch never compiles a pipeline while drawing.
-- **Format.** A package with per-program kernels is runtime package version 50
-  (see [Edit and reload graphs](#edit-and-reload-graphs-rg3)). Older renderers
-  reject it, so recook. Packages with one program, or with `"Merged"`, keep their
-  earlier version and bytes.
+- **Format.** Version 50 introduced per-program kernels. Current packages also carry
+  program IDs for GPU captures. See [Edit and reload graphs](#edit-and-reload-graphs-rg3)
+  for the runtime package contract.
 
 The [wave-tracing template](#trace-scene-optical-connections) uses
 `"PerProgram"`. Its single configuration runs four ordered programs:
@@ -6986,9 +6985,10 @@ explore with the free camera. It is not a GPU frame debugger.
    orange for hits, blue for misses (drawn to the scene bounds with a faded tail),
    green and red for unoccluded and occluded visibility rays, yellow for raster
    first hits, and magenta for failures. Hits get small markers. Segments are
-   depth-tested against the scene; **X-ray** draws them through geometry. The
-   overlay passes through the viewport's display conversion, so its colors look
-   slightly muted.
+   depth-tested against the scene. Enable **X-ray** to see them
+   through geometry. Enable **Prefilter strokes** to smooth ray edges during
+   camera movement. The overlay passes through the viewport's display
+   conversion, so its colors look slightly muted.
 6. The panel groups events by sample, then invocation (pass), then sequence.
    The first sample starts expanded, as do failed or truncated samples so their
    warnings remain visible. Use **Expand all** or **Collapse all** to explore
@@ -9948,14 +9948,16 @@ headers also export `INTERFACE_IDENTITY`, which covers the vertex/instance
 interface and the per-draw uniform schemas with their target layouts. With CMake, add `RUNTIME_PACKAGE` to
 `ludus_compile_render_graph`; it sets `<NAME>_RUNTIME_PACKAGE` to the cooked file.
 
-A graph cooked with [one kernel per ray program](#link-one-kernel-per-ray-program) is
-version 50. It carries each extra program's kernel in its own stage role, one per
+Runtime packages from version 51 carry a bounded program ID with each
+stage for [native graphics capture labels](../architecture/graphics-debugging.md#delivered-g0-names-and-nested-scopes).
+Version 50 introduced [one kernel per ray program](#link-one-kernel-per-ray-program).
+A graph using that option carries each extra program's kernel in its own stage role, one per
 `Pass::RayProgram`, and ends with a mask of those programs. Each extra kernel shares the
 bindings and workgroup of the persistent compute kernel, or of the record reader kernel
 for a reader program. `RenderGraphPrograms::ProgramComputeArtifacts` and
 `ProgramComputeMask` expose them, from decoding and from `emit-runtime` headers alike. The
 decoder rejects a mask bit without a kernel, a kernel without a bit, a bit that no pass
-dispatches and a version 50 package with native ray stages.
+dispatches and a split-kernel package with native ray stages.
 
 At runtime, decode the file into a `RenderGraphPackage` (bytes are copied, so the
 source buffer may be released immediately) and pass it to a
@@ -9999,6 +10001,65 @@ Export consumers of the active generation must finish before a `Poll` that may
 activate, as before `Render`/`Reset`. The replaced graph's GPU uses retire through
 RHI completion; unloading game code is a separate GameHost obligation and never
 implied by activation.
+
+### Choose a browser raster fallback
+
+Author the compute configuration and each raster alternative in the same root
+graph. A browser manifest can cook WGSL compute and WGSL/GLSL ES raster recipes.
+Give the shared World the same material and geometry inputs on each path. A flat
+raster configuration can export a linear `RGBA8Unorm` or `RGBA16Float` color
+attachment. Match the raster recipe and writable color output to the target's
+format. `RGBA16Float` is an offscreen format and needs a renderable RGBA16F
+attachment on the active device. Cooked packages with such an attachment carry
+an encoding table in version 52. Earlier packages imply `RGBA8Unorm`.
+
+```cmake
+ludus_compile_render_graph(
+    TARGET my_game NAME world MANIFEST graph/main.lushader.json
+    CONFIGURATION Compute RUNTIME_PACKAGE
+    RUNTIME_FALLBACKS Hdr16 Linear8)
+```
+
+Package `world_RUNTIME_PACKAGE`, `world_Hdr16_RUNTIME_PACKAGE` and
+`world_Linear8_RUNTIME_PACKAGE` together. The helper cooks them from one accepted
+shader inventory. On browser startup, pass their decoded packages and authored
+names to `RenderGraphActivation::StageBrowserConfiguration`, with the requested
+choice first. Use the explicit fallback order that you authored for this request.
+A compatible request wins. If WebGL 2 cannot admit it, the first compatible
+raster choice wins. An empty fallback list gives an unsupported result when the
+request cannot run. Graph declaration order and unrelated enabled capabilities
+have no effect on the order of preference.
+
+Display the actual backend, the requested name, the effective name and missing
+capabilities from `RenderGraphBrowserSelection`. On an unsupported result, offer
+to build a compatible raster choice or launch with WebGPU. Keep the requested
+name in saved project or game settings. Pass the same World extraction to the
+drawing and candidate generations through `Update`. If the effective
+configuration fails later, display its name and the activation report's failure
+stage. For a shader preparation failure, have the user fix and rebuild that
+configuration. The active generation and its frame remain available while the
+replacement prepares and after a rejection. A new launch re-evaluates the
+original request against the new device.
+
+The installed-SDK browser fixture checks one shared material and the selected
+recipe and reference pixel. The explicit hardware run uses Chromium 140 on Intel
+UHD Graphics 620 (Mesa, ANGLE Vulkan). The default CI run uses SwiftShader.
+
+| Browser route | Effective configuration | Center RGBA8 sample |
+| --- | --- | --- |
+| Forced WebGPU and Auto with WebGPU available | Compute | 124, 156, 143, 255 |
+| WebGL 2 with RGBA16F attachment support | Hdr16 | 137, 188, 225, 255 after the SDR output transform |
+| WebGL 2 without RGBA16F attachment support | Linear8 | 64, 128, 191, 255 |
+
+The WebGL 2 control disables the float attachment extension before RHI probes
+it. The fixture also reverses source declarations and enables anisotropic
+filtering without changing the selected HDR recipe.
+
+| Trigger | Phase | Response |
+| --- | --- | --- |
+| Compute needs storage and a raster choice is compatible | Capability admission | Name the selected raster configuration and the unmet compute requirements. |
+| Compute is unsupported and the only raster choice requires unavailable RGBA16F | Capability admission | Show the attachment requirement and how to build a compatible route. Retain the previous pixel. |
+| The compatible raster choice has a controlled shader error | Setup of the selected configuration | Name the configuration and failing stage. Retain the previous pixel, then publish the repaired raster configuration when ready. |
 
 ### Schema changes and parameter migration
 

@@ -7,12 +7,13 @@
 #include <ludus/content/terrain/terrain_noise.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/hash/hash.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
 // Terrain readback corpus shared by ludus_content_terrain_tests, the Editor tests and the installed SDK consumer,
-// so every build checks one cooked revision. The corpus field is the Editor's built-in World terrain for the recipe
-// below, generated with each noise layout. The Editor cooks that terrain for its Show cooked pages inspection
+// so every build checks the same cooked revisions. The first field is the Editor's built-in World terrain for the
+// recipe below, generated with each noise layout. The Editor cooks that terrain for its Show cooked pages inspection
 // (apps/editor/src/world_terrain_cook.cpp) and its tests check that it writes the manifest pinned here; the SDK
 // consumer cooks the same field with the installed Ludus::ContentTerrain and reads it back page by page. See
 // docs/modules/content/terrain.md#inspect-and-read-a-cooked-revision. Exception-free; Catch2 stays in the tests.
@@ -137,6 +138,55 @@ struct TerrainRevisionBytes final
 
 /// For each noise layout, cook the corpus revision, check its pinned manifest digest, read it back page by page,
 /// and check every decoded height within half a quantum of the source and every normal within
-/// GetReadbackNormalToleranceRadians of the source field's.
+/// GetReadbackNormalToleranceRadians of the source field's. Also verify all sampled drainage revisions.
 [[nodiscard]] bool RunTerrainReadbackCorpus() noexcept;
+/// A field whose drainage topology or routing is sensitive to the published heights.
+enum class DrainageReadbackFixture : uint8
+{
+    Basin,
+    DammedBasin,
+    SaddleSeparated,
+    SaddleRedirected,
+    SaddleAcrossCodeBoundary,
+    SaddleSameOutletTie,
+};
+
+inline constexpr foundation::StaticArray DRAINAGE_READBACK_FIXTURES{
+    DrainageReadbackFixture::Basin,
+    DrainageReadbackFixture::DammedBasin,
+    DrainageReadbackFixture::SaddleSeparated,
+    DrainageReadbackFixture::SaddleRedirected,
+    DrainageReadbackFixture::SaddleAcrossCodeBoundary,
+    DrainageReadbackFixture::SaddleSameOutletTie,
+};
+
+/// One solve of the existing drainage kernel over independently decoded pages.
+struct DrainageReadback final
+{
+    foundation::Array<TerrainFlowDirection> Directions;
+    foundation::Array<uint32> Accumulation;
+    TerrainDrainageSummary Summary{};
+    /// Outlet reached from the basin confluence or the saddle lake centre.
+    usize OutletIndex = 0;
+    /// The basin's confluence or the saddle's selected pass.
+    usize JunctionIndex = 0;
+};
+
+[[nodiscard]] bool TryBuildDrainageReadbackField(DrainageReadbackFixture fixture,
+                                                 TerrainReadbackField& outField) noexcept;
+
+/// Cook the sampled source with the inspection layout, including its original drainage test quantum and page size.
+[[nodiscard]] bool TryCookDrainageReadbackRevision(const TerrainReadbackField& field,
+                                                   TerrainCookedRevision& outRevision) noexcept;
+
+[[nodiscard]] bool TryComputeDrainageReadback(DrainageReadbackFixture fixture,
+                                              const TerrainFieldGrid& grid,
+                                              foundation::BorrowedView<const float64> heightsMetres,
+                                              DrainageReadback& outDrainage) noexcept;
+
+/// Cook, decode each page from its own bytes, and check the pinned manifest and drainage measurements.
+[[nodiscard]] bool TryVerifyDrainageReadback(DrainageReadbackFixture fixture,
+                                             TerrainReadback& outReadback,
+                                             DrainageReadback& outDrainage) noexcept;
+
 } // namespace ludus::content::terrain::testing

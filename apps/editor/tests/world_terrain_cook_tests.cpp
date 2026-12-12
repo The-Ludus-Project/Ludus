@@ -15,7 +15,9 @@
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_cook.h"
+#include "internal/world_terrain_sampled_heights.h"
 #include "internal/world_workspace.h"
+#include "terrain_drainage_fixtures.h"
 #include "terrain_readback_corpus.h"
 
 #include <ludus/content/terrain/terrain_cook.h>
@@ -26,7 +28,9 @@
 
 #include <QCheckBox>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -88,6 +92,32 @@ constexpr foundation::int32 TERRAIN_WAIT_MILLISECONDS = 15000;
 {
     const foundation::BorrowedView<const foundation::uint8> bytes = revision.GetManifestBytes();
     return foundation::StableFingerprint128(foundation::MakeSpan(bytes));
+}
+
+[[nodiscard]] QJsonObject MakeSampledSource(const corpus::TerrainReadbackField& field)
+{
+    QJsonArray rows;
+    for (uint32 z = 0; z < field.Grid.Rows; ++z)
+    {
+        QJsonArray row;
+        for (uint32 x = 0; x < field.Grid.Columns; ++x)
+        {
+            row.append(static_cast<float64>(field.ElevationsMetres[(static_cast<usize>(z) * field.Grid.Columns) + x]));
+        }
+        rows.append(row);
+    }
+    return {{QStringLiteral("rows"), rows},
+            {QStringLiteral("spacingMetres"), static_cast<float64>(field.Grid.SpacingXMetres)},
+            {QStringLiteral("cellsPerPage"), static_cast<qint64>(corpus::DRAINAGE_PAGE_CELLS)},
+            {QStringLiteral("quantumMetres"), static_cast<float64>(corpus::DRAINAGE_QUANTUM_METRES)}};
+}
+
+void WriteJsonFile(const QString& path, const QJsonObject& object)
+{
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    const QByteArray bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    REQUIRE(file.write(bytes) == bytes.size());
 }
 } // namespace
 
@@ -178,6 +208,167 @@ TEST_CASE("World terrain cooks to the SDK readback corpus and the preview agrees
             CHECK(interiorColumn[row].Y == static_cast<foundation::float32>(inspection.HeightsMetres[index]));
         }
     }
+}
+
+TEST_CASE("Sampled World terrain reproduces the SDK drainage revisions", "[editor][world][terrain]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString sourcePath = QDir(root).filePath(QStringLiteral("drainage.json"));
+    TerrainCookedInspection basin;
+    for (const corpus::DrainageReadbackFixture fixture : corpus::DRAINAGE_READBACK_FIXTURES)
+    {
+        INFO("drainage fixture " << static_cast<uint32>(fixture));
+        corpus::TerrainReadbackField field;
+        REQUIRE(corpus::TryBuildDrainageReadbackField(fixture, field) == true);
+        WriteJsonFile(sourcePath, MakeSampledSource(field));
+        QString error;
+        QJsonObject source;
+        REQUIRE(ImportSampledTerrainHeights(sourcePath, source, error) == true);
+
+        WorldDocument world = MakeWorld();
+        QJsonObject recipe = MakeCorpusRecipe(world, terrain::TerrainNoiseLayout::QuinticFade);
+        SetSampledTerrainSource(source, recipe);
+        QString key;
+        REQUIRE(EditWorldTerrain(world, tests::MakeFixedEntropySource(), {}, recipe, key, error) == true);
+        RenderScene scene;
+        REQUIRE(RenderScene::Load(root, world, scene, error, false) == true);
+        REQUIRE(scene.Objects.size() == 1);
+        const PreviewMesh& mesh = scene.Meshes[scene.Objects[0].Mesh];
+        REQUIRE(static_cast<usize>(mesh.Positions.size()) == field.ElevationsMetres.GetSize());
+
+        TerrainCookedInspection inspection;
+        REQUIRE(CookTerrainForInspection(recipe, inspection, error) == true);
+        terrain::TerrainCookedRevision sdkRevision;
+        REQUIRE(corpus::TryCookDrainageReadbackRevision(field, sdkRevision) == true);
+        CHECK(GetManifestDigest(inspection.Revision) == GetManifestDigest(sdkRevision));
+        corpus::TerrainReadback sdkReadback;
+        corpus::DrainageReadback sdkDrainage;
+        REQUIRE(corpus::TryVerifyDrainageReadback(fixture, sdkReadback, sdkDrainage) == true);
+        const foundation::BorrowedView<const float64> previewHeights{
+            inspection.HeightsMetres.constData(),
+            static_cast<usize>(inspection.HeightsMetres.size())};
+        REQUIRE(previewHeights.GetSize() == sdkReadback.HeightsMetres.GetSize());
+        const float64 halfQuantumMetres = 0.5 * static_cast<float64>(sdkReadback.QuantumMetres);
+        for (usize sample = 0; sample < previewHeights.GetSize(); ++sample)
+        {
+            const qsizetype index = static_cast<qsizetype>(sample);
+            REQUIRE(mesh.Positions[index].Y == field.ElevationsMetres[sample]);
+            REQUIRE(previewHeights[sample] == sdkReadback.HeightsMetres[sample]);
+            REQUIRE(foundation::math::Abs(static_cast<float64>(mesh.Positions[index].Y) - previewHeights[sample]) <=
+                    halfQuantumMetres);
+        }
+        corpus::DrainageReadback previewDrainage;
+        REQUIRE(corpus::TryComputeDrainageReadback(fixture, inspection.Grid, previewHeights, previewDrainage) == true);
+        CHECK(previewDrainage.OutletIndex == sdkDrainage.OutletIndex);
+        CHECK(previewDrainage.JunctionIndex == sdkDrainage.JunctionIndex);
+        CHECK(previewDrainage.Directions == sdkDrainage.Directions);
+        CHECK(previewDrainage.Accumulation == sdkDrainage.Accumulation);
+
+        if (fixture == corpus::DrainageReadbackFixture::Basin)
+        {
+            basin = foundation::Move(inspection);
+        }
+        else if (fixture == corpus::DrainageReadbackFixture::DammedBasin)
+        {
+            terrain::TerrainManifest baseManifest;
+            REQUIRE(terrain::TryReadTerrainManifest(basin.Revision.GetManifestBytes(), baseManifest) ==
+                    terrain::TerrainCookStatus::Success);
+            terrain::TerrainRevisionLayout editLayout = inspection.Layout;
+            ++editLayout.Revision;
+            terrain::TerrainCookedRevision recooked;
+            terrain::TerrainRecookSummary summary;
+            REQUIRE(terrain::TryRecookTerrainRevision(baseManifest,
+                                                      basin.Revision.GetPagePackBytes(),
+                                                      editLayout,
+                                                      field.Grid,
+                                                      field.ElevationsMetres.AsView(),
+                                                      corpus::BASIN_DAM_REGION,
+                                                      recooked,
+                                                      summary) == terrain::TerrainCookStatus::Success);
+            CHECK(summary.RecookedPages > 0);
+            CHECK(summary.ReusedPages > 0);
+            corpus::TerrainReadback damReadback;
+            REQUIRE(corpus::TryReadTerrainReadback(corpus::GetRevisionBytes(recooked), damReadback) == true);
+            CHECK(damReadback.HeightsMetres == sdkReadback.HeightsMetres);
+        }
+        if (fixture == corpus::DrainageReadbackFixture::DammedBasin ||
+            fixture == corpus::DrainageReadbackFixture::SaddleRedirected)
+        {
+            // Open the saved sampled source and enable the actual overlay with Properties hidden.
+            const QString path = QDir(root).filePath(QStringLiteral("fixture.world.json"));
+            WriteJsonFile(path, world.Draft());
+#if defined(Q_OS_WIN)
+            const tests::ScopedViewportMode viewportMode(QByteArrayLiteral("native"));
+#endif
+            WorldWorkspace workspace;
+            workspace.SetEntropySource(tests::MakeFixedEntropySource());
+            workspace.SetProject(root, 1);
+            REQUIRE(workspace.Open(path) == true);
+            QWidget properties;
+            workspace.TakePropertiesPanel(&properties)->hide();
+            workspace.show();
+            REQUIRE(workspace.SelectEntity(key) == true);
+            RenderPanel* renderOrNull = workspace.findChild<RenderPanel*>();
+            REQUIRE(renderOrNull != nullptr);
+            PreviewViewport& viewport = renderOrNull->GetViewport();
+            viewport.GetEditTerrainAction().trigger();
+            QCheckBox* cookedOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldTerrainCookedPages"));
+            const QLabel* infoOrNull = workspace.findChild<QLabel*>(QStringLiteral("worldTerrainCookedInfo"));
+            REQUIRE(cookedOrNull != nullptr);
+            REQUIRE(infoOrNull != nullptr);
+            cookedOrNull->setChecked(true);
+            REQUIRE(QTest::qWaitFor(
+                [infoOrNull]() { return infoOrNull->text().contains(QStringLiteral("Sampled heights")); },
+                TERRAIN_WAIT_MILLISECONDS));
+            CHECK(viewport.GetObjectInteraction().GetTerrainCookedPageLineCount() ==
+                  static_cast<usize>(inspection.Layout.PagesX + inspection.Layout.PagesZ + 2));
+        }
+    }
+}
+
+TEST_CASE("Sampled terrain import rejects fields it cannot represent", "[editor][world][terrain]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString path = QDir(directory.path()).filePath(QStringLiteral("invalid.json"));
+    corpus::TerrainReadbackField field;
+    REQUIRE(corpus::TryBuildDrainageReadbackField(corpus::DrainageReadbackFixture::Basin, field) == true);
+    QJsonObject invalid = MakeSampledSource(field);
+    QString expected;
+    SECTION("Too few rows")
+    {
+        invalid.insert(QStringLiteral("rows"), QJsonArray{QJsonArray{0, 1}});
+        expected = QStringLiteral("2–%1 samples on each axis").arg(MAX_TERRAIN_SAMPLES_PER_AXIS);
+    }
+    SECTION("Spacing would be rounded")
+    {
+        invalid.insert(QStringLiteral("spacingMetres"), 0.3);
+        expected = QStringLiteral("exact binary32 spacing and positions");
+    }
+    SECTION("Elevation would be rounded")
+    {
+        QJsonArray rows = invalid.value(QStringLiteral("rows")).toArray();
+        QJsonArray firstRow = rows.first().toArray();
+        firstRow[0] = 0.3;
+        rows[0] = firstRow;
+        invalid.insert(QStringLiteral("rows"), rows);
+        expected = QStringLiteral("exact binary32 numbers");
+    }
+    SECTION("A partial page would be needed")
+    {
+        invalid.insert(QStringLiteral("cellsPerPage"), static_cast<qint64>(corpus::DRAINAGE_PAGE_CELLS - 1));
+        expected = QStringLiteral("common divisor");
+    }
+    WriteJsonFile(path, invalid);
+    const QJsonObject previous{{QStringLiteral("preserved"), true}};
+    QJsonObject source = previous;
+    QString error;
+    CHECK(ImportSampledTerrainHeights(path, source, error) == false);
+    INFO(error.toStdString());
+    CHECK(error.contains(expected) == true);
+    CHECK(source == previous);
 }
 
 TEST_CASE("Terrain inspection names the square-cell repair for rectangular cells", "[editor][world][terrain]")

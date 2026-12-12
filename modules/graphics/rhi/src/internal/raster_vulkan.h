@@ -1126,6 +1126,7 @@ struct VulkanComputePreparation final : NativePreparationTask
     VkDevice Device = VK_NULL_HANDLE;
     VkDescriptorSetLayout Bindings = VK_NULL_HANDLE;
     RasterVulkanShader Shader;
+    GpuDebugName DebugName;
     ComputeVulkanPipeline Pipeline;
     ~VulkanComputePreparation() noexcept override
     {
@@ -1168,6 +1169,12 @@ struct VulkanComputePreparation final : NativePreparationTask
     }
     RasterStatus Complete(bool) noexcept override
     {
+        if (Outcome == VK_SUCCESS && DebugName.Text[0] != '\0')
+        {
+            SetVulkanObjectName(VK_OBJECT_TYPE_PIPELINE,
+                                reinterpret_cast<uint64>(Pipeline.Object),
+                                DebugName.Text.GetData());
+        }
         GetRasterVulkan().ComputePipelines[ResourceSlot] = Pipeline;
         Pipeline = {};
         const RasterStatus status = GetPreparationStatus(Outcome);
@@ -1203,6 +1210,12 @@ struct VulkanRasterPreparation final : NativePreparationTask
     }
     RasterStatus Complete(bool) noexcept override
     {
+        if (Outcome == VK_SUCCESS && Info.DebugName.Text[0] != '\0')
+        {
+            SetVulkanObjectName(VK_OBJECT_TYPE_PIPELINE,
+                                reinterpret_cast<uint64>(Pipeline.Object),
+                                Info.DebugName.Text.GetData());
+        }
         GetRasterVulkan().Pipelines[ResourceSlot] = Pipeline;
         Pipeline = {};
         const RasterStatus status = GetPreparationStatus(Outcome);
@@ -1214,6 +1227,7 @@ struct VulkanShaderPreparation final : NativePreparationTask
 {
     VkDevice Device = VK_NULL_HANDLE;
     RasterVulkanShader Shader;
+    GpuDebugName DebugName;
     internal::StorageArray<uint32> Code;
     ~VulkanShaderPreparation() noexcept override
     {
@@ -1235,6 +1249,12 @@ struct VulkanShaderPreparation final : NativePreparationTask
     }
     RasterStatus Complete(bool) noexcept override
     {
+        if (Outcome == VK_SUCCESS && DebugName.Text[0] != '\0')
+        {
+            SetVulkanObjectName(VK_OBJECT_TYPE_SHADER_MODULE,
+                                reinterpret_cast<uint64>(Shader.Object),
+                                DebugName.Text.GetData());
+        }
         GetRasterVulkan().Shaders[ResourceSlot] = Shader;
         Shader.Object = VK_NULL_HANDLE;
         const RasterStatus status = GetPreparationStatus(Outcome);
@@ -1254,6 +1274,7 @@ RasterStatus ComputeCreatePipeline(usize slot, const internal::ComputePipelineIn
     task->Device = GetVulkan().Device;
     task->Bindings = GetRasterVulkan().Layouts[info.Layout];
     task->Shader = GetRasterVulkan().Shaders[info.Shader];
+    task->DebugName = info.DebugName;
     task->ResourceSlot = slot;
     task->Request = request;
     return SubmitNativePreparation(foundation::Move(task), info.ShouldPrepareAsynchronously);
@@ -1723,6 +1744,7 @@ RasterStatus RasterCreateShader(usize slot,
         return internal::StorageFailure();
     }
     std::memcpy(task->Code.GetData(), info.Spirv.GetDataOrNull(), (info.Spirv.GetSize() * sizeof(uint32)));
+    task->DebugName = reflected.DebugName;
     std::memcpy(task->Shader.Entry, info.SpirvEntry.data(), info.SpirvEntry.size());
     task->Device = GetVulkan().Device;
     task->ResourceSlot = slot;

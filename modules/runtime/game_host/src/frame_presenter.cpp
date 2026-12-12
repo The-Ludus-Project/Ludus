@@ -1,4 +1,5 @@
 #include "internal/frame_presenter.h"
+#include "internal/game_frame.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/scalar.hpp>
@@ -19,9 +20,6 @@ namespace
 using ludus::foundation::float32;
 using ludus::foundation::float64;
 using ludus::foundation::uint32;
-/// Initial size of the game window, in logical pixels.
-constexpr uint32 WINDOW_WIDTH = 800;
-constexpr uint32 WINDOW_HEIGHT = 600;
 [[nodiscard]] bool Finite(float32 value) noexcept
 {
     return ludus::foundation::math::IsFinite(value);
@@ -68,13 +66,25 @@ RunResult FramePresenter::Start(Presentation mode) noexcept
     if (manager.Initialize({}) == false || manager.CreateWindow(
                                                {
                                                    .Name = "Ludus game",
-                                                   .Width = WINDOW_WIDTH,
-                                                   .Height = WINDOW_HEIGHT,
+                                                   .Width = game_api::GAME_WINDOW_WIDTH,
+                                                   .Height = game_api::GAME_WINDOW_HEIGHT,
                                                },
                                                Window_) == false)
     {
         return RunResult::WindowUnavailable;
     }
+    attachKeyboardSink();
+    const graphics::rhi::StartStatus started = graphics::rhi::Start(
+        {
+            .Name = "Ludus GameHost",
+            .Version = 1,
+        },
+        Window_->GetNativeWindowInfo());
+    Rendering_ = true; // Failed startup still owns an RHI session until Shutdown.
+    return started == graphics::rhi::StartStatus::Ready ? RunResult::Ok : RunResult::RenderingUnavailable;
+}
+void FramePresenter::attachKeyboardSink() noexcept
+{
     Window_->AttachKeyboardSink(
     {
         .OnRecord =
@@ -87,14 +97,6 @@ RunResult FramePresenter::Start(Presentation mode) noexcept
             },
         .UserData = &Input_,
     });
-    const auto started = graphics::rhi::Start(
-        {
-            .Name = "Ludus GameHost",
-            .Version = 1,
-        },
-        Window_->GetNativeWindowInfo());
-    Rendering_ = true; // Failed startup still owns an RHI session until Shutdown.
-    return started == graphics::rhi::StartStatus::Ready ? RunResult::Ok : RunResult::RenderingUnavailable;
 }
 bool FramePresenter::Poll() noexcept
 {

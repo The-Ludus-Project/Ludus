@@ -5,9 +5,22 @@
 #include "internal/profile.h"
 #include "internal/spatial_upscale_backend.h"
 #include <cstring>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/graphics/rhi/lifetime.h>
 namespace ludus::graphics::rhi::reference
 {
+namespace
+{
+struct UploadStaging final
+{
+    foundation::Array<foundation::uint8> Bytes;
+    foundation::usize CopyBytes = 0;
+    foundation::usize Destination = 0;
+};
+foundation::StaticArray<UploadStaging, internal::LIFETIME_TRANSFERS> gUploadStaging;
+} // namespace
 void Reset() noexcept
 {
     NativeAvailable = true;
@@ -427,6 +440,15 @@ void RasterDiscardSubmission() noexcept
 {
     ++reference::Discards;
 }
+UploadRingBackingScope GetUploadRingBacking(uint64& outBytes) noexcept
+{
+    outBytes = 0;
+    for (const reference::UploadStaging& staging : reference::gUploadStaging)
+    {
+        outBytes += staging.Bytes.GetSize();
+    }
+    return UploadRingBackingScope::AllocatorBlocks;
+}
 bool LifetimeTransferAvailable(bool readback, usize slot) noexcept
 {
     return reference::TransferOccupied[readback ? 1 : 0][slot] == false;
@@ -448,16 +470,25 @@ RasterStatus LifetimeUpload(usize transfer,
     {
         return reference::TransferStart;
     }
-    if (reference::BufferBytes[buffer].TryResize(size) == false)
+    reference::UploadStaging& staging = reference::gUploadStaging[transfer];
+    if (staging.Bytes.TryResize(internal::CurrentStorageLimits().TransferBytes) == false ||
+        reference::BufferBytes[buffer].TryResize(size) == false)
     {
         return RasterStatus::OutOfMemory;
     }
-    std::memcpy(reference::BufferBytes[buffer].GetData(), bytes, size);
+    const RasterStatus created = Created(internal::RasterKind::Buffer, request);
+    if (created != RasterStatus::Ready && created != RasterStatus::Pending)
+    {
+        return created;
+    }
+    std::memcpy(staging.Bytes.GetData(), bytes, size);
+    staging.CopyBytes = size;
+    staging.Destination = buffer;
     reference::BufferSizes[buffer] = size;
     reference::Transfers[0][transfer] = RasterStatus::Pending;
     reference::TransferOccupied[0][transfer] = true;
     ++reference::Copies;
-    return Created(internal::RasterKind::Buffer, request);
+    return created;
 }
 RasterStatus LifetimeReadback(usize transfer, BufferRole, const internal::LifetimeCopyRange& range) noexcept
 {
@@ -516,6 +547,11 @@ RasterStatus LifetimeTextureTransfer(usize slot, const internal::TextureTransfer
     }
     const bool readback = info.Operation == internal::TextureTransferOperation::Readback;
     const bool update = info.Operation == internal::TextureTransferOperation::Update;
+    if (update == true &&
+        reference::gUploadStaging[slot].Bytes.TryResize(internal::CurrentStorageLimits().TransferBytes) == false)
+    {
+        return RasterStatus::OutOfMemory;
+    }
     const auto& region = readback ? info.SourceRegion : info.DestinationRegion;
     for (uint32 row = 0; row < region.Height; ++row)
     {
@@ -534,7 +570,14 @@ RasterStatus LifetimeTextureTransfer(usize slot, const internal::TextureTransfer
 }
 RasterStatus LifetimePollTransfer(bool readback, usize slot) noexcept
 {
-    return reference::Transfers[readback ? 1 : 0][slot];
+    const RasterStatus status = reference::Transfers[readback ? 1 : 0][slot];
+    reference::UploadStaging& staging = reference::gUploadStaging[slot];
+    if (readback == false && status == RasterStatus::Ready && staging.CopyBytes != 0)
+    {
+        std::memcpy(reference::BufferBytes[staging.Destination].GetData(), staging.Bytes.GetData(), staging.CopyBytes);
+        staging.CopyBytes = 0;
+    }
+    return status;
 }
 RasterStatus LifetimeCopyReadback(usize slot, uint8* output, usize size) noexcept
 {
@@ -552,9 +595,21 @@ void LifetimeReleaseTransfer(bool readback, usize slot) noexcept
 {
     reference::Transfers[readback ? 1 : 0][slot] = RasterStatus::Failed;
     reference::TransferOccupied[readback ? 1 : 0][slot] = false;
+    if (readback == false)
+    {
+        reference::gUploadStaging[slot].CopyBytes = 0;
+    }
 }
 void LifetimeReset() noexcept
 {
+    for (reference::UploadStaging& staging : reference::gUploadStaging)
+    {
+        staging.CopyBytes = 0;
+        if (reference::RetainTransfersOnReset == false)
+        {
+            staging = {};
+        }
+    }
     if (reference::RetainTransfersOnReset == false)
     {
         for (auto& direction : reference::TransferOccupied)
@@ -568,8 +623,14 @@ void LifetimeReset() noexcept
 }
 bool AllocatorBlockBytes(uint64& bytes) noexcept
 {
+    // The reference allocator models one backing allocation per cached upload slice.
+    // It excludes destination buffers and the separate static readback fixture.
     bytes = 0;
-    return false;
+    for (const reference::UploadStaging& staging : reference::gUploadStaging)
+    {
+        bytes += staging.Bytes.GetSize();
+    }
+    return true;
 }
 MeasurementAdapter TimingAdapter() noexcept
 {

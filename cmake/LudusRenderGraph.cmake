@@ -83,6 +83,9 @@ endfunction()
 # Dependencies stay within ROOT; generated package/build output must be outside it.
 # RUNTIME_PACKAGE also cooks <NAME>.lurgrt for RG3 runtime activation and sets
 # <NAME>_RUNTIME_PACKAGE in the caller's scope to its absolute build-tree path.
+# RUNTIME_FALLBACKS also cooks each named raster choice from the same accepted generation.
+# <NAME>_<configuration>_RUNTIME_PACKAGE gives each choice's absolute build-tree path.
+# Pass these packages to StageBrowserConfiguration in the same authored preference order.
 # RAY_PATH_CAPTURE emits only the header of the diagnostic ray path capture variant;
 # capture builds are never cooked into runtime packages. RAY_PATH_CAPTURE_PACKAGE (with
 # RAY_PATH_CAPTURE) also cooks the editor-only diagnostic <NAME>.lurgrd and sets
@@ -98,10 +101,13 @@ set_property(CACHE LUDUS_LUSL_STYLE PROPERTY STRINGS strict warn off)
 
 function(ludus_compile_render_graph)
     cmake_parse_arguments(PARSE_ARGV 0 GRAPH "RUNTIME_PACKAGE;RAY_PATH_CAPTURE;RAY_PATH_CAPTURE_PACKAGE;CAPTURE_PROFILE_PACKAGE"
-        "TARGET;NAME;MANIFEST;ROOT;CONFIGURATION" "")
+        "TARGET;NAME;MANIFEST;ROOT;CONFIGURATION" "RUNTIME_FALLBACKS")
     if(GRAPH_UNPARSED_ARGUMENTS OR NOT TARGET "${GRAPH_TARGET}" OR
        NOT GRAPH_NAME MATCHES "^[A-Za-z][A-Za-z0-9_]*$" OR NOT GRAPH_MANIFEST)
         message(FATAL_ERROR "ludus_compile_render_graph requires TARGET NAME MANIFEST; optional ROOT CONFIGURATION")
+    endif()
+    if((GRAPH_RUNTIME_FALLBACKS AND NOT GRAPH_RUNTIME_PACKAGE) OR "RUNTIME_FALLBACKS" IN_LIST GRAPH_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "ludus_compile_render_graph: RUNTIME_FALLBACKS needs named configurations and RUNTIME_PACKAGE")
     endif()
     if(GRAPH_RUNTIME_PACKAGE AND GRAPH_RAY_PATH_CAPTURE)
         message(FATAL_ERROR "ludus_compile_render_graph: RAY_PATH_CAPTURE builds emit a header, never a RUNTIME_PACKAGE")
@@ -205,6 +211,17 @@ function(ludus_compile_render_graph)
         list(APPEND arguments --runtime-package "${output}/${GRAPH_NAME}.lurgrt")
         list(APPEND outputs "${output}/${GRAPH_NAME}.lurgrt" "${output}/${GRAPH_NAME}.lurgrt.resources.json")
         set(${GRAPH_NAME}_RUNTIME_PACKAGE "${output}/${GRAPH_NAME}.lurgrt" PARENT_SCOPE)
+        set(configurations "${GRAPH_CONFIGURATION}")
+        foreach(fallback IN LISTS GRAPH_RUNTIME_FALLBACKS)
+            if(NOT fallback MATCHES "^[A-Za-z][A-Za-z0-9_]*$" OR fallback IN_LIST configurations)
+                message(FATAL_ERROR "ludus_compile_render_graph: invalid or duplicate fallback configuration '${fallback}'")
+            endif()
+            list(APPEND configurations "${fallback}")
+            set(fallback_path "${output}/${GRAPH_NAME}-${fallback}.lurgrt")
+            list(APPEND arguments --runtime-fallback "${fallback}" "${fallback_path}")
+            list(APPEND outputs "${fallback_path}" "${fallback_path}.resources.json")
+            set(${GRAPH_NAME}_${fallback}_RUNTIME_PACKAGE "${fallback_path}" PARENT_SCOPE)
+        endforeach()
     endif()
     add_custom_command(OUTPUT ${outputs}
         COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${package}" "${Python3_EXECUTABLE}" "${driver}"

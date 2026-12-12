@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from benchmark import CENTER, HALF_EXTENT, ROOT, TEMPLATE, Panel
+from benchmark import CENTER, HALF_EXTENT, LUMINAIRE_SOURCE, ROOT, TEMPLATE, Panel
 from check_room_reference import quadrature
 from render_comparison import load_triangles
 
@@ -38,7 +38,7 @@ def fingerprint(path):
 
 def validate_room(room, panel):
     manifest = json.loads((room / 'comparison.json').read_text())
-    shader = 'main_shaders/luminaire.slang'
+    shader = LUMINAIRE_SOURCE
     if (manifest['fixture_sha256'] != panel.identity() or
             fingerprint(room / 'graph' / shader) != fingerprint(TEMPLATE / shader)):
         raise ValueError('Prepare the room again with the current analytic panel.')

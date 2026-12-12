@@ -701,7 +701,8 @@ TEST_CASE("Switch rules cook addressed light bindings and preserve an accepted s
     inspector.AppendOutput(input + attempt.left(attempt.size() / 2));
     inspector.AppendOutput(attempt.mid(attempt.size() / 2));
     inspector.AppendOutput(QStringLiteral("WorldSwitchInput 2 held\n"));
-    CHECK(inspector.DescribeAttempt(world, firstSwitch).contains(QStringLiteral("Entrance Light")));
+    CHECK(inspector.DescribeAttempt(world, firstSwitch) ==
+          QStringLiteral("E press · tick 1 · Turned on · Target Entrance Light (%1)").arg(firstLight));
     CHECK(inspector.DescribeAttempt(world, secondSwitch).contains(QStringLiteral("No attempt")));
     CHECK(inspector.DescribeInput().contains(QStringLiteral("No new attempt")));
     inspector.End();

@@ -9,6 +9,7 @@
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/spatial_upscale.h>
 
 #include <cstring>
@@ -708,42 +709,203 @@ TEST_CASE("Batch budgets and clear-only completion reservation preserve retry st
 }
 TEST_CASE("Upload rings copy caller bytes and cancelled slots await true completion", "[rhi][lifetime]")
 {
-    Session session;
-    uint8 bytes[16]{1, 2, 3, 4};
-    UploadTicket tickets[4];
-    for (auto& ticket : tickets)
+    constexpr usize SLICE_BYTES = 256;
+    constexpr uint32 SLICE_COUNT = 2;
+    constexpr usize CAPACITY_BYTES = SLICE_COUNT * SLICE_BYTES;
+    constexpr usize PAYLOAD_BYTES = 16;
+    const StaticArray<uint8, PAYLOAD_BYTES> expected{1, 2, 3, 4};
+    const StaticArray<uint8, PAYLOAD_BYTES> replacement{5, 6, 7, 8};
+    StorageLimits limits;
+    limits.TransferBytes = SLICE_BYTES;
+    limits.TransferSlices = SLICE_COUNT;
+    Session session(limits);
+
+    UploadRingUsage sample;
+    const auto observe = [&] {
+        const uint64 previousTime = sample.SampleNanoseconds;
+        REQUIRE(GetUploadRingUsage(session.Device, sample) == RasterStatus::Ready);
+        CHECK(sample.Owner == session.Device);
+        CHECK(sample.SampleNanoseconds >= previousTime);
+        CHECK(sample.Observation == UploadRingObservation::Complete);
+        CHECK(sample.CapacityBytes == CAPACITY_BYTES);
+        CHECK(sample.AlignmentPaddingBytes == 0);
+        CHECK(sample.UnavailableBytes == 0);
+        AllocationTelemetry allocation;
+        REQUIRE(GetAllocationTelemetry(session.Device, allocation) == RasterStatus::Ready);
+        REQUIRE(allocation.AllocatorBlockBytesAvailable);
+        CHECK(sample.BackingScope == UploadRingBackingScope::AllocatorBlocks);
+        CHECK(allocation.AllocatorBlockBytes == sample.BackingBytes);
+        CHECK(allocation.PhysicalBytesAvailable == false);
+    };
+    observe();
+    CHECK(sample.ReusableBytes == CAPACITY_BYTES);
+    CHECK(sample.BackingBytes == 0);
+
+    UploadTicket first;
     {
-        REQUIRE(
-            RequestBufferUpload(session.Device, {BufferRole::Uniform, sizeof(bytes)}, bytes, sizeof(bytes), ticket) ==
-            RasterStatus::Pending);
+        Array<uint8> source;
+        REQUIRE(source.TryResize(PAYLOAD_BYTES));
+        std::memcpy(source.GetData(), expected.GetData(), PAYLOAD_BYTES);
+        REQUIRE(RequestBufferUpload(session.Device,
+                                    {BufferRole::Uniform, PAYLOAD_BYTES},
+                                    source.GetData(),
+                                    PAYLOAD_BYTES,
+                                    first) == RasterStatus::Pending);
+        std::memset(source.GetData(), 0, PAYLOAD_BYTES);
     }
-    bytes[0] = 99;
-    UploadTicket extra;
-    CHECK(RequestBufferUpload(session.Device, {BufferRole::Uniform, sizeof(bytes)}, bytes, sizeof(bytes), extra) ==
-          RasterStatus::CapacityExceeded);
-    auto stale = tickets[0];
-    REQUIRE(Release(session.Device, tickets[0]) == RasterStatus::Ready);
+    UploadTicket cancelled;
+    REQUIRE(RequestBufferUpload(session.Device,
+                                {BufferRole::Uniform, PAYLOAD_BYTES},
+                                replacement.GetData(),
+                                PAYLOAD_BYTES,
+                                cancelled) == RasterStatus::Pending);
+    observe();
+    CHECK(sample.LivePayloadBytes == 2 * PAYLOAD_BYTES);
+    CHECK(sample.CancelledRetainedPayloadBytes == 0);
+    CHECK(sample.OccupiedBytes == CAPACITY_BYTES);
+    CHECK(sample.ReusableBytes == 0);
+    CHECK(sample.PeakOccupiedBytes == CAPACITY_BYTES);
+    CHECK(sample.BackingBytes == CAPACITY_BYTES);
+
+    const UploadTicket stale = cancelled;
+    REQUIRE(Release(session.Device, cancelled) == RasterStatus::Ready);
     CHECK(GetStatus(session.Device, stale) == RasterStatus::InvalidHandle);
+    UploadTicket extra;
+    CHECK(RequestBufferUpload(session.Device,
+                              {BufferRole::Uniform, PAYLOAD_BYTES},
+                              replacement.GetData(),
+                              PAYLOAD_BYTES,
+                              extra) == RasterStatus::CapacityExceeded);
+    observe();
+    CHECK(sample.LivePayloadBytes == PAYLOAD_BYTES);
+    CHECK(sample.CancelledRetainedPayloadBytes == PAYLOAD_BYTES);
+    CHECK(sample.CancelledOccupiedBytes == SLICE_BYTES);
+    CHECK(sample.OccupiedBytes == CAPACITY_BYTES);
+    CHECK(sample.ReusableBytes == 0);
+    CHECK(sample.BackingBytes == CAPACITY_BYTES);
     CHECK(reference::Destroys[0] == 0);
-    CHECK(RequestBufferUpload(session.Device, {BufferRole::Uniform, sizeof(bytes)}, bytes, sizeof(bytes), extra) ==
-          RasterStatus::CapacityExceeded);
-    reference::Transfers[0][0] = RasterStatus::Ready;
+
+    reference::Transfers[0][1] = RasterStatus::Ready;
     REQUIRE(PollLifetime(session.Device) == RasterStatus::Ready);
     CHECK(reference::Destroys[0] == 1);
-    REQUIRE(RequestBufferUpload(session.Device, {BufferRole::Uniform, sizeof(bytes)}, bytes, sizeof(bytes), extra) ==
-            RasterStatus::Pending);
-    reference::Transfers[0][1] = RasterStatus::Ready;
-    REQUIRE(GetStatus(session.Device, tickets[1]) == RasterStatus::Ready);
+    observe();
+    CHECK(sample.LivePayloadBytes == PAYLOAD_BYTES);
+    CHECK(sample.CancelledRetainedPayloadBytes == 0);
+    CHECK(sample.CancelledOccupiedBytes == 0);
+    CHECK(sample.OccupiedBytes == SLICE_BYTES);
+    CHECK(sample.ReusableBytes == SLICE_BYTES);
+    CHECK(sample.PeakOccupiedBytes == CAPACITY_BYTES);
+    CHECK(sample.BackingBytes == CAPACITY_BYTES);
+    REQUIRE(RequestBufferUpload(session.Device,
+                                {BufferRole::Uniform, PAYLOAD_BYTES},
+                                replacement.GetData(),
+                                PAYLOAD_BYTES,
+                                extra) == RasterStatus::Pending);
+    REQUIRE(Release(session.Device, extra) == RasterStatus::Ready);
+
+    reference::Transfers[0][0] = RasterStatus::Ready;
+    REQUIRE(GetStatus(session.Device, first) == RasterStatus::Ready);
     BufferHandle buffer;
-    REQUIRE(TakeUploadedBuffer(session.Device, tickets[1], buffer) == RasterStatus::Ready);
+    REQUIRE(TakeUploadedBuffer(session.Device, first, buffer) == RasterStatus::Ready);
     ReadbackTicket readback;
-    REQUIRE(RequestBufferReadback(session.Device, buffer, 0, 16, readback) == RasterStatus::Pending);
+    REQUIRE(RequestBufferReadback(session.Device, buffer, 0, PAYLOAD_BYTES, readback) == RasterStatus::Pending);
     reference::Transfers[1][0] = RasterStatus::Ready;
-    uint8 result[16]{};
-    REQUIRE(CopyReadback(session.Device, readback, result, sizeof(result)) == RasterStatus::Ready);
-    CHECK(result[0] == 1);
+    StaticArray<uint8, PAYLOAD_BYTES> result{};
+    REQUIRE(CopyReadback(session.Device, readback, result.GetData(), result.GetSize()) == RasterStatus::Ready);
+    CHECK(std::memcmp(result.GetData(), expected.GetData(), PAYLOAD_BYTES) == 0);
     REQUIRE(Release(session.Device, readback) == RasterStatus::Ready);
     REQUIRE(Destroy(session.Device, buffer) == RasterStatus::Ready);
+    reference::Transfers[0][1] = RasterStatus::Ready;
+    REQUIRE(PollLifetime(session.Device) == RasterStatus::Ready);
+    observe();
+    CHECK(sample.LivePayloadBytes == 0);
+    CHECK(sample.CancelledRetainedPayloadBytes == 0);
+    CHECK(sample.OccupiedBytes == 0);
+    CHECK(sample.ReusableBytes == CAPACITY_BYTES);
+    CHECK(sample.BackingBytes == CAPACITY_BYTES);
+    CHECK(sample.PeakOccupiedBytes == CAPACITY_BYTES);
+}
+
+TEST_CASE("Upload ring separates equal payloads from copy padding and whole-slice reservations", "[rhi][lifetime]")
+{
+    constexpr usize SLICE_BYTES = 256;
+    constexpr uint32 SLICE_COUNT = 2;
+    constexpr usize ROW_ALIGNMENT = 256;
+    constexpr usize TEXEL_BYTES = 4;
+    constexpr uint32 TEXEL_COUNT = 3;
+    constexpr usize PAYLOAD_BYTES = TEXEL_COUNT * TEXEL_BYTES;
+    const StaticArray<uint8, PAYLOAD_BYTES> payload{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    const bool isSplit = GENERATE(false, true);
+    const usize uploadCount = isSplit ? SLICE_COUNT : 1;
+    StorageLimits limits;
+    limits.TransferBytes = SLICE_BYTES;
+    limits.TransferSlices = SLICE_COUNT;
+    Session session(limits);
+    StaticArray<TransferTicket, SLICE_COUNT> tickets;
+    StaticArray<TextureHandle, SLICE_COUNT> textures;
+    StaticArray<TextureRegion, SLICE_COUNT> regions;
+    usize offset = 0;
+    usize padding = 0;
+    for (usize i = 0; i < uploadCount; ++i)
+    {
+        const uint32 width = isSplit ? static_cast<uint32>(i) + 1 : TEXEL_COUNT;
+        const usize rowBytes = width * TEXEL_BYTES;
+        regions[i] = {0, 0, 0, width, 1};
+        const TextureDescription description
+        {
+            .Width = width,
+            .Height = 1,
+            .DeferredInitialization = true,
+        };
+        REQUIRE(CreateTexture(session.Device, description, {}, textures[i]) == RasterStatus::Ready);
+        REQUIRE(RequestTextureUpdate(session.Device,
+                                     textures[i],
+                                     regions[i],
+                                     payload.GetData() + offset,
+                                     rowBytes,
+                                     rowBytes,
+                                     tickets[i]) == RasterStatus::Pending);
+        offset += rowBytes;
+        padding += ((rowBytes + ROW_ALIGNMENT - 1) / ROW_ALIGNMENT) * ROW_ALIGNMENT - rowBytes;
+    }
+    UploadRingUsage sample;
+    REQUIRE(GetUploadRingUsage(session.Device, sample) == RasterStatus::Ready);
+    CHECK(sample.Observation == UploadRingObservation::Complete);
+    CHECK(sample.LivePayloadBytes == PAYLOAD_BYTES);
+    CHECK(sample.AlignmentPaddingBytes == padding);
+    CHECK(sample.OccupiedBytes == SLICE_BYTES * uploadCount);
+    CHECK(sample.ReusableBytes == SLICE_BYTES * (SLICE_COUNT - uploadCount));
+    CHECK(sample.PeakOccupiedBytes == sample.OccupiedBytes);
+    CHECK(sample.BackingBytes == SLICE_BYTES * uploadCount);
+    AllocationTelemetry allocation;
+    REQUIRE(GetAllocationTelemetry(session.Device, allocation) == RasterStatus::Ready);
+    CHECK(allocation.AllocatorBlockBytes == SLICE_BYTES * uploadCount);
+    CHECK(allocation.LogicalBytes == PAYLOAD_BYTES);
+
+    offset = 0;
+    for (usize i = 0; i < uploadCount; ++i)
+    {
+        reference::Transfers[0][i] = RasterStatus::Ready;
+        REQUIRE(GetStatus(session.Device, tickets[i]) == RasterStatus::Ready);
+        REQUIRE(Release(session.Device, tickets[i]) == RasterStatus::Ready);
+        const usize rowBytes = regions[i].Width * TEXEL_BYTES;
+        ReadbackTicket readback;
+        REQUIRE(RequestTextureReadback(session.Device, textures[i], regions[i], rowBytes, readback) ==
+                RasterStatus::Pending);
+        reference::Transfers[1][0] = RasterStatus::Ready;
+        StaticArray<uint8, PAYLOAD_BYTES> result{};
+        REQUIRE(CopyReadback(session.Device, readback, result.GetData(), result.GetSize()) == RasterStatus::Ready);
+        CHECK(std::memcmp(result.GetData(), payload.GetData() + offset, rowBytes) == 0);
+        REQUIRE(Release(session.Device, readback) == RasterStatus::Ready);
+        offset += rowBytes;
+    }
+    REQUIRE(GetUploadRingUsage(session.Device, sample) == RasterStatus::Ready);
+    CHECK(sample.OccupiedBytes == 0);
+    CHECK(sample.LivePayloadBytes == 0);
+    CHECK(sample.AlignmentPaddingBytes == 0);
+    CHECK(sample.ReusableBytes == SLICE_BYTES * SLICE_COUNT);
+    CHECK(sample.PeakOccupiedBytes == SLICE_BYTES * uploadCount);
+    CHECK(sample.BackingBytes == SLICE_BYTES * uploadCount);
 }
 TEST_CASE("Upload validation cancellation and memory failures retain the right obligations", "[rhi][lifetime]")
 {
@@ -950,6 +1112,26 @@ TEST_CASE("Restart admits free transfer slices while old backend callbacks retai
     internal::Complete(backend::PendingToken, StartupError::None, {4096, 16384});
     CHECK((readback ? GetStatus(session.Device, oldReadback) : GetStatus(session.Device, oldUpload)) ==
           RasterStatus::InvalidHandle);
+    UploadRingUsage observation;
+    REQUIRE(GetUploadRingUsage(session.Device, observation) == RasterStatus::Ready);
+    CHECK(observation.Owner == session.Device);
+    CHECK(observation.OccupiedBytes == 0);
+    CHECK(observation.PeakOccupiedBytes == 0);
+    LifetimeCapabilities capabilities;
+    REQUIRE(GetLifetimeCapabilities(session.Device, capabilities) == RasterStatus::Ready);
+    if (readback == false)
+    {
+        CHECK(observation.Observation == UploadRingObservation::Incomplete);
+        CHECK(observation.UnavailableBytes == capabilities.TransferBytes);
+        CHECK(observation.ReusableBytes == (capabilities.TransfersPerDirection - 1) * capabilities.TransferBytes);
+        CHECK(observation.BackingBytes == capabilities.TransferBytes);
+        CHECK(observation.LivePayloadBytes == 0);
+        CHECK(observation.CancelledRetainedPayloadBytes == 0);
+    }
+    else
+    {
+        CHECK(observation.Observation == UploadRingObservation::Complete);
+    }
     source = {};
     REQUIRE(CreateBuffer(session.Device, {BufferRole::Uniform, 16}, bytes, source) == RasterStatus::Ready);
     UploadTicket uploads[4];
@@ -966,6 +1148,9 @@ TEST_CASE("Restart admits free transfer slices while old backend callbacks retai
     reference::TransferOccupied[direction][0] = false;
     REQUIRE(request(uploads[3], reads[3]) == RasterStatus::Pending);
     CHECK(reference::Copies == 5);
+    REQUIRE(GetUploadRingUsage(session.Device, observation) == RasterStatus::Ready);
+    CHECK(observation.Observation == UploadRingObservation::Complete);
+    CHECK(observation.UnavailableBytes == 0);
     for (auto& status : reference::Transfers[direction])
     {
         status = RasterStatus::Ready;

@@ -1740,10 +1740,11 @@ to probe spacing. The 33-probe sweep above resolves the edges more finely.
 | Sparse | 46.51% | 0.83% | 15.9 / 56.6 mm | 71.4 / 0.5 ms |
 | Wavelet | 46.98% | 11.81% | 15.9 / 56.5 mm | 70.9 / 4.5 ms |
 
-All structured representations exceeded the 25% joint held-out error limit.
-The table and wavelet also exceeded the 10% flux limit. The sparse fit needs
-to meet both limits before its native query timing and SDK run. GPU results
-for the table and wavelet remain open. The decoded sparse and wavelet grids each occupied 442,368 bytes. Mean lookup
+All three initial structured representations exceeded the 25% joint held-out
+error limit. The table and the initial wavelet also exceeded the 10% flux
+limit. The sparse fit needs to meet both limits before its native query
+timing and SDK run. The decoded sparse and wavelet grids each occupied
+442,368 bytes. Mean lookup
 cost for a 65,536-query NumPy batch was 2.79, 3.60 and 3.34 µs per query for
 table, sparse and wavelet. The absolute RGB RMSE on dark emission samples
 was 15.06, 9.97 and 10.52, respectively.
@@ -1789,7 +1790,7 @@ python tools/luminaire-benchmark/export_wavelet.py --room out/luminaire-room \
   --runtime-package out/structured-build/room.lurgrt
 ```
 
-Capture the same near and far Worlds at 128 × 128 and 512 samples on both the
+Capture the same near and far Worlds at 128 × 128 and 512 samples per pixel on both the
 Editor and standalone installed SDK, using the camera and capture procedure
 above. Use the resource sidecar to match `waveletUniformOutput`,
 `waveletGuidedOutput` and `structuredReferenceOutput` to the actual package.
@@ -1808,9 +1809,25 @@ route against independently sampled CPU pixel footprints and rectangle
 visibility. Its uncertainty covers the CPU oracle and the completed native
 sample count. The uniform structured reference and uniform wavelet isolate
 reconstruction error. The two wavelet outputs hold reconstructed radiance
-fixed and change the area proposal. CPU equal-time variance for the
-receiver-conditioned proposal and GPU replay for the area marginal describe
-different proposals.
+fixed and change the area proposal. In a six-probe comparison at 0.25 s of
+process CPU time, including amortized decode and guide construction, the
+area marginal reduced summed RGB estimator variance by 33.5% and 42.6% at the
+two nonzero near probes and increased it by 8.5% at the nonzero far probe.
+Three probes had zero variance for both routes. Process CPU time matched
+within 0.45%; host wall time varied during the run. The full native captures
+use a matched sample budget.
+
+The Apple M5 Metal qualification used six matched World and installed-SDK
+image pairs. They passed all 66 probes against the independent CPU oracle and
+agreed within 0.000062% scene-linear RGB NRMSE. CPU pixel averages put the
+wavelet's 90–10% widths at 15.02 mm near and 56.26 mm far, compared with
+12.57 mm and 50.50 mm for the authored field. The 50% crossings were
+−194.41 mm and −179.60 mm for the wavelet and −194.12 mm and −179.53 mm for
+the authored field. At 512 samples per pixel, the raw native routes had
+multiple 90% crossings, so the report preserves their profiles without a
+native width estimate. [Qualification record](https://github.com/The-Ludus-Project/Ludus/pull/3129)
+
+#### Polygonal control
 
 The polygonal control fits an angular Gaussian to each of the panel’s 18
 triangles and normalizes the substitute to the same independently integrated
@@ -1836,11 +1853,9 @@ and complete inverse branch handling. The release documents pretrained
 distilled appearance and receiver proposals. Its teacher must be acquired or
 trained separately.
 
-The native World image parity and installed SDK replay remain independent
-acceptance steps. The CPU proxy comparisons qualify the bounded fixture and
-declared thresholds. The sparse proxy needs further fit work before native
-query timing or SDK capture. The wavelet comparison still needs matched
-native World and SDK captures. Official retrained PureLight performance and Fast-system bias need the
+The native World image parity and installed SDK replay use the fixed room
+and the stated Metal capture budget. The sparse proxy needs further fit work
+before native query timing or SDK capture. Official retrained PureLight performance and Fast-system bias need the
 original CUDA path. Keep training time separate from steady-state sampling
 time and report the portable model and arithmetic actually exercised.
 

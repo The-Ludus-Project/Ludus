@@ -1,5 +1,7 @@
 #include "terrain_readback_corpus.h"
 
+#include "terrain_drainage_fixtures.h"
+
 #include <ludus/content/terrain/terrain_tile.h>
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
@@ -262,6 +264,189 @@ bool TryCookReadbackRevision(TerrainNoiseLayout layout,
     return true;
 }
 
+bool TryBuildDrainageReadbackField(DrainageReadbackFixture fixture, TerrainReadbackField& outField) noexcept
+{
+    switch (fixture)
+    {
+        case DrainageReadbackFixture::Basin:
+            return TryBuildBasinField(outField);
+        case DrainageReadbackFixture::DammedBasin:
+            if (TryBuildBasinField(outField) == false)
+            {
+                return false;
+            }
+            StampBasinDam(outField);
+            return true;
+        case DrainageReadbackFixture::SaddleSeparated:
+        case DrainageReadbackFixture::SaddleRedirected:
+        case DrainageReadbackFixture::SaddleAcrossCodeBoundary:
+        case DrainageReadbackFixture::SaddleSameOutletTie:
+            return TryBuildSaddleField(GetSaddleCases()[static_cast<usize>(fixture) -
+                                                        static_cast<usize>(DrainageReadbackFixture::SaddleSeparated)],
+                                       outField);
+    }
+    return false;
+}
+
+bool TryCookDrainageReadbackRevision(const TerrainReadbackField& field, TerrainCookedRevision& outRevision) noexcept
+{
+    constexpr uint32 SAMPLED_RECIPE_VERSION = 4;
+    TerrainRevisionLayout layout
+    {
+        .Revision = READBACK_REVISION,
+        .RecipeVersion = SAMPLED_RECIPE_VERSION,
+        .FirstPage = {0, 0},
+        .PagesX = (field.Grid.Columns - 1) / DRAINAGE_PAGE_CELLS,
+        .PagesZ = (field.Grid.Rows - 1) / DRAINAGE_PAGE_CELLS,
+        .CellsPerPage = DRAINAGE_PAGE_CELLS,
+        .SpacingMetres = field.Grid.SpacingXMetres,
+        .Codec =
+        {
+            .Encoding = TerrainHeightEncoding::Signed32,
+            .OriginMetres = 0,
+            .QuantumMetres = DRAINAGE_QUANTUM_METRES,
+        },
+    };
+    return TryComputeTerrainFieldDigest(field.Grid, field.ElevationsMetres.AsView(), layout.SourceDigest) ==
+               TerrainCookStatus::Success &&
+           TryCookTerrainRevision(layout, field.Grid, field.ElevationsMetres.AsView(), outRevision) ==
+               TerrainCookStatus::Success;
+}
+
+bool TryComputeDrainageReadback(DrainageReadbackFixture fixture,
+                                const TerrainFieldGrid& grid,
+                                BorrowedView<const float64> heightsMetres,
+                                DrainageReadback& outDrainage) noexcept
+{
+    const usize samples = GetTerrainSampleCount(grid);
+    const bool isBasin = fixture == DrainageReadbackFixture::Basin || fixture == DrainageReadbackFixture::DammedBasin;
+    if (heightsMetres.GetSize() != samples || grid.Columns != (SADDLE_COARSE_PAGES_X * DRAINAGE_PAGE_CELLS) + 1 ||
+        grid.Rows != ((isBasin == true ? BASIN_COARSE_PAGES : SADDLE_COARSE_PAGES_Z) * DRAINAGE_PAGE_CELLS) + 1)
+    {
+        return false;
+    }
+    Array<float32> elevationsMetres;
+    Array<float32> filledMetres;
+    DrainageReadback drainage;
+    if (elevationsMetres.TryResize(samples) == false || filledMetres.TryResize(samples) == false ||
+        drainage.Directions.TryResize(samples) == false || drainage.Accumulation.TryResize(samples) == false)
+    {
+        return false;
+    }
+    for (usize sample = 0; sample < samples; ++sample)
+    {
+        elevationsMetres[sample] = static_cast<float32>(heightsMetres[sample]);
+    }
+    if (TryComputeTerrainDrainage(grid,
+                                  elevationsMetres.AsView(),
+                                  filledMetres.AsView(),
+                                  drainage.Directions.AsView(),
+                                  drainage.Accumulation.AsView(),
+                                  drainage.Summary) != TerrainFieldStatus::Success)
+    {
+        return false;
+    }
+    const usize start = isBasin == true ? GetSampleIndex(grid, CONFLUENCE_COLUMN, CONFLUENCE_ROW)
+                                        : GetSampleIndex(grid, LAKE_CENTRE_COLUMN, LAKE_CENTRE_ROW);
+    usize sample = start;
+    for (usize step = 0; step < samples; ++step)
+    {
+        if (drainage.Directions[sample] == TerrainFlowDirection::Outlet)
+        {
+            drainage.OutletIndex = sample;
+            drainage.JunctionIndex =
+                isBasin == true ? start
+                                : GetSampleIndex(grid, RIDGE_COLUMN, static_cast<uint32>(sample / grid.Columns));
+            outDrainage = foundation::Move(drainage);
+            return true;
+        }
+        const TerrainFlowOffset offset = GetTerrainFlowOffset(drainage.Directions[sample]);
+        const int64 column = static_cast<int64>(sample % grid.Columns) + offset.X;
+        const int64 row = static_cast<int64>(sample / grid.Columns) + offset.Z;
+        if (column < 0 || column >= grid.Columns || row < 0 || row >= grid.Rows)
+        {
+            return false;
+        }
+        sample = GetSampleIndex(grid, static_cast<uint32>(column), static_cast<uint32>(row));
+    }
+    return false;
+}
+
+bool TryVerifyDrainageReadback(DrainageReadbackFixture fixture,
+                               TerrainReadback& outReadback,
+                               DrainageReadback& outDrainage) noexcept
+{
+    struct ExpectedDrainage final
+    {
+        Fingerprint128 Digest;
+        uint32 OutletColumn;
+        uint32 OutletRow;
+        uint32 OutletAccumulation;
+        uint32 JunctionAccumulation;
+    };
+    // Native reference measurements. The manifest digest covers the payload digest of every page.
+    static constexpr ExpectedDrainage EXPECTED[] = {
+        {{0xb1f290d93ada740bULL, 0x4d4c20d9149ca32dULL}, OUTLET_COLUMN, OUTLET_ROW, 2401, 1603},
+        {{0x829c4fbe6d5e0fd7ULL, 0x53549df1368c0b23ULL}, OUTLET_COLUMN, OUTLET_ROW, 2401, 1603},
+        {{0xbfe8797a1f030cdcULL, 0x093f55544698852eULL},
+         SADDLE_COARSE_PAGES_X * DRAINAGE_PAGE_CELLS,
+         SECOND_PASS_ROW,
+         985,
+         677},
+        {{0xff04b42d0016952aULL, 0x2729840a00f468f7ULL},
+         SADDLE_COARSE_PAGES_X * DRAINAGE_PAGE_CELLS,
+         FIRST_PASS_ROW,
+         1006,
+         676},
+        {{0x2487526c7e6ecc45ULL, 0x3a2be845000f013eULL},
+         SADDLE_COARSE_PAGES_X * DRAINAGE_PAGE_CELLS,
+         SECOND_PASS_ROW,
+         985,
+         677},
+        {{0xbbe4a2c2db4478fdULL, 0x0fa0609c8f5fe8a2ULL},
+         SADDLE_COARSE_PAGES_X * DRAINAGE_PAGE_CELLS,
+         FIRST_PASS_ROW,
+         1006,
+         676},
+    };
+    const usize fixtureIndex = static_cast<usize>(fixture);
+    if (fixtureIndex >= DRAINAGE_READBACK_FIXTURES.GetSize())
+    {
+        return false;
+    }
+    const ExpectedDrainage& expected = EXPECTED[fixtureIndex];
+    TerrainReadbackField field;
+    TerrainCookedRevision revision;
+    TerrainReadback readback;
+    DrainageReadback drainage;
+    if (TryBuildDrainageReadbackField(fixture, field) == false ||
+        TryCookDrainageReadbackRevision(field, revision) == false ||
+        foundation::StableFingerprint128(foundation::MakeSpan(revision.GetManifestBytes())) != expected.Digest ||
+        TryReadTerrainReadback(GetRevisionBytes(revision), readback) == false ||
+        readback.PagesRead != static_cast<usize>((field.Grid.Columns - 1) / DRAINAGE_PAGE_CELLS) *
+                                  ((field.Grid.Rows - 1) / DRAINAGE_PAGE_CELLS) ||
+        TryComputeDrainageReadback(fixture, readback.Grid, readback.HeightsMetres.AsView(), drainage) == false ||
+        drainage.Summary.OutletAccumulation != GetTerrainSampleCount(field.Grid) ||
+        drainage.OutletIndex != GetSampleIndex(field.Grid, expected.OutletColumn, expected.OutletRow) ||
+        drainage.Accumulation[drainage.OutletIndex] != expected.OutletAccumulation ||
+        drainage.Accumulation[drainage.JunctionIndex] != expected.JunctionAccumulation)
+    {
+        return false;
+    }
+    const float64 halfQuantumMetres = 0.5 * static_cast<float64>(DRAINAGE_QUANTUM_METRES);
+    for (usize sample = 0; sample < readback.HeightsMetres.GetSize(); ++sample)
+    {
+        if (math::Abs(readback.HeightsMetres[sample] - static_cast<float64>(field.ElevationsMetres[sample])) >
+            halfQuantumMetres)
+        {
+            return false;
+        }
+    }
+    outReadback = foundation::Move(readback);
+    outDrainage = foundation::Move(drainage);
+    return true;
+}
+
 bool RunTerrainReadbackCorpus() noexcept
 {
     for (const TerrainNoiseLayout layout : {TerrainNoiseLayout::CubicFade, TerrainNoiseLayout::QuinticFade})
@@ -305,6 +490,15 @@ bool RunTerrainReadbackCorpus() noexcept
             {
                 return false;
             }
+        }
+    }
+    for (const DrainageReadbackFixture fixture : DRAINAGE_READBACK_FIXTURES)
+    {
+        TerrainReadback readback;
+        DrainageReadback drainage;
+        if (TryVerifyDrainageReadback(fixture, readback, drainage) == false)
+        {
+            return false;
         }
     }
     return true;

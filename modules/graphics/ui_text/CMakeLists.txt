@@ -5,8 +5,7 @@ set_target_properties(ludus_ui_text PROPERTIES EXPORT_NAME UiText)
 target_sources(ludus_ui_text PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
     include/ludus/graphics/ui_text/ui_text.hpp)
 target_link_libraries(ludus_ui_text PUBLIC Ludus::UiRender Ludus::GraphicsText PRIVATE Ludus::FoundationMath)
-if(NOT EMSCRIPTEN)
-    # The label cache shapes through GraphicsText's native-only PrepareText.
+if(TARGET Ludus::Text)
     target_sources(ludus_ui_text PRIVATE src/label_cache.cpp)
     target_sources(ludus_ui_text PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
         include/ludus/graphics/ui_text/label_cache.hpp)

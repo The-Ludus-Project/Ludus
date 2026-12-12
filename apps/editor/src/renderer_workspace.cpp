@@ -333,7 +333,7 @@ QStringList GetChoices(const QString& field)
     }
     if (field == QStringLiteral("format"))
     {
-        return {QStringLiteral("RGBA8Unorm"), QStringLiteral("Depth32Float")};
+        return {QStringLiteral("RGBA8Unorm"), QStringLiteral("RGBA16Float"), QStringLiteral("Depth32Float")};
     }
     if (field == QStringLiteral("vertex_layout"))
     {

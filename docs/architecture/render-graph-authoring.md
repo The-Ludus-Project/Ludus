@@ -493,6 +493,15 @@ resolved pipelines use the existing package/runtime formats. Declaration changes
 reject incompatible existing callers in the editor; source-authored invalid drafts
 receive explicit validator errors. See the [authoring workflow and bounds](../development/render-graph-authoring.md#expose-finite-choices-on-reusable-nodes).
 
+Browser hosts resolve the requested configuration after RHI has admitted the
+actual device. WebGL 2 may select a separately cooked raster configuration
+from the application's explicit fallback order. Admission uses the chosen
+device's compute, storage and attachment capabilities and the package's
+target-specific artifacts. The device selection is independent of authored
+state. Activation reports preparation failures for the selected candidate and
+keeps the previous drawable generation. See
+[Choose a browser raster fallback](../development/render-graph-authoring.md#choose-a-browser-raster-fallback).
+
 Keep connection policy, compilation choice and effects separate:
 
 | Declaration | Result |

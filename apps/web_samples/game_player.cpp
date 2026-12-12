@@ -1,7 +1,11 @@
+#include "internal/game_frame.h"
+#include "internal/static_game_api.h"
+
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/graphics/rhi/rhi.h>
 #include <ludus/platform/base/window.h>
+#include <ludus/platform/native_window.h>
 #include <ludus/runtime/game_api/api.h>
 #include <ludus/runtime/game_api/services.h>
 
@@ -17,24 +21,21 @@ namespace
 using namespace ludus::foundation;
 namespace game = ludus::runtime::game_api;
 namespace rhi = ludus::graphics::rhi;
-/// Initial size of the browser sample canvas, in CSS pixels.
-constexpr uint32 WINDOW_WIDTH = 800;
-constexpr uint32 WINDOW_HEIGHT = 600;
 core::UniquePtr<ludus::platform::Window> gWindow;
-game::GameApiTable gApi;
-game::GameInstance* gInstance = nullptr;
-game::RenderParams gRender;
-uint64 gFrames = 0;
-float64 gPrevious = 0;
-float64 gElapsed = 0;
-bool gPaused = false;
-bool gFailed = false;
+game::StaticGameApi gApi;
+game::GameInstance* gInstanceOrNull = nullptr;
+game::GameFrameSequence gFrameSequence;
+uint64 gPresentedFrames = 0;
+bool isPaused = false;
+bool isScriptPaused = false;
+bool hasFailed = false;
 
 // clang-format off
 EM_JS(void, Present, (const char* state, uint32 frames), {
     globalThis.ludusPlayerStatus(UTF8ToString(state), frames);
 });
-EM_JS(uint32, HeldActions, (), {
+EM_JS(int, IsPageHidden, (), { return document.hidden ? 1 : 0; });
+EM_JS(uint32, ReadHeldActions, (), {
     const actions = (Module.heldActions || 0) | (Module.pendingActions || 0);
     Module.pendingActions = 0;
     return actions;
@@ -43,15 +44,15 @@ EM_JS(uint32, HeldActions, (), {
 
 void Fail() noexcept
 {
-    if (gInstance != nullptr)
+    if (gInstanceOrNull != nullptr)
     {
-        gApi.Destroy(gInstance);
-        gInstance = nullptr;
+        gApi.Table.Destroy(gInstanceOrNull);
+        gInstanceOrNull = nullptr;
     }
     rhi::Shutdown();
     gWindow.Reset();
-    gFailed = true;
-    Present("failed", static_cast<uint32>(gFrames));
+    hasFailed = true;
+    Present("failed", static_cast<uint32>(gPresentedFrames));
 }
 float64 Color(float32 value) noexcept
 {
@@ -59,11 +60,11 @@ float64 Color(float32 value) noexcept
 }
 void Frame() noexcept
 {
-    if (gFailed)
+    if (hasFailed == true || IsPageHidden() != 0)
     {
         return;
     }
-    const auto startup = rhi::GetStartup().State;
+    const rhi::StartupState startup = rhi::GetStartup().State;
     if (startup == rhi::StartupState::Pending)
     {
         return;
@@ -73,40 +74,40 @@ void Frame() noexcept
         Fail();
         return;
     }
-    const auto window = gWindow->GetNativeWindowInfo();
-    const float64 now = emscripten_get_now() / 1000.0;
-    const float64 delta = gPrevious == 0.0 || gPaused ? 0.0 : (now - gPrevious > 0.1 ? 0.1 : now - gPrevious);
-    gPrevious = now;
-    gElapsed += delta;
-    const game::FrameInput input
+    const ludus::platform::NativeWindowInfo window = gWindow->GetNativeWindowInfo();
+    const uint32 heldActions = ReadHeldActions();
+    if (isPaused == false && isScriptPaused == false)
     {
-        .FrameIndex = gFrames,
-        .DeltaSeconds = delta,
-        .ElapsedSeconds = gElapsed,
-        .Width = window.Width,
-        .Height = window.Height,
-        .HeldActions = HeldActions(),
-        .Paused = static_cast<uint8>(gPaused),
-    };
-    if (gPaused == false && gApi.Update(gInstance, &input, &gRender) != game::Status::Ok)
-    {
-        Fail();
-        return;
+        game::FrameInput input = gFrameSequence.MakeInput(true);
+        input.Width = window.Width;
+        input.Height = window.Height;
+        input.HeldActions = heldActions;
+        const game::Status status = gFrameSequence.Update(gApi.Table, *gInstanceOrNull, input);
+        if (status == game::Status::ScriptPaused && gApi.HasScriptDebug == true)
+        {
+            isScriptPaused = true;
+        }
+        else if (status != game::Status::Ok)
+        {
+            Fail();
+            return;
+        }
     }
-    const auto target = rhi::SetFrameTarget(
+    const game::RenderParams& render = gFrameSequence.GetRender();
+    const rhi::FrameStatus target = rhi::SetFrameTarget(
     {
         .Width = window.Width,
         .Height = window.Height,
-        .Red = Color(gRender.ClearRed),
-        .Green = Color(gRender.ClearGreen),
-        .Blue = Color(gRender.ClearBlue),
-        .Alpha = Color(gRender.ClearAlpha),
+        .Red = Color(render.ClearRed),
+        .Green = Color(render.ClearGreen),
+        .Blue = Color(render.ClearBlue),
+        .Alpha = Color(render.ClearAlpha),
     });
     if (target == rhi::FrameStatus::Skipped)
     {
         return;
     }
-    const auto begun = target == rhi::FrameStatus::Ready ? rhi::BeginFrameStatus() : target;
+    const rhi::FrameStatus begun = target == rhi::FrameStatus::Ready ? rhi::BeginFrameStatus() : target;
     if (begun == rhi::FrameStatus::Skipped)
     {
         return;
@@ -116,20 +117,24 @@ void Frame() noexcept
         Fail();
         return;
     }
-    ++gFrames;
-    Present(gPaused ? "paused" : "playing", static_cast<uint32>(gFrames));
+    ++gPresentedFrames;
+    const char* state = isPaused == true ? "paused" : "playing";
+    if (isScriptPaused == true)
+    {
+        state = "script-paused";
+    }
+    Present(state, static_cast<uint32>(gPresentedFrames));
 }
 } // namespace
 
 extern "C" EMSCRIPTEN_KEEPALIVE void SetPaused(ludus::foundation::uint32 paused) noexcept
 {
-    gPaused = paused != 0;
+    isPaused = paused != 0;
 }
 
 int main()
 {
     using namespace ludus::foundation;
-    gApi.StructSize = sizeof(gApi);
     const game::CreateInfo info
     {
         .StructSize = sizeof(game::CreateInfo),
@@ -139,10 +144,12 @@ int main()
         .AuthoredDocument = {},
     };
     ludus::platform::WindowManager manager;
-    if (LudusGetGameApi(game::kAbiMajor, game::kAbiMinor, &gApi) != game::Status::Ok ||
-        gApi.Create(&info, &gInstance) != game::Status::Ok || manager.Initialize({}) == false ||
-        manager.CreateWindow({ .Name = "Ludus web sample", .Width = WINDOW_WIDTH, .Height = WINDOW_HEIGHT }, gWindow) ==
-            false)
+    if (game::BindStaticGameApi(LudusGetGameApi, gApi) == false ||
+        gApi.Table.Create(&info, &gInstanceOrNull) != game::Status::Ok || gInstanceOrNull == nullptr ||
+        manager.Initialize({}) == false ||
+        manager.CreateWindow(
+            { .Name = "Ludus web sample", .Width = game::GAME_WINDOW_WIDTH, .Height = game::GAME_WINDOW_HEIGHT },
+            gWindow) == false)
     {
         Fail();
         return 1;

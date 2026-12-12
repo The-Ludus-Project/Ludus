@@ -1,0 +1,14 @@
+#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+
+float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch,
+                       inout RayQueryContext inoutQueries, in TracePrimaryResources resources)
+{
+    SurfaceHit hit;
+    SceneQuery status = TraceClosest(scene, inout inoutQueries, MakeCameraRay(launch, float32x2(0.5)), out hit);
+    if (all(launch.PositionPixel == launch.ExtentPixel / 2) == true && status == SceneQuery::Surface)
+    {
+        resources.Hits[0].Color = float32x4(EvaluateMaterial(scene, hit).BaseColor, 1);
+    }
+    return float32x3(0);
+}

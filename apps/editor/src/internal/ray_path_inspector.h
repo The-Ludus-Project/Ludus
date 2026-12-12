@@ -47,6 +47,7 @@ private:
     RayPathInspection& mInspection;
     QLabel* mStatus;
     QCheckBox* mXRay;
+    QCheckBox* mPrefilterStrokes;
     QComboBox* mColorMode;
     QComboBox* mSample;
     QPushButton* mCaptureAgain;

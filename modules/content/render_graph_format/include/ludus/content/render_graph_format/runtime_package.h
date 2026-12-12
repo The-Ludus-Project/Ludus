@@ -81,6 +81,8 @@
 /// replaced kernel's bindings and workgroup. The cooker writes version 50 only for a nonzero mask
 /// (scene_interface.kernel_linking "PerProgram"); see docs/development/render-graph-authoring.md, "Link one kernel
 /// per ray program".
+/// Version 51 adds a length-prefixed, padded program ID to each stage record.
+/// Version 52 appends ResourceCount ColorEncoding words after the program compute mask.
 namespace ludus::content::render_graph_format
 {
 /// "LURG" read as a little-endian uint32.
@@ -188,6 +190,10 @@ inline constexpr foundation::uint32 SHADER_TEXTURE_CLEAR_PACKAGE_VERSION = 48;
 inline constexpr foundation::uint32 NAMED_UNIFORM_PACKAGE_VERSION = 49;
 /// First package carrying per-program compute kernels and their mask after the shader texture clear masks.
 inline constexpr foundation::uint32 PROGRAM_COMPUTE_PACKAGE_VERSION = 50;
+/// Adds a length-prefixed, padded GpuDebugName program ID to each stage record.
+inline constexpr foundation::uint32 PROGRAM_NAME_PACKAGE_VERSION = 51;
+/// First package carrying the color attachment encoding of each resource.
+inline constexpr foundation::uint32 COLOR_ENCODING_PACKAGE_VERSION = 52;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.
@@ -298,7 +304,7 @@ inline constexpr foundation::usize HEADER_FIELD_COUNT = 10;
 /// Serialized header width.
 inline constexpr foundation::usize HEADER_BYTES = HEADER_FIELD_COUNT * sizeof(foundation::uint32) + 2 * IDENTITY_BYTES;
 /// Serialized resource record width, derived from the explicit field schema.
-inline constexpr foundation::usize RESOURCE_RECORD_BYTES = RESOURCE_FIELD_COUNT * sizeof(foundation::uint32);
+inline constexpr foundation::usize RESOURCE_RECORD_BYTES = (RESOURCE_FIELD_COUNT - 1) * sizeof(foundation::uint32);
 /// Serialized resource width for relative-size package versions 4 through 10.
 inline constexpr foundation::usize RELATIVE_RESOURCE_RECORD_BYTES = 8 * sizeof(foundation::uint32);
 /// Serialized structured storage record width; fields are encoded independently of host padding.
@@ -376,7 +382,7 @@ enum class InputFormat : foundation::uint32
     Float4,  ///< Four floats.
 };
 static_assert(HEADER_BYTES == 104);
-static_assert(RESOURCE_RECORD_BYTES == sizeof(Resource));
+static_assert(RESOURCE_RECORD_BYTES + sizeof(foundation::uint32) == sizeof(Resource));
 static_assert(CAMERA_RECORD_BYTES == sizeof(Camera));
 static_assert(UNIFORM_BINDING_RECORD_BYTES == sizeof(UniformBinding));
 static_assert(UNIFORM_BLOCK_RECORD_BYTES == sizeof(UniformBlock));

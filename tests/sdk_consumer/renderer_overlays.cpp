@@ -9,7 +9,9 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/lifetime.h>
+#include <string_view>
 #if defined(LUDUS_PLATFORM_WEB)
 #    include <emscripten.h>
 #    include <ludus/platform/base/window.h>
@@ -31,14 +33,30 @@ rr::Mesh gMesh;
 rr::Snapshot gSnapshot;
 rr::PreparedView gView;
 rr::PreparedOverlay gOverlay;
+rr::OverlayStrokeFilter gStrokeFilter = rr::OverlayStrokeFilter::Tent;
 constexpr logging::LogCategory LOG_OVERLAYS{"OverlayFixture"};
 constexpr uint32 DISPLAY_FRAME_COUNT = 120;
+constexpr uint32 PROFILE_WARMUP_FRAMES = 5;
+constexpr uint32 STROKE_ROUTE_PHASES = 4;
+constexpr float32 STROKE_ROUTE_STEP_PIXELS = .25F;
+constexpr uint64 OVERLAY_TIMING_SCOPE = 1;
+constexpr char OVERLAY_TIMING_NAME[] = "SDK/Overlay";
+struct StrokeProfile final
+{
+    bool IsEnabled = false;
+    bool HasArmedTiming = false;
+    uint64 TimedFrames = 0;
+    uint64 OverlayNanoseconds = 0;
+    rhi::GpuScopeDescription Scope;
+};
+StrokeProfile gStrokeProfile;
 uint32 gStep = 0, gFrames = 0;
 bool gDone = false, gFailed = false;
 #if defined(LUDUS_PLATFORM_WEB)
 core::UniquePtr<ludus::platform::Window> gWindow;
 // clang-format off
 EM_JS(int32, Selection, (), { const s = new URL(location.href).searchParams.get('backend'); return s === 'webgpu' ? 1 : s === 'webgl2' ? 2 : 0; });
+EM_JS(int32, SelectHardStrokes, (), { return new URL(location.href).searchParams.get('strokes') === 'hard' ? 1 : 0; });
 EM_JS(int32, Paused, (), { return globalThis.__qaPause ? 1 : 0; });
 EM_JS(void, Report, (int32 state, uint32 frames, int32 backend), {
     const node = document.querySelector('#status');
@@ -65,6 +83,45 @@ void Publish(int32 state) noexcept
     static_cast<void>(rhi::GetDeviceInfo(gDevice, info));
     Report(state, gFrames, static_cast<int32>(info.Startup.SelectedBackend));
 }
+void CollectOverlayTiming() noexcept
+{
+    if (gStrokeProfile.HasArmedTiming == false)
+    {
+        return;
+    }
+    rhi::GpuPassTimings timings;
+    if (rhi::GetGpuPassTimings(gDevice, timings) != rhi::RasterStatus::Ready ||
+        timings.State == rhi::GpuTimingState::Armed || timings.State == rhi::GpuTimingState::Pending)
+    {
+        return;
+    }
+    gStrokeProfile.HasArmedTiming = false;
+    uint64 overlayNanoseconds = 0;
+    for (usize i = 0; i < timings.Count; ++i)
+    {
+        const rhi::GpuPassTiming& pass = timings.Passes[i];
+        if (pass.Scope.Identity == OVERLAY_TIMING_SCOPE && pass.Timing.State == rhi::GpuTimingState::Available)
+        {
+            overlayNanoseconds += static_cast<uint64>(pass.Timing.DurationNanoseconds);
+        }
+    }
+    if (overlayNanoseconds != 0 && gFrames > PROFILE_WARMUP_FRAMES)
+    {
+        gStrokeProfile.OverlayNanoseconds += overlayNanoseconds;
+        ++gStrokeProfile.TimedFrames;
+    }
+}
+
+rhi::RasterStatus DrawOverlay(const rhi::RasterPassDescription& pass) noexcept
+{
+    if (gStrokeProfile.HasArmedTiming == true)
+    {
+        const rhi::GpuScope scope(gDevice, gStrokeProfile.Scope);
+        return gOverlays.Draw(gOverlay, pass);
+    }
+    return gOverlays.Draw(gOverlay, pass);
+}
+
 void Stop(bool isFailed) noexcept
 {
     if (isFailed == true)
@@ -85,6 +142,29 @@ void Stop(bool isFailed) noexcept
     {
         rhi::SubmissionToken completion;
         static_cast<void>(rhi::EndFrame(gDevice, completion));
+    }
+    if (gStrokeProfile.IsEnabled == true && isFailed == false)
+    {
+        CollectOverlayTiming();
+        if (gStrokeProfile.TimedFrames == 0)
+        {
+            LUDUS_LOG_INFO(LOG_OVERLAYS,
+                           "[capability-unavailable:timestamp-queries] No overlay pass timing was available");
+        }
+        rhi::StorageUsage usage;
+        if (rhi::GetStorageUsage(gDevice, usage) == rhi::RasterStatus::Ready)
+        {
+            LUDUS_LOG_INFO(
+                LOG_OVERLAYS,
+                "Portable raster stroke filter {} vertices {} timed frames {} mean overlay GPU ns {} "
+                "peak RHI host bytes {} peak RHI resource bytes {}",
+                static_cast<uint32>(gStrokeFilter),
+                gList.VertexCount(),
+                gStrokeProfile.TimedFrames,
+                gStrokeProfile.TimedFrames == 0 ? 0 : gStrokeProfile.OverlayNanoseconds / gStrokeProfile.TimedFrames,
+                usage.PeakHostBytes,
+                usage.PeakResourceBytes);
+        }
     }
     gOverlays.Reset();
     gRenderer.Reset();
@@ -183,7 +263,7 @@ void Tick() noexcept
         const math::Vector3 vertices[]{{-.2F, -.2F, .5F}, {.2F, -.2F, .5F}, {.2F, .2F, .5F}, {-.2F, .2F, .5F}};
         const uint32 indices[]{0, 1, 2, 0, 2, 3};
         if (Accepted(gRenderer.CreateMesh({vertices, 4, indices, 6}, gMesh)) == false ||
-            ludus::qa::BuildL2List(gList, gAtlas) != rhi::RasterStatus::Ready ||
+            ludus::qa::BuildL2List(gList, gAtlas, gStrokeFilter) != rhi::RasterStatus::Ready ||
             Accepted(gAtlas.Publish(gDevice, gTexture)) == false)
         {
             Stop(true);
@@ -238,7 +318,13 @@ void Tick() noexcept
     }
     if (gStep == 6)
     {
-        const auto status = gOverlays.Prepare(gList, gTexture, gOverlay);
+        const float32 phasePixels = static_cast<float32>(gFrames % STROKE_ROUTE_PHASES) * STROKE_ROUTE_STEP_PIXELS;
+        if (ludus::qa::BuildL2List(gList, gAtlas, gStrokeFilter, phasePixels) != rhi::RasterStatus::Ready)
+        {
+            Stop(true);
+            return;
+        }
+        const rhi::RasterStatus status = gOverlays.Prepare(gList, gTexture, gOverlay);
         if (status == rhi::RasterStatus::CapacityExceeded)
         {
             return;
@@ -259,6 +345,14 @@ void Tick() noexcept
         Stop(true);
         return;
     }
+    if (gStrokeProfile.IsEnabled == true)
+    {
+        CollectOverlayTiming();
+        if (gStrokeProfile.HasArmedTiming == false)
+        {
+            gStrokeProfile.HasArmedTiming = rhi::ArmGpuPassTimings(gDevice) == rhi::RasterStatus::Ready;
+        }
+    }
     const auto begun = rhi::BeginFrame(gDevice, gSurface);
     if (begun == rhi::DeviceStatus::Skipped)
     {
@@ -272,8 +366,7 @@ void Tick() noexcept
     rhi::RasterPassDescription pass;
     pass.DepthStore = rhi::RasterStore::Store;
     rhi::SubmissionToken completion;
-    if (gRenderer.DrawView(gView, pass) != rhi::RasterStatus::Ready ||
-        gOverlays.Draw(gOverlay, pass) != rhi::RasterStatus::Ready ||
+    if (gRenderer.DrawView(gView, pass) != rhi::RasterStatus::Ready || DrawOverlay(pass) != rhi::RasterStatus::Ready ||
         rhi::EndFrame(gDevice, completion) != rhi::RasterStatus::Ready ||
         gRenderer.Release(gView) != rhi::RasterStatus::Ready || gOverlays.Release(gOverlay) != rhi::RasterStatus::Ready)
     {
@@ -288,8 +381,27 @@ void Tick() noexcept
     }
 }
 } // namespace
-int main()
+int main(int argumentCount, char** arguments)
 {
+    bool shouldUseHardStrokes = false;
+    for (int i = 1; i < argumentCount; ++i)
+    {
+        const std::string_view argument(arguments[i]);
+        if (argument == "--hard-strokes")
+        {
+            shouldUseHardStrokes = true;
+        }
+        if (argument == "--profile-strokes")
+        {
+            gStrokeProfile.IsEnabled = rhi::MakeGpuScope(OVERLAY_TIMING_SCOPE,
+                                                         {OVERLAY_TIMING_NAME, sizeof(OVERLAY_TIMING_NAME) - 1},
+                                                         gStrokeProfile.Scope);
+        }
+    }
+#if defined(LUDUS_PLATFORM_WEB)
+    shouldUseHardStrokes = SelectHardStrokes() != 0;
+#endif
+    gStrokeFilter = shouldUseHardStrokes == true ? rr::OverlayStrokeFilter::Hard : rr::OverlayStrokeFilter::Tent;
     rhi::WindowInfo window;
     window.Width = 96;
     window.Height = 64;
@@ -315,6 +427,7 @@ int main()
     }));
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
+    description.EnableGpuTiming = gStrokeProfile.IsEnabled;
     description.Selection = Selection() == 1   ? rhi::BackendSelection::WebGPU
                             : Selection() == 2 ? rhi::BackendSelection::WebGL2
                                                : rhi::BackendSelection::Auto;

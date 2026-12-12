@@ -47,6 +47,8 @@ struct RayPathOverlay final
     QVector<RayPathLine> Lines;
     /// Draw through geometry (OverlayDepth::Always) instead of depth-testing against the scene.
     bool IsXRay = false;
+    /// Use the one-pixel tent filter for the stroke coverage.
+    bool ShouldPrefilterStrokes = false;
     /// Lines left out because MAX_RAY_PATH_LINES was reached.
     foundation::usize DroppedLines = 0;
 };

@@ -7,6 +7,7 @@
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_cook.h"
+#include "internal/world_terrain_sampled_heights.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -15,6 +16,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -80,7 +82,7 @@ public:
           Frame(new QPushButton(QStringLiteral("Frame Preview"), this)),
           Refresh(new QPushButton(QStringLiteral("Refresh Draft"), this)),
           Cancel(new QPushButton(QStringLiteral("Cancel"), this)), Commit(new QPushButton(this)),
-          Import(new QPushButton(QStringLiteral("Choose Heightmap…"), this)), HeightmapInfo(new QLabel(this)),
+          Import(new QPushButton(QStringLiteral("Choose Height Source…"), this)), HeightmapInfo(new QLabel(this)),
           FlipX(new QCheckBox(QStringLiteral("Flip X"), this)), FlipZ(new QCheckBox(QStringLiteral("Flip Z"), this)),
           PaintSurface(new QCheckBox(QStringLiteral("Paint surface materials"), this)),
           Rivers(new QCheckBox(QStringLiteral("Carve rivers"), this)), Sculpt(new QComboBox(this)),
@@ -125,7 +127,8 @@ public:
         FlipZ->setObjectName(QStringLiteral("worldTerrainFlipZ"));
 #if defined(Q_OS_WASM)
         Import->setEnabled(false);
-        Import->setToolTip(QStringLiteral("Import PNG files in the native editor, then open the saved World here."));
+        Import->setToolTip(
+            QStringLiteral("Import terrain height sources in the native editor, then open the saved World here."));
 #endif
         mForm->addRow(Import);
         mForm->addRow(HeightmapInfo);
@@ -243,9 +246,13 @@ public:
         PickHeight->setChecked(false);
         mForm->setRowVisible(Sculpt, name.isEmpty() == false);
         Sculpt->setEnabled(false);
-        SetHeightmap(mInitialRecipe.value(HEIGHTMAP_FIELD).toObject());
         const QString shape = mInitialRecipe.value(QStringLiteral("shape")).toString();
-        Mode->setCurrentIndex(shape == HEIGHTMAP_SHAPE          ? IMPORT_TAB
+        const bool hasSampledSource = shape == SAMPLED_TERRAIN_SHAPE;
+        const bool hasHeightSource = shape == HEIGHTMAP_SHAPE || hasSampledSource == true;
+        SetHeightSource(
+            mInitialRecipe.value(hasSampledSource == true ? SAMPLED_TERRAIN_FIELD : HEIGHTMAP_FIELD).toObject(),
+            hasSampledSource);
+        Mode->setCurrentIndex(hasHeightSource == true           ? IMPORT_TAB
                               : shape == QStringLiteral("Flat") ? FLAT_TAB
                                                                 : GENERATE_TAB);
         Preset->clear();
@@ -253,12 +260,13 @@ public:
             mDefinitions.value(QStringLiteral("shape")).toObject().value(QStringLiteral("choices")).toArray();
         for (const QJsonValue choice : choices)
         {
-            if (choice.toString() != QStringLiteral("Flat") && choice.toString() != HEIGHTMAP_SHAPE)
+            if (choice.toString() != QStringLiteral("Flat") && choice.toString() != HEIGHTMAP_SHAPE &&
+                choice.toString() != SAMPLED_TERRAIN_SHAPE)
             {
                 Preset->addItem(choice.toString());
             }
         }
-        if (shape != QStringLiteral("Flat") && shape != HEIGHTMAP_SHAPE)
+        if (shape != QStringLiteral("Flat") && hasHeightSource == false)
         {
             Preset->setCurrentText(shape);
         }
@@ -306,17 +314,20 @@ public:
     {
         const bool isFlat = Mode->currentIndex() == FLAT_TAB;
         const bool isImport = Mode->currentIndex() == IMPORT_TAB;
+        const bool hasSampledSource = isImport == true && mHasSampledSource == true;
         const bool isGenerate = Mode->currentIndex() == GENERATE_TAB;
         const bool hasAdvanced = isGenerate == true && Advanced->isChecked() == true;
         mForm->setRowVisible(mPresetRow, isGenerate);
         mForm->setRowVisible(Import, isImport);
         mForm->setRowVisible(HeightmapInfo, isImport);
-        mForm->setRowVisible(FlipX, isImport);
-        mForm->setRowVisible(FlipZ, isImport);
-        mForm->setRowVisible(Fields.value(QStringLiteral("relief")), isFlat == false);
+        mForm->setRowVisible(FlipX, isImport == true && hasSampledSource == false);
+        mForm->setRowVisible(FlipZ, isImport == true && hasSampledSource == false);
+        mForm->setRowVisible(Fields.value(QStringLiteral("width")), hasSampledSource == false);
+        mForm->setRowVisible(Fields.value(QStringLiteral("depth")), hasSampledSource == false);
+        mForm->setRowVisible(Fields.value(QStringLiteral("relief")), isFlat == false && hasSampledSource == false);
         mForm->setRowVisible(Advanced, isGenerate);
         mForm->setRowVisible(Fields.value(QStringLiteral("minimumElevation")),
-                             isFlat == true || isImport == true || hasAdvanced == true);
+                             isFlat == true || (isImport == true && hasSampledSource == false) || hasAdvanced == true);
         const TerrainBrush brush = GetBrush();
         mForm->setRowVisible(BrushRadius, brush != TerrainBrush::Off);
         mForm->setRowVisible(BrushHeight, brush == TerrainBrush::Flatten);
@@ -340,36 +351,46 @@ public:
         QJsonObject recipe = mInitialRecipe;
         const bool isFlat = Mode->currentIndex() == FLAT_TAB;
         const bool isImport = Mode->currentIndex() == IMPORT_TAB;
-        if (isImport == true && mHeightmap.isEmpty() == true)
+        const bool hasSampledSource = isImport == true && mHasSampledSource == true;
+        if (isImport == true && mHeightSource.isEmpty() == true)
         {
 #if defined(Q_OS_WASM)
             Status->setText(
-                QStringLiteral("Import the heightmap in the native editor, then reopen the saved World here."));
+                QStringLiteral("Import the height source in the native editor, then reopen the saved World here."));
 #else
-            Status->setText(QStringLiteral("Choose a grayscale PNG to preview its heightmap."));
+            Status->setText(QStringLiteral("Choose a grayscale PNG or a sampled height JSON file."));
 #endif
             return false;
         }
-        recipe.insert(QStringLiteral("shape"),
-                      isImport == true ? QString(HEIGHTMAP_SHAPE)
-                      : isFlat == true ? QStringLiteral("Flat")
-                                       : Preset->currentText());
-        if (isImport == true)
+        recipe.remove(HEIGHTMAP_FIELD);
+        recipe.remove(SAMPLED_TERRAIN_FIELD);
+        if (hasSampledSource == true)
         {
-            QJsonObject map = mHeightmap;
-            map.insert(QStringLiteral("flipX"), FlipX->isChecked());
-            map.insert(QStringLiteral("flipZ"), FlipZ->isChecked());
-            recipe.insert(HEIGHTMAP_FIELD, map);
+            SetSampledTerrainSource(mHeightSource, recipe);
         }
         else
         {
-            recipe.remove(HEIGHTMAP_FIELD);
+            recipe.insert(QStringLiteral("shape"),
+                          isImport == true ? QString(HEIGHTMAP_SHAPE)
+                          : isFlat == true ? QStringLiteral("Flat")
+                                           : Preset->currentText());
+        }
+        if (isImport == true && hasSampledSource == false)
+        {
+            QJsonObject map = mHeightSource;
+            map.insert(QStringLiteral("flipX"), FlipX->isChecked());
+            map.insert(QStringLiteral("flipZ"), FlipZ->isChecked());
+            recipe.insert(HEIGHTMAP_FIELD, map);
         }
         recipe.insert(QStringLiteral("surface"),
                       PaintSurface->isChecked() == true ? QStringLiteral("Generated") : QStringLiteral("Plain"));
         recipe.insert(QStringLiteral("rivers"), Rivers->isChecked());
         for (QMap<QString, QLineEdit*>::const_iterator field = Fields.constBegin(); field != Fields.constEnd(); ++field)
         {
+            if (hasSampledSource == true && IsTerrainSurfaceProperty(field.key()) == false)
+            {
+                continue;
+            }
             // Surface and river fields apply to every source; the shape fields only to generated terrain.
             const bool isSourceIndependent =
                 field.key() == QStringLiteral("width") || field.key() == QStringLiteral("depth") ||
@@ -383,6 +404,11 @@ public:
             {
                 return false;
             }
+        }
+        if (hasSampledSource == true)
+        {
+            outRecipe = foundation::Move(recipe);
+            return true;
         }
         const float64 base = recipe.value(QStringLiteral("minimumElevation")).toDouble();
         const QJsonObject upper = mDefinitions.value(QStringLiteral("maximumElevation")).toObject();
@@ -418,17 +444,29 @@ public:
         return true;
     }
 
-    void SetHeightmap(const QJsonObject& heightmap)
+    void SetHeightSource(const QJsonObject& source, bool hasSampledSource)
     {
-        mHeightmap = heightmap;
+        mHeightSource = source;
+        mHasSampledSource = hasSampledSource;
         const QSignalBlocker blockX(FlipX);
         const QSignalBlocker blockZ(FlipZ);
-        FlipX->setChecked(heightmap.value(QStringLiteral("flipX")).toBool());
-        FlipZ->setChecked(heightmap.value(QStringLiteral("flipZ")).toBool());
-        const QJsonArray rows = heightmap.value(QStringLiteral("rows")).toArray();
+        FlipX->setChecked(source.value(QStringLiteral("flipX")).toBool());
+        FlipZ->setChecked(source.value(QStringLiteral("flipZ")).toBool());
+        const QJsonArray rows = source.value(QStringLiteral("rows")).toArray();
+        if (hasSampledSource == true && rows.isEmpty() == false)
+        {
+            HeightmapInfo->setText(QStringLiteral("%1 × %2 exact samples, %3 m apart. First sample at local −X, −Z.")
+                                       .arg(rows.first().toArray().size())
+                                       .arg(rows.size())
+                                       .arg(source.value(QStringLiteral("spacingMetres")).toDouble(),
+                                            0,
+                                            'g',
+                                            QLocale::FloatingPointShortest));
+            return;
+        }
         HeightmapInfo->setText(
             rows.isEmpty() == true
-                ? QStringLiteral("Choose an 8- or 16-bit grayscale PNG.")
+                ? QStringLiteral("Choose a grayscale PNG or a sampled height JSON file.")
                 : QStringLiteral("%1 × %2 samples. Image top-left maps to local −X, −Z before flips.")
                       .arg(rows.first().toArray().size())
                       .arg(rows.size()));
@@ -654,7 +692,8 @@ private:
     QWidget* mPresetRow;
     QJsonObject mDefinitions;
     QJsonObject mInitialRecipe;
-    QJsonObject mHeightmap;
+    QJsonObject mHeightSource;
+    bool mHasSampledSource = false;
 };
 
 void WorldWorkspace::initializeTerrainAuthoring()
@@ -691,21 +730,26 @@ void WorldWorkspace::initializeTerrainAuthoring()
     connect(panel->Import, &QPushButton::clicked, this, [this, panel, changeSource]() {
         const uint64 sequence = panel->Sequence;
         const QString path = QFileDialog::getOpenFileName(this,
-                                                          QStringLiteral("Import Terrain Heightmap"),
+                                                          QStringLiteral("Import Terrain Height Source"),
                                                           {},
-                                                          QStringLiteral("Grayscale PNG (*.png)"));
+                                                          QStringLiteral("Terrain height sources (*.png *.json)"));
         if (path.isEmpty() == true || panel->IsOpen == false || panel->Sequence != sequence)
         {
             return;
         }
         QJsonObject map;
         QString error;
-        if (ImportTerrainHeightmap(path, map, error) == false)
+        const bool hasSampledSource =
+            QFileInfo(path).suffix().compare(QStringLiteral("json"), Qt::CaseInsensitive) == 0;
+        const bool isImported = hasSampledSource == true ? ImportSampledTerrainHeights(path, map, error)
+                                                         : ImportTerrainHeightmap(path, map, error);
+        if (isImported == false)
         {
             panel->Status->setText(error);
             return;
         }
-        panel->SetHeightmap(map);
+        panel->SetHeightSource(map, hasSampledSource);
+        panel->UpdateFields();
         changeSource();
     });
 #endif
@@ -1457,10 +1501,12 @@ void WorldWorkspace::commitTerrainDraft()
         panel.Refresh->setVisible(isStroke);
         return;
     }
+    const QLatin1StringView previousSourceField =
+        panel.GetCommittedRecipe().contains(SAMPLED_TERRAIN_FIELD) == true ? SAMPLED_TERRAIN_FIELD : HEIGHTMAP_FIELD;
     const QJsonArray previousRows =
-        panel.GetCommittedRecipe().value(HEIGHTMAP_FIELD).toObject().value(QStringLiteral("rows")).toArray();
+        panel.GetCommittedRecipe().value(previousSourceField).toObject().value(QStringLiteral("rows")).toArray();
     const QJsonArray nextRows =
-        panel.ReadyRecipe.value(HEIGHTMAP_FIELD).toObject().value(QStringLiteral("rows")).toArray();
+        panel.ReadyRecipe.value(previousSourceField).toObject().value(QStringLiteral("rows")).toArray();
     const bool shouldReplaceHeightmap = previousRows.isEmpty() == false && previousRows != nextRows;
     if (panel.RemovedStrokes != 0 || shouldReplaceHeightmap == true)
     {
@@ -1477,7 +1523,7 @@ void WorldWorkspace::commitTerrainDraft()
             {
                 message += QLatin1Char(' ');
             }
-            message += QStringLiteral("Applying replaces the embedded %1 × %2 heightmap with the selected source.")
+            message += QStringLiteral("Applying replaces the embedded %1 × %2 height samples with the selected source.")
                            .arg(previousRows.first().toArray().size())
                            .arg(previousRows.size());
         }
