@@ -14,7 +14,7 @@ The runtime lands in stages. Each row names what the engine does today.
 | Part of this decision | State |
 | --- | --- |
 | [Explicit device and surface](#explicit-device-and-surface) for the clear-only compatibility path, with startup rollback, skipped acquisition and the headless profile | Implemented in `FramePresenter` ([frame_presenter.cpp](../../modules/runtime/game_host/src/frame_presenter.cpp)) and checked by `ludus_game_host_session_tests` (`[presenter]`). The device cases need a physical graphics device and skip without one. |
-| RenderFrame writer, snapshot slots and admission | Not implemented. GameHost still presents the clear colour only. |
+| RenderFrame writer and snapshot slots | Implemented. GameApi 1.2 adds `Capability::WorldFrame` and `ExtractRenderFrame` ([render_frame.h](../../modules/runtime/game_api/include/ludus/runtime/game_api/render_frame.h)). GameHost's checked writer and three-slot pool ([render_frame_pool.cpp](../../modules/runtime/game_host/src/render_frame_pool.cpp)) enforce the profile limits, defer at capacity and match every notification to a slot incarnation. The `[render-frame]` cases of `ludus_game_host_session_tests` replay the reload and capacity traces at the pool boundary. The loader and the Play tooling accept ABI 1.2 modules. FramePresenter does not call extraction yet and still presents the clear colour only. |
 | Renderer admission, resource leases and Engine Raster drawing | Not implemented. |
 | Hosted frame identity, consumer return and presentation acknowledgement | Not implemented. The hosted channel reports image releases only. |
 | Supervised Play reload and capacity traces | Not implemented. |

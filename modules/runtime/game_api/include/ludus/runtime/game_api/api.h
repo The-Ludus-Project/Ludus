@@ -13,6 +13,7 @@
 #include <ludus/foundation/base/config.h>
 
 #include <ludus/runtime/game_api/abi.h>
+#include <ludus/runtime/game_api/render_frame.h>
 #include <ludus/runtime/game_api/services.h>
 
 namespace ludus::runtime::game_api
@@ -184,6 +185,19 @@ struct GameApiTable final
                                  ByteSpan response,
                                  usize* outBytesWritten,
                                  uint32* outPaused) noexcept = nullptr;
+
+    /// @brief Describe the completed World as one RenderFrame snapshot.
+    ///
+    /// The host calls this on its loop thread after the last successful Update of a presentation opportunity,
+    /// and only when it has a free snapshot slot. The module appends value records through writer, which is
+    /// valid only until this call returns; each append copies before returning, so the module may pass views
+    /// of its own World storage. A non-Ok return, or any failed append, makes the host discard the whole
+    /// snapshot and keep presenting its last drawable. The module must not retain writer or call it later.
+    /// @param instance The live instance.
+    /// @param writer Host-owned writer for this call only; never null.
+    /// @return Ok when the snapshot is complete, otherwise the reason it is not.
+    /// @note Optional ABI 1.2 tail, gated by Capability::WorldFrame. See ADR 0028.
+    Status (*ExtractRenderFrame)(GameInstance* instance, const RenderFrameWriter* writer) noexcept = nullptr;
 };
 
 // The single exported entry symbol. Spelled as a macro so host and module agree.

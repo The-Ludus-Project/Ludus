@@ -16,8 +16,7 @@ set_target_properties(ludus_runtime_game_host PROPERTIES
 
 # Generate the host/module ABI identity header from ACTUAL build inputs. The
 # string both host and module stamp and the host compares exactly before Create.
-set(LUDUS_GAME_ABI_MAJOR 1)
-set(LUDUS_GAME_ABI_MINOR 1)
+# LUDUS_GAME_ABI_MAJOR and LUDUS_GAME_ABI_MINOR come from the root CMakeLists.txt.
 if(NOT DEFINED LUDUS_TARGET_TRIPLE OR LUDUS_TARGET_TRIPLE STREQUAL "")
     set(LUDUS_TARGET_TRIPLE "${CMAKE_CXX_COMPILER_TARGET}")
 endif()
@@ -42,6 +41,8 @@ target_sources(ludus_runtime_game_host
         src/entry.cpp
         src/frame_presenter.cpp
         src/internal/frame_presenter.h
+        src/render_frame_pool.cpp
+        src/internal/render_frame_pool.h
         src/host_pacing.cpp
         src/host_services.cpp
         src/identity.cpp
@@ -221,7 +222,8 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_game_host_session_tests
         tests/session_tests.cpp
         tests/hosted_timing_replay_tests.cpp
-        tests/frame_presenter_tests.cpp)
+        tests/frame_presenter_tests.cpp
+        tests/render_frame_pool_tests.cpp)
     target_include_directories(ludus_game_host_session_tests PRIVATE ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
     target_link_libraries(ludus_game_host_session_tests PRIVATE Ludus::FoundationThreading
         Ludus::GameHost Ludus::GameApi Ludus::FoundationContainers Ludus::FoundationLogging Ludus::FoundationStrings

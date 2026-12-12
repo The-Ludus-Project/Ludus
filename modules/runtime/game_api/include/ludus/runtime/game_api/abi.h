@@ -30,9 +30,11 @@ inline constexpr uint32 kAbiMajor = 1;
 
 // ABI minor version. Additive, backward-compatible table growth only. The host
 // accepts a module whose AbiMinor <= host minor and negotiates the common size.
-/// ABI 1.1 appends the optional ScriptDebug callback; common-prefix negotiation
-/// preserves modules that advertise only earlier capabilities.
-inline constexpr uint32 kAbiMinor = 1;
+/// ABI 1.1 appends the optional ScriptDebug callback and ABI 1.2 the optional
+/// ExtractRenderFrame callback; common-prefix negotiation preserves modules that
+/// advertise only earlier capabilities. The name predates the UPPER_CASE constant rule and stays
+/// for existing module sources.
+inline constexpr uint32 kAbiMinor = 2; // NOLINT(readability-identifier-naming)
 
 /// @brief Maximum byte length of an opaque identity string in module metadata.
 ///
@@ -79,8 +81,17 @@ enum class Capability : uint32
     AssetReload = 1u << 2,
     /// ABI 1.1 bounded, owner-thread debugger request/response and script pause.
     /// Requires ProcessScriptDebug in the negotiated table; no VM pointer crosses.
-    ScriptDebug = 1u << 3
+    ScriptDebug = 1u << 3,
+    /// ABI 1.2 RenderFrame extraction through a host-lent writer (render_frame.h).
+    /// Requires ExtractRenderFrame in the negotiated table.
+    WorldFrame = 1u << 4
 };
+
+/// Every Capability bit this ABI version defines. A module advertising any other bit is rejected.
+inline constexpr uint32 KNOWN_CAPABILITY_BITS =
+    static_cast<uint32>(Capability::Reload) | static_cast<uint32>(Capability::Properties) |
+    static_cast<uint32>(Capability::AssetReload) | static_cast<uint32>(Capability::ScriptDebug) |
+    static_cast<uint32>(Capability::WorldFrame);
 
 [[nodiscard]] constexpr Capability operator|(Capability a, Capability b) noexcept
 {
