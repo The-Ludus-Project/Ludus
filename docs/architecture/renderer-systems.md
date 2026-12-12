@@ -4517,7 +4517,18 @@ provides a further check on emission weights and compensated path termination;
 Ludus's RGB/bounded profile differs from its broader transport implementation.
 
 Use deterministic random sample addressing by pixel, sample index and dimension,
-with a capture seed and versioned sampler. Retries reproduce uncommitted samples;
+with a capture seed and versioned sampler. Work partitioning never enters an
+address or the accumulation: the CPU oracle's `TilePixels` sets how many pixels
+advance in one step, not the committed bits. The test *RT1 CPU oracle raw AOVs
+are bitwise independent of tile size* compares one-pixel, partial, whole-image and
+oversized tiles under one- and two-shadow-ray light sampling. Thanks to Aras
+Pranckevičius for the cases behind this check. His Daily Pathtracer series shared
+one random state between worker threads, which he replaced for its cache
+contention ([Part 2](https://aras-p.info/blog/2018/03/28/Daily-Pathtracer-Part-2-Fix-Stupid/));
+such a state also ties each sample to thread scheduling. An sRGB conversion inside
+its accumulation made the converged image depend on samples per frame
+([Part 4](https://aras-p.info/blog/2018/03/31/Daily-Pathtracer-Part-4-Fixes-Mitsuba/)).
+Retries reproduce uncommitted samples;
 the accepted-work boundary controls accumulation just as it controls other
 histories. Store an accumulation key containing camera, viewport/resolution,
 scene/pose, lights, materials/textures, origin, sampler and integrator versions.
@@ -4941,6 +4952,16 @@ takes about 5%, so grouping hits by material cannot recover enough to pay for a
 queue. This decision completes issue
 [#1250](https://github.com/The-Ludus-Project/Ludus/issues/1250). Revisit it
 only if a scene's measured non-traversal share is large.
+
+A small, independent data point agrees. Aras Pranckevičius rebuilt a
+sphere-only path tracer breadth-first, with ray buffers per bounce. On a GTX
+1080 Ti the D3D11 version reached 644 Mray/s against 778 Mray/s for the
+one-pass kernel, after replacing per-ray global atomics with one reservation
+per thread group and staging rays in groupshared memory. The CPU version reached 156 against 187 Mray/s; he suspected ray-buffer
+bandwidth ([Daily Pathtracer 11](https://aras-p.info/blog/2018/04/19/Daily-Pathtracer-11-Buffer-Oriented/)
+and [12](https://aras-p.info/blog/2018/04/25/Daily-Pathtracer-12-GPU-Buffer-Oriented-D3D11/)).
+His scene had three simple materials and no hierarchy, so the result measures
+queue overhead rather than the benefit of grouping hits.
 
 The renderer timestamps cover one transport dispatch, so the benchmark compares
 it with diagnostic kernels cooked from the same source.
