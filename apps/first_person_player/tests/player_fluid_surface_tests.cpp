@@ -1,5 +1,5 @@
-#include "playable_snapshot.h"
 #include "player_fluid_surface.h"
+#include <ludus/gameplay/playable_world/playable_snapshot.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>

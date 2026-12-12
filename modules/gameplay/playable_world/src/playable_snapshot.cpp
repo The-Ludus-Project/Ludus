@@ -1,4 +1,4 @@
-#include "playable_snapshot.h"
+#include <ludus/gameplay/playable_world/playable_snapshot.h>
 
 #include <ludus/foundation/base/checked_integer.hpp>
 

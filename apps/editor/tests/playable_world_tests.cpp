@@ -7,9 +7,9 @@
 #include "internal/world_celestial_light.h"
 #include "internal/world_document.h"
 #include "internal/world_switch_inspector.h"
-#include "playable_snapshot.h"
 #include "scene_fixture.h"
 #include "world_climate_fixture.h"
+#include <ludus/gameplay/playable_world/playable_snapshot.h>
 
 #include <ludus/content/scene_format/cooked_world_lighting.h>
 #include <ludus/content/scene_format/playable_world.h>
