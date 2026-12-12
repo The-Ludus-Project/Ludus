@@ -140,9 +140,9 @@ inline bool PrepareImportedLevel(const QString& root,
 }
 
 /// An imported entity as an Editor before canonical Renderable records saved it: its slot in an entity-level
-/// `scene` member, beside `"visible": false` when hidden. The canonical Renderable is removed, or replaced by
-/// `inactiveRenderable` (a World asset Renderable that never owned the draw) when one is given.
-inline QJsonObject MakeLegacySceneEntity(const QJsonObject& entity, const QJsonObject& inactiveRenderable = {})
+/// `scene` member, beside `"visible": false` when hidden. The canonical Renderable is removed; a caller adds any
+/// inactive Renderable values the legacy entity kept.
+inline QJsonObject MakeLegacySceneEntity(const QJsonObject& entity)
 {
     const QString componentsKey = QStringLiteral("components");
     const QString renderableKey = QStringLiteral("renderable");
@@ -151,10 +151,6 @@ inline QJsonObject MakeLegacySceneEntity(const QJsonObject& entity, const QJsonO
     const bool isVisible = slot.value(QStringLiteral("visible")).toBool();
     slot.remove(QStringLiteral("visible"));
     components.remove(renderableKey);
-    if (inactiveRenderable.isEmpty() == false)
-    {
-        components.insert(renderableKey, inactiveRenderable);
-    }
     QJsonObject legacy = entity;
     legacy.insert(componentsKey, components);
     legacy.insert(QStringLiteral("scene"), slot);

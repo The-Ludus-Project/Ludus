@@ -6966,7 +6966,11 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
         {
             if (entities[index].toObject().value(QStringLiteral("id")) == QJsonValue(prop))
             {
-                entities[index] = tests::MakeLegacySceneEntity(entities[index].toObject(), redundant);
+                QJsonObject legacy = tests::MakeLegacySceneEntity(entities[index].toObject());
+                QJsonObject legacyComponents = legacy.value(componentsKey).toObject();
+                legacyComponents.insert(renderable, redundant);
+                legacy.insert(componentsKey, legacyComponents);
+                entities[index] = legacy;
             }
         }
         candidate.insert(QStringLiteral("entities"), entities);
