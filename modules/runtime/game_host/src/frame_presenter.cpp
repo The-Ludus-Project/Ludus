@@ -8,6 +8,7 @@
 #include <ludus/input/key.h>
 #include <ludus/input/keyboard_event.h>
 #include <ludus/platform/keyboard_sink.h>
+#include <ludus/platform/native_window.h>
 #include <ludus/runtime/game_api/checkpoint.h>
 #include <ludus/runtime/game_api/frame_clear.h>
 
@@ -185,7 +186,7 @@ void FramePresenter::FillInput(game_api::FrameInput& frame) const noexcept
     }
     if (mWindow)
     {
-        const auto window = mWindow->GetNativeWindowInfo();
+        const platform::NativeWindowInfo window = mWindow->GetNativeWindowInfo();
         frame.Width = window.Width;
         frame.Height = window.Height;
     }
@@ -208,8 +209,8 @@ RunResult FramePresenter::Present(const game_api::RenderParams& render) noexcept
         return startup;
     }
     namespace rhi = graphics::rhi;
-    const auto& clear = mClearDigest == 0 ? render : mClearConfiguration;
-    const auto window = mWindow->GetNativeWindowInfo();
+    const game_api::RenderParams& clear = mClearDigest == 0 ? render : mClearConfiguration;
+    const platform::NativeWindowInfo window = mWindow->GetNativeWindowInfo();
     const rhi::DeviceStatus target = rhi::SetFrameTarget(mDevice,
                                                          mSurface,
                                                          {

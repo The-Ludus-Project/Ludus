@@ -77,10 +77,11 @@ public:
     {
         return true;
     }
-    void SetExtent(uint32 width, uint32 height) noexcept
+    /// Give the target its test extent, or a zero extent that skips acquisition.
+    void SetHasArea(bool hasArea) noexcept
     {
-        mNativeWindowInfo.Width = width;
-        mNativeWindowInfo.Height = height;
+        mNativeWindowInfo.Width = hasArea == true ? TARGET_WIDTH : 0;
+        mNativeWindowInfo.Height = hasArea == true ? TARGET_HEIGHT : 0;
     }
 
 private:
@@ -94,13 +95,19 @@ TargetWindow* MakeWindow(platform::WindowSystem system, WindowTrace& inoutTrace)
     return windowOrNull;
 }
 
+/// Transfer a test window to the presenter's owner type. The caller's typed pointer stays usable as a borrow.
+core::UniquePtr<platform::Window> AdoptWindow(TargetWindow* window) noexcept
+{
+    platform::Window* owned = window;
+    return core::UniquePtr<platform::Window>(owned);
+}
+
 /// Start a presenter on a headless frame target, or skip the case where no device can start.
 TargetWindow& StartOnHeadlessTarget(FramePresenter& inoutPresenter, WindowTrace& inoutTrace)
 {
     REQUIRE(inoutPresenter.Start(Presentation::Headless) == RunResult::Ok);
     TargetWindow* window = MakeWindow(platform::WindowSystem::Headless, inoutTrace);
-    if (FramePresenterAccess::StartOnWindow(inoutPresenter, core::UniquePtr<platform::Window>(window)) !=
-        RunResult::Ok)
+    if (FramePresenterAccess::StartOnWindow(inoutPresenter, AdoptWindow(window)) != RunResult::Ok)
     {
         SKIP("[capability-unavailable:portable-raster] No graphics device starts on a headless frame target");
     }
@@ -149,8 +156,7 @@ TEST_CASE("a failed device start keeps its error and releases the window", "[pre
     REQUIRE(presenter.Start(Presentation::Headless) == RunResult::Ok);
     // A hosted window without a surface channel is rejected by every backend before any GPU work.
     TargetWindow* window = MakeWindow(platform::WindowSystem::Hosted, trace);
-    CHECK(FramePresenterAccess::StartOnWindow(presenter, core::UniquePtr<platform::Window>(window)) ==
-          RunResult::RenderingUnavailable);
+    CHECK(FramePresenterAccess::StartOnWindow(presenter, AdoptWindow(window)) == RunResult::RenderingUnavailable);
     CHECK(trace.IsDestroyed == true);
     CHECK(presenter.Windowed() == false);
     CHECK(FramePresenterAccess::HasWindow(presenter) == false);
@@ -195,7 +201,7 @@ TEST_CASE("a skipped acquisition opens no frame and presents nothing", "[present
     REQUIRE(presenter.PresentedFrames() == 1);
 
     // A zero-size target skips acquisition; the loop continues without a frame.
-    window.SetExtent(0, 0);
+    window.SetHasArea(false);
     for (int32 attempt = 0; attempt < 3; ++attempt)
     {
         CAPTURE(attempt);
@@ -205,7 +211,7 @@ TEST_CASE("a skipped acquisition opens no frame and presents nothing", "[present
         CHECK(IsFrameOpen(presenter) == false);
     }
 
-    window.SetExtent(TARGET_WIDTH, TARGET_HEIGHT);
+    window.SetHasArea(true);
     CHECK(presenter.Present({}) == RunResult::Ok);
     CHECK(presenter.PresentedFrames() == 2);
     CHECK(GetSurfaceInfo(presenter).SubmittedFrames == 2);
