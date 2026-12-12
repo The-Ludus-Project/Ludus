@@ -1,6 +1,6 @@
 #include "player_fluid_surface.h"
 
-#include "playable_snapshot.h"
+#include <ludus/gameplay/playable_world/playable_snapshot.h>
 
 #include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/scalar.hpp>

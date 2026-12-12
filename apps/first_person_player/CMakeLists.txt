@@ -1,13 +1,6 @@
-add_library(ludus_playable_snapshot STATIC playable_snapshot.cpp playable_lighting.cpp)
-target_include_directories(ludus_playable_snapshot PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ludus_playable_snapshot
-    PUBLIC Ludus::GameplayCamera Ludus::FoundationParsingJson Ludus::Resources Ludus::GameplayWeather Ludus::GameplayWorld
-           "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
-    PRIVATE Ludus::GraphicsRenderer Ludus::SceneFormat Ludus::Content)
-ludus_apply_project_defaults(ludus_playable_snapshot)
-
 add_library(ludus_player_earth_sky STATIC player_earth_sky.cpp player_sky_clock.cpp)
-target_link_libraries(ludus_player_earth_sky PUBLIC ludus_playable_snapshot
+target_include_directories(ludus_player_earth_sky PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_earth_sky PUBLIC Ludus::GameplayPlayableWorld
     "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" "$<COMPILE_ONLY:Ludus::GameplayTraversal>")
 ludus_apply_project_defaults(ludus_player_earth_sky)
 
@@ -15,7 +8,7 @@ add_library(ludus_player_fluid_surface STATIC player_fluid_surface.cpp)
 target_include_directories(ludus_player_fluid_surface PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_fluid_surface PUBLIC Ludus::FoundationTime Ludus::GameplayWorld
     Ludus::FoundationMath "$<COMPILE_ONLY:Ludus::GraphicsRenderer>" Ludus::PhysicsFluid
-    PRIVATE ludus_playable_snapshot)
+    PRIVATE Ludus::GameplayPlayableWorld)
 ludus_apply_project_defaults(ludus_player_fluid_surface)
 
 # Play's climate-driven cloud layer: advances the mounted climate and moves the coverage map with the wind.
@@ -28,13 +21,13 @@ ludus_apply_project_defaults(ludus_player_cloud_weather)
 add_library(ludus_player_sequences STATIC player_sequence.cpp)
 target_include_directories(ludus_player_sequences PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_sequences
-    PUBLIC ludus_playable_snapshot "$<COMPILE_ONLY:Ludus::GameplayTraversal>" "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
+    PUBLIC Ludus::GameplayPlayableWorld "$<COMPILE_ONLY:Ludus::GameplayTraversal>" "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
     PRIVATE Ludus::SequenceContent Ludus::FoundationLogging)
 ludus_apply_project_defaults(ludus_player_sequences)
 
 add_library(ludus_player_switches STATIC player_switch.cpp)
 target_include_directories(ludus_player_switches PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ludus_player_switches PUBLIC ludus_playable_snapshot Ludus::GameplayTraversal Ludus::Input
+target_link_libraries(ludus_player_switches PUBLIC Ludus::GameplayPlayableWorld Ludus::GameplayTraversal Ludus::Input
     PRIVATE Ludus::FoundationLogging)
 ludus_apply_project_defaults(ludus_player_switches)
 
@@ -68,7 +61,7 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_player_sequence_tests PROPERTIES LABELS "unit;world;sequence" TIMEOUT 30)
 
     add_executable(ludus_player_fluid_surface_tests tests/player_fluid_surface_tests.cpp)
-    target_link_libraries(ludus_player_fluid_surface_tests PRIVATE ludus_player_fluid_surface ludus_playable_snapshot
+    target_link_libraries(ludus_player_fluid_surface_tests PRIVATE ludus_player_fluid_surface Ludus::GameplayPlayableWorld
         Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_player_fluid_surface_tests)
     ludus_enable_test_exceptions(ludus_player_fluid_surface_tests)
@@ -114,7 +107,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_route.h player_world.h
         route_hitch.h)
-    target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal ludus_playable_snapshot
+    target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
         ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences ludus_player_switches ludus_player_earth_sky
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
