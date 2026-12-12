@@ -1,4 +1,7 @@
 #include "internal/application.h"
+#if defined(LUDUS_WORLD_CRASH_CAPTURE)
+#    include "world_crash_reporting.h"
+#endif
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/parse_number.hpp>
 #include <ludus/foundation/base/pointer.hpp>
@@ -336,6 +339,30 @@ int main(int argc, char** argv)
             ludus::foundation::logging::LogSystem::Shutdown();
         }
     } cleanup;
+#if defined(LUDUS_WORLD_CRASH_CAPTURE)
+    const bool canSubmit = argc > 1 && std::string_view(argv[1]) == "--send-crash-reports";
+    if (canSubmit == true)
+    {
+        --argc;
+        ++argv;
+    }
+    if (StartWorldCrashReporting(canSubmit) == false)
+    {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                        "World crash reporting unavailable. Check the packaged handler and writable profile. "
+                        "Sending requires a configured destination. Omit --send-crash-reports to play locally.");
+        if (canSubmit == true)
+        {
+            return 1;
+        }
+    }
+#    if LUDUS_WORLD_CRASH_QUALIFICATION
+    else if (argc == 2 && std::string_view(argv[1]) == "--qualify-world-crash")
+    {
+        TriggerWorldQualificationCrash();
+    }
+#    endif
+#endif
     // --level is an explicit bounded read. The same codec validates Editor and
     // runtime; loading never rewrites, builds or repairs the source project.
     // Static storage: the 64 KiB buffer on main's frame left the browser build's
