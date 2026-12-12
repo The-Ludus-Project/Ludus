@@ -3464,13 +3464,13 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                             -outgoingWorld,
                             normalWorld,
                             isSmoothConductor == true
-                                ? MakeWaveConductorMueller(cosine, GetReferenceWaveIndex(bsdf))
-                                : MakeWaveDielectricMueller(
-                                    cosine,
-                                    ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
-                                    bsdf.Model == MaterialModel::ThinDielectric,
-                                    bsdf.IsViewerInside,
-                                    isTransmitted == false),
+                            ? MakeWaveConductorMueller(cosine, GetReferenceWaveIndex(bsdf))
+                            : MakeWaveDielectricMueller(
+                                cosine,
+                                ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
+                                bsdf.Model == MaterialModel::ThinDielectric,
+                                bsdf.IsViewerInside,
+                                isTransmitted == false),
                             1);
                     }
                     else
@@ -3521,8 +3521,8 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                     AppendWaveRelayEvent(inout relay,
                                          bsdf.Model == MaterialModel::Dielectric,
                                          isSmoothConductor == true
-                                             ? 1.0
-                                             : ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
+                                         ? 1.0
+                                         : ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
                                          bsdf.IsViewerInside,
                                          isTransmitted == false,
                                          positionWorld);

@@ -929,7 +929,7 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                         AppendWaveRelayEvent(inout relay,
                                              material.Model == MaterialModel::Dielectric,
                                              isSmoothConductor == true ? 1.0
-                                                                       : GetDielectricIndex(material, wavelengthNanometers),
+                                             : GetDielectricIndex(material, wavelengthNanometers),
                                              dot(material.ShadingNormalWorld, viewWorld) < 0,
                                              continuation.IsTransmission == false,
                                              hit.PositionWorld);
