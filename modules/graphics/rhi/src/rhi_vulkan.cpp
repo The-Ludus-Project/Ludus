@@ -18,6 +18,8 @@
 #include "internal/vma.h"
 #include <ludus/foundation/containers/borrowed_view.hpp>
 
+#include <ludus/graphics/rhi/lifetime.h>
+
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/scalar.hpp>

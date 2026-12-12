@@ -25,8 +25,12 @@ static const float SUBSURFACE_PROFILE_DENOMINATOR_SCALE = 8;
 static const float SUBSURFACE_DIELECTRIC_REFLECTANCE = .04;
 static const float SUBSURFACE_BASIS_POLE_COSINE = .999;
 static const uint SUBSURFACE_AXES = 3;
-// VisitSubsurfaceHits' stop index when it only counts.
-static const uint SUBSURFACE_COUNT_ONLY = 0xffffffff;
+enum SubsurfaceProbeMode : uint
+{
+    Count,
+    Select,
+    FindNearest,
+};
 
 /// SubsurfaceExit.Outcome, ReferenceSubsurfaceOutcome's values.
 static const uint SUBSURFACE_EXIT = 0;
@@ -80,12 +84,62 @@ float3 EvaluateSubsurfaceProfile(float3 distanceWorld, float radiusWorld)
                   EvaluateSubsurfaceChannelProfile(distanceWorld.y, radiusWorld),
                   EvaluateSubsurfaceChannelProfile(distanceWorld.z, radiusWorld));
 }
-/// Visit the region's hits of the probe ray over [0, MaximumDistanceWorld] in the near-child-first order of TraceBvh,
-/// without its closest-hit culling. Returns the hits visited; stops at hit number stopIndex (zero-based), writing it.
-uint VisitSubsurfaceHits(BvhRay ray, uint region, uint stopIndex, out BvhHit outHit)
+// Matched finite-slab fit and normalization. See reference_subsurface.cpp for the calibration and attribution.
+float ComputeSlabProfileScale(float albedo,
+                              float thicknessWorld,
+                              float distanceWorld,
+                              float scaledThickness,
+                              bool isTransmission)
+{
+    if (thicknessWorld <= 0 || distanceWorld <= 0)
+    {
+        return isTransmission == true ? 0.0 : 1.0;
+    }
+    const float solidBlend =
+        clamp((scaledThickness - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE) /
+                  (LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE - LUDUS_REFERENCE_SUBSURFACE_SLAB_THIN_SCALE),
+              0.0,
+              1.0);
+    static const float SMOOTHSTEP_SCALE = 3;
+    const float thinWeight = 1 - solidBlend * solidBlend * (SMOOTHSTEP_SCALE - 2 * solidBlend);
+    const float singleScatterAlbedo = clamp(albedo, 0.0, 1.0);
+    const float opticalDepth = scaledThickness * LUDUS_REFERENCE_SUBSURFACE_SLAB_OPTICAL_DEPTH_SCALE;
+    const float root = 1 + sqrt(1 - singleScatterAlbedo);
+    const float reflectionRate = LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_BASE -
+                                 LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTION_RATE_SLOPE * singleScatterAlbedo;
+    const float reflection = (LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_BASE +
+                              LUDUS_REFERENCE_SUBSURFACE_SLAB_REFLECTANCE_SLOPE * singleScatterAlbedo) *
+                             (1 - exp(-reflectionRate * opticalDepth)) / (root * root);
+    if (isTransmission == false)
+    {
+        return 1 - thinWeight * (1 - reflection);
+    }
+
+    const float radialThickness = thicknessWorld / distanceWorld;
+    if (radialThickness >= SUBSURFACE_RADIUS_SCALE)
+    {
+        return 0;
+    }
+    const float nearTail = exp(-radialThickness) - (1 - SUBSURFACE_NEAR_CAPTURED);
+    const float farTail = exp(-radialThickness / SUBSURFACE_FAR_DISTANCE_SCALE) - (1 - SUBSURFACE_FAR_CAPTURED);
+    const float tail =
+        (SUBSURFACE_NEAR_WEIGHT * nearTail + (1 - SUBSURFACE_NEAR_WEIGHT) * farTail) / GetSubsurfaceCapturedEnergy();
+    const float transmissionRate = LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_RATE_BASE -
+                                   LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_RATE_SLOPE * singleScatterAlbedo;
+    const float transmissionPower = LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_POWER_BASE +
+                                    LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMISSION_POWER_SLOPE * singleScatterAlbedo;
+    const float transmissionDepth = exp(transmissionPower * log(opticalDepth));
+    const float transmission = (LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_BASE +
+                                LUDUS_REFERENCE_SUBSURFACE_SLAB_TRANSMITTANCE_SLOPE * singleScatterAlbedo) *
+                               (1 - exp(-opticalDepth)) * exp(-transmissionRate * transmissionDepth);
+    return tail > 0 ? thinWeight * min(tail, min(transmission, 1 - reflection)) / tail : 0.0;
+}
+/// Visit the region's hits in the near-child-first order of TraceBvh. Return the count and write either the
+/// requested hit by index or the nearest hit of the segment.
+uint VisitSubsurfaceHits(BvhRay ray, uint region, SubsurfaceProbeMode mode, uint stopIndex, out BvhHit outHit)
 {
     outHit.Triangle = LUDUS_GPU_PREVIEW_INVALID_TRIANGLE;
-    outHit.DistanceWorld = 0;
+    outHit.DistanceWorld = mode == SubsurfaceProbeMode::FindNearest ? ray.MaximumDistanceWorld : 0;
     outHit.Barycentric = 0;
     outHit.HasExceededStack = false;
     uint visited = 0;
@@ -121,12 +175,17 @@ uint VisitSubsurfaceHits(BvhRay ray, uint region, uint stopIndex, out BvhHit out
             if (GetSubsurfaceRegion(triangle) != region ||
                 IntersectBvhTriangle(triangle, ray, ray.MaximumDistanceWorld, distanceWorld, barycentric) == false)
                 continue;
-            if (visited == stopIndex)
+            bool isIndexedHit = mode == SubsurfaceProbeMode::Select && visited == stopIndex;
+            bool isNearest = mode == SubsurfaceProbeMode::FindNearest &&
+                             (distanceWorld < outHit.DistanceWorld ||
+                              (distanceWorld == outHit.DistanceWorld && triangle < outHit.Triangle));
+            if (isIndexedHit == true || isNearest == true)
             {
                 outHit.Triangle = triangle;
                 outHit.DistanceWorld = distanceWorld;
                 outHit.Barycentric = barycentric;
-                return visited;
+                if (isIndexedHit == true)
+                    return visited;
             }
             ++visited;
         }
@@ -202,12 +261,13 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle,
     float captured = isNear == true ? SUBSURFACE_NEAR_CAPTURED : SUBSURFACE_FAR_CAPTURED;
     float radiusWorld = -decayWorld * log(1 - randomsA.w * captured);
     float angle = 2 * PI * randomsB.x;
-    float sphereRadiusWorld = SUBSURFACE_RADIUS_SCALE * max(max(distanceWorld.x, distanceWorld.y), distanceWorld.z);
+    float largestDistanceWorld = max(max(distanceWorld.x, distanceWorld.y), distanceWorld.z);
+    float sphereRadiusWorld = SUBSURFACE_RADIUS_SCALE * largestDistanceWorld;
     float3 radialWorld = (firstWorld * cos(angle) + secondWorld * sin(angle)) * radiusWorld;
     BvhRay probe =
         MakeSubsurfaceChord(entryWorld, radialWorld, GetSubsurfaceAxis(entryNormalWorld, axis), sphereRadiusWorld);
     BvhHit hit;
-    uint count = VisitSubsurfaceHits(probe, region, SUBSURFACE_COUNT_ONLY, hit);
+    uint count = VisitSubsurfaceHits(probe, region, SubsurfaceProbeMode::Count, 0, hit);
     if (hit.HasExceededStack == true)
     {
         result.Outcome = SUBSURFACE_CAPACITY_EXCEEDED;
@@ -216,7 +276,7 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle,
     if (count == 0)
         return result;
     uint chosen = min(uint(randomsB.y * float(count)), count - 1);
-    VisitSubsurfaceHits(probe, region, chosen, hit);
+    VisitSubsurfaceHits(probe, region, SubsurfaceProbeMode::Select, chosen, hit);
     if (hit.HasExceededStack == true || hit.Triangle == LUDUS_GPU_PREVIEW_INVALID_TRIANGLE)
     {
         result.Outcome = hit.HasExceededStack == true ? SUBSURFACE_CAPACITY_EXCEEDED : SUBSURFACE_INVALID;
@@ -251,7 +311,8 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle,
             otherCount =
                 VisitSubsurfaceHits(MakeSubsurfaceChord(entryWorld, otherRadialWorld, axisWorld, sphereRadiusWorld),
                                     region,
-                                    SUBSURFACE_COUNT_ONLY,
+                                    SubsurfaceProbeMode::Count,
+                                    0,
                                     counted);
             if (counted.HasExceededStack == true)
             {
@@ -271,7 +332,34 @@ SubsurfaceExit SampleSubsurfaceExit(uint entryTriangle,
     }
     if (density <= 0)
         return result;
-    result.Weight = albedo * profile / density;
+    BvhRay thicknessProbe;
+    thicknessProbe.OriginWorld = entryWorld;
+    thicknessProbe.DirectionWorld = -entryNormalWorld;
+    thicknessProbe.MaximumDistanceWorld = largestDistanceWorld * LUDUS_REFERENCE_SUBSURFACE_SLAB_SOLID_SCALE;
+    thicknessProbe.MinimumDistanceWorld = largestDistanceWorld * LUDUS_REFERENCE_SUBSURFACE_SLAB_MIN_SCALE;
+    BvhHit opposite;
+    VisitSubsurfaceHits(thicknessProbe, region, SubsurfaceProbeMode::FindNearest, 0, opposite);
+    if (opposite.HasExceededStack == true)
+    {
+        result.Outcome = SUBSURFACE_CAPACITY_EXCEEDED;
+        return result;
+    }
+    float thicknessWorld = 0;
+    if (opposite.Triangle != LUDUS_GPU_PREVIEW_INVALID_TRIANGLE)
+    {
+        float3 oppositeNormalWorld =
+            SceneValue(opposite.Triangle * LUDUS_GPU_PREVIEW_TRIANGLE_WORDS + LUDUS_GPU_PREVIEW_GEOMETRIC_NORMAL_WORD)
+                .xyz;
+        if (dot(oppositeNormalWorld, thicknessProbe.DirectionWorld) > LUDUS_REFERENCE_SUBSURFACE_SLAB_NORMAL_COSINE)
+            thicknessWorld = opposite.DistanceWorld;
+    }
+    bool isTransmission = dot(exitNormalWorld, entryNormalWorld) < 0 && dot(offsetWorld, entryNormalWorld) < 0;
+    float scaledThickness = thicknessWorld / largestDistanceWorld;
+    float3 scale =
+        float3(ComputeSlabProfileScale(albedo.x, thicknessWorld, distanceWorld.x, scaledThickness, isTransmission),
+               ComputeSlabProfileScale(albedo.y, thicknessWorld, distanceWorld.y, scaledThickness, isTransmission),
+               ComputeSlabProfileScale(albedo.z, thicknessWorld, distanceWorld.z, scaledThickness, isTransmission));
+    result.Weight = albedo * profile * scale / density;
     if (IsFiniteBits(result.Weight) == false)
     {
         result.Outcome = SUBSURFACE_INVALID;

@@ -1,4 +1,5 @@
 #include "internal/module_loader.h"
+#include "internal/static_game_api.h"
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -230,6 +231,22 @@ LoadedModule& LoadedModule::operator=(LoadedModule&& other) noexcept
         other.Generation_ = 0;
     }
     return *this;
+}
+
+bool LoadedModule::LoadStatic(game_api::GetGameApiFn entry, uint64 generation) noexcept
+{
+    game_api::StaticGameApi api;
+    if (IsLoaded() == true || game_api::BindStaticGameApi(entry, api) == false)
+    {
+        return false;
+    }
+    Table_ = api.Table;
+    if (api.HasScriptDebug == true)
+    {
+        Metadata_.Capabilities = static_cast<uint32>(game_api::Capability::ScriptDebug);
+    }
+    Generation_ = generation;
+    return true;
 }
 
 bool LoadedModule::Close() noexcept

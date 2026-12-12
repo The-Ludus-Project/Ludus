@@ -3,8 +3,10 @@
 #include "raster_test_readiness.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/pipeline_preparation.h>
+#include <ludus/graphics/rhi/ray.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -206,15 +208,31 @@ TEST_CASE("Portable incompatible pipeline requests retain accepted draws in both
                                                {streams.GetData(), streams.GetSize()},
                                                {attributes.GetData(), attributes.GetSize()}};
     description.ColorFormats = {firstFormats.GetData(), firstFormats.GetSize()};
+    constexpr char FIRST_NAME[] = "Fixture/First";
+    constexpr char SECOND_NAME[] = "Fixture/Second";
+    constexpr char ALIAS_NAME[] = "Fixture/Alias";
+    description.DebugName = {FIRST_NAME, sizeof(FIRST_NAME) - 1};
     rhi::PipelineRequest first;
     REQUIRE(rhi::RequestPipeline(device, description, first) == rhi::RasterStatus::Pending);
     rhi::testing::RequireReady(device, first);
     description.ColorFormats = {secondFormats.GetData(), secondFormats.GetSize()};
+    description.DebugName = {SECOND_NAME, sizeof(SECOND_NAME) - 1};
     rhi::PipelineRequest second;
     const rhi::RasterStatus secondStatus = rhi::RequestPipeline(device, description, second);
     REQUIRE((secondStatus == rhi::RasterStatus::Pending || secondStatus == rhi::RasterStatus::Ready));
     rhi::testing::RequireReady(device, second, secondStatus);
     rhi::PipelineRequest duplicate;
+    const StaticArray<char, rhi::GPU_SCOPE_NAME_BYTES> oversized{};
+    description.DebugName = {oversized.GetData(), oversized.GetSize()};
+    CHECK(rhi::RequestPipeline(device, description, duplicate) == rhi::RasterStatus::InvalidDescription);
+    rhi::RasterPipelineHandle rejected;
+    CHECK(rhi::CreateRasterPipeline(device, description, rejected) == rhi::RasterStatus::InvalidDescription);
+    rhi::ShaderDescription ray;
+    ray.Stage = rhi::ShaderStage::Compute;
+    ray.DebugName = description.DebugName;
+    rhi::RayQueryProgram rejectedRay;
+    CHECK(rhi::CreateRayQueryProgram(device, ray, rejectedRay) == rhi::RasterStatus::InvalidDescription);
+    description.DebugName = {ALIAS_NAME, sizeof(ALIAS_NAME) - 1};
     REQUIRE(rhi::RequestPipeline(device, description, duplicate) == rhi::RasterStatus::Ready);
     rhi::PipelinePreparationReport report;
     REQUIRE(rhi::GetPipelinePreparationReport(device, report) == rhi::RasterStatus::Ready);

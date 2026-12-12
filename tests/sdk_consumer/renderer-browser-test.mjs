@@ -125,6 +125,8 @@ try {
     color(8,48,[255,0,0,255]); color(24,48,[128,128,0,255]); color(40,48,[0,0,0,255]);
     color(80,4,[255,255,255,255]); color(80,28,[0,0,0,255]); color(60,16,[0,0,255,255]);
     color(72,32,[255,0,0,255]); color(24,26,[0,0,0,255]);
+    color(60,13,[0,0,32,255]); color(60,14,[0,0,223,255]);
+    color(47,16,[0,0,32,255]);
     await page.evaluate(()=>{globalThis.__qaPause=false;});
     await page.waitForFunction(()=>['passed','failed'].includes(document.querySelector('#status').dataset.state),{},{timeout:30000});
     const final=await page.locator('#status').evaluate(n=>({...n.dataset}));

@@ -1,9 +1,10 @@
-// G3 repeatable Linux/Vulkan capture pair. This is a small derivative of the clustered
+// G3 repeatable Vulkan and Metal capture pair. This is a small derivative of the clustered
 // deferred parity fixture, with opaque overlap and an alpha cutout at known depths.
 #include "render_graph_readback_fixture.h"
 #include "renderer_composite.h"
 
 #include <ludus/content/render_graph_format/plan.h>
+#include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -48,6 +49,12 @@ std::string MakeHex(BorrowedView<const uint8> bytes)
     }
     return text;
 }
+std::string ReadProgramName(const rhi::RasterShaderDescription& shader)
+{
+    const BorrowedView<const char> name = shader.Artifact.DebugName;
+    REQUIRE(name.IsEmpty() == false);
+    return {name.GetDataOrNull(), name.GetSize()};
+}
 void WriteText(const std::string& path, const std::string& text)
 {
     REQUIRE(files::WriteFile(path, {reinterpret_cast<const uint8*>(text.data()), text.size()}) == true);
@@ -63,14 +70,20 @@ TEST_CASE("G3 capture pairs verify opaque and masked prepass parity", "[gpu][ren
     REQUIRE(rhi::GetAdapterCatalog(catalog) == rhi::AdapterStatus::Ready);
     constexpr usize MATERIAL_COUNT = 3;
     constexpr usize MASK_BYTES = TEXEL_BYTES * 2;
+#if defined(LUDUS_PLATFORM_MACOS)
+    constexpr rhi::GraphicsCaptureTool TOOL = rhi::GraphicsCaptureTool::Metal;
+    const char* destinationOrNull = std::getenv("LUDUS_METAL_CAPTURE_DIRECTORY");
+#else
+    constexpr rhi::GraphicsCaptureTool TOOL = rhi::GraphicsCaptureTool::RenderDoc;
     const char* destinationOrNull = std::getenv("LUDUS_RENDERDOC_CAPTURE_DIRECTORY");
+#endif
     StaticArray<uint8, PIXEL_BYTES> ordinary{};
     for (const bool shouldUsePrepass : {false, true})
     {
         GraphGpuFixture fixture;
         rhi::GraphicsCaptureCapabilities capabilities;
         REQUIRE(rhi::GetGraphicsCaptureCapabilities(fixture.Device, capabilities) == rhi::GraphicsCaptureError::None);
-        REQUIRE(capabilities.Tool == rhi::GraphicsCaptureTool::RenderDoc);
+        REQUIRE(capabilities.Tool == TOOL);
         if (capabilities.IsToolAttached == false)
         {
             CHECK(capabilities.Unavailable == rhi::GraphicsCaptureError::RestartRequired);
@@ -87,6 +100,9 @@ TEST_CASE("G3 capture pairs verify opaque and masked prepass parity", "[gpu][ren
         const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
         const renderer::RenderGraphPrograms programs =
             package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+        const std::string lightingName = ReadProgramName(programs.DeferredLightingFragment);
+        const std::string gbufferName = ReadProgramName(programs.DeferredGBufferFragment);
+        const std::string opaqueGbufferName = ReadProgramName(programs.DeferredOpaqueGBufferFragment);
         REQUIRE(PollAtmosphereGraph(
                     fixture,
                     fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
@@ -167,12 +183,19 @@ TEST_CASE("G3 capture pairs verify opaque and masked prepass parity", "[gpu][ren
             REQUIRE(files::CopyRegularFile(std::string(location.Directory) + "/" + std::string(location.File) +
                                                ".resources.json",
                                            destination + "/package.lurgrt.resources.json") == true);
+            const std::string depthNames =
+                shouldUsePrepass == true ? "\"depthPrograms\":[\"" + ReadProgramName(programs.ForwardDepth) + "\",\"" +
+                                               ReadProgramName(programs.ForwardShadow) + "\"],\"transferProgram\":\"" +
+                                               ReadProgramName(programs.DeferredDepthCopyFragment) + "\","
+                                         : "";
             WriteText(destination + "/fixture.json",
                       "{\"configuration\":\"" + configuration +
                           "\",\"hasAlphaMask\":" + (hasAlphaMask == true ? "true" : "false") + ",\"generation\":\"" +
                           MakeHex(package->GetGenerationIdentity()) +
                           "\",\"width\":96,\"height\":64,"
-                          "\"depth\":\"reverse-Z\",\"format\":\"Depth32Float\",\"artifact\":\"" +
+                          "\"depth\":\"reverse-Z\",\"format\":\"Depth32Float\"," +
+                          depthNames + "\"gbufferPrograms\":[\"" + gbufferName + "\",\"" + opaqueGbufferName +
+                          "\"],\"lightingProgram\":\"" + lightingName + "\",\"artifact\":\"" +
                           report.Artifact.GetData() + "\"}\n");
             REQUIRE(files::WriteFile(destination + "/final.rgba8",
                                      {fixture.Pixels.GetData(), fixture.Pixels.GetSize()}) == true);

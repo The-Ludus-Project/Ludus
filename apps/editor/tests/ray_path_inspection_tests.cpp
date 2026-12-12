@@ -24,6 +24,8 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
+#include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/rhi.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -37,6 +39,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFontMetrics>
+#include <QJsonObject>
 #include <QMenu>
 #include <QObject>
 #include <QPalette>
@@ -192,6 +195,10 @@ TEST_CASE("Ray path inspector keeps controls readable in a narrow dock and synch
     QComboBox* colorOrNull = inspector.findChild<QComboBox*>(QStringLiteral("rayPathColorMode"));
     QComboBox* sampleOrNull = inspector.findChild<QComboBox*>(QStringLiteral("rayPathSample"));
     QCheckBox* xRayOrNull = inspector.findChild<QCheckBox*>(QStringLiteral("rayPathXRay"));
+    QCheckBox* prefilterOrNull = inspector.findChild<QCheckBox*>(QStringLiteral("rayPathPrefilterStrokes"));
+    REQUIRE(prefilterOrNull != nullptr);
+    CHECK(prefilterOrNull->isChecked() == false);
+    CHECK(prefilterOrNull->isEnabled() == false);
     QPushButton* captureOrNull = inspector.findChild<QPushButton*>(QStringLiteral("rayPathCaptureAgain"));
     QPushButton* leaveOrNull = inspector.findChild<QPushButton*>(QStringLiteral("rayPathLeave"));
     REQUIRE(colorOrNull != nullptr);
@@ -216,6 +223,8 @@ TEST_CASE("Ray path inspector keeps controls readable in a narrow dock and synch
     inspection.SetXRay(true);
     inspection.SetColorMode(RayPathColorMode::BounceDepth);
     CHECK(xRayOrNull->isChecked() == true);
+    inspection.SetPrefilterStrokes(true);
+    CHECK(prefilterOrNull->isChecked() == true);
     CHECK(colorOrNull->currentData().toInt() == static_cast<int32>(RayPathColorMode::BounceDepth));
     CHECK(inspector.SelectEventRow(-1) == false);
     CHECK(inspector.GetDetailsText().isEmpty() == true);
@@ -706,25 +715,81 @@ TEST_CASE("Ray path inspection draws the built-in raster scene and overlay, then
         preview.Tick();
     }
     CHECK(preview.HasPendingFrame() == false);
-    preview.SetRayPathInspection(true);
-    RayPathOverlay overlay;
-    overlay.Lines.append({{-1, 0, 0}, {1, 0, 0}, {0, 1, 0, 1}, 2});
-    overlay.Lines.append({{0, -1, 0}, {0, 1, 0}, {1, 0, 0, 1}, 2});
-    preview.SetRayPathOverlay(overlay);
-    // Consume frames so the preview keeps producing until the overlay version is attached.
-    const auto consume = [&preview]() {
-        renderer::ViewportFrame frame;
-        renderer::ViewportImage image;
-        if (preview.TakeFrame(frame, image) == true)
+    const QJsonObject initialNavigation = preview.Navigation();
+    const bool isGpuProfiling = preview.SetGpuProfilingEnabled(true);
+    constexpr uint32 TIMED_FRAMES_PER_STEP = 12;
+    uint32 timedFrames = 0;
+    float64 overlayNanoseconds = 0;
+    QObject::connect(&preview,
+                     &RenderPreview::GpuPassProfileBatch,
+                     &preview,
+                     [&timedFrames, &overlayNanoseconds](uint64, uint64, uint64, const rhi::GpuPassTimings& batch) {
+                         float64 frameNanoseconds = 0;
+                         for (usize i = 0; i < batch.Count; ++i)
+                         {
+                             const rhi::GpuPassTiming& pass = batch.Passes[i];
+                             if (pass.Timing.State == rhi::GpuTimingState::Available &&
+                                 QString::fromUtf8(pass.Scope.Name.GetData()) == QStringLiteral("Viewport/Overlay"))
+                             {
+                                 frameNanoseconds += pass.Timing.DurationNanoseconds;
+                             }
+                         }
+                         if (frameNanoseconds > 0)
+                         {
+                             ++timedFrames;
+                             overlayNanoseconds += frameNanoseconds;
+                         }
+                     });
+    constexpr usize ROUTE_STEPS = 3;
+    const StaticArray<math::Vector2, ROUTE_STEPS> orbitSteps{{{0, 0}, {12, 6}, {20, -8}}};
+    const StaticArray<bool, 2> filters{{false, true}};
+    for (const bool shouldPrefilter : filters)
+    {
+        preview.SetRayPathInspection(false);
+        preview.RestoreNavigation(initialNavigation);
+        preview.SetRayPathInspection(true);
+        RayPathOverlay overlay;
+        overlay.ShouldPrefilterStrokes = shouldPrefilter;
+        overlay.Lines.append({{-1, -.5F, 0}, {1, .5F, 0}, {0, 1, 0, 1}, 1});
+        overlay.Lines.append({{0, -1, 0}, {0, 1, 0}, {1, 0, 0, 1}, 2});
+        preview.SetRayPathOverlay(overlay);
+        for (const math::Vector2& step : orbitSteps)
         {
-            preview.ReleaseFrame(frame);
+            preview.Orbit(step.X, step.Y);
+            const uint64 cameraRevision = preview.GetCameraRevision();
+            const auto consume = [&preview, cameraRevision]() {
+                const WorldLightingFrame lighting = preview.GetPendingWorldLightingFrame();
+                renderer::ViewportFrame frame;
+                renderer::ViewportImage image;
+                if (preview.TakeFrame(frame, image) == false)
+                {
+                    return false;
+                }
+                preview.ReleaseFrame(frame);
+                return lighting.CameraRevision == cameraRevision && preview.GetPresentedRayPathLines() == 2;
+            };
+            const bool hasOverlay = QTest::qWaitFor(consume, TIMEOUT_MILLISECONDS);
+            CAPTURE(shouldPrefilter, step.X, step.Y);
+            INFO(preview.Status().toStdString());
+            REQUIRE(hasOverlay == true);
+            if (isGpuProfiling == true && preview.CanProfileGpuPasses() == true)
+            {
+                timedFrames = 0;
+                overlayNanoseconds = 0;
+                const auto measure = [&]() {
+                    static_cast<void>(consume());
+                    return timedFrames >= TIMED_FRAMES_PER_STEP;
+                };
+                REQUIRE(QTest::qWaitFor(measure, TIMEOUT_MILLISECONDS));
+                rhi::StorageUsage usage;
+                REQUIRE(rhi::GetStorageUsage(preview.GetDevice(), usage) == rhi::RasterStatus::Ready);
+                const float64 meanOverlayNanoseconds = overlayNanoseconds / timedFrames;
+                CAPTURE(timedFrames, meanOverlayNanoseconds, usage.PeakHostBytes, usage.PeakResourceBytes);
+                CHECK(meanOverlayNanoseconds > 0);
+            }
         }
-        return preview.GetPresentedRayPathLines() == 2;
-    };
-    const bool hasOverlay = QTest::qWaitFor(consume, TIMEOUT_MILLISECONDS);
-    INFO(preview.Status().toStdString());
-    REQUIRE(hasOverlay == true);
-    CHECK(preview.IsRayPathInspection() == true);
+        CHECK(preview.IsRayPathInspection() == true);
+    }
     preview.SetRayPathInspection(false);
     CHECK(preview.GetPresentedRayPathLines() == 0);
     CHECK(preview.HasPendingFrame() == false);

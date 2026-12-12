@@ -91,6 +91,16 @@ def consume(sdk, workspace, flavor, visual_studio):
         contains="100% tests passed")
 
 
+def consume_terrain(sdk, workspace):
+    configuration = CONFIGURATIONS["Development"]
+    source = ROOT / "tests/sdk_consumer/terrain_readback"
+    build = workspace / "terrain-readback-sdk"
+    run("cmake", "-S", source, "-B", build, "-G", "Ninja", "-DCMAKE_CXX_COMPILER=cl.exe",
+        f"-DCMAKE_BUILD_TYPE={configuration}", f"-DCMAKE_PREFIX_PATH={sdk}")
+    run("cmake", "--build", build, "--config", configuration)
+    run(build / "ludus_sdk_terrain_consumer.exe")
+
+
 def consume_behavior(sdk, workspace):
     configuration = CONFIGURATIONS["Development"]
     print("\n=== Behavior SDK / cook, play and debug ===", flush=True)
@@ -178,5 +188,6 @@ if __name__ == "__main__":
         consume(sdk, workspace, args.flavor, visual_studio)
     if args.flavor == "Development":
         verify_project(sdk, workspace)
+        consume_terrain(sdk, workspace)
     if args.behavior:
         consume_behavior(sdk, workspace)

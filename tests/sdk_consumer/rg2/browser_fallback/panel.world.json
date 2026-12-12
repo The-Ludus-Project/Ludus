@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "schema": "ludus.world.default.v1",
+  "entities": [
+    {
+      "id": "browser-fallback.panel",
+      "name": "Shared material panel",
+      "components": {
+        "transform": {"x": 0, "y": 0, "z": 0, "rx": 0, "ry": 0, "rz": 0, "sx": 1, "sy": 1, "sz": 1},
+        "renderable": {"mesh": "mesh.panel", "texture": "", "visible": true, "r": 0.25, "g": 0.5, "b": 0.75}
+      }
+    }
+  ]
+}

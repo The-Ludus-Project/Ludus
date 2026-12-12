@@ -357,7 +357,10 @@ QStringList GetCellChoices(const QString& field, const QString& kind, const QStr
     }
     if (field == QStringLiteral("format"))
     {
-        return {QStringLiteral("RGBA8Unorm"), QStringLiteral("Depth32Float"), QStringLiteral("Bytes")};
+        return {QStringLiteral("RGBA8Unorm"),
+                QStringLiteral("RGBA16Float"),
+                QStringLiteral("Depth32Float"),
+                QStringLiteral("Bytes")};
     }
     if (field == QStringLiteral("stage"))
     {

@@ -3,11 +3,18 @@
   "localeFilter": {
     "filterType": "locale",
     "includeChildren": false,
-    "includelist": ["en_US", "fr_FR", "ru_RU", "ar", "ja_JP"]
+    "includelist": ["en_US", "fr_FR", "ru_RU", "ar", "ja_JP", "th"]
   },
   "featureFilters": {
     "locales_tree": "include",
     "curr_tree": "include",
+    "brkitr_tree": "include",
+    "brkitr_rules": "include",
+    "brkitr_dictionaries": "include",
+    "cnvalias": "include",
+    "ulayout": "include",
+    "uemoji": "include",
+    "normalization": {"filterType": "file-stem", "includelist": ["nfkc"]},
     "misc": {
       "filterType": "file-stem",
       "includelist": ["icuver", "keyTypeData", "langInfo", "metadata", "numberingSystems", "pluralRanges", "plurals"]

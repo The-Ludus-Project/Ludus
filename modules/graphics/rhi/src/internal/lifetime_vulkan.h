@@ -162,6 +162,20 @@ void RecordTransferSynchronization(const LifetimeVkTransferSite& site,
     });
 }
 } // namespace
+UploadRingBackingScope GetUploadRingBacking(uint64& outBytes) noexcept
+{
+    outBytes = 0;
+    for (const LifetimeVulkanTransfer& transfer : GetLifetimeVulkan().Transfers[0])
+    {
+        if (transfer.Staging.Object != VK_NULL_HANDLE)
+        {
+            VmaAllocationInfo allocation{};
+            vmaGetAllocationInfo(GetRasterVulkan().Allocator, transfer.Staging.Allocation, &allocation);
+            outBytes += allocation.size;
+        }
+    }
+    return UploadRingBackingScope::AllocatorBlocks;
+}
 bool LifetimeTransferAvailable(bool readback, usize slot) noexcept
 {
     return GetLifetimeVulkan().Transfers[readback ? 1 : 0][slot].Busy == false;

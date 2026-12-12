@@ -2,6 +2,7 @@
 
 #include "internal/render_scene.h"
 #include "internal/world_terrain.h"
+#include "internal/world_terrain_sampled_heights.h"
 
 #include <ludus/content/terrain/terrain_noise.h>
 #include <ludus/content/terrain/terrain_tile.h>
@@ -180,11 +181,18 @@ bool CookTerrainForInspection(const QJsonObject& recipe, TerrainCookedInspection
     const BorrowedView<const float32> elevationView{elevations.constData(), static_cast<usize>(elevations.size())};
     terrain::TerrainRevisionLayout layout;
     layout.Revision = TERRAIN_INSPECTION_REVISION;
-    // BuildTerrainMesh accepted the recipe, so its noise layout is one this build implements.
-    layout.RecipeVersion = static_cast<uint32>(
-        recipe.value(GetTerrainNoiseLayoutKey()).toInt(static_cast<int32>(terrain::TerrainNoiseLayout::CubicFade)));
+    const QJsonObject sampledSource = recipe.value(SAMPLED_TERRAIN_FIELD).toObject();
+    const bool hasSampledSource = sampledSource.isEmpty() == false;
+    // BuildTerrainMesh already validated the source, including its page settings.
+    layout.RecipeVersion =
+        hasSampledSource == true
+            ? SAMPLED_TERRAIN_RECIPE_VERSION
+            : static_cast<uint32>(recipe.value(GetTerrainNoiseLayoutKey())
+                                      .toInt(static_cast<int32>(terrain::TerrainNoiseLayout::CubicFade)));
     layout.FirstPage = {0, 0};
-    layout.CellsPerPage = ChooseTerrainInspectionPageCells(cellsX, cellsZ);
+    layout.CellsPerPage = hasSampledSource == true
+                              ? static_cast<uint32>(sampledSource.value(QStringLiteral("cellsPerPage")).toInt())
+                              : ChooseTerrainInspectionPageCells(cellsX, cellsZ);
     layout.PagesX = cellsX / layout.CellsPerPage;
     layout.PagesZ = cellsZ / layout.CellsPerPage;
     layout.SpacingMetres = grid.SpacingXMetres;
@@ -192,14 +200,29 @@ bool CookTerrainForInspection(const QJsonObject& recipe, TerrainCookedInspection
     {
         .Encoding = terrain::TerrainHeightEncoding::Signed32,
         .OriginMetres = 0,
-        .QuantumMetres = TERRAIN_INSPECTION_QUANTUM_METRES,
+        .QuantumMetres = hasSampledSource == true
+                             ? static_cast<float32>(sampledSource.value(QStringLiteral("quantumMetres")).toDouble())
+                             : TERRAIN_INSPECTION_QUANTUM_METRES,
     };
     TerrainCookedInspection inspection;
     terrain::TerrainManifest manifest;
     if (terrain::TryComputeTerrainFieldDigest(grid, elevationView, layout.SourceDigest) !=
-            terrain::TerrainCookStatus::Success ||
-        terrain::TryCookTerrainRevision(layout, grid, elevationView, inspection.Revision) !=
-            terrain::TerrainCookStatus::Success ||
+        terrain::TerrainCookStatus::Success)
+    {
+        outError = QStringLiteral("Could not identify the terrain field. Refresh the draft and try again.");
+        return false;
+    }
+    const terrain::TerrainCookStatus cookStatus =
+        terrain::TryCookTerrainRevision(layout, grid, elevationView, inspection.Revision);
+    if (hasSampledSource == true && cookStatus == terrain::TerrainCookStatus::HeightOutOfRange)
+    {
+        outError =
+            QStringLiteral("The final terrain exceeds the range of signed 32-bit pages at a height step of %1 m. "
+                           "Undo the height edit or reimport the source with a larger quantumMetres.")
+                .arg(static_cast<float64>(layout.Codec.QuantumMetres));
+        return false;
+    }
+    if (cookStatus != terrain::TerrainCookStatus::Success ||
         terrain::TryReadTerrainManifest(inspection.Revision.GetManifestBytes(), manifest) !=
             terrain::TerrainCookStatus::Success ||
         ReadInspectionPages(manifest,
@@ -222,13 +245,15 @@ QString DescribeTerrainCookedInspection(const TerrainCookedInspection& inspectio
 {
     const terrain::TerrainRevisionLayout& layout = inspection.Layout;
     return QStringLiteral("Cooked revision %1: %2 × %3 pages of %4 cells, each read back from its own bytes. "
-                          "Height step %5 mm; largest error %6 mm. Noise layout %7.")
+                          "Height step %5 mm; largest error %6 mm. %7")
         .arg(layout.Revision)
         .arg(layout.PagesX)
         .arg(layout.PagesZ)
         .arg(layout.CellsPerPage)
         .arg(static_cast<float64>(layout.Codec.QuantumMetres) * MILLIMETRES_PER_METRE, 0, 'f', MILLIMETRE_DECIMALS)
         .arg(static_cast<float64>(inspection.LargestErrorMetres) * MILLIMETRES_PER_METRE, 0, 'f', MILLIMETRE_DECIMALS)
-        .arg(layout.RecipeVersion);
+        .arg(layout.RecipeVersion == SAMPLED_TERRAIN_RECIPE_VERSION
+                 ? QStringLiteral("Sampled heights.")
+                 : QStringLiteral("Noise layout %1.").arg(layout.RecipeVersion));
 }
 } // namespace ludus::editor

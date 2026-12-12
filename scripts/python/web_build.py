@@ -20,6 +20,31 @@ AUDIO_PRESET = "web-emscripten-audio-development"
 PRESETS = ("web-emscripten-development", "web-emscripten-release", AUDIO_PRESET)
 
 
+def prepare_font_archives(root: Path, pins: dict) -> None:
+    directory = root / "out/host-tools/web-text"
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, pin in pins.items():
+        archive = directory / f"{name}-{pin['version']}.tar.xz"
+        if archive.is_file() and hashlib.sha256(archive.read_bytes()).hexdigest() == pin["sha256"]:
+            continue
+        errors = []
+        for url in pin["urls"]:
+            try:
+                request = urllib.request.Request(url, headers={"Accept": "application/octet-stream"})
+                with urllib.request.urlopen(request, timeout=120) as response:
+                    data = response.read()
+                if hashlib.sha256(data).hexdigest() != pin["sha256"]:
+                    raise ValueError("checksum mismatch")
+                temporary = archive.with_suffix(".part")
+                temporary.write_bytes(data)
+                temporary.replace(archive)
+                break
+            except (OSError, ValueError) as error:
+                errors.append(f"{url}: {error}")
+        else:
+            raise RuntimeError(f"Could not obtain the verified {name} archive: " + "; ".join(errors))
+
+
 def analysis_commands(root: Path, entries: list[dict], tidy: str, sysroot: Path,
                       owned_generated: tuple[Path, ...] = ()) -> list[list[str]]:
     """Analyze owned sources and probes, leaving pinned vendor implementations alone."""
@@ -158,6 +183,8 @@ def command(args, engine) -> int:
                     raise EngineError("Missing shader tool; run ./init.sh " + args.preset + " --preset-only")
                 shader_args.append("-D" + variable + "=" + str(path))
         if args.preset != AUDIO_PRESET:
+            prepare_font_archives(root, lock["font_sources"])
+            shader_args.append("-DLUDUS_BUILD_WEB_TEXT=ON")
             # The browser build has no luslc target; LUSL sources lower with a host build of it. The
             # renderer library takes its recipes' slot tables from luslc even without shader tools.
             try:

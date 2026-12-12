@@ -10,6 +10,7 @@
 // Stop supersedes queued work.
 
 #include "internal/control_replies.h"
+#include "internal/game_frame.h"
 #include "internal/host_pacing.h"
 #include "internal/host_services.h"
 #include "internal/module_loader.h"
@@ -32,6 +33,11 @@
 
 namespace ludus::runtime::game_host
 {
+namespace tests
+{
+struct HostedFrameTraceAccess;
+} // namespace tests
+
 using ludus::foundation::int32;
 using ludus::foundation::uint64;
 using ludus::foundation::usize;
@@ -76,11 +82,14 @@ public:
     [[nodiscard]] bool
     PrepareInitialLoad(std::string_view path, uint64 generation, game_api::ByteView authored) noexcept;
 
+    // Bind the executable's function table without a loader handle or control channel.
+    [[nodiscard]] bool LoadStatic(StaticEntryFn entry, uint64 generation, game_api::ByteView authored) noexcept;
+
     // Run the frame loop until Stop (or maxFrames, 0 = unbounded). Polls the
     // control channel each frame, dispatches validated commands at the boundary,
     // advances the active instance, and emits events. Returns the terminal
     // RunResult.
-    [[nodiscard]] RunResult RunLoop(uint64 maxFrames, FramePresenter* presenter = nullptr) noexcept;
+    [[nodiscard]] RunResult RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull = nullptr) noexcept;
 
     [[nodiscard]] PlayState State() const noexcept
     {
@@ -125,7 +134,7 @@ public:
     // Simulation ticks advanced so far (advances only when not paused).
     [[nodiscard]] uint64 SimTicks() const noexcept
     {
-        return mSimTicks;
+        return mFrames.GetSimulationTicks();
     }
 
     // Reload the active module to a new generation at a frame boundary. Keeps A
@@ -134,6 +143,7 @@ public:
     [[nodiscard]] protocol::CommandStatus ReloadTo(std::string_view newModulePath, uint64 newGeneration) noexcept;
 
 private:
+    friend struct tests::HostedFrameTraceAccess;
     [[nodiscard]] LUDUS_INLINE bool shouldStop() const noexcept
     {
         return mIsStopLatched == true || mReplies.HasFailed() == true;
@@ -167,6 +177,7 @@ private:
     // Run the active instance's bounded batch of fixed updates for one presentation iteration.
     void stepFrame(uint64 maximumUpdates = HOST_FAST_FORWARD_TICKS_PER_FRAME) noexcept;
     [[nodiscard]] bool updateGame(bool shouldAdvance) noexcept;
+    [[nodiscard]] bool createInitial(game_api::ByteView authored) noexcept;
 
     // Whether the active module advertises the Reload capability (gates calls to
     // the optional Quiesce/Resume/checkpoint/candidate callbacks).
@@ -195,9 +206,7 @@ private:
     ludus::foundation::String mInitialPath;
     uint64 mInitialGeneration = 0;
     game_api::ByteView mInitialAuthored;
-    uint64 mFrameIndex = 0;
-    uint64 mSimTicks = 0;                    // Simulation ticks; advance only when not paused (no catch-up).
-    game_api::RenderParams LastRender_ = {}; // Last render params from Update (asset/visible-change checks).
+    game_api::GameFrameSequence mFrames;
     // Frame timing (docs/architecture/high-resolution-time.md, "Runtime timing
     // telemetry"): RunLoop paces each frame start, at the hidden rate while the
     // presenter's window cannot be seen, samples one timestamp per frame and

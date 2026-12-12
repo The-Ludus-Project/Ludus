@@ -76,7 +76,8 @@ QString GetPassName(const QStringList& names, uint32 pass)
 
 RayPathInspector::RayPathInspector(RayPathInspection& inoutInspection, QWidget* parentOrNull)
     : QWidget(parentOrNull), mInspection(inoutInspection), mStatus(new QLabel(this)),
-      mXRay(new QCheckBox(QStringLiteral("X-ray"), this)), mColorMode(new QComboBox(this)),
+      mXRay(new QCheckBox(QStringLiteral("X-ray"), this)),
+      mPrefilterStrokes(new QCheckBox(QStringLiteral("Prefilter strokes"), this)), mColorMode(new QComboBox(this)),
       mSample(new QComboBox(this)), mCaptureAgain(new QPushButton(QStringLiteral("Capture Again"), this)),
       mLeave(new QPushButton(QStringLiteral("Leave Inspection"), this)), mEvents(new QTreeWidget(this)),
       mDetails(new QPlainTextEdit(this))
@@ -88,6 +89,8 @@ RayPathInspector::RayPathInspector(RayPathInspection& inoutInspection, QWidget* 
     mStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mStatus->setTextFormat(Qt::PlainText);
     mStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    mPrefilterStrokes->setObjectName(QStringLiteral("rayPathPrefilterStrokes"));
+    mPrefilterStrokes->setToolTip(QStringLiteral("Smooth the edges of ray paths as the camera moves."));
     mXRay->setObjectName(QStringLiteral("rayPathXRay"));
     mXRay->setToolTip(QStringLiteral("Draw paths through geometry instead of depth-testing them against the scene."));
     mColorMode->setObjectName(QStringLiteral("rayPathColorMode"));
@@ -131,6 +134,7 @@ RayPathInspector::RayPathInspector(RayPathInspection& inoutInspection, QWidget* 
     controls->addRow(QStringLiteral("Color by"), mColorMode);
     controls->addRow(QStringLiteral("Sample"), mSample);
     controls->addRow(QString{}, mXRay);
+    controls->addRow(QString{}, mPrefilterStrokes);
     QPushButton* expand = new QPushButton(QStringLiteral("Expand all"), this);
     QPushButton* collapse = new QPushButton(QStringLiteral("Collapse all"), this);
     expand->setObjectName(QStringLiteral("rayPathExpandAll"));
@@ -167,13 +171,17 @@ RayPathInspector::RayPathInspector(RayPathInspection& inoutInspection, QWidget* 
     setTabOrder(mLeave, mColorMode);
     setTabOrder(mColorMode, mSample);
     setTabOrder(mSample, mXRay);
-    setTabOrder(mXRay, expand);
+    setTabOrder(mXRay, mPrefilterStrokes);
+    setTabOrder(mPrefilterStrokes, expand);
     setTabOrder(expand, collapse);
     setTabOrder(collapse, mEvents);
     setTabOrder(mEvents, mDetails);
     connect(expand, &QPushButton::clicked, mEvents, &QTreeWidget::expandAll);
     connect(collapse, &QPushButton::clicked, mEvents, &QTreeWidget::collapseAll);
     connect(mXRay, &QCheckBox::toggled, this, [this](bool isChecked) { mInspection.SetXRay(isChecked); });
+    connect(mPrefilterStrokes, &QCheckBox::toggled, this, [this](bool isChecked) {
+        mInspection.SetPrefilterStrokes(isChecked);
+    });
     connect(mColorMode, &QComboBox::currentIndexChanged, this, [this]() {
         mInspection.SetColorMode(static_cast<RayPathColorMode>(mColorMode->currentData().toInt()));
     });
@@ -262,6 +270,7 @@ void RayPathInspector::refresh()
     mSample->setEnabled(hasCapture);
     mColorMode->setEnabled(hasCapture);
     mXRay->setEnabled(hasCapture);
+    mPrefilterStrokes->setEnabled(hasCapture);
     mLeave->setText(stage == RayPathInspectionStage::PickingPixel ? QStringLiteral("Cancel picking")
                                                                   : QStringLiteral("Leave Inspection"));
     mLeave->setToolTip(stage == RayPathInspectionStage::PickingPixel
@@ -384,9 +393,11 @@ void RayPathInspector::rebuildTree()
 void RayPathInspector::syncPresentation()
 {
     const QSignalBlocker xRayBlocker(mXRay);
+    const QSignalBlocker strokeBlocker(mPrefilterStrokes);
     const QSignalBlocker colorBlocker(mColorMode);
     const QSignalBlocker sampleBlocker(mSample);
     mXRay->setChecked(mInspection.IsXRay());
+    mPrefilterStrokes->setChecked(mInspection.ShouldPrefilterStrokes());
     mColorMode->setCurrentIndex(mColorMode->findData(static_cast<int32>(mInspection.GetColorMode())));
     const int32 filter = mInspection.GetSampleFilter();
     const int32 filterIndex = mSample->findData(filter);

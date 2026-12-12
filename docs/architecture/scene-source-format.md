@@ -505,8 +505,9 @@ spreads skin's diffuse lighting over the distance with a screen-space filter
 ([raster skin diffusion](renderer-systems.md#raster-skin-diffusion)). Other
 raster profiles show skin as its metallic-roughness surface. The CPU oracle and
 GPU-compute reference tracers carry light from each entry point to exit points
-of the same connected skin surface by the normalized diffusion profile
-([reference skin subsurface scattering](renderer-systems.md#reference-skin-subsurface-scattering));
+of the same connected skin surface using the reference skin diffusion profile.
+The [finite-slab correction](renderer-systems.md#finite-slab-correction)
+allocates that diffuse light between the near and far faces of thin features.
 GPU previews and render-graph ray passes shade its surface reflection only. See
 [hair and skin rendering](renderer-systems.md#hair-and-skin-rendering).
 

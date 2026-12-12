@@ -15,6 +15,7 @@ def main():
     parser.add_argument('--spirv-cross')
     parser.add_argument('--dxc-path')
     parser.add_argument('--runtime-package')
+    parser.add_argument('--runtime-fallback', nargs=2, action='append', default=[])
     parser.add_argument('--ray-path-capture', action='store_true')
     parser.add_argument('--ray-path-capture-package')
     parser.add_argument('--capture-profile', action='store_true')
@@ -33,6 +34,9 @@ def main():
         if args.runtime_package:
             render_graph_execution.cook_runtime(report['package'], args.runtime_package,
                     configuration=args.configuration)
+        for configuration, destination in args.runtime_fallback:
+            render_graph_execution.cook_runtime(report['package'], destination,
+                    configuration=configuration, is_raster_fallback=True)
         if args.capture_profile_package:
             render_graph_execution.cook_capture_profile(report['package'], args.capture_profile_package,
                     configuration=args.configuration)

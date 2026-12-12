@@ -23,6 +23,9 @@ namespace
 /// Overlay shaders take three Float4 vertex inputs and sample one texture with one sampler.
 constexpr usize OVERLAY_VERTEX_INPUT_COUNT = 3;
 constexpr usize OVERLAY_FRAGMENT_BINDING_COUNT = 2;
+constexpr float64 STROKE_TENT_RADIUS_PIXELS = 1;
+constexpr float64 MINIMUM_PROJECTED_LENGTH_PIXELS = 1e-6;
+constexpr usize STROKE_QUAD_CORNERS = 4;
 namespace overlay_slots = ludus::shaders::renderer_overlay::slots;
 namespace overlay_locations = ludus::shaders::renderer_overlay::locations;
 /// Vertex input locations in OverlayVertex field order: clip position, coverage and colour.
@@ -37,6 +40,120 @@ bool Color(math::Vector4 color) noexcept
     return math::IsFinite(color) && color.X >= 0 && color.X <= 1 && color.Y >= 0 && color.Y <= 1 && color.Z >= 0 &&
            color.Z <= 1 && color.W >= 0 && color.W <= 1;
 }
+bool IsValidOverlayCoverage(math::Vector4 coverage) noexcept
+{
+    if (math::IsFinite(coverage) == false)
+    {
+        return false;
+    }
+    // The minimum one-pixel width gives this encoding a gap from the solid and atlas tags.
+    if (coverage.Z <= -.5F)
+    {
+        return true;
+    }
+    return coverage.X >= 0 && coverage.X <= 1 && coverage.Y >= 0 && coverage.Y <= 1 &&
+           (coverage.Z == 0 || coverage.Z == 1);
+}
+
+struct ProjectedStroke final
+{
+    math::Vector3d StartNdc;
+    math::Vector3d EndNdc;
+    math::Vector3d PixelToNdc;
+    math::Vector3d DirectionPixel;
+    float64 StartDepth;
+    float64 EndDepth;
+    float64 LengthPixels;
+    float64 HalfWidthPixels;
+};
+
+// Thanks to Robert McNamara, Joel McCormack and Norman P. Jouppi, "Prefiltered
+// Antialiased Lines Using Half-Plane Distance Functions", GH 2000, sections 3–4,
+// https://people.csail.mit.edu/ericchan/bib/pdf/p77-mcnamara.pdf, and Nicolas P.
+// Rougier, "Shader-Based Antialiased, Dashed, Stroked Polylines", JCGT 2(2), section 3,
+// https://jcgt.org/published/0002/02/08/paper.pdf, for padding a stroke quad and
+// evaluating side and end distances in pixels. The separable tent here has an
+// analytic integral over the butt-capped rectangle and needs no lookup texture.
+Status AppendTentStroke(OverlayList& inoutList,
+                        ProjectedStroke stroke,
+                        math::Vector4 color,
+                        const OverlayStyle& style) noexcept
+{
+    if (stroke.LengthPixels <= MINIMUM_PROJECTED_LENGTH_PIXELS)
+    {
+        // Preserve the existing zero-length square, including its depth plane along Y.
+        const float64 halfHeightNdc = stroke.HalfWidthPixels * stroke.PixelToNdc.Y;
+        stroke.EndNdc = {stroke.StartNdc.X, stroke.StartNdc.Y + halfHeightNdc};
+        stroke.StartNdc.Y -= halfHeightNdc;
+        stroke.DirectionPixel = {0, 1};
+        stroke.LengthPixels = 2 * stroke.HalfWidthPixels;
+    }
+
+    float64 startPaddingPixels = STROKE_TENT_RADIUS_PIXELS;
+    float64 endPaddingPixels = STROKE_TENT_RADIUS_PIXELS;
+    float64 startDepth = 0;
+    float64 endDepth = 0;
+    if (style.Depth != OverlayDepth::Always)
+    {
+        // Extend the original affine depth plane. Trim only the end padding that
+        // would cross canonical clip depth, keeping depth unchanged on the body.
+        const float64 depthPerPixel = (stroke.EndDepth - stroke.StartDepth) / stroke.LengthPixels;
+        if (depthPerPixel > 0)
+        {
+            startPaddingPixels = math::Min(startPaddingPixels, stroke.StartDepth / depthPerPixel);
+            endPaddingPixels = math::Min(endPaddingPixels, (1 - stroke.EndDepth) / depthPerPixel);
+        }
+        if (depthPerPixel < 0)
+        {
+            startPaddingPixels = math::Min(startPaddingPixels, (1 - stroke.StartDepth) / -depthPerPixel);
+            endPaddingPixels = math::Min(endPaddingPixels, stroke.EndDepth / -depthPerPixel);
+        }
+        startDepth = math::Clamp(stroke.StartDepth - startPaddingPixels * depthPerPixel, 0.0, 1.0);
+        endDepth = math::Clamp(stroke.EndDepth + endPaddingPixels * depthPerPixel, 0.0, 1.0);
+    }
+
+    const math::Vector3d directionNdc{stroke.DirectionPixel.X * stroke.PixelToNdc.X,
+                                      stroke.DirectionPixel.Y * stroke.PixelToNdc.Y};
+    const math::Vector3d normalNdc{-stroke.DirectionPixel.Y * stroke.PixelToNdc.X,
+                                   stroke.DirectionPixel.X * stroke.PixelToNdc.Y};
+    const math::Vector3d startNdc = stroke.StartNdc - directionNdc * startPaddingPixels;
+    const math::Vector3d endNdc = stroke.EndNdc + directionNdc * endPaddingPixels;
+    const float64 outerHalfWidthPixels = stroke.HalfWidthPixels + STROKE_TENT_RADIUS_PIXELS;
+    const math::Vector3d offsetNdc = normalNdc * outerHalfWidthPixels;
+    const StaticArray<math::Vector3d, STROKE_QUAD_CORNERS> cornersNdc{
+        {startNdc - offsetNdc, startNdc + offsetNdc, endNdc + offsetNdc, endNdc - offsetNdc}};
+    StaticArray<OverlayVertex, STROKE_QUAD_CORNERS> corners;
+    for (usize i = 0; i < STROKE_QUAD_CORNERS; ++i)
+    {
+        const bool isStart = i < 2;
+        const float64 startDistancePixels =
+            isStart == true ? -startPaddingPixels : stroke.LengthPixels + endPaddingPixels;
+        const float64 endDistancePixels =
+            isStart == true ? stroke.LengthPixels + startPaddingPixels : -endPaddingPixels;
+        const float64 transversePixels =
+            i == 0 || i == STROKE_QUAD_CORNERS - 1 ? -outerHalfWidthPixels : outerHalfWidthPixels;
+        corners[i] =
+        {
+            .Clip = {static_cast<float32>(cornersNdc[i].X),
+                     static_cast<float32>(cornersNdc[i].Y),
+                     static_cast<float32>(isStart == true ? startDepth : endDepth),
+                     1},
+            .Coverage = {static_cast<float32>(startDistancePixels),
+                         static_cast<float32>(endDistancePixels),
+                         static_cast<float32>(-stroke.HalfWidthPixels),
+                         static_cast<float32>(transversePixels)},
+            .Color = color,
+        };
+    }
+    const OverlayVertex triangles[]{corners[0],
+                                    corners[1],
+                                    corners[2],
+                                    corners[0],
+                                    corners[2],
+                                    corners[STROKE_QUAD_CORNERS - 1]};
+    return inoutList.Append(triangles, sizeof(triangles) / sizeof(OverlayVertex), style);
+}
+
 rhi::RasterRectangle Intersection(rhi::RasterRectangle a, rhi::RasterRectangle b) noexcept
 {
     const auto x = math::Max(a.X, b.X), y = math::Max(a.Y, b.Y);
@@ -140,8 +257,7 @@ Status OverlayList::Append(const OverlayVertex* vertices, usize count, const Ove
     {
         const auto& v = vertices[i];
         if (math::IsFinite(v.Clip) == false || v.Clip.W <= 0 || v.Clip.Z < 0 || v.Clip.Z > v.Clip.W ||
-            math::IsFinite(v.Coverage) == false || v.Coverage.X < 0 || v.Coverage.X > 1 || v.Coverage.Y < 0 ||
-            v.Coverage.Y > 1 || (v.Coverage.Z != 0 && v.Coverage.Z != 1) || Color(v.Color) == false)
+            IsValidOverlayCoverage(v.Coverage) == false || Color(v.Color) == false)
         {
             return Status::InvalidDescription;
         }
@@ -203,6 +319,21 @@ Status OverlayList::Line(math::Vector4 start,
                          uint32 height,
                          const OverlayStyle& style) noexcept
 {
+    return Line(start, end, color, physicalWidth, width, height, style, OverlayStrokeFilter::Hard);
+}
+Status OverlayList::Line(math::Vector4 start,
+                         math::Vector4 end,
+                         math::Vector4 color,
+                         float32 physicalWidth,
+                         uint32 width,
+                         uint32 height,
+                         const OverlayStyle& style,
+                         OverlayStrokeFilter filter) noexcept
+{
+    if (filter != OverlayStrokeFilter::Hard && filter != OverlayStrokeFilter::Tent)
+    {
+        return Status::InvalidDescription;
+    }
     if (math::IsFinite(start) == false || math::IsFinite(end) == false || Color(color) == false ||
         math::IsFinite(physicalWidth) == false || physicalWidth <= 0 || width == 0 || height == 0)
     {
@@ -255,6 +386,23 @@ Status OverlayList::Line(math::Vector4 start,
     const auto dx = (x1 - x0) * width * .5, dy = (y1 - y0) * height * .5;
     const auto length = math::Sqrt(dx * dx + dy * dy);
     const float64 half = static_cast<float64>(math::Max(physicalWidth, 1.0F)) * .5;
+    if (filter == OverlayStrokeFilter::Tent)
+    {
+        const math::Vector3d directionPixel =
+            length > MINIMUM_PROJECTED_LENGTH_PIXELS ? math::Vector3d{dx / length, dy / length} : math::Vector3d{};
+        const ProjectedStroke stroke =
+        {
+            .StartNdc = {x0, y0},
+            .EndNdc = {x1, y1},
+            .PixelToNdc = {2.0 / width, 2.0 / height},
+            .DirectionPixel = directionPixel,
+            .StartDepth = math::Clamp(clipped[0][2] / clipped[0][3], 0.0, 1.0),
+            .EndDepth = math::Clamp(clipped[1][2] / clipped[1][3], 0.0, 1.0),
+            .LengthPixels = length,
+            .HalfWidthPixels = half,
+        };
+        return AppendTentStroke(*this, stroke, color, style);
+    }
     const auto ox = length > 1e-6 ? -dy / length * half * 2 / width : half * 2 / width;
     const auto oy = length > 1e-6 ? dx / length * half * 2 / height : 0.0;
     OverlayVertex corners[4];
@@ -555,7 +703,7 @@ Status OverlayRenderer::Prepare(const OverlayList& list, rhi::TextureHandle atla
     {
         for (usize i = 0; i < list.VertexCount(); ++i)
         {
-            if (list.Vertices()[i].Coverage.Z != 0)
+            if (list.Vertices()[i].Coverage.Z == 1)
             {
                 return Status::InvalidDescription;
             }

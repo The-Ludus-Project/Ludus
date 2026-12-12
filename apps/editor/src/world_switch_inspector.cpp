@@ -169,7 +169,7 @@ QString WorldSwitchInspector::DescribeAttempt(const WorldDocument& world, const 
             const QString key = world.GetEntityKey(candidate);
             if (ComputeEntitySourceId(key) == attempt.Light)
             {
-                target = QStringLiteral("%1 (%2)").arg(world.GetQualifiedEntityName(key), key);
+                target = world.GetQualifiedEntityName(key);
                 break;
             }
         }

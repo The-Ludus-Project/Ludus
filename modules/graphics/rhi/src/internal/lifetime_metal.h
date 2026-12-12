@@ -64,6 +64,15 @@ RasterStatus LifetimeMetalCopy(LifetimeMetalTransfer& transfer,
     return RasterStatus::Ready;
 }
 } // namespace
+UploadRingBackingScope GetUploadRingBacking(uint64& outBytes) noexcept
+{
+    outBytes = 0;
+    for (const LifetimeMetalTransfer& transfer : GetLifetimeMetal().Transfers[0])
+    {
+        outBytes += transfer.Staging.allocatedSize;
+    }
+    return UploadRingBackingScope::SeparateApiAllocations;
+}
 bool LifetimeTransferAvailable(bool readback, usize slot) noexcept
 {
     return GetLifetimeMetal().Transfers[readback ? 1 : 0][slot].Busy == false;

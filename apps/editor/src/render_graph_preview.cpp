@@ -279,6 +279,9 @@ QString DescribeRenderGraphFailureStage(renderer::RenderGraphFailureStage stage)
     {
         case Stage::None:
             return {};
+        case Stage::CapabilityAdmission:
+            return QStringLiteral("while selecting a configuration for this device. Build a compatible raster "
+                                  "configuration or reopen the World with a WebGPU device.");
         case Stage::Setup:
             return QStringLiteral("while setting up its passes and shader programs. Build the graph again with Build "
                                   "Graph and fix the errors it reports; Validate checks its nodes and connections.");

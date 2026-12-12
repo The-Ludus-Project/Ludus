@@ -607,6 +607,16 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
             // A cut has no continuous path from the last safe eye: re-prime the collision history too.
             history.Collision = {};
         }
+        else if (collision.RegionBounds.IsEnabled == true && history.Collision.IsPrimed == false)
+        {
+            // A continuous transition into a bounded rig still starts at the last stable eye.
+            history.Collision =
+            {
+                .IsPrimed = true,
+                .SafeEyeWorld = history.Stable.Pose.Position,
+                .Candidate = CameraCollisionCandidate::HeldPose,
+            };
+        }
         const CameraStatus collisionStatus = TrySolveCameraCollision(
             {
                 .AnchorWorld = pivot,

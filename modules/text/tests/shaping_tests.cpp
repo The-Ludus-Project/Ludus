@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <string_view>
 
 using namespace ludus::text;
 using ludus::text::test::ArabicFont;
@@ -267,4 +268,28 @@ TEST_CASE("Alternating sizes do not contaminate metrics", "[text][shaping]")
     CHECK(s1.Metrics.AdvanceX == s2.Metrics.AdvanceX);
     CHECK(b.Metrics.AdvanceX > s1.Metrics.AdvanceX);
     CHECK(b.Metrics.LineAdvance > s1.Metrics.LineAdvance);
+}
+
+TEST_CASE("Text checks counted and legacy shaping language input", "[text][shaping]")
+{
+    SystemGuard guard;
+    const FontId font = LoadFixture(guard.System, LatinFont());
+    RunSpec spec;
+    for (char& character : spec.Language)
+    {
+        character = 'a';
+    }
+    LayoutId layout;
+    REQUIRE(ShapeRun(guard.System, font, "test", spec, &layout) == Status::InvalidArgument);
+    REQUIRE(layout.IsValid() == false);
+
+    constexpr std::string_view LANGUAGE = "fr-Latn-FR-u-nu-latn";
+    constexpr std::string_view STORAGE = "fr-Latn-FR-u-nu-latn/trailing";
+    spec.LanguageTag = STORAGE.substr(0, LANGUAGE.size());
+    REQUIRE(ShapeRun(guard.System, font, "test", spec, &layout) == Status::Ok);
+    REQUIRE(DestroyLayout(guard.System, layout) == Status::Ok);
+
+    spec.LanguageTag = STORAGE;
+    REQUIRE(ShapeRun(guard.System, font, "test", spec, &layout) == Status::InvalidArgument);
+    REQUIRE(layout.IsValid() == false);
 }
