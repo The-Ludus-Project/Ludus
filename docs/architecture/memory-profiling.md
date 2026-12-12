@@ -467,6 +467,37 @@ successful backend allocation. Platform RSS, virtual reservation, commitment,
 and GPU allocated/resident/budget values remain separately named samples. Never
 sum resource/provider values with their underlying heap blocks.
 
+#### RHI upload ring
+
+The first owner provider is `GetUploadRingUsage` in
+`ludus/graphics/rhi/lifetime.h`. An explicit owner-thread query copies a
+fixed-size sample keyed by the device incarnation and stamped with monotonic CPU
+time. It reads the existing bounded ring records without driving completion or
+adding capture events. The ring's existing slice and resource admission limits
+still apply, and Activity/Complete captures retain their own budgets and loss
+reporting.
+
+Each accepted operation reserves a whole slice. Payload, copy and row padding,
+and occupied slice capacity are separate measures. A cancelled ticket shifts
+its bytes to the completion owner until it can release the slice. A Ready
+ticket still owns its slice until the caller takes the upload result or
+releases the ticket. The occupied high-water mark includes between-sample
+activity and resets with the device incarnation. If an old browser callback
+holds a slice after restart, the new owner reports its capacity as unavailable
+and marks logical counts incomplete until the callback drains.
+
+Native backing is the current size of staging API allocations. Vulkan reports
+VMA suballocation spans that are already covered by
+`AllocationTelemetry::AllocatorBlockBytes`. Metal and D3D12 report staging
+allocation sizes separately from the general buffer/texture API total.
+Vulkan and Metal cache staging across transfers. D3D12 releases staging with
+the transfer. Browser allocation sizes report unavailable. CPU scratch,
+destination buffers, readback staging and resident memory are outside this
+provider's backing scope.
+
+The [upload rings guide](../development/fullscreen-rendering.md#upload-and-readback-rings)
+describes the SDK query and validation workload.
+
 ### Platform capabilities
 
 | Target | Planned shared capabilities | Optional/separate evidence |
@@ -647,7 +678,7 @@ instead of concealing it; change architecture only on representative evidence.
 | 1 | Extend the existing system-backed AllocationDomain boundary with checked counters/registry; explicit Array migration; coverage manifest and quiescent gauge export. **Implemented:** [memory phase 1](../development/memory-phase-1.md), including the measured single-domain contention cost. |
 | 2 | [Bounded Activity recorder](#run-an-activity-capture), site definitions, safe-point begin/end, artifact validation and traffic reports |
 | 3 | [Complete captures](#run-a-complete-capture) with persistent ownership observation, exact checkpoints and survivor differences, and independent restart and loss controls |
-| 4 | Resource/arena/GPU/process providers and owner-lifetime reports for demonstrated consumers |
+| 4 | [RHI upload-ring owner provider](#rhi-upload-ring) with deterministic overlap and padding checks and a native SDK readback control |
 | Conditional | Safe stack sampling, streaming journal, live attachment, or measured table sharding; each needs a separate consumer and proof |
 
 No phase depends on adopting mimalloc, a job scheduler, an editor viewer, a new

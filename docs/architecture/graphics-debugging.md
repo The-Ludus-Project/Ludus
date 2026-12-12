@@ -145,6 +145,32 @@ after the plan resource index, and its viewport targets `Viewport/SceneColor`
 and `Viewport/Image`. Native frame command buffers are `Ludus/Frame`, and the
 owned Vulkan queue is `Ludus/Queue`.
 
+Cooked graphs carry the compiled manifest program ID with each shader stage.
+Built-in renderer shaders carry their recipe name. A raster pipeline defaults
+to its fragment program's name, or to the vertex program's when the fragment
+is unnamed. Compute pipelines default to the compute program's name. Callers can
+supply an explicit `DebugName` for a pipeline. An inline ray query program uses
+its shader description's name, and a Metal ray pipeline with linked stages
+uses the compute pipeline path. Earlier graph packages remain readable and
+supply no authored program label.
+
+The RHI validates the name with `GpuDebugName` rules and returns
+`InvalidDescription` before creating native objects or joining an existing
+pipeline when the name is invalid. Names stay outside pipeline and shader
+sharing keys. A shared native pipeline retains the creating request's label,
+including an empty label when that request supplied no name and the shaders
+were unnamed. Later requests cannot rename it. Shared shaders keep the label
+given at shader creation. A Direct3D 12 root signature keeps the first
+non-empty name of a pipeline that uses it.
+
+| Backend | Program objects named |
+| --- | --- |
+| Metal | Render and compute pipeline descriptors, shader functions and linked ray functions. |
+| Vulkan | Pipelines and shader modules through `VK_EXT_debug_utils`. Rendering follows the same path when the extension is disabled or missing. |
+| Direct3D 12 | Pipeline states and root signatures through `SetName`. DXIL bytecode has no independent native shader object. |
+| WebGPU | Render and compute pipeline and shader module descriptor labels. |
+| WebGL 2 | Rendering continues without native pipeline or shader labels. |
+
 `BeginGpuScope` admits up to eight nested scopes on the owner thread, so a view
 region contains its graph and physical-pass regions. A deeper scope returns
 CapacityExceeded and rendering continues. Timed physical operations stay with
@@ -577,6 +603,50 @@ transfer feeding the G-buffer; Default has neither prepass-specific operation.
 A marker alone is insufficient. Inspect the known depth samples and compare the
 replayed final images as well as the fixture readbacks. Retain both bundles, cooked
 package identities and replay inspection together for G4 and G5 / #1260 reuse.
+
+#### G0 pipeline-name qualification with the G3 fixture
+
+Build the same fixture on macOS and enable Metal capture before process startup.
+
+```sh
+out/host-tools/venv/bin/cmake --preset macos-clang-development -DLUDUS_WARNINGS_AS_ERRORS=ON
+out/host-tools/venv/bin/cmake --build --preset macos-clang-development \
+  --target ludus_metal_pipeline_capture_tests
+mkdir -p out/captures/g0-metal
+MTL_CAPTURE_ENABLED=1 LUDUS_METAL_CAPTURE_DIRECTORY="$PWD/out/captures/g0-metal" \
+  out/build/macos-clang-development/modules/graphics/renderer/ludus_metal_pipeline_capture_tests
+```
+
+Open the Default and ZPrepass `.gputrace` files in Xcode. Select actual
+G-buffer and lighting draws under `Deferred/Material` and `Deferred/Lighting`,
+then compare their bound Render Pipeline State labels with the program IDs in
+`fixture.json`. In ZPrepass also inspect the geometry prepass and fullscreen
+depth transfer. On Linux, the replay helper checks the same bound pipeline
+objects against the cooked IDs recorded by the fixture. Keep the captures and
+record the debugger and OS versions with the observed labels.
+
+On 2026-12-11, all eight fixture captures passed on an Apple M5 with macOS 26.6
+(25G72), using implementation revision `36eaad947`. Xcode 27.2 (27B52) replayed
+both opaque captures on the same adapter. Selecting the binding event in the
+GPU Debug Navigator displayed the matching object under **Render Pipeline State**.
+Event numbers are local to the named capture. Xcode appends an instance suffix
+to the program name in the viewer.
+
+| Capture | Event | Bound manifest program |
+| --- | --- | --- |
+| Default | 2777 | `DeferredOpaqueGBufferFragment` |
+| Default | 2848 | `DeferredLighting` |
+| ZPrepass | 9 | `Depth` |
+| ZPrepass | 2848 | `DeferredDepthCopyFragment` |
+| ZPrepass | 2864 | `DeferredOpaqueGBufferFragment` |
+| ZPrepass | 2935 | `DeferredLighting` |
+
+The same fixture also passed with Metal capture disabled. Linux Vulkan
+[headless RenderDoc replay and the disabled-extension control](https://github.com/The-Ludus-Project/Ludus/issues/3178)
+need access to a physical Linux adapter. Windows PIX inspection is pending in
+the [physical D3D12 qualification](https://github.com/The-Ludus-Project/Ludus/issues/1273).
+The [browser graphics debugging qualification](https://github.com/The-Ludus-Project/Ludus/issues/2194)
+covers WebGPU viewer inspection.
 
 #### G3 measured headless replay evidence
 
@@ -1414,7 +1484,7 @@ adapters. It does not wait for G2/G3 or for a full pass-timing implementation.
 
 | Phase | Deliverable and dependency | Exit gate |
 | --- | --- | --- |
-| G0 Shared GPU annotations | Implemented: owned RHI names, buffer/texture names, nested scopes and merged logical-pass labels. Scopes use Metal, optional Vulkan and optional D3D12 PIX regions; object names also reach WebGPU labels. Shader and pipeline names remain pending. | Native captures show useful resource and logical/physical pass names; disabled/missing annotation paths preserve rendering. |
+| G0 Shared GPU annotations | Implemented: owned RHI names, buffer/texture names, nested scopes and merged logical-pass labels. Scopes use Metal, optional Vulkan and optional D3D12 PIX regions; object names also reach WebGPU labels. Shader and pipeline labels carry program IDs or renderer recipe names. See [the delivered contract](#delivered-g0-names-and-nested-scopes). | Native captures show resource names, bound program labels and logical/physical pass names. Missing annotation support preserves rendering. |
 | G1 Capture contract | Implemented: session/request ownership, bounded state machine, capabilities, destinations and manifest publication, with private adapter hooks; G2/G3 register their native adapters. Depends on G0 identities. | Production-path tests cover admission, skipped frames, deadlines, cancellation, stale replies, shutdown and output preservation. |
 | G2 Metal capture | Implemented: programmatic device `.gputrace`, `MTL_CAPTURE_ENABLED` startup enablement, verified artifact and `shaderSource` manifest field, and the `tests/sdk_consumer/metal_capture` fixture. Qualified in Xcode 27.2 on macOS 26.6 (Apple M5), 2026-11-27. Depends on G1; first local platform adapter. | A real Mac capture opens in Xcode, contains the intended frame and exposes named resources/passes and recorded shader-source capability. |
 | G3 RenderDoc capture | Implemented: Linux/Vulkan launch detection, application API 1.4.0 negotiation, explicit frame capture/discard and verified `.rdc` bundles; headless opaque and masked Default/ZPrepass replay pairs are verified. See [the delivered contract](#delivered-g3-renderdoc-contract-and-replay). Depends on G1. | A real `.rdc` replays in the tested RenderDoc version with named resources/passes, correct offscreen boundaries and explicit feature limits. |

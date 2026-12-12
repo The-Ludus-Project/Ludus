@@ -417,7 +417,7 @@ VkAccelerationStructureKHR GetRayVulkanScene(usize slot) noexcept
 {
     return GetRayVulkan().Scenes[slot].Object;
 }
-RasterStatus RayCreateProgram(usize slot, const ShaderDescription& description) noexcept
+RasterStatus RayCreateProgram(usize slot, const ShaderDescription& description, const GpuDebugName& debugName) noexcept
 {
     if (GetRayVulkan().Programs.EnsureSlots(slot + 1) == false)
     {
@@ -487,6 +487,15 @@ RasterStatus RayCreateProgram(usize slot, const ShaderDescription& description) 
     if (result == VK_SUCCESS)
     {
         result = vkCreateComputePipelines(GetVulkan().Device, VK_NULL_HANDLE, 1, &pipeline, nullptr, &program.Pipeline);
+    }
+    if (result == VK_SUCCESS && debugName.Text[0] != '\0')
+    {
+        SetVulkanObjectName(VK_OBJECT_TYPE_SHADER_MODULE,
+                            reinterpret_cast<uint64>(program.Shader),
+                            debugName.Text.GetData());
+        SetVulkanObjectName(VK_OBJECT_TYPE_PIPELINE,
+                            reinterpret_cast<uint64>(program.Pipeline),
+                            debugName.Text.GetData());
     }
     return RasterError(result);
 }

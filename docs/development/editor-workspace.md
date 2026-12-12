@@ -1989,11 +1989,17 @@ object. A ring segment shorter than one logical pixel cannot start a rotation.
 Start on another part of an edge-on ring or orbit the view. Hover is
 tracked only while no mouse button is down, costs one handle
 projection per mouse move, and is cleared when the pointer leaves the viewport. The
-silhouette previews the candidate throughout a drag. Release applies one
-validated World edit and refreshes the shaded scene; **Undo** restores the entire
-gesture. **Delete** and **Ctrl+D** use the hierarchy’s delete and duplicate
-commands while the viewport has focus. **Escape**, a tool change, hiding the view
-or losing focus cancels the candidate. **Save World** persists the accepted placement.
+silhouette previews the candidate throughout a drag. The grabbed handle keeps
+control when the pointer leaves the image, and the readout stays at the image
+edge. Additional pointer buttons and the right-button fly chord are ignored
+during the drag. Release the primary button to apply one validated World edit
+and refresh the shaded scene. **Undo** restores the entire gesture.
+
+**Escape**, a tool change, a drawable resize, hiding the view, losing focus
+or losing mouse capture cancels the candidate and clears the readout. Releases
+after cancellation leave the accepted placement and Undo history intact.
+**Delete** and **Ctrl+D** use the hierarchy’s delete and duplicate commands
+while the viewport has focus. **Save World** persists the accepted placement.
 
 A placement-only edit, from the viewport or from Transform fields applied in the
 inspector, does not wait for the level to be cooked again. The editor

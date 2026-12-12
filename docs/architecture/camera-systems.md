@@ -1440,7 +1440,7 @@ remain the game's clock policy: it passes a zero delta, clamps or primes explici
 ## C2 runtime and usage
 
 C2 adds the query interface, boom and movement sweeps, the near-plane guard,
-endpoint validation and bounded recovery. The camera-side contract is
+endpoint and region validation, and bounded recovery. The camera-side contract is
 `collision.hpp`; the PhysicsCollision adapter is
 `ludus/gameplay/camera/physics/collision_world_queries.hpp` in
 `Ludus::GameplayCameraPhysics`. A rig opts in with
@@ -1481,10 +1481,12 @@ from the final lens and the frame's `ViewportAspect`, adds `GuardMargin` and is
 never smaller than `BodyRadius`. Orthographic lenses use their resolved visible
 span. A collision rig without a finite positive aspect is invalid input.
 
-**Solve.** The director constrains the blended base with the blended pivot as the
-boom anchor, before publication. For each candidate (the desired shot, then the
-alternate shoulder and the centered boom when enabled and the shot has a shoulder
-offset):
+**Solve.** During [presentation](frame-update.md#presentation-and-rendering),
+the game's frame loop passes its presentation delta in seconds to
+`CameraDirector::TryUpdate`. The director constrains the blended base with the
+blended pivot as the boom anchor before publication. It tries the desired shot,
+followed by the alternate shoulder and centered boom when enabled and the shot
+has a shoulder offset.
 
 1. The boom sweep from the anchor rejects a candidate whose anchor starts
    overlapping, and shortens it immediately at a hit, stopping
@@ -1496,14 +1498,34 @@ offset):
 3. The movement sweep from the last safe eye stops at a hit if the anchor still
    reaches the stopped eye with a clear sweep. If it does not, or a moving blocker
    now covers the last safe eye, the boom eye is taken and reported as a cut.
-4. An overlap test validates the endpoint.
+4. Check the resulting eye and its movement against any authored region.
+   An overlap test validates a candidate that passes the region checks.
 
-If every candidate fails, the last safe eye is revalidated with an overlap test
-and held (`HeldPose`); otherwise the update fails with `NoValidPose`. The
-orientation is never changed: shortening toward the anchor keeps the anchor at the
-same image position, so the C1 control aim is preserved. Authored region bounds
-(issue #2625), wall sliding (issue #2624) and target visibility (issue #2622) are
-not part of this slice.
+If every candidate fails, the last safe eye is held (`HeldPose`) if it passes the
+current region and overlap checks. Otherwise the update fails with `NoValidPose`.
+Shortening toward the anchor keeps the anchor at the same image position and
+preserves the C1 control aim. Wall sliding (issue #2624) and target visibility
+(issue #2622) are follow-up work.
+
+**Rig region bounds.** Set `CameraRigDefinition::Collision.RegionBounds` on a rig
+with collision enabled to confine the eye to an inclusive, world-axis-aligned
+box. Set `IsEnabled` and supply finite double-precision `MinimumWorld` and
+`MaximumWorld` corners in world units. The minimum must be at most the maximum
+on each axis. Equal limits admit a plane, line or point. Rig validation reports
+`InvalidInput` for nonfinite or inverted limits, including on disabled bounds.
+The box constrains the eye center. The boom anchor and guard sphere may extend
+outside it, while geometry still has to clear the usual sweeps and overlap.
+
+The selected rig's region applies from the first blend update. The solver tests
+the resulting eye after boom compression and movement resolution. With a
+previous stable eye, both endpoints must be inside the box, which proves that
+the straight movement segment stays inside. A cut that re-primes the solver
+checks only the new endpoint. A candidate outside the box is rejected in the
+same bounded search, with zero additional physics queries. If the last eye
+lies outside the newly selected or edited region, it cannot be held. A failed
+solve keeps the last publication and reports `NoValidPose`, so the game can
+select a fallback or cut to an admissible eye. A later translation impulse that
+would leave the region is suppressed by the director.
 
 **Publication.** The constrained pose is published, captured by interrupted
 blends and retained as the last safe eye. A collision cut increments the revision
@@ -1519,8 +1541,10 @@ half-space blockers: the guard against rotated near-plane corners for fields of
 view from 0.3 to 3 rad and aspects from 0.5 to 3.5, immediate shortening, damped
 and paused recovery, hysteresis, side walls at wide fields of view, starting
 overlaps, held and rejected poses, candidate order, unavailable and malformed
-queries, and transactional director publication. The native fixture
-`ludus_gameplay_camera_physics_tests` runs the director through the adapter against
+queries, and transactional director publication. Region cases cover narrow
+bounds, a boom shortened into the region by a blocker, infeasible bounds,
+retained eyes outside changed bounds, blends and translation impulses. The native
+fixture `ludus_gameplay_camera_physics_tests` runs the director through the adapter against
 a PhysicsCollision world of boxes: a sliding door, an orbit past a thin pillar, an
 obstructed and an enclosed anchor, and a 60 Hz chase route that rounds a left
 corner between thin walls (corner tick 90). Every accepted tick is checked against

@@ -10,6 +10,11 @@
 
 namespace ludus::runtime::game_host
 {
+namespace tests
+{
+struct HostedFrameTraceAccess;
+} // namespace tests
+
 // Owns the native surface. Shutdown precedes window destruction on every path.
 // The same presenter drives dynamic editor sessions and static shipping games.
 class FramePresenter final
@@ -43,6 +48,9 @@ public:
     }
 
 private:
+    friend struct tests::HostedFrameTraceAccess;
+    void attachKeyboardSink() noexcept;
+
     ludus::input::InputSystem Input_;
     ludus::foundation::uint64 InputStep_ = 0;
     ludus::foundation::core::UniquePtr<ludus::platform::Window> Window_;

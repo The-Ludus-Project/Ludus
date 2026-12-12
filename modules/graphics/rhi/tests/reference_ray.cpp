@@ -33,7 +33,7 @@ RayCapabilities RayLimits() noexcept
     limits.MaxBufferBytes = REFERENCE_RAY_BUFFER_BYTES;
     return limits;
 }
-RasterStatus RayCreateProgram(foundation::usize, const ShaderDescription&) noexcept
+RasterStatus RayCreateProgram(foundation::usize, const ShaderDescription&, const GpuDebugName&) noexcept
 {
     return reference::IsRayAvailable == true ? RasterStatus::Ready : RasterStatus::Unsupported;
 }

@@ -1,0 +1,9 @@
+#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+
+float32x3 ReadMaterialResult(in SceneContext scene, in RayLaunch launch,
+                             inout RayQueryContext inoutQueries, in ReadMaterialResultResources resources)
+{
+    float32x4 result = resources.Hits[0].Color;
+    return float32x3(result.rg, result.b * 0.5);
+}

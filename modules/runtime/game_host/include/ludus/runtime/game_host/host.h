@@ -26,9 +26,9 @@ using ludus::foundation::uint64;
 
 /// @brief How the host obtains the gameplay implementation.
 ///
-/// The same game source has one implementation; selecting static dispatch replaces only the module lookup (design
-/// 2). A shipping build links the module statically; a dev/editor build loads an immutable module generation by
-/// path.
+/// The same native session loop drives both sources. The dynamic source loads an immutable module generation
+/// by path and can use the editor control protocol. The static source links a gameplay implementation into
+/// the player executable.
 // NOLINTNEXTLINE(performance-enum-size)
 enum class GameplaySource : uint32
 {
@@ -93,9 +93,10 @@ struct HostConfig final
     game_api::ByteView AuthoredDocument;
     bool AwaitLoad = false; ///< Editor startup: Hello precedes any gameplay Create.
 
-    /// @brief Maximum frames to run before exiting (0 = run until Stop/no events).
+    /// @brief Maximum completed Update calls for a dynamic session or loop iterations for a static session.
     ///
-    /// A bounded run is used by headless acceptance so a CI run terminates.
+    /// Zero leaves the run unbounded. A static run counts iterations while a script pause retains the last
+    /// completed render, so a bounded headless run can still terminate.
     uint64 MaxFrames = 0;
 };
 
@@ -107,22 +108,21 @@ struct HostConfig final
 
 /// @brief Entry signature of a statically linked gameplay implementation.
 ///
-/// A shipping build passes its in-process LudusGetGameApi here; selecting static dispatch replaces only the module
-/// lookup (design 2) — the same host run loop drives it.
+/// A shipping build passes its in-process LudusGetGameApi to the same native session loop used by hosted Play.
 using StaticEntryFn = game_api::GetGameApiFn;
 
 /// @brief Shared executable entry.
 ///
-/// Native argv/cwd remain owned by the process; selecting a static entry changes only gameplay lookup, never frame
-/// behavior.
+/// Native argv/cwd remain owned by the process. A static entry selects standalone playback and shares the
+/// native frame timing, presentation and retirement policies.
 [[nodiscard]] int32 RunMain(int32 argc, const char* const* argv, StaticEntryFn entry = nullptr) noexcept;
 
 /// @brief Run one host session against a statically linked gameplay implementation.
 ///
-/// No dlopen, no module path, no reload (a shipping build does not hot reload).
-/// `entry` is the project's LudusGetGameApi reinterpreted to StaticEntryFn.
-/// Windows sessions require standalone operation (ControlFd = -1 and AwaitLoad = false).
-/// A control channel request on Windows returns ProtocolError before invoking entry.
+/// Pass the project's LudusGetGameApi as entry. Static dispatch supports standalone operation only.
+/// A control channel or AwaitLoad request returns ProtocolError before invoking entry.
+/// A supported ScriptPaused result retains the last render and suspends updates until exit.
+/// Window close or MaxFrames ends a retained session, retiring the instance before return.
 [[nodiscard]] RunResult RunStatic(const HostConfig& config, StaticEntryFn entry) noexcept;
 
 /// @brief Explicit metadata probe in a separate host process; validates the ABI and

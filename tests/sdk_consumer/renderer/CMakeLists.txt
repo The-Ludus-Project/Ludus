@@ -232,6 +232,74 @@ if(EMSCRIPTEN)
     configure_file(../render-graph-runtime.html render-graph-runtime.html COPYONLY)
 endif()
 
+if(EMSCRIPTEN)
+    add_executable(ludus_sdk_render_graph_browser_configurations ../render_graph_browser_configurations.cpp)
+    target_link_libraries(ludus_sdk_render_graph_browser_configurations PRIVATE Ludus::GraphicsRenderer)
+    target_compile_options(ludus_sdk_render_graph_browser_configurations PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
+    target_link_options(ludus_sdk_render_graph_browser_configurations PRIVATE
+        -fno-exceptions -g2 -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sASSERTIONS=1 -sSTACK_OVERFLOW_CHECK=2)
+    ludus_compile_renderer_shaders(TARGET ludus_sdk_render_graph_browser_configurations
+        SHADERS renderer_composite renderer_flat)
+    set(portable_input "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/browser_fallback")
+    set(portable_reordered "${CMAKE_CURRENT_BINARY_DIR}/portable-graph-reordered")
+    file(GLOB_RECURSE portable_sources CONFIGURE_DEPENDS LIST_DIRECTORIES false RELATIVE "${portable_input}"
+        "${portable_input}/*")
+    foreach(source IN LISTS portable_sources)
+        if(NOT source STREQUAL "main.lurender.json")
+            configure_file("${portable_input}/${source}" "${portable_reordered}/${source}" COPYONLY)
+        endif()
+    endforeach()
+    # The second cook reverses source declaration order while preserving the explicit SDK preference.
+    set(portable_source "${portable_input}/main.lurender.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${portable_source}")
+    file(READ "${portable_source}" original_graph)
+    set(reordered_graph "${original_graph}")
+    string(JSON count LENGTH "${original_graph}" configurations)
+    math(EXPR last "${count} - 1")
+    foreach(index RANGE 0 ${last})
+        math(EXPR original_index "${last} - ${index}")
+        string(JSON configuration GET "${original_graph}" configurations ${original_index})
+        string(JSON reordered_graph SET "${reordered_graph}" configurations ${index} "${configuration}")
+    endforeach()
+    file(CONFIGURE OUTPUT "${portable_reordered}/main.lurender.json" CONTENT "${reordered_graph}
+" @ONLY)
+
+    set(portable_embedded "${CMAKE_CURRENT_BINARY_DIR}/portable-graph-embedded")
+    file(MAKE_DIRECTORY "${portable_embedded}")
+    foreach(layout IN ITEMS original reordered)
+        if(layout STREQUAL "original")
+            set(input "${portable_input}")
+            set(name portable_graph)
+        else()
+            set(input "${portable_reordered}")
+            set(name portable_graph_reordered)
+        endif()
+        ludus_compile_render_graph(TARGET ludus_sdk_render_graph_browser_configurations NAME ${name}
+            MANIFEST "${input}/main.lushader.json" CONFIGURATION Compute RUNTIME_PACKAGE
+            RUNTIME_FALLBACKS Hdr16 Linear8)
+        foreach(configuration IN ITEMS Compute Hdr16 Linear8)
+            if(configuration STREQUAL "Compute")
+                set(package "${${name}_RUNTIME_PACKAGE}")
+            else()
+                set(package "${${name}_${configuration}_RUNTIME_PACKAGE}")
+            endif()
+            string(TOLOWER "${layout}_${configuration}_package" suffix)
+            string(TOUPPER "portable_${suffix}" constant)
+            set(header "${portable_embedded}/portable_${suffix}.h")
+            add_custom_command(OUTPUT "${header}"
+                COMMAND "${CMAKE_COMMAND}" "-DINPUT=${package}" "-DOUTPUT=${header}" "-DNAME=${constant}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_bytes.cmake"
+                DEPENDS "${package}" "${CMAKE_CURRENT_SOURCE_DIR}/embed_bytes.cmake"
+                VERBATIM)
+            target_sources(ludus_sdk_render_graph_browser_configurations PRIVATE "${header}")
+        endforeach()
+    endforeach()
+    target_include_directories(ludus_sdk_render_graph_browser_configurations PRIVATE "${portable_embedded}")
+    set_target_properties(ludus_sdk_render_graph_browser_configurations PROPERTIES
+        OUTPUT_NAME render-graph-browser-configurations SUFFIX ".js")
+    configure_file(../render-graph-browser-configurations.html render-graph-browser-configurations.html COPYONLY)
+endif()
+
 # RG4: exact-descriptor transient pooling evidence. The consumer rewrites the embedded offscreen
 # generation into its scratch workload, compares serial-control and pooled exports byte for byte,
 # and logs allocation counts, RHI telemetry bytes and CPU p50/p95 times (render_graph_pooling.cpp).

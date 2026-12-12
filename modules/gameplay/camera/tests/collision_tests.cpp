@@ -414,6 +414,77 @@ TEST_CASE("Recovery candidates try the alternate shoulder and the centered boom 
     CHECK(result.QueryCount <= MAX_CAMERA_COLLISION_QUERIES);
 }
 
+TEST_CASE("Region bounds reject a wide boom and let the next candidate try", "[camera][collision]")
+{
+    HalfSpaceQueries queries;
+    CameraCollisionInput input = MakeInput(4);
+    input.Desired.Position.X = 2;
+    input.Parameters.ShouldTryAlternateShoulder = true;
+    input.Parameters.ShouldTryCenteredBoom = true;
+    input.Parameters.RegionBounds = { .IsEnabled = true, .MinimumWorld = {-1, 0, 0}, .MaximumWorld = {0, 0, 4} };
+    CameraCollisionState state;
+    CameraCollisionResult result;
+
+    REQUIRE(TrySolveCameraCollision(input, queries, state, result) == CameraStatus::Success);
+    CHECK(result.Candidate == CameraCollisionCandidate::CenteredBoom);
+    CHECK(result.Pose.Position == math::Vector3d{0, 0, 4});
+    CHECK(result.QueryCount == queries.QueryCount);
+    CHECK(result.QueryCount <= MAX_CAMERA_COLLISION_QUERIES);
+}
+
+TEST_CASE("Region bounds test the compressed eye even when the anchor is outside", "[camera][collision]")
+{
+    HalfSpaceQueries queries;
+    queries.Add({0, 0, -1}, -2, 6);
+    CameraCollisionInput input = MakeInput(4);
+    input.Parameters.RegionBounds = { .IsEnabled = true, .MinimumWorld = {-1, -1, 1}, .MaximumWorld = {1, 1, 2} };
+    CameraCollisionState state;
+    CameraCollisionResult result;
+
+    REQUIRE(TrySolveCameraCollision(input, queries, state, result) == CameraStatus::Success);
+    CHECK(result.Candidate == CameraCollisionCandidate::Desired);
+    CHECK(result.IsBoomCompressed == true);
+    CHECK(result.Pose.Position.Z > 1);
+    CHECK(result.Pose.Position.Z + result.GuardRadius < 2);
+}
+
+TEST_CASE("Infeasible region bounds preserve the last accepted solve", "[camera][collision]")
+{
+    HalfSpaceQueries queries;
+    CameraCollisionInput input = MakeInput(4);
+    input.Parameters.RegionBounds = { .IsEnabled = true, .MinimumWorld = {-1, -1, 3}, .MaximumWorld = {1, 1, 5} };
+    CameraCollisionState state;
+    CameraCollisionResult result;
+    REQUIRE(TrySolveCameraCollision(input, queries, state, result) == CameraStatus::Success);
+
+    input.Desired.Position.Z = 6;
+    REQUIRE(TrySolveCameraCollision(input, queries, state, result) == CameraStatus::Success);
+    CHECK(result.Candidate == CameraCollisionCandidate::HeldPose);
+    CHECK(result.Pose.Position.Z == 4);
+    const CameraCollisionState before = state;
+    const CameraCollisionResult accepted = result;
+    input.Parameters.RegionBounds.MinimumWorld.Z = 1;
+    input.Parameters.RegionBounds.MaximumWorld.Z = 2;
+
+    SECTION("Neither the desired boom nor the held eye fits the box")
+    {
+        input.Parameters.MinimumBoomLength = 3;
+    }
+    SECTION("The desired eye fits but the movement starts outside the amended box")
+    {
+        input.Desired.Position.Z = 2;
+    }
+
+    queries.QueryCount = 0;
+    CHECK(TrySolveCameraCollision(input, queries, state, result) == CameraStatus::NoValidPose);
+    CHECK(AreStatesEqual(state, before) == true);
+    CHECK(result.Pose == accepted.Pose);
+    CHECK(result.DesiredEyeWorld == accepted.DesiredEyeWorld);
+    CHECK(result.Candidate == accepted.Candidate);
+    CHECK(result.QueryCount == accepted.QueryCount);
+    CHECK(queries.QueryCount <= MAX_CAMERA_COLLISION_QUERIES);
+}
+
 TEST_CASE("A blocker over the retained eye forces a cut to the boom eye", "[camera][collision]")
 {
     HalfSpaceQueries queries;
@@ -474,6 +545,124 @@ TEST_CASE("Rig definitions validate collision parameters", "[camera][collision]"
     CHECK(ValidateCameraRigDefinition(definition) == CameraStatus::InvalidInput);
     definition.Collision = { .BodyRadius = math::Sqrt(-1.0F) };
     CHECK(ValidateCameraRigDefinition(definition) == CameraStatus::InvalidInput);
+}
+
+TEST_CASE("Rig definitions require finite, ordered region bounds", "[camera][collision]")
+{
+    CameraRigDefinition definition
+    {
+        .Collision =
+        {
+            .IsEnabled = true,
+            .RegionBounds =
+            {
+                .IsEnabled = true,
+                .MinimumWorld = {100'000'000, -1, 2},
+                .MaximumWorld = {100'000'000.5, 1, 2},
+            },
+        },
+    };
+    CHECK(ValidateCameraRigDefinition(definition) == CameraStatus::Success);
+    SECTION("Inverted limits are invalid even when disabled")
+    {
+        definition.Collision.RegionBounds.IsEnabled = false;
+        definition.Collision.RegionBounds.MinimumWorld.Y = 2;
+    }
+    SECTION("Nonfinite corners are invalid")
+    {
+        definition.Collision.RegionBounds.MaximumWorld.Z = math::Sqrt(-1.0);
+    }
+    CHECK(ValidateCameraRigDefinition(definition) == CameraStatus::InvalidInput);
+}
+
+TEST_CASE("A blend that leaves the incoming region holds a revalidated eye", "[camera][collision][director]")
+{
+    HalfSpaceQueries queries;
+    CameraDirector director;
+    CameraRigRequest request{ .Definition = { .Lens = MakeLens(), .Collision = MakeParameters() } };
+    CameraFrameInput frame
+    {
+        .DeltaSeconds = 0.0625,
+        .CollisionQueriesOrNull = &queries,
+        .ViewportAspect = WIDE_ASPECT,
+    };
+    CameraSample sample;
+    CameraDirectorTrace trace;
+    REQUIRE(director.SetBaseRig(request) == CameraStatus::Success);
+    REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+
+    request.Definition.Pose.Position.X = 4;
+    request.Definition.Collision.RegionBounds = { .IsEnabled = true, .MaximumWorld = {1, 0, 0} };
+    request.Transition = { .DurationSeconds = 0.25F, .Easing = CameraEasing::Linear };
+    REQUIRE(director.SetBaseRig(request) == CameraStatus::Success);
+    REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+    CHECK(trace.IsBlending == true);
+    CHECK(trace.Collision.Candidate == CameraCollisionCandidate::Desired);
+    CHECK(sample.Pose.Position.X == 1);
+
+    REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+    CHECK(trace.IsBlending == true);
+    CHECK(trace.Collision.DesiredEyeWorld.X == 2);
+    CHECK(trace.Collision.Candidate == CameraCollisionCandidate::HeldPose);
+    CHECK(trace.CutReason == CameraCutReason::None);
+    CHECK(sample.Pose.Position.X == 1);
+}
+
+TEST_CASE("A blend cannot enter a region along a path from an unconstrained eye", "[camera][collision][director]")
+{
+    HalfSpaceQueries queries;
+    CameraDirector director;
+    CameraRigRequest request{ .Definition = { .Pose = { .Position = {-2, 0, 0} }, .Lens = MakeLens() } };
+    CameraFrameInput frame
+    {
+        .DeltaSeconds = 0.09375,
+        .CollisionQueriesOrNull = &queries,
+        .ViewportAspect = WIDE_ASPECT,
+    };
+    CameraSample sample;
+    CameraDirectorTrace trace;
+    REQUIRE(director.SetBaseRig(request) == CameraStatus::Success);
+    REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+    const CameraSample published = sample;
+    trace.Collision.QueryCount = 77;
+
+    // The 75% blend eye is inside at X = 1, but the path from X = -2 starts outside.
+    request.Definition.Pose.Position.X = 2;
+    request.Definition.Collision = MakeParameters();
+    request.Definition.Collision.RegionBounds = { .IsEnabled = true, .MaximumWorld = {2, 0, 0} };
+    request.Transition = { .DurationSeconds = 0.125F, .Easing = CameraEasing::Linear };
+    REQUIRE(director.SetBaseRig(request) == CameraStatus::Success);
+    CHECK(director.TryUpdate(frame, sample, &trace) == CameraStatus::NoValidPose);
+    CHECK(sample == published);
+    CHECK(director.GetPublished() == published);
+    CHECK(trace.Collision.QueryCount == 77);
+
+    REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+    CHECK(trace.CutReason == CameraCutReason::Recovery);
+    CHECK(sample.Pose.Position.X == 2);
+}
+
+TEST_CASE("Translation impulses cannot move a published eye out of its region", "[camera][collision][director]")
+{
+    HalfSpaceQueries queries;
+    CameraDirector director;
+    CameraRigRequest request{ .Definition = { .Lens = MakeLens(), .Collision = MakeParameters() } };
+    request.Definition.Collision.RegionBounds = { .IsEnabled = true };
+    REQUIRE(director.SetBaseRig(request) == CameraStatus::Success);
+    REQUIRE(director.AddImpulse({ .EventId = 1, .DurationSeconds = 0.25F, .TranslationLocal = {1, 0, 0} }) ==
+            CameraStatus::Success);
+    const CameraFrameInput frame
+    {
+        .DeltaSeconds = 0.0625,
+        .CollisionQueriesOrNull = &queries,
+        .ViewportAspect = WIDE_ASPECT,
+    };
+    CameraSample sample;
+    CameraDirectorTrace trace;
+    REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+    CHECK(trace.IsEffectSuppressed == true);
+    CHECK(sample.Pose.Position == math::Vector3d{});
+    CHECK(queries.QueryCount == trace.Collision.QueryCount);
 }
 
 TEST_CASE("The director constrains collision rigs transactionally", "[camera][collision][director]")

@@ -1,0 +1,6 @@
+#pragma once
+
+struct MaterialResult
+{
+    float32x4 Color;
+};

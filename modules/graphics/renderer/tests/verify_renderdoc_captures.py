@@ -16,6 +16,7 @@ The adapted inspection checks actual draws and depth uses; marker names alone ar
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import traceback
 
@@ -85,6 +86,7 @@ def replay_capture(directory):
             require(action.numIndices > 0 and action.numInstances > 0, "empty draw under " + str(parents))
             controller.SetFrameEvent(action.eventId, True)
             pipeline = controller.GetPipelineState()
+            pipeline_id = pipeline.GetGraphicsPipelineObject()
             depth = pipeline.GetDepthTarget().resource
             require(depth in textures and textures[depth].format.Name() == "D32", "expected D32 attachment")
             require(textures[depth].width == fixture["width"] and textures[depth].height == fixture["height"],
@@ -95,6 +97,8 @@ def replay_capture(directory):
                 "scopes": list(parents),
                 "indices": action.numIndices,
                 "instances": action.numInstances,
+                "pipeline": str(pipeline_id),
+                "pipelineName": names.get(pipeline_id, ""),
                 "depth": str(depth),
                 "depthName": names.get(depth, ""),
                 "depthSamples": sample_depth(controller, depth),
@@ -112,12 +116,21 @@ def replay_capture(directory):
                 lighting.append((row, depth))
 
         require(materials and len(lighting) == 1, "missing actual G-buffer/lighting draws")
+        if "lightingProgram" in fixture:
+            require(lighting[0][0]["pipelineName"] == fixture["lightingProgram"], "wrong bound lighting pipeline name")
+            require(all(row["pipelineName"] in fixture["gbufferPrograms"] for row, _ in materials),
+                    "wrong bound G-buffer pipeline name")
         expected = (.25, .5 if fixture["hasAlphaMask"] else .75, .75, 0)
         check_depth(materials[-1][0]["depthSamples"], expected, "G-buffer depth")
         check_depth(lighting[-1][0]["depthSamples"], expected, "exported depth")
         usages = []
         if fixture["configuration"] == "ZPrepass":
             require(prepass and len(transfers) == 1, "missing actual geometry/transfer prepass draws")
+            if "depthPrograms" in fixture:
+                require(all(row["pipelineName"] in fixture["depthPrograms"] for row, _ in prepass),
+                        "wrong bound geometry prepass pipeline name")
+                require(transfers[0][0]["pipelineName"] == fixture["transferProgram"],
+                        "wrong bound depth transfer pipeline name")
             source = prepass[-1][1]
             destination = transfers[0][1]
             transfer_event = transfers[0][0]["event"]
@@ -176,7 +189,8 @@ def main():
         print("Set LUDUS_RENDERDOC_CAPTURE_DIRECTORY to the G3 fixture output root", flush=True)
         os._exit(2)
     root = Path(root_value)
-    report = {"renderdocVersion": rd.GetVersionString(), "captures": {}, "isVerified": False}
+    report = {"renderdocVersion": rd.GetVersionString(), "osVersion": platform.platform(),
+              "captures": {}, "isVerified": False}
     exit_code = 1
     try:
         captures = {}

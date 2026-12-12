@@ -43,6 +43,11 @@ pause.onclick = () => {
 globalThis.ludusPlayerStatus = function(state, frames) {
   status.dataset.state = state;
   status.dataset.frames = frames;
+  pause.disabled = state === 'script-paused';
+  if (state === 'script-paused') {
+    status.textContent = 'Script paused. Restart the sample to continue.';
+    return;
+  }
   status.textContent = state === 'playing' ? 'Playing' : state === 'paused' ? 'Paused' : state === 'loading' ? 'Loading graphics…' : 'Graphics could not start. Try restarting or another browser.';
 };
 const id = location.pathname.split('/').filter(Boolean).at(-2);
