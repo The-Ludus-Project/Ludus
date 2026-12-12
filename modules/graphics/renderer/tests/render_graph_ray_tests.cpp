@@ -1155,6 +1155,17 @@ TEST_CASE("Legacy software ray packages require recooking", "[render-graph][ray-
         }
     }
     REQUIRE(TryWriteLittleEndian(legacyStageCount, {bytes.GetData() + STAGE_COUNT_OFFSET, WORD_BYTES}) == true);
+    // Legacy packages have no native graph record or per-program reader mask.
+    if (sourceVersion >= format::RECORD_READER_PACKAGE_VERSION)
+    {
+        REQUIRE(readWord(stage + WORD_BYTES) == 0);
+        bytes.RemoveRange(stage + WORD_BYTES, stage + 2 * WORD_BYTES);
+    }
+    if (sourceVersion >= format::NATIVE_GRAPH_RECORD_PACKAGE_VERSION)
+    {
+        REQUIRE(readWord(stage) == 0);
+        bytes.RemoveRange(stage, stage + WORD_BYTES);
+    }
     // This fixture has no storage records. Keep the count for the version 8 decode.
     REQUIRE(readWord(stage) == 0);
     const usize sceneResourceOffset = stage + WORD_BYTES;
