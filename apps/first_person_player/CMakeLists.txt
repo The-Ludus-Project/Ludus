@@ -117,8 +117,22 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     ludus_apply_project_defaults(ludus_first_person_player)
     if(LUDUS_BUILD_FLAVOR STREQUAL "Release")
         ludus_sdk_register_feature(PlayableWorldRaster)
+        # World Release copies the player into Ludus World.app/Contents/MacOS and the SDK runtime libraries it
+        # names below into Contents/Frameworks (scripts/python/ludus_tools/world_release.py).
+        set_target_properties(ludus_first_person_player PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
         install(TARGETS ludus_first_person_player
             RUNTIME DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/players" COMPONENT PlayableWorldRaster)
+        set(player_frameworks "")
+        if(LUDUS_ENABLE_OIDN)
+            set(player_frameworks ${LUDUS_OIDN_RUNTIME_LIBRARIES})
+        endif()
+        list(TRANSFORM player_frameworks PREPEND "\"")
+        list(TRANSFORM player_frameworks APPEND "\"")
+        list(JOIN player_frameworks ", " player_frameworks)
+        set(player_runtime "${CMAKE_CURRENT_BINARY_DIR}/ludus_first_person_player.runtime.json")
+        file(WRITE "${player_runtime}" "{\"schemaVersion\": 1, \"frameworks\": [${player_frameworks}]}\n")
+        install(FILES "${player_runtime}"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/players" COMPONENT PlayableWorldRaster)
     endif()
 
     if(LUDUS_BUILD_TESTS AND LUDUS_COMPILED_LOG_LEVEL LESS_EQUAL 2)
