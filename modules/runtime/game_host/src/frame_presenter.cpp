@@ -2,6 +2,7 @@
 #include "internal/game_frame.h"
 
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/input/actions.h>
@@ -18,6 +19,7 @@ namespace ludus::runtime::game_host
 {
 namespace
 {
+LUDUS_DEFINE_LOG_CATEGORY(LOG_PRESENTER, "GameHostPresenter");
 using ludus::foundation::float32;
 using ludus::foundation::float64;
 using ludus::foundation::uint32;
@@ -40,7 +42,9 @@ void FramePresenter::Stop() noexcept
     {
         mWindow->DetachKeyboardSink();
     }
-    // The device borrows the window's native target, so it is destroyed first; that retires its primary surface.
+    // Renderer state is released while its device is alive. The device borrows the window's native target,
+    // so it is destroyed next; that retires its primary surface.
+    mWorld.Stop();
     if (mHasDevice == true)
     {
         static_cast<void>(graphics::rhi::DestroyDevice(mDevice));
@@ -49,14 +53,21 @@ void FramePresenter::Stop() noexcept
     mDevice = {};
     mSurface = {};
     mIsDeviceReady = false;
+    mIsWorldStarted = false;
     mWindow.Reset();
 }
-RunResult FramePresenter::Start(Presentation mode) noexcept
+RunResult FramePresenter::Start(Presentation mode, bool shouldDrawWorld) noexcept
 {
     if (mInput.IsValid() == false || mWindow.Get() != nullptr || mHasDevice == true)
     {
         return RunResult::Internal;
     }
+    if (shouldDrawWorld == true && mode != Presentation::Headless && WorldRaster::IsAvailable() == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PRESENTER, "this GameHost build has no Engine Raster World presentation for this platform");
+        return RunResult::RenderingUnavailable;
+    }
+    mShouldDrawWorld = shouldDrawWorld;
     constexpr input::Binding bindings[] = {
         { .Action = 0, .PhysicalKey = input::Key::KeyA },
         { .Action = 0, .PhysicalKey = input::Key::ArrowLeft },
@@ -100,13 +111,21 @@ RunResult FramePresenter::startOnWindow() noexcept
 RunResult FramePresenter::startDevice() noexcept
 {
     namespace rhi = graphics::rhi;
+    rhi::DeviceDescription description;
+    if (mShouldDrawWorld == true)
+    {
+        // The same portable Raster budgets the Editor's World viewport and the first-person player admit.
+        description.Required.PortableRaster = true;
+        description.Storage.ResourceBytes = graphics::renderer::RASTER_WORLD_RESOURCE_BYTES;
+        description.Storage.HostBytes = graphics::renderer::RASTER_WORLD_HOST_BYTES;
+    }
     const rhi::DeviceStatus created = rhi::CreateDevice(
         {
             .Name = "Ludus GameHost",
             .Version = 1,
         },
         mWindow->GetNativeWindowInfo(),
-        rhi::DeviceDescription{},
+        description,
         mDevice,
         mSurface);
     if (created != rhi::DeviceStatus::Ready && created != rhi::DeviceStatus::Pending)
@@ -241,6 +260,109 @@ RunResult FramePresenter::Present(const game_api::RenderParams& render) noexcept
     }
     ++mPresentedFrames;
     return RunResult::Ok;
+}
+
+RunResult FramePresenter::SubmitWorld(ludus::foundation::BorrowedView<const graphics::renderer::RenderGraphMesh> meshes,
+                                      const WorldDrawable& drawable,
+                                      WorldSubmission& outSubmission) noexcept
+{
+    namespace rhi = graphics::rhi;
+    outSubmission = WorldSubmission::Waiting;
+    if (mHasDevice == false)
+    {
+        return RunResult::Ok;
+    }
+    RunResult startup = RunResult::Ok;
+    if (pollDeviceReady(startup) == false)
+    {
+        return startup;
+    }
+    if (mIsWorldStarted == false)
+    {
+        mWorld.Start(mDevice);
+        mIsWorldStarted = true;
+    }
+    const platform::NativeWindowInfo window = mWindow->GetNativeWindowInfo();
+    const rhi::RasterStatus prepared = mWorld.Prepare(window.Width, window.Height);
+    if (prepared == rhi::RasterStatus::Pending || prepared == rhi::RasterStatus::NotReady)
+    {
+        return RunResult::Ok;
+    }
+    if (prepared != rhi::RasterStatus::Ready)
+    {
+        LUDUS_LOG_ERROR(LOG_PRESENTER, "Engine Raster preparation failed: {}", static_cast<uint32>(prepared));
+        return RunResult::RenderingUnavailable;
+    }
+    const rhi::RasterStatus published = mWorld.Publish(meshes, drawable);
+    if (published == rhi::RasterStatus::Pending || published == rhi::RasterStatus::NotReady)
+    {
+        return RunResult::Ok;
+    }
+    if (published != rhi::RasterStatus::Ready)
+    {
+        LUDUS_LOG_ERROR(LOG_PRESENTER,
+                        "Engine Raster refused snapshot {}: {}",
+                        drawable.Identity.Sequence,
+                        static_cast<uint32>(published));
+        outSubmission = WorldSubmission::Failed;
+        return RunResult::Ok;
+    }
+    const rhi::DeviceStatus target = rhi::SetFrameTarget(mDevice,
+                                                         mSurface,
+                                                         {
+                                                             .Width = window.Width,
+                                                             .Height = window.Height,
+                                                         });
+    if (target == rhi::DeviceStatus::Skipped)
+    {
+        return RunResult::Ok;
+    }
+    if (target != rhi::DeviceStatus::Ready)
+    {
+        return RunResult::RenderingUnavailable;
+    }
+    // A skipped acquisition opens no frame and leaves the snapshot Ready for a later attempt.
+    const rhi::DeviceStatus begun = rhi::BeginFrame(mDevice, mSurface);
+    if (begun == rhi::DeviceStatus::Skipped)
+    {
+        return RunResult::Ok;
+    }
+    if (begun != rhi::DeviceStatus::Ready)
+    {
+        return RunResult::RenderingUnavailable;
+    }
+    const rhi::RasterStatus encoded = mWorld.Encode(mSurface);
+    rhi::SubmissionToken completion;
+    const rhi::RasterStatus ended = rhi::EndFrame(mDevice, completion);
+    const rhi::RasterStatus confirmed =
+        mWorld.Confirm(ended == rhi::RasterStatus::Ready ? completion : rhi::SubmissionToken{});
+    if (ended != rhi::RasterStatus::Ready)
+    {
+        return RunResult::RenderingUnavailable;
+    }
+    if (encoded != rhi::RasterStatus::Ready ||
+        (confirmed != rhi::RasterStatus::Ready && confirmed != rhi::RasterStatus::Pending))
+    {
+        LUDUS_LOG_ERROR(LOG_PRESENTER,
+                        "Engine Raster could not draw snapshot {}: {}",
+                        drawable.Identity.Sequence,
+                        static_cast<uint32>(encoded != rhi::RasterStatus::Ready ? encoded : confirmed));
+        outSubmission = WorldSubmission::Failed;
+        return RunResult::Ok;
+    }
+    outSubmission = WorldSubmission::Submitted;
+    ++mPresentedFrames;
+    return RunResult::Ok;
+}
+
+bool FramePresenter::IsWorldProducerIdle() noexcept
+{
+    return mIsWorldStarted == false || mWorld.IsProducerIdle();
+}
+
+graphics::rhi::RasterStatus FramePresenter::ReadWorldPixel(uint32 x, uint32 y, uint32& outRgb) noexcept
+{
+    return mIsWorldStarted == true ? mWorld.ReadPixel(x, y, outRgb) : graphics::rhi::RasterStatus::NotReady;
 }
 
 bool FramePresenter::ReplaceClearConfiguration(game_api::ByteView artifact, ludus::foundation::uint64 digest) noexcept

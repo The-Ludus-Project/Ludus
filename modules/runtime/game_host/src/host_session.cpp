@@ -423,6 +423,8 @@ CommandStatus HostSession::ReloadTo(std::string_view newModulePath, uint64 newGe
             [](void* context, uint64 generation) noexcept {
                 HostSession& session = *static_cast<HostSession*>(context);
                 session.mActiveGeneration = generation;
+                // A's unsubmitted Ready snapshot is discarded at commit; submitted A frames finish their handoff.
+                session.mWorld.RevokeModule(generation);
                 ++session.mSchemaEpoch;
                 session.resetFrameTiming();
             },
@@ -488,6 +490,36 @@ usize HostSession::ReadActiveProperties(ludus::foundation::uint8* buffer, usize 
     return written;
 }
 
+RunResult HostSession::StartWorld(game_api::ByteView preparedWorld) noexcept
+{
+    if (preparedWorld.Size == 0)
+    {
+        return RunResult::Ok;
+    }
+    if (preparedWorld.Data == nullptr)
+    {
+        return RunResult::BadArguments;
+    }
+    return mWorld.Start({preparedWorld.Data, preparedWorld.Size}, mSessionId);
+}
+
+RunResult HostSession::presentFrame(FramePresenter& presenter) noexcept
+{
+    const bool isWorldFrame =
+        game_api::HasCapability(mActive.Metadata().Capabilities, game_api::Capability::WorldFrame) == true;
+    if (mWorld.IsActive() == false || isWorldFrame == false)
+    {
+        return presenter.Present(mFrames.GetRender());
+    }
+    // Extraction reads the completed World of this iteration's updates. A full pool defers it, and the
+    // loop keeps polling instead of waiting for a slot.
+    if (mState == PlayState::Running || mState == PlayState::Paused)
+    {
+        static_cast<void>(mWorld.Extract(mActive.Table(), *mInstanceOrNull, mActiveGeneration));
+    }
+    return mWorld.Present(&presenter);
+}
+
 RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull) noexcept
 {
     if (mState != PlayState::Running && mState != PlayState::Paused && mState != PlayState::Starting)
@@ -533,7 +565,7 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull
         if (presenterOrNull != nullptr && mInstanceOrNull != nullptr)
         {
             const uint64 presentedBefore = presenterOrNull->PresentedFrames();
-            result = presenterOrNull->Present(mFrames.GetRender());
+            result = presentFrame(*presenterOrNull);
             if (presentedBefore == 0 && presenterOrNull->PresentedFrames() == 1)
             {
                 Message frame;
@@ -560,6 +592,11 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull
         }
     }
 
+    // Stop: close admission, discard unsubmitted snapshots and drain submitted ones before the device goes.
+    if (mWorld.Stop(presenterOrNull) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_SESSION, "World submissions outlived Stop; their storage stays owned until exit");
+    }
     mPresenterOrNull = nullptr;
     // Stop: retire the instance before releasing the loader reference.
     if (RetireActive() == false)

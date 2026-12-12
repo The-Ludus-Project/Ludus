@@ -17,6 +17,7 @@
 #include "internal/protocol_codec.h"
 #include "internal/reload_transaction.h"
 #include "internal/timing_telemetry.h"
+#include "internal/world_presentation.h"
 
 #include <ludus/runtime/game_api/api.h>
 #include <ludus/runtime/game_host/host.h>
@@ -84,6 +85,14 @@ public:
 
     // Bind the executable's function table without a loader handle or control channel.
     [[nodiscard]] bool LoadStatic(StaticEntryFn entry, uint64 generation, game_api::ByteView authored) noexcept;
+
+    // Decode the prepared World and reserve its snapshot slots before the module's Create. Empty bytes leave
+    // World presentation off, so a WorldFrame module presents its clear colour.
+    [[nodiscard]] RunResult StartWorld(game_api::ByteView preparedWorld) noexcept;
+    [[nodiscard]] const WorldPresentation& GetWorld() const noexcept
+    {
+        return mWorld;
+    }
 
     // Run the frame loop until Stop (or maxFrames, 0 = unbounded). Polls the
     // control channel each frame, dispatches validated commands at the boundary,
@@ -176,6 +185,8 @@ private:
 
     // Run the active instance's bounded batch of fixed updates for one presentation iteration.
     void stepFrame(uint64 maximumUpdates = HOST_FAST_FORWARD_TICKS_PER_FRAME) noexcept;
+    // Present one frame: the World path for a WorldFrame module with prepared content, otherwise the clear colour.
+    [[nodiscard]] RunResult presentFrame(FramePresenter& presenter) noexcept;
     [[nodiscard]] bool updateGame(bool shouldAdvance) noexcept;
     [[nodiscard]] bool createInitial(game_api::ByteView authored) noexcept;
 
@@ -224,6 +235,7 @@ private:
     LoadedModule mActive;
     HostServiceProvider mServices;
     ReloadTransaction mReloadTransaction;
+    WorldPresentation mWorld;
     game_api::GameInstance* mInstanceOrNull = nullptr;
 
     protocol::FrameReader Reader_;

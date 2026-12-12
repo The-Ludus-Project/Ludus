@@ -18,11 +18,16 @@ RunResult RunStatic(const HostConfig& config, StaticEntryFn entryOrNull) noexcep
 
     FramePresenter presenter;
     HostSession session(config.ProjectId, config.GameId, -1, config.ProjectEpoch);
+    const RunResult world = session.StartWorld(config.PreparedWorld);
+    if (world != RunResult::Ok)
+    {
+        return world;
+    }
     if (session.LoadStatic(entryOrNull, config.InitialGeneration, config.AuthoredDocument) == false)
     {
         return session.InitialFailure();
     }
-    const RunResult started = presenter.Start(config.Mode);
+    const RunResult started = presenter.Start(config.Mode, config.PreparedWorld.Size != 0);
     if (started != RunResult::Ok)
     {
         return started;

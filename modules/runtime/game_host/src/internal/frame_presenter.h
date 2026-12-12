@@ -4,14 +4,25 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/input/keyboard.h>
 #include <ludus/platform/base/window.h>
 #include <ludus/runtime/game_api/services.h>
 #include <ludus/runtime/game_host/host.h>
 
+#include "internal/world_raster.h"
+
 namespace ludus::runtime::game_host
 {
+/// Outcome of one attempt to draw an admitted World snapshot.
+enum class WorldSubmission : ludus::foundation::uint8
+{
+    Submitted = 0, // Encoded and submitted; the snapshot's producer work is in flight.
+    Waiting = 1,   // Preparation, publication or acquisition is not ready. Retry the same snapshot later.
+    Failed = 2     // A permanent frame error for this snapshot. The previous image stays visible.
+};
+
 namespace tests
 {
 struct HostedFrameTraceAccess;
@@ -32,13 +43,30 @@ public:
     FramePresenter& operator=(const FramePresenter&) = delete;
 
     /// Acquire the window and device for a windowed session. A failure releases both before returning.
-    [[nodiscard]] RunResult Start(Presentation mode) noexcept;
+    /// @param shouldDrawWorld Whether the session draws World snapshots, which needs a portable Raster device with
+    /// the engine's Raster World budgets. A build without Engine Raster programs returns RenderingUnavailable.
+    [[nodiscard]] RunResult Start(Presentation mode, bool shouldDrawWorld = false) noexcept;
     /// Release the device, then the window. Idempotent; the destructor calls it.
     void Stop() noexcept;
     [[nodiscard]] bool Poll() noexcept;
     /// Clear and present one frame. A device still starting, a zero-size target and a skipped
     /// acquisition open no frame and return Ok without counting a presented frame.
     [[nodiscard]] RunResult Present(const game_api::RenderParams& render) noexcept;
+    /// Draw an admitted World snapshot through Engine Raster without waiting.
+    /// @param meshes Mesh table of the drawable's leased content generation.
+    /// @param drawable Engine Raster inputs of the Ready slot.
+    /// @param outSubmission Receives whether the snapshot was submitted, should be retried or failed.
+    /// @return Ok unless the device or surface is lost.
+    [[nodiscard]] RunResult
+    SubmitWorld(ludus::foundation::BorrowedView<const graphics::renderer::RenderGraphMesh> meshes,
+                const WorldDrawable& drawable,
+                WorldSubmission& outSubmission) noexcept;
+    /// Whether the last World submission's GPU work has finished. True when nothing is in flight.
+    [[nodiscard]] bool IsWorldProducerIdle() noexcept;
+    /// Read one pixel of the last completed World image as 0xRRGGBB. Pending until the producer finishes.
+    [[nodiscard]] graphics::rhi::RasterStatus ReadWorldPixel(ludus::foundation::uint32 x,
+                                                             ludus::foundation::uint32 y,
+                                                             ludus::foundation::uint32& outRgb) noexcept;
     void FillInput(game_api::FrameInput& frame) const noexcept;
     void ResetInput() noexcept;
     [[nodiscard]] bool ReplaceClearConfiguration(game_api::ByteView artifact,
@@ -79,6 +107,9 @@ private:
     ludus::foundation::core::UniquePtr<ludus::platform::Window> mWindow;
     graphics::rhi::DeviceHandle mDevice;
     graphics::rhi::SurfaceHandle mSurface;
+    WorldRaster mWorld;
+    bool mShouldDrawWorld = false;
+    bool mIsWorldStarted = false;
     bool mHasDevice = false;
     bool mIsDeviceReady = false;
     game_api::RenderParams mClearConfiguration = {};

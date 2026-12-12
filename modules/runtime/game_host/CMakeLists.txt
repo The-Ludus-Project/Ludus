@@ -69,6 +69,21 @@ target_sources(ludus_runtime_game_host PRIVATE
     src/internal/control_channel.h src/internal/host_session.h src/internal/module_loader.h
     src/internal/timing_telemetry.h
     src/reload_transaction.cpp src/internal/reload_transaction.h)
+# Hosted World presentation (ADR 0028): prepared content, Renderer admission and Engine Raster drawing.
+target_sources(ludus_runtime_game_host PRIVATE
+    src/prepared_world.cpp src/internal/prepared_world.h
+    src/frame_admission.cpp src/internal/frame_admission.h
+    src/world_raster.cpp src/internal/world_raster.h
+    src/world_presentation.cpp src/internal/world_presentation.h)
+# The first path draws through macOS Metal Engine Raster, with the same graph and compositor programs the
+# first-person player compiles. Other builds report RenderingUnavailable for a windowed World session.
+if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
+    target_compile_definitions(ludus_runtime_game_host PRIVATE LUDUS_GAME_HOST_WORLD_RASTER=1)
+    ludus_compile_renderer_shaders(TARGET ludus_runtime_game_host SHADERS renderer_flat renderer_composite)
+    get_property(game_host_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
+    ludus_compile_render_graph(TARGET ludus_runtime_game_host NAME host_world_raster
+        MANIFEST "${game_host_graph}/main.lushader.json")
+endif()
 if(WIN32)
     ludus_configure_win32_target(ludus_runtime_game_host)
     target_sources(ludus_runtime_game_host PRIVATE src/control_channel_windows.cpp)
@@ -101,6 +116,9 @@ target_link_libraries(ludus_runtime_game_host
         Ludus::Platform
         Ludus::PlatformPacing
         Ludus::GraphicsRhi
+        Ludus::GraphicsRenderer
+        Ludus::GameplayPlayableWorld
+        Ludus::Resources
         ${CMAKE_DL_LIBS}
 )
 
