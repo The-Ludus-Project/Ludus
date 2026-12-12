@@ -1,5 +1,7 @@
 {
   "raster": [
+    {"title": "Check decoded terrain drainage and manifest digests with the installed SDK",
+     "script": "terrain-readback-browser-test.mjs", "results": "terrain-readback"},
     {"title": "Test installed portable raster pixels, API selection and failures",
      "script": "raster-browser-test.mjs", "results": "raster"},
     {"title": "Check addressed-random GPU parity on WebGPU against the Wasm CPU reference",

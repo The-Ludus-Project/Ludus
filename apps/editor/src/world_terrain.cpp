@@ -1,5 +1,7 @@
 #include "internal/world_terrain.h"
 
+#include "internal/world_terrain_sampled_heights.h"
+
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
 #include "internal/world_terrain_surface.h"
@@ -29,7 +31,6 @@ namespace math = foundation::math;
 constexpr int32 PROCEDURAL_TERRAIN_VERSION = 1;
 constexpr int32 AUTHORED_TERRAIN_VERSION = 2;
 constexpr int32 SCULPT_TERRAIN_VERSION = 3;
-constexpr int32 MAX_TERRAIN_SAMPLES_PER_AXIS = 64;
 constexpr qsizetype MAX_TERRAIN_STROKES = 16;
 constexpr int64 MAX_TERRAIN_HEIGHTMAP_FILE_BYTES = int64{64} * 1024;
 constexpr uint32 HEIGHTMAP_SAMPLE_MAXIMUM = 65535;
@@ -77,6 +78,7 @@ struct TerrainStroke final
 struct TerrainPayload final
 {
     QList<uint16> Heights;
+    SampledTerrainHeights SampledHeights;
     QList<TerrainStroke> Strokes;
     uint32 Columns = 0;
     uint32 Rows = 0;
@@ -137,6 +139,10 @@ QLatin1StringView GetTerrainStrokeField(const QJsonObject& recipe)
 
 int32 GetTerrainRecipeVersion(const QJsonObject& recipe)
 {
+    if (recipe.contains(SAMPLED_TERRAIN_FIELD) == true)
+    {
+        return SAMPLED_TERRAIN_RECIPE_VERSION;
+    }
     if (recipe.contains(SCULPT_STROKES_FIELD) == true)
     {
         return SCULPT_TERRAIN_VERSION;
@@ -246,6 +252,32 @@ bool ReadTerrainPayload(const QJsonObject& recipe, TerrainPayload& inoutPayload,
         outError = QStringLiteral("Choose a valid grayscale heightmap with 2–%1 samples on each axis.")
                        .arg(MAX_TERRAIN_SAMPLES_PER_AXIS);
         return false;
+    }
+    const bool hasSampledHeights = recipe.contains(SAMPLED_TERRAIN_FIELD);
+    const bool hasSampledSource = recipe.value(QStringLiteral("shape")).toString() == SAMPLED_TERRAIN_SHAPE;
+    if (hasSampledHeights != hasSampledSource)
+    {
+        outError = QStringLiteral("Choose Sampled Heights and import a valid height JSON source.");
+        return false;
+    }
+    if (hasSampledSource == true)
+    {
+        if (ReadSampledTerrainHeights(recipe.value(SAMPLED_TERRAIN_FIELD).toObject(),
+                                      inoutPayload.SampledHeights,
+                                      outError) == false)
+        {
+            return false;
+        }
+        const content::terrain::TerrainFieldGrid& grid = inoutPayload.SampledHeights.Grid;
+        if (recipe.value(QStringLiteral("width")).toDouble() !=
+                static_cast<float64>(grid.SpacingXMetres) * (grid.Columns - 1) ||
+            recipe.value(QStringLiteral("depth")).toDouble() !=
+                static_cast<float64>(grid.SpacingZMetres) * (grid.Rows - 1))
+        {
+            outError = QStringLiteral("Width and Depth must match the imported sample count and spacing. "
+                                      "Reimport the sampled heights to restore their exact extent.");
+            return false;
+        }
     }
     if (recipe.contains(strokesField) == true)
     {
@@ -394,6 +426,7 @@ void SetLatestTerrainNoiseLayout(QJsonObject& inoutRecipe)
 qsizetype CountTerrainPayloadFields(const QJsonObject& recipe)
 {
     return static_cast<qsizetype>(recipe.contains(HEIGHTMAP_FIELD)) +
+           static_cast<qsizetype>(recipe.contains(SAMPLED_TERRAIN_FIELD)) +
            static_cast<qsizetype>(recipe.contains(FLATTEN_STROKES_FIELD)) +
            static_cast<qsizetype>(recipe.contains(SCULPT_STROKES_FIELD));
 }
@@ -636,15 +669,21 @@ bool BuildTerrainParts(const QJsonObject& recipe,
         outError = QStringLiteral("Choose Samples per side within the supported terrain mesh size.");
         return false;
     }
+    const bool hasSampledSource = payload.SampledHeights.ElevationsMetres.isEmpty() == false;
+    const bool hasHeightmapSource = payload.Heights.isEmpty() == false;
     if (width <= 0 || depth <= 0 ||
-        content::terrain::CanSampleTerrainNoise(shape, math::Max(width, depth) * 0.5) == false)
+        (hasSampledSource == false &&
+         content::terrain::CanSampleTerrainNoise(shape, math::Max(width, depth) * 0.5) == false))
     {
         outError = QStringLiteral("Use positive terrain dimensions and increase Feature size for this extent.");
         return false;
     }
-    const bool hasHeightmapSource = payload.Heights.isEmpty() == false;
-    const uint32 columns = hasHeightmapSource == true ? payload.Columns : samples;
-    const uint32 rows = hasHeightmapSource == true ? payload.Rows : samples;
+    const uint32 columns = hasSampledSource == true     ? payload.SampledHeights.Grid.Columns
+                           : hasHeightmapSource == true ? payload.Columns
+                                                        : samples;
+    const uint32 rows = hasSampledSource == true     ? payload.SampledHeights.Grid.Rows
+                        : hasHeightmapSource == true ? payload.Rows
+                                                     : samples;
     const uint32 cellsX = columns - 1;
     const uint32 cellsZ = rows - 1;
     math::RandomKey key;
@@ -666,15 +705,24 @@ bool BuildTerrainParts(const QJsonObject& recipe,
     for (uint32 z = 0; z < rows; ++z)
     {
         const float64 v = static_cast<float64>(z) / cellsZ;
-        const float64 positionZ = (v - 0.5) * depth;
+        const float64 positionZ = hasSampledSource == true
+                                      ? (static_cast<float64>(z) - (0.5 * cellsZ)) *
+                                            static_cast<float64>(payload.SampledHeights.Grid.SpacingZMetres)
+                                      : (v - 0.5) * depth;
         const uint32 sourceZ = payload.ShouldFlipZ == true ? cellsZ - z : z;
         for (uint32 x = 0; x < columns; ++x)
         {
             const float64 u = static_cast<float64>(x) / cellsX;
-            const float64 positionX = (u - 0.5) * width;
+            const float64 positionX = hasSampledSource == true
+                                          ? (static_cast<float64>(x) - (0.5 * cellsX)) *
+                                                static_cast<float64>(payload.SampledHeights.Grid.SpacingXMetres)
+                                          : (u - 0.5) * width;
             const uint32 sourceX = payload.ShouldFlipX == true ? cellsX - x : x;
             const float64 elevation =
-                hasHeightmapSource == true
+                hasSampledSource == true
+                    ? static_cast<float64>(
+                          payload.SampledHeights.ElevationsMetres[static_cast<qsizetype>(z) * columns + x])
+                : hasHeightmapSource == true
                     ? math::Lerp(shape.MinimumElevationMetres,
                                  shape.MaximumElevationMetres,
                                  static_cast<float64>(payload.Heights[sourceZ * columns + sourceX]) /

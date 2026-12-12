@@ -42,7 +42,9 @@ install(TARGETS ludus_content_terrain EXPORT LudusTargets
 # The readback corpus lives beside the installed SDK consumer, which compiles it against the installed targets.
 # The module tests and the Editor tests share this in-tree copy, so every build checks the same manifest digests.
 if(LUDUS_BUILD_TESTS)
-    add_library(ludus_terrain_readback_corpus OBJECT "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/terrain_readback_corpus.cpp")
+    add_library(ludus_terrain_readback_corpus OBJECT
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/terrain_readback_corpus.cpp"
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/terrain_drainage_fixtures.cpp")
     target_include_directories(ludus_terrain_readback_corpus PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
     target_link_libraries(ludus_terrain_readback_corpus PUBLIC Ludus::ContentTerrain Ludus::FoundationHash)
     ludus_apply_project_defaults(ludus_terrain_readback_corpus)

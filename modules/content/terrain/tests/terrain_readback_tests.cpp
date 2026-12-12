@@ -62,7 +62,7 @@ TEST_CASE("Terrain field digests identify the grid and every elevation bit", "[c
     CHECK(preserved == SENTINEL_DIGEST);
 }
 
-TEST_CASE("The terrain readback corpus pins one revision per noise layout", "[content][terrain][cook]")
+TEST_CASE("The terrain readback corpus pins noise and drainage revisions", "[content][terrain][cook]")
 {
     CHECK(corpus::RunTerrainReadbackCorpus());
 

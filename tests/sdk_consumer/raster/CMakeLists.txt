@@ -230,3 +230,7 @@ if(NOT EMSCRIPTEN)
         target_compile_options(ludus_sdk_upload_ring_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
 endif()
+
+if(EMSCRIPTEN)
+    add_subdirectory(../terrain_readback terrain_readback)
+endif()
