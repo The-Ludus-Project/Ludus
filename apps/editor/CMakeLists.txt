@@ -953,6 +953,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
+    src/world_ambience.cpp
     src/cooked_world_lighting.cpp
     src/world_play_behavior.cpp
     src/world_switch_inspector.cpp
@@ -2074,7 +2075,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[world-switch]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-switch]")
+    add_test(NAME ludus_editor_world_ambience COMMAND ludus_editor_tests "[ambience]")
+    set_tests_properties(ludus_editor_world_ambience PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_switch COMMAND ludus_editor_tests "[world-switch]")
     set_tests_properties(ludus_editor_world_switch PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")

@@ -92,6 +92,11 @@ public:
     /// The caller owns a successful stream and must retire it. Failure preserves outStream.
     [[nodiscard]] Status
     PrepareMusicLayer(Lease lease, usize sectionIndex, usize layerIndex, StreamHandle& outStream) noexcept;
+    /// Prepare an independent version-one music stream on the control owner for custom gain ramps.
+    /// On success the caller owns the stream until RetireStream and may release the lease immediately.
+    /// Returns InvalidHandle for stale or non-music leases. Failure preserves all outputs.
+    [[nodiscard]] Status
+    PrepareMusicStream(Lease lease, StreamHandle& outStream, uint32& outBus, uint32& outChannels) noexcept;
     /// Start an independent stream from a valid music lease. Playback retains its
     /// own source reader and survives lease release; voice is assigned on success.
     /// Stream preparation is cold work. Invalid leases return InvalidHandle.

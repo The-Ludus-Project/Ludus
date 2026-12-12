@@ -49,6 +49,7 @@
 #include "internal/world_visibility.h"
 
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/core.h>
 
@@ -69,7 +70,9 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFile>
+#include <QSpinBox>
 
 #include <QClipboard>
 #include <QFileDialog>
@@ -1318,6 +1321,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mWorldLists->addTab(mScatterPanel, QStringLiteral("Scatter"));
     mWorldLists->setTabVisible(mWorldLists->indexOf(mScatterPanel), false);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::ApplyRequested, this, &WorldWorkspace::applyClimateChange);
+    connect(mEnvironmentPanel, &WorldEnvironmentPanel::AmbienceRequested, this, &WorldWorkspace::editAmbience);
     connect(mScatterPanel, &WorldScatterPanel::SavedRecordChanged, this, &WorldWorkspace::applyScatterRecord);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::DraftChanged, this, &WorldWorkspace::updateClimateOverlay);
     connect(mWorldLists, &QTabWidget::currentChanged, this, &WorldWorkspace::updateClimateOverlay);
@@ -2771,6 +2775,78 @@ void WorldWorkspace::applyScatterRecord(const QString& message)
     mScatterDraft = QJsonObject{};
     renderScatter();
     mScatterPanel->ShowRecordRefused(error);
+}
+
+void WorldWorkspace::editAmbience()
+{
+    const QJsonObject original = Document_.Draft();
+    const QJsonObject binding = original.value(QStringLiteral("ambience")).toObject();
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("World Ambience"));
+    QFormLayout layout(&dialog);
+    QLabel help(
+        QStringLiteral("Choose a looping stereo music ID saved in Audio content. Leave the ID empty for silence."));
+    help.setWordWrap(true);
+    layout.addRow(&help);
+    QLineEdit cue(binding.value(QStringLiteral("cue")).toString());
+    cue.setPlaceholderText(QStringLiteral("music/…"));
+    layout.addRow(QStringLiteral("Music ID"), &cue);
+    QDoubleSpinBox gain;
+    gain.setRange(0, 1);
+    constexpr int GAIN_DECIMALS = 4;
+    constexpr foundation::float64 GAIN_STEP = 0.05;
+    gain.setDecimals(GAIN_DECIMALS);
+    gain.setSingleStep(GAIN_STEP);
+    gain.setValue(binding.value(QStringLiteral("gain")).toDouble(1));
+    const foundation::float64 initialGain = gain.value();
+    layout.addRow(QStringLiteral("Gain multiplier"), &gain);
+    QSpinBox fade;
+    fade.setRange(0, content::scene_format::MAX_AMBIENCE_FADE_MILLISECONDS);
+    fade.setValue(binding.value(QStringLiteral("fadeMilliseconds")).toInt());
+    fade.setSuffix(QStringLiteral(" ms"));
+    layout.addRow(QStringLiteral("Fade in"), &fade);
+    QLabel problem;
+    problem.setWordWrap(true);
+    problem.setTextFormat(Qt::PlainText);
+    layout.addRow(&problem);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout.addRow(&buttons);
+    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&]() {
+        if (SceneBusy() == true || Pending_ == true || original != Document_.Draft())
+        {
+            problem.setText(QStringLiteral("Cancel, finish pending World edits and reopen World Ambience."));
+            return;
+        }
+        QJsonObject candidate = original;
+        if (cue.text().isEmpty() == true)
+        {
+            candidate.remove(QStringLiteral("ambience"));
+        }
+        else
+        {
+            candidate.insert(
+                QStringLiteral("ambience"),
+                QJsonObject{
+                    {QStringLiteral("cue"), cue.text()},
+                    {QStringLiteral("gain"),
+                     gain.value() == initialGain ? binding.value(QStringLiteral("gain")).toDouble(1) : gain.value()},
+                    {QStringLiteral("fadeMilliseconds"), fade.value()}});
+        }
+        QString error;
+        if (Document_.Restore(candidate, error, "Edit Ambience") == false)
+        {
+            problem.setText(error);
+            return;
+        }
+        dialog.accept();
+    });
+    if (dialog.exec() == QDialog::Accepted && original != Document_.Draft())
+    {
+        Render();
+        Snapshot();
+        Changed(QStringLiteral("Ambience updated. Save the World to use the change in Play."));
+    }
 }
 
 void WorldWorkspace::applyClimateChange(const QJsonValue& climate)

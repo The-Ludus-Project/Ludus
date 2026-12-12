@@ -272,6 +272,7 @@ struct Loader::Impl final
         Bytes Encoded;
         SourceFormat Format = SourceFormat::Wav;
         uint32 MusicBus = 0;
+        uint32 MusicChannels = 0;
         internal::FileInput* Input = nullptr;
     };
     Clip Clips[64];
@@ -614,6 +615,7 @@ ContentStatus Loader::Poll(const Routing& routing, Lease& output, Diagnostic& di
         revision.Input = job->Input;
         job->Input = nullptr;
         revision.Format = job->Formats[0];
+        revision.MusicChannels = job->Info[0].Channels;
     }
     output = {index, revision.Generation, mImpl->Owner};
     mImpl->ReleasePending();
@@ -717,6 +719,36 @@ Status Loader::PrepareMusicLayer(Lease lease, usize sectionIndex, usize layerInd
     return result;
 }
 
+Status Loader::PrepareMusicStream(Lease lease, StreamHandle& outStream, uint32& outBus, uint32& outChannels) noexcept
+{
+    Music definition;
+    if (GetMusic(lease, definition) != ContentStatus::Ok)
+    {
+        return Status::InvalidHandle;
+    }
+    const Impl::Revision& revision = mImpl->Revisions[lease.Slot];
+    StreamDescriptor config{};
+    config.Format = revision.Format;
+    config.Looping = definition.Region.Enabled;
+    config.SourceLoopBegin = definition.Region.Begin;
+    config.SourceLoopEnd = definition.Region.End;
+    StreamInput* readerOrNull = revision.Input->Clone();
+    foundation::core::UniquePtr<StreamInput> input(readerOrNull);
+    if (input.Get() == nullptr)
+    {
+        return Status::OutOfMemory;
+    }
+    StreamHandle stream;
+    const Status status = mImpl->Audio.PrepareStream(foundation::Move(input), config, stream);
+    if (status == Status::Ok)
+    {
+        outStream = stream;
+        outBus = revision.MusicBus;
+        outChannels = revision.MusicChannels;
+    }
+    return status;
+}
+
 Status Loader::PlayMusic(Lease lease, VoiceHandle& voice) noexcept
 {
     Music definition;
@@ -724,45 +756,36 @@ Status Loader::PlayMusic(Lease lease, VoiceHandle& voice) noexcept
     {
         return Status::InvalidHandle;
     }
-    auto& revision = mImpl->Revisions[lease.Slot];
-    Impl::Playing* free = nullptr;
-    for (auto& playing : mImpl->Streams)
+    Impl::Playing* freeOrNull = nullptr;
+    for (Impl::Playing& playing : mImpl->Streams)
     {
         if (playing.InUse == false)
         {
-            free = &playing;
+            freeOrNull = &playing;
             break;
         }
     }
-    if (free == nullptr)
+    if (freeOrNull == nullptr)
     {
         return Status::StreamCapacity;
     }
-    StreamDescriptor config{};
-    config.Format = revision.Format;
-    config.Looping = definition.Region.Enabled;
-    config.SourceLoopBegin = definition.Region.Begin;
-    config.SourceLoopEnd = definition.Region.End;
-    StreamInput* input = revision.Input->Clone();
-    if (input == nullptr)
-    {
-        return Status::OutOfMemory;
-    }
     StreamHandle stream;
-    auto status = mImpl->Audio.PrepareStream(foundation::core::UniquePtr<StreamInput>(input), config, stream);
+    uint32 bus = 0;
+    uint32 channels = 0;
+    Status status = PrepareMusicStream(lease, stream, bus, channels);
     if (status != Status::Ok)
     {
         return status;
     }
-    status = mImpl->Audio.PlayStream(stream, revision.MusicBus, definition.Priority, definition.Gain, voice);
+    status = mImpl->Audio.PlayStream(stream, bus, definition.Priority, definition.Gain, voice);
     if (status != Status::Ok)
     {
         (void)mImpl->Audio.RetireStream(stream);
         return status;
     }
-    free->InUse = true;
-    free->Stream = stream;
-    free->Voice = voice;
+    freeOrNull->InUse = true;
+    freeOrNull->Stream = stream;
+    freeOrNull->Voice = voice;
     return Status::Ok;
 }
 ContentStatus Loader::Release(Lease lease) noexcept

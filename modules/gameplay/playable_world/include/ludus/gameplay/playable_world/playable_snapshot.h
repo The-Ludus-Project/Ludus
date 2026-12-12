@@ -109,6 +109,15 @@ struct PlayerEarthSettings final
     foundation::Array<PlayerEarthLight> Lights; ///< Lights driven by celestial bodies.
 };
 
+/// Optional looping stereo music. Strings borrow the decoded snapshot manifest.
+struct PlayerAmbienceBinding final
+{
+    std::string_view Cue;                    ///< AudioContent music ID, empty for a silent World.
+    std::string_view Revision;               ///< Lowercase digest naming the adjacent staged content directory.
+    foundation::float32 Gain = 1;            ///< Linear multiplier on the music definition's gain.
+    foundation::uint32 FadeMilliseconds = 0; ///< Linear fade from silence on first presentation.
+};
+
 /// CPU-owned runtime content, independent of the editor, source files and asset cooker.
 /// Object records in Manifest are indexed in Scene.Objects order. Collider indices select that table.
 struct PlayableSnapshot final
@@ -117,6 +126,7 @@ struct PlayableSnapshot final
     resources::SceneDefinition Scene;                     ///< The decoded, digest-checked cooked scene.
     graphics::renderer::AtmosphereDescription Atmosphere; ///< Sky and clouds the World authors.
     PlayerEarthSettings Earth;                            ///< Earth observer and celestial lights.
+    PlayerAmbienceBinding Ambience;                       ///< One World-owned loop, independent of the scene geometry.
     foundation::Array<PlayerSpawn> Spawns;                ///< Spawn points in manifest order.
     foundation::Array<PlayerBehaviorBinding> Behaviors;   ///< Cooked interactions.
     foundation::Array<PlayerSwitchBinding> Switches;      ///< Typed On Interact rules.

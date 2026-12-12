@@ -4,6 +4,7 @@
 #include "internal/cooked_world_lighting.h"
 #include "internal/project_files.h"
 #include "internal/render_scene.h"
+#include "internal/world_ambience.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_document.h"
@@ -624,17 +625,36 @@ bool PreparePlayableWorld(const QString& root,
             manifest.insert("behaviorPackage"_L1, QJsonValue::Null);
         }
     }
+    if (destination.endsWith(".luplay"_L1) == false)
+    {
+        outError = QStringLiteral("Choose a .luplay output file.");
+        return false;
+    }
+    if (world.Draft().contains("ambience"_L1) == true)
+    {
+        QJsonObject binding = world.Draft().value("ambience"_L1).toObject();
+        if (CheckCancellation(cancelOrNull, outError) == false ||
+            StageWorldAmbience(root, destination, binding, outError) == false)
+        {
+            return false;
+        }
+        manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_AMBIENCE_VERSION));
+        manifest.insert("ambience"_L1, binding);
+        if (lighting.isEmpty() == true)
+        {
+            manifest.insert("sceneBytes"_L1, QJsonValue::Null);
+        }
+        if (behaviorPackage.isEmpty() == true)
+        {
+            manifest.insert("behaviorPackage"_L1, QJsonValue::Null);
+        }
+    }
     QByteArray header = QJsonDocument(manifest).toJson(QJsonDocument::Compact);
     SealCookedWorldLighting(header, lighting);
     header.append('\n');
     if (header.size() - 1 > static_cast<qsizetype>(content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES))
     {
         outError = QStringLiteral("World manifest exceeds its byte budget. Split the World into smaller imports.");
-        return false;
-    }
-    if (destination.endsWith(".luplay"_L1) == false)
-    {
-        outError = QStringLiteral("Choose a .luplay output file.");
         return false;
     }
     QSaveFile file(destination);

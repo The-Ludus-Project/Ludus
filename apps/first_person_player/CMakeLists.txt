@@ -1,3 +1,11 @@
+if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(ludus_player_ambience STATIC player_ambience.cpp)
+    target_include_directories(ludus_player_ambience PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(ludus_player_ambience PUBLIC "$<COMPILE_ONLY:Ludus::GameplayPlayableWorld>" Ludus::AudioContent Ludus::FoundationStrings
+        PRIVATE Ludus::FoundationLogging)
+    ludus_apply_project_defaults(ludus_player_ambience)
+endif()
+
 add_library(ludus_player_earth_sky STATIC player_earth_sky.cpp player_sky_clock.cpp)
 target_include_directories(ludus_player_earth_sky PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_earth_sky PUBLIC Ludus::GameplayPlayableWorld
@@ -33,6 +41,16 @@ ludus_apply_project_defaults(ludus_player_switches)
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+    if(TARGET ludus_player_ambience)
+        add_executable(ludus_player_ambience_tests tests/player_ambience_tests.cpp)
+        target_include_directories(ludus_player_ambience_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/audio/tests")
+        target_link_libraries(ludus_player_ambience_tests PRIVATE ludus_player_ambience ludus_test_files
+            Ludus::FoundationThreading Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_player_ambience_tests)
+        ludus_enable_test_exceptions(ludus_player_ambience_tests)
+        add_test(NAME ludus_player_ambience_tests COMMAND ludus_player_ambience_tests)
+        set_tests_properties(ludus_player_ambience_tests PROPERTIES LABELS "unit;world;audio" TIMEOUT 30)
+    endif()
     ludus_require_python("First-person response trace analysis")
     add_test(NAME ludus_first_person_response_analysis
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_input_response.py")
@@ -108,6 +126,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_route.h player_world.h
         route_hitch.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
+        ludus_player_ambience
         ludus_player_cloud_weather ludus_player_fluid_surface ludus_player_sequences ludus_player_switches ludus_player_earth_sky
         Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)

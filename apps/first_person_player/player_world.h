@@ -1,5 +1,6 @@
 #pragma once
 
+#include "player_ambience.h"
 #include "player_behavior.h"
 #include "player_cloud_weather.h"
 #include "player_fluid_surface.h"
@@ -51,6 +52,7 @@ public:
     PlayerSequences Sequences;
     PlayerSwitches Switches;
     PlayerRenderer Renderer;
+    PlayerAmbience Ambience;
     gameplay::camera::CameraControlView Aim;
     foundation::math::Vector3d EyeWorld;
 

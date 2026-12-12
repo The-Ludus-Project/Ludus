@@ -275,6 +275,43 @@ captures on a left click in the Play viewport. Shift+F1 returns focus and the
 pointer to the editor. Losing focus and stopping both release capture and clear
 held keys. Relative capture is currently available on macOS.
 
+## Add looping ambience to native Play
+
+1. In [Audio content](../examples/audio-content.md#composer-workflow), import a stereo WAV or FLAC
+   up to 32 MiB. Save a version-one music definition with looping enabled and loop points inside
+   the recording. Use the music, master or sfx bus.
+2. In the built-in World's **Environment** tab, choose **World Ambience…**. Enter the music ID,
+   set the gain multiplier from 0 to 1 and choose a fade-in from 0 to 60,000 milliseconds.
+   Clear the ID to return to silence. Confirm the edit and save the World. Undo restores the previous binding.
+3. Start **Play**. The macOS Raster player starts one stream after the first presented frame.
+   In the viewport it also waits for the Editor to show that frame. The audio device clock drives
+   the fade and loop independently of the sky clock. Stop closes the session, including a pending
+   load. Restart opens a new stream from the beginning. A silent World opens no audio device.
+
+The World stores one optional top-level member, for example
+`"ambience": {"cue":"music/room","gain":0.5,"fadeMilliseconds":250}`.
+The music definition owns the source, loop region and base gain. Preparation reports missing
+or incompatible content before replacing the snapshot. Restore the named source or change the
+music ID and retry. If the device fails, the World remains playable. Check **Output**, select
+a working stereo device and restart Play.
+
+Version 12 snapshots carry the binding and an audio revision. The preparation command writes
+an adjacent `ambience-<revision>` directory with a two-entry catalog, music definition and encoded
+source. Keep that directory beside the snapshot when copying it to the standalone player.
+World Release includes it under app resources. The player streams from that copy, so it can
+run without the original project. Older snapshots and Worlds without a binding stay silent.
+
+To check playback on a Mac, use a disposable project with an empty content directory.
+Generate the original two-second stereo tone with
+`python3 examples/audio-content/generate_fixtures.py /path/to/project-copy/content`.
+Copy `tests/fixtures/first_play/first-play.world.json` into that project, set **World Ambience**
+to `music/theme`, gain 0.25 and fade 200 ms, save and reopen it. Run the
+[Play start-up test](#measure-play-start-up) with the World path, spawn `entrance`,
+`LUDUS_PLAY_TIMING_RUNS=2` and `LUDUS_PLAY_AMBIENCE_CUE=music/theme`. The test checks for
+one start after readiness in each Play and the standalone player. Listen for the tone to
+continue past two seconds and stop between runs. The player test executable
+`ludus_player_ambience_tests '[.device]'` checks both output meters on a real device.
+
 ## Prepare a first-person World snapshot
 
 The native Editor can prepare a saved built-in World without opening a window or creating
