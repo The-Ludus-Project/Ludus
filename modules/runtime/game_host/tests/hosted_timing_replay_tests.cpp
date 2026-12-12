@@ -255,7 +255,7 @@ struct ControlPair
 TEST_CASE("the native host replays delayed, hidden and paused frames for ABI 1 modules", "[session][timing][abi]")
 {
     const char* path = LUDUS_FIXTURE_B_PATH;
-    uint32 expectedMinor = 1;
+    uint32 expectedMinor = game_api::kAbiMinor;
     SECTION("current module") {}
     SECTION("legacy module")
     {

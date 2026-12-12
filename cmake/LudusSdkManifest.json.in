@@ -13,6 +13,7 @@
   "compiler_id": "@LUDUS_COMPILER_ID@",
   "compiler_version": "@LUDUS_COMPILER_VERSION@",
   "cxx_runtime_abi": "@LUDUS_CXX_RUNTIME_ABI@",
+  "gameplay_abi": "@LUDUS_GAMEPLAY_ABI@",
   "distro_baseline": "@LUDUS_DISTRO_BASELINE@",
   "sdk_variant": "@LUDUS_SDK_VARIANT@",
   "build_flavor": "@LUDUS_BUILD_FLAVOR@",

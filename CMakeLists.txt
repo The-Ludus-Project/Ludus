@@ -203,6 +203,11 @@ else()
 endif()
 
 # Gameplay compatibility identity comes from the same actual SDK inputs.
+# The gameplay ABI version matches game_api::kAbiMajor/kAbiMinor (abi.h); the identity,
+# the generated GameHost identity header and the SDK manifest all read it from here.
+set(LUDUS_GAME_ABI_MAJOR 1)
+set(LUDUS_GAME_ABI_MINOR 2)
+set(LUDUS_GAMEPLAY_ABI "${LUDUS_GAME_ABI_MAJOR}.${LUDUS_GAME_ABI_MINOR}")
 set(LUDUS_COMPILER_ID "${CMAKE_CXX_COMPILER_ID}")
 set(LUDUS_COMPILER_VERSION "${CMAKE_CXX_COMPILER_VERSION}")
 find_package(Git QUIET)
@@ -265,7 +270,7 @@ if(LUDUS_VISUAL_STUDIO_MULTI_CONFIG)
     ludus_install_windows_sdk_guard()
 else()
     set(LUDUS_GAME_COMPATIBILITY_IDENTITY
-        "${LUDUS_GIT_REVISION}|${LUDUS_SDK_VARIANT}|${LUDUS_CXX_RUNTIME_ABI}|${LUDUS_COMPILER_ID} ${LUDUS_COMPILER_VERSION}|${LUDUS_TARGET_TRIPLE}|abi-1.1")
+        "${LUDUS_GIT_REVISION}|${LUDUS_SDK_VARIANT}|${LUDUS_CXX_RUNTIME_ABI}|${LUDUS_COMPILER_ID} ${LUDUS_COMPILER_VERSION}|${LUDUS_TARGET_TRIPLE}|abi-${LUDUS_GAMEPLAY_ABI}")
 
     configure_file(cmake/CheckSdkVariant.cmake.in "${PROJECT_BINARY_DIR}/cmake/CheckSdkVariant.cmake" @ONLY)
     install(SCRIPT "${PROJECT_BINARY_DIR}/cmake/CheckSdkVariant.cmake" ALL_COMPONENTS)

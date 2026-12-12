@@ -10,6 +10,8 @@ struct StaticGameApi final
 {
     GameApiTable Table;
     bool HasScriptDebug = false;
+    /// The module advertises Capability::WorldFrame with ExtractRenderFrame in its ABI 1.2 table.
+    bool HasWorldFrame = false;
 };
 
 // The image is already linked against this SDK. Validate the offered ABI
@@ -32,17 +34,23 @@ struct StaticGameApi final
         table.Quiesce = nullptr;
     }
 
-    bool hasScriptDebug = false;
-    if (table.AbiMinor >= 1 &&
-        table.StructSize >= offsetof(GameApiTable, ProcessScriptDebug) + sizeof(table.ProcessScriptDebug) &&
-        table.ProcessScriptDebug != nullptr && table.Query != nullptr)
+    // A tail beyond the negotiated size is absent even when the host struct places a pointer there.
+    if (table.StructSize < offsetof(GameApiTable, ProcessScriptDebug) + sizeof(table.ProcessScriptDebug))
     {
-        GameMetadata metadata = {};
-        metadata.StructSize = static_cast<uint32>(sizeof(GameMetadata));
-        hasScriptDebug =
-            table.Query(&metadata) == Status::Ok && HasCapability(metadata.Capabilities, Capability::ScriptDebug);
+        table.ProcessScriptDebug = nullptr;
     }
-    outApi = { .Table = table, .HasScriptDebug = hasScriptDebug };
+    if (table.StructSize < offsetof(GameApiTable, ExtractRenderFrame) + sizeof(table.ExtractRenderFrame))
+    {
+        table.ExtractRenderFrame = nullptr;
+    }
+    GameMetadata metadata = {};
+    metadata.StructSize = static_cast<uint32>(sizeof(GameMetadata));
+    const bool hasMetadata = table.Query != nullptr && table.Query(&metadata) == Status::Ok;
+    const bool hasScriptDebug = hasMetadata == true && table.AbiMinor >= 1 && table.ProcessScriptDebug != nullptr &&
+                                HasCapability(metadata.Capabilities, Capability::ScriptDebug);
+    const bool hasWorldFrame = hasMetadata == true && table.AbiMinor >= 2 && table.ExtractRenderFrame != nullptr &&
+                               HasCapability(metadata.Capabilities, Capability::WorldFrame);
+    outApi = { .Table = table, .HasScriptDebug = hasScriptDebug, .HasWorldFrame = hasWorldFrame };
     return true;
 }
 } // namespace ludus::runtime::game_api
