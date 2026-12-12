@@ -1476,6 +1476,25 @@ recording. Local physical-pass timing reuses those controls, and Metal and
 Vulkan devices with a validated clock calibration add calibrated execution lanes.
 Source/process expansion and configurable limits remain separate work.
 
+### Inspect hardware overdraw counts
+
+In a **GPU** or **Both** recording, search Perfetto for the raster pass name.
+The `VertexInvocations`, `FragmentInvocations` and `PassingSamples` counter
+tracks share the duration track's scope identity and ordinal. Select **GPU
+sample identity** at submission time or a calibrated raster slice to see all
+three values together. An unavailable value has no counter point. A measured
+zero has a point at zero. Hosted games send the same measurements.
+
+Compare a fixed camera and resolution with depth testing enabled and disabled.
+A reduction in passing samples with little change in fragment invocations can
+indicate work that failed depth after shading. Helper lanes, alpha discard,
+stencil and multisampling can also separate these numbers. They cannot tell
+which draw or pixel was expensive or how many fragments hardware rejected
+early. Inspect the draw in a native capture before attributing a change.
+
+See [backend support and the coverage fixture](profiling-final.md#physical-raster-counts)
+and [the hair overlap comparison](../development/benchmark-scenes.md#measure-raster-hair-on-the-character-bust).
+
 ## Mac developer setup
 
 Install a compatible full [Xcode distribution](https://developer.apple.com/xcode/)

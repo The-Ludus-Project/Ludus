@@ -2444,6 +2444,7 @@ void RasterEndPass() noexcept
         return;
     }
     ClosePassLabels();
+    EndRasterCounters();
     vkCmdEndRenderPass(GetVulkan().Frames[GetVulkan().FrameIndex].Command);
     EndPhysicalPassTiming();
     GetVulkan().IsEncoding = false;
@@ -2683,6 +2684,7 @@ RasterStatus RasterBeginPass(const internal::RasterPassInfo& info) noexcept
     begin.pClearValues = info.ColorCount == 0 ? clear : advancedClear;
     BeginPhysicalPassTiming(GpuPassKind::Raster);
     vkCmdBeginRenderPass(GetVulkan().Frames[GetVulkan().FrameIndex].Command, &begin, VK_SUBPASS_CONTENTS_INLINE);
+    BeginRasterCounters();
     GetVulkan().IsEncoding = true;
     return RasterStatus::Ready;
 }
