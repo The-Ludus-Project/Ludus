@@ -207,8 +207,8 @@ the name.
 | LUSL0310 | `syntax-node-limit` | `MAX_SYNTAX_NODES` exceeded |
 | LUSL0311 | `syntax-depth-limit` | `MAX_SYNTAX_DEPTH` exceeded |
 | LUSL0401 | `formatted-source-limit` | The formatted text would exceed `shader_compiler::MAX_SOURCE_BYTES` |
-| LUSL0501 | `unknown-name` | No visible declaration of the name |
-| LUSL0502 | `unknown-type` | Not a built-in or declared type |
+| LUSL0501 | `unknown-name` | No visible declaration of the name; [HLSL spellings](#hlsl-spellings) name their LUSL repair |
+| LUSL0502 | `unknown-type` | Not a built-in or declared type; [HLSL spellings](#hlsl-spellings) name their LUSL repair |
 | LUSL0503 | `redeclaration` | A name declared twice in one scope, or a function signature defined twice |
 | LUSL0504 | `type-mismatch` | A value of the wrong type; LUSL has no implicit conversions |
 | LUSL0505 | `constant-out-of-range` | An untyped constant its target cannot represent exactly, or a constant index out of range |
@@ -506,6 +506,24 @@ directly when the test should require all three components to be finite.
 In the two-, three-operand element-wise rows, a scalar may stand beside vectors:
 `lerp(a, b, 0.5)`, `max(v, 0)`.
 
+#### HLSL spellings
+
+Authors coming from HLSL, including Unity-style shader tutorials, reach first for
+spellings that LUSL replaces. The checker reports each with its LUSL form. Where
+the rewrite keeps the meaning, it also attaches a [fix](#fixes).
+
+| HLSL | Diagnostic | Repair |
+| --- | --- | --- |
+| `mul(matrix, vector)`, `mul(matrix, matrix)`, `mul` with a scalar | LUSL0501 | Fix to `(a * b)`. When an operand would need parentheses, such as `mul(m, a + b)`, the message gives the form without a fix |
+| `mul(vector, vector)` | LUSL0501 | Fix to `dot(a, b)` |
+| `mul(vector, matrix)`, the row-vector product | LUSL0501 | Message only: write `transpose(matrix) * vector`. `vector * matrix` gets the same advice as LUSL0507 |
+| `fixed`, `fixed4`, `fixed3x3` as a type or construction | LUSL0502 | Fix to the `float` spelling of the same shape. Use the `half` form only where the target profile has `float16` |
+| `tex2D`, `tex2Dlod`, `texCUBE` and the other `tex*` reads | LUSL0501 | Message only: read the binding with `texture.Sample(sampler, uv)` or `texture.SampleLevel(sampler, uv, level)` |
+| `sampler2D`, `samplerCUBE` and the other combined samplers | LUSL0502 | Message only: declare a texture such as `Texture2D<float32x4>` and a `SamplerState` |
+
+`!condition`, C casts and `if (count)` have their own diagnostics:
+LUSL0001, LUSL0306 and LUSL0508.
+
 ### Entry points and attributes
 
 **Compute entry points:**
@@ -687,6 +705,8 @@ A `Diagnostic` may carry a `DiagnosticFix`:
 | `use-before-assignment` | Initialize the declaration with ` = 0` |
 | `groupshared-initializer` without an initializer | Append ` = 0` |
 | `bare-bool-operand` | Append ` == true` |
+| `unknown-name` for `mul(a, b)` | `(a * b)` when both operands bind tighter than `*`; `dot(a, b)` for two vectors |
+| `unknown-type` for `fixed`, `fixedN`, `fixedNxM` | The `float` spelling of the same shape |
 
 Capability-gated types (`float16`, `int16`, 64-bit types) are accepted here;
 target profiles gate them when LUSL lowers to Slang.

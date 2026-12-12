@@ -500,3 +500,119 @@ TEST_CASE("LUSL checker needs successful earlier stages", "[shader-language][che
     CHECK(Check(request, preprocessed, tree, model) == Status::InvalidRequest);
     CHECK(model.Diagnostics.GetSize() == 1);
 }
+
+TEST_CASE("LUSL offers repairs for HLSL spellings", "[shader-language][checker]")
+{
+    // Apply the first `code` fix of `text`, require `expected` in the result and a clean recheck.
+    const auto requireRepair = [](std::string_view text, DiagnosticCode code, std::string_view expected) {
+        const CheckedSource checked{std::string(text)};
+        INFO(text << "\n" << checked.DescribeDiagnostics());
+        const ludus::tooling::shader_language::Diagnostic* diagnosticOrNull = checked.FindDiagnosticOrNull(code);
+        REQUIRE(diagnosticOrNull != nullptr);
+        REQUIRE(diagnosticOrNull->Fix.EditCount > 0);
+        const std::string fixed = checked.ApplyFix(diagnosticOrNull->Fix);
+        INFO("fixed:\n" << fixed);
+        CHECK(fixed.find(expected) != std::string::npos);
+        const CheckedSource recheck(fixed);
+        INFO(recheck.DescribeDiagnostics());
+        CHECK(recheck.GetStatus() == Status::Ready);
+    };
+    // Require a `code` diagnostic whose message contains `expected` and that offers no fix.
+    const auto requireAdvice = [](std::string_view text, DiagnosticCode code, std::string_view expected) {
+        const CheckedSource checked{std::string(text)};
+        INFO(text << "\n" << checked.DescribeDiagnostics());
+        const ludus::tooling::shader_language::Diagnostic* diagnosticOrNull = checked.FindDiagnosticOrNull(code);
+        REQUIRE(diagnosticOrNull != nullptr);
+        CHECK(diagnosticOrNull->Message.GetView().find(expected) != std::string_view::npos);
+        CHECK(diagnosticOrNull->Fix.EditCount == 0);
+    };
+
+    SECTION("mul of a matrix and a column vector becomes the * product")
+    {
+        requireRepair(R"(float32x4 Project(in float32x4x4 worldToClip, in float32x4 positionWorld)
+{
+    return mul(worldToClip, positionWorld).xyzw;
+}
+)",
+                      DiagnosticCode::UnknownName,
+                      "return (worldToClip * positionWorld).xyzw;");
+        requireRepair(R"(float32x3x3 Compose(in float32x3x3 a, in float32x3x3 b)
+{
+    return mul(a, b);
+}
+)",
+                      DiagnosticCode::UnknownName,
+                      "return (a * b);");
+        requireRepair(R"(float32x3 Scale(in float32 s, in float32x3 v)
+{
+    return mul(s, v);
+}
+)",
+                      DiagnosticCode::UnknownName,
+                      "return (s * v);");
+    }
+    SECTION("mul of two vectors becomes dot")
+    {
+        requireRepair(R"(float32 Project(in float32x3 a, in float32x3 b)
+{
+    return mul(a, b);
+}
+)",
+                      DiagnosticCode::UnknownName,
+                      "return dot(a, b);");
+    }
+    SECTION("mul with a row vector or a loose operand explains the repair without rewriting")
+    {
+        requireAdvice(R"(float32x4 Project(in float32x4x4 worldToClip, in float32x4 positionWorld)
+{
+    return mul(positionWorld, worldToClip);
+}
+)",
+                      DiagnosticCode::UnknownName,
+                      "transpose(matrix) * vector");
+        requireAdvice(R"(float32x4 Project(in float32x4x4 worldToClip, in float32x4 positionWorld, in float32x4 offset)
+{
+    return mul(worldToClip, positionWorld + offset);
+}
+)",
+                      DiagnosticCode::UnknownName,
+                      "(a * b)");
+    }
+    SECTION("fixed types become float32 types")
+    {
+        requireRepair(R"(float32x4 Tint(in fixed4 color)
+{
+    return color;
+}
+)",
+                      DiagnosticCode::UnknownType,
+                      "in float4 color");
+        requireRepair(R"(float32x4 Red()
+{
+    return fixed4(1, 0, 0, 1);
+}
+)",
+                      DiagnosticCode::UnknownType,
+                      "return float4(1, 0, 0, 1);");
+        requireRepair(R"(float32x3x3 Identity(in fixed3x3 basis)
+{
+    return basis;
+}
+)",
+                      DiagnosticCode::UnknownType,
+                      "in float3x3 basis");
+        requireAdvice("void F(in fixedPoint value) { }", DiagnosticCode::UnknownType, "'fixedPoint' is not a type");
+    }
+    SECTION("legacy texture reads and samplers name the texture methods")
+    {
+        requireAdvice(R"(Texture2D<float32x4> image;
+float32x4 Read(in float32x2 uv)
+{
+    return tex2D(image, uv);
+}
+)",
+                      DiagnosticCode::UnknownName,
+                      "texture.Sample(sampler, uv)");
+        requireAdvice("void F(in sampler2D image) { }", DiagnosticCode::UnknownType, "SamplerState");
+    }
+}
