@@ -333,6 +333,18 @@ The editor viewport is a windowed hosted surface. As the first post notes,
 window composition behaves like `MAILBOX` whatever mode the app requests, so
 editor presentation intervals are not evidence of a packaged app's latency.
 
+### Vulkan bindings and per-draw data
+
+On 2026-12-12 this review read Timothy Lottes's post on Vulkan binding in full
+through its Internet Archive copy, including its GLSL listing. The comparison
+used Ludus `53f389b63` on `develop`. The post dates from March 2018. Its
+register counts describe classic GCN hardware and a driver of that time. They
+are not evidence about current AMD or NVIDIA GPUs.
+
+| Source and scope read | Observation in Ludus | Decision |
+| --- | --- | --- |
+| Timothy Lottes, **Good Vulkan Binding**, 2018-03-16. Every section: “Push Descriptor = Getting Kicked In The Shorts”, “Not Getting Kicked In The Shorts”, the NVIDIA section and “Binding Aliasing”. The post counts the GCN user-data registers each descriptor kind occupies. It argues that a push descriptor set is a hidden, driver-versioned set that changes on every draw, not an equivalent of Direct3D 12 root parameters. It binds one dynamic storage buffer over the whole device allocation once per command buffer and passes per-draw offsets as push constants. On NVIDIA it uses a dynamic uniform buffer for data under 64 KiB. Its GLSL declares several blocks at one binding to choose access width and memory qualifiers. [Archived post](https://web.archive.org/web/20180319143646/https://timothylottes.github.io/20180316.html) | The Vulkan backend does not use `VK_KHR_push_descriptor`, and it creates instances at Vulkan 1.2 at most. Binding snapshots are immutable: each writes its descriptors once, at creation, from completion-gated arenas. R11a dynamic offsets map to `UNIFORM_BUFFER_DYNAMIC` and `STORAGE_BUFFER_DYNAMIC` descriptors, and each packet carries its own offsets. Metal, WebGPU and WebGL 2 provide the same contract; Direct3D 12 does not yet ([#3023](https://github.com/The-Ludus-Project/Ludus/issues/3023)). Ludus has no push constants because WebGL 2 lacks them. The renderer still creates one buffer and snapshot for each distinct per-draw uniform set, up to `MAX_UNIFORM_SETS` (16) per technique. GDI lowers declared hazards into barriers, and no shader declares `globallycoherent` storage. | **Covered:** keep push descriptors out of the per-draw path. Vulkan 1.4 makes them core, which does not answer the post's cost argument. Consider them only with a physical-adapter comparison against dynamic offsets. **Deferred:** the post's bind-once layout is the packed-buffer candidate in [#1552](https://github.com/The-Ludus-Project/Ludus/issues/1552), with a dynamic offset in place of the push constant. That issue now also covers a dynamic storage binding for packed data larger than the device's maximum uniform range. The post equates Vulkan dynamic descriptors with Direct3D 12 root constant buffer views, the mapping #3023 already plans. **Not adopted:** aliasing one binding with `coherent` or `volatile` write-only blocks so that a later pass can skip a cache flush. That relies on one driver's behavior rather than the Vulkan memory model, and it would bypass GDI's barrier lowering. Shader source keeps choosing access width and read-only declarations. A claim that a read-only declaration enables scalar loads needs evidence from emitted ISA. [Bindings](rhi-gdi.md#bindings-shaders-and-pipelines), [R11 profile](../development/fullscreen-rendering.md#scalable-bindings-and-optional-bindless-r11) |
+
 ### Portable backend abstraction
 
 On 2026-12-06, a talk on gfx-rs was compared with Ludus `0fd571bf4` on

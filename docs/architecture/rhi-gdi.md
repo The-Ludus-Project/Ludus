@@ -470,6 +470,12 @@ replacement publish a new binding snapshot; old packets use the old retained
 version. Shader hot reload similarly builds new pipelines and atomically
 publishes a ready compatible version at a frame boundary.
 
+Select per-draw data with R11a dynamic offsets into a retained snapshot. Do not
+use Vulkan push descriptors as a substitute for Direct3D 12 root parameters:
+they rewrite a driver-versioned set on every draw. The
+[binding review](rhi-gdi-gems-review.md#vulkan-bindings-and-per-draw-data)
+records the source and when to revisit this.
+
 A WebGL shadow cache belongs to its context and can cover program, VAO,
 framebuffer, texture/sampler units, uniform ranges, blend/depth/raster state,
 and dirty uploads.
