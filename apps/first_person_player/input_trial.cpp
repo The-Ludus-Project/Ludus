@@ -6,7 +6,6 @@
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
 #include <ludus/foundation/parsing/json.hpp>
-#include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 
 #include <span>
@@ -51,6 +50,7 @@ bool InputTrial::Configure(std::string_view mode,
     if ((mode != "script" && mode != "walk" && mode != "turn" && mode != "route") ||
         (location != "upper" && location != "lower") ||
         ParseUint64(delayTicks.data(), delayTicks.size(), delay) != NumberParseStatus::Success || delay > MAX_DELAY ||
+        mPacer.Configure({ .Interval = {PERIOD}, .MaximumLateness = {} }) != platform::PacingStatus::Ok ||
         mRows.TryResize(MAX_ROWS) == false || mOutput.Open(directory).Succeeded() == false)
     {
         return false;
@@ -61,23 +61,18 @@ bool InputTrial::Configure(std::string_view mode,
     return true;
 }
 
-void InputTrial::Pace() const noexcept
+bool InputTrial::Pace() noexcept
 {
-    if (mCount != 0)
+    // Re-anchor on lateness. Catching up would shorten the next queued sample's delay.
+    const platform::PaceResult pacing = mPacer.Pace(platform::GetSystemPacingClock());
+    if (pacing.Outcome != platform::PaceOutcome::Baseline && pacing.Outcome != platform::PaceOutcome::Waited &&
+        pacing.Outcome != platform::PaceOutcome::Late && pacing.Outcome != platform::PaceOutcome::Rescheduled)
     {
-        const uint64 next = mRows[mCount - 1].Received + PERIOD;
-        const uint64 now = time::NowTicks();
-        // Leave a short yield window so timer coalescing does not move the sampling phase each tick.
-        constexpr uint64 YIELD_WINDOW = time::Milliseconds(2).Nanoseconds;
-        if (now < next && next - now > YIELD_WINDOW)
-        {
-            threading::SleepFor({next - now - YIELD_WINDOW});
-        }
-        while (time::NowTicks() < next)
-        {
-            threading::YieldThread();
-        }
+        return false;
     }
+    mRows[mCount].Target = pacing.Target.Nanoseconds;
+    mRows[mCount].Wake = pacing.Wake.Nanoseconds;
+    return true;
 }
 
 TrialInput InputTrial::Sample(TrialInput input, uint64 tick) noexcept
@@ -185,6 +180,8 @@ bool InputTrial::Publish(uint32 width, uint32 height) noexcept
         integer("frame", i + 1);
         integer("input", i < mDelay ? 0 : i + 1 - mDelay);
         integer("tick", row.Tick);
+        integer("target_ns", row.Target);
+        integer("wake_ns", row.Wake);
         integer("intended_ns", row.Intended);
         integer("received_ns", row.Received);
         integer("consumed_ns", row.Consumed);

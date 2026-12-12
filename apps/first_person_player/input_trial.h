@@ -6,6 +6,7 @@
 #include <ludus/foundation/filesystem/persistence.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/input/relative_pointer_motion.h>
+#include <ludus/platform/frame_pacing.h>
 
 #include <string_view>
 
@@ -39,7 +40,7 @@ public:
     {
         return mMode == "script" || mMode == "walk";
     }
-    void Pace() const noexcept;
+    [[nodiscard]] bool Pace() noexcept;
     [[nodiscard]] TrialInput Sample(TrialInput input, foundation::uint64 tick) noexcept;
     [[nodiscard]] bool RecordPose(foundation::math::Vector3d eyeWorld,
                                   foundation::float32 yaw,
@@ -52,6 +53,8 @@ private:
     struct SampleRow final
     {
         TrialInput Input{};
+        foundation::uint64 Target = 0;
+        foundation::uint64 Wake = 0;
         foundation::uint64 Intended = 0;
         foundation::uint64 Received = 0;
         foundation::uint64 Tick = 0;
@@ -64,6 +67,7 @@ private:
         foundation::float32 Pitch = 0;
     };
 
+    platform::FramePacer mPacer;
     foundation::filesystem::WriteDirectory mOutput;
     foundation::Array<SampleRow> mRows;
     std::string_view mMode;

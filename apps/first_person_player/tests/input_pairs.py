@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from statistics import median
 
-from input_qualification import choose_delay, comparable
+from input_qualification import choose_delay, comparable, verify_qualification
 from input_response import CHECKPOINTS, FOLLOW_UP, distribution, read_run
 
 
@@ -116,6 +116,11 @@ def report(manifest, root):
     if not turns:
         raise ValueError("Provide at least three calibration turns")
     calibration = calibrate(turns, controls["setup"]["precision_ns"])
+    qualification = None
+    if manifest.get("players") or manifest.get("qualification"):
+        if not manifest.get("qualification"):
+            raise ValueError("Name the scripted qualification directory before comparing participants")
+        qualification = verify_qualification(root / manifest["qualification"], turns[0][0], calibration["delay_ticks"])
     players = {}
     votes = Counter()
     for player in manifest.get("players", []):
@@ -164,7 +169,8 @@ def report(manifest, root):
                              narrow_minus_wide_ns=difference(medians.get("wide"), medians.get("narrow")),
                              complete_pairs={task: len(values) for task, values in by_task.items()},
                              repeated_cost=medians["route"] >= FOLLOW_UP if len(by_task["route"]) >= 2 else None)
-    return dict(controls=controls, calibration=calibration, threshold_ns=FOLLOW_UP, players=players,
+    return dict(controls=controls, calibration=calibration, qualification=qualification,
+                threshold_ns=FOLLOW_UP, players=players,
                 blind_counts=dict(votes), observations=manifest["calibration"], runs=runs)
 
 

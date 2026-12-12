@@ -534,7 +534,13 @@ Repeat a lost-focus, resized or interrupted run in a fresh directory.
 
 `frames.json` uses the [runtime monotonic clock](high-resolution-time.md#runtime-timing-telemetry).
 The input sample ID is its one-based source frame. A consuming row's `input`
-points back to it, with zero for the empty queue. `received_ns` is game
+points back to it, with zero for the empty queue. The native frame pacer
+records `target_ns` and `wake_ns` before pumping events. A late wake
+restarts the interval so the next queued sample gets a full tick. The
+`timing` distributions separate wake lateness, wake to receipt and pose to
+Present return. The last interval includes polling for Metal completion.
+Both normal Play and the fixture request a 250 µs sleep between pending
+polls. The actual wait can be longer. `received_ns` is game
 receipt after event pumping and pointer aggregation. USB reports and the OS
 callback occur earlier. `consumed_ns` precedes camera and walking integration,
 `pose_ns` follows it and `present_return_ns` records successful CPU return from
@@ -559,8 +565,9 @@ provisional app-side delay establish neither physical latency nor player cost.
 **Calibrate before collecting player outcomes.** Record a private `setup.json`
 with the wired USB `device`, `connection` including any hub, observed
 `report_hz`, `display`, `display_mode` including refresh, `instrument` and
-`precision_ns`. Hold these fixed across paths. Use a separate manifest per
-path. Replace `native` with `supervised` for the other path.
+`precision_ns`. Hold these fixed across paths. Use the same setup file for the scripted series so its display and mode
+can be checked. The local source bypasses the device. Use a separate
+manifest per path. Replace `native` with `supervised` for the other path.
 
 ```sh
 python3 "$tests/input_fixture.py" "$player" out/study/b1 turn --path native --setup setup.json
@@ -587,6 +594,32 @@ with increased queue time. Examine the individual samples, including tails and
 peaks, for both delivery intervals. Investigate changed earlier delivery before
 attributing a difference. Without aligned clocks leave the split unmeasured.
 Without optics leave display time unmeasured and label the comparison app-only.
+
+**Collect a session.** In the calibration manifest add
+`"qualification": "../response"` alongside `calibration` to identify the
+scripted series relative to the manifest. Before comparing participants the
+report rereads all ten traces for the selected path. It checks their hashes,
+cadence, pause, release, delay and walk against the original limits and
+matches the build, fixed-turn World, display, mode, drawable and tick rate
+to calibration. Keep the directory with the study.
+
+After calibration, use a fresh session filename beside the manifest.
+Keep the order file, raw traces and answers private. Give the participant
+only the prompts and the player window.
+
+```sh
+python3 "$tests/input_session.py" "$player" out/study/study.json out/study/session-a.json
+python3 "$tests/input_pairs.py" out/study/session-a.json
+```
+
+The session asks permission before recording. It saves the schedule before
+launching, uses neutral run names, and saves the manifest after each pair.
+It runs two route pairs, a concealed turn pair and two pairs per aiming
+tolerance. Alternate the `--reverse` flag between participants to vary order.
+It measures seconds from launcher return to the neutral cue, including the
+initial answer. An interruption leaves the completed pairs and raw runs
+available for inspection. Use a fresh session name to repeat. For independent
+clip review or manual collection follow the same manifest format below.
 
 **Predeclared route decision.** Test whether delayed feedback increases time
 from first entry within ±0.05 rad of the doorway heading to confirmation of

@@ -115,11 +115,18 @@ def summarize(trace):
     events = []
     fields = {"tick", "frame", "input", "intended_ns", "received_ns", "consumed_ns", "pose_ns",
               "present_return_ns", "dx", "dy", "yaw", "pitch", "x", "z", "vx", "vz", "forward", "right"}
+    # Retain compatibility with traces recorded before the pacer was instrumented.
+    has_pacing = any("target_ns" in row or "wake_ns" in row for row in frames)
+    if has_pacing:
+        fields.update(("target_ns", "wake_ns"))
     for i, row in enumerate(frames, 1):
         if (not fields.issubset(row) or row["tick"] != i or row["frame"] != i or row["input"] != max(0, i - delay)
                 or not previous <= row["received_ns"] <= row["consumed_ns"] <= row["pose_ns"] <= row["present_return_ns"]
                 or not all(math.isfinite(row[key]) for key in ("dx", "dy", "yaw", "pitch", "x", "z", "vx", "vz"))):
             raise ValueError(f"Missing or invalid input, pose or presentation at frame {i}")
+        if has_pacing and not (row["target_ns"] <= row["wake_ns"] <= row["received_ns"]
+                               and previous <= row["wake_ns"]):
+            raise ValueError(f"Invalid pacing timestamps at frame {i}")
         previous = row["present_return_ns"]
         source = frames[row["input"] - 1] if row["input"] else None
         if row["received_ns"] < start:
@@ -149,6 +156,13 @@ def summarize(trace):
         missing.append("unconsumed input")
     result = dict(response=response, cadence=distribution(intervals), missing=missing, pending=pending,
                   display_ns=None, events=events)
+    if has_pacing:
+        result["timing"] = {
+            name: distribution([r[end] - r[begin] for r in active])
+            for name, begin, end in (("lateness", "target_ns", "wake_ns"),
+                                     ("wake_to_receipt", "wake_ns", "received_ns"),
+                                     ("pose_to_return", "pose_ns", "present_return_ns"))
+        }
     if trace["mode"] in ("walk", "script"):
         expected = [(250 * MS, 100), (450 * MS, 100), (650 * MS, 0)]
         if [(e["intended_ns"] - start, e["dx"]) for e in events] != expected:

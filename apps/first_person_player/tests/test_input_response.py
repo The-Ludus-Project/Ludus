@@ -1,5 +1,6 @@
 """Known route, steering, sample loss, clock boundaries and within-player comparisons."""
 from copy import deepcopy
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,7 +8,8 @@ from unittest.mock import patch
 
 from input_fixture import make_fixture
 from input_pairs import calibrate, compare_pair, measure, report
-from input_qualification import choose_delay, comparable, qualify
+from input_qualification import choose_delay, comparable, qualify, verify_qualification
+from input_session import collect, schedule
 from input_response import MS, WIDE, route, steering, summarize
 
 
@@ -17,7 +19,7 @@ def pose(frame, yaw, dx, z=0, x=0, vz=0):
 
 def turn(delay=0, site="upper"):
     return dict(identity=dict(mode="turn", source="participant", path="native", location=site,
-                              setup={"precision_ns": MS}, player_sha256="player", world_sha256="turn",
+                              setup={"precision_ns": MS, "display": "screen", "display_mode": "60 Hz"}, player_sha256="player", world_sha256="turn",
                               width=640, height=480, rate=60, delay_ticks=delay),
                 cadence=dict(median_ns=17 * MS, p95_ns=19 * MS), missing=[],
                 response=dict(input=1, tick=1 + delay, frame=1 + delay, received_ns=10 * MS,
@@ -65,6 +67,17 @@ class ResponseTests(unittest.TestCase):
         self.assertEqual(result["response"]["app_ns"], MS+3)
         self.assertIsNone(result["display_ns"])
         self.assertEqual(result["missing"], [])
+        self.assertNotIn("timing", result)
+        for row in frames:
+            row.update(target_ns=row["received_ns"] - 100, wake_ns=row["received_ns"] - 10)
+        timing = summarize(trace)["timing"]
+        self.assertEqual(timing["lateness"]["samples_ns"], [90] * len(frames))
+        self.assertEqual(timing["wake_to_receipt"]["median_ns"], 10)
+        self.assertEqual(timing["pose_to_return"]["p95_ns"], 1)
+        frames[-1]["wake_ns"] += 20
+        with self.assertRaisesRegex(ValueError, "pacing timestamps"):
+            summarize(trace)
+        frames[-1]["wake_ns"] -= 20
         frames[-1]["dx"] = 1
         self.assertEqual(summarize(trace)["pending"], [5])
         frames.pop(1)
@@ -112,12 +125,16 @@ class ResponseTests(unittest.TestCase):
         manifest = dict(calibration=[dict(run=str(i)) for i in range(6)],
                         players=[dict(id="A", familiarity="weekly", pairs=pairs)])
         with patch("input_pairs.read_run", side_effect=lambda p: deepcopy(runs[p.name])):
-            result = report(manifest, Path("."))
+            with self.assertRaisesRegex(ValueError, "qualification directory"):
+                report(manifest, Path("."))
+            manifest["qualification"] = "scripts"
+            with patch("input_pairs.verify_qualification", return_value={"delay_ticks": 2}):
+                result = report(manifest, Path("."))
             self.assertEqual(result["blind_counts"], {"delayed": 1})
             self.assertEqual(result["players"]["A"]["narrow_minus_wide_ns"], 60 * MS)
             self.assertEqual(result["calibration"]["delivery"], "unmeasured")
             pairs.append(pairs[0])
-            with self.assertRaises(ValueError):
+            with patch("input_pairs.verify_qualification"), self.assertRaisesRegex(ValueError, "only once"):
                 report(manifest, Path("."))
 
     def test_incomplete_doorway_never_contributes_to_primary(self):
@@ -143,6 +160,62 @@ class ResponseTests(unittest.TestCase):
         runs["pause"]["identity"]["launcher_pause_ns"] = []
         runs["pause"]["events"][-1]["delivered_ns"] += 50 * MS
         self.assertEqual(qualify(runs, 2)["rejected"], ["event spacing", "missing or short launcher pause"])
+
+    def test_qualification_checks_retained_evidence(self):
+        def script(path):
+            name = path.name
+            walk = name.startswith("walk")
+            run = turn(2 if name.startswith("delay") or name == "walk1" else 0,
+                       "lower" if name == "lower" else "upper")
+            run["identity"].update(mode="walk" if walk else "script", trace_sha256=name, source="local",
+                                   launcher_pause_ns=[[1, 800 * MS + 1]] if name == "pause" else [])
+            run["events"] = [dict(delivered_ns=t * MS, lateness_ns=0) for t in (250, 450, 650)]
+            if walk:
+                run.update(completion_ns=2_000 * MS, segments={"doorway": {"contacts": 0}, "stop": {"overshoot_m": 0}})
+            if name == "pause":
+                run["cadence"]["p95_ns"] = pause_tail
+            return run
+
+        with patch("input_qualification.read_run", side_effect=script):
+            pause_tail = 19 * MS
+            self.assertEqual(len(verify_qualification(Path("."), turn(), 2)["traces"]), 10)
+            changed = turn()
+            changed["identity"]["setup"]["display_mode"] = "other"
+            with self.assertRaisesRegex(ValueError, "display_mode"):
+                verify_qualification(Path("."), changed, 2)
+            pause_tail = 26 * MS
+            with self.assertRaisesRegex(ValueError, "pause: cadence"):
+                verify_qualification(Path("."), turn(), 2)
+
+    def test_concealed_session(self):
+        plan = list(schedule(2, False))
+        for task, side, order in plan:
+            self.assertEqual(sorted(order), [0, 2])
+            if task != "route":
+                self.assertEqual(side, "left")
+        self.assertEqual([side for task, side, _ in plan if task == "route"], ["left", "right"])
+        for task in ("route", "wide", "narrow"):
+            self.assertEqual({order for label, _, order in plan if label == task}, {(0, 2), (2, 0)})
+        self.assertEqual(list(schedule(2, True))[2], ("blind", "left", (2, 0)))
+        result = dict(qualification={"delay_ticks": 2}, calibration={"separated": True, "delay_ticks": 2},
+                      controls=turn()["identity"])
+        with tempfile.TemporaryDirectory() as folder, patch("input_session.report", return_value=result), \
+                patch("input_session.digest", return_value="player"), patch("input_session.record") as record, \
+                patch("builtins.print"), patch("builtins.input") as prompt:
+            source, output = Path(folder) / "base.json", Path(folder) / "session.json"
+            source.write_text("{}")
+            prompt.return_value = "no"
+            collect(Path("player"), source, output, False)
+            self.assertFalse(output.exists())
+            record.assert_not_called()
+            prompt.side_effect = ["yes", "A", "weekly"] + ["", "initial", "corrected"] * 4 + ["", "", "unsure"] + [""] * 8
+            collect(Path("player"), source, output, False)
+            pairs = json.loads(output.read_text())["players"][0]["pairs"]
+            self.assertEqual(pairs[0]["accounts"][0]["initial"], "initial")
+            self.assertEqual(pairs[1]["accounts"][1]["prompted"], "corrected")
+            self.assertEqual(pairs[2]["slower"], "unsure")
+            self.assertEqual([call.args[3] for call in record.call_args_list],
+                             [delay for _, _, delays in plan for delay in delays])
 
     def test_cooked_world_identity(self):
         with tempfile.TemporaryDirectory() as directory:

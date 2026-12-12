@@ -391,9 +391,10 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     const bool shouldVerifyRoute = shouldVerifyFixture == true && routeOrNull != nullptr;
     while (gShouldStop == 0)
     {
-        if (isTrial == true)
+        if (isTrial == true && gTrial.Pace() == false)
         {
-            gTrial.Pace();
+            LUDUS_LOG_ERROR(LOG_PLAYER, "Frame pacing failed. Check the system timer and restart the trial.");
+            return false;
         }
         if (inoutWindow.HandleEvent({}) == false)
         {

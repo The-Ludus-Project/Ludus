@@ -67,6 +67,38 @@ def qualify(runs, delay):
                 runs=runs)
 
 
+def verify_qualification(directory, turn, ticks):
+    """Recheck the underlying local runs before using a participant comparison."""
+    identity = turn["identity"]
+    path = identity["path"]
+    names = ("base0", "base1", "base2", "pause", "lower", "delay0", "delay1", "delay2", "walk0", "walk1")
+    runs = {name: read_run(directory / path / name) for name in names}
+    if len({run["identity"]["trace_sha256"] for run in runs.values()}) != len(names):
+        raise ValueError("Use independent traces for every qualification run")
+    for name, run in runs.items():
+        metadata = run["identity"]
+        mode = "walk" if name.startswith("walk") else "script"
+        site = "lower" if name == "lower" else "upper"
+        if (metadata["source"] != "local" or metadata["mode"] != mode or metadata["location"] != site
+                or bool(metadata["launcher_pause_ns"]) != (name == "pause")):
+            raise ValueError(f"Repeat qualification with the expected local control for {name}")
+    baseline = runs["base0"]
+    local = baseline["identity"]
+    for key in ("path", "player_sha256", "world_sha256", "width", "height", "rate"):
+        if local[key] != identity[key]:
+            raise ValueError(f"Repeat qualification with the same {key} as calibration")
+    for key in ("display", "display_mode"):
+        if not local["setup"] or local["setup"].get(key) != identity["setup"][key]:
+            raise ValueError(f"Record the same {key} for qualification and calibration")
+    challenge = runs["delay0"]["identity"]["delay_ticks"]
+    if challenge > ticks or challenge * 1_000_000_000 // 60 <= DELIVERY_TOLERANCE:
+        raise ValueError("Use a qualified delay above delivery uncertainty and within the calibrated delay")
+    rejected = qualify(runs, challenge)["rejected"]
+    if rejected or not comparable(baseline, turn):
+        raise ValueError(f"Unqualified delivery or cadence on {path}. Inspect the scripted series {rejected}")
+    return dict(delay_ticks=challenge, traces={name: run["identity"]["trace_sha256"] for name, run in runs.items()})
+
+
 def collect(player, output, setup):
     output.mkdir(parents=True)
     paths = ("native", "supervised")
