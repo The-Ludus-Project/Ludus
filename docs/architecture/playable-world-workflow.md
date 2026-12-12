@@ -188,10 +188,31 @@ samples and script results. The fixture packages two saved bindings through
 the Editor Release adapter and checks that a missing World preserves the prior
 archive. `--offline` also denies network access during one relocated run.
 
+The fixture also packages an Earth day–night World three times. The first
+package has no switch. Its relocated walk starts at the saved spawn, stops at
+the gate and strafes clear while the Sun sets: the Sun and Moon cast shadows at
+the first sample and only the Moon at the last. The other two saved revisions
+bind an **On Interact** switch to **Lamp A** and then **Lamp B**. Each relocated
+app must report the blocked, out-of-reach and toggled outcomes for its own
+target and leave the other lamp unchanged. The Lamp A app also pauses, scrubs,
+steps and resets its running sky. `--cycle-only` runs just these packages.
+
 ```sh
 python3 apps/first_person_player/tests/release_fixture.py \
   --editor /absolute/path/to/ludus_editor --sdk /absolute/path/to/release-sdk \
   --workspace /absolute/path/to/new-fixture-directory --offline
+```
+
+The Cocoa Editor journey uses the actual **Package Release** dialog. It
+packages Lamp A, applies an unsaved retarget to Lamp B and cancels both the
+Play and Release save prompts. The World file must stay at revision A, the A
+archive must keep its digest and no package may appear. **Save and Continue**
+then writes revision B and packages it beside the unchanged A package. Each
+package is replayed from a moved extraction.
+
+```sh
+QT_QPA_PLATFORM=cocoa LUDUS_RELEASE_TEST_SDK=/absolute/path/to/release-sdk \
+  out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-world-release-journey]'
 ```
 
 ## Architecture and ownership
