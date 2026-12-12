@@ -64,7 +64,7 @@ bool MakeGpuDebugName(BorrowedView<const char> name, GpuDebugName& outName) noex
     outName = candidate;
     return true;
 }
-RasterStatus ArmGpuPassTimings(DeviceHandle device) noexcept
+RasterStatus ArmGpuPassTimings(DeviceHandle device, bool shouldCollectStatistics) noexcept
 {
     const RasterStatus status = internal::ValidateDeviceReadiness(device);
     if (status != RasterStatus::Ready)
@@ -75,8 +75,8 @@ RasterStatus ArmGpuPassTimings(DeviceHandle device) noexcept
     {
         return RasterStatus::InvalidState;
     }
-    const RasterStatus armed =
-        internal::GpuTimingRequested() == true ? backend::ArmPassTimings() : RasterStatus::Unsupported;
+    const RasterStatus armed = internal::GpuTimingRequested() == true ? backend::ArmPassTimings(shouldCollectStatistics)
+                                                                      : RasterStatus::Unsupported;
     const RasterStatus completed = internal::ValidateDeviceReadiness(device);
     return completed == RasterStatus::Ready ? armed : completed;
 }
@@ -158,7 +158,7 @@ GpuScope::~GpuScope() noexcept
 #if LUDUS_TARGET_OS == LUDUS_OS_WEB
 namespace ludus::graphics::rhi::backend
 {
-RasterStatus ArmPassTimings() noexcept
+RasterStatus ArmPassTimings(bool) noexcept
 {
     return RasterStatus::Unsupported;
 }

@@ -801,7 +801,7 @@ void CloseAnnotationScopes() noexcept
 } // namespace ludus::graphics::rhi::reference
 namespace ludus::graphics::rhi::backend
 {
-RasterStatus ArmPassTimings() noexcept
+RasterStatus ArmPassTimings(bool) noexcept
 {
     return RasterStatus::Unsupported;
 }

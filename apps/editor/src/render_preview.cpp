@@ -1209,7 +1209,7 @@ void RenderPreview::serviceGpuPassTimings(bool shouldArm) noexcept
     }
     if (shouldArm == true && isMeasuring == true)
     {
-        const rhi::RasterStatus status = rhi::ArmGpuPassTimings(Device_);
+        const rhi::RasterStatus status = rhi::ArmGpuPassTimings(Device_, mIsGpuProfilingEnabled);
         mIsPassTimingArmed = status == rhi::RasterStatus::Ready;
         mIsPassTimingSupported = mIsPassTimingArmed;
         if (status == rhi::RasterStatus::Unsupported)

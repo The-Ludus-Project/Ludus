@@ -183,6 +183,7 @@ public:
         sample.DurationNanoseconds = 500;
         sample.ScopeIdentity = 9;
         sample.LogicalPassCount = 1;
+        sample.Statistics = { .FragmentInvocations = 99, .HasFragmentInvocations = true, .HasPassingSamples = true };
         std::memcpy(sample.Name.GetData(), "Game/Surface", 12);
         mSinkOrNull->AcceptRecordingEvent(event);
     }
@@ -1536,6 +1537,8 @@ TEST_CASE("a hosted recording keeps the game's identity across a disconnect and 
     CHECK(first.value(QStringLiteral("ludusGpuTiming")).toObject().value(QStringLiteral("sampleCount")).toInt() == 2);
     CHECK(QJsonDocument(first).toJson().contains("hosted game scripted game (pid 4321)") == true);
     CHECK(QJsonDocument(first).toJson().contains("Game/Surface") == true);
+    CHECK(QJsonDocument(first).toJson().contains("Game/Surface [9:0:Raster]/FragmentInvocations") == true);
+    CHECK(QJsonDocument(first).toJson().contains("Game/Surface [9:0:Raster]/PassingSamples") == true);
     // The game's device reported per-pass counters, and the trace says so.
     CHECK(producer.value(QStringLiteral("passTimingSupported")).toBool() == true);
     CHECK(first.value(QStringLiteral("ludusGpuTiming"))

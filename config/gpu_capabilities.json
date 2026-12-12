@@ -28,6 +28,9 @@
     "timestamp-queries": {
       "gate": "rhi::ArmGpuPassTimings returns Ready"
     },
+    "raster-pass-statistics": {
+      "gate": "Per-pass vertex and fragment invocations and precise passing samples match the layered triangle fixture"
+    },
     "surface-presentation": {
       "gate": "A native surface presents to a window system"
     },

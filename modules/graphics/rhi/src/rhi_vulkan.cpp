@@ -55,6 +55,8 @@ const char* AdmitClockCalibrationExtensionOrNull(VkPhysicalDevice physical,
 void ConnectClockCalibration(const char* extensionOrNull) noexcept;
 void BeginPhysicalPassTiming(GpuPassKind kind) noexcept;
 void EndPhysicalPassTiming() noexcept;
+void BeginRasterCounters() noexcept;
+void EndRasterCounters() noexcept;
 namespace
 {
 using namespace foundation;
@@ -157,6 +159,8 @@ struct VulkanState final
     bool IsRayEnabled = false;
     bool IsRayApiAvailable = false;
     bool HasUniformTextureIndexing = false;
+    bool HasPipelineStatisticsQuery = false;
+    bool HasPreciseOcclusion = false;
     bool HasBindlessTextureIndexing = false;
     bool HasRuntimeTextureArrays = false;
     bool HasBindingApi = false;
@@ -1084,6 +1088,8 @@ static bool InitializeInstance(const ApplicationInfo& app) noexcept
         GetVulkan().HasQueueCompute = (families[GetVulkan().Family].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
         GetVulkan().IsRayEnabled = GetVulkan().IsRayApiAvailable = false;
         GetVulkan().HasUniformTextureIndexing = false;
+        GetVulkan().HasPipelineStatisticsQuery = imported->HasPipelineStatisticsQuery;
+        GetVulkan().HasPreciseOcclusion = imported->HasPreciseOcclusion;
         GetVulkan().HasBindlessTextureIndexing = false;
         GetVulkan().HasRuntimeTextureArrays = false;
         GetVulkan().HasBindingApi = false;
@@ -1413,10 +1419,16 @@ static bool ConnectPrimarySurface(const WindowInfo& window) noexcept
             .drawIndirectFirstInstance = supported.drawIndirectFirstInstance,
             .fillModeNonSolid = supported.fillModeNonSolid,
             .textureCompressionBC = supported.textureCompressionBC,
+            .occlusionQueryPrecise =
+                internal::GpuTimingRequested() == true ? supported.occlusionQueryPrecise : VK_FALSE,
+            .pipelineStatisticsQuery =
+                internal::GpuTimingRequested() == true ? supported.pipelineStatisticsQuery : VK_FALSE,
             // R12b fragment storage writes; reported only when enabled here.
             .fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics,
             .shaderSampledImageArrayDynamicIndexing = supported.shaderSampledImageArrayDynamicIndexing,
         };
+        GetVulkan().HasPipelineStatisticsQuery = enabled.pipelineStatisticsQuery == VK_TRUE;
+        GetVulkan().HasPreciseOcclusion = enabled.occlusionQueryPrecise == VK_TRUE;
         GetVulkan().HasUniformTextureIndexing = enabled.shaderSampledImageArrayDynamicIndexing == VK_TRUE;
         const VkDeviceCreateInfo device
         {

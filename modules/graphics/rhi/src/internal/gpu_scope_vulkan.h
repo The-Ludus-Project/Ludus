@@ -38,6 +38,8 @@ struct GpuScopeVulkanState final
 {
     internal::GpuPassTimingBuffer Timings;
     VkQueryPool QueryPool = VK_NULL_HANDLE;
+    VkQueryPool Invocations = VK_NULL_HANDLE;
+    VkQueryPool Occlusion = VK_NULL_HANDLE;
     VkFence Fence = VK_NULL_HANDLE;
     uint64 CpuStart = 0;
     internal::TimestampCounter Clock{};
@@ -202,12 +204,87 @@ void ResetPassTimings() noexcept
     {
         vkDestroyQueryPool(GetVulkan().Device, GetGpuScopeVulkan().QueryPool, nullptr);
     }
+    if (GetVulkan().Device != VK_NULL_HANDLE)
+    {
+        vkDestroyQueryPool(GetVulkan().Device, GetGpuScopeVulkan().Invocations, nullptr);
+        vkDestroyQueryPool(GetVulkan().Device, GetGpuScopeVulkan().Occlusion, nullptr);
+    }
+    GetGpuScopeVulkan().Invocations = VK_NULL_HANDLE;
+    GetGpuScopeVulkan().Occlusion = VK_NULL_HANDLE;
     GetGpuScopeVulkan().QueryPool = VK_NULL_HANDLE;
     GetGpuScopeVulkan().Fence = VK_NULL_HANDLE;
     GetGpuScopeVulkan().ActiveTimedPass = MAX_GPU_TIMED_PASSES;
     GetGpuScopeVulkan().LabelDepth = 0;
     GetGpuScopeVulkan().HasBeginClock = false;
     GetGpuScopeVulkan().Timings.Reset();
+}
+// Statistics use the timestamp batch's fence and physical slot. Only read slots
+// actually written by raster passes. Vulkan returns statistics in bit order (VS, FS).
+bool PrepareCounterPool(VkQueryType type, VkQueryPool& inoutPool) noexcept
+{
+    if (inoutPool != VK_NULL_HANDLE)
+    {
+        return true;
+    }
+    constexpr VkQueryPipelineStatisticFlags STAGES = VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT |
+                                                     VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT;
+    const VkQueryPoolCreateInfo description
+    {
+        .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+        .queryType = type,
+        .queryCount = static_cast<uint32>(MAX_GPU_TIMED_PASSES),
+        .pipelineStatistics = type == VK_QUERY_TYPE_PIPELINE_STATISTICS ? STAGES : 0U,
+    };
+    VkQueryPool pool = VK_NULL_HANDLE;
+    const VkResult result = vkCreateQueryPool(GetVulkan().Device, &description, nullptr, &pool);
+    if (result == VK_ERROR_DEVICE_LOST)
+    {
+        internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
+    }
+    if (result != VK_SUCCESS)
+    {
+        return false;
+    }
+    inoutPool = pool;
+    return true;
+}
+bool TryReadCounters(VkQueryPool pool, uint32 index, BorrowedView<uint64> output) noexcept
+{
+    const usize bytes = output.GetSize() * sizeof(uint64);
+    const VkResult result = vkGetQueryPoolResults(GetVulkan().Device,
+                                                  pool,
+                                                  index,
+                                                  1,
+                                                  bytes,
+                                                  output.GetDataOrNull(),
+                                                  bytes,
+                                                  VK_QUERY_RESULT_64_BIT);
+    if (result == VK_ERROR_DEVICE_LOST)
+    {
+        internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
+    }
+    return result == VK_SUCCESS;
+}
+void ReadRasterCounters(uint32 index, GpuPassTimings& inoutReport) noexcept
+{
+    profiling::GpuPassStatistics& counts = inoutReport.Passes[index].Statistics;
+    constexpr usize INVOCATION_COUNTERS = 2;
+    StaticArray<uint64, INVOCATION_COUNTERS> invocations{};
+    if (inoutReport.HasVertexQueries == true &&
+        TryReadCounters(GetGpuScopeVulkan().Invocations, index, invocations) == true)
+    {
+        counts.VertexInvocations = invocations[0];
+        counts.FragmentInvocations = invocations[1];
+        counts.HasVertexInvocations = true;
+        counts.HasFragmentInvocations = true;
+    }
+    uint64 samples = 0;
+    if (inoutReport.HasOcclusionQueries == true &&
+        TryReadCounters(GetGpuScopeVulkan().Occlusion, index, {&samples, 1}) == true)
+    {
+        counts.PassingSamples = samples;
+        counts.HasPassingSamples = true;
+    }
 }
 GpuPassTimings PollPassTimings() noexcept
 {
@@ -257,6 +334,10 @@ GpuPassTimings PollPassTimings() noexcept
     {
         const usize first = index * WORDS_PER_PASS;
         GpuPassTiming& pass = report.Passes[index];
+        if (result == VK_SUCCESS && pass.Kind == GpuPassKind::Raster)
+        {
+            ReadRasterCounters(static_cast<uint32>(index), report);
+        }
         GpuTiming& timing = pass.Timing;
         timing.TickNanoseconds = GetGpuScopeVulkan().Clock.Tick;
         timing.ValidBits = GetGpuScopeVulkan().Clock.Bits;
@@ -291,7 +372,7 @@ GpuPassTimings PollPassTimings() noexcept
     }
     return report;
 }
-RasterStatus ArmPassTimings() noexcept
+RasterStatus ArmPassTimings(bool shouldCollectStatistics) noexcept
 {
     static_cast<void>(PollPassTimings());
     if (GetVulkan().Device == VK_NULL_HANDLE)
@@ -346,6 +427,14 @@ RasterStatus ArmPassTimings() noexcept
     GetGpuScopeVulkan().Clock = {families[GetVulkan().Family].timestampValidBits,
                                  static_cast<float64>(properties.limits.timestampPeriod)};
     GetGpuScopeVulkan().Timings.Arm();
+    GpuPassTimings& report = GetGpuScopeVulkan().Timings.GetReport();
+    report.HasVertexQueries =
+        shouldCollectStatistics == true && GetVulkan().HasPipelineStatisticsQuery == true &&
+        PrepareCounterPool(VK_QUERY_TYPE_PIPELINE_STATISTICS, GetGpuScopeVulkan().Invocations) == true;
+    // A single query returns both invocation counts.
+    report.HasFragmentQueries = report.HasVertexQueries;
+    report.HasOcclusionQueries = shouldCollectStatistics == true && GetVulkan().HasPreciseOcclusion == true &&
+                                 PrepareCounterPool(VK_QUERY_TYPE_OCCLUSION, GetGpuScopeVulkan().Occlusion) == true;
     return RasterStatus::Ready;
 }
 // Thanks to Khronos, Vulkan Guide, "VK_EXT_debug_utils", command-buffer labels:
@@ -441,6 +530,16 @@ void BeginPassTimingFrame() noexcept
                             GetGpuScopeVulkan().QueryPool,
                             0,
                             PASS_QUERY_COUNT);
+        const GpuPassTimings& report = GetGpuScopeVulkan().Timings.GetReport();
+        const VkCommandBuffer command = GetVulkan().Frames[GetVulkan().FrameIndex].Command;
+        if (report.HasVertexQueries == true)
+        {
+            vkCmdResetQueryPool(command, GetGpuScopeVulkan().Invocations, 0, static_cast<uint32>(MAX_GPU_TIMED_PASSES));
+        }
+        if (report.HasOcclusionQueries == true)
+        {
+            vkCmdResetQueryPool(command, GetGpuScopeVulkan().Occlusion, 0, static_cast<uint32>(MAX_GPU_TIMED_PASSES));
+        }
     }
 }
 void SubmitPassTimings() noexcept
@@ -460,6 +559,43 @@ void BeginPhysicalPassTiming(GpuPassKind kind) noexcept
                             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                             GetGpuScopeVulkan().QueryPool,
                             static_cast<uint32>(GetGpuScopeVulkan().ActiveTimedPass * 2));
+    }
+}
+// Both endpoints are inside the same subpass. Logical labels never split a query.
+void BeginRasterCounters() noexcept
+{
+    const GpuScopeVulkanState& state = GetGpuScopeVulkan();
+    if (state.ActiveTimedPass >= MAX_GPU_TIMED_PASSES)
+    {
+        return;
+    }
+    const VkCommandBuffer command = GetVulkan().Frames[GetVulkan().FrameIndex].Command;
+    const uint32 index = static_cast<uint32>(state.ActiveTimedPass);
+    if (state.Timings.GetReport().HasVertexQueries == true)
+    {
+        vkCmdBeginQuery(command, state.Invocations, index, 0);
+    }
+    if (state.Timings.GetReport().HasOcclusionQueries == true)
+    {
+        vkCmdBeginQuery(command, state.Occlusion, index, VK_QUERY_CONTROL_PRECISE_BIT);
+    }
+}
+void EndRasterCounters() noexcept
+{
+    const GpuScopeVulkanState& state = GetGpuScopeVulkan();
+    if (state.ActiveTimedPass >= MAX_GPU_TIMED_PASSES)
+    {
+        return;
+    }
+    const VkCommandBuffer command = GetVulkan().Frames[GetVulkan().FrameIndex].Command;
+    const uint32 index = static_cast<uint32>(state.ActiveTimedPass);
+    if (state.Timings.GetReport().HasOcclusionQueries == true)
+    {
+        vkCmdEndQuery(command, state.Occlusion, index);
+    }
+    if (state.Timings.GetReport().HasVertexQueries == true)
+    {
+        vkCmdEndQuery(command, state.Invocations, index);
     }
 }
 void EndPhysicalPassTiming() noexcept
