@@ -2984,6 +2984,10 @@ TEST_CASE("Vulkan reflected texture conflicts identify the forwarded consumer an
         CHECK(workspace.GetStatusText().contains(
             QStringLiteral("Draft revision %1 rejected").arg(result.Request.DraftRevision)));
         CHECK(workspace.GetStatusText().contains(QStringLiteral("Showing generation %1").arg(generation)));
+        CHECK(workspace.GetViewportRenderRecovery().Message ==
+              QStringLiteral("Draft revision %1 rejected. Showing retained generation %2.")
+                  .arg(result.Request.DraftRevision)
+                  .arg(generation));
         if (evidencePath.isEmpty() == false && conflict != Conflict::ReorderedKind)
         {
             const QString name = conflict == Conflict::Kind ? QStringLiteral("rejected") : QStringLiteral("access");
@@ -3007,8 +3011,12 @@ TEST_CASE("Vulkan reflected texture conflicts identify the forwarded consumer an
         CHECK(previewOrNull->GetImage() == accepted);
 
         broken.replace(conflictingDeclaration, expectedDeclaration);
-        REQUIRE(workspace.GetDocument().SetText(shader, broken) == RenderGraphDocumentStatus::Ok);
+        QPlainTextEdit* sourceEditor = workspace.findChild<QPlainTextEdit*>(QStringLiteral("renderGraphSource"));
+        REQUIRE(sourceEditor != nullptr);
+        sourceEditor->setPlainText(QString::fromUtf8(broken));
+        REQUIRE(workspace.GetDocument().GetDraft(shader) == broken);
         build();
+        CHECK(sourceEditor->toPlainText() == QString::fromUtf8(broken));
         REQUIRE(workspace.GetLastResult().IsSuccessful == true);
         generation = requireFrameAfter(generation);
         retainedPackage = readPackage();
