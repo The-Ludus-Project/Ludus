@@ -2813,6 +2813,15 @@ required capability on the target device.
 [Epic's Fortnite virtual shadow map report](https://www.unrealengine.com/tech-blog/virtual-shadow-maps-in-fortnite-battle-royale-chapter-4) ·
 [Apple Metal feature tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)
 
+Perspective and trapezoidal shadow maps, which warp one map toward the camera,
+are not candidates. Tom Forsyth's *Practical Shadows*, GDC 2004, lists the
+special cases each warp must handle: directional lights become point lights,
+and casters can lie behind the camera plane. Warped shadows also shimmer as the
+camera moves, and a camera facing the light gains nothing. Stabilized cascades
+avoid these cases with a fixed footprint per split. Forsyth's alternative of
+several frustums per light, each sized to the texel density its objects need,
+is the demand-driven idea that adaptive and virtual shadow maps above refine.
+
 The fixed-footprint design adapts Michal Valient's enclosing-sphere stabilization
 and Microsoft's texel placement and filter guidance. The directional sky-field
 candidate draws on Sloan, Kautz and Snyder's separation of incident lighting

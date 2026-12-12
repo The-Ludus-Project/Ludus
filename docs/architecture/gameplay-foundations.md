@@ -336,6 +336,17 @@ slots. This avoids a storage-order advantage and prevents two agents claiming
 the same slot. Path requests carry world/cell/nav revision and action revision;
 stale completions release their storage without changing intent.
 
+Keep transient tactical costs out of navigation geometry. A game may add a
+bounded per-area cost layer, such as danger added near where an ally fell and
+decaying over time. The layer has its own revision, which path requests and
+shared-result cache keys carry beside the nav revision. Agents scale it by an
+authored trait, so their routes differ without rebuilding the mesh. Detect a
+stalled move by comparing average displacement over a short window with the
+requested speed. Report a typed stalled result before the game chooses any
+recovery move. Thanks to Michael Booth, *The Official Counter-Strike Bot*,
+GDC 2004, slides 11-12 and 17, for danger costs scaled by personality and for
+stall detection from windowed velocity.
+
 Small named FSMs are the default behavior representation. Introduce hierarchy
 when several states genuinely share transitions; behavior trees/utility/GOAP are
 optional selectors feeding the same action API. A state-machine authoring tool
