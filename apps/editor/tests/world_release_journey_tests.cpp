@@ -110,7 +110,7 @@ bool AnswerModal(QLatin1StringView name, QLatin1StringView button, Action&& acti
     QTimer answer;
     answer.setInterval(PROMPT_POLL_MILLISECONDS);
     QObject::connect(&answer, &QTimer::timeout, [&isShown, name, button]() {
-        auto* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         if (boxOrNull == nullptr || boxOrNull->objectName() != name)
         {
             return;
