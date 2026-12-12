@@ -12,32 +12,53 @@ import tempfile
 
 def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=False, *,
                  world="room", spawn="start", eye=(0, 1.601, 0), color=(180, 130, 70, 255),
-                 renderer="raster", exceed_raster_materials=False, flicker_mode="single", switches=False):
+                 renderer="raster", exceed_raster_materials=False, flicker_mode="single", switches=False,
+                 response_route=False):
     # Indexed LUSCN. The wall faces +Z two metres in front of spawn.
     scene = bytearray(b"LUSCN01\0")
 
     def put(schema, *values):
         scene.extend(struct.pack("<" + schema, *values))
 
-    object_count = 1024 if exceed_raster_materials else 2
-    put("5I10f", 5 if exceed_raster_materials else 4, 2, 1, 1, object_count, 0, 1.6, 0, 0, 1.6, -1, 0, 1, 0, 1)
+    meshes = [
+        ([(-8, 0, -8), (-8, 0, 8), (8, 0, 8), (8, 0, -8)], (0, 1, 0)),
+        ([(-1, 0, -2), (1, 0, -2), (1, 4, -2), (-1, 4, -2)], (0, 0, 1)),
+    ]
+    if response_route:
+        # The first two meshes own all collision. Split the wall into two jambs below.
+        meshes.extend([
+            ([(-1, .005, -4.1), (-1, .005, -3.9), (1, .005, -3.9), (1, .005, -4.1)], (0, 1, 0)),
+            ([(-.035, 0, -5), (.035, 0, -5), (.035, 3, -5), (-.035, 3, -5)], (0, 0, 1)),
+        ])
+    object_count = 1024 if exceed_raster_materials else len(meshes)
+    material_count = 2 if response_route else 1
+    put("5I10f", 5 if exceed_raster_materials else 4, len(meshes), material_count, material_count, object_count, 0, 1.6, 0, 0, 1.6, -1, 0, 1, 0, 1)
     put("3I4B", 1, 1, 4, *color)
+    if response_route:
+        put("3I4B", 1, 1, 4, 245, 245, 245, 255)
     if exceed_raster_materials:
         # Version 5 admits 1024 placed objects. Emission power expands the shared
         # material per instance, so Raster must reject the 1025th material.
         put("2I5fIQfIfI", 0, 0, 0, .6, 1, 1, 1, 2, 1, 1, 0, 0, 0)
     else:
         put("2I5fIQfI", 0, 0, 0, .6, 0, 0, 0, 0, 0, 0, 0)
-    for vertices, normal in [
-        ([(-8, 0, -8), (-8, 0, 8), (8, 0, 8), (8, 0, -8)], (0, 1, 0)),
-        ([(-1, 0, -2), (1, 0, -2), (1, 4, -2), (-1, 4, -2)], (0, 0, 1)),
-    ]:
+    if response_route:
+        put("2I5fIQfI", 1, 0, 0, .6, 0, 0, 0, 0, 0, 0, 0)
+    for index, (vertices, normal) in enumerate(meshes):
+        if response_route and index == 1:
+            put("2I", 8, 12)
+            for left, right in [(-8, -.7), (.7, 8)]:
+                for x, y in [(left, 0), (right, 0), (right, 3), (left, 3)]:
+                    put("8f", x, y, -2, *normal, 0, 0)
+            put("12I", 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7)
+            continue
         put("2I", 4, 6)
         for position in vertices:
             put("8f", *position, *normal, 0, 0)
         put("6I", 0, 1, 2, 0, 2, 3)
     for index in range(object_count):
-        put("2I12fQ", min(index, 1), 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, index + 1)
+        put("2I12fQ", min(index, len(meshes) - 1), int(response_route and index >= 2),
+            1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, index + 1)
     put("4I3f", 1, 3 if flicker or switches else 1, 0, 0, 0, 0, 0)
     sun = 1 if flicker else 100
     put("Q2I12f", 3, 0, 1, sun, sun, sun, 0, 0, 0, 0, -.8, -.6, 100, .9, .8)
@@ -58,6 +79,8 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
                   objects=[dict(entity="room", sourceId=str(i + 1), staticCollider=i < 2)
                            for i in range(object_count)],
                   artifacts=[], warnings=[], earthObserver={}, atmosphere=sky, climate=None)
+    if response_route:
+        sky["enabled"] = False
     if behavior_bundle is not None:
         sky["enabled"] = False
         header["version"] = 3
