@@ -57,7 +57,7 @@ public:
     [[nodiscard]] bool IsActive() const noexcept;
     /// Offer the module one extraction opportunity and admit its snapshot.
     [[nodiscard]] WorldExtraction Extract(const game_api::GameApiTable& table,
-                                          game_api::GameInstance& instance,
+                                          game_api::GameInstance& inoutInstance,
                                           foundation::uint64 moduleGeneration) noexcept;
     /// Retire finished submissions and submit the Ready snapshot through presenterOrNull. A headless session
     /// discards the Ready snapshot instead. Returns Ok unless the device or surface is lost.

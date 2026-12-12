@@ -55,7 +55,7 @@ RunResult Run(const HostConfig& config) noexcept
         return RunResult::ProtocolError;
     }
     FramePresenter presenter;
-    const auto started = presenter.Start(config.Mode, config.PreparedWorld.Size != 0);
+    const RunResult started = presenter.Start(config.Mode, config.PreparedWorld.Size != 0);
     if (started != RunResult::Ok)
     {
         return started;

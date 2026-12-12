@@ -312,6 +312,39 @@ moved instance, mapped material textures, lighting, spawn identity and collider 
 through the runtime decoder. The installed-SDK game and relocated Release qualification
 use the separate [cooked glTF acceptance issue](https://github.com/The-Ludus-Project/Ludus/issues/1399).
 
+## Play a prepared World through GameHost
+
+GameHost can draw a prepared World itself, without the first-person player, under
+[ADR 0028](../decisions/0028-hosted-world-presentation.md). Pass the snapshot with
+`--prepared-world` and load the built-in provider module as the gameplay module:
+
+```sh
+./ludus_game_host --module /path/to/ludus_world_provider.dylib \
+    --prepared-world /path/to/output/walk.luplay --authored-document /path/to/provider.json
+```
+
+The provider document names the snapshot and the spawn entity:
+`{"preparedWorld": "/path/to/output/walk.luplay", "spawn": "<spawn entity>"}`. Left and Right
+turn and Space walks forward at the spawn's speed. The provider is Qt-free and links no Editor
+code.
+
+GameHost decodes the snapshot before the module's `Create`. It rejects an unreadable file or one
+prepared for another renderer with `BadArguments`. Each frame, the provider extracts a RenderFrame
+snapshot through GameApi 1.2's `ExtractRenderFrame`. It names the prepared scene, meshes and
+materials by the logical keys of `<ludus/gameplay/playable_world/playable_resource_keys.h>`.
+GameHost admits the snapshot and resolves those keys against the same file. It leases that
+content generation until the snapshot's slot is reclaimed, then draws through Engine Raster on
+the presenter's explicit device. A rejection names its reason and, for a resource, its key and
+kind. The previous image stays visible.
+
+The first path draws on macOS Metal. Other builds return `RenderingUnavailable` for a windowed
+World session. A headless session admits each snapshot and then discards it without acquiring
+graphics resources. The Editor's in-viewport Play still launches the first-person player. Hosted
+frame identity and presentation acknowledgement are tracked in the
+[ADR's implementation status](../decisions/0028-hosted-world-presentation.md#implementation-status).
+`ludus_game_host_world_tests` checks the catalog, admission, the provider, a headless session,
+and the drawn wall colour of two fixture Worlds.
+
 ## Set up Play for a project
 
 In a project without a custom Live Play game (no `ludus.play.json`), the toolbar

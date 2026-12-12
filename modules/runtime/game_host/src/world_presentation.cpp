@@ -102,7 +102,7 @@ void WorldPresentation::releaseLease(void* contextOrNull,
 }
 
 WorldExtraction WorldPresentation::Extract(const game_api::GameApiTable& table,
-                                           game_api::GameInstance& instance,
+                                           game_api::GameInstance& inoutInstance,
                                            uint64 moduleGeneration) noexcept
 {
     if (mIsActive == false || table.ExtractRenderFrame == nullptr)
@@ -116,19 +116,19 @@ WorldExtraction WorldPresentation::Extract(const game_api::GameApiTable& table,
         return offer == RenderFrameOffer::Deferred ? WorldExtraction::Deferred : WorldExtraction::None;
     }
     ++mCounters.Attempts;
-    const game_api::Status extracted = table.ExtractRenderFrame(&instance, &writer);
+    const game_api::Status extracted = table.ExtractRenderFrame(&inoutInstance, &writer);
     RenderFrameView frame;
     if (mPool.EndExtraction(extracted, frame) != game_api::Status::Ok)
     {
         ++mCounters.Rejected;
         const RenderFrameRejection& rejection = mPool.GetLastRejection();
-        LUDUS_LOG_WARNING(LOG_WORLD,
-                          "snapshot {} rejected by the writer: status {}, {} requested {} of {}",
-                          rejection.Identity.Sequence,
-                          static_cast<uint32>(rejection.Status),
-                          GetLimitName(rejection.Limit),
-                          rejection.Requested,
-                          rejection.Allowed);
+        LUDUS_LOG_WARN(LOG_WORLD,
+                       "snapshot {} rejected by the writer: status {}, {} requested {} of {}",
+                       rejection.Identity.Sequence,
+                       static_cast<uint32>(rejection.Status),
+                       GetLimitName(rejection.Limit),
+                       rejection.Requested,
+                       rejection.Allowed);
         return WorldExtraction::Rejected;
     }
     mLastAdmission = mAdmission.Admit(frame, mCatalog);
@@ -136,13 +136,13 @@ WorldExtraction WorldPresentation::Extract(const game_api::GameApiTable& table,
     {
         ++mCounters.Rejected;
         static_cast<void>(mPool.DiscardSealed(frame.Ticket));
-        LUDUS_LOG_WARNING(LOG_WORLD,
-                          "snapshot {} rejected by Renderer admission: {} at record {}, resource key {} kind {}",
-                          frame.Identity.Sequence,
-                          GetFrameRejectionName(mLastAdmission.Reason),
-                          mLastAdmission.RecordIndex,
-                          mLastAdmission.ResourceKey,
-                          mLastAdmission.ResourceKind);
+        LUDUS_LOG_WARN(LOG_WORLD,
+                       "snapshot {} rejected by Renderer admission: {} at record {}, resource key {} kind {}",
+                       frame.Identity.Sequence,
+                       GetFrameRejectionName(mLastAdmission.Reason),
+                       mLastAdmission.RecordIndex,
+                       mLastAdmission.ResourceKey,
+                       mLastAdmission.ResourceKind);
         return WorldExtraction::Rejected;
     }
     const uint64 leaseSet = mAdmission.GetDrawable(frame.Ticket.Slot).ContentGeneration;

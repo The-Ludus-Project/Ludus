@@ -76,7 +76,7 @@ public:
 
     /// Validate frame, resolve its references in catalog and build its slot's drawable.
     /// Ready takes one lease on the content generation; the caller returns it with ReleaseLease.
-    [[nodiscard]] FrameAdmissionResult Admit(const RenderFrameView& frame, PreparedWorldCatalog& catalog) noexcept;
+    [[nodiscard]] FrameAdmissionResult Admit(const RenderFrameView& frame, PreparedWorldCatalog& inoutCatalog) noexcept;
     /// The drawable of an admitted slot.
     [[nodiscard]] const WorldDrawable& GetDrawable(foundation::uint32 slot) const noexcept;
 

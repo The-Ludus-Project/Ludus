@@ -92,7 +92,7 @@ rr::ViewDescription MakeView(const RenderFrameCamera& camera) noexcept
     for (usize column = 0; column < MATRIX_DIMENSION; ++column)
     {
         const float32* source = &camera.WorldToClip[column * MATRIX_DIMENSION];
-        view.WorldToClip.Columns[column] = math::Vector4{source[0], source[1], source[2], source[3]};
+        view.WorldToClip.Columns[column] = math::Vector4{source[0], source[1], source[2], source[MATRIX_DIMENSION - 1]};
     }
     view.CameraPosition = ToVector(camera.PositionWorld);
     view.CameraForward = ToVector(camera.ForwardWorld);
@@ -240,7 +240,7 @@ const WorldDrawable& FrameAdmission::GetDrawable(uint32 slot) const noexcept
     return mDrawables[slot < RENDER_FRAME_SLOT_COUNT ? slot : 0];
 }
 
-FrameAdmissionResult FrameAdmission::Admit(const RenderFrameView& frame, PreparedWorldCatalog& catalog) noexcept
+FrameAdmissionResult FrameAdmission::Admit(const RenderFrameView& frame, PreparedWorldCatalog& inoutCatalog) noexcept
 {
     if (frame.Ticket.Slot >= RENDER_FRAME_SLOT_COUNT || frame.CameraOrNull == nullptr)
     {
@@ -251,7 +251,7 @@ FrameAdmissionResult FrameAdmission::Admit(const RenderFrameView& frame, Prepare
         return Reject(FrameRejectionReason::InvalidCamera);
     }
     const uint64 generation = frame.Identity.ContentGeneration;
-    const PreparedWorldContent* contentOrNull = catalog.FindOrNull(generation);
+    const PreparedWorldContent* contentOrNull = inoutCatalog.FindOrNull(generation);
     WorldDrawable& drawable = mDrawables[frame.Ticket.Slot];
     drawable.Items.Clear();
     drawable.MaterialIndices.Clear();
@@ -279,7 +279,7 @@ FrameAdmissionResult FrameAdmission::Admit(const RenderFrameView& frame, Prepare
             return result;
         }
         usize index = 0;
-        const PreparedResourceStatus status = catalog.Resolve(generation, resource, index);
+        const PreparedResourceStatus status = inoutCatalog.Resolve(generation, resource, index);
         if (status != PreparedResourceStatus::Ready)
         {
             FrameAdmissionResult result = Reject(GetResourceRejection(status), i);
@@ -314,7 +314,7 @@ FrameAdmissionResult FrameAdmission::Admit(const RenderFrameView& frame, Prepare
         }
         usize meshIndex = 0;
         usize materialIndex = 0;
-        static_cast<void>(catalog.Resolve(generation, frame.ResourcesOrNull[draw.Mesh], meshIndex));
+        static_cast<void>(inoutCatalog.Resolve(generation, frame.ResourcesOrNull[draw.Mesh], meshIndex));
         rr::RenderGraphItem item;
         item.SourceId = draw.ObjectId;
         item.MeshIndex = static_cast<uint32>(meshIndex);
@@ -322,7 +322,7 @@ FrameAdmissionResult FrameAdmission::Admit(const RenderFrameView& frame, Prepare
         uint32 binding = rr::INHERIT_SCENE_MATERIAL;
         if (hasMaterial == true)
         {
-            static_cast<void>(catalog.Resolve(generation, frame.ResourcesOrNull[draw.Material], materialIndex));
+            static_cast<void>(inoutCatalog.Resolve(generation, frame.ResourcesOrNull[draw.Material], materialIndex));
             binding = static_cast<uint32>(materialIndex);
             const resources::SceneMaterial& source = contentOrNull->Snapshot.Scene.Materials[materialIndex];
             if (source.HasEmissionPower == true)
@@ -379,7 +379,7 @@ FrameAdmissionResult FrameAdmission::Admit(const RenderFrameView& frame, Prepare
         lights.Add(&light, sizeof(light));
     }
 
-    if (contentOrNull != nullptr && catalog.AcquireLease(generation) == false)
+    if (contentOrNull != nullptr && inoutCatalog.AcquireLease(generation) == false)
     {
         return Reject(FrameRejectionReason::StaleResource);
     }

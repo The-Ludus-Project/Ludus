@@ -503,13 +503,13 @@ RunResult HostSession::StartWorld(game_api::ByteView preparedWorld) noexcept
     return mWorld.Start({preparedWorld.Data, preparedWorld.Size}, mSessionId);
 }
 
-RunResult HostSession::presentFrame(FramePresenter& presenter) noexcept
+RunResult HostSession::presentFrame(FramePresenter& inoutPresenter) noexcept
 {
     const bool isWorldFrame =
         game_api::HasCapability(mActive.Metadata().Capabilities, game_api::Capability::WorldFrame) == true;
     if (mWorld.IsActive() == false || isWorldFrame == false)
     {
-        return presenter.Present(mFrames.GetRender());
+        return inoutPresenter.Present(mFrames.GetRender());
     }
     // Extraction reads the completed World of this iteration's updates. A full pool defers it, and the
     // loop keeps polling instead of waiting for a slot.
@@ -517,7 +517,7 @@ RunResult HostSession::presentFrame(FramePresenter& presenter) noexcept
     {
         static_cast<void>(mWorld.Extract(mActive.Table(), *mInstanceOrNull, mActiveGeneration));
     }
-    return mWorld.Present(&presenter);
+    return mWorld.Present(&inoutPresenter);
 }
 
 RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull) noexcept

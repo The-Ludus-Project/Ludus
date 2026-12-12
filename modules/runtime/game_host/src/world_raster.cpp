@@ -2,7 +2,7 @@
 
 #include <ludus/foundation/base/core.h>
 
-#include <ludus/content/render_graph_format/render_graph_format.h>
+#include <ludus/content/render_graph_format/plan.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/renderer/views.hpp>

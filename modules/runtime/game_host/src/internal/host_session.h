@@ -186,7 +186,7 @@ private:
     // Run the active instance's bounded batch of fixed updates for one presentation iteration.
     void stepFrame(uint64 maximumUpdates = HOST_FAST_FORWARD_TICKS_PER_FRAME) noexcept;
     // Present one frame: the World path for a WorldFrame module with prepared content, otherwise the clear colour.
-    [[nodiscard]] RunResult presentFrame(FramePresenter& presenter) noexcept;
+    [[nodiscard]] RunResult presentFrame(FramePresenter& inoutPresenter) noexcept;
     [[nodiscard]] bool updateGame(bool shouldAdvance) noexcept;
     [[nodiscard]] bool createInitial(game_api::ByteView authored) noexcept;
 
