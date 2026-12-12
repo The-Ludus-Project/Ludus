@@ -173,6 +173,28 @@ class LuslcTests(unittest.TestCase):
         self.assertIn("usage: luslc", result.stderr)
 
 
+def utf16_offset(text, position):
+    """The index in `text` of an LSP position, whose character counts UTF-16 code units."""
+    lines = text.split("\n")
+    index = sum(len(line) + 1 for line in lines[:position["line"]])
+    units = 0
+    for character in lines[position["line"]]:
+        if units >= position["character"]:
+            break
+        units += 2 if ord(character) > 0xFFFF else 1
+        index += 1
+    return index
+
+
+def apply_text_edits(text, edits):
+    """Apply LSP TextEdits, whose ranges all refer to the original text."""
+    spans = sorted(((utf16_offset(text, edit["range"]["start"]), utf16_offset(text, edit["range"]["end"]),
+                     edit["newText"]) for edit in edits), reverse=True)
+    for start, end, inserted in spans:
+        text = text[:start] + inserted + text[end:]
+    return text
+
+
 class LanguageServer:
     """A minimal LSP client: framed JSON-RPC over the server's standard input and output."""
 
@@ -357,6 +379,93 @@ class LanguageServerTests(unittest.TestCase):
         labels = {item["label"] for item in names["result"]}
         self.assertIn("GAIN", labels)
         self.assertNotIn("scaled", labels)
+        self.assertEqual(server.close(), 0)
+
+    def test_offers_diagnostic_fixes_as_code_actions(self):
+        server = self.server
+        initialized = server.request("initialize", {
+            "processId": None, "rootUri": self.root.as_uri(),
+            "capabilities": {"workspace": {"workspaceEdit": {"documentChanges": True}}}})
+        self.assertEqual(initialized["result"]["capabilities"]["codeActionProvider"], {"codeActionKinds": ["quickfix"]})
+        server.notify("initialized", {})
+        uri = (self.root / "fixes.lusl").as_uri()
+        # A comment with non-ASCII text precedes the first repair on its line: é is one UTF-16 unit and two
+        # bytes, the emoji two units and four bytes.
+        text = ("bool Invert(in bool isLit)\n{\n    /* é\U0001F600 */ return !isLit;\n}\n"
+                "float32x4 Project(in float32x4x4 worldToClip, in float32x4 positionWorld)\n{\n"
+                "    return mul(worldToClip, positionWorld);\n}\n"
+                "float32x4 Tint(in fixed4 color)\n{\n    return color;\n}\n")
+        state = {"text": text, "version": 1}
+        server.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "lusl", "version": 1,
+                                                                "text": text}})
+
+        def apply_action(code, title):
+            published = server.diagnostics()["diagnostics"]
+            diagnostic = next(item for item in published if item["code"] == code)
+            reply = server.request("textDocument/codeAction", {
+                "textDocument": {"uri": uri}, "range": diagnostic["range"],
+                "context": {"diagnostics": [diagnostic], "triggerKind": 1}})
+            actions = reply["result"]
+            self.assertEqual(len(actions), 1, actions)
+            action = actions[0]
+            self.assertEqual(action["title"], title)
+            self.assertEqual(action["kind"], "quickfix")
+            self.assertTrue(action["isPreferred"])
+            self.assertEqual(action["diagnostics"], [diagnostic])
+            [change] = action["edit"]["documentChanges"]
+            self.assertEqual(change["textDocument"], {"uri": uri, "version": state["version"]})
+            state["text"] = apply_text_edits(state["text"], change["edits"])
+            state["version"] += 1
+            server.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": state["version"]},
+                                                     "contentChanges": [{"text": state["text"]}]})
+
+        apply_action("LUSL0001", "Change `!isLit` to `isLit == false`")
+        self.assertIn("/* é\U0001F600 */ return isLit == false;\n", state["text"])
+        # The parser's repair lets the checker run: mul and fixed4 are reported next.
+        apply_action("LUSL0501", "Change `mul(worldToClip, positionWorld)` to `(worldToClip * positionWorld)`")
+        self.assertIn("    return (worldToClip * positionWorld);\n", state["text"])
+        apply_action("LUSL0502", "Change `fixed4` to `float4`")
+        self.assertIn("float32x4 Tint(in float4 color)\n", state["text"])
+        self.assertEqual(server.diagnostics()["diagnostics"], [])
+
+        # A request right after a change is answered for the changed text, versioned with it.
+        state["version"] += 1
+        server.notify("textDocument/didChange", {
+            "textDocument": {"uri": uri, "version": state["version"]},
+            "contentChanges": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                                "text": "bool IsDark(in bool isLit)\n{\n    return !isLit;\n}\n"}]})
+        everything = {"start": {"line": 0, "character": 0}, "end": {"line": 100, "character": 0}}
+        reply = server.request("textDocument/codeAction", {"textDocument": {"uri": uri}, "range": everything,
+                                                           "context": {"diagnostics": []}})
+        [action] = reply["result"]
+        [change] = action["edit"]["documentChanges"]
+        self.assertEqual(change["textDocument"]["version"], state["version"])
+        self.assertEqual(change["edits"][0]["range"]["start"], {"line": 2, "character": 11})
+        # Quick fixes only: a request for refactorings gets none.
+        refactor = server.request("textDocument/codeAction", {"textDocument": {"uri": uri}, "range": everything,
+                                                              "context": {"diagnostics": [], "only": ["refactor"]}})
+        self.assertEqual(refactor["result"], [])
+        self.assertEqual([item["code"] for item in server.diagnostics()["diagnostics"]], ["LUSL0001"])
+
+        # A diagnostic without a fix, and a fix withdrawn because a macro spells the token, offer no action.
+        state["version"] += 1
+        server.notify("textDocument/didChange", {
+            "textDocument": {"uri": uri, "version": state["version"]},
+            "contentChanges": [{"text": "#define IS_DARK !isLit\nbool IsDark(in bool isLit)\n{\n    return IS_DARK;\n}\n"
+                                        "float32 Missing()\n{\n    return missing;\n}\n"}]})
+        codes = sorted(item["code"] for item in server.diagnostics()["diagnostics"])
+        self.assertEqual(codes, ["LUSL0001"])
+        reply = server.request("textDocument/codeAction", {"textDocument": {"uri": uri}, "range": everything,
+                                                           "context": {"diagnostics": []}})
+        self.assertEqual(reply["result"], [])
+        state["version"] += 1
+        server.notify("textDocument/didChange", {
+            "textDocument": {"uri": uri, "version": state["version"]},
+            "contentChanges": [{"text": "float32 Missing()\n{\n    return missing;\n}\n"}]})
+        self.assertEqual([item["code"] for item in server.diagnostics()["diagnostics"]], ["LUSL0501"])
+        reply = server.request("textDocument/codeAction", {"textDocument": {"uri": uri}, "range": everything,
+                                                           "context": {"diagnostics": []}})
+        self.assertEqual(reply["result"], [])
         self.assertEqual(server.close(), 0)
 
     def test_exit_without_shutdown_fails(self):
