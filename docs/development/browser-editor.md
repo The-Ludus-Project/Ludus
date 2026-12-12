@@ -244,10 +244,38 @@ A second transparent canvas above the viewport canvas
 pointer input through. The outline is found on the CPU, as in the desktop editor's
 readback view; see [Select and transform objects in the World viewport](editor-workspace.md#select-and-transform-objects-in-the-world-viewport).
 
-Render graphs can be edited and saved here but do not run: the viewport always
-uses its built-in renderer. The graph canvas says so in a notice, and greys out
-ray tracing, compute and Denoise nodes as **Desktop editor only**. See
-[which nodes cannot run here](render-graph-authoring.md#see-which-nodes-cannot-run-here).
+### Preview an SDK-cooked graph
+
+Cook the requested configuration and its raster alternatives together with
+[the installed SDK](render-graph-authoring.md#choose-a-browser-raster-fallback).
+Put the runtime files in the project folder. Add `browserGraph` to the existing
+`authoring/render.preview.json` alongside its World bindings, as shown here.
+
+```json
+{
+  "browserGraph": [
+    {"name": "Compute", "package": "graphs/compute.lurgrt"},
+    {"name": "Linear8", "package": "graphs/linear.lurgrt"}
+  ]
+}
+```
+
+The first entry is the request. The remaining entries are preferred raster
+fallbacks in authored order. Open the project and its World in the browser
+Editor. The viewport shows the request, the effective configuration and any
+missing capabilities. A refused configuration keeps the last authored image
+available. With no authored image yet, the built-in viewport remains available
+for World editing. Save graph changes, cook them on the host, copy the new
+packages into the project and reload the browser Editor to read them again.
+
+Use offscreen ColorTexture exports and static World inputs without custom
+per-draw uniform schemas. The viewport displays the first exported color
+resource through the engine's SDR conversion and preserves sRGB codes from
+an authored ToneMap. Graphs use the current World
+extraction, including the saved material values and the Editor camera. Graphs
+can be edited and saved in the browser. Shader builds and runtime cooking run
+on the host. Native ray stages and OIDN denoising need a desktop device and
+tools. See [device badges on the graph canvas](render-graph-authoring.md#see-which-nodes-cannot-run-here).
 
 ## Preview the complete website
 

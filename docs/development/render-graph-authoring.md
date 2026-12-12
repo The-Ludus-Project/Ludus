@@ -1019,7 +1019,7 @@ These marks are view-only and never change the draft, selection or undo history.
 | Needs GPU compute | Software traversal on a device without compute and storage buffers | Preview on a GPU with compute support |
 | Bypassed · no denoiser | A Denoise node in an editor set up without OIDN; the preview skips it | Run init with `--with-denoiser` |
 | Not supported yet | A ComputePipeline without a Scene input, or a GraphicsPipeline with stages other than vertex/fragment or a vertex layout other than `RendererStatic`; Build rejects these on every device | Right-click › **Add Scene and View Inputs**, or remove the other stages |
-| Desktop editor only | Ray tracing, compute and denoising never run in the browser editor | Open the project in the desktop editor |
+| Desktop editor only | A native ray stage, native ray query or Denoise node requires a desktop device or tool | Open the project in the desktop editor, or cook software traversal for WebGPU when the node supports it |
 | N nested nodes can't run | A Subgraph whose imported configuration holds any of the above | **Open Subgraph** and repair the named nodes |
 
 Disabled nodes are not marked, because the compiler bypasses them. Before a viewport

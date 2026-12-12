@@ -1,4 +1,5 @@
 #include "internal/browser_viewport.h"
+#include "internal/browser_render_graph.h"
 #include "internal/viewport_object_interaction.h"
 
 #include <ludus/foundation/base/core.h>
@@ -40,6 +41,18 @@ EM_JS(int32, CreateViewportCanvas, (const char* selector), {
     canvas.style.cssText = 'position:fixed;pointer-events:none;display:none';
     canvas.style.zIndex = String(VIEWPORT_LAYER);
     screen.appendChild(canvas);
+    const graphic = document.createElement('canvas');
+    graphic.id = canvas.id + '-graph';
+    graphic.className = 'ludus-render-graph-image';
+    graphic.setAttribute('aria-hidden', 'true');
+    graphic.style.cssText = canvas.style.cssText;
+    screen.appendChild(graphic);
+    const status = document.createElement('div');
+    status.id = canvas.id + '-graph-status';
+    status.className = 'ludus-render-graph-status';
+    status.setAttribute('role', 'status');
+    status.style.cssText = 'position:fixed;pointer-events:none;display:none;z-index:' + VIEWPORT_LAYER;
+    screen.appendChild(status);
     // The selection overlay: a transparent 2D canvas on the same layer, later in the page so it draws on top.
     const overlay = document.createElement('canvas');
     overlay.id = canvas.id + '-overlay';
@@ -53,7 +66,7 @@ EM_JS(int32, CreateViewportCanvas, (const char* selector), {
 EM_JS(void, SyncViewportCanvas, (const char* selector, int32 x, int32 y, int32 width, int32 height,
                                 int32 screenWidth, int32 screenHeight, int32 isVisible, float64 presentedFrames,
                                 int32 drawableWidth, int32 drawableHeight, int32 isOverlayShown,
-                                int32 overlayWidth, int32 overlayHeight), {
+                                int32 overlayWidth, int32 overlayHeight, int32 isGraphShown, int32 isStatusVisible), {
     const canvas = document.querySelector(UTF8ToString(selector));
     const screen = document.getElementById('screen');
     if (canvas == null || screen == null) return;
@@ -61,13 +74,23 @@ EM_JS(void, SyncViewportCanvas, (const char* selector, int32 x, int32 y, int32 w
     const scaleX = bounds.width / Math.max(1, screenWidth);
     const scaleY = bounds.height / Math.max(1, screenHeight);
     const overlay = document.querySelector(UTF8ToString(selector) + '-overlay');
-    for (const layer of overlay == null ? [canvas] : [canvas, overlay]) {
+    const graph = document.querySelector(UTF8ToString(selector) + '-graph');
+    const status = document.querySelector(UTF8ToString(selector) + '-graph-status');
+    for (const layer of [canvas, overlay, graph]) {
+        if (layer == null) continue;
         layer.style.left = (bounds.left + x * scaleX) + 'px';
         layer.style.top = (bounds.top + y * scaleY) + 'px';
         layer.style.width = (width * scaleX) + 'px';
         layer.style.height = (height * scaleY) + 'px';
     }
-    canvas.style.display = isVisible ? 'block' : 'none';
+    canvas.style.display = isVisible && isGraphShown === 0 ? 'block' : 'none';
+    if (graph != null) graph.style.display = isGraphShown ? 'block' : 'none';
+    if (status != null) {
+        status.style.left = (bounds.left + x * scaleX) + 'px';
+        status.style.top = (bounds.top + (y + height) * scaleY) + 'px';
+        status.style.width = (width * scaleX) + 'px';
+        status.style.display = isStatusVisible && status.textContent ? 'block' : 'none';
+    }
     if (overlay != null) {
         // Resizing clears the overlay; its owner repaints it after a size change.
         if (overlay.width !== overlayWidth || overlay.height !== overlayHeight) {
@@ -89,6 +112,20 @@ EM_JS(void, SyncViewportCanvas, (const char* selector, int32 x, int32 y, int32 w
     }
     canvas.dataset.frames = frameCount;
 });
+EM_JS(void, PaintBrowserGraph, (const char* selector, const uint8* pixels, int32 width, int32 height), {
+    const canvas = document.querySelector(UTF8ToString(selector) + '-graph');
+    const context = canvas?.getContext('2d');
+    if (context == null) return;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const CHANNELS = 4;
+    const bytes = new Uint8ClampedArray(HEAPU8.buffer.slice(pixels, pixels + width * height * CHANNELS));
+    context.putImageData(new ImageData(bytes, width, height), 0, 0);
+});
+EM_JS(void, PublishBrowserGraphStatus, (const char* selector, const char* message), {
+    const status = document.querySelector(UTF8ToString(selector) + '-graph-status');
+    if (status != null) status.textContent = UTF8ToString(message);
+});
 EM_JS(void, TraceDrawableScene, (const char* selector, const char* scene, int32 length), {
     const HEX_RADIX = 16;
     const screen = document.getElementById('screen');
@@ -108,6 +145,8 @@ EM_JS(void, ReportViewportFailure, (const char* selector, const char* message), 
 });
 EM_JS(void, RemoveViewportCanvas, (const char* selector), {
     document.querySelector(UTF8ToString(selector))?.remove();
+    document.querySelector(UTF8ToString(selector) + '-graph')?.remove();
+    document.querySelector(UTF8ToString(selector) + '-graph-status')?.remove();
     document.querySelector(UTF8ToString(selector) + '-overlay')?.remove();
 });
 // Clear the region painted last time, then copy straight-alpha RGBA8 pixels into the overlay canvas.
@@ -219,6 +258,8 @@ bool BrowserViewport::Start()
             return false;
         }
         mHasPresentedImage = false;
+        mPresentedGraphFrame = 0;
+        mGraphStatus.clear();
         // Mark before the first sync: a WebGL 2 canvas is sized there, and resizing clears it.
         MarkViewportApi(mSelector.constData(), api == BrowserViewportApi::WebGl2 ? 1 : 0);
         service();
@@ -362,7 +403,27 @@ void BrowserViewport::service()
         mPreview->Resize(widthPhysical, heightPhysical);
     }
     bool hasNewFrame = false;
-    if (mCanPresent == true && mPreview->HasPendingFrame() == true)
+    const BrowserRenderGraph* graphOrNull = mPreview->GetBrowserGraphOrNull();
+    const bool isGraphShown =
+        isVisible == true && mCanPresent == true && graphOrNull != nullptr && graphOrNull->GetImage().isNull() == false;
+    const QString status = graphOrNull != nullptr ? graphOrNull->GetStatus() : QString{};
+    if (mGraphStatus != status)
+    {
+        mGraphStatus = status;
+        const QByteArray message = status.toUtf8();
+        PublishBrowserGraphStatus(mSelector.constData(), message.constData());
+    }
+    if (isGraphShown == true && mPresentedGraphFrame != graphOrNull->GetImageSerial())
+    {
+        const QImage& image = graphOrNull->GetImage();
+        PaintBrowserGraph(mSelector.constData(), image.constBits(), image.width(), image.height());
+        releaseFrame();
+        mPresentedGraphFrame = graphOrNull->GetImageSerial();
+        ++mPresentedFrames;
+        hasNewFrame = true;
+        mIsOverlayDirty = true;
+    }
+    if (isGraphShown == false && mCanPresent == true && mPreview->HasPendingFrame() == true)
     {
         graphics::renderer::ViewportFrame frame;
         graphics::renderer::ViewportImage image;
@@ -386,7 +447,8 @@ void BrowserViewport::service()
         mOverlayLayer.Invalidate();
         mIsOverlayDirty = true;
     }
-    const bool isFrameShown = isVisible == true && mCanPresent == true && mHasPresentedImage == true;
+    const bool isFrameShown =
+        isGraphShown == true || (isVisible == true && mCanPresent == true && mHasPresentedImage == true);
     const bool isOverlayShown =
         isFrameShown == true && mInteraction.isNull() == false && mInteraction->IsActive() == true;
     SyncViewportCanvas(mSelector.constData(),
@@ -402,7 +464,9 @@ void BrowserViewport::service()
                        mRequestedHeight,
                        isOverlayShown == true ? 1 : 0,
                        mOverlaySizePhysical.width(),
-                       mOverlaySizePhysical.height());
+                       mOverlaySizePhysical.height(),
+                       isGraphShown == true ? 1 : 0,
+                       isVisible == true ? 1 : 0);
     if (hasNewFrame == true && isFrameShown == true)
     {
         const QByteArray& identity = mPreview->GetBrowserCompletedSceneIdentity();
