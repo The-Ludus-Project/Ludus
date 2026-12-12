@@ -361,7 +361,14 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
       const seed = await context.newPage();
       await configurePage(seed);
       await open(seed, query, {beforeNewWorld: () => mountProject(seed, true)});
+      const previousViewports = await seed.locator('.ludus-gpu-viewport')
+        .evaluateAll(canvases => canvases.map(viewport => viewport.id));
       await importScene(seed);
+      // The empty World can already be drawing when the import starts. Its
+      // frames do not prove the imported scene has taken over the viewport.
+      await seed.waitForFunction(previous => [...document.querySelectorAll('.ludus-gpu-viewport')]
+        .some(viewport => !previous.includes(viewport.id) && viewport.style.display === 'block' &&
+          Number(viewport.dataset.frames) > 2), previousViewports, {timeout: timeLimit});
       await rendered(seed);
       await click(seed, 142, 157); // Save the seed World.
       const world = JSON.parse(await waitForSavedPlacement(seed, null, 0));
