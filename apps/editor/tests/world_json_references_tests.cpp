@@ -289,6 +289,28 @@ TEST_CASE("World references check catalog assets, entities and schema assets", "
     CHECK(message == QStringLiteral("built in"));
 }
 
+TEST_CASE("World references read an imported mesh slot in either saved record", "[editor][world][references]")
+{
+    WorldReferenceKind kind = WorldReferenceKind::Asset;
+    const QString mesh = QStringLiteral("mesh/00000000-0000-4000-8000-000000000001");
+    const QString material = QStringLiteral("material/00000000-0000-4000-8000-000000000001");
+    CHECK(FindWorldCatalogReferenceKind(u"/entities/0/scene/mesh", mesh, kind) == true);
+    CHECK(kind == WorldReferenceKind::Mesh);
+    kind = WorldReferenceKind::Asset;
+    CHECK(FindWorldCatalogReferenceKind(u"/entities/0/components/renderable/mesh", mesh, kind) == true);
+    CHECK(kind == WorldReferenceKind::Mesh);
+    CHECK(FindWorldCatalogReferenceKind(u"/entities/0/components/renderable/material", material, kind) == true);
+    CHECK(kind == WorldReferenceKind::Material);
+    kind = WorldReferenceKind::Asset;
+    CHECK(FindWorldCatalogReferenceKind(u"/entities/0/components/renderable/project_brdf/material", material, kind) ==
+          true);
+    CHECK(kind == WorldReferenceKind::Material);
+    // A World asset in the same property is a schema asset, not a catalog mesh.
+    kind = WorldReferenceKind::Asset;
+    CHECK(FindWorldCatalogReferenceKind(u"/entities/0/components/renderable/mesh", u"mesh.cube", kind) == false);
+    CHECK(kind == WorldReferenceKind::Asset);
+}
+
 TEST_CASE("World references wait for the catalog and follow the World's schema", "[editor][world][references]")
 {
     const QString worldText = MakeWorldText();

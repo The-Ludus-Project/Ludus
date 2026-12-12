@@ -1230,8 +1230,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         }
         ids.insert(id);
         labels.insert(label);
-        if (e.value(QStringLiteral("scene")).toObject().value(QStringLiteral("emission_mode")) ==
-            QJsonValue(QStringLiteral("display_only")))
+        if (ReadWorldSceneSlot(e).value(QStringLiteral("emission_mode")) == QJsonValue(QStringLiteral("display_only")))
         {
             displayFixtureMeshes.insert(id);
         }
@@ -1253,8 +1252,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         }
         if (HasBuiltInTerrain() == true && components.contains(terrainComponent) == true)
         {
-            if (components.contains(QStringLiteral("transform")) == false ||
-                e.contains(QStringLiteral("scene")) == true)
+            if (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true)
             {
                 return Fail(error,
                             QStringLiteral("Generated terrain needs a Transform and its own entity. Use "
@@ -1267,8 +1265,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         }
         if (HasBuiltInAperture() == true && components.contains(apertureComponent) == true)
         {
-            if (components.contains(QStringLiteral("transform")) == false ||
-                e.contains(QStringLiteral("scene")) == true ||
+            if (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true ||
                 components.contains(QStringLiteral("renderable")) == true ||
                 components.contains(terrainComponent) == true)
             {
@@ -1286,8 +1283,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         if (HasBuiltInSchema() == true && components.contains(mediumComponent) == true)
         {
             const QString name = e.value(QStringLiteral("name")).toString();
-            if (components.contains(QStringLiteral("transform")) == false ||
-                e.contains(QStringLiteral("scene")) == true ||
+            if (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true ||
                 components.contains(QStringLiteral("renderable")) == true ||
                 components.contains(terrainComponent) == true || components.contains(apertureComponent) == true)
             {
@@ -1314,7 +1310,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             }
         }
         if (HasBuiltInSchema() == true && components.contains(GetWorldAtmosphereComponentId()) == true &&
-            (components.contains(QStringLiteral("transform")) == false || e.contains(QStringLiteral("scene")) == true))
+            (components.contains(QStringLiteral("transform")) == false || HasWorldSceneSlot(e) == true))
         {
             return Fail(error,
                         QStringLiteral("An Atmosphere needs a Transform and its own World entity. Use the "
@@ -1340,6 +1336,24 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                 return Fail(error, QStringLiteral("Unknown component %1; the world was preserved.").arg(c.key()));
             }
             const auto props = c.value().toObject();
+            if (c.key() == GetWorldRenderableComponentId() && IsWorldImportedRenderable(props) == true)
+            {
+                if (HasBuiltInSchema() == false)
+                {
+                    return Fail(error,
+                                QStringLiteral("“%1” stores an imported mesh in its Renderable component, which needs "
+                                               "the default World schema. Reimport the scene into this project.")
+                                    .arg(e.value(QStringLiteral("name")).toString()));
+                }
+                if (e.value(QStringLiteral("scene")).isObject() == true)
+                {
+                    return Fail(error,
+                                QStringLiteral("“%1” has two imported mesh slots: its scene member and its "
+                                               "Renderable. Keep one of them.")
+                                    .arg(e.value(QStringLiteral("name")).toString()));
+                }
+                continue; // The imported slot is validated with the World's other scene instances.
+            }
             const auto definitions = definition.value(QStringLiteral("properties")).toArray();
             const bool isBuiltInLight = HasBuiltInSchema() == true && c.key() == QStringLiteral("light");
             qsizetype recognizedPropertyCount = 0;
@@ -1655,11 +1669,12 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
     for (const auto value : entities)
     {
         const auto entity = value.toObject();
-        if (entity.contains(QStringLiteral("scene")) == false)
+        const WorldSceneSlotRecord record = GetWorldSceneSlotRecord(entity);
+        if (record == WorldSceneSlotRecord::None && entity.contains(QStringLiteral("scene")) == false)
         {
             continue;
         }
-        const QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject scene = ReadWorldSceneSlot(entity);
         const bool hasCoating = scene.contains(QStringLiteral("coating"));
         const bool hasProjectBrdf = scene.contains(QStringLiteral("project_brdf"));
         const bool hasHairCard = scene.contains(QStringLiteral("hair_card"));
@@ -1671,8 +1686,15 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
         const qsizetype placementFields = Schema_.contains(QStringLiteral("scene_transform")) == true
                                               ? BOUND_PLACEMENT_FIELDS
                                               : INLINE_PLACEMENT_FIELDS;
-        if (candidate.contains(QStringLiteral("scene")) == false ||
-            entity.value(QStringLiteral("scene")).isObject() == false ||
+        const bool hasValidVisibility =
+            record != WorldSceneSlotRecord::Renderable || entity.value(QStringLiteral("components"))
+                                                                  .toObject()
+                                                                  .value(GetWorldRenderableComponentId())
+                                                                  .toObject()
+                                                                  .value(QStringLiteral("visible"))
+                                                                  .isBool() == true;
+        if (candidate.contains(QStringLiteral("scene")) == false || record == WorldSceneSlotRecord::None ||
+            hasValidVisibility == false ||
             Fields(scene,
                    {QStringLiteral("mesh"),
                     QStringLiteral("material"),
@@ -1790,12 +1812,12 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                     break;
                 }
             }
-            if (seen.contains(parent) || ancestor.value(QStringLiteral("scene")).isObject() == false)
+            if (seen.contains(parent) || HasWorldSceneSlot(ancestor) == false)
             {
                 return Fail(error, QStringLiteral("Scene parent is missing or forms a cycle."));
             }
             seen.insert(parent);
-            parent = ancestor.value(QStringLiteral("scene")).toObject().value(QStringLiteral("parent")).toString();
+            parent = ReadWorldSceneSlot(ancestor).value(QStringLiteral("parent")).toString();
         }
     }
     // Each embedded grid and number list has its own limit. Together they can still
@@ -2069,12 +2091,12 @@ bool WorldDocument::DuplicateEntities(const foundation::identity::EntropySource&
             component.value() = properties;
         }
         entity.insert(QStringLiteral("components"), components);
-        QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+        QJsonObject scene = ReadWorldSceneSlot(entity);
         const foundation::isize parentIndex = uniqueSources.indexOf(scene.value(QStringLiteral("parent")).toString());
         if (scene.isEmpty() == false && parentIndex >= 0)
         {
             scene.insert(QStringLiteral("parent"), copies[parentIndex]);
-            entity.insert(QStringLiteral("scene"), scene);
+            WriteWorldSceneSlot(entity, scene);
         }
         entities[index] = entity;
     }
@@ -2188,6 +2210,12 @@ bool WorldDocument::Detach(const QString& entity, QString& error, const QString&
     {
         return Fail(error, QStringLiteral("Component no longer exists."));
     }
+    if (component == GetWorldRenderableComponentId() && GetWorldSceneSlotRecord(e) == WorldSceneSlotRecord::Renderable)
+    {
+        return Fail(error,
+                    QStringLiteral("This Renderable holds the entity's imported mesh. Hide the mesh, or delete the "
+                                   "entity to remove it."));
+    }
     components.remove(component);
     e.insert(QStringLiteral("components"), components);
     return replaceEntity(e, error, "Remove Component");
@@ -2208,17 +2236,36 @@ bool WorldDocument::Edit(const QString& entity,
     const char* commandName = commandNameOrNull;
     if (commandName == nullptr)
     {
-        const bool isRenameOnly =
-            e.value(QStringLiteral("name")).toString() != name &&
-            e.value(QStringLiteral("components")).toObject() == components &&
-            (sceneOrNull == nullptr || e.value(QStringLiteral("scene")).toObject() == *sceneOrNull);
+        const bool isRenameOnly = e.value(QStringLiteral("name")).toString() != name &&
+                                  e.value(QStringLiteral("components")).toObject() == components &&
+                                  (sceneOrNull == nullptr || ReadWorldSceneSlot(e) == *sceneOrNull);
         commandName = isRenameOnly == true ? "Rename Entity" : "Edit Properties";
     }
     e.insert(QStringLiteral("name"), name);
-    e.insert(QStringLiteral("components"), components);
-    if (sceneOrNull != nullptr)
+    const bool hasCanonicalSlot = GetWorldSceneSlotRecord(e) == WorldSceneSlotRecord::Renderable;
+    if (sceneOrNull != nullptr && hasCanonicalSlot == true)
     {
-        e.insert(QStringLiteral("scene"), *sceneOrNull);
+        // The canonical slot is the Renderable component: write the slot's edits there, with its visibility.
+        const QString renderable = GetWorldRenderableComponentId();
+        const QJsonValue shown = components.value(renderable).toObject().value(QStringLiteral("visible"));
+        const QJsonValue stored = e.value(QStringLiteral("components"))
+                                      .toObject()
+                                      .value(renderable)
+                                      .toObject()
+                                      .value(QStringLiteral("visible"));
+        QJsonObject edited = components;
+        edited.insert(renderable,
+                      MakeWorldImportedRenderable(*sceneOrNull, (shown.isBool() == true ? shown : stored).toBool()));
+        e.insert(QStringLiteral("components"), edited);
+    }
+    else
+    {
+        e.insert(QStringLiteral("components"), components);
+        if (sceneOrNull != nullptr)
+        {
+            // A legacy slot stays in its scene member, beside any inactive Renderable values.
+            e.insert(QStringLiteral("scene"), *sceneOrNull);
+        }
     }
     return replaceEntity(e, error, commandName);
 }
@@ -2324,10 +2371,18 @@ bool WorldDocument::ImportScene(const QJsonObject& level, QString& outError, con
             }
             components.insert(component, values);
         }
-        entities.append(QJsonObject{{QStringLiteral("id"), id},
-                                    {QStringLiteral("name"), object.value(QStringLiteral("name"))},
-                                    {QStringLiteral("components"), components},
-                                    {QStringLiteral("scene"), instance}});
+        QJsonObject entity{{QStringLiteral("id"), id}, {QStringLiteral("name"), object.value(QStringLiteral("name"))}};
+        if (HasBuiltInSchema() == true && binding.isEmpty() == true)
+        {
+            // A default World writes the canonical Renderable; custom schemas keep their scene member and bindings.
+            components.insert(GetWorldRenderableComponentId(), MakeWorldImportedRenderable(instance, true));
+        }
+        else
+        {
+            entity.insert(QStringLiteral("scene"), instance);
+        }
+        entity.insert(QStringLiteral("components"), components);
+        entities.append(entity);
     }
     auto metadata = level;
     metadata.remove(QStringLiteral("objects"));
@@ -2580,22 +2635,25 @@ QJsonObject WorldDocument::MakeDraftWithoutScenePlacements() const
     for (qsizetype i = 0; i < entities.size(); ++i)
     {
         QJsonObject entity = entities[i].toObject();
-        QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+        QJsonObject scene = ReadWorldSceneSlot(entity);
         if (scene.isEmpty() == true)
         {
             continue;
         }
+        for (const QString& key : {QStringLiteral("position"), QStringLiteral("rotation"), QStringLiteral("scale")})
+        {
+            scene.remove(key);
+        }
+        WriteWorldSceneSlot(entity, scene);
         QJsonObject components = entity.value(QStringLiteral("components")).toObject();
         QJsonObject values = components.value(component).toObject();
         for (const QString& key : {QStringLiteral("position"), QStringLiteral("rotation"), QStringLiteral("scale")})
         {
-            scene.remove(key);
             for (const QJsonValue property : binding.value(key).toArray())
             {
                 values.remove(property.toString());
             }
         }
-        entity.insert(QStringLiteral("scene"), scene);
         if (components.contains(component) == true)
         {
             components.insert(component, values);

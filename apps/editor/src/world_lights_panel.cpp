@@ -1,4 +1,5 @@
 #include "internal/world_lights_panel.h"
+#include "internal/world_renderable.h"
 
 #include "internal/render_scene.h"
 
@@ -150,7 +151,7 @@ QVector<WorldLightRow> CollectWorldLightRows(const WorldDocument& world, const R
         {
             const QJsonObject entity = value.toObject();
             const QJsonValue component = entity.value(QStringLiteral("components")).toObject().value(binding.Component);
-            if (entity.contains(QStringLiteral("scene")) == true || component.isObject() == false)
+            if (HasWorldSceneSlot(entity) == true || component.isObject() == false)
             {
                 continue;
             }

@@ -3,6 +3,7 @@
 #include "internal/inspector_fields.h"
 #include "internal/inspector_section.h"
 #include "internal/workspace_style.h"
+#include "internal/world_renderable.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -354,7 +355,7 @@ TEST_CASE("Properties keeps every field, label and value whole from the narrowes
     for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        if (entity.value(QStringLiteral("scene")).isObject() == true && floor.isEmpty() == true)
+        if (HasWorldSceneSlot(entity) == true && floor.isEmpty() == true)
         {
             floor = workspace.Document().GetEntityKey(entity);
         }
@@ -567,7 +568,7 @@ TEST_CASE("Light fields follow the light's kind, and an untouched number keeps e
     QString floor;
     for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
     {
-        if (value.toObject().value(QStringLiteral("scene")).isObject() == true && floor.isEmpty() == true)
+        if (HasWorldSceneSlot(value.toObject()) == true && floor.isEmpty() == true)
         {
             floor = workspace.Document().GetEntityKey(value.toObject());
         }
@@ -662,7 +663,7 @@ TEST_CASE("Material presets share one Convert to menu that stays whole and compa
     QString wall;
     for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
     {
-        if (value.toObject().value(QStringLiteral("scene")).isObject() == true && wall.isEmpty() == true)
+        if (HasWorldSceneSlot(value.toObject()) == true && wall.isEmpty() == true)
         {
             wall = workspace.Document().GetEntityKey(value.toObject());
         }
@@ -1067,7 +1068,7 @@ TEST_CASE("Every entity kind's Transform uses the same compact vector rows", "[e
     QString floor;
     for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
     {
-        if (value.toObject().value(QStringLiteral("scene")).isObject() == true && floor.isEmpty() == true)
+        if (HasWorldSceneSlot(value.toObject()) == true && floor.isEmpty() == true)
         {
             floor = workspace.Document().GetEntityKey(value.toObject());
         }
