@@ -124,6 +124,37 @@ float3 ComputeConductorFresnelRgb(float cosine, float3 eta, float3 extinction)
                   ComputeConductorFresnel(cosine, eta.y, extinction.y),
                   ComputeConductorFresnel(cosine, eta.z, extinction.z));
 }
+// Thanks to Pharr, Jakob and Humphreys, Physically Based Rendering, 4th ed., sections 9.4 and 9.6,
+// https://pbr-book.org/4ed/Reflection_Models/Conductor_BRDF: pbrt-v4's ConductorBxDF reflects specularly when
+// TrowbridgeReitzDistribution::EffectivelySmooth holds. GPU twins of IsReferenceSmoothConductor and
+// SampleReferenceSmoothConductor (reference_bsdf.cpp), with the same operation order.
+/// True for a smooth conductor: a Conductor whose GGX widths both lie below LUDUS_SMOOTH_INTERFACE_ALPHA. Transport
+/// that opts into delta conductors (optical captures and the wave-tracing template) reflects it as a mirror; every
+/// other evaluation keeps its GGX lobe at the authored alpha.
+bool IsSmoothConductorModel(MaterialModel model, float alphaU, float alphaV)
+{
+    return model == MaterialModel::Conductor && max(alphaU, alphaV) < LUDUS_SMOOTH_INTERFACE_ALPHA;
+}
+/// One mirror reflection of a smooth conductor: Weight is the complete throughput multiplier.
+struct SmoothConductorSample
+{
+    float3 DirectionWorld;
+    float3 Weight;
+    bool HasSample;
+};
+/// Reflect viewWorld about the unit normalWorld, which must face it; Weight is each channel's unpolarized Fresnel
+/// reflectance at the incident cosine. A view on or below the normal's side has no sample.
+SmoothConductorSample SampleSmoothConductor(float3 eta, float3 extinction, float3 normalWorld, float3 viewWorld)
+{
+    SmoothConductorSample result = (SmoothConductorSample)0;
+    float cosine = dot(normalWorld, viewWorld);
+    if (cosine <= 0)
+        return result;
+    result.DirectionWorld = normalize(normalWorld * (2 * cosine) - viewWorld);
+    result.Weight = ComputeConductorFresnelRgb(cosine, eta, extinction);
+    result.HasSample = true;
+    return result;
+}
 float ComputeMaterialSpecularProbability(MaterialModel model, float metallic)
 {
     if (model == MaterialModel::Diffuse)

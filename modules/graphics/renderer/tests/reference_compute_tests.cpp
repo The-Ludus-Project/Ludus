@@ -9,6 +9,7 @@
 #include "baseline_renderer_reference_repeat_closest.h"
 #include "baseline_renderer_reference_repeat_visibility.h"
 #include "dispersive_prism_fixture.h"
+#include "fresnel_reference.h"
 #include "l6_scene.h"
 #include "material_program_fixtures.h"
 #include "microfacet_random_walk.h"
@@ -5307,6 +5308,296 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
     };
     checkReflection(math::Atan2(GLASS_INDEX, 1.0), "Brewster's angle");
     checkReflection(math::DegreesToRadians(30.0), "thirty degrees");
+}
+
+TEST_CASE("A smooth copper mirror reflects the amplitude ratio and relative phase of r_p / r_s on CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-polarization]")
+{
+    // Issue #2953's copper ellipsometry control after Berger, Weidlich, Wilkie and Magnor, "Verifying and Modeling the
+    // Polarizing Reflectance of Real-World Metallic Surfaces", IEEE CG&A 32(2), 2012, Section 3.2, Eq. (1):
+    // r_p / r_s = tan(psi) exp(i delta) (render-graph-authoring.md, "Smooth conductors").
+    //
+    // Setup, as the Brewster control's: an orthographic camera looks along +z at a smooth Conductor of index
+    // 0.27 + 3.41i (GGX alpha 1e-4, below LUDUS_SMOOTH_INTERFACE_ALPHA) tilted about y by the incidence angle, which
+    // reflects its rays towards a white panel two metres away. The capture is monochromatic, 633 nm at metre scale.
+    // Conventions: the plane of incidence is xz and s = +y for both waves; p = s x k for the incident wave
+    // k_in = (sin 2i, 0, cos 2i) and the reflected wave k_out = -z, so p_in = (cos 2i, 0, -sin 2i) and p_out = -x. With
+    // these right-handed (p, s, k) frames, Born and Wolf's r_p (fresnel_reference.h) maps the incident field
+    // (E_p, E_s) to (r_p E_p, r_s E_s).
+    //
+    // The light polarizer lies at 45 degrees between p_in and s, and analyzers at theta from p_out towards s measure
+    // I(theta) = |cos(theta) r_p + sin(theta) r_s|^2 / 4 of the unpolarized panel (half through the polarizer), an
+    // independent binary64 Jones calculation. Polarization draws no random numbers, so every pixel's ratio to the
+    // scalar capture, whose mirror carries R = (|r_s|^2 + |r_p|^2) / 2, is I(theta) / R. Four analyzers give
+    // tan(psi) = sqrt(I(0) / I(90)) and cos(delta) = (I(45) - I(135)) / (2 sqrt(I(0) I(90))). Linear analyzers see
+    // only cos(delta), so the check compares |delta| in [0, pi] with |arg(r_p / r_s)|; the handedness (the sign of
+    // delta) needs a circular analyzer. A reflected-basis sign error flips cos(delta) and fails it while total power
+    // stays unchanged. The analyzers are repeated in a frame rotated by 30 degrees, whose Stokes parameters rotate
+    // back to the same observables, and an unpolarized-intensity control compares the polarimetric capture without
+    // polarizers, and the scalar capture's R, with the analytic reflectance.
+    namespace format = ludus::content::scene_format;
+    namespace tests = ludus::renderer_tests;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session gpu;
+    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    if (enabled == S::Unsupported)
+    {
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
+    }
+    REQUIRE(enabled == S::Ready);
+    Session cpu;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
+    constexpr float32 MIRROR_HALF_EXTENT_WORLD = 2;
+    constexpr float32 PANEL_HALF_EXTENT_WORLD = 0.5F;
+    constexpr float32 PANEL_DISTANCE_WORLD = 2;
+    constexpr uint32 WIDTH = 8;
+    constexpr uint32 HEIGHT = 4;
+    constexpr uint32 SAMPLES = 16;
+    constexpr float32 HALF_EXTENT_WORLD = 0.05F;
+    constexpr float32 CAMERA_DEPTH_WORLD = -0.5F;
+    constexpr float32 COPPER_WAVELENGTH_WORLD = 633e-9F;
+    constexpr float64 ROTATED_FRAME_DEGREES = 30;
+    constexpr float64 EIGHTH_TURN_DEGREES = 45;
+    // Per-pixel analyzer ratios: binary32 Fresnel coefficients, Mueller products and the analyzer's projection.
+    constexpr float64 RATIO_TOLERANCE = 2e-5;
+    // CPU-oracle and GPU raw radiance of the same pixel: binary32 arithmetic in different operation orders.
+    constexpr float64 PARITY_TOLERANCE = 2e-5;
+    // tan(psi) relative and |delta| in radians from the summed analyzer ratios, whose per-pixel errors average out:
+    // both implementations measure below 2e-7 on Apple M5 Metal.
+    constexpr float64 TANGENT_TOLERANCE = 1e-5;
+    constexpr float64 PHASE_TOLERANCE_RADIANS = 2e-5;
+    // The scalar capture's mean over R: the unobstructed relayed chain's power and binary32 Fresnel (2e-7 measured).
+    constexpr float64 REFLECTANCE_TOLERANCE = 1e-5;
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = WIDTH;
+    capture.Height = HEIGHT;
+    capture.TargetSamples = SAMPLES;
+    capture.MaxDepth = 2;
+    capture.RouletteDepth = 64;
+    capture.Seed = 2953;
+    capture.CenterRays = true;
+    capture.Environment = {};
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[0].X = 1 / HALF_EXTENT_WORLD;
+    capture.WorldToClip.Columns[1].Y = 1 / HALF_EXTENT_WORLD;
+    capture.WorldToClip.Columns[3].Z = -CAMERA_DEPTH_WORLD;
+    capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
+    capture.OpticalWavelengthWorld = COPPER_WAVELENGTH_WORLD;
+    const tests::Complex64 copperIndex{static_cast<float64>(tests::COPPER_INDEX_REAL),
+                                       static_cast<float64>(tests::COPPER_INDEX_IMAGINARY)};
+    // Each implementation's raw linear radiance (red channel; the scene is grey) of one capture.
+    struct Radiance final
+    {
+        Array<float64> Cpu;
+        Array<float64> Gpu;
+    };
+    const auto captureBoth = [&](const rr::ReferenceCaptureDescription& description, Radiance& outRadiance) {
+        for (Session* session : {&cpu, &gpu})
+        {
+            Array<rr::ReferencePixel> pixels;
+            rr::ReferenceCaptureInfo info;
+            Capture(*session, description, surface, pixels, info);
+            CHECK(info.InvalidContributions == 0);
+            Array<float64>& values = session == &cpu ? outRadiance.Cpu : outRadiance.Gpu;
+            values.Clear();
+            for (const rr::ReferencePixel& pixel : pixels)
+            {
+                REQUIRE(values.TryAdd(static_cast<float64>(pixel.Radiance.X)) == true);
+            }
+        }
+        REQUIRE(outRadiance.Cpu.GetSize() == outRadiance.Gpu.GetSize());
+        for (usize pixel = 0; pixel < outRadiance.Cpu.GetSize(); ++pixel)
+        {
+            CAPTURE(pixel, outRadiance.Cpu[pixel], outRadiance.Gpu[pixel]);
+            CHECK(math::Abs(outRadiance.Cpu[pixel] - outRadiance.Gpu[pixel]) <=
+                  PARITY_TOLERANCE * math::Max(outRadiance.Cpu[pixel], 1.0));
+        }
+    };
+    // The summed ratio of a capture to the scalar one, for each implementation, after checking every pixel's ratio.
+    const auto measureRatio = [&](const Radiance& scalar, const Radiance& measured, float64 expectedRatio) {
+        StaticArray<float64, 2> sums{};
+        for (usize implementation = 0; implementation < sums.GetSize(); ++implementation)
+        {
+            const Array<float64>& reference = implementation == 0 ? scalar.Cpu : scalar.Gpu;
+            const Array<float64>& values = implementation == 0 ? measured.Cpu : measured.Gpu;
+            REQUIRE(reference.GetSize() == values.GetSize());
+            float64 referenceSum = 0;
+            float64 valueSum = 0;
+            for (usize pixel = 0; pixel < reference.GetSize(); ++pixel)
+            {
+                CAPTURE(implementation, pixel, reference[pixel], values[pixel], expectedRatio);
+                CHECK(math::Abs(values[pixel] - reference[pixel] * expectedRatio) <=
+                      RATIO_TOLERANCE * math::Max(reference[pixel], 1.0));
+                referenceSum += reference[pixel];
+                valueSum += values[pixel];
+            }
+            REQUIRE(referenceSum > 0);
+            sums[implementation] = valueSum / referenceSum;
+        }
+        return sums;
+    };
+    const auto checkReflection = [&](float64 incidentDegrees) {
+        CAPTURE(incidentDegrees);
+        const float64 incident = math::DegreesToRadians(incidentDegrees);
+        const float32 sine = static_cast<float32>(math::Sin(incident));
+        const float32 cosine = static_cast<float32>(math::Cos(incident));
+        // The mirror's normal faces the camera: (-sin i, 0, -cos i).
+        StaticArray<QuadItem, 2> quads{};
+        const math::Vector3 tangentWorld{cosine, 0, -sine};
+        const math::Vector3 bitangentWorld{0, 1, 0};
+        const auto corner =
+            [](math::Vector3 centerWorld, math::Vector3 u, math::Vector3 v, float32 a, float32 b, float32 extent) {
+                return centerWorld + u * (a * extent) + v * (b * extent);
+            };
+        // Wound so that cross(c1 - c0, c3 - c0) = cross(v, u) points along the normal.
+        quads[0].CornersWorld = {{corner({}, tangentWorld, bitangentWorld, -1, -1, MIRROR_HALF_EXTENT_WORLD),
+                                  corner({}, tangentWorld, bitangentWorld, -1, 1, MIRROR_HALF_EXTENT_WORLD),
+                                  corner({}, tangentWorld, bitangentWorld, 1, 1, MIRROR_HALF_EXTENT_WORLD),
+                                  corner({}, tangentWorld, bitangentWorld, 1, -1, MIRROR_HALF_EXTENT_WORLD)}};
+        quads[0].Model = format::MaterialModel::Conductor;
+        quads[0].ConductorEta = {{tests::COPPER_INDEX_REAL, tests::COPPER_INDEX_REAL, tests::COPPER_INDEX_REAL}};
+        quads[0].ConductorK = {
+            {tests::COPPER_INDEX_IMAGINARY, tests::COPPER_INDEX_IMAGINARY, tests::COPPER_INDEX_IMAGINARY}};
+        quads[0].ConductorAlpha = format::MIN_MATERIAL_ALPHA;
+        // The mirror image of +z about the mirror: (-sin 2i, 0, -cos 2i).
+        const float64 doubleSine = math::Sin(2 * incident);
+        const float64 doubleCosine = math::Cos(2 * incident);
+        const math::Vector3 reflectedWorld{static_cast<float32>(-doubleSine), 0, static_cast<float32>(-doubleCosine)};
+        const math::Vector3 panelCenterWorld = reflectedWorld * PANEL_DISTANCE_WORLD;
+        const math::Vector3 panelUWorld{static_cast<float32>(doubleCosine), 0, static_cast<float32>(-doubleSine)};
+        quads[1].CornersWorld = {
+            {corner(panelCenterWorld, panelUWorld, bitangentWorld, -1, -1, PANEL_HALF_EXTENT_WORLD),
+             corner(panelCenterWorld, panelUWorld, bitangentWorld, 1, -1, PANEL_HALF_EXTENT_WORLD),
+             corner(panelCenterWorld, panelUWorld, bitangentWorld, 1, 1, PANEL_HALF_EXTENT_WORLD),
+             corner(panelCenterWorld, panelUWorld, bitangentWorld, -1, 1, PANEL_HALF_EXTENT_WORLD)}};
+        quads[1].Emission = {1, 1, 1};
+        quads[1].IsEmissionTwoSided = true;
+        quads[1].BaseColor = {};
+        quads[1].Model = format::MaterialModel::Diffuse;
+        for (Session* session : {&cpu, &gpu})
+        {
+            REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
+            REQUIRE(BuildQuadSnapshot(session->Renderer,
+                                      session->Program,
+                                      quads.GetData(),
+                                      quads.GetSize(),
+                                      session->Snapshot) == S::Ready);
+        }
+        // The binary64 references.
+        tests::Complex64 perpendicular;
+        tests::Complex64 parallel;
+        tests::ComputeReferenceFresnel(incident, copperIndex, perpendicular, parallel);
+        const float64 reflectance =
+            (tests::GetSquaredMagnitude(perpendicular) + tests::GetSquaredMagnitude(parallel)) / 2;
+        const tests::Complex64 ratio = tests::Divide(parallel, perpendicular);
+        const float64 expectedTangent = math::Sqrt(tests::GetSquaredMagnitude(ratio));
+        const float64 expectedPhase = math::Abs(tests::WrapPhase(math::Atan2(ratio.Imaginary, ratio.Real)));
+        // I(theta) / R for an analyzer at theta from p_out towards s.
+        const auto computeAnalyzerRatio = [&](float64 theta) {
+            const tests::Complex64 field{math::Cos(theta) * parallel.Real + math::Sin(theta) * perpendicular.Real,
+                                         math::Cos(theta) * parallel.Imaginary +
+                                             math::Sin(theta) * perpendicular.Imaginary};
+            return tests::GetSquaredMagnitude(field) / 4 / reflectance;
+        };
+        const math::Vector3 incidentPWorld{static_cast<float32>(doubleCosine), 0, static_cast<float32>(-doubleSine)};
+        const math::Vector3 reflectedPWorld{-1, 0, 0};
+
+        rr::ReferenceCaptureDescription scalarDescription = capture;
+        scalarDescription.OpticalPolarization = rr::ReferenceOpticalPolarization::Scalar;
+        Radiance scalar;
+        captureBoth(scalarDescription, scalar);
+        // Unpolarized-intensity control: the scalar capture's mirror reflects R of the panel's unit radiance, and the
+        // polarimetric capture without polarizers reproduces it.
+        for (usize implementation = 0; implementation < 2; ++implementation)
+        {
+            const Array<float64>& values = implementation == 0 ? scalar.Cpu : scalar.Gpu;
+            float64 sum = 0;
+            for (const float64 value : values)
+            {
+                sum += value;
+            }
+            const float64 mean = sum / static_cast<float64>(values.GetSize());
+            CAPTURE(implementation, mean, reflectance);
+            CHECK(math::Abs(mean / reflectance - 1) <= REFLECTANCE_TOLERANCE);
+        }
+        rr::ReferenceCaptureDescription polarimetric = capture;
+        polarimetric.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+        Radiance unpolarized;
+        captureBoth(polarimetric, unpolarized);
+        static_cast<void>(measureRatio(scalar, unpolarized, 1));
+
+        // The light polarizer at 45 degrees to the plane of incidence, so both s and p are present.
+        polarimetric.HasOpticalLightPolarizer = true;
+        REQUIRE(math::TryNormalize(incidentPWorld + bitangentWorld, polarimetric.OpticalLightPolarizerAxisWorld) ==
+                math::MathStatus::Success);
+        polarimetric.HasOpticalAnalyzer = true;
+        // Analyzer ratios at frameDegrees + {0, 45, 90, 135}, per implementation.
+        const auto measureAnalyzers = [&](float64 frameDegrees, StaticArray<StaticArray<float64, 4>, 2>& outRatios) {
+            for (usize analyzer = 0; analyzer < 4; ++analyzer)
+            {
+                const float64 theta =
+                    math::DegreesToRadians(frameDegrees + EIGHTH_TURN_DEGREES * static_cast<float64>(analyzer));
+                CAPTURE(frameDegrees, analyzer);
+                polarimetric.OpticalAnalyzerAxisWorld = reflectedPWorld * static_cast<float32>(math::Cos(theta)) +
+                                                        bitangentWorld * static_cast<float32>(math::Sin(theta));
+                Radiance measured;
+                captureBoth(polarimetric, measured);
+                const StaticArray<float64, 2> sums = measureRatio(scalar, measured, computeAnalyzerRatio(theta));
+                outRatios[0][analyzer] = sums[0];
+                outRatios[1][analyzer] = sums[1];
+            }
+        };
+        StaticArray<StaticArray<float64, 4>, 2> aligned{};
+        StaticArray<StaticArray<float64, 4>, 2> rotated{};
+        measureAnalyzers(0, aligned);
+        measureAnalyzers(ROTATED_FRAME_DEGREES, rotated);
+        const float64 frameAngle = math::DegreesToRadians(2 * ROTATED_FRAME_DEGREES);
+        for (usize implementation = 0; implementation < 2; ++implementation)
+        {
+            // Stokes parameters of the reflected light in the p_out/s frame, from each analyzer frame.
+            const StaticArray<float64, 4>& a = aligned[implementation];
+            const StaticArray<float64, 4>& r = rotated[implementation];
+            const float64 rotatedS1 = r[0] - r[2];
+            const float64 rotatedS2 = r[1] - r[3];
+            StaticArray<StaticArray<float64, 3>, 2> stokes{};
+            stokes[0][0] = a[0] + a[2];
+            stokes[0][1] = a[0] - a[2];
+            stokes[0][2] = a[1] - a[3];
+            stokes[1][0] = r[0] + r[2];
+            stokes[1][1] = rotatedS1 * math::Cos(frameAngle) - rotatedS2 * math::Sin(frameAngle);
+            stokes[1][2] = rotatedS1 * math::Sin(frameAngle) + rotatedS2 * math::Cos(frameAngle);
+            for (usize frame = 0; frame < stokes.GetSize(); ++frame)
+            {
+                const float64 parallelPower = (stokes[frame][0] + stokes[frame][1]) / 2;
+                const float64 perpendicularPower = (stokes[frame][0] - stokes[frame][1]) / 2;
+                REQUIRE(parallelPower > 0);
+                REQUIRE(perpendicularPower > 0);
+                const float64 tangent = math::Sqrt(parallelPower / perpendicularPower);
+                const float64 phaseCosine =
+                    math::Clamp(stokes[frame][2] / (2 * math::Sqrt(parallelPower * perpendicularPower)), -1.0, 1.0);
+                // |delta| in [0, pi] from its cosine alone.
+                const float64 phase = math::Atan2(math::Sqrt(1 - phaseCosine * phaseCosine), phaseCosine);
+                CAPTURE(implementation, frame, tangent, expectedTangent, phase, expectedPhase);
+                CHECK(math::Abs(tangent / expectedTangent - 1) <= TANGENT_TOLERANCE);
+                CHECK(math::Abs(tests::WrapPhase(phase - expectedPhase)) <= PHASE_TOLERANCE_RADIANS);
+            }
+        }
+    };
+    checkReflection(45);
+    checkReflection(70);
 }
 
 TEST_CASE("A grain-masked closure program matches between CPU and GPU reference transport",

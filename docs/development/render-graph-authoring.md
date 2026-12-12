@@ -5569,6 +5569,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | EvaluateStandardBsdf / SampleStandardBsdf | Optional existing scattering-model primitives; no integrator or MIS |
 | SampleStandardBsdfTransport / ComputeStandardBsdfCosine | Continuation with complete weight and specular/transmission flags / matching light cosine, zero for glass |
 | IsDielectricMaterial / IsSpecularMaterial / FollowSpecularChain | Glass tests and the bounded glass camera-path walk to the first shadeable surface |
+| IsSmoothConductorMaterial / SampleSmoothConductorTransport | An optical graph's [smooth conductor](#smooth-conductors) test (a `Conductor` below `LUDUS_SMOOTH_INTERFACE_ALPHA`) and its mirror continuation: an `IsSpecular` sample with the unpolarized Fresnel weight and `Pdf` one |
 | TraceAndStorePrimaryHit / LoadPrimaryHitSurface | Trace and record a jittered camera ray in one pass, and rebuild its surface in a later pass; see [Share primary hit records between passes](#share-primary-hit-records-between-passes) |
 | MakeOrthonormalBasis | FoundationMath's right-handed tangent and bitangent for a unit normal (Duff et al. 2017), exact at both poles; see [Orthonormal basis](../modules/foundation/math.md#orthonormal-basis) |
 | WaveConnectionField / TryMakeUtdEdge / EvaluateUtdEdgeField | Coherent single-wavelength light connections: the direct field plus UTD edge-diffracted fields, squared once; see [Write wave shading in a custom graph](#write-wave-shading-in-a-custom-graph) |
@@ -13087,7 +13088,7 @@ helpers.
 | `MakeWaveSensorPolarization(propagation, analyzerAxis, hasAnalyzer)` | A camera path's [polarization state](#polarimetric-wave-tracing): the measurement's Stokes covector for light travelling along `propagation`, through an ideal analyzer when `hasAnalyzer` |
 | `ScatterWavePolarization(inout state, incident, normal, mueller, polarizingWeight)` | Scatter the state back through an event: rotate into its s/p frame, apply the normalized Mueller matrix with weight `polarizingWeight` and depolarize the rest |
 | `MakeWaveConductorMueller(cosine, eta)`, `MakeWaveDielectricMueller(cosine, eta, isThin, isViewerInside, isReflected)` | Normalized Mueller matrices of Fresnel reflection by a complex index, and of solid and thin glass events |
-| `ScatterStandardBsdfPolarization`, `ScatterDielectricPolarization` | The same for a `MaterialSample`'s rough event or glass event |
+| `ScatterStandardBsdfPolarization`, `ScatterDielectricPolarization`, `ScatterSmoothConductorPolarization` | The same for a `MaterialSample`'s rough event, glass event or [smooth conductor](#smooth-conductors) mirror |
 | `MeasureWaveUnpolarized(state)`, `MeasureWaveLinearPolarizer(state, axis)` | The measured fraction of natural light, or of light that left an ideal linear polarizer along `axis` |
 | `ComputeWaveFresnelCoefficients`, `ApplyWaveFresnelMueller`, `RotateWaveStokes`, `ApplyWaveLinearPolarizer`, `ConvertWaveReflectanceToIndex` | Complex Fresnel coefficients `(f_ss, f_pp)`, Eq. (29)'s Mueller matrix, a Stokes frame rotation, an ideal polarizer's intensity and Gulbrandsen's index of a reflectance, shared with the `steinberg-physical-optics` template |
 
@@ -13479,6 +13480,59 @@ Every event's matrix has the form `[[a, b, 0, 0], [b, a, 0, 0], [0, 0, c, d],
   with the edge tint equal to the reflectance, as the `steinberg-physical-optics`
   template does. Coated, project-BRDF, diffuse and closure-program events depolarize.
 
+#### Smooth conductors
+
+A `Conductor` whose GGX widths `AlphaU` and `AlphaV` both lie below
+`LUDUS_SMOOTH_INTERFACE_ALPHA` (`0.001`, pbrt-v4's
+`TrowbridgeReitzDistribution::EffectivelySmooth`) is a **delta mirror** in optical
+transport (issue #2953): the `wave-tracing` template in every export, and a
+reference capture with an `OpticalWavelengthWorld`. Its sample is the mirror
+direction about the shading normal, weighted per channel by the unpolarized
+conductor Fresnel reflectance `(|r_s|^2 + |r_p|^2)/2` of that channel's `Eta` and
+`K`, with density one. The event applies the Fresnel Mueller matrix of the channel
+means of `Eta` and `K` at the shading normal, like a rough conductor lobe's
+Fresnel part, and the coherent chain relays through it as through a thin pane's
+reflection: emission found by the mirror's continuation keeps its field ratio.
+Like glass, a smooth conductor takes no next-event estimate, directional light,
+bidirectional light vertex or wave-aware light point; the camera strategy owns its
+paths. Other captures and templates keep the GGX lobe at its authored width.
+
+Optical captures count no emission found by a rough vertex's continuation, so a
+polished metal at the importers' alpha floor (`MIN_MATERIAL_ALPHA`, `1e-4`) relays
+almost nothing through a GGX lobe: next-event estimation rarely meets so narrow a
+lobe. The mirror delivers what the lobe's limit does.
+
+The copper control after Kai Berger, Andrea Weidlich, Alexander Wilkie and Marcus
+Magnor, "Verifying and Modeling the Polarizing Reflectance of Real-World Metallic
+Surfaces", IEEE Computer Graphics and Applications 32(2), 2012, Section 3.2,
+Eq. (1), checks the ellipsometric ratio `r_p/r_s = tan(Psi) exp(i Delta)`:
+
+- **Setup.** Monochromatic 633 nm light, from an unpolarized emitting panel through
+  a linear polarizer at 45 degrees between `p` and `s`, reflects once from a smooth
+  conductor of index `0.27 + 3.41i` at 45 and 70 degrees of incidence. Ludus
+  conductors carry one index at every wavelength, so the control declares this
+  index rather than copper's dispersion; Berger et al.'s Fig. 5 (copper at 70
+  degrees) is only a qualitative check that `|r_p/r_s|` and `Delta` lie in the
+  measured range.
+- **Bases.** The plane of incidence holds the camera's view and the normal;
+  `s = normalize(i × n)` is shared by both waves and `p = s × k` for the incident
+  and the reflected wave, so `(p, s, k)` is right-handed for each. In this basis
+  Born and Wolf's `r_p` maps the incident field `(E_p, E_s)` to `(r_p E_p, r_s E_s)`
+  and equals `-r_s` at normal incidence. The binary64 reference is
+  `tests/fresnel_reference.h`.
+- **Observables.** Analyzers at `theta` from `p` towards `s` measure
+  `I(theta) = |cos(theta) r_p + sin(theta) r_s|^2/4`; four of them give
+  `tan(Psi) = sqrt(I(0)/I(90))` and `cos(Delta) = (I(45) - I(135))/(2 sqrt(I(0) I(90)))`.
+  Linear analyzers see only `|Delta|`, compared with `|arg(r_p/r_s)|` after wrapping
+  into `[-pi, pi]`; its sign needs a circular analyzer (issue #2957). A reflected
+  basis with the wrong handedness flips `cos(Delta)` while total power stays the
+  same, so the control detects it.
+- **Frame.** The analyzers are repeated in a frame rotated by 30 degrees while the
+  physical setup stays fixed; rotating their Stokes parameters back reproduces the
+  same `Psi` and `Delta`.
+- **Unpolarized control.** Without polarizers the polarimetric capture reproduces
+  the scalar capture, whose mirror reflects the analytic `(|r_s|^2 + |r_p|^2)/2`.
+
 #### Sources and sensor
 
 - **Lights** emit natural, unpolarized light. With `WT_LIGHT_POLARIZER` `1`, light
@@ -13527,11 +13581,11 @@ estimate stays unbiased.
 - One wavelength-independent index per rough lobe: the channel means of the RGB
   conductor data or of the normal reflectance. Spectral conductor data would remove
   this approximation.
-- Smooth conductors are not delta events in Ludus: conductors are GGX lobes with an
-  alpha floor, so a polished copper mirror scatters through the rough mix. The
-  single-bounce copper control of issue #2282 (amplitude and relative phase of
-  `r_p/r_s`, after Berger et al., IEEE CG&A 32(2)) waits for a smooth conducting
-  interface; until then the helper's Fresnel coefficients are checked against it.
+- A smooth conductor is a mirror only in optical transport, and only below
+  `LUDUS_SMOOTH_INTERFACE_ALPHA`; a conductor just above it is a GGX lobe that
+  optical captures relay poorly ([Smooth conductors](#smooth-conductors)). Other
+  smooth reflectors, such as a coated or metallic-roughness material at its
+  roughness floor, stay GGX lobes.
 - Birefringent media, such as the retarder plate of Steinberg's EGSR 2019 control,
   are not modelled; every medium is isotropic.
 - Circular polarizers, partially polarized or coherent sources and a sensor with a
@@ -13570,6 +13624,23 @@ On an Apple M5 with Metal:
 - The largest per-program SPIR-V kernel, multiple-edge UTD with bidirectional
   connections and wave-aware light points, grows from 1,586,868 to 1,689,632 bytes
   with `WT_POLARIZATION` `1`, within the 2 MiB limit.
+- [Smooth conductors](#smooth-conductors) (issue #2953): `wave_polarization_tests.cpp`
+  checks the mirror sample's direction and per-channel reflectance against the
+  binary64 Fresnel equations at 0, 45, 70 and 85 degrees, and the
+  `LUDUS_SMOOTH_INTERFACE_ALPHA` threshold. `reference_compute_tests.cpp` renders
+  the copper control on the CPU oracle and the GPU: every pixel of 10 captures per
+  angle matches the other implementation within `2e-5` and its analytic analyzer
+  ratio within `2e-5`. `tan(Psi)` (0.970966 at 45 degrees, 0.932405 at 70) and
+  `|Delta|` (2.74305 and 1.88372 radians) match the binary64 reference within
+  `1.5e-7` relative and `5e-7` radians in both analyzer frames, and the scalar
+  capture's mean matches `(|r_s|^2 + |r_p|^2)/2` within `2e-7`.
+  `wave_scene_graph_tests.cpp` cooks the template with a copper mirror at 45
+  degrees: every pixel sees the lamp at `0.915801` of its direct radiance, the
+  optical and geometric exports agree, and between crossed polarizers every pixel
+  measures `|r_s|^2/(4R) = 0.257364` of the unpolarized cook. The largest
+  per-program SPIR-V kernel grows from 1,719,052 to 1,731,820 bytes, and
+  "Scene wave graph repeats its wave and closure-program exports bit for bit"
+  passed 64 of 64 runs on Metal.
 
 ### Declared scalar connection integral
 
