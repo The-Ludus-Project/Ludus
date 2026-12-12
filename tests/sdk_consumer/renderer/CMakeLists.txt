@@ -143,9 +143,9 @@ if(NOT EMSCRIPTEN)
         renderer_clustered_clear_coat_trial renderer_clustered_authored_shadow)
 endif()
 
-# RG3: the installed render-graph helper cooks two offscreen graphs into compiled headers and their
+# RG3: the installed render-graph helper cooks offscreen graphs into compiled headers and their
 # `.lurgrt` runtime generations, here for this platform's only native or browser target: the opaque
-# static graph and the masked graph with per-draw uniform values. The consumer activates each
+# static graph, the masked graph with per-draw uniforms and a native blended graph. The consumer activates each
 # generation twice and requires byte-identical exported pixels (render_graph_runtime.cpp).
 if(EMSCRIPTEN)
     set(RG2_TEST_PROFILES "[\"wgsl\"]")
@@ -197,15 +197,24 @@ target_compile_options(ludus_sdk_render_graph_runtime_consumer PRIVATE -Wall -We
 ludus_compile_renderer_shaders(TARGET ludus_sdk_render_graph_runtime_consumer SHADERS renderer_composite)
 set(rg3_embedded "${CMAKE_CURRENT_BINARY_DIR}/rg3-embedded")
 file(MAKE_DIRECTORY "${rg3_embedded}")
-foreach(rg3_fixture offscreen masked_color)
+set(rg3_fixtures offscreen masked_color)
+if(NOT EMSCRIPTEN)
+    list(APPEND rg3_fixtures transparent)
+endif()
+foreach(rg3_fixture IN LISTS rg3_fixtures)
     if(rg3_fixture STREQUAL "offscreen")
         set(rg3_name rg3_runtime)
+    elseif(rg3_fixture STREQUAL "transparent")
+        set(rg3_name rg3_transparent)
     else()
         set(rg3_name rg3_masked)
     endif()
     set(rg3_input "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/${rg3_fixture}")
     set(rg3_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/${rg3_fixture}")
     file(COPY "${rg3_input}/" DESTINATION "${rg3_staged}" PATTERN "*.in" EXCLUDE)
+    if(rg3_fixture STREQUAL "transparent")
+        file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/offscreen/main_shaders" DESTINATION "${rg3_staged}")
+    endif()
     if(rg3_fixture STREQUAL "masked_color")
         configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../rg2/masked_coverage.slang"
             "${rg3_staged}/main_shaders/coverage.slang" COPYONLY)

@@ -249,9 +249,8 @@ public:
     [[nodiscard]] const QString& GetAttemptedPackagePath() const noexcept;
     /// True if a different, readable raster package can be selected by this preview.
     [[nodiscard]] bool HasRasterRecovery() const;
-    /// Name (or ID, when unnamed) of the World object behind an item SourceId of the latest extraction; empty when the
-    /// identity names no object of it.
-    [[nodiscard]] QString GetSourceObjectName(foundation::uint64 sourceId) const;
+    /// First rejected World object's name or ID, empty when the latest extraction has no such object.
+    [[nodiscard]] QString GetRejectedObjectName(const graphics::renderer::RenderGraphReport& report) const;
     /// Failure from the newest load when it stopped before staging. Empty after a successful decode and stage.
     [[nodiscard]] const QString& GetLoadProblem() const noexcept;
     /// The attached GPU session has stopped accepting work and must be recreated before retrying.

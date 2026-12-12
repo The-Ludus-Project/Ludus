@@ -42,6 +42,53 @@ QString MakeUniqueInputIdentity(const QJsonObject& node, const QString& base)
 }
 } // namespace
 
+QString ValidateDrawSelection(const QJsonObject& node)
+{
+    if (node.value(QStringLiteral("kind")) != QStringLiteral("GraphicsPipeline"))
+    {
+        return {};
+    }
+    const QJsonObject invocation = node.value(QStringLiteral("invocation")).toObject();
+    const QJsonObject state = node.value(QStringLiteral("state")).toObject();
+    const QJsonArray coverage = invocation.contains(QStringLiteral("coverage")) == true
+                                    ? invocation.value(QStringLiteral("coverage")).toArray()
+                                    : QJsonArray{QStringLiteral("Opaque"), QStringLiteral("Masked")};
+    const QString order = invocation.contains(QStringLiteral("order")) == true
+                              ? invocation.value(QStringLiteral("order")).toString()
+                              : QStringLiteral("State");
+    const bool isMasked = invocation.value(QStringLiteral("material")) == QStringLiteral("DefaultMasked");
+    const bool isBlended = state.value(QStringLiteral("blend")) == QStringLiteral("Premultiplied");
+    if (coverage == QJsonArray{QStringLiteral("Transparent")})
+    {
+        bool hasLoads = true;
+        for (const QJsonValueConstRef output : node.value(QStringLiteral("outputs")).toArray())
+        {
+            hasLoads = hasLoads == true && output.toObject().value(QStringLiteral("load")) == QStringLiteral("Load");
+        }
+        if (invocation.value(QStringLiteral("material")) == QStringLiteral("DefaultOpaque") &&
+            invocation.value(QStringLiteral("mode")) == QStringLiteral("ColorAndDepth") &&
+            order == QStringLiteral("BackToFront") && isBlended == true && hasLoads == true &&
+            state.value(QStringLiteral("depth_compare")) == QStringLiteral("Less") &&
+            state.value(QStringLiteral("depth_write")) == false)
+        {
+            return {};
+        }
+        return QStringLiteral("Use DefaultOpaque ColorAndDepth with Transparent / Back to front, Premultiplied "
+                              "blend, Less, depth writes off and Load on color and depth.");
+    }
+    const QString required = isMasked == true ? QStringLiteral("Masked") : QStringLiteral("Opaque");
+    if (order == QStringLiteral("State") && isBlended == false &&
+        (coverage == QJsonArray{required} ||
+         (coverage.size() == 2 && coverage.contains(QStringLiteral("Masked")) == true &&
+          coverage.contains(QStringLiteral("Opaque")) == true)))
+    {
+        return {};
+    }
+    return QStringLiteral(
+               "Select %1 / State for this material with opaque blending or choose Transparent / Back to front.")
+        .arg(required);
+}
+
 bool IsPipelineNode(const QString& kind) noexcept
 {
     return kind == QStringLiteral("GraphicsPipeline") || kind == QStringLiteral("ComputePipeline") ||

@@ -164,7 +164,17 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
                                              "coverage on the passes that draw them")
                                   .arg(report.Conflicting));
             }
-            if (report.Unsupported != 0)
+            if (report.UnsupportedTransparent != 0)
+            {
+                causes.append(
+                    QStringLiteral("Unsupported Transparent color route for %1 item views (first object %2, "
+                                   "camera %3). Add a Graphics Pipeline after the opaque pass, select "
+                                   "Transparent / Back to front and connect its color and depth inputs")
+                        .arg(report.UnsupportedTransparent)
+                        .arg(sourceName.isEmpty() == true ? QString::number(report.TransparentSourceId) : sourceName)
+                        .arg(report.TransparentCamera));
+            }
+            else if (report.Unsupported != 0)
             {
                 causes.append(QStringLiteral("%1 item views have no compatible pass: add a pass for their material "
                                              "or exclude them")
@@ -1320,8 +1330,9 @@ bool RenderGraphPreview::HasRasterRecovery() const
            state.RequestedPath != state.RasterFallbackPath && state.AttemptedPackagePath != state.RasterFallbackPath &&
            state.Active.PackagePath != state.RasterFallbackPath && HasReadableRasterFallback() == true;
 }
-QString RenderGraphPreview::GetSourceObjectName(uint64 sourceId) const
+QString RenderGraphPreview::GetRejectedObjectName(const renderer::RenderGraphReport& report) const
 {
+    const uint64 sourceId = report.UnsupportedTransparent != 0 ? report.TransparentSourceId : report.UniformSetSourceId;
     // Items carry SourceId = object index + 1 (see the extraction's item construction).
     const QVector<PreviewObject>& objects = mState->Extraction.Scene.Objects;
     if (sourceId == 0 || sourceId > static_cast<uint64>(objects.size()))
@@ -2095,12 +2106,19 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
             .Active = {state.ActiveItems.Items.constData(), static_cast<usize>(state.ActiveItems.Items.size())},
             .Candidate = {candidateItems.Items.constData(), static_cast<usize>(candidateItems.Items.size())},
         };
+        // A diagnostic marker cannot stand in for a missing blended pass during replacement.
+        bool hasTransparent = false;
+        for (const renderer::RenderGraphItem& item : state.Extraction.Items)
+        {
+            hasTransparent = hasTransparent == true || item.Coverage == renderer::RenderGraphMaterial::Transparent;
+        }
         const rhi::RasterStatus updated = state.Activation.Update(
             {state.Extraction.Meshes.constData(), static_cast<usize>(state.Extraction.Meshes.size())},
             generationItems,
             {cameras.constData(), static_cast<usize>(cameras.size())},
             state.Extraction.Revision,
-            renderer::RenderGraphCoveragePolicy::DiagnosticColor,
+            hasTransparent == true ? renderer::RenderGraphCoveragePolicy::RejectIncomplete
+                                   : renderer::RenderGraphCoveragePolicy::DiagnosticColor,
             graphReport,
             &shaderInputs,
             state.Extraction.ContentRevision);
@@ -2113,7 +2131,7 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
                 graphReport.SceneDiagnostics.ErrorBindings == 0
                     ? QString{}
                     : QStringLiteral(
-                          "%1 material bindings use the non-emissive error material; first source %2, material %3.")
+                          "%1 material bindings use the non-emissive error material; first object %2, material %3.")
                           .arg(graphReport.SceneDiagnostics.ErrorBindings)
                           .arg(graphReport.SceneDiagnostics.ErrorSourceId)
                           .arg(graphReport.SceneDiagnostics.ErrorMaterial);
@@ -2167,7 +2185,7 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
                     drawingOrNull != nullptr ? drawingOrNull->GetLastRejection()
                                              : state.Activation.GetReport().CandidateRejection,
                     graphReport,
-                    GetSourceObjectName(graphReport.UniformSetSourceId));
+                    GetRejectedObjectName(graphReport));
                 if (rejection.isEmpty() == false)
                 {
                     setStatus(rejection + QStringLiteral(" The shown frame is kept."));
@@ -2198,10 +2216,10 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
         {
             setStatus(modelFailure + QStringLiteral(" The shown frame is kept; repair the inputs and preview again."));
         }
-        else if (const QString rejection = DescribeRenderGraphSceneRejection(
-                     modelReport.CandidateRejection,
-                     modelReport.CandidateReport,
-                     GetSourceObjectName(modelReport.CandidateReport.UniformSetSourceId));
+        else if (const QString rejection =
+                     DescribeRenderGraphSceneRejection(modelReport.CandidateRejection,
+                                                       modelReport.CandidateReport,
+                                                       GetRejectedObjectName(modelReport.CandidateReport));
                  rejection.isEmpty() == false)
         {
             // The replacement rejected the World the drawing generation accepts, as when Force raster is turned off
@@ -2698,8 +2716,7 @@ QString RenderGraphPreview::GetDisplayStatus() const
     }
     const renderer::RenderGraphActivationReport activationReport = mState->Activation.GetReport();
     const QString activationFailure =
-        DescribeRenderGraphActivationFailure(activationReport,
-                                             GetSourceObjectName(activationReport.CandidateReport.UniformSetSourceId));
+        DescribeRenderGraphActivationFailure(activationReport, GetRejectedObjectName(activationReport.CandidateReport));
     if (activationFailure.isEmpty() == false)
     {
         return AppendGpuFaultPass(activationFailure, mState->Device);
@@ -2842,10 +2859,9 @@ QString RenderGraphPreview::GetStatus() const
                                  .arg(report.CandidateGeneration));
                 break;
             case renderer::RenderGraphCandidateState::Failed: {
-                const QString cause =
-                    DescribeRenderGraphSceneRejection(report.CandidateRejection,
-                                                      report.CandidateReport,
-                                                      GetSourceObjectName(report.CandidateReport.UniformSetSourceId));
+                const QString cause = DescribeRenderGraphSceneRejection(report.CandidateRejection,
+                                                                        report.CandidateReport,
+                                                                        GetRejectedObjectName(report.CandidateReport));
                 parts.append(cause.isEmpty() == true
                                  ? QStringLiteral("Candidate generation %1 failed (%2); the shown frame is kept.")
                                        .arg(report.CandidateGeneration)
