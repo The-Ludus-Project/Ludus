@@ -7,6 +7,9 @@
 #include "internal/viewport_device_description.h"
 #include "internal/viewport_tone_curve.h"
 #include "internal/viewport_walk_collision.h"
+#if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
+#    include "internal/browser_render_graph.h"
+#endif
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "renderer_overlay.h"
 #endif
@@ -987,6 +990,9 @@ void RenderPreview::Stop() noexcept
         mIsCompositorFrameOpen = false;
         // Borrowers such as the render-graph preview release their resources first.
         Q_EMIT DeviceStopping();
+#if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
+        mBrowserGraph.Reset();
+#endif
         releaseRayPathOverlay(true);
         mHasTimingAssociation = false;
         mIsTimingArmed = false;
@@ -2405,6 +2411,12 @@ void RenderPreview::NotifyProjectFrame()
         }
     }
 }
+#if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
+const BrowserRenderGraph* RenderPreview::GetBrowserGraphOrNull() const noexcept
+{
+    return mBrowserGraph.Get();
+}
+#endif
 void RenderPreview::Tick()
 {
     LUDUS_PROFILE_SCOPE(EditorViewportTick);
@@ -2566,6 +2578,30 @@ void RenderPreview::Tick()
     {
         return;
     }
+#    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
+    if (mBrowserGraph.Get() == nullptr &&
+        (Scene_.BrowserGraphChoices.isEmpty() == false || Scene_.BrowserGraphProblem.isEmpty() == false))
+    {
+        mBrowserGraph.Reset(new (std::nothrow) BrowserRenderGraph(Device_, Surface_));
+    }
+    if (mBrowserGraph.Get() != nullptr)
+    {
+        const uint64 previousImage = mBrowserGraph->GetImageSerial();
+        if (mBrowserGraph->Tick(*this,
+                                QSize(static_cast<int32>(RequestedWidth_), static_cast<int32>(RequestedHeight_))) ==
+            true)
+        {
+            if (mBrowserGraph->GetImageSerial() != previousImage)
+            {
+                mBrowserCompletedSceneIdentity = mBrowserGraph->GetImageWorld();
+                mHasFrame = true;
+                ++Frames_;
+                Q_EMIT FrameReady();
+            }
+            return;
+        }
+    }
+#    endif
 #    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (ShouldRenderPresentation() == false)
     {

@@ -252,7 +252,7 @@ async function describeStall(page) {
   });
 }
 
-async function readControlPoint(page, name) {
+export async function readControlPoint(page, name) {
   const point = await page.waitForFunction(name => {
     const {dataset} = document.querySelector('#screen');
     if (name === 'worldApplyPoint' && dataset.worldApplyEnabled !== 'true') return null;

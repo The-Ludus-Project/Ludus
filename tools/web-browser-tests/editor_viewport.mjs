@@ -7,10 +7,13 @@ import {chromium} from 'playwright';
 import {PNG} from 'pngjs';
 import {measureWebGlState} from './editor_webgl_state.mjs';
 import {qualifyWorldEdits} from './editor_world_edit.mjs';
+import {qualifyAuthoredGraph} from './editor_authored_graph.mjs';
 
 const commandLine = process.argv.slice(2);
 const shouldMeasureState = commandLine.includes('--webgl-state');
-const [editorPath, outputPath] = commandLine.filter(argument => argument !== '--webgl-state');
+const shouldTestAuthoredGraph = commandLine.includes('--authored-graph');
+const [editorPath, outputPath, sdkPath] = commandLine.filter(argument => !argument.startsWith('--'));
+assert.ok(!shouldTestAuthoredGraph || sdkPath, '--authored-graph needs the installed browser SDK prefix');
 const root = resolve(editorPath || '../../out/editor-pages');
 const defaultOutput = shouldMeasureState ? '../../out/webgl-state-qa' : '../../out/editor-viewport-qa';
 const output = resolve(outputPath || defaultOutput);
@@ -346,7 +349,9 @@ async function qualifyViewport() {
 }
 
 try {
-  if (shouldMeasureState) {
+  if (shouldTestAuthoredGraph) {
+    await qualifyAuthoredGraph({browser, click, open, output, report, sdk: resolve(sdkPath)});
+  } else if (shouldMeasureState) {
     await measureWebGlState({browser, base, canvas, click, importScene, open, rendered, root, output, report});
   } else {
     await qualifyViewport();

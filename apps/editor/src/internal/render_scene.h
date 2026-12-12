@@ -188,6 +188,13 @@ struct PreviewEarthLight final
     QJsonObject Properties;
     graphics::renderer::DirectLight Authored;
 };
+/// One SDK-cooked browser configuration, named and ordered by the project binding.
+struct PreviewBrowserGraphChoice final
+{
+    QString Name;
+    QString PackagePath;
+    [[nodiscard]] bool operator==(const PreviewBrowserGraphChoice&) const = default;
+};
 struct RenderScene final
 {
     // Immutable decoded snapshot shared by every retained copy of the scene
@@ -195,6 +202,9 @@ struct RenderScene final
     // bake). The last holder to release it, on any thread, destroys it.
     foundation::SharedPtr<const resources::SceneDefinition> Definition;
     QString LogicalId;
+    /// Requested configuration first, followed by raster fallbacks in author preference order.
+    QVector<PreviewBrowserGraphChoice> BrowserGraphChoices;
+    QString BrowserGraphProblem;
     bool Lit = false;
     graphics::renderer::LightSelection AuthoredLights{};
     /// Entity names of the authored lights by source ID, for lighting-view menus and legends. Kept through Merge;

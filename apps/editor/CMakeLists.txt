@@ -205,6 +205,8 @@ configure_file(src/internal/render_graph_package_policy.h.in
 include(DesignTokens.cmake)
 
 set(editor_viewport_sources
+    src/internal/render_graph_extraction.h
+    src/render_graph_extraction.cpp
     src/internal/viewport_device_description.h
     src/viewport_device_description.cpp
     src/internal/viewport_frame_source.h
@@ -1126,6 +1128,10 @@ endif()
 if(EMSCRIPTEN)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_BROWSER_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE src/browser_viewport.cpp src/internal/browser_viewport.h)
+    target_sources(ludus_editor_application PRIVATE
+        src/browser_render_graph.cpp src/internal/browser_render_graph.h
+        src/offscreen_frame_reader.cpp src/internal/offscreen_frame_reader.h
+        src/render_graph_device_profile.cpp src/internal/render_graph_device_profile.h)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::GraphicsRhi)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_flat renderer_composite renderer_material renderer_lit renderer_output renderer_shadow

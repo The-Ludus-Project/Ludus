@@ -72,6 +72,20 @@ axes, which remain colored in Solid mode. Reports retain those RGB samples and
 failure screenshots so an overlay or layout change cannot silently qualify a
 material result.
 
+Run the authored-graph acceptance with the browser Editor payload and an
+installed browser SDK:
+
+```sh
+node tools/web-browser-tests/editor_viewport.mjs --authored-graph \
+  out/editor-pages out/editor-authored-graph-qa out/install/web-emscripten-development
+```
+
+The runner cooks the SDK fixture, opens its World in the actual Editor and
+checks the requested and effective names and exported pixels. It saves a tint
+edit through the World inspector. It then recooks the graph once and replays the
+same saved World and package on both browsers' graphics APIs. Screenshots and
+the saved World are included in the report directory.
+
 ## Browser editor project folders
 
 [Project folders on disk](../browser-editor.md#project-folders-on-disk) have two
