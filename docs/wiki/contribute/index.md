@@ -80,6 +80,47 @@ python3 scripts/python/kanban_dependencies.py sync --dry-run
 Omit `--dry-run` to write the fields. The tool uses `LUDUS_PROJECT_TOKEN`,
 `GH_TOKEN`, or the signed-in `gh` account, which needs the `project` scope.
 
+### Read the dependency sync result
+
+Each run ends with one outcome. The workflow shows it in the run's job
+summary, and the command prints it last. The step log above it lists every
+field: `set` for a confirmed write, `unconfirmed` for a write whose request
+failed, and `not sent` for a write that was never requested.
+
+| Outcome | Meaning | What to do |
+| --- | --- | --- |
+| **Refreshed** | The run reread the board and GitHub confirmed every write that was needed. | Use the fields. |
+| **Current, no changes needed** | The reread found every value already correct. No field was written. | Use the fields. |
+| **Dry run** | The reread found the listed number of differing values and wrote none. | Run the sync without dry run to write them. |
+| **Not synced, setup is missing** | No token was available, or the token cannot read the board or its derived fields. The fields may be stale. | [Set up the dependency sync](#set-up-the-dependency-sync), then run the workflow again. |
+| **Not refreshed** | A read or write request failed. The summary lists confirmed, unconfirmed and unsent writes and names the cards that may be stale. | Open the failing step, repair the cause, and re-run the job. |
+
+A write is confirmed only when GitHub answers its request. If the response
+is lost, GitHub may still have applied the batch, so the summary reports it
+as unconfirmed. A re-run is safe after any failure: it rereads the board and
+writes only the values that still differ. Until a run ends **Refreshed** or
+**Current**, check an issue's **Blocked by** list before relying on the
+named cards.
+
+A scheduled run without the token ends with **Not synced** and a warning
+but does not fail, so check the summary when a field looks out of date.
+
+### Set up the dependency sync
+
+The workflow reads the `LUDUS_PROJECT_TOKEN` repository secret, because the
+repository's own Actions token cannot write organization projects. Create a
+fine-grained personal access token whose resource owner is the organization,
+with organization **Projects** read and write access and repository
+**Issues** read access. Save it in the repository under **Settings**,
+**Secrets and variables**, **Actions** as `LUDUS_PROJECT_TOKEN`. Replace the
+secret when the token expires.
+
+The board needs an **Actionable** single-select field with the options
+*Actionable*, *Waiting on validation* and *Blocked*, and an **Unlocks** number
+field. After changing the secret or the fields, start **Kanban dependency
+fields** from the Actions tab with **Run workflow** and confirm the summary
+reads **Refreshed** or **Current**.
+
 If the evidence is incomplete, record the missing input in the rationale and
 leave **Priority** empty so the card appears in **Priority triage**. Resolve
 triage before moving it to **Ready**. Reassess priority when release goals,
