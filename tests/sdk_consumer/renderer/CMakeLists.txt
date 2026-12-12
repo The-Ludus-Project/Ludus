@@ -417,8 +417,7 @@ if(NOT EMSCRIPTEN AND NOT WIN32)
     # The layout and sensitivity checks run the SDK's Python verifier.
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     set(storage_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/ray_storage_bindings")
-    foreach(storage_language lusl slang)
-        set(name ray_storage_${storage_language})
+    function(compile_ray_storage name storage_language storage_function)
         set(staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/${name}")
         foreach(stage geometry color depth)
             configure_file("${scene_ray_source}/main_shaders/${stage}.slang" "${staged}/main_shaders/${stage}.slang" COPYONLY)
@@ -430,21 +429,31 @@ if(NOT EMSCRIPTEN AND NOT WIN32)
         configure_file("${storage_source}/main.lushader.json.in" "${staged}/main.lushader.json" @ONLY)
         ludus_compile_render_graph(TARGET ludus_sdk_ray_storage_consumer NAME ${name}
             MANIFEST "${staged}/main.lushader.json" RUNTIME_PACKAGE)
+        set(${name}_RUNTIME_PACKAGE "${${name}_RUNTIME_PACKAGE}" PARENT_SCOPE)
+    endfunction()
+
+    string(JSON storage_profile GET "${RG2_TEST_PROFILES}" 0)
+    set(verifier "${CMAKE_CURRENT_SOURCE_DIR}/../verify_ray_storage.py")
+    foreach(storage_language lusl slang)
+        set(name ray_storage_${storage_language})
+        compile_ray_storage(${name} ${storage_language} GenerateRay)
+        compile_ray_storage(${name}_mixed ${storage_language} GenerateMixedRay)
         cmake_path(GET ${name}_RUNTIME_PACKAGE PARENT_PATH package_directory)
-        string(JSON storage_profile GET "${RG2_TEST_PROFILES}" 0)
-        set(verifier "${CMAKE_CURRENT_SOURCE_DIR}/../verify_ray_storage.py")
+        cmake_path(GET ${name}_mixed_RUNTIME_PACKAGE PARENT_PATH mixed_directory)
         add_test(NAME ludus_sdk_${name}_layout COMMAND "${Python3_EXECUTABLE}" -O "${verifier}"
-            layout "${package_directory}/package" "${storage_profile}")
+            layout "${package_directory}/package" "${storage_profile}" "${mixed_directory}/package")
         if(APPLE AND storage_language STREQUAL "lusl")
             add_test(NAME ludus_sdk_ray_storage_sensitivity COMMAND "${CMAKE_COMMAND}" -E env
                 "PYTHONPATH=${Ludus_DIR}/render_graph" "${Python3_EXECUTABLE}" -O "${verifier}" sensitivity
-                "${staged}/main.lushader.json" "${Ludus_DIR}/shaders" "${LUDUS_SLANG_COMPILER}"
+                "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/${name}/main.lushader.json"
+                "${Ludus_DIR}/shaders" "${LUDUS_SLANG_COMPILER}"
                 "${LUDUS_SPIRV_CROSS}" "$<TARGET_FILE:ludus_sdk_ray_storage_consumer>")
             # Without native ray queries (the hosted runners' Apple Paravirtual device) the
             # consumer reports 77, and the check skips with it.
             set_tests_properties(ludus_sdk_ray_storage_sensitivity PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
         endif()
-        add_test(NAME ludus_sdk_${name} COMMAND ludus_sdk_ray_storage_consumer "${package_directory}" "${name}.lurgrt")
+        add_test(NAME ludus_sdk_${name} COMMAND ludus_sdk_ray_storage_consumer
+            "${package_directory}" "${name}.lurgrt" "${mixed_directory}" "${name}_mixed.lurgrt")
         # An adapter without native ray queries, including Apple's Paravirtual device, skips with 77.
         set_tests_properties(ludus_sdk_${name} PROPERTIES TIMEOUT 210 SKIP_RETURN_CODE 77)
     endforeach()
