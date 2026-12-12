@@ -1810,10 +1810,10 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 static_cast<uint32>(candidate.MeshLightShadowCasters.GetSize() - meshCasterCount);
             if (candidate.MeshLightShadowCasters.IsEmpty() == false)
             {
-                if (AllocateRasterMeshLightShadowFaces(candidate.MeshLightShadowCasters,
-                                                       MESH_LIGHT_SHADOW_ATLAS_TEXELS,
-                                                       reservedSquares,
-                                                       atlas.DirectionalCount) == false)
+                if (AllocateRasterMeshLightShadowFaces(
+                        candidate.MeshLightShadowCasters,
+                        MESH_LIGHT_SHADOW_ATLAS_TEXELS,
+                        { .ReservedSquareCount = reservedSquares, .NearTileCount = atlas.DirectionalCount }) == false)
                 {
                     return Status::OutOfMemory;
                 }

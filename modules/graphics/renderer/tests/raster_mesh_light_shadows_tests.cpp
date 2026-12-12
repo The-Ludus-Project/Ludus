@@ -127,7 +127,7 @@ TEST_CASE("punctual shadow admission preserves mesh tiles and skips lights that 
     CHECK(casters[MESH_CASTERS].FaceMask == (1U << NEGATIVE_Z_FACE));
     CHECK(internal::AllocateRasterMeshLightShadowFaces(casters,
                                                        renderer::MESH_LIGHT_SHADOW_ATLAS_TEXELS,
-                                                       RESERVED_SQUARES) == true);
+                                                       { .ReservedSquareCount = RESERVED_SQUARES }) == true);
 }
 
 TEST_CASE("one point floor face spends spare atlas space after light and near tile admission",
@@ -161,7 +161,7 @@ TEST_CASE("one point floor face spends spare atlas space after light and near ti
                 rhi::RasterStatus::Ready);
         REQUIRE(casters.GetSize() == LIGHT_COUNT);
         REQUIRE(unshadowed == 0);
-        REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters, ATLAS, 1) == true);
+        REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters, ATLAS, { .ReservedSquareCount = 1 }) == true);
     };
     prepare(false);
     CHECK(casters[0].GetFaceTexels(FLOOR_FACE) == BASE);
@@ -190,7 +190,11 @@ TEST_CASE("one point floor face spends spare atlas space after light and near ti
     constexpr uint32 THREE_SQUARES = internal::MAX_RESERVED_SHADOW_SQUARES - 1;
     for (uint32 repeat = 0; repeat < 2; ++repeat)
     {
-        REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters, ATLAS, THREE_SQUARES) == true);
+        REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters,
+                                                             ATLAS,
+                                                             {
+                                                                 .ReservedSquareCount = THREE_SQUARES,
+                                                             }) == true);
         CHECK(casters[0].RefinedFaceKey == 0);
         CHECK(casters[0].GetFaceTexels(FLOOR_FACE) == BASE);
         CHECK(casters[1].FaceTexels == BASE);
@@ -211,12 +215,21 @@ TEST_CASE("one point floor face spends spare atlas space after light and near ti
     CHECK(casters[1].RefinedFaceKey == FLOOR_FACE + 1);
     lights[0].Intensity = lights[1].Intensity;
     prepare();
-    REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters, ATLAS, 2, 2) == true);
+    REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters,
+                                                         ATLAS,
+                                                         { .ReservedSquareCount = 2, .NearTileCount = 2 }) == true);
     CHECK(internal::HasDirectionalNearSpace(casters.AsView(), 2) == true);
     CHECK(casters[0].RefinedFaceKey == FLOOR_FACE + 1);
-    // A third beam face consumes the remaining slack. Keep the two near tiles and both points at base size.
+    // With a third beam face the upgrade fits alongside one near tile, but must yield to a second.
     casters[2].FaceMask |= 1U << 2;
-    REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters, ATLAS, 2, 2) == true);
+    REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters,
+                                                         ATLAS,
+                                                         { .ReservedSquareCount = 2, .NearTileCount = 1 }) == true);
+    CHECK(internal::HasDirectionalNearSpace(casters.AsView(), 1) == true);
+    CHECK(casters[0].RefinedFaceKey == FLOOR_FACE + 1);
+    REQUIRE(internal::AllocateRasterMeshLightShadowFaces(casters,
+                                                         ATLAS,
+                                                         { .ReservedSquareCount = 2, .NearTileCount = 2 }) == true);
     CHECK(internal::HasDirectionalNearSpace(casters.AsView(), 2) == true);
     CHECK(casters[0].RefinedFaceKey == 0);
     CHECK(casters[1].RefinedFaceKey == 0);
@@ -545,10 +558,14 @@ TEST_CASE("mesh-light shadow faces pack without overlap and shrink to fit", "[me
         const uint32 directionalCount = allocation.DirectionalCount;
         Array<internal::MeshLightShadowCaster> allocated;
         REQUIRE(allocated.TryAddRange({casters.GetData(), casters.GetSize()}) == true);
-        REQUIRE(internal::AllocateRasterMeshLightShadowFaces(allocated, atlasTexels, directionalCount) == true);
+        REQUIRE(internal::AllocateRasterMeshLightShadowFaces(allocated,
+                                                             atlasTexels,
+                                                             { .ReservedSquareCount = directionalCount }) == true);
         Array<internal::MeshLightShadowCaster> again;
         REQUIRE(again.TryAddRange({casters.GetData(), casters.GetSize()}) == true);
-        REQUIRE(internal::AllocateRasterMeshLightShadowFaces(again, atlasTexels, directionalCount) == true);
+        REQUIRE(internal::AllocateRasterMeshLightShadowFaces(again,
+                                                             atlasTexels,
+                                                             { .ReservedSquareCount = directionalCount }) == true);
         uint64 area = 0;
         for (usize first = 0; first < allocated.GetSize(); ++first)
         {

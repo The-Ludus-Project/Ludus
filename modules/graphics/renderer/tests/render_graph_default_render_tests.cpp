@@ -1930,7 +1930,8 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
                 const float32 yWorld = -1 / (CAMERA_ZOOM * HEIGHT);
                 const float32 xAtBlocker = xWorld * .5F / (1 - yWorld);
                 const float32 exact = math::Abs(xAtBlocker) < HALF_WIDTH_METRES ? 0.F : 1.F;
-                const float32 visibility = fixture.Pixels[GetPixel(column, HEIGHT / 2)] / FULL_VISIBILITY;
+                const float32 visibility =
+                    static_cast<float32>(fixture.Pixels[GetPixel(column, HEIGHT / 2)]) / FULL_VISIBILITY;
                 error += math::Abs(visibility - exact);
             }
             CHECK(error / WIDTH < MAX_ROW_MEAN_ERROR);

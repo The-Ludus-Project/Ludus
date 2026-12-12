@@ -552,13 +552,12 @@ Status AppendRasterPunctualShadowCasters(BorrowedView<const DirectLight> lights,
 
 bool AllocateRasterMeshLightShadowFaces(Array<MeshLightShadowCaster>& inoutCasters,
                                         uint32 atlasTexels,
-                                        uint32 reservedSquareCount,
-                                        uint32 nearTileCount) noexcept
+                                        ShadowAtlasReservations reservations) noexcept
 {
     const uint32 atlasCells = atlasTexels / MIN_MESH_LIGHT_SHADOW_FACE_TEXELS;
     if (atlasTexels % MIN_MESH_LIGHT_SHADOW_FACE_TEXELS != 0 || atlasCells == 0 ||
         (atlasCells & (atlasCells - 1)) != 0 || atlasCells > (1U << MORTON_AXIS_BITS) ||
-        reservedSquareCount > MAX_RESERVED_SHADOW_SQUARES)
+        reservations.ReservedSquareCount > MAX_RESERVED_SHADOW_SQUARES)
     {
         return false;
     }
@@ -588,9 +587,10 @@ bool AllocateRasterMeshLightShadowFaces(Array<MeshLightShadowCaster>& inoutCaste
     constexpr uint32 DIRECTIONAL_CELL_COUNT = DIRECTIONAL_CELLS_PER_SIDE * DIRECTIONAL_CELLS_PER_SIDE;
     static_assert(MAX_MESH_LIGHT_SHADOW_FACE_TEXELS <= DIRECTIONAL_SHADOW_TEXELS);
     static_assert((DIRECTIONAL_CELLS_PER_SIDE & (DIRECTIONAL_CELLS_PER_SIDE - 1)) == 0);
-    const uint32 reservedCells = reservedSquareCount * DIRECTIONAL_CELL_COUNT;
+    const uint32 reservedCells = reservations.ReservedSquareCount * DIRECTIONAL_CELL_COUNT;
     const uint64 atlasArea = uint64{atlasTexels} * atlasTexels;
-    const uint64 reservedArea = uint64{reservedSquareCount} * DIRECTIONAL_SHADOW_TEXELS * DIRECTIONAL_SHADOW_TEXELS;
+    const uint64 reservedArea =
+        uint64{reservations.ReservedSquareCount} * DIRECTIONAL_SHADOW_TEXELS * DIRECTIONAL_SHADOW_TEXELS;
     uint64 area = 0;
     while (true)
     {
@@ -619,7 +619,8 @@ bool AllocateRasterMeshLightShadowFaces(Array<MeshLightShadowCaster>& inoutCaste
     // Morton squares. Never force another halving, move a reservation or sacrifice an admitted face for detail.
     constexpr uint32 FLOOR_FACE = 3;
     static_assert(FACE_BASES[FLOOR_FACE].ForwardWorld.Y == -1);
-    const uint64 nearArea = uint64{nearTileCount} * DIRECTIONAL_NEAR_TILE_TEXELS * DIRECTIONAL_NEAR_TILE_TEXELS;
+    const uint64 nearArea =
+        uint64{reservations.NearTileCount} * DIRECTIONAL_NEAR_TILE_TEXELS * DIRECTIONAL_NEAR_TILE_TEXELS;
     usize refined = inoutCasters.GetSize();
     for (usize index = 0; index < inoutCasters.GetSize(); ++index)
     {
