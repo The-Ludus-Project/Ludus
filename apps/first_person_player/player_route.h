@@ -21,6 +21,32 @@ struct WorldDoorway final
     WorldDestination Destination;
     foundation::math::Vector3d CentreWorld;
     foundation::float64 ReachMetres = 0;
+    foundation::Array<foundation::float32> FadeOut;
+    foundation::Array<foundation::float32> FadeIn;
+};
+
+// Borrows a door from the immutable route. Only successful presentations consume samples.
+class DoorwayTransition final
+{
+public:
+    void Begin(const WorldDoorway& doorway) noexcept;
+    [[nodiscard]] bool IsActive() const noexcept;
+    [[nodiscard]] const WorldDestination* TakeDestinationOrNull() noexcept;
+    [[nodiscard]] foundation::float32 GetOpacity() const noexcept;
+    void OnPresented() noexcept;
+
+private:
+    enum class Phase : foundation::uint8
+    {
+        Idle,
+        Cover,
+        Load,
+        Covered,
+        Reveal,
+    };
+    const WorldDoorway* mDoorwayOrNull = nullptr;
+    Phase mPhase = Phase::Idle;
+    foundation::usize mSample = 0;
 };
 
 // An immutable, game-authored route table. Stored views borrow the owned JSON.
