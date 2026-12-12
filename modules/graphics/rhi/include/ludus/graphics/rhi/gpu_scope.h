@@ -140,6 +140,19 @@ struct GpuDebugName final
     /// Terminated UTF-8; bytes after the terminator are zero.
     foundation::StaticArray<char, GPU_SCOPE_NAME_BYTES> Text{};
 };
+/// Backend evidence naming a physical pass observed near a GPU fault.
+struct GpuFaultPass final
+{
+    /// Terminated UTF-8 copied from the native encoder label or recorded pass scope.
+    GpuDebugName Name;
+    /// True for a last-written marker, which may identify earlier or unrelated work.
+    bool IsApproximate = false;
+};
+/// Copy fault evidence from a failed device on its owner thread, before destroying it.
+/// Returns false and preserves outPass if the handle is invalid or no pass name was captured.
+/// Native Debug and Development builds may supply this evidence.
+[[nodiscard]] bool GetGpuFaultPass(DeviceHandle device, GpuFaultPass& outPass) noexcept;
+
 /// Copy name into outName without allocation. An empty view clears the name. Rejects a view
 /// without storage, invalid UTF-8, embedded zeros and names of GPU_SCOPE_NAME_BYTES bytes or
 /// more. Failure preserves outName.

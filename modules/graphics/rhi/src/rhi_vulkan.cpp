@@ -1,5 +1,6 @@
 #include "internal/adapter.h"
 #include "internal/backend.h"
+#include "internal/device_fault_vulkan.h"
 #include "internal/gpu_scope_backend.h"
 #include "internal/graphics_capture.h"
 #include "internal/graphics_capture_renderdoc.h"
@@ -83,6 +84,9 @@ struct Frame final
     usize Surface = 0;
     /// The submitted frame's render completion is not yet counted for its surface.
     bool IsRenderPending = false;
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    VulkanPassMarker FaultMarker;
+#endif
 };
 struct Shader final
 {
@@ -188,6 +192,12 @@ struct VulkanState final
     uint32 NativeInstanceVersion = VK_API_VERSION_1_1;
     bool IsEncoding = false;
     VkResult LastResult = VK_SUCCESS;
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    PFN_vkGetDeviceFaultInfoEXT GetDeviceFaultInfoOrNull = nullptr;
+    const char* FaultUnavailableReason = "extension not enabled on a borrowed device";
+    uint64 FaultMarkerSubmission = 0;
+    bool HasReportedDeviceFault = false;
+#endif
 };
 /// One record per device owner slot (R14c); see internal/owner.h.
 foundation::StaticArray<VulkanState, MAX_DEVICE_OWNERS> gVulkanStates{};
@@ -240,9 +250,64 @@ void CountRenderedFrame(Frame& inoutFrame) noexcept
     }
 }
 
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+void ReportDeviceFault() noexcept
+{
+    VulkanState& state = GetVulkan();
+    if (state.Device == VK_NULL_HANDLE || state.HasReportedDeviceFault == true)
+    {
+        return;
+    }
+    state.HasReportedDeviceFault = true;
+    if (state.GetDeviceFaultInfoOrNull != nullptr)
+    {
+        LogVulkanDeviceFault(state.Device, state.GetDeviceFaultInfoOrNull);
+        return;
+    }
+
+    LUDUS_LOG_ERROR(LOG_RHI, "VK_EXT_device_fault unavailable: {}", state.FaultUnavailableReason);
+    uint64 newest = 0;
+    uint32 observed = 0;
+    const VulkanPassMarker* markerOrNull = nullptr;
+    bool hasMarkers = false;
+    for (const Frame& frame : state.Frames)
+    {
+        hasMarkers = hasMarkers == true || frame.FaultMarker.MappedOrNull != nullptr;
+        const uint32 index = ReadVulkanPassMarker(frame.FaultMarker);
+        if (index != 0 && frame.FaultMarker.Submission > newest)
+        {
+            newest = frame.FaultMarker.Submission;
+            observed = index;
+            markerOrNull = &frame.FaultMarker;
+        }
+    }
+    if (markerOrNull == nullptr)
+    {
+        LUDUS_LOG_ERROR(LOG_RHI,
+                        "Vulkan pass markers: {}",
+                        hasMarkers == true ? "no usable marker survived the loss" : "marker storage unavailable");
+        return;
+    }
+    const GpuDebugName& label = markerOrNull->Labels[observed - 1];
+    LUDUS_LOG_ERROR(LOG_RHI,
+                    "Vulkan last pass marker (approximate): '{}' (frame submission {}, pass {}, truncated: {})",
+                    label.Text[0] == '\0' ? "<unlabeled>" : label.Text.GetData(),
+                    newest,
+                    observed,
+                    markerOrNull->HasTruncated);
+    internal::RecordGpuFaultPass(state.Session, { .Name = label, .IsApproximate = true });
+}
+#endif
+
 bool Check(VkResult result) noexcept
 {
     GetVulkan().LastResult = result;
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    if (result == VK_ERROR_DEVICE_LOST)
+    {
+        ReportDeviceFault();
+    }
+#endif
     if (result != VK_SUCCESS)
     {
         LUDUS_LOG_ERROR(LOG_RHI, "Vulkan operation failed: {}", static_cast<int32>(result));
@@ -1349,8 +1414,8 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
         queue.queueCount = 1;
         queue.pQueuePriorities = &priority;
         // Swapchain (two), ray queries (three), the hosted memory extension (one) or
-        // calibrated timestamps (one).
-        constexpr usize MAX_ENABLED_DEVICE_EXTENSIONS = 7;
+        // calibrated timestamps (one) and optional device fault reporting (one).
+        constexpr usize MAX_ENABLED_DEVICE_EXTENSIONS = 8;
         const char* extensions[MAX_ENABLED_DEVICE_EXTENSIONS] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME,
                                                                  VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME};
         uint32 enabledExtensions = GetVulkan().IsHeadless ? 0U : 2U;
@@ -1540,6 +1605,23 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
             indexing.pNext = featureChain;
             featureChain = &indexing;
         }
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+        const bool hasDeviceFaultExtension =
+            HasDeviceExtension(GetVulkan().Physical, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+        const bool canEnableDeviceFault =
+            hasDeviceFaultExtension == true && SupportsVulkanDeviceFault(GetVulkan().Physical) == true;
+        VkPhysicalDeviceFaultFeaturesEXT deviceFault
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT,
+            .pNext = featureChain,
+            .deviceFault = VK_TRUE,
+        };
+        if (canEnableDeviceFault == true)
+        {
+            extensions[enabledExtensions++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
+            featureChain = &deviceFault;
+        }
+#endif
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(GetVulkan().Physical, &supported);
         const VkPhysicalDeviceFeatures enabled
@@ -1569,6 +1651,16 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
         }
         // No volkLoadDevice: other owners' devices dispatch through the same table
         // (SharedVulkanInstance), so device commands keep the instance's loader trampolines.
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+        GetVulkan().HasReportedDeviceFault = false;
+        GetVulkan().GetDeviceFaultInfoOrNull =
+            canEnableDeviceFault == true ? reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(
+                                               vkGetDeviceProcAddr(GetVulkan().Device, "vkGetDeviceFaultInfoEXT"))
+                                         : nullptr;
+        GetVulkan().FaultUnavailableReason = canEnableDeviceFault == true      ? "entry point unavailable"
+                                             : hasDeviceFaultExtension == true ? "deviceFault feature unavailable"
+                                                                               : "extension not advertised";
+#endif
         ConnectClockCalibration(clockCalibrationExtensionOrNull);
         vkGetDeviceQueue(GetVulkan().Device, GetVulkan().Family, 0, &GetVulkan().Queue);
         SetVulkanObjectName(VK_OBJECT_TYPE_QUEUE, reinterpret_cast<uint64>(GetVulkan().Queue), "Ludus/Queue");
@@ -1777,6 +1869,30 @@ static bool InitializeFrameResources() noexcept
             return false;
         }
     }
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    if (GetVulkan().GetDeviceFaultInfoOrNull == nullptr)
+    {
+        for (Frame& frame : GetVulkan().Frames)
+        {
+            const VkResult result = CreateVulkanPassMarker(GetVulkan().Physical, GetVulkan().Device, frame.FaultMarker);
+            if (result == VK_ERROR_DEVICE_LOST)
+            {
+                return Check(result);
+            }
+            if (result != VK_SUCCESS)
+            {
+                LUDUS_LOG_ERROR(LOG_RHI,
+                                "Vulkan pass markers unavailable: allocation failed ({})",
+                                static_cast<int32>(result));
+                for (Frame& allocated : GetVulkan().Frames)
+                {
+                    ReleaseVulkanPassMarker(GetVulkan().Device, allocated.FaultMarker);
+                }
+                break;
+            }
+        }
+    }
+#endif
     return true;
 }
 StartupError Start(const ApplicationInfo& app, const WindowInfo& window, uint32 token, BackendSelection) noexcept
@@ -1835,6 +1951,9 @@ static void ReleaseFrameResources() noexcept
         CountRenderedFrame(frame);
         vkDestroyFence(GetVulkan().Device, frame.Fence, nullptr);
         vkDestroySemaphore(GetVulkan().Device, frame.Acquired, nullptr);
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+        ReleaseVulkanPassMarker(GetVulkan().Device, frame.FaultMarker);
+#endif
         frame = {};
     }
     vkDestroyCommandPool(GetVulkan().Device, GetVulkan().Commands, nullptr);
@@ -1881,6 +2000,12 @@ void Shutdown() noexcept
     }
     GetVulkan().IsBorrowedDevice = false;
     GetVulkan().HasDebugLabels = false;
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    GetVulkan().GetDeviceFaultInfoOrNull = nullptr;
+    GetVulkan().FaultUnavailableReason = "extension not enabled on a borrowed device";
+    GetVulkan().FaultMarkerSubmission = 0;
+    GetVulkan().HasReportedDeviceFault = false;
+#endif
     ConnectClockCalibration(nullptr);
     GetVulkan().NativeInstanceVersion = VK_API_VERSION_1_1;
     GetVulkan().Physical = VK_NULL_HANDLE;
@@ -2281,6 +2406,9 @@ FrameStatus Begin() noexcept
         }
         return Failure();
     }
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    ResetVulkanPassMarker(frame.FaultMarker);
+#endif
     TimingBegin();
     BeginPassTimingFrame();
     if (shouldPresent == true)
@@ -2335,6 +2463,12 @@ FrameStatus End() noexcept
         submit.signalSemaphoreCount = 1;
         submit.pSignalSemaphores = &GetActiveSurface().Finished[GetActiveSurface().Image];
     }
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    if (frame.FaultMarker.Count != 0)
+    {
+        frame.FaultMarker.Submission = ++GetVulkan().FaultMarkerSubmission;
+    }
+#endif
     if (Check(vkQueueSubmit(GetVulkan().Queue, 1, &submit, frame.Fence)) == false)
     {
         if (hasHostedImage == true)

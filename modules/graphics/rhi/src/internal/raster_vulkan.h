@@ -2715,6 +2715,7 @@ uint64 RasterCompleted() noexcept
         const VkResult result = vkGetFenceStatus(GetVulkan().Device, texture.Fence);
         if (result != VK_SUCCESS && result != VK_NOT_READY)
         {
+            static_cast<void>(Check(result));
             internal::Fail(GetVulkan().Session,
                            result == VK_ERROR_DEVICE_LOST ? StartupError::DeviceLost
                                                           : StartupError::RenderingUnavailable);
@@ -2740,6 +2741,7 @@ uint64 RasterCompleted() noexcept
         const VkResult result = vkGetFenceStatus(GetVulkan().Device, GetVulkan().Frames[i].Fence);
         if (result != VK_SUCCESS && result != VK_NOT_READY)
         {
+            static_cast<void>(Check(result));
             internal::Fail(GetVulkan().Session,
                            result == VK_ERROR_DEVICE_LOST ? StartupError::DeviceLost
                                                           : StartupError::RenderingUnavailable);
