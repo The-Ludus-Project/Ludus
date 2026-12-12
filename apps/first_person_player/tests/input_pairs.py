@@ -69,7 +69,14 @@ def difference(first, second):
 
 def compare_pair(baseline, delayed, task, ticks):
     left, right = baseline["identity"], delayed["identity"]
-    expected = "route" if task == "route" else "turn"
+    if left["source"] != right["source"]:
+        raise ValueError("Keep controller and participant comparisons separate")
+    if left["source"] == "agent":
+        if task == "blind":
+            raise ValueError("Only participants can report perceived delay")
+        expected = "agent-route" if task == "route" else "agent-aim"
+    else:
+        expected = "route" if task == "route" else "turn"
     if (left["mode"] != expected or right["mode"] != expected or left["location"] != "upper"
             or right["location"] != "upper" or left["delay_ticks"] != 0 or right["delay_ticks"] != ticks
             or left["world_sha256"] != right["world_sha256"]):

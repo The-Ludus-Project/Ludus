@@ -38,7 +38,7 @@ public:
     }
     [[nodiscard]] LUDUS_INLINE bool IsScripted() const noexcept
     {
-        return mMode == "script" || mMode == "walk";
+        return mMode == "script" || mMode == "walk" || usesController() == true;
     }
     [[nodiscard]] bool Pace() noexcept;
     [[nodiscard]] TrialInput Sample(TrialInput input, foundation::uint64 tick) noexcept;
@@ -50,6 +50,11 @@ public:
     [[nodiscard]] bool Publish(foundation::uint32 width, foundation::uint32 height) noexcept;
 
 private:
+    [[nodiscard]] LUDUS_INLINE bool usesController() const noexcept
+    {
+        return mMode == "agent-aim" || mMode == "agent-route";
+    }
+
     struct SampleRow final
     {
         TrialInput Input{};
