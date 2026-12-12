@@ -13,7 +13,7 @@ ludus_compile_renderer_shaders(TARGET ludus_sdk_masked_prepass SHADERS renderer_
 cmake_path(GET Ludus_SDK_MANIFEST PARENT_PATH sdk_data_directory)
 set(staged "${CMAKE_CURRENT_BINARY_DIR}/default")
 foreach(file main.lurender.json rasterize.lurender.json main.lushader.json
-        main_shaders/geometry.slang main_shaders/color.slang main_shaders/depth.slang main_shaders/lighting.slang)
+        main_shaders/geometry.lusl main_shaders/color.lusl main_shaders/depth.lusl main_shaders/lighting.lusl)
     configure_file("${sdk_data_directory}/render-graphs/default/${file}" "${staged}/${file}" COPYONLY)
 endforeach()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../renderer/linear_graph.cmake")

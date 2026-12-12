@@ -83,6 +83,7 @@
 /// per ray program".
 /// Version 51 adds a length-prefixed, padded program ID to each stage record.
 /// Version 52 appends ResourceCount ColorEncoding words after the program compute mask.
+/// Version 53 appends one DrawSelection word per pass after the resource encodings. Earlier passes use OpaqueAndMasked.
 namespace ludus::content::render_graph_format
 {
 /// "LURG" read as a little-endian uint32.
@@ -192,6 +193,8 @@ inline constexpr foundation::uint32 NAMED_UNIFORM_PACKAGE_VERSION = 49;
 inline constexpr foundation::uint32 PROGRAM_COMPUTE_PACKAGE_VERSION = 50;
 /// Adds a length-prefixed, padded GpuDebugName program ID to each stage record.
 inline constexpr foundation::uint32 PROGRAM_NAME_PACKAGE_VERSION = 51;
+/// First package carrying the draw selection and its fixed order per pass.
+inline constexpr foundation::uint32 DRAW_SELECTION_PACKAGE_VERSION = 53;
 /// First package carrying the color attachment encoding of each resource.
 inline constexpr foundation::uint32 COLOR_ENCODING_PACKAGE_VERSION = 52;
 /// First package carrying explicit OIDN denoising quality per ray pass.

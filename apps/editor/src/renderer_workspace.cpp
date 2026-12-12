@@ -4091,7 +4091,15 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
             this,
             [this, editor](const QJsonObject& candidate, RenderGraphShaderLanguage newShaderLanguage) {
                 QString error;
-                const bool hasChangedProfile = IsSceneComputeNode(selectedNode()) != IsSceneComputeNode(candidate);
+                const QJsonObject previous = selectedNode();
+                const QString invocation = QStringLiteral("invocation");
+                const bool hasChangedProfile =
+                    IsSceneComputeNode(previous) != IsSceneComputeNode(candidate) ||
+                    (candidate.value(QStringLiteral("kind")) == QStringLiteral("GraphicsPipeline") &&
+                     (previous.value(invocation).toObject().value(QStringLiteral("coverage")) !=
+                          candidate.value(invocation).toObject().value(QStringLiteral("coverage")) ||
+                      previous.value(invocation).toObject().value(QStringLiteral("mode")) !=
+                          candidate.value(invocation).toObject().value(QStringLiteral("mode"))));
                 const RenderGraphDocumentStatus status =
                     mDocument.ReplaceNode(mSelectedFile, mSelectedConfiguration, candidate, &error, newShaderLanguage);
                 if (status != RenderGraphDocumentStatus::Ok)
@@ -4104,7 +4112,7 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                 }
                 if (hasChangedProfile == true)
                 {
-                    // A Scene input changes the State and Invocation controls, so rebuild both surfaces.
+                    // A profile or selection edit changes related controls on both surfaces.
                     documentEdited(status);
                     return;
                 }

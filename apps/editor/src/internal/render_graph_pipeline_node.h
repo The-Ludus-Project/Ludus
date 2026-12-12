@@ -12,6 +12,8 @@ namespace ludus::editor
 /// Most Read Inputs, and most Writable Resources, one pipeline node may declare. Mirrors MAX_PORTS in
 /// ludus_tools.render_graph_pipeline; the shared validator still owns the limit at build time.
 inline constexpr foundation::int32 MAX_PIPELINE_PORTS = 8;
+/// Empty for a consistent draw selection, otherwise the repair shown at the editing surface.
+[[nodiscard]] QString ValidateDrawSelection(const QJsonObject& node);
 /// True for one of the three authored GPU pipeline kinds; legacy Raster is separate.
 [[nodiscard]] bool IsPipelineNode(const QString& kind) noexcept;
 /// Shader stage names accepted for this authored pipeline kind; empty for other kinds.

@@ -1872,6 +1872,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_masked_mismatched_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_masked_mismatched_baseline
             MANIFEST "${editor_masked_mismatched_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        set(editor_transparent_staged "${CMAKE_CURRENT_BINARY_DIR}/transparent-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/transparent"
+            "${editor_transparent_staged}")
+        ludus_stage_render_graph_inputs("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/offscreen/main_shaders"
+            "${editor_transparent_staged}/main_shaders")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_transparent
+            MANIFEST "${editor_transparent_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            LUDUS_EDITOR_TRANSPARENT_GRAPH_FIXTURE="${editor_transparent_RUNTIME_PACKAGE}")
         # A graph whose masked techniques read the per-draw Mask.Threshold value, for World coverage and its repair.
         set(editor_masked_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-visibility-inputs")
         ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/masked_visibility"
