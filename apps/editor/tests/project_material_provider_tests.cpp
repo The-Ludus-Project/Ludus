@@ -1462,6 +1462,9 @@ TEST_CASE("A saved Lambertian World exports raw environment radiance", "[.analyt
                                                        &saved);
     INFO(error.toStdString());
     REQUIRE(hasCookedScene == true);
+    const QJsonObject camera = reopened.Document().SceneLevel().value(QStringLiteral("camera")).toObject();
+    saved.HasStartView = TryParseStartView(camera, saved.StartView);
+    REQUIRE(saved.HasStartView == true);
     reopened.StopPreview();
 
     REQUIRE(saved.Definition.Get() != nullptr);
