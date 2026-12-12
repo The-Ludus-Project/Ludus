@@ -526,7 +526,14 @@ Backend notes:
   destroys it. A command pointer from `vkGetInstanceProcAddr` may only be called
   with that instance or its children, and volk keeps one process-wide table, so
   every owner's device dispatches through the shared instance's loader
-  trampolines; the backend no longer loads one device's direct table. The shared
+  trampolines; the backend no longer loads one device's direct table. Each
+  device command, including every `vkCmd*` during recording, therefore makes one
+  extra indirect call through the loader. Layers still see every call either way.
+  An adopted device is the only owner, so it loads its own direct table. A
+  per-owner `VolkDeviceTable`, which the loader guide recommends for
+  CPU-limited applications, waits for a trace that shows recording or submission
+  limiting a named workload
+  ([#3213](https://github.com/The-Ludus-Project/Ludus/issues/3213)). The shared
   instance requests Vulkan 1.2 whenever the loader offers it, so a later owner's
   ray or binding-model profile is never limited by the first owner's request;
   each device still enables only what its own owner requested. A device adopted

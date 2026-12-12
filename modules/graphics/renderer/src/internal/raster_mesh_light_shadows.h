@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/array.hpp>
@@ -57,8 +58,17 @@ struct MeshLightShadowCaster final
     foundation::float32 Flux = 0;
     /// Bit f is set when cube face f (+X, -X, +Y, -Y, +Z, -Z) can receive a member's light.
     foundation::uint32 FaceMask = 0;
-    /// Side of every face slot in texels, including MESH_LIGHT_SHADOW_GUTTER_TEXELS on each edge.
+    /// Only point lights request additional floor detail. Spot cones and mesh emitters keep uniform slots.
+    bool CanRefineFloor = false;
+    /// One-based index of the face allocated twice the base side, or zero for a uniform cube.
+    foundation::uint32 RefinedFaceKey = 0;
+    /// Base side of each face slot in texels, including MESH_LIGHT_SHADOW_GUTTER_TEXELS on each edge.
     foundation::uint32 FaceTexels = 0;
+    /// Actual side used for packing, rasterization and lookup, including the gutter.
+    [[nodiscard]] LUDUS_INLINE foundation::uint32 GetFaceTexels(foundation::uint32 face) const noexcept
+    {
+        return RefinedFaceKey == face + 1 ? 2 * FaceTexels : FaceTexels;
+    }
     /// Atlas origin of each face slot; meaningful for faces in FaceMask after allocation.
     foundation::StaticArray<MeshLightShadowFaceOrigin, MESH_LIGHT_SHADOW_FACE_COUNT> FaceOrigins{};
 };
@@ -203,17 +213,26 @@ AppendRasterPunctualShadowCasters(foundation::BorrowedView<const DirectLight> li
                                   foundation::uint32 reservedSquareCount,
                                   foundation::Array<MeshLightShadowCaster>& inoutCasters,
                                   foundation::StaticArray<foundation::uint32, MAX_DIRECT_LIGHTS>& outCasterKeys,
-                                  foundation::uint32& outUnshadowed) noexcept;
+                                  foundation::uint32& outUnshadowed,
+                                  bool canRefinePointShadowFaces) noexcept;
+
+/// Atlas space claimed before fitting cube faces or spending spare space on a point light.
+struct ShadowAtlasReservations final
+{
+    /// Leading whole-map squares excluded from cube-face allocation, at most MAX_RESERVED_SHADOW_SQUARES.
+    foundation::uint32 ReservedSquareCount = 0;
+    /// Trailing directional near tiles protected when budgeting the optional upgrade.
+    foundation::uint32 NearTileCount = 0;
+};
 
 /// Give every caster power-of-two face slots of MIN_MESH_LIGHT_SHADOW_FACE_TEXELS to
 /// MAX_MESH_LIGHT_SHADOW_FACE_TEXELS texels, by the square root of its share of the brightest caster's flux, halving
 /// every slot until all faces fit an atlas of atlasTexels squared, and pack them without overlap.
-/// The leading reservedSquareCount reserved squares (at most MAX_RESERVED_SHADOW_SQUARES) are excluded from
-/// cube-face allocation.
+/// After fitting, at most one point light gets a finer downward face from spare space.
 /// @return False, leaving the casters unchanged, when even the smallest slots do not fit.
 [[nodiscard]] bool AllocateRasterMeshLightShadowFaces(foundation::Array<MeshLightShadowCaster>& inoutCasters,
                                                       foundation::uint32 atlasTexels,
-                                                      foundation::uint32 reservedSquareCount = 0) noexcept;
+                                                      ShadowAtlasReservations reservations = {}) noexcept;
 /// Append the caster table (deferred_layout.h, MESH_LIGHT_SHADOW_HEADER_WORDS), followed by each caster's light-disk
 /// word (MESH_LIGHT_SHADOW_DISK_WORDS), and report its first word.
 /// @return Ready, or OutOfMemory preserving both outputs.

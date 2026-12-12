@@ -5076,6 +5076,77 @@ highlight exactly the 256 cube pixels. Two channels change by one on each,
 giving a normalized RGB RMSE of 1/6. The artifact includes the PNGs, driver
 version, graph digest, export names and per-run adapter logs.
 
+#### Locating raster errors with FLIP
+
+Try the [shuffled maps](images/raster-baseline-trials.png) before reading the
+key. Mark the location and shape of each change, or leave the frame blank.
+Each tile shows the full frame at 3× with nearest-neighbour enlargement.
+
+**Keep the existing absolute-error heatmap.** In a visual inspection by the
+coding agent with case and host labels hidden, both maps located all three
+changes on both hosts and left the repeats blank. FLIP made the single column
+look several pixels wide and rounded the patch. It found no extra change and
+gave less precise boundaries. This checks localization on a flat cube.
+It gives no human detection threshold or result for textured scenes.
+
+![The two hosts agree. Absolute error outlines the exact green face, narrow edge and smaller interior square. FLIP spreads the response beyond each outline.](images/raster-baseline-flip.png)
+
+The [validated Linux Vulkan batch](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465)
+used Mesa llvmpipe 25.2.8. The offline comparison read the root PNGs of
+[raster-baseline-vulkan](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/artifacts/15927624550)
+separately for `editor` and `sdk`. Both `first` and `repeat` matched `expected.png`
+pixel for pixel on each host. The saved `green` captures changed just the
+projected face. Both hosts produced identical decoded RGB and difference
+maps, so the figure shows the common result at 2×. The key lists **absolute
+error / FLIP** for each host. Scores and pixel counts are per host.
+
+| Pair | Editor | Relocated SDK | RGB RMSE | Mean FLIP | Peak FLIP | Changed pixels | Extra pixels at half peak, absolute / FLIP |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| First vs repeat | J / B | D / M | 0 | 0 | 0 | 0 | 0 / 0 |
+| Expected vs green | F / O | N / I | 0.166667 | 0.076037 | 0.992021 | 256 | 0 / 164 |
+| First vs edge | G / H | C / A | 0.005546 | 0.005010 | 0.335794 | 16 | 0 / 52 |
+| First vs interior | E / L | K / P | 0.005546 | 0.006869 | 0.392901 | 64 | 0 / 14 |
+
+**Reproduce the pairs.** Use the 96 × 64 grid above, with inclusive bounds
+from the top left. The masks were fixed before evaluation. Green covers
+x = 32–47, y = 16–31. For the two smaller changes, start each with a fresh
+copy of that host's red `first` capture. These edits simulate faults offline.
+
+- Darken the left edge at x = 32, y = 16–31 by changing red from 255 to 207.
+- Darken the interior at x = 39–46, y = 22–29 by changing red from 255 to 231.
+
+Leave every other channel and pixel unchanged. Both edits give the same
+squared error in code values because 16 × 48² = 64 × 24². Divide by
+96 × 64 × 3 × 255² and take the square root for normalized RGB RMSE.
+
+**Viewing and scoring.** Use the opaque PNG values as sRGB at 0 EV, with
+no tone mapping, alignment shift or resizing. Assume one display pixel
+per sample at 67 pixels per degree. The enlargements only aid inspection.
+The existing `scripts/compare-render` map uses maximum absolute channel
+error with full scale 0.25. For [NVIDIA's flip-evaluator 1.7](https://pypi.org/project/flip-evaluator/1.7/),
+pass height × width × RGB float32 arrays divided by 255 to
+`evaluate(reference, candidate, "LDR", inputsRGB=True, applyMagma=False, parameters={"ppd": 67.0})`.
+Take the mean over all 6,144 scalar scores. Use `applyMagma=True` only for
+the fixed 0–1 colour display.
+
+For each scalar map, count positive values at least half its own peak.
+Both measures included every pixel in each declared mask. The final column
+counts responses outside it. This tests how tightly the response follows
+the edit, without treating the cutoff as a visibility threshold. FLIP
+gave the interior a higher mean than the edge despite equal RMSE.
+That distinction did not improve localization, so neither the Editor nor
+the SDK needs a FLIP dependency. The existing RMSE gate stays unchanged.
+
+Thanks to Holly Rushmeier et al., [*Comparing Real and Synthetic Images:
+Some Ideas About Metrics*](https://eta-publications.lbl.gov/sites/default/files/37859.pdf)
+(Rendering Techniques ’95, §§2–3), for separating appearance from numerical
+accuracy and highlighting registration, and Pontus Andersson et al.,
+[*FLIP: A Difference Evaluator for Alternating Images*](https://research.nvidia.com/publication/flip)
+(HPG 2020), for the perceptual map. The [viewing conditions experiment](https://github.com/The-Ludus-Project/Ludus/issues/2567)
+can reuse the edge pair. For direct HDR comparisons use
+[HDR-FLIP](https://research.nvidia.com/labs/rtr/publication/andersson2021visualizinga/)
+and keep scene-linear RMSE for acceptance.
+
 #### Label export baseline
 
 The same job checks a categorical export. The saved `labels.world.json` places a

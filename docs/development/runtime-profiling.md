@@ -428,6 +428,44 @@ Windows build, use the exact Release executable and its matching
 For Radeon graphics pass analysis, use the
 [external Radeon GPU profiling workflow](../architecture/graphics-debugging.md#external-radeon-gpu-profiling).
 
+### Sample a Windows build with PIX
+
+On Windows, take a PIX Timing Capture with CPU sampling. Launch the same
+Windows build and command you would otherwise trace, for example the
+[World demo's Windows command](../examples/world-demo.md#windows-direct3d-12).
+Note its build flavor, and compare samples only between runs of the same
+flavor. In the Timing Capture options, enable **CPU Samples** in the **CPU**
+section and choose a rate. Microsoft lists 1k, 4k and 8k samples per second;
+higher rates add overhead.
+
+PIX resolves sampled functions from the executable's PDB. Microsoft
+requires PDBs linked with `/DEBUG:FULL`: functions shown as unknown can mean
+a `/DEBUG:FASTLINK` PDB. When you open the capture away from the build
+machine, add the PDB directory under **PDB Search Paths** or set
+`_NT_SYMBOL_PATH`, then reload symbols. Check that the expected World tick
+callers resolve before you read the samples.
+
+Ludus sends its CPU scopes to Perfetto, not to PIX. A Timing Capture shows
+Ludus's names only for GPU work, in the `Ludus/Frame` and pass regions on the
+D3D12 command list. Find the slow scope and its thread in the Perfetto trace
+first. Then select that thread and time range in PIX. Read the aggregate in
+**Range Details** with **Item Type** set to **Sampled Functions**, as a stack
+tree or a function list. The **Source Analysis** tab maps samples to source
+lines; the attribution cautions above apply. Treat the sampled run as
+diagnostic evidence and measure any fix with a separate scenario baseline.
+Record the PIX version, sample rate and build flavor with the capture.
+
+Thanks to Brian Rasmussen and the Microsoft PIX team,
+[*PIX 1803.25 – GPU Occupancy, CPU sampling, automatic shader PDB resolution, and more*](https://devblogs.microsoft.com/pix/pix-1803-25/)
+(27 March 2018, "CPU sampling in timing captures"). That release added CPU
+samples to Timing Captures to show code that PIX events do not cover; Ludus
+uses it for exactly that, because its CPU scopes are not PIX events. The option names,
+rates and PDB requirements come from Microsoft's current
+[CPU samples guide](https://learn.microsoft.com/en-us/windows/pix/timing-captures/analyze-cpu-samples)
+and [PDB symbol configuration](https://learn.microsoft.com/en-us/windows/pix/timing-captures/configure-pdb-symbols).
+This recipe has not yet been run on a physical Ludus Windows host; that run
+is part of [Windows D7 qualification](https://github.com/The-Ludus-Project/Ludus/issues/1273).
+
 ## Check a GPU budget on target hardware
 
 Choose a minimum supported device, a renderer profile, an internal render
