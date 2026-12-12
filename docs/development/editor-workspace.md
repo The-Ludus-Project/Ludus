@@ -2668,6 +2668,38 @@ especially with very dark materials, use an independently calibrated swatch.
 [Passmw’Albedo v0.5](https://www.patapom.com/topics/WebGL/passmwalbedo/) ·
 [Mayaux's note on dark swatches](https://patapom.com/topics/WebGL/)
 
+### Check base colour against PBR authoring ranges
+
+Select a surface whose **Model** is **Metallic-roughness** or **Diffuse**, and
+read **Material → Base colour range**. World samples the cooked base colour (the
+**Reflectance** factor times the decoded base colour map) and metallic (the factor
+times the **Metallic map**) on a grid of at most 128 × 128 texels. It compares
+each sample's brightest channel, as an 8-bit sRGB code, with these ranges:
+
+| Sample | Metallic | Base colour range |
+| --- | --- | --- |
+| Non-metal | rounds to map code 0 | 30 (tolerant) or 50 (strict) to 240 |
+| Raw metal | map code 235 or more | 180 to 255 |
+| Transition, such as dirt over metal | between | not checked |
+
+The row reports the share of non-metal samples that are too dark or too bright,
+and the share of raw metal that is too dim. **Within the tolerant range** means
+some non-metal samples fall between 30 and 50. Samples that an alpha mask cuts
+out are skipped. Hover over the row for the sample counts. To fix a reported
+sample, correct the source base colour texture or factor, or the metallic map,
+and re-import it. Use **Albedo — unlit surface colours** in the viewport to find
+the regions. Rendering does not clamp authored colours, and other material
+models have no range row. These ranges are authoring guidelines from measured
+data, not physical limits: fresh snow and coal sit near their ends, and
+measured dark materials can fall below them.
+
+Wes McDermott's *The PBR Guide – Part 2* (Allegorithmic, 2018 edition),
+**Metal/Roughness Workflow**, gives the base colour, metallic and raw-metal
+ranges. The guide states single sRGB values; World applies them to a colour's
+brightest channel.
+[The PBR Guide – Part 2](https://academy.substance3d.com/courses/the-pbr-guide-part-2) ·
+[Allegorithmic's announcement of the revised edition](http://web.archive.org/web/20180320130812/https://www.allegorithmic.com/blog/pbr-guide-revised-and-expanded)
+
 ### Material presets in the Material group
 
 The **Material** group offers its presets (**Make Diffuse…**, **Make Coated
