@@ -56,7 +56,9 @@ private:
     graphics::renderer::RenderGraphActivation mActivation;
     graphics::renderer::Renderer mDisplay;
     graphics::renderer::Presentation mPresentation;
+    graphics::renderer::PresentationTransfer mTransfer = graphics::renderer::PresentationTransfer::Linear;
     graphics::rhi::TextureHandle mSdrTarget;
+    graphics::rhi::SubmissionToken mGraphProduction;
     graphics::rhi::SubmissionToken mConversion;
     graphics::rhi::FrameRecording mRecording;
     OffscreenFrameReader mReader;

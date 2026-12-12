@@ -25,6 +25,7 @@ namespace rhi = graphics::rhi;
 namespace
 {
 using Status = rhi::RasterStatus;
+using Transfer = renderer::PresentationTransfer;
 // Keep the decoded set bounded separately from the runtime's per-package byte limit.
 constexpr usize MAX_BROWSER_CHOICES = 8;
 constexpr qsizetype MAX_BROWSER_SET_BYTES = 4 * static_cast<qsizetype>(format::MAX_PACKAGE_BYTES);
@@ -32,6 +33,32 @@ constexpr qsizetype MAX_BROWSER_SET_BYTES = 4 * static_cast<qsizetype>(format::M
 [[nodiscard]] bool IsPending(Status status) noexcept
 {
     return status == Status::Pending || status == Status::NotReady;
+}
+
+[[nodiscard]] Transfer GetExportTransfer(const renderer::RenderGraphPlan& plan, uint32 resource) noexcept
+{
+    // UNORM describes storage. A fused ToneMap already writes sRGB codes,
+    // and image-only passes carry the source transfer through to the export.
+    core::StaticArray<Transfer, format::MAX_RESOURCES> transfers{};
+    for (const format::Pass& pass : plan.Passes)
+    {
+        const format::Technique family = format::GetTechniqueFamily(pass.Program);
+        const bool isDepthOnly = family == format::Technique::DepthOnly || family == format::Technique::MaskedDepthOnly;
+        if (pass.Color != format::ABSENT && (isDepthOnly == false || pass.ColorLoad != format::Load::Load))
+        {
+            Transfer transfer = pass.ToneMappingExposure > 0 ? Transfer::Srgb : Transfer::Linear;
+            if (format::IsImageTechnique(pass.Program) == true)
+            {
+                transfer = transfers[plan.Resources[pass.SourceColor].Backing];
+            }
+            transfers[plan.Resources[pass.Color].Backing] = transfer;
+        }
+        for (uint32 slot = 0; slot < format::GetShaderTextureCount(pass); ++slot)
+        {
+            transfers[plan.Resources[pass.ShaderTextures[slot]].Backing] = Transfer::Linear;
+        }
+    }
+    return transfers[plan.Resources[resource].Backing];
 }
 
 [[nodiscard]] QString DescribeMissing(const renderer::RenderGraphMissingCapabilities& missing)
@@ -216,13 +243,18 @@ void BrowserRenderGraph::stage(const RenderScene& scene)
     {
         mSelection += QStringLiteral(" · %1 needs %2").arg(mChoices.first().Name, requestedMissing);
     }
+    const QString fallbacksMissing = DescribeMissing(selection.FallbacksMissing);
     if (selected == Status::Unsupported)
     {
-        const QString missing = DescribeMissing(selection.FallbacksMissing);
-        reject((missing.isEmpty() == false ? QStringLiteral("Fallbacks need %1. ").arg(missing) : QString{}) +
+        reject((fallbacksMissing.isEmpty() == false ? QStringLiteral("Fallbacks need %1. ").arg(fallbacksMissing)
+                                                    : QString{}) +
                QStringLiteral("No compatible authored configuration. Cook a compatible raster fallback or reopen "
                               "the World on WebGPU."));
         return;
+    }
+    if (fallbacksMissing.isEmpty() == false)
+    {
+        mSelection += QStringLiteral(" · Earlier fallbacks need %1").arg(fallbacksMissing);
     }
     const renderer::RenderGraphPackage& package = *configurations[selection.EffectiveIndex].Package;
     const renderer::RenderGraphPlan plan = package.GetPlan();
@@ -248,6 +280,7 @@ void BrowserRenderGraph::stage(const RenderScene& scene)
                               "values. Cook a configuration with those bindings and an offscreen output."));
         return;
     }
+    mTransfer = GetExportTransfer(plan, mColorResource);
     if (mIsActivationReady == false)
     {
         const Status initialized = mActivation.Initialize(mDevice,
@@ -435,11 +468,22 @@ void BrowserRenderGraph::submitGraph()
     }
     mRenderedGeneration = mActivation.GetReport().ActiveGeneration;
     mRenderedRevision = mSceneRevision;
+    mGraphProduction = completion;
     mPhase = Phase::Export;
 }
 
 void BrowserRenderGraph::exportColor()
 {
+    const Status produced = rhi::GetStatus(mDevice, mGraphProduction);
+    if (IsPending(produced) == true)
+    {
+        return;
+    }
+    if (produced != Status::Ready)
+    {
+        reject(QStringLiteral("The graph frame did not complete. Check the selected shaders and recook."));
+        return;
+    }
     renderer::RenderGraph* graphOrNull = mActivation.GetActiveOrNull();
     if (graphOrNull == nullptr)
     {
@@ -527,11 +571,8 @@ void BrowserRenderGraph::exportColor()
         reject(QStringLiteral("The color export cannot be mapped for browser display. Check the export dimensions."));
         return;
     }
-    const Status prepared = mDisplay.PrepareSdrPresentation(texture,
-                                                            mapping,
-                                                            renderer::PresentationTransfer::Linear,
-                                                            rhi::RasterTarget::Rgba8Unorm,
-                                                            mPresentation);
+    const Status prepared =
+        mDisplay.PrepareSdrPresentation(texture, mapping, mTransfer, rhi::RasterTarget::Rgba8Unorm, mPresentation);
     if (prepared != Status::Ready && prepared != Status::Pending)
     {
         reject(QStringLiteral("The color export cannot be displayed. Use an RGBA8Unorm or RGBA16Float color export."));

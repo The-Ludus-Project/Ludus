@@ -65,7 +65,6 @@ async function sample(page, scenario, output, statusPattern, shouldShowImage = t
   await page.waitForFunction(({source, flags}) => [...document.querySelectorAll('.ludus-render-graph-status')]
     .some(node => node.getBoundingClientRect().width > 0 && new RegExp(source, flags).test(node.textContent)),
   {source: statusPattern.source, flags: statusPattern.flags}, {timeout: 60000});
-  const message = await status.textContent();
   let pixel = null;
   if (shouldShowImage) {
     const image = page.locator('.ludus-render-graph-image:visible').last();
@@ -73,6 +72,7 @@ async function sample(page, scenario, output, statusPattern, shouldShowImage = t
     pixel = await image.evaluate(canvas => Array.from(canvas.getContext('2d')
       .getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data));
   }
+  const message = await status.textContent();
   const backend = await page.locator('.ludus-gpu-viewport').last().getAttribute('data-api');
   const adapter = await page.evaluate(() => window.qaGraphAdapter ?? null);
   await page.screenshot({path: resolve(output, scenario + '.png')});
@@ -129,8 +129,9 @@ export async function qualifyAuthoredGraph({browser, click, open, output, report
       await page.mouse.dblclick(101, 322, {delay: 50});
       const isCompute = backend === 'webgpu';
       const isUnsupported = choices.length === 1 && !isCompute;
-      const expected = isUnsupported ? /Effective none.*No compatible authored configuration/
-        : isCompute ? /Requested Compute · Effective Compute$/ : /Requested Compute · Effective Linear8.*writable shader storage/;
+      const expected = isUnsupported ? /Effective none.*No compatible authored configuration.*Cook a compatible raster fallback/
+        : isCompute ? /Requested Compute · Effective Compute$/
+          : /Requested Compute · Effective Linear8.*writable shader storage.*RGBA16F color attachments/;
       const captured = await sample(page, label, output, expected, !isUnsupported);
       assert.equal(captured.backend, isCompute ? 'webgpu' : 'webgl2');
       if (process.env.LUDUS_QA_GPU === 'hardware') {
@@ -166,6 +167,12 @@ export async function qualifyAuthoredGraph({browser, click, open, output, report
       return {...captured, saved};
     } catch (error) {
       await page.screenshot({path: resolve(output, label + '-failure.png')});
+      report.failedGraph = await page.evaluate(scenario => ({
+        scenario,
+        graphStatus: [...document.querySelectorAll('.ludus-render-graph-status')].map(node => node.textContent),
+        viewportStatus: document.querySelector('#screen')?.dataset.viewportError,
+        adapter: window.qaGraphAdapter,
+      }), label);
       throw error;
     } finally {
       await context.close();
@@ -182,10 +189,10 @@ export async function qualifyAuthoredGraph({browser, click, open, output, report
   const recooked = await cook(sdk, resolve(output, 'recooked'));
   const afterCompute = await launch('recooked-webgpu', beforeRaster.saved, recooked, {backend: 'webgpu'});
   const afterRaster = await launch('recooked-explicit-webgl', beforeRaster.saved, recooked, {backend: 'webgl2'});
-  for (const [before, after] of [[beforeCompute, afterCompute], [beforeRaster, afterRaster]]) {
-    assert.ok(Math.abs(before.pixel[0] - 137) <= 2, JSON.stringify(before));
-    assert.ok(Math.abs(after.pixel[0] - 188) <= 2, JSON.stringify(after));
-    assert.deepEqual(after.pixel.slice(1), before.pixel.slice(1));
+  for (const [capture, expected] of [[beforeCompute, [124, 156, 143, 255]],
+    [afterCompute, [156, 156, 143, 255]], [beforeRaster, [137, 188, 225, 255]],
+    [afterRaster, [188, 188, 225, 255]]]) {
+    assert.ok(capture.pixel.every((value, index) => Math.abs(value - expected[index]) <= 2), JSON.stringify(capture));
   }
   assert.ok(beforeRaster.pixel[2] > beforeCompute.pixel[2], 'the two routes have different authored blue responses');
   assert.deepEqual(await readFile(resolve(fixture, 'main.lurender.json')), graph);

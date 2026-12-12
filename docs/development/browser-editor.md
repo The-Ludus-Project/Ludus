@@ -270,7 +270,8 @@ packages into the project and reload the browser Editor to read them again.
 
 Use offscreen ColorTexture exports and static World inputs without custom
 per-draw uniform schemas. The viewport displays the first exported color
-resource through the engine's SDR conversion. Graphs use the current World
+resource through the engine's SDR conversion and preserves sRGB codes from
+an authored ToneMap. Graphs use the current World
 extraction, including the saved material values and the Editor camera. Graphs
 can be edited and saved in the browser. Shader builds and runtime cooking run
 on the host. Native ray stages and OIDN denoising need a desktop device and
