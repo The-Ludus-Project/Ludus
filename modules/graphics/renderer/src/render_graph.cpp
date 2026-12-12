@@ -3873,7 +3873,8 @@ Status RenderGraph::pollPreparation() noexcept
                                                        state.Programs.HasClusteredForward,
                                                        state.Programs.HasClusteredDeferred,
                                                        state.ForwardSurfaceChartProgram,
-                                                       state.ForwardProbeProgram);
+                                                       state.ForwardProbeProgram,
+                                                       state.Programs.HasPointShadowFaceRefinement);
             if (status != Status::Ready)
             {
                 return status;
