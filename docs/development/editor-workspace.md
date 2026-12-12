@@ -2675,7 +2675,7 @@ especially with very dark materials, use an independently calibrated swatch.
 ### Check base colour against PBR authoring ranges
 
 Select a surface whose **Model** is **Metallic-roughness** or **Diffuse**, and
-read **Material → Base colour range**. World samples the cooked base colour (the
+read **Material → Colour range**, which checks the base colour. World samples the cooked base colour (the
 **Reflectance** factor times the decoded base colour map) and metallic (the factor
 times the **Metallic map**) on a grid of at most 128 × 128 texels. It compares
 each sample's brightest channel, as an 8-bit sRGB code, with these ranges:
