@@ -29,6 +29,10 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         self.helper.unlink()
         self.reservoir_helper = self.initial.with_name('initial_reservoir.luslh')
         self.reservoir_helper.unlink()
+        self.provider = self.initial.with_name('standard_emitter_proposal.luslh')
+        self.provider.unlink()
+        self.binding = self.initial.with_name('initial_candidate_proposal.luslh')
+        self.binding.unlink()
 
     def test_preview_apply_backup_and_idempotence(self):
         before = self.manifest.read_bytes()
@@ -82,6 +86,8 @@ class RestirTemplateUpdateTests(unittest.TestCase):
                 upgrade.update_restir_sampling(self.manifest, apply=True)
         self.assertFalse(self.helper.exists())
         self.assertFalse(self.reservoir_helper.exists())
+        self.assertFalse(self.provider.exists())
+        self.assertFalse(self.binding.exists())
         self.assertEqual(self.initial.read_bytes(), self.previous)
 
     def test_editor_save_lock_and_escaping_sources_are_rejected(self):
@@ -100,10 +106,14 @@ class RestirTemplateUpdateTests(unittest.TestCase):
     def test_current_callback_repairs_missing_helper_but_preserves_modified_helper(self):
         self.initial.write_bytes(self.updated)
         result = upgrade.update_restir_sampling(self.manifest, apply=True)
-        self.assertEqual(result['updates'], ['main_shaders/initial_emitter_sampling.luslh',
-                                             'main_shaders/initial_reservoir.luslh'])
+        self.assertEqual(result['updates'], ['main_shaders/initial_candidate_proposal.luslh',
+                                             'main_shaders/initial_emitter_sampling.luslh',
+                                             'main_shaders/initial_reservoir.luslh',
+                                             'main_shaders/standard_emitter_proposal.luslh'])
         self.assertTrue(self.helper.exists())
         self.assertTrue(self.reservoir_helper.exists())
+        self.assertTrue(self.provider.exists())
+        self.assertTrue(self.binding.exists())
         self.helper.write_text('// custom helper')
         with self.assertRaises(ToolingError):
             upgrade.update_restir_sampling(self.manifest, apply=True)
@@ -121,6 +131,40 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(alias).hexdigest(), upgrade.RESTIR_ALIAS_HELPER_SHA256[1])
         self.check_alias_upgrade(alias)
 
+    def test_previous_initial_reservoir_gains_the_proposal_binding(self):
+        # A package created before the binding: current callback and alias helper, previous reservoir helper.
+        previous = (Path(__file__).with_name('fixtures') / 'restir_initial_reservoir_v1.luslh').read_bytes()
+        self.assertEqual(hashlib.sha256(previous).hexdigest(), upgrade.RESTIR_INITIAL_RESERVOIR_SHA256[0])
+        graph.new_workspace(self.root.with_name('current'), output='offscreen', renderer_static=True,
+                            profiles=('metal', 'wgsl'), template='restir-di')
+        current = self.root.with_name('current') / 'main_shaders'
+        self.initial.write_bytes(self.updated)
+        self.helper.write_bytes((current / self.helper.name).read_bytes())
+        self.reservoir_helper.write_bytes(previous)
+        preview = upgrade.update_restir_sampling(self.manifest)
+        self.assertEqual(preview['updates'], ['main_shaders/initial_candidate_proposal.luslh',
+                                              'main_shaders/initial_reservoir.luslh',
+                                              'main_shaders/standard_emitter_proposal.luslh'])
+        self.assertEqual(self.reservoir_helper.read_bytes(), previous)
+        result = upgrade.update_restir_sampling(self.manifest, apply=True)
+        self.assertEqual((Path(result['backup']) / 'main_shaders' / self.reservoir_helper.name).read_bytes(), previous)
+        for path in (self.reservoir_helper, self.provider, self.binding):
+            self.assertEqual(path.read_bytes(), (current / path.name).read_bytes())
+        self.assertFalse(upgrade.update_restir_sampling(self.manifest, apply=True)['updates'])
+
+    def test_existing_proposal_binding_keeps_the_project_provider(self):
+        self.initial.write_bytes(self.updated)
+        authored = b'#include "authored.luslh"\n#define INITIAL_CANDIDATE_PROPOSAL Authored\n'
+        self.binding.write_bytes(authored)
+        result = upgrade.update_restir_sampling(self.manifest, apply=True)
+        self.assertNotIn('main_shaders/initial_candidate_proposal.luslh', result['updates'])
+        self.assertEqual(self.binding.read_bytes(), authored)
+        # The engine's default provider is replaced only by exact shipped content.
+        self.provider.write_bytes(b'// edited default provider\n')
+        with self.assertRaises(ToolingError):
+            upgrade.update_restir_sampling(self.manifest, apply=True)
+        self.assertEqual(self.provider.read_bytes(), b'// edited default provider\n')
+
     def check_alias_upgrade(self, alias):
         self.initial.write_bytes(self.updated)
         self.helper.write_bytes(alias)
@@ -133,7 +177,7 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         self.assertFalse(upgrade.update_restir_sampling(self.manifest, apply=True)['updates'])
 
     def test_nested_backup_symlink_cannot_write_outside_package(self):
-        backup = self.root / 'out/template-updates/restir-initial-sampling-v4'
+        backup = self.root / 'out/template-updates/restir-initial-sampling-v5'
         backup.mkdir(parents=True)
         outside = Path(self.directory.name) / 'outside'
         outside.mkdir()
@@ -157,6 +201,7 @@ class RestirTemplateUpdateTests(unittest.TestCase):
         self.assertEqual(self.initial.read_bytes(), self.updated)
         self.assertTrue(self.helper.exists())
         self.assertTrue(self.reservoir_helper.exists())
+        self.assertTrue(self.binding.exists())
 
     def test_failed_exclusive_publication_leaves_no_partial_helper(self):
         target = self.root / 'new.slang'

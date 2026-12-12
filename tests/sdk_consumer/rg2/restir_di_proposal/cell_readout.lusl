@@ -1,0 +1,16 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "graph_payload.luslh"
+#include "initial_reservoir.luslh"
+
+// Inspect the prepared PMFs for two bright tiles and a tile absent from both lists.
+void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload)
+{
+    INITIAL_CANDIDATE_PROPOSAL proposal = 0;
+    if (proposal.TryPrepare(scene, hit, inout inoutQueries) == true)
+    {
+        inoutPayload.Radiance = float32x3(EvaluatePreparedCategoricalPmf(proposal.Table, 1),
+                                          EvaluatePreparedCategoricalPmf(proposal.Table, 9),
+                                          EvaluatePreparedCategoricalPmf(proposal.Table, 0));
+    }
+}

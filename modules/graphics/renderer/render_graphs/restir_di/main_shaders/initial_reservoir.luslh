@@ -3,8 +3,10 @@
 #include "graph_settings.luslh"
 #include "reservoir.luslh"
 
-// The selector consumes emitter modes and helpers declared by reservoir.slang.
+// The selector consumes emitter modes and helpers declared by reservoir.luslh.
 #include "initial_emitter_sampling.luslh"
+
+#include "initial_candidate_proposal.luslh"
 
 void GenerateInitialReservoir(in SceneContext scene, in SurfaceHit hit, in RayLaunch launch, inout RayQueryContext inoutQueries)
 {
@@ -14,32 +16,35 @@ void GenerateInitialReservoir(in SceneContext scene, in SurfaceHit hit, in RayLa
     float32x3 surfaceEmission = EvaluateEmission(scene, hit, result.ViewDirectionWorld);
     if (material.IsValid == true && any(surfaceEmission > float32x3(0.0)) == false && GetEmitterCount(scene) > 0)
     {
-        InitialEmitterSelection selections[MAX_RESTIR_INITIAL_CANDIDATES] = 0;
-        bool hasSelections = TrySelectInitialEmitters(scene, hit, inout inoutQueries, out selections);
-        for (uint32 i = 0; hasSelections == true && i < RESTIR_INITIAL_CANDIDATE_COUNT; ++i)
+        INITIAL_CANDIDATE_PROPOSAL proposal = 0;
+        bool hasCandidates = proposal.TryPrepare(scene, hit, inout inoutQueries);
+        for (uint32 i = 0; hasCandidates == true && i < RESTIR_INITIAL_CANDIDATE_COUNT; ++i)
         {
-            uint32 emitterIndex = selections[i].EmitterIndex;
-            float32 selectionPmf = selections[i].SelectionPmf;
-            TriangleData triangle = 0;
-            float32 conditionalPdfArea = 0.0;
-            if (TrySampleEmitterTriangle(scene, emitterIndex, inout inoutQueries, out triangle, out conditionalPdfArea) == false)
+            EmitterCandidate candidate = 0;
+            if (proposal.TrySample(scene, hit, i, inout inoutQueries, out candidate) == false)
             {
-                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_LIGHT_SAMPLE);
-                break;
+                if (inoutQueries.HasFailed == true)
+                {
+                    break;
+                }
+                // A rejected draw is a candidate of weight zero: the proposal's density already excludes it.
+                result.CandidateCount += 1;
+                continue;
             }
-            float32 u = SampleUniformFloat01(inout inoutQueries);
-            float32 v = SampleUniformFloat01(inout inoutQueries);
-            float32 root = sqrt(u);
-            float32x2 barycentric = float32x2(root * (1 - v), root * v);
-            float32 proposalPdfArea = selectionPmf * conditionalPdfArea;
-            if (IsFiniteBits(proposalPdfArea) == false || proposalPdfArea <= 0)
+            // The estimator divides by the joint area density, never by the selection mass alone.
+            if (IsFiniteBits(candidate.PdfArea) == false || candidate.PdfArea <= 0)
             {
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
                 break;
             }
-            float32 weight = EvaluateSampleTarget(scene, hit, triangle.TriangleIndex, barycentric) / proposalPdfArea;
-            StreamReservoir(triangle.TriangleIndex,
-                            barycentric,
+            if (GetSurfaceHit(scene, candidate.TriangleIndex, candidate.Barycentric).IsValid == false)
+            {
+                FailSceneQuery(inout inoutQueries, SCENE_FAILURE_LIGHT_SAMPLE);
+                break;
+            }
+            float32 weight = EvaluateSampleTarget(scene, hit, candidate.TriangleIndex, candidate.Barycentric) / candidate.PdfArea;
+            StreamReservoir(candidate.TriangleIndex,
+                            candidate.Barycentric,
                             weight,
                             1,
                             SampleUniformFloat01(inout inoutQueries),

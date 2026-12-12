@@ -1,0 +1,10 @@
+#pragma once
+
+// Equal-area tiles of ManyEmitterRoom, in GetEmitter order. The intensity cycles every four
+// tiles and the tint every three. The common area cancels on normalization.
+float32 GetAuthoredEmitterWeight(in SceneContext scene, in SurfaceHit receiver, in uint32 emitter)
+{
+    const float32x4 levels = float32x4(0.5, 32.0, 8.0, 2.0);
+    const float32x3 luminances = float32x3(1.0, 0.66338, 0.5651);
+    return levels[emitter % 4] * luminances[emitter % 3];
+}
