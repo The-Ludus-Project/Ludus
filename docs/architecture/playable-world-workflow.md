@@ -298,6 +298,9 @@ asset IDs with their exact artifact keys. World identity
 uses the v2 document UUID, the v1 imported level UUID, or the project-relative path for a
 v1 World without a level. Object bindings follow the decoded LUSCN object order.
 `DecodePlayableSnapshot` reads the file in memory without Qt, an asset catalog, or raw sources.
+It belongs to the `Ludus::GameplayPlayableWorld` engine module
+(`<ludus/gameplay/playable_world/playable_snapshot.h>`), which the first-person player, the
+Editor's preparation tests and hosted Play share.
 It replaces a previous runtime snapshot only after validating the new candidate. It separates an
 unsupported renderer from an unreadable file: when the manifest is well-formed but its `renderer`
 is a renderer the player cannot draw (the player draws only `raster`), the decoder reports the

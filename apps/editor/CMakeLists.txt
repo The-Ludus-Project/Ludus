@@ -1751,7 +1751,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     target_link_libraries(ludus_editor_tests PRIVATE Ludus::SceneCook Ludus::FoundationThreading ludus_stb_image)
     # The tests also replay committed migration manifests to produce version-2 World fixtures.
-    target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentIdentity ludus_playable_snapshot)
+    target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentIdentity Ludus::GameplayPlayableWorld)
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT APPLE)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::FoundationTime)
     endif()
