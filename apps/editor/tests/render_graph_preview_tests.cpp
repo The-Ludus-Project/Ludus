@@ -56,6 +56,7 @@
 #include "scene_fixture.h"
 #include "viewport_fixture.h"
 
+#include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/content/render_graph_format/runtime_package.h>
@@ -208,6 +209,17 @@ QByteArray ReadFixture()
     QFile file(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE));
     REQUIRE(file.open(QIODevice::ReadOnly) == true);
     return file.readAll();
+}
+
+uint32 ReadFixtureWord(const QByteArray& bytes, usize offset)
+{
+    const usize size = static_cast<usize>(bytes.size());
+    REQUIRE(offset <= size);
+    REQUIRE(size - offset >= sizeof(uint32));
+    uint32 word = 0;
+    const uint8* data = reinterpret_cast<const uint8*>(bytes.constData());
+    REQUIRE(TryReadLittleEndian({data + offset, sizeof(uint32)}, word) == true);
+    return word;
 }
 
 QString WriteBytes(const QTemporaryDir& directory, const QString& name, const QByteArray& bytes)
@@ -1652,19 +1664,16 @@ TEST_CASE("Editors without OIDN preview a denoising graph unfiltered and say so"
     QFile file(QStringLiteral(LUDUS_EDITOR_PROGRESSIVE_RAY_FIXTURE));
     REQUIRE(file.open(QIODevice::ReadOnly) == true);
     QByteArray bytes = file.readAll();
-    const auto readWord = [&bytes](usize offset) {
-        uint32 word = 0;
-        std::memcpy(&word, bytes.constData() + offset, sizeof(word));
-        return word;
-    };
     constexpr usize RESOURCE_COUNT_FIELD = 2;
     constexpr usize PASS_COUNT_FIELD = 3;
     constexpr usize CAMERA_COUNT_FIELD = 4;
-    const usize passesAt = format::HEADER_BYTES +
-                           readWord(RESOURCE_COUNT_FIELD * sizeof(uint32)) * format::RESOURCE_RECORD_BYTES +
-                           readWord(CAMERA_COUNT_FIELD * sizeof(uint32)) * format::CAMERA_RECORD_BYTES;
-    REQUIRE(readWord(PASS_COUNT_FIELD * sizeof(uint32)) != 0);
-    REQUIRE(readWord(passesAt) == static_cast<uint32>(format::Technique::RayTracing));
+    const uint32 version = ReadFixtureWord(bytes, sizeof(uint32));
+    const usize passesAt =
+        format::GetPackageHeaderBytes(version) +
+        ReadFixtureWord(bytes, RESOURCE_COUNT_FIELD * sizeof(uint32)) * format::RESOURCE_RECORD_BYTES +
+        ReadFixtureWord(bytes, CAMERA_COUNT_FIELD * sizeof(uint32)) * format::CAMERA_RECORD_BYTES;
+    REQUIRE(ReadFixtureWord(bytes, PASS_COUNT_FIELD * sizeof(uint32)) != 0);
+    REQUIRE(ReadFixtureWord(bytes, passesAt) == static_cast<uint32>(format::Technique::RayTracing));
     // DenoisingQuality is what a Denoise node after this ray pass cooks to; later fields follow it.
     static_assert(offsetof(format::Pass, DenoisingQuality) == format::PASS_DENOISING_QUALITY_FIELD * sizeof(uint32));
     const usize qualityAt = passesAt + format::PASS_DENOISING_QUALITY_FIELD * sizeof(uint32);
@@ -7580,10 +7589,11 @@ TEST_CASE("view-relative preview resizes without losing its last completed image
     QByteArray relative = ReadFixture();
     constexpr qsizetype VIEW_NUMERATOR_FIELD = 6;
     constexpr qsizetype VIEW_DENOMINATOR_FIELD = 7;
+    const uint32 version = ReadFixtureWord(relative, sizeof(uint32));
+    const qsizetype headerBytes = static_cast<qsizetype>(format::GetPackageHeaderBytes(version));
     for (qsizetype resource = 0; resource < static_cast<qsizetype>(host::RESOURCE_COUNT); ++resource)
     {
-        const qsizetype start = static_cast<qsizetype>(format::HEADER_BYTES) +
-                                resource * static_cast<qsizetype>(format::RESOURCE_RECORD_BYTES);
+        const qsizetype start = headerBytes + resource * static_cast<qsizetype>(format::RESOURCE_RECORD_BYTES);
         // Fixture is little-endian; a one-byte change suffices for the small test ratios.
         relative[start + VIEW_NUMERATOR_FIELD * static_cast<qsizetype>(sizeof(uint32))] = 1;
         relative[start + VIEW_DENOMINATOR_FIELD * static_cast<qsizetype>(sizeof(uint32))] = 2;

@@ -499,6 +499,8 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull
     mPacing.Reset();
     mTiming.SetPacingInterval(mPacing.GetInterval());
     FrameClock_.Reset();
+    // An AwaitLoad session has no dynamic module yet, but its budget is still gameplay updates.
+    const bool shouldCountUpdates = mState == PlayState::Starting || mActive.IsDynamic() == true;
     uint64 iterations = 0;
     for (;;)
     {
@@ -551,7 +553,7 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull
         // A standalone static player can remain suspended without a debugger
         // channel. An explicit frame budget still ends that run.
         ++iterations;
-        const uint64 frames = mActive.IsDynamic() == true ? mFrames.GetCompletedUpdates() : iterations;
+        const uint64 frames = shouldCountUpdates == true ? mFrames.GetCompletedUpdates() : iterations;
         if (maxFrames != 0 && frames >= maxFrames)
         {
             break;
