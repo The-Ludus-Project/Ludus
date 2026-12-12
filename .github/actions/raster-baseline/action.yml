@@ -1,5 +1,5 @@
-name: Linux Vulkan raster baseline
-description: Compare an installed SDK app and the Editor with the analytical colour and label images.
+name: Linux Vulkan saved World baselines
+description: Compare installed SDK and Editor exports with independent raster and radiance expectations.
 inputs:
   editor:
     description: Built Linux Editor test executable.
@@ -8,6 +8,7 @@ runs:
   using: composite
   steps:
     - name: Compare saved World raster captures on Linux Vulkan
+      id: raster
       shell: bash
       env:
         EDITOR_TESTS: ${{ inputs.editor }}
@@ -31,6 +32,7 @@ runs:
         "$tools/python" -m pip install numpy Pillow
         driver="$(dpkg-query -L mesa-vulkan-drivers | awk '/\/lvp_icd(\.[[:alnum:]_]+)?\.json$/ {print}')"
         test -r "$driver"
+        printf 'scratch=%s\ndriver=%s\n' "$scratch" "$driver" >> "$GITHUB_OUTPUT"
         "$tools/python" "$fixture/verify.py" --editor "$EDITOR_TESTS" \
           --graph "$build/apps/editor/ludus-graphs/ludus_editor_application/editor_renderer_static/editor_renderer_static.lurgrt" \
           --label-graph "$build/apps/editor/ludus-graphs/ludus_editor_tests/editor_label_baseline/editor_label_baseline.lurgrt" \
@@ -42,4 +44,32 @@ runs:
       with:
         name: raster-baseline-vulkan
         path: out/raster-baseline/
+        retention-days: 14
+    - name: Compare saved World ray captures on Linux Vulkan
+      shell: bash
+      env:
+        EDITOR_TESTS: ${{ inputs.editor }}
+        SCRATCH: ${{ steps.raster.outputs.scratch }}
+        VULKAN_DRIVER: ${{ steps.raster.outputs.driver }}
+      run: |
+        set -euo pipefail
+        tools="$PWD/out/host-tools/venv/bin"
+        cp -R tests/sdk_consumer/project_brdf_world "$SCRATCH/radiance-consumer"
+        "$tools/cmake" -S "$SCRATCH/radiance-consumer" -B "$SCRATCH/radiance-build" -G Ninja \
+          -DCMAKE_PREFIX_PATH="$SCRATCH/relocated-sdk" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+          -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_MAKE_PROGRAM="$tools/ninja" \
+          -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+          -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" \
+          -DLUDUS_PROJECT_BRDF_GRAPH_CONFIGURATION=ComputeBvh
+        "$tools/cmake" --build "$SCRATCH/radiance-build"
+        "$tools/cmake" --install "$SCRATCH/radiance-build" --prefix "$SCRATCH/radiance-package"
+        "$tools/python" tests/sdk_consumer/analytic_radiance/verify.py \
+          --editor "$EDITOR_TESTS" --package "$SCRATCH/radiance-package" \
+          --driver "$VULKAN_DRIVER" --evidence out/analytic-radiance
+    - name: Retain linear radiance captures, comparisons and adapter logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: analytic-radiance-vulkan
+        path: out/analytic-radiance/
         retention-days: 14
