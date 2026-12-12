@@ -37,6 +37,7 @@
 #include "internal/world_materials_panel.h"
 #include "internal/world_parent_conflict.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_renderable.h"
 #include "internal/world_rotation_timeline.h"
 #include "internal/world_surface_bake.h"
 #include "internal/world_workspace.h"
@@ -1408,9 +1409,11 @@ TEST_CASE("Imported scene instances share entity components placement persistenc
     REQUIRE(document.ImportScene(ImportedLevel(), error));
     const auto id = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9700");
     REQUIRE(document.Entity(id).value(QStringLiteral("components")).toObject().contains(QStringLiteral("transform")));
+    // A project schema keeps imported slots in their scene member; only a default World writes a Renderable.
+    CHECK(GetWorldSceneSlotRecord(document.Entity(id)) == WorldSceneSlotRecord::SceneMember);
     REQUIRE(document.Attach(id, error, QStringLiteral("behavior")));
     const auto beforePlacement = document.Draft();
-    auto scene = document.Entity(id).value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(document.Entity(id));
     scene.insert(QStringLiteral("position"), QJsonArray{5, 6, 7});
     scene.insert(QStringLiteral("rotation"), QJsonArray{0, 0, 90});
     scene.insert(QStringLiteral("scale"), QJsonArray{2, 3, 4});
@@ -1439,7 +1442,7 @@ TEST_CASE("Imported scene instances share entity components placement persistenc
     CHECK(reopened.SceneLevel() == document.SceneLevel());
     QString copy;
     REQUIRE(document.DuplicateEntity(ludus::platform::GetSystemEntropySource(), error, id, copy));
-    CHECK(document.Entity(copy).value(QStringLiteral("scene")) == document.Entity(id).value(QStringLiteral("scene")));
+    CHECK(ReadWorldSceneSlot(document.Entity(copy)) == ReadWorldSceneSlot(document.Entity(id)));
     CHECK(document.SceneLevel().value(QStringLiteral("objects")).toArray().size() == 2);
     REQUIRE(document.RemoveEntity(copy, error));
     CHECK(document.SceneLevel().value(QStringLiteral("objects")).toArray().size() == 1);
@@ -1461,7 +1464,7 @@ TEST_CASE("Invalid scene placement and parent references preserve the shared doc
     const auto entity = document.Entity(id);
     for (const auto& key : {QStringLiteral("scale"), QStringLiteral("rotation"), QStringLiteral("parent")})
     {
-        auto scene = entity.value(QStringLiteral("scene")).toObject();
+        QJsonObject scene = ReadWorldSceneSlot(entity);
         scene.insert(key,
                      key == QStringLiteral("parent")  ? QJsonValue(id)
                      : key == QStringLiteral("scale") ? QJsonValue(QJsonArray{0, 1, 1})
@@ -6947,14 +6950,29 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
         true);
     const QString renderable = QStringLiteral("renderable");
     CHECK(document.Attach(prop, error, renderable) == false);
-    // An older Editor could store a redundant Renderable that never owned the imported draw.
+    // A new import stores its slot as the canonical Renderable.
     const QString componentsKey = QStringLiteral("components");
-    const QJsonObject propEntity = document.Entity(prop);
-    QJsonObject propComponents = propEntity.value(componentsKey).toObject();
+    CHECK(GetWorldSceneSlotRecord(document.Entity(prop)) == WorldSceneSlotRecord::Renderable);
+    CHECK(document.Entity(prop).contains(QStringLiteral("scene")) == false);
+    CHECK(document.Detach(prop, error, renderable) == false);
+    // An older Editor stored the slot in a scene member, sometimes beside a redundant Renderable that never owned
+    // the imported draw.
     QJsonObject redundant = document.Entity(cube).value(componentsKey).toObject().value(renderable).toObject();
     redundant.insert(QStringLiteral("visible"), false);
-    propComponents.insert(renderable, redundant);
-    REQUIRE(document.Edit(prop, propComponents, propEntity.value(QStringLiteral("name")).toString(), error) == true);
+    {
+        QJsonObject candidate = document.Draft();
+        QJsonArray entities = candidate.value(QStringLiteral("entities")).toArray();
+        for (qsizetype index = 0; index < entities.size(); ++index)
+        {
+            if (entities[index].toObject().value(QStringLiteral("id")) == QJsonValue(prop))
+            {
+                entities[index] = tests::MakeLegacySceneEntity(entities[index].toObject(), redundant);
+            }
+        }
+        candidate.insert(QStringLiteral("entities"), entities);
+        REQUIRE(document.Restore(candidate, error, "Make Legacy Slot") == true);
+    }
+    REQUIRE(GetWorldSceneSlotRecord(document.Entity(prop)) == WorldSceneSlotRecord::SceneMember);
     REQUIRE(document.Attach(prop, error, GetGiProbeReceiverComponentId()) == true);
     REQUIRE(document.Attach(cube, error, GetGiProbeReceiverComponentId()) == true);
     REQUIRE(document.Attach(prop, error, GetStaticColliderComponentId()) == true);
@@ -7063,6 +7081,45 @@ TEST_CASE("A built-in World uses one Renderable inspector and draw per placed me
     CHECK(scene.PreviewScene().GiProbeReceiverIds == QVector<uint64>{propDraw, cubeDraw});
     CHECK(workspace.Document().Entity(prop) == propBefore);
     CHECK(workspace.Document().GetMaterialResourceId(workspace.Document().ScenePlacement(propBefore)) == material);
+    // The new placement uses the canonical record beside the legacy one, and draws with its own ID.
+    QString reimported;
+    for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
+    {
+        const QString key = value.toObject().value(QStringLiteral("id")).toString();
+        if (key != prop && key != cube)
+        {
+            reimported = key;
+        }
+    }
+    REQUIRE(reimported.isEmpty() == false);
+    const QJsonObject reimportedEntity = workspace.Document().Entity(reimported);
+    CHECK(GetWorldSceneSlotRecord(reimportedEntity) == WorldSceneSlotRecord::Renderable);
+    CHECK(reimportedEntity.value(componentsKey)
+              .toObject()
+              .value(renderable)
+              .toObject()
+              .value(QStringLiteral("visible")) == QJsonValue(true));
+    CHECK(getDrawId(reimported) != propDraw);
+    CHECK(getDrawId(reimported) != cubeDraw);
+    CHECK(ReadWorldSceneSlot(reimportedEntity).value(QStringLiteral("mesh")) ==
+          ReadWorldSceneSlot(propBefore).value(QStringLiteral("mesh")));
+    // One Renderable section edits the canonical slot, and Undo restores its record.
+    REQUIRE(workspace.SelectEntity(reimported) == true);
+    CHECK(workspace.findChildren<InspectorSection*>(section).size() == 1);
+    CHECK(workspace.findChild<QAction*>(QStringLiteral("worldAttach:renderable")) == nullptr);
+    Type(Field(workspace, QStringLiteral("scene/position0")), QStringLiteral("3"));
+    REQUIRE(workspace.Apply() == true);
+    WaitForValidatedScene(workspace);
+    CHECK(GetPresentedX(workspace, reimported) == 3);
+    const QJsonObject movedRenderable =
+        workspace.Document().Entity(reimported).value(componentsKey).toObject().value(renderable).toObject();
+    CHECK(movedRenderable.value(QStringLiteral("position")).toArray().at(0) == QJsonValue(3));
+    CHECK(movedRenderable.value(QStringLiteral("visible")) == QJsonValue(true));
+    CHECK(workspace.Document().Entity(reimported).contains(QStringLiteral("scene")) == false);
+    REQUIRE(workspace.CanUndo() == true);
+    workspace.Undo();
+    WaitForValidatedScene(workspace);
+    CHECK(workspace.Document().Entity(reimported) == reimportedEntity);
     CHECK(workspace.Document().SceneLevel().value(QStringLiteral("imports")).toArray().contains(originalImports[0]) ==
           true);
 }
@@ -7492,7 +7549,7 @@ TEST_CASE("World document validates hair-card slots and writes them to the level
     const QJsonObject entity = document.Entity(id);
     const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
     const QString name = entity.value(QStringLiteral("name")).toString();
-    const QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+    const QJsonObject placement = ReadWorldSceneSlot(entity);
     const auto edit = [&](const QJsonObject& hair, QString& outError, const QJsonObject* coatingOrNull = nullptr) {
         QJsonObject scene = placement;
         scene.insert(QStringLiteral("hair_card"), hair);
@@ -7760,7 +7817,7 @@ TEST_CASE("World validates and undoes material slot emission mode", "[editor][wo
     const QString id = objects.first().toObject().value(QStringLiteral("id")).toString();
     const QJsonObject entity = document.Entity(id);
     const QString key = QStringLiteral("emission_mode");
-    QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject placement = ReadWorldSceneSlot(entity);
     const auto edit = [&](const QString& mode) {
         placement.insert(key, mode);
         return document.Edit(id,
@@ -7771,9 +7828,9 @@ TEST_CASE("World validates and undoes material slot emission mode", "[editor][wo
                              "Edit Emission Mode");
     };
     CHECK(edit(QStringLiteral("invalid")) == false);
-    CHECK(document.Entity(id).value(QStringLiteral("scene")) == entity.value(QStringLiteral("scene")));
+    CHECK(ReadWorldSceneSlot(document.Entity(id)) == ReadWorldSceneSlot(entity));
     REQUIRE(edit(QStringLiteral("display_only")) == true);
-    CHECK(document.Entity(id).value(QStringLiteral("scene")).toObject().value(key) == QStringLiteral("display_only"));
+    CHECK(ReadWorldSceneSlot(document.Entity(id)).value(key) == QStringLiteral("display_only"));
     bool isWritten = false;
     for (const QJsonValue value : document.SceneLevel().value(QStringLiteral("objects")).toArray())
     {
@@ -7786,7 +7843,7 @@ TEST_CASE("World validates and undoes material slot emission mode", "[editor][wo
     }
     CHECK(isWritten == true);
     REQUIRE(document.Undo() == true);
-    CHECK(document.Entity(id).value(QStringLiteral("scene")).toObject().contains(key) == false);
+    CHECK(ReadWorldSceneSlot(document.Entity(id)).contains(key) == false);
 }
 
 TEST_CASE("World document validates skin slots and writes them to the level", "[editor][world][skin]")
@@ -7809,7 +7866,7 @@ TEST_CASE("World document validates skin slots and writes them to the level", "[
     const QJsonObject entity = document.Entity(id);
     const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
     const QString name = entity.value(QStringLiteral("name")).toString();
-    const QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+    const QJsonObject placement = ReadWorldSceneSlot(entity);
     const auto edit = [&](const QJsonObject& skin, QString& outError, const QJsonObject* hairOrNull = nullptr) {
         QJsonObject scene = placement;
         scene.insert(QStringLiteral("skin"), skin);
@@ -10652,7 +10709,7 @@ TEST_CASE("World eye assignments and optical edits survive save, reopen and reim
     CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
     if (benchmarkRoot.isEmpty() == true)
     {
-        const QJsonObject originalSlot = reopened.Document().Entity(eye).value(QStringLiteral("scene")).toObject();
+        const QJsonObject originalSlot = ReadWorldSceneSlot(reopened.Document().Entity(eye));
         const QString originalMaterial = originalSlot.value(QStringLiteral("material")).toString();
         QJsonObject revised = QJsonDocument::fromJson(Read(source)).object();
         QJsonArray materials = revised.value(QStringLiteral("materials")).toArray();
@@ -10674,7 +10731,7 @@ TEST_CASE("World eye assignments and optical edits survive save, reopen and reim
         WaitForValidatedScene(reopened);
         CHECK(format::GetEyeParameters(getScattering(reopened, eye)) == edited);
         CHECK(getScattering(reopened, slots.last()).Model == format::MaterialModel::MetallicRoughness);
-        CHECK(reopened.Document().Entity(eye).value(QStringLiteral("scene")).toObject() == originalSlot);
+        CHECK(ReadWorldSceneSlot(reopened.Document().Entity(eye)) == originalSlot);
 
         const RenderScene& scene = GetLevel(reopened).PreviewScene();
         const ludus::resources::SceneMaterial* refreshedOrNull = GetSceneObjectMaterialOrNull(scene, eye);
@@ -10684,8 +10741,7 @@ TEST_CASE("World eye assignments and optical edits survive save, reopen and reim
         qsizetype matchingSlots = 0;
         for (const PreviewObject& object : scene.Objects)
         {
-            const QJsonObject placement =
-                reopened.Document().Entity(object.Id).value(QStringLiteral("scene")).toObject();
+            const QJsonObject placement = ReadWorldSceneSlot(reopened.Document().Entity(object.Id));
             if (placement.value(QStringLiteral("material")).toString() == originalMaterial)
             {
                 ++matchingSlots;
@@ -10721,7 +10777,7 @@ TEST_CASE("World conflict identifies two independently valid parent edits that f
     const QString second = QStringLiteral("c0000000-0000-4000-8000-000000000001");
     const auto reparent = [&error](const QString& child, WorldDocument& inoutDocument, const QString& parent) {
         const QJsonObject entity = inoutDocument.Entity(child);
-        QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+        QJsonObject placement = ReadWorldSceneSlot(entity);
         placement.insert(QStringLiteral("parent"), parent);
         return inoutDocument.Edit(child,
                                   entity.value(QStringLiteral("components")).toObject(),

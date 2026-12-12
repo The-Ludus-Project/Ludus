@@ -3,8 +3,12 @@
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
 #include "internal/world_entity_search.h"
+#include "internal/world_probe_volume.h"
+#include "internal/world_renderable.h"
 #include "internal/world_visibility.h"
 #include "internal/world_workspace.h"
+
+#include "scene_fixture.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/platform/entropy.h>
@@ -69,6 +73,25 @@ void LoadShaftWorld(WorldDocument& outDocument)
     REQUIRE(outDocument.New(error) == true);
     INFO(error.toStdString());
     REQUIRE(outDocument.ImportScene(MakeShaftLevel(), error) == true);
+}
+
+/// Rewrite the listed imported entities in the record an earlier Editor saved: a `scene` member.
+void MakeLegacySlots(WorldDocument& inoutDocument, const QSet<QString>& keys)
+{
+    QJsonObject candidate = inoutDocument.Draft();
+    QJsonArray entities = candidate.value(QStringLiteral("entities")).toArray();
+    for (qsizetype index = 0; index < entities.size(); ++index)
+    {
+        const QJsonObject entity = entities[index].toObject();
+        if (keys.contains(entity.value(QStringLiteral("id")).toString()) == true)
+        {
+            entities[index] = ludus::editor::tests::MakeLegacySceneEntity(entity);
+        }
+    }
+    candidate.insert(QStringLiteral("entities"), entities);
+    QString error;
+    INFO(error.toStdString());
+    REQUIRE(inoutDocument.Restore(candidate, error, "Make Legacy Slots") == true);
 }
 
 QStringList GetLevelObjectIds(const WorldDocument& document)
@@ -173,6 +196,8 @@ TEST_CASE("Hiding an imported instance hides its scene children and keeps the Wo
 {
     WorldDocument document;
     LoadShaftWorld(document);
+    // An earlier Editor saved these instances in scene members; they keep that record.
+    MakeLegacySlots(document, {QStringLiteral("shaft"), QStringLiteral("grate"), QStringLiteral("floor")});
     const QJsonObject original = document.Draft();
     QString error;
     CHECK(GetHiddenSceneEntityKeys(document.Draft()).isEmpty() == true);
@@ -223,6 +248,154 @@ TEST_CASE("Hiding an imported instance hides its scene children and keeps the Wo
     candidate.insert(QStringLiteral("entities"), entities);
     CHECK(document.Validate(candidate, error) == false);
     CHECK(error.contains(QStringLiteral("only as false")) == true);
+}
+
+TEST_CASE("Imported slots read and write their own record in a World that mixes both records",
+          "[editor][world][visibility][shared-renderable]")
+{
+    WorldDocument document;
+    LoadShaftWorld(document);
+    QString error;
+    const QString shaftKey = QStringLiteral("shaft");
+    const QString grateKey = QStringLiteral("grate");
+    const QString floorKey = QStringLiteral("floor");
+    const QString components = QStringLiteral("components");
+    const QString renderable = GetWorldRenderableComponentId();
+    // A default World imports every instance as a canonical Renderable, visible, with its placement.
+    for (const QString& key : {shaftKey, grateKey, floorKey})
+    {
+        const QJsonObject entity = document.Entity(key);
+        CHECK(GetWorldSceneSlotRecord(entity) == WorldSceneSlotRecord::Renderable);
+        CHECK(entity.contains(QStringLiteral("scene")) == false);
+        const QJsonObject values = entity.value(components).toObject().value(renderable).toObject();
+        CHECK(values.value(QStringLiteral("visible")) == QJsonValue(true));
+        CHECK(values.value(QStringLiteral("basis")).toArray().size() == 9);
+        CHECK(ReadWorldSceneSlot(entity).contains(QStringLiteral("visible")) == false);
+    }
+    const QJsonObject canonicalLevel = document.SceneLevel();
+
+    // The shaft is a legacy parent of a canonical grate; the level and the parent chain read across records.
+    MakeLegacySlots(document, {shaftKey});
+    CHECK(GetWorldSceneSlotRecord(document.Entity(shaftKey)) == WorldSceneSlotRecord::SceneMember);
+    CHECK(document.SceneLevel() == canonicalLevel);
+    const QByteArray mixedBytes = document.Encode();
+    WorldDocument reloaded;
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    REQUIRE(reloaded.LoadSchema(schema, error) == true);
+    REQUIRE(reloaded.Load(mixedBytes, error) == true);
+    CHECK(reloaded.Encode() == mixedBytes);
+    CHECK(reloaded.Draft() == document.Draft());
+
+    // Hiding the legacy parent writes its entity member and hides the canonical child with it.
+    REQUIRE(SetWorldEntitiesVisible(document, {shaftKey}, false, {}, error) == true);
+    CHECK(document.Entity(shaftKey).value(WORLD_ENTITY_VISIBLE) == QJsonValue(false));
+    CHECK(GetVisibility(document, grateKey) == WorldEntityVisibility::HiddenByParent);
+    CHECK(GetLevelObjectIds(document) == QStringList{floorKey});
+    REQUIRE(document.Undo() == true);
+    // Hiding a canonical slot writes its Renderable's Visible; it never gains the legacy member.
+    REQUIRE(SetWorldEntitiesVisible(document, {floorKey}, false, {}, error) == true);
+    const QJsonObject hiddenFloor = document.Entity(floorKey);
+    CHECK(hiddenFloor.contains(WORLD_ENTITY_VISIBLE) == false);
+    CHECK(hiddenFloor.value(components).toObject().value(renderable).toObject().value(QStringLiteral("visible")) ==
+          QJsonValue(false));
+    CHECK(GetVisibility(document, floorKey) == WorldEntityVisibility::Hidden);
+    CHECK(GetLevelObjectIds(document) == QStringList{shaftKey, grateKey});
+    REQUIRE(document.Undo() == true);
+    CHECK(document.Encode() == mixedBytes);
+
+    // Colliders and GI probe receivers match an entity by its key, whichever record holds its mesh.
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    for (const QString& key : {shaftKey, grateKey})
+    {
+        REQUIRE(document.Attach(key, error, GetStaticColliderComponentId()) == true);
+        REQUIRE(document.Attach(key, error, GetGiProbeReceiverComponentId()) == true);
+    }
+    const QSet<QString> bothSlots{shaftKey, grateKey};
+    CHECK(GetWorldStaticColliderEntityIds(document) == bothSlots);
+    RenderScene shownScene;
+    REQUIRE(RenderScene::Load(directory.path(), document, shownScene, error, false) == true);
+    CHECK(shownScene.StaticColliderEntityIds == bothSlots);
+    CHECK(shownScene.GiProbeReceiverEntityIds == bothSlots);
+    // Hiding the legacy parent drops both, including the canonical child's.
+    REQUIRE(SetWorldEntitiesVisible(document, {shaftKey}, false, {}, error) == true);
+    CHECK(GetWorldStaticColliderEntityIds(document).isEmpty() == true);
+    RenderScene hiddenScene;
+    REQUIRE(RenderScene::Load(directory.path(), document, hiddenScene, error, false) == true);
+    CHECK(hiddenScene.GiProbeReceiverEntityIds.isEmpty() == true);
+    constexpr usize ATTACH_AND_HIDE_COMMANDS = 5;
+    for (usize i = 0; i < ATTACH_AND_HIDE_COMMANDS; ++i)
+    {
+        REQUIRE(document.Undo() == true);
+    }
+    CHECK(document.Encode() == mixedBytes);
+
+    // An edit keeps each slot in its record and the canonical slot's visibility.
+    for (const QString& key : {shaftKey, grateKey})
+    {
+        const QJsonObject entity = document.Entity(key);
+        QJsonObject slot = ReadWorldSceneSlot(entity);
+        slot.insert(QStringLiteral("position"), QJsonArray{4, 5, 6});
+        REQUIRE(document.Edit(key,
+                              entity.value(components).toObject(),
+                              entity.value(QStringLiteral("name")).toString(),
+                              error,
+                              &slot) == true);
+        const QJsonObject edited = document.Entity(key);
+        CHECK(GetWorldSceneSlotRecord(edited) == GetWorldSceneSlotRecord(entity));
+        CHECK(ReadWorldSceneSlot(edited) == slot);
+    }
+    CHECK(document.Entity(grateKey)
+              .value(components)
+              .toObject()
+              .value(renderable)
+              .toObject()
+              .value(QStringLiteral("visible")) == QJsonValue(true));
+    CHECK(document.Entity(shaftKey).value(components).toObject().contains(renderable) == false);
+
+    // Duplicating a child of the canonical grate remaps its parent within the canonical record.
+    QStringList copies;
+    REQUIRE(
+        document.DuplicateEntities(ludus::platform::GetSystemEntropySource(), {shaftKey, grateKey}, copies, error) ==
+        true);
+    REQUIRE(copies.size() == 2);
+    CHECK(GetWorldSceneSlotRecord(document.Entity(copies[0])) == WorldSceneSlotRecord::SceneMember);
+    CHECK(GetWorldSceneSlotRecord(document.Entity(copies[1])) == WorldSceneSlotRecord::Renderable);
+    CHECK(ReadWorldSceneSlot(document.Entity(copies[1])).value(QStringLiteral("parent")) == QJsonValue(copies[0]));
+
+    // One entity holds one imported slot, and only a default World stores one in a Renderable.
+    QJsonObject candidate = document.Draft();
+    QJsonArray entities = candidate.value(QStringLiteral("entities")).toArray();
+    for (qsizetype index = 0; index < entities.size(); ++index)
+    {
+        QJsonObject entity = entities[index].toObject();
+        if (entity.value(QStringLiteral("id")) == QJsonValue(grateKey))
+        {
+            entity.insert(QStringLiteral("scene"), ReadWorldSceneSlot(entity));
+            entities[index] = entity;
+        }
+    }
+    candidate.insert(QStringLiteral("entities"), entities);
+    CHECK(document.Validate(candidate, error) == false);
+    CHECK(error.contains(QStringLiteral("two imported mesh slots")) == true);
+    QJsonObject hiddenWithoutValue = document.Draft();
+    entities = hiddenWithoutValue.value(QStringLiteral("entities")).toArray();
+    for (qsizetype index = 0; index < entities.size(); ++index)
+    {
+        QJsonObject entity = entities[index].toObject();
+        if (entity.value(QStringLiteral("id")) == QJsonValue(floorKey))
+        {
+            QJsonObject entityComponents = entity.value(components).toObject();
+            QJsonObject values = entityComponents.value(renderable).toObject();
+            values.remove(QStringLiteral("visible"));
+            entityComponents.insert(renderable, values);
+            entity.insert(components, entityComponents);
+            entities[index] = entity;
+        }
+    }
+    hiddenWithoutValue.insert(QStringLiteral("entities"), entities);
+    CHECK(document.Validate(hiddenWithoutValue, error) == false);
 }
 
 TEST_CASE("An imported pool uses Procedural Water only while its parent is visible", "[editor][world][visibility]")
@@ -308,7 +481,7 @@ TEST_CASE("Hiding an authored mesh writes its Renderable Visible and refuses ent
     }
     candidate.insert(QStringLiteral("entities"), entities);
     CHECK(document.Validate(candidate, error) == false);
-    CHECK(error.contains(QStringLiteral("Only an imported scene instance")) == true);
+    CHECK(error.contains(QStringLiteral("Only a legacy imported scene instance")) == true);
 }
 
 TEST_CASE("A hidden mesh takes its collider and attached fixture light with it", "[editor][world][visibility]")
@@ -324,7 +497,7 @@ TEST_CASE("A hidden mesh takes its collider and attached fixture light with it",
 
     // A Display-only shaft carries a point light in its fixture-local frame.
     const QJsonObject shaft = document.Entity(QStringLiteral("shaft"));
-    QJsonObject placement = shaft.value(QStringLiteral("scene")).toObject();
+    QJsonObject placement = ReadWorldSceneSlot(shaft);
     placement.insert(QStringLiteral("emission_mode"), QStringLiteral("display_only"));
     REQUIRE(document.Edit(QStringLiteral("shaft"),
                           shaft.value(QStringLiteral("components")).toObject(),
@@ -401,7 +574,10 @@ TEST_CASE("The entity list eye and context menu hide an imported mesh from the W
     REQUIRE(workspace.SelectEntity(keptMesh) == true);
     ClickEye(*treeOrNull, hiddenMesh);
     WaitForWorld(workspace);
-    CHECK(workspace.Document().Entity(hiddenMesh).value(WORLD_ENTITY_VISIBLE) == QJsonValue(false));
+    // A new import is canonical: its Renderable's Visible records the setting.
+    CHECK(GetWorldSceneSlotRecord(workspace.Document().Entity(hiddenMesh)) == WorldSceneSlotRecord::Renderable);
+    CHECK(IsWorldSceneSlotMarkedHidden(workspace.Document().Entity(hiddenMesh)) == true);
+    CHECK(workspace.Document().Entity(hiddenMesh).contains(WORLD_ENTITY_VISIBLE) == false);
     CHECK(PresentsObject(levelOrNull->PreviewScene(), hiddenMesh) == false);
     CHECK(PresentsObject(levelOrNull->PreviewScene(), keptMesh) == true);
     rowOrNull = FindRow(*treeOrNull, hiddenMesh);
@@ -417,7 +593,7 @@ TEST_CASE("The entity list eye and context menu hide an imported mesh from the W
     CHECK(visibleOrNull->isChecked() == false);
     visibleOrNull->setChecked(true);
     REQUIRE(QTest::qWaitFor([&workspace, &hiddenMesh]() {
-                return workspace.Document().Entity(hiddenMesh).contains(WORLD_ENTITY_VISIBLE) == false;
+                return IsWorldSceneSlotMarkedHidden(workspace.Document().Entity(hiddenMesh)) == false;
             }) == true);
     WaitForWorld(workspace);
     CHECK(PresentsObject(levelOrNull->PreviewScene(), hiddenMesh) == true);

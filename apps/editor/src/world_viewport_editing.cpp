@@ -8,6 +8,7 @@
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_play_behavior.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_renderable.h"
 #include "internal/world_rotation_timeline.h"
 #include "internal/world_visibility.h"
 #include "internal/world_workspace.h"
@@ -562,7 +563,7 @@ void WorldWorkspace::commitViewportPlacement(const QString& id, const QJsonObjec
     }
     const QJsonObject entity = Document_.Entity(id);
     QJsonObject components = entity.value(QStringLiteral("components")).toObject();
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     const QJsonObject sceneBinding = Document_.Schema().value(QStringLiteral("scene_transform")).toObject();
     const ViewportObjectInteraction::TransformPropertyNames keys{QStringLiteral("position"),
                                                                  QStringLiteral("rotation"),
