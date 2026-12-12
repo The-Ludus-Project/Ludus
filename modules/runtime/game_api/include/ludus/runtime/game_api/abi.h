@@ -32,8 +32,9 @@ inline constexpr uint32 kAbiMajor = 1;
 // accepts a module whose AbiMinor <= host minor and negotiates the common size.
 /// ABI 1.1 appends the optional ScriptDebug callback and ABI 1.2 the optional
 /// ExtractRenderFrame callback; common-prefix negotiation preserves modules that
-/// advertise only earlier capabilities.
-inline constexpr uint32 kAbiMinor = 2;
+/// advertise only earlier capabilities. The name predates the UPPER_CASE constant rule and stays
+/// for existing module sources.
+inline constexpr uint32 kAbiMinor = 2; // NOLINT(readability-identifier-naming)
 
 /// @brief Maximum byte length of an opaque identity string in module metadata.
 ///

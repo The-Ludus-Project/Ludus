@@ -180,6 +180,7 @@ struct RenderFrameWriter final
     uint64 Token = 0;
     /// Identity of the prepared content the host draws from; zero when none is mounted.
     uint64 ContentGeneration = 0;
+    /// Effective limits of this extraction; appends beyond them fail with OutOfRange.
     RenderFrameLimits Limits;
 
     /// Set the snapshot's camera once.
