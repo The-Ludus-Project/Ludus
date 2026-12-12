@@ -9668,6 +9668,15 @@ new selection. Runtime package 53 appends one selection word per pass after
 the color encodings. The selection determines the only legal order. Older
 readers require an SDK update to load version 53.
 
+At `f8e8b8a17` on an Apple M5 using Metal, the editor's `[draw-selection]`
+test rendered this graph from the World extraction. Removing the blended
+pass reported both panes and retained the displayed frame until repair.
+The relocated SDK's `ludus_sdk_render_graph_runtime_consumer` compared all
+768 covered pixels against a CPU source-over composite within two linear
+RGBA8 codes per channel. Reversing submission between the compiled plan
+and each of two runtime activations preserved every exported byte. The
+checks also covered an opaque blocker, equal depths and a layer override.
+
 #### Masked visibility producers
 
 A visibility consumer reads the identity/depth pair that the raster immediately
