@@ -6,6 +6,7 @@ add_library(Ludus::GameplayPlayableWorld ALIAS ludus_gameplay_playable_world)
 set_target_properties(ludus_gameplay_playable_world PROPERTIES EXPORT_NAME GameplayPlayableWorld)
 target_sources(ludus_gameplay_playable_world PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
     include/ludus/gameplay/playable_world/playable_lighting.h
+    include/ludus/gameplay/playable_world/playable_resource_keys.h
     include/ludus/gameplay/playable_world/playable_snapshot.h)
 # The decoded snapshot exposes renderer atmosphere and lighting descriptions by value.
 target_link_libraries(ludus_gameplay_playable_world

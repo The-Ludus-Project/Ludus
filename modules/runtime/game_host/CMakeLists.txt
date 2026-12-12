@@ -69,6 +69,21 @@ target_sources(ludus_runtime_game_host PRIVATE
     src/internal/control_channel.h src/internal/host_session.h src/internal/module_loader.h
     src/internal/timing_telemetry.h
     src/reload_transaction.cpp src/internal/reload_transaction.h)
+# Hosted World presentation (ADR 0028): prepared content, Renderer admission and Engine Raster drawing.
+target_sources(ludus_runtime_game_host PRIVATE
+    src/prepared_world.cpp src/internal/prepared_world.h
+    src/frame_admission.cpp src/internal/frame_admission.h
+    src/world_raster.cpp src/internal/world_raster.h
+    src/world_presentation.cpp src/internal/world_presentation.h)
+# The first path draws through macOS Metal Engine Raster, with the same graph and compositor programs the
+# first-person player compiles. Other builds report RenderingUnavailable for a windowed World session.
+if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
+    target_compile_definitions(ludus_runtime_game_host PRIVATE LUDUS_GAME_HOST_WORLD_RASTER=1)
+    ludus_compile_renderer_shaders(TARGET ludus_runtime_game_host SHADERS renderer_flat renderer_composite)
+    get_property(game_host_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
+    ludus_compile_render_graph(TARGET ludus_runtime_game_host NAME host_world_raster
+        MANIFEST "${game_host_graph}/main.lushader.json")
+endif()
 if(WIN32)
     ludus_configure_win32_target(ludus_runtime_game_host)
     target_sources(ludus_runtime_game_host PRIVATE src/control_channel_windows.cpp)
@@ -78,6 +93,10 @@ else()
 endif()
 
 set(game_host_private_includes src "${PROJECT_SOURCE_DIR}/modules/runtime/game_api/src")
+# Modules whose headers the private session, presenter and World headers name. Tests that include those
+# headers link them for their include paths.
+set(game_host_private_libraries
+    Ludus::GraphicsRenderer Ludus::GameplayPlayableWorld Ludus::Resources Ludus::RenderGraphFormat Ludus::SceneFormat)
 target_include_directories(ludus_runtime_game_host
     PRIVATE
         ${game_host_private_includes}
@@ -101,6 +120,11 @@ target_link_libraries(ludus_runtime_game_host
         Ludus::Platform
         Ludus::PlatformPacing
         Ludus::GraphicsRhi
+        Ludus::GraphicsRenderer
+        Ludus::GameplayPlayableWorld
+        Ludus::Resources
+        Ludus::RenderGraphFormat
+        Ludus::SceneFormat
         ${CMAKE_DL_LIBS}
 )
 
@@ -225,6 +249,7 @@ if(LUDUS_BUILD_TESTS)
         tests/frame_presenter_tests.cpp
         tests/render_frame_pool_tests.cpp)
     target_include_directories(ludus_game_host_session_tests PRIVATE ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
+    target_link_libraries(ludus_game_host_session_tests PRIVATE ${game_host_private_libraries})
     target_link_libraries(ludus_game_host_session_tests PRIVATE Ludus::FoundationThreading
         Ludus::GameHost Ludus::GameApi Ludus::FoundationContainers Ludus::FoundationLogging Ludus::FoundationStrings
         Ludus::FoundationTime
@@ -252,8 +277,43 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_game_host_session_tests COMMAND ludus_game_host_session_tests)
     set_tests_properties(ludus_game_host_session_tests PROPERTIES TIMEOUT 120 LABELS "unit;runtime;session;reload")
 
+    # Hosted World presentation: prepared-World catalog, Renderer admission, the built-in provider and Engine
+    # Raster drawing. The fixture Worlds come from the first-person player's cooked floor-and-wall builder.
+    if(TARGET ludus_world_provider)
+        ludus_require_python("Hosted World presentation fixtures")
+        set(game_host_world_fixture "${CMAKE_CURRENT_BINARY_DIR}/world_fixture")
+        add_custom_command(
+            OUTPUT "${game_host_world_fixture}/world.luplay" "${game_host_world_fixture}/world-b.luplay"
+                "${game_host_world_fixture}/world-path.luplay" "${game_host_world_fixture}/world.provider.json"
+                "${game_host_world_fixture}/world-b.provider.json"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/make_world_fixture.py"
+                "${game_host_world_fixture}"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/make_world_fixture.py"
+                "${PROJECT_SOURCE_DIR}/apps/first_person_player/tests/native_fixture.py"
+            COMMENT "Writing the hosted World presentation fixtures"
+            VERBATIM)
+        add_custom_target(ludus_game_host_world_fixture DEPENDS "${game_host_world_fixture}/world.luplay")
+        add_executable(ludus_game_host_world_tests tests/world_presentation_tests.cpp)
+        target_include_directories(ludus_game_host_world_tests PRIVATE
+            ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
+        target_link_libraries(ludus_game_host_world_tests PRIVATE
+            Ludus::GameHost Ludus::GameApi ${game_host_private_libraries} Ludus::GraphicsRhi
+            Ludus::FoundationContainers Ludus::FoundationFilesystem Ludus::FoundationLogging Ludus::FoundationThreading
+            Ludus::FoundationTime Ludus::Platform Ludus::PlatformPacing Ludus::Input Catch2::Catch2WithMain
+            Threads::Threads ${CMAKE_DL_LIBS})
+        ludus_apply_project_defaults(ludus_game_host_world_tests)
+        ludus_enable_test_exceptions(ludus_game_host_world_tests)
+        add_dependencies(ludus_game_host_world_tests ludus_world_provider ludus_game_host_world_fixture)
+        target_compile_definitions(ludus_game_host_world_tests PRIVATE
+            LUDUS_WORLD_PROVIDER_PATH="$<TARGET_FILE:ludus_world_provider>"
+            LUDUS_WORLD_FIXTURE_DIRECTORY="${game_host_world_fixture}")
+        add_test(NAME ludus_game_host_world_tests COMMAND ludus_game_host_world_tests)
+        set_tests_properties(ludus_game_host_world_tests PROPERTIES TIMEOUT 300 LABELS "unit;runtime;session;renderer")
+    endif()
+
     add_executable(ludus_game_host_reload_tests tests/reload_tests.cpp)
     target_include_directories(ludus_game_host_reload_tests PRIVATE ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
+    target_link_libraries(ludus_game_host_reload_tests PRIVATE ${game_host_private_libraries})
     target_link_libraries(ludus_game_host_reload_tests PRIVATE
         Ludus::GameHost Ludus::GameApi Ludus::FoundationContainers Ludus::FoundationLogging Ludus::FoundationStrings
         Ludus::FoundationTime
@@ -348,6 +408,7 @@ if(LUDUS_BUILD_TESTS)
         # Single-process same-session reload journey harness the debugger steps.
         add_executable(ludus_game_host_debugger_journey tests/debugger_journey.cpp)
         target_include_directories(ludus_game_host_debugger_journey PRIVATE ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
+        target_link_libraries(ludus_game_host_debugger_journey PRIVATE ${game_host_private_libraries})
         target_link_libraries(ludus_game_host_debugger_journey PRIVATE
             Ludus::GameHost Ludus::GameApi Ludus::FoundationLogging Ludus::FoundationContainers Ludus::FoundationStrings
             Ludus::FoundationTime

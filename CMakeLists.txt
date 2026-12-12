@@ -596,6 +596,8 @@ else()
     add_subdirectory(modules/graphics/ui_render)
     add_subdirectory(modules/graphics/ui_text)
 
+    # Built-in Qt-free World provider that GameHost loads for prepared-World Play (ADR 0028).
+    add_subdirectory(apps/world_provider)
     # Qt-free static GameHost runtime library and loader (project-live-reload
     # design section 2). Native-only: it uses dlopen and the Platform/RHI
     # session. The editor never links it; a project-owned host executable does.
