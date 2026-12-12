@@ -559,6 +559,17 @@ class Parsers(unittest.TestCase):
         self.assertEqual(metrics["scope=Tick/max_ns"], 44000.0)
         self.assertEqual(metrics["frames/interval_max_ns"], 50000.0)
 
+    def test_perfetto_long_intervals_count_missed_refreshes_not_jitter(self):
+        document = trace_document(frame_count=21)
+        self.assertEqual(runtime_profile.parse_perfetto_scopes(document)["frames/long_interval_fraction"], 0.0)
+        marks = [event for event in document["traceEvents"] if event["name"] == "FrameMark"]
+        marks[5]["ts"] += 4  # 14 us against a 10 us median: jitter
+        for mark in marks[15:]:
+            mark["ts"] += 10  # one 20 us interval: a missed refresh
+        metrics = runtime_profile.parse_perfetto_scopes(document)
+        self.assertEqual(metrics["frames/long_interval_fraction"], 1 / 20)
+        self.assertEqual(metrics["frames/interval_median_ns"], 10000.0)
+
     def test_perfetto_excludes_synthesized_scope_duration(self):
         trace = [
             {"ts": 1, "tid": 1, "ph": "B", "name": "Open"},
@@ -737,6 +748,29 @@ class Execution(unittest.TestCase):
         self.assertIn("Device: Apple M5 (8 GPU cores), Metal, macOS 26.6 (`gpu-apple-m5`)", summary)
         self.assertIn("Engine-selected adapter: Apple M5.", summary)
 
+    def test_report_records_host_conditions_and_warns_when_the_baseline_differs(self):
+        scenario = self.scenario()
+        battery = {"power_source": "battery", "cpu_frequency_governors": ["powersave"], "cpu_boost": True,
+                   "low_power_mode": None}
+        runtime_profile.run_scenarios(
+            ROOT, "test-profile", self.build, self.output, [(scenario, None)], set(), compiler="clang",
+            runner=FakeRunner(["workers=1 median_ns=5\n"]), system_gpus=list, host_conditions=lambda: battery)
+        baseline = self.directory / "baseline.json"
+        (self.output / "report.json").rename(baseline)
+        recorded = json.loads(baseline.read_text())["host_conditions"]
+        self.assertEqual(recorded["power_source"], "battery")
+        self.assertEqual(set(recorded["load_average_1m"]), {"start", "end"})
+        plugged = dict(battery, power_source="ac", low_power_mode=False)
+        report = runtime_profile.run_scenarios(
+            ROOT, "test-profile", self.build, self.output, [(scenario, None)], set(), compiler="clang",
+            runner=FakeRunner(["workers=1 median_ns=5\n"]), system_gpus=list, host_conditions=lambda: plugged,
+            baseline_path=baseline)
+        self.assertEqual(report["baseline"]["condition_differences"], ["power_source"],
+                         "a condition the baseline did not report is not a difference")
+        summary = (self.output / "summary.md").read_text()
+        self.assertIn("Host conditions: power ac; CPU governor powersave; boost on; Low Power Mode off", summary)
+        self.assertIn("Host conditions differ from the baseline (power_source)", summary)
+
     def test_reports_and_refuses_foreign_output_directories(self):
         scenario = self.scenario()
         report = runtime_profile.run_scenarios(
@@ -756,6 +790,50 @@ class Execution(unittest.TestCase):
                                           compiler="clang", runner=FakeRunner(["workers=1 median_ns=5\n"]),
                                           system_gpus=list)
         self.assertTrue((foreign / "keep.txt").is_file())
+
+
+class HostConditions(unittest.TestCase):
+    def test_linux_reads_power_governors_and_boost_from_sysfs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            sysfs = Path(temporary)
+            def write(relative, text):
+                path = sysfs / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text + "\n")
+            self.assertEqual(runtime_profile.observe_host_conditions("Linux", sysfs),
+                             {name: None for name in runtime_profile.COMPARED_HOST_CONDITIONS},
+                             "a desktop or VM without these files reports nothing")
+            write("class/power_supply/AC/type", "Mains")
+            write("class/power_supply/AC/online", "0")
+            write("class/power_supply/BAT0/type", "Battery")
+            write("devices/system/cpu/cpu0/cpufreq/scaling_governor", "powersave")
+            write("devices/system/cpu/cpu1/cpufreq/scaling_governor", "performance")
+            write("devices/system/cpu/cpu2/cpufreq/scaling_governor", "powersave")
+            write("devices/system/cpu/intel_pstate/no_turbo", "1")
+            conditions = runtime_profile.observe_host_conditions("Linux", sysfs)
+            self.assertEqual(conditions["power_source"], "battery")
+            self.assertEqual(conditions["cpu_frequency_governors"], ["performance", "powersave"])
+            self.assertIs(conditions["cpu_boost"], False)
+            write("class/power_supply/AC/online", "1")
+            write("devices/system/cpu/cpufreq/boost", "1")
+            conditions = runtime_profile.observe_host_conditions("Linux", sysfs)
+            self.assertEqual(conditions["power_source"], "ac")
+            self.assertIs(conditions["cpu_boost"], True, "the generic boost switch takes precedence")
+
+    def test_macos_reads_power_source_and_low_power_mode_from_pmset(self):
+        runner = FakeRunner(["Now drawing from 'Battery Power'\n -InternalBattery-0 80%\n",
+                             "System-wide power settings:\n lowpowermode         1\n"])
+        conditions = runtime_profile.observe_host_conditions("Darwin", runner=runner)
+        self.assertEqual([command[:3] for command in runner.commands], [["pmset", "-g", "batt"], ["pmset", "-g"]])
+        self.assertEqual((conditions["power_source"], conditions["low_power_mode"]), ("battery", True))
+        failed = runtime_profile.observe_host_conditions("Darwin", runner=FakeRunner([""], returncode=1))
+        self.assertEqual((failed["power_source"], failed["low_power_mode"]), (None, None))
+
+    def test_only_conditions_both_reports_know_are_compared(self):
+        current = {"host_conditions": {"power_source": "ac", "cpu_boost": True, "low_power_mode": None}}
+        self.assertEqual(runtime_profile.condition_differences(current, {}), [], "older reports record no conditions")
+        baseline = {"host_conditions": {"power_source": "ac", "cpu_boost": False, "low_power_mode": True}}
+        self.assertEqual(runtime_profile.condition_differences(current, baseline), ["cpu_boost"])
 
 
 class Comparison(unittest.TestCase):
@@ -795,6 +873,19 @@ class Comparison(unittest.TestCase):
         hosted = {"host": {"system": "Linux"}, "device": {"declared": None}}
         self.assertTrue(runtime_profile.same_host(hosted, {"host": {"system": "Linux"}}),
                         "reports written before device identity count as undeclared")
+
+    def test_shares_compare_by_absolute_difference_including_a_zero_baseline(self):
+        name = "frames/long_interval_fraction"
+        baseline = self.report({name: [0.0, 0.0, 0.0]})
+        deltas = runtime_profile.compare(self.report({name: [0.02, 0.03, 0.04]}), baseline)["sample"]
+        self.assertTrue(deltas[name]["notable"], "long frames appearing where there were none")
+        self.assertIsNone(deltas[name]["fraction"])
+        self.assertAlmostEqual(deltas[name]["difference"], 0.03)
+        small = runtime_profile.compare(self.report({name: [0.004, 0.005, 0.006]}), baseline)["sample"]
+        self.assertFalse(small[name]["notable"], "below one percentage point")
+        overlapping = runtime_profile.compare(self.report({name: [0.0, 0.05, 0.1]}), baseline)["sample"]
+        self.assertFalse(overlapping[name]["notable"], "overlapping repetition ranges are noise")
+        self.assertEqual(runtime_profile.format_value(name, 0.0125), "1.2%")
 
     def test_failed_scenarios_are_not_compared(self):
         baseline = self.report({"a_ns": [100]})

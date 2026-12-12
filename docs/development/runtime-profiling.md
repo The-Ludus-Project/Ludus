@@ -74,7 +74,7 @@ virtual GPU names itself in its class and identity, as the hosted macOS lane's
 
 | Path | Contents |
 | --- | --- |
-| `report.json` | Schema 1 report: commit, dirty state, preset, compiler, host identity, CI run and runner identity, capabilities, device identity, and per-scenario metrics (median, min, max, relative spread and every sample). With `--baseline`, also per-metric deltas. |
+| `report.json` | Schema 1 report: commit, dirty state, preset, compiler, host identity, [host conditions](#host-conditions), CI run and runner identity, capabilities, device identity, and per-scenario metrics (median, min, max, relative spread and every sample). With `--baseline`, also per-metric deltas. |
 | `summary.md` | The same results as Markdown tables; the workflow appends it to the job summary. |
 | `traces/` | Chrome/Perfetto JSON. Startup keeps each measured launch under `<scenario>-run-<index>.json`. Other trace scenarios keep the last measured run as `<scenario>.json`. Open these in [Perfetto](https://ui.perfetto.dev). |
 | `logs/<scenario>-<run>.log` | Combined stdout/stderr of every warmup and measured run. |
@@ -89,6 +89,16 @@ and the median, p95 and maximum interval between consecutive
 `LUDUS_PROFILE_FRAME()` markers. The marker placement defines the observation
 point. Percentiles use the nearest-rank convention
 shared with `scripts/benchmark-rhi`.
+
+`frames/long_interval_fraction` is the share of those intervals longer than
+1.5 times the run's median interval. With FIFO presentation, a missed refresh
+doubles the interval while ordinary jitter stays below that ratio, so the
+share counts dropped frames without knowing the refresh rate. It complements
+the median, which describes throughput, and p95, which hides up to one slow
+interval in twenty. A uniformly slow run reports a slower median and no long
+intervals. The intervals are CPU timestamps at the marker, not display times;
+see [#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) for
+backend-reported presentation feedback.
 
 Each `max_ns` or `interval_max_ns` sample is the longest observed value in one
 measured repetition. The Markdown row's **Median** gives the typical
@@ -110,6 +120,11 @@ A metric is marked **notable** against its baseline when all of these hold:
 - for trace-derived timings, the shift is at least 250 ns. Trace timestamps are
   quantized by the platform clock (41.67 ns per tick on Apple Silicon).
 
+Shares, the metrics whose names end in `_fraction`, compare by absolute
+difference instead, because a baseline of zero has no relative change. They
+are notable when the repetition ranges do not overlap and the median moved by
+at least one percentage point. The summary shows their change in points.
+
 "Notable" is a prompt to look at the traces, not a regression verdict. Compare
 like with like: the summary warns when the baseline host or declared device
 identity differs.
@@ -126,6 +141,27 @@ check that a lane measured what it claims:
 
 GPU scenarios fail if the engine selects a known software adapter, or if the
 adapter, enabled profile or backend changes between runs.
+
+### Host conditions
+
+Background load, power source and CPU frequency policy move timings between
+sessions on the same host. The report's `host_conditions` object records what
+the host reports, best effort, and `null` for anything it does not:
+
+| Field | Source |
+| --- | --- |
+| `power_source` | `ac` or `battery`: a `Mains` supply in `/sys/class/power_supply` on Linux, `pmset -g batt` on macOS. `null` on desktops and virtual machines that report no supply. |
+| `cpu_frequency_governors` | The distinct `cpufreq` scaling governors across CPUs on Linux, such as `performance` or `powersave`. |
+| `cpu_boost` | Whether frequency boost is enabled: `cpufreq/boost`, or the inverse of `intel_pstate/no_turbo`, on Linux. |
+| `low_power_mode` | macOS Low Power Mode from `pmset -g`. |
+| `load_average_1m` | The one-minute load average at the start and end of the run. A high value means other work shared the host. |
+
+The summary prints these conditions. With `--baseline`, it warns when power
+source, governors, boost or Low Power Mode differ from the baseline's; a
+condition either report lacks is not compared. Rerun both sides under the same
+conditions before acting on a change. The runner records conditions and does
+not change them: fix the governor or close other applications yourself before
+a comparison.
 
 ## Qualify a bounded CPU hitch capture
 
@@ -662,7 +698,8 @@ The workflow never runs on pull requests and is not a required check. To compare
 a branch, run the command locally on the same machine for the base and head
 commits, then pass the base `report.json` as `--baseline`. For a change to GPU
 performance, use a real GPU and run both sides in one sitting, on mains power
-with other applications closed. On the base commit:
+with other applications closed. Check the [host conditions](#host-conditions)
+in both summaries. On the base commit:
 
 ```bash
 ./scripts/profile-engine --capability gpu-apple-m5 --device "Apple M5, Metal, macOS 26.6" --scenario rhi-ordered-graph-gpu-timing --scenario renderer-clustered-lighting --output out/runtime-profile/base
@@ -692,7 +729,7 @@ p95 metric is the median across repetitions of their individual p95 values.
 | Workflow | Scenario and metric | Use |
 | --- | --- | --- |
 | Editor camera navigation | `editor-viewport-navigation`, `EDVIEW/workload=<workload>/latency_p95_ns` | Review analytic-light and mesh-light workloads individually. Inspect `cpu_p95_ns`, `gpu_p95_ns`, the log's `EDVIEWPASS` rows and the trace to attribute a change. The latency metric reaches the test's new-presentation and GPU-sample observation, so it moves in display-refresh steps: a frame whose GPU work no longer fits before the next refresh adds a whole interval. |
-| Engine frame pacing | `world-presented`, `frames/interval_p95_ns` and `frames/interval_max_ns` | Look for recurring slow frames and isolated hitches. The marker intervals include pacing and scheduling. Use `scope=WorldFrame/p95_ns` and the trace to inspect frame work. |
+| Engine frame pacing | `world-presented`, `frames/long_interval_fraction`, `frames/interval_p95_ns` and `frames/interval_max_ns` | The long-interval share estimates dropped frames. Look for recurring slow frames and isolated hitches. The marker intervals include pacing and scheduling. Use `scope=WorldFrame/p95_ns` and the trace to inspect frame work. |
 | Engine simulation | `world-headless`, `scope=WorldTick/p95_ns` | Track the fixed simulation fixture. Inspect tick phase scopes when the total moves. |
 
 Use `renderer-view-preparation`, `editor-texture-display`, and the other module
