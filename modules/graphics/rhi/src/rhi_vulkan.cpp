@@ -23,6 +23,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/render.h>
 #include <ludus/graphics/rhi/rhi.h>
@@ -217,17 +218,17 @@ struct SharedVulkanInstance final
     usize Users = 0;
 };
 SharedVulkanInstance gSharedInstance;
-/// Instance of any live owner, borrowed or shared, or VK_NULL_HANDLE when none holds one.
-VkInstance FindLiveInstance() noexcept
+/// State of any live owner, borrowed or shared.
+const VulkanState* FindLiveVulkanStateOrNull() noexcept
 {
     for (const VulkanState& state : gVulkanStates)
     {
         if (state.Instance != VK_NULL_HANDLE)
         {
-            return state.Instance;
+            return &state;
         }
     }
-    return VK_NULL_HANDLE;
+    return nullptr;
 }
 /// Count a frame's render completion for its surface once its fence is known signaled.
 void CountRenderedFrame(Frame& inoutFrame) noexcept
@@ -782,20 +783,147 @@ ResourceStatus ResourceFailure() noexcept
 // https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceIDProperties.html
 // https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceProperties.html
 static_assert(VK_UUID_SIZE == ADAPTER_IDENTITY_BYTES);
-AdapterIdentity GetVulkanIdentity(VkPhysicalDevice device) noexcept
+// Thanks to Khronos Group, Vulkan Specification, VkPhysicalDeviceDriverProperties:
+// https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceDriverProperties.html
+// The implementation ID survives driver updates and disambiguates a UUID shared by drivers.
+struct VulkanAdapterProperties final
 {
-    AdapterIdentity identity{ .Api = Backend::Vulkan };
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(device, &properties);
-    // Vulkan 1.0 adapters keep a zero identity: they cannot be selected explicitly.
-    if (properties.apiVersion >= VK_API_VERSION_1_1 && vkGetPhysicalDeviceProperties2 != nullptr)
+    VkPhysicalDeviceProperties Device{};
+    VkPhysicalDeviceDriverProperties Driver
     {
-        platform::HostedAdapterIdentity uuids;
-        ReadHostedAdapterIdentity(device, uuids);
-        std::memcpy(identity.Bytes.GetData(), uuids.DeviceUuid.GetData(), ADAPTER_IDENTITY_BYTES);
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
+        .driverID = VK_DRIVER_ID_MAX_ENUM,
+    };
+    AdapterIdentity Identity{};
+};
+
+VulkanAdapterProperties ReadVulkanAdapterProperties(VkPhysicalDevice device, uint32 instanceVersion) noexcept
+{
+    VulkanAdapterProperties output;
+    vkGetPhysicalDeviceProperties(device, &output.Device);
+    if (instanceVersion < VK_API_VERSION_1_1 || vkGetPhysicalDeviceProperties2 == nullptr)
+    {
+        return output;
     }
-    return identity;
+    VkPhysicalDeviceProperties2 properties{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+    const bool hasDriverProperties =
+        (instanceVersion >= VK_API_VERSION_1_2 && output.Device.apiVersion >= VK_API_VERSION_1_2) ||
+        HasDeviceExtension(device, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME) == true;
+    if (hasDriverProperties == true)
+    {
+        properties.pNext = &output.Driver;
+    }
+    // Vulkan 1.0 adapters can report driver details through the extension, but
+    // still keep zero device UUID bytes because they are below the backend baseline.
+    VkPhysicalDeviceIDProperties identity{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
+    if (output.Device.apiVersion >= VK_API_VERSION_1_1)
+    {
+        identity.pNext = properties.pNext;
+        properties.pNext = &identity;
+    }
+    if (properties.pNext != nullptr)
+    {
+        vkGetPhysicalDeviceProperties2(device, &properties);
+        std::memcpy(output.Identity.Bytes.GetData(), identity.deviceUUID, ADAPTER_IDENTITY_BYTES);
+    }
+    if (output.Driver.driverID != VK_DRIVER_ID_MAX_ENUM)
+    {
+        output.Identity.DriverId = static_cast<uint32>(output.Driver.driverID);
+    }
+    return output;
 }
+
+AdapterDriverKind GetVulkanDriverKind(uint32 driverId) noexcept
+{
+    switch (driverId)
+    {
+        case 0:
+            return AdapterDriverKind::Unavailable;
+        case VK_DRIVER_ID_AMD_PROPRIETARY:
+            return AdapterDriverKind::AmdProprietary;
+        case VK_DRIVER_ID_AMD_OPEN_SOURCE:
+            return AdapterDriverKind::AmdOpenSource;
+        case VK_DRIVER_ID_MESA_RADV:
+            return AdapterDriverKind::MesaRadv;
+        case VK_DRIVER_ID_NVIDIA_PROPRIETARY:
+            return AdapterDriverKind::NvidiaProprietary;
+        case VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS:
+            return AdapterDriverKind::IntelProprietaryWindows;
+        case VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA:
+            return AdapterDriverKind::IntelOpenSourceMesa;
+        case VK_DRIVER_ID_IMAGINATION_PROPRIETARY:
+            return AdapterDriverKind::ImaginationProprietary;
+        case VK_DRIVER_ID_QUALCOMM_PROPRIETARY:
+            return AdapterDriverKind::QualcommProprietary;
+        case VK_DRIVER_ID_ARM_PROPRIETARY:
+            return AdapterDriverKind::ArmProprietary;
+        case VK_DRIVER_ID_GOOGLE_SWIFTSHADER:
+            return AdapterDriverKind::GoogleSwiftShader;
+        case VK_DRIVER_ID_GGP_PROPRIETARY:
+            return AdapterDriverKind::GoogleStadia;
+        case VK_DRIVER_ID_BROADCOM_PROPRIETARY:
+            return AdapterDriverKind::BroadcomProprietary;
+        case VK_DRIVER_ID_MESA_LLVMPIPE:
+            return AdapterDriverKind::MesaLlvmPipe;
+        case VK_DRIVER_ID_MOLTENVK:
+            return AdapterDriverKind::MoltenVk;
+        case VK_DRIVER_ID_COREAVI_PROPRIETARY:
+            return AdapterDriverKind::CoreAvionicsProprietary;
+        case VK_DRIVER_ID_JUICE_PROPRIETARY:
+            return AdapterDriverKind::JuiceProprietary;
+        case VK_DRIVER_ID_VERISILICON_PROPRIETARY:
+            return AdapterDriverKind::VeriSiliconProprietary;
+        case VK_DRIVER_ID_MESA_TURNIP:
+            return AdapterDriverKind::MesaTurnip;
+        case VK_DRIVER_ID_MESA_V3DV:
+            return AdapterDriverKind::MesaV3dv;
+        case VK_DRIVER_ID_MESA_PANVK:
+            return AdapterDriverKind::MesaPanVk;
+        case VK_DRIVER_ID_SAMSUNG_PROPRIETARY:
+            return AdapterDriverKind::SamsungProprietary;
+        case VK_DRIVER_ID_MESA_VENUS:
+            return AdapterDriverKind::MesaVenus;
+        case VK_DRIVER_ID_MESA_DOZEN:
+            return AdapterDriverKind::MesaDozen;
+        case VK_DRIVER_ID_MESA_NVK:
+            return AdapterDriverKind::MesaNvk;
+        case VK_DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA:
+            return AdapterDriverKind::ImaginationOpenSourceMesa;
+        case VK_DRIVER_ID_MESA_HONEYKRISP:
+            return AdapterDriverKind::MesaHoneykrisp;
+        case VK_DRIVER_ID_VULKAN_SC_EMULATION_ON_VULKAN:
+            return AdapterDriverKind::VulkanSafetyCriticalEmulation;
+        case VK_DRIVER_ID_MESA_KOSMICKRISP:
+            return AdapterDriverKind::MesaKosmickrisp;
+        case VK_DRIVER_ID_MESA_GFXSTREAM:
+            return AdapterDriverKind::MesaGfxstream;
+        case VK_DRIVER_ID_APE_SOFT:
+            return AdapterDriverKind::ApeSoft;
+        default:
+            return AdapterDriverKind::Unknown;
+    }
+}
+
+AdapterDriverInfo DescribeVulkanDriver(const VulkanAdapterProperties& properties) noexcept
+{
+    const VkPhysicalDeviceDriverProperties& driver = properties.Driver;
+    AdapterDriverInfo output;
+    output.NativeId = properties.Identity.DriverId;
+    output.Kind = GetVulkanDriverKind(output.NativeId);
+    internal::AssignAdapterName({driver.driverName, strnlen(driver.driverName, sizeof(driver.driverName))},
+                                output.Name);
+    internal::AssignAdapterName({driver.driverInfo, strnlen(driver.driverInfo, sizeof(driver.driverInfo))},
+                                output.Info);
+    output.ConformanceVersion =
+    {
+        .Major = driver.conformanceVersion.major,
+        .Minor = driver.conformanceVersion.minor,
+        .Subminor = driver.conformanceVersion.subminor,
+        .Patch = driver.conformanceVersion.patch,
+    };
+    return output;
+}
+
 AdapterKind GetVulkanKind(VkPhysicalDeviceType type) noexcept
 {
     switch (type)
@@ -828,12 +956,14 @@ bool HasGraphicsQueue(VkPhysicalDevice device) noexcept
     }
     return false;
 }
-void DescribeVulkanAdapter(VkPhysicalDevice device, AdapterInfo& outAdapter) noexcept
+void DescribeVulkanAdapter(VkPhysicalDevice device, uint32 instanceVersion, AdapterInfo& outAdapter) noexcept
 {
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(device, &properties);
+    const VulkanAdapterProperties native = ReadVulkanAdapterProperties(device, instanceVersion);
+    const VkPhysicalDeviceProperties& properties = native.Device;
     outAdapter = {};
-    outAdapter.Identity = GetVulkanIdentity(device);
+    outAdapter.Identity = native.Identity;
+    outAdapter.DriverVersion = properties.driverVersion;
+    outAdapter.Driver = DescribeVulkanDriver(native);
     internal::AssignAdapterName(
         {properties.deviceName, strnlen(properties.deviceName, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE)},
         outAdapter.Name);
@@ -852,7 +982,7 @@ void DescribeVulkanAdapter(VkPhysicalDevice device, AdapterInfo& outAdapter) noe
     }
     outAdapter.HasBackendBaseline = outAdapter.Identity.IsAutomatic() == false && HasGraphicsQueue(device) == true;
 }
-AdapterStatus ListAdapters(VkInstance instance, AdapterCatalog& outCatalog) noexcept
+AdapterStatus ListAdapters(VkInstance instance, uint32 instanceVersion, AdapterCatalog& outCatalog) noexcept
 {
     uint32 count = 0;
     if (vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS)
@@ -862,7 +992,9 @@ AdapterStatus ListAdapters(VkInstance instance, AdapterCatalog& outCatalog) noex
     StaticArray<VkPhysicalDevice, MAX_PHYSICAL_DEVICES> devices{};
     uint32 listed = count < MAX_PHYSICAL_DEVICES ? count : MAX_PHYSICAL_DEVICES;
     const VkResult result = vkEnumeratePhysicalDevices(instance, &listed, devices.GetData());
-    if (result != VK_SUCCESS && result != VK_INCOMPLETE)
+    // Only accept an incomplete enumeration when the reported count already explains
+    // the truncation. A newly added adapter could make a UUID-only request ambiguous.
+    if (result != VK_SUCCESS && (result != VK_INCOMPLETE || count <= MAX_PHYSICAL_DEVICES))
     {
         return AdapterStatus::Failed;
     }
@@ -872,7 +1004,7 @@ AdapterStatus ListAdapters(VkInstance instance, AdapterCatalog& outCatalog) noex
         AdapterInfo* entryOrNull = internal::ReserveCatalogEntryOrNull(outCatalog);
         if (entryOrNull != nullptr)
         {
-            DescribeVulkanAdapter(devices[i], *entryOrNull);
+            DescribeVulkanAdapter(devices[i], instanceVersion, *entryOrNull);
         }
     }
     outCatalog.ReportedCount = count > outCatalog.ReportedCount ? count : outCatalog.ReportedCount;
@@ -980,10 +1112,10 @@ AdapterStatus EnumerateAdapters(AdapterCatalog& outCatalog) noexcept
     InitializeRenderDocRuntime();
     // Any live owner's instance enumerates the same adapters; reloading volk for a temporary
     // instance would replace the function table that owner is dispatching through.
-    const VkInstance live = FindLiveInstance();
-    if (live != VK_NULL_HANDLE)
+    const VulkanState* liveOrNull = FindLiveVulkanStateOrNull();
+    if (liveOrNull != nullptr)
     {
-        return ListAdapters(live, outCatalog);
+        return ListAdapters(liveOrNull->Instance, liveOrNull->NativeInstanceVersion, outCatalog);
     }
     // Without a session, list through a temporary instance and unload it again, so the
     // next Initialize loads the loader and its instance functions from a clean state.
@@ -999,7 +1131,9 @@ AdapterStatus EnumerateAdapters(AdapterCatalog& outCatalog) noexcept
     const VkApplicationInfo application
     {
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-        .apiVersion = loaderVersion >= VK_API_VERSION_1_1 ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0,
+        .apiVersion = loaderVersion >= VK_API_VERSION_1_2   ? VK_API_VERSION_1_2
+                      : loaderVersion >= VK_API_VERSION_1_1 ? VK_API_VERSION_1_1
+                                                            : VK_API_VERSION_1_0,
     };
     const VkInstanceCreateInfo info
     {
@@ -1013,7 +1147,7 @@ AdapterStatus EnumerateAdapters(AdapterCatalog& outCatalog) noexcept
         return AdapterStatus::Failed;
     }
     volkLoadInstance(instance);
-    const AdapterStatus status = ListAdapters(instance, outCatalog);
+    const AdapterStatus status = ListAdapters(instance, application.apiVersion, outCatalog);
     vkDestroyInstance(instance, nullptr);
     volkFinalize();
     return status;
@@ -1024,7 +1158,7 @@ bool GetSelectedAdapter(AdapterInfo& outAdapter) noexcept
     {
         return false;
     }
-    DescribeVulkanAdapter(GetVulkan().Physical, outAdapter);
+    DescribeVulkanAdapter(GetVulkan().Physical, GetVulkan().NativeInstanceVersion, outAdapter);
     return true;
 }
 bool Supports(BackendSelection selection) noexcept
@@ -1110,8 +1244,9 @@ static bool InitializeInstance(const ApplicationInfo& app) noexcept
         hasVersion12 == true;
     return true;
 }
-static bool ConnectPrimarySurface(const WindowInfo& window) noexcept
+static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAmbiguous) noexcept
 {
+    outIsAdapterAmbiguous = false;
     if (GetVulkan().Instance == VK_NULL_HANDLE)
     {
         return false;
@@ -1491,12 +1626,35 @@ static bool ConnectPrimarySurface(const WindowInfo& window) noexcept
     {
         LUDUS_LOG_WARN(LOG_RHI, "No Vulkan adapter matches the hosting editor's; it will refuse this game's images");
     }
-    // R14a: an explicit catalog identity restricts selection to that adapter.
+    // Recheck the exact identity against the full startup enumeration before opening a device.
     const AdapterIdentity* requestedOrNull = internal::GetRequestedAdapterOrNull();
+    usize requestedIndex = count;
+    if (requestedOrNull != nullptr)
+    {
+        for (usize index = 0; index < count; ++index)
+        {
+            const VulkanAdapterProperties properties =
+                ReadVulkanAdapterProperties(devices[index], GetVulkan().NativeInstanceVersion);
+            if (properties.Identity == *requestedOrNull)
+            {
+                if (requestedIndex != count)
+                {
+                    const VulkanAdapterProperties first =
+                        ReadVulkanAdapterProperties(devices[requestedIndex], GetVulkan().NativeInstanceVersion);
+                    internal::ReportAmbiguousAdapter(DescribeVulkanDriver(first),
+                                                     DescribeVulkanDriver(properties),
+                                                     nullptr);
+                    outIsAdapterAmbiguous = true;
+                    return false;
+                }
+                requestedIndex = index;
+            }
+        }
+    }
     for (usize position = 0; position < count; ++position)
     {
         const usize i = order[position];
-        if (requestedOrNull != nullptr && GetVulkanIdentity(devices[i]) != *requestedOrNull)
+        if (requestedOrNull != nullptr && i != requestedIndex)
         {
             continue;
         }
@@ -1637,9 +1795,10 @@ StartupError Start(const ApplicationInfo& app, const WindowInfo& window, uint32 
     {
         return StartupError::InstanceUnavailable;
     }
-    if (ConnectPrimarySurface(window) == false)
+    bool isAdapterAmbiguous = false;
+    if (ConnectPrimarySurface(window, isAdapterAmbiguous) == false)
     {
-        return StartupError::SurfaceUnavailable;
+        return isAdapterAmbiguous == true ? StartupError::AdapterUnavailable : StartupError::SurfaceUnavailable;
     }
     if (InitializeFrameResources() == false)
     {

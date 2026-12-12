@@ -45,12 +45,14 @@
 #include <ludus/graphics/renderer/render_graph_capture.hpp>
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/ray.h>
 #include <ludus/platform/entropy.h>
 #include <ludus/runtime/resources/scene.h>
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -681,6 +683,8 @@ Array<math::Vector3> CaptureReference(const CaptureDevice& device,
     REQUIRE(capture.GetInfo(info) == true);
     CHECK(info.InvalidContributions == 0);
     CHECK(info.MinimumSamples == CAPTURE_SAMPLES);
+    CHECK(info.MaximumSamples == CAPTURE_SAMPLES);
+    CHECK(info.Traversal == traversal);
     Array<renderer::ReferencePixel> pixels;
     REQUIRE(capture.CopyPixels(pixels, error) == true);
     REQUIRE(pixels.GetSize() == usize{CAPTURE_WIDTH} * CAPTURE_HEIGHT);
@@ -704,18 +708,14 @@ enum class RayGraphConfiguration : uint8
     ComputeBvh,
 };
 
-/// Capture the World through the compute ray-tracing template, the general graph, as the Editor's World graph
-/// capture does. Optionally save its LURGCAP file.
+/// Capture the selected resource as raw linear radiance through the Editor's World graph capture.
 Array<math::Vector3> CaptureGraph(const CaptureDevice& device,
                                   const RenderScene& scene,
                                   const renderer::ViewDescription& view,
-                                  const QString& savePath = {},
-                                  RayGraphConfiguration configuration = RayGraphConfiguration::NativeQuery)
+                                  const ViewportRasterSource& source,
+                                  const QString& savePath,
+                                  const QByteArray& sceneIdentity = {})
 {
-    ViewportRasterSource source;
-    source.PackagePath = configuration == RayGraphConfiguration::NativeQuery
-                             ? QStringLiteral(LUDUS_EDITOR_COMPUTE_RAY_GRAPH_FIXTURE)
-                             : QStringLiteral(LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE);
     ViewportGraphCapture capture;
     QSize extent;
     QString error;
@@ -726,16 +726,20 @@ Array<math::Vector3> CaptureGraph(const CaptureDevice& device,
                                        QSize(static_cast<int32>(CAPTURE_WIDTH), static_cast<int32>(CAPTURE_HEIGHT)),
                                        CAPTURE_SAMPLES,
                                        extent,
-                                       error);
+                                       error,
+                                       sceneIdentity);
     INFO(error.toStdString());
     REQUIRE(isLoaded == true);
     REQUIRE(extent == QSize(static_cast<int32>(CAPTURE_WIDTH), static_cast<int32>(CAPTURE_HEIGHT)));
-    REQUIRE(capture.Begin(scene, view, error) == true);
+    const bool hasBegun = capture.Begin(scene, view, error);
+    INFO(error.toStdString());
+    REQUIRE(hasBegun == true);
     QElapsedTimer timer;
     timer.start();
     while (capture.IsRunning() == true && timer.elapsed() < CAPTURE_WAIT_MILLISECONDS)
     {
         static_cast<void>(capture.Service());
+        QThread::msleep(1);
     }
     INFO(capture.GetError().toStdString());
     REQUIRE(capture.GetPhase() == renderer::RenderGraphCapturePhase::Complete);
@@ -754,6 +758,21 @@ Array<math::Vector3> CaptureGraph(const CaptureDevice& device,
     }
     capture.Release();
     return radiance;
+}
+
+/// Capture the World through the compute ray-tracing template, the general graph, as the Editor's World graph
+/// capture does. Optionally save its LURGCAP file.
+Array<math::Vector3> CaptureGraph(const CaptureDevice& device,
+                                  const RenderScene& scene,
+                                  const renderer::ViewDescription& view,
+                                  const QString& savePath = {},
+                                  RayGraphConfiguration configuration = RayGraphConfiguration::NativeQuery)
+{
+    ViewportRasterSource source;
+    source.PackagePath = configuration == RayGraphConfiguration::NativeQuery
+                             ? QStringLiteral(LUDUS_EDITOR_COMPUTE_RAY_GRAPH_FIXTURE)
+                             : QStringLiteral(LUDUS_EDITOR_COMPUTE_BVH_GRAPH_FIXTURE);
+    return CaptureGraph(device, scene, view, source, savePath);
 }
 
 /// Region means of one capture.
@@ -1388,4 +1407,123 @@ TEST_CASE("The Khronos anisotropy World exports its cooked scene and matched cap
     }
     WriteFile(output.filePath(QStringLiteral("reference-comparison.json")),
               QJsonDocument(comparisons).toJson(QJsonDocument::Indented));
+}
+
+TEST_CASE("A saved Lambertian World exports raw environment radiance", "[.analytic-radiance][reference-compute]")
+{
+    const QDir output(qEnvironmentVariable("LUDUS_ANALYTIC_RADIANCE_OUTPUT"));
+    const QString sourcePath = qEnvironmentVariable("LUDUS_ANALYTIC_RADIANCE_SOURCE");
+    ViewportRasterSource graph;
+    graph.PackagePath = qEnvironmentVariable("LUDUS_ANALYTIC_RADIANCE_GRAPH");
+    const QString exportId = qEnvironmentVariable("LUDUS_ANALYTIC_RADIANCE_EXPORT");
+    REQUIRE(qEnvironmentVariableIsEmpty("LUDUS_ANALYTIC_RADIANCE_OUTPUT") == false);
+    REQUIRE(sourcePath.isEmpty() == false);
+    REQUIRE(exportId.isEmpty() == false);
+
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QDir root(QFileInfo(project.path()).canonicalFilePath());
+    const QString importedPath = root.filePath(QStringLiteral("patch.pbrt"));
+    const QString worldPath = root.filePath(QStringLiteral("patch.world.json"));
+    REQUIRE(QFile::copy(sourcePath, importedPath) == true);
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument empty;
+    REQUIRE(empty.LoadSchema(schema, error) == true);
+    REQUIRE(empty.New(error) == true);
+    WriteFile(worldPath, empty.Encode());
+    {
+        WorldWorkspace workspace;
+        workspace.SetProject(root.path(), 1);
+        REQUIRE(workspace.Open(worldPath) == true);
+        REQUIRE(workspace.ImportScene(importedPath) == true);
+        WaitForValidatedScene(workspace);
+        INFO(GetStatusText(workspace).toStdString());
+        REQUIRE(workspace.Document().SceneLevel().isEmpty() == false);
+        REQUIRE(workspace.Save() == true);
+        WaitForValidatedScene(workspace);
+        INFO(GetStatusText(workspace).toStdString());
+        REQUIRE(workspace.Dirty() == false);
+        workspace.StopPreview();
+    }
+
+    WorldWorkspace reopened;
+    reopened.SetProject(root.path(), 2);
+    REQUIRE(reopened.Open(worldPath) == true);
+    WaitForValidatedScene(reopened);
+    REQUIRE(QFile::copy(worldPath, output.filePath(QStringLiteral("patch.world.json"))) == true);
+    const QString cookedScene = output.filePath(QStringLiteral("scene.luscn"));
+    RenderScene saved;
+    const bool hasCookedScene = ExportCookedWorldScene(root.path(),
+                                                       reopened.Document(),
+                                                       cookedScene,
+                                                       output.filePath(QStringLiteral("scene.manifest.json")),
+                                                       error,
+                                                       &saved);
+    INFO(error.toStdString());
+    REQUIRE(hasCookedScene == true);
+    const QJsonObject camera = reopened.Document().SceneLevel().value(QStringLiteral("camera")).toObject();
+    saved.HasStartView = TryParseStartView(camera, saved.StartView);
+    REQUIRE(saved.HasStartView == true);
+    reopened.StopPreview();
+
+    REQUIRE(saved.Definition.Get() != nullptr);
+    REQUIRE(saved.Definition->Objects.GetSize() == 1);
+    REQUIRE(saved.Definition->Lights.IsEmpty() == true);
+    REQUIRE(saved.Definition->Environment.Pixels.IsEmpty() == true);
+    const resources::SceneMaterial& material = saved.Definition->Materials[saved.Definition->Objects[0].Material];
+    REQUIRE(material.Scattering.Model == format::MaterialModel::Diffuse);
+    REQUIRE(material.Emission == math::Vector3{});
+
+    renderer::ViewDescription referenceView;
+    renderer::ViewDescription graphView;
+    REQUIRE(saved.DescribeSavedView(CAPTURE_WIDTH, CAPTURE_HEIGHT, false, referenceView, error) == true);
+    REQUIRE(saved.DescribeSavedView(CAPTURE_WIDTH, CAPTURE_HEIGHT, true, graphView, error) == true);
+    WriteFile(output.filePath(QStringLiteral("view.bin")), EncodeView(graphView));
+
+    CaptureDevice device;
+    REQUIRE(device.IsAvailable == true);
+    rhi::DeviceInfo adapter;
+    REQUIRE(rhi::GetDeviceInfo(device.Device, adapter) == rhi::DeviceStatus::Ready);
+    REQUIRE(adapter.Startup.SelectedBackend == rhi::Backend::Vulkan);
+    rhi::MeasurementAdapter measurement;
+    REQUIRE(rhi::GetMeasurementAdapter(device.Device, measurement) == rhi::RasterStatus::Ready);
+    qInfo() << "Editor Vulkan adapter:" << adapter.Adapter.Name.GetData()
+            << "driverVersion:" << measurement.DriverVersion << "inlineRayQueries:" << adapter.Enabled.RayQueries;
+    static_cast<void>(CaptureReference(device,
+                                       saved,
+                                       referenceView,
+                                       renderer::ReferenceTraversal::CpuOracle,
+                                       output.filePath(QStringLiteral("editor-cpu.luhdr"))));
+
+    rhi::ComputeCapabilities compute;
+    const rhi::RasterStatus computeStatus = rhi::GetComputeCapabilities(device.Device, compute);
+    if (computeStatus == rhi::RasterStatus::Unsupported)
+    {
+        SKIP("[capability-unavailable:compute-storage] The selected Vulkan adapter cannot run the GPU reference or "
+             "graph");
+    }
+    REQUIRE(computeStatus == rhi::RasterStatus::Ready);
+    static_cast<void>(CaptureReference(device,
+                                       saved,
+                                       referenceView,
+                                       renderer::ReferenceTraversal::GpuCompute,
+                                       output.filePath(QStringLiteral("editor-gpu.luhdr"))));
+
+    const bool hasExport = ViewportGraphCapture::FindExportResource(graph.PackagePath,
+                                                                    exportId,
+                                                                    graph.OutputResource,
+                                                                    error,
+                                                                    &graph.OutputTarget);
+    INFO(error.toStdString());
+    REQUIRE(hasExport == true);
+    REQUIRE(saved.Identity.isEmpty() == false);
+    WriteFile(output.filePath(QStringLiteral("editor-scene-identity.txt")), saved.Identity.toHex());
+    static_cast<void>(CaptureGraph(device,
+                                   saved,
+                                   graphView,
+                                   graph,
+                                   output.filePath(QStringLiteral("editor-graph.lurgcap")),
+                                   saved.Identity));
 }

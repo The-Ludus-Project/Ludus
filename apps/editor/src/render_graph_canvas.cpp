@@ -316,14 +316,21 @@ enum class CanvasLabelRole : uint8
     Annotation,
 };
 
+float64 ComputeCanvasLabelScale(const QFont& font, float64 viewScale, CanvasLabelRole role)
+{
+    const float64 minimumPixelHeight =
+        role == CanvasLabelRole::Title ? MINIMUM_TITLE_PIXEL_HEIGHT : MINIMUM_LABEL_PIXEL_HEIGHT;
+    return math::Max(1.0, minimumPixelHeight / (QFontMetricsF(font).height() * viewScale));
+}
+
 /// Titles may use at most this many lines, and only when the card's coloured header is tall enough for them.
 constexpr qsizetype MAXIMUM_TITLE_LINES = 2;
 
 /// How many lines of the title font, kept legible at viewScale, fit in a header this tall (scene units).
 qsizetype GetTitleLineCapacity(const QFont& font, float64 viewScale, float64 headerHeight)
 {
-    const float64 lineHeight = QFontMetricsF(font).height() *
-                               math::Max(1.0, MINIMUM_TITLE_PIXEL_HEIGHT / (QFontMetricsF(font).height() * viewScale));
+    const float64 lineHeight =
+        QFontMetricsF(font).height() * ComputeCanvasLabelScale(font, viewScale, CanvasLabelRole::Title);
     return std::clamp(static_cast<qsizetype>(headerHeight / lineHeight), qsizetype{1}, MAXIMUM_TITLE_LINES);
 }
 
@@ -336,10 +343,7 @@ void SetScaledLabel(QGraphicsSimpleTextItem& inoutLabel,
                     float64 availableWidth,
                     qsizetype maximumLines = 1)
 {
-    const float64 minimumPixelHeight =
-        role == CanvasLabelRole::Title ? MINIMUM_TITLE_PIXEL_HEIGHT : MINIMUM_LABEL_PIXEL_HEIGHT;
-    const float64 labelScale =
-        math::Max(1.0, minimumPixelHeight / (QFontMetricsF(inoutLabel.font()).height() * viewScale));
+    const float64 labelScale = ComputeCanvasLabelScale(inoutLabel.font(), viewScale, role);
     inoutLabel.setScale(labelScale);
     const QFontMetricsF metrics(inoutLabel.font());
     inoutLabel.setText(role == CanvasLabelRole::Title
@@ -1903,17 +1907,23 @@ void RenderGraphCanvas::updateSemanticZoom(bool shouldForce)
             }
         }
     }
-    if (mDiagnosticComparisonOrNull != nullptr)
-    {
-        mDiagnosticComparisonOrNull->setVisible(hasReadableCards == true);
-    }
     if (mDiagnosticLabelOrNull != nullptr)
     {
-        SetScaledLabel(*mDiagnosticLabelOrNull,
+        QGraphicsSimpleTextItem& label = *mDiagnosticLabelOrNull;
+        const float64 availableWidth =
+            mDiagnosticComparisonOrNull != nullptr ? viewport()->width() / viewScale : NODE_WIDTH - 2 * NODE_PADDING;
+        SetScaledLabel(label,
                        hasReadableCards == true ? mDiagnosticText : QStringLiteral("!"),
                        viewScale,
                        CanvasLabelRole::Title,
-                       hasReadableCards == true ? NODE_WIDTH - 2 * NODE_PADDING : NODE_WIDTH / viewScale);
+                       hasReadableCards == true ? availableWidth : NODE_WIDTH / viewScale);
+        if (mDiagnosticComparisonOrNull != nullptr)
+        {
+            QGraphicsSimpleTextItem& comparison = *mDiagnosticComparisonOrNull;
+            comparison.setScale(ComputeCanvasLabelScale(comparison.font(), viewScale, CanvasLabelRole::Annotation));
+            comparison.setPos(label.x(), label.y() + label.boundingRect().height() * label.scale() + NODE_PADDING);
+            comparison.setVisible(hasReadableCards);
+        }
     }
 }
 
@@ -2959,22 +2969,22 @@ bool RenderGraphCanvas::ShowDiagnostic(const QJsonObject& location,
     const QString target = port.isEmpty() == false ? port : location.value(QStringLiteral("field")).toString();
     mDiagnosticText = (isWarning == true ? QStringLiteral("Warning: %1") : QStringLiteral("Error: %1"))
                           .arg(target.isEmpty() == true ? owner : target);
-    label->setText(
-        QFontMetricsF(label->font()).elidedText(mDiagnosticText, Qt::ElideRight, NODE_WIDTH - NODE_PADDING * 2));
     label->setBrush(diagnosticColour);
     label->setPos(NODE_PADDING, viewOrNull->Frame->rect().bottom() + NODE_PADDING);
     label->setToolTip(description.toHtmlEscaped());
-    QRectF diagnosticBounds = mDiagnosticMarkerOrNull->sceneBoundingRect().united(label->sceneBoundingRect());
     if (comparison.isEmpty() == false)
     {
         mDiagnosticComparisonOrNull = new QGraphicsSimpleTextItem(comparison, mDiagnosticMarkerOrNull);
         mDiagnosticComparisonOrNull->setAcceptedMouseButtons(Qt::NoButton);
         mDiagnosticComparisonOrNull->setBrush(label->brush());
-        mDiagnosticComparisonOrNull->setPos(label->x(), label->y() + label->boundingRect().height());
         mDiagnosticComparisonOrNull->setToolTip(description.toHtmlEscaped());
-        diagnosticBounds = diagnosticBounds.united(mDiagnosticComparisonOrNull->sceneBoundingRect());
     }
     updateSemanticZoom(true);
+    QRectF diagnosticBounds = mDiagnosticMarkerOrNull->sceneBoundingRect().united(label->sceneBoundingRect());
+    if (mDiagnosticComparisonOrNull != nullptr && mDiagnosticComparisonOrNull->isVisible() == true)
+    {
+        diagnosticBounds = diagnosticBounds.united(mDiagnosticComparisonOrNull->sceneBoundingRect());
+    }
     ensureVisible(diagnosticBounds);
     return true;
 }

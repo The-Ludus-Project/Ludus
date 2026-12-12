@@ -261,8 +261,8 @@ picks the native adapter; [multiple surfaces](#multiple-surfaces-per-device-r14b
 
 Include `ludus/graphics/rhi/adapter.h` to list a native build's adapters
 without starting a device. `GetAdapterCatalog` reports, in API order, each
-adapter's stable identity, name, kind, PCI vendor/device IDs, reported memory,
-raw 2D texture edge and whether it meets the backend baseline (Vulkan 1.1 with a
+adapter's stable identity, name, kind, PCI vendor/device IDs, driver properties,
+reported memory, raw 2D texture edge and whether it meets the backend baseline (Vulkan 1.1 with a
 graphics queue, Metal Mac2/Apple4, Direct3D 12 feature level 11.0). It works
 before, during and after a session and never changes it. The catalog holds
 `MAX_CATALOG_ADAPTERS` entries; `ReportedCount` greater than `Count` means it
@@ -276,28 +276,57 @@ if (rhi::GetAdapterCatalog(catalog) == rhi::AdapterStatus::Ready)
 {
     for (ludus::foundation::usize i = 0; i < catalog.Count; ++i)
     {
-        // Offer catalog.Adapters[i].Name; keep Identity in the user's settings.
+        // Offer Name and Driver.Name; keep the full Identity in the user's settings.
     }
 }
 rhi::DeviceDescription request;
 request.Adapter = chosen.Identity; // All-zero bytes keep the automatic choice.
 rhi::StartupInfo failure;
 const auto started = rhi::CreateDevice(app, window, request, device, surface, &failure);
-// Failed with failure.Error == AdapterUnavailable: the adapter is gone or below
-// the baseline. Offer the catalog again, or clear request.Adapter for Auto.
+// On AdapterUnavailable, show failure.AdapterSelectionMessage when present.
+// Refresh the catalog or let the user clear request.Adapter for Auto.
 ```
 
-The identity is a Vulkan device UUID, a Direct3D 12 LUID or a Metal registry ID.
-A Vulkan UUID and Metal registry ID survive restarts while the driver and
-hardware stay the same; a Direct3D 12 LUID changes after a reboot. An identity
-from another backend returns `InvalidDescription`, and an explicit identity on a
-browser build returns `Unsupported`. Creation looks the identity up in the
-catalog before any backend work. An absent or below-baseline adapter returns
-`Failed` with `StartupError::AdapterUnavailable`, leaves the outputs null and
-opens no session. After Ready, the session is checked against the request; an
-imported native device on another adapter is torn down with the same error.
-Required workloads still apply on the chosen adapter. Explicit selection never
-falls back to another adapter.
+Vulkan identities combine the device UUID with the reported `VkDriverId`.
+Two implementations can share a device UUID, and the driver ID stays stable
+across driver updates. Persist both fields. A legacy UUID-only selection (zero
+`DriverId`) still opens the device when its UUID has exactly one match in a
+complete catalog. When several entries match, `CreateDevice` fails with
+`StartupError::AdapterUnavailable` and an `AdapterSelectionMessage` that names
+the conflicting drivers when available. Refresh the catalog and choose a
+driver-specific entry. If the entries still have equal identities, restrict
+the Vulkan loader to the preferred driver manifest with `VK_DRIVER_FILES` and
+retry. A truncated catalog also prevents resolving a UUID-only selection.
+
+Direct3D 12 uses a LUID valid until reboot. Metal uses the native registry ID.
+An identity from another backend returns `InvalidDescription`. An explicit
+identity on a browser build returns `Unsupported`. Missing, ambiguous and
+below-baseline choices fail before a device is published. RHI checks the actual
+adapter after startup, including for an imported native device. Required
+workloads still apply to the selected adapter.
+
+Vulkan reads the registered implementation ID, name, additional information and
+four-component conformance test suite version using Vulkan 1.2 driver properties
+or `VK_KHR_driver_properties`. Ludus stores both the native ID and a portable
+`AdapterDriverKind`. A newer ID remains selectable even if this build maps it
+to `Unknown`. A zero driver ID and `Unavailable` kind mean the backend could
+not report these properties. Compare the raw `DriverVersion` only within the
+same implementation. The conformance version describes the test suite version
+the driver passed.
+
+Metal reports its device name and registry ID in the catalog. Its measurement
+identifies a Metal device by name, with PCI IDs and driver fields unavailable.
+Direct3D 12 reports the DXGI adapter name, PCI IDs and software classification,
+with the driver fields unavailable. Browser measurements expose the identity
+fields the browser grants and leave the driver fields unavailable.
+`GetMeasurementAdapter`, graphics-capture manifests and runtime-profile reports
+carry the driver's identity alongside the device. Capture manifests retain
+`driverVersion` and add `driverKind`, `driverId`, `driverName`, `driverInfo` and
+`driverConformanceVersion`. These use zero identifiers and empty strings for
+unavailable values. See Khronos's
+[driver properties](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceDriverProperties.html)
+and [device UUID](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceIDProperties.html)
+contracts.
 
 `DeviceInfo::Adapter` reports the catalog entry of the session's adapter while
 Ready, including an automatic choice; browser sessions leave it zero. These are
@@ -312,7 +341,10 @@ UTF-8 name shortening, foreign/browser/absent/below-baseline rejection without
 backend work, raw-versus-enabled reporting and post-Ready mismatch teardown. The
 macOS Metal suite lists the system devices, starts on a catalog entry and
 rejects an unknown identity. Vulkan and Direct3D 12 use the same contract;
-their first hardware runs are the Linux batch and Windows Direct3D 12 lanes.
+their hardware lanes are the Linux batch and Windows Direct3D 12 lanes. Linux
+coverage checks the driver fields through native Vulkan, including llvmpipe
+catalog, measurement and capture records. The dual-driver qualification test
+requires one physical GPU exposed by two Vulkan drivers.
 
 ### Multiple surfaces per device (R14b)
 

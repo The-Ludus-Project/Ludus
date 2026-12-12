@@ -543,6 +543,7 @@ Status CreateReferenceComputePipelines(rhi::DeviceHandle device,
                                        const rhi::RasterShaderDescription& trace,
                                        const rhi::RasterShaderDescription* opticalTraceOrNull,
                                        const rhi::RasterShaderDescription& reduce,
+                                       bool hasStrandTrace,
                                        ReferenceComputePipelines& outPipelines) noexcept
 {
     rhi::ComputeCapabilities capabilities;
@@ -555,7 +556,7 @@ Status CreateReferenceComputePipelines(rhi::DeviceHandle device,
     {
         return Status::Unsupported;
     }
-    if (IsExpectedKernel(trace, true) == false || IsExpectedKernel(reduce, false) == false ||
+    if (IsExpectedKernel(trace, hasStrandTrace == false) == false || IsExpectedKernel(reduce, false) == false ||
         (opticalTraceOrNull != nullptr && IsExpectedKernel(*opticalTraceOrNull, true) == false))
     {
         return Status::InvalidDescription;

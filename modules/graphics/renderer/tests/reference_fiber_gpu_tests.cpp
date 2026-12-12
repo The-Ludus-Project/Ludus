@@ -1,7 +1,11 @@
 #include "../src/internal/reference_fiber.h"
+#include "../src/internal/reference_strand_scene.h"
 #include "reference_fiber_bundle_fixture.h"
 #include "reference_fiber_parity.h"
 #include "reference_fiber_parity_layout.h"
+#include "reference_strand_intersection_fixture.h"
+#include "reference_strand_parity.h"
+#include "reference_strand_parity_layout.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
@@ -96,7 +100,7 @@ void PrepareRecords(Records& outRecords) noexcept
     }
 }
 
-void ExecuteFiberParity(Records& inoutRecords)
+void ExecuteReferenceFixture(const rhi::RasterShaderDescription& shader, Records& inoutRecords)
 {
     rhi::Shutdown();
     struct ShutdownDevice final
@@ -121,7 +125,6 @@ void ExecuteFiberParity(Records& inoutRecords)
                                          { .Role = rhi::BufferRole::Storage, .Size = BYTES },
                                          {reinterpret_cast<const uint8*>(inoutRecords.GetData()), BYTES},
                                          buffer)) == true);
-    const rhi::RasterShaderDescription shader = ludus::shaders::reference_fiber_parity::Compute();
     rhi::RasterShaderHandle shaderHandle;
     rhi::BindingLayoutHandle layout;
     REQUIRE(IsAccepted(rhi::CreateRasterShader(device, shader, shaderHandle)) == true);
@@ -151,7 +154,7 @@ void ExecuteFiberParity(Records& inoutRecords)
         .Groups = {1, 1, 1},
     };
     rhi::GraphPassDescription pass;
-    pass.Name = "reference fiber parity";
+    pass.Name = "reference fixture parity";
     pass.Uses = &use;
     pass.UseCount = 1;
     pass.SideEffect = true;
@@ -410,7 +413,7 @@ TEST_CASE("Reference fiber evaluation and sampling agree on native compute",
 {
     Records records;
     PrepareRecords(records);
-    ExecuteFiberParity(records);
+    ExecuteReferenceFixture(ludus::shaders::reference_fiber_parity::Compute(), records);
     for (usize i = 0; i < LUDUS_FIBER_PARITY_THREADS; ++i)
     {
         CAPTURE(i);
@@ -460,4 +463,121 @@ TEST_CASE("Reference fiber evaluation and sampling agree on native compute",
     CheckAngularQuadrature(records);
     CheckCylinderProbes(records);
     CheckBundleContributions(records);
+}
+
+TEST_CASE("Compact curved strand intersection agrees on native compute",
+          "[renderer][gpu][reference-compute][strand-intersection]")
+{
+    namespace strand = ludus::graphics::renderer::strand_intersection_fixture;
+    Records records;
+    records[LUDUS_STRAND_PARITY_COUNT_WORD].X = float32(strand::PROBE_COUNT);
+    for (usize i = 0; i < strand::PROBE_COUNT; ++i)
+    {
+        const usize index = i * LUDUS_FIBER_PARITY_WORDS;
+        const strand::StrandProbe& probe = strand::PROBES[i];
+        const math::CubicBezier3& curve = probe.Span.CurveWorld;
+        constexpr usize CUBIC_DEGREE = 3;
+        const math::Vector3 firstWorld = curve.Control[0];
+        const math::Vector3 secondWorld = curve.Control[1];
+        const math::Vector3 thirdWorld = curve.Control[2];
+        const math::Vector3 lastWorld = curve.Control[CUBIC_DEGREE];
+        records[index] = {firstWorld.X, firstWorld.Y, firstWorld.Z, probe.Span.StartRadiusWorld};
+        records[index + 1] = {secondWorld.X, secondWorld.Y, secondWorld.Z, probe.Span.EndRadiusWorld};
+        records[index + 2] = {thirdWorld.X, thirdWorld.Y, thirdWorld.Z, float32(probe.Span.Strand)};
+        records[index + CUBIC_DEGREE] = {lastWorld.X, lastWorld.Y, lastWorld.Z, float32(probe.Span.Caps)};
+        const math::Vector3 originWorld = probe.Ray.RayWorld.Origin;
+        const math::Vector3 directionWorld = probe.Ray.RayWorld.Direction;
+        records[index + LUDUS_STRAND_PARITY_IN_ORIGIN_WORD] = {originWorld.X,
+                                                               originWorld.Y,
+                                                               originWorld.Z,
+                                                               probe.Ray.MinimumDistanceWorld};
+        records[index + LUDUS_STRAND_PARITY_IN_DIRECTION_WORD] = {directionWorld.X,
+                                                                  directionWorld.Y,
+                                                                  directionWorld.Z,
+                                                                  probe.Ray.MaximumDistanceWorld};
+    }
+    ExecuteReferenceFixture(ludus::shaders::reference_strand_parity::Compute(), records);
+    for (usize i = 0; i < strand::PROBE_COUNT; ++i)
+    {
+        const usize index = i * LUDUS_FIBER_PARITY_WORDS;
+        const math::Vector4 normal = records[index + LUDUS_STRAND_PARITY_OUT_NORMAL_WORD];
+        const math::Vector4 tangent = records[index + LUDUS_STRAND_PARITY_OUT_TANGENT_WORD];
+        const math::Vector4 attributes = records[index + LUDUS_STRAND_PARITY_OUT_ATTRIBUTE_WORD];
+        const fiber::ReferenceStrandHit hit
+        {
+            .TangentWorld = ReadVector(tangent),
+            .NormalWorld = ReadVector(normal),
+            .DistanceWorld = normal.W,
+            .Parameter = attributes.X,
+            .SignedOffset = attributes.Y,
+            .Strand = static_cast<uint32>(attributes.Z),
+            .IsCap = attributes.W == 1,
+        };
+        strand::CheckStrandProbe(strand::PROBES[i],
+                                 hit,
+                                 static_cast<fiber::ReferenceStrandIntersection>(uint32(tangent.W)));
+    }
+}
+
+TEST_CASE("Packed compact strand BVH preserves nearest primitive identity on native compute",
+          "[renderer][gpu][reference-compute][strand-bvh]")
+{
+    namespace strand = ludus::graphics::renderer::strand_intersection_fixture;
+    constexpr usize STRAIGHT_PROBE = 1;
+    constexpr usize SPAN_COUNT = 8;
+    constexpr usize RAY_COUNT = 2;
+    constexpr float32 TRANSLATION_WORLD = 0.25F;
+    constexpr usize BUDGET = usize{1} << 20;
+    const strand::StrandProbe& probe = strand::PROBES[STRAIGHT_PROBE];
+    StaticArray<fiber::ReferenceStrandSpan, SPAN_COUNT> spans;
+    for (usize i = 0; i < spans.GetSize(); ++i)
+    {
+        spans[i] = probe.Span;
+        spans[i].Strand += static_cast<uint32>(i);
+        for (math::Vector3& controlWorld : spans[i].CurveWorld.Control)
+        {
+            controlWorld.Z += TRANSLATION_WORLD * static_cast<float32>(i);
+        }
+    }
+    fiber::ReferenceStrandScene scene;
+    REQUIRE(fiber::BuildReferenceStrandScene({spans.GetData(), spans.GetSize()}, BUDGET, scene) ==
+            rhi::RasterStatus::Ready);
+    Records records;
+    records[LUDUS_STRAND_PARITY_COUNT_WORD] = {float32(RAY_COUNT), 0, 0, 1};
+    const usize packedWords = fiber::GetReferenceStrandSceneWordCount(scene);
+    REQUIRE(packedWords <= WORDS - LUDUS_STRAND_PARITY_TREE_BASE_WORD);
+    REQUIRE(
+        fiber::PackReferenceStrandScene(scene, {records.GetData() + LUDUS_STRAND_PARITY_TREE_BASE_WORD, packedWords}) ==
+        true);
+    const float32 clippedNear = probe.Expected.DistanceWorld + TRANSLATION_WORLD * 0.75F;
+    for (usize i = 0; i < RAY_COUNT; ++i)
+    {
+        const usize offset = i * LUDUS_FIBER_PARITY_WORDS;
+        records[offset + LUDUS_STRAND_PARITY_IN_ORIGIN_WORD] = {0, 0, 0, i == 0 ? 0.0F : clippedNear};
+        records[offset + LUDUS_STRAND_PARITY_IN_DIRECTION_WORD] = {0, 0, 1, probe.Ray.MaximumDistanceWorld};
+    }
+    ExecuteReferenceFixture(ludus::shaders::reference_strand_parity::Compute(), records);
+    for (usize i = 0; i < RAY_COUNT; ++i)
+    {
+        const usize offset = i * LUDUS_FIBER_PARITY_WORDS;
+        strand::StrandProbe expected = probe;
+        expected.Expected.DistanceWorld += TRANSLATION_WORLD * static_cast<float32>(i);
+        expected.Expected.Strand += static_cast<uint32>(i);
+        const math::Vector4 normal = records[offset + LUDUS_STRAND_PARITY_OUT_NORMAL_WORD];
+        const math::Vector4 tangent = records[offset + LUDUS_STRAND_PARITY_OUT_TANGENT_WORD];
+        const math::Vector4 attributes = records[offset + LUDUS_STRAND_PARITY_OUT_ATTRIBUTE_WORD];
+        const fiber::ReferenceStrandHit hit
+        {
+            .TangentWorld = ReadVector(tangent),
+            .NormalWorld = ReadVector(normal),
+            .DistanceWorld = normal.W,
+            .Parameter = attributes.X,
+            .SignedOffset = attributes.Y,
+            .Strand = static_cast<uint32>(attributes.Z),
+            .Primitive = static_cast<uint32>(records[offset + LUDUS_STRAND_PARITY_OUT_PRIMITIVE_WORD].X),
+            .IsCap = attributes.W == 1,
+        };
+        strand::CheckStrandProbe(expected, hit, static_cast<fiber::ReferenceStrandIntersection>(uint32(tangent.W)));
+        CHECK(hit.Primitive == i);
+    }
 }

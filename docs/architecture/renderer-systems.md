@@ -2516,24 +2516,38 @@ clustered deferred profile for skin. See
 and the [`hair_skin_bust` fixture](https://github.com/The-Ludus-Project/Ludus/tree/develop/tests/sdk_consumer/hair_skin_bust).
 [Installed SDK #1400](https://github.com/The-Ludus-Project/Ludus/issues/1400)
 
-Defer strand production work until a named static groom and memory budget
-justify a paired CPU and GPU prototype. The candidate is Matt Jen-Yuan Chiang,
-Benedikt Bitterli, Chuck Tappan and Brent Burley, *A Practical and
-Controllable Hair and Fur Model for Production Path Tracing* (Computer
-Graphics Forum, 2016). Its near-field model needs the tangent and signed
-offset at the fiber hit. Try bounded triangle proxies using
-[FoundationMath cubic evaluation](curves-surfaces.md#implemented-kernel-g1), then
-measure cook expansion, build cost, peak memory and tracing cost before
-considering native procedural traversal. Revisit real-time strands and groom
-authoring when those measurements are available and a game or editor workflow
-needs them. Animated raster integration follows the skinned character
-renderer. Live deformed ray scenes follow RT3.
+### Static strands in reference captures
 
-The [Hair Curls preflight](../development/benchmark-scenes.md#check-the-hair-curls-strand-proxy-budget)
-selects one complete black lock and a 1 GiB geometry budget. Its four- and
-eight-sided tube candidates exceed the budget in packed GPU triangle records
-alone. Evaluate a compact curve representation on an admitted procedural
-profile before allocating either candidate’s triangle mesh.
+The Hair Curls prototype uses compact cubic sweeps. Its
+[geometry preflight](../development/benchmark-scenes.md#check-the-hair-curls-strand-proxy-budget)
+rejected the four- and eight-sided triangle tubes against the 1 GiB budget.
+The compact hierarchy fits the entire black lock and preserves the tangent
+and signed cross-section offset needed by Chiang's near-field model.
+It uses an ordinary compute pipeline and shader BVH traversal. The physical
+acceptance target for this prototype is Vulkan with compute storage.
+
+Supply `ReferenceCaptureDescription::StrandsOrNull` with a nonempty borrowed
+array of world-space cubic spans, shared Chiang parameters and a geometry
+budget. Give every physical strand a stable ID and set cap flags only at
+its endpoints. Begin and Update copy the inputs. Set `RouletteDepth` to
+`MaxDepth`. Start from an empty snapshot, keep a finite camera range and
+supply a constant RGB environment or an HDR environment map. For
+`GpuCompute`, compile the `renderer_reference_strand` and
+`renderer_reference_reduce` SDK recipes and enable reference rendering with
+`HasStrandTrace` set. The usual `CpuOracle` setup takes the same description.
+
+The profile estimates a bounded-depth RGB integral with continuation samples
+from the Chiang mixture and the environment evaluated on escape. Flat caps
+absorb and the first continuation query excludes the just-hit span, whose
+internal scattering the fiber event already estimates. Unresolved bounded
+intersections fail the capture with a traversal diagnostic. Native hardware
+ray queries, interactive preview, triangle instances, analytic lights,
+atmosphere backgrounds, participating media, optical connections and active
+roulette return `Unsupported`. Geometry that exceeds its budget returns
+`CapacityExceeded`; a rejected update preserves the previously accepted
+capture and its samples. Real-time strands, groom authoring and live
+deformation remain separate work.
+
 [Strand prototype #1374](https://github.com/The-Ludus-Project/Ludus/issues/1374) ·
 [Chiang et al.](https://media.disneyanimation.com/uploads/production/publication_asset/152/asset/eurographics2016Fur_Smaller.pdf) ·
 [Procedural traversal #1246](https://github.com/The-Ludus-Project/Ludus/issues/1246) ·
@@ -7109,6 +7123,72 @@ the ear's pocket and rim and the silhouettes, dark on the metallic/roughness bus
 glow red-orange, and the image gains about 4 %. At 64 samples the skin images are
 dominated by variance: half of the events scatter below the surface, and the
 tangent probes of a nearly flat neighbourhood rarely hit it.
+
+#### Surface-area integration under retessellation
+
+The [retessellation study](../../tests/sdk_consumer/skin_retessellation/verify.py)
+compares two closed 6 m × 6 m × 1 m slabs with the same skin optics as the
+front-lit slab above. The 72 front triangles have equal areas in one mesh and a
+10,000:1 area ratio in the other. Matching subdivisions on the side walls preserve
+the closed connected region. A 64-sided aperture projects a 10 mm radius spot
+from the centre of a 36 mm square emitter onto the slab. The finite emitter widens
+the spot's support to 18.5 mm and the surrounding surface stays in geometric
+shadow. The camera and light stay fixed across the study. The leak control moves
+the slab's right edge to 39 mm from the spot centre and adds a separate patch in
+the same mesh across a 1 mm gap. The dark probes are within the scattering radius
+and the same probes in the connected slab see diffusion in geometric shadow.
+
+The native Editor captures each cooked fixture through **Reference…**'s capture
+pipeline with both `CpuOracle` and `GpuCompute`. It checks that the positive-distance
+`Skin` slot rejects `NativeQueries`. The installed `reference_scene` app loads the
+same LUSCN bytes and replays the first seed in both admitted modes. The comparison
+reads complete scene-linear LUHDR, verifies the camera and profile metadata, and
+compares every raw RGB pixel. The Metal check runs in the macOS native check plan.
+
+The detector averages matched front-plane pixel cells in six radial bins out to
+0.5 m and integrates RGB radiance using the cells' equal world-space areas. The
+total includes surface reflection in the spot. A separate spill integral starts
+at 30 mm, clear of directly lit pixel footprints. These are fixed-view reflected
+energy measurements in radiance × m². Six matched seeds at 64 samples per pixel
+give the standard error of each mean and of the paired differences. Retessellation
+and CPU/GPU parity each use five paired standard errors plus a rounding floor.
+Five paired standard errors for each energy integral must resolve a 5% change.
+The measured uncertainty covers sampling of the selected diffusion integral.
+The slab's finite aperture, angular viewing response, radial binning and the
+diffusion model's physical limits are shared by both tessellations.
+
+Run the study with a native Metal Editor test build, `ludus-cook`, and
+[`reference_scene`](../examples/reference-scene.md) built against an installed SDK:
+
+```sh
+python3 tests/sdk_consumer/skin_retessellation/verify.py \
+  --cook <build>/modules/content/scene_cook/ludus-cook \
+  --editor-tests <build>/apps/editor/ludus_editor_tests \
+  --sdk-capture <sdk-consumer-build>/reference_scene \
+  --output out/skin-retessellation
+```
+
+Each run retains the cooked scenes, raw captures and `evidence.json` with
+per-channel means, paired errors, profile admission and leak probe counts.
+
+On physical Apple M5 Metal (macOS 26.6, Clang 23.1.3, Development),
+the largest retessellation shift across the fixed-view RGB energy integrals
+and spill integrals was `1.42e-8` relative. The largest relative standard
+error of those paired differences was `1.87e-8`. The largest radial-bin
+shift was `8.15e-10` in scene-linear radiance. CPU/Metal differences across
+the energy and spill integrals stayed below `1.20e-7` relative. The absolute
+estimates varied more across seeds, with standard errors of 4.2–5.6% for
+total energy and 8.9–10.3% for spill.
+
+All 24 disconnected probes were exactly black in both modes in the Editor
+and the standalone SDK app. The same probes on the uniform slab received
+scattered light. The installed SDK replay differed from the Editor by at most
+`4e-8` of peak radiance per RGB component across the three fixtures.
+
+Thanks to Nathan A. Carr, Jesse D. Hall and John C. Hart for the surface-area
+invariant in [*GPU Algorithms for Radiosity and Subsurface Scattering*,
+GH '03, §4, Eqs. 5–10 and §4.1](https://people.computing.clemson.edu/~geist/seminar/p51-carr.pdf).
+The study applies it to RT1's normalized diffusion and surface queries.
 
 #### Plane-parallel slab comparison
 

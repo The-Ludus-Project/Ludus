@@ -18,6 +18,8 @@ inline constexpr foundation::uint32 RANDOM_DOMAIN_SCATTER_TRANSFORM = 3;
 inline constexpr foundation::uint32 RANDOM_DOMAIN_SCATTER_REGROW = 4;
 /// Presentation-only tint of a drawn placement; sampled during extraction and never stored or hashed.
 inline constexpr foundation::uint32 RANDOM_DOMAIN_SCATTER_COSMETIC = 5;
+/// Position and travel of particles from a committed Spawn event.
+inline constexpr foundation::uint32 RANDOM_DOMAIN_SPAWN_DUST = 6;
 /// The manifest, checked at compile time against the game ID range.
 inline constexpr foundation::math::RandomDomain RANDOM_DOMAINS[] = {
     { .Id = RANDOM_DOMAIN_SCATTER_PLACEMENT, .Label = "scatter.placement" },
@@ -25,6 +27,7 @@ inline constexpr foundation::math::RandomDomain RANDOM_DOMAINS[] = {
     { .Id = RANDOM_DOMAIN_SCATTER_TRANSFORM, .Label = "scatter.transform" },
     { .Id = RANDOM_DOMAIN_SCATTER_REGROW, .Label = "scatter.regrow" },
     { .Id = RANDOM_DOMAIN_SCATTER_COSMETIC, .Label = "scatter.cosmetic" },
+    { .Id = RANDOM_DOMAIN_SPAWN_DUST, .Label = "spawn.dust" },
 };
 static_assert(foundation::math::CheckRandomDomains(RANDOM_DOMAINS, foundation::math::RandomDomainOwner::Game).Status ==
                   foundation::math::MathStatus::Success,

@@ -228,7 +228,8 @@ class ShaderContextTests(unittest.TestCase):
         shutil.copy(fixture / 'main.lurender.json', root)
         manifest = root / 'main.lushader.json'
         manifest.write_text((fixture / 'main.lushader.json.in').read_text().replace(
-            '@storage_language@', 'lusl').replace('@RG2_TEST_PROFILES@', '["metal"]'))
+            '@storage_language@', 'lusl').replace('@storage_function@', 'GenerateRay').replace(
+            '@RG2_TEST_PROFILES@', '["metal"]'))
         helper = stage_helper(self.root / 'ray-helpers')
         luslc = self.root / 'luslc'
         luslc.write_text(FAKE_LUSLC.format(python=__import__('sys').executable))

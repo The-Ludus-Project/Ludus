@@ -122,7 +122,7 @@ check that a lane measured what it claims:
 | `declared` | `--device`, written by whoever registered the lane. |
 | `gpu_classes` | The declared `gpu-<class>` capabilities. |
 | `system_reported` | The OS report: `system_profiler SPDisplaysDataType` on macOS (model, vendor, cores, Metal family; no display serials), `vulkaninfo --summary` on Linux when installed. Best effort and empty when unavailable. |
-| `engine_adapters` | The adapter the RHI actually selected, decoded from the scenarios' `R7ADAPTER` observation: name, vendor and device ids, raw driver version and whether it is a software adapter. |
+| `engine_adapters` | The adapter the RHI actually selected, decoded from the scenarios' `R7ADAPTER` observation: name, vendor and device IDs, software classification, raw driver version, driver kind and native ID, driver name and info, and conformance version. Unavailable driver values are null. |
 
 GPU scenarios fail if the engine selects a known software adapter, or if the
 adapter, enabled profile or backend changes between runs.

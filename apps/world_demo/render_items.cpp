@@ -44,19 +44,25 @@ rhi::RasterStatus TryBuildDrawTransform(const Draw& draw, usize order, math::Aff
     return rhi::RasterStatus::Ready;
 }
 
-rhi::RasterStatus
-TryBuildFrameItems(const RenderFrame& frame, rr::Mesh quad, FrameItems& outItems, usize& outCount) noexcept
+rhi::RasterStatus TryBuildFrameItems(const RenderFrame& frame,
+                                     rr::Mesh quad,
+                                     FrameItems& outItems,
+                                     usize& outCount,
+                                     foundation::BorrowedView<const Draw> overlays) noexcept
 {
-    if (frame.Count > MAX_RENDER_DRAWS)
+    if (frame.Count > MAX_RENDER_DRAWS || overlays.IsValid() == false || overlays.GetSize() > MAX_SPAWN_DUST_PARTICLES)
     {
         return rhi::RasterStatus::InvalidDescription;
     }
+    const usize count = frame.Count + overlays.GetSize();
     // Validate everything before writing, so a rejected frame leaves the previous items intact.
-    for (usize index = 0; index < frame.Count; ++index)
+    for (usize index = 0; index < count; ++index)
     {
-        const Draw& draw = frame.Draws[index];
+        const bool isOverlay = index >= frame.Count;
+        const Draw& draw = isOverlay == true ? overlays[index - frame.Count] : frame.Draws[index];
         math::Affine3 transform;
-        if (TryBuildDrawTransform(draw, index, transform) != rhi::RasterStatus::Ready || draw.Color[RGBA_ALPHA] != 1)
+        if (TryBuildDrawTransform(draw, isOverlay == true ? 0 : index, transform) != rhi::RasterStatus::Ready ||
+            (isOverlay == false && draw.Color[RGBA_ALPHA] != 1))
         {
             return rhi::RasterStatus::InvalidDescription;
         }
@@ -68,18 +74,19 @@ TryBuildFrameItems(const RenderFrame& frame, rr::Mesh quad, FrameItems& outItems
             }
         }
     }
-    for (usize index = 0; index < frame.Count; ++index)
+    for (usize index = 0; index < count; ++index)
     {
-        const Draw& draw = frame.Draws[index];
+        const bool isOverlay = index >= frame.Count;
+        const Draw& draw = isOverlay == true ? overlays[index - frame.Count] : frame.Draws[index];
         rr::SceneItem& item = outItems[index];
         item = rr::SceneItem{};
         item.Geometry = quad;
-        (void)TryBuildDrawTransform(draw, index, item.Transform);
+        (void)TryBuildDrawTransform(draw, isOverlay == true ? 0 : index, item.Transform);
         item.Material.Color = {draw.Color[0], draw.Color[1], draw.Color[2], draw.Color[RGBA_ALPHA]};
         item.SourceId = static_cast<uint64>(index) + 1;
-        item.Pass = rr::Layer::Opaque;
+        item.Pass = isOverlay == true ? rr::Layer::Overlay : rr::Layer::Opaque;
     }
-    outCount = frame.Count;
+    outCount = count;
     return rhi::RasterStatus::Ready;
 }
 

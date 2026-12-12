@@ -16,18 +16,10 @@
 // IsBvhCandidateAccepted, its material opacity test for a candidate triangle.
 #include "ray_bvh_nodes.slang"
 
-// 1 + 2 * gamma(3), gamma(n) = n * epsilon / (1 - n * epsilon), epsilon = 2^-24.
-static const float BVH_SLAB_EXIT_SCALE = 1.00000036;
+#include "ray_bvh_box.slang"
 
 bool IsBvhCandidateAccepted(uint triangle, float2 barycentric);
 
-struct BvhRay
-{
-    float3 OriginWorld;
-    float3 DirectionWorld;
-    float MinimumDistanceWorld;
-    float MaximumDistanceWorld;
-};
 struct BvhHit
 {
     uint Triangle; // LUDUS_GPU_PREVIEW_INVALID_TRIANGLE for a miss
@@ -35,37 +27,6 @@ struct BvhHit
     float2 Barycentric;
     bool HasExceededStack;
 };
-bool IntersectBvhBox(BvhRay ray, float3 minimumWorld, float3 maximumWorld, float maximumDistanceWorld)
-{
-    if (any(minimumWorld > maximumWorld))
-        return false;
-    float entry = ray.MinimumDistanceWorld;
-    float exit = maximumDistanceWorld * BVH_SLAB_EXIT_SCALE;
-    for (uint axis = 0; axis < 3; ++axis)
-    {
-        float origin = ray.OriginWorld[axis];
-        float direction = ray.DirectionWorld[axis];
-        if (direction == 0)
-        {
-            if (origin < minimumWorld[axis] || origin > maximumWorld[axis])
-                return false;
-            continue;
-        }
-        float near = (minimumWorld[axis] - origin) / direction;
-        float far = (maximumWorld[axis] - origin) / direction;
-        if (near > far)
-        {
-            float swapped = near;
-            near = far;
-            far = swapped;
-        }
-        entry = max(entry, near);
-        exit = min(exit, far * BVH_SLAB_EXIT_SCALE);
-        if (entry > exit)
-            return false;
-    }
-    return true;
-}
 // The sheared 2D edge function first.x * second.y - first.y * second.x. Watertightness needs the
 // two triangles sharing an edge to compute exactly negated values. Ordinary float arithmetic
 // gives that, but Ludus compiles Metal with fast math, which may fuse either product into a
