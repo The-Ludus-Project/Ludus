@@ -17,7 +17,7 @@
     "normalization": {"filterType": "file-stem", "includelist": ["nfkc"]},
     "misc": {
       "filterType": "file-stem",
-      "includelist": ["icuver", "keyTypeData", "langInfo", "metadata", "numberingSystems", "pluralRanges", "plurals"]
+      "includelist": ["icuver", "keyTypeData", "langInfo", "metadata", "numberingSystems", "pluralRanges", "plurals", "timezoneTypes"]
     }
   }
 }
