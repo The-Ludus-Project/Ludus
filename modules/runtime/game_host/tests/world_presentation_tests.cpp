@@ -124,10 +124,10 @@ struct Snapshot final
         Lights[0].IntensityScale = 1;
     }
 
-    RenderFrameView MakeView(uint64 contentGeneration, uint32 slot = 0) const noexcept
+    [[nodiscard]] RenderFrameView MakeView(uint64 contentGeneration) const noexcept
     {
         RenderFrameView view;
-        view.Ticket = { .Slot = slot, .Incarnation = 1 };
+        view.Ticket = { .Slot = 0, .Incarnation = 1 };
         view.Identity = { .Session = 1, .ModuleGeneration = 1, .ContentGeneration = contentGeneration, .Sequence = 1 };
         view.CameraOrNull = &Camera;
         view.ResourcesOrNull = Resources;
@@ -172,7 +172,7 @@ public:
     Provider(const Provider&) = delete;
     Provider& operator=(const Provider&) = delete;
 
-    void Update(uint64 frame, uint32 heldActions = 0)
+    void Update(uint64 frame)
     {
         game_api::FrameInput input;
         input.FrameIndex = frame;
@@ -180,7 +180,6 @@ public:
         input.ElapsedSeconds = FRAME_SECONDS * static_cast<float64>(frame);
         input.Width = TARGET_WIDTH;
         input.Height = TARGET_HEIGHT;
-        input.HeldActions = heldActions;
         game_api::RenderParams render;
         REQUIRE(mModule.Table().Update(mInstanceOrNull, &input, &render) == game_api::Status::Ok);
     }

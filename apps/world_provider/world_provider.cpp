@@ -357,7 +357,7 @@ Status ExtractRenderFrame(GameInstance* instance, const RenderFrameWriter* write
             draw.MeshToWorld[column * RENDER_FRAME_VECTOR_ELEMENTS + 1] = object.Transform.Columns[column].Y;
             draw.MeshToWorld[column * RENDER_FRAME_VECTOR_ELEMENTS + 2] = object.Transform.Columns[column].Z;
         }
-        const usize translation = RENDER_FRAME_VECTOR_ELEMENTS * RENDER_FRAME_VECTOR_ELEMENTS;
+        const usize translation = static_cast<usize>(RENDER_FRAME_VECTOR_ELEMENTS) * RENDER_FRAME_VECTOR_ELEMENTS;
         draw.MeshToWorld[translation] = object.Transform.Translation.X;
         draw.MeshToWorld[translation + 1] = object.Transform.Translation.Y;
         draw.MeshToWorld[translation + 2] = object.Transform.Translation.Z;
