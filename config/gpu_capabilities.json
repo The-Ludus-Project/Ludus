@@ -7,6 +7,9 @@
     "upload-ring-accounting": {
       "gate": "Native SDK upload lifetime, padding, backing and readback checks pass"
     },
+    "rgba16float-color-attachment": {
+      "gate": "DeviceProfile::Formats[Rgba16Float].Uses.ColorAttachment"
+    },
     "inline-ray-queries": {
       "gate": "rhi::GetRayCapabilities returns Ready (RayCapabilities::InlineQueries, DeviceCapabilities::RayQueries)"
     },

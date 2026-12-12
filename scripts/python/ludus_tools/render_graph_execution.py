@@ -159,7 +159,7 @@ def lower_plan(package, configuration):
         value = plan['resources'][resource]
         build.require('shader_struct' not in value or 'stride' in value['shader_struct'],
                       'Package', resource, 'shader struct size is unresolved. Build the graph before cooking it.')
-        build.require(value['type'] == 'Buffer' or (value['format'] in ('RGBA8Unorm', 'Depth32Float') and value['samples'] == 1 and
+        build.require(value['type'] == 'Buffer' or (value['format'] in (*graph.FORMATS['ColorTexture'], 'Depth32Float') and value['samples'] == 1 and
                       (not value['initialized'] or value.get('storage_texture', False)) and
                       (not value['imported'] or value['presentation'])),
                       'Configuration', resource, 'unqualified format/sample/import/history profile')
@@ -171,7 +171,11 @@ def lower_plan(package, configuration):
                                  'ViewNumerator': value.get('view_scale', [0, 1])[0],
                                  'ViewDenominator': value.get('view_scale', [0, 1])[1],
                                  'BytesPerPixel': value.get('bytes_per_pixel', 0)})
+        if value['format'] == 'RGBA16Float':
+            build.require(not parent['presentation'], 'Configuration', resource, 'RGBA16Float requires an offscreen raster target')
+            resource_records[-1]['Encoding'] = 'Rgba16Float'
     pass_records = []
+    raster_encodings = {}
     color_defined = {r: False for r in resources}
     sampled_texture_count = max((len(buffers.get_sampled_textures(operation)) for operation in operations), default=0)
     has_storage_texture = any(operation.get('storage_texture', False) for operation in operations)
@@ -248,17 +252,21 @@ def lower_plan(package, configuration):
                 'ToneMappingExposure': float(operation.get('tone_mapping', {}).get('exposure', 0)),
                 'SourceColor': resources.index(sampled_colors[0]['resource']) if sampled_colors else ABSENT})
             continue
-        choices = [r for r in package['recipes'] if r['technique'] == operation['technique'] and
-                   ('pipeline' not in operation or all(r['state'][key] == value
-                    for key, value in operation['pipeline']['state'].items()))]
-        build.require(choices and all(r['state']['color'] == ('RGBA8Unorm' if operation['configuration'] == 'ColorAndDepth' else 'None') and
-                      r['state']['depth'] == 'Depth32Float' and r['state']['samples'] == 1 and r['state']['topology'] == 'TriangleList' and r['state']['cull'] == 'None' and r['state']['front'] == 'CounterClockwise' and
-                      r['state']['depth_compare'] == ('LessEqual' if r.get('clustered_forward', False) and operation['configuration'] == 'ColorAndDepth' else 'Less') and r['state']['depth_write'] and r['state']['blend'] == 'Opaque'
-                      for r in choices), 'Configuration', operation['id'], 'recipe differs from admitted static Renderer state')
         attachment = operation['attachments']
         depth = attachment['depth']['resource']
         color = attachment.get('color')
         physical = backing[depth]
+        encoding = plan['resources'][physical]['format'] if physical != depth else 'RGBA8Unorm'
+        technique = operation['technique']
+        build.require(raster_encodings.setdefault(technique, encoding) == encoding,
+                      'Configuration', operation['id'], 'Use a separate raster technique for each color format.')
+        choices = [r for r in package['recipes'] if r['technique'] == technique and
+                   r['state']['color'] == (encoding if color else 'None') and
+                   ('pipeline' not in operation or all(r['state'][key] == value
+                    for key, value in operation['pipeline']['state'].items()))]
+        build.require(choices and all(r['state']['depth'] == 'Depth32Float' and r['state']['samples'] == 1 and r['state']['topology'] == 'TriangleList' and r['state']['cull'] == 'None' and r['state']['front'] == 'CounterClockwise' and
+                      r['state']['depth_compare'] == ('LessEqual' if r.get('clustered_forward', False) and operation['configuration'] == 'ColorAndDepth' else 'Less') and r['state']['depth_write'] and r['state']['blend'] == 'Opaque'
+                      for r in choices), 'Configuration', operation['id'], 'recipe differs from admitted static Renderer state')
         color_load = color['load'] if color else ('Load' if color_defined[physical] else 'Discard')
         color_store = color['store'] if color else ('Store' if color_defined[physical] else 'Discard')
         color_defined[physical] = color_store == 'Store' and (color_load == 'Clear' or color_load == 'Load' and color_defined[physical])
@@ -459,6 +467,7 @@ NAMED_UNIFORM_PACKAGE_VERSION = 49
 # role RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + k (scene_interface.kernel_linking "PerProgram").
 PROGRAM_COMPUTE_PACKAGE_VERSION = 50
 PROGRAM_NAME_PACKAGE_VERSION = 51
+COLOR_ENCODING_PACKAGE_VERSION = 52
 # Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
 RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
 RAY_STAGE_PROGRAMS = ('RayTracing', 'NativeRayStages', 'RecordReadCompute', *RAY_PROGRAM_COMPUTES)
@@ -673,6 +682,10 @@ def _runtime_contents(path, configuration):
                         package, key, recipe['profile'], technique, RAY_PROGRAM_COMPUTES[index] + ' ')
     has_forward = any('forward_stages' in recipe for recipe in package['recipes'] if recipe['technique'] in selected_techniques)
     is_clustered_forward = has_forward and any(recipe.get('clustered_forward', False) for recipe in package['recipes'] if recipe['technique'] in selected_techniques)
+    has_hdr = any(resource.get('Encoding') == 'Rgba16Float' for resource in resources)
+    build.require(not has_hdr or (not has_forward and all(operation['kind'] == 'Raster'
+                  for operation in runtime_operations(plan))),
+                  'Capability', configuration, 'RGBA16Float attachments require a flat raster-only configuration.')
     if has_forward:
         allowed = {'ColorAndDepth', 'DepthOnly'} if is_clustered_forward else {'ColorAndDepth'}
         build.require(any(p['Program'] == 'ColorAndDepth' for p in passes) and
@@ -956,7 +969,7 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
     lines += _uniform_constants(contents)
     kinds = {'Kind': 'Aspect', 'Program': 'Technique', 'ColorLoad': 'Load', 'DepthLoad': 'Load', 'ColorStore': 'Store',
              'DepthStore': 'Store', 'Stages': 'Visibility', 'Target': 'ShaderTarget', 'Traversal': 'RayTraversal',
-             'ToneMappingCurve': 'DisplayCurve'}
+             'ToneMappingCurve': 'DisplayCurve', 'Encoding': 'ColorEncoding'}
     tables = [('STORAGE_BUFFERS', contents['storage_buffers'], 'StorageBuffer', 'STORAGE_BUFFER_COUNT'), ('RESOURCES', resources, 'Resource', 'RESOURCE_COUNT'), ('PASSES', passes, 'Pass', 'PASS_COUNT'),
               ('UNIFORM_BINDINGS', contents['bindings'], 'UniformBinding', 'UNIFORM_BINDING_COUNT'),
               ('UNIFORM_BLOCKS', contents['blocks'], 'UniformBlock', 'UNIFORM_BLOCK_COUNT'),
@@ -1187,8 +1200,10 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
     has_shader_texture_access = has_named_textures or any(p.get('HasStorageTexture') for p in contents['passes'])
     has_additional_sampled = any(p.get('AdditionalSampledTextures') for p in contents['passes'])
     has_shader_texture_clear = any(p.get('ShaderTextureClearMask') for p in contents['passes'])
+    has_color_encodings = any('Encoding' in resource for resource in contents['resources'])
     has_program_names = any('program_id' in item for _, item in stages)
-    version = (PROGRAM_NAME_PACKAGE_VERSION if has_program_names else
+    version = (COLOR_ENCODING_PACKAGE_VERSION if has_color_encodings else
+               PROGRAM_NAME_PACKAGE_VERSION if has_program_names else
                PROGRAM_COMPUTE_PACKAGE_VERSION if program_compute_mask else
                NAMED_UNIFORM_PACKAGE_VERSION if contents['uniform_values'] else
                SHADER_TEXTURE_CLEAR_PACKAGE_VERSION if has_shader_texture_clear else
@@ -1233,7 +1248,7 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
                           else role('ForwardSurfaceChart', 'fragment') + 1)
         data += u32(stage_role, TARGET_CODES[target], len(inputs), len(entry), len(item['bytes']),
                     len(item['blocks']))
-        if has_program_names:
+        if version >= PROGRAM_NAME_PACKAGE_VERSION:
             name = item['program_id'].encode('utf-8')
             data += u32(len(name)) + name + bytes(-len(name) % 4)
         if program_name in RAY_STAGE_PROGRAMS and stage == 'compute':
@@ -1295,6 +1310,8 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
         data += u32(*(p.get('ShaderTextureClearMask', 0) for p in contents['passes']))
     if version >= PROGRAM_COMPUTE_PACKAGE_VERSION:
         data += u32(program_compute_mask)
+    if version >= COLOR_ENCODING_PACKAGE_VERSION:
+        data += u32(*(int(resource.get('Encoding') == 'Rgba16Float') for resource in contents['resources']))
     build.require(len(data) <= MAX_RUNTIME_BYTES, 'Capacity', 'runtime package', 'runtime generation exceeds 16 MiB')
     return bytes(data)
 
@@ -1361,12 +1378,15 @@ def encode_resource_names(contents, *, runtime_identity=""):
     return (json.dumps(document, indent=2, sort_keys=True) + '\n').encode()
 
 
-def _cook_runtime(path, destination, *, configuration='Default'):
+def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False):
     contents = _runtime_contents(path, configuration)
     build.require(not contents['ray_path_capture'], 'Capability', 'ray path capture',
                   'diagnostic ray path capture builds are never cooked into runtime packages')
     build.require(not contents['capture_profile'], 'Capability', 'capture profile',
                   'capture profile builds are cooked with cook_capture_profile, never into runtime packages')
+    build.require(not is_raster_fallback or all(operation['kind'] != 'RayTracing'
+                  for operation in runtime_operations(contents['plan'])),
+                  'Configuration', configuration, 'A browser raster fallback cannot contain a compute or ray pass.')
     data = encode_runtime_package(contents)
     destination = Path(destination).absolute()
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -1381,7 +1401,7 @@ def _cook_runtime(path, destination, *, configuration='Default'):
             'stages': len(contents['artifacts']), 'profiles': sorted({key[2] for key in contents['artifacts']})}
 
 
-def cook_runtime(path, destination, *, configuration='Default'):
+def cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False):
     """Write a runtime-loadable generation for atomic activation (RG3).
 
     Contains the same plan records, uniform tables, stage artifacts and interface
@@ -1390,7 +1410,7 @@ def cook_runtime(path, destination, *, configuration='Default'):
     verification.
     """
     try:
-        return _cook_runtime(path, destination, configuration=configuration)
+        return _cook_runtime(path, destination, configuration=configuration, is_raster_fallback=is_raster_fallback)
     except (KeyError, TypeError, ValueError, IndexError, UnicodeError, struct.error) as error:
         build.fail('Package', str(path), 'malformed execution metadata: ' + str(error))
 

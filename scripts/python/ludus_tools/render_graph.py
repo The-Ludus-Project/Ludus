@@ -58,7 +58,7 @@ TEXTURES = TYPES[2:]
 MODES = ("ColorAndDepth", "DepthOnly")
 # Authored material families; each selects its own explicitly declared technique set.
 MATERIALS = {"DefaultOpaque": "DefaultStaticOpaque", "DefaultMasked": "DefaultStaticMasked"}
-FORMATS = {"ColorTexture": ("RGBA8Unorm",), "DepthTexture": ("Depth32Float",)}
+FORMATS = {"ColorTexture": ("RGBA8Unorm", "RGBA16Float"), "DepthTexture": ("Depth32Float",)}
 # Kinds that may be authored with `"enabled": false`, and the (input, output) port a
 # disabled node forwards unchanged. Both ports share one type, so rewiring preserves typing.
 BYPASS_PORTS = {"Accumulate": ("color", "color"), "Denoise": ("color", "color"), "ToneMap": ("color", "color")}

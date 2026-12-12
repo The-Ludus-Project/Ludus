@@ -408,6 +408,8 @@ def parse_runtime(data):
     result['shader_texture_clear_masks'] = (
         [take(1)[0] for _ in range(passes)] if version >= execution.SHADER_TEXTURE_CLEAR_PACKAGE_VERSION else [])
     result['program_compute_mask'] = take(1)[0] if version >= execution.PROGRAM_COMPUTE_PACKAGE_VERSION else 0
+    if version >= execution.COLOR_ENCODING_PACKAGE_VERSION:
+        result['color_encodings'] = take(resources)
     assert offset == len(data)
     return result
 
@@ -445,6 +447,7 @@ class RuntimePackageTests(BuildFixture):
         data = (self.root / 'graph.lurgrt').read_bytes()
         parsed = parse_runtime(data)
         self.assertEqual((execution.PACKAGE_MAGIC, execution.PROGRAM_NAME_PACKAGE_VERSION), (parsed['magic'], parsed['version']))
+        self.assertNotIn('color_encodings', parsed)
         self.assertEqual(['Main/raster/draw'], parsed['pass_names'])
         self.assertEqual(header['interface_identity'], parsed['interface'])
         self.assertEqual(cooked['generation'], parsed['generation'])
@@ -466,6 +469,27 @@ class RuntimePackageTests(BuildFixture):
             else:
                 self.assertEqual([], stage['inputs'])
             self.assertEqual('rgEntry', stage['entry'])
+
+    def test_hdr_runtime_package_preserves_stage_program_ids(self):
+        document = graph._root_asset('offscreen')
+        color = next(node for node in document['configurations'][0]['nodes'] if node['id'] == 'color')
+        color['format'] = 'RGBA16Float'
+        self.graph.write_bytes(graph.canonical_asset(document))
+        manifest = self.value()
+        for technique in manifest['techniques']:
+            for recipe in technique['recipes']:
+                if recipe['color'] == 'RGBA8Unorm':
+                    recipe['color'] = color['format']
+        self.manifest.write_bytes(build.encoded(manifest))
+        package = Path(self.run_build()['package'])
+        destination = self.root / 'hdr.lurgrt'
+        execution.cook_runtime(package, destination)
+        parsed = parse_runtime(destination.read_bytes())
+        self.assertGreater(execution.COLOR_ENCODING_PACKAGE_VERSION, execution.PROGRAM_NAME_PACKAGE_VERSION)
+        self.assertEqual(execution.COLOR_ENCODING_PACKAGE_VERSION, parsed['version'])
+        self.assertEqual({'Geometry', 'Color'}, {stage['program_id'] for stage in parsed['stages']})
+        self.assertEqual((1, 0), parsed['color_encodings'])
+        self.assertEqual(0, parsed['program_compute_mask'])
 
     def test_bound_runtime_package_carries_the_header_uniform_tables(self):
         unbound = execution.cook_runtime(Path(self.run_build()['package']), self.root / 'unbound.lurgrt')

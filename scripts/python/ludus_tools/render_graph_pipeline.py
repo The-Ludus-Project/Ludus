@@ -117,7 +117,7 @@ def validate(node, where, graph):
                                    'Capability', where, 'shader read/write requires a ray or scene compute ColorTexture',
                                    port=port['id'], direction='output',
                                    repair='Use an automatic output or choose a ray or scene compute pass.')
-                formats = {'ColorTexture': ('RGBA8Unorm',), 'DepthTexture': ('Depth32Float',), 'Buffer': ('Bytes',)}
+                formats = {'ColorTexture': graph.FORMATS['ColorTexture'], 'DepthTexture': ('Depth32Float',), 'Buffer': ('Bytes',)}
                 graph._require(port['format'] in formats[port['type']], 'Schema', where,
                                f"Output '{port['id']}' ({port['type']}) has format '{port['format']}'. "
                                f"Set Format to {', '.join(formats[port['type']])} in Writable Resources.")

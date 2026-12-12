@@ -585,6 +585,7 @@ enum class RenderGraphFailureStage : foundation::uint8
     WorldTables,         ///< Update: resolving the Atmosphere sky and haze tables that ray passes read.
     LightTransformer,    ///< Update: preparing the light transformer model for the scene.
     RayScene,            ///< Update: building a ray pass's packed scene and acceleration structure.
+    CapabilityAdmission, ///< Browser configuration selection found no compatible cooked configuration.
 };
 /// Editor and shipping admission are explicit policies.
 enum class RenderGraphCoveragePolicy : foundation::uint8

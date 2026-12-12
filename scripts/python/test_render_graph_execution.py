@@ -354,7 +354,7 @@ class ExecutionTests(unittest.TestCase):
                 recipe['state'][field] = value
             with self.subTest(field=field), self.assertRaisesRegex(ToolingError, 'admitted static Renderer state'):
                 execution.lower_plan(changed, 'Default')
-        for field, value in [('initialized', True), ('samples', 4), ('format', 'RGBA16Float')]:
+        for field, value in [('initialized', True), ('samples', 4), ('format', 'RGBA32Float')]:
             changed = copy.deepcopy(package)
             resource = next(iter(changed['plans'][0]['resources'].values()))
             resource[field] = value

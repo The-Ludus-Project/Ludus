@@ -1184,8 +1184,9 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     const uint32 magic = reader.ReadWord();
     const uint32 version = reader.ReadWord();
     if (magic != expectedMagic ||
-        (version != format::PROGRAM_NAME_PACKAGE_VERSION && version != format::PROGRAM_COMPUTE_PACKAGE_VERSION &&
-         version != format::NAMED_UNIFORM_PACKAGE_VERSION && version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
+        (version != format::COLOR_ENCODING_PACKAGE_VERSION && version != format::PROGRAM_NAME_PACKAGE_VERSION &&
+         version != format::PROGRAM_COMPUTE_PACKAGE_VERSION && version != format::NAMED_UNIFORM_PACKAGE_VERSION &&
+         version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
          version != format::SAMPLED_TEXTURES_PACKAGE_VERSION &&
          version != format::SHADER_TEXTURE_ACCESS_PACKAGE_VERSION && version != format::RECORD_READER_PACKAGE_VERSION &&
          version != format::NATIVE_GRAPH_RECORD_PACKAGE_VERSION && version != format::IMAGE_LAUNCH_PACKAGE_VERSION &&
@@ -1622,6 +1623,20 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
             return status;
         }
     }
+    if (version >= format::COLOR_ENCODING_PACKAGE_VERSION)
+    {
+        for (usize index = 0; index < candidate->Header.ResourceCount; ++index)
+        {
+            const uint32 encoding = reader.ReadWord();
+            format::Resource& resource = candidate->Resources[index];
+            if (encoding > static_cast<uint32>(format::ColorEncoding::Rgba16Float) ||
+                (encoding != 0 && (resource.Kind != format::Aspect::Color || resource.IsSurface != 0)))
+            {
+                return RenderGraphPackageStatus::Malformed;
+            }
+            resource.Encoding = static_cast<format::ColorEncoding>(encoding);
+        }
+    }
     if (reader.IsComplete() == false)
     {
         return RenderGraphPackageStatus::Malformed;
@@ -1735,6 +1750,68 @@ RenderGraphPlan RenderGraphPackage::GetPlan() const noexcept
                 : BorrowedView<const BorrowedView<const char>>{},
             {state.StorageBuffers.GetData(), state.StorageBufferCount}};
 }
+RenderGraphMissingCapabilities
+RenderGraphPackage::GetMissingBrowserCapabilities(const rhi::DeviceInfo& information) const noexcept
+{
+    RenderGraphMissingCapabilities missing;
+    if (mState.Get() == nullptr)
+    {
+        missing.IsCookedShaderMissing = true;
+        return missing;
+    }
+    const State& state = *mState;
+    const RenderGraphPlan plan = GetPlan();
+    const usize target =
+        static_cast<usize>(information.Startup.SelectedBackend == rhi::Backend::WebGL2 ? format::ShaderTarget::GlslEs
+                                                                                       : format::ShaderTarget::Wgsl);
+    const auto hasStage = [&state, target](format::StageRole role) noexcept {
+        return state.Stages[static_cast<usize>(role)][target].IsPresent;
+    };
+    const bool hasComputePass = UsesRayTracing(plan);
+    if (hasComputePass == true)
+    {
+        missing.IsComputeDispatchMissing = information.Enabled.Compute == false;
+        missing.IsWritableStorageMissing = information.Profile.Compute.MaxStorageBindings == 0;
+        missing.IsNativeRayTracingMissing = RequiresHardwareRayTracing(plan);
+        missing.IsCookedShaderMissing = hasStage(format::StageRole::RayCompute) == false &&
+                                        hasStage(format::StageRole::SceneRayCompute) == false &&
+                                        hasStage(format::StageRole::PersistentRayCompute) == false;
+    }
+    for (const format::Pass& pass : plan.Passes)
+    {
+        if (pass.Program == format::Technique::MetalFxSpatialUpscale ||
+            pass.Program == format::Technique::MetalFxSpatialPerceptualUpscale)
+        {
+            missing.IsMetalFxSpatialMissing = true;
+        }
+        if (pass.Program != format::Technique::RayTracing && format::IsImageTechnique(pass.Program) == false)
+        {
+            const usize vertex = format::GetRasterStageRole(pass.Program, 0);
+            const usize fragment = format::GetRasterStageRole(pass.Program, 1);
+            missing.IsCookedShaderMissing = missing.IsCookedShaderMissing == true ||
+                                            state.Stages[vertex][target].IsPresent == false ||
+                                            state.Stages[fragment][target].IsPresent == false;
+        }
+    }
+    if (information.Profile.Formats[static_cast<usize>(rhi::RasterFormat::Rgba16Float)].Uses.ColorAttachment == false)
+    {
+        for (const format::Resource& resource : plan.Resources)
+        {
+            if (resource.Encoding == format::ColorEncoding::Rgba16Float)
+            {
+                missing.IsRgba16FloatAttachmentMissing = true;
+                break;
+            }
+        }
+        for (const State::StageView& stage : state.Stages[format::DEFERRED_STAGE_ROLE_FIRST])
+        {
+            missing.IsRgba16FloatAttachmentMissing =
+                missing.IsRgba16FloatAttachmentMissing == true || stage.IsPresent == true;
+        }
+    }
+    return missing;
+}
+
 bool RenderGraphPackage::HasLightTransformer() const noexcept
 {
     return mState.Get() != nullptr && mState->HasLightTransformer == true;
@@ -2354,6 +2431,36 @@ Status RenderGraphActivation::StageSelected(core::UniquePtr<RenderGraphPackage> 
     return selected == RenderGraphRenderer::HardwareRayTracing && rayPackageOrNull.Get() != nullptr
                ? Stage(core::Move(rayPackageOrNull))
                : Stage(core::Move(rasterPackage));
+}
+Status
+RenderGraphActivation::StageBrowserConfiguration(BorrowedView<RenderGraphBrowserConfiguration> inoutConfigurations,
+                                                 RenderGraphBrowserSelection& outSelection) noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return Status::InvalidState;
+    }
+    State& state = *mState;
+    RenderGraphBrowserSelection selected;
+    const Status selection =
+        SelectRenderGraphBrowserConfiguration(state.Device,
+                                              {inoutConfigurations.GetDataOrNull(), inoutConfigurations.GetSize()},
+                                              selected);
+    if (selected.RequestedName.IsEmpty() == false)
+    {
+        outSelection = selected;
+    }
+    if (selection == Status::Unsupported && selected.RequestedName.IsEmpty() == false)
+    {
+        state.Report.CandidateReport = {};
+        state.Report.CandidateRejection = RenderGraphSceneRejection::None;
+        state.Report.CandidateGeneration = ++state.NextSerial;
+        state.Report.IsCandidateSetupReady = false;
+        state.FailCandidate(selection, RenderGraphFailureStage::CapabilityAdmission);
+        return selection;
+    }
+    return selection == Status::Ready ? Stage(core::Move(inoutConfigurations[selected.EffectiveIndex].Package))
+                                      : selection;
 }
 Status RenderGraphActivation::Resize(uint32 referenceWidth, uint32 referenceHeight) noexcept
 {

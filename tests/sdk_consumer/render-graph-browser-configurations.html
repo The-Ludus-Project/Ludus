@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ludus browser render graph configuration</title>
+<style>body { margin: 0; background: black; color: white; }</style>
+<canvas id="canvas" width="96" height="64"></canvas>
+<div id="status" role="status" data-state="loading">Loading the render graph…</div>
+<script>
+var Module = {canvas: document.getElementById('canvas')};
+globalThis.worldMaterial ??= [0.25, 0.5, 0.75];
+</script>
+<script src="render-graph-browser-configurations.js"></script>

@@ -4,6 +4,7 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/content/render_graph_format/plan.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 
@@ -44,6 +45,7 @@ struct RenderGraphTarget final
     foundation::uint32 Backing = 0;  ///< Index of the resource owning the allocation.
     foundation::uint32 Width = 0;
     foundation::uint32 Height = 0;
+    content::render_graph_format::ColorEncoding Encoding = content::render_graph_format::ColorEncoding::Rgba8Unorm;
     bool IsDepth = false;
     bool IsBuffer = false; ///< Persistent storage has metadata but is not a texture-viewer image.
     bool IsExported = false;

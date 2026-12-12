@@ -10,7 +10,7 @@ here as a gap row with its own follow-up issue, instead of holding the issue in
 
 Write GPU acceptance as backend × capability pairs, for example *Vulkan ×
 inline ray queries on a physical adapter*. A backend is Metal, Vulkan, D3D12 or
-WebGPU. A capability is one of the [identifiers below](#capabilities).
+WebGPU or WebGL 2. A capability is one of the [identifiers below](#capabilities).
 
 - **Prove each pair on the adapter kind it needs.** Software adapters
   (llvmpipe, lavapipe, WARP, SwiftShader) and Apple's paravirtual device prove
@@ -43,6 +43,7 @@ checks it.
 | --- | --- |
 | `portable-raster` | `DeviceCapabilities::PortableRaster`: the runtime raster profile renders and reads back |
 | `upload-ring-accounting` | Native SDK upload lifetime, padding, backing and readback checks pass |
+| `rgba16float-color-attachment` | `DeviceProfile::Formats[Rgba16Float].Uses.ColorAttachment` |
 | `inline-ray-queries` | `rhi::GetRayCapabilities` returns Ready (`RayCapabilities::InlineQueries`, `DeviceCapabilities::RayQueries`) |
 | `ray-pipelines` | `RayCapabilities::RayPipelines` |
 | `procedural-intersections` | `RayCapabilities::ProceduralIntersections` |
@@ -164,6 +165,9 @@ missing evidence.
 | Vulkan | `compute-storage` | Passed | physical | Intel UHD Graphics 620 (WHL GT2), fixed-hit fiber integrals | Mesa 26.0.8 | Ubuntu 26.04.1 | manual | `4fe3367b0` | 2026-12-11 | [#3143 native fiber parity](https://github.com/The-Ludus-Project/Ludus/pull/3143) | |
 | WebGPU | `compute-storage` | Passed | software | SwiftShader | SwiftShader (version not recorded) | Ubuntu 24.04 (GitHub-hosted) | hosted-ci | `e57c923b9` | 2026-12-05 | [Packaged browser tests (software GPU)](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145634676581) | |
 | WebGPU | `compute-storage` | Gap | physical | Not yet run | — | — | manual | `e57c923b9` | 2026-12-05 | [#1298 remaining steps](https://github.com/The-Ludus-Project/Ludus/issues/1298#issuecomment-7447948767) | [#1298](https://github.com/The-Ludus-Project/Ludus/issues/1298), [#3150](https://github.com/The-Ludus-Project/Ludus/issues/3150) |
+| WebGPU | `compute-storage` | Passed | physical | Intel UHD Graphics 620 (gen-9, `isFallbackAdapter=false`) | Chromium 140.0.7339.186, Mesa | Ubuntu 26.04.1, Wayland | manual | `2d8c07b7a` + #2223 | 2026-12-11 | [Installed-SDK authored configuration fixture](render-graph-authoring.md#choose-a-browser-raster-fallback) | |
+| WebGL 2 | `portable-raster` | Passed | physical | Intel UHD Graphics 620 (8086:3ea0) | Chromium 140.0.7339.186, ANGLE Vulkan 1.4.335, Mesa | Ubuntu 26.04.1, Wayland | manual | `2d8c07b7a` + #2223 | 2026-12-11 | [Installed-SDK authored configuration fixture](render-graph-authoring.md#choose-a-browser-raster-fallback) | |
+| WebGL 2 | `rgba16float-color-attachment` | Passed | physical | Intel UHD Graphics 620 (8086:3ea0) | Chromium 140.0.7339.186, ANGLE Vulkan 1.4.335, Mesa | Ubuntu 26.04.1, Wayland | manual | `2d8c07b7a` + #2223 | 2026-12-11 | [HDR attachment control and portable fallback](render-graph-authoring.md#choose-a-browser-raster-fallback) | |
 | Metal | `gpu-annotations` | Passed | physical | Apple M5; textures and nested scopes inspected in Xcode 27.2 | Metal (driver version not recorded) | macOS 26.6 | manual | `81886bd7d` | 2026-11-22 | [#1255 Xcode inspection](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7086807915) | |
 | Vulkan | `gpu-annotations` | Passed | physical | Intel UHD Graphics 620 (WHL GT2); headless, Wayland disabled; buffers, color/depth textures and nested scopes in RenderDoc 1.47 | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1 | manual | `6a8ee3979` | 2026-11-22 | [#1255 Linux validation](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324); [later G3 replay evidence](https://github.com/The-Ludus-Project/Ludus/issues/1258#issuecomment-7263074200) | |
 | Vulkan | `gpu-annotations` | Gap | physical | Intel UHD Graphics 620 (WHL GT2); Wayland-enabled build; RenderDoc 1.47 rejects the surface extension | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1 | manual | `6a8ee3979` | 2026-11-22 | [#1255 capture-route limit](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324) | [#3100](https://github.com/The-Ludus-Project/Ludus/issues/3100) |

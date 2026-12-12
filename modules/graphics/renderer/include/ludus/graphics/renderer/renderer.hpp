@@ -1008,6 +1008,10 @@ public:
 private:
     /// Grants graph preparation access to the fixed deferred material pipeline.
     friend class RenderGraph;
+    /// Prepare flat raster view pipelines for the graph's offscreen attachment format.
+    [[nodiscard]] rhi::RasterStatus initializeViews(const rhi::RasterShaderDescription& vertex,
+                                                    const rhi::RasterShaderDescription& fragment,
+                                                    rhi::RasterTarget offscreenTarget) noexcept;
     /// Grants the renderer-owned deferred resolve access to immutable view/material bindings.
     friend class internal::RenderGraphDeferredPass;
     /// Allows the deferred scene generation to supply its directional shadow regions during material preparation.
