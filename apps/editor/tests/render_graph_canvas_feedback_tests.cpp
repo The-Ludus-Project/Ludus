@@ -380,6 +380,12 @@ TEST_CASE("semantic zoom keeps diagnostics visible on inactive nodes at every sc
         CHECK(label->toolTip() == description);
         CHECK(contractOrNull->text() == comparison);
         CHECK(contractOrNull->isVisible() == (scale >= 0.4));
+        if (contractOrNull->isVisible() == true)
+        {
+            CHECK(label->text() == QStringLiteral("Error: texture"));
+            CHECK(contractOrNull->sceneBoundingRect().top() >= label->sceneBoundingRect().bottom());
+            CHECK(contractOrNull->boundingRect().height() * contractOrNull->scale() * scale >= 22);
+        }
         CHECK(canvas.GetDiagnosticLocation() == location);
         CHECK(canvas.accessibleDescription() == description);
     }
