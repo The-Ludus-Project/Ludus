@@ -470,6 +470,12 @@ replacement publish a new binding snapshot; old packets use the old retained
 version. Shader hot reload similarly builds new pipelines and atomically
 publishes a ready compatible version at a frame boundary.
 
+Select per-draw data with R11a dynamic offsets into a retained snapshot. Do not
+use Vulkan push descriptors as a substitute for Direct3D 12 root parameters:
+they rewrite a driver-versioned set on every draw. The
+[binding review](rhi-gdi-gems-review.md#vulkan-bindings-and-per-draw-data)
+records the source and when to revisit this.
+
 A WebGL shadow cache belongs to its context and can cover program, VAO,
 framebuffer, texture/sampler units, uniform ranges, blend/depth/raster state,
 and dirty uploads.
@@ -1173,6 +1179,14 @@ complete after the wait and the relevant work. Test a delayed producer, a
 consumer that stays in flight, and cancellation before submission. Compare
 images or buffer bytes with the control and report tail GPU/CPU time and peak
 backing in the same run. Keep the control selectable on each enabled profile.
+
+Count overlap from a timeline of each queue's execution, such as a vendor or
+operating-system GPU trace, not from the difference between pass timestamps.
+Report how often one queue switches between compute and graphics work, since
+some drivers serialize at that switch. A queue priority is a scheduling hint:
+it does not establish that a running dispatch yields to a waiting one. Matt
+Pettineo's [*Breaking Down Barriers*, part 6](https://mynameismjp.wordpress.com/2018/12/09/breaking-down-barriers-part-6-experimenting-with-overlap-and-preemption/)
+measured all three effects; see the [review](rhi-gdi-gems-review.md#synchronization-attachments-and-schedules).
 
 ### Qualification targets
 

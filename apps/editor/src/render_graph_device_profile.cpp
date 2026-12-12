@@ -38,6 +38,16 @@ RenderGraphDeviceProfile ProbeRenderGraphDeviceProfile(rhi::DeviceHandle device)
     {
         return profile;
     }
+    const rhi::Backend backend = information.Startup.SelectedBackend;
+    if (backend == rhi::Backend::WebGPU || backend == rhi::Backend::WebGL2)
+    {
+        rhi::ComputeCapabilities compute;
+        profile.Kind = RenderGraphDeviceKind::Browser;
+        profile.DeviceName = DescribeBackend(backend);
+        profile.HasCompute =
+            rhi::GetComputeCapabilities(device, compute) == rhi::RasterStatus::Ready && compute.MaxStorageBindings != 0;
+        return profile;
+    }
     renderer::RenderGraphRenderer selected = renderer::RenderGraphRenderer::Raster;
     if (renderer::SelectRenderGraphRenderer(device, renderer::RenderGraphPreference::Automatic, selected) !=
         rhi::RasterStatus::Ready)

@@ -1095,6 +1095,69 @@ void RenderGraphPipelineEditor::updateColorOutputAccess(QJsonObject& inoutInvoca
     }
 }
 
+void RenderGraphPipelineEditor::addDrawSelection(QFormLayout& outForm)
+{
+    const QJsonObject current = mNode.value(QStringLiteral("invocation")).toObject();
+    QComboBox* selection = new QComboBox(this);
+    selection->setObjectName(QStringLiteral("renderGraphDrawSelection"));
+    selection->setProperty("renderGraphField", QStringLiteral("invocation.coverage"));
+    selection->addItem(QStringLiteral("Opaque + Masked / State"), QStringLiteral("Both"));
+    selection->addItem(QStringLiteral("Opaque / State"), QStringLiteral("Opaque"));
+    selection->addItem(QStringLiteral("Masked / State"), QStringLiteral("Masked"));
+    if (current.value(QStringLiteral("mode")) == QStringLiteral("ColorAndDepth"))
+    {
+        selection->addItem(QStringLiteral("Transparent / Back to front"), QStringLiteral("Transparent"));
+    }
+    const QJsonArray coverage = current.value(QStringLiteral("coverage")).toArray();
+    selection->setCurrentIndex(coverage.size() == 1 ? selection->findData(coverage.first().toString()) : 0);
+    selection->setToolTip(QStringLiteral("State order draws the matching material family. Transparent loads the "
+                                         "previous color and depth, blends premultiplied color and preserves depth. "
+                                         "Connect both outputs of the preceding pass."));
+    outForm.addRow(QStringLiteral("Coverage / Order"), selection);
+    connect(selection, &QComboBox::currentIndexChanged, this, [this, selection]() {
+        const QString choice = selection->currentData().toString();
+        const bool isTransparent = choice == QStringLiteral("Transparent");
+        QJsonObject invocation = mNode.value(QStringLiteral("invocation")).toObject();
+        invocation.insert(QStringLiteral("coverage"),
+                          choice == QStringLiteral("Both")
+                              ? QJsonArray{QStringLiteral("Opaque"), QStringLiteral("Masked")}
+                              : QJsonArray{choice});
+        invocation.insert(QStringLiteral("order"),
+                          isTransparent == true ? QStringLiteral("BackToFront") : QStringLiteral("State"));
+        if (choice != QStringLiteral("Both"))
+        {
+            invocation.insert(QStringLiteral("material"),
+                              choice == QStringLiteral("Masked") ? QStringLiteral("DefaultMasked")
+                                                                 : QStringLiteral("DefaultOpaque"));
+        }
+        QJsonObject state = mNode.value(QStringLiteral("state")).toObject();
+        if (isTransparent == true || state.value(QStringLiteral("blend")) == QStringLiteral("Premultiplied"))
+        {
+            state.insert(QStringLiteral("blend"),
+                         isTransparent == true ? QStringLiteral("Premultiplied") : QStringLiteral("Opaque"));
+            state.insert(QStringLiteral("depth_write"), isTransparent == false);
+            state.insert(QStringLiteral("depth_compare"), QStringLiteral("Less"));
+        }
+        if (isTransparent == true)
+        {
+            const int32 column =
+                static_cast<int32>(mOutputs->property("fields").toStringList().indexOf(QStringLiteral("load")));
+            for (int32 row = 0; row < mOutputs->rowCount(); ++row)
+            {
+                QComboBox* loadOrNull = qobject_cast<QComboBox*>(mOutputs->cellWidget(row, column));
+                if (loadOrNull != nullptr)
+                {
+                    const QSignalBlocker blocker(loadOrNull);
+                    loadOrNull->setCurrentText(QStringLiteral("Load"));
+                }
+            }
+        }
+        mNode.insert(QStringLiteral("invocation"), invocation);
+        mNode.insert(QStringLiteral("state"), state);
+        publishEdit();
+    });
+}
+
 void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QString& name)
 {
     if (name == QStringLiteral("state") &&
@@ -1206,10 +1269,20 @@ void RenderGraphPipelineEditor::addProperties(QFormLayout& outForm, const QStrin
         });
         outForm.addRow(QStringLiteral("Traversal source"), source);
     }
+    const bool isDraw = name == QStringLiteral("invocation") &&
+                        mNode.value(QStringLiteral("kind")) == QStringLiteral("GraphicsPipeline");
+    if (isDraw == true)
+    {
+        addDrawSelection(outForm);
+    }
     const QJsonObject properties = mNode.value(name).toObject();
     for (QJsonObject::const_iterator property = properties.begin(); property != properties.end(); ++property)
     {
         const QString key = property.key();
+        if (isDraw == true && (key == QStringLiteral("coverage") || key == QStringLiteral("order")))
+        {
+            continue;
+        }
         if (name == QStringLiteral("invocation") && UsesRayLaunch(mNode) == true &&
             (key == QStringLiteral("type") || key == QStringLiteral("traversal") ||
              key == QStringLiteral("traversal_source") || key == QStringLiteral("storage_texture")))

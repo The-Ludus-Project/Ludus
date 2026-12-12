@@ -56,6 +56,7 @@
 #include "scene_fixture.h"
 #include "viewport_fixture.h"
 
+#include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/content/render_graph_format/runtime_package.h>
@@ -208,6 +209,17 @@ QByteArray ReadFixture()
     QFile file(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE));
     REQUIRE(file.open(QIODevice::ReadOnly) == true);
     return file.readAll();
+}
+
+uint32 ReadFixtureWord(const QByteArray& bytes, usize offset)
+{
+    const usize size = static_cast<usize>(bytes.size());
+    REQUIRE(offset <= size);
+    REQUIRE(size - offset >= sizeof(uint32));
+    uint32 word = 0;
+    const uint8* data = reinterpret_cast<const uint8*>(bytes.constData());
+    REQUIRE(TryReadLittleEndian({data + offset, sizeof(uint32)}, word) == true);
+    return word;
 }
 
 QString WriteBytes(const QTemporaryDir& directory, const QString& name, const QByteArray& bytes)
@@ -1209,6 +1221,57 @@ TEST_CASE("Native preview retains the presented frame across sparse encoder budg
 }
 #endif
 
+TEST_CASE("World preview composites transparent items and retains the view if their route disappears",
+          "[editor][render-graph][preview][draw-selection]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    RenderScene scene = MakeScene({0, 0, 1, 1});
+    scene.Objects[0].Transform.Translation.Z = .25F;
+    PreviewObject pane = scene.Objects[0];
+    pane.Id = QStringLiteral("nearPane");
+    pane.Name = QStringLiteral("Near pane");
+    pane.Tint = {1, 0, 0, .5F};
+    pane.Transform.Translation.Z = -.125F;
+    scene.Objects.append(pane);
+    pane.Id = QStringLiteral("farPane");
+    pane.Name = QStringLiteral("Far pane");
+    pane.Tint = {0, 1, 0, .5F};
+    pane.Transform.Translation.Z = .125F;
+    scene.Objects.append(pane);
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error) == true);
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(extraction);
+    const QString graph = QStringLiteral(LUDUS_EDITOR_TRANSPARENT_GRAPH_FIXTURE);
+    REQUIRE(preview.Load(graph) == RenderGraphPreviewLoad::Staged);
+    const bool isReady = TickUntil(preview, [&]() { return preview.GetPresentedGeneration() == 1; });
+    INFO(preview.GetStatus().toStdString());
+    REQUIRE(isReady == true);
+    CheckCenter(preview.GetImage(), 128, 64, 64);
+    const QImage presented = preview.GetImage();
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    CHECK(preview.GetImage() == presented);
+    REQUIRE(TickUntil(preview, [&]() {
+                return preview.GetReport().Candidate == renderer::RenderGraphCandidateState::Failed;
+            }) == true);
+    CHECK(preview.GetReport().CandidateReport.UnsupportedTransparent == 2);
+    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("Unsupported Transparent")) == true);
+    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("Back to front")) == true);
+    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("Near pane")) == true);
+    CHECK(preview.GetPresentedGeneration() == 1);
+    CHECK(preview.GetImage() == presented);
+    REQUIRE(preview.Load(graph) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedGeneration() > 1; }) == true);
+    CHECK(preview.GetImage() == presented);
+    preview.Detach();
+}
+
 TEST_CASE("RG3b preview publishes only complete frames and matches the live path", "[editor][render-graph][preview]")
 {
     DeviceFixture device;
@@ -1652,19 +1715,16 @@ TEST_CASE("Editors without OIDN preview a denoising graph unfiltered and say so"
     QFile file(QStringLiteral(LUDUS_EDITOR_PROGRESSIVE_RAY_FIXTURE));
     REQUIRE(file.open(QIODevice::ReadOnly) == true);
     QByteArray bytes = file.readAll();
-    const auto readWord = [&bytes](usize offset) {
-        uint32 word = 0;
-        std::memcpy(&word, bytes.constData() + offset, sizeof(word));
-        return word;
-    };
     constexpr usize RESOURCE_COUNT_FIELD = 2;
     constexpr usize PASS_COUNT_FIELD = 3;
     constexpr usize CAMERA_COUNT_FIELD = 4;
-    const usize passesAt = format::HEADER_BYTES +
-                           readWord(RESOURCE_COUNT_FIELD * sizeof(uint32)) * format::RESOURCE_RECORD_BYTES +
-                           readWord(CAMERA_COUNT_FIELD * sizeof(uint32)) * format::CAMERA_RECORD_BYTES;
-    REQUIRE(readWord(PASS_COUNT_FIELD * sizeof(uint32)) != 0);
-    REQUIRE(readWord(passesAt) == static_cast<uint32>(format::Technique::RayTracing));
+    const uint32 version = ReadFixtureWord(bytes, sizeof(uint32));
+    const usize passesAt =
+        format::GetPackageHeaderBytes(version) +
+        ReadFixtureWord(bytes, RESOURCE_COUNT_FIELD * sizeof(uint32)) * format::RESOURCE_RECORD_BYTES +
+        ReadFixtureWord(bytes, CAMERA_COUNT_FIELD * sizeof(uint32)) * format::CAMERA_RECORD_BYTES;
+    REQUIRE(ReadFixtureWord(bytes, PASS_COUNT_FIELD * sizeof(uint32)) != 0);
+    REQUIRE(ReadFixtureWord(bytes, passesAt) == static_cast<uint32>(format::Technique::RayTracing));
     // DenoisingQuality is what a Denoise node after this ray pass cooks to; later fields follow it.
     static_assert(offsetof(format::Pass, DenoisingQuality) == format::PASS_DENOISING_QUALITY_FIELD * sizeof(uint32));
     const usize qualityAt = passesAt + format::PASS_DENOISING_QUALITY_FIELD * sizeof(uint32);
@@ -7580,10 +7640,11 @@ TEST_CASE("view-relative preview resizes without losing its last completed image
     QByteArray relative = ReadFixture();
     constexpr qsizetype VIEW_NUMERATOR_FIELD = 6;
     constexpr qsizetype VIEW_DENOMINATOR_FIELD = 7;
+    const uint32 version = ReadFixtureWord(relative, sizeof(uint32));
+    const qsizetype headerBytes = static_cast<qsizetype>(format::GetPackageHeaderBytes(version));
     for (qsizetype resource = 0; resource < static_cast<qsizetype>(host::RESOURCE_COUNT); ++resource)
     {
-        const qsizetype start = static_cast<qsizetype>(format::HEADER_BYTES) +
-                                resource * static_cast<qsizetype>(format::RESOURCE_RECORD_BYTES);
+        const qsizetype start = headerBytes + resource * static_cast<qsizetype>(format::RESOURCE_RECORD_BYTES);
         // Fixture is little-endian; a one-byte change suffices for the small test ratios.
         relative[start + VIEW_NUMERATOR_FIELD * static_cast<qsizetype>(sizeof(uint32))] = 1;
         relative[start + VIEW_DENOMINATOR_FIELD * static_cast<qsizetype>(sizeof(uint32))] = 2;

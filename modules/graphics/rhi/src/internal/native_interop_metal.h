@@ -54,8 +54,8 @@ RasterStatus NativeTexturePublish(const internal::NativeTexturePublication& publ
     }
     NativeMetalRead& record = GetNativeMetalReads()[slot];
     record.Texture = GetRasterMetal().Textures[textureSlot];
-    record.Publication = [GetMetal().Queue commandBuffer];
-    record.Completion = [GetMetal().Queue commandBuffer];
+    record.Publication = CreateMetalCommandBuffer(GetMetal().Queue);
+    record.Completion = CreateMetalCommandBuffer(GetMetal().Queue);
     if (record.Texture == nil || record.Publication == nil || record.Completion == nil)
     {
         record = {};

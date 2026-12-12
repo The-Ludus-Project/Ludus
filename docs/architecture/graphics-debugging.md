@@ -799,6 +799,48 @@ A forced removal can have an empty page-fault report. Record physical adapter,
 driver, OS, build configuration and PIX/runtime versions alongside any
 hardware capture and removal artifacts.
 
+### Device-loss diagnostics on Metal and Vulkan
+
+Debug and Development enable GPU fault diagnostics by default. Configure a
+matched control build with `-DLUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS=OFF` to measure
+the cost. Profile and Release keep their ordinary command-buffer creation and
+device features.
+
+Enable a console or file log before reproducing the issue. Keep the log,
+backend, adapter, OS, driver build, Ludus revision, World and graph package
+with the matching shader artifacts. The RHI collects the available evidence
+before tearing down the failed device. The Editor includes a captured pass
+name in its rendering failure message when available. After correcting the
+fault or changing the driver, recreate the logical device to resume rendering
+if the physical adapter is still usable.
+
+- **Metal.** Command buffers request encoder execution status. The report logs
+  up to 16 encoder labels and their states (Completed, Affected, Pending,
+  Faulted or Unknown), including unlabeled encoders. On a longer list, the
+  report reserves a slot for a named Faulted encoder beyond the prefix. A named
+  Faulted encoder supplies the Editor message. Metal can omit encoder details,
+  and a label describes the physical encoder, which may cover multiple graph
+  nodes. [Apple's command-buffer debugging guide](https://developer.apple.com/documentation/metal/command-buffer-debugging)
+- **Vulkan.** When both `VK_EXT_device_fault` and its `deviceFault` feature are
+  available at owned-device creation, the RHI queries the native fault
+  description, up to 16 address records and up to 16 vendor records. The
+  extension reports fault data without graph labels. Driver-specific binaries
+  are omitted. [Khronos device-fault query](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetDeviceFaultInfoEXT.html)
+- **Vulkan marker fallback.** A core Vulkan transfer writes an index before
+  each recorded physical raster or compute pass, up to 64 per frame. The
+  transfer works without `VK_AMD_buffer_marker` and uses the Vulkan 1.1 device contract. It uses host-visible coherent storage and adds ordering between
+  passes, which can change their timing. The log reports the last observed
+  marker as approximate. Vulkan leaves mapped memory contents undefined
+  after device loss. A surviving index can name earlier or unrelated work,
+  and a missing index gives no attribution. [Khronos lost-device rules](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device)
+
+Run actual fault or timeout validation on a dedicated machine outside CI.
+Use the same World, graph, resolution, driver and build flavor for both timing
+runs. Compare warmed, completed GPU frame durations. The host-side Metal
+formatter and the Vulkan return-code injection exercise diagnostic and
+recovery paths without an actual GPU reset. Track native fault qualification
+in the [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger).
+
 ## Editor, hosted game and SDK workflow
 
 Offer explicit target roles: editor scene viewport, hosted game producer and
@@ -1433,6 +1475,25 @@ The first delivery uses fixed storage/time limits and a new destination per
 recording. Local physical-pass timing reuses those controls, and Metal and
 Vulkan devices with a validated clock calibration add calibrated execution lanes.
 Source/process expansion and configurable limits remain separate work.
+
+### Inspect hardware overdraw counts
+
+In a **GPU** or **Both** recording, search Perfetto for the raster pass name.
+The `VertexInvocations`, `FragmentInvocations` and `PassingSamples` counter
+tracks share the duration track's scope identity and ordinal. Select **GPU
+sample identity** at submission time or a calibrated raster slice to see all
+three values together. An unavailable value has no counter point. A measured
+zero has a point at zero. Hosted games send the same measurements.
+
+Compare a fixed camera and resolution with depth testing enabled and disabled.
+A reduction in passing samples with little change in fragment invocations can
+indicate work that failed depth after shading. Helper lanes, alpha discard,
+stencil and multisampling can also separate these numbers. They cannot tell
+which draw or pixel was expensive or how many fragments hardware rejected
+early. Inspect the draw in a native capture before attributing a change.
+
+See [backend support and the coverage fixture](profiling-final.md#physical-raster-counts)
+and [the hair overlap comparison](../development/benchmark-scenes.md#measure-raster-hair-on-the-character-bust).
 
 ## Mac developer setup
 

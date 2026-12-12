@@ -205,6 +205,8 @@ configure_file(src/internal/render_graph_package_policy.h.in
 include(DesignTokens.cmake)
 
 set(editor_viewport_sources
+    src/internal/render_graph_extraction.h
+    src/render_graph_extraction.cpp
     src/internal/viewport_device_description.h
     src/viewport_device_description.cpp
     src/internal/viewport_frame_source.h
@@ -1126,6 +1128,10 @@ endif()
 if(EMSCRIPTEN)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_BROWSER_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE src/browser_viewport.cpp src/internal/browser_viewport.h)
+    target_sources(ludus_editor_application PRIVATE
+        src/browser_render_graph.cpp src/internal/browser_render_graph.h
+        src/offscreen_frame_reader.cpp src/internal/offscreen_frame_reader.h
+        src/render_graph_device_profile.cpp src/internal/render_graph_device_profile.h)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::GraphicsRhi)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_flat renderer_composite renderer_material renderer_lit renderer_output renderer_shadow
@@ -1872,6 +1878,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_masked_mismatched_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_masked_mismatched_baseline
             MANIFEST "${editor_masked_mismatched_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        set(editor_transparent_staged "${CMAKE_CURRENT_BINARY_DIR}/transparent-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/transparent"
+            "${editor_transparent_staged}")
+        ludus_stage_render_graph_inputs("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/offscreen/main_shaders"
+            "${editor_transparent_staged}/main_shaders")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_transparent
+            MANIFEST "${editor_transparent_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            LUDUS_EDITOR_TRANSPARENT_GRAPH_FIXTURE="${editor_transparent_RUNTIME_PACKAGE}")
         # A graph whose masked techniques read the per-draw Mask.Threshold value, for World coverage and its repair.
         set(editor_masked_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-visibility-inputs")
         ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/masked_visibility"

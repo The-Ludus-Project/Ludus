@@ -628,6 +628,7 @@ void ProfilingController::acceptPassBatch(uint64 frameId,
             .LogicalPassCount = pass.Scope.LogicalPassCount,
             .IsCompute = pass.Kind != graphics::rhi::GpuPassKind::Raster,
             .IsRayTracing = pass.Kind == graphics::rhi::GpuPassKind::RayTracing,
+            .Statistics = pass.Statistics,
         };
         if (pass.HasCpuInterval == true)
         {

@@ -5,6 +5,7 @@
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/profiling/gpu_pass_statistics.hpp>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/raster.h>
 
@@ -46,6 +47,10 @@ enum class GpuPassKind : foundation::uint8
     /// Native ray-stage/function-table pipeline; Metal measures its compute encoder interval.
     RayTracing,
 };
+// Thanks to Elizabeth Baumel, "Tightening Up the Graphics: Tools and Techniques for Debugging
+// and Optimization", slides "GPU PerfStudio — Lots of counters!" and "Draw Calls"
+// https://docs.google.com/presentation/d/1LQUMIld4SGoQVthnhT1scoA3k4Sg0as14G4NeSiSgFU/edit
+// Compare invocations and passing samples beside timings, aggregated here per physical pass.
 /// One physical operation inside a named scope; native objects are never exposed or borrowed.
 struct GpuPassTiming final
 {
@@ -72,6 +77,8 @@ struct GpuPassTiming final
     /// only with HasCpuInterval. EndTicks - StartTicks may differ from Timing's raw duration
     /// by the calibrated clock rate.
     foundation::uint64 EndTicks = 0;
+    /// Independent raster counts from the same physical pass. Check each validity flag after completion.
+    foundation::profiling::GpuPassStatistics Statistics{};
 };
 /// Copied bounded batch. Terminal results persist until rearmed; polling never consumes them.
 struct GpuPassTimings final
@@ -88,6 +95,12 @@ struct GpuPassTimings final
     /// no pass has a CPU interval. Metal, and Vulkan devices with calibrated timestamps, only;
     /// other backends stay duration-only.
     foundation::uint64 ClockUncertaintyNanoseconds = 0;
+    /// True if the backend admitted vertex invocation queries for this batch.
+    bool HasVertexQueries = false;
+    /// True if the backend admitted fragment invocation queries for this batch.
+    bool HasFragmentQueries = false;
+    /// True if the backend admitted precise passing-sample queries for this batch.
+    bool HasOcclusionQueries = false;
     /// Initialized prefix contains identities and explicit per-operation validity.
     foundation::StaticArray<GpuPassTiming, MAX_GPU_TIMED_PASSES> Passes{};
 };
@@ -95,7 +108,10 @@ struct GpuPassTimings final
 /// between frames, with DeviceDescription::EnableGpuTiming enabled. No GPU waits.
 /// Ready replaces terminal data; InvalidState preserves armed/pending data. Unsupported
 /// leaves frame timing and rendering available. Allocation failure preserves terminal data.
-[[nodiscard]] RasterStatus ArmGpuPassTimings(DeviceHandle device) noexcept;
+/// Set shouldCollectStatistics to request raster counts alongside durations. Unsupported or
+/// exhausted counters leave their batch flags clear and do not prevent timestamp collection.
+/// WebGPU and WebGL 2 expose neither counter. Poll with GetGpuPassTimings to inspect admission.
+[[nodiscard]] RasterStatus ArmGpuPassTimings(DeviceHandle device, bool shouldCollectStatistics = false) noexcept;
 /// Nonblocking owner-thread copy of the current batch. InvalidHandle preserves outTimings; unavailable
 /// device states clear it. Duration-only data has no CPU/GPU clock alignment.
 [[nodiscard]] RasterStatus GetGpuPassTimings(DeviceHandle device, GpuPassTimings& outTimings) noexcept;
@@ -140,6 +156,19 @@ struct GpuDebugName final
     /// Terminated UTF-8; bytes after the terminator are zero.
     foundation::StaticArray<char, GPU_SCOPE_NAME_BYTES> Text{};
 };
+/// Backend evidence naming a physical pass observed near a GPU fault.
+struct GpuFaultPass final
+{
+    /// Terminated UTF-8 copied from the native encoder label or recorded pass scope.
+    GpuDebugName Name;
+    /// True for a last-written marker, which may identify earlier or unrelated work.
+    bool IsApproximate = false;
+};
+/// Copy fault evidence from a failed device on its owner thread, before destroying it.
+/// Returns false and preserves outPass if the handle is invalid or no pass name was captured.
+/// Native Debug and Development builds may supply this evidence.
+[[nodiscard]] bool GetGpuFaultPass(DeviceHandle device, GpuFaultPass& outPass) noexcept;
+
 /// Copy name into outName without allocation. An empty view clears the name. Rejects a view
 /// without storage, invalid UTF-8, embedded zeros and names of GPU_SCOPE_NAME_BYTES bytes or
 /// more. Failure preserves outName.

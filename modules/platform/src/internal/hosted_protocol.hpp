@@ -1,6 +1,6 @@
 #pragma once
 
-// Hosted-window channel protocol, version 6 (private to Platform; version 7 on Windows).
+// Hosted-window channel protocol, version 7 (private to Platform; version 8 on Windows).
 //
 // The editor endpoint and the hosted window speak this bounded binary protocol
 // over one Unix stream socket. It is separate from the GameHost control protocol
@@ -21,7 +21,8 @@
 // lets a Start acknowledgement say whether the game's device has per-pass counters
 // and lets a sample measure a whole frame instead. Version 6 (7 on Windows) adds hosted
 // capture: the endpoint sends CaptureRequest, and the window answers and reports progress
-// with CaptureReport. A peer of another version is refused as IncompatibleVersion.
+// with CaptureReport. Version 7 (8 on Windows) adds per-pass statistics.
+// A peer of another version is refused as IncompatibleVersion.
 
 #include <ludus/foundation/base/core.h>
 
@@ -49,9 +50,9 @@ using foundation::usize;
 
 /// Wire protocol version carried by Hello and Welcome.
 #if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
-inline constexpr uint16 PROTOCOL_VERSION = 7;
+inline constexpr uint16 PROTOCOL_VERSION = 8;
 #else
-inline constexpr uint16 PROTOCOL_VERSION = 6;
+inline constexpr uint16 PROTOCOL_VERSION = 7;
 #endif
 /// First field of every Hello payload: "LHWN" read as little-endian bytes.
 inline constexpr uint32 HELLO_MAGIC = 0x4E57484C;
@@ -160,9 +161,10 @@ inline constexpr usize RECORDING_ACKNOWLEDGEMENT_PAYLOAD_BYTES =
     1 + 1 + 1 + 1 + (4 * 8) + (RECORDING_COVERAGE_WORDS * 8) + HOSTED_RECORDING_PRODUCER_NAME_BYTES;
 /// Recording, frame, submission, collection, duration and scope; pass index and logical
 /// count; kind, flags, name length and a reserved byte; start, end and uncertainty; the
-/// zero-padded pass name.
+/// three optional uint64 statistics (validity in flags) and zero-padded pass name.
+inline constexpr usize RECORDING_STATISTICS_BYTES = 3 * sizeof(uint64);
 inline constexpr usize RECORDING_SAMPLE_PAYLOAD_BYTES =
-    (6 * 8) + 4 + 4 + 1 + 1 + 1 + 1 + (3 * 8) + HOSTED_RECORDING_PASS_NAME_BYTES;
+    (6 * 8) + 4 + 4 + 1 + 1 + 1 + 1 + (3 * 8) + RECORDING_STATISTICS_BYTES + HOSTED_RECORDING_PASS_NAME_BYTES;
 /// Kind and seven reserved bytes; capture, request and deadline; directory name.
 inline constexpr usize CAPTURE_REQUEST_PAYLOAD_BYTES = 1 + 7 + (3 * 8) + HOSTED_CAPTURE_DIRECTORY_NAME_BYTES;
 /// Kind, result, state, error, tool, flags, name length and a reserved byte; capture, request,
@@ -190,6 +192,11 @@ inline constexpr usize MAX_SURFACE_MESSAGE_BYTES = HEADER_BYTES + IMAGES_PAYLOAD
 inline constexpr uint8 SAMPLE_FLAG_CPU_INTERVAL = 0x01;
 /// Sample payload flag: the sample measures the whole frame (HostedRecordingSample::IsFrame).
 inline constexpr uint8 SAMPLE_FLAG_FRAME = 0x02;
+inline constexpr uint8 SAMPLE_FLAG_VERTEX = 0x04;
+inline constexpr uint8 SAMPLE_FLAG_FRAGMENT = 0x08;
+inline constexpr uint8 SAMPLE_FLAG_PASSING = 0x10;
+inline constexpr uint8 SAMPLE_FLAGS =
+    SAMPLE_FLAG_CPU_INTERVAL | SAMPLE_FLAG_FRAME | SAMPLE_FLAG_VERTEX | SAMPLE_FLAG_FRAGMENT | SAMPLE_FLAG_PASSING;
 /// Acknowledgement payload flag: a successful Start's device has per-pass counters.
 inline constexpr uint8 ACKNOWLEDGEMENT_FLAG_PASS_TIMING = 0x01;
 /// Capture report flag: the capture kept an identified artifact (HostedCaptureReport::IsArtifactPreserved).

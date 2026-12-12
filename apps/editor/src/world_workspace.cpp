@@ -5103,6 +5103,13 @@ void WorldWorkspace::RenderInspector()
             field->setObjectName(QStringLiteral("worldField:") + FieldKey(cid, pid));
             field->setProperty("worldType", type);
             field->setAccessibleName(p.value(QStringLiteral("label")).toString());
+#if defined(Q_OS_WASM)
+            if (cid == QStringLiteral("renderable") && pid == QStringLiteral("r") &&
+                IsWorldEditMeasurementEnabled() != 0)
+            {
+                new WorldControlPointTrace(*field, "worldTintRedPoint");
+            }
+#endif
             QString tooltip = p.value(QStringLiteral("help")).toString();
             if (type == QStringLiteral("number") || type == QStringLiteral("integer"))
             {
