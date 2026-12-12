@@ -3747,8 +3747,15 @@ the third corner's weight by one minus the second's. The oracle's float64
 quotients, cast to float32, already satisfy that bound.
 Normalization and the environment CDF also use float32. These can change an
 individual path at grazing or near-edge hits; they do not change the declared
-integral. One dispatch covers the whole image, so very large dense scenes can
-approach a device's command timeout; there is no tiling yet.
+integral. One dispatch covers the whole image; there is no tiling yet. Scaling
+the Staircase2 device time below (about 16 ms per sample at 512×225) linearly
+with pixel count puts one sample of the Editor's largest capture, 2048 pixels on
+the long side, at about 0.35 s for a 16:9 view and 0.6 s for a square one on that
+GPU. Both exceed the 0.25 s band that
+[render-graph captures](render-graph-frame-capture.md#decision) keep under the
+device watchdog. A slower adapter or a denser scene could reach the timeout.
+[#3256](https://github.com/The-Ludus-Project/Ludus/issues/3256) measures these
+dispatches and bands them by rows if they miss that target.
 
 The CPU oracle and the GPU kernel share one BVH. It is built with a 16-bin
 surface area heuristic over triangle centroids (Wald, "On fast Construction of
