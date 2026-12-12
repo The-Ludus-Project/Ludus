@@ -55,12 +55,17 @@ RunResult Run(const HostConfig& config) noexcept
         return RunResult::ProtocolError;
     }
     FramePresenter presenter;
-    const auto started = presenter.Start(config.Mode);
+    const RunResult started = presenter.Start(config.Mode, config.PreparedWorld.Size != 0);
     if (started != RunResult::Ok)
     {
         return started;
     }
     HostSession session(config.ProjectId, config.GameId, config.ControlFd, config.ProjectEpoch);
+    const RunResult world = session.StartWorld(config.PreparedWorld);
+    if (world != RunResult::Ok)
+    {
+        return world;
+    }
     const bool loaded =
         config.AwaitLoad
             ? session.PrepareInitialLoad(config.ModulePath, config.InitialGeneration, config.AuthoredDocument)
