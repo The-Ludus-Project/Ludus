@@ -1723,6 +1723,9 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                                      if (not group.startswith('Deferred') or any(forward.is_deferred(item) for item in techniques.values())) and
                                                      (group != 'ForwardDepth' or is_clustered_depth or forward.is_clustered(technique)) and
                                                      (group not in forward.BAKED_LIGHTING_GROUPS or (forward.support_program(techniques, group, stage), target) in entries)}}
+                        if record['clustered_deferred']:
+                            # Preserve the resolve's layout contract if this generation is packaged by newer tools.
+                            record['point_shadow_face_refinement'] = True
                         record['canonical'] = deepcopy(record)
                         record['key'] = identity(record['canonical'])
                         recipes.append(record)

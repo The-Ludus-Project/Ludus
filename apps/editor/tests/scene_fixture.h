@@ -11,6 +11,8 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QString>
 
 #include <cstring>
@@ -135,5 +137,27 @@ inline bool PrepareImportedLevel(const QString& root,
         outError = QString::fromUtf8(message.data(), static_cast<qsizetype>(message.size()));
     }
     return isPrepared;
+}
+
+/// An imported entity as an Editor before canonical Renderable records saved it: its slot in an entity-level
+/// `scene` member, beside `"visible": false` when hidden. The canonical Renderable is removed; a caller adds any
+/// inactive Renderable values the legacy entity kept.
+inline QJsonObject MakeLegacySceneEntity(const QJsonObject& entity)
+{
+    const QString componentsKey = QStringLiteral("components");
+    const QString renderableKey = QStringLiteral("renderable");
+    QJsonObject components = entity.value(componentsKey).toObject();
+    QJsonObject slot = components.value(renderableKey).toObject();
+    const bool isVisible = slot.value(QStringLiteral("visible")).toBool();
+    slot.remove(QStringLiteral("visible"));
+    components.remove(renderableKey);
+    QJsonObject legacy = entity;
+    legacy.insert(componentsKey, components);
+    legacy.insert(QStringLiteral("scene"), slot);
+    if (isVisible == false)
+    {
+        legacy.insert(QStringLiteral("visible"), false);
+    }
+    return legacy;
 }
 } // namespace ludus::editor::tests

@@ -14,12 +14,12 @@
 #include "internal/world_surface_bake.h"
 #include "internal/world_workspace.h"
 #include "observations.h"
-#include "playable_snapshot.h"
 #include "probe_qualification.h"
 #include "renderer_composite.h"
 #include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/gameplay/playable_world/playable_snapshot.h>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/native_interop.h>

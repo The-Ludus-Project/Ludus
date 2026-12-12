@@ -58,6 +58,8 @@ Honor review-only requests and any limits the user sets on GitHub changes.
    reviewer what evidence will establish completion. Link the relevant source
    passage, the owning roadmap or design, and the implementation PR when
    applicable. Use GitHub's **Blocked by** relationship for actual prerequisites.
+   Never make live screen-reader runs part of the acceptance criteria; see
+   "Screen-reader evidence is not required" in `AGENTS.md`.
 3. Set **Priority** and a one-sentence **Priority rationale** using the
    [roadmap priority rules](../../../docs/wiki/contribute/index.md#prioritize-roadmap-work).
    For conditional work, name the trigger. If the evidence is insufficient,

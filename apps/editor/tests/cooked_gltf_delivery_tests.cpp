@@ -2,6 +2,7 @@
 #include "internal/code_keymap.h"
 #include "internal/controller.h"
 #include "internal/main_window.h"
+#include "internal/world_renderable.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -178,7 +179,7 @@ void EditAndReopen(MainWindow& inoutWindow,
         const QByteArray persisted = Read(name);
         const QJsonArray entities = QJsonDocument::fromJson(persisted).object().value("entities"_L1).toArray();
         REQUIRE(entities.size() == 1);
-        const QJsonObject savedPlacement = entities.first().toObject().value("scene"_L1).toObject();
+        const QJsonObject savedPlacement = ReadWorldSceneSlot(entities.first().toObject());
         REQUIRE(GetPlacementBits(savedPlacement) == expected.Bits);
         REQUIRE(inoutWorld.Open(name) == true);
         WaitForWorkspace(inoutWorld);

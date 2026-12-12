@@ -1,4 +1,5 @@
 #include "internal/world_entity_search.h"
+#include "internal/world_renderable.h"
 
 #include "design_tokens.h"
 #include "internal/editor_icons.h"
@@ -48,6 +49,10 @@ EditorIcon GetEntityIcon(const QJsonObject& entity)
         const QString kind =
             components.value(QStringLiteral("light")).toObject().value(QStringLiteral("kind")).toString();
         return kind == QStringLiteral("directional") ? EditorIcon::Sun : EditorIcon::Lighting;
+    }
+    if (GetWorldSceneSlotRecord(entity) == WorldSceneSlotRecord::Renderable)
+    {
+        return EditorIcon::Scene; // An imported mesh keeps its icon in the canonical Renderable record.
     }
     if (components.contains(QStringLiteral("renderable")) == true || components.contains(QStringLiteral("terrain")))
     {
@@ -214,8 +219,7 @@ void WorldEntitySearch::Rebuild(const WorldDocument& document,
     {
         const QJsonObject entity = value.toObject();
         QTreeWidgetItem* item = rows.value(document.GetEntityKey(entity));
-        const QString parentKey =
-            entity.value(QStringLiteral("scene")).toObject().value(QStringLiteral("parent")).toString();
+        const QString parentKey = ReadWorldSceneSlot(entity).value(QStringLiteral("parent")).toString();
         QTreeWidgetItem* parentOrNull = rows.value(parentKey);
         if (parentOrNull != nullptr)
         {
@@ -233,13 +237,12 @@ void WorldEntitySearch::Rebuild(const WorldDocument& document,
         for (qsizetype depth = 0; depth < entities.size() && ancestor.isEmpty() == false; ++depth)
         {
             const QJsonObject ancestorEntity = document.Entity(ancestor);
-            if (ancestorEntity.value(WORLD_ENTITY_VISIBLE) == QJsonValue(false))
+            if (IsWorldSceneSlotMarkedHidden(ancestorEntity) == true)
             {
                 hiddenAncestorName = ancestorEntity.value(QStringLiteral("name")).toString();
                 break;
             }
-            ancestor =
-                ancestorEntity.value(QStringLiteral("scene")).toObject().value(QStringLiteral("parent")).toString();
+            ancestor = ReadWorldSceneSlot(ancestorEntity).value(QStringLiteral("parent")).toString();
         }
         // The placeholder role is the palette's quiet text, so a hidden row reads as present but not drawn.
         ShowVisibility(*item, visibility, hiddenAncestorName, mEntities.palette().placeholderText());

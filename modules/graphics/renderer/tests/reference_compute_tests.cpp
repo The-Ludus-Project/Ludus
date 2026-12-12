@@ -183,12 +183,13 @@ S Prepare(rhi::DeviceHandle device,
           Session& outSession,
           bool shouldIncludeDegenerateTriangles = false,
           TraceKernels kernels = TraceKernels::Geometric,
-          const ReferenceKernels& program = GetReferenceKernels(KernelSource::Lusl, ReferenceDiagnostic::None))
+          const ReferenceKernels& program = GetReferenceKernels(KernelSource::Lusl, ReferenceDiagnostic::None),
+          uint32 cpuTilePixels = CPU_TILE_PIXELS)
 {
     rr::Renderer& renderer = outSession.Renderer;
     REQUIRE(renderer.Initialize(device, shaders::renderer_flat::Vertex(), shaders::renderer_flat::Fragment()) ==
             S::Ready);
-    rr::ReferenceRenderingOptions options{traversal, CPU_BUDGET, 0, CPU_TILE_PIXELS, GPU_BUDGET};
+    rr::ReferenceRenderingOptions options{traversal, CPU_BUDGET, 0, cpuTilePixels, GPU_BUDGET};
     S enabled = S::Ready;
     if (traversal != rr::ReferenceTraversal::GpuCompute)
     {
@@ -2525,6 +2526,119 @@ void CheckResampledLightSampling(ResampledLightScene scene, uint32 maximumDepth)
     }
 }
 } // namespace
+
+// A progressive estimate must not depend on how its work is split. Thanks to Aras Pranckevičius, whose small path
+// tracer shows both ways to break that: one random state shared by worker threads, replaced for its cache contention
+// ("Daily Pathtracer Part 2: Fix Stupid", 2018), ties each sample to scheduling; an sRGB conversion inside
+// accumulation changed the converged image with the samples taken per frame ("Daily Pathtracer Part 4: Fixes &
+// Mitsuba", 2018). https://aras-p.info/blog/2018/03/31/Daily-Pathtracer-Part-4-Fixes-Mitsuba/
+// The CPU oracle addresses each sample by pixel and sample index and accumulates raw linear sums, so every tile size
+// must commit the same bits. The tile sizes cover one pixel, a partial last tile, one tile per image and a tile larger
+// than the image, under one- and two-shadow-ray light sampling.
+TEST_CASE("RT1 CPU oracle raw AOVs are bitwise independent of tile size", "[renderer][rt1]")
+{
+    constexpr uint32 CAPTURE_WIDTH_PIXELS = 13;
+    constexpr uint32 CAPTURE_HEIGHT_PIXELS = 9;
+    constexpr uint32 CAPTURE_PIXEL_COUNT = CAPTURE_WIDTH_PIXELS * CAPTURE_HEIGHT_PIXELS;
+    constexpr uint32 CAPTURE_SAMPLE_COUNT = 8;
+    constexpr uint32 PARTIAL_TILE_PIXELS = 7;
+    static_assert(CAPTURE_PIXEL_COUNT % PARTIAL_TILE_PIXELS != 0);
+    static_assert(CPU_TILE_PIXELS > CAPTURE_PIXEL_COUNT);
+    constexpr usize TILE_SIZE_COUNT = 4;
+    constexpr StaticArray<uint32, TILE_SIZE_COUNT> TILE_PIXELS{
+        {1, PARTIAL_TILE_PIXELS, CAPTURE_PIXEL_COUNT, CPU_TILE_PIXELS}};
+    const rr::ReferenceLightSampling mode =
+        GENERATE(rr::ReferenceLightSampling::UniformArea, rr::ReferenceLightSampling::ResampledProjectedSolidAngle);
+    CAPTURE(static_cast<uint32>(mode));
+
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+
+    constexpr usize DIRECT_LIGHT_COUNT = 3;
+    StaticArray<rr::DirectLight, DIRECT_LIGHT_COUNT> lights;
+    lights[0].SourceId = 41;
+    lights[0].Direction = math::Vector3{.2F, -.3F, 1} / math::Length(math::Vector3{.2F, -.3F, 1});
+    lights[0].Intensity = .2F;
+    lights[1].SourceId = 42;
+    lights[1].Kind = rr::LightKind::Point;
+    lights[1].Position = {.5F, -.5F, -.4F};
+    lights[1].Range = 4;
+    lights[1].Intensity = .3F;
+    lights[2].SourceId = 43;
+    lights[2].Kind = rr::LightKind::AreaTwoSided;
+    lights[2].Position = {0, -.8F, -.3F};
+    lights[2].Direction = {0, 1, 0};
+    lights[2].Range = 4;
+    lights[2].Intensity = .2F;
+
+    rr::ReferenceCaptureDescription capture =
+        MakePerspectiveCapture({.1F, -.2F, -2.5F}, CAPTURE_WIDTH_PIXELS, CAPTURE_HEIGHT_PIXELS);
+    capture.TargetSamples = CAPTURE_SAMPLE_COUNT;
+    capture.MaxDepth = L6_MULTIPLE_BOUNCE_DEPTH;
+    capture.RouletteDepth = 2;
+    capture.Seed = 1977;
+    capture.LightSampling = mode;
+    capture.Environment = {.3F, .4F, .5F};
+    capture.Lights = lights.GetData();
+    capture.LightCount = DIRECT_LIGHT_COUNT;
+
+    Array<rr::ReferencePixel> baseline;
+    rr::ReferenceCaptureInfo baselineInfo;
+    for (usize i = 0; i < TILE_SIZE_COUNT; ++i)
+    {
+        CAPTURE(TILE_PIXELS[i]);
+        Session session;
+        REQUIRE(Prepare(device,
+                        rr::ReferenceTraversal::CpuOracle,
+                        session,
+                        false,
+                        TraceKernels::Geometric,
+                        GetReferenceKernels(KernelSource::Lusl, ReferenceDiagnostic::None),
+                        TILE_PIXELS[i]) == S::Ready);
+        Array<rr::ReferencePixel> pixels;
+        rr::ReferenceCaptureInfo info;
+        Capture(session, capture, surface, pixels, info);
+        CHECK(info.InvalidContributions == 0);
+        CHECK(info.Complete == true);
+        CHECK(info.MinimumSamples == CAPTURE_SAMPLE_COUNT);
+        CHECK(info.MaximumSamples == CAPTURE_SAMPLE_COUNT);
+        if (i == 0)
+        {
+            // The fixture must exercise direct and indirect transport and roulette, not only the environment.
+            math::Vector3 direct{};
+            math::Vector3 indirect{};
+            for (const rr::ReferencePixel& pixel : pixels)
+            {
+                direct = direct + pixel.Direct;
+                indirect = indirect + pixel.Indirect;
+            }
+            CHECK(direct.X + direct.Y + direct.Z > 0);
+            CHECK(indirect.X + indirect.Y + indirect.Z > 0);
+            CHECK(info.RouletteTerminations > 0);
+            baseline = Move(pixels);
+            baselineInfo = info;
+            continue;
+        }
+        CHECK(CountDifferingPixels(baseline, pixels) == 0);
+        CHECK(info.CommittedSamples == baselineInfo.CommittedSamples);
+        CHECK(info.ClosestQueries == baselineInfo.ClosestQueries);
+        CHECK(info.VisibilityQueries == baselineInfo.VisibilityQueries);
+        CHECK(info.RouletteTerminations == baselineInfo.RouletteTerminations);
+        CHECK(info.NullBsdfSamples == baselineInfo.NullBsdfSamples);
+    }
+}
 
 TEST_CASE("Resampled light sampling agrees with UniformArea: L6 single bounce",
           "[renderer][gpu][reference-compute][resampled-light]")

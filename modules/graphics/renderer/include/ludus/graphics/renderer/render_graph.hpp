@@ -240,6 +240,9 @@ struct RenderGraphPrograms final
     foundation::BorrowedView<const RenderGraphRecipeKey> RecipeKeys{};
     /// Deferred resolve understands the near-region index in the fourth light word. Older packages leave this false.
     bool HasDirectionalNearCascades = false;
+    /// Set only when the deferred resolve reads the refined face index from the punctual caster table.
+    /// Older packages keep uniform point shadow slots, even when there is spare atlas space.
+    bool HasPointShadowFaceRefinement = false;
 };
 /// How much of a World feature a graph with these programs draws. The clustered deferred resolve composes every
 /// feature (Supported). Otherwise a ray kernel draws a feature as the documented approximation (Approximated) exactly

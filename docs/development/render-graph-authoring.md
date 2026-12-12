@@ -1692,6 +1692,10 @@ barrier in the callback or any helper it calls would require those invocations
 to reach it too. For a reduction across a workgroup, use a standalone compute
 entry point where every invocation reaches each barrier and out-of-range lanes
 contribute the reduction's identity value (for example, zero for a sum).
+Subgroup (wave) operations have the same problem: they combine only active
+invocations, so in a callback the result would depend on edge filtering,
+finished pixels and the workgroup shape. Ludus does not admit subgroup
+operations yet; see [subgroup operations](../architecture/rhi-gdi.md#subgroup-operations).
 Thanks to Mark Harris and Kyrylo Perelygin for the helper-call example in the
 “Modularity” section of [*Cooperative Groups: Flexible CUDA Thread Programming*](https://developer.nvidia.com/blog/cooperative-groups/).
 
@@ -2294,11 +2298,11 @@ package's required static setup; the three ray callbacks own direct lighting.
 
 | Pipeline node | Closest-hit source | Shader slots and work |
 | --- | --- | --- |
-| `initial` | `main_shaders/initial.slang` | Generate eight mesh-light candidates and write initial RIS into scratch |
-| `temporal` | `main_shaders/temporal.slang` | Read old history, merge with this pixel's initial RIS, update scratch in place |
-| `shade` | `main_shaders/spatial.slang` | Read scratch neighbours, write history, test final visibility and output radiance |
+| `initial` | `main_shaders/initial.lusl` | Generate eight mesh-light candidates and write initial RIS into scratch |
+| `temporal` | `main_shaders/temporal.lusl` | Read old history, merge with this pixel's initial RIS, update scratch in place |
+| `shade` | `main_shaders/spatial.lusl` | Read scratch neighbours, write history, test final visibility and output radiance |
 
-All three use `generate.slang` and `miss.slang`. The ray-generation callback
+All three use `generate.lusl` and `miss.lusl`. The ray-generation callback
 copies `RayLaunch` into the shared payload and traces the camera ray once, so the
 closest-hit callbacks have the pixel/extent and current receiver. Misses clear
 the current pass's destination record. Emissive primary hits retain their authored
@@ -2308,7 +2312,7 @@ bounces and the old separate BSDF-light sampler are not included.
 
 Use **Buffer** nodes for this ordered profile. Its fixed shader resources are
 `RWStructuredBuffer<uint4> GraphBuffer0` and `GraphBuffer1`; this is distinct from
-the single-job **StructuredBuffer** schema profile. `reservoir.slang` defines a
+the single-job **StructuredBuffer** schema profile. `reservoir.luslh` defines a
 named logical `Reservoir` and explicitly encodes it into four sixteen-byte words
 per pixel, preserving full binary32 barycentrics and weights:
 
@@ -2360,7 +2364,7 @@ the working view. Automatic sizing does not bypass resource budgets. Merely
 changing `RESERVOIR_WORD_COUNT` or buffer stride does not redesign the encoding.
 
 The original emitter-selection and uniform/area-weighted triangle proposal modes
-remain in `emitter_sampling.slang`. All RIS densities use area measure:
+remain in `emitter_sampling.luslh`. All RIS densities use area measure:
 `q = emitterSelectionPmf × conditionalPdfArea`. The target is the luminance of
 `emission × BSDF × cosReceiver × cosEmitter / distanceSquared`, with a small
 positive floor to retain proposal support at other receivers. Visibility is
@@ -2383,7 +2387,7 @@ Moving the camera normally rejects that pixel's history and starts with fresh RI
 There is no motion-vector reprojection or history reuse across World generations.
 Spatial reuse checks the four immediate axial neighbours, matching material,
 normal cosine and world-space distance. The thresholds and history/candidate
-limits are named constants in `reservoir.slang`; tune distance in your scene's
+limits are named constants in `reservoir.luslh`; tune distance in your scene's
 world units. Reprojection, denoising and reduction of correlations from overlapping history remain
 separate shader improvements.
 
@@ -2398,6 +2402,22 @@ produces statistically comparable images under a different draw sequence.
 Conditional triangle sampling scans the chosen emitter's triangles per
 candidate, and three passes trace their camera rays.
 
+That proposal is the default of a project binding. To draw initial candidates
+your own way, add a LUSL provider under `main_shaders/` and set
+`INITIAL_CANDIDATE_PROPOSAL` to its type in
+`main_shaders/initial_candidate_proposal.luslh`. Keep the standard provider
+include for the interface. The provider prepares its shared state once per
+receiver, then returns each candidate's emitter point with its joint area
+density: the emitter's selection mass times the density of the point on that
+emitter. The template keeps the target, the candidate weight, visibility and
+temporal and spatial reuse. Default and StochasticPairwise use the binding.
+Production keeps its presampled light pool. Rebuild the graph after editing the
+binding, the provider or a table inside it. Each such edit starts a new runtime
+generation with empty history. The Editor's shader diagnostic identifies the
+authored source and line for a bad binding, and the previous drawable graph
+remains available while you repair the candidate. See the
+[interface contract and the authored-weight example](../architecture/renderer-sampling.md#bind-restir-dis-initial-candidate-proposal).
+
 Created template shaders are project-owned copies. Upgrading the SDK updates the
 built-in template for future imports, but does not overwrite those copies. To
 upgrade an existing package, save and close its graph in the editor, then use the
@@ -2408,12 +2428,15 @@ ludus --json render-graph update-template graphs/Main/main.lushader.json
 ludus --json render-graph update-template graphs/Main/main.lushader.json --apply
 ```
 
-This operation recognizes shipped initial-RIS callbacks and the shipped alias
-helper by exact content hash. It updates standalone and imported/prefixed programs
+This operation recognizes shipped initial-RIS callbacks, the shipped alias
+helper and the initial-reservoir helper shipped before the proposal binding by
+exact content hash. It updates standalone and imported/prefixed programs
 and publishes the emitter selector and initial-reservoir helper before replacing
-an older callback. The JSON report lists customized callbacks for manual adaptation.
+an older callback. It adds the default provider and, when the package has none,
+the proposal binding. An existing `initial_candidate_proposal.luslh` is never
+replaced, so a project keeps its bound provider. The JSON report lists customized callbacks for manual adaptation.
 A conflicting helper aborts the update. Backups preserve relative paths under
-`out/template-updates/restir-initial-sampling-v4/`. Earlier backups are retained.
+`out/template-updates/restir-initial-sampling-v5/`. Earlier backups are retained.
 Repeated application is harmless; a missing helper beside an already-current
 callback is repaired. Failed publication rolls back this operation's writes if
 those bytes have not changed externally. Keep the graph closed during the update,
@@ -7901,13 +7924,87 @@ cube-face boundary the filter reads the face's rendered gutter. Visibility
 applies to that light's own diffuse and specular terms. Opaque and alpha-masked
 geometry cast shadows.
 
-When the atlas is crowded, face resolution decreases to its existing minimum.
+The allocator first fits uniform power-of-two slots by relative flux, halving
+them together as needed. It then uses spare area to double the side of **one
+downward (−Y) point-light face**. It chooses the brightest point whose next
+tier fits, breaking ties by source ID. This gives floors under overhead lights
+more detail without tracking the camera. The other five faces, spot cones and
+mesh emitters keep their base sizes. The four-texel gutter stays the same
+width. Realtime flicker preserves the choice. Moving the camera does too.
+
+The extra tier never displaces a light, reduces another face or uses a
+directional near tile. If space runs out, the point keeps its uniform slots.
+Older cooked graphs retain uniform face sizes. Recook the graph to use the
+updated lighting resolve (clustered deferred runtime package version 54).
+
 Local lights are admitted in source-ID order after the mesh-light faces. The
 resource report counts admitted and capacity-limited lights in
 `PunctualShadowLights` and `UnshadowedPunctualLights`. A light that cannot fit
 still illuminates and shows cyan in the shadow coverage view. Directional shadow
-maps and coarse sky visibility keep their atlas reservations. Recook existing
-Raster packages with the updated renderer shaders to enable these shadows.
+maps and coarse sky visibility keep their atlas reservations.
+
+#### Point-light floor replay on Metal
+
+Renderer revision `65e082f50` ran on an Apple M5 with macOS 26.6 (25G72).
+The [#2885](https://github.com/The-Ludus-Project/Ludus/issues/2885)
+comparison used ANIMA’s saved opening World at `0fab4ab`, a 2048 × 2048
+atlas and the same four comparison taps for all three policies. Only the
+slot allocation changed. The ceiling light was 2.6 m above the floor.
+After subtracting the gutters, a 90° face projects 5.2 m across 248 or
+504 texels directly below the light.
+
+The side light kept six 256 × 256 faces. The saved flashlight direction
+intersected +X and +Z, each 512 × 512. All three lights remained shadowed.
+Occupancy includes one reserved 1024 × 1024 square. The ceiling column
+lists slot sides in texels in +X, −X, +Y, −Y, +Z, −Z order.
+
+| Allocation | Ceiling | Occupancy | Floor texel | Floor MAE | Thin blocker MAE |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Uniform | 256, 256, 256, 256, 256, 256 | 56.25% | 2.10 cm | 0.06732 | 0.08333 |
+| Whole-light control | 512, 512, 512, 512, 512, 512 | 84.38% | 1.03 cm | 0.03396 | 0.02516 |
+| One face | 256, 256, 256, 512, 256, 256 | 60.94% | 1.03 cm | 0.03392 | 0.02516 |
+
+The three strips show the same shadow edge in table order. Each is a
+272 × 56 crop at (440, 346) from the first dolly frame, without resampling.
+
+![Floor shadow edge with uniform slots, the whole-light control and one upgraded face](../assets/renderer/point-shadow-floor.png)
+
+At 1280 × 720, the opening view looked from (0, 1.6, 1.908) towards
+(1.2, 1.25, −1.6) with a vertical field of view of 1.13446 radians.
+For the dolly, the camera looked from (x, 0.18, −0.82) towards
+(x, 0, −1.25) with a vertical field of view of 0.7 radians. The 12 frames
+started at x = 0.25 m and advanced 2 mm per frame.
+
+The floor measurement used **Shadow coverage** for the ceiling light.
+Projecting the pickup and lens triangles from the light onto y = 0 gave a
+binary visibility reference. Projecting them from the camera excluded the
+pickup itself. At 700,380 visible floor pixel centres in a 640 × 120
+rectangle starting at (320, 320), the mean absolute error (MAE) of linear
+visibility fell by 49.6%. The independent `[deferred-shadow-parity]` test
+checks 96 rays against a 3.8 mm wide offscreen strip at two flashlight
+angles, then moves the light across a mixed-resolution seam. LUSL and
+Slang produced identical frames.
+
+The Editor presented both **Final** and **Shadow coverage**. A clean SDK
+install cooked its own default graph with tone mapping disabled. Given
+the same exported World and direct lights, its linear RGBA8 output
+matched the Editor’s linear graph byte for byte in both views at the
+opening pose and the first dolly pose (14,745,600 bytes). Native Raster
+Play captured frame 2 at `opening-spawn` with the standard player graph.
+
+| Allocation | Cold GPU p95 | Warm GPU p95 | Peak live logical resource bytes |
+| --- | ---: | ---: | ---: |
+| Uniform | 8.742 ms | 3.779 ms | 191,939,192 |
+| Whole-light control | 8.541 ms | 3.781 ms | 191,939,192 |
+| One face | 8.206 ms | 3.778 ms | 191,939,192 |
+
+The SDK harness timed **Final** at the opening pose. Cold means the first
+draw of each of 21 fresh graphs on one device. Warm uses the next three
+draws after one additional warmup per graph (63 samples). Times are
+nearest-rank GPU frame percentiles, excluding preparation and readback.
+All three runs also reported 194,237,832 API bytes at frame completion.
+These measurements establish comparable warm cost on this device.
+They do not establish a cold-start speedup.
 
 #### Doorway replay on Metal
 

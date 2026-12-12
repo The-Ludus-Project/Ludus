@@ -1315,6 +1315,15 @@ mandatory when an admitted renderer/project profile promises it. Keep unsupporte
 features explicit and do not call the baseline port full feature parity while
 these rows remain pending.
 
+Render-graph ray packages have no Direct3D 12 path today: the `dxil` profile
+refuses ray traversal programs, so the Windows Editor and SDK apps run the
+authored raster graph instead. Ray support proceeds in two steps. First,
+[#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242) admits the
+compute-only `ComputeBvh` and `TriangleLoop` traversal strategies, which WARP can
+validate. Then [#3243](https://github.com/The-Ludus-Project/Ludus/issues/3243)
+adds DXR tier 1.1 inline queries, which require their own physical-adapter
+evidence. Dedicated DXR pipelines remain unscoped.
+
 ## Subsystem coverage
 
 | Subsystem / required profile | Owner | Status | Blocker / next action | PR | Evidence / commit |
@@ -1346,7 +1355,7 @@ these rows remain pending.
 | SDK / project setup / VS Code / Visual Studio | D0, D6b, D7 | Four runtime SDK flavor checks configured; IDE journeys in CI | Same-candidate SDK matrix results and interactive IDE sessions | [PR #1016](https://github.com/The-Ludus-Project/Ludus/pull/1016) | `29ea91b6`, [Windows lanes](https://github.com/The-Ludus-Project/Ludus/actions/runs/42164873456) |
 | Embedded/external shader/script authoring | D6c | Named-pipe DXIL worker and producer-to-renderer reload verified | Embedded editors with D6d | [PR #1018](https://github.com/The-Ludus-Project/Ludus/pull/1018) | `ludus_shader_compiler_tests`, `ludus_shader_worker_protocol` in the MSVC Ninja lane |
 | Editor / hosted viewport | D6d, D7 | native Direct3D 12 authoring and hosted Play passed on WARP | Complete both broad editor lanes and record physical desktop evidence | [PR #1135](https://github.com/The-Ludus-Project/Ludus/pull/1135), [PR #1136](https://github.com/The-Ludus-Project/Ludus/pull/1136) | `9d78c1745`, [Windows editor run](https://github.com/The-Ludus-Project/Ludus/actions/runs/42946350689) |
-| Optional ray / interop extensions / upscaling | unassigned | unreviewed | Separate feature-parity profiles and hardware acceptance | pending | none |
+| Optional ray / interop extensions / upscaling | unassigned | unreviewed | Separate feature-parity profiles and hardware acceptance; ray steps in [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242) and [#3243](https://github.com/The-Ludus-Project/Ludus/issues/3243) | pending | none |
 | Qualification / CI / documentation | D7 | Complete hosted matrix passed | Collect the [same-candidate qualification record](#qualification-record) | [PR #1136](https://github.com/The-Ludus-Project/Ludus/pull/1136), [PR #1163](https://github.com/The-Ludus-Project/Ludus/pull/1163) | [Hosted evidence](#hosted-evidence); physical results pending |
 | Packaging / distribution | D8 | Portable Release tooling and candidate CI implemented | D7, clean-machine/Editor journeys and public signing acceptance pending | pending | Archive/PDB regressions; Windows Release distribution workflow |
 

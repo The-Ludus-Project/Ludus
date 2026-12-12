@@ -10,6 +10,7 @@
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/runtime/resources/scene.h>
 
@@ -37,6 +38,126 @@ constexpr usize MAX_CONSTANT_TEXTURE_TEXELS = 16;
 // Cooked surface-map byte offsets from the MaterialRecordV6 channel layout.
 constexpr usize SURFACE_ROUGHNESS_CHANNEL = 2;
 constexpr usize SURFACE_METALLIC_CHANNEL = format::TEXEL_BYTES - 1;
+
+/// Largest 8-bit texel or display code; a code divided by it is a fraction in [0, 1].
+constexpr float32 MAX_BYTE_CODE = 255;
+/// Byte of a cooked RGBA8 texel holding alpha, after the three colour bytes.
+constexpr usize BASE_COLOUR_ALPHA_CHANNEL = format::MATERIAL_RGB_CHANNELS;
+/// Percentages the Base colour range row prints.
+constexpr usize PERCENT = 100;
+
+/// The base colour the renderer uses before the map: legacy materials without source parameters reflect their
+/// texture unscaled, or black untextured; the same resolution the World composition writes into merged scenes.
+foundation::math::Vector3 ResolveReflectance(const resources::SceneMaterial& material)
+{
+    if (material.HasSourceMaterial == true)
+    {
+        return material.Reflectance;
+    }
+    return material.Texture == format::NO_TEXTURE ? foundation::math::Vector3{} : foundation::math::Vector3{1, 1, 1};
+}
+
+/// Look up an optional texture. NO_TEXTURE gives null; a missing texture or one whose pixel storage does not match
+/// its size fails and preserves outTextureOrNull.
+bool TryGetTexture(const resources::SceneDefinition& definition,
+                   uint32 texture,
+                   const resources::SceneTexture*& outTextureOrNull) noexcept
+{
+    if (texture == format::NO_TEXTURE)
+    {
+        outTextureOrNull = nullptr;
+        return true;
+    }
+    if (static_cast<usize>(texture) >= definition.Textures.GetSize())
+    {
+        return false;
+    }
+    const resources::SceneTexture& source = definition.Textures[texture];
+    if (source.Width == 0 || source.Height == 0 || source.Width > format::MAX_TEXTURE_DIMENSION ||
+        source.Height > format::MAX_TEXTURE_DIMENSION ||
+        source.Pixels.GetSize() != static_cast<usize>(source.Width) * source.Height * format::TEXEL_BYTES)
+    {
+        return false;
+    }
+    outTextureOrNull = &source;
+    return true;
+}
+
+/// The first byte of the texel nearest the centre of cell (column, row) of a columns × rows grid over the texture.
+const foundation::uint8*
+GetGridTexel(const resources::SceneTexture& texture, usize column, usize columns, usize row, usize rows) noexcept
+{
+    const usize x = ((2 * column + 1) * texture.Width) / (2 * columns);
+    const usize y = ((2 * row + 1) * texture.Height) / (2 * rows);
+    return texture.Pixels.GetData() + (y * texture.Width + x) * format::TEXEL_BYTES;
+}
+
+/// A count as a percentage of total for the Base colour range row: "<1%" for a count too small to round to one.
+QString FormatShare(usize count, usize total)
+{
+    const usize percent = total == 0 ? 0 : (count * PERCENT + total / 2) / total;
+    return percent == 0 && count > 0 ? QStringLiteral("<1%") : QStringLiteral("%1%").arg(percent);
+}
+
+/// The Base colour range row: a short verdict in Value and the counts, ranges and repair in Detail.
+MaterialPropertyRow MakeBaseColourRangeRow(const BaseColourRange& range)
+{
+    QStringList findings;
+    if (range.DarkCount > 0)
+    {
+        findings.append(QStringLiteral("%1 too dark").arg(FormatShare(range.DarkCount, range.NonMetalCount)));
+    }
+    if (range.BrightCount > 0)
+    {
+        findings.append(QStringLiteral("%1 too bright").arg(FormatShare(range.BrightCount, range.NonMetalCount)));
+    }
+    if (range.DimMetalCount > 0)
+    {
+        findings.append(
+            QStringLiteral("%1 of raw metal too dim").arg(FormatShare(range.DimMetalCount, range.RawMetalCount)));
+    }
+    const usize checkedCount = range.NonMetalCount + range.RawMetalCount;
+    QString value = findings.join(QStringLiteral(" · "));
+    if (findings.isEmpty() == true)
+    {
+        value = checkedCount == 0           ? QStringLiteral("Not checked: metallic between ranges")
+                : range.StrictDarkCount > 0 ? QStringLiteral("Within the tolerant range")
+                                            : QStringLiteral("Within range");
+    }
+    QString detail =
+        QStringLiteral("Compares %1 samples of the base colour with The PBR Guide's metallic-roughness ranges, by "
+                       "each colour's brightest channel in sRGB codes: non-metal %2 (tolerant) or %3 (strict) to "
+                       "%4, raw metal (metallic at least %5/255) %6 to 255.")
+            .arg(range.SampleCount)
+            .arg(static_cast<foundation::int32>(BASE_COLOUR_DARK_TOLERANT_SRGB))
+            .arg(static_cast<foundation::int32>(BASE_COLOUR_DARK_STRICT_SRGB))
+            .arg(static_cast<foundation::int32>(BASE_COLOUR_BRIGHT_SRGB))
+            .arg(static_cast<foundation::int32>(RAW_METAL_METALLIC_CODE))
+            .arg(static_cast<foundation::int32>(RAW_METAL_BASE_COLOUR_SRGB));
+    detail += QStringLiteral("\nNon-metal: %1 samples; %2 below %3, %4 below %5, %6 above %7.")
+                  .arg(range.NonMetalCount)
+                  .arg(range.DarkCount)
+                  .arg(static_cast<foundation::int32>(BASE_COLOUR_DARK_TOLERANT_SRGB))
+                  .arg(range.StrictDarkCount)
+                  .arg(static_cast<foundation::int32>(BASE_COLOUR_DARK_STRICT_SRGB))
+                  .arg(range.BrightCount)
+                  .arg(static_cast<foundation::int32>(BASE_COLOUR_BRIGHT_SRGB));
+    detail += QStringLiteral("\nRaw metal: %1 samples; %2 below %3.")
+                  .arg(range.RawMetalCount)
+                  .arg(range.DimMetalCount)
+                  .arg(static_cast<foundation::int32>(RAW_METAL_BASE_COLOUR_SRGB));
+    detail += QStringLiteral("\nNot checked: %1 samples with metallic between the ranges, such as dirt over metal.")
+                  .arg(range.TransitionCount);
+    if (findings.isEmpty() == false)
+    {
+        detail += QStringLiteral(
+            "\nTo fix, correct the source base colour texture or factor and re-import: brighten coal-dark "
+            "non-metals, darken colours brighter than fresh snow, and give raw metal its measured "
+            "reflectance, or lower its metallic where dirt or rust covers it. Switch the viewport to Albedo "
+            "to find the regions. Rendering uses the authored values unchanged.");
+    }
+    return {QStringLiteral("Base colour range"), value, false, {}, {}, detail};
+}
 
 QString FormatScalar(float32 value)
 {
@@ -294,6 +415,106 @@ MakeTextureRow(const QString& label, const QString& role, const resources::Scene
             DescribeTextureDetail(role, definition, texture)};
 }
 } // namespace
+
+bool AssessBaseColourRange(const resources::SceneDefinition& definition,
+                           const resources::SceneMaterial& material,
+                           BaseColourRange& outRange) noexcept
+{
+    const format::MaterialModel model = material.Scattering.Model;
+    if (model != format::MaterialModel::MetallicRoughness && model != format::MaterialModel::Diffuse)
+    {
+        return false;
+    }
+    const resources::SceneTexture* baseOrNull = nullptr;
+    const resources::SceneTexture* surfaceOrNull = nullptr;
+    if (TryGetTexture(definition, material.Texture, baseOrNull) == false ||
+        TryGetTexture(definition, material.SurfaceTexture, surfaceOrNull) == false)
+    {
+        return false;
+    }
+    // The surface map shares the base colour map's coordinates, so one grid in texture space addresses both.
+    const resources::SceneTexture* gridOrNull = baseOrNull != nullptr ? baseOrNull : surfaceOrNull;
+    const usize columns =
+        gridOrNull == nullptr ? 1 : foundation::math::Min<usize>(gridOrNull->Width, BASE_COLOUR_RANGE_SAMPLE_EXTENT);
+    const usize rows =
+        gridOrNull == nullptr ? 1 : foundation::math::Min<usize>(gridOrNull->Height, BASE_COLOUR_RANGE_SAMPLE_EXTENT);
+    const foundation::math::Vector3 reflectance = ResolveReflectance(material);
+    const foundation::StaticArray<float32, format::MATERIAL_RGB_CHANNELS> factor{
+        {reflectance.X, reflectance.Y, reflectance.Z}};
+    for (usize channel = 0; channel < format::MATERIAL_RGB_CHANNELS; ++channel)
+    {
+        if (foundation::math::IsFinite(factor[channel]) == false)
+        {
+            return false;
+        }
+    }
+    // A Diffuse material has no metallic lobe, whatever its record's metallic field holds.
+    const float32 metallicFactor = model == format::MaterialModel::Diffuse ? 0 : material.Metallic;
+    BaseColourRange range;
+    for (usize row = 0; row < rows; ++row)
+    {
+        for (usize column = 0; column < columns; ++column)
+        {
+            ++range.SampleCount;
+            float32 brightestCode = 0;
+            if (baseOrNull != nullptr)
+            {
+                const foundation::uint8* texel = GetGridTexel(*baseOrNull, column, columns, row, rows);
+                if (material.IsAlphaMasked == true &&
+                    static_cast<float32>(texel[BASE_COLOUR_ALPHA_CHANNEL]) / MAX_BYTE_CODE < material.AlphaCutoff)
+                {
+                    continue;
+                }
+                for (usize channel = 0; channel < format::MATERIAL_RGB_CHANNELS; ++channel)
+                {
+                    const float32 decoded =
+                        foundation::math::DecodeSrgb(static_cast<float32>(texel[channel]) / MAX_BYTE_CODE);
+                    const float32 linear = foundation::math::Clamp<float32>(factor[channel] * decoded, 0, 1);
+                    brightestCode =
+                        foundation::math::Max(brightestCode, foundation::math::EncodeSrgb(linear) * MAX_BYTE_CODE);
+                }
+            }
+            else
+            {
+                for (usize channel = 0; channel < format::MATERIAL_RGB_CHANNELS; ++channel)
+                {
+                    const float32 linear = foundation::math::Clamp<float32>(factor[channel], 0, 1);
+                    brightestCode =
+                        foundation::math::Max(brightestCode, foundation::math::EncodeSrgb(linear) * MAX_BYTE_CODE);
+                }
+            }
+            // Compare whole display codes, so an 8-bit texel at a range's end is inside it despite transfer rounding.
+            brightestCode = static_cast<float32>(static_cast<foundation::int32>(brightestCode + 0.5F));
+            float32 metallic = metallicFactor;
+            if (surfaceOrNull != nullptr)
+            {
+                const foundation::uint8* texel = GetGridTexel(*surfaceOrNull, column, columns, row, rows);
+                metallic *= static_cast<float32>(texel[SURFACE_METALLIC_CHANNEL]) / MAX_BYTE_CODE;
+            }
+            // Metallic that rounds to map code 0 is a non-metal; the guide's raw metal starts at code 235.
+            const float32 metallicCode =
+                static_cast<float32>(static_cast<foundation::int32>(metallic * MAX_BYTE_CODE + 0.5F));
+            if (metallicCode == 0)
+            {
+                ++range.NonMetalCount;
+                range.DarkCount += brightestCode < BASE_COLOUR_DARK_TOLERANT_SRGB ? 1 : 0;
+                range.StrictDarkCount += brightestCode < BASE_COLOUR_DARK_STRICT_SRGB ? 1 : 0;
+                range.BrightCount += brightestCode > BASE_COLOUR_BRIGHT_SRGB ? 1 : 0;
+            }
+            else if (metallicCode >= RAW_METAL_METALLIC_CODE)
+            {
+                ++range.RawMetalCount;
+                range.DimMetalCount += brightestCode < RAW_METAL_BASE_COLOUR_SRGB ? 1 : 0;
+            }
+            else
+            {
+                ++range.TransitionCount;
+            }
+        }
+    }
+    outRange = range;
+    return true;
+}
 
 QString GetFallbackMaterialName(int materialIndex)
 {
@@ -572,12 +793,7 @@ bool DescribeSceneObjectMaterial(const RenderScene& scene,
         outRows = foundation::Move(rows);
         return true;
     }
-    // Legacy materials without source parameters reflect their texture unscaled, or black untextured;
-    // the same resolution the World composition writes into merged scenes.
-    const foundation::math::Vector3 reflectance = material.HasSourceMaterial == true ? material.Reflectance
-                                                  : material.Texture == format::NO_TEXTURE
-                                                      ? foundation::math::Vector3{}
-                                                      : foundation::math::Vector3{1, 1, 1};
+    const foundation::math::Vector3 reflectance = ResolveReflectance(material);
     // A skin slot edits its base colour and roughness beside its scattering distance.
     const bool isSkin = material.Scattering.Model == format::MaterialModel::Skin;
     rows.append(MakeColourRow(QStringLiteral("Reflectance"), reflectance, QStringLiteral("Reflectance, linear RGB")));
@@ -712,6 +928,11 @@ bool DescribeSceneObjectMaterial(const RenderScene& scene,
         metallicMap.Thumbnail = MakeSurfaceChannelThumbnail(texture, SURFACE_METALLIC_CHANNEL);
         rows.append(roughnessMap);
         rows.append(metallicMap);
+    }
+    BaseColourRange baseColourRange;
+    if (AssessBaseColourRange(definition, material, baseColourRange) == true)
+    {
+        rows.append(MakeBaseColourRangeRow(baseColourRange));
     }
     if (material.SurfaceTexture != format::NO_TEXTURE)
     {

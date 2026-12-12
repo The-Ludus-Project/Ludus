@@ -96,6 +96,30 @@ class RestirTemplateTests(unittest.TestCase):
         # Program identities include these generated declarations, including ray wrappers.
         self.assertTrue(build.shader_source({'ray_wrapper': 'ray source', 'settings_source': before}, {}).startswith(before))
 
+    def test_initial_candidates_come_through_the_project_proposal_binding(self):
+        root = self.create()
+        shaders = root.with_name('main_shaders')
+        binding = shaders.joinpath('initial_candidate_proposal.luslh').read_text()
+        default = shaders.joinpath('standard_emitter_proposal.luslh').read_text()
+        reservoir = shaders.joinpath('initial_reservoir.luslh').read_text()
+        self.assertIn('#define INITIAL_CANDIDATE_PROPOSAL StandardEmitterProposal', binding)
+        self.assertIn('(INITIAL_CANDIDATE_PROPOSAL : EmitterCandidateProposal)', binding)
+        self.assertIn('interface EmitterCandidateProposal', default)
+        # The default provider keeps the prepared emitter selection and reports the joint area density.
+        self.assertIn('TrySelectInitialEmitters(', default)
+        self.assertIn('SelectionPmf * conditionalPdfArea', default)
+        self.assertIn('#include "initial_candidate_proposal.luslh"', reservoir)
+        for call in ('TryPrepare', 'TrySample', 'EvaluateSampleTarget', 'StreamReservoir'):
+            self.assertRegex(reservoir, rf'\b{call}\(')
+        # The integrator owns the weight: the target over the provider's joint density.
+        self.assertIn('/ candidate.PdfArea', reservoir)
+        self.assertNotIn('TrySelectInitialEmitters(', reservoir)
+        # Both initial passes draw candidates through the same binding.
+        for source in ('initial.lusl', 'pairwise_initial.lusl'):
+            self.assertIn('GenerateInitialReservoir(', shaders.joinpath(source).read_text())
+        for name in ('Bitterli', 'SIGGRAPH 2020', '10.1145/3386569.3392481'):
+            self.assertIn(name, default)
+
     def test_creation_never_replaces_existing_files_or_publishes_browser_only_template(self):
         self.destination.mkdir()
         marker = self.destination / 'mine'

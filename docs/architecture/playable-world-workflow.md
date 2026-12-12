@@ -298,6 +298,9 @@ asset IDs with their exact artifact keys. World identity
 uses the v2 document UUID, the v1 imported level UUID, or the project-relative path for a
 v1 World without a level. Object bindings follow the decoded LUSCN object order.
 `DecodePlayableSnapshot` reads the file in memory without Qt, an asset catalog, or raw sources.
+It belongs to the `Ludus::GameplayPlayableWorld` engine module
+(`<ludus/gameplay/playable_world/playable_snapshot.h>`), which the first-person player, the
+Editor's preparation tests and hosted Play share.
 It replaces a previous runtime snapshot only after validating the new candidate. It separates an
 unsupported renderer from an unreadable file: when the manifest is well-formed but its `renderer`
 is a renderer the player cannot draw (the player draws only `raster`), the decoder reports the
@@ -500,6 +503,132 @@ checks initial aim and continued input from straight-up and straight-down spawns
 ```sh
 python3 apps/first_person_player/tests/native_fixture.py /path/to/ludus_first_person_player
 ```
+
+### Measure first-person input response
+
+Use a macOS Metal Development player with Info logging. Run from the source
+checkout with a new output directory. Keep the window visible on one display.
+The scripted series opens and closes native windows. It uses the same player
+and cooked snapshot directly and through the Editor Play supervisor's
+already-prepared native-window stage. This excludes Editor preparation,
+viewport hosting and forwarding.
+
+```sh
+tests=apps/first_person_player/tests
+player=out/build/macos-clang-development/apps/first_person_player/ludus_first_person_player
+python3 "$tests/test_input_response.py"
+python3 "$tests/input_qualification.py" "$player" out/response --setup setup.json
+python3 "$tests/input_response.py" out/response/native/walk0
+```
+
+The launcher creates the neutral `response-doorway` World. Only the explicit
+`--input-trial` launch on that fixture accepts a delay. Both conditions use a 320 × 240 point
+window (640 × 480 backing pixels at 2×). The player runs one
+1/60 s gameplay step per frame with a 60 Hz cap, the normal camera mapping
+(0.0025 rad per unit), 4 m/s walking and the same standing collision shape.
+The trial disables jumping. After 30 warm-up frames the player samples
+movement and relative look together, then consumes that sample either
+immediately or after the chosen whole ticks. The queue never sleeps to add
+latency. It records at most 1,800 frames in memory and publishes on exit.
+Repeat a lost-focus, resized or interrupted run in a fresh directory.
+
+`frames.json` uses the [runtime monotonic clock](high-resolution-time.md#runtime-timing-telemetry).
+The input sample ID is its one-based source frame. A consuming row's `input`
+points back to it, with zero for the empty queue. `received_ns` is game
+receipt after event pumping and pointer aggregation. USB reports and the OS
+callback occur earlier. `consumed_ns` precedes camera and walking integration,
+`pose_ns` follows it and `present_return_ns` records successful CPU return from
+the player's Present call. The first horizontal movement or aim change driven
+by input lights the marker in that frame. Keep `identity.json`, the snapshot,
+log and frames together. The report checks the World and trace hashes and
+retains the executable hash, launch path and drawable size.
+
+**Qualify delivery first.** The local script preloads two +100-unit horizontal
+samples and a zero release at 250, 450 and 650 ms from one start. The launcher
+pauses its own output handling for 800 ms after the start message in the pause
+control. Its clock is separate. Compare relative intervals in the child.
+Reject missing, reordered or over 25 ms late samples, or spacing off by over
+25 ms. Compare frame intervals after warm-up. Require median difference at
+most 2 ms, p95 difference at most 5 ms and both p95s at most 25 ms.
+Inspect rejected runs in `qualification.json`. The separate
+[uneven pacing investigation](https://github.com/The-Ludus-Project/Ludus/issues/1511)
+covers stale samples and hitches. The walk adds one second of forward input.
+It must reach the stripe without a jamb contact. Script timing and the
+provisional app-side delay establish neither physical latency nor player cost.
+
+**Calibrate before collecting player outcomes.** Record a private `setup.json`
+with the wired USB `device`, `connection` including any hub, observed
+`report_hz`, `display`, `display_mode` including refresh, `instrument` and
+`precision_ns`. Hold these fixed across paths. Use a separate manifest per
+path. Replace `native` with `supervised` for the other path.
+
+```sh
+python3 "$tests/input_fixture.py" "$player" out/study/b1 turn --path native --setup setup.json
+python3 "$tests/input_pairs.py" out/study/study.json
+```
+
+Press Enter to capture the pointer. Turn from +0.5 rad to center the vertical
+mark at yaw zero, then hold. Close the window after settling and allowing the
+queue to drain. Use three or more fresh upper-marker runs at baseline. Start
+the manifest with `{"calibration":[{"run":"b1"},{"run":"b2"},{"run":"b3"}]}`.
+Names are relative to the manifest. For each externally measured turn add
+`optical` beside `run` with the matching `input`, `tick`, `frame`,
+`actuation_ns` and `light_ns`. Set `aligned` true only after independently
+mapping both observations to the player's clock. The 24-pixel square begins
+48 backing pixels from the left and top. Repeat at least three baseline turns
+with `--location lower` (48 pixels from the bottom). Keep the location effect
+separate. Use upper for every comparison.
+
+Choose the first whole tick count exceeding both the upper baseline range
+plus two precision bins and the script delivery tolerance. Repeat at least
+three turns with `--delay N` using the reported count and append those runs.
+Require the delayed range to clear baseline by more than instrument precision,
+with increased queue time. Examine the individual samples, including tails and
+peaks, for both delivery intervals. Investigate changed earlier delivery before
+attributing a difference. Without aligned clocks leave the split unmeasured.
+Without optics leave display time unmeasured and label the comparison app-only.
+
+**Predeclared route decision.** Test whether delayed feedback increases time
+from first entry within ±0.05 rad of the doorway heading to confirmation of
+200 ms continuously inside it. A median increase of at least 100 ms (six
+nominal ticks) over at least two complete pairs per player merits inspection
+if repeated across players with finer instrumentation. This is a fixture
+decision rule. Retain first entry, signed excursion beyond zero and reversals
+of look deltas exceeding two units separately. A player who never settles has
+no settling difference. Missing input, pose or frame identity excludes the
+comparison. Keep incomplete and missed checkpoints visible and omit their
+times. Never replace a missing time with zero.
+
+Use `route` instead of `turn`. Alternate `--side left` and `--side right`
+between pairs and reverse baseline/delay order on successive pairs. Start
+timing at first game receipt. Turn toward the mark and walk through the gap.
+Each crossing belongs only to the segment it ends. Turn ends at 0.5 m forward
+within 1 m of center. Doorway ends at 2.5 m within 0.7 m. Count separate
+episodes of horizontal motion constrained by more than 1 mm within 0.26 m
+of the jamb plane. Stop on the stripe at 4 m within 0.1 m longitudinally and
+1 m laterally for 200 ms without movement. Report crossing excess and maximum
+travel beyond the stripe in metres.
+
+Add a `players` list to the manifest. Each record has an anonymous `id`,
+first-person `familiarity` and `pairs`. Each pair names its `task` and two
+`runs` in presentation order. For each `route` pair include two `accounts`
+in that order. Capture `initial` responsiveness before cues or condition
+labels. With permission use the same `format` for both, a `clip` from turn
+exit to doorway exit or a neutral `description` of that interval. Record
+`elapsed_s` since the run and the separate `prompted` account of what they
+corrected and why. Check recall against the retained trace without revising
+the measure.
+
+After the route, run a concealed `blind` pair of fixed turns. Vary order and
+record `slower` as `first`, `second` or `unsure`. Also alternate matched
+fixed turns under `wide` (±0.05 rad) and `narrow` (±0.025 rad) instructions.
+Keep the same start and target. Compare sustained acquisition, failures and
+corrections at each tolerance. Report individual delayed-minus-baseline
+differences, medians, counts, exclusions and sample limits alongside the
+independent calibration. Use repeatable segment cost and participant
+observations to decide where to investigate before changing the mapping or
+setting any budget. The [measurement issue](https://github.com/The-Ludus-Project/Ludus/issues/1838)
+records the research rationale for these controls.
 
 ### Add a switch that toggles a light
 

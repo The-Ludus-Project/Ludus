@@ -52,7 +52,7 @@ function(ludus_install_windows_sdk)
         set(LUDUS_BREAK_ON_CHECK "${LUDUS_ENABLE_ASSERTS}")
         ludus_format_sdk_variant(LUDUS_SDK_VARIANT)
         set(LUDUS_GAME_COMPATIBILITY_IDENTITY
-            "${LUDUS_GIT_REVISION}|${LUDUS_SDK_VARIANT}|${LUDUS_CXX_RUNTIME_ABI}|${LUDUS_COMPILER_ID} ${LUDUS_COMPILER_VERSION}|${LUDUS_TARGET_TRIPLE}|abi-1.1")
+            "${LUDUS_GIT_REVISION}|${LUDUS_SDK_VARIANT}|${LUDUS_CXX_RUNTIME_ABI}|${LUDUS_COMPILER_ID} ${LUDUS_COMPILER_VERSION}|${LUDUS_TARGET_TRIPLE}|abi-${LUDUS_GAMEPLAY_ABI}")
 
         configure_file("${PROJECT_SOURCE_DIR}/cmake/CheckSdkVariant.cmake.in" "${directory}/CheckSdkVariant.cmake" @ONLY)
         configure_file("${PROJECT_SOURCE_DIR}/cmake/LudusSdkManifest.json.in" "${directory}/LudusSdkManifest.json" @ONLY)

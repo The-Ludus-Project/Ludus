@@ -1,0 +1,7 @@
+#pragma once
+
+// Weights follow GetEmitter order. Give every additional emitter a positive fallback.
+float32 GetAuthoredEmitterWeight(in SceneContext scene, in SurfaceHit receiver, in uint32 emitter)
+{
+    return emitter == 1 ? 3.0 : 1.0;
+}

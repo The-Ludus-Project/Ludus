@@ -1,4 +1,5 @@
 #include "internal/world_material_document.h"
+#include "internal/world_renderable.h"
 
 #include "internal/inspector_fields.h"
 #include "internal/material_inspection.h"
@@ -105,7 +106,7 @@ void DescribeMaterialDocument(const WorldDocument& world,
                               MaterialDocumentState& inoutState)
 {
     const QJsonObject entity = world.Entity(entityId);
-    const QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+    const QJsonObject placement = ReadWorldSceneSlot(entity);
     const QJsonObject shared = world.GetSharedCoating(resourceId);
     inoutState.SlotName = entity.value(QStringLiteral("name")).toString();
     inoutState.Coating = placement.value(QStringLiteral("coating")).toObject();
@@ -118,7 +119,7 @@ void DescribeMaterialDocument(const WorldDocument& world,
     for (const QJsonValue value : entities)
     {
         const QJsonObject user = value.toObject();
-        const QJsonObject slot = user.value(QStringLiteral("scene")).toObject();
+        const QJsonObject slot = ReadWorldSceneSlot(user);
         if (world.GetMaterialResourceId(slot) == resourceId)
         {
             const QString scope = slot.contains(QStringLiteral("coating")) == true ? QStringLiteral("slot override")

@@ -1,0 +1,7 @@
+#pragma once
+#include "standard_emitter_proposal.luslh"
+
+// Add a project provider include here and bind its type below.
+#define INITIAL_CANDIDATE_PROPOSAL StandardEmitterProposal
+static_assert((INITIAL_CANDIDATE_PROPOSAL : EmitterCandidateProposal) == true,
+              "Bind a type implementing EmitterCandidateProposal in initial_candidate_proposal.luslh");

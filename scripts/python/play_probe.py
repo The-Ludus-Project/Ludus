@@ -14,6 +14,7 @@ import time
 from typing import Any
 
 from editor_tool import OwnedProcess
+from gameplay_abi import KNOWN_CAPABILITIES, MAX_ABI_MINOR, SCRIPT_DEBUG, WORLD_FRAME
 from play_documents import decode
 from play_errors import ProbeError  # noqa: F401  (re-exported for callers)
 
@@ -125,7 +126,9 @@ def validate_metadata(value: Any, expected: dict | None = None) -> dict:
     for key in fields - {"sdk_identity"}:
         if type(value[key]) is not int or not 0 <= value[key] < 2**32:
             raise ProbeError(f"invalid module {key}")
-    if value["abi_major"] != 1 or value["abi_minor"] > 1 or value["capabilities"] & ~15 or (value["capabilities"] & 8 and value["abi_minor"] < 1):
+    if value["abi_major"] != 1 or value["abi_minor"] > MAX_ABI_MINOR or value["capabilities"] & ~KNOWN_CAPABILITIES or \
+            (value["capabilities"] & SCRIPT_DEBUG and value["abi_minor"] < 1) or \
+            (value["capabilities"] & WORLD_FRAME and value["abi_minor"] < 2):
         raise ProbeError("unsupported module ABI/capabilities")
     if (value["capabilities"] & 1 and value["checkpoint_schema"] == 0) or \
             (value["capabilities"] & 2 and value["property_schema"] == 0):

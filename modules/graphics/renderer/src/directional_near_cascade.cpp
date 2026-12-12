@@ -138,8 +138,8 @@ bool HasDirectionalNearSpace(BorrowedView<const MeshLightShadowCaster> casters, 
         {
             const MeshLightShadowFaceOrigin origin = caster.FaceOrigins[face];
             if ((caster.FaceMask & (1U << face)) != 0 &&
-                origin.Y + caster.FaceTexels > MESH_LIGHT_SHADOW_ATLAS_TEXELS - DIRECTIONAL_NEAR_TILE_TEXELS &&
-                origin.X + caster.FaceTexels >
+                origin.Y + caster.GetFaceTexels(face) > MESH_LIGHT_SHADOW_ATLAS_TEXELS - DIRECTIONAL_NEAR_TILE_TEXELS &&
+                origin.X + caster.GetFaceTexels(face) >
                     MESH_LIGHT_SHADOW_ATLAS_TEXELS - lightCount * DIRECTIONAL_NEAR_TILE_TEXELS)
             {
                 return false;

@@ -204,6 +204,18 @@ class WorldAssetTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolingError, f"{self.WORLD}: Missing or external cooked artifact for {self.TEXTURE}"):
             world_assets.check_world_assets(self.root)
 
+    def test_reads_a_mesh_imported_into_a_renderable_component(self):
+        self.write_json(self.WORLD, {"version": 1, "scene": {"imports": []}, "entities": [
+            {"id": "wall", "components": {"renderable": {"mesh": self.MESH, "material": self.MATERIAL,
+                                                         "visible": True}}},
+            {"id": "cube", "components": {"renderable": {"mesh": "mesh.cube"}}},
+        ]})
+        texture = self.add_assets()
+        self.assertEqual(world_assets.check_world_assets(self.root), [self.WORLD])
+        texture.unlink()
+        with self.assertRaisesRegex(ToolingError, f"{self.WORLD}: Missing or external cooked artifact for {self.TEXTURE}"):
+            world_assets.check_world_assets(self.root)
+
     def test_checks_an_import_without_placements(self):
         self.write_json(self.WORLD, {"version": 1, "scene": {"imports": ["scene/retained"]}, "entities": []})
         self.add_assets()

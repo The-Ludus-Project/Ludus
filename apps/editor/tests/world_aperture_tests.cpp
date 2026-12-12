@@ -4,6 +4,7 @@
 #include "internal/render_scene.h"
 #include "internal/world_aperture.h"
 #include "internal/world_document.h"
+#include "internal/world_renderable.h"
 #include "internal/world_workspace.h"
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && !defined(Q_OS_WIN)
@@ -313,7 +314,7 @@ TEST_CASE("Importing the single slit makes its opening editable in the World", "
         }
     }
     REQUIRE(key.isEmpty() == false);
-    CHECK(workspace.Document().Entity(key).contains(QStringLiteral("scene")) == false);
+    CHECK(HasWorldSceneSlot(workspace.Document().Entity(key)) == false);
     const auto getHalfOpening = [&level, &key]() {
         const RenderScene& scene = level.PreviewScene();
         REQUIRE(scene.Definition != nullptr);

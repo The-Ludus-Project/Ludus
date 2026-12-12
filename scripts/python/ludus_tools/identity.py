@@ -22,6 +22,8 @@ from typing import Any, Optional
 from .errors import MANIFEST_INVALID, SDK_INCOMPATIBLE, ToolingError
 
 MANIFEST_RELPATH = "share/Ludus/LudusSdkManifest.json"
+# Gameplay ABI of an SDK whose manifest predates the gameplay_abi field.
+LEGACY_GAMEPLAY_ABI = "1.1"
 MAX_MANIFEST_BYTES = 256 * 1024
 
 
@@ -73,6 +75,9 @@ class SdkIdentity:
     components: list[str] = field(default_factory=list)
     dependencies: list[dict] = field(default_factory=list)
     system_prerequisites: list[str] = field(default_factory=list)
+    # Gameplay ABI "<major>.<minor>" the SDK's GameHost and modules stamp into their identity.
+    # Manifests written before ABI 1.2 omit it; those SDKs are ABI 1.1.
+    gameplay_abi: str = LEGACY_GAMEPLAY_ABI
 
     # Identity fields that must match exactly for binary compatibility. Notably
     # engine_version is NOT here on its own: it is advisory; the variant/compiler
@@ -112,6 +117,7 @@ class SdkIdentity:
                 components=sorted(str(c) for c in obj.get("components", [])),
                 dependencies=list(obj.get("dependencies", [])),
                 system_prerequisites=sorted(str(p) for p in obj.get("system_prerequisites", [])),
+                gameplay_abi=str(obj.get("gameplay_abi", LEGACY_GAMEPLAY_ABI)),
             )
         except KeyError as exc:
             raise ToolingError(MANIFEST_INVALID, f"manifest missing required field {exc}") from exc
