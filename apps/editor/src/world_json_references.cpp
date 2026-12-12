@@ -213,15 +213,22 @@ bool IsWorldReferenceDocument(const QString& file)
     return file.endsWith(QStringLiteral(".world.json"));
 }
 
-bool FindWorldCatalogReferenceKind(QStringView pointer, WorldReferenceKind& outKind)
+bool FindWorldCatalogReferenceKind(QStringView pointer, QStringView value, WorldReferenceKind& outKind)
 {
-    if (IsCodeJsonPointerMatch(pointer, u"/entities/*/scene/mesh") == true)
+    // A canonical imported slot keeps the same fields in the built-in Renderable component. World asset IDs cannot
+    // contain a slash, so only an imported resource ID there names a catalog asset.
+    if (IsCodeJsonPointerMatch(pointer, u"/entities/*/scene/mesh") == true ||
+        (IsCodeJsonPointerMatch(pointer, u"/entities/*/components/renderable/mesh") == true &&
+         value.startsWith(u"mesh/") == true))
     {
         outKind = WorldReferenceKind::Mesh;
         return true;
     }
     if (IsCodeJsonPointerMatch(pointer, u"/entities/*/scene/material") == true ||
         IsCodeJsonPointerMatch(pointer, u"/entities/*/scene/project_brdf/material") == true ||
+        ((IsCodeJsonPointerMatch(pointer, u"/entities/*/components/renderable/material") == true ||
+          IsCodeJsonPointerMatch(pointer, u"/entities/*/components/renderable/project_brdf/material") == true) &&
+         value.startsWith(u"material/") == true) ||
         IsCodeJsonPointerMatch(pointer, u"/scene/material_mappings/*") == true)
     {
         outKind = WorldReferenceKind::Material;
@@ -300,15 +307,23 @@ QList<CodeReference> WorldJsonReferences::FindReferences(const QString& text) co
         reference.IsTerminated = string.IsTerminated;
         bool isReference = true;
         WorldReferenceKind catalogKind = WorldReferenceKind::Mesh;
-        if (FindWorldCatalogReferenceKind(string.Pointer, catalogKind) == true)
+        if (FindWorldCatalogReferenceKind(string.Pointer, string.Value, catalogKind) == true)
         {
             reference.Kind = GetKindName(catalogKind);
             reference.Problem = CheckCatalogReference(string.Value, catalogKind, catalogTypes);
         }
-        else if (IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/scene/parent") == true)
+        else if (IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/scene/parent") == true ||
+                 (IsCodeJsonPointerMatch(string.Pointer, u"/entities/*/components/renderable/parent") == true &&
+                  values.value(GetCodeJsonParentPointer(string.Pointer) + QStringLiteral("/mesh"))
+                          .startsWith(QStringLiteral("mesh/")) == true))
         {
             reference.Kind = GetKindName(WorldReferenceKind::Entity);
-            const QString entityPointer = GetCodeJsonParentPointer(GetCodeJsonParentPointer(string.Pointer));
+            const bool isComponent = string.Pointer.contains(QStringLiteral("/components/"));
+            QString entityPointer = GetCodeJsonParentPointer(GetCodeJsonParentPointer(string.Pointer));
+            if (isComponent == true)
+            {
+                entityPointer = GetCodeJsonParentPointer(entityPointer);
+            }
             reference.Scope = values.value(entityPointer + QStringLiteral("/id"),
                                            values.value(entityPointer + QStringLiteral("/uuid")));
             if (string.Value.isEmpty() == false && string.Value == reference.Scope)

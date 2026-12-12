@@ -33,6 +33,10 @@ ludus_apply_project_defaults(ludus_player_switches)
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
+    ludus_require_python("First-person response trace analysis")
+    add_test(NAME ludus_first_person_response_analysis
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_input_response.py")
+    set_tests_properties(ludus_first_person_response_analysis PROPERTIES LABELS "unit;world" TIMEOUT 30)
 
     add_executable(ludus_player_switch_tests tests/player_switch_tests.cpp)
     target_link_libraries(ludus_player_switch_tests PRIVATE ludus_player_switches Catch2::Catch2WithMain)
@@ -100,7 +104,7 @@ endif()
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
         main.cpp player_capture.cpp player_scene.cpp player_renderer.cpp player_behavior.cpp player_world.cpp
-        player_route.cpp player_prompt.mm route_hitch.cpp player_sky_control.cpp)
+        player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp)
     target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_route.h player_world.h
         route_hitch.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
@@ -110,8 +114,22 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     ludus_apply_project_defaults(ludus_first_person_player)
     if(LUDUS_BUILD_FLAVOR STREQUAL "Release")
         ludus_sdk_register_feature(PlayableWorldRaster)
+        # World Release copies the player into Ludus World.app/Contents/MacOS and the SDK runtime libraries it
+        # names below into Contents/Frameworks (scripts/python/ludus_tools/world_release.py).
+        set_target_properties(ludus_first_person_player PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
         install(TARGETS ludus_first_person_player
             RUNTIME DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/players" COMPONENT PlayableWorldRaster)
+        set(player_frameworks "")
+        if(LUDUS_ENABLE_OIDN)
+            set(player_frameworks ${LUDUS_OIDN_RUNTIME_LIBRARIES})
+        endif()
+        list(TRANSFORM player_frameworks PREPEND "\"")
+        list(TRANSFORM player_frameworks APPEND "\"")
+        list(JOIN player_frameworks ", " player_frameworks)
+        set(player_runtime "${CMAKE_CURRENT_BINARY_DIR}/ludus_first_person_player.runtime.json")
+        file(WRITE "${player_runtime}" "{\"schemaVersion\": 1, \"frameworks\": [${player_frameworks}]}\n")
+        install(FILES "${player_runtime}"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/Ludus/players" COMPONENT PlayableWorldRaster)
     endif()
 
     if(LUDUS_BUILD_TESTS AND LUDUS_COMPILED_LOG_LEVEL LESS_EQUAL 2)

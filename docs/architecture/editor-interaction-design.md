@@ -123,6 +123,65 @@ failure recovery. Observe role-appropriate users doing the same realistic tasks
 without coaching; record completion, wrong turns, recovery and repeated-task
 cost. Preference is useful feedback but not a performance benchmark.
 
+### Response-time feedback
+
+Judge waiting by how long the author waits:
+
+- Under about 0.1 s the result itself is the feedback; add no indicator.
+- From about one second the author notices the delay. Show that the operation
+  is running where they acted, or in the status-bar activity chip, without
+  taking focus or blocking other edits.
+- Past about ten seconds the author's attention moves elsewhere. Name the
+  phase, show determinate progress when the job can count its work, and let the
+  author cancel or keep working. Show a time estimate only when it is measured,
+  not guessed.
+
+Keep slow work off the GUI thread, so a wait cursor never replaces any of these.
+Routine status that never needs a decision, such as validation and frame
+statistics, stays out of the way: frequent announcements teach authors to ignore
+all of them. The [workspace layout](../development/editor-workspace.md#workspace-layout)
+owns the activity chip, its update rate and what it announces.
+
+### Heuristic pass before an author session
+
+When no author is available, step through the affected task script and check each
+step against the questions below. Record each finding in the pull request with the
+step, a capture where useful, and a severity. **High** means the author cannot
+finish, loses work or is misled about saved or live state. **Medium** means an
+unaided wrong turn that the author recovers from. **Low** means a slower or
+inconsistent step. A heuristic pass finds candidate problems before users do; it
+does not show that a design works, so follow it by observing an author.
+
+| Question | Ludus contract to check |
+| --- | --- |
+| Does the editor show what it is doing? | Response-time feedback above; activity chip and viewport status |
+| Do the labels use the author's words rather than internal structure? | Labels name data; tooltips explain consequences |
+| Can the author back out? | [Undo history](../development/editor-workspace.md#undo-history), Cancel and Escape behavior |
+| Do equivalent controls behave the same way? | One command catalogue; [shared canvas and Properties operations](../../AGENTS.md#review-feedback-and-viewport-acceptance) |
+| Are mistakes prevented before they happen? | Constrained controls, validated gestures, previews before commit |
+| Can the author choose rather than remember? | Lists, search and previews instead of typed names or syntax |
+| Can frequent work go faster? | Shortcuts, context menus and stable command order |
+| Does the screen show only what the current task needs? | Progressive disclosure; panels shown when applicable |
+| Do errors lead to a fix? | [Errors offer solutions](../../AGENTS.md#errors-offer-solutions), failure reported where the author acted |
+| Is help reachable from the task? | Shortcut help, tooltips and links to the guide under `docs/` |
+
+### Measure and compare iterations
+
+Before changing a workflow, choose what the change should improve. For a task
+that experienced authors repeat, measure **efficiency**: the time to complete
+it with a fixed project, assets and values. For a task done rarely or by new
+authors, measure **learnability**: whether an author new to it succeeds on the
+first attempt, and how long it takes. Record the baseline with the commit, host,
+build profile, project and task, then repeat the same task after the change and
+compare. Keep negative results. Counters and logs show what happened; observing
+an author explains why. An expert's opinion that a change helped is a hypothesis
+to measure, not the result.
+
+To compare candidate improvements, estimate the authors affected, how often
+they repeat the task and the seconds each repetition saves. Use observed counts
+rather than guesses, and state them in the card's priority rationale. A small
+saving on a frequent task usually outweighs a large saving on a rare one.
+
 Current S1 tests cover action identity, panel recovery and preferences. They do
 not prove the new interactions. Verify keyboard-only, real text input, high DPI,
 light/dark, narrow browser container and actual native window-manager tasks.
@@ -134,3 +193,14 @@ The [October 6 review](editor-gui-reference-review.md) records the actual
 Lightbown/Wihlidal/Nystrom excerpts and their effect. The historical
 [October 4 task script](editor-design-review.md) remains useful for current native
 workflows; the GUI systems delivery gates qualify the new target.
+
+Thanks to **David Lightbown**, *Designing the User Experience of Game Development
+Tools* (CRC Press, 2015), for the response-time feedback guidance (ch. 5,
+"Feedback", pp. 91–95, which cites Jakob Nielsen's
+[response-time limits](https://www.nngroup.com/articles/response-times-3-important-limits/)
+from *Usability Engineering*, 1993), the heuristic evaluation procedure (ch. 6,
+pp. 121–126, using Nielsen's ten heuristics) and measured iteration (ch. 4,
+"Establish Measurements", pp. 65–67; ch. 7, pp. 132–133; ch. 8, pp. 144–145).
+Ludus departs from the book by requiring slow work off the GUI thread instead of
+a wait cursor, by restating the heuristics as questions about Ludus contracts,
+and by comparing time saved per task rather than the cost of staff time.

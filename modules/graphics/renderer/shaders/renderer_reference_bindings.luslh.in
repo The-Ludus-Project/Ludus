@@ -45,6 +45,7 @@ static const uint32 TRANSFORM_COLUMNS = 3;
         float32 InverseDeterminant;
     };
 @declare BvhHit BvhRay CoatingEvaluation CoatingMaterial CoatingRandomContext CoatingSample DielectricSample
+@declare SmoothConductorSample
 @declare MaterialModel MaterialProgramInputs ReferenceReceiverFrame ReferenceTriangleLight SubsurfaceExit
 @declare SurfaceParameters WeightedReservoir ATMOSPHERE_PLANET_CAPACITY REFERENCE_DIFFUSE_TECHNIQUE
 @declare REFERENCE_LIGHT_TECHNIQUE_VISIBILITY REFERENCE_SPECULAR_TECHNIQUE SUBSURFACE_CAPACITY_EXCEEDED
@@ -56,6 +57,7 @@ static const uint32 TRANSFORM_COLUMNS = 3;
 @declare EvaluateCelestialStars EvaluateCoating EvaluateLunarPhase EvaluateMaterialProgram
 @declare EvaluateProjectBrdf EvaluateReferenceLightTechniqueDensities EvaluateReferenceSurrogateProbability
 @declare EvaluateSolarLimb EvaluateUpliftedSpectrum GetSubsurfaceDistanceWorld HasReservoirSelection
+@declare IsSmoothConductorModel SampleSmoothConductor
 @declare HasRoughConductorLobe IsCoatedModel IsDielectricModel LookupGgxAverageDeficit LookupGgxDirectionalAlbedo
 @declare MakeEmptyReferenceTriangleLight MakeReferenceReceiverFrame MakeWeightedReservoir SampleCoating
 @declare SampleDielectric SampleMaterialProgramDirection SampleProjectBrdfDirection SampleSubsurfaceExit

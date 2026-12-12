@@ -64,6 +64,36 @@ float32 ComputeReferenceConductorFresnel(float32 cosine, float32 eta, float32 ex
     const float32 parallel = perpendicular * (third - fourth) / (third + fourth);
     return (perpendicular + parallel) * 0.5F;
 }
+// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, Physically Based Rendering, 4th edition (2023), sections 9.4
+// (Conductor BRDF) and 9.6 (Roughness Using Microfacet Theory),
+// https://pbr-book.org/4ed/Reflection_Models/Conductor_BRDF: pbrt-v4's ConductorBxDF reflects specularly when
+// TrowbridgeReitzDistribution::EffectivelySmooth holds (both alphas below 1e-3), with the Fresnel reflectance as the
+// sample's weight. Ludus adopts the threshold (LUDUS_SMOOTH_INTERFACE_ALPHA) for its optical captures only; see "Smooth
+// conductors" in docs/development/render-graph-authoring.md.
+bool IsReferenceSmoothConductor(const format::MaterialScattering& scattering) noexcept
+{
+    return scattering.Model == format::MaterialModel::Conductor &&
+           math::Max(scattering.AlphaU, scattering.AlphaV) < format::LUDUS_SMOOTH_INTERFACE_ALPHA;
+}
+ReferenceBsdfSample
+SampleReferenceSmoothConductor(const ReferenceBsdf& bsdf, math::Vector3 normalWorld, math::Vector3 viewWorld) noexcept
+{
+    ReferenceBsdfSample result;
+    const float32 cosine = math::Dot(normalWorld, viewWorld);
+    if (cosine <= 0)
+    {
+        return result;
+    }
+    math::Vector3 direction{};
+    static_cast<void>(math::TryNormalize(normalWorld * (2 * cosine) - viewWorld, direction));
+    result.Direction = direction;
+    result.Weight = {ComputeReferenceConductorFresnel(cosine, bsdf.Scattering.Eta[0], bsdf.Scattering.K[0]),
+                     ComputeReferenceConductorFresnel(cosine, bsdf.Scattering.Eta[1], bsdf.Scattering.K[1]),
+                     ComputeReferenceConductorFresnel(cosine, bsdf.Scattering.Eta[2], bsdf.Scattering.K[2])};
+    result.Accepted = true;
+    result.IsSpecular = true;
+    return result;
+}
 } // namespace internal
 namespace
 {

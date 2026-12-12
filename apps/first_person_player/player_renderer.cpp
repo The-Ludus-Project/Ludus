@@ -2,7 +2,9 @@
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/views.hpp>
+#include <ludus/graphics/rhi/graph.h>
 
 #include "player_raster.h"
 #include "renderer_composite.h"
@@ -26,10 +28,13 @@ template <typename Poll>
 Status AwaitStatus(Status status, const Poll& poll) noexcept
 {
     constexpr uint64 PREPARE_TIMEOUT = 60 * time::NANOSECONDS_PER_SECOND;
+    // On macOS yielding between Metal polls can cost a full scheduler quantum.
+    // Request a short sleep on both the ordinary and instrumented player paths.
+    constexpr time::Duration POLL_INTERVAL = time::Microseconds(250);
     const uint64 start = time::NowTicks();
     while (status == Status::Pending && time::NowTicks() - start < PREPARE_TIMEOUT)
     {
-        threading::YieldThread();
+        threading::SleepFor(POLL_INTERVAL);
         status = poll();
     }
     return status;
@@ -175,6 +180,46 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
     // The graph publishes replacement attachments only with a drawable scene at the new size.
     return mShouldPreparePresentation == false || preparePresentation() == true ? Status::Ready : Status::Failed;
 }
+bool PlayerRenderer::PrepareResponseMarker(bool isLower) noexcept
+{
+    constexpr usize CORNERS = 4;
+    constexpr uint32 LAST_CORNER = CORNERS - 1;
+    constexpr usize TRIANGLE_INDICES = 6;
+    constexpr StaticArray<math::Vector3, CORNERS> POSITIONS_CLIP{{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}};
+    constexpr StaticArray<uint32, TRIANGLE_INDICES> INDICES{{0, 1, 2, 0, 2, LAST_CORNER}};
+    rr::Mesh mesh;
+    if (WaitReady(
+            mCompositor.CreateMesh({POSITIONS_CLIP.GetData(), CORNERS, INDICES.GetData(), TRIANGLE_INDICES}, mesh),
+            [&] { return mCompositor.GetStatus(mesh); }) == false)
+    {
+        return false;
+    }
+    const auto prepare = [&](float32 level, rr::PreparedView& outMarker) {
+        const rr::SceneItem item
+        {
+            .Geometry = mesh,
+            .Material = {{level, level, level, 1}},
+            .SourceId = 1,
+            .Pass = rr::Layer::Overlay,
+        };
+        rr::Snapshot snapshot;
+        rr::ViewReport report;
+        return mCompositor.CreateSnapshot(&item, 1, snapshot) == Status::Ready &&
+               WaitReady(mCompositor.PrepareView(snapshot, {}, outMarker, report),
+                         [&] { return mCompositor.GetStatus(outMarker); }) == true &&
+               mCompositor.Release(snapshot) == Status::Ready;
+    };
+    mIsLower = isLower;
+    mHasMarker = prepare(0, mDarkMarker) == true && prepare(1, mLightMarker) == true &&
+                 mCompositor.Release(mesh) == Status::Ready;
+    return mHasMarker;
+}
+
+void PlayerRenderer::LightResponseMarker() noexcept
+{
+    mIsLit = true;
+}
+
 Status PlayerRenderer::Present(rhi::SurfaceHandle surface) noexcept
 {
     const rhi::DeviceStatus acquired = rhi::BeginFrame(mDevice, surface);
@@ -182,8 +227,19 @@ Status PlayerRenderer::Present(rhi::SurfaceHandle surface) noexcept
     {
         return acquired == rhi::DeviceStatus::Skipped ? Status::NotReady : Status::Failed;
     }
-    const bool isDrawn =
+    bool isDrawn =
         mGraph.Encode(surface) == Status::Ready && mCompositor.DrawPresentation(mPresentation) == Status::Ready;
+    if (isDrawn == true && mHasMarker == true)
+    {
+        const uint32 y = mIsLower == true ? mHeight - MARKER_INSET_PIXELS - MARKER_SIDE_PIXELS : MARKER_INSET_PIXELS;
+        const rhi::RasterPassDescription pass
+        {
+            .ColorLoad = rhi::RasterLoad::Load,
+            .Viewport = {MARKER_INSET_PIXELS, y, MARKER_SIDE_PIXELS, MARKER_SIDE_PIXELS},
+            .UseViewport = true,
+        };
+        isDrawn = mCompositor.DrawView(mIsLit == true ? mLightMarker : mDarkMarker, pass) == Status::Ready;
+    }
     rhi::SubmissionToken completion;
     const Status ended = rhi::EndFrame(mDevice, completion);
     const Status confirmed =

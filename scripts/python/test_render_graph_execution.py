@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import re
+import runpy
 import struct
 import unittest
 
@@ -351,6 +352,19 @@ class ExecutionTests(unittest.TestCase):
         destination = self.root / 'relative.h'
         execution.emit_runtime(self.output, destination, name='RelativeGraph')
         self.assertIn('1, 2, 0}', destination.read_text())
+
+    def test_sdk_depth_fixture_requires_named_program_runtime(self):
+        verifier = runpy.run_path(str(ROOT / 'tests/sdk_consumer/verify_render_graph_execution.py'))
+        self.graph = graph.new_workspace(self.root / 'depth', output='depth')
+        self.manifest = build.new_build_sources(self.graph, profiles=('metal', 'wgsl'), renderer_static=True)
+        package = Path(self.run_build()['package'])
+        destination = self.root / 'InstalledGraph.lurgrt'
+        runtime = execution.cook_runtime(package, destination)
+        data = bytearray(destination.read_bytes())
+        verifier['verify_runtime_header'](data, runtime)
+        struct.pack_into('<I', data, struct.calcsize('<I'), execution.PACKAGE_VERSION)
+        with self.assertRaisesRegex(RuntimeError, 'InstalledGraph header'):
+            verifier['verify_runtime_header'](data, runtime)
 
     def test_depth_only_export_has_explicit_technique_and_private_backing(self):
         self.graph = graph.new_workspace(self.root / 'depth', output='depth')

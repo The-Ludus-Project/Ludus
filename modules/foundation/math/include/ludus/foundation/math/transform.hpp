@@ -112,7 +112,23 @@ struct Affine3
 [[nodiscard]] MathStatus TryInverse(const Affine2& a, Affine2& out) noexcept;
 [[nodiscard]] MathStatus TryInverse(const Affine3& a, Affine3& out) noexcept;
 
-/// NormalMatrix(A) = transpose(inverse(A.L)); singular L fails.
+/// @brief Computes NormalMatrix(A) = transpose(inverse(A.L)), the linear map for surface normals.
+///
+/// Normals transform like planes (bivectors), not like position differences, so non-uniform scale and shear need
+/// this matrix rather than A.L. The cofactor matrix det(A.L) * transpose(inverse(A.L)) also maps planes to planes,
+/// but a mirroring transform (negative determinant) would reverse the normal and turn outward normals inward. The
+/// inverse transpose keeps a normal on the same side of its surface. It is not unit-preserving; normalise afterwards
+/// (see TryTransformNormal).
+///
+/// @param a Transform whose linear block maps the surface.
+/// @param policy Conditioning policy for the linear inverse.
+/// @param out Receives the normal matrix; unchanged on failure.
+/// @return Success, or the TryInverse failure when A.L is singular or ill-conditioned.
+///
+/// Thanks to Nathan Reed, "Normals and the Inverse Transpose, Part 1: Grassmann Algebra" (April 7, 2018),
+/// https://www.reedbeta.com/blog/normals-inverse-transpose-part-1/, which derives the cofactor matrix as the bivector
+/// transform and its det(M) relation to the inverse transpose. Ludus keeps the inverse transpose for the sign reason
+/// above and rejects singular transforms instead of using the cofactor's singular-case definition.
 [[nodiscard]] MathStatus TryNormalMatrix(const Affine3& a, InversePolicy policy, Matrix3& out) noexcept;
 
 /// @brief TryTransformNormal applies the normal matrix then robustly normalises.

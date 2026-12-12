@@ -1427,7 +1427,9 @@ TEST_CASE("ReSTIR import rejects a missing declared shader or transitive include
     const QString missing = GENERATE(QStringLiteral("miss.lusl"),
                                      QStringLiteral("reservoir.luslh"),
                                      QStringLiteral("emitter_sampling.luslh"),
-                                     QStringLiteral("initial_emitter_sampling.luslh"));
+                                     QStringLiteral("initial_emitter_sampling.luslh"),
+                                     QStringLiteral("initial_candidate_proposal.luslh"),
+                                     QStringLiteral("standard_emitter_proposal.luslh"));
     QTemporaryDir project;
     QTemporaryDir templates;
     RendererWorkspace workspace({});

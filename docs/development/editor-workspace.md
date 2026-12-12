@@ -2141,11 +2141,15 @@ list with quieter text and a crossed-out eye.
   lights with the [Lights list](#switching-lights); a light, player, terrain or
   empty entity has no eye.
 
-An imported mesh stores its visibility as `"visible": false` on its entity record,
-beside `id`, `name`, `components` and `scene`; a visible mesh has no member, so a
-World that hides nothing keeps its earlier bytes. A Renderable entity stores it in
-the Renderable component's own `visible` property, the one a project's preview
-binding maps (see [Project-owned preview bindings and assets](#project-owned-preview-bindings-and-assets)).
+A Renderable entity stores its visibility in the Renderable component's own
+`visible` property, the one a project's preview binding maps (see
+[Project-owned preview bindings and assets](#project-owned-preview-bindings-and-assets)).
+An imported mesh in a default World uses the same property of its
+[canonical Renderable record](#imported-mesh-records). An imported mesh saved in
+an entity-level `scene` member (a custom-schema World, or a World saved by an
+earlier Editor) stores `"visible": false` on its entity record instead, beside
+`id`, `name`, `components` and `scene`. There a visible mesh has no member, so
+a World that hides nothing keeps its earlier bytes.
 
 ### World viewport navigation
 
@@ -2668,6 +2672,38 @@ especially with very dark materials, use an independently calibrated swatch.
 [Passmw’Albedo v0.5](https://www.patapom.com/topics/WebGL/passmwalbedo/) ·
 [Mayaux's note on dark swatches](https://patapom.com/topics/WebGL/)
 
+### Check base colour against PBR authoring ranges
+
+Select a surface whose **Model** is **Metallic-roughness** or **Diffuse**, and
+read **Material → Base colour range**. World samples the cooked base colour (the
+**Reflectance** factor times the decoded base colour map) and metallic (the factor
+times the **Metallic map**) on a grid of at most 128 × 128 texels. It compares
+each sample's brightest channel, as an 8-bit sRGB code, with these ranges:
+
+| Sample | Metallic | Base colour range |
+| --- | --- | --- |
+| Non-metal | rounds to map code 0 | 30 (tolerant) or 50 (strict) to 240 |
+| Raw metal | map code 235 or more | 180 to 255 |
+| Transition, such as dirt over metal | between | not checked |
+
+The row reports the share of non-metal samples that are too dark or too bright,
+and the share of raw metal that is too dim. **Within the tolerant range** means
+some non-metal samples fall between 30 and 50. Samples that an alpha mask cuts
+out are skipped. Hover over the row for the sample counts. To fix a reported
+sample, correct the source base colour texture or factor, or the metallic map,
+and re-import it. Use **Albedo — unlit surface colours** in the viewport to find
+the regions. Rendering does not clamp authored colours, and other material
+models have no range row. These ranges are authoring guidelines from measured
+data, not physical limits: fresh snow and coal sit near their ends, and
+measured dark materials can fall below them.
+
+Wes McDermott's *The PBR Guide – Part 2* (Allegorithmic, 2018 edition),
+**Metal/Roughness Workflow**, gives the base colour, metallic and raw-metal
+ranges. The guide states single sRGB values; World applies them to a colour's
+brightest channel.
+[The PBR Guide – Part 2](https://academy.substance3d.com/courses/the-pbr-guide-part-2) ·
+[Allegorithmic's announcement of the revised edition](http://web.archive.org/web/20180320130812/https://www.allegorithmic.com/blog/pbr-guide-revised-and-expanded)
+
 ### Material presets in the Material group
 
 The **Material** group offers its presets (**Make Diffuse…**, **Make Coated
@@ -3094,9 +3130,10 @@ imported.
 
 The optional World root `scene` contains the level's `version`, persistent `id`,
 `name`, `profile`, `camera` and `imports`, with no second object list. A root
-`disabled_lights` list beside it records [switched-off lights](#switching-lights). An imported
-entity's optional `scene` stores `mesh`, `material`, `parent`, the nine-number
+`disabled_lights` list beside it records [switched-off lights](#switching-lights). Each
+imported mesh is one entity whose slot stores `mesh`, `material`, `parent`, the nine-number
 imported affine `basis`, and, without a schema binding, three-number `position`, `rotation` and `scale`.
+[Imported mesh records](#imported-mesh-records) says where an entity saves its slot.
 The entity ID and name are the only authoritative object identity and label.
 Rotation applies X, then Y, then Z relative to the imported basis; unit scale and
 zero rotation preserve source shear and orientation. Position is local to the
@@ -3128,7 +3165,7 @@ imported geometry compose into the same embedded viewport. Both saved layouts
 resolve one Renderable per mesh entity. Imported placements use their cooked
 bindings and draw IDs. If an older entity contains both forms, its imported slot
 supplies the draw and the saved component values are preserved. Opening a World
-retains its saved layout. The combined World is a LUSCN version 6 bundle, so the import profile
+retains its saved layout (see [Imported mesh records](#imported-mesh-records)). The combined World is a LUSCN version 6 bundle, so the import profile
 permits 256 meshes, materials and textures and 1,024 visible instances (see
 [the import profile](../architecture/content-resources.md#import-profile-and-alpha-masks-luscn-v5));
 overflow retains the previous viewport and reports the capacity. Alpha-masked
@@ -3140,6 +3177,63 @@ Albedo and Solid ignore them. Schema meshes receive generated shading normals an
 matte materials in this combined lit profile; their linear tints are baked into
 transient sRGB texture copies. Original assets are preserved. Worlds without
 imported scene data retain their existing unlit preview adapter.
+
+### Imported mesh records
+
+A default World saves each imported mesh as the canonical built-in Renderable
+component, the record World-created meshes use. Its `mesh` names an imported
+mesh resource (`mesh/<uuid>`) instead of a World asset such as `mesh.cube`.
+World asset IDs cannot contain a slash, so the mesh source tells the two kinds of
+Renderable apart. An imported Renderable stores:
+
+| Field | Meaning |
+| --- | --- |
+| `mesh` | Imported mesh resource ID: the mesh source. |
+| `material` | Imported material resource ID: the inherited material source. The World root's `scene.material_mappings` and `scene.material_definitions` still replace it for every slot that inherits it. |
+| `visible` | Whether the mesh and the meshes parented to it draw and collide. |
+| `parent` | Entity ID of the parent imported mesh, or empty for the World root. |
+| `basis` | Nine numbers: the imported affine basis, column by column. |
+| `position`, `rotation`, `scale` | Parent-local placement: metres, X-then-Y-then-Z degrees relative to the basis, and positive scale. |
+| `coating`, `project_brdf`, `hair_card`, `skin`, `eye`, `emission_mode` | Optional per-slot overrides of the inherited material. |
+
+For example:
+
+```json
+{
+  "id": "chair",
+  "name": "Chair",
+  "components": {
+    "renderable": {
+      "mesh": "mesh/3f1c0e9a-7a51-4f2b-9d7e-1b2c3d4e5f60",
+      "material": "material/8b0d6e2c-1f3a-4c5d-9e7f-a0b1c2d3e4f5",
+      "visible": true,
+      "parent": "",
+      "basis": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      "position": [0, 0, 0],
+      "rotation": [0, 0, 0],
+      "scale": [1, 1, 1]
+    }
+  }
+}
+```
+
+The entity's `id` is the cooked object's ID, so its draw ID and its GI probe
+receiver and Static Collider bindings follow the entity whichever record holds
+the slot. Import history, the start view and material mappings stay in the World
+root's `scene` object. This record is written only by default Worlds: a World
+whose project supplies its own schema refuses a Renderable with an imported mesh,
+and its imports keep the entity-level `scene` member, the schema's component and
+property bindings and its explicit `scene_transform`.
+
+Worlds saved by earlier Editors store the same slot in an entity-level `scene`
+member, with `"visible": false` beside it when hidden. Some of those entities
+also carry a World asset Renderable that never drew. The Editor reads both
+records and does not rewrite them: opening such a World leaves its bytes
+unchanged, and an edit, Hide, Show or Undo of that entity writes its `scene`
+member and keeps the inactive Renderable values. A new import or an additive
+reimport adds canonical entities beside the existing ones, so one World can hold
+both records. Delete an imported entity to remove its mesh; **Remove Component**
+does not remove an imported Renderable.
 
 ### Lighting a World that renders black
 
@@ -5075,6 +5169,77 @@ and captures both hosts again. Its `deliberate-failure.html` heatmaps should
 highlight exactly the 256 cube pixels. Two channels change by one on each,
 giving a normalized RGB RMSE of 1/6. The artifact includes the PNGs, driver
 version, graph digest, export names and per-run adapter logs.
+
+#### Locating raster errors with FLIP
+
+Try the [shuffled maps](images/raster-baseline-trials.png) before reading the
+key. Mark the location and shape of each change, or leave the frame blank.
+Each tile shows the full frame at 3× with nearest-neighbour enlargement.
+
+**Keep the existing absolute-error heatmap.** In a visual inspection by the
+coding agent with case and host labels hidden, both maps located all three
+changes on both hosts and left the repeats blank. FLIP made the single column
+look several pixels wide and rounded the patch. It found no extra change and
+gave less precise boundaries. This checks localization on a flat cube.
+It gives no human detection threshold or result for textured scenes.
+
+![The two hosts agree. Absolute error outlines the exact green face, narrow edge and smaller interior square. FLIP spreads the response beyond each outline.](images/raster-baseline-flip.png)
+
+The [validated Linux Vulkan batch](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465)
+used Mesa llvmpipe 25.2.8. The offline comparison read the root PNGs of
+[raster-baseline-vulkan](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/artifacts/15927624550)
+separately for `editor` and `sdk`. Both `first` and `repeat` matched `expected.png`
+pixel for pixel on each host. The saved `green` captures changed just the
+projected face. Both hosts produced identical decoded RGB and difference
+maps, so the figure shows the common result at 2×. The key lists **absolute
+error / FLIP** for each host. Scores and pixel counts are per host.
+
+| Pair | Editor | Relocated SDK | RGB RMSE | Mean FLIP | Peak FLIP | Changed pixels | Extra pixels at half peak, absolute / FLIP |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| First vs repeat | J / B | D / M | 0 | 0 | 0 | 0 | 0 / 0 |
+| Expected vs green | F / O | N / I | 0.166667 | 0.076037 | 0.992021 | 256 | 0 / 164 |
+| First vs edge | G / H | C / A | 0.005546 | 0.005010 | 0.335794 | 16 | 0 / 52 |
+| First vs interior | E / L | K / P | 0.005546 | 0.006869 | 0.392901 | 64 | 0 / 14 |
+
+**Reproduce the pairs.** Use the 96 × 64 grid above, with inclusive bounds
+from the top left. The masks were fixed before evaluation. Green covers
+x = 32–47, y = 16–31. For the two smaller changes, start each with a fresh
+copy of that host's red `first` capture. These edits simulate faults offline.
+
+- Darken the left edge at x = 32, y = 16–31 by changing red from 255 to 207.
+- Darken the interior at x = 39–46, y = 22–29 by changing red from 255 to 231.
+
+Leave every other channel and pixel unchanged. Both edits give the same
+squared error in code values because 16 × 48² = 64 × 24². Divide by
+96 × 64 × 3 × 255² and take the square root for normalized RGB RMSE.
+
+**Viewing and scoring.** Use the opaque PNG values as sRGB at 0 EV, with
+no tone mapping, alignment shift or resizing. Assume one display pixel
+per sample at 67 pixels per degree. The enlargements only aid inspection.
+The existing `scripts/compare-render` map uses maximum absolute channel
+error with full scale 0.25. For [NVIDIA's flip-evaluator 1.7](https://pypi.org/project/flip-evaluator/1.7/),
+pass height × width × RGB float32 arrays divided by 255 to
+`evaluate(reference, candidate, "LDR", inputsRGB=True, applyMagma=False, parameters={"ppd": 67.0})`.
+Take the mean over all 6,144 scalar scores. Use `applyMagma=True` only for
+the fixed 0–1 colour display.
+
+For each scalar map, count positive values at least half its own peak.
+Both measures included every pixel in each declared mask. The final column
+counts responses outside it. This tests how tightly the response follows
+the edit, without treating the cutoff as a visibility threshold. FLIP
+gave the interior a higher mean than the edge despite equal RMSE.
+That distinction did not improve localization, so neither the Editor nor
+the SDK needs a FLIP dependency. The existing RMSE gate stays unchanged.
+
+Thanks to Holly Rushmeier et al., [*Comparing Real and Synthetic Images:
+Some Ideas About Metrics*](https://eta-publications.lbl.gov/sites/default/files/37859.pdf)
+(Rendering Techniques ’95, §§2–3), for separating appearance from numerical
+accuracy and highlighting registration, and Pontus Andersson et al.,
+[*FLIP: A Difference Evaluator for Alternating Images*](https://research.nvidia.com/publication/flip)
+(HPG 2020), for the perceptual map. The [viewing conditions experiment](https://github.com/The-Ludus-Project/Ludus/issues/2567)
+can reuse the edge pair. For direct HDR comparisons use
+[HDR-FLIP](https://research.nvidia.com/labs/rtr/publication/andersson2021visualizinga/)
+and keep scene-linear RMSE for acceptance.
 
 #### Label export baseline
 

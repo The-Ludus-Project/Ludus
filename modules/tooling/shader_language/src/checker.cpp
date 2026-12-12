@@ -2357,7 +2357,7 @@ private:
         }
         if (type == NO_TYPE)
         {
-            report(DiagnosticCode::UnknownType, node, ComposeMessage("'", name, "' is not a type"));
+            reportUnknownType(node, name);
             type = TypeTable::ERROR_TYPE;
         }
         if (firstChild(node) != NO_NODE && isError(type) == false && resolveSpaces(node, type) == false)
@@ -5654,14 +5654,7 @@ private:
             const uint32 symbol = mScopes.Find(name);
             if (symbol == ScopeTable::UNBOUND)
             {
-                if (name == "isfinite" || name == "isnan" || name == "isinf")
-                {
-                    reportFloatClassification(callee, name, facts);
-                }
-                else
-                {
-                    report(DiagnosticCode::UnknownName, callee, ComposeMessage("'", name, "' is not declared"));
-                }
+                reportUnknownFunction(callee, name, arguments, facts);
                 return TypeTable::ERROR_TYPE;
             }
             const Symbol& declared = mModel.Symbols[symbol];
@@ -5720,6 +5713,163 @@ private:
                callee == NO_NODE ? node : callee,
                ComposeMessage("this is not a function"));
         return TypeTable::ERROR_TYPE;
+    }
+
+    // The HLSL repairs below target the habits beginner Unity/HLSL material teaches first: `mul` for
+    // matrix products, `fixed` precision types and `tex2D` reads. Thanks to Ronja, "HLSL", Ronja's
+    // Tutorials, 21 March 2018, sections on types, matrices and textures
+    // (https://www.ronja-tutorials.com/post/002-hlsl/). Ludus keeps its own column-vector `*` and
+    // separate texture/sampler model; the repairs translate into those rather than adding aliases.
+    /// Report a call of an undeclared function, with the LUSL repair for a Slang or HLSL spelling.
+    void reportUnknownFunction(uint32 callee,
+                               std::string_view name,
+                               const Array<uint32>& arguments,
+                               const Array<internal::ArgumentFacts>& facts) noexcept
+    {
+        if (name == "isfinite" || name == "isnan" || name == "isinf")
+        {
+            reportFloatClassification(callee, name, facts);
+            return;
+        }
+        if (name == "mul")
+        {
+            reportMatrixProductCall(callee, arguments, facts);
+            return;
+        }
+        if (tryReportFixedPointType(callee, name) == true)
+        {
+            return;
+        }
+        const bool isLegacyTextureRead = name.starts_with("tex1D") == true || name.starts_with("tex2D") == true ||
+                                         name.starts_with("tex3D") == true || name.starts_with("texCUBE") == true;
+        if (isLegacyTextureRead == true)
+        {
+            report(DiagnosticCode::UnknownName,
+                   callee,
+                   ComposeMessage("'",
+                                  name,
+                                  "' is not declared; read a texture binding with texture.Sample(sampler, uv), or "
+                                  "texture.SampleLevel(sampler, uv, level) for an explicit level"));
+            return;
+        }
+        report(DiagnosticCode::UnknownName, callee, ComposeMessage("'", name, "' is not declared"));
+    }
+
+    /// Whether `node` binds tighter than `*`, so it stays one operand when the product is spelled `a * b`.
+    [[nodiscard]] bool isPostfixOperand(uint32 node) const noexcept
+    {
+        const SyntaxKind kind = getKind(node);
+        return kind == SyntaxKind::Name || kind == SyntaxKind::ScopeExpression || kind == SyntaxKind::NumberLiteral ||
+               kind == SyntaxKind::ParenthesizedExpression || kind == SyntaxKind::CallExpression ||
+               kind == SyntaxKind::MemberExpression || kind == SyntaxKind::IndexExpression;
+    }
+
+    /// Report HLSL's `mul(a, b)`. LUSL spells the linear-algebra product `a * b` with column vectors
+    /// (docs/architecture/shading-language.md#matrices-and-coordinate-spaces), so `mul(matrix, vector)`,
+    /// `mul(matrix, matrix)` and a scalar operand keep their meaning as `(a * b)`; two vectors are `dot(a, b)`;
+    /// and HLSL's row-vector `mul(vector, matrix)` is `transpose(matrix) * vector`.
+    void reportMatrixProductCall(uint32 callee,
+                                 const Array<uint32>& arguments,
+                                 const Array<internal::ArgumentFacts>& facts) noexcept
+    {
+        const bool hasTwoOperands = arguments.GetSize() == 2 && facts.GetSize() == 2 && facts[0].Name.empty() == true &&
+                                    facts[1].Name.empty() == true && facts[0].Type != NO_TYPE &&
+                                    facts[1].Type != NO_TYPE && isError(facts[0].Type) == false &&
+                                    isError(facts[1].Type) == false;
+        if (hasTwoOperands == false)
+        {
+            report(DiagnosticCode::UnknownName,
+                   callee,
+                   ComposeMessage("'mul' is not declared; LUSL writes the linear-algebra product as matrix * vector"));
+            return;
+        }
+        const TypeKind left = getType(facts[0].Type).Kind;
+        const TypeKind right = getType(facts[1].Type).Kind;
+        internal::FixBuilder fix(mRequest, mInput);
+        if (left == TypeKind::Vector && right == TypeKind::Vector)
+        {
+            fix.Replace(getNode(callee).Token, "dot");
+            report(DiagnosticCode::UnknownName,
+                   callee,
+                   ComposeMessage("'mul' is not declared; the product of two vectors is dot(a, b)"),
+                   fix.GetFix());
+            return;
+        }
+        if (left == TypeKind::Vector && right == TypeKind::Matrix)
+        {
+            report(DiagnosticCode::UnknownName,
+                   callee,
+                   ComposeMessage("'mul' is not declared; LUSL uses column vectors, so HLSL's mul(vector, matrix) is "
+                                  "transpose(matrix) * vector"));
+            return;
+        }
+        const uint32 comma = getNode(arguments[0]).LastToken + 1;
+        const bool canRewrite = isPostfixOperand(firstChild(arguments[0])) == true &&
+                                isPostfixOperand(firstChild(arguments[1])) == true && spell(comma) == ",";
+        if (canRewrite == true)
+        {
+            fix.Remove(getNode(callee).Token);
+            fix.Replace(comma, " *");
+        }
+        report(DiagnosticCode::UnknownName,
+               callee,
+               ComposeMessage("'mul' is not declared; LUSL writes the linear-algebra product with *, as (a * b)"),
+               canRewrite == true ? fix.GetFix() : DiagnosticFix{});
+    }
+
+    /// Report HLSL's `fixed` family (`fixed`, `fixed4`, `fixed3x3`) at `node`, a type or the callee of a
+    /// construction, offering the float32 spelling. Returns false when `name` is not one of them.
+    [[nodiscard]] bool tryReportFixedPointType(uint32 node, std::string_view name) noexcept
+    {
+        constexpr std::string_view FIXED_POINT_PREFIX = "fixed";
+        if (name.starts_with(FIXED_POINT_PREFIX) == false)
+        {
+            return false;
+        }
+        TypeNameText replacement;
+        const bool isSpelled =
+            replacement.TryAppend("float") == foundation::StringStatus::Ok &&
+            replacement.TryAppend(name.substr(FIXED_POINT_PREFIX.size())) == foundation::StringStatus::Ok;
+        if (isSpelled == false || mTypes.FindBuiltin(replacement.GetView()) == NO_TYPE)
+        {
+            return false;
+        }
+        const SyntaxNode& spelled = getNode(node);
+        const bool isOneToken = spelled.FirstToken == spelled.LastToken;
+        internal::FixBuilder fix(mRequest, mInput);
+        if (isOneToken == true)
+        {
+            fix.Replace(spelled.Token, replacement.GetView());
+        }
+        report(DiagnosticCode::UnknownType,
+               node,
+               ComposeMessage("'",
+                              name,
+                              "' is not a type; LUSL has no fixed-point type: use ",
+                              replacement.GetView(),
+                              ", or the half form where the target profile has float16"),
+               isOneToken == true ? fix.GetFix() : DiagnosticFix{});
+        return true;
+    }
+
+    /// Report a type name that is not declared, with the LUSL type for an HLSL spelling.
+    void reportUnknownType(uint32 node, std::string_view name) noexcept
+    {
+        if (tryReportFixedPointType(node, name) == true)
+        {
+            return;
+        }
+        if (name == "sampler1D" || name == "sampler2D" || name == "sampler3D" || name == "samplerCUBE")
+        {
+            report(DiagnosticCode::UnknownType,
+                   node,
+                   ComposeMessage("'",
+                                  name,
+                                  "' is not a type; LUSL separates textures and samplers: declare a texture such as "
+                                  "Texture2D<float32x4> and a SamplerState"));
+            return;
+        }
+        report(DiagnosticCode::UnknownType, node, ComposeMessage("'", name, "' is not a type"));
     }
 
     void reportFloatClassification(uint32 callee,

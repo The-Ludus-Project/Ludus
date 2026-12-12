@@ -1,0 +1,67 @@
+#pragma once
+
+// A project proposal for ReSTIR DI's initial candidates: one authored weight per mesh emitter, in GetEmitter order,
+// prepared for the draws of one receiver as a FoundationMath categorical table. Changing a weight changes the table
+// and, with this source, the graph generation and its reservoir history.
+#include "authored_emitter_weights.luslh"
+
+struct AuthoredEmitterProposal : EmitterCandidateProposal
+{
+    PreparedCategoricalTable Table;
+
+    [mutating]
+    bool TryPrepare(in SceneContext scene, in SurfaceHit receiver, inout RayQueryContext inoutQueries)
+    {
+        const uint32 emitterCount = GetEmitterCount(scene);
+        if (emitterCount > PREPARED_CATEGORICAL_CAPACITY)
+        {
+            // One table cannot cover this scene; fail instead of sampling a subset of its emitters.
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_STORAGE_CAPACITY);
+            return false;
+        }
+        float32 weights[PREPARED_CATEGORICAL_CAPACITY] = 0;
+        for (uint32 emitter = 0; emitter < emitterCount; ++emitter)
+        {
+            weights[emitter] = GetAuthoredEmitterWeight(scene, receiver, emitter);
+        }
+        const PreparedCategoricalStatus status = TryPrepareCategorical(weights, emitterCount, out Table);
+        if (status == PreparedCategoricalStatus::Invalid)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+        }
+        if (status == PreparedCategoricalStatus::Ready)
+        {
+            // This example assumes every registered emitter can contribute. Reject partial support.
+            for (uint32 emitter = 0; emitter < emitterCount; ++emitter)
+            {
+                if (EvaluatePreparedCategoricalPmf(Table, emitter) <= 0)
+                {
+                    FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+                    return false;
+                }
+            }
+        }
+        // An all-zero table is an empty proposal: no candidates, no failure.
+        return status == PreparedCategoricalStatus::Ready;
+    }
+
+    bool TrySample(in SceneContext scene,
+                   in SurfaceHit receiver,
+                   in uint32 candidate,
+                   inout RayQueryContext inoutQueries,
+                   out EmitterCandidate outCandidate)
+    {
+        outCandidate = 0;
+        const uint32 ticket = uint32(SampleUniformFloat01(inout inoutQueries) * float32(PREPARED_CATEGORICAL_TICKET_COUNT));
+        uint32 emitter = 0;
+        if (inoutQueries.HasFailed == true || TrySelectPreparedCategorical(Table, ticket, inout emitter) == false)
+        {
+            FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_WEIGHT);
+            return false;
+        }
+        InitialEmitterSelection selection = 0;
+        selection.EmitterIndex = emitter;
+        selection.SelectionPmf = EvaluatePreparedCategoricalPmf(Table, emitter);
+        return TryDrawEmitterPoint(scene, selection, inout inoutQueries, out outCandidate);
+    }
+};

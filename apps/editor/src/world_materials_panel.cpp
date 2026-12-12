@@ -1,4 +1,5 @@
 #include "internal/world_materials_panel.h"
+#include "internal/world_renderable.h"
 
 #include "design_tokens.h"
 #include "internal/caption_label.h"
@@ -133,8 +134,7 @@ QVector<WorldMaterialRow> CollectWorldMaterialRows(const WorldDocument& world,
     for (const QJsonValue value : entities)
     {
         const QJsonObject entity = value.toObject();
-        const QString id =
-            WorldDocument::GetMaterialResourceId(entity.value(QStringLiteral("scene")).toObject(), level);
+        const QString id = WorldDocument::GetMaterialResourceId(ReadWorldSceneSlot(entity), level);
         if (id.isEmpty() == true)
         {
             continue;

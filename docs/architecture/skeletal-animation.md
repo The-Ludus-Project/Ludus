@@ -792,6 +792,20 @@ Physical/ragdoll poses enter as owned snapshots before dependent IK; blending
 back to animation is an explicit action with alignment and contact reset. A
 physics adapter owns simulation and transform conversion, not the animation core.
 
+In the other direction, an animated bone that carries a physics attachment, such
+as a held rope, a grabbed prop or a ragdoll's pinned hand, drives a kinematic
+body. The adapter evaluates that bone for the end of fixed tick T and submits it
+as tick T's `KinematicTargetCommand` before the rigid step. A pose from tick
+T - 1 makes every attached constraint trail by one tick, which shows on fast
+motion. When control passes to a ragdoll, create its bodies at the tick T pose.
+Seed each body's velocities with `TrySetBodyVelocity` from the T - 1 to T pose
+change divided by the tick duration, so the motion continues without a pop.
+Thanks to Brandon Moro, *Integrating Physics into a Modern Game Engine*,
+GDC 2004, slides on attachment sequencing and ragdoll setup, for both
+problems. Ludus orders the attachment within one fixed tick instead of running
+a second simulation, and derives velocity from the last two evaluated poses
+rather than a projected future pose.
+
 ## Jobs memory LOD and rendering
 
 Reserve instance state, decoder scratch, live pose buffers, constraints, events,

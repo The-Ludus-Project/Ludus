@@ -120,8 +120,9 @@ enum class ReferenceOpticalPolarization : ludus::foundation::uint8
     /// The default: scalar intensity transport, which every earlier optical capture uses.
     Scalar,
     /// Steinberg and Pharr's polarimetric wave tracing ("Wave Tracing", Section 3): each camera path carries its
-    /// measurement's Stokes covector, which smooth glass events and the single-scattering GGX lobe scatter through
-    /// their Fresnel Mueller matrices and every other lobe depolarizes, and which measures each light's emission.
+    /// measurement's Stokes covector, which smooth glass events, smooth conductor mirrors and the single-scattering GGX
+    /// lobe scatter through their Fresnel Mueller matrices and every other lobe depolarizes, and which measures each
+    /// light's emission.
     /// Free-space connection operators act equally on both polarizations. Unpolarized single-scattering estimates are
     /// those of Scalar; multiple scattering changes physically.
     Polarimetric,
@@ -142,7 +143,9 @@ enum class ReferenceOpticalPolarization : ludus::foundation::uint8
 /// transmission are directional deltas, sampled only. They refract at the index of
 /// WavelengthNanometers (content::scene_format::ComputeDielectricIndex), which is n_d for
 /// RGB transport. Rough transmission, scattering media and absorption inside dielectrics
-/// are absent.
+/// are absent. Optical captures (positive OpticalWavelengthWorld) treat a Conductor whose AlphaU and AlphaV both lie
+/// below LUDUS_SMOOTH_INTERFACE_ALPHA as a delta mirror with its unpolarized Fresnel reflectance
+/// (render-graph-authoring.md, "Smooth conductors"); every other capture keeps its GGX lobe.
 struct ReferenceBsdf final
 {
     /// Linear RGB reflectance, each channel in [0,1]; conductor evaluation uses Eta/K instead.
@@ -199,7 +202,8 @@ struct ReferenceBsdfSample final
     /// True when Evaluation is a proportional path representation: its f*cos/pdf
     /// ratio remains valid, but Evaluation.Pdf must not be used for external MIS.
     bool HasProportionalPdf = false;
-    /// True for a directional delta lobe (dielectric reflection or transmission). Evaluation
+    /// True for a directional delta lobe (dielectric reflection or transmission, or an optical capture's smooth
+    /// conductor mirror). Evaluation
     /// and MisPdf are zero, Weight is the complete throughput multiplier, Direction may lie
     /// below the surface (transmission), and no light sample can reach this lobe, so emission
     /// found along Direction takes full weight instead of a MIS weight.
@@ -475,8 +479,9 @@ struct ReferenceCaptureDescription final
     /// path's wavelength, and unpolarized unless OpticalPolarization is Polarimetric. Uses next-event estimation alone
     /// for light endpoints reached from rough vertices: continuation emission/environment after them is omitted,
     /// avoiding double counting with optical visibility. Emission reached through glass (smooth dielectric reflection
-    /// and transmission, which no light sample reaches) keeps full weight; its connection, or the environment's distant
-    /// connection, is relayed coherently back through the glass events to the last rough vertex or the camera. Requires
+    /// and transmission, which no light sample reaches) or by a smooth conductor's mirror reflection (a Conductor whose
+    /// widths lie below LUDUS_SMOOTH_INTERFACE_ALPHA) keeps full weight; its connection, or the environment's distant
+    /// connection, is relayed coherently back through these events to the last rough vertex or the camera. Requires
     /// UniformArea and CpuOracle/GpuCompute; NativeQueries rejects this profile, and GpuCompute reports Unsupported
     /// unless EnableReferenceRendering received the `renderer_reference_optical` kernel. Lattice, projection and range
     /// limits are documented in render-graph-authoring.md, "Wave tracing". Changing wavelength resets accumulation.

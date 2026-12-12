@@ -12,8 +12,9 @@
 
 namespace ludus::resources
 {
+struct SceneDefinition;
 struct SceneMaterial;
-}
+} // namespace ludus::resources
 
 namespace ludus::editor
 {
@@ -304,6 +305,53 @@ inline constexpr int MATERIAL_THUMBNAIL_EXTENT = 48;
 
 /// Name shown for a material the source scene does not name: "Material N", N counting from one in scene order.
 [[nodiscard]] QString GetFallbackMaterialName(int materialIndex);
+
+// Base colour authoring ranges for the metallic/roughness workflow, as 8-bit display (sRGB) codes, from Wes
+// McDermott, "The PBR Guide - Part 2", Allegorithmic, 2018 edition, Metal/Roughness Workflow: "Base Color (RGB -
+// sRGB)" and "Metallic (Grayscale - Linear)". https://academy.substance3d.com/courses/the-pbr-guide-part-2
+// The guide states single values; Ludus applies them to a colour's brightest channel.
+
+/// Darkest non-metal base colour the guide tolerates.
+inline constexpr foundation::float32 BASE_COLOUR_DARK_TOLERANT_SRGB = 30;
+/// Darkest non-metal base colour under the guide's strict range.
+inline constexpr foundation::float32 BASE_COLOUR_DARK_STRICT_SRGB = 50;
+/// Brightest non-metal base colour the guide admits.
+inline constexpr foundation::float32 BASE_COLOUR_BRIGHT_SRGB = 240;
+/// Smallest metallic-map code, out of 255, the guide treats as raw metal.
+inline constexpr foundation::float32 RAW_METAL_METALLIC_CODE = 235;
+/// Darkest raw-metal base colour: the guide maps 70 to 100 percent measured reflectance to 180 to 255.
+inline constexpr foundation::float32 RAW_METAL_BASE_COLOUR_SRGB = 180;
+/// Most samples taken along each texture axis; larger maps are sampled on an evenly spaced grid.
+inline constexpr foundation::usize BASE_COLOUR_RANGE_SAMPLE_EXTENT = 128;
+
+/// Base colour samples of one metallic/roughness material sorted by the guide's ranges. Each count is of samples on
+/// the grid AssessBaseColourRange takes; masked-out samples are left out of every count.
+struct BaseColourRange final
+{
+    foundation::usize SampleCount = 0;     ///< Samples taken, masked-out ones included.
+    foundation::usize NonMetalCount = 0;   ///< Samples whose metallic rounds to map code 0.
+    foundation::usize DarkCount = 0;       ///< Non-metal samples darker than BASE_COLOUR_DARK_TOLERANT_SRGB.
+    foundation::usize StrictDarkCount = 0; ///< Non-metal samples darker than BASE_COLOUR_DARK_STRICT_SRGB.
+    foundation::usize BrightCount = 0;     ///< Non-metal samples brighter than BASE_COLOUR_BRIGHT_SRGB.
+    foundation::usize RawMetalCount = 0;   ///< Samples whose metallic is at least RAW_METAL_METALLIC_CODE / 255.
+    foundation::usize DimMetalCount = 0;   ///< Raw-metal samples darker than RAW_METAL_BASE_COLOUR_SRGB.
+    /// Samples with metallic between the two classes, such as dirt over metal; the guide gives them no fixed range.
+    foundation::usize TransitionCount = 0;
+};
+
+/// Sample a metallic/roughness material's base colour (reflectance times the decoded base colour map) and metallic
+/// (factor times the surface map's alpha), and sort the samples by the PBR Guide's authoring ranges. Samples follow
+/// the base colour map's texels, or the surface map's without one, at most BASE_COLOUR_RANGE_SAMPLE_EXTENT along
+/// each axis; an untextured material is one sample. Samples below an alpha mask's cutoff are skipped.
+/// Reads the definition only and allocates nothing.
+/// @param definition Cooked scene that owns the material's textures.
+/// @param material A MetallicRoughness or Diffuse material of definition; Diffuse is treated as non-metal.
+/// @param outRange Replaced on success; preserved on failure.
+/// @return False for another scattering model, or when a referenced texture is missing or its pixel storage does
+/// not match its size.
+[[nodiscard]] bool AssessBaseColourRange(const resources::SceneDefinition& definition,
+                                         const resources::SceneMaterial& material,
+                                         BaseColourRange& outRange) noexcept;
 
 /// Describe the decoded material a scene object of a loaded render scene uses, as the renderer
 /// receives it: its source name, scattering model, the parameters common to every model, the

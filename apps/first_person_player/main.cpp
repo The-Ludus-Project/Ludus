@@ -1,6 +1,8 @@
+#include "input_trial.h"
 #include "player_capture.h"
 #include "player_device.h"
 #include "player_prompt.h"
+#include "player_renderer.h"
 #include "player_route.h"
 #include "player_sky_control.h"
 #include "player_world.h"
@@ -41,6 +43,7 @@ LUDUS_DEFINE_LOG_CATEGORY(LOG_PLAYER, "FirstPersonPlayer");
 volatile sig_atomic_t gShouldStop = 0;
 /// A standalone capture launch (--capture-next-frame); unrequested otherwise.
 PlayerCapture gCapture;
+InputTrial gTrial;
 constexpr std::string_view SKY_CONTROL_OPTION = "--sky-control";
 std::string_view gSkyControlDirectory;
 
@@ -54,6 +57,7 @@ struct Controls final
 {
     input::InputSystem Actions;
     StaticArray<bool, static_cast<usize>(input::Key::Count)> IsDown{};
+    bool HasLostInput = false;
     bool ShouldJump = false;
     bool ShouldCapture = false;
     bool ShouldRelease = false;
@@ -86,6 +90,7 @@ void Record(void* context, const input::KeyboardRecord& record) noexcept
 void ResetControls(void* context, input::ResetReason reason, const input::FocusBaseline& baseline) noexcept
 {
     Controls& controls = *static_cast<Controls*>(context);
+    controls.HasLostInput |= reason != input::ResetReason::FocusEntered;
     controls.Actions.RequestReset(reason, baseline);
     controls.IsDown = {};
     controls.ShouldJump = false;
@@ -347,6 +352,15 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     {
         return false;
     }
+    const bool isTrial = gTrial.IsEnabled();
+    if (isTrial == true && (inoutActive->GetIdentity() != "response-doorway" ||
+                            inoutActive->Renderer.PrepareResponseMarker(gTrial.IsLower()) == false))
+    {
+        LUDUS_LOG_ERROR(
+            LOG_PLAYER,
+            "Input trial requires the response-doorway fixture and Metal overlay. Rebuild the fixture and player.");
+        return false;
+    }
     NameCapturedWorld(inoutHostedCapture, *inoutActive);
     Controls controls;
     if (controls.Actions.IsValid() == false ||
@@ -375,8 +389,17 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     const WorldDoorway* promptedDoorwayOrNull = nullptr;
     uint32 nextSwitchFixtureFrame = 0;
     const bool shouldVerifyRoute = shouldVerifyFixture == true && routeOrNull != nullptr;
-    while (gShouldStop == 0 && inoutWindow.HandleEvent({}) == true)
+    while (gShouldStop == 0)
     {
+        if (isTrial == true && gTrial.Pace() == false)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER, "Frame pacing failed. Check the system timer and restart the trial.");
+            return false;
+        }
+        if (inoutWindow.HandleEvent({}) == false)
+        {
+            break;
+        }
         const platform::NativeWindowInfo native = inoutWindow.GetNativeWindowInfo();
         // The window was pumped above; the editor's capture requests are answered before this pass renders.
         const HostedCaptureFrame hostedCaptureFrame{inoutHostedCapture, device};
@@ -395,7 +418,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const bool isVisible = native.Width != 0 && native.Height != 0;
         const bool shouldStep = isVisible == true && skyControl.TakeStep() == true;
         const bool shouldSimulate = isVisible == true && (isPaused == false || shouldStep == true);
-        const float64 elapsed = shouldStep == true || shouldVerifyFixture == true                      ? TICK_SECONDS
+        const float64 elapsed = shouldStep == true || shouldVerifyFixture == true || isTrial == true   ? TICK_SECONDS
                                 : shouldSimulate == true && wasPaused == false && hasPresented == true ? frameSeconds
                                                                                                        : 0;
         if (shouldSimulate == true)
@@ -412,6 +435,13 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             return false;
         }
         const bool hasFluidChange = previousFluidRevision != world.Fluids.GetRevision();
+        if (isTrial == true && (native.Width < MIN_TRIAL_EXTENT || native.Height < MIN_TRIAL_EXTENT ||
+                                (hasPresented == true &&
+                                 (width != native.Width || height != native.Height || controls.HasLostInput == true))))
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER, "Input trial interrupted. Repeat with the window focused and its size fixed.");
+            return false;
+        }
         if (native.Width == 0 || native.Height == 0)
         {
             threading::SleepFor(time::Milliseconds(1));
@@ -535,6 +565,19 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         bool hasSwitchChange = false;
         if (shouldSimulate == true)
         {
+            const auto axis = [&](input::Key positive, input::Key negative) {
+                return static_cast<float32>(controls.IsDown[static_cast<usize>(positive)]) -
+                       static_cast<float32>(controls.IsDown[static_cast<usize>(negative)]);
+            };
+            TrialInput sample{motion,
+                              axis(input::Key::KeyW, input::Key::KeyS),
+                              axis(input::Key::KeyD, input::Key::KeyA)};
+            if (isTrial == true)
+            {
+                sample = gTrial.Sample(sample, inputStep + 1);
+                motion = sample.Look;
+                controls.ShouldJump = false;
+            }
             if (camera::TryAdvanceControlView(world.Aim,
                                               {{motion.Horizontal, motion.Vertical}, {}},
                                               LOOK_SETTINGS,
@@ -548,19 +591,19 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 return false;
             }
-            const auto axis = [&](input::Key positive, input::Key negative) {
-                return static_cast<float32>(controls.IsDown[static_cast<usize>(positive)]) -
-                       static_cast<float32>(controls.IsDown[static_cast<usize>(negative)]);
-            };
             math::Vector3 movementWorld =
-                forwardWorld * axis(input::Key::KeyW, input::Key::KeyS) +
-                math::Cross(forwardWorld, {0, 1, 0}) * axis(input::Key::KeyD, input::Key::KeyA);
+                forwardWorld * sample.Forward + math::Cross(forwardWorld, {0, 1, 0}) * sample.Right;
             movementWorld = movementWorld * (world.Spawn.Speed / math::Max(1.0F, math::Length(movementWorld)));
             world.EyeWorld = world.Walk.Advance({static_cast<float64>(movementWorld.X),
                                                  static_cast<float64>(movementWorld.Y),
                                                  static_cast<float64>(movementWorld.Z)},
                                                 elapsed,
                                                 controls.ShouldJump);
+            if (isTrial == true &&
+                gTrial.RecordPose(world.EyeWorld, world.Aim.Yaw, world.Aim.Pitch, movementWorld) == true)
+            {
+                world.Renderer.LightResponseMarker();
+            }
             controls.ShouldJump = false;
             input::ActionState interact;
             if (controls.Actions.ConsumeStep(++inputStep) != input::StepStatus::Ok ||
@@ -736,6 +779,18 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             stagedUtcDays = utcDays;
         }
         const rhi::RasterStatus presented = world.Renderer.Present(surface);
+        if (isTrial == true)
+        {
+            if (presented != rhi::RasterStatus::Ready)
+            {
+                LUDUS_LOG_ERROR(LOG_PLAYER, "Trial frame missing. Keep the window visible and repeat the trial.");
+                return false;
+            }
+            if (gTrial.FinishFrame(time::NowTicks()) == true)
+            {
+                break;
+            }
+        }
         if (presented == rhi::RasterStatus::NotReady)
         {
             threading::SleepFor(time::Milliseconds(1));
@@ -749,7 +804,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         {
             previous = time::NowTicks();
             hasPresented = true;
-            if (shouldVerifyFixture == true)
+            if (shouldVerifyFixture == true || gTrial.IsScripted() == true)
             {
                 controls.Actions.RequestReset(input::ResetReason::FocusEntered, { .Focused = true });
             }
@@ -892,6 +947,11 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             ++frames;
         }
     }
+    if (isTrial == true && gTrial.Publish(width, height) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "No input trace saved. Start a new trial in an empty writable directory.");
+        return false;
+    }
     return shouldVerifyFixture == false;
 }
 bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
@@ -908,11 +968,13 @@ bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
     core::UniquePtr<platform::Window> window;
     constexpr uint32 WINDOW_WIDTH = 640;
     constexpr uint32 WINDOW_HEIGHT = 480;
+    // Keep the measurement workload small on Retina displays. Both trial conditions use this extent.
+    const uint32 divisor = gTrial.IsEnabled() == true ? 2U : 1U;
     if (manager.Initialize({}) == false || manager.CreateWindow(
                                                {
                                                    .Name = "Ludus First Person",
-                                                   .Width = WINDOW_WIDTH,
-                                                   .Height = WINDOW_HEIGHT,
+                                                   .Width = WINDOW_WIDTH / divisor,
+                                                   .Height = WINDOW_HEIGHT / divisor,
                                                    .ShouldReceiveHostedRelativePointer = true,
                                                },
                                                window) == false)
@@ -1070,6 +1132,7 @@ int main(int argc, char** argv)
     config.EnableFile = false;
     logging::LogSystem::Initialize(config);
     // A capture request follows the player's own arguments, as for capture-aware SDK applications.
+    const int originalCount = argc;
     constexpr int CAPTURE_OPTION_ARGUMENTS = 2;
     if (argc > CAPTURE_OPTION_ARGUMENTS &&
         std::string_view(argv[argc - CAPTURE_OPTION_ARGUMENTS]) == CAPTURE_NEXT_FRAME_OPTION)
@@ -1097,8 +1160,25 @@ int main(int argc, char** argv)
     const bool shouldRunProjectBehavior = option == "--project-behavior" || shouldVerifyFixture == true;
     bool isSuccessful = false;
     constexpr int ROUTE_HITCH_ARGUMENT_COUNT = REQUIRED_ARGUMENTS + 3;
-    if (argc == ROUTE_HITCH_ARGUMENT_COUNT && std::string_view(argv[1]) == "--world-route" &&
-        std::string_view(argv[REQUIRED_ARGUMENTS]) == "--verify-route-hitch")
+    constexpr int TRIAL_MODE = REQUIRED_ARGUMENTS + 1;
+    constexpr int TRIAL_DELAY = TRIAL_MODE + 1;
+    constexpr int TRIAL_LOCATION = TRIAL_DELAY + 1;
+    constexpr int TRIAL_DIRECTORY = TRIAL_LOCATION + 1;
+    if (argc == TRIAL_DIRECTORY + 1 && std::string_view(argv[REQUIRED_ARGUMENTS]) == "--input-trial" &&
+        argc == originalCount)
+    {
+        if (gTrial.Configure(argv[TRIAL_MODE], argv[TRIAL_DELAY], argv[TRIAL_LOCATION], argv[TRIAL_DIRECTORY]) == true)
+        {
+            isSuccessful = Run(argv[1], argv[2], false, false);
+        }
+        else
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER,
+                            "Use --input-trial <script|walk|turn|route> <0-30 ticks> <upper|lower> <empty directory>.");
+        }
+    }
+    else if (argc == ROUTE_HITCH_ARGUMENT_COUNT && std::string_view(argv[1]) == "--world-route" &&
+             std::string_view(argv[REQUIRED_ARGUMENTS]) == "--verify-route-hitch")
     {
         isSuccessful = RunRouteHitch(argv[2], argv[REQUIRED_ARGUMENTS + 1], argv[REQUIRED_ARGUMENTS + 2]);
     }

@@ -12,32 +12,53 @@ import tempfile
 
 def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=False, *,
                  world="room", spawn="start", eye=(0, 1.601, 0), color=(180, 130, 70, 255),
-                 renderer="raster", exceed_raster_materials=False, flicker_mode="single", switches=False):
+                 renderer="raster", exceed_raster_materials=False, flicker_mode="single", switches=False,
+                 response_route=False):
     # Indexed LUSCN. The wall faces +Z two metres in front of spawn.
     scene = bytearray(b"LUSCN01\0")
 
     def put(schema, *values):
         scene.extend(struct.pack("<" + schema, *values))
 
-    object_count = 1024 if exceed_raster_materials else 2
-    put("5I10f", 5 if exceed_raster_materials else 4, 2, 1, 1, object_count, 0, 1.6, 0, 0, 1.6, -1, 0, 1, 0, 1)
+    meshes = [
+        ([(-8, 0, -8), (-8, 0, 8), (8, 0, 8), (8, 0, -8)], (0, 1, 0)),
+        ([(-1, 0, -2), (1, 0, -2), (1, 4, -2), (-1, 4, -2)], (0, 0, 1)),
+    ]
+    if response_route:
+        # The first two meshes own all collision. Split the wall into two jambs below.
+        meshes.extend([
+            ([(-1, .005, -4.1), (-1, .005, -3.9), (1, .005, -3.9), (1, .005, -4.1)], (0, 1, 0)),
+            ([(-.035, 0, -5), (.035, 0, -5), (.035, 3, -5), (-.035, 3, -5)], (0, 0, 1)),
+        ])
+    object_count = 1024 if exceed_raster_materials else len(meshes)
+    material_count = 2 if response_route else 1
+    put("5I10f", 5 if exceed_raster_materials else 4, len(meshes), material_count, material_count, object_count, 0, 1.6, 0, 0, 1.6, -1, 0, 1, 0, 1)
     put("3I4B", 1, 1, 4, *color)
+    if response_route:
+        put("3I4B", 1, 1, 4, 245, 245, 245, 255)
     if exceed_raster_materials:
         # Version 5 admits 1024 placed objects. Emission power expands the shared
         # material per instance, so Raster must reject the 1025th material.
         put("2I5fIQfIfI", 0, 0, 0, .6, 1, 1, 1, 2, 1, 1, 0, 0, 0)
     else:
         put("2I5fIQfI", 0, 0, 0, .6, 0, 0, 0, 0, 0, 0, 0)
-    for vertices, normal in [
-        ([(-8, 0, -8), (-8, 0, 8), (8, 0, 8), (8, 0, -8)], (0, 1, 0)),
-        ([(-1, 0, -2), (1, 0, -2), (1, 4, -2), (-1, 4, -2)], (0, 0, 1)),
-    ]:
+    if response_route:
+        put("2I5fIQfI", 1, 0, 0, .6, 0, 0, 0, 0, 0, 0, 0)
+    for index, (vertices, normal) in enumerate(meshes):
+        if response_route and index == 1:
+            put("2I", 8, 12)
+            for left, right in [(-8, -.7), (.7, 8)]:
+                for x, y in [(left, 0), (right, 0), (right, 3), (left, 3)]:
+                    put("8f", x, y, -2, *normal, 0, 0)
+            put("12I", 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7)
+            continue
         put("2I", 4, 6)
         for position in vertices:
             put("8f", *position, *normal, 0, 0)
         put("6I", 0, 1, 2, 0, 2, 3)
     for index in range(object_count):
-        put("2I12fQ", min(index, 1), 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, index + 1)
+        put("2I12fQ", min(index, len(meshes) - 1), int(response_route and index >= 2),
+            1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, index + 1)
     put("4I3f", 1, 3 if flicker or switches else 1, 0, 0, 0, 0, 0)
     sun = 1 if flicker else 100
     put("Q2I12f", 3, 0, 1, sun, sun, sun, 0, 0, 0, 0, -.8, -.6, 100, .9, .8)
@@ -58,6 +79,8 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
                   objects=[dict(entity="room", sourceId=str(i + 1), staticCollider=i < 2)
                            for i in range(object_count)],
                   artifacts=[], warnings=[], earthObserver={}, atmosphere=sky, climate=None)
+    if response_route:
+        sky["enabled"] = False
     if behavior_bundle is not None:
         sky["enabled"] = False
         header["version"] = 3
@@ -267,28 +290,103 @@ def verify_editor_preparation(editor, player, behavior_bundle, fixture_world):
         print("Editor preparation retained the binding and preserved the accepted snapshot after an invalid target.")
 
 
+def add_earth_cycle(authored, starting_days):
+    """Drive the World's `sun` light from the Earth with a Moon, an Atmosphere and a 60-second day.
+
+    `starting_days` is the authored instant in days since J2000. The observer is the redistributable
+    fixture location used by every Earth-cycle check.
+    """
+    sun = next(entity for entity in authored["entities"] if entity["id"] == "sun")
+    sun["components"]["light"].update(celestialRole="Dynamic Celestial", celestialDriver="Earth Sun")
+    moon = json.loads(json.dumps(sun))
+    moon.update(id="moon", name="Earth Moon")
+    moon["components"]["light"]["celestialDriver"] = "Earth Moon"
+    authored["entities"].append(moon)
+    # The legacy fixture has no Atmosphere. Add the same built-in component used by the World inspector.
+    authored["entities"].append(dict(id="atmosphere", name="Atmosphere", components=dict(
+        transform=sun["components"]["transform"], atmosphere=dict(preset="Earth clear sky", sun="sun", moon="moon", solarRadius=.26786))))
+    authored["earth_observer"] = dict(celestialTime=starting_days,
+                                      celestialLatitude=42.64, celestialLongitude=18.11,
+                                      celestialTimeZone="Europe/Zagreb", dayNightCycle=True, dayLengthSeconds=60)
+
+
+def drive_sky_session(argv, control, env, starting, scrubs, *, started_after):
+    """Freeze, scrub twice, step once and reset one player session through its accepted Metal frames.
+
+    `argv` launches the player; `--sky-control` is appended. `starting` is the authored instant in
+    milliseconds since J2000 for an authored 60-second day, `scrubs` the two requested instants and
+    `started_after` an instant the running clock must pass first. Returns the accepted presented
+    records by name. Check forbidden updates after each scrub, in the spirit of Marelly, Harel and
+    Kugler, Multiple Instances and Symbolic Variables in Executable Sequence Charts (OOPSLA 2002),
+    sections 1–2.
+    """
+    import time
+
+    log = control / "player.log"
+    with log.open("w") as output:
+        process = subprocess.Popen([*map(str, argv), "--sky-control", str(control)], stdout=output,
+                                   stderr=subprocess.STDOUT, env=env, cwd=control)
+        try:
+            serial = 0
+
+            def accepted_frame(check):
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline and process.poll() is None:
+                    try:
+                        frame = struct.unpack("<QqQQQQqqq", (control / "sky-presented").read_bytes())
+                    except (FileNotFoundError, struct.error):
+                        time.sleep(.025)
+                        continue
+                    if check(frame):
+                        return frame
+                    time.sleep(.025)
+                raise RuntimeError(f"No accepted sky frame for command {serial}: {log.read_text()[-4000:]}")
+
+            def command(kind, value=0):
+                nonlocal serial
+                serial += 1
+                pending = control / "command.tmp"
+                pending.write_bytes(struct.pack("<QQq", serial, kind, value))
+                pending.replace(control / "sky-command")
+                return accepted_frame(lambda frame: frame[0] == serial)
+
+            running = accepted_frame(lambda frame: frame[1] > started_after and frame[4] > 1)
+            paused = command(1)
+            first = command(4, scrubs[0])
+            repeated = command(4, scrubs[1])
+            if (paused[3] != 1 or first[1] != scrubs[0]
+                    or repeated[1] != scrubs[1] or paused[4:] != first[4:]
+                    or paused[4:] != repeated[4:]):
+                raise RuntimeError(f"Scrub changed gameplay or missed the requested time: {paused, first, repeated}")
+            speed = command(5, 200)
+            stepped = command(3)
+            reset = command(6)
+            time.sleep(.15)
+            frozen = command(5, 100)
+            expected = starting + reset[5] * 86_400_000 / (60 * 1_000_000_000)
+            if (speed[2] != 200 or speed[4:] != repeated[4:]
+                    or stepped[4] != paused[4] + 1 or stepped[1] != repeated[1] + 48_000
+                    or reset[2:4] != (100, 1) or reset[4:] != stepped[4:]
+                    or abs(reset[1] - expected) > 1 or frozen[1:] != reset[1:]):
+                raise RuntimeError(f"Step or Reset diverged: {paused, speed, stepped, reset, frozen, expected}")
+            return dict(running=running, paused=paused, daylight=first, repeated=repeated, stepped=stepped,
+                        reset=reset)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=15)
+
+
 def verify_day_night(editor, player, fixture_world):
     """Exercise the cooked World and the Play bar's commands through accepted Metal frames."""
     import os
-    import time
 
     midnight = int(9668.5 * 86_400_000)
     starting = midnight - 10_000
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         authored = json.loads(Path(fixture_world).read_text())
-        sun = next(entity for entity in authored["entities"] if entity["id"] == "sun")
-        sun["components"]["light"].update(celestialRole="Dynamic Celestial", celestialDriver="Earth Sun")
-        moon = json.loads(json.dumps(sun))
-        moon.update(id="moon", name="Earth Moon")
-        moon["components"]["light"]["celestialDriver"] = "Earth Moon"
-        authored["entities"].append(moon)
-        # The legacy fixture has no Atmosphere. Add the same built-in component used by the World inspector.
-        authored["entities"].append(dict(id="atmosphere", name="Atmosphere", components=dict(
-            transform=sun["components"]["transform"], atmosphere=dict(preset="Earth clear sky", sun="sun", moon="moon", solarRadius=.26786))))
-        authored["earth_observer"] = dict(celestialTime=starting / 86_400_000,
-                                          celestialLatitude=42.64, celestialLongitude=18.11,
-                                          celestialTimeZone="Europe/Zagreb", dayNightCycle=True, dayLengthSeconds=60)
+        add_earth_cycle(authored, starting / 86_400_000)
         world = root / "fixture.world.json"
         saved = json.dumps(authored).encode()
         world.write_bytes(saved)
@@ -302,65 +400,13 @@ def verify_day_night(editor, player, fixture_world):
         if header["version"] != 10 or len(header["earthObserver"]["cycleLights"]) != 2:
             raise RuntimeError(f"Expected both Earth lights in the prepared cycle: {header['earthObserver']}")
 
-        # Freeze, scrub twice, step once and reset at the same simulation tick. Check forbidden updates after
-        # each scrub, in the spirit of Marelly, Harel and Kugler, Multiple Instances and Symbolic Variables
-        # in Executable Sequence Charts (OOPSLA 2002), sections 1–2.
+        # Freeze, scrub twice, step once and reset at the same simulation tick.
         for zone in ("UTC", "Pacific/Honolulu"):
             control = root / zone.replace("/", "-")
             control.mkdir()
-            log = control / "player.log"
-            with log.open("w") as output:
-                process = subprocess.Popen([player, snapshot, "entrance", "--sky-control", control],
-                                           stdout=output, stderr=subprocess.STDOUT, env={**os.environ, "TZ": zone})
-                try:
-                    serial = 0
-
-                    def accepted_frame(check):
-                        deadline = time.monotonic() + 30
-                        while time.monotonic() < deadline and process.poll() is None:
-                            try:
-                                frame = struct.unpack("<QqQQQQqqq", (control / "sky-presented").read_bytes())
-                            except (FileNotFoundError, struct.error):
-                                time.sleep(.025)
-                                continue
-                            if check(frame):
-                                return frame
-                            time.sleep(.025)
-                        raise RuntimeError(f"No accepted sky frame for command {serial}: {log.read_text()[-4000:]}")
-
-                    def command(kind, value=0):
-                        nonlocal serial
-                        serial += 1
-                        pending = control / "command.tmp"
-                        pending.write_bytes(struct.pack("<QQq", serial, kind, value))
-                        pending.replace(control / "sky-command")
-                        return accepted_frame(lambda frame: frame[0] == serial)
-
-                    accepted_frame(lambda frame: frame[1] > midnight and frame[4] > 1)
-                    paused = command(1)
-                    daylight = command(4, midnight + 43_200_000)
-                    repeated = command(4, midnight + 10_000)
-                    if (paused[3] != 1 or daylight[1] != midnight + 43_200_000
-                            or repeated[1] != midnight + 10_000 or paused[4:] != daylight[4:]
-                            or paused[4:] != repeated[4:]):
-                        raise RuntimeError(f"Scrub changed gameplay or missed the requested time: {paused, daylight, repeated}")
-                    speed = command(5, 200)
-                    stepped = command(3)
-                    reset = command(6)
-                    time.sleep(.15)
-                    frozen = command(5, 100)
-                    expected = starting + reset[5] * 86_400_000 / (60 * 1_000_000_000)
-                    if (speed[2] != 200 or speed[4:] != repeated[4:]
-                            or stepped[4] != paused[4] + 1 or stepped[1] != repeated[1] + 48_000
-                            or reset[2:4] != (100, 1) or reset[4:] != stepped[4:]
-                            or abs(reset[1] - expected) > 1 or frozen[1:] != reset[1:]):
-                        raise RuntimeError(f"Step or Reset diverged: {paused, speed, stepped, reset, frozen, expected}")
-                    print(f"Metal Play {zone}: paused={paused}, daylight={daylight}, repeated={repeated}, "
-                          f"stepped={stepped}, reset={reset}")
-                finally:
-                    if process.poll() is None:
-                        process.terminate()
-                    process.wait(timeout=15)
+            frames = drive_sky_session([player, snapshot, "entrance"], control, {**os.environ, "TZ": zone},
+                                       starting, (midnight + 43_200_000, midnight + 10_000), started_after=midnight)
+            print(f"Metal Play {zone}: " + ", ".join(f"{name}={frame}" for name, frame in frames.items()))
         if world.read_bytes() != saved or snapshot.read_bytes() != accepted:
             raise RuntimeError("Sky session commands changed the saved World or the prepared snapshot")
 

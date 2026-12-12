@@ -38,6 +38,19 @@ def _world_paths(root: Path) -> Iterator[str]:
                 yield path.relative_to(root).as_posix()
 
 
+def _scene_slot(entity: dict):
+    """An entity's imported mesh slot: a legacy `scene` member, or a default World's canonical Renderable whose
+    mesh is an imported resource ID (World asset IDs contain no slash). None for any other entity."""
+    placement = entity.get("scene")
+    if placement is not None:
+        return placement
+    components = entity.get("components", {})
+    renderable = components.get("renderable") if isinstance(components, dict) else None
+    if isinstance(renderable, dict) and str(renderable.get("mesh", "")).startswith("mesh/"):
+        return renderable
+    return None
+
+
 def _world_resources(world: dict) -> set[str]:
     scene = world.get("scene", {})
     imports = scene.get("imports", [])
@@ -46,7 +59,7 @@ def _world_resources(world: dict) -> set[str]:
         raise ValueError("Invalid World scene imports or material mappings")
     resources = list(imports)
     for entity in world.get("entities", []):
-        placement = entity.get("scene")
+        placement = _scene_slot(entity)
         if placement is None:
             continue
         mesh, material = placement["mesh"], placement["material"]
