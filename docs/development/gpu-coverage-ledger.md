@@ -52,6 +52,7 @@ checks it.
 | `timestamp-queries` | `rhi::ArmGpuPassTimings` returns Ready |
 | `surface-presentation` | A native surface presents to a window system |
 | `device-loss-recovery` | The device recovers from an actual GPU hardware loss (reset or removal), not an injected one |
+| `gpu-fault-diagnostics` | A controlled physical GPU fault reports the available native fault evidence before teardown |
 | `gpu-annotations` | External capture inspection shows resource names and the backend's supported nested execution labels; qualification states the inspected resource kinds and capture route |
 | `detached-gpu-replay` | The native viewer reopens a verified bundle outside the producer tree and reproduces a checked output on the named capture route |
 
@@ -156,6 +157,8 @@ missing evidence.
 | Vulkan | `compute-storage` | Passed | software | lavapipe (llvmpipe, LLVM 21.1.8); prepared emitter SDK selector | Mesa 26.0.8-1ubuntu0.3 (LLVM 21.1.8) | Ubuntu 26.04.1 LTS | manual | `83e10965c` | 2026-12-11 | [#2118 installed SDK selector](https://github.com/The-Ludus-Project/Ludus/issues/2118#issuecomment-7614253932) |  |
 | Vulkan | `timestamp-queries` | Gap | physical | Intel UHD Graphics 620; GGX trial pending access to the #2970 device lane | — | — | manual | `fe017a044` (trial) | 2026-12-11 | [#1365 device evidence](https://github.com/The-Ludus-Project/Ludus/issues/1365#issuecomment-7415603718) | [#3122](https://github.com/The-Ludus-Project/Ludus/issues/3122) |
 | Vulkan | `surface-presentation` | Passed | physical | Intel UHD Graphics 620 | Mesa 26.0.8 | Ubuntu, Wayland | manual | `b25e4e62a` | 2026-12-02 | [#1236 Wayland presentation and recovery control](https://github.com/The-Ludus-Project/Ludus/issues/1236#issuecomment-7347259951) | |
+| Metal | `gpu-fault-diagnostics` | Gap | physical | Apple silicon, dedicated fault host pending | — | — | manual | — | 2026-12-11 | [#2926 workflow](../architecture/graphics-debugging.md#device-loss-diagnostics-on-metal-and-vulkan) | [#3193](https://github.com/The-Ludus-Project/Ludus/issues/3193) |
+| Vulkan | `gpu-fault-diagnostics` | Gap | physical | Intel UHD Graphics 620 (WHL GT2), dedicated fault host pending | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1 LTS | manual | — | 2026-12-11 | [#2926 workflow](../architecture/graphics-debugging.md#device-loss-diagnostics-on-metal-and-vulkan) | [#3194](https://github.com/The-Ludus-Project/Ludus/issues/3194) |
 | Vulkan | `device-loss-recovery` | Gap | physical | Intel UHD Graphics 620 (injected `VK_ERROR_DEVICE_LOST` only) | Mesa 26.0.8 | Ubuntu, Wayland | manual | `b25e4e62a` | 2026-12-02 | [#1236 recovery control](https://github.com/The-Ludus-Project/Ludus/issues/1236#issuecomment-7347259951) | [#1236](https://github.com/The-Ludus-Project/Ludus/issues/1236) |
 | Vulkan | `compute-storage` | Gap | physical | Finite-slab skin fixture pending | — | — | manual | `8a2a819aa` | 2026-12-11 | [Paired finite-slab reference skin](../architecture/renderer-systems.md#metal-finite-slab-validation) | [#3150](https://github.com/The-Ludus-Project/Ludus/issues/3150) |
 | D3D12 | `portable-raster` | Passed | software | WARP | WARP (version not recorded) | Windows (GitHub-hosted) | hosted-ci | `e57c923b9` | 2026-12-05 | [Windows Direct3D 12 bring-up](https://github.com/The-Ludus-Project/Ludus/actions/runs/47503377465/job/145627008604) | |

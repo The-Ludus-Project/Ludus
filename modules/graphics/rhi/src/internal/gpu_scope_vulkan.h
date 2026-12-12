@@ -231,6 +231,7 @@ GpuPassTimings PollPassTimings() noexcept
         GetGpuScopeVulkan().HasBeginClock = false;
         if (fence == VK_ERROR_DEVICE_LOST)
         {
+            static_cast<void>(Check(fence));
             internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
         }
         return report;
@@ -287,6 +288,7 @@ GpuPassTimings PollPassTimings() noexcept
     report.State = result == VK_SUCCESS ? GpuTimingState::Available : GpuTimingState::Failed;
     if (result == VK_ERROR_DEVICE_LOST)
     {
+        static_cast<void>(Check(result));
         internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
     }
     return report;
@@ -335,6 +337,7 @@ RasterStatus ArmPassTimings() noexcept
             GetGpuScopeVulkan().QueryPool = VK_NULL_HANDLE;
             if (result == VK_ERROR_DEVICE_LOST)
             {
+                static_cast<void>(Check(result));
                 internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
                 return RasterStatus::DeviceLost;
             }
@@ -453,6 +456,10 @@ void SubmitPassTimings() noexcept
 }
 void BeginPhysicalPassTiming(GpuPassKind kind) noexcept
 {
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    Frame& frame = GetVulkan().Frames[GetVulkan().FrameIndex];
+    WriteVulkanPassMarker(frame.Command, GetGpuScopeVulkan().Timings.GetScopeOrNull(), frame.FaultMarker);
+#endif
     GetGpuScopeVulkan().ActiveTimedPass = GetGpuScopeVulkan().Timings.AddPass(kind);
     if (GetGpuScopeVulkan().ActiveTimedPass < MAX_GPU_TIMED_PASSES)
     {

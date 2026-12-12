@@ -46,7 +46,7 @@ RasterStatus LifetimeMetalCopy(LifetimeMetalTransfer& transfer,
                                id<MTLBuffer> destination,
                                usize size) noexcept
 {
-    transfer.Command = [GetMetal().Queue commandBuffer];
+    transfer.Command = CreateMetalCommandBuffer(GetMetal().Queue);
     if (transfer.Command == nil)
     {
         return RasterStatus::OutOfMemory;
@@ -132,7 +132,7 @@ LifetimeBufferUpdate(usize slot, BufferRole, const internal::LifetimeCopyRange& 
             return ready;
         }
         std::memcpy([transfer.Staging contents], bytes, range.Size);
-        transfer.Command = [GetMetal().Queue commandBuffer];
+        transfer.Command = CreateMetalCommandBuffer(GetMetal().Queue);
         if (transfer.Command == nil)
         {
             return RasterStatus::OutOfMemory;
@@ -165,7 +165,7 @@ RasterStatus LifetimeTextureTransfer(usize slot, const internal::TextureTransfer
         {
             return ready;
         }
-        transfer.Command = [GetMetal().Queue commandBuffer];
+        transfer.Command = CreateMetalCommandBuffer(GetMetal().Queue);
         if (transfer.Command == nil)
         {
             return RasterStatus::OutOfMemory;

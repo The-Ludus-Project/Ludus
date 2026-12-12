@@ -1,4 +1,5 @@
 #include "internal/render_preview.h"
+#include "internal/gpu_fault_message.h"
 
 #include "internal/preview_gpu_generation.h"
 #include "internal/preview_lighting.h"
@@ -2251,6 +2252,7 @@ rhi::RasterStatus RenderPreview::PinDevice(rhi::NativeDeviceLease& outLease) noe
 }
 void RenderPreview::fail(const QString& message)
 {
+    const QString failure = AppendGpuFaultPass(message, Device_);
     if ((mRetiredResources.Get() != nullptr && mRetiredResources->ExternalLeases != 0) ||
         (mResources.Get() != nullptr && mResources->ExternalLeases != 0))
     {
@@ -2262,9 +2264,9 @@ void RenderPreview::fail(const QString& message)
     {
         Stop();
     }
-    Status_ = message;
+    Status_ = failure;
     Q_EMIT Changed();
-    Q_EMIT Failed(message);
+    Q_EMIT Failed(failure);
 }
 void RenderPreview::failGeneration(const QString& message)
 {
@@ -2277,9 +2279,10 @@ void RenderPreview::failGeneration(const QString& message)
     // image, so stopping the device here would erase the graph's output as well.
     mHasPreparationFailed = true;
     mNeedsResourceRestart = false;
-    Status_ = message;
+    const QString failure = AppendGpuFaultPass(message, Device_);
+    Status_ = failure;
     Q_EMIT Changed();
-    Q_EMIT BuiltInViewFailed(message);
+    Q_EMIT BuiltInViewFailed(failure);
 }
 void RenderPreview::clearBuiltInViewFailure() noexcept
 {

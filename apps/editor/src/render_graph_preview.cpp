@@ -1,4 +1,5 @@
 #include "internal/render_graph_preview.h"
+#include "internal/gpu_fault_message.h"
 #include "internal/light_transformer_preview_setup.h"
 #include "internal/preview_lighting.h"
 
@@ -2974,9 +2975,10 @@ renderer::RenderGraphActivationReport RenderGraphPreview::GetReport() const noex
 
 void RenderGraphPreview::setStatus(const QString& text)
 {
-    if (mStatus != text)
+    const QString status = text.isEmpty() == true ? text : AppendGpuFaultPass(text, mState->Device);
+    if (mStatus != status)
     {
-        mStatus = text;
+        mStatus = status;
         Q_EMIT Changed();
     }
 }
@@ -3034,7 +3036,7 @@ QString RenderGraphPreview::GetDisplayStatus() const
                                              GetSourceObjectName(activationReport.CandidateReport.UniformSetSourceId));
     if (activationFailure.isEmpty() == false)
     {
-        return activationFailure;
+        return AppendGpuFaultPass(activationFailure, mState->Device);
     }
     if (mStatus.isEmpty() == false)
     {

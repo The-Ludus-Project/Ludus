@@ -1,6 +1,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 
 #include "internal/adapter.h"
 #include "internal/backend.h"
@@ -521,6 +522,10 @@ DeviceStatus CreateNativeDevice(const ApplicationInfo& application,
         internal::ReleaseNativeDeviceSource();
     }
     return result;
+}
+bool GetGpuFaultPass(DeviceHandle device, GpuFaultPass& outPass) noexcept
+{
+    return Valid(device) == true && internal::GetGpuFaultPass(outPass) == true;
 }
 DeviceStatus GetDeviceInfo(DeviceHandle device, DeviceInfo& info) noexcept
 {

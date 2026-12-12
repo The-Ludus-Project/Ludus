@@ -625,9 +625,9 @@ RasterStatus ComputeEncode(const internal::ComputePacket& packet) noexcept
         {
             return RasterStatus::IdentityExhausted;
         }
-        id<MTLCommandBuffer> nextOrNull = [GetMetal().Queue commandBuffer];
-        id<MTLCommandBuffer> waitOrNull = [pipeline.NativeQueueOrNull commandBuffer];
-        id<MTLCommandBuffer> completedOrNull = [pipeline.NativeQueueOrNull commandBuffer];
+        id<MTLCommandBuffer> nextOrNull = CreateMetalCommandBuffer(GetMetal().Queue);
+        id<MTLCommandBuffer> waitOrNull = CreateMetalCommandBuffer(pipeline.NativeQueueOrNull);
+        id<MTLCommandBuffer> completedOrNull = CreateMetalCommandBuffer(pipeline.NativeQueueOrNull);
         if (nextOrNull == nil || waitOrNull == nil || completedOrNull == nil)
         {
             return RasterStatus::OutOfMemory;

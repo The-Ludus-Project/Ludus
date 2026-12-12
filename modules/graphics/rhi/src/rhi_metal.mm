@@ -7,6 +7,7 @@
 #include "internal/lifecycle.h"
 #include "internal/measurement.h"
 #include "internal/metal_compile_retry.h"
+#include "internal/metal_encoder_diagnostics.h"
 
 #include <ludus/graphics/rhi/lifetime.h>
 
@@ -291,6 +292,97 @@ id<MTLRenderPipelineState> CreateMetalRenderPipeline(id<MTLDevice> device,
         },
         outError);
 }
+id<MTLCommandBuffer> CreateMetalCommandBuffer(id<MTLCommandQueue> queue) noexcept
+{
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    // Thanks to Apple, “Debug GPU-side errors in Metal” (WWDC20): opt in to
+    // encoder execution status before recording to recover labels from NSError.
+    // https://developer.apple.com/videos/play/wwdc2020/10616/
+    MTLCommandBufferDescriptor* descriptor = [[MTLCommandBufferDescriptor alloc] init];
+    descriptor.errorOptions = MTLCommandBufferErrorOptionEncoderExecutionStatus;
+    return [queue commandBufferWithDescriptor:descriptor];
+#else
+    return [queue commandBuffer];
+#endif
+}
+
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+internal::MetalEncoderState GetMetalEncoderState(MTLCommandEncoderErrorState state) noexcept
+{
+    switch (state)
+    {
+        case MTLCommandEncoderErrorStateCompleted:
+            return internal::MetalEncoderState::Completed;
+        case MTLCommandEncoderErrorStateAffected:
+            return internal::MetalEncoderState::Affected;
+        case MTLCommandEncoderErrorStatePending:
+            return internal::MetalEncoderState::Pending;
+        case MTLCommandEncoderErrorStateFaulted:
+            return internal::MetalEncoderState::Faulted;
+        case MTLCommandEncoderErrorStateUnknown:
+            return internal::MetalEncoderState::Unknown;
+    }
+    return internal::MetalEncoderState::Unknown;
+}
+
+[[nodiscard]] GpuFaultPass ReportMetalEncoderFault(NSError* errorOrNull) noexcept
+{
+    NSArray<id<MTLCommandBufferEncoderInfo>>* encodersOrNull =
+        errorOrNull.userInfo[MTLCommandBufferEncoderInfoErrorKey];
+    const usize available = encodersOrNull.count;
+    const usize count = internal::CountMetalEncoderRecords(available);
+    // Keep the last log slot for a faulted encoder beyond the bounded prefix.
+    const usize prefix = count < available ? count - 1 : count;
+    usize logged = 0;
+    GpuFaultPass faultPass;
+    for (usize index = 0; index < available; ++index)
+    {
+        const bool isBeyondPrefix = index >= prefix;
+        if (isBeyondPrefix == true && faultPass.Name.Text[0] != '\0')
+        {
+            break;
+        }
+        id<MTLCommandBufferEncoderInfo> encoder = encodersOrNull[index];
+        const internal::MetalEncoderState state = GetMetalEncoderState(encoder.errorState);
+        if (isBeyondPrefix == true && state != internal::MetalEncoderState::Faulted)
+        {
+            continue;
+        }
+        NSString* labelOrNull = encoder.label;
+        StaticArray<char, GPU_SCOPE_NAME_BYTES> text{};
+        NSUInteger length = 0;
+        NSRange remaining{};
+        if (labelOrNull.length != 0)
+        {
+            [labelOrNull getBytes:text.GetData()
+                        maxLength:text.GetSize() - 1
+                       usedLength:&length
+                         encoding:NSUTF8StringEncoding
+                          options:0
+                            range:NSMakeRange(0, labelOrNull.length)
+                   remainingRange:&remaining];
+        }
+        const internal::MetalEncoderRecord record =
+            internal::FormatMetalEncoderRecord(state, {text.GetData(), length}, remaining.length != 0);
+        if (isBeyondPrefix == true && record.Label.Text[0] == '\0')
+        {
+            continue;
+        }
+        LUDUS_LOG_ERROR(LOG_RHI, "{}", record.Message.GetView());
+        ++logged;
+        if (state == internal::MetalEncoderState::Faulted && faultPass.Name.Text[0] == '\0')
+        {
+            faultPass.Name = record.Label;
+        }
+    }
+    if (logged == 0 || logged < available)
+    {
+        LUDUS_LOG_ERROR(LOG_RHI, "Metal encoder records logged {}/{}", logged, available);
+    }
+    return faultPass;
+}
+#endif
+
 bool CheckCommand(id<MTLCommandBuffer> command) noexcept
 {
     if (command.status != MTLCommandBufferStatusError)
@@ -298,6 +390,9 @@ bool CheckCommand(id<MTLCommandBuffer> command) noexcept
         return true;
     }
     LogError(command.error);
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    internal::RecordGpuFaultPass(GetMetal().Token, ReportMetalEncoderFault(command.error));
+#endif
     const StartupError error = command.error.code == MTLCommandBufferErrorDeviceRemoved
                                    ? StartupError::DeviceLost
                                    : StartupError::RenderingUnavailable;
@@ -560,7 +655,7 @@ bool PollHostedSurfaces() noexcept
 }
 bool OpenFrameCommand() noexcept
 {
-    GetMetal().Command = [GetMetal().Queue commandBuffer];
+    GetMetal().Command = CreateMetalCommandBuffer(GetMetal().Queue);
     if (GetMetal().Command == nil)
     {
         return false;
@@ -1253,7 +1348,7 @@ bool ReadHeadlessPixels(std::span<uint8> pixels) noexcept
         const usize pitch = (width * 4 + 255) / 256 * 256;
         id<MTLBuffer> buffer = [GetMetal().Device newBufferWithLength:pitch * height
                                                               options:MTLResourceStorageModeShared];
-        id<MTLCommandBuffer> command = [GetMetal().Queue commandBuffer];
+        id<MTLCommandBuffer> command = CreateMetalCommandBuffer(GetMetal().Queue);
         id<MTLBlitCommandEncoder> encoder = [command blitCommandEncoder];
         if (buffer == nil || encoder == nil)
         {
