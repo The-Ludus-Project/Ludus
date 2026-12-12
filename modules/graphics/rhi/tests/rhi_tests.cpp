@@ -3,6 +3,8 @@
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
+#include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/native_interop.h>
 #include <ludus/graphics/rhi/rhi.h>
@@ -11,6 +13,7 @@
 
 #include <cstdlib>
 #include <initializer_list>
+#include <string_view>
 #include <type_traits>
 
 #include <catch2/catch_test_macros.hpp>
@@ -53,6 +56,109 @@ TEST_CASE("Frames require a ready RHI session", "[rhi]")
     CHECK(graphics::rhi::BeginFrameStatus() == graphics::rhi::FrameStatus::NotReady);
     CHECK(graphics::rhi::EndFrameStatus() == graphics::rhi::FrameStatus::NotReady);
 }
+
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+namespace
+{
+namespace rhi = graphics::rhi;
+using namespace foundation;
+PFN_vkQueueSubmit gOriginalSubmitOrNull = nullptr;
+
+VKAPI_ATTR VkResult VKAPI_CALL SubmitThenReportDeviceLoss(VkQueue queue,
+                                                          uint32 count,
+                                                          const VkSubmitInfo* submissionsOrNull,
+                                                          VkFence fence) noexcept
+{
+    // Run and drain the real work, then inject only the return status. This
+    // exercises the production mapped marker without hanging or resetting a GPU.
+    LUDUS_REQUIRE(gOriginalSubmitOrNull != nullptr);
+    vkQueueSubmit = gOriginalSubmitOrNull;
+    gOriginalSubmitOrNull = nullptr;
+    const VkResult result = vkQueueSubmit(queue, count, submissionsOrNull, fence);
+    if (result != VK_SUCCESS)
+    {
+        return result;
+    }
+    const VkResult idle = vkQueueWaitIdle(queue);
+    return idle == VK_SUCCESS ? VK_ERROR_DEVICE_LOST : idle;
+}
+} // namespace
+
+TEST_CASE("Vulkan publishes the last pass marker before teardown and clears it on recreation", "[rhi][gpu-fault]")
+{
+    struct SessionCleanup final
+    {
+        ~SessionCleanup()
+        {
+            if (gOriginalSubmitOrNull != nullptr)
+            {
+                vkQueueSubmit = gOriginalSubmitOrNull;
+                gOriginalSubmitOrNull = nullptr;
+            }
+            rhi::Shutdown();
+        }
+    };
+    const SessionCleanup cleanup;
+    constexpr uint32 EXTENT = 16;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    const rhi::WindowInfo window{ .Width = EXTENT, .Height = EXTENT };
+    rhi::StartupInfo failure;
+    const rhi::DeviceStatus started = rhi::CreateDevice({}, window, {}, device, surface, &failure);
+    if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
+    {
+        SKIP("No headless Vulkan adapter available");
+    }
+    REQUIRE(started == rhi::DeviceStatus::Ready);
+    rhi::NativeDeviceLease lease;
+    REQUIRE(rhi::AcquireNativeDevice(device, lease) == rhi::RasterStatus::Ready);
+    rhi::NativeDeviceInfo native;
+    REQUIRE(rhi::GetNativeDeviceInfo(lease, native) == rhi::RasterStatus::Ready);
+    const VkDevice logical = static_cast<VkDevice>(native.Identity.Device.GetObject());
+    const bool hasNativeFaultQuery = vkGetDeviceProcAddr(logical, "vkGetDeviceFaultInfoEXT") != nullptr;
+    REQUIRE(rhi::ReleaseNativeDevice(lease) == rhi::RasterStatus::Ready);
+    if (hasNativeFaultQuery == true)
+    {
+        SKIP("Marker fallback requires a device with no enabled native fault query");
+    }
+
+    rhi::TextureHandle target;
+    REQUIRE(rhi::CreateTexture(device, { .Width = EXTENT, .Height = EXTENT, .Attachment = true }, {}, target) ==
+            rhi::RasterStatus::Ready);
+    rhi::GpuScopeDescription first;
+    rhi::GpuScopeDescription second;
+    constexpr char LAST_PASS[] = "World/Lighting";
+    REQUIRE(rhi::MakeGpuScope(1, {"World/Geometry", sizeof("World/Geometry") - 1}, first) == true);
+    REQUIRE(rhi::MakeGpuScope(2, {LAST_PASS, sizeof(LAST_PASS) - 1}, second) == true);
+    REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+    {
+        const rhi::GpuScope scope(device, first);
+        REQUIRE(rhi::BeginRasterPass(device, { .Color = target }) == rhi::RasterStatus::Ready);
+    }
+    {
+        const rhi::GpuScope scope(device, second);
+        REQUIRE(rhi::BeginRasterPass(device, { .Color = target }) == rhi::RasterStatus::Ready);
+    }
+    rhi::GpuFaultPass diagnostic;
+    CHECK(rhi::GetGpuFaultPass(device, diagnostic) == false);
+    gOriginalSubmitOrNull = vkQueueSubmit;
+    vkQueueSubmit = SubmitThenReportDeviceLoss;
+    REQUIRE(rhi::EndFrame(device) == rhi::DeviceStatus::DeviceLost);
+    REQUIRE(rhi::GetGpuFaultPass(device, diagnostic) == true);
+    CHECK(diagnostic.IsApproximate == true);
+    CHECK(std::string_view{diagnostic.Name.Text.GetData()} == LAST_PASS);
+    REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
+
+    device = {};
+    surface = {};
+    REQUIRE(rhi::CreateDevice({}, window, {}, device, surface) == rhi::DeviceStatus::Ready);
+    CHECK(rhi::GetGpuFaultPass(device, diagnostic) == false);
+    CHECK(std::string_view{diagnostic.Name.Text.GetData()} == LAST_PASS);
+    REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+    REQUIRE(rhi::EndFrame(device) == rhi::DeviceStatus::Ready);
+    REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
+}
+#endif
 
 #if defined(VK_USE_PLATFORM_WAYLAND_KHR)
 namespace

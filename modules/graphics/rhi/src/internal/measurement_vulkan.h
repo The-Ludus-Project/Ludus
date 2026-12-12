@@ -80,6 +80,7 @@ GpuTiming TimingPoll() noexcept
             GetMeasurementVulkan().Timing.State = GpuTimingState::Failed;
             if (fence == VK_ERROR_DEVICE_LOST)
             {
+                static_cast<void>(Check(fence));
                 internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
             }
             return GetMeasurementVulkan().Timing;
@@ -112,6 +113,7 @@ GpuTiming TimingPoll() noexcept
             GetMeasurementVulkan().Timing.State = GpuTimingState::Failed;
             if (result == VK_ERROR_DEVICE_LOST)
             {
+                static_cast<void>(Check(result));
                 internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
             }
         }
@@ -153,6 +155,7 @@ RasterStatus TimingArm() noexcept
             GetMeasurementVulkan().Pool = VK_NULL_HANDLE;
             if (result == VK_ERROR_DEVICE_LOST)
             {
+                static_cast<void>(Check(result));
                 internal::Fail(GetVulkan().Session, StartupError::DeviceLost);
                 return RasterStatus::DeviceLost;
             }

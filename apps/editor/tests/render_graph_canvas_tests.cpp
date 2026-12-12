@@ -1252,6 +1252,82 @@ TEST_CASE("shader rows create registered sources through Properties and canvas c
     }
 }
 
+TEST_CASE("Draw selection shares one Properties and canvas edit with undo and save",
+          "[editor][render-graph][canvas][draw-selection]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    const QDir source(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/sdk_consumer/rg2/transparent"));
+    WriteFile(QDir(package).filePath(GetRootGraph()), ReadFile(source.filePath(GetRootGraph())));
+    const QString manifestFile = QStringLiteral("main.lushader.json");
+    QByteArray manifest = ReadFile(source.filePath(manifestFile + QStringLiteral(".in")));
+    manifest.replace("@RG2_TEST_PROFILES@", "[\"metal\", \"wgsl\"]");
+    WriteFile(QDir(package).filePath(manifestFile), manifest);
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(GetRootGraph())) == true);
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.SelectNode(GetRootGraph(), GetDefaultConfiguration(), QStringLiteral("panes")) == true);
+    QWidget propertiesHost;
+    static_cast<void>(workspace.TakeInspectorPanel(&propertiesHost));
+    workspace.resize(1200, 800);
+    workspace.show();
+    QCoreApplication::processEvents();
+    const QByteArray original = workspace.GetDocument().GetDraft(GetRootGraph());
+    bool hasExercised = false;
+    const auto exercise = [&](QWidget& inoutControls) {
+        QComboBox* selectionOrNull = inoutControls.findChild<QComboBox*>(QStringLiteral("renderGraphDrawSelection"));
+        REQUIRE(selectionOrNull != nullptr);
+        CHECK(selectionOrNull->currentData().toString() == QStringLiteral("Transparent"));
+        selectionOrNull->setCurrentIndex(selectionOrNull->findData(QStringLiteral("Opaque")));
+        const QJsonObject edited = FindNode(workspace.GetDocument(), QStringLiteral("panes"));
+        const QJsonObject invocation = edited.value(QStringLiteral("invocation")).toObject();
+        CHECK(invocation.value(QStringLiteral("order")) == QStringLiteral("State"));
+        CHECK(invocation.value(QStringLiteral("coverage")).toArray() == QJsonArray{QStringLiteral("Opaque")});
+        CHECK(edited.value(QStringLiteral("state")).toObject().value(QStringLiteral("depth_write")).toBool() == true);
+        workspace.Undo();
+        CHECK(workspace.GetDocument().GetDraft(GetRootGraph()) == original);
+        workspace.Redo();
+        CHECK(FindNode(workspace.GetDocument(), QStringLiteral("panes")) == edited);
+        hasExercised = true;
+    };
+    SECTION("Properties")
+    {
+        exercise(propertiesHost);
+    }
+    SECTION("canvas with Properties hidden")
+    {
+        propertiesHost.hide();
+        RenderGraphCanvas& canvas = workspace.GetCanvas();
+        canvas.Rebuild();
+        QTimer::singleShot(0, &canvas, [&canvas, &exercise, &propertiesHost]() {
+            QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            REQUIRE(menuOrNull != nullptr);
+            QAction* editOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphEditNodeAction"));
+            REQUIRE(editOrNull != nullptr);
+            QTimer::singleShot(0, &canvas, [&exercise, &propertiesHost]() {
+                QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                REQUIRE(dialogOrNull != nullptr);
+                CHECK(propertiesHost.isVisible() == false);
+                exercise(*dialogOrNull);
+                dialogOrNull->reject();
+            });
+            menuOrNull->close();
+            editOrNull->trigger();
+        });
+        const QPoint point = canvas.mapFromScene(canvas.GetNodePosition(QStringLiteral("panes")) + QPointF(20, 10));
+        QContextMenuEvent context(QContextMenuEvent::Mouse, point, canvas.viewport()->mapToGlobal(point));
+        QApplication::sendEvent(canvas.viewport(), &context);
+    }
+    REQUIRE(hasExercised == true);
+    const bool isSaved = workspace.Save();
+    INFO(workspace.GetStatusText().toStdString());
+    REQUIRE(isSaved == true);
+    RenderGraphDocument reloaded;
+    REQUIRE(reloaded.Load(package, GetRootGraph()) == RenderGraphDocumentStatus::Ok);
+    CHECK(FindNode(reloaded, QStringLiteral("panes")) == FindNode(workspace.GetDocument(), QStringLiteral("panes")));
+}
+
 TEST_CASE("scene ray query budgets share Properties and canvas history with Properties hidden",
           "[editor][render-graph][canvas][query-budgets]")
 {

@@ -442,7 +442,7 @@ enum class RenderGraphMaterial : foundation::uint8
 {
     Opaque,      ///< Static opaque coverage; covered by DefaultStaticOpaque or triangle ray techniques.
     Masked,      ///< Authored coverage; covered only by explicitly authored DefaultStaticMasked techniques.
-    Transparent, ///< Does not implicitly participate in pre-Z.
+    Transparent, ///< Flat straight-alpha input, drawn only by an explicit back-to-front color pass.
     Unsupported, ///< Unmatched material or deformation contract.
 };
 /// Mesh table entry copied into both authored technique contexts during setup.
@@ -477,6 +477,8 @@ struct RenderGraphItem final
     /// Per-instance slot overrides; INHERIT_SCENE_MATERIAL retains the mesh binding.
     foundation::BorrowedView<const foundation::uint32> MaterialOverrides;
     foundation::math::Vector4 SurfaceTint{1, 1, 1, 1}; ///< Instance multiplier for the scene material profile.
+    /// Transparent sort override. Lower layers draw first, then farther bounds centers within each layer.
+    foundation::int32 SortLayer = 0;
 };
 /// @brief Lets a large ray scene read the borrowed inputs of one RenderGraph::Update after Update returns.
 ///
@@ -719,10 +721,16 @@ struct RenderGraphReport final
     foundation::uint64 SceneRevision = 0;      ///< Caller extraction revision, not a GPU completion number.
     foundation::uint32 Covered = 0;            ///< Compatible item/role/view tuples.
     foundation::uint32 Unsupported = 0;        ///< Missing required compatibility.
-    foundation::uint32 Conflicting = 0;        ///< Ambiguous/duplicate role tuples.
-    foundation::uint32 Excluded = 0;           ///< Explicit omissions.
-    bool IsAccepted = false;                   ///< Candidate was accepted for asynchronous preparation.
-    bool IsReady = false;                      ///< Accepted scene is drawable; producer completion is separate.
+    /// Count of transparent item/view pairs without a compatible color route.
+    foundation::uint32 UnsupportedTransparent = 0;
+    /// First rejected transparent source and camera, meaningful when UnsupportedTransparent is nonzero.
+    foundation::uint64 TransparentSourceId = 0;
+    /// Camera index for TransparentSourceId in the rejected generation.
+    foundation::uint32 TransparentCamera = 0;
+    foundation::uint32 Conflicting = 0; ///< Ambiguous/duplicate role tuples.
+    foundation::uint32 Excluded = 0;    ///< Explicit omissions.
+    bool IsAccepted = false;            ///< Candidate was accepted for asynchronous preparation.
+    bool IsReady = false;               ///< Accepted scene is drawable; producer completion is separate.
     /// World features the accepted extraction uses and this graph does not render (GetWorldFeatureSupport returns
     /// NotRendered). A camera that enables an Atmosphere uses AtmosphereSky; one whose Atmosphere also lights the scene
     /// uses AerialPerspective. An enabled cloud layer under an enabled Atmosphere uses CloudLayer. The graph still

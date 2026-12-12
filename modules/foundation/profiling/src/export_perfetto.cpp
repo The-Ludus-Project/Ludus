@@ -271,6 +271,30 @@ std::string_view GetPassName(const GpuTraceSample& sample) noexcept
     return {sample.PassName.GetDataOrNull(), sample.PassName.GetSize()};
 }
 
+void AppendPassStatistics(std::string& inoutJson, const GpuTraceSample& sample) noexcept
+{
+    if (sample.PassName.IsEmpty() == true || sample.IsCompute == true || sample.IsRayTracing == true)
+    {
+        return;
+    }
+    const auto appendCount = [&inoutJson](bool hasCount, uint64 value) noexcept {
+        if (hasCount == true)
+        {
+            AppendUint(inoutJson, value);
+        }
+        else
+        {
+            inoutJson += "\"unavailable\"";
+        }
+    };
+    inoutJson += ",\"vertexInvocations\":";
+    appendCount(sample.Statistics.HasVertexInvocations, sample.Statistics.VertexInvocations);
+    inoutJson += ",\"fragmentInvocations\":";
+    appendCount(sample.Statistics.HasFragmentInvocations, sample.Statistics.FragmentInvocations);
+    inoutJson += ",\"passingSamples\":";
+    appendCount(sample.Statistics.HasPassingSamples, sample.Statistics.PassingSamples);
+}
+
 /// Totals of the emitted execution slices, bundled so the counts cannot be transposed.
 struct GpuExecutionSummary
 {
@@ -349,6 +373,7 @@ bool AppendGpuExecutionSlices(std::string& inoutJson,
         AppendUint(inoutJson, sample.DurationNanoseconds);
         inoutJson += ",\"clockUncertaintyNanoseconds\":";
         AppendUint(inoutJson, sample.ClockUncertaintyNanoseconds);
+        AppendPassStatistics(inoutJson, sample);
         inoutJson += "}}";
     }
     for (usize lane = 0; lane < laneEnds.GetSize(); ++lane)
@@ -556,7 +581,12 @@ bool SerializePerfettoTrace(Array<uint8>& outBytes,
     for (usize index = 0; index < samples.GetSize(); ++index)
     {
         const GpuTraceSample& sample = samples[index];
-        if (sample.FrameId == 0 || sample.DeviceSession == 0 || sample.CollectionTicks < sample.SubmissionTicks ||
+        const bool hasStatistics = sample.Statistics.HasVertexInvocations == true ||
+                                   sample.Statistics.HasFragmentInvocations == true ||
+                                   sample.Statistics.HasPassingSamples == true;
+        if ((hasStatistics == true &&
+             (sample.PassName.IsEmpty() == true || sample.IsCompute == true || sample.IsRayTracing == true)) ||
+            sample.FrameId == 0 || sample.DeviceSession == 0 || sample.CollectionTicks < sample.SubmissionTicks ||
             sample.PassName.IsValid() == false || sample.LogicalPassCount == 0 ||
             ((sample.ScopeIdentity == 0) != sample.PassName.IsEmpty()) ||
             (sample.HasExecutionInterval == true &&
@@ -792,30 +822,54 @@ bool SerializePerfettoTrace(Array<uint8>& outBytes,
         for (usize index = 0; index < samples.GetSize(); ++index)
         {
             const GpuTraceSample& sample = samples[index];
-            out += ",\n{\"pid\":2,\"tid\":1,\"ph\":\"C\",\"name\":\"GPU/";
-            if (sample.PassName.IsEmpty() == true)
+            const bool isFrame = sample.PassName.IsEmpty();
+            const auto appendCounter = [&](const char* metric, uint64 value) noexcept {
+                out += ",\n{\"pid\":2,\"tid\":1,\"ph\":\"C\",\"name\":\"GPU/";
+                if (isFrame == true)
+                {
+                    out += "Frame";
+                }
+                else
+                {
+                    out += "Pass/";
+                    AppendJsonEscaped(out, GetPassName(sample));
+                    out += " [";
+                    AppendUint(out, sample.ScopeIdentity);
+                    out += ':';
+                    AppendUint(out, sample.ScopePassIndex);
+                    out += sample.IsRayTracing == true ? ":NativeRT]/"
+                           : sample.IsCompute == true  ? ":Compute]/"
+                                                       : ":Raster]/";
+                }
+                out += metric;
+                out += "\",\"ts\":";
+                AppendMicros(out, sample.SubmissionTicks);
+                out += ",\"args\":{\"value\":";
+                AppendUint(out, value);
+                out += "}}";
+            };
+            appendCounter("DurationNanoseconds", sample.DurationNanoseconds);
+            if (isFrame == true)
             {
                 ++frameSampleCount;
-                out += "FrameDurationNanoseconds";
             }
             else
             {
                 ++passSampleCount;
-                out += "Pass/";
-                AppendJsonEscaped(out, {sample.PassName.GetDataOrNull(), sample.PassName.GetSize()});
-                out += " [";
-                AppendUint(out, sample.ScopeIdentity);
-                out += ':';
-                AppendUint(out, sample.ScopePassIndex);
-                out += sample.IsRayTracing == true ? ":NativeRT]/DurationNanoseconds"
-                       : sample.IsCompute == true  ? ":Compute]/DurationNanoseconds"
-                                                   : ":Raster]/DurationNanoseconds";
+                if (sample.Statistics.HasVertexInvocations == true)
+                {
+                    appendCounter("VertexInvocations", sample.Statistics.VertexInvocations);
+                }
+                if (sample.Statistics.HasFragmentInvocations == true)
+                {
+                    appendCounter("FragmentInvocations", sample.Statistics.FragmentInvocations);
+                }
+                if (sample.Statistics.HasPassingSamples == true)
+                {
+                    appendCounter("PassingSamples", sample.Statistics.PassingSamples);
+                }
             }
-            out += "\",\"ts\":";
-            AppendMicros(out, sample.SubmissionTicks);
-            out += ",\"args\":{\"value\":";
-            AppendUint(out, sample.DurationNanoseconds);
-            out += "}},\n{\"pid\":2,\"tid\":1,\"ph\":\"i\",\"s\":\"t\",\"name\":\"GPU sample identity\",\"ts\":";
+            out += ",\n{\"pid\":2,\"tid\":1,\"ph\":\"i\",\"s\":\"t\",\"name\":\"GPU sample identity\",\"ts\":";
             AppendMicros(out, sample.SubmissionTicks);
             out += ",\"args\":{\"frameId\":";
             AppendUint(out, sample.FrameId);
@@ -835,6 +889,7 @@ bool SerializePerfettoTrace(Array<uint8>& outBytes,
             out += sample.IsRayTracing == true ? "true" : "false";
             out += ",\"collectionNanoseconds\":";
             AppendUint(out, sample.CollectionTicks);
+            AppendPassStatistics(out, sample);
             out += "}}";
         }
         if (AppendGpuExecutionSlices(out, samples, executionSummary) == false)

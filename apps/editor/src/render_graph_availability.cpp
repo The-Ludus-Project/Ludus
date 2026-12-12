@@ -129,15 +129,26 @@ RenderGraphAvailabilityFeedback DescribeNode(const QJsonObject& node, const Rend
     }
     if (profile.Kind == RenderGraphDeviceKind::Browser)
     {
+        if (feedback.Requirement == RenderGraphRequirement::Compute)
+        {
+            if (profile.HasCompute == true || profile.DeviceName.isEmpty() == true)
+            {
+                return feedback;
+            }
+            feedback.Availability = RenderGraphAvailability::Unavailable;
+            feedback.Label = QStringLiteral("Needs GPU compute");
+            feedback.Explanation = QStringLiteral("This pass needs compute and writable storage. Cook a compatible "
+                                                  "raster fallback or open the World on WebGPU.");
+            return feedback;
+        }
         feedback.Availability = RenderGraphAvailability::Unavailable;
         feedback.Label = QStringLiteral("Desktop editor only");
         feedback.Explanation =
             feedback.Requirement == RenderGraphRequirement::Denoiser
                 ? QStringLiteral("Unavailable in the browser editor: denoising runs only in the desktop editor and "
                                  "native games.")
-                : QStringLiteral("Unavailable in the browser editor: ray tracing and compute passes run only on "
-                                 "desktop Metal or Vulkan devices. Open the project in the desktop editor to preview "
-                                 "this pass.");
+                : QStringLiteral("This pass requires native ray stages or queries. Open it on a compatible desktop "
+                                 "GPU or cook a version using software traversal for WebGPU.");
         return feedback;
     }
     if (HasCapability(profile, feedback.Requirement) == true)
@@ -294,8 +305,8 @@ QString DescribeSummary(const RenderGraphConfigurationAvailability& availability
 {
     if (profile.Kind == RenderGraphDeviceKind::Browser)
     {
-        return QStringLiteral("Render graphs do not run in the browser editor; the viewport shows its built-in "
-                              "renderer. Open the project in the desktop editor to preview this graph.");
+        return QStringLiteral("The World viewport runs SDK-cooked configurations declared in browserGraph. "
+                              "Cook draft changes on the host and reload the browser Editor.");
     }
     if (availability.UnavailableCount == 0)
     {

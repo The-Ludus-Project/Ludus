@@ -273,6 +273,49 @@ IDs enable correlation even in duration-only recordings, without implying
 cross-clock execution alignment. Keep native Perfetto protobuf export a later
 format decision rather than a prerequisite for the coarse feature.
 
+### Physical raster counts
+
+With `DeviceDescription::EnableGpuTiming` set, call `ArmGpuPassTimings(device, true)`
+between frames. The default remains timestamps only. Poll `GetGpuPassTimings`
+on the owner thread. `HasVertexQueries`, `HasFragmentQueries` and `HasOcclusionQueries` report
+which requests this batch admitted. On completion, read each pass's
+`Statistics` only through its individual validity flags. A missing query,
+allocation failure or invalid result leaves that count unavailable. A valid
+count can be zero. Compute, ray and frame samples have no raster counts.
+
+| Backend | Invocation and passing-sample sources |
+| --- | --- |
+| Vulkan | Enable supported `pipelineStatisticsQuery` and `occlusionQueryPrecise` independently on timed devices. Borrowed devices must declare enabled features. Use the VS and FS bits and precise occlusion only. A binary visibility result cannot supply a sample count. |
+| Direct3D 12 | Resolve `D3D12_QUERY_TYPE_PIPELINE_STATISTICS` (VS and PS invocations) and `D3D12_QUERY_TYPE_OCCLUSION` into the pass batch's readback storage. |
+| Metal | Requires stage-boundary sampling and a listed `MTLCommonCounterSetStatistic`. Difference the vertex and fragment counters over their own stages. Fragments passed represent samples for the single-sample raster target. The Apple M5 tested in [#2918](https://github.com/The-Ludus-Project/Ludus/issues/2918) exposes timestamps only. |
+| WebGPU and WebGL 2 | Unavailable. |
+
+The 64 timing slots also bound counts. The backend reads only after the same
+submission completes, without a query wait. A merged pass has one result for
+all members. Culled work consumes no slot. Overflow increments `DroppedPasses`.
+Perfetto uses the duration's scope and submission time for each available
+counter. The identity event and calibrated slice retain the string
+`unavailable` for missing counts. A count reflects hardware work across the
+pass. It cannot isolate early depth rejection or attribute work to a material.
+
+Run `[pass-statistics]` in `ludus_rhi_render_tests` (Metal or Vulkan) or
+`ludus_rhi_d3d12_tests`. Linux CI runs the former under Vulkan validation.
+The 64 × 48 single-sample fixture draws four oversized triangles in increasing
+depth order. Twelve distinct indices require twelve vertex invocations with
+no reuse allowance. Without depth, exactly 12,288 samples pass. With strict
+less and depth writes, exactly 3,072 pass. Fragment invocations range from
+the passing count to 12,288 plus 448 helper lanes per layer (four times the
+sum of the dimensions for clipped edges). Late depth can shade every layer.
+The instrumented frame fills all 64 slots. Slot 64 clears depth to zero
+to verify a measured zero, and the 65th pass still draws while its query is
+dropped. The next frame disables counters and checks that prior results do
+not leak.
+
+Thanks to Elizabeth Baumel, [*Tightening Up the Graphics: Tools and Techniques
+for Debugging and Optimization*](https://docs.google.com/presentation/d/1LQUMIld4SGoQVthnhT1scoA3k4Sg0as14G4NeSiSgFU/edit),
+slides “GPU PerfStudio — Lots of counters!” and “Draw Calls”, for comparing
+invocations with passing samples. Ludus groups that evidence by physical pass.
+
 ### Timing and editor acceptance
 
 Validate CPU, GPU and Both modes in the real editor and installed-SDK path.

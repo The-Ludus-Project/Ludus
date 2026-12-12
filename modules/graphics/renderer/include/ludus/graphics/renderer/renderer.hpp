@@ -278,6 +278,8 @@ struct SceneItem final
     ludus::foundation::uint32 DrawIndex = 0;
     /// Visibility ABI instance reference, exact through 16-bit range; graph uses its extraction item index.
     ludus::foundation::uint32 InstanceIndex = 0;
+    /// Lower values draw first in a transparent render graph pass. Ignored by ordinary surface and overlay draws.
+    ludus::foundation::int32 SortLayer = 0;
 };
 /// Lighting term the clustered deferred resolve draws in place of its final colour, to see where each part of the
 /// lighting comes from (render-graph-authoring.md, "Lighting views"). Radiance views keep the pass's ToneMap
@@ -1008,6 +1010,11 @@ public:
 private:
     /// Grants graph preparation access to the fixed deferred material pipeline.
     friend class RenderGraph;
+    [[nodiscard]] rhi::RasterStatus initializeFlat(rhi::DeviceHandle device,
+                                                   const rhi::RasterShaderDescription& vertex,
+                                                   const rhi::RasterShaderDescription& fragment,
+                                                   const Limits& limits,
+                                                   bool isTransparent) noexcept;
     /// Prepare flat raster view pipelines for the graph's offscreen attachment format.
     [[nodiscard]] rhi::RasterStatus initializeViews(const rhi::RasterShaderDescription& vertex,
                                                     const rhi::RasterShaderDescription& fragment,

@@ -1174,6 +1174,14 @@ consumer that stays in flight, and cancellation before submission. Compare
 images or buffer bytes with the control and report tail GPU/CPU time and peak
 backing in the same run. Keep the control selectable on each enabled profile.
 
+Count overlap from a timeline of each queue's execution, such as a vendor or
+operating-system GPU trace, not from the difference between pass timestamps.
+Report how often one queue switches between compute and graphics work, since
+some drivers serialize at that switch. A queue priority is a scheduling hint:
+it does not establish that a running dispatch yields to a waiting one. Matt
+Pettineo's [*Breaking Down Barriers*, part 6](https://mynameismjp.wordpress.com/2018/12/09/breaking-down-barriers-part-6-experimenting-with-overlap-and-preemption/)
+measured all three effects; see the [review](rhi-gdi-gems-review.md#synchronization-attachments-and-schedules).
+
 ### Qualification targets
 
 The following remains the acceptance checklist for new extensions and broader

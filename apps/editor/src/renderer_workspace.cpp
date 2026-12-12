@@ -48,6 +48,9 @@
 #include <ludus/foundation/base/core.h>
 
 #include "internal/render_preview.h"
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
+#    include "internal/render_graph_device_profile.h"
+#endif
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include <ludus/foundation/profiling/profiling.hpp>
 #    include <ludus/graphics/rhi/device.h>
@@ -56,7 +59,6 @@
 #    include "editor_renderer_static.h"
 #    include "internal/ray_path_inspection.h"
 #    include "internal/render_graph_capture_profile.h"
-#    include "internal/render_graph_device_profile.h"
 #    include "internal/render_graph_preview.h"
 #    include "internal/texture_viewer.h"
 #    include "internal/viewport_render_recovery.h"
@@ -4091,7 +4093,15 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
             this,
             [this, editor](const QJsonObject& candidate, RenderGraphShaderLanguage newShaderLanguage) {
                 QString error;
-                const bool hasChangedProfile = IsSceneComputeNode(selectedNode()) != IsSceneComputeNode(candidate);
+                const QJsonObject previous = selectedNode();
+                const QString invocation = QStringLiteral("invocation");
+                const bool hasChangedProfile =
+                    IsSceneComputeNode(previous) != IsSceneComputeNode(candidate) ||
+                    (candidate.value(QStringLiteral("kind")) == QStringLiteral("GraphicsPipeline") &&
+                     (previous.value(invocation).toObject().value(QStringLiteral("coverage")) !=
+                          candidate.value(invocation).toObject().value(QStringLiteral("coverage")) ||
+                      previous.value(invocation).toObject().value(QStringLiteral("mode")) !=
+                          candidate.value(invocation).toObject().value(QStringLiteral("mode"))));
                 const RenderGraphDocumentStatus status =
                     mDocument.ReplaceNode(mSelectedFile, mSelectedConfiguration, candidate, &error, newShaderLanguage);
                 if (status != RenderGraphDocumentStatus::Ok)
@@ -4104,7 +4114,7 @@ void RendererWorkspace::populateNodeFields(QFormLayout& outFields, QWidget& inou
                 }
                 if (hasChangedProfile == true)
                 {
-                    // A Scene input changes the State and Invocation controls, so rebuild both surfaces.
+                    // A profile or selection edit changes related controls on both surfaces.
                     documentEdited(status);
                     return;
                 }
@@ -6437,9 +6447,9 @@ void RendererWorkspace::refreshDeviceProfile()
     RenderGraphDeviceProfile profile;
     uint64 serial = 0;
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
-    // The browser editor never executes render graphs, whatever its viewport device.
     profile.Kind = RenderGraphDeviceKind::Browser;
-#elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+#endif
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
     if (mPreviewSourceOrNull != nullptr && mPreviewSourceOrNull->HasDevice() == true)
     {
         serial = mPreviewSourceOrNull->GetDeviceSerial();
@@ -6447,9 +6457,13 @@ void RendererWorkspace::refreshDeviceProfile()
         {
             return;
         }
-        profile = ProbeRenderGraphDeviceProfile(mPreviewSourceOrNull->GetDevice());
+        const RenderGraphDeviceProfile probed = ProbeRenderGraphDeviceProfile(mPreviewSourceOrNull->GetDevice());
+        if (probed.Kind != RenderGraphDeviceKind::Unknown)
+        {
+            profile = probed;
+        }
         // A device still starting reports Unknown; probe again on its next change.
-        serial = profile.Kind == RenderGraphDeviceKind::Unknown ? 0 : serial;
+        serial = probed.Kind == RenderGraphDeviceKind::Unknown ? 0 : serial;
     }
 #endif
     if (serial == mProfiledDeviceSerial && profile.Kind == mCanvas->GetDeviceProfile().Kind)
@@ -6523,6 +6537,10 @@ void RendererWorkspace::SetPreviewSource(RenderPreview* sourceOrNull)
             mCanvas->SetReferenceSize(size);
             mArePreviewInputsDirty = true;
         });
+#endif
+#if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
+        connect(mPreviewSourceOrNull, &RenderPreview::FrameReady, this, &RendererWorkspace::refreshDeviceProfile);
+        connect(mPreviewSourceOrNull, &RenderPreview::Stopped, this, &RendererWorkspace::refreshDeviceProfile);
 #endif
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
         connect(mPreviewSourceOrNull, &RenderPreview::RenderAdmissionChanged, this, [this]() {

@@ -99,7 +99,7 @@ paces it; `Pace` returns without waiting.
 
 | Executable | Loop owner | Time model | Rendering path |
 | --- | --- | --- | --- |
-| Game host, editor play session | `HostSession::RunLoop` ([host_session.cpp](../../modules/runtime/game_host/src/host_session.cpp)) | One fixed 1/60 s `Update` per frame (four with debug fast-forward); `FrameClock` is diagnostic only | `FramePresenter::Present`: global RHI session, clear colour only |
+| Game host, editor play session | `HostSession::RunLoop` ([host_session.cpp](../../modules/runtime/game_host/src/host_session.cpp)) | One fixed 1/60 s `Update` per frame (four with debug fast-forward); `FrameClock` is diagnostic only | `FramePresenter::Present`: explicit `DeviceHandle` and primary surface, clear colour only |
 | Shipping static game | `RunStatic` enters `HostSession::RunLoop` ([static_session.cpp](../../modules/runtime/game_host/src/static_session.cpp)) | One fixed 1/60 s `Update` per running iteration | Same presenter |
 | Browser game player | `Frame` from `emscripten_set_main_loop` ([game_player.cpp](../../apps/web_samples/game_player.cpp)) | One fixed 1/60 s `Update` per visible, running callback | Global RHI session, clear colour only |
 | World reference (native, browser, editor-hosted window) | `Application::Frame` ([application.cpp](../../apps/world_demo/application.cpp)) | Bounded fixed-step accumulator with interpolation | Explicit `DeviceHandle` and engine `Renderer` |
@@ -119,8 +119,10 @@ thread.
 ### Game host
 
 `game_host::Run` starts a `FramePresenter` (window, keyboard sink, bindings for
-three actions, global RHI session), loads the gameplay module and calls
-`HostSession::RunLoop`. Each iteration:
+three actions, an explicit RHI device and its primary surface), loads the
+gameplay module and calls `HostSession::RunLoop`. A failed device start keeps
+its error, destroys what started and releases the window. The headless profile
+creates neither a window nor a device. Each iteration:
 
 1. `HostPacing::Pace` waits for an absolute 60 Hz (hidden: 10 Hz) start.
 2. `FrameClock::Sample` feeds timing telemetry only.
@@ -131,8 +133,10 @@ three actions, global RHI session), loads the gameplay module and calls
 4. `stepFrame` calls the module's `Update` with a `FrameInput` (fixed delta,
    simulation seconds, size, held-action bits, paused flag). A script-debug
    pause makes the tick partial; any other non-Ok status fails the session.
-5. `FramePresenter::Present` validates the returned `RenderParams` and clears
-   and presents the window.
+5. `FramePresenter::Present` validates the returned `RenderParams`, sets the
+   frame target on its device and surface, and clears and presents the window.
+   A skipped acquisition (a zero-sized or unavailable surface) opens no frame
+   and counts as no presentation.
 
 The reload transaction (Validate, Quiesce, Snapshot, Stage, Commit, Retire) runs
 inside a dispatched command, between frames, so it is serialized with stepping.
@@ -302,7 +306,9 @@ is tracked in [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787).
 The hosted ABI's `RenderParams` is a clear colour plus four reserved scalars
 that are validated but never rendered
 ([services.h](../../modules/runtime/game_api/include/ludus/runtime/game_api/services.h)).
-`FramePresenter::Present` clears and presents a window. World Demo runs its own
+`FramePresenter::Present` clears and presents a window on its own explicit
+device and surface ([ADR 0028](../decisions/0028-hosted-world-presentation.md#implementation-status)).
+World Demo runs its own
 World extraction and Renderer, and the Editor links the sample's codec and
 draw conversion through
 [world_demo_adapter.h](../../apps/editor/src/internal/world_demo_adapter.h).
@@ -511,8 +517,8 @@ outputs, but share the outcome classification.
 The [module lifecycle](module-lifecycle.md) runner is private to
 [apps/smoke](../../apps/smoke/internal/lifecycle.h). The game host and the
 World reference order window, RHI and renderer startup by hand and stop them in
-destructors and `Shutdown` functions. `FramePresenter`'s destructor, for
-example, shuts down the RHI.
+destructors and `Shutdown` functions. `FramePresenter::Stop`, for example,
+destroys its device and then releases its window.
 
 **Recommendation.** Promote the runner when a second loop adopts it, most
 naturally the game host once its presenter gains a renderer (finding 3).
