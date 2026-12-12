@@ -44,7 +44,9 @@ exits through ordinary shutdown. `--trace-output <path>` captures the whole run
 with FoundationProfiling and writes a Perfetto trace there; it fails in a
 profiling-disabled Release build and is not available for the browser window.
 [Runtime profiling](../development/runtime-profiling.md) runs these modes on a
-schedule.
+schedule. The player exits before opening a window when an argument is unknown,
+lacks its value, is out of range or repeats the level choice. Its error names the
+option and the values it accepts.
 
 In Perfetto, the trace includes [allocation-domain gauges](../modules/foundation/profiling.md#memory-gauges)
 on the main thread alongside the timing events. Headless runs sample before
