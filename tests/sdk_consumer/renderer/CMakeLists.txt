@@ -375,8 +375,8 @@ endif()
 if(NOT EMSCRIPTEN AND NOT WIN32)
     set(diffuse_source "${Ludus_DIR}/render_graph/templates/hybrid_indirect_diffuse")
     set(diffuse_staged "${CMAKE_CURRENT_BINARY_DIR}/hybrid_indirect_diffuse_source")
-    foreach(file main.lurender.json library.lurender.json main_shaders/geometry.slang main_shaders/color.slang
-            main_shaders/depth.slang main_shaders/shade.slang main_shaders/closest.slang main_shaders/miss.slang)
+    foreach(file main.lurender.json library.lurender.json main_shaders/geometry.lusl main_shaders/color.lusl
+            main_shaders/depth.lusl main_shaders/shade.lusl main_shaders/closest.lusl main_shaders/miss.lusl)
         configure_file("${diffuse_source}/${file}" "${diffuse_staged}/${file}" COPYONLY)
     endforeach()
     if(APPLE)
