@@ -1029,14 +1029,20 @@ bool TryMakeUtdEdgeFrame(const UtdEdge& edge,
     outFrame = frame;
     return true;
 }
+/// An edge coefficient's derivatives: the incident terms' with respect to the angle difference and a conducting
+/// edge's reflection terms' with respect to the angle sum (zero for an absorbing edge).
+struct UtdEdgeSlopes
+{
+    WaveField Angle{};
+    WaveField Reflection{};
+};
 /// The diffracted field of `edge` for an incidence whose point lies inside the edge: Kouyoumjian and Pathak's
 /// incident shadow-boundary terms, measured from face 0 across the exterior that holds the source.
 UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
                                  const UtdEdgeFrame& frame,
                                  const UtdIncidence& incidence,
                                  float64 wavelengthWorld,
-                                 WaveField* outAngleSlopeOrNull = nullptr,
-                                 WaveField* outReflectionSlopeOrNull = nullptr) noexcept
+                                 UtdEdgeSlopes* outSlopesOrNull = nullptr) noexcept
 {
     UtdEdgeField result;
     const math::Vector3d tangent = frame.Tangent;
@@ -1083,7 +1089,7 @@ UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
     const UtdTermScale termScale{ .WedgeIndex = wedgeIndex, .DistanceWavenumber = distanceWavenumber };
     WaveField plusSlope{};
     WaveField minusSlope{};
-    const bool isSlopeWanted = outAngleSlopeOrNull != nullptr;
+    const bool isSlopeWanted = outSlopesOrNull != nullptr;
     const WaveField terms = AddFields(EvaluateIncidentTerm(math::kPi + angleDifference - period * plusIndex,
                                                            termScale,
                                                            isSlopeWanted == true ? &plusSlope : nullptr),
@@ -1100,7 +1106,7 @@ UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
     {
         // The plus term's epsilon grows with the angle difference and the minus term's falls.
         const WaveField termsSlope{plusSlope.Real - minusSlope.Real, plusSlope.Imaginary - minusSlope.Imaginary};
-        *outAngleSlopeOrNull = MultiplyFields(MultiplyFields(leading, termsSlope), delay);
+        outSlopesOrNull->Angle = MultiplyFields(MultiplyFields(leading, termsSlope), delay);
     }
     if (edge.IsConducting == true)
     {
@@ -1111,7 +1117,7 @@ UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
         const float64 reflectionMinusIndex = math::Floor((angleSum - math::kPi) / period + 0.5);
         WaveField reflectionPlusSlope{};
         WaveField reflectionMinusSlope{};
-        const bool isReflectionSlopeWanted = outReflectionSlopeOrNull != nullptr;
+        const bool isReflectionSlopeWanted = isSlopeWanted;
         const WaveField reflectionTerms =
             AddFields(EvaluateReflectionTerm(math::kPi + angleSum - period * reflectionPlusIndex,
                                              termScale,
@@ -1122,14 +1128,14 @@ UtdEdgeField ComposeUtdEdgeField(const UtdEdge& edge,
         result.ReflectionField = MultiplyFields(MultiplyFields(leading, reflectionTerms), delay);
         if (isReflectionSlopeWanted == true)
         {
-            *outReflectionSlopeOrNull =
+            outSlopesOrNull->Reflection =
                 MultiplyFields(MultiplyFields(leading, SubtractFields(reflectionPlusSlope, reflectionMinusSlope)),
                                delay);
         }
     }
-    else if (outReflectionSlopeOrNull != nullptr)
+    else if (isSlopeWanted == true)
     {
-        *outReflectionSlopeOrNull = {};
+        outSlopesOrNull->Reflection = {};
     }
     result.PointWorld = edge.BeginWorld + tangent * incidence.PointAlongWorld;
     result.IsDiffracting =
@@ -1684,12 +1690,14 @@ UtdEdgeChainField ComposeUtdChainField(const UtdEdgeSequence& sequence,
         incidence.PathDifferenceWorld = 0;
         incidence.Spreading = 1;
         const UtdEdgeFrame frame{ .Tangent = tangent };
-        const UtdEdgeField coefficient =
-            ComposeUtdEdgeField(edge, frame, incidence, wavelengthWorld, &slopes[index], &reflectionSlopes[index]);
+        UtdEdgeSlopes edgeSlopes{};
+        const UtdEdgeField coefficient = ComposeUtdEdgeField(edge, frame, incidence, wavelengthWorld, &edgeSlopes);
         if (coefficient.IsDiffracting == false)
         {
             return {};
         }
+        slopes[index] = edgeSlopes.Angle;
+        reflectionSlopes[index] = edgeSlopes.Reflection;
         reflections[index] = coefficient.ReflectionField;
         isConducting = isConducting == true || edge.IsConducting == true;
         // D sqrt(rho / (s (rho + s))) with rho = 1 / kappa_e: the sin(beta0) and sqrt(L) of D cancel with it, leaving
