@@ -9,6 +9,11 @@ draws fixed, resident patches. [Foliage cooking](foliage.md#terrain-cook) and
 The creation flow, coordinated regeneration and streamed scales below are
 targets. A test of one subsystem qualifies only that subsystem.
 
+For the complete [world-building workflow](world-building.md), follow a
+valley from the first map sketch to connected settlements, authored history,
+wildlife, ambience and a verified walk. Those layers are optional in both
+resident and streamed projects.
+
 ## Creation and content
 
 A creator starts with **Landscape** for a scene that fits in memory.

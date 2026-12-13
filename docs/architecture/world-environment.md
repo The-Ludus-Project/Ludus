@@ -99,6 +99,11 @@ addresses for replay and deduplication.
 
 ## Clocks, positions and wind
 
+The [seasonal comparison workflow](world-building.md#history-and-living-systems)
+uses a disposable preview clock and compatible accumulation state.
+Scrubbing a comparison must leave session time, authored historical events
+and the saved starting weather unchanged.
+
 Reuse the session's fixed ticks as the sole time authority for weather,
 wind accumulation and gameplay. Pause freezes progression and Step advances
 one tick. The same sample records the corresponding celestial instant. The

@@ -62,6 +62,11 @@ job, render and GPU readers finish under the
 
 ## Distant clusters and inspection
 
+Share bounds, selection and coordinates with the
+[World Map](world-building.md#map-and-landforms). Keep the editor's overview
+cache separate from activation. Zooming out to see the whole region must
+not request every physical page or activate every agent.
+
 Cook conservative bounds, source membership, error estimates and replacement
 dependencies for static clusters. Keep dynamic actors and interactive state
 outside combined geometry. Choose the representation per view using projected

@@ -255,6 +255,11 @@ simulation event or repeat an already delivered sound.
 
 ## Real time agent simulation
 
+The [wildlife workflow](world-building.md#history-and-living-systems) supplies
+candidate habitats and activity periods. Session state owns actual membership
+and movement progress. A habitat score alone cannot establish that an agent
+can reach a refuge.
+
 Separate sensing, decision, action execution, locomotion and representation.
 Agents are data processed in batches; waiting actions retain explicit state and
 wake conditions. Workers perform computations, never wait for an agent cooldown.

@@ -132,6 +132,7 @@ nav:
       - Startup and shutdown: wiki/architecture/lifecycle.md
       - Platform and rendering: wiki/architecture/rendering.md
       - Outdoor Worlds: architecture/open-world.md
+      - World building: architecture/world-building.md
       - Terrain and generation: wiki/architecture/terrain.md
       - Procedural content generation: architecture/procedural-content-generation.md
       - Physics systems proposal: architecture/physics-systems.md

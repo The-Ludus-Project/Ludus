@@ -466,6 +466,11 @@ downstream ecological decisions must depend on the final validated products,
 not an earlier intermediate field. Regional dependencies retain the terrain
 owner's boundary conditions and invalidation rules.
 
+The [regional authoring workflow](world-building.md#routes-and-settlements)
+connects routes to access points before resolving individual lots. Validate
+final entrances and crossings after terrain edits. Keep an unresolved
+connection visible even when the proposed centerline looks continuous.
+
 Road and settlement plans supply stable centerlines, junction ports, protected
 footprints and grading constraints to authored terrain layers. Regenerating or
 moving them recomputes their influence while preserving the unmodified base.

@@ -130,6 +130,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 
 - [Audio authoring and game integration](architecture/audio-authoring.md)
 - [Browser access to Ludus](architecture/editor-browser-strategy.md)
+- [Building an inhabited World](architecture/world-building.md)
 - [Camera systems architecture](architecture/camera-systems.md)
 - [Code editor architecture: shaders, scripts and project text](architecture/code-editor.md)
 - [Container systems](architecture/container-systems.md)

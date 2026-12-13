@@ -64,6 +64,10 @@ the author explicitly edits the physical field. The
 [shared paint trial](https://github.com/The-Ludus-Project/Ludus/issues/2339)
 can compare brush workflows independently of automatic classification.
 
+The [world-building workflow](world-building.md#map-and-landforms) turns
+a stand profile into these placement inputs. It keeps the age of an
+authored forest separate from elapsed simulation time.
+
 ## Order of evaluation
 
 1. Resolve the preset and project bindings. Validate the target profile and
