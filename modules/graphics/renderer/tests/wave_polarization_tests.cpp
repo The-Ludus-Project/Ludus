@@ -3,9 +3,13 @@
 // representation: a camera path carries the adjoint Stokes covector of its measurement. The Rayleigh phase matrix of
 // volume events is checked against the analytic degree of polarization of single scattering and against the induced
 // dipole of wave_rayleigh_reference.h.
+#include "../src/internal/reference_conductor.h"
 #include "../src/internal/wave_polarization.h"
+#include "fresnel_reference.h"
+#include "wave_polarization_sweep.h"
 #include "wave_rayleigh_reference.h"
 #include <catch2/catch_test_macros.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
@@ -14,6 +18,12 @@ namespace
 using namespace ludus::foundation;
 namespace math = ludus::foundation::math;
 namespace internal = ludus::graphics::renderer::internal;
+namespace sweep = ludus::renderer_tests::wave_polarization_sweep;
+using ludus::renderer_tests::Complex64;
+using ludus::renderer_tests::ComputeReferenceFresnel;
+using ludus::renderer_tests::Divide;
+using ludus::renderer_tests::GetSquaredMagnitude;
+using ludus::renderer_tests::WrapPhase;
 
 constexpr float64 RADIANS_PER_DEGREE = math::kPi / 180;
 constexpr float32 MEASUREMENT_TOLERANCE = 2e-6F;
@@ -25,59 +35,6 @@ constexpr float32 GLASS_ETA = static_cast<float32>(GLASS_INDEX);
 float64 Widen(float32 value) noexcept
 {
     return static_cast<float64>(value);
-}
-/// A binary64 complex number for the independent Fresnel references.
-struct Complex64 final
-{
-    float64 Real = 0;
-    float64 Imaginary = 0;
-};
-Complex64 Multiply(Complex64 first, Complex64 second) noexcept
-{
-    return {first.Real * second.Real - first.Imaginary * second.Imaginary,
-            first.Real * second.Imaginary + first.Imaginary * second.Real};
-}
-Complex64 Divide(Complex64 numerator, Complex64 denominator) noexcept
-{
-    const float64 squared = denominator.Real * denominator.Real + denominator.Imaginary * denominator.Imaginary;
-    const Complex64 product = Multiply(numerator, {denominator.Real, -denominator.Imaginary});
-    return {product.Real / squared, product.Imaginary / squared};
-}
-float64 GetSquaredMagnitude(Complex64 value) noexcept
-{
-    return value.Real * value.Real + value.Imaginary * value.Imaginary;
-}
-/// The square root whose real part is nonnegative, from the polar form.
-Complex64 ComputeSquareRoot(Complex64 value) noexcept
-{
-    const float64 magnitude = math::Sqrt(math::Sqrt(GetSquaredMagnitude(value)));
-    const float64 angle = math::Atan2(value.Imaginary, value.Real) / 2;
-    return {magnitude * math::Cos(angle), magnitude * math::Sin(angle)};
-}
-/// The textbook amplitude reflection coefficients r_s and r_p for light from vacuum onto index n + i kappa.
-void ComputeReferenceFresnel(float64 incidentRadians,
-                             Complex64 eta,
-                             // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): r_s then r_p, as in Fresnel.
-                             Complex64& outPerpendicular,
-                             Complex64& outParallel)
-{
-    const float64 cosine = math::Cos(incidentRadians);
-    const float64 sine = math::Sin(incidentRadians);
-    const Complex64 etaSquared = Multiply(eta, eta);
-    // eta cos_t = sqrt(eta^2 - sin^2).
-    const Complex64 etaTransmittedCosine = ComputeSquareRoot({etaSquared.Real - sine * sine, etaSquared.Imaginary});
-    outPerpendicular = Divide({cosine - etaTransmittedCosine.Real, -etaTransmittedCosine.Imaginary},
-                              {cosine + etaTransmittedCosine.Real, etaTransmittedCosine.Imaginary});
-    // r_p = (eta^2 cos_i - eta cos_t) / (eta^2 cos_i + eta cos_t).
-    const Complex64 etaSquaredCosine{etaSquared.Real * cosine, etaSquared.Imaginary * cosine};
-    outParallel = Divide({etaSquaredCosine.Real - etaTransmittedCosine.Real,
-                          etaSquaredCosine.Imaginary - etaTransmittedCosine.Imaginary},
-                         {etaSquaredCosine.Real + etaTransmittedCosine.Real,
-                          etaSquaredCosine.Imaginary + etaTransmittedCosine.Imaginary});
-}
-float64 WrapPhase(float64 radians) noexcept
-{
-    return math::Atan2(math::Sin(radians), math::Cos(radians));
 }
 math::Vector3 MakeDirection(float64 x, float64 y, float64 z) noexcept
 {
@@ -110,9 +67,15 @@ TEST_CASE("Two ideal linear polarizers obey Malus's law", "[renderer][wave-polar
             internal::MakeWaveSensorPolarization(propagationWorld, MakeDirection(math::Cos(theta), 0, 1), false);
         CHECK(math::Abs(internal::MeasureWaveLinearPolarizer(sensor, lightAxisWorld) - 0.5F) <= MEASUREMENT_TOLERANCE);
     }
-    // A polarizer along the propagation passes nothing.
+    // A polarizer along the propagation has no transverse orientation: like the average over its orientations, it
+    // passes half of unpolarized light, the limit of every nearby axis. So does such an analyzer.
     const internal::WavePolarization sensor = internal::MakeWaveSensorPolarization(propagationWorld, {1, 0, 0}, false);
-    CHECK(internal::MeasureWaveLinearPolarizer(sensor, propagationWorld) == 0);
+    CHECK(internal::MeasureWaveLinearPolarizer(sensor, propagationWorld) == 0.5F);
+    CHECK(internal::MeasureWaveLinearPolarizer(sensor, -propagationWorld) == 0.5F);
+    const internal::WavePolarization alongAnalyzer =
+        internal::MakeWaveSensorPolarization(propagationWorld, propagationWorld, true);
+    CHECK(internal::MeasureWaveUnpolarized(alongAnalyzer) == 0.5F);
+    CHECK(internal::MeasureWaveLinearPolarizer(alongAnalyzer, lightAxisWorld) == 0.25F);
 }
 
 TEST_CASE("Fresnel reflection at Brewster's angle reflects only s-polarized light", "[renderer][wave-polarization]")
@@ -169,7 +132,7 @@ TEST_CASE("A conductor's reflection keeps the amplitude ratio and relative phase
     // Issue #2282's copper control at the helper level: a copper-like index at 633 nm, at two oblique angles. The
     // ellipsometric angles are tan(psi) = |r_p / r_s| and delta = arg(r_p / r_s); the normalized Mueller matrix
     // stores (1 + b) / (1 - b) = tan(psi)^2 and c + i d = r_s conj(r_p) / a, so delta = atan2(-d, c).
-    const math::Vector2 copper{0.27F, 3.41F};
+    const math::Vector2 copper{ludus::renderer_tests::COPPER_INDEX_REAL, ludus::renderer_tests::COPPER_INDEX_IMAGINARY};
     constexpr float64 ANGLES_DEGREES[]{45, 70};
     for (const float64 degrees : ANGLES_DEGREES)
     {
@@ -203,6 +166,65 @@ TEST_CASE("A conductor's reflection keeps the amplitude ratio and relative phase
                         2 * math::Sqrt(GetSquaredMagnitude(perpendicular) * GetSquaredMagnitude(parallel)) /
                             (GetSquaredMagnitude(perpendicular) + GetSquaredMagnitude(parallel))) <= FRESNEL_TOLERANCE);
     }
+}
+
+TEST_CASE("A smooth conductor is a delta mirror with the unpolarized Fresnel reflectance",
+          "[renderer][wave-polarization]")
+{
+    // Issue #2953: optical captures treat a Conductor below LUDUS_SMOOTH_INTERFACE_ALPHA as a delta mirror
+    // (render-graph-authoring.md, "Smooth conductors"). Its sample is the mirror direction, weighted per channel by
+    // (|r_s|^2 + |r_p|^2) / 2 of an independent binary64 evaluation.
+    namespace format = ludus::content::scene_format;
+    ludus::graphics::renderer::ReferenceBsdf bsdf;
+    bsdf.Scattering.Model = format::MaterialModel::Conductor;
+    bsdf.Scattering.AlphaU = format::MIN_MATERIAL_ALPHA;
+    bsdf.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
+    CHECK(internal::IsReferenceSmoothConductor(bsdf.Scattering) == true);
+    // The threshold is exclusive, and either rough axis makes the lobe rough.
+    bsdf.Scattering.AlphaV = format::LUDUS_SMOOTH_INTERFACE_ALPHA;
+    CHECK(internal::IsReferenceSmoothConductor(bsdf.Scattering) == false);
+    bsdf.Scattering.AlphaU = format::LUDUS_SMOOTH_INTERFACE_ALPHA;
+    bsdf.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
+    CHECK(internal::IsReferenceSmoothConductor(bsdf.Scattering) == false);
+    bsdf.Scattering.AlphaU = format::MIN_MATERIAL_ALPHA;
+    bsdf.Scattering.Model = format::MaterialModel::Dielectric;
+    CHECK(internal::IsReferenceSmoothConductor(bsdf.Scattering) == false);
+    bsdf.Scattering.Model = format::MaterialModel::Conductor;
+
+    // Copper in red, an aluminium-like index in green and a weakly absorbing index in blue.
+    bsdf.Scattering.Eta = {{ludus::renderer_tests::COPPER_INDEX_REAL, 1.2F, 1.5F}};
+    bsdf.Scattering.K = {{ludus::renderer_tests::COPPER_INDEX_IMAGINARY, 7.0F, 0.01F}};
+    const math::Vector3 normal{0, 0, 1};
+    for (const float64 degrees : {0.0, 45.0, 70.0, 85.0})
+    {
+        CAPTURE(degrees);
+        const float64 incident = degrees * RADIANS_PER_DEGREE;
+        const math::Vector3 view = MakeDirection(math::Sin(incident), 0, math::Cos(incident));
+        const ludus::graphics::renderer::ReferenceBsdfSample sample =
+            internal::SampleReferenceSmoothConductor(bsdf, normal, view);
+        REQUIRE(sample.Accepted == true);
+        CHECK(sample.IsSpecular == true);
+        CHECK(math::Abs(Widen(sample.Direction.X) + math::Sin(incident)) <= FRESNEL_TOLERANCE);
+        CHECK(math::Abs(Widen(sample.Direction.Y)) <= FRESNEL_TOLERANCE);
+        CHECK(math::Abs(Widen(sample.Direction.Z) - math::Cos(incident)) <= FRESNEL_TOLERANCE);
+        const StaticArray<float32, 3> weights{{sample.Weight.X, sample.Weight.Y, sample.Weight.Z}};
+        for (usize channel = 0; channel < weights.GetSize(); ++channel)
+        {
+            Complex64 perpendicular;
+            Complex64 parallel;
+            ComputeReferenceFresnel(incident,
+                                    {Widen(bsdf.Scattering.Eta[channel]), Widen(bsdf.Scattering.K[channel])},
+                                    perpendicular,
+                                    parallel);
+            const float64 reflectance = (GetSquaredMagnitude(perpendicular) + GetSquaredMagnitude(parallel)) / 2;
+            CAPTURE(channel, weights[channel], reflectance);
+            CHECK(math::Abs(Widen(weights[channel]) - reflectance) <= FRESNEL_TOLERANCE);
+        }
+    }
+    // A view below the surface has no mirror sample.
+    const ludus::graphics::renderer::ReferenceBsdfSample below =
+        internal::SampleReferenceSmoothConductor(bsdf, normal, MakeDirection(1, 0, -1));
+    CHECK(below.Accepted == false);
 }
 
 TEST_CASE("Glass events follow the Fresnel equations for solid and thin glass", "[renderer][wave-polarization]")
@@ -584,4 +606,197 @@ TEST_CASE("The depolarizing phase model keeps the depolarizing results", "[rende
         CHECK(math::Abs(internal::EvaluateWavePhase(WavePhaseModel::Depolarizing, rayleighCase.IncidentWorld.Z) -
                         ISOTROPIC_PHASE) <= MEASUREMENT_TOLERANCE * ISOTROPIC_PHASE);
     }
+}
+
+TEST_CASE("Glass transmission reaches its analytic limit at grazing incidence", "[renderer][wave-polarization]")
+{
+    // Issue #2954: towards grazing incidence T_s and T_p vanish like cos_i with T_p / T_s -> eta^2, so solid glass
+    // tends to b = (eta^2 - 1) / (eta^2 + 1) and c = 2 eta / (eta^2 + 1), and thin glass, whose T / (1 + R) halves
+    // both, to the same b and c = 4 eta^2 / (eta^2 + 1)^2. Computing T as 1 - R lost these limits to cancellation:
+    // at cos_i = 1e-7 solid glass read b = 0.29, and below 1e-8 the identity.
+    const float64 etaSquared = GLASS_INDEX * GLASS_INDEX;
+    const float64 limitB = (etaSquared - 1) / (etaSquared + 1);
+    const float64 solidLimitC = 2 * GLASS_INDEX / (etaSquared + 1);
+    const float64 thinLimitC = 4 * etaSquared / ((etaSquared + 1) * (etaSquared + 1));
+    constexpr float32 GRAZING_COSINES[]{0, 1e-30F, 1e-12F, 1e-8F, 1e-7F, 1e-6F};
+    // The deviation from the limit grows like cos_i; at 1e-6 it is below 2e-6.
+    constexpr float64 LIMIT_TOLERANCE = 2e-6;
+    for (const float32 cosine : GRAZING_COSINES)
+    {
+        CAPTURE(cosine);
+        const math::Vector4 solid = internal::MakeWaveDielectricMueller(cosine, GLASS_ETA, false, false, false);
+        CHECK(math::Abs(Widen(solid.Y) - limitB) <= LIMIT_TOLERANCE);
+        CHECK(math::Abs(Widen(solid.Z) - solidLimitC) <= LIMIT_TOLERANCE);
+        CHECK(solid.W == 0);
+        const math::Vector4 thin = internal::MakeWaveDielectricMueller(cosine, GLASS_ETA, true, false, false);
+        CHECK(math::Abs(Widen(thin.Y) - limitB) <= LIMIT_TOLERANCE);
+        CHECK(math::Abs(Widen(thin.Z) - thinLimitC) <= LIMIT_TOLERANCE);
+        CHECK(thin.W == 0);
+    }
+    // Beyond the critical angle inside glass there is no transmitted wave; the placeholder is the identity.
+    const math::Vector4 beyondCritical = internal::MakeWaveDielectricMueller(0.5F, GLASS_ETA, false, true, false);
+    CHECK(beyondCritical.Y == 0);
+    CHECK(beyondCritical.Z == 1);
+}
+
+namespace
+{
+/// Binary32 helpers against the binary64 forward transport; render-graph-authoring.md declares the bound.
+constexpr float64 SWEEP_MEASUREMENT_TOLERANCE = 2e-6;
+constexpr float64 SWEEP_MUELLER_TOLERANCE = 2e-6;
+/// Turns of the sensor's frame for the frame-independence checks.
+constexpr int32 TURN_STEP_DEGREES = 37;
+constexpr int32 FULL_TURN_DEGREES = 360;
+
+bool IsFiniteState(const internal::WavePolarization& state) noexcept
+{
+    return math::IsFinite(state.Covector) == true && math::IsFinite(state.AxisWorld) == true &&
+           math::IsFinite(state.PropagationWorld) == true;
+}
+} // namespace
+
+TEST_CASE("The polarimetric sweep matches a binary64 forward transport from normal to grazing incidence",
+          "[renderer][wave-polarization]")
+{
+    // Issue #2954. Every event the transport builds (conductor and rough reflection, solid glass reflected and
+    // refracted from either side, thin glass, a slab relay and total internal reflection followed by a conductor) at
+    // incidence angles from normal to grazing, including both sides of each frame switch of ScatterWavePolarization,
+    // between polarizers across and along the propagation. Agreement with the continuous reference on both sides of
+    // every switch bounds any jump there by twice the tolerance; the steps between neighbouring angles are checked as
+    // well.
+    const Array<sweep::SweepCase> cases = sweep::MakeSweepCases();
+    REQUIRE(cases.GetSize() > 0);
+    usize referenced = 0;
+    float64 worstMeasurement = 0;
+    float64 worstMueller = 0;
+    float64 previousMeasurement = 0;
+    float64 previousReference = 0;
+    float64 previousTolerance = 0;
+    uint32 previousGroup = static_cast<uint32>(-1);
+    for (const sweep::SweepCase& sweepCase : cases)
+    {
+        CAPTURE(sweepCase.Group,
+                static_cast<uint32>(sweepCase.Geometry),
+                static_cast<uint32>(sweepCase.Polarizers),
+                sweepCase.SweepAngleRadians);
+        internal::WavePolarization state;
+        const float32 measurement = sweep::MeasureSweepCase(sweepCase, {1, 0}, state);
+        REQUIRE(IsFiniteState(state) == true);
+        REQUIRE(math::IsFinite(measurement) == true);
+        CHECK(math::Abs(math::Length(state.AxisWorld) - 1) <= MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(math::Dot(state.AxisWorld, state.PropagationWorld)) <= MEASUREMENT_TOLERANCE);
+        CHECK(measurement >= 0);
+        CHECK(measurement <= 1 + MEASUREMENT_TOLERANCE);
+        if (sweep::HasReference(sweepCase) == false)
+        {
+            previousGroup = static_cast<uint32>(-1);
+            continue;
+        }
+        ++referenced;
+        const float64 tolerance = sweep::GetConditionedTolerance(sweepCase, SWEEP_MEASUREMENT_TOLERANCE);
+        for (usize index = 0; index < sweepCase.EventCount; ++index)
+        {
+            const math::Vector4 mueller = sweep::MakeSweepMueller(sweepCase.Events[index]);
+            const sweep::ReferenceMueller expected = sweep::ComputeReferenceMueller(sweepCase.Events[index]);
+            CAPTURE(index, mueller.Y, mueller.Z, mueller.W, expected.B, expected.C, expected.D);
+            const float64 error = math::Max(
+                math::Abs(Widen(mueller.Y) - expected.B),
+                math::Max(math::Abs(Widen(mueller.Z) - expected.C), math::Abs(Widen(mueller.W) - expected.D)));
+            const float64 muellerTolerance = sweep::GetConditionedTolerance(sweepCase, SWEEP_MUELLER_TOLERANCE);
+            if (muellerTolerance == SWEEP_MUELLER_TOLERANCE)
+            {
+                worstMueller = math::Max(worstMueller, error);
+            }
+            CHECK(error <= muellerTolerance);
+        }
+        const float64 reference = sweep::ComputeReferenceMeasurement(sweepCase);
+        CAPTURE(measurement, reference, tolerance);
+        const float64 error = math::Abs(Widen(measurement) - reference);
+        if (tolerance == SWEEP_MEASUREMENT_TOLERANCE)
+        {
+            worstMeasurement = math::Max(worstMeasurement, error);
+        }
+        CHECK(error <= tolerance);
+        if (sweepCase.Group == previousGroup)
+        {
+            CHECK(math::Abs((Widen(measurement) - previousMeasurement) - (reference - previousReference)) <=
+                  tolerance + previousTolerance);
+        }
+        previousGroup = sweepCase.Group;
+        previousMeasurement = Widen(measurement);
+        previousReference = reference;
+        previousTolerance = tolerance;
+    }
+    CAPTURE(cases.GetSize(), referenced, worstMeasurement, worstMueller);
+    CHECK(referenced > cases.GetSize() / 2);
+    SUCCEED("worst measurement and Mueller errors recorded");
+}
+
+TEST_CASE("The polarimetric sweep does not depend on the sensor's frame or the world's orientation",
+          "[renderer][wave-polarization]")
+{
+    // Issue #2954: the same physical sensor expressed in a frame turned by phi measures the same light through every
+    // sweep case, and so does the whole setup turned rigidly, which moves MakeWavePolarizationAxis's world helper axis.
+    const Array<sweep::SweepCase> cases = sweep::MakeSweepCases();
+    // A rigid rotation by 0.7 radians about a skew axis (Rodrigues).
+    const math::Vector3d rotationAxis = sweep::MakeUnit({0.4, -0.7, 0.3});
+    constexpr float64 ROTATION_RADIANS = 0.7;
+    const auto rotate = [&](math::Vector3 value) {
+        const math::Vector3d widened = sweep::Widen(value);
+        const float64 cosine = math::Cos(ROTATION_RADIANS);
+        const float64 sine = math::Sin(ROTATION_RADIANS);
+        return sweep::Narrow(widened * cosine + math::Cross(rotationAxis, widened) * sine +
+                             rotationAxis * (math::Dot(rotationAxis, widened) * (1 - cosine)));
+    };
+    float64 worstTurn = 0;
+    float64 worstRotation = 0;
+    for (const sweep::SweepCase& sweepCase : cases)
+    {
+        CAPTURE(sweepCase.Group,
+                static_cast<uint32>(sweepCase.Geometry),
+                static_cast<uint32>(sweepCase.Polarizers),
+                sweepCase.SweepAngleRadians);
+        internal::WavePolarization state;
+        const float32 expected = sweep::MeasureSweepCase(sweepCase, {1, 0}, state);
+        for (int32 degrees = TURN_STEP_DEGREES; degrees < FULL_TURN_DEGREES; degrees += TURN_STEP_DEGREES)
+        {
+            const float64 phi = degrees * RADIANS_PER_DEGREE;
+            const float32 turned =
+                sweep::MeasureSweepCase(sweepCase,
+                                        {static_cast<float32>(math::Cos(phi)), static_cast<float32>(math::Sin(phi))},
+                                        state);
+            CAPTURE(degrees, expected, turned);
+            REQUIRE(IsFiniteState(state) == true);
+            const float64 error = math::Abs(Widen(turned) - Widen(expected));
+            worstTurn = math::Max(worstTurn, error);
+            CHECK(error <= SWEEP_MEASUREMENT_TOLERANCE);
+        }
+        sweep::SweepCase rotated = sweepCase;
+        rotated.AnalyzerAxisWorld = rotate(sweepCase.AnalyzerAxisWorld);
+        rotated.LightAxisWorld = rotate(sweepCase.LightAxisWorld);
+        for (usize index = 0; index < sweepCase.EventCount; ++index)
+        {
+            sweep::SweepEvent& event = rotated.Events[index];
+            event.IncidentWorld = rotate(event.IncidentWorld);
+            event.NormalWorld = rotate(event.NormalWorld);
+            event.OutgoingWorld = rotate(event.OutgoingWorld);
+        }
+        // Rounding the turned directions may move an axis that lay along a propagation off it; keep those exact.
+        if (sweepCase.Polarizers == sweep::SweepPolarizers::AnalyzerAlongPropagation)
+        {
+            rotated.AnalyzerAxisWorld = rotated.Events[rotated.EventCount - 1].OutgoingWorld;
+        }
+        if (sweepCase.Polarizers == sweep::SweepPolarizers::PolarizerAlongPropagation)
+        {
+            rotated.LightAxisWorld = -rotated.Events[0].IncidentWorld;
+        }
+        const float32 turnedWorld = sweep::MeasureSweepCase(rotated, {1, 0}, state);
+        CAPTURE(expected, turnedWorld);
+        REQUIRE(IsFiniteState(state) == true);
+        const float64 error = math::Abs(Widen(turnedWorld) - Widen(expected));
+        worstRotation = math::Max(worstRotation, error);
+        CHECK(error <= SWEEP_MEASUREMENT_TOLERANCE);
+    }
+    CAPTURE(worstTurn, worstRotation);
+    SUCCEED("worst frame errors recorded");
 }

@@ -119,11 +119,17 @@ def cook_alignments(authored: list, identity: str, voices: dict, subtitles: dict
                 or subtitle["source_revision"] != source_rev or pair in seen):
             fail(f"{identity}: alignment must name one exact current voice and subtitle revision pair")
         seen.add(pair)
+        frames = voice["frames"]
+        where = f"{identity} (voice {voice_locale} revision {voice_rev}, subtitles {subtitle_locale})"
         cues, previous = [], 0
-        for cue in entries(alignment["cues"], f"{identity}: cues", limit=MAX_CUES):
-            fields(cue, {"start_frame", "end_frame", "key"}, set(), identity)
-            start = integer(cue["start_frame"], identity, previous, voice["frames"])
-            end = integer(cue["end_frame"], identity, start + 1, voice["frames"])
+        for number, cue in enumerate(entries(alignment["cues"], f"{where}: cues", limit=MAX_CUES), start=1):
+            location = f"{where}, cue {number}"
+            fields(cue, {"start_frame", "end_frame", "key"}, set(), location)
+            if previous == frames:
+                fail(f"{location}: shorten the preceding cue or use a longer take. "
+                     f"The preceding cue ends at the recording limit of {frames} frames.")
+            start = integer(cue["start_frame"], f"{location}. Adjust inclusive start_frame", previous, frames - 1)
+            end = integer(cue["end_frame"], f"{location}. Adjust exclusive end_frame", start + 1, frames)
             key = identifier(cue["key"], identity)
             if (key not in messages or messages[key]["arguments"]
                     or domain["resolved"][subtitle_locale, key][1] != subtitle_locale):

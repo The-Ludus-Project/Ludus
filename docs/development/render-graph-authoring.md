@@ -5569,6 +5569,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | EvaluateStandardBsdf / SampleStandardBsdf | Optional existing scattering-model primitives; no integrator or MIS |
 | SampleStandardBsdfTransport / ComputeStandardBsdfCosine | Continuation with complete weight and specular/transmission flags / matching light cosine, zero for glass |
 | IsDielectricMaterial / IsSpecularMaterial / FollowSpecularChain | Glass tests and the bounded glass camera-path walk to the first shadeable surface |
+| IsSmoothConductorMaterial / SampleSmoothConductorTransport | An optical graph's [smooth conductor](#smooth-conductors) test (a `Conductor` below `LUDUS_SMOOTH_INTERFACE_ALPHA`) and its mirror continuation: an `IsSpecular` sample with the unpolarized Fresnel weight and `Pdf` one |
 | TraceAndStorePrimaryHit / LoadPrimaryHitSurface | Trace and record a jittered camera ray in one pass, and rebuild its surface in a later pass; see [Share primary hit records between passes](#share-primary-hit-records-between-passes) |
 | MakeOrthonormalBasis | FoundationMath's right-handed tangent and bitangent for a unit normal (Duff et al. 2017), exact at both poles; see [Orthonormal basis](../modules/foundation/math.md#orthonormal-basis) |
 | WaveConnectionField / TryMakeUtdEdge / EvaluateUtdEdgeField | Coherent single-wavelength light connections: the direct field plus UTD edge-diffracted fields, squared once; see [Write wave shading in a custom graph](#write-wave-shading-in-a-custom-graph) |
@@ -7668,14 +7669,23 @@ deferred packages are rejected and must be cooked again. Version 31 appends the
 `DeferredOpaqueGBufferFragment` role described below; version 30 packages remain
 accepted and draw every material through the coverage-testing G-buffer fragment.
 
-Select **ZPrepass** in the preview configuration
-selector to enable a separate depth-only pass. That pass clears and stores depth;
-a GPU-only fullscreen transfer copies it into the G-buffer depth owner, and the
-material pass loads it with `LessEqual`. RHI currently associates private depth with
+### Check masked coverage with ZPrepass
+
+In the preview configuration selector, switch from **Default** to **ZPrepass**
+with the same camera and an alpha-masked surface in front of an opaque one.
+Check that the rear surface stays visible through a hole and the front surface
+still wins at a solid texel. A sample at the cutoff counts as solid.
+The [G3 cutout fixture](../architecture/graphics-debugging.md#delivered-g3-renderdoc-contract-and-replay)
+gives exact sample positions and expected depths.
+
+**ZPrepass** adds a depth-only pass that clears and stores depth.
+A GPU-only fullscreen transfer copies it into the G-buffer depth owner. The
+material pass tests against it with `LessEqual` for conventional depth or
+`GreaterEqual` for reverse-Z. RHI currently associates private depth with
 the first color attachment, so the transfer avoids sampling a bound allocation.
 The resolve exports the resulting depth back to the logical output. Both geometry passes use the same
 geometry transforms, camera and viewport-relative extent. The prepass uses the same authored vertex stage and writes
-no color. Opaque packets use the editable `main_shaders/depth.slang` void function without material evaluation.
+no color. Opaque packets use `DepthMain` in `main_shaders/depth.lusl` without material evaluation.
 Masked packets run afterward through the existing `ForwardShadow` coverage fragment, with color writes disabled;
 its encoded shadow color is ignored and fixed-function raster depth is stored. Both retain the color pass's vertex
 stage, instances, material uniforms, base texture and sampler. The shared `SampleBaseTexel` helper applies UV0/UV1
@@ -7710,6 +7720,8 @@ ctest --test-dir out/sdk-masked-prepass --output-on-failure
 The native renderer SDK configuration also builds this consumer and registers its CTest. The source-tree G3 fixture adds native depth samples,
 vertex-alpha threshold checks, rejected-update preservation, LUSL/Slang parity and
 [real RenderDoc replay inspection](../architecture/graphics-debugging.md#g3-measured-headless-replay-evidence).
+
+### Clustered light assignment
 
 Light assignment reuses the [portable L5 clustered profile](../architecture/renderer-systems.md#l5-opt-in-portable-scaling).
 The CPU builds conservative 8×8×8 world-space cells over the scene's transformed
@@ -8123,6 +8135,155 @@ use a copy of the linear package with its little-endian version word at
 byte offset 4 set to 39. Versions 39 and 40 have identical record layouts.
 The older version disables the near regions while preserving the compiled
 shaders, export size and World.
+
+#### Directional allocation beyond the near split
+
+**Keep the 10–12 m default.** Moving the overlap helped the narrow doorway
+crossing, but disabled the fine map on every wide view. The three-map control
+reduced error on this route at the cost of a coarser fallback and more caster
+draws. Neither warrants changing the default graph, World viewport controls or
+installed game packages. These are offline comparisons for
+[issue 1992](https://github.com/The-Ludus-Project/Ludus/issues/1992).
+
+Rebuild the relocated consumer above. Run from the repository root with
+Python 3.12 and NumPy 2 (measured with 2.5.5).
+
+```bash
+mkdir -p out
+LUDUS_MEASURE_DIRECTIONAL_REPLAY=1 LUDUS_DIRECTIONAL_CAPTURE=out/sdk.raw \
+  out/replay/ludus_directional_near_replay > out/replay.log
+python tests/sdk_consumer/directional_near/compare_sampling.py out/replay.log out/sdk.raw out/sampling.json
+python tests/sdk_consumer/directional_near/test_sampling.py
+```
+
+The arm64 Metal SDK at `792fc671a` recooked linear package SHA-256
+`ff8092fd0f6427b3f26a72c525d223503ebbe7484b661b3ed7356b630d9b1e7a`.
+Its first 24 images matched the **published** World hash above. The script
+checks that hash and consumes the SDK's actual camera and light sequence
+through revision 44. The maximum difference from the 44 measured centre
+values was 0.00162, rounded up. Only this baseline ran on Metal.
+
+The model intersects camera rays with the visible floor, excludes the wall
+and roof, and tests independent rays toward each light against the quads.
+At map texel centres it rasterizes their projected bounds, packs depth and
+slope, and compares four taps at exact receiver positions. This isolates
+allocation from depth reconstruction uncertainty. The extended views add
+0.7 and 1.35 radian lenses, a 12 cm opening, the ±1,500 m offscreen wall at
+0.05 rise/run, an elevated 12 cm receiver strip, a 40-to-9 m cut and turns
+across the doorway. There are 172 light frames and 889,581 receiver pixels,
+including 1,536 on the strip. The JSON includes each frame, both worst
+projected texel dimensions, and median, p95 and maximum absolute visibility
+error per depth band. Each nonzero blend contributor counts toward the
+worst footprint, following the maximum-error question in
+[Lloyd et al., §5](https://gamma-web.iacs.umd.edu/WNP/files/WNP-REVISED.pdf).
+
+| Forward depth (m) | Shipped worst X × Y (pixels) | Shipped MAE / p95 | Shifted MAE | Middle MAE | Current depth MAE | Pages MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Below 10 | 216 × 7 | 0.01092 / 0 | 0.01986 | 0.01092 | 0.02872 | 0.00221 |
+| 10–12 | 632 × 275 | 0.22741 / 0.972 | 0.01018 | 0.01415 | 0.02441 | 0.00173 |
+| 12–14 | 526 × 223 | 0.34927 / 1 | 0.00854 | 0.01367 | 0.01926 | 0.00227 |
+| 14–16 | 450 × 187 | 0.11405 / 1 | 0.04980 | 0.00892 | 0.01548 | 0.00177 |
+| 16–30 | 395 × 165 | 0.06307 / 1 | 0.06307 | 0.00217 | 0.02873 | 0.00172 |
+| 30–32 | 210 × 30 | 0.14119 / 1 | 0.14119 | 0.10470 | 0.14119 | 0.01644 |
+| 32 and beyond | 197 × 28 | 0.02222 / 0 | 0.02222 | 0.02222 | 0.02222 | 0.00322 |
+
+The common per-light reservation is 1,310,720 texels or 10 MiB at four
+bytes each for colour and depth, including a one-texel border per side.
+This counts occupied regions within the atlas. It excludes physical packing,
+sky and overlapping generations. The shipped 512² + 1024² and shifted
+14–16 m layouts use identical fits. The third range, suggested by
+[redorav's capture, Shadow Maps](https://www.elopezr.com/the-rendering-of-middle-earth-shadow-of-mordor/),
+uses 512² near, 512² at twice the step through 30–32 m, and 768 × 1024
+whole-scene. Apply the same snapped-sphere guard to each local range.
+A failed fit uses the next available map. At 9, 10, 11, 12 and 16 m the
+blocked Sun probe read 0, 0.010, 0.563, 1 and 1 in the baseline model,
+0, 0, 0, 0 and 0.996 shifted, and zero throughout with the middle map.
+
+| Policy | All-pixel MAE | Worst consecutive edge drift (m) | Missing edges | Cold draws |
+| --- | ---: | ---: | ---: | ---: |
+| Shipped | 0.06233 | 0.0875 | 36 | 688 |
+| Shifted | 0.02601 | 0.0459 | 32 | 624 |
+| Middle | 0.01136 | 0.0783 | 17 | 968 |
+| Current depth | 0.02725 | <0.0001 | 42 | 568 |
+| Previous frame | 0.02876 | <0.0001 | 41 | 572 |
+| Sparse depth | 0.03431 | 0.0004 | 43 | 580 |
+
+Track the 50% contour in 5 mm steps across a fixed world line even when
+off camera. Count missing geometric edges separately and never measure
+drift across a disappearance. Each enabled map costs two draws and 24
+triangles on a cold fill. These totals assume no reuse. For a replacement,
+require lower route error, no more than 0.005 extra mean error and at most
+10% growth in either worst footprint below 10 m and beyond 32 m.
+Shifting lost the near fit in 32 frames. Middle also lost its intermediate
+fit in 32 frames and increased the far X maximum from 196.7 to 265.5 pixels.
+Both fail before a GPU or atlas lifetime trial.
+
+- **Depth analysis.** Inspired by [Lauritzen, Salvi and Lefohn](https://www.intel.com/content/www/us/en/developer/articles/technical/sample-distribution-shadow-maps.html),
+  round the visible 90th percentile up to a metre and clamp the end to
+  12–20 m. Keep the two-metre blend. Previous-frame and every-128th
+  sampling changed 60 and 52 choices respectively. The current CPU selection
+  took 0.096 / 1.533 ms median / p95 on already available depths. A runtime
+  version would need depth production, reduction and a dependency before
+  caster submission, or delayed results. No GPU synchronization time is
+  included. Reuse the existing caster sets.
+- **Pitch.** At (0, 0, 2) sweep 0–89° from the Sun direction with a fixed
+  1.35 radian lens. Apply [Wimmer, Scherzer and Purgathofer, §§4.3–4.4](https://www.cg.tuwien.ac.at/research/vr/lispsm/wimmer-egsr04-lispsm.pdf)
+  to the same square with a 1 m design near distance and 12 m end. Preserve
+  the entire near width, leaving unused texels toward the far side. Both
+  dimensions were within 5% of uniform through 0.5°, outside by 1°.
+  At 45° the footprint grew from 2.65 × 1.87 to 7.08 × 8.97 pixels.
+  Maximum adjacent edge drift rose from zero to 0.105 m. The JSON flags
+  off-frustum projections, including the two extremes. These fixed probes
+  measure the mapping even when the camera cannot see the edge.
+- **Receiver pages.** Following [Giegl and Wimmer](https://www.cg.tuwien.ac.at/research/publications/2007/GIEGL-2007-QV1/),
+  rank world pages by pixel count. Replace only the near reservation with
+  64 pages of 64², each with 62² useful samples at quarter step. Demand
+  reached 379 pages. New requests were 25.5 / 289 / 341 median / p95 / max
+  per light frame. Fills were 11 / 56 / 64, totaling 2,858 or 5,716 caster
+  draws before culling. Whole-scene fallback covered 57,764 pixels and
+  combined MAE was 0.00223. This assumes immediate fills and excludes the
+  page table. The work spikes need a scheduling and residency budget.
+
+##### Separate contact from lost coverage
+
+For a receiver rising 0.5 m/m, sweep light rises 0.55, 0.6 and 0.8,
+vertical gaps 0, 2 and 10 mm and 64 phases of a wall over one near texel.
+Hold a 128 m local depth range. Compare the shipped caster plane against a
+receiver tangent at each tap with two depth codes of epsilon, adapting
+[Dou et al., §§2–3](https://jcgt.org/published/0003/04/08/paper-lowres.pdf).
+Both had zero false shadow on the bare slope. At 0.55 with true contact
+the worst horizontal detachment grew from 1.037 to 1.070 m. Even with
+perfect comparisons 12.94% of blocked samples had less than half caster
+coverage. Blending against the all-lit coarse endpoint raised mean blocked
+visibility from 0.178 at 10 m to 0.589 at 11 m and 1 at 12 m for the
+caster plane. Computing receiver gradients and projecting them per tap
+has no demonstrated benefit here.
+
+For a 0.2-texel projected strip moving over 256 phases, test one conservative
+interval per cell, inspired by [Lecocq et al.](https://jmarvie.com/publication/2014_03_i3d/sub-pixel-shadow-mapping/).
+Round two 8-bit endpoints outward. With bias removed, centre sampling
+missed 204 phases. Intervals missed none. Budget a second eight-byte
+record per texel and halve the one-dimensional resolution to match bytes.
+Mean absolute frame change on the moving stencil was 0.00713 at baseline,
+zero with full intervals and 0.01024 at equal bytes. Conservative GPU
+coverage and attachment support remain unproven. Keep this one-edge model
+offline.
+
+##### Static far receiver control
+
+A 512² patch at 0.0234375 m per light texel covers the thin opening at the
+fixed Sun pose. Merge four neighbours only when their floor depth intervals
+intersect, adapting [Scandolo, Bauszat and Eisemann](https://doi.org/10.1111/cgf.12835).
+The flat 16-bit map and 32-bit quadtree agreed with independent visibility
+at all grid centres and on the 128-sample split crossing. Moving 0.49 texel
+off centre gave 0.00781 MAE. Flat storage was 524,288 bytes, tree storage
+8,660 bytes and interval scratch 1,398,100 bytes, excluding Python objects.
+One offline run took 7.10 ms for the flat cook plus 13.26 ms to compress.
+The 128 lookups took 19 versus 182 µs. The model selects live shadows on
+wall, mask or light changes. This floor-only approximation does not justify
+a runtime format. The 18 km receiver is flat and the remote blocker is a
+mesh. There is no missed heightfield horizon here to trigger the conditional
+terrain compression, live rebuild or streaming studies.
 
 ### Sky visibility
 
@@ -13088,7 +13249,7 @@ helpers.
 | `ScatterWavePolarization(inout state, incident, normal, mueller, polarizingWeight)` | Scatter the state back through an event: rotate into its s/p frame, apply the normalized Mueller matrix with weight `polarizingWeight` and depolarize the rest |
 | `EvaluateWavePhase`, `MakeWavePhaseMueller`, `ScatterWavePhasePolarization` | The same for a volume event's declared [phase model](#phase-matrices-of-volume-events): its phase function, its normalized matrix in the scattering-plane frames, and the scatter itself |
 | `MakeWaveConductorMueller(cosine, eta)`, `MakeWaveDielectricMueller(cosine, eta, isThin, isViewerInside, isReflected)` | Normalized Mueller matrices of Fresnel reflection by a complex index, and of solid and thin glass events |
-| `ScatterStandardBsdfPolarization`, `ScatterDielectricPolarization` | The same for a `MaterialSample`'s rough event or glass event |
+| `ScatterStandardBsdfPolarization`, `ScatterDielectricPolarization`, `ScatterSmoothConductorPolarization` | The same for a `MaterialSample`'s rough event, glass event or [smooth conductor](#smooth-conductors) mirror |
 | `MeasureWaveUnpolarized(state)`, `MeasureWaveLinearPolarizer(state, axis)` | The measured fraction of natural light, or of light that left an ideal linear polarizer along `axis` |
 | `ComputeWaveFresnelCoefficients`, `ApplyWaveFresnelMueller`, `RotateWaveStokes`, `ApplyWaveLinearPolarizer`, `ConvertWaveReflectanceToIndex` | Complex Fresnel coefficients `(f_ss, f_pp)`, Eq. (29)'s Mueller matrix, a Stokes frame rotation, an ideal polarizer's intensity and Gulbrandsen's index of a reflectance, shared with the `steinberg-physical-optics` template |
 
@@ -13436,7 +13597,9 @@ the measured light travels and `y = P × x`. At each scattering event of a path:
    event's normal `n` (the half vector of a rough lobe, the oriented shading normal of
    glass). Its normal is `s = normalize(i × n)`. At normal incidence, where `i × n`
    vanishes, the event uses `i × P`, and for exact backscatter the frame's current
-   `y`; any `s` across the normal gives the same Mueller matrix there.
+   `y`; any `s` across the normal gives the same Mueller matrix there. The
+   [sweep below](#frame-and-grazing-singularities) shows that the switches between
+   these choices leave no discontinuity.
 2. The covector **rotates** into the outgoing s/p frame, `x = p = s × P`, `y = s`.
    The angle `phi` from the current `x` to `p` enters only as `cos 2phi = px^2 - py^2`
    and `sin 2phi = 2 px py`, where `(px, py)` are `p`'s components in the current
@@ -13520,17 +13683,74 @@ captures. Absorption scales both polarizations alike and keeps the covector. Iss
 #2958 tracks wiring the phase models into medium and subsurface events once those
 exist in the CPU oracle and the GPU reference.
 
+#### Smooth conductors
+
+A `Conductor` whose GGX widths `AlphaU` and `AlphaV` both lie below
+`LUDUS_SMOOTH_INTERFACE_ALPHA` (`0.001`, pbrt-v4's
+`TrowbridgeReitzDistribution::EffectivelySmooth`) is a **delta mirror** in optical
+transport (issue #2953): the `wave-tracing` template in every export, and a
+reference capture with an `OpticalWavelengthWorld`. Its sample is the mirror
+direction about the shading normal, weighted per channel by the unpolarized
+conductor Fresnel reflectance `(|r_s|^2 + |r_p|^2)/2` of that channel's `Eta` and
+`K`, with density one. The event applies the Fresnel Mueller matrix of the channel
+means of `Eta` and `K` at the shading normal, like a rough conductor lobe's
+Fresnel part, and the coherent chain relays through it as through a thin pane's
+reflection: emission found by the mirror's continuation keeps its field ratio.
+Like glass, a smooth conductor takes no next-event estimate, directional light,
+bidirectional light vertex or wave-aware light point; the camera strategy owns its
+paths. Other captures and templates keep the GGX lobe at its authored width.
+
+Optical captures count no emission found by a rough vertex's continuation, so a
+polished metal at the importers' alpha floor (`MIN_MATERIAL_ALPHA`, `1e-4`) relays
+almost nothing through a GGX lobe: next-event estimation rarely meets so narrow a
+lobe. The mirror delivers what the lobe's limit does.
+
+The copper control after Kai Berger, Andrea Weidlich, Alexander Wilkie and Marcus
+Magnor, "Verifying and Modeling the Polarizing Reflectance of Real-World Metallic
+Surfaces", IEEE Computer Graphics and Applications 32(2), 2012, Section 3.2,
+Eq. (1), checks the ellipsometric ratio `r_p/r_s = tan(Psi) exp(i Delta)`:
+
+- **Setup.** Monochromatic 633 nm light, from an unpolarized emitting panel through
+  a linear polarizer at 45 degrees between `p` and `s`, reflects once from a smooth
+  conductor of index `0.27 + 3.41i` at 45 and 70 degrees of incidence. Ludus
+  conductors carry one index at every wavelength, so the control declares this
+  index rather than copper's dispersion; Berger et al.'s Fig. 5 (copper at 70
+  degrees) is only a qualitative check that `|r_p/r_s|` and `Delta` lie in the
+  measured range.
+- **Bases.** The plane of incidence holds the camera's view and the normal;
+  `s = normalize(i × n)` is shared by both waves and `p = s × k` for the incident
+  and the reflected wave, so `(p, s, k)` is right-handed for each. In this basis
+  Born and Wolf's `r_p` maps the incident field `(E_p, E_s)` to `(r_p E_p, r_s E_s)`
+  and equals `-r_s` at normal incidence. The binary64 reference is
+  `tests/fresnel_reference.h`.
+- **Observables.** Analyzers at `theta` from `p` towards `s` measure
+  `I(theta) = |cos(theta) r_p + sin(theta) r_s|^2/4`; four of them give
+  `tan(Psi) = sqrt(I(0)/I(90))` and `cos(Delta) = (I(45) - I(135))/(2 sqrt(I(0) I(90)))`.
+  Linear analyzers see only `|Delta|`, compared with `|arg(r_p/r_s)|` after wrapping
+  into `[-pi, pi]`; its sign needs a circular analyzer (issue #2957). A reflected
+  basis with the wrong handedness flips `cos(Delta)` while total power stays the
+  same, so the control detects it.
+- **Frame.** The analyzers are repeated in a frame rotated by 30 degrees while the
+  physical setup stays fixed; rotating their Stokes parameters back reproduces the
+  same `Psi` and `Delta`.
+- **Unpolarized control.** Without polarizers the polarimetric capture reproduces
+  the scalar capture, whose mirror reflects the analytic `(|r_s|^2 + |r_p|^2)/2`.
+
 #### Sources and sensor
 
 - **Lights** emit natural, unpolarized light. With `WT_LIGHT_POLARIZER` `1`, light
   leaves every light through an ideal linear polarizer whose axis is the setting's
   world axis projected across the light's direction: the measurement becomes
-  `(c0 + c1 cos 2theta + c2 sin 2theta)/2`. A direction along the axis passes nothing.
+  `(c0 + c1 cos 2theta + c2 sin 2theta)/2`. A direction along the axis has no
+  transverse orientation; it measures the average over the polarizer's orientations,
+  `c0/2`, which is the limit of the nearby directions for every measurement without a
+  linear part.
 - **The camera** measures the intensity, covector `(1, 0, 0, 0)`. With
   `WT_CAMERA_POLARIZER` `1`, an ideal linear analyzer at the setting's angle from the
   image's right towards its up measures `(1/2, 1/2, 0, 0)` in a frame whose `x` is
   the analyzer axis. A reference capture's analyzer is a world axis, projected
-  across each camera ray.
+  across each camera ray. A camera ray along that axis measures the average over the
+  analyzer's orientations, `(1/2, 0, 0, 0)`.
 
 #### Connection operators and polarization
 
@@ -13563,16 +13783,108 @@ from the scalar interference proposal; the polarization factor is part of the
 integrand, and the estimator divides by the proposal's exact density, so the
 estimate stays unbiased.
 
+#### Frame and grazing singularities
+
+The frames and Mueller matrices above have singular configurations: normal
+incidence and exact backscatter, where the plane of incidence is undefined; grazing
+incidence, where transmission vanishes; and polarizer axes along the propagation. Issue
+#2954 sweeps them. `wave_polarization_sweep.h` builds 13,979 cases:
+
+- **Events:** conductor and rough (half-vector) reflection, solid glass reflected and
+  refracted from either side, thin glass reflected and transmitted, a relay through a
+  slab, and total internal reflection followed by a conductor.
+- **Angles:** 23 incidence angles from 0 to 90 degrees, with pairs on both sides of
+  each frame switch: `|i × n|^2 = 1e-10` at sine `1e-5`, and `|i × P|^2 = 1e-10` at
+  sine `5e-6` for a mirror (`1e-5` for a rough event).
+- **Normals and azimuths:** a generic normal, the `z` axis (where binary32 directions
+  near the normal are exact) and the `y` axis (where `MakeWavePolarizationAxis` changes
+  its helper), at three azimuths of the plane of incidence.
+- **Polarizers:** crossed polarizers at three analyzer angles, an analyzer or light
+  polarizer along its propagation, and each polarizer alone.
+
+The reference transports the light's Stokes vector forward in binary64, with explicit
+s/p frames, `atan2` frame angles and the glass transmittances of the textbook
+amplitude transmission coefficients. The helpers carry the camera's covector backward
+in binary32. The sweep found two discontinuities in the polarization helpers and no
+frame error, and its capture found a third in the GPU's astigmatic relay:
+
+- **Grazing transmission.** Glass transmission took `T = 1 - R`, which cancels
+  towards grazing incidence: at `cos_i = 1e-7` solid glass gave `b = 0.29` instead
+  of `0.385`, and below `1e-8` the identity. Both `T_s` and `T_p` vanish like `cos_i`
+  with `T_p/T_s -> eta^2`. The helpers now take `T = 4 cos_i Re(u conj(v))/|u + v|^2`
+  from each coefficient `r = (u - v)/(u + v)` and divide out `4 cos_i`. Transmission
+  then reaches its limit, `b = (eta^2 - 1)/(eta^2 + 1)` and `c = 2 eta/(eta^2 + 1)` for
+  solid glass, at grazing incidence itself. Glass sampling picks transmission with a
+  probability proportional to `T`, so these paths carry ordinary weight. A
+  transmission without a transmitted wave (total internal reflection) keeps the
+  identity, which no path samples.
+- **Axes along the propagation.** A light polarizer whose axis lay within `1e-5` of the
+  light's direction passed nothing, although every nearby direction passes half of
+  unpolarized light. An analyzer there took an arbitrary helper axis. Both now measure
+  the average over their orientations, as described under
+  [Sources and sensor](#sources-and-sensor).
+- **Nearly normal relays on Metal.** A slab tilted by `1e-4` radians or less turns its
+  legs so little that the relay's footprint, although
+  [astigmatic](#astigmatic-relays), is exactly isotropic in binary32. The envelope cone
+  took its axis from `atan2(D_xy, (D_xx - D_yy)/2)`, which Metal evaluates to NaN for
+  `atan2(0, 0)`; its cosine and sine then collapsed the cone's axis, and the GPU
+  rejected the relay as an invalid shadow segment, while the binary64 CPU oracle
+  accepted it. Both implementations now resolve a zero half difference without
+  `atan2`: an isotropic footprint keeps the leg's first axis. Exact normal incidence was
+  unaffected, because its legs are parallel and stay stigmatic.
+
+After these fixes, on an Apple M5:
+
+- **CPU oracle** (`wave_polarization_tests.cpp`, `[wave-polarization]`): every
+  measurement is within `2e-6` of the reference (worst `2.0e-7`), as is every Mueller
+  element (worst `3.5e-7`). Steps between neighbouring angles match the reference's
+  steps within twice the tolerance. Turning the sensor's frame changes no measurement by
+  more than `2.4e-7`; rotating the whole setup rigidly, which moves the world helper
+  axis, by more than `6.0e-7`. Glass transmission matches its analytic grazing limit
+  within `2e-6` for `cos_i` from 0 to `1e-6`. No case produces a NaN.
+- **GPU** (`wave_polarization_sweep_gpu_tests.cpp`, `[reference-compute]`): the
+  test-only kernel `wave_polarization_sweep_gpu.slang` runs `wave_polarization.slang` on
+  every case, with the sensor frame turned by a different angle per case. Its Mueller
+  matrices, light propagation and measurements equal the CPU oracle's within `2e-6`
+  (on Metal they are bit for bit equal), and its frame is unit and transverse. Its
+  covector, expressed in the CPU's frame, matches as well: near a frame switch one
+  rounding may choose a different `s` axis. Measurements lie within `2e-6` of the
+  binary64 reference (worst `2.2e-7`). The kernel dispatches 1,024 cases at a time,
+  within the RHI's default 256 KiB readback.
+- **Transport** (`reference_compute_tests.cpp`): reference captures of Malus's law
+  through a glass slab and by glass reflection, at tilts of 0, `4.9e-6`, `5.1e-6`,
+  `9.9e-6`, `1.01e-5` and `1e-3` radians, read `(1/2) cos^2(theta)` of the scalar capture
+  within `2e-5` per pixel on the CPU oracle and the GPU for analyzers at 0, 60 and
+  90 degrees. Before the relay fix the GPU rejected every tilt from `4.9e-6` to `1e-4`.
+  `wave_astigmatism_tests.cpp` checks the decomposition of isotropic and equal-diagonal
+  footprints, including a negative-zero half difference.
+- **Kernel sizes:** the fixes add no `[noinline]` helper. Cooked to SPIR-V, the largest
+  per-program kernel, ShadeWave of multiple-edge UTD with bidirectional light
+  vertices and polarization, grows from 1,666,732 to 1,669,804 bytes, 427,348 under
+  the 2 MiB artifact limit. With wave-aware light points it grows from 1,033,304 to
+  1,036,356 bytes. The Metal check "Scene wave graph repeats its wave and
+  closure-program exports bit for bit" passed 64 of 64 runs.
+
+Near the critical angle `cos_t = sqrt(1 - sin_i^2/eta^2)` is ill-conditioned:
+binary32 resolves `cos_t^2` only to about its unit roundoff `epsilon`, so `cos_t` and
+the Mueller matrix only to about `epsilon/cos_t`. The sweep widens its tolerance by
+that amount for each solid-glass event; this matters only for a relay that enters at
+grazing incidence and so leaves at the critical angle.
+
+Edge operators (UTD, multiple-edge UTD and Fraunhofer) build no frame: their
+coefficients are equal for both polarizations, so they leave the covector unchanged,
+and the sweep covers the receiver and light-vertex events around them.
+
 #### Approximations and omissions
 
 - One wavelength-independent index per rough lobe: the channel means of the RGB
   conductor data or of the normal reflectance. Spectral conductor data would remove
   this approximation.
-- Smooth conductors are not delta events in Ludus: conductors are GGX lobes with an
-  alpha floor, so a polished copper mirror scatters through the rough mix. The
-  single-bounce copper control of issue #2282 (amplitude and relative phase of
-  `r_p/r_s`, after Berger et al., IEEE CG&A 32(2)) waits for a smooth conducting
-  interface; until then the helper's Fresnel coefficients are checked against it.
+- A smooth conductor is a mirror only in optical transport, and only below
+  `LUDUS_SMOOTH_INTERFACE_ALPHA`; a conductor just above it is a GGX lobe that
+  optical captures relay poorly ([Smooth conductors](#smooth-conductors)). Other
+  smooth reflectors, such as a coated or metallic-roughness material at its
+  roughness floor, stay GGX lobes.
 - Birefringent media, such as the retarder plate of Steinberg's EGSR 2019 control,
   are not modelled; every medium is isotropic.
 - Circular polarizers, partially polarized or coherent sources and a sensor with a
@@ -13624,6 +13936,23 @@ On an Apple M5 with Metal:
 - The largest per-program SPIR-V kernel, multiple-edge UTD with bidirectional
   connections and wave-aware light points, grows from 1,586,868 to 1,689,632 bytes
   with `WT_POLARIZATION` `1`, within the 2 MiB limit.
+- [Smooth conductors](#smooth-conductors) (issue #2953): `wave_polarization_tests.cpp`
+  checks the mirror sample's direction and per-channel reflectance against the
+  binary64 Fresnel equations at 0, 45, 70 and 85 degrees, and the
+  `LUDUS_SMOOTH_INTERFACE_ALPHA` threshold. `reference_compute_tests.cpp` renders
+  the copper control on the CPU oracle and the GPU: every pixel of 10 captures per
+  angle matches the other implementation within `2e-5` and its analytic analyzer
+  ratio within `2e-5`. `tan(Psi)` (0.970966 at 45 degrees, 0.932405 at 70) and
+  `|Delta|` (2.74305 and 1.88372 radians) match the binary64 reference within
+  `1.5e-7` relative and `5e-7` radians in both analyzer frames, and the scalar
+  capture's mean matches `(|r_s|^2 + |r_p|^2)/2` within `2e-7`.
+  `wave_scene_graph_tests.cpp` cooks the template with a copper mirror at 45
+  degrees: every pixel sees the lamp at `0.915801` of its direct radiance, the
+  optical and geometric exports agree, and between crossed polarizers every pixel
+  measures `|r_s|^2/(4R) = 0.257364` of the unpolarized cook. The largest
+  per-program SPIR-V kernel grows from 1,719,052 to 1,731,820 bytes, and
+  "Scene wave graph repeats its wave and closure-program exports bit for bit"
+  passed 64 of 64 runs on Metal.
 
 ### Declared scalar connection integral
 
@@ -14479,7 +14808,9 @@ shape of the leg's far end and is a cylinder where the near end is wider. A dist
 source's cone is the cylinder of `sqrt(2)` times its waist ellipse. The cone/triangle
 and cone/box tests of Emre, Kanak and Steinberg trace it unchanged. Its flattest
 admitted cross-section has a minor/major ratio of `0.001`
-(`LUDUS_WAVE_CONNECTION_MIN_MINOR_TO_MAJOR`); a flatter cone is widened to it.
+(`LUDUS_WAVE_CONNECTION_MIN_MINOR_TO_MAJOR`); a flatter cone is widened to it. A
+circular far end keeps the leg's first transverse axis (see
+[Frame and grazing singularities](#frame-and-grazing-singularities)).
 
 **Operators.**
 

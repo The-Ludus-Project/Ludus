@@ -1,0 +1,26 @@
+Infinite, 3D Head Scan by Lee Perry-Smith, via the three.js examples
+Creative Commons Attribution 3.0 Unported
+https://creativecommons.org/licenses/by/3.0/
+
+Source and changes for the Ludus UV paint study
+https://github.com/The-Ludus-Project/Ludus/tree/792fc671afd20b97b905bbbd70e2d1c078b4bd81/tests/scenes/characters/infinite-head
+
+Codex added a teal chevron to the supplied Map-COL.jpg and added a gold
+stripe in a second pass. initial.png and revision.png are the resulting
+base-color maps. The remaining PNGs are unlit renders of the supplied mesh
+before, during and after painting. These derivatives retain CC BY 3.0.
+The original mesh, UV layout and normal map are unchanged by the study.
+
+The upstream scan notice follows.
+
+The original license notice, distributed with the files:
+
+    Creative Commons Licence
+    Infinite, 3D Head Scan by Lee Perry-Smith is licensed under a Creative Commons Attribution 3.0 Unported License.
+    Based on a work at www.triplegangers.com.
+    Permissions beyond the scope of this license may be available at http://www.ir-ltd.net/
+    Please remember: Do what you want with the files, but always mention where you got them from...
+
+Source: the three.js repository, examples/models/gltf/LeePerrySmith, at commit
+ab6386854db0dcebd9800b95a9a5effde6071b19:
+https://github.com/mrdoob/three.js/tree/ab6386854db0dcebd9800b95a9a5effde6071b19/examples/models/gltf/LeePerrySmith

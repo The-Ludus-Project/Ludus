@@ -629,6 +629,9 @@ extern slang
                                    in float32 alpha,
                                    in float32 probability,
                                    in float32x3 u);
+    bool IsSmoothConductorMaterial(in MaterialSample material);
+    StandardBsdfTransportSample SampleSmoothConductorTransport(in MaterialSample material,
+                                                               in float32x3 viewDirectionWorld);
     GgxReflectionTerms EvaluateGgxReflectionTerms(in float32x3 color,
                                                   in float32 metallic,
                                                   in MaterialModel model,
@@ -1000,6 +1003,10 @@ extern slang
     void ScatterWavePhasePolarization(inout WavePolarization inoutState,
                                       in float32x3 incidentWorld,
                                       in WavePhaseModel model);
+    void ScatterSmoothConductorPolarization(inout WavePolarization inoutState,
+                                            in MaterialSample material,
+                                            in float32x3 viewDirectionWorld,
+                                            in float32x3 sampledDirectionWorld);
     enum class WaveConnectionOperator : uint32
     {
         AngularSpectrum = 0,

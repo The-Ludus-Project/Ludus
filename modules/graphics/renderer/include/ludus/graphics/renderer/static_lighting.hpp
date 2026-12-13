@@ -118,6 +118,13 @@ struct StaticLightingChart final
     /// Rgba8Unorm for centroid charts, Rgba16Float (little-endian binary16) for experimental corner charts.
     rhi::RasterFormat Format = rhi::RasterFormat::Rgba8Unorm;
 };
+/// Grid-wide probe validity at bake time, independent of individual receiver visibility.
+struct StaticGiProbeCounts final
+{
+    foundation::uint32 Rejected = 0; ///< Probes rejected for insufficient clearance from geometry.
+    foundation::uint32 Total = 0;    ///< All grid points, including rejected probes and excluding texture padding.
+};
+
 /// Borrowed linear RGBA8 probe atlas. Bytes remain valid until the bake is destroyed.
 struct StaticGiProbeAtlas final
 {
@@ -131,6 +138,12 @@ struct StaticGiProbeAtlas final
     foundation::float32 IrradianceScale = 0;
     /// Complete tightly packed mip in top-left row order.
     foundation::BorrowedView<const foundation::uint8> Pixels;
+
+    /// Read the baked validity flags independently of irradiance and receiver visibility.
+    /// Keep the atlas bytes alive and immutable for the call. No device or bake job is required.
+    /// @param outCounts Receives both counts on success and remains unchanged on failure.
+    /// @return False for a disabled or invalid grid, wrong atlas extent or invalid byte view.
+    [[nodiscard]] bool TryGetProbeCounts(StaticGiProbeCounts& outCounts) const noexcept;
 };
 
 /// @brief Input problems the bake tolerated instead of failing, available once preparation completes.

@@ -23,6 +23,9 @@
 //   single-scattering phase matrix and the degree of polarization of Rayleigh scattering by small spheres, reduced
 //   here to the normalized form of the interface matrices: the tests derive it independently from the radiation of
 //   the induced dipole.
+// - Glass transmittances come from the Fresnel denominators rather than 1 - R, and a polarizer or analyzer whose axis
+//   lies along the propagation measures the average over its orientations; render-graph-authoring.md, "Frame and
+//   grazing singularities", records the sweep behind both (issue #2954).
 // The implementation is original; it uses neither paper's code.
 namespace ludus::graphics::renderer::internal
 {
@@ -39,6 +42,9 @@ constexpr float32 INVERSE_PI = static_cast<float32>(1 / math::kPi);
 constexpr float32 ISOTROPIC_PHASE = 0.25f * INVERSE_PI;
 /// 3 / (16 pi) per steradian, which normalizes Rayleigh's (1 + cos^2) over the sphere; WAVE_RAYLEIGH_PHASE_SCALE.
 constexpr float32 RAYLEIGH_PHASE_SCALE = 0.1875f * INVERSE_PI;
+/// The power transmittance T = TRANSMITTANCE_SCALE cos_i Re(...) / |...|^2 of a Fresnel interface; see
+/// ComputeReducedTransmittances.
+constexpr float32 TRANSMITTANCE_SCALE = 4;
 math::Vector2 MultiplyComplex(math::Vector2 first, math::Vector2 second) noexcept
 {
     return {first.X * second.X - first.Y * second.Y, first.X * second.Y + first.Y * second.X};
@@ -73,6 +79,35 @@ math::Vector3 NormalizeVector(math::Vector3 value) noexcept
 {
     return value / math::Sqrt(math::Dot(value, value));
 }
+/// axisWorld without its component along directionWorld.
+math::Vector3 ProjectAxisAcross(math::Vector3 directionWorld, math::Vector3 axisWorld) noexcept
+{
+    return axisWorld - directionWorld * math::Dot(axisWorld, directionWorld);
+}
+/// cos_t, the principal square root of 1 - sin_i^2 / eta^2, whose real part is nonnegative.
+math::Vector2 ComputeTransmittedCosine(float32 clampedCosine, math::Vector2 eta) noexcept
+{
+    const math::Vector2 sineOverEtaSquared =
+        DivideComplex({1 - clampedCosine * clampedCosine, 0}, MultiplyComplex(eta, eta));
+    return ComputePrincipalSquareRoot(math::Vector2{1, 0} - sineOverEtaSquared);
+}
+/// The power transmittances (X = T_s, Y = T_p) divided by TRANSMITTANCE_SCALE cos_i: 1 - |r|^2 =
+/// 4 Re(u conj(v)) / |u + v|^2 for r = (u - v) / (u + v), so T_s = 4 cos_i Re(eta cos_t) / |cos_i + eta cos_t|^2 and
+/// T_p = 4 cos_i Re(eta conj(cos_t)) / |eta cos_i + cos_t|^2. Unlike 1 - R, this does not cancel towards grazing
+/// incidence, and the removed factor cos_i keeps the ratio T_p / T_s finite at grazing incidence itself. Zero for no
+/// transmitted wave (total internal reflection or a zero index).
+math::Vector2 ComputeReducedTransmittances(float32 clampedCosine, math::Vector2 eta) noexcept
+{
+    const math::Vector2 transmittedCosine = ComputeTransmittedCosine(clampedCosine, eta);
+    const math::Vector2 etaTransmittedCosine = MultiplyComplex(eta, transmittedCosine);
+    const math::Vector2 perpendicularSum{clampedCosine + etaTransmittedCosine.X, etaTransmittedCosine.Y};
+    const math::Vector2 parallelSum = eta * clampedCosine + transmittedCosine;
+    const float32 perpendicularDenominator = math::Dot(perpendicularSum, perpendicularSum);
+    const float32 parallelDenominator = math::Dot(parallelSum, parallelSum);
+    const float32 perpendicular = perpendicularDenominator > 0 ? etaTransmittedCosine.X / perpendicularDenominator : 0;
+    const float32 parallel = parallelDenominator > 0 ? math::Dot(eta, transmittedCosine) / parallelDenominator : 0;
+    return {math::Max(perpendicular, 0.0f), math::Max(parallel, 0.0f)};
+}
 math::Vector4 NormalizeMueller(float32 a, float32 b, float32 c, float32 d) noexcept
 {
     if ((a > 0) == false || math::IsFinite(a) == false)
@@ -95,7 +130,7 @@ math::Vector4 MakeReflectionMueller(math::Vector2 perpendicular, math::Vector2 p
 
 math::Vector3 MakeWavePolarizationAxis(math::Vector3 directionWorld, math::Vector3 axisWorld) noexcept
 {
-    const math::Vector3 projectedWorld = axisWorld - directionWorld * math::Dot(axisWorld, directionWorld);
+    const math::Vector3 projectedWorld = ProjectAxisAcross(directionWorld, axisWorld);
     const float32 lengthSquared = math::Dot(projectedWorld, projectedWorld);
     if (lengthSquared > PARALLEL_SINE_SQUARED)
     {
@@ -122,9 +157,7 @@ void ComputeWaveFresnelCoefficients(
 {
     const float32 clampedCosine = math::Clamp(cosine, 0.0f, 1.0f);
     const math::Vector2 incidentCosine{clampedCosine, 0};
-    const math::Vector2 sineOverEtaSquared =
-        DivideComplex({1 - clampedCosine * clampedCosine, 0}, MultiplyComplex(eta, eta));
-    const math::Vector2 transmittedCosine = ComputePrincipalSquareRoot(math::Vector2{1, 0} - sineOverEtaSquared);
+    const math::Vector2 transmittedCosine = ComputeTransmittedCosine(clampedCosine, eta);
     const math::Vector2 etaTransmittedCosine = MultiplyComplex(eta, transmittedCosine);
     const math::Vector2 etaIncidentCosine = MultiplyComplex(eta, incidentCosine);
     outPerpendicular = DivideComplex(incidentCosine - etaTransmittedCosine, incidentCosine + etaTransmittedCosine);
@@ -148,26 +181,32 @@ MakeWaveDielectricMueller(float32 cosine, float32 eta, bool isThin, bool isViewe
     math::Vector2 perpendicular;
     math::Vector2 parallel;
     ComputeWaveFresnelCoefficients(cosine, {relativeEta, 0}, perpendicular, parallel);
-    const float32 perpendicularReflectance = math::Dot(perpendicular, perpendicular);
-    const float32 parallelReflectance = math::Dot(parallel, parallel);
-    const math::Vector2 cross = MultiplyComplex(perpendicular, {parallel.X, -parallel.Y});
     if (isThin == false && isReflected == true)
     {
         return MakeReflectionMueller(perpendicular, parallel);
     }
-    const float32 perpendicularTransmittance = math::Max(1 - perpendicularReflectance, 0.0f);
-    const float32 parallelTransmittance = math::Max(1 - parallelReflectance, 0.0f);
+    // Every transmitted term below carries the factor TRANSMITTANCE_SCALE cos_i of the transmittances, which the
+    // normalization removes; the reduced transmittances keep the matrix's limit at grazing incidence.
+    const float32 clampedCosine = math::Clamp(cosine, 0.0f, 1.0f);
+    const math::Vector2 reduced = ComputeReducedTransmittances(clampedCosine, {relativeEta, 0});
     if (isThin == false)
     {
-        return NormalizeMueller(0.5f * (parallelTransmittance + perpendicularTransmittance),
-                                0.5f * (parallelTransmittance - perpendicularTransmittance),
-                                math::Sqrt(perpendicularTransmittance * parallelTransmittance),
+        return NormalizeMueller(0.5f * (reduced.Y + reduced.X),
+                                0.5f * (reduced.Y - reduced.X),
+                                math::Sqrt(reduced.X * reduced.Y),
                                 0);
     }
-    const float32 series = 1 - perpendicularReflectance * parallelReflectance;
-    const float32 crossTransmittance = series > 0 ? perpendicularTransmittance * parallelTransmittance / series : 0;
+    const float32 perpendicularTransmittance = TRANSMITTANCE_SCALE * clampedCosine * reduced.X;
+    const float32 parallelTransmittance = TRANSMITTANCE_SCALE * clampedCosine * reduced.Y;
+    // 1 - R_s R_p, and T_s T_p / (1 - R_s R_p), both divided by TRANSMITTANCE_SCALE cos_i.
+    const float32 reducedSeries = reduced.X + reduced.Y - perpendicularTransmittance * reduced.Y;
+    const float32 reducedCrossTransmittance = reducedSeries > 0 ? reduced.X * reduced.Y / reducedSeries : 0;
     if (isReflected == true)
     {
+        const float32 perpendicularReflectance = math::Dot(perpendicular, perpendicular);
+        const float32 parallelReflectance = math::Dot(parallel, parallel);
+        const math::Vector2 cross = MultiplyComplex(perpendicular, {parallel.X, -parallel.Y});
+        const float32 crossTransmittance = TRANSMITTANCE_SCALE * clampedCosine * reducedCrossTransmittance;
         const float32 perpendicularThin = 2 * perpendicularReflectance / (1 + perpendicularReflectance);
         const float32 parallelThin = 2 * parallelReflectance / (1 + parallelReflectance);
         return NormalizeMueller(0.5f * (parallelThin + perpendicularThin),
@@ -175,11 +214,12 @@ MakeWaveDielectricMueller(float32 cosine, float32 eta, bool isThin, bool isViewe
                                 cross.X * (1 + crossTransmittance),
                                 cross.Y * (1 + crossTransmittance));
     }
-    const float32 perpendicularThin = (1 - perpendicularReflectance) / (1 + perpendicularReflectance);
-    const float32 parallelThin = (1 - parallelReflectance) / (1 + parallelReflectance);
+    // T / (1 + R) = T / (2 - T), divided by TRANSMITTANCE_SCALE cos_i.
+    const float32 perpendicularThin = reduced.X / (2 - perpendicularTransmittance);
+    const float32 parallelThin = reduced.Y / (2 - parallelTransmittance);
     return NormalizeMueller(0.5f * (parallelThin + perpendicularThin),
                             0.5f * (parallelThin - perpendicularThin),
-                            crossTransmittance,
+                            reducedCrossTransmittance,
                             0);
 }
 
@@ -202,7 +242,20 @@ MakeWaveSensorPolarization(math::Vector3 propagationWorld, math::Vector3 analyze
     WavePolarization result;
     result.PropagationWorld = propagationWorld;
     result.AxisWorld = MakeWavePolarizationAxis(propagationWorld, analyzerAxisWorld);
-    result.Covector = hasAnalyzer == true ? math::Vector4{0.5f, 0.5f, 0, 0} : math::Vector4{1, 0, 0, 0};
+    const math::Vector3 projectedWorld = ProjectAxisAcross(propagationWorld, analyzerAxisWorld);
+    if (hasAnalyzer == false)
+    {
+        result.Covector = {1, 0, 0, 0};
+    }
+    else if (math::Dot(projectedWorld, projectedWorld) > PARALLEL_SINE_SQUARED)
+    {
+        result.Covector = {0.5f, 0.5f, 0, 0};
+    }
+    else
+    {
+        // An axis along the propagation has no transverse orientation: the analyzer averaged over its orientations.
+        result.Covector = {0.5f, 0, 0, 0};
+    }
     return result;
 }
 
@@ -276,12 +329,13 @@ float32 MeasureWaveUnpolarized(const WavePolarization& state) noexcept
 
 float32 MeasureWaveLinearPolarizer(const WavePolarization& state, math::Vector3 axisWorld) noexcept
 {
-    const math::Vector3 projectedWorld =
-        axisWorld - state.PropagationWorld * math::Dot(axisWorld, state.PropagationWorld);
+    const math::Vector3 projectedWorld = ProjectAxisAcross(state.PropagationWorld, axisWorld);
     const float32 lengthSquared = math::Dot(projectedWorld, projectedWorld);
     if (lengthSquared <= PARALLEL_SINE_SQUARED)
     {
-        return 0;
+        // An axis along the propagation has no transverse orientation: the polarizer averaged over its orientations,
+        // which is the limit wherever one exists (for every measurement without a linear part).
+        return math::Max(0.5f * state.Covector.X, 0.0f);
     }
     const float32 x = math::Dot(projectedWorld, state.AxisWorld);
     const float32 y = math::Dot(projectedWorld, math::Cross(state.PropagationWorld, state.AxisWorld));

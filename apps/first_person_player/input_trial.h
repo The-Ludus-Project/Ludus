@@ -6,6 +6,7 @@
 #include <ludus/foundation/filesystem/persistence.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/input/relative_pointer_motion.h>
+#include <ludus/platform/frame_pacing.h>
 
 #include <string_view>
 
@@ -37,9 +38,9 @@ public:
     }
     [[nodiscard]] LUDUS_INLINE bool IsScripted() const noexcept
     {
-        return mMode == "script" || mMode == "walk";
+        return mMode == "script" || mMode == "walk" || usesController() == true;
     }
-    void Pace() const noexcept;
+    [[nodiscard]] bool Pace() noexcept;
     [[nodiscard]] TrialInput Sample(TrialInput input, foundation::uint64 tick) noexcept;
     [[nodiscard]] bool RecordPose(foundation::math::Vector3d eyeWorld,
                                   foundation::float32 yaw,
@@ -49,9 +50,16 @@ public:
     [[nodiscard]] bool Publish(foundation::uint32 width, foundation::uint32 height) noexcept;
 
 private:
+    [[nodiscard]] LUDUS_INLINE bool usesController() const noexcept
+    {
+        return mMode == "agent-aim" || mMode == "agent-route";
+    }
+
     struct SampleRow final
     {
         TrialInput Input{};
+        foundation::uint64 Target = 0;
+        foundation::uint64 Wake = 0;
         foundation::uint64 Intended = 0;
         foundation::uint64 Received = 0;
         foundation::uint64 Tick = 0;
@@ -64,6 +72,7 @@ private:
         foundation::float32 Pitch = 0;
     };
 
+    platform::FramePacer mPacer;
     foundation::filesystem::WriteDirectory mOutput;
     foundation::Array<SampleRow> mRows;
     std::string_view mMode;

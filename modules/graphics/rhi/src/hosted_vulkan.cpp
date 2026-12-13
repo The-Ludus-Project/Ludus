@@ -238,6 +238,11 @@ bool HostedProducerVulkan::Poll() noexcept
         }
         image.Fence = VK_NULL_HANDLE;
         image.IsSignaled = false;
+        if (isPresented == false)
+        {
+            // GameHost's World presentation learns that this frame will never be shown.
+            mChannelOrNull->DiscardFrame(mRing.GetGeneration(submission.Slot), submission.Image, submission.Sequence);
+        }
         mRing.CompleteSubmission(isPresented);
     }
     return true;

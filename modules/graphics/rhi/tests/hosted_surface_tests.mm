@@ -180,8 +180,12 @@ TEST_CASE("A hosted game's frame arrives in the editor with its known colour", "
     CHECK(frame.Generation == 1);
     CHECK(frame.MetalTexture.IsNull() == false);
     CheckTestColor(ReadCenterPixel(consumer, frame));
+    // The compositor showed it: reported once, and only while held.
+    CHECK(session.GetConsumer().PresentFrame(frame) == rhi::HostedConsumerStatus::Ok);
+    CHECK(session.GetConsumer().PresentFrame(frame) == rhi::HostedConsumerStatus::InvalidState);
     CHECK(session.GetConsumer().ReleaseFrame(frame) == rhi::HostedConsumerStatus::Ok);
     CHECK(session.GetConsumer().ReleaseFrame(frame) == rhi::HostedConsumerStatus::InvalidState);
+    CHECK(session.GetConsumer().PresentFrame(frame) == rhi::HostedConsumerStatus::InvalidState);
 
     // Later frames keep arriving once the image is returned.
     rhi::HostedFrame next;
@@ -373,6 +377,7 @@ TEST_CASE("The hosted consumer validates its device and frames", "[rhi][hosted][
     rhi::HostedFrame frame;
     CHECK(consumer.AcquireFrame(frame) == rhi::HostedConsumerStatus::Empty);
     CHECK(consumer.ReleaseFrame(frame) == rhi::HostedConsumerStatus::InvalidState);
+    CHECK(consumer.PresentFrame(frame) == rhi::HostedConsumerStatus::InvalidState);
     CHECK(consumer.Pump() == rhi::HostedConsumerStatus::NotConnected);
 }
 

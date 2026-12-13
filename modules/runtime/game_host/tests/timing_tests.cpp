@@ -4,9 +4,9 @@
 // frame pacing"). No case sleeps: the pacer's injected wait advances a counter,
 // so totals and window statistics are exact.
 
-#include "internal/host_pacing.h"
 #include "internal/protocol_codec.h"
 #include "internal/timing_telemetry.h"
+#include "loop_pacing_trace.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -29,11 +29,11 @@ using ludus::foundation::time::FrameClock;
 using ludus::foundation::time::FrameSample;
 using ludus::foundation::time::Timestamp;
 using ludus::foundation::time::TimeStatus;
-using ludus::platform::FramePacer;
+using ludus::platform::LoopPacing;
+using ludus::platform::LoopPacingMode;
 using ludus::platform::PaceOutcome;
 using ludus::platform::PaceResult;
 using ludus::platform::PacingClock;
-using ludus::platform::PacingStatus;
 using ludus::platform::PacingWaitStatus;
 using protocol::Message;
 
@@ -59,6 +59,8 @@ struct SyntheticClock final
 {
     uint64 Now = EPOCH_NANOSECONDS;
     uint32 WaitCount = 0;
+    uint64 RequestedDeadline = 0;
+    uint64 OversleepNanoseconds = OVERSLEEP_NANOSECONDS;
 };
 
 Timestamp ReadSyntheticNow(void* contextOrNull) noexcept
@@ -69,7 +71,8 @@ Timestamp ReadSyntheticNow(void* contextOrNull) noexcept
 PacingWaitStatus WaitSynthetic(void* contextOrNull, Duration interval) noexcept
 {
     SyntheticClock* clock = static_cast<SyntheticClock*>(contextOrNull);
-    clock->Now += interval.Nanoseconds + OVERSLEEP_NANOSECONDS;
+    clock->RequestedDeadline = clock->Now + interval.Nanoseconds;
+    clock->Now = clock->RequestedDeadline + clock->OversleepNanoseconds;
     ++clock->WaitCount;
     return PacingWaitStatus::Completed;
 }
@@ -81,7 +84,7 @@ PacingWaitStatus WaitSynthetic(void* contextOrNull, Duration interval) noexcept
 }
 
 /// The host loop's order: pace, then sample the frame clock at the frame start.
-void RunFrame(FramePacer& inoutPacer,
+void RunFrame(LoopPacing& inoutPacer,
               FrameClock& inoutFrames,
               TimingTelemetry& inoutTiming,
               const PacingClock& clock,
@@ -89,14 +92,6 @@ void RunFrame(FramePacer& inoutPacer,
 {
     const PaceResult pace = inoutPacer.Pace(clock);
     inoutTiming.Record(inoutFrames.Sample(Timestamp{syntheticClock.Now}), pace);
-}
-
-[[nodiscard]] FramePacer MakeHostPacer()
-{
-    FramePacer pacer;
-    REQUIRE(pacer.Configure({ .Interval = {INTERVAL_NANOSECONDS}, .MaximumLateness = {4 * INTERVAL_NANOSECONDS} }) ==
-            PacingStatus::Ok);
-    return pacer;
 }
 
 [[nodiscard]] Message RoundTrip(const Message& record)
@@ -134,14 +129,22 @@ void RunFrame(FramePacer& inoutPacer,
 }
 } // namespace
 
+TEST_CASE("GameHost frame-start pacing preserves the visibility and late wake schedule", "[timing][pacing]")
+{
+    LoopPacing pacing{LoopPacingMode::FixedInterval};
+    SyntheticClock synthetic{ .OversleepNanoseconds = 0 };
+    const PacingClock clock = MakeClock(synthetic);
+    ludus::tests::CheckLoopPacingTrace(pacing, synthetic, [&] { return pacing.Pace(clock); });
+}
+
 TEST_CASE("timing telemetry aggregates a paced loop over synthetic time", "[timing]")
 {
     SyntheticClock syntheticClock;
     const PacingClock clock = MakeClock(syntheticClock);
-    FramePacer pacer = MakeHostPacer();
+    LoopPacing pacer{LoopPacingMode::FixedInterval};
     FrameClock frames{Duration{FRAME_DELTA_NANOSECONDS}};
     TimingTelemetry timing;
-    timing.SetPacingInterval(pacer.GetPolicy().Interval);
+    timing.SetPacingInterval(pacer.GetInterval());
     for (uint32 i = 0; i < STEADY_FRAMES; ++i)
     {
         RunFrame(pacer, frames, timing, clock, syntheticClock);
@@ -175,7 +178,7 @@ TEST_CASE("timing telemetry keeps stalls and regressions visible without a catch
 {
     SyntheticClock syntheticClock;
     const PacingClock clock = MakeClock(syntheticClock);
-    FramePacer pacer = MakeHostPacer();
+    LoopPacing pacer{LoopPacingMode::FixedInterval};
     FrameClock frames{Duration{FRAME_DELTA_NANOSECONDS}};
     TimingTelemetry timing;
     RunFrame(pacer, frames, timing, clock, syntheticClock);
@@ -319,6 +322,21 @@ TEST_CASE("timing records round-trip and reject out-of-contract values", "[timin
     expectRejected(missing);
 }
 
+TEST_CASE("Host telemetry groups incomplete waits and preserves the exact last outcome", "[timing][pacing]")
+{
+    TimingTelemetry timing;
+    PaceResult pace;
+    timing.Record({}, pace);
+    pace.Outcome = PaceOutcome::WaitFailed;
+    timing.Record({}, pace);
+    pace.Outcome = PaceOutcome::WaitLimit;
+    timing.Record({}, pace);
+    const TimingReport report = timing.GetReport();
+    CHECK(report.PaceOther == 1);
+    CHECK(report.PaceWaitFailed == 2);
+    CHECK(report.LastOutcome == PaceOutcome::WaitLimit);
+}
+
 TEST_CASE("every pace outcome has a wire name that parses back", "[timing][protocol]")
 {
     for (const PaceOutcome outcome : {PaceOutcome::Disabled,
@@ -345,10 +363,9 @@ TEST_CASE("host pacing waits at the hidden rate while the window cannot be seen"
 {
     SyntheticClock syntheticClock;
     const PacingClock clock = MakeClock(syntheticClock);
-    HostPacing pacing;
+    LoopPacing pacing{LoopPacingMode::FixedInterval};
     CHECK(pacing.IsVisible() == true);
     CHECK(pacing.GetInterval().Nanoseconds == INTERVAL_NANOSECONDS);
-    CHECK(pacing.GetInterval().Nanoseconds == HOST_FRAME_INTERVAL_NANOSECONDS);
     CHECK(pacing.GetPacer().GetPolicy().MaximumLateness.Nanoseconds == 4 * INTERVAL_NANOSECONDS);
     CHECK(pacing.GetPacer().IsScheduled() == false);
 
@@ -368,7 +385,6 @@ TEST_CASE("host pacing waits at the hidden rate while the window cannot be seen"
     pacing.SetVisible(false);
     CHECK(pacing.IsVisible() == false);
     CHECK(pacing.GetInterval().Nanoseconds == HIDDEN_INTERVAL_NANOSECONDS);
-    CHECK(pacing.GetInterval().Nanoseconds == HOST_HIDDEN_FRAME_INTERVAL_NANOSECONDS);
     CHECK(pacing.GetPacer().GetPolicy().MaximumLateness.Nanoseconds == 4 * HIDDEN_INTERVAL_NANOSECONDS);
     CHECK(pacing.GetPacer().IsScheduled() == false);
     syntheticClock.WaitCount = 0;
@@ -422,7 +438,7 @@ TEST_CASE("timing telemetry reports the active pacing interval while hidden", "[
 {
     SyntheticClock syntheticClock;
     const PacingClock clock = MakeClock(syntheticClock);
-    HostPacing pacing;
+    LoopPacing pacing{LoopPacingMode::FixedInterval};
     FrameClock frames{Duration{FRAME_DELTA_NANOSECONDS}};
     TimingTelemetry timing;
 

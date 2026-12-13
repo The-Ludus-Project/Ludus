@@ -55,12 +55,15 @@ public:
     [[nodiscard]] QString GetInspection() const;
 
 Q_SIGNALS:
+    /// Open the built-in World's looping music settings.
+    void AmbienceRequested();
     /// Commit the climate (undefined removes it) in one undoable World edit.
     void ApplyRequested(const QJsonValue& climate);
     /// The draft changed, so the region overlay should redraw.
     void DraftChanged();
 
 private:
+    QPushButton* mAmbienceOrNull = nullptr;
     void buildLayout();
     void rebuildFields();
     void rebuildPresetFields();
