@@ -23,6 +23,10 @@ on:
         description: Build the installed-SDK World Demo and qualify Wayland output scaling
         type: boolean
         default: false
+      room_cues:
+        description: Check the relocated World Demo with scripted input and isolated Linux audio
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,6 +42,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  room-cues:
+    if: github.event_name == 'workflow_dispatch' && inputs.room_cues
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.batch_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/native-setup
+        with:
+          preset: linux-clang-development
+          conan-cache-writer: 'false'
+          compiler-cache-writer: 'false'
+      - name: Build the player and verify packaged speech, visibility and replay
+        run: |
+          ./scripts/shader-probe bootstrap
+          tools=out/host-tools/venv/bin
+          "$tools/cmake" --preset linux-clang-development -DLUDUS_BUILD_WORLD_DEMO=ON \
+            -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+            -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val"
+          "$tools/cmake" --build --preset linux-clang-development --target ludus_world_demo ludus_world_room_cue_tests
+          "$tools/ctest" --preset linux-clang-development -R '^ludus_world_room_cue_tests$' --no-tests=error --output-on-failure
+          mkdir out/pilot
+          cp out/build/linux-clang-development/apps/world_demo/ludus_world_demo out/pilot/
+          python3 apps/world_demo/package_room_cues.py out/pilot/rooms.lupak
+          mv out/pilot "$RUNNER_TEMP/relocated pilot"
+      - name: Exercise Scan and List through Wayland and PulseAudio
+        timeout-minutes: 10
+        run: |
+          bash .github/actions/apt-install/apt-install.sh --no-install-recommends \
+            sway wtype mesa-vulkan-drivers libvulkan1 pulseaudio pulseaudio-utils
+          cd "$RUNNER_TEMP/relocated pilot"
+          dbus-run-session -- python3 "$GITHUB_WORKSPACE/apps/world_demo/tests/linux_room_cues.py"
+
   wayland-scale:
     if: github.event_name == 'workflow_dispatch' && inputs.wayland_scale
     runs-on: ubuntu-24.04
@@ -75,7 +117,7 @@ jobs:
           path: out/wayland-scale
 
   host-tooling:
-    if: github.event_name != 'workflow_dispatch' || !inputs.wayland_scale
+    if: github.event_name != 'workflow_dispatch' || (!inputs.wayland_scale && !inputs.room_cues)
     name: Host tooling (ludus_tools) unit tests
     runs-on: ubuntu-24.04
     outputs:
