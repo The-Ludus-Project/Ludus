@@ -17,6 +17,12 @@
 // - A rough event is the mixture of its single-scattering microfacet lobe, which has the Fresnel Mueller matrix of
 //   the half vector, and an ideal depolarizer for its remaining (diffuse, multiple-scattering, layered) value.
 // - Free-space operators (lattice, Fraunhofer, UTD and multiple-edge chains) are scalar on each Jones component.
+// - Volume (medium and subsurface) events scatter through the phase matrix of a declared WavePhaseModel in the s/p
+//   frames of their scattering plane. Thanks to James E. Hansen and Larry D. Travis, "Light Scattering in Planetary
+//   Atmospheres", Space Science Reviews 16, 527-610 (1974), Section 2, https://doi.org/10.1007/BF00168069 , for the
+//   single-scattering phase matrix and the degree of polarization of Rayleigh scattering by small spheres, reduced
+//   here to the normalized form of the interface matrices: the tests derive it independently from the radiation of
+//   the induced dipole.
 // - Elliptical polarizers and analyzers (issue #2957) are ideal: the analyzer is a quarter-wave retarder followed by a
 //   linear polarizer, and S3 > 0 is right-handed in the optics convention declared in wave_polarization.slang.
 // - Glass transmittances come from the Fresnel denominators rather than 1 - R, and a polarizer or analyzer whose axis
@@ -32,6 +38,12 @@ constexpr float32 MAXIMUM_REFLECTANCE = 0.99f;
 constexpr float32 PARALLEL_SINE_SQUARED = 1e-10f;
 /// Absolute direction component below which MakeWavePolarizationAxis may use the y axis as its helper.
 constexpr float32 HELPER_COSINE = 0.9f;
+/// 1 / pi in binary32, as math.slang's INV_PI, so that the phase constants round as in wave_polarization.slang.
+constexpr float32 INVERSE_PI = static_cast<float32>(1 / math::kPi);
+/// The isotropic phase function, 1 / (4 pi) per steradian; WAVE_ISOTROPIC_PHASE in wave_polarization.slang.
+constexpr float32 ISOTROPIC_PHASE = 0.25f * INVERSE_PI;
+/// 3 / (16 pi) per steradian, which normalizes Rayleigh's (1 + cos^2) over the sphere; WAVE_RAYLEIGH_PHASE_SCALE.
+constexpr float32 RAYLEIGH_PHASE_SCALE = 0.1875f * INVERSE_PI;
 /// The largest ellipticity angle, a quarter of pi radians: circular polarization.
 constexpr float32 MAXIMUM_ELLIPTICITY = math::kPiF / 4; // ludus-style: magic-number a quarter of pi
 /// The power transmittance T = TRANSMITTANCE_SCALE cos_i Re(...) / |...|^2 of a Fresnel interface; see
@@ -320,6 +332,38 @@ void ScatterWavePolarization(WavePolarization& inoutState,
                            (mueller.W * covector.Z + mueller.Z * covector.W) * weight};
     inoutState.AxisWorld = NormalizeVector(math::Cross(perpendicularWorld, incidentWorld));
     inoutState.PropagationWorld = incidentWorld;
+}
+
+float32 EvaluateWavePhase(WavePhaseModel model, float32 cosine) noexcept
+{
+    if (model == WavePhaseModel::Rayleigh)
+    {
+        return RAYLEIGH_PHASE_SCALE * (1 + cosine * cosine);
+    }
+    return ISOTROPIC_PHASE;
+}
+
+math::Vector4 MakeWavePhaseMueller(WavePhaseModel model, float32 cosine) noexcept
+{
+    if (model != WavePhaseModel::Rayleigh)
+    {
+        return {1, 0, 1, 0};
+    }
+    const float32 cosineSquared = cosine * cosine;
+    return NormalizeMueller(1 + cosineSquared, cosineSquared - 1, 2 * cosine, 0);
+}
+
+void ScatterWavePhasePolarization(WavePolarization& inoutState,
+                                  math::Vector3 incidentWorld,
+                                  WavePhaseModel model) noexcept
+{
+    const float32 cosine = math::Clamp(math::Dot(incidentWorld, inoutState.PropagationWorld), -1.0f, 1.0f);
+    const float32 polarizingWeight = model == WavePhaseModel::Rayleigh ? 1.0f : 0.0f;
+    ScatterWavePolarization(inoutState,
+                            incidentWorld,
+                            inoutState.PropagationWorld,
+                            MakeWavePhaseMueller(model, cosine),
+                            polarizingWeight);
 }
 
 float32 MeasureWaveUnpolarized(const WavePolarization& state) noexcept
