@@ -2219,11 +2219,38 @@ def run_tidy(root: Path, preset: str, *, analyzer: bool = False) -> None:
     run_analysis_commands(root, commands, directory=directory)
 
 
+ANALYSIS_SOURCE_MOVES = Path("config/analysis_source_moves.json")
+
+
+def resolve_moved_analysis_source(root: Path, source: str) -> str:
+    """Return a listed analysis source, or its new path when it moved.
+
+    A batch runs main's workflow files, so their source lists are one promotion
+    behind the candidate. A source that no longer exists at its listed path but
+    is recorded in config/analysis_source_moves.json is analyzed at its new path.
+    """
+    if (root / source).exists():
+        return source
+    moves_path = root / ANALYSIS_SOURCE_MOVES
+    if not moves_path.is_file():
+        return source
+    try:
+        moves = json.loads(moves_path.read_text(encoding="utf-8")).get("moves", {})
+    except (OSError, ValueError) as exc:
+        raise EngineError(f"Cannot read {ANALYSIS_SOURCE_MOVES}: {exc}") from exc
+    destination = moves.get(source)
+    if not isinstance(destination, str):
+        return source
+    print(f"Analysis source moved: {source} -> {destination}", flush=True)
+    return destination
+
+
 def run_tidy_sources(root: Path, preset: str, sources: Sequence[str]) -> None:
     """Analyze explicitly listed compiled sources with bounded concurrency.
 
     Each source retains clang-tidy's ordinary compilation-database lookup and
     project policy. Validate the complete list before starting any analysis.
+    A source recorded as moved is analyzed at its new path.
     """
     versions = load_tool_versions(root)
     clang_tidy = find_system_tool(root, "clang-tidy", versions)
@@ -2238,7 +2265,8 @@ def run_tidy_sources(root: Path, preset: str, sources: Sequence[str]) -> None:
     compiled = compile_database_files(build_dir)
     commands = []
     seen: set[Path] = set()
-    for source in sources:
+    for listed in sources:
+        source = resolve_moved_analysis_source(root, listed)
         path = (root / source).resolve()
         if path in seen:
             raise EngineError(f"Analysis source listed twice: {source}")

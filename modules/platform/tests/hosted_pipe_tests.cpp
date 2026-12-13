@@ -44,8 +44,10 @@ TEST_CASE("A Win32 hosted pipe refuses a forged token and then admits the real w
     hosted::SocketDescriptor connection = hosted::ConnectToPipe(path);
     REQUIRE(connection.IsOpen() == true);
     REQUIRE(hosted::TryConfigureSocket(connection.Get()) == true);
+    CHECK(hosted::WaitUntilReadable(connection.Get(), {}) == false);
     REQUIRE(hosted::TrySendHello(connection.Get(), token) == true);
     REQUIRE(endpoint.Pump() == HostedEndpointStatus::Ok);
+    CHECK(hosted::WaitUntilReadable(connection.Get(), {}) == true);
     HostedRefusal refusal = HostedRefusal::None;
     const UniquePtr<Window> window = hosted::OpenWindow(Move(connection),
                                                         token,

@@ -142,6 +142,15 @@ extern slang "renderer_reference_bindings.slang"
         float32x3 PositionWorld;
         float32x3 Weight;
     };
+    enum class ConductorSpectrum : uint32
+    {
+        None = 0,
+        Silver = 1,
+        Aluminium = 2,
+        Gold = 3,
+        Copper = 4,
+    };
+    float32x2 ComputeConductorSpectrumIndex(in ConductorSpectrum spectrum, in float32 wavelengthNanometers);
     struct SurfaceParameters
     {
         float32x3 NormalTangent;

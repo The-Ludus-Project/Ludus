@@ -38,7 +38,8 @@ LUDUS_SHADER_BINDING(0) cbuffer Parameters
                          // reserved
     uint4 Tile;          // dispatched pixel region: origin x, y, then exclusive end x, y within Dimensions.xy
 };
-LUDUS_SHADER_BINDING(LUDUS_GPU_PREVIEW_SCENE_BINDING) StructuredBuffer<uint4> sceneWords;
+LUDUS_SHADER_BINDING(LUDUS_GPU_PREVIEW_SCENE_BINDING)
+StructuredBuffer<uint4> sceneWords LUDUS_SHADER_DXIL_TEXTURE_REGISTER(LUDUS_GPU_PREVIEW_SCENE_BINDING);
 float4 SceneValue(uint index)
 {
     return asfloat(sceneWords[index]);
@@ -88,15 +89,18 @@ float4x4 MakeCameraClipToWorld(float4x4 clipToEye, float3 eyeWorld)
     clipToWorld[2] += eyeWorld.z * clipToEye[3];
     return clipToWorld;
 }
-LUDUS_SHADER_BINDING(2) RWStructuredBuffer<float4> accumulation; // sum/count, compensation/error
+LUDUS_SHADER_BINDING(2)
+RWStructuredBuffer<float4> accumulation LUDUS_SHADER_DXIL_STORAGE_REGISTER(2); // sum/count, compensation/error
 #if defined(LUDUS_RENDER_GRAPH_RAY_PIPELINE)
 // An authored weighted estimator owns its numerator/denominator in persistent storage.
 // Its resolved image replaces the previous estimate, rather than averaging ratios.
 static bool graphRadianceIsResolved = false;
 #endif
 LUDUS_SHADER_BINDING(LUDUS_GPU_PREVIEW_COLORS_BINDING)
-RWStructuredBuffer<float4> colors; // Encoded RGB and binary32-exact pixel index.
-LUDUS_SHADER_BINDING(LUDUS_GPU_PREVIEW_TEXELS_BINDING) StructuredBuffer<uint4> textureWords;
+RWStructuredBuffer<float4> colors
+    LUDUS_SHADER_DXIL_STORAGE_REGISTER(LUDUS_GPU_PREVIEW_COLORS_BINDING); // Encoded RGB and binary32-exact pixel index.
+LUDUS_SHADER_BINDING(LUDUS_GPU_PREVIEW_TEXELS_BINDING)
+StructuredBuffer<uint4> textureWords LUDUS_SHADER_DXIL_TEXTURE_REGISTER(LUDUS_GPU_PREVIEW_TEXELS_BINDING);
 #ifndef LUDUS_SOFTWARE_RAY_TRAVERSAL
 LUDUS_SHADER_BINDING(LUDUS_GPU_PREVIEW_RAY_SCENE_BINDING) RaytracingAccelerationStructure rayScene;
 #endif
@@ -169,8 +173,10 @@ float4 Texel(uint t, int x, int y, uint map)
 // site, which made translated ray-graph Metal sources exceed the 2 MiB stage
 // artifact limit. SPIRV-Cross still marks the MSL function always_inline, and
 // Slang emits no inlining hint for Metal, WGSL or GLSL source; Vulkan drivers
-// make their own inlining decision when compiling the SPIR-V.
-[noinline] float4 Texture(uint t, float2 uv, uint map = 0)
+// make their own inlining decision when compiling the SPIR-V. DXIL keeps it inline:
+// DXC's SM 6.0 validator rejects the vector values left at an out-of-line call.
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED
+float4 Texture(uint t, float2 uv, uint map = 0)
 {
     if ((map == 2 ? asuint(Surface(t, 8).z) : asuint(Surface(t, map == 1 ? 6 : 4).w)) == 0)
         return float4(1);
@@ -317,7 +323,8 @@ float3 ReportGraphBoundsFailure(uint line)
 // Selected invocations append each Trace() call to this buffer. Capture writes only the
 // buffer and the private statics below: it consumes no random dimension or query budget
 // and never changes a transport value, so color and accumulation match the plain kernel.
-LUDUS_SHADER_BINDING(LUDUS_RAY_PATH_CAPTURE_BINDING) RWStructuredBuffer<uint> rayPathCapture;
+LUDUS_SHADER_BINDING(LUDUS_RAY_PATH_CAPTURE_BINDING)
+RWStructuredBuffer<uint> rayPathCapture LUDUS_SHADER_DXIL_STORAGE_REGISTER(LUDUS_RAY_PATH_CAPTURE_BINDING);
 static bool isRayPathSelected = false;
 static bool hasRayPathFailure = false;
 static uint rayPathSummary = 0;

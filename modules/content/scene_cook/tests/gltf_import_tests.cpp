@@ -34,6 +34,10 @@ using ludus::foundation::core::float64;
 using ludus::foundation::core::uint32;
 using ludus::foundation::core::usize;
 
+/// A two-texel red and black image for checking cooked texture bindings.
+constexpr std::string_view RED_BLACK_IMAGE =
+    R"({"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8Dwn4GB4T8ADfsC/qkyT+AAAAAASUVORK5CYII="})";
+
 Status ReadGltf(std::string_view bytes,
                 SceneIr& outScene,
                 DiagnosticLog& outLog,
@@ -239,8 +243,7 @@ TEST_CASE("glTF base colour factors apply once to sampled and constant textures"
 {
     ScratchDirectory scratch;
     const std::string material = R"(,"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.25,0.5,0.75,1])";
-    const std::string image =
-        R"(,"textures":[{"source":0}],"images":[{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8Dwn4GB4T8ADfsC/qkyT+AAAAAASUVORK5CYII="}])";
+    const std::string image = R"(,"textures":[{"source":0}],"images":[)" + std::string(RED_BLACK_IMAGE) + "]";
     for (const bool hasTexture : {false, true})
     {
         const std::string extra = material + (hasTexture == true ? R"(,"baseColorTexture":{"index":0})" : "") + "}}]" +
@@ -678,6 +681,61 @@ TEST_CASE("glTF extension policy: required unsupported fails, optional is report
     DiagnosticLog versionLog;
     CHECK(ReadGltf(R"({"asset":{"version":"1.0"}})", version, versionLog) == Status::Invalid);
     CHECK(HasCode(versionLog, codes::UNSUPPORTED_FEATURE));
+}
+
+TEST_CASE("glTF compressed alternatives preserve a core texture source and explain a missing fallback",
+          "[scene_cook][gltf]")
+{
+    // Khronos KHR_texture_basisu examples with and without a fallback image.
+    // https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_texture_basisu/README.md
+    ScratchDirectory scratch;
+    for (const bool hasCoreSource : {true, false})
+    {
+        CAPTURE(hasCoreSource);
+        const std::string extra =
+            std::string(R"(,"extensionsUsed":["KHR_texture_basisu"],"images":[)") + std::string(RED_BLACK_IMAGE) +
+            R"(,{"uri":"alternate.ktx2"}],"textures":[{"source":0},{)" +
+            (hasCoreSource == true ? R"("source":0,)" : "") +
+            R"("extensions":{"KHR_texture_basisu":{"source":1}}}],"materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}])";
+        WriteFile(scratch.GetPath("scene.gltf"), MakeTriangle(extra, {}, R"(,"material":0)"));
+        BestEffortResult result;
+        CookError error;
+        REQUIRE(ImportGltfBestEffort(scratch.GetPath("scene.gltf"), {}, result, error) == true);
+        const std::string_view report(reinterpret_cast<const char*>(result.Report.GetData()), result.Report.GetSize());
+        CHECK(report.contains(codes::EXTENSION_IGNORED) == true);
+        CHECK(report.contains(codes::TEXTURE_UNREADABLE) == (hasCoreSource == false));
+        ludus::resources::SceneDefinition decoded;
+        REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), decoded) ==
+                ludus::resources::Status::Ok);
+        REQUIRE(decoded.Materials.GetSize() == 1);
+        const ludus::resources::SceneTexture& texture = decoded.Textures[decoded.Materials[0].Texture];
+        if (hasCoreSource == true)
+        {
+            CHECK(texture.Width == 2);
+            CHECK(texture.Pixels[0] == 255);
+            CHECK(texture.Pixels[1] == 0);
+        }
+        else
+        {
+            // No core image: the default material falls back to an opaque white swatch.
+            for (const ludus::foundation::core::uint8 channel : texture.Pixels)
+            {
+                CHECK(channel == 255);
+            }
+            CHECK(report.contains("textures[1].source") == true);
+            CHECK(report.contains("Skipped the baseColor texture") == true);
+            CHECK(report.contains("Re-export") == true);
+            CHECK(report.contains("PNG or JPEG") == true);
+        }
+    }
+    SceneIr scene;
+    DiagnosticLog log;
+    CHECK(ReadGltf(
+              MakeTriangle(R"(,"extensionsUsed":["KHR_texture_basisu"],"extensionsRequired":["KHR_texture_basisu"])"),
+              scene,
+              log) == Status::Invalid);
+    CHECK(log.CountOccurrences(codes::EXTENSION_REQUIRED) == 1);
+    CHECK(HasCode(log, codes::EXTENSION_IGNORED) == false);
 }
 
 TEST_CASE("glTF Draco diagnostics explain the export repair and preserve the raw fallback", "[scene_cook][gltf]")

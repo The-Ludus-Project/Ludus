@@ -311,7 +311,7 @@ against the Kirchhoff area integral of the connection's Gaussian beam.
 | `brdf` | for project BRDF | Versioned reflection program described below. |
 | `program` | for program | Versioned closure program described below. |
 | `weight` | for Mix | Conductor fraction in [0, 1]. The Lambertian lobe uses the complementary weight and `base_color`. |
-| `conductor` | for Mix and coated conductor | Contains `alpha` (isotropic GGX width in [0.0001, 1]), `eta` (three positive real IOR channels), and `k` (three nonnegative extinction channels). Optical constants are at most 10000. |
+| `conductor` | for Mix and coated conductor | Contains `alpha` (isotropic GGX width in [0.0001, 1]), `eta` (three positive real IOR channels), and `k` (three nonnegative extinction channels). Optical constants are at most 10000. A Mix conductor may instead name a measured metal with `index_spectrum` (`"silver"`, `"aluminium"`, `"gold"` or `"copper"`) and only `alpha`; see [spectral conductor indices](../development/render-graph-authoring.md#spectral-conductor-indices). |
 | `coat` | for coated conductor | The [coated conductor](#coated-conductor)'s dielectric coat: `alpha`, `eta` and `thickness`. |
 | `emission` | no | Supplies the material’s linear RGB emission. |
 | `emission.radiance` | yes | Constant emitted linear Rec. 709 radiance in W/(sr·m²) per channel; finite and nonnegative. |

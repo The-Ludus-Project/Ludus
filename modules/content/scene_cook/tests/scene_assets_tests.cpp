@@ -3221,6 +3221,160 @@ TEST_CASE("Typed PBRT cooks smooth dielectrics and rejects rough transmission", 
     }
 }
 
+TEST_CASE("Typed PBRT cooks named metal spectra into a LUSCN v19 conductor index spectrum",
+          "[scene_assets][conductor-spectrum]")
+{
+    namespace format = ludus::content::scene_format;
+    GoldenProject project;
+    const std::filesystem::path source = project.Work / "conductor-source";
+    std::filesystem::copy(project.Source, source, std::filesystem::copy_options::recursive);
+    const std::filesystem::path entry = source / "scene-v4.pbrt";
+    const std::string original = ReadWhole(entry);
+    constexpr std::string_view PAINT = "\"string type\" [ \"diffuse\" ] \"rgb reflectance\" [ 0.2 0.4 0.6 ]";
+    const usize paintBegin = original.find(PAINT);
+    REQUIRE(paintBegin != std::string::npos);
+    const auto replacePaint = [&](std::string_view definition) noexcept -> std::string {
+        std::string text = original;
+        text.replace(paintBegin, PAINT.size(), definition);
+        return text;
+    };
+    CookResult result;
+    CookError error;
+    std::ofstream(entry, std::ios::binary)
+        << replacePaint("\"string type\" [ \"conductor\" ] \"spectrum eta\" [ \"metal-Au-eta\" ]"
+                        " \"spectrum k\" [ \"metal-Au-k\" ] \"float uroughness\" [ 0.1 ] \"float vroughness\" [ 0.1 ]"
+                        " \"bool remaproughness\" false");
+    const bool isCooked = CookMaterials(source.string(), result, error);
+    INFO(error.Message.View());
+    REQUIRE(isCooked == true);
+    uint32 version = 0;
+    REQUIRE(core::TryReadLittleEndian<uint32>({result.Bundle.GetData() + format::MAGIC.size(), sizeof(uint32)},
+                                              version) == true);
+    CHECK(version == format::VERSION_19);
+    ludus::resources::SceneDefinition scene;
+    REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), scene) ==
+            ludus::resources::Status::Ok);
+    format::MaterialScattering gold;
+    format::SetConductorSpectrumRgbIndex(format::ConductorSpectrum::Gold, gold);
+    bool hasGold = false;
+    for (const ludus::resources::SceneMaterial& material : scene.Materials)
+    {
+        if (material.Name.View() == "Paint")
+        {
+            hasGold = true;
+            CHECK(material.Scattering.Model == format::MaterialModel::Conductor);
+            CHECK(material.Scattering.IndexSpectrum == format::ConductorSpectrum::Gold);
+            // RGB transport reads the spectrum's index at the RGB read wavelengths.
+            CHECK(material.Scattering.Eta == gold.Eta);
+            CHECK(material.Scattering.K == gold.K);
+        }
+        else if (format::HasRoughConductorLobe(material.Scattering.Model) == true)
+        {
+            // Every other conductor of a version 19 bundle carries a None record.
+            CHECK(material.Scattering.IndexSpectrum == format::ConductorSpectrum::None);
+        }
+    }
+    REQUIRE(hasGold == true);
+    const std::string preserved = ToText(result.Bundle);
+    for (const std::string_view unsupported : {
+             // The two spectra must name the same tabulated metal, and only tabulated metals.
+             "\"string type\" [ \"conductor\" ] \"spectrum eta\" [ \"metal-Au-eta\" ] \"spectrum k\" [ \"metal-Cu-k\" "
+             "]",
+             "\"string type\" [ \"conductor\" ] \"spectrum eta\" [ \"metal-W-eta\" ] \"spectrum k\" [ \"metal-W-k\" ]",
+             "\"string type\" [ \"conductor\" ] \"spectrum eta\" [ \"metal-Ag-eta\" ]",
+             "\"string type\" [ \"conductor\" ] \"spectrum eta\" [ \"metal-Ag-eta\" ] \"rgb k\" [ 3 3 3 ]",
+         })
+    {
+        CAPTURE(unsupported);
+        std::ofstream(entry, std::ios::binary) << replacePaint(unsupported);
+        CHECK(CookMaterials(source.string(), result, error) == false);
+        CHECK(error.Result == ludus::content::Status::Invalid);
+        CHECK(ToText(result.Bundle) == preserved);
+    }
+}
+
+TEST_CASE("Editor import keeps a conductor index spectrum through the catalog and assembly",
+          "[scene_assets][conductor-spectrum]")
+{
+    namespace format = ludus::content::scene_format;
+    const std::filesystem::path work = MakeWorkDirectory();
+    const std::filesystem::path project = work / "project";
+    const std::filesystem::path source = work / "source";
+    std::filesystem::create_directories(project);
+    std::filesystem::create_directories(source);
+    {
+        std::ofstream file(source / "room.luscene.json", std::ios::binary);
+        file << R"({"format": "ludus.scene", "version": 1, "name": "Metal room",
+            "materials": [{"name": "Copper", "model": "mix", "weight": 1, "base_color": [1, 1, 1],
+                           "conductor": {"alpha": 0.1, "index_spectrum": "copper"}},
+                          {"name": "Painted", "model": "mix", "weight": 0.5, "base_color": [0.5, 0.5, 0.5],
+                           "conductor": {"alpha": 0.2, "eta": [1, 1, 1], "k": [2, 2, 2]}}],
+            "objects": [{"name": "Block", "material": "Copper", "positions": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+                         "polygons": [[0, 1, 2]]},
+                        {"name": "Wall", "material": "Painted", "positions": [[0, 0, 1], [1, 0, 1], [0, 1, 1]],
+                         "polygons": [[0, 1, 2]]}]})";
+    }
+    SequentialUuids counter;
+    UuidSource uuids{&SequentialUuids::Generate, &counter};
+    AssetOptions options;
+    options.UuidsOrNull = &uuids;
+    options.SourceOrigin = VIRTUAL_ORIGIN;
+    options.SourceEntry = "room.luscene.json";
+    AssetError error;
+    Array<uint8> level;
+    REQUIRE(CreateLevel("Imported", options, level, error));
+    const std::string root = project.string();
+    const std::string sourceText = source.string();
+    EditorSceneRequest request;
+    request.Root = root;
+    request.Source = sourceText;
+    request.Level = ToSpan(level);
+    request.Operation = EditorSceneOperation::Import;
+    EditorSceneResult imported;
+    const bool isImported = OperateEditorScene(request, options, imported, error);
+    INFO(Describe(error));
+    REQUIRE(isImported == true);
+    const std::string candidate = GetResponseMember(imported.Response, "level");
+    request.Operation = EditorSceneOperation::CommitImport;
+    request.Level = ToSpan(candidate);
+    request.Catalog = ToSpan(imported.Catalog);
+    EditorSceneResult committed;
+    REQUIRE(OperateEditorScene(request, options, committed, error) == true);
+    // Assembly reads the spectrum back from the committed material description.
+    request.Operation = EditorSceneOperation::Assemble;
+    request.Catalog = {};
+    EditorSceneResult assembled;
+    REQUIRE(OperateEditorScene(request, options, assembled, error) == true);
+    uint32 version = 0;
+    REQUIRE(core::TryReadLittleEndian<uint32>({assembled.Scene.GetData() + format::MAGIC.size(), sizeof(uint32)},
+                                              version) == true);
+    CHECK(version == format::VERSION_19);
+    ludus::resources::SceneDefinition decoded;
+    REQUIRE(ludus::resources::SceneDefinition::Decode(assembled.Scene.GetData(), assembled.Scene.GetSize(), decoded) ==
+            ludus::resources::Status::Ok);
+    REQUIRE(decoded.Materials.GetSize() == 2);
+    bool hasCopper = false;
+    bool hasPainted = false;
+    for (const ludus::resources::SceneMaterial& material : decoded.Materials)
+    {
+        CHECK(material.Scattering.Model == format::MaterialModel::DiffuseConductorMix);
+        if (material.Name.View() == "Copper")
+        {
+            hasCopper = true;
+            CHECK(material.Scattering.IndexSpectrum == format::ConductorSpectrum::Copper);
+        }
+        if (material.Name.View() == "Painted")
+        {
+            hasPainted = true;
+            CHECK(material.Scattering.IndexSpectrum == format::ConductorSpectrum::None);
+        }
+    }
+    CHECK(hasCopper == true);
+    CHECK(hasPainted == true);
+    std::error_code ignored;
+    std::filesystem::remove_all(work, ignored);
+}
+
 TEST_CASE("World eye overrides create a LUSCN v16 variant and validate the iris extent", "[scene_assets][eye]")
 {
     namespace format = ludus::content::scene_format;

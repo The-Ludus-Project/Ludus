@@ -36,7 +36,7 @@ float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout Ray
             uint32 photonIndex = index;
             FgPhoton photon = LoadFgPhoton(false, FG_PHOTON_OFFSET + index * FG_PHOTON_WORDS);
             index = photon.NextCaustic;
-            float32 target = ComputeFgLuminance(EvaluateFgCaustic(scene, launch, photon, inout inoutQueries));
+            float32 target = ComputeSceneLinearLuminance(EvaluateFgCaustic(scene, launch, photon, inout inoutQueries));
             if (IsFiniteBits(target) == false || target < 0)
             {
                 FailSceneQuery(inout inoutQueries, SCENE_FAILURE_INVALID_RADIANCE);
@@ -61,7 +61,8 @@ float32x3 ResampleCaustics(in SceneContext scene, in RayLaunch launch, inout Ray
             (history.Photon.Triangle == FG_INVALID || all(history.Photon.RandomKey.xy == launch.Seed) == true))
         {
             uint32 confidence = min(history.Confidence, FG_HISTORY_LIMIT);
-            float32 historyTarget = ComputeFgLuminance(EvaluateFgCaustic(scene, launch, history.Photon, inout inoutQueries));
+            float32 historyTarget =
+                ComputeSceneLinearLuminance(EvaluateFgCaustic(scene, launch, history.Photon, inout inoutQueries));
             float32 totalConfidence = float32(confidence + 1);
             float32 currentWeight = selectedTarget * result.Weight / totalConfidence;
             float32 historyWeight = historyTarget * history.Weight * float32(confidence) / totalConfidence;

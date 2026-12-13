@@ -1,0 +1,585 @@
+{
+  "plan": {
+    "fixture": "RT1 rough_pair_slice, depth 2, scalar scene-linear integral over both square patch areas, both BSDFs and all three geometry factors",
+    "extent": 10,
+    "light": [
+      0.26,
+      -0.18
+    ],
+    "width": 0.17,
+    "curvature": 0.85,
+    "half_extent": 0.68,
+    "receiver_axis": [
+      -0.9,
+      0.9
+    ],
+    "methods": [
+      "slice",
+      "bdpt-mis"
+    ],
+    "runs": [
+      [
+        "slice-0",
+        243400
+      ],
+      [
+        "bdpt-mis-0",
+        243401
+      ],
+      [
+        "bdpt-mis-1",
+        243403
+      ],
+      [
+        "slice-1",
+        243402
+      ],
+      [
+        "slice-2",
+        243404
+      ],
+      [
+        "bdpt-mis-2",
+        243405
+      ],
+      [
+        "bdpt-mis-3",
+        243407
+      ],
+      [
+        "slice-3",
+        243406
+      ],
+      [
+        "slice-4",
+        243408
+      ],
+      [
+        "bdpt-mis-4",
+        243409
+      ],
+      [
+        "bdpt-mis-5",
+        243411
+      ],
+      [
+        "slice-5",
+        243410
+      ],
+      [
+        "slice-6",
+        243412
+      ],
+      [
+        "bdpt-mis-6",
+        243413
+      ],
+      [
+        "bdpt-mis-7",
+        243415
+      ],
+      [
+        "slice-7",
+        243414
+      ]
+    ],
+    "wall_seconds": 2.5,
+    "batch": 32,
+    "max_overrun_fraction": 0.05,
+    "reference": "independent FP64 patch quadrature at orders 30 and 34, use 34, max difference <= 1e-7",
+    "regions_xyxy_half_open": {
+      "whole": [
+        0,
+        0,
+        10,
+        10
+      ],
+      "smooth": [
+        0,
+        6,
+        4,
+        10
+      ],
+      "caustic": [
+        4,
+        2,
+        8,
+        6
+      ]
+    },
+    "metrics": "Per complete run: signed mean vs reference, RMSE, rectangular mean-removed DFT RMS at 0 < radial frequency <= 0.25 cycles/pixel, linear p99 absolute error. Report means and run SE.",
+    "decision": "Compare RMSE, low-band RMS and p99 by lower mean beyond two combined SE. Flag signed offsets beyond two SE plus maximum quadrature drift. Prefer a method only if it wins all three in both crops without a flag. Otherwise limit claims to resolved metrics and regions. Whole frame is context. No ranking if any missing, failed or over budget. Later choices exploratory.",
+    "hotspots": "Full frame, strict positive residual exceedance, four-neighbor connectivity, no wrapping. Compare per-pixel counts, runs with any and multiple patches, and largest area. Descriptive only.",
+    "thresholds": [
+      5e-05,
+      0.0001,
+      0.0002
+    ],
+    "primary_threshold": 0.0001,
+    "reader": "Caustic p99 absolute error, first four runs per method and four synthetic runs with a tie. Alternate table/plot order across sets. Keep plot only with fewer largest-run mistakes or equal mistakes and at least 20% lower summed largest-run time. Always retain table.",
+    "exploratory": "Longer budget after primary timing overruns"
+  },
+  "discrete": {
+    "pool-uniform": {
+      "mass": [
+        0.25,
+        0.25,
+        0.25,
+        0.25
+      ],
+      "density": [
+        0.25,
+        0.25,
+        0.25,
+        0.25
+      ],
+      "sum": 16.0
+    },
+    "pool-guided": {
+      "mass": [
+        0.4375,
+        0.3125,
+        0.1875,
+        0.0625
+      ],
+      "density": [
+        0.3125,
+        0.2708333333333333,
+        0.22916666666666666,
+        0.1875
+      ],
+      "sum": 16.0
+    }
+  },
+  "pipeline_setup_seconds": {
+    "slice": 10.735476833069697,
+    "bdpt-mis": 7.21531591610983,
+    "shift-mixture": 9.411809750134125,
+    "probe": 6.557508625090122,
+    "cached-neighbors": 8.736540416954085,
+    "probe-cache": 7.176108374958858,
+    "pool-uniform": 6.119506417075172,
+    "pool-guided": 3.1302528749220073,
+    "probe-connections": 5.278722207993269
+  },
+  "adapter": {
+    "vendor": "",
+    "architecture": "",
+    "device": "Apple M5",
+    "description": "",
+    "stackgroup_min_size": 4,
+    "stackgroup_max_size": 128,
+    "vendor_id": 0,
+    "device_id": 0,
+    "adapter_type": "IntegratedGPU",
+    "backend_type": "Metal"
+  },
+  "shader_sha256": {
+    "slice": "15ee6204b36865007e4b6e04f673715334b3e78e61552930bde3102b4999df59",
+    "bdpt-mis": "943d6c1f09b0140254f55be7f66d6b91144001cf3fd5a3a76cd72c5413dbcf4d",
+    "shift-mixture": "722b6ae0760781e980315a051086ca2d086754ccd93e2909182834e9ca16b909",
+    "probe": "a4f0fa8f5192acec9273db2e7f32bf6055f5afd650d06b66e677b7c5af5a29cf",
+    "cached-neighbors": "30746d16fbe75eb33d8288e6b0317b3fb7182acdb859596ed54969b09ece59af",
+    "probe-cache": "2e0fa5547b3513b84eb470c37b0be850d07e02c7c7486fbe4682b99f7b9a01c4",
+    "pool-uniform": "e5069eea4aa24b237c4a706f02c8b0e2e501bc37e107ece48d7f7afd74cec080",
+    "pool-guided": "5014488af6196d0b06af7a5f253bcee68f39bc1656ab0c3c3ff64fe707f0117e",
+    "probe-connections": "baa975ae3995ace38640ccdefd39d6b96ce7d03481aaaa54e75544c3872deda2"
+  },
+  "probe": {
+    "slice": {
+      "draws": 4096,
+      "nulls": 822,
+      "max_absolute_error": [
+        1.5421170585783184e-06,
+        1.5585145177743343e-06,
+        1.6455535341020067e-06,
+        1.4670837812091886e-06,
+        0.037798870150936636,
+        4.194051435174595e-07
+      ]
+    },
+    "bdpt-mis": {
+      "draws": 4096,
+      "nulls": 3717,
+      "max_absolute_error": [
+        8.62129137857437e-06,
+        8.125532088953946e-06,
+        7.404203699934442e-06,
+        9.03969259979931e-06,
+        1.7216960604971021e-06,
+        3.746041606689232e-06
+      ]
+    },
+    "shift-mixture": {
+      "draws": 4096,
+      "nulls": 1085,
+      "max_absolute_error": [
+        2.6154813679291067e-06,
+        3.1678399268209034e-06,
+        2.657454530374803e-06,
+        2.927397578206259e-06,
+        0.019410434961628198,
+        4.084110437202471e-06
+      ],
+      "accepted_shifts": 1382,
+      "fresh_only_support": 282,
+      "jacobian_max_absolute_error": 6.987864563656743e-06,
+      "round_trip_max_absolute_error": 4.717560690870037e-06
+    },
+    "cached-neighbors": {
+      "rounds": 10368,
+      "singleton_rounds": 1152,
+      "accepted_shifts": 8470,
+      "fresh_only_support": 110,
+      "null_sources": 636,
+      "off_target_shifts": 110,
+      "max_radiance_error": 2.5390115139384273e-06,
+      "max_jacobian_error": 7.215310094288441e-06
+    },
+    "pool-uniform": {
+      "draws": 4096,
+      "realized_pmf": [
+        0.25,
+        0.25,
+        0.25,
+        0.25
+      ],
+      "physical": [
+        0.4042990803718567,
+        0.5617098808288574,
+        0.7054290771484375,
+        0.8020319938659668
+      ],
+      "max_absolute_error": [
+        8.62129137857437e-06,
+        8.125532088953946e-06,
+        7.404203699934442e-06,
+        4.153267830986351e-06,
+        1.7216960604971021e-06,
+        3.746041606689232e-06
+      ]
+    },
+    "pool-guided": {
+      "draws": 4096,
+      "realized_pmf": [
+        0.4375,
+        0.3125,
+        0.1875,
+        0.0625
+      ],
+      "physical": [
+        0.4042991101741791,
+        0.5617098808288574,
+        0.7054290771484375,
+        0.8020319938659668
+      ],
+      "max_absolute_error": [
+        8.62129137857437e-06,
+        8.125532088953946e-06,
+        7.404203699934442e-06,
+        4.153267830986351e-06,
+        1.7174321333968123e-06,
+        4.011053807317921e-06
+      ]
+    }
+  },
+  "settings": {
+    "extent": 10,
+    "batch": 32,
+    "seconds": 2.5,
+    "budget": "wall",
+    "methods": [
+      "slice",
+      "bdpt-mis"
+    ],
+    "connection_pool_size": 4,
+    "width": 0.17000000178813934,
+    "curvature": 0.8500000238418579,
+    "half_extent": 0.6800000071525574,
+    "light": [
+      0.25999999046325684,
+      -0.18000000715255737
+    ]
+  },
+  "runs": [
+    {
+      "id": "slice-0",
+      "method": "slice",
+      "seed": 243400,
+      "status": "completed",
+      "samples_per_receiver": 185344,
+      "gpu_seconds": 0.11073186199999992,
+      "wall_seconds": 2.5288369168993086,
+      "null_fraction": 0.11464870726864641,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.554412042023614,
+      "mean_round_variance": 6.297519089895067e-05,
+      "rmse": 1.7550983183454172e-05,
+      "mean_error": -1.5838598094277626e-06,
+      "max_standardized_error": 3.279334398071019
+    },
+    {
+      "id": "bdpt-mis-0",
+      "method": "bdpt-mis",
+      "seed": 243401,
+      "status": "completed",
+      "samples_per_receiver": 187392,
+      "gpu_seconds": 0.11665454499999994,
+      "wall_seconds": 2.5017476670909673,
+      "null_fraction": 0.9035041517247268,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.5164730828255415,
+      "mean_round_variance": 0.15055069497747453,
+      "independent_pools_per_receiver": 0,
+      "peak_retained_path_bytes": 0,
+      "rmse": 0.0008443286961091306,
+      "mean_error": 0.00012091123479360862,
+      "max_standardized_error": 2.649107876030637
+    },
+    {
+      "id": "bdpt-mis-1",
+      "method": "bdpt-mis",
+      "seed": 243403,
+      "status": "completed",
+      "samples_per_receiver": 144384,
+      "gpu_seconds": 0.09033408799999998,
+      "wall_seconds": 2.5115407910197973,
+      "null_fraction": 0.9034866051640071,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.5531694998499006,
+      "mean_round_variance": 0.14859016729607358,
+      "independent_pools_per_receiver": 0,
+      "peak_retained_path_bytes": 0,
+      "rmse": 0.0009644881078125536,
+      "mean_error": 4.215667840350133e-05,
+      "max_standardized_error": 3.1165648423734105
+    },
+    {
+      "id": "slice-1",
+      "method": "slice",
+      "seed": 243402,
+      "status": "completed",
+      "samples_per_receiver": 136192,
+      "gpu_seconds": 0.07680432900000005,
+      "wall_seconds": 2.502078624907881,
+      "null_fraction": 0.11465210878759398,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.522894750116393,
+      "mean_round_variance": 6.284731422390497e-05,
+      "rmse": 2.2556525348068974e-05,
+      "mean_error": 1.196558823298357e-06,
+      "max_standardized_error": 3.3056451502296182
+    },
+    {
+      "id": "slice-2",
+      "method": "slice",
+      "seed": 243404,
+      "status": "completed",
+      "samples_per_receiver": 151552,
+      "gpu_seconds": 0.08650016799999997,
+      "wall_seconds": 2.5085745421238244,
+      "null_fraction": 0.11469653980152027,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.526724750176072,
+      "mean_round_variance": 6.283607089858723e-05,
+      "rmse": 1.8590413927680174e-05,
+      "mean_error": -1.2725777512929232e-06,
+      "max_standardized_error": 2.404007814432311
+    },
+    {
+      "id": "bdpt-mis-2",
+      "method": "bdpt-mis",
+      "seed": 243405,
+      "status": "completed",
+      "samples_per_receiver": 161792,
+      "gpu_seconds": 0.10479578900000003,
+      "wall_seconds": 2.5083641668315977,
+      "null_fraction": 0.9033480023734177,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.5489892079494894,
+      "mean_round_variance": 0.1489034888892327,
+      "independent_pools_per_receiver": 0,
+      "peak_retained_path_bytes": 0,
+      "rmse": 0.0010487262245569475,
+      "mean_error": -1.7657552394361895e-05,
+      "max_standardized_error": 3.1728893256238044
+    },
+    {
+      "id": "bdpt-mis-3",
+      "method": "bdpt-mis",
+      "seed": 243407,
+      "status": "completed",
+      "samples_per_receiver": 89088,
+      "gpu_seconds": 0.058363752,
+      "wall_seconds": 2.5113092500250787,
+      "null_fraction": 0.9035212374281609,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.5607271250337362,
+      "mean_round_variance": 0.15073839990436835,
+      "independent_pools_per_receiver": 0,
+      "peak_retained_path_bytes": 0,
+      "rmse": 0.0013186610370431741,
+      "mean_error": 0.00022684590446758607,
+      "max_standardized_error": 2.4180790826106344
+    },
+    {
+      "id": "slice-3",
+      "method": "slice",
+      "seed": 243406,
+      "status": "completed",
+      "samples_per_receiver": 109568,
+      "gpu_seconds": 0.06721471100000004,
+      "wall_seconds": 2.5694972078781575,
+      "null_fraction": 0.11460043078271027,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.58929149992764,
+      "mean_round_variance": 6.291352446128365e-05,
+      "rmse": 2.7881106540397428e-05,
+      "mean_error": -1.8964106860897522e-07,
+      "max_standardized_error": 2.5083789160083065
+    },
+    {
+      "id": "slice-4",
+      "method": "slice",
+      "seed": 243408,
+      "status": "completed",
+      "samples_per_receiver": 110592,
+      "gpu_seconds": 0.06515537700000004,
+      "wall_seconds": 2.578977458877489,
+      "null_fraction": 0.11470287181712963,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.6999024169053882,
+      "mean_round_variance": 6.2905021467913e-05,
+      "rmse": 2.0704203650417175e-05,
+      "mean_error": -1.9997203762677983e-06,
+      "max_standardized_error": 3.375276020802677
+    },
+    {
+      "id": "bdpt-mis-4",
+      "method": "bdpt-mis",
+      "seed": 243409,
+      "status": "completed",
+      "samples_per_receiver": 147456,
+      "gpu_seconds": 0.09138000700000001,
+      "wall_seconds": 2.5062527919653803,
+      "null_fraction": 0.9035232883029514,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.6419397920835763,
+      "mean_round_variance": 0.14744912911554764,
+      "independent_pools_per_receiver": 0,
+      "peak_retained_path_bytes": 0,
+      "rmse": 0.0011171693806076956,
+      "mean_error": -0.00018327975978341674,
+      "max_standardized_error": 2.7219871546974557
+    },
+    {
+      "id": "bdpt-mis-5",
+      "method": "bdpt-mis",
+      "seed": 243411,
+      "status": "completed",
+      "samples_per_receiver": 163840,
+      "gpu_seconds": 0.10224871499999996,
+      "wall_seconds": 2.5144751670304686,
+      "null_fraction": 0.9035861206054687,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.591197167057544,
+      "mean_round_variance": 0.1490186701480699,
+      "independent_pools_per_receiver": 0,
+      "peak_retained_path_bytes": 0,
+      "rmse": 0.0008763721437429987,
+      "mean_error": -1.8027731439838726e-05,
+      "max_standardized_error": 1.9705723622593274
+    },
+    {
+      "id": "slice-5",
+      "method": "slice",
+      "seed": 243410,
+      "status": "completed",
+      "samples_per_receiver": 139264,
+      "gpu_seconds": 0.08214812700000003,
+      "wall_seconds": 2.500766917131841,
+      "null_fraction": 0.11454360064338236,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.5647690421901643,
+      "mean_round_variance": 6.283794420855314e-05,
+      "rmse": 1.7598733848388046e-05,
+      "mean_error": 2.7245984102784507e-06,
+      "max_standardized_error": 2.748979749058307
+    },
+    {
+      "id": "slice-6",
+      "method": "slice",
+      "seed": 243412,
+      "status": "completed",
+      "samples_per_receiver": 172032,
+      "gpu_seconds": 0.09597691400000001,
+      "wall_seconds": 2.5793197909370065,
+      "null_fraction": 0.114720458984375,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.608322999905795,
+      "mean_round_variance": 6.291494760105891e-05,
+      "rmse": 1.907942373240772e-05,
+      "mean_error": -1.5979376420171805e-06,
+      "max_standardized_error": 2.592866923377215
+    },
+    {
+      "id": "bdpt-mis-6",
+      "method": "bdpt-mis",
+      "seed": 243413,
+      "status": "completed",
+      "samples_per_receiver": 200704,
+      "gpu_seconds": 0.12784398999999996,
+      "wall_seconds": 2.5021267500706017,
+      "null_fraction": 0.9033928571428571,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.5326450001448393,
+      "mean_round_variance": 0.14887085488451385,
+      "independent_pools_per_receiver": 0,
+      "peak_retained_path_bytes": 0,
+      "rmse": 0.0008726951361753577,
+      "mean_error": -3.193171838578175e-05,
+      "max_standardized_error": 3.247272776715114
+    },
+    {
+      "id": "bdpt-mis-7",
+      "method": "bdpt-mis",
+      "seed": 243415,
+      "status": "completed",
+      "samples_per_receiver": 210944,
+      "gpu_seconds": 0.13318866899999995,
+      "wall_seconds": 2.515275666024536,
+      "null_fraction": 0.9034489248331311,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.5257700830698013,
+      "mean_round_variance": 0.14910700802952057,
+      "independent_pools_per_receiver": 0,
+      "peak_retained_path_bytes": 0,
+      "rmse": 0.000764211605134369,
+      "mean_error": 2.241055506507974e-05,
+      "max_standardized_error": 2.9488420202597743
+    },
+    {
+      "id": "slice-7",
+      "method": "slice",
+      "seed": 243414,
+      "status": "completed",
+      "samples_per_receiver": 183296,
+      "gpu_seconds": 0.098607831,
+      "wall_seconds": 2.503888834035024,
+      "null_fraction": 0.11479333973463687,
+      "shifted_draws_per_round": 0,
+      "total_wall_seconds": 2.5268935828935355,
+      "mean_round_variance": 6.28898040496584e-05,
+      "rmse": 1.8476834607170275e-05,
+      "mean_error": -4.2546955793834995e-06,
+      "max_standardized_error": 2.5958669006991277
+    }
+  ],
+  "reference_archive_sha256": "c6d77b4e9067796240addb0f166ea16f58e53d3bdbb7ec0238371ecc84128cad",
+  "quadrature_max_absolute_difference": 3.195547194911885e-10,
+  "linear_sha256": "e999857e9e29fde5d855f5361dbb88b30fef08ec8991d1d3785c87a920d192a9",
+  "mean_variance_across_seeds": {
+    "slice": 4.090853541262858e-10,
+    "bdpt-mis": 1.007767085189696e-06
+  }
+}

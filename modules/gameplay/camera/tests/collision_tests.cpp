@@ -745,3 +745,86 @@ TEST_CASE("The director constrains collision rigs transactionally", "[camera][co
     REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
     CHECK(trace.IsCollisionSolved == false);
 }
+
+TEST_CASE("Detours reserve every local check and propagate unavailable probes", "[camera][collision]")
+{
+    // Force the maximum-work sequence. Each movement hits, the waypoint fails its last sweep and
+    // every local stop fails its overlap. Only the retained eye clears the final overlap.
+    class BudgetQueries final : public CameraCollisionQueries
+    {
+    public:
+        float64 Guard = 0;
+        usize UnavailableAt = 0;
+        mutable usize Count = 0;
+        mutable usize Overlaps = 0;
+
+        [[nodiscard]] uint64 GetSceneRevision() const noexcept override
+        {
+            return 1;
+        }
+
+        [[nodiscard]] CameraQueryStatus TrySweepSphere(const CameraSphereSweep& sweep,
+                                                       CameraSweepResult& outResult) const noexcept override
+        {
+            ++Count;
+            if (sweep.Radius != Guard || Count == UnavailableAt)
+            {
+                return CameraQueryStatus::Unavailable;
+            }
+            // The first candidate spends seven queries, then four for each alternate.
+            const bool isMovement = Count == 2 || Count == 9 || Count == 13;
+            const bool isWaypointReach = Count == 5;
+            outResult = {};
+            if (isMovement == true || isWaypointReach == true)
+            {
+                outResult = { .Outcome = CameraSweepOutcome::Hit, .Fraction = 0.5 };
+            }
+            return CameraQueryStatus::Success;
+        }
+
+        [[nodiscard]] CameraQueryStatus TryOverlapSphere(const CameraSphereOverlap& overlap,
+                                                         CameraOverlapResult& outResult) const noexcept override
+        {
+            ++Count;
+            if (overlap.Radius != Guard || Count == UnavailableAt)
+            {
+                return CameraQueryStatus::Unavailable;
+            }
+            ++Overlaps;
+            outResult = { .IsOverlapping = Overlaps <= MAX_CAMERA_COLLISION_CANDIDATES };
+            return CameraQueryStatus::Success;
+        }
+    };
+
+    CameraCollisionInput input = MakeInput(4, MakeLens(2));
+    input.Desired.Position.X = 1;
+    input.Parameters.ShouldTryAlternateShoulder = true;
+    input.Parameters.ShouldTryCenteredBoom = true;
+    const CameraCollisionState start{ .IsPrimed = true, .SafeEyeWorld = {1, 0, 2} };
+    BudgetQueries queries;
+    REQUIRE(TryComputeCameraGuardRadius(input.Lens, input.ViewportAspect, input.Parameters, queries.Guard) ==
+            CameraStatus::Success);
+    REQUIRE(queries.Guard > static_cast<float64>(input.Parameters.BodyRadius));
+    CameraCollisionState state = start;
+    CameraCollisionResult result;
+    REQUIRE(TrySolveCameraCollision(input, queries, state, result) == CameraStatus::Success);
+    CHECK(result.Candidate == CameraCollisionCandidate::HeldPose);
+    CHECK(result.Pose.Position == start.SafeEyeWorld);
+    CHECK(result.Detour == CameraDetourOutcome::AnchorPathBlocked);
+    CHECK(result.QueryCount == queries.Count);
+    CHECK(result.QueryCount == MAX_CAMERA_COLLISION_QUERIES);
+
+    for (usize failure = 1; failure <= MAX_CAMERA_COLLISION_QUERIES; ++failure)
+    {
+        CAPTURE(failure);
+        queries.Count = 0;
+        queries.Overlaps = 0;
+        queries.UnavailableAt = failure;
+        state = start;
+        CHECK(TrySolveCameraCollision(input, queries, state, result) == CameraStatus::QueryUnavailable);
+        CHECK(queries.Count == failure);
+        CHECK(AreStatesEqual(state, start) == true);
+        CHECK(result.Pose.Position == start.SafeEyeWorld);
+        CHECK(result.QueryCount == MAX_CAMERA_COLLISION_QUERIES);
+    }
+}

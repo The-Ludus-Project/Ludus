@@ -402,7 +402,7 @@ float32 EvaluateScatteredGiTarget(in TargetContext target, in GiSample sample, i
                          directionWorld,
                          out bsdfValue,
                          out bsdfDensity);
-    return cosSurface > 0 ? max(ComputeLuminance(sample.RadianceOut * bsdfValue * cosSurface), 0) : 0;
+    return cosSurface > 0 ? max(ComputeSceneLinearLuminance(sample.RadianceOut * bsdfValue * cosSurface), 0) : 0;
 }
 
 /// Target function p_q at this pixel's visible point (section 4.2): the luminance of L_o (Equation 10) or, with
@@ -416,7 +416,7 @@ float32 EvaluateTarget(in TargetContext target, in GiSample sample, in SurfaceHi
     if (distanceSquared <= 0 || dot(target.Point.NormalWorld, offsetWorld) <= 0)
         return 0;
     if (IS_RESTIR_GI_TARGET_SCATTERED == false)
-        return max(ComputeLuminance(sample.RadianceOut), 0);
+        return max(ComputeSceneLinearLuminance(sample.RadianceOut), 0);
     return EvaluateScatteredGiTarget(target, sample, offsetWorld, distanceSquared);
 }
 

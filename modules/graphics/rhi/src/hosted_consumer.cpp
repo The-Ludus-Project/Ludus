@@ -42,6 +42,7 @@ struct QueuedRelease final
     bool IsValid = false;
     uint32 Generation = 0;
     uint32 Image = 0;
+    uint64 Sequence = 0;
 };
 
 struct PendingFrame final
@@ -119,10 +120,10 @@ struct HostedSurfaceConsumer::State final
         return NO_SLOT;
     }
 
-    void Release(uint32 generation, uint32 image) noexcept
+    void Release(uint32 generation, uint32 image, uint64 sequence) noexcept
     {
         // A window that is gone needs no release; the frame is simply forgotten.
-        static_cast<void>(EndpointOrNull->SendRelease(generation, image));
+        static_cast<void>(EndpointOrNull->SendRelease(generation, image, sequence));
     }
 
     [[nodiscard]] bool IsQueued(uint32 generation, uint32 image) const noexcept
@@ -170,7 +171,7 @@ struct HostedSurfaceConsumer::State final
                     continue;
                 }
                 Generations[slot].IsHeld[queued.Image] = false;
-                Release(queued.Generation, queued.Image);
+                Release(queued.Generation, queued.Image, queued.Sequence);
             }
             queued = {};
         }
@@ -243,7 +244,7 @@ struct HostedSurfaceConsumer::State final
         // A frame of the previous generation that was never acquired is no longer worth showing.
         if (Pending.IsValid == true)
         {
-            Release(Pending.Generation, Pending.Image);
+            Release(Pending.Generation, Pending.Image, Pending.Sequence);
             Pending = {};
         }
     }
@@ -254,7 +255,7 @@ struct HostedSurfaceConsumer::State final
         if (slot == NO_SLOT || generation != Latest)
         {
             // A late frame of a replaced generation: return it unseen.
-            Release(generation, image);
+            Release(generation, image, sequence);
             return;
         }
         if (Generations[slot].IsHeld[image] == true ||
@@ -266,7 +267,7 @@ struct HostedSurfaceConsumer::State final
         if (Pending.IsValid == true)
         {
             // Superseded before it was acquired, so it was never sampled.
-            Release(Pending.Generation, Pending.Image);
+            Release(Pending.Generation, Pending.Image, Pending.Sequence);
         }
         Pending = { .IsValid = true, .Generation = generation, .Image = image, .Sequence = sequence };
     }
@@ -408,7 +409,7 @@ HostedConsumerStatus HostedSurfaceConsumer::AcquireFrame(HostedFrame& outFrame) 
     if (internal::AcquireHostedImage(*state.Backend, slot, pending.Image, frame) == false)
     {
         // Never sampled: the game may render into it again.
-        state.Release(pending.Generation, pending.Image);
+        state.Release(pending.Generation, pending.Image, pending.Sequence);
         return HostedConsumerStatus::Unavailable;
     }
     state.Generations[slot].IsHeld[pending.Image] = true;
@@ -448,7 +449,7 @@ HostedConsumerStatus HostedSurfaceConsumer::ReleaseFrame(const HostedFrame& fram
         return HostedConsumerStatus::InvalidState;
     }
     state.Generations[slot].IsHeld[frame.Image] = false;
-    state.Release(frame.Generation, frame.Image);
+    state.Release(frame.Generation, frame.Image, frame.Sequence);
     state.RetireIdle();
     return HostedConsumerStatus::Ok;
 }
@@ -480,7 +481,13 @@ HostedConsumerStatus HostedSurfaceConsumer::ReleaseFrameAfterQueue(const HostedF
     {
         return HostedConsumerStatus::Unavailable;
     }
-    *freeOrNull = { .IsValid = true, .Generation = frame.Generation, .Image = frame.Image };
+    *freeOrNull =
+    {
+        .IsValid = true,
+        .Generation = frame.Generation,
+        .Image = frame.Image,
+        .Sequence = frame.Sequence,
+    };
     return HostedConsumerStatus::Ok;
 }
 

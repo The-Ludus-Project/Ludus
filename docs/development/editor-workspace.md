@@ -5535,6 +5535,36 @@ For macOS use `macos-clang-development` and omit `LUDUS_SPIRV_VALIDATOR`; its
 pinned Slang path emits Metal. Rendering failure leaves the document editable
 and saveable; **Resume viewport** retries.
 
+### Build without the World Demo sample
+
+The World Demo sample's legacy level import, World-demo viewport scene, World
+validation and **Scatter** tab live in the sample's own editor library under
+`apps/world_demo/editor`. The Editor reaches it only through the
+`WorldDemoSupport` registration in
+[world_demo_support.h](../../apps/editor/src/internal/world_demo_support.h).
+`LUDUS_EDITOR_WORLD_DEMO` (default ON) links the library into `ludus_editor` and
+`ludus_editor_tests` and registers it at startup. Configure with
+`-DLUDUS_EDITOR_WORLD_DEMO=OFF` for an Editor and supervised Play that compile
+and link nothing from `apps/world_demo`. Such an Editor refuses a World-demo
+World and names the option that adds the sample. Ordinary Worlds, the built-in
+Starting World and supervised Play are unchanged.
+
+`tools/check_world_demo_closure.py <build-tree>` verifies the boundary. It
+follows each production root's targets through the CMake File API codemodel and
+`compile_commands.json`, and reads Ninja's manifest inputs and depfiles. It
+fails on any target, source, include directory or input under `apps/world_demo`
+and names the root chain, the target or translation unit and the input. With the
+option ON it leaves out `ludus_editor` and `ludus_editor_tests`, because they
+link the sample by request. Pass `--configure` when the tree has no File API
+reply yet, and `--require-depfiles` after a build to require dependency
+information for every object.
+
+To check that the gate still catches a leak, configure a separate tree with
+`-DCMAKE_PROJECT_Ludus_INCLUDE=<checkout>/tests/build_contract/world_demo_closure_control/control.cmake`.
+It links GameHost to the sample's model and adds a Renderer translation unit
+that includes a sample-private header. The check must fail and name both. See
+[ADR 0028](../decisions/0028-hosted-world-presentation.md#world-demo-and-the-build-boundary).
+
 ### Save, recovery and Play
 
 A project without a custom game plays its saved Starting World from the toolbar
@@ -5764,8 +5794,10 @@ the browser remain follow-up work. The `[content][thumbnail][scale]` fixture
 checks that a 5,000-row list generates thumbnails only for the rows it paints.
 
 Rows draw a thumbnail where one is cheap to make from the cooked bytes alone:
-textures show a box-filtered copy of their RGBA8 texels over a checkerboard where
-they are translucent, and materials show a sphere lit by one key light with their
+textures show a reduced copy of their RGBA8 texels over a checkerboard where
+they are translucent. Each thumbnail pixel averages its source columns across
+at most two rows, sampled symmetrically within the row range. Fine patterns can
+still alias. Materials show a sphere lit by one key light with their
 base colour texture, roughness, metalness and emission. Every other type shows
 its typed icon. Thumbnails are requested only by rows the view actually paints,
 generated on a private pool of two worker threads (one request per event loop

@@ -35,6 +35,20 @@ SWITCH = "wall.switch"
 # neighbor point out of reach (DriveSwitchFixture in main.cpp). The pillar blocks the second press.
 SWITCH_POSITION = (1.4, 1.6, -2.5)
 SWITCH_OUTCOMES = ("out-of-reach", "blocked", "off", "on", "out-of-reach")
+# A movable blocker with a collider. It first stands in the forward walk; the saved move places it on the
+# strafe path, so its old location becomes passable and its new location blocks. The blocked eye stops one
+# player clearance from the collider face; the gate check measures that clearance (face Z -3.2, eye Z -2.958).
+BLOCKER = "movable.blocker"
+BLOCKER_PLACEMENTS = {"original": dict(x=0, z=-1.5, sx=1, sz=.4), "moved": dict(x=3, z=-2.958, sx=.4, sz=1)}
+GATE_FACE_Z = -3.2
+GATE_EYE_Z = -2.958
+PLAYER_CLEARANCE = GATE_EYE_Z - GATE_FACE_Z
+COLLISION_TOLERANCE = .03
+# A second First Person Player used only through Play From Selected Spawn. The saved default stays `entrance`.
+# Metres. Play's Development player and the Release player are separate builds of the same fixed-tick code.
+PLAY_POSE_TOLERANCE = 1e-3
+LOOKOUT = "lookout"
+LOOKOUT_EYE = (3, 1.6, 1)
 
 
 def write_json(path, value):
@@ -73,8 +87,9 @@ def make_project(project, sdk):
     return world, world_file
 
 
-def author_cycle_world(target):
-    """The first-play room with an Earth day–night cycle, two lamps and, unless `target` is None, a switch."""
+def author_cycle_world(target, blocker="moved"):
+    """The first-play room with an Earth day–night cycle, two lamps, a lookout spawn, a movable blocker at
+    `blocker` and, unless `target` is None, a switch."""
     world = json.loads((REPO / "tests/fixtures/first_play/first-play.world.json").read_text())
     add_earth_cycle(world, EVENING_DAYS)
     for key, (name, x, intensity) in LAMPS.items():
@@ -85,6 +100,14 @@ def author_cycle_world(target):
     world["entities"].append(dict(id="pillar", name="Pillar", components=dict(
         transform=dict(x=.7, y=1.5, z=-1.875, rx=0, ry=0, rz=0, sx=.3, sy=3, sz=.3),
         renderable=dict(mesh="mesh.cube", texture="", visible=True, r=.3, g=.3, b=.8), staticCollider={})))
+    placement = BLOCKER_PLACEMENTS[blocker]
+    world["entities"].append(dict(id=BLOCKER, name="Movable Blocker", components=dict(
+        transform=dict(x=placement["x"], y=1, z=placement["z"], rx=0, ry=0, rz=0, sx=placement["sx"], sy=2,
+                       sz=placement["sz"]),
+        renderable=dict(mesh="mesh.cube", texture="", visible=True, r=.2, g=.7, b=.3), staticCollider={})))
+    x, y, z = LOOKOUT_EYE
+    world["entities"].append(dict(id=LOOKOUT, name="Lookout", components=dict(
+        transform=dict(x=x, y=y, z=z, rx=0, ry=0, rz=0, sx=1, sy=1, sz=1), firstPersonPlayer=dict(speed=6))))
     if target is not None:
         x, y, z = SWITCH_POSITION
         world["entities"].append(dict(id=SWITCH, name="Wall Switch", components=dict(
@@ -94,10 +117,10 @@ def author_cycle_world(target):
     return world
 
 
-def make_cycle_project(project, sdk, target):
+def make_cycle_project(project, sdk, target, blocker="moved"):
     write_descriptor(project, sdk, "Earth Cycle Release")
     world_file = project / "cycle.world.json"
-    write_json(world_file, author_cycle_world(target))
+    write_json(world_file, author_cycle_world(target, blocker))
     write_json(project / "ludus.start.json", dict(version=1, world=world_file.name, controller="firstPerson",
                                                    spawn="entrance", renderer="raster"))
     return world_file
@@ -168,8 +191,12 @@ def replay_cycle_switch(package_dir, work, expected_world, target, *, offline=Fa
     attempts, lights = check_switch_run(output, ids, target)
     if any(attempt[2] == ids[other] for attempt in attempts):
         raise RuntimeError(f"The switch changed {other}, which the saved World does not bind")
+    start = read_poses(output)[0]
+    if max(abs(start[i] - (0, 1.6, 0)[i]) for i in range(3)) > .02:
+        raise RuntimeError(f"The package did not start at the saved default spawn entrance: {start}")
     print(f"{package_dir.name} | {'network denied' if offline else 'normal'} | switch -> {target} "
-          f"attempts={[attempt[3] for attempt in attempts]} lights={lights} manifest v{header['version']}", flush=True)
+          f"start={start[:3]} attempts={[attempt[3] for attempt in attempts]} lights={lights} "
+          f"manifest v{header['version']}", flush=True)
     return runtime, manifest
 
 
@@ -183,30 +210,79 @@ def replay_cycle_sky(runtime, manifest, work):
     print(f"sky control | " + ", ".join(f"{name}={frame[1:6]}" for name, frame in frames.items()), flush=True)
 
 
-def replay_cycle_walk(package_dir, work, expected_world):
+def read_poses(output):
+    return {int(frame): tuple(map(float, values)) for frame, *values in re.findall(
+        r"Fixture frame (\d+) eye (\S+) (\S+) (\S+) yaw (\S+) pitch (\S+)", output)}
+
+
+def expected_walk(blocker):
+    """Blocked forward Z and final strafe X from the authored collider and its World transform."""
+    placement = BLOCKER_PLACEMENTS[blocker]
+    blocked = GATE_EYE_Z
+    clear = 6.1
+    if blocker == "original":
+        blocked = placement["z"] + placement["sz"] / 2 + PLAYER_CLEARANCE
+    else:
+        clear = placement["x"] - placement["sx"] / 2 - PLAYER_CLEARANCE
+    return blocked, clear
+
+
+def check_walk(output, blocker, source):
+    poses = read_poses(output)
+    blocked, clear = expected_walk(blocker)
+    if (max(abs(poses[0][i] - (0, 1.6, 0)[i]) for i in range(3)) > .02
+            or abs(poses[59][2] - blocked) > COLLISION_TOLERANCE or abs(poses[120][0] - clear) > COLLISION_TOLERANCE):
+        raise RuntimeError(f"{source} with the {blocker} blocker expected blocked Z {blocked:.3f} and clear X "
+                           f"{clear:.3f}: {poses[0]}, {poses[59]}, {poses[120]}")
+    return poses
+
+
+def play_walk(editor, sdk, project, world, blocker, work):
+    """Run the saved World as Editor Play does: the Editor's preparation and the SDK player, same inputs."""
+    work.mkdir()
+    snapshot = work / "play.luplay"
+    subprocess.run([str(editor), "--prepare-world", str(project), world, "raster", str(snapshot)],
+                   cwd=project, check=True, capture_output=True, timeout=180)
+    # Editor Play launches the player bundled beside the Editor, as this does.
+    run = subprocess.run([str(editor.parent / world_release.EXECUTABLE), str(snapshot), "entrance",
+                          "--verify-fixture"], cwd=work, capture_output=True, text=True, timeout=180)
+    if run.returncode:
+        raise RuntimeError(f"Play run failed: {(run.stdout + run.stderr)[-3000:]}")
+    return check_walk(run.stdout + run.stderr, blocker, "Play")
+
+
+def replay_cycle_walk(package_dir, work, expected_world, blocker, play_poses):
     runtime, manifest = extract_moved(package_dir, work, expected_world)
     output = run_moved(runtime, manifest, work)
-    poses = {int(frame): tuple(map(float, values)) for frame, *values in re.findall(
-        r"Fixture frame (\d+) eye (\S+) (\S+) (\S+) yaw (\S+) pitch (\S+)", output)}
-    if (abs(poses[0][1] - 1.6) > 0.02 or abs(poses[0][2]) > 0.02 or not -3.10 < poses[59][2] < -2.70
-            or poses[120][0] < 3.5):
-        raise RuntimeError(f"The saved spawn, gate collision, or clear strafe differed: {poses[0]}, {poses[59]}, {poses[120]}")
+    poses = check_walk(output, blocker, "Release")
+    for frame in (0, 59, 120):
+        if max(abs(a - b) for a, b in zip(poses[frame][:3], play_poses[frame][:3])) > PLAY_POSE_TOLERANCE:
+            raise RuntimeError(f"First divergence from Play at frame {frame}: {poses[frame]} vs {play_poses[frame]}")
     samples = {int(frame): (int(rgb), int(lights)) for frame, rgb, _, lights in re.findall(
         r"Fixture sample (\d+) rgb (\d+) textures (\d+) shadow lights (\d+)", output)}
     # The Sun sets during the walk while the Moon stays up, so the Sun's directional shadow drops out.
     if samples.get(0, (0, 0))[1] != 2 or samples.get(120, (0, 0))[1] != 1:
         raise RuntimeError(f"Expected the Sun and Moon to cast shadows at the start and only the Moon after sunset: {samples}")
-    print(f"{package_dir.name} | walk spawn={poses[0][:3]} blocked={poses[59][2]:.3f} clear={poses[120][0]:.3f} "
+    blocked, clear = expected_walk(blocker)
+    print(f"{package_dir.name} | {blocker} blocker | expected blocked Z {blocked:.3f} clear X {clear:.3f} | "
+          f"Release spawn={poses[0][:3]} blocked={poses[59][2]:.3f} clear={poses[120][0]:.3f} = Play | "
           f"evening samples={samples}", flush=True)
     return samples
 
 
 def run_cycle(args):
-    """Package the Earth-cycle World three times through the Editor adapter and replay each from a moved copy."""
+    """Package the Earth-cycle World four times through the Editor adapter and replay each from a moved copy."""
     project = args.workspace / "cycle-project"
-    world_file = make_cycle_project(project, args.sdk, None)
-    walk = package(project, args.sdk, args.editor, "cycle-walk")
-    replay_cycle_walk(walk, args.workspace / "cycle-walk", file_digest(world_file))
+    world_file = make_cycle_project(project, args.sdk, None, "original")
+    walks = {}
+    for blocker in ("original", "moved"):
+        write_json(world_file, author_cycle_world(None, blocker))
+        digest = file_digest(world_file)
+        play = play_walk(args.editor, args.sdk, project, world_file.name, blocker,
+                         args.workspace / f"play-{blocker}")
+        walks[blocker] = package(project, args.sdk, args.editor, f"cycle-walk-{blocker}")
+        print(f"World revision {blocker}: {digest}", flush=True)
+        replay_cycle_walk(walks[blocker], args.workspace / f"cycle-walk-{blocker}", digest, blocker, play)
     write_json(world_file, author_cycle_world("lamp.a"))
     digest_a = file_digest(world_file)
     first = package(project, args.sdk, args.editor, "cycle-a")
@@ -220,7 +296,8 @@ def run_cycle(args):
     if file_digest(first / "game.zip") != archive_a:
         raise RuntimeError("Packaging revision B changed the revision A archive")
     replay_cycle_switch(second, args.workspace / "cycle-b", file_digest(world_file), "lamp.b")
-    for name, directory in (("walk", walk), ("A", first), ("B", second)):
+    for name, directory in (("walk original", walks["original"]), ("walk moved", walks["moved"]), ("A", first),
+                            ("B", second)):
         print(f"archive {name}: {file_digest(directory / 'game.zip')}", flush=True)
 
 
@@ -233,6 +310,25 @@ def verify_cycle_package(argv):
     parser.add_argument("--work", type=lambda value: Path(value).resolve(), required=True)
     args = parser.parse_args(argv)
     replay_cycle_switch(args.package, args.work, args.world_sha256, args.target)
+
+
+def verify_play_start(argv):
+    """Run a recorded Play snapshot from its launched spawn and check the first frame's eye."""
+    parser = argparse.ArgumentParser(description=verify_play_start.__doc__)
+    parser.add_argument("--player", type=lambda value: Path(value).resolve(), required=True)
+    parser.add_argument("--snapshot", type=lambda value: Path(value).resolve(), required=True)
+    parser.add_argument("--spawn", required=True)
+    args = parser.parse_args(argv)
+    run = subprocess.run([str(args.player), str(args.snapshot), args.spawn, "--verify-fixture"],
+                         cwd=args.snapshot.parent, capture_output=True, text=True, timeout=180)
+    output = run.stdout + run.stderr
+    if run.returncode:
+        raise RuntimeError(f"The recorded Play snapshot did not run: {output[-3000:]}")
+    start = read_poses(output)[0]
+    expected = LOOKOUT_EYE if args.spawn == LOOKOUT else (0, 1.6, 0)
+    if max(abs(start[i] - expected[i]) for i in range(3)) > .02:
+        raise RuntimeError(f"Play from {args.spawn} started at {start}, expected {expected}")
+    print(f"Play snapshot {args.snapshot.name} | spawn {args.spawn} start={start[:3]}", flush=True)
 
 
 def write_cycle_project(argv):
@@ -289,6 +385,8 @@ def replay(package_dir, work, expected_intensity, expected_world, *, offline=Fal
 def main():
     if sys.argv[1:2] == ["verify-cycle-package"]:
         return verify_cycle_package(sys.argv[2:])
+    if sys.argv[1:2] == ["verify-play-start"]:
+        return verify_play_start(sys.argv[2:])
     if sys.argv[1:2] == ["write-cycle-project"]:
         return write_cycle_project(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)

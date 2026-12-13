@@ -85,8 +85,9 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
                    "Separate the surfaces or give touching glass one index; no sample was accepted.";
         case RenderGraphFailureReason::WaveOperatorSettings:
             return "The wave settings (WT_OPTICAL_CONNECTION, WT_BIDIRECTIONAL) select an optical operator that this "
-                   "ray kernel does not compile. The current wave-tracing template compiles every combination: recook "
-                   "the graph from the current SDK, or choose another operator in Graph settings; no sample was "
+                   "ray kernel does not compile, or WT_BIDIRECTIONAL 2 meets WT_POLARIZATION 1: light subpaths "
+                   "estimate scalar transport only. Set WT_BIDIRECTIONAL to 1 or WT_POLARIZATION to 0, recook the "
+                   "graph from the current SDK, or choose another operator in Graph settings; no sample was "
                    "accepted.";
         case RenderGraphFailureReason::WaveConnection:
             return "The optical connection needs a finite positive distance and wavelength no greater than distance / "
@@ -144,8 +145,9 @@ const char* DescribeRenderGraphFailureReason(uint32 reason) noexcept
         case RenderGraphFailureReason::VisibilityBudget:
             return "A shader traced more shadow rays than scene_interface.visibility_queries allows. Estimators that "
                    "test every emissive triangle need a budget that grows with the scene's lights; the "
-                   "polygonal-light template needs two per triangle. Raise the budget, capture with the capture "
-                   "profile, or use an estimator that samples a fixed number of lights.";
+                   "polygonal-light template needs two per triangle, and wave tracing's WT_BIDIRECTIONAL 2 admits "
+                   "at most four WT_PATH_VERTICES. Raise the budget, capture with the capture profile, lower "
+                   "WT_PATH_VERTICES, or use an estimator that samples a fixed number of lights.";
         case RenderGraphFailureReason::LineBudget:
             return "A shader made more line visibility queries than scene_interface.line_queries allows.";
         case RenderGraphFailureReason::InvalidRay:

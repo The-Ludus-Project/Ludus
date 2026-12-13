@@ -252,13 +252,17 @@ public:
     /// @brief Return a presented image to the window once the consumer's sampling has completed.
     ///
     /// A release is never dropped: when the send queue is full it waits, in order,
-    /// and is sent once the queue drains.
+    /// and is sent once the queue drains. The window applies it only to the use of the image
+    /// that `sequence` names, so a duplicate or late release cannot return a later frame
+    /// drawn into the same image.
     /// @param generation Generation of the released image.
     /// @param image Index of the released image in that generation.
-    /// @return Ok; NotConnected; InvalidArgument for a zero generation or an index
+    /// @param sequence The sequence number of the Present event that announced this use of the image.
+    /// @return Ok; NotConnected; InvalidArgument for a zero generation or sequence or an index
     /// outside the generation; InvalidState when stopped; Overflow when twenty-four
     /// Presented and Release replies are already waiting.
-    HostedEndpointStatus SendRelease(foundation::uint32 generation, foundation::uint32 image) noexcept;
+    HostedEndpointStatus
+    SendRelease(foundation::uint32 generation, foundation::uint32 image, foundation::uint64 sequence) noexcept;
 
     /// @brief Tell the window that the consumer's compositor submitted a frame sampling an image.
     ///

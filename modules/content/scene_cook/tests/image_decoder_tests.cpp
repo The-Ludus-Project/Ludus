@@ -35,7 +35,7 @@ float32 GetExpected(usize x, usize y, usize channel)
     return values[channel];
 }
 
-void CheckLinearRamp(const DecodedLightingImage& image, float32 relativeTolerance)
+void CheckLinearRamp(const DecodedLightingImage& image, bool isRadiance)
 {
     REQUIRE(image.Width == FIXTURE_WIDTH);
     REQUIRE(image.Height == FIXTURE_HEIGHT);
@@ -44,12 +44,17 @@ void CheckLinearRamp(const DecodedLightingImage& image, float32 relativeToleranc
     {
         for (usize x = 0; x < FIXTURE_WIDTH; ++x)
         {
+            // All ramp values are exactly on RGBE bin edges. The shared step is 1/256 except
+            // at the hot corner (100, 50, 25), where it is 1/2. EXR stores the values exactly.
+            const bool isHotCorner = x == FIXTURE_WIDTH - 1 && y == FIXTURE_HEIGHT - 1;
+            const float32 halfStep = isHotCorner == true ? 0.25F : 1.0F / 512.0F;
+            const float32 offset = isRadiance == true ? halfStep : 0.0F;
             for (usize c = 0; c < 3; ++c)
             {
                 const float32 expected = GetExpected(x, y, c);
                 const float32 actual = image.Rgb[(y * FIXTURE_WIDTH + x) * 3 + c];
                 INFO("pixel " << x << "," << y << " channel " << c);
-                CHECK(std::fabs(actual - expected) <= relativeTolerance * std::fabs(expected) + 1e-6F);
+                CHECK(actual == expected + offset);
             }
         }
     }
@@ -70,10 +75,10 @@ TEST_CASE("OpenEXR subset decodes reference-library files exactly", "[scene_cook
         DecodedLightingImage image;
         std::string_view message;
         REQUIRE(DecodeExr(AsBytes(bytes), image, message) == ImageResult::Ok);
-        CheckLinearRamp(image, 0.0F);
+        CheckLinearRamp(image, false);
         DecodedLightingImage lighting;
         REQUIRE(DecodeLightingImage(name, {AsBytes(bytes).data(), bytes.size()}, lighting, message) == ImageResult::Ok);
-        CheckLinearRamp(lighting, 0.0F);
+        CheckLinearRamp(lighting, false);
         // Colour textures clamp HDR to [0, 1] and encode sRGB.
         DecodedImage texture;
         REQUIRE(DecodeImage(name, AsBytes(bytes), texture, message) == ImageResult::Ok);
@@ -113,13 +118,40 @@ TEST_CASE("Radiance RGBE keeps linear energy within RGBE precision", "[scene_coo
     DecodedLightingImage image;
     std::string_view message;
     REQUIRE(DecodeLightingImage("ramp.hdr", {AsBytes(bytes).data(), bytes.size()}, image, message) == ImageResult::Ok);
-    // An 8-bit shared-exponent mantissa resolves about 1/128 of the largest channel.
-    CheckLinearRamp(image, 1.0F / 64.0F);
+    CheckLinearRamp(image, true);
     DecodedImage texture;
     REQUIRE(DecodeImage("ramp.hdr", AsBytes(bytes), texture, message) == ImageResult::Ok);
     CHECK(texture.Width == FIXTURE_WIDTH);
+    // A zero red mantissa in the first nonblack pixel decodes to 1/512 linear.
+    REQUIRE(texture.Texels.GetSize() >= 4);
+    CHECK(texture.Texels[0] == 6);
+    CHECK(texture.Texels[3] == 255);
     CHECK(DecodeLightingImage("bad.hdr", {AsBytes("#?RADIANCE\nFORMAT=").data(), 18}, image, message) ==
           ImageResult::Invalid);
+}
+
+TEST_CASE("Radiance RLE keeps exponent-zero black distinct from a zero mantissa", "[scene_cook][images]")
+{
+    // Three constant component runs and a literal exponent plane. The first pixel
+    // has no radiance even though all its component bytes match the remaining run.
+    constexpr char SCANLINE[] = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 8\n"
+                                "\x02\x02\x00\x08"
+                                "\x88\x80\x88\x00\x88\xff"
+                                "\x08\x00\x81\x81\x81\x81\x81\x81\x81";
+    const std::span<const uint8> bytes = AsBytes({SCANLINE, sizeof(SCANLINE) - 1});
+    DecodedLightingImage image;
+    std::string_view message;
+    REQUIRE(DecodeLightingImage("run.hdr", {bytes.data(), bytes.size()}, image, message) == ImageResult::Ok);
+    REQUIRE(image.Rgb.GetSize() == 8 * LIGHTING_IMAGE_CHANNEL_COUNT);
+    CHECK(image.Rgb[0] == 0.0F);
+    CHECK(image.Rgb[1] == 0.0F);
+    CHECK(image.Rgb[2] == 0.0F);
+    for (usize i = LIGHTING_IMAGE_CHANNEL_COUNT; i < image.Rgb.GetSize(); i += LIGHTING_IMAGE_CHANNEL_COUNT)
+    {
+        CHECK(image.Rgb[i] == 128.5F / 128.0F);
+        CHECK(image.Rgb[i + 1] == 0.5F / 128.0F);
+        CHECK(image.Rgb[i + 2] == 255.5F / 128.0F);
+    }
 }
 
 TEST_CASE("Companion lighting images use the caller's retained byte budget", "[scene_cook][images][environment]")

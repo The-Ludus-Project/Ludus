@@ -283,11 +283,15 @@ TEST_CASE("Hosted surface messages round-trip through the version-3 codec", "[pl
     release.Kind = hosted::MessageKind::Release;
     release.Generation = 6;
     release.Image = 1;
+    // A release names the use of the image that its Present announced.
+    CHECK_FALSE(hosted::TryEncodeMessage(release, {bytes.GetData(), bytes.GetSize()}, size));
+    release.Sequence = 0x1112131415161718ULL;
     REQUIRE(hosted::TryEncodeMessage(release, {bytes.GetData(), bytes.GetSize()}, size));
     REQUIRE(hosted::TryDecodeMessage({bytes.GetData(), size}, decoded, consumed) == hosted::DecodeStatus::Ok);
     CHECK(decoded.Kind == hosted::MessageKind::Release);
     CHECK(decoded.Generation == 6);
     CHECK(decoded.Image == 1);
+    CHECK(decoded.Sequence == 0x1112131415161718ULL);
     // A nonzero reserved byte is a violation.
     bytes[hosted::HEADER_BYTES + 5] = 1;
     CHECK(hosted::TryDecodeMessage({bytes.GetData(), size}, decoded, consumed) == hosted::DecodeStatus::Malformed);
@@ -566,9 +570,9 @@ TEST_CASE("Presents reach the endpoint and releases reach the window in order", 
     CHECK(channel.TakeRelease(release) == HostedSurfaceStatus::Busy);
     // Releases interleaved with window events: the producer takes the releases, and
     // HandleEvent() still applies the resize.
-    CHECK(pair.Session.SendRelease(1, 1) == HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendRelease(1, 1, 11) == HostedEndpointStatus::Ok);
     CHECK(pair.Session.SendResize(800, 600, 1.0F) == HostedEndpointStatus::Ok);
-    CHECK(pair.Session.SendRelease(1, 0) == HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendRelease(1, 0, 10) == HostedEndpointStatus::Ok);
     REQUIRE(TakeReleaseWithin(channel, release) == HostedSurfaceStatus::Ok);
     CHECK(release.Generation == 1);
     CHECK(release.Image == 1);
@@ -578,9 +582,37 @@ TEST_CASE("Presents reach the endpoint and releases reach the window in order", 
     REQUIRE(pair.HostedWindow->HandleEvent({}));
     CHECK(pair.HostedWindow->GetNativeWindowInfo().Width == 800);
 
-    CHECK(pair.Session.SendRelease(0, 0) == HostedEndpointStatus::InvalidArgument);
-    CHECK(pair.Session.SendRelease(1, static_cast<uint32>(HOSTED_SURFACE_IMAGE_COUNT)) ==
+    CHECK(pair.Session.SendRelease(0, 0, 10) == HostedEndpointStatus::InvalidArgument);
+    CHECK(pair.Session.SendRelease(1, 0, 0) == HostedEndpointStatus::InvalidArgument);
+    CHECK(pair.Session.SendRelease(1, static_cast<uint32>(HOSTED_SURFACE_IMAGE_COUNT), 10) ==
           HostedEndpointStatus::InvalidArgument);
+}
+
+TEST_CASE("A duplicate or late release cannot return a later use of its image", "[platform][hosted][surface]")
+{
+    SurfacePair pair;
+    Connect(pair, false);
+    PublishDescriptorGeneration(pair, 1);
+    HostedSurfaceChannel& channel = pair.GetChannel();
+    HostedSurfaceEvent event;
+    HostedImageRelease release;
+    REQUIRE(channel.Present(1, 0, 1) == HostedSurfaceStatus::Ok);
+    REQUIRE(TryTakeEvent(pair, event));
+    CHECK(pair.Session.SendRelease(1, 0, 1) == HostedEndpointStatus::Ok);
+    REQUIRE(TakeReleaseWithin(channel, release) == HostedSurfaceStatus::Ok);
+    // Image 0 is drawn again as frame 2 and is still held by the consumer.
+    REQUIRE(channel.Present(1, 0, 2) == HostedSurfaceStatus::Ok);
+    REQUIRE(TryTakeEvent(pair, event));
+    // A repeated release of frame 1 names a use of the image that already ended.
+    CHECK(pair.Session.SendRelease(1, 0, 1) == HostedEndpointStatus::Ok);
+    CHECK(TakeReleaseWithin(channel, release) == HostedSurfaceStatus::Busy);
+    // The release of frame 2 returns the image.
+    CHECK(pair.Session.SendRelease(1, 0, 2) == HostedEndpointStatus::Ok);
+    REQUIRE(TakeReleaseWithin(channel, release) == HostedSurfaceStatus::Ok);
+    CHECK(release.Image == 0);
+    // A release of a frame the window never announced violates the protocol.
+    CHECK(pair.Session.SendRelease(1, 1, 3) == HostedEndpointStatus::Ok);
+    CHECK(TakeReleaseWithin(channel, release) == HostedSurfaceStatus::Disconnected);
 }
 
 namespace
@@ -634,12 +666,12 @@ TEST_CASE("A tracking window reports each frame's announcement, presentation and
     }
     // Frame 2 is shown, then replaced by frame 4; frame 1 was announced before tracking began.
     CHECK(pair.Session.SendPresented(1, 1, 2) == HostedEndpointStatus::Ok);
-    CHECK(pair.Session.SendRelease(1, 0) == HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendRelease(1, 0, 1) == HostedEndpointStatus::Ok);
     CHECK(pair.Session.SendPresented(1, 2, 4) == HostedEndpointStatus::Ok);
-    CHECK(pair.Session.SendRelease(1, 1) == HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendRelease(1, 1, 2) == HostedEndpointStatus::Ok);
     // A repeated report of a shown frame changes nothing.
     CHECK(pair.Session.SendPresented(1, 2, 4) == HostedEndpointStatus::Ok);
-    CHECK(pair.Session.SendRelease(1, 2) == HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendRelease(1, 2, 4) == HostedEndpointStatus::Ok);
     RequireFrameNotice(channel, { .Kind = HostedFrameNoticeKind::Presented, .Image = 1, .Sequence = 2 });
     RequireFrameNotice(channel, { .Kind = HostedFrameNoticeKind::Presented, .Image = 2, .Sequence = 4 });
     RequireFrameNotice(channel, { .Kind = HostedFrameNoticeKind::Released, .Image = 1, .Sequence = 2 });
@@ -719,7 +751,7 @@ TEST_CASE("A release waits for a full send queue instead of being dropped", "[pl
             pair.Session.SendResize(static_cast<uint32>(i % 64) + 1, 1, 1.0F) == HostedEndpointStatus::Overflow;
     }
     REQUIRE(hasOverflowed);
-    CHECK(pair.Session.SendRelease(1, 2) == HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendRelease(1, 2, 1) == HostedEndpointStatus::Ok);
 
     HostedImageRelease release;
     HostedSurfaceStatus status = HostedSurfaceStatus::Busy;
@@ -778,6 +810,7 @@ TEST_CASE("The endpoint disconnects a window that breaks the surface protocol", 
     {
         message.Kind = hosted::MessageKind::Release;
         message.Generation = 1;
+        message.Sequence = 1;
     }
     REQUIRE(hosted::TryEncodeMessage(message, {bytes.GetData(), bytes.GetSize()}, size));
     REQUIRE(::write(windowSide.Get(), bytes.GetData(), size) == static_cast<ssize_t>(size));
@@ -785,7 +818,7 @@ TEST_CASE("The endpoint disconnects a window that breaks the surface protocol", 
     CHECK(session.GetPhase() == hosted::SessionPhase::Disconnected);
     HostedSurfaceEvent event;
     CHECK_FALSE(session.TryTakeSurfaceEvent(event));
-    CHECK(session.SendRelease(1, 0) == HostedEndpointStatus::NotConnected);
+    CHECK(session.SendRelease(1, 0, 1) == HostedEndpointStatus::NotConnected);
 }
 
 TEST_CASE("A window refuses endpoint-bound surface messages from the endpoint", "[platform][hosted][surface]")

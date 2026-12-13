@@ -7,6 +7,8 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
+#include <limits>
+
 namespace
 {
 using namespace ludus::foundation;
@@ -410,6 +412,5 @@ TEST_CASE("Ellipticity angles outside a quarter turn are invalid", "[renderer][w
     CHECK(internal::IsWaveEllipticityValid(QUARTER_TURN) == true);
     CHECK(internal::IsWaveEllipticityValid(-QUARTER_TURN) == true);
     CHECK(internal::IsWaveEllipticityValid(QUARTER_TURN * 1.001F) == false);
-    const float32 zero = 0;
-    CHECK(internal::IsWaveEllipticityValid(zero / zero) == false);
+    CHECK(internal::IsWaveEllipticityValid(std::numeric_limits<float32>::quiet_NaN()) == false);
 }

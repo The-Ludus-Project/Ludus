@@ -36,7 +36,7 @@ namespace
 constexpr usize MAX_RECEIVE_ROUNDS = 16;
 constexpr foundation::uint64 NANOSECONDS_PER_MILLISECOND = 1'000'000;
 
-/// A frame announced to the endpoint and not yet released, kept for a window that tracks frames.
+/// A frame announced to the endpoint and not yet released.
 struct AnnouncedFrame final
 {
     uint32 Generation = 0;
@@ -44,6 +44,8 @@ struct AnnouncedFrame final
     /// Zero for a free entry; announced sequences are nonzero.
     foundation::uint64 Sequence = 0;
     bool IsPresented = false;
+    /// Announced while the window tracked frames, so its later notices are reported.
+    bool IsTracked = false;
 };
 
 class WindowHosted final : public WindowBase,
@@ -386,6 +388,20 @@ private:
 
     [[nodiscard]] bool queueRelease(const Message& message) noexcept
     {
+        // The endpoint releases only frames this window announced.
+        if (mHasPresented == false || message.Generation > mLastGeneration || message.Sequence > mLastSequence)
+        {
+            return false;
+        }
+        AnnouncedFrame* frameOrNull = findAnnouncedOrNull(message.Generation, message.Image);
+        const bool isCurrentUse = frameOrNull != nullptr && frameOrNull->Sequence == message.Sequence;
+        // A duplicate or late release names a use of the image that already ended, and returning
+        // the image again would free a later frame drawn into it: it is ignored. Only a window
+        // whose table lost an announcement still returns such an image, as it cannot tell.
+        if (isCurrentUse == false && mIsAnnouncementLost == false)
+        {
+            return true;
+        }
         // A conforming endpoint releases at most the images it was shown.
         if (mReleaseCount == MAX_QUEUED_RELEASES)
         {
@@ -397,14 +413,13 @@ private:
             .Image = message.Image,
         };
         ++mReleaseCount;
-        if (mIsTrackingFrames == true)
+        if (isCurrentUse == true)
         {
-            AnnouncedFrame* frameOrNull = findAnnouncedOrNull(message.Generation, message.Image);
-            if (frameOrNull != nullptr)
+            if (frameOrNull->IsTracked == true)
             {
                 pushFrameNotice(HostedFrameNoticeKind::Released, *frameOrNull);
-                *frameOrNull = {};
             }
+            *frameOrNull = {};
         }
         return true;
     }
@@ -424,7 +439,8 @@ private:
         AnnouncedFrame* frameOrNull = findAnnouncedOrNull(message.Generation, message.Image);
         // A Presented for a frame already released or presented, or for an older use of the
         // image, cannot describe the frame the producer tracks: it is ignored.
-        if (frameOrNull != nullptr && frameOrNull->Sequence == message.Sequence && frameOrNull->IsPresented == false)
+        if (frameOrNull != nullptr && frameOrNull->Sequence == message.Sequence && frameOrNull->IsPresented == false &&
+            frameOrNull->IsTracked == true)
         {
             frameOrNull->IsPresented = true;
             pushFrameNotice(HostedFrameNoticeKind::Presented, *frameOrNull);
@@ -465,24 +481,26 @@ private:
         ++mFrameNoticeCount;
     }
 
-    /// Remember an announced frame until its Release, so the Release can name its sequence.
+    /// Remember an announced frame until its Release, which must name the same sequence.
     void recordAnnounced(uint32 generation, uint32 image, foundation::uint64 sequence) noexcept
     {
-        if (mIsTrackingFrames == false)
-        {
-            return;
-        }
-        // An image is announced again only after its Release, but a release the producer took
-        // before tracking started leaves nothing to replace.
+        // An image is announced again only after its Release.
         AnnouncedFrame* slotOrNull = findAnnouncedOrNull(generation, image);
         for (usize i = 0; slotOrNull == nullptr && i < mAnnounced.GetSize(); ++i)
         {
             slotOrNull = mAnnounced[i].Sequence == 0 ? &mAnnounced[i] : nullptr;
         }
-        const AnnouncedFrame frame{ .Generation = generation, .Image = image, .Sequence = sequence };
+        const AnnouncedFrame frame
+        {
+            .Generation = generation,
+            .Image = image,
+            .Sequence = sequence,
+            .IsTracked = mIsTrackingFrames,
+        };
         if (slotOrNull == nullptr)
         {
-            // More images held than a producer ring can have: tracking can no longer be exact.
+            // More images held than a producer ring can have: the table can no longer be exact.
+            mIsAnnouncementLost = true;
             mAreFrameNoticesLost = true;
             return;
         }
@@ -1096,6 +1114,8 @@ private:
     usize mFrameNoticeFirst = 0;
     usize mFrameNoticeCount = 0;
     bool mIsTrackingFrames = false;
+    /// An announcement did not fit the table, so a release cannot be matched to its use of an image.
+    bool mIsAnnouncementLost = false;
     bool mAreFrameNoticesLost = false;
     foundation::StaticArray<HostedRecordingRequest, MAX_HOSTED_RECORDING_REQUESTS> mRequests = {};
     usize mRequestFirst = 0;

@@ -273,6 +273,10 @@ enum class DiagnosticCode : foundation::uint16
     /// The generated Slang would exceed `shader_compiler::MAX_SOURCE_BYTES`, or lowering needs more
     /// generated helpers than MAX_GENERATED_HELPERS.
     LoweringLimit = 702,
+    /// An access to a record of a buffer that EmitOptions::ByteAddressRecords lowers to byte-address
+    /// storage which has no byte-address spelling: an `Interlocked` destination, or a write through
+    /// an index of a matrix or swizzle.
+    ByteAddressRecordAccess = 703,
 };
 
 /// @brief Return the stable kebab-case name of a code, such as `unknown-directive`.

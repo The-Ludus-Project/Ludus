@@ -8,6 +8,7 @@
 
 #include "internal/world.h"
 #include "internal/world_demo_adapter.h"
+#include "internal/world_demo_support.h"
 #include "internal/world_scatter_panel.h"
 #include "internal/world_workspace.h"
 
@@ -141,12 +142,16 @@ TEST_CASE("Scatter tab refuses a stale override, names the conflict and repairs 
     WorldWorkspace view;
     view.SetProject(directory.path(), 1);
     REQUIRE(view.Open(path));
-    REQUIRE(IsWorldDemo(view.Document()));
+    REQUIRE(HasWorldDemoSchema(view.Document()));
     WorldScatterPanel* panelOrNull = view.findChild<WorldScatterPanel*>();
     REQUIRE(panelOrNull != nullptr);
     WorldScatterPanel& panel = *panelOrNull;
     QTabWidget* lists = Find<QTabWidget>(view, QStringLiteral("worldSidebarLists"));
-    CHECK(lists->isTabVisible(lists->indexOf(&panel)) == true);
+    // The panel is the content of the sample's Scatter tab page.
+    WorldDemoScatterTab* tabOrNull = view.findChild<WorldDemoScatterTab*>();
+    REQUIRE(tabOrNull != nullptr);
+    CHECK(panel.parentWidget() == tabOrNull);
+    CHECK(lists->isTabVisible(lists->indexOf(tabOrNull)) == true);
     // The open room comes from the draft and the sibling room from its file, in ascending room order.
     const ScatterGenerationSession& session = panel.GetSession();
     REQUIRE(session.GetRoomCount() == 2);
@@ -282,7 +287,7 @@ TEST_CASE("Scatter tab names an override it cannot honour and offers the edit", 
     for (const ScatterPlacement& placement : accepted.Placements)
     {
         const procedural::ScatterLayer* layerOrNull =
-            session.FindLayerOrNull(placement.Identity.Room, placement.Identity.Layer);
+            session.FindLayerOrNull({ .Room = placement.Identity.Room, .Layer = placement.Identity.Layer });
         REQUIRE(layerOrNull != nullptr);
         const int32 cellX = static_cast<int32>(placement.Identity.CellX) * layerOrNull->CellSize;
         const int32 cellY = static_cast<int32>(placement.Identity.CellY) * layerOrNull->CellSize;
@@ -792,7 +797,7 @@ TEST_CASE("A saved scatter override follows its placement identity and is named 
             confirmation->button(QMessageBox::Yes)->click();
         });
         Find<QAction>(view, QStringLiteral("worldDelete"))->trigger();
-        REQUIRE(session.FindLayerOrNull(FIRST_ROOM, STONE_LAYER) == nullptr);
+        REQUIRE(session.FindLayerOrNull({ .Room = FIRST_ROOM, .Layer = STONE_LAYER }) == nullptr);
         // The saved stones no longer fit the recipe, so the game would refuse the room until it is published.
         CHECK(session.GetSavedState(0) == SavedScatterState::Unloadable);
         Click(panel, QStringLiteral("scatterStage"));
@@ -814,7 +819,7 @@ TEST_CASE("A saved scatter override follows its placement identity and is named 
     CHECK(placements->currentItem()->data(0, Qt::UserRole).toULongLong() ==
           procedural::PackScatterScope(target.Identity));
     CHECK(Find<QPushButton>(panel, QStringLiteral("scatterApplyOverride"))->isEnabled() ==
-          (session.FindLayerOrNull(FIRST_ROOM, STONE_LAYER) != nullptr));
+          (session.FindLayerOrNull({ .Room = FIRST_ROOM, .Layer = STONE_LAYER }) != nullptr));
     Click(panel, QStringLiteral("scatterRemoveOverride"));
     REQUIRE(session.FindOverrideOrNull(target.Identity) == nullptr);
     Click(panel, QStringLiteral("scatterStage"));
