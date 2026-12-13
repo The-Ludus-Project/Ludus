@@ -81,6 +81,9 @@ enum class WaveConnection : uint8
     UtdSlitWaveSampling,
     /// The shipped template with WT_LIGHT_POLARIZER 1 at 0 degrees and WT_CAMERA_POLARIZER 1 at 90 degrees.
     CrossedPolarizers,
+    /// The shipped template with right-circular light polarizers and a right-circular camera analyzer (WT_*_POLARIZER
+    /// 1, WT_*_POLARIZER_ELLIPTICITY_DEGREES 45).
+    CircularPolarizers,
 };
 void LoadPackage(WaveConnection connection, renderer::RenderGraphPackage& outPackage)
 {
@@ -126,6 +129,11 @@ void LoadPackage(WaveConnection connection, renderer::RenderGraphPackage& outPac
     {
         directoryPath = LUDUS_WAVE_SCENE_CROSSED_POLARIZERS_TEMPLATE_DIRECTORY;
         packageName = "wave_scene_crossed_polarizers_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::CircularPolarizers)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_CIRCULAR_POLARIZERS_TEMPLATE_DIRECTORY;
+        packageName = "wave_scene_circular_polarizers_graph.lurgrt";
     }
     else if (connection == WaveConnection::GeometricRgbComparison)
     {
@@ -581,14 +589,12 @@ TEST_CASE("Scene wave graph renders a coated conductor without a graph edit",
     RunSceneWaveGraph(0, &coated);
 }
 
-TEST_CASE("Scene wave graph measures crossed polarizers through diffuse and polished receivers",
-          "[renderer][gpu][wave-tracing][graph][wave-polarization]")
+/// Compare the polarized cook `connection` with the shipped unpolarized cook through a diffuse receiver, which
+/// depolarizes so that its two polarizers keep a quarter of each pixel, and a polished conductor seen at normal
+/// incidence, of which the analyzer keeps less than a tenth. Polarization draws no random numbers, so each pixel of the
+/// polarized cook divides by the same pixel of the unpolarized one.
+void CheckPolarizedReceivers(WaveConnection connection)
 {
-    // render-graph-authoring.md, "Polarimetric wave tracing". The lamp above the receiver shines through a polarizer
-    // along world x and the camera looks down through an analyzer at 90 degrees. Polarization draws no random numbers,
-    // so each pixel of the crossed cook divides by the same pixel of the shipped unpolarized cook. A diffuse receiver
-    // depolarizes: each polarizer halves the light, a quarter in all. A polished conductor seen at normal incidence
-    // keeps the lamp's polarization, so the crossed analyzer extinguishes most of its reflection.
     constexpr float64 DIFFUSE_RATIO = 0.25;
     constexpr float64 RATIO_TOLERANCE = 1e-4;
     constexpr float64 MAXIMUM_POLISHED_RATIO = 0.1;
@@ -608,31 +614,53 @@ TEST_CASE("Scene wave graph measures crossed polarizers through diffuse and poli
         CaptureSceneWavePass(device, 0, &diffuse, WAVE_PASS, unpolarizedDiffuse);
         CaptureSceneWavePass(device, 0, &polished, WAVE_PASS, unpolarizedPolished);
     }
-    Array<math::Vector3> crossedDiffuse;
-    Array<math::Vector3> crossedPolished;
+    Array<math::Vector3> polarizedDiffuse;
+    Array<math::Vector3> polarizedPolished;
     {
         WaveDevice device;
-        CreateWaveDevice(device, WaveConnection::CrossedPolarizers);
-        CaptureSceneWavePass(device, 0, &diffuse, WAVE_PASS, crossedDiffuse);
-        CaptureSceneWavePass(device, 0, &polished, WAVE_PASS, crossedPolished);
+        CreateWaveDevice(device, connection);
+        CaptureSceneWavePass(device, 0, &diffuse, WAVE_PASS, polarizedDiffuse);
+        CaptureSceneWavePass(device, 0, &polished, WAVE_PASS, polarizedPolished);
     }
-    REQUIRE(crossedDiffuse.GetSize() == unpolarizedDiffuse.GetSize());
-    REQUIRE(crossedPolished.GetSize() == unpolarizedPolished.GetSize());
+    REQUIRE(polarizedDiffuse.GetSize() == unpolarizedDiffuse.GetSize());
+    REQUIRE(polarizedPolished.GetSize() == unpolarizedPolished.GetSize());
     float64 polishedUnpolarizedSum = 0;
-    float64 polishedCrossedSum = 0;
+    float64 polishedPolarizedSum = 0;
     for (usize index = 0; index < unpolarizedDiffuse.GetSize(); ++index)
     {
         const float64 unpolarized = static_cast<float64>(SumChannels(unpolarizedDiffuse[index]));
-        const float64 crossed = static_cast<float64>(SumChannels(crossedDiffuse[index]));
-        CAPTURE(index, unpolarized, crossed);
+        const float64 polarized = static_cast<float64>(SumChannels(polarizedDiffuse[index]));
+        CAPTURE(index, unpolarized, polarized);
         REQUIRE(unpolarized > 0);
-        CHECK(math::Abs(crossed - DIFFUSE_RATIO * unpolarized) <= RATIO_TOLERANCE * unpolarized);
+        CHECK(math::Abs(polarized - DIFFUSE_RATIO * unpolarized) <= RATIO_TOLERANCE * unpolarized);
         polishedUnpolarizedSum += static_cast<float64>(SumChannels(unpolarizedPolished[index]));
-        polishedCrossedSum += static_cast<float64>(SumChannels(crossedPolished[index]));
+        polishedPolarizedSum += static_cast<float64>(SumChannels(polarizedPolished[index]));
     }
-    CAPTURE(polishedUnpolarizedSum, polishedCrossedSum);
+    CAPTURE(polishedUnpolarizedSum, polishedPolarizedSum);
     REQUIRE(polishedUnpolarizedSum > 0);
-    CHECK(polishedCrossedSum < MAXIMUM_POLISHED_RATIO * polishedUnpolarizedSum);
+    CHECK(polishedPolarizedSum < MAXIMUM_POLISHED_RATIO * polishedUnpolarizedSum);
+}
+
+TEST_CASE("Scene wave graph measures crossed polarizers through diffuse and polished receivers",
+          "[renderer][gpu][wave-tracing][graph][wave-polarization]")
+{
+    // render-graph-authoring.md, "Polarimetric wave tracing". The lamp above the receiver shines through a polarizer
+    // along world x and the camera looks down through an analyzer at 90 degrees. Polarization draws no random numbers,
+    // so each pixel of the crossed cook divides by the same pixel of the shipped unpolarized cook. A diffuse receiver
+    // depolarizes: each polarizer halves the light, a quarter in all. A polished conductor seen at normal incidence
+    // keeps the lamp's polarization, so the crossed analyzer extinguishes most of its reflection.
+    CheckPolarizedReceivers(WaveConnection::CrossedPolarizers);
+}
+
+TEST_CASE("Scene wave graph flips circular handedness at a polished receiver",
+          "[renderer][gpu][wave-tracing][graph][wave-polarization]")
+{
+    // render-graph-authoring.md, "Circular and elliptical polarization" (issue #2957). The lamp above the receiver
+    // shines right-circular light and the camera looks down through a right-circular analyzer (a quarter-wave retarder
+    // and a linear polarizer). A diffuse receiver depolarizes: each polarizer halves the light, a quarter in all. A
+    // polished conductor seen at normal incidence reflects right-circular light as left-circular, which the
+    // right-circular analyzer extinguishes.
+    CheckPolarizedReceivers(WaveConnection::CircularPolarizers);
 }
 
 TEST_CASE("Scene wave graph blocks an opaque screen from the current World", "[renderer][gpu][wave-tracing][graph]")

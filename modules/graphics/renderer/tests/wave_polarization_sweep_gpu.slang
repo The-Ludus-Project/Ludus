@@ -31,9 +31,14 @@ WavePolarizationSweepMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     float4 sensor = ReadSweepRecord(caseIndex, LUDUS_WAVE_POLARIZATION_SWEEP_SENSOR_RECORD);
     float4 analyzer = ReadSweepRecord(caseIndex, LUDUS_WAVE_POLARIZATION_SWEEP_ANALYZER_RECORD);
     float4 light = ReadSweepRecord(caseIndex, LUDUS_WAVE_POLARIZATION_SWEEP_LIGHT_RECORD);
-    float2 turn = ReadSweepRecord(caseIndex, LUDUS_WAVE_POLARIZATION_SWEEP_TURN_RECORD).xy;
+    float4 turnRecord = ReadSweepRecord(caseIndex, LUDUS_WAVE_POLARIZATION_SWEEP_TURN_RECORD);
+    float2 turn = turnRecord.xy;
+    float analyzerEllipticity = turnRecord.z;
+    float lightEllipticity = turnRecord.w;
     uint eventCount = min(uint(analyzer.w), LUDUS_WAVE_POLARIZATION_SWEEP_MAX_EVENTS);
-    WavePolarization state = MakeWaveSensorPolarization(sensor.xyz, analyzer.xyz, sensor.w != 0);
+    WavePolarization state = sensor.w != 0 && analyzerEllipticity != 0
+                                 ? MakeWaveEllipticalSensorPolarization(sensor.xyz, analyzer.xyz, analyzerEllipticity)
+                                 : MakeWaveSensorPolarization(sensor.xyz, analyzer.xyz, sensor.w != 0);
     float3 axisYWorld = cross(state.PropagationWorld, state.AxisWorld);
     state.AxisWorld = state.AxisWorld * turn.x + axisYWorld * turn.y;
     state.Covector = RotateWaveStokesToAxis(state.Covector, turn);
@@ -57,7 +62,10 @@ WavePolarizationSweepMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
         WriteSweepRecord(caseIndex, LUDUS_WAVE_POLARIZATION_SWEEP_MUELLER_RECORD + eventIndex, mueller);
         ScatterWavePolarization(state, incident.xyz, normal.xyz, mueller, incident.w);
     }
-    float measurement = light.w != 0 ? MeasureWaveLinearPolarizer(state, light.xyz) : MeasureWaveUnpolarized(state);
+    float measurement = MeasureWaveUnpolarized(state);
+    if (light.w != 0)
+        measurement = lightEllipticity != 0 ? MeasureWaveEllipticalPolarizer(state, light.xyz, lightEllipticity)
+                                            : MeasureWaveLinearPolarizer(state, light.xyz);
     WriteSweepRecord(caseIndex, LUDUS_WAVE_POLARIZATION_SWEEP_COVECTOR_RECORD, state.Covector);
     WriteSweepRecord(caseIndex, LUDUS_WAVE_POLARIZATION_SWEEP_AXIS_RECORD, float4(state.AxisWorld, measurement));
     WriteSweepRecord(caseIndex, LUDUS_WAVE_POLARIZATION_SWEEP_PROPAGATION_RECORD, float4(state.PropagationWorld, 0));

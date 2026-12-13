@@ -993,6 +993,13 @@ extern slang
                                        in float32x3 viewDirectionWorld,
                                        in float32x3 sampledDirectionWorld,
                                        in float32 wavelengthNanometers);
+    float32x4 MakeWaveEllipticalStokes(in float32 ellipticity);
+    float32x4 ApplyWaveQuarterWaveRetarder(in float32x4 stokes);
+    float32x4 ApplyWaveQuarterWaveRetarderToCovector(in float32x4 covector);
+    WavePolarization MakeWaveEllipticalSensorPolarization(in float32x3 propagationWorld,
+                                                          in float32x3 analyzerAxisWorld,
+                                                          in float32 ellipticity);
+    float32 MeasureWaveEllipticalPolarizer(in WavePolarization state, in float32x3 axisWorld, in float32 ellipticity);
     void ScatterSmoothConductorPolarization(inout WavePolarization inoutState,
                                             in MaterialSample material,
                                             in float32x3 viewDirectionWorld,
