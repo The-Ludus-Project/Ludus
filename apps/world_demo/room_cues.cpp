@@ -8,7 +8,7 @@ namespace ludus::world_demo
 {
 namespace
 {
-constexpr usize MAX_ENCODED_LABEL_BYTES = 96 * 1024;
+constexpr usize MAX_ENCODED_LABEL_BYTES = usize{96} * 1024;
 constexpr uint32 MILLISECONDS_PER_SECOND = 1000;
 constexpr uint32 SPEECH_DELAY_MS = 600;
 constexpr uint32 ROOM_SOUND_MS = 150;

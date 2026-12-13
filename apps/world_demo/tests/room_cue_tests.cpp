@@ -15,6 +15,9 @@ namespace audio = ludus::audio;
 namespace input = ludus::input;
 namespace files = ludus::foundation::filesystem;
 
+constexpr uint32 FRAMES_PER_BLOCK = 480;
+using StereoBlock = StaticArray<float32, usize{FRAMES_PER_BLOCK} * 2>;
+
 files::ProviderHandle OpenPack(std::string_view name = "rooms.lupak")
 {
     files::ProviderHandle root;
@@ -70,15 +73,14 @@ struct Playback final
     // Service at 10 ms intervals on the same mixer used by the device.
     bool Render(const GameWorld& world, usize blocks)
     {
-        constexpr uint32 FRAMES = 480;
-        StaticArray<float32, FRAMES * 2> output;
+        StereoBlock output;
         bool hasSignal = false;
         for (usize i = 0; i < blocks; ++i)
         {
             REQUIRE(Audio.RenderOffline({output.GetData(), output.GetSize()},
                                         audio::ChannelLayout::Stereo,
                                         audio::BufferLayout::Interleaved,
-                                        FRAMES) == audio::Status::Ok);
+                                        FRAMES_PER_BLOCK) == audio::Status::Ok);
             for (float32 value : output)
             {
                 hasSignal = hasSignal == true || value != 0;
@@ -258,19 +260,24 @@ TEST_CASE("A fresh scan uses the completed tick without changing movement or rep
 TEST_CASE("The spoken phrase matches the object and bearing shown for the packed room")
 {
     // Compare actual stereo samples with an independent read of each expected packaged label.
-    const auto checkPhrase = [](std::string_view mark, CueRequest request, std::string_view id, std::string_view path) {
+    struct ExpectedPhrase final
+    {
+        std::string_view Id;
+        std::string_view Path;
+    };
+    const auto checkPhrase = [](std::string_view mark, CueRequest request, ExpectedPhrase phrase) {
         const GameWorld world = BuildRoom(ReadFixture(mark));
         Playback player({ .Mode = CueMode::Scan, .Companion = CueCompanion::Active });
         player.Cues.Update(world, request);
         const RoomAnswer& answer = player.Cues.GetAnswer();
         REQUIRE(answer.Count == 1);
-        CHECK(answer.Labels[0].Id.View() == id);
+        CHECK(answer.Labels[0].Id.View() == phrase.Id);
         CHECK(answer.Labels[0].Direction == request);
         REQUIRE(player.Render(world, 60) == false);
 
         const files::ProviderHandle pack = OpenPack();
         files::ProviderFile* fileOrNull = nullptr;
-        REQUIRE(pack.Get()->OpenRead(path, fileOrNull).Succeeded() == true);
+        REQUIRE(pack.Get()->OpenRead(phrase.Path, fileOrNull).Succeeded() == true);
         core::UniquePtr<files::ProviderFile> file(fileOrNull);
         Array<uint8> bytes;
         REQUIRE(bytes.TryResize(static_cast<usize>(file->Size())) == true);
@@ -281,20 +288,19 @@ TEST_CASE("The spoken phrase matches the object and bearing shown for the packed
         REQUIRE(reference.PrepareClip({bytes.GetData(), bytes.GetSize()}, {}, clip) == audio::Status::Ok);
         audio::VoiceHandle voice;
         REQUIRE(reference.PlayClip({ .Clip = clip }, voice) == audio::Status::Ok);
-        constexpr uint32 FRAMES = 480;
-        StaticArray<float32, FRAMES * 2> actual;
-        StaticArray<float32, FRAMES * 2> expected;
+        StereoBlock actual;
+        StereoBlock expected;
         bool hasSpeech = false;
         for (usize block = 0; block < 180; ++block)
         {
             REQUIRE(player.Audio.RenderOffline({actual.GetData(), actual.GetSize()},
                                                audio::ChannelLayout::Stereo,
                                                audio::BufferLayout::Interleaved,
-                                               FRAMES) == audio::Status::Ok);
+                                               FRAMES_PER_BLOCK) == audio::Status::Ok);
             REQUIRE(reference.RenderOffline({expected.GetData(), expected.GetSize()},
                                             audio::ChannelLayout::Stereo,
                                             audio::BufferLayout::Interleaved,
-                                            FRAMES) == audio::Status::Ok);
+                                            FRAMES_PER_BLOCK) == audio::Status::Ok);
             player.Cues.Update(world, CueRequest::None);
             reference.Service();
             for (usize i = 0; i < actual.GetSize(); ++i)
@@ -310,10 +316,10 @@ TEST_CASE("The spoken phrase matches the object and bearing shown for the packed
         CHECK(answer.Active == MAX_ROOM_LABELS);
         REQUIRE(reference.BeginShutdown() == audio::Status::Ok);
     };
-    checkPhrase("room.world.json", CueRequest::East, "post", "post-east.wav");
-    checkPhrase("split.world.json", CueRequest::East, "exit-a", "exit-east.wav");
-    checkPhrase("split.world.json", CueRequest::North, "post", "post-north.wav");
-    checkPhrase("corner.world.json", CueRequest::South, "exit-a", "exit-south.wav");
+    checkPhrase("room.world.json", CueRequest::East, { .Id = "post", .Path = "post-east.wav" });
+    checkPhrase("split.world.json", CueRequest::East, { .Id = "exit-a", .Path = "exit-east.wav" });
+    checkPhrase("split.world.json", CueRequest::North, { .Id = "post", .Path = "post-north.wav" });
+    checkPhrase("corner.world.json", CueRequest::South, { .Id = "exit-a", .Path = "exit-south.wav" });
 }
 
 TEST_CASE("Unavailable output and a missing packaged clip leave the World playable")
