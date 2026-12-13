@@ -6977,9 +6977,10 @@ RT1's first participating-media profile is one bounded homogeneous absorber.
 per world metre, finite and at most `MAX_MEDIUM_ABSORPTION_PER_WORLD` (10000).
 Begin and Update copy it, and it joins the integral key, the scene fingerprint
 and the raw capture. A null medium is vacuum and leaves every earlier capture
-bit for bit. Scattering, emission, density grids and overlapping or nested media
-are outside this profile and are the follow-up work of the participating-media
-plan.
+bit for bit. An optional scattering coefficient adds
+[single scattering](#homogeneous-single-scattering-medium-reference). Multiple
+scattering, emission, density grids and overlapping or nested media are outside
+this profile and are the follow-up work of the participating-media plan.
 
 The boundary is pbrt-v4's invisible `interface`: it neither scatters nor occludes,
 and it is not part of the snapshot, so raster, GPU preview and render-graph passes
@@ -7016,9 +7017,9 @@ oracle (`reference_medium.cpp`) and the GPU kernel
 (`shaders/reference_medium.slang`) repeat the same float32 arithmetic in the same
 triangle order. The CPU evaluates `exp` in float64 and rounds the result. Every
 segment tests every boundary triangle, so cost grows linearly with the boundary.
-The GPU kernel reads the boundary after the packed scene words, at the offset and
-triangle count in `Parameters.Tile.yz`. GPU preview kernel version 16 marks that
-layout, so kernels cooked earlier fail with `InvalidSceneLayout`.
+The GPU kernel reads the medium after the packed scene words, at the offset and
+triangle count in `Parameters.Tile.yz`: two header words, the absorption and then
+the scattering coefficient, before the boundary corners.
 
 Supported traversals are `CpuOracle` and `GpuCompute`. `NativeQueries`, the GPU
 preview and positive `OpticalWavelengthWorld` report `Unsupported` for a capture
@@ -7026,8 +7027,9 @@ with a medium, so an application selects one of the two supported paths
 explicitly; there is no fallback. Every `ReferenceLightSampling` mode is
 supported, because transmittance only scales the visibility of each light sample.
 `EncodeReferenceHdr` sets LUHDR flag 512 and writes the absorption at bytes
-184–195 and the boundary triangle count at byte 196. `scripts/reference-hdr`
-validates both and records `medium` in its manifest.
+184–195, the boundary triangle count at byte 196 and the scattering coefficient at
+bytes 200–211, which earlier files and absorbing media leave zero.
+`scripts/reference-hdr` validates them and records `medium` in its manifest.
 
 Cooked scenes carry the medium as a LUSCN v12 `MediumInterface` material whose
 objects are the boundary, and the authored source as a
@@ -7067,6 +7069,115 @@ Thanks to Julian Fong, Magnus Wrenninge, Christopher Kulla and Ralf Habel,
 [*Production Volume Rendering*, SIGGRAPH 2017 course, §§2.3.1, 3.2 and 3.4](https://doi.org/10.1145/3084873.3084907),
 for the closed-form homogeneous transmittance and for transmittance accumulated over
 ordered boundary crossings.
+
+### Homogeneous single-scattering medium reference
+
+`ReferenceMediumDescription::ScatteringPerWorld` gives the
+[homogeneous medium](#homogeneous-absorbing-medium-reference) a linear RGB
+scattering coefficient per world metre, finite and at most
+`MAX_REFERENCE_MEDIUM_SCATTERING_PER_WORLD` (10000). Transmittance then uses the
+extinction `σ_t = σ_a + σ_s` on every segment. A zero coefficient keeps every
+absorbing capture bit for bit: the same samples, queries and scene fingerprint.
+
+The declared integral is first-order (single) scattering with a normalized
+isotropic phase function, after the first-order integrators of
+[Fong et al., *Production Volume Rendering*, SIGGRAPH 2017 course](https://doi.org/10.1145/3084873.3084907).
+Each camera and continuation segment through the medium draws one event:
+
+- **Distance.** The event is uniform in distance over the segment's span from
+  its first boundary crossing to its last. The span starts at the origin when the
+  origin is inside, and ends at the segment end when that is inside. The density
+  is `1 / span`. An event in a gap between two disjoint pieces adds nothing.
+- **Estimate.** The event weighs the path throughput by the transmittance to it,
+  `σ_s`, `1 / (4π)` and the span. Next-event estimation then draws one light
+  sample with the vertex light selection, and, under `SeparateDirectional`, one
+  more directional sample. The resampled modes draw emissive triangles from the
+  power CDF at a medium event, because their resampling needs a surface receiver.
+- **Visibility.** The shadow ray starts at the event itself, without an offset.
+  The event's inside count follows from every crossing of the light ray. Surfaces
+  occlude it, and the medium attenuates it up to the light.
+- **Buckets.** An event on the primary segment adds to `Direct`, and later events
+  add to `Indirect`.
+- **Excluded.** Paths never continue from a medium event, so multiple scattering
+  is excluded from the declared integral. There is no MIS: the phase function is
+  never sampled, so light sampling is the only technique.
+
+A path's medium events use their own random dimensions,
+`LUDUS_REFERENCE_MEDIUM_FIRST_DIMENSION` plus eight per depth (distance,
+selection, emitter, two incident draws, two disk draws and the directional
+selection). Adding scattering therefore leaves every surface draw unchanged.
+
+The CPU oracle (`QueueMediumScattering` in `reference_path.cpp`) queues the
+shadows with the vertex's other visibility rays. The GPU kernel
+(`TraceMediumScattering` in `renderer_reference_transport.luslh`, repeated in the
+Slang differential oracle) traces them in the same order. Both skip a shadow whose
+contribution is zero, so their visibility query counts agree. Shared span and
+attenuation arithmetic lives in `reference_medium.cpp` and
+`shaders/reference_medium.slang`. The supported traversals are those of the
+absorbing profile. The Editor's Absorbing Medium box, the LUSCN medium interface
+and optical captures do not author or support scattering; optical media are the
+follow-up of #2958.
+
+**Evidence.** On Apple M5 Metal (macOS 26.6, debug build), the `[medium]` cases of
+the [renderer test](../../modules/graphics/renderer/tests/reference_compute_tests.cpp)
+capture 16×16 orthographic center-ray images with both implementations.
+The medium has `σ_a = (0.2, 0.4, 0.1)` and `σ_s = (0.5, 0.3, 0.8)`, under a
+directional light of irradiance 2. Each statistical case captures 12 seeds
+(1395–1406) of 8 samples per pixel. Every capture checks CPU/GPU parity, with
+equal closest and visibility query counts and per-pixel radiance within 1e-5.
+Each pixel's seed mean on each implementation then matches the expected
+`Direct` value within five standard errors of that mean plus a relative 1e-4.
+
+- **Zero scattering.** An explicit zero coefficient reproduces the absorbing
+  capture bit for bit, with equal queries and fingerprint. A positive coefficient
+  changes the fingerprint and adds visibility queries.
+- **Constant total distance and the camera-side control.** In a one-metre slab lit
+  from behind, every event's camera and light paths cross the slab once. The
+  estimate `σ_s E D exp(-σ_t D) / (4π)` then has zero variance, with
+  `UniformArea` and `SeparateDirectional`. Lit from the camera side, the attenuating
+  distance varies with the event, and the closed form is
+  `σ_s E (1 - exp(-2 σ_t D)) / (8π σ_t)`.
+- **Illuminated length.** Light arrives 60° off axis past a black half plane that
+  no camera ray reaches. Each ray's lit interval follows from a ray/plane
+  intersection, as in
+  [Max, *Atmospheric Illumination and Shadows*, SIGGRAPH ’86](https://doi.org/10.1145/15886.15899).
+  The image spans fully shadowed, partly shadowed and fully lit rays. Moving the
+  blocker edge from x = −1.5 to −1.8 m changes the lit length as the closed form
+  predicts. The emitter behind the slab keeps its `exp(-σ_t D)` background
+  transmission.
+- **Finite box.** Sheared orthographic rays cross a box obliquely, one box
+  holding the camera origins. Light leaves each event through a side face or the
+  near face, as in the finite-box scene of
+  [Velinov and Mitchell, TVCG 29(7), I3D ’22](https://farpeek.com/TVCGBoxMedium.pdf).
+  Composite Simpson quadrature, split where the exit face changes, gives the
+  expected values.
+- **Emissive triangles and the environment.** An emissive quad and a constant
+  environment light the slab under `UniformArea`, `ResampledProjectedSolidAngle`
+  and `SeparateDirectional`, with matched CPU and GPU images.
+- **Mutation.** Scaling the CPU phase function by 1.01 fails both the closed-form
+  and the parity checks.
+
+**Error per GPU second.** The hidden `[.medium-baseline]` case is the baseline
+for later light-distance proposals. It captures the camera-side slab on the GPU
+after a warm-up and reports the RMS relative error of the 16×16 `Direct` image
+against the closed form. The time is the capture's wall clock, including
+submission and readback. On Apple M5 Metal (debug build, seed 1369):
+
+| Samples per pixel | RMS relative error | Seconds | 1 / (error² · seconds) |
+| ---: | ---: | ---: | ---: |
+| 16 | 0.118 | 0.084 | 860 |
+| 64 | 0.061 | 0.290 | 937 |
+| 256 | 0.026 | 1.124 | 1285 |
+
+Efficiency rises with the sample count because fixed per-capture costs shrink
+relative to sampling. A proposal that samples distance toward the light
+must beat these values at equal samples per pixel.
+
+The conditional sections of issue #1395 remain future work: punctual-light
+analytic solutions (Pegoraro et al., EGSR ’10), equiangular and product distance
+sampling (Kulla and Fajardo, EGSR ’12; Villeneuve et al., EGSR ’21), and the
+closed-form box difference estimator (Velinov and Mitchell, TVCG 29(7)). They
+need a punctual-light profile or a qualified variance comparison first.
 
 ### Reference skin subsurface scattering
 

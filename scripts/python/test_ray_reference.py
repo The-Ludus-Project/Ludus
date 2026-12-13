@@ -148,7 +148,22 @@ class ReferenceExportTests(unittest.TestCase):
         struct.pack_into('<3f', data, 184, 0.5, 1, 2)
         struct.pack_into('<I', data, 196, 12)
         metadata, _ = hdr.decode(data)
-        self.assertEqual(metadata['medium'], dict(absorption_per_world=[0.5, 1, 2], boundary_triangles=12))
+        self.assertEqual(metadata['medium'],
+                         dict(absorption_per_world=[0.5, 1, 2], scattering_per_world=[0, 0, 0], boundary_triangles=12))
+        # A single-scattering medium records its RGB scattering coefficient after the boundary.
+        struct.pack_into('<3f', data, 200, 0.25, 0.5, 4)
+        metadata, _ = hdr.decode(data)
+        self.assertEqual(metadata['medium']['scattering_per_world'], [0.25, 0.5, 4])
+        for scattering in ((-1, 0, 0), (0, float('inf'), 0), (0, 0, 20000)):
+            with self.subTest(scattering=scattering):
+                struct.pack_into('<3f', data, 200, *scattering)
+                with self.assertRaises(ValueError): hdr.decode(data)
+        struct.pack_into('<3f', data, 200, 0.25, 0, 0)
+        struct.pack_into('<I', data, 44, 32 | 64)
+        struct.pack_into('<3f', data, 184, 0, 0, 0)
+        struct.pack_into('<I', data, 196, 0)
+        with self.assertRaises(ValueError): hdr.decode(data)
+        struct.pack_into('<3f', data, 200, 0, 0, 0)
         vacuum, _ = hdr.decode(self.capture())
         self.assertIsNone(vacuum['medium'])
         # The flag needs a boundary, finite nonnegative absorption and a medium-capable traversal; fields need the flag.

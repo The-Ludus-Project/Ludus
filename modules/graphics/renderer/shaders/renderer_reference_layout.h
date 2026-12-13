@@ -4,7 +4,7 @@
 // renderer_reference.slang. The packed scene and Parameters block reuse the GPU
 // preview layout (renderer_gpu_preview_layout.h); strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 21
+#define LUDUS_REFERENCE_KERNEL_VERSION 22
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -18,13 +18,13 @@
 #define LUDUS_REFERENCE_GGX_ALBEDO_TABLE_BINDING 6
 #define LUDUS_REFERENCE_BINDING_COUNT 7
 
-// An optional bounded absorbing medium (ReferenceMediumDescription) follows the packed scene words: one header
-// word with the absorption per world metre in XYZ, then LUDUS_REFERENCE_MEDIUM_TRIANGLE_WORDS corner words per
-// boundary triangle. Parameters Tile.y holds the header's word offset and Tile.z the triangle count; zero
+// An optional bounded medium (ReferenceMediumDescription) follows the packed scene words: two header words with the
+// absorption and then the scattering per world metre in XYZ, then LUDUS_REFERENCE_MEDIUM_TRIANGLE_WORDS corner words
+// per boundary triangle. Parameters Tile.y holds the header's word offset and Tile.z the triangle count; zero
 // triangles is vacuum.
 // A fixed primary ray uses two scene words (world-space origin and unit direction).
 #define LUDUS_REFERENCE_PROBE_RAY_WORDS 2
-#define LUDUS_REFERENCE_MEDIUM_HEADER_WORDS 1
+#define LUDUS_REFERENCE_MEDIUM_HEADER_WORDS 2
 #define LUDUS_REFERENCE_MEDIUM_TRIANGLE_WORDS 3
 
 // Parameters Sampling.z flag selecting ReferenceLightSampling::ResampledProjectedSolidAngle; the low bits keep the
@@ -136,6 +136,23 @@
 #define LUDUS_REFERENCE_LIGHT_SUBPATH_LOBE_SLOT 0
 #define LUDUS_REFERENCE_LIGHT_SUBPATH_FIRST_SLOT 1
 #define LUDUS_REFERENCE_LIGHT_SUBPATH_SECOND_SLOT 2
+// Single scattering in a medium (renderer-systems.md, "Homogeneous single-scattering medium reference"): the scattering
+// event of the segment that ends at the vertex of `depth` draws from the MEDIUM_DIMENSIONS dimensions at MEDIUM_FIRST +
+// MEDIUM_DIMENSIONS * depth, after every light subpath dimension: its distance, its light's selection and emissive
+// triangle, the light's incident point or direction, a directional disk's direction and, under
+// ReferenceLightSampling::SeparateDirectional, the directional light. Media without scattering draw none, so their
+// addresses and output are unchanged.
+#define LUDUS_REFERENCE_MEDIUM_FIRST_DIMENSION                                                                         \
+    (LUDUS_REFERENCE_LIGHT_SUBPATH_FIRST_DIMENSION +                                                                   \
+     LUDUS_REFERENCE_LIGHT_SUBPATH_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH * LUDUS_REFERENCE_MAX_DEPTH)
+#define LUDUS_REFERENCE_MEDIUM_DIMENSIONS 8
+#define LUDUS_REFERENCE_MEDIUM_DISTANCE_SLOT 0
+#define LUDUS_REFERENCE_MEDIUM_SELECTION_SLOT 1
+#define LUDUS_REFERENCE_MEDIUM_EMITTER_SLOT 2
+#define LUDUS_REFERENCE_MEDIUM_INCIDENT_FIRST_SLOT 3
+#define LUDUS_REFERENCE_MEDIUM_INCIDENT_SECOND_SLOT 4
+#define LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT 5
+#define LUDUS_REFERENCE_MEDIUM_DIRECTIONAL_SLOT 7
 // Probability that a skin vertex scatters below its surface; the remainder takes the surface lobes.
 #define LUDUS_REFERENCE_SUBSURFACE_EVENT_PROBABILITY 0.5
 // Probabilities of probing along the entry frame's normal and along each of its two tangents.

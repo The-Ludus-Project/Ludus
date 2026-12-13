@@ -330,7 +330,10 @@ inline constexpr ludus::foundation::usize MAX_REFERENCE_MEDIUM_TRIANGLES = 4096;
 /// Largest admitted magnitude, in world metres, of each coordinate of a ReferenceMediumDescription
 /// boundary corner. Applications that generate a boundary check their corners against it before a capture.
 inline constexpr ludus::foundation::float32 MAX_REFERENCE_MEDIUM_COORDINATE_WORLD = 1000000;
-/// One bounded homogeneous absorbing medium for CpuOracle and GpuCompute reference captures.
+/// Largest admitted scattering coefficient, per world metre, of each channel of
+/// ReferenceMediumDescription::ScatteringPerWorld.
+inline constexpr ludus::foundation::float32 MAX_REFERENCE_MEDIUM_SCATTERING_PER_WORLD = 10000;
+/// One bounded homogeneous absorbing and single-scattering medium for CpuOracle and GpuCompute reference captures.
 ///
 /// The boundary is an invisible, index-matched interface (pbrt-v4's `interface` material): it
 /// neither scatters nor occludes, and it is not part of the snapshot, so raster, GPU preview and
@@ -343,10 +346,21 @@ inline constexpr ludus::foundation::float32 MAX_REFERENCE_MEDIUM_COORDINATE_WORL
 /// boundary's ordered crossings. A crossing against the outward normal enters the medium, one
 /// along it leaves; the camera's initial state is the crossing count along its primary ray, so
 /// camera origins inside the medium need no extra input. Each segment is attenuated by the
-/// Beer-Lambert transmittance exp(-AbsorptionPerWorld * length inside), per RGB channel. Light
-/// sources and scattering surfaces inside the medium are allowed. A segment whose crossings leave
-/// the inside count outside {0, 1}, for example through an open boundary or a ray through an edge
-/// that was not resolved, fails its path with ReferenceFailure::InvalidMediumCrossing.
+/// Beer-Lambert transmittance exp(-sigma_t * length inside), per RGB channel, with the extinction
+/// sigma_t = AbsorptionPerWorld + ScatteringPerWorld. Light sources and scattering surfaces inside the
+/// medium are allowed. A segment whose crossings leave the inside count outside {0, 1}, for example
+/// through an open boundary or a ray through an edge that was not resolved, fails its path with
+/// ReferenceFailure::InvalidMediumCrossing.
+///
+/// A positive ScatteringPerWorld adds single scattering: every camera and continuation segment that
+/// crosses the medium draws one scattering event, uniformly in distance over the span between its
+/// first and last boundary crossing, and estimates the light it scatters toward the path with an
+/// isotropic phase function 1 / (4 pi) and one next-event light sample per light technique
+/// (renderer-systems.md, "Homogeneous single-scattering medium reference"). The event's light
+/// visibility includes surface occlusion and the medium's transmittance to the light. Paths never
+/// continue from a medium event, so light that scatters more than once in the medium is outside the
+/// estimated integral. A zero ScatteringPerWorld draws nothing and leaves an absorbing capture bit for
+/// bit.
 ///
 /// Thanks to Julian Fong, Magnus Wrenninge, Christopher Kulla and Ralf Habel, "Production
 /// Volume Rendering", SIGGRAPH 2017 course, sections 2.3.1, 3.2 and 3.4,
@@ -361,6 +375,9 @@ struct ReferenceMediumDescription final
     /// Linear RGB absorption coefficient sigma_a of the enclosed medium, per world metre. Each channel
     /// is finite and in [0, content::scene_format::MAX_MEDIUM_ABSORPTION_PER_WORLD]; zero is vacuum.
     ludus::foundation::math::Vector3 AbsorptionPerWorld{};
+    /// Linear RGB scattering coefficient sigma_s of the enclosed medium, per world metre. Each channel is
+    /// finite and in [0, MAX_REFERENCE_MEDIUM_SCATTERING_PER_WORLD]; zero is a purely absorbing medium.
+    ludus::foundation::math::Vector3 ScatteringPerWorld{};
 };
 /// A fixed world-space sensor ray for measuring directional scene radiance with RT1.
 struct ReferenceProbeRay final

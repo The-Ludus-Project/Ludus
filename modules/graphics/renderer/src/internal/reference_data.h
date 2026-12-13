@@ -20,6 +20,7 @@
 #include "../../shaders/renderer_gpu_preview_layout.h"
 #include "../../shaders/renderer_reference_layout.h"
 #include "../../shaders/wave_connection_layout.h"
+#include "../../shaders/wave_sampling_layout.h"
 #include "environment_data.h"
 #include "reference_bvh.h"
 #include "reference_fiber.h"
@@ -151,21 +152,29 @@ struct ReferenceAccumulator final
     ReferenceSum Emission, Direct, Indirect;
     uint32 Samples = 0;
 };
+/// Most visibility queries the single-scattering event of one segment through a medium issues: its light sample and,
+/// under SeparateDirectional, its directional light sample.
+inline constexpr usize REFERENCE_MEDIUM_SHADOWS_PER_EVENT = 2;
 /// Most visibility queries one path vertex issues: one per light technique of the resampled estimator, and one
-/// for UniformArea.
-inline constexpr usize REFERENCE_MAX_SHADOWS_PER_VERTEX = REFERENCE_LIGHT_TECHNIQUE_COUNT;
+/// for UniformArea, plus those of the medium scattering event of the segment that reached it.
+inline constexpr usize REFERENCE_MAX_SHADOWS_PER_VERTEX =
+    REFERENCE_LIGHT_TECHNIQUE_COUNT + REFERENCE_MEDIUM_SHADOWS_PER_EVENT;
 /// Whether `sampling` resamples emitters (sampler versions 2 and 3), which share one estimator and random layout.
 [[nodiscard]] inline constexpr bool IsReferenceResampled(ReferenceLightSampling sampling) noexcept
 {
     return sampling == ReferenceLightSampling::ResampledProjectedSolidAngle ||
            sampling == ReferenceLightSampling::ResampledFormFactor;
 }
-/// Native queries one tile path may submit in a bounce: its shadow rays and its continuation.
-[[nodiscard]] inline constexpr usize GetReferenceRaysPerPath(ReferenceLightSampling sampling) noexcept
+/// Queries one tile path may submit in a bounce: its shadow rays, those of a scattering medium's event when
+/// isMediumScattering is true, and its continuation.
+[[nodiscard]] inline constexpr usize GetReferenceRaysPerPath(ReferenceLightSampling sampling,
+                                                             bool isMediumScattering) noexcept
 {
-    return IsReferenceResampled(sampling) == true || sampling == ReferenceLightSampling::SeparateDirectional
-               ? REFERENCE_MAX_SHADOWS_PER_VERTEX + 1
-               : 2;
+    const usize surfaceShadows =
+        IsReferenceResampled(sampling) == true || sampling == ReferenceLightSampling::SeparateDirectional
+            ? REFERENCE_LIGHT_TECHNIQUE_COUNT
+            : 1;
+    return surfaceShadows + (isMediumScattering == true ? REFERENCE_MEDIUM_SHADOWS_PER_EVENT : 0) + 1;
 }
 /// Camera segments of a specular chain: the glass events a path followed since its last non-specular vertex (or the
 /// camera). When the chain reaches an emitter, the optical profile relays the light's connection back through them.
@@ -490,6 +499,14 @@ static_assert(LUDUS_REFERENCE_COHERENCE_FIRST_DIMENSION +
                       LUDUS_REFERENCE_COHERENCE_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH - 1 <=
                   math::RandomMaxDimension,
               "every distant-coherence dimension must fit addressed-random layout v1");
+static_assert(LUDUS_REFERENCE_MEDIUM_FIRST_DIMENSION + LUDUS_REFERENCE_MEDIUM_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH -
+                      1 <=
+                  math::RandomMaxDimension,
+              "every medium scattering dimension must fit addressed-random layout v1");
+static_assert(LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT + LUDUS_REFERENCE_DIRECTIONAL_DISK_DIMENSIONS <=
+                      LUDUS_REFERENCE_MEDIUM_DIRECTIONAL_SLOT &&
+                  LUDUS_REFERENCE_MEDIUM_DIRECTIONAL_SLOT < LUDUS_REFERENCE_MEDIUM_DIMENSIONS,
+              "medium scattering slots stay disjoint within one event");
 /// Dimensions per scattering event of `sampling`'s sampler version.
 [[nodiscard]] inline constexpr uint32 GetReferenceDimensionsPerBounce(ReferenceLightSampling sampling) noexcept
 {

@@ -10,6 +10,7 @@
 #include "renderer_reference_sky_layout.h"
 #include "renderer_surface_functions.slang"
 #include "spectral_sensor.slang"
+#include "wave_sampling_layout.h"
 
 // GPU-compute implementation of the frozen RT1 reference integral. Each function
 // below ports its CPU oracle counterpart in reference_scene.cpp (BVH traversal,
@@ -1362,8 +1363,12 @@ ReferenceLightChoice MakeReferenceLightChoice(ReferenceLightChoiceKind kind, uin
     return result;
 }
 // Draw a light at selectionDimension, and an emissive triangle from the power CDF at emitterDimension.
-ReferenceLightChoice
-SelectReferenceLightAt(uint pixel, uint sample, uint lightCount, uint selectionDimension, uint emitterDimension)
+ReferenceLightChoice SelectReferenceLightAt(uint pixel,
+                                            uint sample,
+                                            uint lightCount,
+                                            uint selectionDimension,
+                                            uint emitterDimension,
+                                            bool canResample)
 {
     if (lightCount == 0)
         return (ReferenceLightChoice)0;
@@ -1379,7 +1384,7 @@ SelectReferenceLightAt(uint pixel, uint sample, uint lightCount, uint selectionD
         return MakeReferenceLightChoice(ReferenceLightChoiceKind::Analytic, selected + Tile.x, uniformPmf);
     if (selected - remainingAnalyticLights >= Counts.z)
         return MakeReferenceLightChoice(ReferenceLightChoiceKind::Environment, 0, uniformPmf);
-    if (IsResampled() == true)
+    if (IsResampled() == true && canResample == true)
         return MakeReferenceLightChoice(ReferenceLightChoiceKind::ResampledTriangles,
                                         0,
                                         GetEmissiveCategoryProbability(lightCount));
@@ -1401,7 +1406,8 @@ ReferenceLightChoice SelectReferenceLight(uint pixel, uint sample, uint depth, u
                                   sample,
                                   lightCount,
                                   GetBounceDimension(depth, LUDUS_PATH_RANDOM_LIGHT_SELECTION_SLOT),
-                                  GetBounceDimension(depth, EMITTER_SLOT));
+                                  GetBounceDimension(depth, EMITTER_SLOT),
+                                  true);
 }
 // Uniform direction in the disk of a directional light of positive angular radius; reference_path.cpp
 // SampleDirectionalDisk owns the derivation, the PBRT 4e §A.5.4 attribution and the same operation order. The
@@ -2734,7 +2740,8 @@ bool SampleLightSubpathStart(inout PathSample inoutPath,
                                sample,
                                lightCount,
                                GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_SELECTION_SLOT),
-                               GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_EMITTER_SLOT));
+                               GetLightVertexDimension(depth, LUDUS_REFERENCE_LIGHT_VERTEX_EMITTER_SLOT),
+                               true);
     if (choice.Kind == ReferenceLightChoiceKind::Invalid)
     {
         MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_LIGHT_SAMPLE);
@@ -3819,6 +3826,193 @@ float ComputeRelayedEmissionWeight(SubpathWeights weights,
                         ComputeSquaredRatio(lightVertexDensity, weights.LastForwardDensity) * weights.Sum);
 }
 #endif
+// --- Single scattering in a homogeneous medium -----------------------------------------------------------------
+// QueueMediumScattering in reference_path.cpp owns the declared estimator, its attribution and the same operation
+// order: one event per traced segment through the medium, uniform in distance over the span between its first and last
+// boundary crossing, an isotropic phase function and one light sample per light technique, never continued.
+static const float MEDIUM_ISOTROPIC_PHASE = 1 / (4 * PI);
+// Dimension `slot` of the medium scattering event on the segment that ends at the vertex of `depth`.
+uint GetMediumDimension(uint depth, uint slot)
+{
+    return LUDUS_REFERENCE_MEDIUM_FIRST_DIMENSION + LUDUS_REFERENCE_MEDIUM_DIMENSIONS * depth + slot;
+}
+// Trace one light sample scattered at positionWorld inside the medium (QueueMediumLight and QueueMediumShadow in
+// reference_path.cpp); false reports a failure, already marked.
+bool TraceMediumLight(inout PathSample inoutPath,
+                      float3 positionWorld,
+                      float3 weight,
+                      ReferenceIncidentLight incident,
+                      float lightProbability,
+                      uint depth)
+{
+    if (incident.HasFailed == true || IsFiniteBits(lightProbability) == false || lightProbability < 0 ||
+        IsValidContribution(incident.Radiance) == false)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_LIGHT_SAMPLE);
+        return false;
+    }
+    if (lightProbability <= 0 || HasPositiveComponent(incident.Radiance) == false)
+        return true;
+    float3 contribution = weight * incident.Radiance / lightProbability;
+    if (IsValidContribution(contribution) == false)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_DIRECT_CONTRIBUTION);
+        return false;
+    }
+    Ray shadow;
+    shadow.OriginWorld = positionWorld;
+    shadow.DirectionWorld = incident.DirectionWorld;
+    shadow.MinimumDistanceWorld = 0;
+    shadow.MaximumDistanceWorld = incident.DistanceWorld;
+    if (incident.HasFiniteEndpoint == true)
+    {
+        float3 endWorld = incident.PositionWorld;
+        if (incident.IsDelta == false && TryOffsetOrigin(incident.PositionWorld,
+                                                         incident.ErrorWorld,
+                                                         incident.NormalWorld,
+                                                         -shadow.DirectionWorld,
+                                                         endWorld) == false)
+        {
+            MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT);
+            return false;
+        }
+        float3 deltaWorld = endWorld - positionWorld;
+        float distanceWorld = length(deltaWorld);
+        if (distanceWorld <= 0 || IsFiniteBits(distanceWorld) == false)
+        {
+            MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT);
+            return false;
+        }
+        shadow.DirectionWorld = deltaWorld / distanceWorld;
+        // The target endpoint is excluded by one representable step, as for a surface receiver.
+        shadow.MaximumDistanceWorld = NextFloatDown(distanceWorld);
+    }
+    // The event's inside count follows from every crossing of the light ray.
+    uint inside = 0;
+    float3 mediumTransmittance;
+    if (AttenuateMediumSegment(shadow.OriginWorld,
+                               shadow.DirectionWorld,
+                               shadow.MaximumDistanceWorld,
+                               true,
+                               inside,
+                               mediumTransmittance) == false)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_MEDIUM_CROSSING);
+        return false;
+    }
+    CountQuery(inoutPath, true);
+    Hit blocker = TraceScene(shadow, true);
+    if (blocker.HasExceededStack == true)
+    {
+        inoutPath.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED);
+        return false;
+    }
+    if (blocker.Triangle == NO_TRIANGLE)
+        AddTransport(inoutPath, contribution * mediumTransmittance, depth, false);
+    return true;
+}
+// Draw the single-scattering event of the traced segment `ray` over [0, lengthWorld] and trace its light samples
+// (QueueMediumScattering in reference_path.cpp), before the segment's transmittance multiplies `throughput`. False
+// reports a failure, already marked.
+bool TraceMediumScattering(inout PathSample inoutPath,
+                           Ray ray,
+                           float lengthWorld,
+                           float3 throughput,
+                           uint pixel,
+                           uint sample,
+                           uint depth)
+{
+    float spanStartWorld = 0;
+    float spanEndWorld = 0;
+    uint startInside = 0;
+    if (FindMediumSpan(ray.OriginWorld,
+                       ray.DirectionWorld,
+                       lengthWorld,
+                       depth == 0,
+                       inoutPath.MediumInside,
+                       spanStartWorld,
+                       spanEndWorld,
+                       startInside) == false)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_MEDIUM_CROSSING);
+        return false;
+    }
+    float spanWorld = spanEndWorld - spanStartWorld;
+    if (spanWorld <= 0)
+        return true;
+    float eventWorld =
+        spanStartWorld +
+        RandomValue(pixel, sample, GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_DISTANCE_SLOT)) * spanWorld;
+    uint inside = startInside;
+    float3 transmittance;
+    if (AttenuateMediumSegment(ray.OriginWorld, ray.DirectionWorld, eventWorld, false, inside, transmittance) == false)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_MEDIUM_CROSSING);
+        return false;
+    }
+    if (inside == 0)
+        return true; // The event fell between two pieces of the medium.
+    float3 positionWorld = ray.OriginWorld + ray.DirectionWorld * eventWorld;
+    // The uniform distance density is 1 / spanWorld.
+    float3 weight = throughput * transmittance * GetMediumScatteringPerWorld() * (MEDIUM_ISOTROPIC_PHASE * spanWorld);
+    if (Tile.x != 0)
+    {
+        uint selected = 0;
+        if (Tile.x > 1 &&
+            TrySampleRandomBounded(
+                Sampling.xy,
+                PixelRandomAddress(pixel, sample, GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_DIRECTIONAL_SLOT)),
+                Tile.x,
+                selected) == false)
+        {
+            MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_LIGHT_SAMPLE);
+            return false;
+        }
+        ReferenceIncidentLight directional =
+            EvaluateAnalyticIncidentLightAt(pixel,
+                                            sample,
+                                            GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT),
+                                            selected,
+                                            positionWorld);
+        if (TraceMediumLight(inoutPath, positionWorld, weight, directional, 1 / float(Tile.x), depth) == false)
+            return false;
+    }
+    uint lightCount = GetLightCount();
+    ReferenceLightChoice choice =
+        SelectReferenceLightAt(pixel,
+                               sample,
+                               lightCount,
+                               GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_SELECTION_SLOT),
+                               GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_EMITTER_SLOT),
+                               false);
+    if (choice.Kind == ReferenceLightChoiceKind::Invalid)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_LIGHT_SAMPLE);
+        return false;
+    }
+    if (choice.Kind == ReferenceLightChoiceKind::None)
+        return true;
+    float first = RandomValue(pixel, sample, GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_INCIDENT_FIRST_SLOT));
+    float second = RandomValue(pixel, sample, GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_INCIDENT_SECOND_SLOT));
+    ReferenceIncidentLight incident = (ReferenceIncidentLight)0;
+    if (choice.Kind == ReferenceLightChoiceKind::Analytic)
+        incident = EvaluateAnalyticIncidentLightAt(pixel,
+                                                   sample,
+                                                   GetMediumDimension(depth, LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT),
+                                                   choice.Index,
+                                                   positionWorld);
+    else if (choice.Kind == ReferenceLightChoiceKind::Triangle)
+        incident = EvaluateTriangleIncidentLight(choice.Index, SampleTriangleBarycentric(first, second), positionWorld);
+    else
+        incident = SampleEnvironmentIncidentLightAt(first, second);
+    return TraceMediumLight(inoutPath,
+                            positionWorld,
+                            weight,
+                            incident,
+                            EvaluateSampledLightProbability(choice, incident, positionWorld, lightCount),
+                            depth);
+}
 PathSample TracePath(uint pixel, uint sample)
 {
     PathSample path;
@@ -3891,6 +4085,11 @@ PathSample TracePath(uint pixel, uint sample)
             MarkInvalid(path, depth, LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED);
             return path;
         }
+        // Draw the segment's single-scattering event before its transmittance reaches the throughput.
+        float segmentLengthWorld = hit.Triangle == NO_TRIANGLE ? ray.MaximumDistanceWorld : hit.DistanceWorld;
+        if (IsMediumScattering() == true &&
+            TraceMediumScattering(path, ray, segmentLengthWorld, throughput, pixel, sample, depth) == false)
+            return path;
         // Attenuate the traced segment to its hit or range end; the primary first derives the camera's medium.
         float3 segmentTransmittance;
         if (AttenuateMediumSegment(ray.OriginWorld,

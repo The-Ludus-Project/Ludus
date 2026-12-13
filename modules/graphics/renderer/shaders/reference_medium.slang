@@ -1,4 +1,5 @@
-// GPU twin of reference_medium.cpp: the RT1 reference kernel's bounded homogeneous absorbing medium. Every
+// GPU twin of reference_medium.cpp: the RT1 reference kernel's bounded homogeneous absorbing and single-scattering
+// medium. Every
 // function repeats the CPU oracle's float32 arithmetic in the same order; see ReferenceMediumDescription.
 // Thanks to Julian Fong, Magnus Wrenninge, Christopher Kulla and Ralf Habel, "Production Volume Rendering",
 // SIGGRAPH 2017 course, https://doi.org/10.1145/3084873.3084907, sections 2.3.1, 3.2 and 3.4, for closed-form
@@ -17,6 +18,16 @@ bool HasMedium()
 float3 GetMediumAbsorptionPerWorld()
 {
     return SceneValue(Tile.y).xyz;
+}
+float3 GetMediumScatteringPerWorld()
+{
+    return SceneValue(Tile.y + 1).xyz;
+}
+// IsReferenceMediumScattering in reference_medium.h: any channel of the scattering coefficient is positive.
+bool IsMediumScattering()
+{
+    float3 scattering = GetMediumScatteringPerWorld();
+    return HasMedium() == true && (scattering.x > 0 || scattering.y > 0 || scattering.z > 0);
 }
 float3 GetMediumCornerWorld(uint triangle, uint corner)
 {
@@ -126,7 +137,57 @@ bool AttenuateMediumSegment(float3 originWorld,
     if (start < 0 || start > 1 || end < 0 || end > 1)
         return false;
     float insideWorld = max(0.0, float(end) * lengthWorld - signedDistance);
-    outTransmittance = exp(-(GetMediumAbsorptionPerWorld() * insideWorld));
+    // A zero scattering coefficient keeps the extinction, and so every absorbing capture, bit for bit.
+    float3 extinctionPerWorld = GetMediumAbsorptionPerWorld() + GetMediumScatteringPerWorld();
+    outTransmittance = exp(-(extinctionPerWorld * insideWorld));
     inoutInside = uint(end);
+    return true;
+}
+// FindReferenceMediumSpan in reference_medium.cpp: the span of the segment [0, lengthWorld] over which single
+// scattering draws its event, from the first crossing (or the origin when it is inside) to the last crossing (or the
+// segment end when that is inside), and the inside count at the origin. Returns false, keeping the outputs, when a
+// count leaves {0, 1}.
+bool FindMediumSpan(float3 originWorld,
+                    float3 directionWorld,
+                    float lengthWorld,
+                    bool shouldDeriveStart,
+                    uint startInside,
+                    inout float inoutSpanStartWorld,
+                    inout float inoutSpanEndWorld,
+                    inout uint inoutSpanStartInside)
+{
+    int totalSign = 0;
+    int segmentSign = 0;
+    float firstWorld = lengthWorld;
+    float lastWorld = 0;
+    for (uint triangle = 0; triangle < Tile.z; ++triangle)
+    {
+        float3 cornersWorld[3];
+        for (uint corner = 0; corner < 3; ++corner)
+            cornersWorld[corner] = GetMediumCornerWorld(triangle, corner);
+        float distanceWorld;
+        if (IntersectMediumTriangle(cornersWorld, originWorld, directionWorld, distanceWorld) == false)
+            continue;
+        float facing = dot(cross(cornersWorld[1] - cornersWorld[0], cornersWorld[2] - cornersWorld[0]), directionWorld);
+        if (facing == 0)
+            continue;
+        int sign = facing < 0 ? 1 : -1;
+        totalSign += sign;
+        if (distanceWorld < lengthWorld)
+        {
+            segmentSign += sign;
+            firstWorld = min(firstWorld, distanceWorld);
+            lastWorld = max(lastWorld, distanceWorld);
+        }
+    }
+    int start = shouldDeriveStart == true ? -totalSign : int(startInside);
+    int end = start + segmentSign;
+    if (start < 0 || start > 1 || end < 0 || end > 1)
+        return false;
+    inoutSpanStartInside = uint(start);
+    inoutSpanStartWorld = start == 1 ? 0 : firstWorld;
+    inoutSpanEndWorld = end == 1 ? lengthWorld : lastWorld;
+    if (inoutSpanEndWorld < inoutSpanStartWorld)
+        inoutSpanEndWorld = inoutSpanStartWorld; // No crossing and outside: the segment never enters the medium.
     return true;
 }

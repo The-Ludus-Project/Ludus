@@ -122,7 +122,8 @@ Status ValidateReferenceMedium(const ReferenceMediumDescription& medium) noexcep
     const usize triangles = medium.BoundaryCornersWorld.GetSize() / TRIANGLE_CORNERS;
     if (medium.BoundaryCornersWorld.IsValid() == false ||
         medium.BoundaryCornersWorld.GetSize() % TRIANGLE_CORNERS != 0 || triangles == 0 ||
-        triangles > MAX_REFERENCE_MEDIUM_TRIANGLES || math::IsFinite(medium.AbsorptionPerWorld) == false)
+        triangles > MAX_REFERENCE_MEDIUM_TRIANGLES || math::IsFinite(medium.AbsorptionPerWorld) == false ||
+        math::IsFinite(medium.ScatteringPerWorld) == false)
     {
         return Status::InvalidDescription;
     }
@@ -130,6 +131,14 @@ Status ValidateReferenceMedium(const ReferenceMediumDescription& medium) noexcep
          {medium.AbsorptionPerWorld.X, medium.AbsorptionPerWorld.Y, medium.AbsorptionPerWorld.Z})
     {
         if ((channel >= 0 && channel <= content::scene_format::MAX_MEDIUM_ABSORPTION_PER_WORLD) == false)
+        {
+            return Status::InvalidDescription;
+        }
+    }
+    for (const float32 channel :
+         {medium.ScatteringPerWorld.X, medium.ScatteringPerWorld.Y, medium.ScatteringPerWorld.Z})
+    {
+        if ((channel >= 0 && channel <= MAX_REFERENCE_MEDIUM_SCATTERING_PER_WORLD) == false)
         {
             return Status::InvalidDescription;
         }
@@ -195,6 +204,7 @@ Status CopyReferenceMedium(const ReferenceMediumDescription& medium, ReferenceMe
         copy.CornersWorld[corner] = medium.BoundaryCornersWorld[corner];
     }
     copy.AbsorptionPerWorld = medium.AbsorptionPerWorld;
+    copy.ScatteringPerWorld = medium.ScatteringPerWorld;
     outMedium = Move(copy);
     return Status::Ready;
 }
@@ -205,7 +215,8 @@ bool IsSameReferenceMedium(const ReferenceMediumData& retained, const ReferenceM
         return HasReferenceMedium(retained) == false;
     }
     if (retained.CornersWorld.GetSize() != mediumOrNull->BoundaryCornersWorld.GetSize() ||
-        retained.AbsorptionPerWorld != mediumOrNull->AbsorptionPerWorld)
+        retained.AbsorptionPerWorld != mediumOrNull->AbsorptionPerWorld ||
+        retained.ScatteringPerWorld != mediumOrNull->ScatteringPerWorld)
     {
         return false;
     }
@@ -327,12 +338,66 @@ bool AttenuateReferenceMediumSegment(const ReferenceMediumData& medium,
         return false;
     }
     const float32 insideWorld = math::Max(0.0F, static_cast<float32>(end) * lengthWorld - signedDistance);
+    // A zero scattering coefficient keeps the extinction, and so every absorbing capture, bit for bit.
+    const math::Vector3 extinctionPerWorld = medium.AbsorptionPerWorld + medium.ScatteringPerWorld;
     outTransmittance = {
-        static_cast<float32>(math::Exp(-static_cast<float64>(medium.AbsorptionPerWorld.X * insideWorld))),
-        static_cast<float32>(math::Exp(-static_cast<float64>(medium.AbsorptionPerWorld.Y * insideWorld))),
-        static_cast<float32>(math::Exp(-static_cast<float64>(medium.AbsorptionPerWorld.Z * insideWorld))),
+        static_cast<float32>(math::Exp(-static_cast<float64>(extinctionPerWorld.X * insideWorld))),
+        static_cast<float32>(math::Exp(-static_cast<float64>(extinctionPerWorld.Y * insideWorld))),
+        static_cast<float32>(math::Exp(-static_cast<float64>(extinctionPerWorld.Z * insideWorld))),
     };
     inoutInside = static_cast<uint32>(end);
+    return true;
+}
+bool FindReferenceMediumSpan(const ReferenceMediumData& medium,
+                             const ReferenceMediumRay& ray,
+                             float32 lengthWorld,
+                             bool shouldDeriveStart,
+                             uint32 startInside,
+                             ReferenceMediumSpan& outSpan) noexcept
+{
+    int32 totalSign = 0;
+    int32 segmentSign = 0;
+    float32 firstWorld = lengthWorld;
+    float32 lastWorld = 0;
+    const usize triangles = medium.CornersWorld.GetSize() / TRIANGLE_CORNERS;
+    for (usize triangle = 0; triangle < triangles; ++triangle)
+    {
+        const math::Vector3* corners = medium.CornersWorld.GetData() + triangle * TRIANGLE_CORNERS;
+        float32 distanceWorld = 0;
+        if (IntersectReferenceMediumTriangle(corners, ray, distanceWorld) == false)
+        {
+            continue;
+        }
+        const float32 facing =
+            math::Dot(math::Cross(corners[1] - corners[0], corners[2] - corners[0]), ray.DirectionWorld);
+        if (facing == 0)
+        {
+            continue;
+        }
+        const int32 sign = facing < 0 ? 1 : -1;
+        totalSign += sign;
+        if (distanceWorld < lengthWorld)
+        {
+            segmentSign += sign;
+            firstWorld = math::Min(firstWorld, distanceWorld);
+            lastWorld = math::Max(lastWorld, distanceWorld);
+        }
+    }
+    const int32 start = shouldDeriveStart == true ? -totalSign : static_cast<int32>(startInside);
+    const int32 end = start + segmentSign;
+    if (start < 0 || start > 1 || end < 0 || end > 1)
+    {
+        return false;
+    }
+    ReferenceMediumSpan span;
+    span.StartInside = static_cast<uint32>(start);
+    span.StartWorld = start == 1 ? 0 : firstWorld;
+    span.EndWorld = end == 1 ? lengthWorld : lastWorld;
+    if (span.EndWorld < span.StartWorld)
+    {
+        span.EndWorld = span.StartWorld; // No crossing and outside: the segment never enters the medium.
+    }
+    outSpan = span;
     return true;
 }
 } // namespace ludus::graphics::renderer::internal

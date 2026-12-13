@@ -8836,6 +8836,17 @@ TEST_CASE("Reference captures admit only closed bounded media on the supported t
     CHECK(begin(MakeMedium(box, {__builtin_nanf(""), 0, 0})) == S::InvalidDescription);
     CHECK(begin(MakeMedium(box, {ludus::content::scene_format::MAX_MEDIUM_ABSORPTION_PER_WORLD * 2, 0, 0})) ==
           S::InvalidDescription);
+    // So must the scattering coefficient.
+    rr::ReferenceMediumDescription scattering = MakeMedium(box, {1, 1, 1});
+    scattering.ScatteringPerWorld = {1, 2, 3};
+    const S scatteringAdmitted = begin(scattering);
+    CHECK((scatteringAdmitted == S::Ready || scatteringAdmitted == S::Pending));
+    scattering.ScatteringPerWorld = {0, -1, 0};
+    CHECK(begin(scattering) == S::InvalidDescription);
+    scattering.ScatteringPerWorld = {0, 0, __builtin_nanf("")};
+    CHECK(begin(scattering) == S::InvalidDescription);
+    scattering.ScatteringPerWorld = {rr::MAX_REFERENCE_MEDIUM_SCATTERING_PER_WORLD * 2, 0, 0};
+    CHECK(begin(scattering) == S::InvalidDescription);
     rr::ReferenceMediumDescription empty = MakeMedium(box, {1, 1, 1});
     empty.BoundaryCornersWorld = {};
     CHECK(begin(empty) == S::InvalidDescription);
@@ -8902,6 +8913,462 @@ TEST_CASE("Reference captures admit only closed bounded media on the supported t
         CHECK(info.Failure == rr::ReferenceFailure::InvalidMediumCrossing);
         CHECK(info.CommittedSamples == 0);
         REQUIRE(traversal->Renderer.Release(handle) == S::Ready);
+    }
+}
+
+namespace
+{
+// --- Homogeneous single scattering (renderer-systems.md, "Homogeneous single-scattering medium reference") ----------
+// A slab z in [0, SCATTERING_SLAB_WORLD] wider than every camera and light segment that crosses it.
+constexpr float32 SCATTERING_SLAB_WORLD = 1;
+constexpr float32 SCATTERING_SLAB_HALF_EXTENT_WORLD = 6;
+const math::Vector3 SCATTERING_ABSORPTION{.2F, .4F, .1F};
+const math::Vector3 SCATTERING_COEFFICIENT{.5F, .3F, .8F};
+constexpr float32 SCATTERING_LIGHT_INTENSITY = 2;
+constexpr uint32 SCATTERING_SEED_COUNT = 12;
+constexpr uint32 SCATTERING_SAMPLES = 8;
+/// Standard errors of the seed mean that a pixel may differ from its expected value by.
+constexpr float64 SCATTERING_STANDARD_ERRORS = 5;
+constexpr usize SCATTERING_CHANNELS = 3;
+using ScatteringChannels = StaticArray<float64, SCATTERING_CHANNELS>;
+
+float64 GetChannel(math::Vector3 value, usize channel)
+{
+    return Widen(channel == 0 ? value.X : (channel == 1 ? value.Y : value.Z));
+}
+float64 GetExtinction(usize channel)
+{
+    return GetChannel(SCATTERING_ABSORPTION, channel) + GetChannel(SCATTERING_COEFFICIENT, channel);
+}
+/// The isotropic phase function's 1 / (4 pi) per steradian times the light's irradiance and the scattering coefficient.
+float64 GetScatteredSource(usize channel)
+{
+    return Widen(SCATTERING_LIGHT_INTENSITY) * GetChannel(SCATTERING_COEFFICIENT, channel) / (4 * math::kPi);
+}
+rr::DirectLight MakeScatteringLight(math::Vector3 propagationWorld)
+{
+    rr::DirectLight light;
+    light.SourceId = 1;
+    light.Kind = rr::LightKind::Directional;
+    light.Direction = propagationWorld;
+    light.Intensity = SCATTERING_LIGHT_INTENSITY;
+    return light;
+}
+rr::ReferenceMediumDescription MakeScatteringMedium(const Array<math::Vector3>& corners, math::Vector3 scattering)
+{
+    rr::ReferenceMediumDescription medium = MakeMedium(corners, SCATTERING_ABSORPTION);
+    medium.ScatteringPerWorld = scattering;
+    return medium;
+}
+/// A black square far outside the slab and every segment, for scenes that need no surface.
+QuadItem MakeOutOfTheWayQuad()
+{
+    QuadItem quad;
+    quad.CornersWorld = {{{40, 40, 0}, {40, 41, 0}, {41, 41, 0}, {41, 40, 0}}};
+    quad.BaseColor = {};
+    quad.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+    return quad;
+}
+/// Capture SCATTERING_SEED_COUNT independent seeds with CPU/GPU parity at each, then check every pixel's seed mean of
+/// the Direct (single-scattered) estimate, on each implementation, against expected(x, y, channel) within
+/// SCATTERING_STANDARD_ERRORS standard errors of that mean plus a float32 allowance.
+template <typename Expected>
+void CheckSingleScattering(MediumDevice& inoutDevice, rr::ReferenceCaptureDescription capture, const Expected& expected)
+{
+    const usize values = usize{MEDIUM_IMAGE_EXTENT} * MEDIUM_IMAGE_EXTENT * SCATTERING_CHANNELS;
+    StaticArray<Array<float64>, 2> sums;
+    StaticArray<Array<float64>, 2> squares;
+    for (usize implementation = 0; implementation < 2; ++implementation)
+    {
+        REQUIRE(sums[implementation].TryResize(values) == true);
+        REQUIRE(squares[implementation].TryResize(values) == true);
+    }
+    capture.TargetSamples = SCATTERING_SAMPLES;
+    for (uint32 seed = 0; seed < SCATTERING_SEED_COUNT; ++seed)
+    {
+        capture.Seed = 1395 + seed;
+        Array<rr::ReferencePixel> cpu;
+        Array<rr::ReferencePixel> gpu;
+        CaptureMediumPair(inoutDevice, capture, cpu, gpu);
+        const StaticArray<const Array<rr::ReferencePixel>*, 2> images{{&cpu, &gpu}};
+        for (usize implementation = 0; implementation < 2; ++implementation)
+        {
+            for (usize pixel = 0; pixel < images[implementation]->GetSize(); ++pixel)
+            {
+                for (usize channel = 0; channel < SCATTERING_CHANNELS; ++channel)
+                {
+                    const float64 value = GetChannel((*images[implementation])[pixel].Direct, channel);
+                    sums[implementation][pixel * SCATTERING_CHANNELS + channel] += value;
+                    squares[implementation][pixel * SCATTERING_CHANNELS + channel] += value * value;
+                }
+            }
+        }
+    }
+    const float64 count = SCATTERING_SEED_COUNT;
+    for (usize implementation = 0; implementation < 2; ++implementation)
+    {
+        if (implementation == 1 && inoutDevice.HasGpu == false)
+        {
+            continue;
+        }
+        for (usize pixel = 0; pixel < usize{MEDIUM_IMAGE_EXTENT} * MEDIUM_IMAGE_EXTENT; ++pixel)
+        {
+            const math::Vector2 center = GetMediumPixelCenter(pixel);
+            for (usize channel = 0; channel < SCATTERING_CHANNELS; ++channel)
+            {
+                const usize index = pixel * SCATTERING_CHANNELS + channel;
+                const float64 mean = sums[implementation][index] / count;
+                const float64 variance =
+                    math::Max(0.0, (squares[implementation][index] - count * mean * mean) / (count - 1));
+                const float64 standardError = math::Sqrt(variance / count);
+                const float64 reference = expected(Widen(center.X), Widen(center.Y), channel);
+                constexpr float64 RELATIVE_TOLERANCE = 1e-4;
+                constexpr float64 ABSOLUTE_TOLERANCE = 1e-6;
+                CAPTURE(implementation, pixel, center.X, center.Y, channel, mean, reference, standardError);
+                CHECK(math::Abs(mean - reference) <=
+                      SCATTERING_STANDARD_ERRORS * standardError + RELATIVE_TOLERANCE * reference + ABSOLUTE_TOLERANCE);
+            }
+        }
+    }
+}
+/// Composite Simpson quadrature of f over [a, b]; it shares no code with the estimator.
+template <typename Function>
+float64 IntegrateScattering(const Function& function, float64 a, float64 b)
+{
+    constexpr usize INTERVALS = 4096;
+    if (b <= a)
+    {
+        return 0;
+    }
+    const float64 step = (b - a) / static_cast<float64>(INTERVALS);
+    float64 sum = function(a) + function(b);
+    for (usize i = 1; i < INTERVALS; ++i)
+    {
+        sum += function(a + step * static_cast<float64>(i)) * ((i % 2) == 1 ? 4.0 : 2.0);
+    }
+    return sum * step / 3;
+}
+} // namespace
+
+TEST_CASE("Zero medium scattering leaves an absorbing capture's samples and queries unchanged on CPU and GPU",
+          "[renderer][gpu][reference-compute][medium]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    const QuadItem emitter = MakeMediumEmitter();
+    BuildMediumScene(devices, &emitter, 1);
+    Array<math::Vector3> corners;
+    AppendMediumBox({-2, -2, 0}, {2, 2, SCATTERING_SLAB_WORLD}, corners);
+    const rr::DirectLight light = MakeScatteringLight({0, 0, -1});
+    rr::ReferenceCaptureDescription capture = MakeMediumCapture();
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    const rr::ReferenceMediumDescription absorbing = MakeMedium(corners, SCATTERING_ABSORPTION);
+    capture.MediumOrNull = &absorbing;
+    rr::ReferenceCaptureInfo absorbingInfo;
+    Array<rr::ReferencePixel> absorbingPixels;
+    Capture(devices.Cpu, capture, devices.Surface, absorbingPixels, absorbingInfo);
+    // An explicit zero scattering coefficient is the same declared integral, sample for sample and bit for bit.
+    rr::ReferenceMediumDescription zero = MakeScatteringMedium(corners, {});
+    capture.MediumOrNull = &zero;
+    Array<rr::ReferencePixel> cpu;
+    Array<rr::ReferencePixel> gpu;
+    CaptureMediumPair(devices, capture, cpu, gpu);
+    rr::ReferenceCaptureInfo zeroInfo;
+    Array<rr::ReferencePixel> zeroPixels;
+    Capture(devices.Cpu, capture, devices.Surface, zeroPixels, zeroInfo);
+    CHECK(zeroInfo.VisibilityQueries == absorbingInfo.VisibilityQueries);
+    CHECK(zeroInfo.ClosestQueries == absorbingInfo.ClosestQueries);
+    CHECK(zeroInfo.SceneFingerprintLow == absorbingInfo.SceneFingerprintLow);
+    REQUIRE(zeroPixels.GetSize() == absorbingPixels.GetSize());
+    for (usize pixel = 0; pixel < zeroPixels.GetSize(); ++pixel)
+    {
+        CAPTURE(pixel);
+        CHECK(zeroPixels[pixel].Radiance == absorbingPixels[pixel].Radiance);
+        CHECK(zeroPixels[pixel].Direct == math::Vector3{});
+    }
+    // A positive coefficient changes the declared integral and so the capture's scene fingerprint.
+    const rr::ReferenceMediumDescription scattering = MakeScatteringMedium(corners, SCATTERING_COEFFICIENT);
+    capture.MediumOrNull = &scattering;
+    rr::ReferenceCaptureInfo scatteringInfo;
+    Array<rr::ReferencePixel> scatteringPixels;
+    Capture(devices.Cpu, capture, devices.Surface, scatteringPixels, scatteringInfo);
+    CHECK(scatteringInfo.SceneFingerprintLow != absorbingInfo.SceneFingerprintLow);
+    CHECK(scatteringInfo.VisibilityQueries > absorbingInfo.VisibilityQueries);
+}
+
+TEST_CASE("Back-lit and camera-side single scattering in a slab match their closed forms on CPU and GPU",
+          "[renderer][gpu][reference-compute][medium]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    const QuadItem quad = MakeOutOfTheWayQuad();
+    BuildMediumScene(devices, &quad, 1);
+    Array<math::Vector3> corners;
+    AppendMediumBox({-SCATTERING_SLAB_HALF_EXTENT_WORLD, -SCATTERING_SLAB_HALF_EXTENT_WORLD, 0},
+                    {SCATTERING_SLAB_HALF_EXTENT_WORLD, SCATTERING_SLAB_HALF_EXTENT_WORLD, SCATTERING_SLAB_WORLD},
+                    corners);
+    const rr::ReferenceMediumDescription medium = MakeScatteringMedium(corners, SCATTERING_COEFFICIENT);
+    rr::ReferenceCaptureDescription capture = MakeMediumCapture();
+    capture.MediumOrNull = &medium;
+    const float64 depth = Widen(SCATTERING_SLAB_WORLD);
+    for (const rr::ReferenceLightSampling sampling :
+         {rr::ReferenceLightSampling::UniformArea, rr::ReferenceLightSampling::SeparateDirectional})
+    {
+        CAPTURE(static_cast<uint32>(sampling));
+        capture.LightSampling = sampling;
+        // Back-lit: light enters at z = D and leaves toward the camera, so camera and light paths to every event
+        // together cross the slab once: sigma_s E / (4 pi) D exp(-sigma_t D), which uniform distances estimate with
+        // zero variance (Max 1986's constant-total-distance case).
+        const rr::DirectLight backLight = MakeScatteringLight({0, 0, -1});
+        capture.Lights = &backLight;
+        capture.LightCount = 1;
+        CheckSingleScattering(devices, capture, [&](float64, float64, usize channel) {
+            return GetScatteredSource(channel) * depth * math::Exp(-GetExtinction(channel) * depth);
+        });
+        // Camera-side: the light reaches an event at z after z inside, as the event's radiance does the camera:
+        // sigma_s E / (4 pi) (1 - exp(-2 sigma_t D)) / (2 sigma_t).
+        const rr::DirectLight frontLight = MakeScatteringLight({0, 0, 1});
+        capture.Lights = &frontLight;
+        CheckSingleScattering(devices, capture, [&](float64, float64, usize channel) {
+            const float64 extinction = GetExtinction(channel);
+            return GetScatteredSource(channel) * (1 - math::Exp(-2 * extinction * depth)) / (2 * extinction);
+        });
+    }
+}
+
+TEST_CASE("A blocker's shadow limits the single-scattering illuminated length on CPU and GPU",
+          "[renderer][gpu][reference-compute][medium]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    // Light arrives from 60 degrees off the camera axis on the camera side; a black half plane x < xb at
+    // z = BLOCKER_Z_WORLD, which no camera ray reaches, shadows the events at z > (x - xb) / tan(60) + BLOCKER_Z_WORLD.
+    // Thanks to Nelson L. Max, "Atmospheric Illumination and Shadows", SIGGRAPH 1986, Computer Graphics 20(4),
+    // pp. 117-124, https://doi.org/10.1145/15886.15899 , for the illuminated length along each camera ray.
+    constexpr float32 BLOCKER_Z_WORLD = -.5F;
+    const float64 angle = math::kPi / 3;
+    const float64 sine = math::Sin(angle);
+    const float64 cosine = math::Cos(angle);
+    const rr::DirectLight light = MakeScatteringLight({static_cast<float32>(sine), 0, static_cast<float32>(cosine)});
+    Array<math::Vector3> corners;
+    AppendMediumBox({-SCATTERING_SLAB_HALF_EXTENT_WORLD, -SCATTERING_SLAB_HALF_EXTENT_WORLD, 0},
+                    {SCATTERING_SLAB_HALF_EXTENT_WORLD, SCATTERING_SLAB_HALF_EXTENT_WORLD, SCATTERING_SLAB_WORLD},
+                    corners);
+    const rr::ReferenceMediumDescription medium = MakeScatteringMedium(corners, SCATTERING_COEFFICIENT);
+    rr::ReferenceCaptureDescription capture = MakeMediumCapture();
+    capture.MediumOrNull = &medium;
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    const float64 depth = Widen(SCATTERING_SLAB_WORLD);
+    for (const float32 edgeWorld : {-1.5F, -1.8F})
+    {
+        CAPTURE(edgeWorld);
+        constexpr float32 FAR_WORLD = -20;
+        QuadItem blocker;
+        blocker.CornersWorld = {{{FAR_WORLD, FAR_WORLD, BLOCKER_Z_WORLD},
+                                 {FAR_WORLD, -FAR_WORLD, BLOCKER_Z_WORLD},
+                                 {edgeWorld, -FAR_WORLD, BLOCKER_Z_WORLD},
+                                 {edgeWorld, FAR_WORLD, BLOCKER_Z_WORLD}}};
+        blocker.BaseColor = {};
+        blocker.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+        // A black emitter behind the slab sets the background, whose transmission the blocker never changes.
+        const QuadItem emitter = MakeMediumEmitter();
+        const QuadItem quads[]{blocker, emitter};
+        BuildMediumScene(devices, quads, 2);
+        {
+            Array<rr::ReferencePixel> cpu;
+            Array<rr::ReferencePixel> gpu;
+            CaptureMediumPair(devices, capture, cpu, gpu);
+            for (const Array<rr::ReferencePixel>* pixels : {&cpu, &gpu})
+            {
+                for (const rr::ReferencePixel& value : *pixels)
+                {
+                    for (usize channel = 0; channel < SCATTERING_CHANNELS; ++channel)
+                    {
+                        CheckAnalytic(static_cast<float32>(GetChannel(value.Emission, channel)),
+                                      GetChannel(emitter.Emission, channel) *
+                                          math::Exp(-GetExtinction(channel) * depth));
+                    }
+                }
+            }
+        }
+        // The emitter is a light that medium events sample too, so the closed form uses the blocker alone.
+        BuildMediumScene(devices, &blocker, 1);
+        CheckSingleScattering(devices, capture, [&](float64 x, float64, usize channel) {
+            const float64 extinction = GetExtinction(channel);
+            const float64 litEnd = math::Min(depth, (x - Widen(edgeWorld)) * cosine / sine + Widen(BLOCKER_Z_WORLD));
+            if (litEnd <= 0)
+            {
+                return 0.0;
+            }
+            // Camera path z, light path z / cos(theta) inside.
+            const float64 rate = extinction * (1 + 1 / cosine);
+            return GetScatteredSource(channel) * (1 - math::Exp(-rate * litEnd)) / rate;
+        });
+    }
+}
+
+TEST_CASE("Single scattering along oblique rays through a finite box matches segmented quadrature on CPU and GPU",
+          "[renderer][gpu][reference-compute][medium]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    // Thanks to Zdravko Velinov and Kenny Mitchell, "Collimated Whole Volume Light Scattering in Homogeneous Finite
+    // Media", IEEE TVCG 29(7), presented at I3D 2022, https://farpeek.com/TVCGBoxMedium.pdf , for the finite-box
+    // validation scene: collimated light whose path from an event leaves the box through different faces, so its
+    // transmittance is piecewise along each camera ray. Here the light arrives 60 degrees off axis in x and leaves an
+    // event through the side face x = -BOX_HALF_WORLD or the face z = zMinimum, whichever is nearer; sheared
+    // orthographic camera rays cross the box obliquely, and a box that holds the camera origins starts each ray inside.
+    constexpr float32 BOX_HALF_WORLD = .5F;
+    constexpr float32 CAMERA_SHEAR = .25F;
+    const float64 angle = math::kPi / 3;
+    const float64 sine = math::Sin(angle);
+    const float64 cosine = math::Cos(angle);
+    const rr::DirectLight light = MakeScatteringLight({static_cast<float32>(sine), 0, static_cast<float32>(cosine)});
+    const QuadItem quad = MakeOutOfTheWayQuad();
+    BuildMediumScene(devices, &quad, 1);
+    rr::ReferenceCaptureDescription capture = MakeMediumCapture();
+    // Clip x = x - shear z: each pixel's ray moves CAMERA_SHEAR in x per metre in z.
+    capture.WorldToClip.Columns[2].X = -CAMERA_SHEAR;
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    const float64 half = Widen(BOX_HALF_WORLD);
+    const float64 shear = Widen(CAMERA_SHEAR);
+    const float64 depth = Widen(SCATTERING_SLAB_WORLD);
+    const float64 nearZ = Widen(MEDIUM_NEAR_WORLD);
+    const float64 farZ = -nearZ;
+    for (const float32 zMinimum : {0.F, -4.F})
+    {
+        CAPTURE(zMinimum);
+        Array<math::Vector3> corners;
+        AppendMediumBox({-BOX_HALF_WORLD, -BOX_HALF_WORLD, zMinimum},
+                        {BOX_HALF_WORLD, BOX_HALF_WORLD, SCATTERING_SLAB_WORLD},
+                        corners);
+        const rr::ReferenceMediumDescription medium = MakeScatteringMedium(corners, SCATTERING_COEFFICIENT);
+        capture.MediumOrNull = &medium;
+        const float64 bottom = Widen(zMinimum);
+        CheckSingleScattering(devices, capture, [&](float64 x, float64 y, usize channel) {
+            if (math::Abs(y) >= half)
+            {
+                return 0.0;
+            }
+            // Parameterize the ray by z: x(z) = x + shear z, and dt = sqrt(1 + shear^2) dz.
+            const float64 stretch = math::Sqrt(1 + shear * shear);
+            const float64 lowX = (-half - x) / shear;
+            const float64 highX = (half - x) / shear;
+            const float64 enterZ = math::Max(math::Max(nearZ, bottom), math::Min(lowX, highX));
+            const float64 exitZ = math::Min(math::Min(farZ, depth), math::Max(lowX, highX));
+            if (exitZ <= enterZ)
+            {
+                return 0.0;
+            }
+            const float64 extinction = GetExtinction(channel);
+            const auto integrand = [&](float64 z) {
+                const float64 sideLength = (x + shear * z + half) / sine;
+                const float64 faceLength = (z - bottom) / cosine;
+                return stretch * math::Exp(-extinction * ((z - enterZ) * stretch + math::Min(sideLength, faceLength)));
+            };
+            // The light-exit face switches where both lengths agree: (x + shear z + h) cos = (z - bottom) sin.
+            const float64 switchZ =
+                math::Min(exitZ, math::Max(enterZ, ((x + half) * cosine + bottom * sine) / (sine - shear * cosine)));
+            return GetScatteredSource(channel) *
+                   (IntegrateScattering(integrand, enterZ, switchZ) + IntegrateScattering(integrand, switchZ, exitZ));
+        });
+    }
+}
+
+TEST_CASE("Single scattering samples emissive triangles and the environment identically on CPU and GPU",
+          "[renderer][gpu][reference-compute][medium]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    const QuadItem emitter = MakeMediumEmitter();
+    BuildMediumScene(devices, &emitter, 1);
+    Array<math::Vector3> corners;
+    AppendMediumBox({-SCATTERING_SLAB_HALF_EXTENT_WORLD, -SCATTERING_SLAB_HALF_EXTENT_WORLD, 0},
+                    {SCATTERING_SLAB_HALF_EXTENT_WORLD, SCATTERING_SLAB_HALF_EXTENT_WORLD, SCATTERING_SLAB_WORLD},
+                    corners);
+    const rr::ReferenceMediumDescription medium = MakeScatteringMedium(corners, SCATTERING_COEFFICIENT);
+    const rr::DirectLight light = MakeScatteringLight({.6F, 0, .8F});
+    rr::ReferenceCaptureDescription capture = MakeMediumCapture();
+    capture.MediumOrNull = &medium;
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    capture.Environment = {.1F, .2F, .3F};
+    capture.TargetSamples = SCATTERING_SAMPLES;
+    // Resampled modes draw medium events from the power CDF: resampling needs a surface receiver.
+    for (const rr::ReferenceLightSampling sampling : {rr::ReferenceLightSampling::UniformArea,
+                                                      rr::ReferenceLightSampling::ResampledProjectedSolidAngle,
+                                                      rr::ReferenceLightSampling::SeparateDirectional})
+    {
+        CAPTURE(static_cast<uint32>(sampling));
+        capture.LightSampling = sampling;
+        Array<rr::ReferencePixel> cpu;
+        Array<rr::ReferencePixel> gpu;
+        CaptureMediumPair(devices, capture, cpu, gpu);
+        math::Vector3 direct{};
+        for (const rr::ReferencePixel& pixel : cpu)
+        {
+            direct = direct + pixel.Direct;
+        }
+        CHECK(direct.X > 0);
+        CHECK(direct.Z > 0);
     }
 }
 
@@ -10841,3 +11308,63 @@ TEST_CASE("Native reference queries admit zero-distance skin and reject subsurfa
     CHECK(native.Renderer.BeginReferenceCapture(native.Snapshot, capture, handle) == S::Unsupported);
 }
 #endif
+
+TEST_CASE("Single-scattering error per GPU second baseline", "[.medium-baseline][renderer][gpu]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false || devices.HasGpu == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No GPU compute adapter");
+    }
+    // The camera-side slab of the closed-form case: the baseline for later light-distance proposals (issue #1395).
+    const QuadItem quad = MakeOutOfTheWayQuad();
+    BuildMediumScene(devices, &quad, 1);
+    Array<math::Vector3> corners;
+    AppendMediumBox({-SCATTERING_SLAB_HALF_EXTENT_WORLD, -SCATTERING_SLAB_HALF_EXTENT_WORLD, 0},
+                    {SCATTERING_SLAB_HALF_EXTENT_WORLD, SCATTERING_SLAB_HALF_EXTENT_WORLD, SCATTERING_SLAB_WORLD},
+                    corners);
+    const rr::ReferenceMediumDescription medium = MakeScatteringMedium(corners, SCATTERING_COEFFICIENT);
+    const rr::DirectLight light = MakeScatteringLight({0, 0, 1});
+    rr::ReferenceCaptureDescription capture = MakeMediumCapture();
+    capture.MediumOrNull = &medium;
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    const float64 depth = Widen(SCATTERING_SLAB_WORLD);
+    Array<rr::ReferencePixel> pixels;
+    rr::ReferenceCaptureInfo info;
+    capture.TargetSamples = 1;
+    Capture(devices.Gpu, capture, devices.Surface, pixels, info); // Warm the kernel before timing.
+    for (const uint32 samples : {16U, 64U, 256U})
+    {
+        capture.TargetSamples = samples;
+        const uint64 started = time::NowTicks();
+        Capture(devices.Gpu, capture, devices.Surface, pixels, info);
+        const float64 seconds =
+            static_cast<float64>(time::NowTicks() - started) / static_cast<float64>(time::NANOSECONDS_PER_SECOND);
+        float64 squared = 0;
+        for (const rr::ReferencePixel& pixel : pixels)
+        {
+            for (usize channel = 0; channel < SCATTERING_CHANNELS; ++channel)
+            {
+                const float64 extinction = GetExtinction(channel);
+                const float64 expected =
+                    GetScatteredSource(channel) * (1 - math::Exp(-2 * extinction * depth)) / (2 * extinction);
+                const float64 relative = (GetChannel(pixel.Direct, channel) - expected) / expected;
+                squared += relative * relative;
+            }
+        }
+        const float64 rmsRelative = math::Sqrt(squared / static_cast<float64>(pixels.GetSize() * SCATTERING_CHANNELS));
+        // Efficiency 1 / (error^2 seconds) is independent of the sample count for an unbiased estimator.
+        WARN("samples " << samples << ": RMS relative error " << rmsRelative << ", " << seconds << " s, efficiency "
+                        << 1 / (rmsRelative * rmsRelative * seconds));
+        CHECK(rmsRelative > 0);
+    }
+}
