@@ -44,8 +44,6 @@ namespace math = foundation::math;
 
 /// Side of the solid-colour swatch cooked for untextured slots.
 constexpr uint32 SWATCH_SIZE = 4;
-/// Texel channel holding coverage (straight alpha) in decoded RGBA8 images.
-constexpr usize ALPHA_CHANNEL = 3;
 /// Index of the bitangent sign in an IR tangent (xyz, w).
 constexpr usize TANGENT_HANDEDNESS = IR_TANGENT_COMPONENT_COUNT - 1;
 /// float32 components of one cooked vertex: a LUSCN v6 VertexRecordV6.
@@ -139,10 +137,8 @@ struct CookedTexture final
     uint32 SourceWidth = 0;
     uint32 SourceHeight = 0;
     bool IsFallback = false;
-    /// Linear data (a LUSCN v6 surface map) rather than sRGB colour.
-    bool IsLinear = false;
-    /// The packed RG channels came from a readable normal image.
-    bool HasNormalMap = false;
+    /// Emission and ordinary base textures store sRGB. Masks and surface maps override the profile.
+    ImageReductionProfile ReductionProfile = ImageReductionProfile::SrgbColor;
     /// Hash used to reject unequal swatches before the collision-safe byte comparison.
     Digest SwatchDigest;
 };
@@ -556,8 +552,8 @@ void RepackSurfaceBand(void* context, usize band) noexcept
                                                          : material.MetallicTexture;
     cookedOrNull->SourceWidth = image.Width;
     cookedOrNull->SourceHeight = image.Height;
-    cookedOrNull->IsLinear = true;
-    cookedOrNull->HasNormalMap = normal.IsPresent;
+    cookedOrNull->ReductionProfile =
+        normal.IsPresent == true ? ImageReductionProfile::TangentNormal : ImageReductionProfile::LinearData;
     inoutPlanned.CookedSurfaceTexture = static_cast<uint32>(inoutTextures.GetSize() - 1);
     inoutPlanned.NormalScale =
         normal.IsPresent == true
@@ -990,10 +986,7 @@ void HalveTextureTask(void* context, usize task) noexcept
     for (uint32 i = 0; i < run.Halvings[texture]; ++i)
     {
         CookedTexture& cooked = run.Textures[texture];
-        const ImageReductionProfile profile = cooked.IsLinear == false      ? ImageReductionProfile::SrgbColor
-                                              : cooked.HasNormalMap == true ? ImageReductionProfile::TangentNormal
-                                                                            : ImageReductionProfile::LinearData;
-        if (TryHalveImage(cooked.Image, profile) == false)
+        if (TryHalveImage(cooked.Image, cooked.ReductionProfile) == false)
         {
             run.HasTaskFailed[task] = true;
             return;
@@ -1158,6 +1151,10 @@ void HalveTextureTask(void* context, usize task) noexcept
         {
             return masked;
         }
+        if (planned.IsAlphaMasked == true)
+        {
+            cooked->ReductionProfile = ImageReductionProfile::SrgbMaskedColor;
+        }
         cooked->SourceWidth = cooked->Image.Width;
         cooked->SourceHeight = cooked->Image.Height;
     }
@@ -1181,7 +1178,8 @@ void HalveTextureTask(void* context, usize task) noexcept
                                            scene.Materials[candidate.Representative]) == true)
                 {
                     planned.CookedSurfaceTexture = candidate.CookedSurfaceTexture;
-                    planned.NormalScale = outTextures[candidate.CookedSurfaceTexture].HasNormalMap == true
+                    planned.NormalScale = outTextures[candidate.CookedSurfaceTexture].ReductionProfile ==
+                                                  ImageReductionProfile::TangentNormal
                                               ? math::Clamp(scene.Materials[planned.Representative].NormalScale,
                                                             0.0,
                                                             static_cast<float64>(format::MAX_NORMAL_SCALE))

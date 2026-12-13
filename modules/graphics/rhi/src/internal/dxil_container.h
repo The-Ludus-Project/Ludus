@@ -25,6 +25,8 @@ struct DxilVertexInput final
 
 /// Validate the complete PSV0 resource table against the scalar shader layout.
 /// Rejects missing/extra bindings, register spaces, kinds, ranges and duplicates.
+/// A storage binding matches a structured SRV/UAV, or a raw (byte-address) SRV/UAV
+/// when RasterBinding::IsByteAddressed is set; neither satisfies the other.
 [[nodiscard]] bool HasDxilBindings(std::span<const ludus::foundation::uint8> bytes,
                                    const RasterLayout& layout) noexcept;
 

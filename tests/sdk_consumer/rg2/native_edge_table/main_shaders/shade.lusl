@@ -1,0 +1,45 @@
+// Pass 1 reads the shared record through a read-only binding: green when every written and zeroed value reads
+// back, red otherwise. It reads the whole record, single fields of the buffer, and the edge array through an
+// authored index guard at its last valid and first invalid index.
+#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+
+// The edge capacity of EdgesData in edges.luslh; the generated graph_resources.luslh declares the record
+// types but not that header's constants.
+static const uint32 MAX_EDGE_COUNT = 256;
+
+// The one weight the writer enables; the reader must sample exactly this index.
+static const uint32 SELECTED_WEIGHT = 42;
+// The authored index guard's result for an index past the last valid edge.
+static const float32 MISSING_EDGE_SENTINEL = -1.0;
+
+float32x4 GetEdgeEnd(in EdgesData edges, in uint32 index)
+{
+    float32x4 result = float32x4(MISSING_EDGE_SENTINEL);
+    if (index < MAX_EDGE_COUNT)
+    {
+        result = edges.Edges[index].End;
+    }
+    return result;
+}
+
+float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,
+                           in ShadeRecordedHitResources resources)
+{
+    EdgesData edges = resources.Hits[0];
+    Edge first = edges.Edges[0];
+    uint32 index = SampleSceneWeightedIndex(inout inoutQueries, edges.Weights);
+    bool isHeaderValid = edges.EdgesCount == MAX_EDGE_COUNT && edges.TotalWeight == 1.0 &&
+        edges.Padding.x == 7 && edges.Padding.y == 9;
+    float32x4 last = GetEdgeEnd(edges, MAX_EDGE_COUNT - 1);
+    float32x4 beyond = GetEdgeEnd(edges, MAX_EDGE_COUNT);
+    bool isLastEdgeValid = last.x == 0.25 && last.y == 0.5 && last.z == 0.75 && last.w == 1.0;
+    bool isGuardValid = beyond.x == MISSING_EDGE_SENTINEL;
+    bool isWeightTableValid = edges.Weights[0] == 0.0 && edges.Weights[MAX_EDGE_COUNT - 1] == 0.0 &&
+        resources.Hits[0].Weights[SELECTED_WEIGHT] == 1.0;
+    bool isFieldValid = resources.Hits[0].Edges[MAX_EDGE_COUNT - 1].Begin.x == 0.0 &&
+        resources.Hits[0].Edges[0].End.y == 0.0;
+    bool isValid = index == SELECTED_WEIGHT && isHeaderValid == true && isLastEdgeValid == true &&
+        isGuardValid == true && isWeightTableValid == true && isFieldValid == true;
+    return isValid == true ? first.Begin.xyz : float32x3(1.0, 0.0, 0.0);
+}

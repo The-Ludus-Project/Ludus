@@ -170,8 +170,8 @@ ludus::foundation::core::uint8 GetTgaTexel(uint32 x, uint32 y, usize channel)
     return static_cast<ludus::foundation::core::uint8>(value & 0xff);
 }
 
-/// Write an uncompressed, top-down 32-bit TGA of GetTgaTexel texels.
-void WriteTga(std::string_view path, uint32 width, uint32 height)
+/// Start an uncompressed, top-down 32-bit TGA with space for its pixels.
+std::string MakeTgaHeader(uint32 width, uint32 height)
 {
     constexpr usize HEADER_BYTES = 18;
     std::string bytes(HEADER_BYTES, '\0');
@@ -183,6 +183,13 @@ void WriteTga(std::string_view path, uint32 width, uint32 height)
     bytes[16] = 32;
     bytes[17] = 0x28; // Top-down rows, eight alpha bits.
     bytes.reserve(HEADER_BYTES + usize{width} * height * TEXEL_CHANNELS);
+    return bytes;
+}
+
+/// Write an uncompressed, top-down 32-bit TGA of GetTgaTexel texels.
+void WriteTga(std::string_view path, uint32 width, uint32 height)
+{
+    std::string bytes = MakeTgaHeader(width, height);
     const ludus::foundation::StaticArray<usize, TEXEL_CHANNELS> fileChannels{2, 1, 0, 3};
     for (uint32 y = 0; y < height; ++y)
     {
@@ -495,6 +502,51 @@ TEST_CASE("Texture decoding stays serial-identical where decode failures shift t
     CHECK(serial.Summary.CookedTextures == format::IMPORT_LIMITS.Textures);
     CHECK(HasReportCode(serial, codes::TEXTURE_APPROXIMATED) == true);
     CHECK(HasReportCode(serial, codes::NORMALMAP_DROPPED) == true);
+}
+
+TEST_CASE("Texture halving excludes invisible colours only for masked base textures",
+          "[scene_cook][obj][texture][threading]")
+{
+    namespace format = ludus::content::scene_format;
+    ScratchDirectory scratch;
+    // Force one halving of the same base image with and without an opacity map.
+    constexpr uint32 WIDTH = format::MAX_TEXTURE_DIMENSION + 2;
+    std::string bytes = MakeTgaHeader(WIDTH, 1);
+    for (uint32 x = 0; x < WIDTH; x += 2)
+    {
+        // BGRA pairs of opaque red and transparent green.
+        bytes.append("\0\0\xff\xff\0\xff\0\0", 2 * TEXEL_CHANNELS);
+    }
+    WriteFile(scratch.GetPath("edge.tga"), bytes);
+    std::string wavefront = "mtllib m.mtl\n";
+    std::string mtl;
+    AddMaterial(wavefront, mtl, 0, "Kd 1 1 1\nmap_Kd edge.tga\nmap_d edge.tga\n");
+    AddMaterial(wavefront, mtl, 1, "Kd 1 1 1\nmap_Kd edge.tga\n");
+    WriteFile(scratch.GetPath("scene.obj"), wavefront);
+    WriteFile(scratch.GetPath("m.mtl"), mtl);
+    BestEffortResult serial;
+    RequireWorkerCountIndependence(scratch.GetPath("scene.obj"), serial);
+    REQUIRE(HasReportCode(serial, codes::TEXTURE_DOWNSCALED) == true);
+    ludus::resources::SceneDefinition decoded;
+    REQUIRE(ludus::resources::SceneDefinition::Decode(serial.Bundle.GetData(), serial.Bundle.GetSize(), decoded) ==
+            ludus::resources::Status::Ok);
+    REQUIRE(decoded.Materials.GetSize() == 2);
+    REQUIRE(decoded.Materials[0].IsAlphaMasked != decoded.Materials[1].IsAlphaMasked);
+    for (const ludus::resources::SceneMaterial& material : decoded.Materials)
+    {
+        REQUIRE(material.Texture < decoded.Textures.GetSize());
+        const ludus::resources::SceneTexture& texture = decoded.Textures[material.Texture];
+        REQUIRE(texture.Width == WIDTH / 2);
+        REQUIRE(texture.Height == 1);
+        // The mask keeps the red edge at half coverage. The opaque slot sees both colours equally.
+        CHECK(texture.Pixels[0] == (material.IsAlphaMasked == true ? 255 : 188));
+        CHECK(texture.Pixels[1] == (material.IsAlphaMasked == true ? 0 : 188));
+        CHECK(texture.Pixels[2] == 0);
+        if (material.IsAlphaMasked == true)
+        {
+            CHECK(texture.Pixels[3] == 128);
+        }
+    }
 }
 
 TEST_CASE("Texture halving and surface repacking cook identical outputs for every worker count",
@@ -853,6 +905,28 @@ TEST_CASE("Texture decoding honours cancellation before reading images", "[scene
         CHECK(error.Result == Status::Cancelled);
         CHECK(cancelled.Bundle.IsEmpty() == true);
     }
+}
+
+TEST_CASE("Masked reduction weights partial coverage and keeps an empty footprint's fill", "[scene_cook][texture]")
+{
+    constexpr usize IMAGE_BYTES = 16;
+    const ludus::foundation::StaticArray<ludus::foundation::uint8, IMAGE_BYTES> pixels{
+        {255, 0, 0, 64, 0, 255, 0, 192, 255, 0, 0, 0, 0, 0, 255, 0}};
+    DecodedImage image;
+    image.Width = 4;
+    image.Height = 1;
+    REQUIRE(image.Texels.TryAddRange(pixels.AsView()) == true);
+    REQUIRE(TryHalveImage(image, ImageReductionProfile::SrgbMaskedColor) == true);
+    REQUIRE(image.Texels.GetSize() == 2 * TEXEL_CHANNELS);
+    // Linear red:green is 1:3 at half coverage. The transparent red:blue pair retains its 1:1 fill.
+    CHECK(image.Texels[0] == 137);
+    CHECK(image.Texels[1] == 225);
+    CHECK(image.Texels[2] == 0);
+    CHECK(image.Texels[3] == 128);
+    CHECK(image.Texels[4] == 188);
+    CHECK(image.Texels[5] == 0);
+    CHECK(image.Texels[6] == 188);
+    CHECK(image.Texels[7] == 0);
 }
 
 TEST_CASE("Texture reduction filters colour energy and coverage in their own domains", "[scene_cook][texture]")

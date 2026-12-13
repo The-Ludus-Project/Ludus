@@ -45,15 +45,17 @@ const std::string_view USAGE =
     "                    [--define NAME=VALUE]... [--max-specializations N] SOURCE\n"
     "       luslc lower  [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
     "                    [--define NAME=VALUE]... [--max-specializations N] [--bounds-checks]\n"
-    "                    [--output FILE] [--report FILE] SOURCE\n"
+    "                    [--byte-address-record STRUCT]... [--output FILE] [--report FILE] SOURCE\n"
     "       luslc format [--root DIR] [--check | --write] FILE...\n"
     "       luslc lsp    [--root DIR] [--include-directory DIR]... [--style strict|warn|off]\n"
     "                    [--define NAME=VALUE]...\n"
     "SOURCE, FILE and --include-directory are '/'-separated paths relative to --root (default: the\n"
     "current directory). --max-specializations is the specialization budget, 1 to 256 (default 256).\n"
     "--report writes specializations, groupshared clears, bindings, vertex inputs, configuration reads and\n"
-    "bounds-check sites. lsp serves the Language Server Protocol on standard input and output.\n"
-    "Without --root it uses the client's workspace root.\n";
+    "bounds-check sites. --byte-address-record names a struct whose StructuredBuffer and\n"
+    "RWStructuredBuffer are lowered to byte-address storage, for records larger than Direct3D 12's\n"
+    "2,048-byte structured-buffer element; at most 64 names. lsp serves the Language Server Protocol on\n"
+    "standard input and output. Without --root it uses the client's workspace root.\n";
 
 struct Options final
 {
@@ -71,7 +73,27 @@ struct Options final
     usize PathCount = 0;
     StaticArray<BorrowedView<const char>, language::MAX_INCLUDE_DIRECTORIES> IncludeDirectories{};
     usize IncludeDirectoryCount = 0;
+    StaticArray<BorrowedView<const char>, language::MAX_BYTE_ADDRESS_RECORDS> ByteAddressRecords{};
+    usize ByteAddressRecordCount = 0;
 };
+
+/// True for a name a struct can have: a letter or `_`, then letters, digits and `_`.
+[[nodiscard]] bool IsIdentifier(std::string_view text) noexcept
+{
+    if (text.empty() == true || (text[0] >= '0' && text[0] <= '9'))
+    {
+        return false;
+    }
+    for (const char character : text)
+    {
+        const bool isLetter = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
+        if (isLetter == false && (character < '0' || character > '9') && character != '_')
+        {
+            return false;
+        }
+    }
+    return true;
+}
 
 [[nodiscard]] bool ParseStyle(std::string_view text, language::StyleSetting& outStyle) noexcept
 {
@@ -192,6 +214,31 @@ struct Options final
         else if (argument == "--bounds-checks")
         {
             outOptions.Lowering.Emit.ShouldCheckBounds = true;
+        }
+        else if (argument == "--byte-address-record" && hasValue == true)
+        {
+            ++i;
+            const std::string_view name = arguments[i];
+            if (IsIdentifier(name) == false)
+            {
+                Line line;
+                line.Append("luslc: --byte-address-record takes a struct name, found '");
+                line.Append(name);
+                line.Append("'\n");
+                WriteError(line.GetView());
+                return false;
+            }
+            if (outOptions.ByteAddressRecordCount >= language::MAX_BYTE_ADDRESS_RECORDS)
+            {
+                Line line;
+                line.Append("luslc: one call takes at most ");
+                line.AppendUnsigned(language::MAX_BYTE_ADDRESS_RECORDS);
+                line.Append(" --byte-address-record names, the engine limit\n");
+                WriteError(line.GetView());
+                return false;
+            }
+            outOptions.ByteAddressRecords[outOptions.ByteAddressRecordCount] = MakeView(name);
+            ++outOptions.ByteAddressRecordCount;
         }
         else if (argument == "--check")
         {
@@ -411,8 +458,12 @@ int RunLowering(const Options& options, const filesystem::Directory& root) noexc
     request.Configuration =
         BorrowedView<const language::ConfigurationValue>(options.Defines.GetData(), options.DefineCount);
     request.IncludeDirectories = includeDirectories;
+    language::LoweringOptions lowering = options.Lowering;
+    lowering.Emit.ByteAddressRecords =
+        BorrowedView<const BorrowedView<const char>>(options.ByteAddressRecords.GetData(),
+                                                     options.ByteAddressRecordCount);
     language::LoweringResult result;
-    const language::Status outcome = language::LowerToSlang(request, options.Lowering, result);
+    const language::Status outcome = language::LowerToSlang(request, lowering, result);
     for (const language::Diagnostic& diagnostic : result.Diagnostics)
     {
         PrintDiagnostic(snapshot, diagnostic);

@@ -41,7 +41,7 @@ def pack_scene(scene, upstream):
 def compile_entry(output, compiler, luslc, source_name, entry, includes=()):
     """Lower the LUSL source ``source_name`` and compile ``entry`` to WGSL.
 
-    ``includes`` are the Slang files the sources name with ``extern slang`` beyond FoundationMath.
+    ``includes`` stages additional LUSL headers or external Slang files beyond FoundationMath.
     Returns the WGSL text and the binding slots keyed by constant name (lusl_compute.py).
     """
     source_directory = output / 'source'

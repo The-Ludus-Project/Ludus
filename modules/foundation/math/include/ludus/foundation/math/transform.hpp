@@ -114,11 +114,13 @@ struct Affine3
 
 /// @brief Computes NormalMatrix(A) = transpose(inverse(A.L)), the linear map for surface normals.
 ///
-/// Normals transform like planes (bivectors), not like position differences, so non-uniform scale and shear need
-/// this matrix rather than A.L. The cofactor matrix det(A.L) * transpose(inverse(A.L)) also maps planes to planes,
-/// but a mirroring transform (negative determinant) would reverse the normal and turn outward normals inward. The
-/// inverse transpose keeps a normal on the same side of its surface. It is not unit-preserving; normalise afterwards
-/// (see TryTransformNormal).
+/// A plane normal n acts as a covector on a displacement v. Transforming both preserves their pairing,
+/// `Dot(NormalMatrix(A) * n, TransformVector(A, v)) == Dot(n, v)`, up to rounding. This keeps outward normals
+/// on the same side of the surface even under reflection. Use TryTransformNormal for a unit direction.
+///
+/// An oriented area vector (the cross product of two edges) instead transforms by the cofactor matrix,
+/// `det(A.L) * NormalMatrix(A)` for invertible A.L. That factor changes the scale and reverses the sign under
+/// reflection, following the transformed winding.
 ///
 /// @param a Transform whose linear block maps the surface.
 /// @param policy Conditioning policy for the linear inverse.
@@ -127,8 +129,9 @@ struct Affine3
 ///
 /// Thanks to Nathan Reed, "Normals and the Inverse Transpose, Part 1: Grassmann Algebra" (April 7, 2018),
 /// https://www.reedbeta.com/blog/normals-inverse-transpose-part-1/, which derives the cofactor matrix as the bivector
-/// transform and its det(M) relation to the inverse transpose. Ludus keeps the inverse transpose for the sign reason
-/// above and rejects singular transforms instead of using the cofactor's singular-case definition.
+/// transform, and Part 2, "Dual Spaces" (May 19, 2018),
+/// https://www.reedbeta.com/blog/normals-inverse-transpose-part-2/, which explains the inverse transpose through the
+/// natural pairing.
 [[nodiscard]] MathStatus TryNormalMatrix(const Affine3& a, InversePolicy policy, Matrix3& out) noexcept;
 
 /// @brief TryTransformNormal applies the normal matrix then robustly normalises.

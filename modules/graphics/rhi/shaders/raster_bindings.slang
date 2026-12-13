@@ -33,3 +33,14 @@
 #define LUDUS_SHADER_TEXTURE_REGISTER(slot) : register(LUDUS_SHADER_REGISTER_TOKEN(t, slot))
 #define LUDUS_SHADER_UNIFORM_REGISTER(slot) : register(LUDUS_SHADER_REGISTER_TOKEN(b, slot))
 #define LUDUS_SHADER_STORAGE_REGISTER(slot) : register(LUDUS_SHADER_REGISTER_TOKEN(u, slot))
+
+// Direct3D 12 binds each descriptor at its HLSL register, which Slang assigns by declaration order unless the
+// declaration names one. Declarations shared with targets whose native numbering must stay unchanged (a Metal
+// kernel numbered by declaration order) spell their slot as a register only in the DXIL build.
+#if defined(LUDUS_DXIL)
+#    define LUDUS_SHADER_DXIL_TEXTURE_REGISTER(slot) LUDUS_SHADER_TEXTURE_REGISTER(slot)
+#    define LUDUS_SHADER_DXIL_STORAGE_REGISTER(slot) LUDUS_SHADER_STORAGE_REGISTER(slot)
+#else
+#    define LUDUS_SHADER_DXIL_TEXTURE_REGISTER(slot)
+#    define LUDUS_SHADER_DXIL_STORAGE_REGISTER(slot)
+#endif

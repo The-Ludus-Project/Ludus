@@ -98,8 +98,8 @@ def compile_stage(endpoint, args, lock, artifact, reflection, depfile):
                'target': {'spirv': 0, 'glsl': 0, 'wgsl': 1, 'metal': 2, 'dxil': 4}[args.graph_target], 'files': files}
     if getattr(args, 'shader_debug', False):
         request['debug_information'] = True
-    if getattr(args, 'graph_software_rays', False) and args.graph_target != 'wgsl':
-        request['target'] = 0  # Ordinary SPIR-V compute; no ray capability.
+    if getattr(args, 'graph_software_rays', False) and args.graph_target not in ('wgsl', 'dxil'):
+        request['target'] = 0  # Ordinary SPIR-V compute before Metal translation; no ray capability.
     if getattr(args, 'native_ray_queries', False):
         request['target'] = 3  # Native SPIR-V 1.5 query profile, also used before Metal translation.
     result = exchange(endpoint, request)

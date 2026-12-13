@@ -364,6 +364,21 @@ leaves every output unchanged and returns a `TerrainFieldStatus`.
 | `TryComputeTerrainDrainage` | Filled elevation, `TerrainFlowDirection`, accumulation and a `TerrainDrainageSummary` | Whole-domain Priority-Flood depression filling, then D8 steepest descent on the filled surface |
 | `TryComputeTerrainWetness` | Wetness in [0, 1] | Topographic wetness index `ln(a / tan b)` remapped by `TerrainWetnessParameters`; `a` is the upslope area over one sample's contour width |
 
+Derived field version 2 computes slope differences, D8 drops and cell widths
+in binary64. Regenerate stored derived fields from the source heights when
+upgrading. A near tie that rounded to equal drops in version 1 can now select
+a different neighbour. The cooked height format is unchanged.
+
+Slope preparation needs one scratch float32 per sample. If a slope or fill
+depth exceeds the finite float32 range, the operation returns `InvalidArgument`
+and preserves all outputs. Reduce the elevation span, or increase the spacing
+for an excessive slope. On `AllocationFailed`, free scratch memory before
+retrying the complete grid.
+
+Thanks to Bart Wronski for the [comparison of grid difference stencils](https://bartwronski.com/2021/02/28/computing-gradients-on-grids-forward-central-and-diagonal-differences/)
+that prompted the range checks. The interior samples remain centred on their
+grid points and each boundary uses a one-sided difference.
+
 Drainage is deterministic and acyclic by construction. Depressions fill to
 their spill level. A sample without a strictly lower neighbour, which happens on
 flats and inside filled lakes, drains along the flood's spanning forest toward

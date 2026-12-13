@@ -453,15 +453,32 @@ struct ReferenceCaptureDescription final
     /// integral key: changing it replaces the job and resets accumulation. Polarimetric with a zero wavelength, and
     /// values outside the enumeration, are rejected as InvalidDescription.
     ReferenceOpticalPolarization OpticalPolarization = ReferenceOpticalPolarization::Scalar;
-    /// Polarimetric only: an ideal linear analyzer in front of the camera, whose transmission axis is
-    /// OpticalAnalyzerAxisWorld projected across each camera ray. It halves unpolarized light. Recorded in the integral
-    /// key. True with Scalar polarization is rejected as InvalidDescription.
+    /// Polarimetric only: an ideal analyzer in front of the camera, whose axis is OpticalAnalyzerAxisWorld projected
+    /// across each camera ray: a linear analyzer, or with a nonzero OpticalAnalyzerEllipticity an elliptical or
+    /// circular one. It halves unpolarized light. Recorded in the integral key. True with Scalar polarization is
+    /// rejected as InvalidDescription.
     bool HasOpticalAnalyzer = false;
-    /// Polarimetric only: an ideal linear polarizer in front of every light (emitters, analytic and directional lights
-    /// and the environment), whose transmission axis is OpticalLightPolarizerAxisWorld projected across the emitted
-    /// direction; light emitted along the axis is blocked. It halves the emitted power. Recorded in the integral key.
-    /// True with Scalar polarization is rejected as InvalidDescription.
+    /// Polarimetric only: an ideal polarizer in front of every light (emitters, analytic and directional lights and
+    /// the environment), whose axis is OpticalLightPolarizerAxisWorld projected across the emitted direction: a linear
+    /// polarizer, or with a nonzero OpticalLightPolarizerEllipticity an elliptical or circular one. Light emitted along
+    /// the axis is blocked. It halves the emitted power. Recorded in the integral key. True with Scalar polarization is
+    /// rejected as InvalidDescription.
     bool HasOpticalLightPolarizer = false;
+    /// The ellipticity angle chi, in radians within [-pi/4, pi/4], of the state that the camera analyzer transmits:
+    /// the analyzer is a quarter-wave retarder whose fast axis is the projected OpticalAnalyzerAxisWorld, followed by a
+    /// linear polarizer turned by chi from it toward cross(propagation, axis), where the propagation points into the
+    /// camera. Zero is the linear analyzer, pi/4 a right-circular and -pi/4 a left-circular analyzer. Positive angles
+    /// are right-handed: the field turns clockwise as seen looking toward the source (render-graph-authoring.md,
+    /// "Circular and elliptical polarization"). Used only with HasOpticalAnalyzer; recorded in the integral key.
+    /// Nonfinite values and values outside the range are rejected as InvalidDescription.
+    ludus::foundation::float32 OpticalAnalyzerEllipticity = 0;
+    /// The ellipticity angle chi, in radians within [-pi/4, pi/4], of the fully polarized state that leaves every
+    /// light's polarizer: Stokes (1, cos 2chi, 0, sin 2chi) / 2 of the emitted power in the frame whose x is the
+    /// projected OpticalLightPolarizerAxisWorld and whose z is the emitted direction. Zero is linear, pi/4
+    /// right-circular and -pi/4 left-circular light, with the handedness of OpticalAnalyzerEllipticity. Used only with
+    /// HasOpticalLightPolarizer; recorded in the integral key. Nonfinite values and values outside the range are
+    /// rejected as InvalidDescription.
+    ludus::foundation::float32 OpticalLightPolarizerEllipticity = 0;
     /// The analyzer's world axis when HasOpticalAnalyzer; finite and nonzero, otherwise InvalidDescription. Need not
     /// be unit length.
     ludus::foundation::math::Vector3 OpticalAnalyzerAxisWorld{1, 0, 0};

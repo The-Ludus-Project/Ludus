@@ -2,10 +2,11 @@
 // Shared layout of the polarization frame-sweep probe (wave_polarization_sweep_gpu.slang): one float4 buffer of
 // LUDUS_WAVE_POLARIZATION_SWEEP_CASE_RECORDS records per case. Input records: the sensor's propagation (xyz) and a
 // nonzero w for an analyzer; the analyzer axis (xyz) and the event count (w); the light polarizer's axis (xyz) and a
-// nonzero w for a light polarizer; the sensor frame's turn (x = cosine, y = sine); then per event, light first,
-// the incident direction (xyz) and polarizing weight (w), the normal (xyz) and cosine (w), and the complex index (xy),
-// kind (z: LUDUS_WAVE_POLARIZATION_SWEEP_*_KIND) and flags (w: the LUDUS_WAVE_POLARIZATION_SWEEP_*_FLAG bits). The
-// kernel writes the covector, the frame axis (xyz) and measurement (w), the propagation (xyz) and each event's
+// nonzero w for a light polarizer; the sensor frame's turn (x = cosine, y = sine) and the ellipticity angles in
+// radians of the analyzer (z) and the light polarizer (w; issue #2957); then per event, light first, the incident
+// direction (xyz) and polarizing weight (w), the normal (xyz) and cosine (w), and the complex index (xy), kind
+// (z: LUDUS_WAVE_POLARIZATION_SWEEP_*_KIND) and flags (w: the LUDUS_WAVE_POLARIZATION_SWEEP_*_FLAG bits). The kernel
+// writes the covector, the frame axis (xyz) and measurement (w), the propagation (xyz) and each event's
 // normalized Mueller matrix into the output records. Kinds and flags are small integers stored as floats.
 #define LUDUS_WAVE_POLARIZATION_SWEEP_GROUP_SIZE 64
 #define LUDUS_WAVE_POLARIZATION_SWEEP_CASE_RECORDS 16

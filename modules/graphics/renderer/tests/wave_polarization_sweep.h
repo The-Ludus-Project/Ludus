@@ -1,12 +1,13 @@
 #pragma once
 // Issue #2954: the frame-singularity sweep of polarimetric wave tracing (render-graph-authoring.md, "Frame and grazing
-// singularities"). Each case is one or two scattering events between a light, optionally behind an ideal linear
-// polarizer, and a sensor, optionally behind an ideal linear analyzer, at incidence directions from normal to grazing
-// incidence and with polarizer axes near the propagation. ComputeReferenceMeasurement transports the light's Stokes
-// vector forward in binary64 with explicit s/p frames and atan2 frame angles, and takes the glass transmittances from
-// the textbook amplitude transmission coefficients; the code under test carries the camera's adjoint covector backward
-// in binary32 (wave_polarization.cpp, and its twin wave_polarization.slang on the GPU). The two share only the declared
-// conventions: Stokes frames (x, y = P x x, P), x = p and the normalized (1, b, c, d) Mueller matrices.
+// singularities"). Each case is one or two scattering events between a light, optionally behind an ideal linear or
+// elliptical polarizer, and a sensor, optionally behind an ideal linear or elliptical analyzer (issue #2957), at
+// incidence directions from normal to grazing incidence and with polarizer axes near the propagation.
+// ComputeReferenceMeasurement transports the light's Stokes vector forward in binary64 with explicit s/p frames and
+// atan2 frame angles, and takes the glass transmittances from the textbook amplitude transmission coefficients; the
+// code under test carries the camera's adjoint covector backward in binary32 (wave_polarization.cpp, and its twin
+// wave_polarization.slang on the GPU). The two share only the declared conventions: Stokes frames (x, y = P x x, P), x
+// = p and the normalized (1, b, c, d) Mueller matrices.
 #include "../src/internal/wave_polarization.h"
 #include "fresnel_reference.h"
 #include "wave_polarization_sweep_layout.h"
@@ -85,6 +86,10 @@ struct SweepCase final
     bool HasAnalyzer = false;
     math::Vector3 LightAxisWorld{1, 0, 0};
     bool HasLightPolarizer = false;
+    /// The ellipticity angles, in radians, of the states the analyzer and the light polarizer transmit
+    /// (MakeWaveEllipticalStokes); zero is linear.
+    float32 AnalyzerEllipticity = 0;
+    float32 LightEllipticity = 0;
     /// Cases of one group differ only in SweepAngleRadians, which increases with the index.
     uint32 Group = 0;
     SweepGeometry Geometry = SweepGeometry::ConductorMirror;
@@ -122,6 +127,12 @@ constexpr StaticArray<float64, 23> SWEEP_ANGLES_RADIANS{{0,
 constexpr StaticArray<float64, 3> SWEEP_AZIMUTHS_RADIANS{{0.3, 2.4, 4.4}};
 /// Analyzer angles of SweepPolarizers::Crossed.
 constexpr StaticArray<float64, 3> SWEEP_ANALYZER_RADIANS{{0, 1, 2}};
+/// Analyzer and light ellipticity pairs (issue #2957): linear, right-circular, and a left-circular analyzer with a
+/// right-handed elliptical light.
+constexpr usize SWEEP_ELLIPTICITY_COUNT = 3;
+constexpr StaticArray<float32, SWEEP_ELLIPTICITY_COUNT> SWEEP_ANALYZER_ELLIPTICITIES{
+    {0, math::kPiF / 4, -math::kPiF / 4}};
+constexpr StaticArray<float32, SWEEP_ELLIPTICITY_COUNT> SWEEP_LIGHT_ELLIPTICITIES{{0, math::kPiF / 4, 0.3F}};
 /// The analyzer's tilt out of the world xy plane.
 constexpr float64 SWEEP_ANALYZER_TILT = 0.1;
 /// A copper-like conductor at 633 nm.
@@ -282,15 +293,17 @@ inline float64 ComputeReferenceMeasurement(const SweepCase& sweepCase) noexcept
         const math::Vector3d axisWorld = WidenUnit(sweepCase.LightAxisWorld);
         const math::Vector3d projectedWorld =
             axisWorld - stokes.PropagationWorld * math::Dot(axisWorld, stokes.PropagationWorld);
+        // The transmitted state (1, cos 2chi, 0, sin 2chi) / 2 in the frame whose x is the projected axis.
+        const float64 twiceEllipticity = 2 * static_cast<float64>(sweepCase.LightEllipticity);
         if (math::Dot(projectedWorld, projectedWorld) > REFERENCE_PARALLEL_SINE_SQUARED)
         {
             stokes.AxisWorld = MakeUnit(projectedWorld);
-            stokes.Parameters = {{0.5, 0.5, 0, 0}};
+            stokes.Parameters = {{0.5, 0.5 * math::Cos(twiceEllipticity), 0, 0.5 * math::Sin(twiceEllipticity)}};
         }
         else
         {
             // A polarizer of no transverse orientation: the average over its orientations.
-            stokes.Parameters = {{0.5, 0, 0, 0}};
+            stokes.Parameters = {{0.5, 0, 0, 0.5 * math::Sin(twiceEllipticity)}};
         }
     }
     for (usize index = 0; index < sweepCase.EventCount; ++index)
@@ -329,12 +342,15 @@ inline float64 ComputeReferenceMeasurement(const SweepCase& sweepCase) noexcept
     const math::Vector3d axisWorld = WidenUnit(sweepCase.AnalyzerAxisWorld);
     const math::Vector3d projectedWorld =
         axisWorld - stokes.PropagationWorld * math::Dot(axisWorld, stokes.PropagationWorld);
+    // An ideal polarizer transmitting the unit state u measures (S0 + u . S) / 2.
+    const float64 twiceEllipticity = 2 * static_cast<float64>(sweepCase.AnalyzerEllipticity);
     if (math::Dot(projectedWorld, projectedWorld) <= REFERENCE_PARALLEL_SINE_SQUARED)
     {
-        return 0.5 * stokes.Parameters[0];
+        return 0.5 * (stokes.Parameters[0] + math::Sin(twiceEllipticity) * stokes.Parameters[3]);
     }
     RotateReferenceStokes(stokes, MakeUnit(projectedWorld));
-    return 0.5 * (stokes.Parameters[0] + stokes.Parameters[1]);
+    return 0.5 * (stokes.Parameters[0] + math::Cos(twiceEllipticity) * stokes.Parameters[1] +
+                  math::Sin(twiceEllipticity) * stokes.Parameters[3]);
 }
 
 /// The binary32 unit roundoff, which bounds the rounding of an event's cosine.
@@ -392,10 +408,15 @@ inline math::Vector4 MakeSweepMueller(const SweepEvent& event) noexcept
 /// a unit vector: the same physical sensor in another frame.
 inline internal::WavePolarization MakeSweepSensor(const SweepCase& sweepCase, math::Vector2 turn) noexcept
 {
+    const math::Vector3 propagationWorld = sweepCase.Events[sweepCase.EventCount - 1].OutgoingWorld;
     internal::WavePolarization state =
-        internal::MakeWaveSensorPolarization(sweepCase.Events[sweepCase.EventCount - 1].OutgoingWorld,
-                                             sweepCase.AnalyzerAxisWorld,
-                                             sweepCase.HasAnalyzer);
+        sweepCase.HasAnalyzer == true && sweepCase.AnalyzerEllipticity != 0
+            ? internal::MakeWaveEllipticalSensorPolarization(propagationWorld,
+                                                             sweepCase.AnalyzerAxisWorld,
+                                                             sweepCase.AnalyzerEllipticity)
+            : internal::MakeWaveSensorPolarization(propagationWorld,
+                                                   sweepCase.AnalyzerAxisWorld,
+                                                   sweepCase.HasAnalyzer);
     const math::Vector3 axisYWorld = math::Cross(state.PropagationWorld, state.AxisWorld);
     state.AxisWorld = state.AxisWorld * turn.X + axisYWorld * turn.Y;
     state.Covector = internal::RotateWaveStokesToAxis(state.Covector, turn);
@@ -416,9 +437,14 @@ MeasureSweepCase(const SweepCase& sweepCase, math::Vector2 turn, internal::WaveP
                                           MakeSweepMueller(event),
                                           event.Weight);
     }
-    return sweepCase.HasLightPolarizer == true
-               ? internal::MeasureWaveLinearPolarizer(outState, sweepCase.LightAxisWorld)
-               : internal::MeasureWaveUnpolarized(outState);
+    if (sweepCase.HasLightPolarizer == false)
+    {
+        return internal::MeasureWaveUnpolarized(outState);
+    }
+    return sweepCase.LightEllipticity != 0 ? internal::MeasureWaveEllipticalPolarizer(outState,
+                                                                                      sweepCase.LightAxisWorld,
+                                                                                      sweepCase.LightEllipticity)
+                                           : internal::MeasureWaveLinearPolarizer(outState, sweepCase.LightAxisWorld);
 }
 
 /// Refraction of the unit direction across the unit normal (facing against it) into relative index eta; false beyond
@@ -573,7 +599,8 @@ inline bool TryMakeSweepEvents(SweepGeometry geometry,
     }
     return false;
 }
-/// Every case of the sweep, grouped by geometry, normal, azimuth and polarizers, with increasing angles in a group.
+/// Every case of the sweep, grouped by geometry, normal, azimuth, ellipticities and polarizers, with increasing angles
+/// in a group.
 inline Array<SweepCase> MakeSweepCases()
 {
     // A generic normal and two axis-aligned ones: along z, binary32 directions near the normal are exact; along y,
@@ -595,8 +622,12 @@ inline Array<SweepCase> MakeSweepCases()
                     firstTangentWorld * math::Cos(azimuth) + secondTangentWorld * math::Sin(azimuth);
                 // Crossed polarizers at three analyzer angles, then the four other arrangements.
                 constexpr uint32 ARRANGEMENT_COUNT = 7;
-                for (uint32 arrangement = 0; arrangement < ARRANGEMENT_COUNT; ++arrangement)
+                // Each arrangement at every ellipticity pair.
+                constexpr uint32 COMBINATION_COUNT = ARRANGEMENT_COUNT * SWEEP_ELLIPTICITY_COUNT;
+                for (uint32 combination = 0; combination < COMBINATION_COUNT; ++combination)
                 {
+                    const usize ellipticityIndex = combination / ARRANGEMENT_COUNT;
+                    const uint32 arrangement = combination % ARRANGEMENT_COUNT;
                     for (const float64 angle : SWEEP_ANGLES_RADIANS)
                     {
                         SweepCase sweepCase;
@@ -614,6 +645,8 @@ inline Array<SweepCase> MakeSweepCases()
                         sweepCase.LightAxisWorld = Narrow(lightAxisWorld);
                         sweepCase.HasAnalyzer = true;
                         sweepCase.HasLightPolarizer = true;
+                        sweepCase.AnalyzerEllipticity = SWEEP_ANALYZER_ELLIPTICITIES[ellipticityIndex];
+                        sweepCase.LightEllipticity = SWEEP_LIGHT_ELLIPTICITIES[ellipticityIndex];
                         sweepCase.Polarizers =
                             arrangement < 3 ? SweepPolarizers::Crossed : static_cast<SweepPolarizers>(arrangement - 2);
                         switch (sweepCase.Polarizers)

@@ -167,10 +167,9 @@ bool HasMatchingTemporalReceiver(in Reservoir source, in Reservoir current)
 float32 EvaluateSampleTarget(in SceneContext scene, in SurfaceHit receiver, in uint32 triangleIndex, in float32x2 barycentric)
 {
     float32x3 contribution = EvaluateSampleContributionArea(scene, receiver, triangleIndex, barycentric);
-    const float32x3 luminanceWeights = float32x3(0.2126, 0.7152, 0.0722);
     // Positive support, including zero-contribution proposals, avoids discarding
     // samples that may contribute at a different receiving surface during reuse.
-    return max(dot(contribution, luminanceWeights), MINIMUM_TARGET_RADIANCE_PER_AREA);
+    return max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA);
 }
 
 // Reserve a distinct addressed-random scope for each reuse pass. Initial RIS

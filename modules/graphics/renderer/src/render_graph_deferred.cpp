@@ -74,6 +74,7 @@ struct ViewParameters final
     math::Vector4 AtmosphereCameraWorld{};
     CloudLayerUniform AtmosphereCloudLayer{};
     AuroraLayerUniform AtmosphereAuroraLayer{};
+    VoxelCloudUniform AtmosphereVoxelCloud{};
 };
 math::Matrix4 MakeTranslation(math::Vector3 offsetWorld) noexcept
 {
@@ -898,7 +899,8 @@ Status RenderGraphDeferredPass::Initialize(RenderGraphDeferredTargets& inoutTarg
             TryPackAuroraLayer(atmosphere,
                                camera.OrthographicCamera,
                                altitude > GetAtmosphereTopAltitude(),
-                               parameters.AtmosphereAuroraLayer) == false)
+                               parameters.AtmosphereAuroraLayer) == false ||
+            TryPackVoxelCloud(atmosphere, camera, parameters.AtmosphereVoxelCloud) == false)
         {
             return mStatus = Status::InvalidDescription;
         }

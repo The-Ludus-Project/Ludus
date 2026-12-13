@@ -1,4 +1,5 @@
 """Independent color, footprint, normal and bounded coverage mip regressions."""
+import math
 from pathlib import Path
 import sys
 import unittest
@@ -32,6 +33,22 @@ class TextureCookerTests(unittest.TestCase):
         self.assertEqual(levels[0]['next_coverage_error'],.25)
         self.assertEqual(len(blob),12)
         self.assertGreaterEqual(blob[8],128)
+
+    def test_mask_coverage_at_and_just_above_a_byte_boundary(self):
+        boundary = 251 / 255
+        for cutoff, expected in ((boundary, 251), (math.nextafter(boundary, 1), 252)):
+            for texture_format, color in (('R8Unorm', []), ('Rgba8Unorm', [12, 34, 56])):
+                with self.subTest(cutoff=cutoff, texture_format=texture_format):
+                    source = {
+                        'width': 3, 'height': 1, 'format': texture_format,
+                        'semantic': 'mask', 'cutoff': cutoff,
+                        'pixels': (color + [255]) * 2 + color + [0],
+                    }
+                    blob, levels = cook(source)
+                    offset = levels[1]['offset']
+                    self.assertEqual(blob[offset:offset + len(color) + 1], bytes(color + [expected]))
+                    self.assertAlmostEqual(levels[0]['next_coverage_error'], 1 / 3)
+
     def test_invalid_input_and_semantics_reject(self):
         source={'width':1,'height':1,'format':'Rgba8Srgb','semantic':'data','pixels':[1,2,3,4]}
         with self.assertRaises(ValueError):cook(source)

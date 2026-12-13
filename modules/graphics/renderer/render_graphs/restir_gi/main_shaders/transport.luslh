@@ -17,8 +17,6 @@
 // light sample and only continues the path, so emission reached through it takes the full weight.
 
 static const float32 TRANSPORT_MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38;
-// Rec. 709 luminance, the scalar that the target function of section 4.2 reduces RGB radiance to.
-static const float32x3 LUMINANCE_WEIGHTS = float32x3(0.2126, 0.7152, 0.0722);
 
 // Random dimensions of one path vertex: light selection, the three SampleIncidentLight shape coordinates,
 // then the three SampleStandardBsdf coordinates. Each pass addresses its own scope (SampleGiRandom).
@@ -56,11 +54,6 @@ RandomAddress MakeGiRandomAddress(in RayLaunch launch, in uint32 dimension)
 float32 SampleGiRandom(in RayLaunch launch, in uint32 dimension)
 {
     return SampleRandomFloat01(launch.Seed, MakeGiRandomAddress(launch, dimension));
-}
-
-float32 ComputeLuminance(in float32x3 value)
-{
-    return dot(value, LUMINANCE_WEIGHTS);
 }
 
 /// Evaluate the material at hit as seen along -viewDirectionWorld. A material without a usable normal latches a

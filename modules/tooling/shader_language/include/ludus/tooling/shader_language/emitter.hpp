@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/tooling/shader_language/diagnostic.hpp>
 #include <ludus/tooling/shader_language/preprocessor.hpp>
 #include <ludus/tooling/shader_language/semantic.hpp>
@@ -38,6 +39,25 @@ struct EmitOptions final
     /// code in FAILURE_CODE_VARIABLE. Constant indices are checked by Check in every build. Release
     /// builds leave this false and emit no checks.
     bool ShouldCheckBounds = false;
+    /// @brief Declared names of record structs whose structured buffers are lowered to byte-address
+    /// storage; at most MAX_BYTE_ADDRESS_RECORDS.
+    ///
+    /// Direct3D 12 rejects a structured buffer whose element is larger than 2,048 bytes. For each
+    /// struct `T` named here, the module spells `StructuredBuffer<T>` as `ByteAddressBuffer` and
+    /// `RWStructuredBuffer<T>` as `RWByteAddressBuffer`, and reads and writes the records through
+    /// `_luslRecordReference<Leaf>(buffer, address).Value` (`_luslReadOnlyRecordReference` for a
+    /// read-only buffer), where the address is the byte offset of the accessed record, field or
+    /// array element. `GetDimensions()` divides the byte count by `T._luslStride`. LUSL sources and
+    /// Check are unchanged. The code that includes the module defines the `_lusl` names it uses;
+    /// see "Byte-address records" in docs/modules/tooling/shader-language.md.
+    ///
+    /// A name matches a struct by its declared name; a name that matches no struct of the
+    /// translation unit is ignored. Buffers of other element types stay structured buffers. With no
+    /// matching name the module is byte-identical to one lowered without this option. An
+    /// `Interlocked` destination in such a record, and a write through an index of a matrix or
+    /// swizzle of a record field, are ByteAddressRecordAccess errors. The views are borrowed for
+    /// the call.
+    foundation::BorrowedView<const foundation::BorrowedView<const char>> ByteAddressRecords;
 };
 
 /// @brief One line of the generated Slang that starts a LUSL construct.
@@ -164,9 +184,10 @@ struct EmitResult final
 /// @param preprocessed The Ready Preprocess result the tree was parsed from.
 /// @param tree The Ready Parse result the model was checked from.
 /// @param model A Ready result of Check for `tree`.
-/// @param options Development bounds checks.
+/// @param options Development bounds checks and byte-address records.
 /// @param outResult Receives the module; any previous contents are replaced.
-/// @return The same value as `outResult.Outcome`; InvalidRequest when an input is not Ready.
+/// @return The same value as `outResult.Outcome`; InvalidRequest when an input is not Ready or
+/// `options` names more than MAX_BYTE_ADDRESS_RECORDS records.
 [[nodiscard]] Status EmitSlang(const PreprocessRequest& request,
                                const PreprocessResult& preprocessed,
                                const SyntaxTree& tree,

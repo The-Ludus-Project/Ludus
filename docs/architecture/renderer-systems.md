@@ -4142,11 +4142,28 @@ irradiance. This is the cost of the trial shader and its frame setup.
 Polygon integration, environment baking, material decoding and a
 full World frame require separate measurements on any admitted variant.
 
+On a physical Intel UHD Graphics 620 (8086:3ea0), Vulkan returned both
+frame and raster timestamps in three repetitions of the same 1920 × 1080
+linear RGBA8 trial. Each repetition alternated draw order for eight warmup
+pairs and 64 measured pairs. Both shaders produced opaque samples with
+positive RGB. Compensation increased all three channels and used the same
+16,640-byte table.
+
+| Run | Baseline frame p95 (ms) | Compensated frame p95 (ms) | Added frame time (ms) | Baseline raster p95 (ms) | Compensated raster p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.39825 | 7.71183 | 6.31358 | 1.12850 | 4.18325 |
+| 2 | 1.31075 | 9.56542 | 8.25467 | 1.09942 | 4.56425 |
+| 3 | 1.16642 | 10.52160 | 9.35517 | 1.05167 | 3.65167 |
+
+Every repetition exceeded the 0.25 ms frame budget. The frame and raster
+columns are independent percentiles. Their difference cannot isolate the
+cost of setup. See [Vulkan configuration and raw measurements](https://github.com/The-Ludus-Project/Ludus/issues/3122).
+
 The tested candidate stays in the offline and offscreen trials. Its added
-lobe exceeded the finite-light error budget and the Apple M5 frame-time
-budget. The split-sum route also lost the grazing highlight shape. The
+lobe exceeded the finite-light error budget and the frame-time budget
+on both physical adapters. The split-sum route also lost the grazing highlight shape. The
 Editor World and installed SDK graph replays apply to a candidate that
-meets those budgets. [Physical Vulkan timing follow-up](https://github.com/The-Ludus-Project/Ludus/issues/3122).
+meets those budgets.
 
 In the offline measured-material comparison, each model was fit independently
 to the same MERL directions with the same parameter bounds. For black oxidized
@@ -4230,6 +4247,100 @@ python scripts/reference-hdr out/reference.luhdr --pfm out/reference.pfm --manif
 PFM rows are flipped to its bottom-up convention; JSON retains counts, settings,
 digest and capture SHA-256. Partial files remain visibly marked. Invalid headers,
 counts and negative/nonfinite pixels are rejected.
+
+#### Advisory RT1 receiver bias trial
+
+Use the unobstructed [area-light receiver](#partial-area-light-shadows) to ask
+whether GPU compute and the CPU oracle estimate the same direct light. This
+opt-in experiment leaves the deterministic parity and visibility checks in
+place. It adds no CI threshold. On a native test build with compute storage,
+run the following from the repository root, substituting your preset and
+executable path. The capture directory must be new.
+
+```sh
+cmake --build --preset macos-clang-development --target ludus_renderer_render_tests
+python3 -m venv out/bias-env
+out/bias-env/bin/python -m pip install numpy==2.2.6 scipy==1.15.3
+out/bias-env/bin/python scripts/python/test_rt1_bias.py
+out/bias-env/bin/python scripts/python/rt1_bias.py out/bias --capture \
+  out/build/macos-clang-development/modules/graphics/renderer/ludus_renderer_render_tests
+out/bias-env/bin/python scripts/python/rt1_bias.py out/bias --review
+```
+
+The native `[.rt1-bias]` case keeps the identity orthographic centre rays,
+96 × 64 extent, one bounce, UniformArea sampler, production Philox addresses
+and eight samples per pixel fixed. Each of `cpu.luhdrs` and `gpu.luhdrs`
+contains 320 consecutive 98,560-byte LUHDR01 captures in seed order. Extract
+record *i* at byte offset *i* × 98,560 for `scripts/reference-hdr`. The producer
+checks every committed pixel for zero emission and indirect light and exact
+agreement of direct and total RGB before export. The report reads scene-linear
+red before clamping, reconstruction or display conversion.
+
+`plan.json` precedes capture. Sixteen repetitions each take ten discovery and
+ten confirmation runs per path, with CPU seeds 2437000–2437319 and GPU seeds
+2437320–2437639. One 16 × 16 crop mean per complete seeded run is one
+observation. The nine overlapping crops start at x = 32, 40, 48 and
+y = 16, 24, 32, measured from the top left. Discovery chooses the largest
+absolute GPU minus CPU mean, retaining its sign. `frozen.json` fixes that crop,
+two flanks at (8, 24) and (72, 24), and all tests before the report reads
+confirmation pixels. The same selection and tests on discovery data are
+exploratory. Zooms and synthetic controls reuse captures and never increase
+the run count.
+
+Each control and repetition has its own family of nine two-sided tests.
+At each of the three regions a Welch test compares independent paths and two
+one-sample t tests compare each path to independent emitter quadrature.
+The latter can detect a shared error. Tensor Gauss–Legendre integration
+evaluates the two cosines divided by squared distance at pixel centres.
+Orders 8 and 16 must agree within 1e-9. Holm controls family-wise error at
+0.05 even for dependent regions. The report also gives simultaneous 95%
+Bonferroni t intervals. Investigate an adjusted alert whose entire interval
+lies beyond ±0.005 scene-linear red. An interval strictly inside those bounds
+supports a within-margin call. Other results, including missing uncertainty,
+need more evidence. A statistical alert alone does not establish practical size.
+
+The unchanged capture supplies the null control. Doubling GPU residuals
+around quadrature preserves the null mean and quadruples variance. A separate
+copy multiplies direct red by 1.02 only inside (40, 24). Recovery requires
+the exact region, a positive confirmed effect within 0.005 of the predicted
+increase, corroborating GPU error against quadrature and a CPU interval
+inside the margin. Fewer than 80% recoveries leaves sensitivity inconclusive.
+The observed proportions describe these repetitions only.
+
+`native-report.json` retains the camera, profile, scene fingerprint, adapter,
+binary digest, wall times, seeds, per-capture hashes, regional means, signed
+differences, intervals and adjusted results. Before inspecting it, have a
+reviewer run `--review`. The first view presents signed estimates and adjusted
+p-values. The second adds intervals, run counts and the margin. Both ask for
+one decision per row. The matched cases include a detected injection, a
+narrow control and two- and one-run subsets of that control. Subsets are
+illustrations selected after inference. `review.json` records elapsed seconds,
+false reassurance and spurious escalation against the criteria and quadrature
+evidence. A single fixed-order review cannot separate learning from display
+effects.
+
+**Qualification on Apple M5, Metal, profile 8.** A focused build of the
+fixture used local Development renderer libraries and shaders from the
+`792fc671a` checkout. The original quadrature and RT1 parity cases passed.
+The 640 captures took 428.6 s and analysis took 38.7 s under concurrent build
+load. The largest absolute horizontal or vertical correlation between
+adjacent residuals against quadrature, pooled over each path, was 0.0013.
+There was no indication of a dominant adjacent-pixel pattern.
+
+| Control | Discovery families with a GPU–CPU alert | Confirmation families with a GPU–CPU alert | Confirmation families with any alert, including quadrature |
+| --- | ---: | ---: | ---: |
+| Unchanged | 0/16 | 1/16 | 2/16 |
+| Fourfold variance | 0/16 | 1/16 | 2/16 |
+| Direct red scaled | 16/16 | 16/16 | 16/16 |
+
+All 16 confirmations recovered the injected location and positive sign.
+The change predicted by quadrature was +0.009736. Confirmed estimates ranged
+from +0.008599 to +0.011162. The left flank produced a false GPU–CPU alert
+in one repetition across all three controls, which share that data.
+Neither null control produced a pairwise investigation call. At least one
+pairwise interval was inconclusive in 6/16 unchanged and 16/16 higher-variance
+confirmations. These few trials cannot establish a false-positive rate
+advantage for either view.
 
 ### Evidence and departures
 
@@ -7419,6 +7530,101 @@ front/back bust captures unchanged. The
 uses clustered-deferred raster diffusion, so these timings do not predict
 game performance.
 
+#### Dwivedi guiding on the thin slab
+
+[Study #2550](https://github.com/The-Ludus-Project/Ludus/issues/2550)
+tests whether guiding **both** the direction and the free path improves
+equal-time estimates of escaping light. Run
+`python3 scripts/python/skin_dwivedi.py` for the offline trial and
+`python3 scripts/python/test_skin_dwivedi.py` for deterministic checks.
+The [trial data](../assets/renderer/reference-skin-dwivedi.json) include the
+seed, counts, score sums, iteration tails and CPU time of every batch.
+
+**Measurements.** Use the same index-matched 5 mm slab and 3 W/m² normal
+beam as the nearest-exit study, at albedo α = 0.95. Launch at the origin of
+the front face. Measure total escape probability and hemispherical reflected
+and transmitted flux per unit launch area, including the ballistic beam.
+Also tally scattered flux reaching either plane within three radial bins
+around the beam, [0, 2.5), [2.5, 7.5) and [7.5, ∞) mm. These are integrated
+bin contributions, with no division by ring area. Each path ends on escape
+or absorption. Compare methods separately for the physical phase function
+(1 + h cos θ)/(4π), with h = 0 and 0.9 (mean cosine 0 and 0.3 respectively).
+The previous axial radiance measurements use a different detector.
+
+**Sampling.** Use optical units (one mean free path is 5 mm). All timed
+walks sample the physical first flight and absorb at each collision with
+probability 1 − α. The ordinary walk samples the phase function about the
+incoming direction and an independent unit exponential flight. For each
+guided walk draw that same physical pair with probability 0.8. Otherwise
+select the nearer face, front on a tie, and use one of two proposals.
+
+- Nearest samples a uniform hemisphere toward the face and the physical
+  flight. This recovers the previous 60/40 law for isotropic scattering and
+  keeps the phase function in the physical branch for forward scattering.
+- Dwivedi samples cosine μ relative to the outward face normal with density
+  α/(2r), where r = 1 − βμ, then an exponential flight of rate r. Both
+  guides sample azimuth uniformly. Solve α atanh(β) = β for the nonzero
+  root by bisection once per trial (β ≈ 0.3794852).
+
+Thanks to Eugene d’Eon and Jaroslav Křivánek,
+[*Zero-Variance Theory for Efficient Subsurface Scattering*, SIGGRAPH 2020
+course notes, §6.6, equations 65–69](https://eugenedeon.com/pdfs/zv2020.pdf#page=23),
+for the exponential half-space proposal. Here it guides a finite slab even
+in the forward case. Its derivation assumes isotropy. The mixture preserves
+the physical law through a likelihood correction, without any zero-variance
+assumption.
+
+For either branch multiply weight by p / (0.8p + 0.2q), using the joint
+direction and flight densities of the physical law p and guide q. For a
+collision at optical length s the Dwivedi joint density is α exp(−rs)/(4π).
+At a boundary distance d integrate all flights reaching the boundary, giving
+α exp(−rd)/(4πr). The physical exit tail is exp(−d) times the phase density.
+A correction is at most 1.25 per flight. There is no cumulative clamp or
+iteration cutoff. A successful exit contributes the final weight to escape
+and three times that weight to its flux bins.
+
+**Checks.** Independently sample the reference direction by rejection from
+the global sphere, weight by α at every collision and follow each photon
+until escape. Use 16 independent 131,072-path batches per phase. Require a
+standard error (SE) below 0.5% of each reference mean. Rotate timed method
+order for 16 trials each, with independent seeds. Include guide setup in each
+0.3 second process CPU budget, finishing the current 256-path block. Compare
+trial means against the reference within four combined SEs, using the root
+sum of squared SEs. The variance below is the sample variance of the 16
+escape estimates. Flight counts include the first beam and any escape
+flight. Average p99 over trials and report the largest observed count.
+
+| Mean cosine | Walk | Escape | Front / rear (W/m²) | Inner / middle / outer (W/m²) |
+| --- | --- | ---: | ---: | ---: |
+| 0 | Reference | 0.92417 | 0.90478 / 1.86774 | 0.75074 / 0.64014 / 0.27898 |
+| 0 | Ordinary | 0.92387 | 0.90420 / 1.86742 | 0.74890 / 0.64149 / 0.27734 |
+| 0 | Nearest | 0.92438 | 0.90629 / 1.86684 | 0.75215 / 0.64098 / 0.27827 |
+| 0 | Dwivedi | 0.92341 | 0.90274 / 1.86750 | 0.74783 / 0.63810 / 0.28031 |
+| 0.3 | Reference | 0.92405 | 0.64295 / 2.12919 | 0.66487 / 0.66358 / 0.33974 |
+| 0.3 | Ordinary | 0.92414 | 0.63988 / 2.13256 | 0.65942 / 0.66560 / 0.34122 |
+| 0.3 | Nearest | 0.92422 | 0.64202 / 2.13065 | 0.66538 / 0.66485 / 0.33997 |
+| 0.3 | Dwivedi | 0.92352 | 0.64052 / 2.13003 | 0.66395 / 0.66116 / 0.34085 |
+
+| Mean cosine | Walk | CPU s | Paths | Escape variance × 10⁶ | Flights p99 / max | Mean setup µs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | Ordinary | 4.819 | 755,712 | 1.06 | 9 / 25 | 0 |
+| 0 | Nearest | 4.824 | 537,600 | 4.52 | 8 / 24 | 0 |
+| 0 | Dwivedi | 4.829 | 437,248 | 5.02 | 9 / 27 | 28.94 |
+| 0.3 | Ordinary | 4.826 | 487,936 | 4.41 | 9 / 25 | 0 |
+| 0.3 | Nearest | 4.822 | 370,432 | 7.40 | 8 / 22 | 0 |
+| 0.3 | Dwivedi | 4.848 | 289,792 | 5.70 | 9 / 21 | 34.61 |
+
+**Decision.** Retain the ordinary offline walk. On an Intel Core i5-8265U
+with CPython 3.14.4 the largest reference relative SE was 0.206% and every
+timed result was within 2.76 combined SEs. The Dwivedi mixture completed
+about 58–59% as many paths as ordinary sampling. It increased escape variance
+in both cases without reducing p99. It had lower observed variance in the
+outer isotropic bin, which alone does not justify a change. These results
+apply to the stated mixture and CPU implementation. A different guide or
+a thicker slab can change the comparison. The Editor and installed game
+retain their existing skin paths. Any change to reference transport still
+requires both CPU and GPU implementations with matched raw captures.
+
 #### Scattering-order diagnostic
 
 The offline comparator additionally tallies hemispherical escape power by
@@ -8141,7 +8347,11 @@ increasing longitude turns toward +Z. RGB is finite radiance in [0,1e12]; alpha
 is ignored. Width/height are bounded at 4096 each. Initialization copies the
 source, builds a luminance/solid-angle CDF, integrates nine diffuse SH coefficients
 with binary64 accumulation, and creates a deterministic GGX-filtered RGBA16F
-latitude/longitude mip chain. Default filtering uses width 128 and 128 samples;
+latitude/longitude mip chain. Diffuse projection uses all source radiance for
+the constant band. It subtracts the minimum of each RGB channel before sampling
+the directional bands at texel centers. This keeps a uniform sky independent of
+surface orientation even at 1×1. Directional detail still depends on source
+resolution. Default filtering uses width 128 and 128 samples;
 quality and a positive CPU byte budget are caller inputs. Preparation is cold
 setup work, never part of a draw. Unsupported HDR devices reject explicitly.
 
@@ -8300,6 +8510,10 @@ python3 tests/sdk_consumer/environment/qualify.py out/renderer-sdk/environment/l
   --case photograph --capture out/ibl-capture \
   --editor out/build/macos-clang-development/apps/editor/ludus_editor_tests
 ```
+
+The measurements below record the original lower-edge RGBE decode. Regenerate
+`capture.json` and the panorama together for the [midpoint decoder](../development/best-effort-scene-import.md).
+The historic Metal readings do not qualify a new cook.
 
 The static chrome-ball exposures are 1/24, 1/60, 1/120, 1/205 and 1/553 second.
 Register the cropped spheres on a common disk, fit a smooth response per JPEG

@@ -310,6 +310,60 @@ if(LUDUS_BUILD_TESTS)
             LUDUS_WORLD_FIXTURE_DIRECTORY="${game_host_world_fixture}")
         add_test(NAME ludus_game_host_world_tests COMMAND ludus_game_host_world_tests)
         set_tests_properties(ludus_game_host_world_tests PROPERTIES TIMEOUT 300 LABELS "unit;runtime;session;renderer")
+
+        # ADR 0028 supervised Play traces: the game host process presents a reloadable World module
+        # into a hosted window the test consumes like the Editor viewport. A draws white light (A),
+        # each B variant lights blue and fails its first extraction one way.
+        # ludus_game_host_app is added after this module (apps/game_host), so it is named only by
+        # generator expression and dependency.
+        if(APPLE)
+            foreach(variant A B_OverBound B_Unresolved)
+                if(variant STREQUAL "A")
+                    set(trace_marker 0)
+                    set(trace_fault 0)
+                elseif(variant STREQUAL "B_OverBound")
+                    set(trace_marker 1)
+                    set(trace_fault 1)
+                else()
+                    set(trace_marker 1)
+                    set(trace_fault 2)
+                endif()
+                add_library(ludus_game_world_trace_${variant} MODULE tests/world_trace_fixture.cpp)
+                target_link_libraries(ludus_game_world_trace_${variant} PRIVATE
+                    Ludus::GameApi Ludus::FoundationMath Ludus::GameplayPlayableWorld)
+                target_compile_definitions(ludus_game_world_trace_${variant} PRIVATE
+                    LUDUS_WORLD_TRACE_IDENTITY="${LUDUS_GAME_COMPATIBILITY_IDENTITY}"
+                    LUDUS_WORLD_TRACE_MARKER=${trace_marker}
+                    LUDUS_WORLD_TRACE_FAULT=${trace_fault})
+                ludus_apply_project_defaults(ludus_game_world_trace_${variant})
+                _ludus_game_fixture_symbols(ludus_game_world_trace_${variant})
+                set_target_properties(ludus_game_world_trace_${variant} PROPERTIES
+                    PREFIX "" OUTPUT_NAME "game_world_trace_${variant}"
+                    C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+            endforeach()
+            add_executable(ludus_game_host_world_trace_tests tests/world_trace_tests.mm)
+            target_include_directories(ludus_game_host_world_trace_tests PRIVATE
+                ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}"
+                "${PROJECT_SOURCE_DIR}/tests/support")
+            target_link_libraries(ludus_game_host_world_trace_tests PRIVATE
+                Ludus::GameHost ${game_host_private_libraries} Ludus::GraphicsRhi Ludus::Platform
+                Ludus::FoundationContainers Ludus::FoundationStrings Ludus::FoundationTime Catch2::Catch2WithMain
+                "-framework Metal" "-framework Foundation")
+            ludus_apply_project_defaults(ludus_game_host_world_trace_tests)
+            ludus_configure_cocoa_target(ludus_game_host_world_trace_tests)
+            ludus_enable_test_exceptions(ludus_game_host_world_trace_tests)
+            add_dependencies(ludus_game_host_world_trace_tests ludus_game_host_app ludus_game_host_world_fixture
+                ludus_game_world_trace_A ludus_game_world_trace_B_OverBound ludus_game_world_trace_B_Unresolved)
+            target_compile_definitions(ludus_game_host_world_trace_tests PRIVATE
+                LUDUS_GAME_HOST_PATH="$<TARGET_FILE:ludus_game_host_app>"
+                LUDUS_WORLD_TRACE_A_PATH="$<TARGET_FILE:ludus_game_world_trace_A>"
+                LUDUS_WORLD_TRACE_B_OVER_BOUND_PATH="$<TARGET_FILE:ludus_game_world_trace_B_OverBound>"
+                LUDUS_WORLD_TRACE_B_UNRESOLVED_PATH="$<TARGET_FILE:ludus_game_world_trace_B_Unresolved>"
+                LUDUS_WORLD_FIXTURE_DIRECTORY="${game_host_world_fixture}")
+            add_test(NAME ludus_game_host_world_trace_tests COMMAND ludus_game_host_world_trace_tests)
+            set_tests_properties(ludus_game_host_world_trace_tests PROPERTIES
+                TIMEOUT 300 RUN_SERIAL TRUE LABELS "runtime;session;reload;renderer;gpu;macos")
+        endif()
     endif()
 
     add_executable(ludus_game_host_reload_tests tests/reload_tests.cpp)

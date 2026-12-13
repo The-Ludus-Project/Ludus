@@ -1574,8 +1574,24 @@ configuration to **Compute BVH**. The WebGPU package binds the same structured
 allocation as read/write storage in the writer and read-only storage in the
 reader. Metal also supports a hardware ray reader.
 
-Direct3D 12 currently lacks this ordered scene shader profile. WebGL 2 has no
-compute or writable shader storage, so it needs an authored raster configuration.
+Direct3D 12 runs the same ordered writer and reader. List the `dxil` profile,
+which builds on a Windows host with the pinned DXC, and set traversal on every
+scene pass in the configuration to **Compute BVH**, as for WebGPU. These passes
+cannot write shader textures or read the visibility buffer on Direct3D 12.
+A record of at most 2,048 bytes binds as a structured buffer there too. DXIL
+limits a structured element to 2,048 bytes, so a larger record, such as the
+9,232-byte `EdgesData` below, is held in byte-address storage: the writer binds
+the graph allocation as `RWByteAddressBuffer` and the reader binds the same
+allocation as `ByteAddressBuffer`. Your LUSL callbacks keep their record types,
+fields and arrays; the build turns each access into a byte offset taken from
+the reflected layout (see
+[byte-address records](../modules/tooling/shader-language.md#byte-address-records)).
+Write the callbacks that use such a record in LUSL. A Slang callback that uses
+it stops the build and asks you to port it to LUSL or to choose **Packed
+words**. `Interlocked` operations on the record are a LUSL build error.
+
+WebGL 2 has no compute or writable shader storage, so it needs an authored
+raster configuration.
 
 In the LUSL reader, include `graph_resources.luslh` and
 `scene_shader.luslh`. For an `EdgesData` table with capacity one, read the
@@ -4273,7 +4289,7 @@ ports are required by the scene compute profile. The first pass fills a
 target-sized path buffer, and the second uses its own path and one shifted
 neighbor path with balance MIS. The last column of an odd-width target
 uses fresh slicing. Edit the analytic fixture in
-`main_shaders/rough_pair_transport.slang` in the generated package.
+`main_shaders/rough_pair_transport.luslh` in the generated package.
 
 Use **Capture** in the **Reference** window to read the linear estimate for either graph
 configuration. The [CPU/GPU benchmark](benchmark-scenes.md#coupled-two-rough-reflection-sampler)
@@ -5563,6 +5579,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
 | SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
 | SampleUniformUInt | Uniform unsigned integer in a half-open range from the invocation stream |
+| ComputeSceneLinearLuminance | Relative luminance of linear RGB with Rec. 709 primaries, preserving negative and HDR values |
 | SampleSceneWeightedIndex | Categorical index from caller-provided weights using the invocation stream |
 | MakeCameraRay | Camera ray through a chosen subpixel position |
 | RequireSceneBsdf | Check the assigned scene materials against a pass’s transport or fixed-dimension reflection requirements and report a repairable failure. The renderer decides from each material's declared capabilities, not its model name |
@@ -5695,6 +5712,13 @@ the [emitter chords](#sample-lights-along-lines) of line sampling and the defaul
 Search them, and the [Shader API panel](#author-scene-compute-passes), before
 writing a helper. A ray pipeline whose callbacks need only `float3 Radiance` omits
 the manifest's `payload` and uses the default.
+
+Use `ComputeSceneLinearLuminance(linearRgb)` in scene shaders to reduce a linear
+RGB contribution to a scalar sampling target. It returns the dot product with
+`(0.2126, 0.7152, 0.0722)`. Decode encoded colors before calling it and keep any
+clamp or support floor in your estimator. For example, ReSTIR DI applies
+`max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
+so a sample can retain support at a different receiver.
 
 When you write a template or engine shader:
 
@@ -5934,7 +5958,7 @@ and [tiled vbuffer NEE](../../modules/graphics/renderer/render_graphs/tiled_vbuf
 Existing graph folders are never overwritten; cancelling creation writes nothing.
 
 The secondary-ray starter calls `LoadVisibilitySurface` in
-`main_shaders/generate.slang`, evaluates the resolved material, and traces one
+[`main_shaders/generate.lusl`](../../modules/graphics/renderer/render_graphs/visibility_secondary_rays/main_shaders/generate.lusl), evaluates the resolved material, and traces one
 base-color-tinted ideal reflection with `SpawnSurfaceRay` and `TraceAndShade`.
 Its closest-hit callback returns authored surface emission; its miss callback
 returns the authored environment. Primary surface emission is added separately.
@@ -5947,7 +5971,7 @@ lighting produces black. These are editable transport choices, not engine lights
 
 The **Hybrid shadows** starter is the first RT2 effect: raster primary visibility
 with ray-traced visibility for the World's directional, point and spot lights.
-`main_shaders/shade.slang` calls `LoadVisibilitySurface`, evaluates the resolved
+[`main_shaders/shade.lusl`](../../modules/graphics/renderer/render_graphs/hybrid_shadows/main_shaders/shade.lusl) calls `LoadVisibilitySurface`, evaluates the resolved
 material and emission, and visits the analytic lights in scene catalog order.
 Each light that can reach the receiver adds the standard BSDF times its
 incident coefficient and receiver cosine, and `TestVisibility` traces one shadow
@@ -6302,7 +6326,7 @@ See the [light sampling architecture](../architecture/renderer-systems.md#unifie
 
 The **Hybrid reflections** starter is the second RT2 effect: raster primary
 visibility, ray-shadowed analytic light and one reflection ray per pixel whose
-spread follows the surface roughness. `main_shaders/shade.slang` calls
+spread follows the surface roughness. [`main_shaders/shade.lusl`](../../modules/graphics/renderer/render_graphs/hybrid_reflections/main_shaders/shade.lusl) calls
 `LoadVisibilitySurface` and lights the first surface with the World's directional,
 point and spot lights as [Hybrid shadows](#shadow-analytic-lights-with-rays) does,
 with the standard BSDF and one `TestVisibility` shadow ray per light. It then draws
@@ -10421,8 +10445,11 @@ What each fixture establishes:
   DXIL stage's cache identity only, so changing them recompiles DXIL alone. DXIL
   stages accept the bindings the Direct3D 12 raster profile allows: one resource
   per binding, uniform buffers, sampled color or depth textures and structured
-  buffer reads in raster stages, and storage writes only in compute. Ray traversal
-  programs are refused for `dxil`. On the Windows lane,
+  buffer reads in raster stages, and storage writes only in compute. Hardware ray
+  traversal is refused for `dxil`; ordered scene compute with a shared native
+  record and **Compute BVH** traversal builds for it, with a record past 2,048
+  bytes in byte-address storage (see "Use **Compute** invocation" above). On the
+  Windows lane,
   `ludus_render_graph_dxil_tests` builds the rg2 pixel fixtures for `dxil`
   alone, cooks them, and checks that each `surface` and `bound` color stage decodes
   to a signed DXIL container with its entry. The same executable runs the portable
@@ -10432,8 +10459,12 @@ What each fixture establishes:
   headlessly on Direct3D 12 (WARP in CI); depth exports are read through
   depth-aspect views, and the deferred lighting resolve reads its light tables as
   fragment-stage structured SRVs. On Windows the default graph's manifest lists
-  `dxil` alone. Graphs whose stages need ray traversal, descriptor arrays or
-  storage writes outside compute do not build for `dxil`.
+  `dxil` alone. It also renders the `native_edge_table` fixture: two ordered
+  scene compute passes share a 9,232-byte record through writable and read-only
+  byte-address views of one allocation, and the test compares the record's bytes
+  with a CPU oracle laid out from the fixture's declaration. Graphs whose stages
+  need hardware ray traversal, descriptor arrays or storage writes outside compute
+  do not build for `dxil`.
 - The cooked-fixture `[render-graph][activation]` test decodes the CMake-cooked
   `rg2_surface.lurgrt` and compares it with its compiled header: plan records,
   CPU interface identity and every stage artifact (SPIR-V words, DXIL bytes,
@@ -13251,6 +13282,8 @@ helpers.
 | `MakeWaveConductorMueller(cosine, eta)`, `MakeWaveDielectricMueller(cosine, eta, isThin, isViewerInside, isReflected)` | Normalized Mueller matrices of Fresnel reflection by a complex index, and of solid and thin glass events |
 | `ScatterStandardBsdfPolarization`, `ScatterDielectricPolarization`, `ScatterSmoothConductorPolarization` | The same for a `MaterialSample`'s rough event, glass event or [smooth conductor](#smooth-conductors) mirror |
 | `MeasureWaveUnpolarized(state)`, `MeasureWaveLinearPolarizer(state, axis)` | The measured fraction of natural light, or of light that left an ideal linear polarizer along `axis` |
+| `MakeWaveEllipticalSensorPolarization(propagation, analyzerAxis, ellipticity)`, `MeasureWaveEllipticalPolarizer(state, axis, ellipticity)` | The same through an ideal [elliptical or circular](#circular-and-elliptical-polarization) analyzer (a quarter-wave retarder and a linear polarizer), and from an ideal elliptical polarizer; ellipticity is the angle `chi` in radians, positive right-handed, `+-pi/4` circular |
+| `MakeWaveEllipticalStokes(ellipticity)`, `ApplyWaveQuarterWaveRetarder(stokes)`, `ApplyWaveQuarterWaveRetarderToCovector(covector)` | The unit elliptical Stokes vector `(1, cos 2chi, 0, sin 2chi)`, and an ideal quarter-wave retarder with its fast axis along `x` applied to a Stokes vector or, transposed, to a measurement covector |
 | `ComputeWaveFresnelCoefficients`, `ApplyWaveFresnelMueller`, `RotateWaveStokes`, `ApplyWaveLinearPolarizer`, `ConvertWaveReflectanceToIndex` | Complex Fresnel coefficients `(f_ss, f_pp)`, Eq. (29)'s Mueller matrix, a Stokes frame rotation, an ideal polarizer's intensity and Gulbrandsen's index of a reflectance, shared with the `steinberg-physical-optics` template |
 
 #### Fields, phases and wavelengths
@@ -13559,13 +13592,18 @@ that recompile the graph.
 | Graph setting | Reference capture field | Meaning |
 | --- | --- | --- |
 | `WT_POLARIZATION` | `OpticalPolarization` | `0` scalar intensity, `1` polarimetric Stokes transport |
-| `WT_CAMERA_POLARIZER` | `HasOpticalAnalyzer` | Put an ideal linear analyzer in front of the camera |
+| `WT_CAMERA_POLARIZER` | `HasOpticalAnalyzer` | Put an ideal analyzer in front of the camera |
 | `WT_CAMERA_POLARIZER_DEGREES` | `OpticalAnalyzerAxisWorld` | Analyzer axis: degrees from the image's right towards its up, or a world axis |
-| `WT_LIGHT_POLARIZER` | `HasOpticalLightPolarizer` | Put an ideal linear polarizer in front of every light |
+| `WT_CAMERA_POLARIZER_ELLIPTICITY_DEGREES` | `OpticalAnalyzerEllipticity` (radians) | `0` linear, `45` right-circular, `-45` left-circular analyzer |
+| `WT_LIGHT_POLARIZER` | `HasOpticalLightPolarizer` | Put an ideal polarizer in front of every light |
 | `WT_LIGHT_POLARIZER_DEGREES` | `OpticalLightPolarizerAxisWorld` | Light polarizer axis: degrees from world +X towards +Y, or a world axis |
+| `WT_LIGHT_POLARIZER_ELLIPTICITY_DEGREES` | `OpticalLightPolarizerEllipticity` (radians) | `0` linear, `45` right-circular, `-45` left-circular light |
 
 A reference capture rejects a polarizer without `Polarimetric`, `Polarimetric`
-without an optical wavelength, and an axis that is zero or not finite.
+without an optical wavelength, an axis that is zero or not finite, and an
+ellipticity outside `[-pi/4, pi/4]` or not finite. The ellipticity settings
+default to `0`, the linear polarizers of issue #2282; see
+[Circular and elliptical polarization](#circular-and-elliptical-polarization).
 
 #### Representation
 
@@ -13752,6 +13790,59 @@ Eq. (1), checks the ellipsometric ratio `r_p/r_s = tan(Psi) exp(i Delta)`:
   across each camera ray. A camera ray along that axis measures the average over the
   analyzer's orientations, `(1/2, 0, 0, 0)`.
 
+#### Circular and elliptical polarization
+
+Both polarizers transmit a fully polarized **elliptical** state (issue #2957). Its
+ellipse has its major axis along the polarizer's axis, projected across the
+propagation, and its **ellipticity angle** `chi` in `[-45, 45]` degrees: the ratio
+of its minor to its major axis is `|tan chi|`. In the frame `(x, y, P)` whose `x` is
+the axis, the transmitted state is `S = (1, cos 2chi, 0, sin 2chi)`. `chi = 0` is
+the linear polarizer described above, and `chi = +-45` degrees is circular, whatever
+the axis.
+
+**Handedness.** The Fresnel coefficients describe the field `E e^{i(kz - wt)}`
+(an absorbing index `n + i kappa` has `kappa > 0`). With that convention
+`S3 = 2 Im(E_x conj(E_y))`, which is the `d` term of the Fresnel Mueller matrix
+above. `S3 > 0`, and a positive `chi`, is **right-handed** light: right-circular
+light is `(1, -i)/sqrt(2)`, and its field turns clockwise as seen by an observer
+who looks toward the source. This is the optics convention of Born and Wolf and of
+Chipman, Lam and Young's *Polarized Light and Optical Systems* (2018). The IEEE
+convention names the same light left-handed. Seen through the camera, the observer
+looks toward the source, so a right-handed field turns clockwise on the image.
+
+- **Light polarizer.** Each light's emission passes an ideal elliptical polarizer.
+  The measurement is `(1/2) c' . (1, cos 2chi, 0, sin 2chi)`, where `c'` is the
+  path's covector turned into the polarizer's frame. `P` is the emitted direction,
+  so the handedness is that of the emitted light. Like the linear polarizer, it
+  halves unpolarized emission.
+- **Camera analyzer.** The analyzer is an ideal **quarter-wave retarder** whose fast
+  axis is the analyzer axis, followed by an ideal **linear polarizer** turned by
+  `chi` from that axis toward `P x axis` (the image's up for an axis along the
+  image's right). The retarder delays `E_y` by a quarter
+  wave: Jones `diag(1, i)` and Mueller `S -> (S0, S1, S3, -S2)`. The covector is
+  therefore `Q^T (1/2)(1, cos 2chi, sin 2chi, 0) = (1/2)(1, cos 2chi, 0, sin 2chi)`.
+  It passes the state of the same `chi` fully and the orthogonal state
+  (axis turned by 90 degrees, `-chi`) not at all. `chi = 45` degrees is a
+  right-circular analyzer: the retarder turns right-circular light into linear light
+  at 45 degrees, which the polarizer passes.
+- **Axis along the propagation.** As for the linear polarizers (issue #2954), a
+  polarizer or analyzer with no transverse axis measures the average over its
+  orientations. Only the circular part survives that average: the analyzer's
+  covector is `(1/2)(1, 0, 0, sin 2chi)`, and the light polarizer measures
+  `(1/2)(c0 + sin 2chi c3)`.
+
+`wave_polarization.slang` provides `MakeWaveEllipticalStokes`,
+`ApplyWaveQuarterWaveRetarder`, `ApplyWaveQuarterWaveRetarderToCovector`,
+`MakeWaveEllipticalSensorPolarization` and `MeasureWaveEllipticalPolarizer`, with
+`wave_polarization.cpp` as their CPU twin. Graphs that copied the template before
+this change keep calling `MakeWaveSensorPolarization` and
+`MeasureWaveLinearPolarizer`, which are unchanged. Mueller matrices already carry
+`S3` through every event: a reflection's retardance `d` mixes `S2` and `S3`, and at
+normal incidence `c = -1` reverses `S2` and `S3`, so a mirror flips the handedness.
+The sources remain fully polarized behind ideal polarizers. Partially polarized
+emission and a sensor with a polarization-dependent response are still not
+available.
+
 #### Connection operators and polarization
 
 The polarization factor multiplies a connection's scalar transmission. Each operator
@@ -13788,7 +13879,7 @@ estimate stays unbiased.
 The frames and Mueller matrices above have singular configurations: normal
 incidence and exact backscatter, where the plane of incidence is undefined; grazing
 incidence, where transmission vanishes; and polarizer axes along the propagation. Issue
-#2954 sweeps them. `wave_polarization_sweep.h` builds 13,979 cases:
+#2954 sweeps them. `wave_polarization_sweep.h` builds 41,937 cases:
 
 - **Events:** conductor and rough (half-vector) reflection, solid glass reflected and
   refracted from either side, thin glass reflected and transmitted, a relay through a
@@ -13800,7 +13891,10 @@ incidence, where transmission vanishes; and polarizer axes along the propagation
   near the normal are exact) and the `y` axis (where `MakeWavePolarizationAxis` changes
   its helper), at three azimuths of the plane of incidence.
 - **Polarizers:** crossed polarizers at three analyzer angles, an analyzer or light
-  polarizer along its propagation, and each polarizer alone.
+  polarizer along its propagation, and each polarizer alone. Each arrangement runs
+  linear, right-circular, and with a left-circular analyzer and a right-handed
+  elliptical light (`chi = 0.3`); see
+  [Circular and elliptical polarization](#circular-and-elliptical-polarization).
 
 The reference transports the light's Stokes vector forward in binary64, with explicit
 s/p frames, `atan2` frame angles and the glass transmittances of the textbook
@@ -13887,8 +13981,10 @@ and the sweep covers the receiver and light-vertex events around them.
   roughness floor, stay GGX lobes.
 - Birefringent media, such as the retarder plate of Steinberg's EGSR 2019 control,
   are not modelled; every medium is isotropic.
-- Circular polarizers, partially polarized or coherent sources and a sensor with a
-  polarization-dependent response are not available.
+- Partially polarized or coherent sources and a sensor with a polarization-dependent
+  response are not available. Polarizers and analyzers are ideal, linear or
+  elliptical (issue #2957), and the only retarder is the analyzer's ideal
+  quarter-wave plate.
 - Subsurface scattering does not combine with optical captures; skin materials are
   rejected as before. No optical capture has a scattering medium. The Rayleigh and
   depolarizing [phase matrices of volume events](#phase-matrices-of-volume-events)

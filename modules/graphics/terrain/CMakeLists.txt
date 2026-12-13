@@ -22,10 +22,12 @@ install(TARGETS ludus_graphics_terrain EXPORT LudusTargets
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
-    # The Lagazuoi DEM crop and the cook helpers, shared by the CPU and GPU suites.
-    add_library(ludus_graphics_terrain_test_fixtures OBJECT tests/terrain_test_fixtures.cpp tests/lagazuoi_600m.cpp)
+    # The Lagazuoi DEM crop, the cook helpers and the T2 scenes with their oracles, shared by the CPU and GPU
+    # suites; the installed-SDK browser consumer compiles the same sources (tests/sdk_consumer/terrain_static).
+    add_library(ludus_graphics_terrain_test_fixtures OBJECT
+        tests/terrain_test_fixtures.cpp tests/lagazuoi_600m.cpp tests/terrain_static_scenes.cpp)
     target_include_directories(ludus_graphics_terrain_test_fixtures PUBLIC tests)
-    target_link_libraries(ludus_graphics_terrain_test_fixtures PUBLIC Ludus::ContentTerrain Ludus::FoundationContainers)
+    target_link_libraries(ludus_graphics_terrain_test_fixtures PUBLIC Ludus::GraphicsTerrain)
     ludus_apply_project_defaults(ludus_graphics_terrain_test_fixtures)
     add_executable(ludus_graphics_terrain_tests tests/terrain_patch_mesh_tests.cpp)
     target_link_libraries(ludus_graphics_terrain_tests

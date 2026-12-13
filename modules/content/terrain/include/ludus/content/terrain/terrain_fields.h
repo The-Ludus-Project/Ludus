@@ -37,7 +37,7 @@ using foundation::core::uint8;
 using foundation::core::usize;
 
 /// Version of the neighbour order, fill rule, routing and wetness formulas below; store it with cooked fields.
-inline constexpr uint32 TERRAIN_FIELDS_LAYOUT_VERSION = 1;
+inline constexpr uint32 TERRAIN_FIELDS_LAYOUT_VERSION = 2;
 /// Most samples on one grid axis (4096 cells plus the shared edge).
 inline constexpr uint32 MAX_TERRAIN_FIELD_AXIS_SAMPLES = 4097;
 /// Fewest samples on one grid axis.
@@ -155,9 +155,13 @@ struct TerrainFlowOffset final
 /// @brief Slope magnitude (rise over run, the tangent of the slope angle) from central differences.
 ///
 /// Border samples use one-sided differences. Elevations must be finite.
+/// Differences and magnitudes use binary64. One scratch float32 per sample defers publication
+/// until every slope fits the finite float32 range. Reduce the rise or increase the spacing
+/// when a magnitude exceeds this range.
 /// @param grid The sample grid.
 /// @param elevationMetres One elevation per sample, in metres.
 /// @param outSlope One dimensionless slope per sample; written only on Success.
+/// @return InvalidArgument for an out-of-range slope or AllocationFailed for insufficient scratch storage.
 [[nodiscard]] TerrainFieldStatus TryComputeTerrainSlope(const TerrainFieldGrid& grid,
                                                         foundation::BorrowedView<const float32> elevationMetres,
                                                         foundation::BorrowedView<float32> outSlope) noexcept;
@@ -188,7 +192,8 @@ struct TerrainDrainageSummary final
 /// @param outFlowDirection Where each sample drains.
 /// @param outAccumulation Contributing samples including the sample itself, at least one.
 /// @param outSummary Fill and outlet diagnostics.
-/// @return Success, or a failure that leaves every output unchanged.
+/// @return Success, or a failure that leaves every output unchanged. InvalidArgument indicates that
+/// the largest fill depth exceeds the finite float32 range. Reduce the input elevation span and retry.
 [[nodiscard]] TerrainFieldStatus
 TryComputeTerrainDrainage(const TerrainFieldGrid& grid,
                           foundation::BorrowedView<const float32> elevationMetres,

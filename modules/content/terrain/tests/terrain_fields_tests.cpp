@@ -6,6 +6,7 @@
 #include <ludus/content/terrain/terrain_fields.h>
 
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -15,6 +16,7 @@
 using namespace ludus::content::terrain;
 using ludus::foundation::Array;
 using ludus::foundation::BorrowedView;
+using ludus::foundation::StaticArray;
 using ludus::foundation::core::float64;
 namespace math = ludus::foundation::math;
 
@@ -185,6 +187,65 @@ TEST_CASE("terrain slope of a plane is its gradient", "[content][terrain]")
         {
             CHECK(untouched[sample] == -1.0F);
         }
+    }
+}
+
+TEST_CASE("terrain slope preserves representable gradients across the float32 range", "[content][terrain]")
+{
+    constexpr uint32 COLUMNS = 3;
+    constexpr uint32 ROWS = 2;
+    constexpr float32 STEEP = 1.0e20F;
+    constexpr float32 SHALLOW = 1.0e-25F;
+    struct Plane final
+    {
+        float32 Rise;
+        float32 Spacing;
+        float32 Expected;
+    };
+    constexpr usize PLANE_COUNT = 3;
+    constexpr StaticArray<Plane, PLANE_COUNT> PLANES{{
+        { .Rise = STEEP, .Spacing = 1, .Expected = STEEP },
+        { .Rise = SHALLOW, .Spacing = 1, .Expected = SHALLOW },
+        { .Rise = LARGEST_FINITE, .Spacing = LARGEST_FINITE, .Expected = 1 },
+    }};
+    for (const Plane& plane : PLANES)
+    {
+        CAPTURE(plane.Rise, plane.Spacing);
+        const TerrainFieldGrid grid
+        {
+            .Columns = COLUMNS,
+            .Rows = ROWS,
+            .SpacingXMetres = plane.Spacing,
+            .SpacingZMetres = 1,
+        };
+        constexpr usize SAMPLES = static_cast<usize>(COLUMNS) * ROWS;
+        const StaticArray<float32, SAMPLES> elevation{{-plane.Rise, 0, plane.Rise, -plane.Rise, 0, plane.Rise}};
+        StaticArray<float32, SAMPLES> slope{};
+        REQUIRE(TryComputeTerrainSlope(grid, elevation, slope) == TerrainFieldStatus::Success);
+        for (const float32 value : slope)
+        {
+            CHECK(value == plane.Expected);
+        }
+    }
+}
+
+TEST_CASE("terrain slope rejects a final unrepresentable magnitude without publishing a prefix", "[content][terrain]")
+{
+    const TerrainFieldGrid grid
+    {
+        .Columns = 2,
+        .Rows = 2,
+        .SpacingXMetres = 1,
+        .SpacingZMetres = 1,
+    };
+    // Only the final corner combines both large components.
+    constexpr usize SAMPLES = 4;
+    const StaticArray<float32, SAMPLES> elevation = {0, 0, 0, LARGEST_FINITE};
+    StaticArray<float32, SAMPLES> slope = {-1, -1, -1, -1};
+    CHECK(TryComputeTerrainSlope(grid, elevation, slope) == TerrainFieldStatus::InvalidArgument);
+    for (const float32 value : slope)
+    {
+        CHECK(value == -1);
     }
 }
 
@@ -445,4 +506,58 @@ TEST_CASE("terrain wetness grows with catchment and falls with slope", "[content
             CHECK(untouched[sample] == -1.0F);
         }
     }
+}
+
+TEST_CASE("terrain field metrics survive float32 cell area overflow and underflow", "[content][terrain]")
+{
+    const auto checkSpacing = [](float32 spacing, float32 expectedWetness) {
+        const TerrainFieldGrid grid
+        {
+            .Columns = 2,
+            .Rows = 2,
+            .SpacingXMetres = spacing,
+            .SpacingZMetres = spacing,
+        };
+        const Array<float32> elevation{0, 1, 0, 1};
+        Drainage drainage(GetTerrainSampleCount(grid));
+        REQUIRE(drainage.Solve(grid, elevation) == TerrainFieldStatus::Success);
+        CHECK(drainage.Direction[1] == TerrainFlowDirection::NegativeX);
+        CHECK(drainage.Direction[3] == TerrainFlowDirection::NegativeX);
+        constexpr usize SAMPLES = 4;
+        const StaticArray<float32, SAMPLES> slope = {1, 1, 1, 1};
+        StaticArray<float32, SAMPLES> wetness{};
+        REQUIRE(TryComputeTerrainWetness(grid, slope, {drainage.Accumulation.GetData(), SAMPLES}, {}, wetness) ==
+                TerrainFieldStatus::Success);
+        for (const float32 value : wetness)
+        {
+            CHECK(value == expectedWetness);
+        }
+    };
+    checkSpacing(1.0e20F, 1);
+    checkSpacing(1.0e-25F, 0);
+}
+
+TEST_CASE("terrain drainage rejects an unrepresentable fill before publishing any field", "[content][terrain]")
+{
+    const TerrainFieldGrid grid = MakeGrid();
+    Array<float32> elevation(GetTerrainSampleCount(grid), LARGEST_FINITE);
+    elevation[TEST_COLUMNS + 1] = -LARGEST_FINITE;
+    Drainage drainage(GetTerrainSampleCount(grid));
+    drainage.Summary.OutletSamples = 1;
+    CHECK(drainage.Solve(grid, elevation) == TerrainFieldStatus::InvalidArgument);
+    CHECK(drainage.Summary.OutletSamples == 1);
+    CHECK(drainage.Filled[0] == 0);
+    CHECK(drainage.Accumulation[0] == 0);
+    CHECK(drainage.Direction[0] == TerrainFlowDirection::Outlet);
+}
+
+TEST_CASE("terrain drainage distinguishes a diagonal drop rounded to a tie in float32", "[content][terrain]")
+{
+    const TerrainFieldGrid grid{ .Columns = 2, .Rows = 2, .SpacingXMetres = 1, .SpacingZMetres = 1 };
+    // The represented depth is just above sqrt(2) - 1. The diagonal beats the unit eastward drop.
+    constexpr float32 DIAGONAL_DEPTH = 0.41421357F;
+    const Array<float32> elevation{1, 0, 1, -DIAGONAL_DEPTH};
+    Drainage drainage(GetTerrainSampleCount(grid));
+    REQUIRE(drainage.Solve(grid, elevation) == TerrainFieldStatus::Success);
+    CHECK(drainage.Direction[0] == TerrainFlowDirection::PositiveXPositiveZ);
 }
