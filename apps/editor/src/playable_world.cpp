@@ -4,6 +4,7 @@
 #include "internal/cooked_world_lighting.h"
 #include "internal/project_files.h"
 #include "internal/render_scene.h"
+#include "internal/world_ambience.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_document.h"
@@ -413,6 +414,7 @@ bool PreparePlayableWorld(const QString& root,
         outError = owners.join(QStringLiteral(", ")) + QStringLiteral(" / Atmosphere: ") + authored.AtmosphereStatus;
         return false;
     }
+    const graphics::renderer::AtmosphereDescription sky = authored.GetAtmosphereForView();
     QJsonObject level = world.SceneLevel();
     cook::EditorSceneResult assembly;
     if (level.isEmpty() == false && AssembleImports(root, level, cancelOrNull, assembly, outError) == false)
@@ -521,6 +523,17 @@ bool PreparePlayableWorld(const QString& root,
             const QString waterProperty = QString::fromLatin1(format::PLAYABLE_FLUID_PROCEDURAL_WATER);
             if (settings.value(waterProperty).toBool() == true)
             {
+                // Thanks to Stephen McAuley, "The Challenges of Rendering an Open World in Far Cry 5",
+                // SIGGRAPH 2018, slides 18–37 (https://advances.realtimerendering.com/s2018/).
+                // Check water and atmosphere together. Only Edit allows the opaque fallback on this profile.
+                if (sky.IsEnabled == true)
+                {
+                    outError = QStringLiteral("%1 (%2): Engine Raster cannot draw Procedural Water with Atmosphere. "
+                                              "Turn off Procedural Water on the Fluid Surface to keep the simulation "
+                                              "and sky, then save the World and retry.")
+                                   .arg(world.Entity(owner).value("name"_L1).toString(), owner);
+                    return false;
+                }
                 fluid.insert(waterProperty, true);
                 manifestVersion = format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION;
             }
@@ -608,7 +621,7 @@ bool PreparePlayableWorld(const QString& root,
         {"entities"_L1, entities},
         {"objects"_L1, objects},
         {"earthObserver"_L1, observer},
-        {"atmosphere"_L1, EncodeAtmosphere(authored.GetAtmosphereForView())},
+        {"atmosphere"_L1, EncodeAtmosphere(sky)},
         {"climate"_L1, climate},
         {"artifacts"_L1, dependencies},
         {"warnings"_L1, warnings}};
@@ -624,17 +637,36 @@ bool PreparePlayableWorld(const QString& root,
             manifest.insert("behaviorPackage"_L1, QJsonValue::Null);
         }
     }
+    if (destination.endsWith(".luplay"_L1) == false)
+    {
+        outError = QStringLiteral("Choose a .luplay output file.");
+        return false;
+    }
+    if (world.Draft().contains("ambience"_L1) == true)
+    {
+        QJsonObject binding = world.Draft().value("ambience"_L1).toObject();
+        if (CheckCancellation(cancelOrNull, outError) == false ||
+            StageWorldAmbience(root, destination, binding, outError) == false)
+        {
+            return false;
+        }
+        manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_AMBIENCE_VERSION));
+        manifest.insert("ambience"_L1, binding);
+        if (lighting.isEmpty() == true)
+        {
+            manifest.insert("sceneBytes"_L1, QJsonValue::Null);
+        }
+        if (behaviorPackage.isEmpty() == true)
+        {
+            manifest.insert("behaviorPackage"_L1, QJsonValue::Null);
+        }
+    }
     QByteArray header = QJsonDocument(manifest).toJson(QJsonDocument::Compact);
     SealCookedWorldLighting(header, lighting);
     header.append('\n');
     if (header.size() - 1 > static_cast<qsizetype>(content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES))
     {
         outError = QStringLiteral("World manifest exceeds its byte budget. Split the World into smaller imports.");
-        return false;
-    }
-    if (destination.endsWith(".luplay"_L1) == false)
-    {
-        outError = QStringLiteral("Choose a .luplay output file.");
         return false;
     }
     QSaveFile file(destination);

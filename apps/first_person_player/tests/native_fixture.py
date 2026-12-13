@@ -13,7 +13,7 @@ import tempfile
 def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=False, *,
                  world="room", spawn="start", eye=(0, 1.601, 0), color=(180, 130, 70, 255),
                  renderer="raster", exceed_raster_materials=False, flicker_mode="single", switches=False,
-                 response_route=False):
+                 response_route=False, pickup=False):
     # Indexed LUSCN. The wall faces +Z two metres in front of spawn.
     scene = bytearray(b"LUSCN01\0")
 
@@ -30,19 +30,24 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
             ([(-1, .005, -4.1), (-1, .005, -3.9), (1, .005, -3.9), (1, .005, -4.1)], (0, 1, 0)),
             ([(-.035, 0, -5), (.035, 0, -5), (.035, 3, -5), (-.035, 3, -5)], (0, 0, 1)),
         ])
+    if pickup:
+        # Amber diamond hanging in front of the blue wall. It has no static collision.
+        meshes.append(([(0, 1.4, -1), (.2, 1.6, -1), (0, 1.8, -1), (-.2, 1.6, -1)], (0, 0, 1)))
     object_count = 1024 if exceed_raster_materials else len(meshes)
-    material_count = 2 if response_route else 1
+    material_count = 2 if response_route or pickup else 1
     put("5I10f", 5 if exceed_raster_materials else 4, len(meshes), material_count, material_count, object_count, 0, 1.6, 0, 0, 1.6, -1, 0, 1, 0, 1)
     put("3I4B", 1, 1, 4, *color)
     if response_route:
         put("3I4B", 1, 1, 4, 245, 245, 245, 255)
+    if pickup:
+        put("3I4B", 1, 1, 4, 250, 145, 15, 255)
     if exceed_raster_materials:
         # Version 5 admits 1024 placed objects. Emission power expands the shared
         # material per instance, so Raster must reject the 1025th material.
         put("2I5fIQfIfI", 0, 0, 0, .6, 1, 1, 1, 2, 1, 1, 0, 0, 0)
     else:
         put("2I5fIQfI", 0, 0, 0, .6, 0, 0, 0, 0, 0, 0, 0)
-    if response_route:
+    if response_route or pickup:
         put("2I5fIQfI", 1, 0, 0, .6, 0, 0, 0, 0, 0, 0, 0)
     for index, (vertices, normal) in enumerate(meshes):
         if response_route and index == 1:
@@ -57,7 +62,7 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
             put("8f", *position, *normal, 0, 0)
         put("6I", 0, 1, 2, 0, 2, 3)
     for index in range(object_count):
-        put("2I12fQ", min(index, len(meshes) - 1), int(response_route and index >= 2),
+        put("2I12fQ", min(index, len(meshes) - 1), int((response_route or pickup) and index >= 2),
             1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, index + 1)
     put("4I3f", 1, 3 if flicker or switches else 1, 0, 0, 0, 0, 0)
     sun = 1 if flicker else 100
@@ -81,6 +86,9 @@ def make_fixture(path, orientation=(0, 0, 0, 1), behavior_bundle=None, flicker=F
                   artifacts=[], warnings=[], earthObserver={}, atmosphere=sky, climate=None)
     if response_route:
         sky["enabled"] = False
+    if pickup:
+        header["entities"].append(dict(id="amber-shard"))
+        header["objects"][2]["entity"] = "amber-shard"
     if behavior_bundle is not None:
         sky["enabled"] = False
         header["version"] = 3

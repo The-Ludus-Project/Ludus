@@ -8,6 +8,10 @@ or WebGL 2 on Emscripten. Browser Auto uses the pinned Emdawnwebgpu port before 
 WebGL 2 fallback. Public descriptions use engine types
 and opaque handles; installed consumers need no backend or private headers.
 
+Upgrading an SDK? [Check which BeginFrame calls changed](#migrate-synchronous-beginframe-and-endframe-calls),
+[handle pending browser startup](#browser-startup-is-still-pending) or
+[retry a skipped frame](#the-session-is-ready-but-the-frame-was-skipped).
+
 The [public rendering guide](../../development/fullscreen-rendering.md)
 describes resource ownership, asynchronous readiness, frame updates and errors,
 including the [R3 ordered raster graph](../../development/fullscreen-rendering.md#ordered-raster-graphs-r3)
@@ -28,8 +32,7 @@ browser startup is asynchronous. Keep the Platform window/canvas alive through
 `Shutdown`. Start is Busy until Shutdown, including failed/lost sessions. Shutdown
 is idempotent and invalidates resource IDs and pending callbacks before releasing
 backend state. Delayed callbacks never retain application memory or affect a new
-session. Legacy synchronous native entry points remain for compatibility; do not
-mix the two lifecycles. The resource API requires the Start lifecycle.
+session.
 
 All backends accept `SetFrameTarget` between frames. Zero dimensions skip frame
 acquisition. `GetFrameInfo` gives the actual acquired extent and attachment
@@ -66,6 +69,76 @@ The option excludes `NATIVE_RAY_QUERIES`, raster stages and Emscripten. This is 
 build-time profile; devices still negotiate ordinary compute before execution.
 
 Neither compiler tools nor probe headers are installed as engine dependencies.
+
+## Migrate synchronous BeginFrame and EndFrame calls
+
+[PR #2086](https://github.com/The-Ludus-Project/Ludus/pull/2086) removed the
+device-less synchronous calls. If the compiler says `BeginFrame` needs two
+arguments, check the call site before adding handles.
+
+| Call in your code | What to do |
+| --- | --- |
+| `Initialize(app)`, `ConnectWindow(window)`, `InitializeRendering()` | Call `Start(app, window)` once and check `GetStartup().State` on each tick. |
+| `BeginFrame()`, `EndFrame()` | Use `BeginFrameStatus()` and `EndFrameStatus()` from `rhi.h`. Both return `FrameStatus`. |
+| `BeginFrame(device, surface)`, `EndFrame(device)` | Keep these calls. They take a `DeviceHandle` and, for begin, a `SurfaceHandle`. They return `DeviceStatus` from [the explicit-device API](../../development/fullscreen-rendering.md#explicit-r0-device-ownership) in `device.h`. |
+| `ShutdownRendering()`, `Shutdown()` | Call `Shutdown()` once before releasing the window or canvas. |
+
+The [old installed-SDK check](https://github.com/The-Ludus-Project/Ludus/blob/4df70c9c922c8af274920c4a8ed0215c09dc5806/tests/sdk_consumer/main.cpp#L339)
+was a compile-time probe. Replace
+`static_assert(noexcept(ludus::graphics::rhi::Initialize({})));`
+with the two checks below. Keep the existing `Start` and `GetStartup` checks.
+
+```cpp
+static_assert(noexcept(ludus::graphics::rhi::BeginFrameStatus()));
+static_assert(noexcept(ludus::graphics::rhi::EndFrameStatus()));
+```
+
+### Browser startup is still pending
+
+For a live session, call `rhi::Start(app, window)` on the main thread with the
+Platform window's native info. Schedule the tick below for `StartStatus::Ready`
+or `StartStatus::Pending`. While pending, return control to the browser so
+callbacks can run. Poll on the next tick. `Busy` means a session is already in use or retiring. Do not start again
+while waiting.
+
+### The session is ready but the frame was skipped
+
+Set `target.Width` and `target.Height` to the framebuffer size in pixels. A zero
+width or height makes begin return `Skipped`. No frame opened. Keep resources
+and retry on the next tick. Only a `Ready` begin permits one end.
+
+```cpp
+namespace rhi = ludus::graphics::rhi;
+
+// Return true to schedule another tick, false to stop and inspect the failure.
+bool Tick(const rhi::FrameTarget& target) noexcept
+{
+    const rhi::StartupState state = rhi::GetStartup().State;
+    if (state == rhi::StartupState::Pending)
+    {
+        return true;
+    }
+    if (state != rhi::StartupState::Ready ||
+        rhi::SetFrameTarget(target) != rhi::FrameStatus::Ready)
+    {
+        return false;
+    }
+    const rhi::FrameStatus begun = rhi::BeginFrameStatus();
+    if (begun != rhi::FrameStatus::Ready)
+    {
+        return begun == rhi::FrameStatus::Skipped;
+    }
+    // The target clear is enough for this example. Record any draws here.
+    const rhi::FrameStatus ended = rhi::EndFrameStatus();
+    return ended == rhi::FrameStatus::Ready || ended == rhi::FrameStatus::Skipped;
+}
+```
+
+A `Skipped` **end** already submitted the frame. Retry with a fresh begin.
+On startup or tick failure, inspect `GetStartup().Error` before shutdown.
+For `Failed` or `DeviceLost`, call `Shutdown()` before restarting and recreate
+resources. See the [fullscreen rendering guide](../../development/fullscreen-rendering.md#compatibility-facade)
+for shader readiness, drawing and teardown.
 
 ## Follow a Vulkan frame on Linux
 

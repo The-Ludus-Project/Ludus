@@ -503,21 +503,8 @@ ludus_apply_project_defaults(ludus_editor_file_write)
 # The transition function, project store, tool-process protocol framing and log
 # buffer live in a library so offscreen tests can exercise them without creating
 # widgets or launching tools. All headers are private (src/internal).
-# Crash diagnostics: evidence decoding, field allowlist, redaction and limits shared by the external crash
-# handler's postprocessor, the tool-operation breadcrumbs and user-submitted reports. Qt-free so the handler,
-# which links no Qt, can use it. See docs/development/diagnostics.md#crash-diagnostics-manifest.
-add_library(ludus_editor_crash_diagnostics STATIC src/internal/crash_diagnostics.h src/crash_diagnostics.cpp)
-target_include_directories(ludus_editor_crash_diagnostics PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(ludus_editor_crash_diagnostics
-    PUBLIC
-        Ludus::FoundationBase
-        Ludus::FoundationContainers
-        Ludus::FoundationStrings
-    PRIVATE
-        Ludus::FoundationLogging
-        Ludus::FoundationParsingJson
-)
-ludus_apply_project_defaults(ludus_editor_crash_diagnostics)
+include(cmake/EditorCrashReporting.cmake)
+ludus_add_crash_diagnostics()
 
 add_library(ludus_editor_core STATIC
     src/browser_player.cpp
@@ -693,7 +680,6 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
     if(NOT APPLE OR EMSCRIPTEN)
         message(FATAL_ERROR "LUDUS_EDITOR_CRASH_CAPTURE currently supports native macOS only")
     endif()
-    include(cmake/EditorCrashReporting.cmake)
     ludus_editor_add_crash_capture()
     # Retain source locations in engine frames as well as app frames in optimized
     # distributions. This build-only interface is never exported to SDK consumers.
@@ -953,6 +939,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
+    src/world_ambience.cpp
     src/cooked_world_lighting.cpp
     src/world_play_behavior.cpp
     src/world_switch_inspector.cpp
@@ -1648,6 +1635,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/play_start_timing_tests.cpp
         tests/play_hosted_capture_tests.cpp
         tests/play_setup_tests.cpp
+        tests/play_sky_controls_tests.cpp
         tests/play_spawn_footing_tests.cpp
         tests/browser_folder_tests.cpp
         tests/engine_pin_tests.cpp
@@ -2074,7 +2062,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[world-switch]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-switch]")
+    add_test(NAME ludus_editor_world_ambience COMMAND ludus_editor_tests "[ambience]")
+    set_tests_properties(ludus_editor_world_ambience PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_switch COMMAND ludus_editor_tests "[world-switch]")
     set_tests_properties(ludus_editor_world_switch PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")

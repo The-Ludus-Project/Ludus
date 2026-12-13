@@ -11,6 +11,8 @@
 #include "internal/native_interop.h"
 #include "internal/native_preparation.h"
 #include "internal/owner.h"
+#include "internal/presentation.h"
+#include "internal/presentation_vulkan.h"
 #include "internal/raster.h"
 #include "internal/ray_backend.h"
 #include "internal/resources.h"
@@ -124,6 +126,7 @@ struct VulkanSurface final
     WindowInfo Window;
     VkSurfaceKHR Surface = VK_NULL_HANDLE;
     VkSwapchainKHR Swapchain = VK_NULL_HANDLE;
+    VulkanPresentation Presentation;
     foundation::StaticArray<VkImage, IMAGES> Images{};
     foundation::StaticArray<VkImageView, IMAGES> Views{};
     foundation::StaticArray<VkFramebuffer, IMAGES> Targets{};
@@ -159,6 +162,7 @@ struct VulkanState final
     VkPhysicalDevice Physical = VK_NULL_HANDLE;
     VkDevice Device = VK_NULL_HANDLE;
     VkQueue Queue = VK_NULL_HANDLE;
+    PresentationExtensions Feedback;
     uint32 Family = 0;
     bool HasQueueCompute = false;
     bool IsRayEnabled = false;
@@ -477,6 +481,7 @@ void ReleaseTargets() noexcept
     }
     if (GetActiveSurface().Swapchain != VK_NULL_HANDLE)
     {
+        internal::GetPresentationHistory(GetVulkan().ActiveSurface).Reset();
         vkDestroySwapchainKHR(GetVulkan().Device, GetActiveSurface().Swapchain, nullptr);
     }
     GetActiveSurface().Swapchain = VK_NULL_HANDLE;
@@ -732,6 +737,7 @@ bool CreateTargets() noexcept
         }
         info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         info.clipped = VK_TRUE;
+        GetActiveSurface().Presentation.Configure(GetVulkan().Physical, GetVulkan().Feedback, info);
         if (Check(vkCreateSwapchainKHR(GetVulkan().Device, &info, nullptr, &GetActiveSurface().Swapchain)) == false ||
             Check(vkGetSwapchainImagesKHR(GetVulkan().Device,
                                           GetActiveSurface().Swapchain,
@@ -745,6 +751,7 @@ bool CreateTargets() noexcept
         {
             return false;
         }
+        GetActiveSurface().Presentation.Connect(GetVulkan().Device, GetActiveSurface().Swapchain);
     }
     if (CreatePass() == false)
     {
@@ -1420,8 +1427,8 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
         queue.queueCount = 1;
         queue.pQueuePriorities = &priority;
         // Swapchain (two), ray queries (three), the hosted memory extension (one) or
-        // calibrated timestamps (one) and optional device fault reporting (one).
-        constexpr usize MAX_ENABLED_DEVICE_EXTENSIONS = 8;
+        // calibrated timestamps (one), device fault reporting (one), optional present ID, timing and Google fallback.
+        constexpr usize MAX_ENABLED_DEVICE_EXTENSIONS = 11;
         const char* extensions[MAX_ENABLED_DEVICE_EXTENSIONS] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME,
                                                                  VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME};
         uint32 enabledExtensions = GetVulkan().IsHeadless ? 0U : 2U;
@@ -1610,6 +1617,40 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
         {
             indexing.pNext = featureChain;
             featureChain = &indexing;
+        }
+        VkPhysicalDevicePresentId2FeaturesKHR identity{};
+        VkPhysicalDevicePresentTimingFeaturesEXT timing{};
+        GetVulkan().Feedback = {};
+        if (GetVulkan().IsHeadless == false && internal::IsPresentationRequested() == true)
+        {
+            if (HasDeviceExtension(GetVulkan().Physical, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME) == true)
+            {
+                extensions[enabledExtensions++] = VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME;
+                GetVulkan().Feedback.HasGoogle = true;
+            }
+            if (clockCalibrationExtensionOrNull != nullptr &&
+                std::strcmp(clockCalibrationExtensionOrNull, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME) == 0 &&
+                HasDeviceExtension(GetVulkan().Physical, VK_KHR_PRESENT_ID_2_EXTENSION_NAME) == true &&
+                HasDeviceExtension(GetVulkan().Physical, VK_EXT_PRESENT_TIMING_EXTENSION_NAME) == true)
+            {
+                identity.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR;
+                timing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT;
+                timing.pNext = &identity;
+                VkPhysicalDeviceFeatures2 feedback{};
+                feedback.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+                feedback.pNext = &timing;
+                vkGetPhysicalDeviceFeatures2(GetVulkan().Physical, &feedback);
+                if (identity.presentId2 == VK_TRUE && timing.presentTiming == VK_TRUE)
+                {
+                    timing.presentAtAbsoluteTime = VK_FALSE;
+                    timing.presentAtRelativeTime = VK_FALSE;
+                    identity.pNext = featureChain;
+                    featureChain = &timing;
+                    extensions[enabledExtensions++] = VK_KHR_PRESENT_ID_2_EXTENSION_NAME;
+                    extensions[enabledExtensions++] = VK_EXT_PRESENT_TIMING_EXTENSION_NAME;
+                    GetVulkan().Feedback.HasTiming = true;
+                }
+            }
         }
 #if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
         const bool hasDeviceFaultExtension =
@@ -2167,6 +2208,11 @@ void SelectSurface(usize slot) noexcept
 {
     GetVulkan().ActiveSurface = slot < GetVulkan().Surfaces.GetSize() ? slot : 0;
 }
+void PollPresentation(usize slot) noexcept
+{
+    VulkanSurface& surface = GetVulkan().Surfaces[slot];
+    surface.Presentation.Poll(GetVulkan().Device, surface.Swapchain, internal::GetPresentationHistory(slot));
+}
 SurfaceCompletion GetSurfaceCompletion(usize slot) noexcept
 {
     if (slot >= GetVulkan().Surfaces.GetSize())
@@ -2529,7 +2575,21 @@ FrameStatus End() noexcept
         present.swapchainCount = 1;
         present.pSwapchains = &GetActiveSurface().Swapchain;
         present.pImageIndices = &GetActiveSurface().Image;
+        PresentationRequest request;
+        if (internal::IsPresentationRequested() == true)
+        {
+            GetActiveSurface().Presentation.Prepare(GetVulkan().Device,
+                                                    GetActiveSurface().Swapchain,
+                                                    GetVulkan().ActiveSurface,
+                                                    present,
+                                                    request);
+        }
         const VkResult result = vkQueuePresentKHR(GetVulkan().Queue, &present);
+        if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_SURFACE_LOST_KHR)
+        {
+            internal::GetPresentationHistory(GetVulkan().ActiveSurface)
+                .Resolve(request.Submission, {}, PresentationState::Unavailable);
+        }
         // Outdated/lost surfaces still enqueue the wait and presentation fence.
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR ||
             result == VK_ERROR_SURFACE_LOST_KHR)

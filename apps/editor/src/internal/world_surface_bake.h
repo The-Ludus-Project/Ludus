@@ -106,6 +106,8 @@ public:
     [[nodiscard]] QString GetFailure() const;
     /// Status of the probe atlas for the current scene and bake mode, independent of any retained presentation.
     [[nodiscard]] WorldProbeBakeStatus GetProbeStatus(const RenderScene& scene) const;
+    /// Explain rejected grid points only for the matching ready bake, including a reopened atlas.
+    [[nodiscard]] QString DescribeRejectedProbes(const RenderScene& scene) const;
     /// Unblock the current failed probe bake so the normal poll can reschedule it.
     [[nodiscard]] bool RetryProbeBake(const RenderScene& scene);
 

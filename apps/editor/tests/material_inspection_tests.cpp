@@ -373,7 +373,7 @@ TEST_CASE("Base colour range sorts non-metal samples by the PBR Guide's brightne
 
     QVector<MaterialPropertyRow> rows;
     REQUIRE(DescribeSceneObjectMaterial(scene, QString(RANGE_ID), rows) == true);
-    const MaterialPropertyRow* rowOrNull = FindRowOrNull(rows, QStringLiteral("Base colour range"));
+    const MaterialPropertyRow* rowOrNull = FindRowOrNull(rows, QStringLiteral("Colour range"));
     REQUIRE(rowOrNull != nullptr);
     CHECK(rowOrNull->Value == QStringLiteral("25% too dark · 25% too bright"));
     // The failure names its counts and the repair.
@@ -388,7 +388,7 @@ TEST_CASE("Base colour range sorts non-metal samples by the PBR Guide's brightne
     CHECK(range.StrictDarkCount == 1);
     CHECK(range.BrightCount == 0);
     REQUIRE(DescribeSceneObjectMaterial(scene, QString(RANGE_ID), rows) == true);
-    rowOrNull = FindRowOrNull(rows, QStringLiteral("Base colour range"));
+    rowOrNull = FindRowOrNull(rows, QStringLiteral("Colour range"));
     REQUIRE(rowOrNull != nullptr);
     CHECK(rowOrNull->Value == QStringLiteral("Within the tolerant range"));
     CHECK(rowOrNull->Detail.contains(QStringLiteral("re-import")) == false);
@@ -419,14 +419,13 @@ TEST_CASE("Base colour range checks raw metal and skips transitional metallic", 
     CHECK(range.TransitionCount == 1);
     QVector<MaterialPropertyRow> rows;
     REQUIRE(DescribeSceneObjectMaterial(scene, QString(RANGE_ID), rows) == true);
-    CHECK(FindValue(rows, QStringLiteral("Base colour range")) == QStringLiteral("50% of raw metal too dim"));
+    CHECK(FindValue(rows, QStringLiteral("Colour range")) == QStringLiteral("50% of raw metal too dim"));
 
     // Only transitional metallic: nothing is compared, and the row says so.
     material.Metallic = .5F;
     material.SurfaceTexture = format::NO_TEXTURE;
     REQUIRE(DescribeSceneObjectMaterial(scene, QString(RANGE_ID), rows) == true);
-    CHECK(FindValue(rows, QStringLiteral("Base colour range")) ==
-          QStringLiteral("Not checked: metallic between ranges"));
+    CHECK(FindValue(rows, QStringLiteral("Colour range")) == QStringLiteral("Not checked: metallic between ranges"));
 
     // A Diffuse material has no metallic lobe, so the same record is all non-metal.
     material.Scattering.Model = format::MaterialModel::Diffuse;
@@ -486,5 +485,5 @@ TEST_CASE("Base colour range preserves output for other models and malformed tex
     const RenderScene other = MakeScene();
     QVector<MaterialPropertyRow> rows;
     REQUIRE(DescribeSceneObjectMaterial(other, QString(CONDUCTOR_ID), rows) == true);
-    CHECK(FindRowOrNull(rows, QStringLiteral("Base colour range")) == nullptr);
+    CHECK(FindRowOrNull(rows, QStringLiteral("Colour range")) == nullptr);
 }

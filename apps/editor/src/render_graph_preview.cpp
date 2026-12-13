@@ -168,8 +168,10 @@ QString DescribeRenderGraphSceneRejection(renderer::RenderGraphSceneRejection re
             {
                 causes.append(
                     QStringLiteral("Unsupported Transparent color route for %1 item views (first object %2, "
-                                   "camera %3). Add a Graphics Pipeline after the opaque pass, select "
-                                   "Transparent / Back to front and connect its color and depth inputs")
+                                   "camera %3). To keep lit shading, set object and surface tint alpha to 1. "
+                                   "For unlit blending, use a flat RendererStatic raster graph. Add a Graphics "
+                                   "Pipeline with Transparent / Back to front and connect the opaque pass's "
+                                   "color and depth outputs to it")
                         .arg(report.UnsupportedTransparent)
                         .arg(sourceName.isEmpty() == true ? QString::number(report.TransparentSourceId) : sourceName)
                         .arg(report.TransparentCamera));

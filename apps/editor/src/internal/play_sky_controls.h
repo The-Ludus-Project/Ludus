@@ -6,6 +6,7 @@
 
 #include <QDate>
 #include <QScopedPointer>
+#include <QString>
 #include <QTemporaryDir>
 #include <QWidget>
 
@@ -25,7 +26,7 @@ class PlaySkyControls final : public QWidget
 {
 public:
     explicit PlaySkyControls(QWidget* parent);
-    [[nodiscard]] QString Begin();
+    [[nodiscard]] QString Begin(bool hasSky = true);
     void End();
     void SetControllable(bool isControllable);
 
@@ -48,6 +49,7 @@ private:
     foundation::uint64 mSent = 0;
     foundation::uint64 mAcknowledged = 0;
     foundation::int64 mQueuedScrub = 0;
+    QString mPresentedText;
     QDate mPresentedDate;
     QDate mDragDate;
     bool mHasQueuedScrub = false;
@@ -55,5 +57,7 @@ private:
     bool mIsPaused = false;
     bool mHasTimeEdit = false;
     bool mIsControllable = false;
+    bool mHasSky = false;
+    bool mHasReportedVisible = false;
 };
 } // namespace ludus::editor

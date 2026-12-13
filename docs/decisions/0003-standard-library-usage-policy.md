@@ -155,7 +155,7 @@ verifies it. This permission is limited to the private adapter.
 
 ### Ludus-owned runtime facilities
 
-The macOS Editor's private `crash_capture_macos.mm` adapter has one third-party
+The private macOS `crash_capture_macos.mm` adapter has one third-party
 ABI exception: `std::string`, `std::map<std::string, std::string>`,
 `std::vector<std::string>` and `std::vector<crashpad::CrashReportDatabase::Report>`
 are constructed only to call Crashpad's handler/database APIs.
@@ -174,7 +174,8 @@ process, after Crashpad has suspended the crashed process. Its own data uses
 Ludus types: paths are `StaticString` and evidence buffers are `StaticArray`.
 
 These files and upstream Crashpad remain private
-to the native macOS editor; no engine module, public header, installed SDK or
+to the native macOS Editor and the [opt-in standalone World demo package](../examples/world-demo.md#standalone-macos-package).
+Both build the same adapter and handler sources. No engine module, public header, installed SDK or
 browser target inherits this permission. C++ exceptions stay disabled. Crashpad
 uses Mach exception ports; these OS exceptions are unrelated to C++ exceptions.
 See [crash reporting](../development/diagnostics.md#macos-editor-crash-reporting)

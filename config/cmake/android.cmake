@@ -99,3 +99,6 @@ endif()
 set(CMAKE_CROSSCOMPILING_EMULATOR
     "${CMAKE_CURRENT_LIST_DIR}/../../scripts/mobile-device-runner;--platform;${ludus_runner_platform}")
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+# Bionic provides pthreads in libc. Static try-compiles cannot link-test
+# FindThreads' fallback libraries and otherwise falsely select -lpthreads.
+set(CMAKE_HAVE_LIBC_PTHREAD TRUE)

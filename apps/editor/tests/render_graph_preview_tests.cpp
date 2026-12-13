@@ -1261,9 +1261,15 @@ TEST_CASE("World preview composites transparent items and retains the view if th
                 return preview.GetReport().Candidate == renderer::RenderGraphCandidateState::Failed;
             }) == true);
     CHECK(preview.GetReport().CandidateReport.UnsupportedTransparent == 2);
-    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("Unsupported Transparent")) == true);
-    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("Back to front")) == true);
-    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("Near pane")) == true);
+    const QString rejection = preview.GetDisplayStatus();
+    CHECK(rejection.contains(QStringLiteral("Unsupported Transparent")) == true);
+    CHECK(rejection.contains(QStringLiteral("2 item views")) == true);
+    CHECK(rejection.contains(QStringLiteral("Near pane")) == true);
+    CHECK(rejection.contains(QStringLiteral("camera 0")) == true);
+    CHECK(rejection.contains(QStringLiteral("tint alpha to 1")) == true);
+    CHECK(rejection.contains(QStringLiteral("flat RendererStatic")) == true);
+    CHECK(rejection.contains(QStringLiteral("Transparent / Back to front")) == true);
+    CHECK(rejection.contains(QStringLiteral("color and depth")) == true);
     CHECK(preview.GetPresentedGeneration() == 1);
     CHECK(preview.GetImage() == presented);
     REQUIRE(preview.Load(graph) == RenderGraphPreviewLoad::Staged);

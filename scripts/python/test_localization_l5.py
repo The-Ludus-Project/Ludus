@@ -15,7 +15,8 @@ import wave
 import xml.etree.ElementTree as ET
 
 from localization import CookError, read_json
-from localization_corpus import PROFILE, source_digest, validate_translation
+from localization_content import INDEX_PATH, cook_content
+from localization_corpus import PROFILE, load_release, source_digest, validate_translation
 from localization_release import NativeProfileChecker, cook_release, inspect_package, inspect_release, write_release
 from localization_xliff import export_xliff, import_xliff, review_target, tag
 
@@ -140,6 +141,76 @@ def cat_round_trip(exchange: bytes, edits: dict[str, str] | None = None) -> byte
     return result.getvalue()
 
 
+class DialogueTimingTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        _, _, self.specification = make_documents(self.root)
+        self.release = load_release(self.root / "release-input.json")
+        self.alignments = self.specification["dialogue"][1]["alignments"]
+
+    def cook(self):
+        save(self.root / "station.json", self.specification)
+        files, _ = cook_content(self.release, self.root)
+        index = json.loads(next(item["data"] for item in files if item["path"] == INDEX_PATH))
+        return index["dialogue"]["lines/signal"]
+
+    def test_replacement_take_preserves_independent_cue_ranges(self):
+        # Thanks to Piotr Tomsiński, Behind the Scenes of Cinematic Dialogues in 'The Witcher 3: Wild Hunt',
+        # GDC 2016, slides 138–147, https://gdcvault.com/play/1023285/Behind-the-Scenes-of-Cinematic
+        # for the unequal takes case. Ludus keeps explicit subtitle frames per recording.
+        variant = {"locale": FRENCH, "revision": 4, "path": "ivo-fr.wav"}
+        self.specification["assets"][1]["variants"].append(variant)
+        cue = {"start_frame": 1000, "end_frame": 2000, "key": "cue/blue"}
+        alignment = {**self.alignments[0], "voice_locale": FRENCH, "voice_revision": 4, "cues": [cue]}
+        self.alignments.append(alignment)
+
+        def record(frames):
+            with wave.open(str(self.root / variant["path"]), "wb") as audio:
+                audio.setparams((1, 2, 48000, 0, "NONE", ""))
+                audio.writeframes(struct.pack("<h", 3500) * frames)
+
+        record(6000)
+        original = self.cook()
+        self.assertEqual(original["voices"][ENGLISH], {"locale": ENGLISH, "revision": 3, "frames": 4800, "rate": 48000})
+        self.assertEqual(original["voices"][FRENCH]["frames"], 6000)
+        self.assertEqual(original["alignments"][ENGLISH], {
+            ENGLISH: [{"start": 800, "end": 1600, "key": "cue/blue"}],
+            FRENCH: [{"start": 1000, "end": 2000, "key": "cue/blue"}],
+        })
+        self.assertNotIn(FRENCH, original["alignments"])
+
+        record(1500)
+        variant["revision"] = 5
+        with self.assertRaisesRegex(CookError, "exact current"):
+            self.cook()
+        alignment["voice_revision"] = 5
+        expected = r"lines/signal.*fr-FR.*revision 5.*en-US.*cue 1.*exclusive end_frame.*1001, 1500"
+        with self.assertRaisesRegex(CookError, expected):
+            self.cook()
+        cue["end_frame"] = 1500
+        repaired = self.cook()
+        self.assertEqual(repaired["voices"][FRENCH], {"locale": FRENCH, "revision": 5, "frames": 1500, "rate": 48000})
+        self.assertEqual(repaired["alignments"][ENGLISH][FRENCH], [{"start": 1000, "end": 1500, "key": "cue/blue"}])
+        self.assertEqual(repaired["alignments"][ENGLISH][ENGLISH], original["alignments"][ENGLISH][ENGLISH])
+        self.assertEqual(repaired["voices"][ENGLISH], original["voices"][ENGLISH])
+
+    def test_next_cue_needs_at_least_one_remaining_frame(self):
+        cues = self.alignments[0]["cues"]
+        cues.append({"end_frame": 4800, "key": "cue/blue"})
+        for start in (1599, 4800, True):
+            with self.subTest(start=start):
+                cues[1]["start_frame"] = start
+                with self.assertRaisesRegex(CookError, r"cue 2.*start_frame.*1600.*4799"):
+                    self.cook()
+        cues[1]["start_frame"] = 1600
+        self.assertEqual(self.cook()["alignments"][ENGLISH][ENGLISH][1]["start"], 1600)
+        cues[0]["end_frame"] = 4800
+        with self.assertRaisesRegex(CookError, "cue 2.*shorten.*4800"):
+            self.cook()
+
+
 @unittest.skipUnless(CHECKER, "requires the pinned native localization profile checker")
 class LocalizationL5Tests(unittest.TestCase):
     def setUp(self):
@@ -196,7 +267,7 @@ class LocalizationL5Tests(unittest.TestCase):
         alignment = self.specification["dialogue"][1]["alignments"][0]
         alignment["cues"][0]["end_frame"] = 4801
         save(self.root / "station.json", self.specification)
-        with self.assertRaisesRegex(CookError, "expected an integer"):
+        with self.assertRaisesRegex(CookError, r"lines/signal.*cue 1.*exclusive end_frame.*801, 4800"):
             self.cook()
         alignment["cues"][0]["end_frame"] = 1600
         alignment["voice_revision"] = 4

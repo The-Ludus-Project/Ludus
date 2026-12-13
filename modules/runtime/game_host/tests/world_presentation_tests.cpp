@@ -491,6 +491,14 @@ TEST_CASE("Engine Raster draws the provider's World on the explicit device", "[w
     CHECK(world.GetCounters().FrameErrors == 0);
     CHECK(world.GetCounters().Rejected == 0);
     REQUIRE(world.Stop(&presenter) == true);
+    // A window GameHost shows itself presents each frame at submission; Stop waits for every return.
+    const WorldPresentationCounters& counters = world.GetCounters();
+    CHECK(counters.Presented == counters.Submitted);
+    CHECK(counters.Completed == counters.Submitted);
+    CHECK(counters.Returned == counters.Submitted);
+    CHECK(counters.Unshown == 0);
+    CHECK(counters.Late == 0);
+    CHECK(presenter.IsWorldIdle());
     // The spawn faces the orange wall two metres ahead: the centre pixel is lit and red dominates blue.
     const uint32 rgb = ReadCenter(presenter);
     CAPTURE(rgb);

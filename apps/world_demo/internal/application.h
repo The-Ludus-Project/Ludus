@@ -12,6 +12,7 @@
 #include <ludus/input/keyboard.h>
 #include <ludus/platform/base/window.h>
 #include <ludus/platform/browser/window.h>
+#include <ludus/platform/frame_pacing.h>
 namespace ludus::world_demo
 {
 enum class AppState : uint8
@@ -40,7 +41,9 @@ class Application final
 public:
     [[nodiscard]] bool Start(graphics::rhi::BackendSelection selection = graphics::rhi::BackendSelection::Auto,
                              const char* levelBytes = nullptr,
-                             usize levelSize = 0) noexcept;
+                             usize levelSize = 0,
+                             bool shouldCollectPresentationFeedback = false) noexcept;
+    void RecordPacing(PacingReport& inoutReport, PacingRecord record) const noexcept;
     [[nodiscard]] AppState Frame() noexcept;
     void Shutdown() noexcept;
     /// Opt in to immediate planar player follow; default retains authored fixed camera.
@@ -64,11 +67,11 @@ public:
     {
         return mState;
     }
-    /// Select the native frame-rate cap; zero keeps swapchain pacing with idle waits (see LoopPacing).
+    /// Select the native frame-rate cap; zero keeps swapchain pacing with idle waits (see platform::LoopPacing).
     /// @return false for an out-of-range cap, preserving the previous one.
-    [[nodiscard]] bool SetFrameRateLimit(uint32 framesPerSecond) noexcept
+    [[nodiscard]] LUDUS_INLINE bool SetFrameRateLimit(uint32 framesPerSecond) noexcept
     {
-        return mPacing.Configure(framesPerSecond);
+        return mPacing.Configure({ .Limit = framesPerSecond });
     }
     /// Pace the native outer loop after Frame(). Browser builds, stopped and failed applications
     /// return Disabled without waiting: browsers pace with presentation callbacks.
@@ -131,7 +134,7 @@ private:
     /// Attached only in a hosted window; a detached bridge ignores every frame.
     graphics::rhi::HostedGraphicsCapture mCapture;
     bool mIsRendererReady = false;
-    LoopPacing mPacing;
+    platform::LoopPacing mPacing{platform::LoopPacingMode::Presentation};
     foundation::time::Timestamp mPresentReturn;
     foundation::time::Timestamp mFirstWorldActivation;
     foundation::time::Timestamp mFirstRendererReady;

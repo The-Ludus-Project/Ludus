@@ -22,8 +22,6 @@ constexpr float32 ROUTE_END = 0.87F;
 constexpr float32 ROUTE_HEIGHT_FRACTION = 0.38F;
 constexpr float32 ROUTE_HALF_THICKNESS = 3;
 constexpr float32 TARGET_RADIUS_FRACTION = 0.085F;
-constexpr float32 STEP_DISTANCE = 1.0F / 100.0F;
-constexpr float32 INTERACTION_THRESHOLD = 0.85F;
 constexpr float32 HUD_ICON_FRACTION = 0.56F;
 constexpr float32 SCORE_TOP_FRACTION = 0.12F;
 constexpr float32 CONTROL_GAP_FRACTION = 0.05F;
@@ -90,13 +88,18 @@ PlayStudy GetBuildStudy() noexcept
             LUDUS_MOBILE_PLAY_LARGER_COLLECT != 0};
 }
 
-PlaySession::PlaySession(ReportPlay report, PlayStudy study) noexcept : mReport(report), mStudy(study)
+PlaySession::PlaySession(ReportPlay report, PlayStudy study, audio::Mode mode) noexcept
+    : mReport(report), mStudy(study), mAudio(mode)
 {
     LUDUS_ASSERT(report != nullptr);
 }
 
 bool PlaySession::Open(const filesystem::ProviderHandle& package, PlayRoots roots) noexcept
 {
+    if (mIsReady == true)
+    {
+        return false;
+    }
     const filesystem::Result mounted = mStorage.Mount(package, roots);
     const filesystem::Result loaded = mounted.Succeeded() == true ? mStorage.LoadScene(mScene) : mounted;
     if (loaded.Succeeded() == false)
@@ -104,6 +107,12 @@ bool PlaySession::Open(const filesystem::ProviderHandle& package, PlayRoots root
         mReport({"content-error", 0, 0, 0, 0, GetTime(), {}, 0, static_cast<uint32>(loaded.Code)});
         return false;
     }
+    if (mCaptions.Load(mStorage) == false)
+    {
+        mReport({"catalog-job-error", 0, 0, 0, 0, GetTime()});
+        return false;
+    }
+    mReport({"route-ready", 0, 0, 0, 0, GetTime()});
     const filesystem::Result restored = mStorage.LoadScore(mScore);
     mCanWrite = restored.Succeeded() == true || restored.Code == filesystem::Status::NotFound;
     mHasSaveAcknowledgment = restored.Succeeded();
@@ -130,7 +139,82 @@ bool PlaySession::IsReady() const noexcept
     return mIsReady;
 }
 
+std::string_view PlaySession::GetCaption() const noexcept
+{
+    if (mHasSaveError == true)
+    {
+        return mCaptions.GetText(mCanWrite == true ? Caption::Retry : Caption::Preserved);
+    }
+    if (mProgress >= mScene.CollectThreshold)
+    {
+        return mCaptions.GetText(Caption::Collect);
+    }
+    if (mHasCollected == true)
+    {
+        return mCaptions.GetText(Caption::Save);
+    }
+    return mCaptions.GetText(mHasSaveAcknowledgment == true ? Caption::Saved : Caption::Move);
+}
+
+void PlaySession::startAudio() noexcept
+{
+    mShouldRestoreAudio = false;
+    const audio::Status result = mAudio.Start(mStorage);
+    mReport({result == audio::Status::Ok ? "audio-ready" : "audio-error",
+             mGeneration,
+             mStep,
+             0,
+             0,
+             GetTime(),
+             {},
+             0,
+             static_cast<uint32>(result)});
+}
+
+void PlaySession::stopAudio() noexcept
+{
+    if (mAudio.IsReady() == true)
+    {
+        mAudio.Stop();
+        mReport({"audio-stopped", mGeneration, mStep, 0, 0, GetTime()});
+    }
+}
+
+void PlaySession::SetAudioPermission(bool canPlay, bool hasRouteChange) noexcept
+{
+    canPlay = canPlay == true && mIsReady == true;
+    if (hasRouteChange == true)
+    {
+        mReport({"audio-route", mGeneration, mStep, 0, 0, GetTime()});
+    }
+    if (canPlay == mCanPlayAudio && hasRouteChange == false)
+    {
+        return;
+    }
+    stopAudio();
+    mCanPlayAudio = canPlay;
+    mShouldRestoreAudio = canPlay;
+    if (canPlay == true && mPendingPressure == MemoryPressure::None)
+    {
+        startAudio();
+    }
+}
+
+void PlaySession::RaiseMemoryPressure(MemoryPressure level) noexcept
+{
+    if (level > mPendingPressure)
+    {
+        mPendingPressure = level;
+    }
+}
+
 void PlaySession::Suspend() noexcept
+{
+    SetAudioPermission(false);
+    resetLayout();
+}
+
+void PlaySession::resetLayout() noexcept
 {
     if (mHasLayout == true)
     {
@@ -156,7 +240,7 @@ void PlaySession::SetGeometry(const PlayGeometry& geometry) noexcept
     {
         return;
     }
-    Suspend();
+    resetLayout();
     mGeometry = geometry;
     if (geometry.Surface == 0 || geometry.Scale <= 0 ||
         geometry.WidthPixel - geometry.RightInsetPixel - geometry.LeftInsetPixel < CONTROL_MINIMUM_PIXEL ||
@@ -289,7 +373,7 @@ void PlaySession::consume() noexcept
         {
             trackDrag(event, consumedAt);
         }
-        if (mActions.GetConfirmationCount(Collect) != previousCollects && mProgress >= INTERACTION_THRESHOLD)
+        if (mActions.GetConfirmationCount(Collect) != previousCollects && mProgress >= mScene.CollectThreshold)
         {
             collect(1);
             mAcceptedPixel = event.PositionPixel;
@@ -305,6 +389,24 @@ void PlaySession::consume() noexcept
 void PlaySession::collect(uint32 count) noexcept
 {
     (void)foundation::TryAdd(mScore, count, mScore);
+    mHasCollected = true;
+    if (mShouldRestoreAudio == true && mPendingPressure == MemoryPressure::None)
+    {
+        startAudio();
+    }
+    if (mAudio.IsReady() == true)
+    {
+        const audio::Status played = mAudio.PlayCollect();
+        mReport({played == audio::Status::Ok ? "audio-collect" : "audio-play-error",
+                 mGeneration,
+                 mStep,
+                 0,
+                 0,
+                 GetTime(),
+                 {},
+                 0,
+                 static_cast<uint32>(played)});
+    }
     mHasSaveAcknowledgment = false;
     mProgress = 0;
     ++mRevision;
@@ -380,6 +482,7 @@ void PlaySession::writeSave() noexcept
     const filesystem::PublicationResult result = mStorage.SaveScore(mScore);
     mHasSaveAcknowledgment = result.Outcome.Succeeded();
     mHasSaveError = mHasSaveAcknowledgment == false;
+    mHasCollected = mHasSaveError;
     mReport({mHasSaveAcknowledgment == true ? "saved" : "save-error",
              mGeneration,
              mStep,
@@ -394,18 +497,35 @@ void PlaySession::writeSave() noexcept
 
 void PlaySession::Advance(uint64 steps) noexcept
 {
-    if (mHasLayout == false)
+    if (mPendingPressure != MemoryPressure::None)
     {
-        return;
+        // Discard presentation history before releasing the audio generation.
+        // The live scene, caption bindings and unsaved score remain resident.
+        mDelayedHead = 0;
+        mDelayedCount = 0;
+        mDisplayed = {};
+        stopAudio();
+        mShouldRestoreAudio = mCanPlayAudio;
+        mReport({"memory-trim", mGeneration, mStep, 0, static_cast<uint64>(mPendingPressure), GetTime()});
     }
-    for (uint64 index = 0; index < steps; ++index)
+    if (mAudio.IsReady() == true && mAudio.Service() != audio::Status::Ok)
+    {
+        mReport({"audio-lost", mGeneration, mStep, 0, 0, GetTime()});
+        stopAudio();
+        mShouldRestoreAudio = mCanPlayAudio;
+    }
+    // Never reopen a device during the frame that trimmed it, even if
+    // the same input batch contains a confirmed collect.
+    const uint64 count = mHasLayout == true ? steps : 0;
+    for (uint64 index = 0; index < count; ++index)
     {
         consume();
         if (mActions.GetAction(Move).Value != 0)
         {
-            mProgress = Min(mProgress + STEP_DISTANCE, 1.0F);
+            mProgress = Min(mProgress + mScene.StepDistance, 1.0F);
         }
     }
+    mPendingPressure = MemoryPressure::None;
 }
 
 void PlaySession::drawControls() noexcept
@@ -414,7 +534,7 @@ void PlaySession::drawControls() noexcept
     {
         const TouchRectangle bounds = action == Collect ? mCollectVisualBounds : mRegions[action].Bounds;
         uint32 color = mActions.GetOwner(action) != 0 ? CAPTURED_COLOR : INACTIVE_COLOR;
-        if (action == Collect && mProgress >= INTERACTION_THRESHOLD)
+        if (action == Collect && mProgress >= mScene.CollectThreshold)
         {
             color = ACTION_COLOR;
         }
@@ -493,7 +613,7 @@ void PlaySession::drawRoute() noexcept
     AddRectangle(mFrame,
                  mGeometry,
                  mTarget,
-                 isCandidate == true || mProgress >= INTERACTION_THRESHOLD ? ACTION_COLOR : WAITING_COLOR);
+                 isCandidate == true || mProgress >= mScene.CollectThreshold ? ACTION_COLOR : WAITING_COLOR);
     if (mDragOwner != 0)
     {
         const float32 halfPixel = Min(widthPixel, heightPixel) * DRAG_CUE_FRACTION;

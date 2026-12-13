@@ -67,8 +67,9 @@ def main():
     print(f'Report: {report}', flush=True)
     for scene, result in results.items():
         gpu = result['gpu']
-        print(f"{scene}: {gpu['before']['median_ms']:.3f} -> {gpu['after']['median_ms']:.3f} ms "
-              f"({gpu['speedup']:.3f}x), maximum display-channel difference "
+        print(f"{scene}: GPU median {gpu['before']['median_ms']:.3f} -> {gpu['after']['median_ms']:.3f} ms "
+              f"({gpu['speedup']:.3f}x), GPU p95 {gpu['before']['p95_ms']:.3f} -> {gpu['after']['p95_ms']:.3f} ms, "
+              f"maximum display-channel difference "
               f"{result['maximum_channel_difference']}", flush=True)
     return 0
 

@@ -26,6 +26,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QList>
+#include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QTemporaryDir>
@@ -306,9 +307,16 @@ TEST_CASE("Play start-up time from Play to the first controllable frame, cold th
     world->SetPlayMode(isInViewport == true ? PlayMode::InViewport : PlayMode::SeparateWindow);
     const QScopeGuard restoreMode([world, previousMode]() { world->SetPlayMode(previousMode); });
 
+    const QString ambience = qEnvironmentVariable("LUDUS_PLAY_AMBIENCE_CUE");
+    const QString startMessage = QStringLiteral("Started stereo ambience %1.").arg(ambience);
+    constexpr int LISTEN_MILLISECONDS = 3000;
     QJsonArray report;
     for (int run = 0; run < runs; ++run)
     {
+        if (ambience.isEmpty() == false)
+        {
+            controller.ClearOutput();
+        }
         INFO((run == 0 ? "Cold Play" : "Warm Play ") << run);
         QList<StageTime> stages;
         QElapsedTimer clock;
@@ -359,6 +367,17 @@ TEST_CASE("Play start-up time from Play to the first controllable frame, cold th
         WARN("Play start-up " << (run == 0 ? "cold" : "warm") << " " << relativeWorld.toStdString() << ": controllable "
                               << total << " ms, longest editor stall " << longestStall << " ms;" << line.toStdString());
 
+        if (ambience.isEmpty() == false)
+        {
+            REQUIRE(QTest::qWaitFor([&] { return controller.Log().Text().contains(startMessage); },
+                                    PLAY_WAIT_MILLISECONDS) == true);
+            QTest::qWait(LISTEN_MILLISECONDS);
+            const QString log = controller.Log().Text();
+            REQUIRE(log.count(startMessage) == 1);
+            REQUIRE(log.contains(QStringLiteral("World ready.")) == true);
+            CHECK(log.indexOf(startMessage) > log.indexOf(QStringLiteral("World ready.")));
+            CHECK(notice->GetStage() == PlayProgressStage::Controllable);
+        }
         stop->click();
         REQUIRE(QTest::qWaitFor(
                     [&] {
@@ -368,6 +387,38 @@ TEST_CASE("Play start-up time from Play to the first controllable frame, cold th
                     PLAY_WAIT_MILLISECONDS) == true);
         // The next Play starts from a running World viewport, as an author's repeated Play does.
         REQUIRE(QTest::qWaitFor([world] { return world->PreviewRunning(); }, PLAY_WAIT_MILLISECONDS) == true);
+    }
+    if (ambience.isEmpty() == false)
+    {
+        QTemporaryDir package;
+        REQUIRE(package.isValid() == true);
+        const QString snapshot = package.filePath(QStringLiteral("world.luplay"));
+        QProcess prepare;
+        prepare.start(QStringLiteral(LUDUS_EDITOR_EXECUTABLE),
+                      {QStringLiteral("--prepare-world"), root, relativeWorld, QStringLiteral("raster"), snapshot});
+        REQUIRE(prepare.waitForFinished(PLAY_WAIT_MILLISECONDS) == true);
+        REQUIRE(prepare.exitCode() == 0);
+        QProcess standalone;
+        standalone.setWorkingDirectory(package.path());
+        standalone.start(QStringLiteral(LUDUS_FIRST_PERSON_PLAYER), {snapshot, spawn});
+        QByteArray log;
+        REQUIRE(QTest::qWaitFor(
+                    [&] {
+                        log += standalone.readAllStandardOutput();
+                        return log.contains(startMessage.toUtf8()) == true ||
+                               standalone.state() == QProcess::NotRunning;
+                    },
+                    PLAY_WAIT_MILLISECONDS) == true);
+        REQUIRE(standalone.state() == QProcess::Running);
+        QTest::qWait(LISTEN_MILLISECONDS);
+        standalone.terminate();
+        REQUIRE(standalone.waitForFinished(PLAY_WAIT_MILLISECONDS) == true);
+        log += standalone.readAllStandardOutput();
+        INFO(standalone.readAllStandardError().toStdString());
+        CHECK(standalone.exitCode() == 0);
+        CHECK(log.count(startMessage.toUtf8()) == 1);
+        REQUIRE(log.contains("World ready.") == true);
+        CHECK(log.indexOf(startMessage.toUtf8()) > log.indexOf("World ready."));
     }
     const QString output = qEnvironmentVariable("LUDUS_PLAY_TIMING_OUTPUT");
     if (output.isEmpty() == false)

@@ -363,8 +363,18 @@ rhi::RasterStatus PlayViewportSource::TakeFrameRead(rhi::NativeDeviceLease devic
     read.Slot = slot;
     *freeOrNull = { .IsValid = true, .Token = read.Token, .Frame = frame };
     ++mTakenFrames;
-    outRead = read;
+    outRead = foundation::Move(read);
     return rhi::RasterStatus::Ready;
+}
+
+void PlayViewportSource::PresentFrameRead(const ViewportFrameRead& read) noexcept
+{
+    const HeldRead* heldOrNull = findReadOrNull(read);
+    if (heldOrNull != nullptr)
+    {
+        // InvalidState means the window went away and the consumer forgot the frame.
+        static_cast<void>(mConsumer.PresentFrame(heldOrNull->Frame));
+    }
 }
 
 rhi::RasterStatus PlayViewportSource::EndFrameRead(ViewportFrameRead& inoutRead) noexcept

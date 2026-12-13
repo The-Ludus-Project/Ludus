@@ -269,6 +269,36 @@ viewer check follows Don McCurdy's
 [*State of glTF 2.0 for WebVR Devs*, Testing](https://gist.github.com/donmccurdy/de7ff6c44ecd76fddf1ecad170a114a8#testing)
 (September 2017).
 
+### Record a base-color paint revision
+
+When a project needs a repaint, keep the artist’s ordinary UV workflow. Record
+the project, artist, tool and version, mesh source and license, material slot,
+texture resolution and the intended appearance before and after the change.
+Mark which edges should look continuous and which should show a color break.
+
+Time each step in seconds, pausing for interruptions. For each step, report
+both the total and the portion spent on UV layout or seam repair. Count each
+correction once, within the step where it happened.
+
+| Step | Start and stop | What to keep |
+| --- | --- | --- |
+| UV layout | From the first seam or unwrap operation to a paintable layout | Mesh and UVs. If the artist reused a layout, record that and leave the original unwrap time unknown. |
+| Initial paint | From the first mark to the accepted base color | Original texture and a view of the painted area |
+| Revision | From the first edit to acceptance of the requested change | Revised texture and the same view |
+
+If a stroke crosses a seam, identify the edge and record the brush settings.
+Capture the edge before and after the stroke from the same camera. If the
+artist repairs it, keep the faulty view and the corrected view. Describe each
+fix and how many seconds it took. Record zero repair time if the artist needed
+no repair and leave unobserved times unknown. Keep export, import and preview
+waits separate. The [Blender fixture](#replay-the-blender-static-fixture)
+generates both stripe patterns automatically, so its timings measure only
+export and World operations.
+
+Keep the editable source or reproducible export with both textures, views
+and times. Check each export in World **Albedo** from the same camera and
+record whether UV work delayed the change and why.
+
 ### Replay the Blender static fixture
 
 The bracket fixture contains original Ludus geometry and a procedural PNG, both

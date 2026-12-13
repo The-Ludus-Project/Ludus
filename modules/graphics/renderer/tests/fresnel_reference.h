@@ -1,7 +1,8 @@
 #pragma once
 
-// Independent binary64 Fresnel references shared by the polarimetric helper tests (wave_polarization_tests.cpp) and the
-// reference-capture copper ellipsometry fixture (reference_compute_tests.cpp).
+// Independent binary64 Fresnel references shared by the polarimetric helper tests (wave_polarization_tests.cpp), the
+// polarization-frame sweep (wave_polarization_sweep.h) and the reference-capture copper ellipsometry fixture
+// (reference_compute_tests.cpp).
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/scalar.hpp>
@@ -47,22 +48,21 @@ inline Complex64 ComputeSquareRoot(Complex64 value) noexcept
     const ludus::foundation::float64 angle = math::Atan2(value.Imaginary, value.Real) / 2;
     return {magnitude * math::Cos(angle), magnitude * math::Sin(angle)};
 }
-/// The textbook amplitude reflection coefficients r_s and r_p for light from vacuum onto index n + i kappa at an
-/// incidence angle in radians. r_p is Born and Wolf's: with p = s x k for the incident and the reflected wave, it is
-/// -r_s at normal incidence, where the reflected field is r_s times the incident field in world coordinates.
+/// The textbook amplitude reflection coefficients r_s and r_p for light from vacuum onto index n + i kappa at the
+/// incident cosine `cosine`. r_p is Born and Wolf's: with p = s x k for the incident and the reflected wave, it is -r_s
+/// at normal incidence, where the reflected field is r_s times the incident field in world coordinates. Taking the
+/// cosine directly keeps grazing incidence exact (the polarization-frame sweep, issue #2954).
 inline void
-ComputeReferenceFresnel(ludus::foundation::float64 incidentRadians,
-                        Complex64 eta,
-                        // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): r_s then r_p, as in Fresnel.
-                        Complex64& outPerpendicular,
-                        Complex64& outParallel) noexcept
+ComputeReferenceFresnelAtCosine(ludus::foundation::float64 cosine,
+                                Complex64 eta,
+                                // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): r_s then r_p, as in Fresnel.
+                                Complex64& outPerpendicular,
+                                Complex64& outParallel) noexcept
 {
-    namespace math = ludus::foundation::math;
-    const ludus::foundation::float64 cosine = math::Cos(incidentRadians);
-    const ludus::foundation::float64 sine = math::Sin(incidentRadians);
+    const ludus::foundation::float64 sineSquared = 1 - cosine * cosine;
     const Complex64 etaSquared = Multiply(eta, eta);
     // eta cos_t = sqrt(eta^2 - sin^2).
-    const Complex64 etaTransmittedCosine = ComputeSquareRoot({etaSquared.Real - sine * sine, etaSquared.Imaginary});
+    const Complex64 etaTransmittedCosine = ComputeSquareRoot({etaSquared.Real - sineSquared, etaSquared.Imaginary});
     outPerpendicular = Divide({cosine - etaTransmittedCosine.Real, -etaTransmittedCosine.Imaginary},
                               {cosine + etaTransmittedCosine.Real, etaTransmittedCosine.Imaginary});
     // r_p = (eta^2 cos_i - eta cos_t) / (eta^2 cos_i + eta cos_t).
@@ -71,6 +71,16 @@ ComputeReferenceFresnel(ludus::foundation::float64 incidentRadians,
                           etaSquaredCosine.Imaginary - etaTransmittedCosine.Imaginary},
                          {etaSquaredCosine.Real + etaTransmittedCosine.Real,
                           etaSquaredCosine.Imaginary + etaTransmittedCosine.Imaginary});
+}
+/// ComputeReferenceFresnelAtCosine at the incidence angle `incidentRadians`.
+inline void
+ComputeReferenceFresnel(ludus::foundation::float64 incidentRadians,
+                        Complex64 eta,
+                        // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): r_s then r_p, as in Fresnel.
+                        Complex64& outPerpendicular,
+                        Complex64& outParallel) noexcept
+{
+    ComputeReferenceFresnelAtCosine(ludus::foundation::math::Cos(incidentRadians), eta, outPerpendicular, outParallel);
 }
 /// An angle in radians wrapped into [-pi, pi].
 inline ludus::foundation::float64 WrapPhase(ludus::foundation::float64 radians) noexcept

@@ -870,10 +870,48 @@ surface image when it opens and records one submission. Moving acquisition after
 offscreen work waits on the acquisition-wait measurement in
 [#2978](https://github.com/The-Ludus-Project/Ludus/issues/2978). Tearing and
 mailbox modes stay unsupported until an app selects them through a presentation policy.
-Present only from the platform's present layout or state. The RHI does not yet
-report when a frame reached the display or the refresh interval;
-[#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) adds that
-feedback without a CPU-timestamp fallback.
+Present only from the platform's present layout or state.
+
+Set `DeviceDescription::ShouldCollectPresentationFeedback` before device
+creation. On the owner thread, poll `GetPresentationFeedback` with the surface
+and its one-based `SurfaceInfo::SubmittedFrames` ordinal. Zero selects the
+latest submission. A skipped acquisition leaves that ordinal unchanged.
+Poll a pending ordinal again on later frames. The most recent 32 submissions
+share a bounded history per surface. A resize or swapchain replacement starts
+a new sequence and discards old samples. Destroying the surface invalidates
+its handle. Keep sequence and submission together when recording results.
+
+Only `Available` carries a display time in FoundationTime nanoseconds.
+`Pending` awaits a result, `Dropped` means the backend reported a skipped
+image, and `Failed` indicates a query or conversion failure. `Unavailable`
+covers disabled, unsupported, missing and expired observations. No path
+substitutes a CPU return time or GPU completion. The refresh interval can be
+known independently. Zero means unknown. For reported variable refresh the
+interval is the minimum and `IsVariableRefresh` is true.
+
+- Metal reads [drawable presented time](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime)
+  in the presented handler. A zero result there means a dropped drawable.
+  Each request pairs [Core Animation host time](https://developer.apple.com/documentation/quartzcore/cacurrentmediatime())
+  with bracketed FoundationTime readings to account for sleep. The window's
+  screen supplies the minimum and maximum refresh intervals.
+- D3D12 matches the flip chain's last present ID with
+  [DXGI frame statistics](https://learn.microsoft.com/windows/win32/api/dxgi/ns-dxgi-dxgi_frame_statistics).
+  It converts QPC only when the sync and present refresh counts match.
+  The monitor mode supplies a nominal integer frequency. It cannot establish
+  variable refresh or fractional rates.
+- Vulkan requests [EXT timing](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_present_timing.html)
+  with present ID 2 and calibrated timestamps. It chooses first pixel visible
+  or, if absent, first pixel out (start of scanout). It accepts monotonic
+  results only. [GOOGLE display timing](https://docs.vulkan.org/refpages/latest/refpages/source/VK_GOOGLE_display_timing.html)
+  supplies actual presentation time and refresh duration as a fallback.
+  Missing extensions, incompatible clocks and full queues leave an observation
+  unavailable. No target time is scheduled.
+- WebGPU, WebGL 2, headless and offscreen targets have no display feedback.
+  The Editor's hosted viewport passes an image to a compositor and reports
+  `Unavailable` for application scanout.
+
+See the [native pacing measurements](high-resolution-time.md#native-frame-pacing).
+
 The [presentation review](rhi-gdi-gems-review.md#presentation-queue-depth-and-surface-acquisition)
 records the sources and triggers.
 

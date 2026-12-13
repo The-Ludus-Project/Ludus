@@ -1,0 +1,24 @@
+event,elapsed_ms,action,view_left,view_top,zoom,wireframe,color_srgb,width_px,stroke_count
+1,1804,"Loaded",0,0,0.34375,true,#10565b,18,0
+2,8312,"Inspect UV",0,0,0.34375,true,#10565b,18,0
+3,9924,"Left edge",0,790,4,true,#10565b,18,0
+4,15576,"Right edge",936,790,4,true,#10565b,18,0
+5,20585,"Wire",936,790,4,false,#10565b,18,0
+6,20853,"Ready",936,790,4,false,#10565b,18,0
+7,25297,"Paint",936,790,4,false,#10565b,18,0
+8,25546,"start 955,810",936,790,4,false,#10565b,18,0
+9,25601,"end 1018,838",936,790,4,false,#10565b,18,1
+10,25678,"Match seam",936,790,4,false,#10565b,18,1
+11,25949,"Left edge",0,790,4,false,#10565b,18,1
+12,29558,"start 6,838",0,790,4,false,#10565b,18,1
+13,29607,"end 69,810",0,790,4,false,#10565b,18,2
+14,35668,"Accept",0,790,4,false,#10565b,18,2
+15,39622,"Revise",0,790,4,false,#10565b,18,2
+16,39921,"Gold 6",0,790,4,false,#ffc75b,6,2
+17,40163,"start 59,814",0,790,4,false,#ffc75b,6,2
+18,40185,"end 6,838",0,790,4,false,#ffc75b,6,3
+19,40256,"Match seam",0,790,4,false,#ffc75b,6,3
+20,40546,"Right edge",936,790,4,false,#ffc75b,6,3
+21,44542,"start 1018,838",936,790,4,false,#ffc75b,6,3
+22,44567,"end 965,814",936,790,4,false,#ffc75b,6,4
+23,47657,"Finish",936,790,4,false,#ffc75b,6,4
