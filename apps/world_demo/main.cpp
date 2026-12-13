@@ -457,14 +457,14 @@ int main(int argc, char** argv)
         }
         else if (flag == "--frame-rate")
         {
-            // Native frame-rate cap; validated by LoopPacing (1 to MAXIMUM_FRAMES_PER_SECOND).
+            // Zero means uncapped internally. An explicit --frame-rate must be positive.
             const std::string_view text(argv[++argument]);
             if (ParseUint64(text.data(), text.size(), frameRateLimit) != NumberParseStatus::Success ||
-                frameRateLimit == 0 || frameRateLimit > MAXIMUM_FRAMES_PER_SECOND)
+                frameRateLimit == 0 || frameRateLimit > ludus::platform::MAXIMUM_LOOP_FRAMES_PER_SECOND)
             {
                 LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
                                 "--frame-rate needs a whole number from 1 to {} frames per second, not '{}'.",
-                                MAXIMUM_FRAMES_PER_SECOND,
+                                ludus::platform::MAXIMUM_LOOP_FRAMES_PER_SECOND,
                                 text);
                 return 1;
             }
@@ -681,8 +681,8 @@ int main(int argc, char** argv)
         const uint64 tickCount = frameLimit != 0 ? frameLimit : HEADLESS_DEFAULT_TICKS;
         // --frame-rate paces each headless iteration: a graphics-free measurement of operating-system
         // waits. Pacing never changes the ticks run, so the replay hash is unchanged.
-        LoopPacing headlessPacing;
-        if (frameRateLimit != 0 && headlessPacing.Configure(static_cast<uint32>(frameRateLimit)) == false)
+        ludus::platform::LoopPacing headlessPacing{ludus::platform::LoopPacingMode::Presentation};
+        if (frameRateLimit != 0 && headlessPacing.Configure({ .Limit = static_cast<uint32>(frameRateLimit) }) == false)
         {
             return 1;
         }
@@ -695,7 +695,7 @@ int main(int argc, char** argv)
             LUDUS_PROFILE_FRAME();
             if (headlessPacing.HasLimit() == true)
             {
-                const ludus::platform::PaceResult pace = headlessPacing.EndFrame(false, pacingClock);
+                const ludus::platform::PaceResult pace = headlessPacing.Pace(pacingClock);
                 if (isPacingReported == true)
                 {
                     pacingReport.Record({ .Pace = pace, .PresentReturn = {}, .HasPresented = false });

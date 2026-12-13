@@ -43,12 +43,10 @@ target_sources(ludus_runtime_game_host
         src/internal/frame_presenter.h
         src/render_frame_pool.cpp
         src/internal/render_frame_pool.h
-        src/host_pacing.cpp
         src/host_services.cpp
         src/identity.cpp
         src/protocol.cpp
         src/protocol_codec.cpp
-        src/internal/host_pacing.h
         src/internal/host_services.h
         src/internal/identity.h
         src/internal/protocol_codec.h
@@ -235,6 +233,7 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_game_host_protocol_tests PROPERTIES TIMEOUT 60 LABELS "unit;runtime;protocol")
 
     add_executable(ludus_game_host_timing_tests tests/timing_tests.cpp)
+    target_include_directories(ludus_game_host_timing_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
     target_include_directories(ludus_game_host_timing_tests PRIVATE src)
     target_link_libraries(ludus_game_host_timing_tests PRIVATE
         Ludus::GameHost Ludus::FoundationContainers Ludus::FoundationTime Ludus::PlatformPacing Catch2::Catch2WithMain)

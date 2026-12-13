@@ -11,7 +11,6 @@
 
 #include "internal/control_replies.h"
 #include "internal/game_frame.h"
-#include "internal/host_pacing.h"
 #include "internal/host_services.h"
 #include "internal/module_loader.h"
 #include "internal/protocol_codec.h"
@@ -223,7 +222,7 @@ private:
     // presenter's window cannot be seen, samples one timestamp per frame and
     // reports the aggregate on Status. The fixed update batch is independent
     // of the diagnostic clock samples.
-    HostPacing mPacing;
+    platform::LoopPacing mPacing{platform::LoopPacingMode::FixedInterval};
     platform::PacingClock PacingClock_ = platform::GetSystemPacingClock();
     ludus::foundation::time::FrameClock FrameClock_{
         ludus::foundation::time::Duration{HOST_MAXIMUM_FRAME_DELTA_NANOSECONDS}};
