@@ -203,6 +203,17 @@ public:
     /// for a frame this consumer does not hold.
     [[nodiscard]] HostedConsumerStatus ReleaseFrame(const HostedFrame& frame) noexcept;
 
+    /// @brief Tell the game that the editor's compositor submitted a frame sampling `frame`.
+    ///
+    /// Call it once, right after the first compositor submission that samples the frame, for
+    /// example from Qt's `afterFrameEnd`, and before releasing it. A frame released without it
+    /// counts as never shown, which is how a superseded or abandoned frame ends. The game uses it
+    /// to advance its last presented frame (ADR 0028).
+    /// @param frame A frame from AcquireFrame() that is still held and not queued for release.
+    /// @return Ok (also when the window has gone); InvalidState for a frame not held, already
+    /// queued for release or already reported.
+    [[nodiscard]] HostedConsumerStatus PresentFrame(const HostedFrame& frame) noexcept;
+
     /// @brief Return a held frame once the consumer's queue has finished the work already
     /// submitted to it.
     ///

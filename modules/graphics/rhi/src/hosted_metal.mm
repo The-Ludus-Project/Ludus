@@ -181,6 +181,11 @@ bool HostedProducerMetal::Poll() noexcept
             mIsChannelLost = isPresented == false;
         }
         mCommands[submission.Slot][submission.Image] = nil;
+        if (isPresented == false)
+        {
+            // GameHost's World presentation learns that this frame will never be shown.
+            mChannelOrNull->DiscardFrame(mRing.GetGeneration(submission.Slot), submission.Image, submission.Sequence);
+        }
         mRing.CompleteSubmission(isPresented);
     }
     return true;

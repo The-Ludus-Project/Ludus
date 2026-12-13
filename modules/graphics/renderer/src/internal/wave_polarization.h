@@ -34,6 +34,7 @@ void ComputeWaveFresnelCoefficients(float32 cosine,
 /// The normalized (1, b, c, d) Mueller matrix of a conductor of complex relative index eta at `cosine`.
 [[nodiscard]] math::Vector4 MakeWaveConductorMueller(float32 cosine, math::Vector2 eta) noexcept;
 /// The normalized Mueller matrix of a smooth solid (isThin false) or thin glass event; see wave_polarization.slang.
+/// Transmission reaches its limit at grazing incidence; one without a transmitted wave is the identity.
 [[nodiscard]] math::Vector4
 MakeWaveDielectricMueller(float32 cosine, float32 eta, bool isThin, bool isViewerInside, bool isReflected) noexcept;
 /// Gulbrandsen's (n, kappa) of normal reflectance `reflectance`, with edge tint g = r.
@@ -49,12 +50,14 @@ MakeWaveDielectricMueller(float32 cosine, float32 eta, bool isThin, bool isViewe
 [[nodiscard]] math::Vector4 ApplyWaveQuarterWaveRetarderToCovector(math::Vector4 covector) noexcept;
 /// The camera ray's measurement behind an ideal elliptical analyzer: a quarter-wave retarder whose fast axis is
 /// analyzerAxisWorld projected across propagationWorld, then a linear polarizer turned by `ellipticity` radians from
-/// it. It transmits MakeWaveEllipticalStokes(ellipticity) in that axis's frame; +-pi/4 are circular analyzers.
+/// it. It transmits MakeWaveEllipticalStokes(ellipticity) in that axis's frame; +-pi/4 are circular analyzers. An axis
+/// along the propagation measures the average over the analyzer's orientations, (1/2) (1, 0, 0, sin 2chi).
 [[nodiscard]] WavePolarization MakeWaveEllipticalSensorPolarization(math::Vector3 propagationWorld,
                                                                     math::Vector3 analyzerAxisWorld,
                                                                     float32 ellipticity) noexcept;
 /// The camera ray's measurement for light travelling along propagationWorld: an ideal analyzer along
-/// analyzerAxisWorld when hasAnalyzer, otherwise the unpolarized sensor.
+/// analyzerAxisWorld when hasAnalyzer, otherwise the unpolarized sensor. An analyzer axis along the propagation
+/// measures the average over the analyzer's orientations, (1/2, 0, 0, 0).
 [[nodiscard]] WavePolarization
 MakeWaveSensorPolarization(math::Vector3 propagationWorld, math::Vector3 analyzerAxisWorld, bool hasAnalyzer) noexcept;
 /// Scatter the measurement backward through an event at which light arriving along incidentWorld leaves along the
@@ -66,11 +69,12 @@ void ScatterWavePolarization(WavePolarization& inoutState,
                              float32 polarizingWeight) noexcept;
 /// The measured fraction of unpolarized unit light arriving along the state's propagation.
 [[nodiscard]] float32 MeasureWaveUnpolarized(const WavePolarization& state) noexcept;
-/// The measured fraction of unpolarized unit light that passed an ideal linear polarizer along axisWorld.
+/// The measured fraction of unpolarized unit light that passed an ideal linear polarizer along axisWorld; for an axis
+/// along the propagation, the average over the polarizer's orientations, (1/2) c0.
 [[nodiscard]] float32 MeasureWaveLinearPolarizer(const WavePolarization& state, math::Vector3 axisWorld) noexcept;
 /// The measured fraction of unpolarized unit light that passed an ideal elliptical polarizer transmitting
 /// MakeWaveEllipticalStokes(ellipticity) in the frame whose x is axisWorld projected across the state's propagation.
-/// Zero when the axis is parallel to the propagation.
+/// For an axis along the propagation, the average over the polarizer's orientations, (1/2) (c0 + sin 2chi c3).
 [[nodiscard]] float32
 MeasureWaveEllipticalPolarizer(const WavePolarization& state, math::Vector3 axisWorld, float32 ellipticity) noexcept;
 } // namespace ludus::graphics::renderer::internal

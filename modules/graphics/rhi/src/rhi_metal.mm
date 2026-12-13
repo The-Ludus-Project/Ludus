@@ -970,7 +970,14 @@ SurfaceCompletion GetSurfaceCompletion(usize slot) noexcept
     {
         return {};
     }
-    RefreshSurface(GetMetal().Surfaces[slot]);
+    MetalSurface& surface = GetMetal().Surfaces[slot];
+    RefreshSurface(surface);
+    if (surface.Hosted.IsConnected() == true)
+    {
+        // Announce completed hosted frames without opening a frame, so an owner draining its
+        // submissions (GameHost's Stop) observes them. A failed poll is reported by BeginFrame.
+        static_cast<void>(surface.Hosted.Poll());
+    }
     return
     {
         .RenderedFrames = GetMetal().Surfaces[slot].RenderedFrames,

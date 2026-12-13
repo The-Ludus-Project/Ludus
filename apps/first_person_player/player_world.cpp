@@ -179,11 +179,13 @@ std::string_view PlayerWorld::GetSource() const noexcept
     return source;
 }
 
-bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture) noexcept
+bool PlayerWorld::Open(rhi::DeviceHandle device, bool shouldVerifyFixture, PlayerRoute* routeOrNull) noexcept
 {
     if (Scene.Build(Snapshot) == false || Fluids.Open(Snapshot, Scene.Meshes, Scene.Items) == false ||
         Behavior.Open(Snapshot, Scene) == false || Sequences.Open(Snapshot, Scene) == false ||
-        Switches.Open(Snapshot, Scene) == false || Renderer.Open(device) == false)
+        Switches.Open(Snapshot, Scene) == false ||
+        (routeOrNull != nullptr && Pickups.Open(routeOrNull->GetPickups(), Snapshot, Scene) == false) ||
+        Renderer.Open(device) == false)
     {
         return false;
     }

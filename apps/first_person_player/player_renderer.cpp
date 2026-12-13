@@ -147,7 +147,7 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
     {
         ++mInstanceRevision;
     }
-    // Fluid surfaces change geometry. Interact Sequence changes only instance transforms.
+    // Fluid surfaces change geometry. Sequences and pickups change instance transforms or exclusions.
     const rr::RenderGraphSceneRevisions revisions
     {
         .Geometry = geometryRevision,

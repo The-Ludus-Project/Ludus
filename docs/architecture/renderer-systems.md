@@ -5344,9 +5344,14 @@ same test executable and compiled shader.
 The original layout control exists only in test builds; production always partitions.
 `LUDUS_OPACITY_BASELINE=1` selects that control for a standalone `[opacity]` run.
 `LUDUS_OPACITY_SCENE` optionally selects `empty`, `opaque`, `masked` or `mixed`.
-The runner writes a JSON comparison of per-run/pooled timing medians and displayed
-and raw linear differences. It reports differences without treating timing or
-image similarity as independent CPU-oracle acceptance.
+The runner reports GPU medians and p95 side by side. In `comparison.json`, each
+layout has per-run and pooled medians for setup, GPU and wall time. GPU and wall
+time also have nearest-rank p95 in milliseconds. `run_p95_ms` takes the 38th
+smallest of each run’s 40 warm intervals. `p95_ms` ranks all warm intervals from
+that layout and scene together. Setup stays separate. The speedup ratio uses
+medians. Check the per-run spread and the unchanged controls before attributing
+a timing difference to opacity. The displayed and raw linear differences still
+need independent CPU-oracle validation.
 
 The benchmark uses 512×512 pixels, depth two, seed one and 48 accumulated samples
 per scene; it discards the first eight timing samples. Each scene writes its final

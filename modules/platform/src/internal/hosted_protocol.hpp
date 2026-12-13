@@ -1,6 +1,6 @@
 #pragma once
 
-// Hosted-window channel protocol, version 7 (private to Platform; version 8 on Windows).
+// Hosted-window channel protocol, version 8 (private to Platform; version 9 on Windows).
 //
 // The editor endpoint and the hosted window speak this bounded binary protocol
 // over one Unix stream socket. It is separate from the GameHost control protocol
@@ -21,7 +21,9 @@
 // lets a Start acknowledgement say whether the game's device has per-pass counters
 // and lets a sample measure a whole frame instead. Version 6 (7 on Windows) adds hosted
 // capture: the endpoint sends CaptureRequest, and the window answers and reports progress
-// with CaptureReport. Version 7 (8 on Windows) adds per-pass statistics.
+// with CaptureReport. Version 7 (8 on Windows) adds per-pass statistics. Version 8 (9 on
+// Windows) adds Presented: the endpoint reports each compositor submission that sampled an
+// announced image, before that image's Release.
 // A peer of another version is refused as IncompatibleVersion.
 
 #include <ludus/foundation/base/core.h>
@@ -50,9 +52,9 @@ using foundation::usize;
 
 /// Wire protocol version carried by Hello and Welcome.
 #if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
-inline constexpr uint16 PROTOCOL_VERSION = 8;
+inline constexpr uint16 PROTOCOL_VERSION = 9;
 #else
-inline constexpr uint16 PROTOCOL_VERSION = 7;
+inline constexpr uint16 PROTOCOL_VERSION = 8;
 #endif
 /// First field of every Hello payload: "LHWN" read as little-endian bytes.
 inline constexpr uint32 HELLO_MAGIC = 0x4E57484C;
@@ -131,6 +133,9 @@ enum class MessageKind : uint16
     CaptureRequest = 17,
     /// Window -> endpoint: an answer to one CaptureRequest, or capture progress (HostedCaptureReport).
     CaptureReport = 18,
+    /// Endpoint -> window: the compositor submitted a frame sampling an announced image (generation,
+    /// image, sequence). Sent at most once per Present, always before that image's Release.
+    Presented = 19,
 };
 
 /// Payload sizes; each kind has exactly one.
@@ -150,6 +155,8 @@ inline constexpr usize IMAGES_PAYLOAD_BYTES =
     4 + 4 + 4 + 1 + 1 + 2 + (8 * HOSTED_SURFACE_IMAGE_COUNT) + 4 + (2 * HOSTED_ADAPTER_UUID_BYTES);
 inline constexpr usize PRESENT_PAYLOAD_BYTES = 4 + 1 + 3 + 8;
 inline constexpr usize RELEASE_PAYLOAD_BYTES = 4 + 1 + 3;
+/// Presented names the announced frame exactly as its Present did.
+inline constexpr usize PRESENTED_PAYLOAD_BYTES = PRESENT_PAYLOAD_BYTES;
 inline constexpr usize IMAGES_COPIED_PAYLOAD_BYTES = sizeof(uint32);
 /// Request kind, recording and request number.
 inline constexpr usize RECORDING_REQUEST_PAYLOAD_BYTES = 1 + 8 + 8;
@@ -245,11 +252,11 @@ struct Message final
     RendezvousNonce Nonce = {};
     /// Welcome: DeviceUuid and DriverUuid name the consumer's adapter.
     bool HasConsumerAdapter = false;
-    /// Images, Present and Release: nonzero surface generation.
+    /// Images, Present, Presented and Release: nonzero surface generation.
     uint32 Generation = 0;
-    /// Present and Release: image index, below HOSTED_SURFACE_IMAGE_COUNT.
+    /// Present, Presented and Release: image index, below HOSTED_SURFACE_IMAGE_COUNT.
     uint32 Image = 0;
-    /// Present: frame sequence number.
+    /// Present and Presented: nonzero frame sequence number.
     uint64 Sequence = 0;
     /// Images (with Width and Height, each 1 to MAX_EXTENT_PIXELS).
     HostedImageFormat Format = HostedImageFormat::Rgba8Unorm;

@@ -44,6 +44,48 @@ model excludes variable bathymetry, wet/dry shores, deep-water dispersion,
 overturning waves, moving-solid coupling, GPU solving and bitwise cross-platform
 determinism. Gravity divergence is deliberately retained to change height.
 
+## Fixed inlet and outlet faces
+
+The field starts closed. After `TryReset`, pass a borrowed list to
+`TrySetBoundaryFaces`. The field copies the entries. Omitted faces close,
+an empty list closes the basin and reset clears the prescription. On the west
+and east edges, the index is a row increasing in +Y. On the south and north
+edges, it is a column increasing in +X. Each face must touch fluid and appear
+once at most. A solid neighbor returns `SolidCell`. Invalid views, sides,
+indices, duplicates and out-of-range or nonfinite inputs return
+`InvalidArgument`. Rejection preserves the previous boundary and velocities.
+
+For a stationary face with outward normal **n**, the requested discharge per
+metre of edge is `q = ExteriorDepth × NormalVelocity` (m²/s). The reference
+depth is in [`MinimumDepth`, `17 × Depth`] metres and the signed velocity
+is in [`−MaxSpeed`, `MaxSpeed`] m/s. Negative supplies water and positive
+removes it. The normal points toward −X, +X, −Y or +Y on west, east, south or
+north respectively. For example, prescribe −0.5 m/s on each west face and
++0.5 m/s on each east face at 1 m depth. Set interior U to 0.5 m/s, V to zero
+and damping to zero for a steady flat channel. `TrySetVelocity` preserves
+the boundary prescription.
+
+The inlet imposes the signed normal velocity on the staggered face before
+backtracing, including the first substep. Its advective momentum flux per unit
+density and edge length is `q × NormalVelocity × n`. The boundary prescribes
+no tangential impulse or hydrostatic head. An outlet uses local donor depth
+to cap discharge at `depth × MaxSpeed`. It then shares the donor's drainage
+factor with all interior and exterior exits. The published outlet velocity is
+realized discharge divided by pre-step local depth, oriented along the normal.
+The existing semi-Lagrangian interior still dissipates momentum. This prototype
+adapts the relative normal flow idea from Stomakhin and Selle,
+[Fluxed Animated Boundary Method, §§4.1–4.4](https://alexey.stomakhin.com/research/siggraph2017_fab.pdf),
+to fixed grid faces.
+
+For each completed substep, multiply discharge by edge length (`dy` on west
+and east, `dx` on south and north) and elapsed seconds. `StepInfo` sums
+positive volume magnitudes in m³ separately for each direction, before and
+after limiting. Inflow is supplied in full. Check the change in
+`Diagnostics::IntegratedHeight` against `RealizedInflow − RealizedOutflow`,
+including on `WorkLimit`. Boundary storage is proportional to the perimeter.
+Duplicate checking compares pairs at setup. Each substep visits the configured
+faces a constant number of times.
+
 ## Public contracts and cost
 
 All APIs are `noexcept` with explicit status. Initialization uses fallible Ludus
@@ -65,7 +107,8 @@ field and the output. `TryGetStepLimit` supports callers which update pressure
 sources between substeps. Samples outside/inside solids preserve the output.
 Configuration admission ranges live beside their checks in `field.cpp`.
 
-Storage is O(cells + faces), roughly 113 bytes per cell, plus face-row padding.
+Storage is O(cells + faces), roughly 113 bytes per cell, plus face-row
+padding and one boundary record per perimeter face.
 Stepping, diagnostics and pressure validation are O(cells); stroke work is
 bounded to 8192 brush samples and resolution is capped at 256 per axis.
 Initialization/reset clears state. The field is single-owner, without internal
@@ -159,7 +202,79 @@ sensitive to amplitude than timestep.
 To rerun, build and run `ludus_sdk_consumer` against the installed native SDK
 and build `ludus_web_fluid_probe` in the Emscripten tree. Run
 `ctest --test-dir <web-build> -V -R '^ludus_web_fluid_corpus$'` to see the
-individual phase, amplitude, volume, energy, and pressure measurements.
+individual phase, amplitude, volume, energy, pressure, boundary exchange and channel measurements.
+
+### Straight channel and River Mouth
+
+The shared SDK and Wasm corpus checks a closed idle field, a rejected
+replacement, partial advancement on a rectangular grid and two outlets
+draining one corner. With 1 mm available over 0.5 m², the outlets requested
+0.009375 m³ and removed 0.0005 m³, reaching 0.5 m minimum depth.
+
+In a 16 × 4 m channel with 1 m depth, gravity 4 m/s² and the steady west-to-east
+flow above, a single foam marker with decay disabled must travel 2 m in 4 s
+within 1 cm. The surface must stay flat within 10⁻¹² m. A separate run starts
+with a 5 mm Gaussian elevation at x = 0, standard deviation 0.85 m, and adds
+`sqrt(gH) × elevation / H` to U at face centers for a right-going pulse.
+At x = 4 m, the incident and return peaks are expected near 1.60 and 5.87 s.
+The test takes the largest absolute elevation in (0, 4] and (4, 8] s,
+before a second wall return. It requires at least half the initial amplitude
+at incidence, a return at most 1.8 times incidence and depths in [0.98, 1.02] m.
+The return bound allows the linear fixed-discharge ratio
+`(c + U) / (c − U) = 5/3` plus numerical error. A fixed outlet can reflect a
+substantial wave. The volume tolerance is 10⁻¹⁰ m³.
+
+| Grid | Step (ms) | Travel (m) | Incident / return (mm) | Pulse depth range (m) | Native / Wasm pulse step (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32 × 8 | 12.5 | 1.999976 | 3.920 / 3.823 | 0.999980–1.008598 | 0.83 / 0.65 |
+| 32 × 8 | 6.25 | 1.999973 | 3.900 / 3.824 | 0.999983–1.008544 | 0.45 / 0.50 |
+| 64 × 16 | 12.5 | 2.000000 | 4.444 / 4.925 | 0.999977–1.010592 | 2.43 / 2.57 |
+| 64 × 16 | 6.25 | 2.000000 | 4.414 / 4.931 | 0.999988–1.010486 | 2.23 / 2.13 |
+
+Both builds agreed at the precision shown. The 4 s and 8 s runs exchanged
+8 and 16 m³ in each direction, respectively. Maximum absolute volume residual
+was below 3.5 × 10⁻¹⁶ m³. Halving the timestep changed the reflected peak by
+less than 0.007 mm. Halving grid spacing increased it by about 1.1 mm.
+The last column gives the median of three runs, each averaging wall time
+inside `TryAdvance` per pulse step on a busy arm64 Mac
+with concurrent builds (Clang 23 Development and Emscripten 4.0.23 Release
+under Node). Rerun on an idle target before budgeting frame time.
+
+#### Drift comparison
+
+Keep the authored current as the game default. In a disposable copy of the
+[River Mouth course](https://github.com/Alegruz/Ludus-Sandbox/tree/09f3d0b35781ab37f5eed247b176e88d4d73132b),
+the prototype carried a stroke downstream but lost the calm dock approach.
+
+- Run `RippleGame::Tick` at 60 Hz with zero sea strength. Keep the 48 × 64
+  rock mask, default damping and 4 m depth. In the baseline, add
+  `RiverCurrent` to the closed field once. In the prototype, at each column
+  center take the authored Y speed at spawn latitude, seed open V faces with
+  that speed and impose its negative on the south edge and positive on the
+  north. Suppress the extra mean in boat samples, flow upload and shader.
+- In each mode, compare a horizontal stroke from (−3, −54) to (3, −54) m
+  to a synchronized unstirred field. Weight cell-center Y by squared curl
+  difference. From ticks 1 to 120 the centroid moved +0.013 m in the baseline
+  and +2.461 m with boundary transport.
+- Record the 65 world-space strokes and actual tick indices from the baseline
+  `SailCourse` pilot in `tests/ripple_tests.cpp`. Replay those exact inputs
+  before the corresponding prototype ticks. At tick 2910, the baseline
+  arrived at (9.14, 56.65) m. The prototype was still playing at (17.38, 27.24) m.
+  Water velocity along Y at the dock center was −0.50 and +2.46 m/s respectively,
+  including perturbations. Retry restored both boats to (0, −60) m at tick zero.
+
+The same replay ran from an extracted Sandbox `web-release` ZIP in Chromium
+140 on WebGPU and forced WebGL 2 with software rendering. Pause the frame
+clock, select zero waves and reset before each run. Feed the recorded strokes
+through `BeginStroke`, `MoveStroke` and `EndStroke`, advancing the live game
+by the recorded tick gaps. Both backends reproduced the terminal states and
+positions within 2 cm and passed Retry. These checks used a local build of
+the required SDK components and the macOS SPIR-V validator (SPIRV-Tools
+2026.4). They cover the experiment on software adapters only.
+
+The fixed outlet draws water through the rescue area, whereas the game tapers
+its current there. The measured transport gain alone does not justify migrating
+Drift or adding editor controls. A different pilot might still dock.
 
 ### Sandbox water view
 

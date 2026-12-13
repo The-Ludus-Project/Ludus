@@ -72,7 +72,8 @@ target_sources(ludus_runtime_game_host PRIVATE
     src/prepared_world.cpp src/internal/prepared_world.h
     src/frame_admission.cpp src/internal/frame_admission.h
     src/world_raster.cpp src/internal/world_raster.h
-    src/world_presentation.cpp src/internal/world_presentation.h)
+    src/world_presentation.cpp src/internal/world_presentation.h
+    src/hosted_frame_tracker.cpp src/internal/hosted_frame_tracker.h)
 # The first path draws through macOS Metal Engine Raster, with the same graph and compositor programs the
 # first-person player compiles. Other builds report RenderingUnavailable for a windowed World session.
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
@@ -246,6 +247,7 @@ if(LUDUS_BUILD_TESTS)
         tests/session_tests.cpp
         tests/hosted_timing_replay_tests.cpp
         tests/frame_presenter_tests.cpp
+        tests/hosted_frame_tracker_tests.cpp
         tests/render_frame_pool_tests.cpp)
     target_include_directories(ludus_game_host_session_tests PRIVATE ${game_host_private_includes} "${LUDUS_GAME_HOST_GENERATED_INCLUDE_DIR}")
     target_link_libraries(ludus_game_host_session_tests PRIVATE ${game_host_private_libraries})

@@ -15,6 +15,8 @@ import statistics
 import struct
 import sys
 
+from runtime_profile import percentile
+
 SCENES = ('empty', 'opaque', 'masked', 'mixed')
 PIXEL_BYTES = 512 * 512 * 4
 TIMING_SAMPLES = 48 - 8
@@ -30,10 +32,18 @@ def read_values(directory, scene, suffix, encoding, count):
 
 def summarize(directories, scene, suffix, encoding, count):
     runs = [read_values(directory, scene, suffix, encoding, count) for directory in directories]
-    return {
-        'median_ms': statistics.median(value for run in runs for value in run) / 1e6,
+    pooled = [value for run in runs for value in run]
+    summary = {
+        'median_ms': statistics.median(pooled) / 1e6,
         'run_medians_ms': [statistics.median(run) / 1e6 for run in runs],
     }
+    # Thanks to Billy Khan and Matt Stack, A Beautiful Hell: Path Tracing in DOOM The Dark Ages,
+    # GPC 2025, slides 44–51 (https://graphicsprogrammingconference.com/archive/2025/).
+    # Check the warm frame budget with Ludus's nearest-rank p95. Setup has just one interval per scene per run.
+    if suffix in ('gpu', 'wall'):
+        summary['p95_ms'] = percentile(pooled, 0.95) / 1e6
+        summary['run_p95_ms'] = [percentile(run, 0.95) / 1e6 for run in runs]
+    return summary
 
 
 def compare(before, after):

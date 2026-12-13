@@ -1,6 +1,7 @@
 #include "input_trial.h"
 #include "player_capture.h"
 #include "player_device.h"
+#include "player_pickup.h"
 #include "player_prompt.h"
 #include "player_renderer.h"
 #include "player_route.h"
@@ -235,6 +236,34 @@ constexpr uint32 ROUTE_FIXTURE_FIRST_DOOR = 17;
 constexpr uint32 ROUTE_FIXTURE_RETURN_DOOR = 21;
 constexpr uint32 ROUTE_FIXTURE_END = 30;
 
+void DrivePickupFixture(Controls& inoutControls, uint32 frame) noexcept
+{
+    // Hold E while entering, leaving and re-entering reach. Then collect and step to the door.
+    constexpr uint32 APPROACH = 4;
+    constexpr uint32 RETREAT = 10;
+    constexpr uint32 RETURN = 12;
+    constexpr uint32 STOP = 16;
+    constexpr uint32 COLLECT = 17;
+    constexpr uint32 ENTER = 21;
+    constexpr uint32 EXIT = 25;
+    inoutControls.IsDown[static_cast<usize>(input::Key::KeyW)] =
+        (frame >= APPROACH && frame < RETREAT) || (frame >= RETURN && frame < STOP);
+    inoutControls.IsDown[static_cast<usize>(input::Key::KeyS)] = frame >= RETREAT && frame < RETURN;
+    inoutControls.IsDown[static_cast<usize>(input::Key::KeyD)] = frame > COLLECT && frame < ENTER;
+    if (frame == 1 || frame == COLLECT || frame == ENTER || frame == EXIT)
+    {
+        Record(&inoutControls, { .PhysicalKey = input::Key::KeyE });
+    }
+    if (frame == RETREAT - 1 || frame == STOP - 1 || frame == COLLECT + 1 || frame == ENTER + 1)
+    {
+        Record(&inoutControls, { .PhysicalKey = input::Key::KeyE, .Repeat = true });
+    }
+    if (frame == STOP || frame == ENTER - 1 || frame == EXIT - 1 || frame == EXIT + 1)
+    {
+        Record(&inoutControls, { .Transition = input::KeyTransition::Up, .PhysicalKey = input::Key::KeyE });
+    }
+}
+
 void DriveRouteFixture(Controls& inoutControls, uint32 frame) noexcept
 {
     constexpr uint32 OUT_OF_RANGE_PRESS = 1;
@@ -338,19 +367,19 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
     return world;
 }
 
-[[nodiscard]] core::UniquePtr<PlayerWorld> EnterDoorway(const PlayerRoute& route,
+[[nodiscard]] core::UniquePtr<PlayerWorld> EnterDoorway(PlayerRoute& inoutRoute,
                                                         WorldDestination destination,
                                                         const TransitionFrame& frame,
                                                         bool shouldRunProjectBehavior,
                                                         bool shouldVerifyFixture) noexcept
 {
-    core::UniquePtr<PlayerWorld> candidate = PrepareDestination(route, destination, shouldRunProjectBehavior);
+    core::UniquePtr<PlayerWorld> candidate = PrepareDestination(inoutRoute, destination, shouldRunProjectBehavior);
     if (candidate.Get() == nullptr)
     {
         return {};
     }
     rr::ViewDescription view;
-    if (candidate->Open(frame.Device, shouldVerifyFixture) == false ||
+    if (candidate->Open(frame.Device, shouldVerifyFixture, &inoutRoute) == false ||
         candidate->Renderer.Resize(frame.Target.Width, frame.Target.Height) == false ||
         candidate->BuildView(frame.Target, 0, view) == false)
     {
@@ -382,12 +411,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
           rhi::DeviceHandle device,
           rhi::SurfaceHandle surface,
           rhi::HostedGraphicsCapture& inoutHostedCapture,
-          const PlayerRoute* routeOrNull,
+          PlayerRoute* routeOrNull,
           bool shouldVerifyFixture,
           bool shouldRunProjectBehavior,
           RouteHitchTrial* hitchTrialOrNull) noexcept
 {
-    if (inoutActive->Open(device, shouldVerifyFixture) == false)
+    if (inoutActive->Open(device, shouldVerifyFixture, routeOrNull) == false)
     {
         return false;
     }
@@ -558,7 +587,14 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                          world.Scene.LightFlickers.IsEmpty() == false && shouldVerifyBehavior == false;
         if (shouldVerifyRoute == true)
         {
-            DriveRouteFixture(controls, frames);
+            if (routeOrNull->GetPickups().IsEmpty() == false)
+            {
+                DrivePickupFixture(controls, frames);
+            }
+            else
+            {
+                DriveRouteFixture(controls, frames);
+            }
             if (hitchTrialOrNull != nullptr)
             {
                 hitchTrialOrNull->RecordProbe(frames, ROUTE_FIXTURE_FIRST_DOOR);
@@ -619,6 +655,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
         }
         const math::Vector3d priorEyeWorld = world.EyeWorld;
+        PickupBinding* stagedPickupOrNull = nullptr;
         bool hasSequenceChange = false;
         bool hasBehaviorChange = false;
         bool hasSwitchChange = false;
@@ -673,20 +710,26 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             const WorldDoorway* doorwayOrNull = routeOrNull != nullptr && hasPresented == true
                                                     ? routeOrNull->FindDoorway(world.GetIdentity(), world.EyeWorld)
                                                     : nullptr;
+            PickupBinding* pickupOrNull =
+                hasPresented == true && doorwayOrNull == nullptr && transition.IsActive() == false
+                    ? world.Pickups.FindReachableOrNull(world.EyeWorld, world.Walk)
+                    : nullptr;
             const SwitchProbe switchProbe =
                 hasPresented == true ? world.Switches.Probe(world.EyeWorld, world.Walk) : SwitchProbe{};
-            const bool hasPressedInteract = hasPresented == true && interact.Pressed == true &&
+            const bool hasInteractionEdge = hasPresented == true && interact.Pressed == true &&
                                             doorwayOrNull == nullptr && transition.IsActive() == false;
+            const bool hasUnclaimedEntityPress = hasInteractionEdge == true && pickupOrNull == nullptr;
             constexpr float64 MAX_INTERACT_REACH =
                 static_cast<float64>(content::scene_format::MAX_PLAYABLE_INTERACT_REACH_METRES);
             constexpr float64 MAX_INTERACT_REACH_SQUARED = MAX_INTERACT_REACH * MAX_INTERACT_REACH;
             const float64 behaviorDistanceSquared =
-                hasPressedInteract == true || switchProbe.Decision == SwitchDecision::Ready
+                hasUnclaimedEntityPress == true || switchProbe.Decision == SwitchDecision::Ready
                     ? world.Behavior.GetReachableDistanceSquared(world.EyeWorld)
                     : MAX_INTERACT_REACH_SQUARED + 1;
             const bool isSwitchReachable =
                 switchProbe.Decision == SwitchDecision::Ready && switchProbe.DistanceSquared <= behaviorDistanceSquared;
             const DoorPrompt nextPrompt = doorwayOrNull != nullptr    ? DoorPrompt::Interact
+                                          : pickupOrNull != nullptr   ? DoorPrompt::Pickup
                                           : isSwitchReachable == true ? DoorPrompt::ToggleLight
                                                                       : DoorPrompt::None;
             if (nextPrompt != prompt || doorwayOrNull != promptedDoorwayOrNull)
@@ -697,6 +740,13 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     LUDUS_LOG_INFO(LOG_PLAYER,
                                    "Route prompt for World {} at frame {}.",
                                    doorwayOrNull->Destination.World,
+                                   frames);
+                }
+                if (shouldVerifyRoute == true && (prompt == DoorPrompt::Pickup || nextPrompt == DoorPrompt::Pickup))
+                {
+                    LUDUS_LOG_INFO(LOG_PLAYER,
+                                   "Pickup prompt {} at frame {}.",
+                                   nextPrompt == DoorPrompt::Pickup ? "shown" : "cleared",
                                    frames);
                 }
                 prompt = nextPrompt;
@@ -755,8 +805,13 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             simulationSeconds =
                 shouldVerifyFixture == true ? (frames - firstWorldFrame) * TICK_SECONDS : simulationSeconds + elapsed;
+            if (pickupOrNull != nullptr && hasInteractionEdge == true)
+            {
+                stagedPickupOrNull = pickupOrNull;
+                stagedPickupOrNull->SetExcluded(true, world.Scene);
+            }
             const bool hasSequenceInteraction =
-                hasPressedInteract == true &&
+                hasUnclaimedEntityPress == true &&
                 world.Sequences.Interact(
                 {
                     .EyeWorld = world.EyeWorld,
@@ -764,7 +819,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     .OtherDistanceSquared =
                         isSwitchReachable == true ? switchProbe.DistanceSquared : behaviorDistanceSquared,
                 }) == true;
-            const bool hasUnclaimedPress = hasPressedInteract == true && hasSequenceInteraction == false;
+            const bool hasUnclaimedPress = hasUnclaimedEntityPress == true && hasSequenceInteraction == false;
             const bool hasProjectBehavior = behaviorDistanceSquared <= MAX_INTERACT_REACH_SQUARED;
             hasSwitchChange = hasUnclaimedPress == true && (isSwitchReachable == true || hasProjectBehavior == false) &&
                               world.Switches.Stage(switchProbe, inputStep, world.Scene) == true;
@@ -782,7 +837,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         const bool hasFlickerChange = (shouldSimulate == true || hasSkyChange == true) &&
                                       world.Scene.SampleLightFlicker(simulationSeconds) == true;
-        if (hasSequenceChange == true || hasInteractionLightChange == true || hasFlickerChange == true ||
+        const bool hasInstanceChange = stagedPickupOrNull != nullptr || hasSequenceChange == true;
+        if (hasInstanceChange == true || hasInteractionLightChange == true || hasFlickerChange == true ||
             hasFluidChange == true || isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
             (shouldSimulate == true &&
              (motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)) ||
@@ -798,7 +854,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                                               world.Fluids.GetRevision(),
                                                               hasInteractionLightChange == true ||
                                                                   hasFlickerChange == true || hasSkyChange == true,
-                                                              hasSequenceChange);
+                                                              hasInstanceChange);
             if (hasBehaviorChange == true)
             {
                 world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
@@ -811,7 +867,20 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 world.Sequences.Finish(updated == rhi::RasterStatus::Ready, world.Scene);
             }
-            if ((hasInteractionLightChange == true || hasSequenceChange == true) && updated != rhi::RasterStatus::Ready)
+            if (stagedPickupOrNull != nullptr)
+            {
+                stagedPickupOrNull->Finish(updated == rhi::RasterStatus::Ready, world.Scene);
+                if (updated == rhi::RasterStatus::Ready)
+                {
+                    prompt = DoorPrompt::None;
+                    ShowDoorPrompt(native, prompt);
+                    if (shouldVerifyRoute == true)
+                    {
+                        LUDUS_LOG_INFO(LOG_PLAYER, "Pickup prompt cleared at frame {}.", frames);
+                    }
+                }
+            }
+            if ((hasInteractionLightChange == true || hasInstanceChange == true) && updated != rhi::RasterStatus::Ready)
             {
                 if (hasSkyChange == true && (world.SampleEarthSky(utcDays) == false ||
                                              world.BuildView({ .Width = width, .Height = height }, 0, view) == false))
@@ -824,7 +893,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                                 world.Fluids.GetRevision(),
                                                 hasInteractionLightChange == true || hasFlickerChange == true ||
                                                     hasSkyChange == true,
-                                                hasSequenceChange);
+                                                hasInstanceChange);
             }
             if (updated == rhi::RasterStatus::CapacityExceeded)
             {
@@ -1041,7 +1110,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     return shouldVerifyFixture == false;
 }
 bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
-                const PlayerRoute* routeOrNull,
+                PlayerRoute* routeOrNull,
                 bool shouldVerifyFixture,
                 bool shouldRunProjectBehavior,
                 RouteHitchTrial* hitchTrialOrNull = nullptr) noexcept

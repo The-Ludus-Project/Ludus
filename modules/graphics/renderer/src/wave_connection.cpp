@@ -1,6 +1,7 @@
 #include "internal/wave_connection.h"
 #include "../shaders/wave_connection_layout.h"
 #include <ludus/foundation/math/enclosure.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 
 // Thanks to Shlomi Steinberg and Matt Pharr, "Wave Tracing: Generalizing The Path Integral To Wave Optics",
 // CGF45(2), e70322 (2026), Sections3.1 and4.2, https://doi.org/10.1111/cgf.70322, for coherent field sums
@@ -586,7 +587,11 @@ WaveSymmetricAxes DecomposeWaveSymmetric(const WaveTransverseSymmetric& value) n
     const float64 mean = (value.XX + value.YY) * 0.5;
     const float64 half = (value.XX - value.YY) * 0.5;
     const float64 radius = math::Sqrt(half * half + value.XY * value.XY);
-    const float64 angle = math::Atan2(value.XY, half) * 0.5;
+    // Twice the larger axis's angle. A zero denominator, which includes the isotropic case, is resolved without Atan2,
+    // as the GPU twin must: Metal returns NaN for atan2(0, 0) and -pi/2 for atan2(1, -0) (issue #2954).
+    const float64 doubledAngle =
+        half == 0 ? (value.XY > 0 ? math::kHalfPi : (value.XY < 0 ? -math::kHalfPi : 0)) : math::Atan2(value.XY, half);
+    const float64 angle = doubledAngle * 0.5;
     return { .Larger = mean + radius, .Smaller = mean - radius, .Cosine = math::Cos(angle), .Sine = math::Sin(angle) };
 }
 void EnterWaveAstigmaticLeg(const WaveConnectionChain& chain,

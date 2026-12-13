@@ -23,6 +23,7 @@ LUDUS_DEFINE_LOG_CATEGORY(LOG_PRESENTER, "GameHostPresenter");
 using ludus::foundation::float32;
 using ludus::foundation::float64;
 using ludus::foundation::uint32;
+using ludus::foundation::uint64;
 [[nodiscard]] bool Finite(float32 value) noexcept
 {
     return ludus::foundation::math::IsFinite(value);
@@ -45,6 +46,10 @@ void FramePresenter::Stop() noexcept
     // Renderer state is released while its device is alive. The device borrows the window's native target,
     // so it is destroyed next; that retires its primary surface.
     mWorld.Stop();
+    mFrames.Reset();
+    mIsTrackingFrames = false;
+    mWorldFrames = 0;
+    mSurfacePresentedFrames = 0;
     if (mHasDevice == true)
     {
         static_cast<void>(graphics::rhi::DestroyDevice(mDevice));
@@ -100,7 +105,17 @@ RunResult FramePresenter::Start(Presentation mode, bool shouldDrawWorld) noexcep
 RunResult FramePresenter::startOnWindow() noexcept
 {
     attachKeyboardSink();
-    const RunResult started = startDevice();
+    RunResult started = startDevice();
+    if (started == RunResult::Ok && mShouldDrawWorld == true)
+    {
+        // A hosted window reports when the Editor shows and returns each World frame (ADR 0028).
+        mIsTrackingFrames = mFrames.Start(mWindow->GetNativeWindowInfo().HostedSurfaceOrNull);
+        if (mIsTrackingFrames == false)
+        {
+            LUDUS_LOG_ERROR(LOG_PRESENTER, "the hosted window cannot report when its World frames are shown");
+            started = RunResult::RenderingUnavailable;
+        }
+    }
     if (started != RunResult::Ok)
     {
         // Keep the first error; release the window that the failed device start left behind.
@@ -258,13 +273,67 @@ RunResult FramePresenter::Present(const game_api::RenderParams& render) noexcept
     {
         return RunResult::RenderingUnavailable;
     }
+    recordSubmission(0);
     ++mPresentedFrames;
     return RunResult::Ok;
 }
 
+void FramePresenter::recordSubmission(uint64 frame) noexcept
+{
+    namespace rhi = graphics::rhi;
+    if (mIsTrackingFrames == false)
+    {
+        return;
+    }
+    // A frame reached the hosted surface when the surface counted another presented frame.
+    rhi::SurfaceInfo surface;
+    const bool hasSurface = rhi::GetSurfaceInfo(mDevice, mSurface, surface) == rhi::DeviceStatus::Ready;
+    const bool isHostedSubmission = hasSurface == true && surface.PresentedFrames > mSurfacePresentedFrames;
+    if (hasSurface == true)
+    {
+        mSurfacePresentedFrames = surface.PresentedFrames;
+    }
+    if (mFrames.RecordSubmission(frame, isHostedSubmission) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PRESENTER, "more World frames await the viewport than GameHost tracks");
+    }
+}
+
+bool FramePresenter::TakeWorldNotice(WorldFrameNotice& outNotice) noexcept
+{
+    namespace rhi = graphics::rhi;
+    if (mIsTrackingFrames == false)
+    {
+        return false;
+    }
+    if (mFrames.TakeNotice(outNotice) == true)
+    {
+        return true;
+    }
+    if (mHasDevice == true && mIsDeviceReady == true)
+    {
+        // Surface information also announces completed hosted frames without opening a frame.
+        rhi::SurfaceInfo surface;
+        static_cast<void>(rhi::GetSurfaceInfo(mDevice, mSurface, surface));
+    }
+    mFrames.Poll(IsWorldProducerIdle());
+    return mFrames.TakeNotice(outNotice);
+}
+
+bool FramePresenter::HasWorldTrackingFailed() const noexcept
+{
+    return mFrames.HasFailed();
+}
+
+bool FramePresenter::IsWorldIdle() const noexcept
+{
+    return mIsTrackingFrames == false || mFrames.IsIdle();
+}
+
 RunResult FramePresenter::SubmitWorld(ludus::foundation::BorrowedView<const graphics::renderer::RenderGraphMesh> meshes,
                                       const WorldDrawable& drawable,
-                                      WorldSubmission& outSubmission) noexcept
+                                      WorldSubmission& outSubmission,
+                                      uint64& outFrame) noexcept
 {
     namespace rhi = graphics::rhi;
     outSubmission = WorldSubmission::Waiting;
@@ -351,6 +420,8 @@ RunResult FramePresenter::SubmitWorld(ludus::foundation::BorrowedView<const grap
         return RunResult::Ok;
     }
     outSubmission = WorldSubmission::Submitted;
+    outFrame = ++mWorldFrames;
+    recordSubmission(outFrame);
     ++mPresentedFrames;
     return RunResult::Ok;
 }

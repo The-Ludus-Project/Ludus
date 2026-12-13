@@ -216,8 +216,19 @@ Update a task guide when a workflow changes. Separate current behavior from
 architecture proposals, and state the environment needed by a command. Do not
 turn a catalogued title into a claim that its chapter was consulted or adopted.
 
-For documentation-only work, see [Improve this wiki](../../development/wiki.md). Include the built
-site/link checks and browser evidence relevant to the change.
+For a documentation-only correction:
+
+1. Find the issue on [Ludus Kanban](https://github.com/orgs/The-Ludus-Project/projects/1)
+   and check its scope, blockers and acceptance criteria. Start a task branch
+   from freshly fetched `origin/develop` in a separate worktree. Record the
+   base with `git rev-parse HEAD` before editing.
+2. Use the page’s edit link or [All documents](../../README.md) to find the
+   source under `docs/`. Edit that file in the worktree.
+3. [Set up the documentation tools](../../development/wiki.md#preview-locally),
+   then [check the edit and the built site](../../development/wiki.md#build-and-check).
+   Review `git diff HEAD` before committing. Link the issue, summarize the
+   correction and report the commands, results and relevant browser evidence
+   in the pull request targeting `develop`.
 
 ## Propose a change
 

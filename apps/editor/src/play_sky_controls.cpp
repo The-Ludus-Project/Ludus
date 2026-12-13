@@ -98,6 +98,7 @@ PlaySkyControls::PlaySkyControls(QWidget* parent)
             scrub(mTime->dateTime().toMSecsSinceEpoch());
             mTime->clearFocus();
         }
+        mPresentedText = mTime->text();
     });
     connect(mScrub, &QSlider::sliderPressed, this, [this]() { mDragDate = mPresentedDate; });
     connect(mScrub, &QSlider::sliderReleased, this, [this]() { mDragDate = {}; });
@@ -142,6 +143,7 @@ void PlaySkyControls::End()
     mHasFrame = false;
     mIsPaused = false;
     mHasTimeEdit = false;
+    mPresentedText.clear();
     mDragDate = {};
     mPresentedDate = {};
     SetControllable(false);
@@ -242,10 +244,13 @@ void PlaySkyControls::poll()
         mMessage->clear();
         mHasFrame = true;
     }
-    if (mTime->hasFocus() == false)
+    // Keep presenting while the field only holds focus, for example after Step or Reset, whose buttons do not take
+    // focus on macOS. Stop only once the author types, which makes the text differ from the last presented time.
+    if (mTime->hasFocus() == false || mTime->text() == mPresentedText)
     {
         const QSignalBlocker blocker(mTime);
         mTime->setDateTime(instant);
+        mPresentedText = mTime->text();
     }
     if (mScrub->isSliderDown() == false)
     {

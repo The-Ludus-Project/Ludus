@@ -7669,14 +7669,23 @@ deferred packages are rejected and must be cooked again. Version 31 appends the
 `DeferredOpaqueGBufferFragment` role described below; version 30 packages remain
 accepted and draw every material through the coverage-testing G-buffer fragment.
 
-Select **ZPrepass** in the preview configuration
-selector to enable a separate depth-only pass. That pass clears and stores depth;
-a GPU-only fullscreen transfer copies it into the G-buffer depth owner, and the
-material pass loads it with `LessEqual`. RHI currently associates private depth with
+### Check masked coverage with ZPrepass
+
+In the preview configuration selector, switch from **Default** to **ZPrepass**
+with the same camera and an alpha-masked surface in front of an opaque one.
+Check that the rear surface stays visible through a hole and the front surface
+still wins at a solid texel. A sample at the cutoff counts as solid.
+The [G3 cutout fixture](../architecture/graphics-debugging.md#delivered-g3-renderdoc-contract-and-replay)
+gives exact sample positions and expected depths.
+
+**ZPrepass** adds a depth-only pass that clears and stores depth.
+A GPU-only fullscreen transfer copies it into the G-buffer depth owner. The
+material pass tests against it with `LessEqual` for conventional depth or
+`GreaterEqual` for reverse-Z. RHI currently associates private depth with
 the first color attachment, so the transfer avoids sampling a bound allocation.
 The resolve exports the resulting depth back to the logical output. Both geometry passes use the same
 geometry transforms, camera and viewport-relative extent. The prepass uses the same authored vertex stage and writes
-no color. Opaque packets use the editable `main_shaders/depth.slang` void function without material evaluation.
+no color. Opaque packets use `DepthMain` in `main_shaders/depth.lusl` without material evaluation.
 Masked packets run afterward through the existing `ForwardShadow` coverage fragment, with color writes disabled;
 its encoded shadow color is ignored and fixed-function raster depth is stored. Both retain the color pass's vertex
 stage, instances, material uniforms, base texture and sampler. The shared `SampleBaseTexel` helper applies UV0/UV1
@@ -7711,6 +7720,8 @@ ctest --test-dir out/sdk-masked-prepass --output-on-failure
 The native renderer SDK configuration also builds this consumer and registers its CTest. The source-tree G3 fixture adds native depth samples,
 vertex-alpha threshold checks, rejected-update preservation, LUSL/Slang parity and
 [real RenderDoc replay inspection](../architecture/graphics-debugging.md#g3-measured-headless-replay-evidence).
+
+### Clustered light assignment
 
 Light assignment reuses the [portable L5 clustered profile](../architecture/renderer-systems.md#l5-opt-in-portable-scaling).
 The CPU builds conservative 8×8×8 world-space cells over the scene's transformed
@@ -13592,7 +13603,9 @@ the measured light travels and `y = P × x`. At each scattering event of a path:
    event's normal `n` (the half vector of a rough lobe, the oriented shading normal of
    glass). Its normal is `s = normalize(i × n)`. At normal incidence, where `i × n`
    vanishes, the event uses `i × P`, and for exact backscatter the frame's current
-   `y`; any `s` across the normal gives the same Mueller matrix there.
+   `y`; any `s` across the normal gives the same Mueller matrix there. The
+   [sweep below](#frame-and-grazing-singularities) shows that the switches between
+   these choices leave no discontinuity.
 2. The covector **rotates** into the outgoing s/p frame, `x = p = s × P`, `y = s`.
    The angle `phi` from the current `x` to `p` enters only as `cos 2phi = px^2 - py^2`
    and `sin 2phi = 2 px py`, where `(px, py)` are `p`'s components in the current
@@ -13694,12 +13707,16 @@ Eq. (1), checks the ellipsometric ratio `r_p/r_s = tan(Psi) exp(i Delta)`:
 - **Lights** emit natural, unpolarized light. With `WT_LIGHT_POLARIZER` `1`, light
   leaves every light through an ideal linear polarizer whose axis is the setting's
   world axis projected across the light's direction: the measurement becomes
-  `(c0 + c1 cos 2theta + c2 sin 2theta)/2`. A direction along the axis passes nothing.
+  `(c0 + c1 cos 2theta + c2 sin 2theta)/2`. A direction along the axis has no
+  transverse orientation; it measures the average over the polarizer's orientations,
+  `c0/2`, which is the limit of the nearby directions for every measurement without a
+  linear part.
 - **The camera** measures the intensity, covector `(1, 0, 0, 0)`. With
   `WT_CAMERA_POLARIZER` `1`, an ideal linear analyzer at the setting's angle from the
   image's right towards its up measures `(1/2, 1/2, 0, 0)` in a frame whose `x` is
   the analyzer axis. A reference capture's analyzer is a world axis, projected
-  across each camera ray.
+  across each camera ray. A camera ray along that axis measures the average over the
+  analyzer's orientations, `(1/2, 0, 0, 0)`.
 
 #### Circular and elliptical polarization
 
@@ -13736,6 +13753,11 @@ looks toward the source, so a right-handed field turns clockwise on the image.
   (axis turned by 90 degrees, `-chi`) not at all. `chi = 45` degrees is a
   right-circular analyzer: the retarder turns right-circular light into linear light
   at 45 degrees, which the polarizer passes.
+- **Axis along the propagation.** As for the linear polarizers (issue #2954), a
+  polarizer or analyzer with no transverse axis measures the average over its
+  orientations. Only the circular part survives that average: the analyzer's
+  covector is `(1/2)(1, 0, 0, sin 2chi)`, and the light polarizer measures
+  `(1/2)(c0 + sin 2chi c3)`.
 
 `wave_polarization.slang` provides `MakeWaveEllipticalStokes`,
 `ApplyWaveQuarterWaveRetarder`, `ApplyWaveQuarterWaveRetarderToCovector`,
@@ -13779,6 +13801,101 @@ light. [Wave-aware light sampling](#wave-aware-light-sampling) draws the light p
 from the scalar interference proposal; the polarization factor is part of the
 integrand, and the estimator divides by the proposal's exact density, so the
 estimate stays unbiased.
+
+#### Frame and grazing singularities
+
+The frames and Mueller matrices above have singular configurations: normal
+incidence and exact backscatter, where the plane of incidence is undefined; grazing
+incidence, where transmission vanishes; and polarizer axes along the propagation. Issue
+#2954 sweeps them. `wave_polarization_sweep.h` builds 41,937 cases:
+
+- **Events:** conductor and rough (half-vector) reflection, solid glass reflected and
+  refracted from either side, thin glass reflected and transmitted, a relay through a
+  slab, and total internal reflection followed by a conductor.
+- **Angles:** 23 incidence angles from 0 to 90 degrees, with pairs on both sides of
+  each frame switch: `|i × n|^2 = 1e-10` at sine `1e-5`, and `|i × P|^2 = 1e-10` at
+  sine `5e-6` for a mirror (`1e-5` for a rough event).
+- **Normals and azimuths:** a generic normal, the `z` axis (where binary32 directions
+  near the normal are exact) and the `y` axis (where `MakeWavePolarizationAxis` changes
+  its helper), at three azimuths of the plane of incidence.
+- **Polarizers:** crossed polarizers at three analyzer angles, an analyzer or light
+  polarizer along its propagation, and each polarizer alone. Each arrangement runs
+  linear, right-circular, and with a left-circular analyzer and a right-handed
+  elliptical light (`chi = 0.3`); see
+  [Circular and elliptical polarization](#circular-and-elliptical-polarization).
+
+The reference transports the light's Stokes vector forward in binary64, with explicit
+s/p frames, `atan2` frame angles and the glass transmittances of the textbook
+amplitude transmission coefficients. The helpers carry the camera's covector backward
+in binary32. The sweep found two discontinuities in the polarization helpers and no
+frame error, and its capture found a third in the GPU's astigmatic relay:
+
+- **Grazing transmission.** Glass transmission took `T = 1 - R`, which cancels
+  towards grazing incidence: at `cos_i = 1e-7` solid glass gave `b = 0.29` instead
+  of `0.385`, and below `1e-8` the identity. Both `T_s` and `T_p` vanish like `cos_i`
+  with `T_p/T_s -> eta^2`. The helpers now take `T = 4 cos_i Re(u conj(v))/|u + v|^2`
+  from each coefficient `r = (u - v)/(u + v)` and divide out `4 cos_i`. Transmission
+  then reaches its limit, `b = (eta^2 - 1)/(eta^2 + 1)` and `c = 2 eta/(eta^2 + 1)` for
+  solid glass, at grazing incidence itself. Glass sampling picks transmission with a
+  probability proportional to `T`, so these paths carry ordinary weight. A
+  transmission without a transmitted wave (total internal reflection) keeps the
+  identity, which no path samples.
+- **Axes along the propagation.** A light polarizer whose axis lay within `1e-5` of the
+  light's direction passed nothing, although every nearby direction passes half of
+  unpolarized light. An analyzer there took an arbitrary helper axis. Both now measure
+  the average over their orientations, as described under
+  [Sources and sensor](#sources-and-sensor).
+- **Nearly normal relays on Metal.** A slab tilted by `1e-4` radians or less turns its
+  legs so little that the relay's footprint, although
+  [astigmatic](#astigmatic-relays), is exactly isotropic in binary32. The envelope cone
+  took its axis from `atan2(D_xy, (D_xx - D_yy)/2)`, which Metal evaluates to NaN for
+  `atan2(0, 0)`; its cosine and sine then collapsed the cone's axis, and the GPU
+  rejected the relay as an invalid shadow segment, while the binary64 CPU oracle
+  accepted it. Both implementations now resolve a zero half difference without
+  `atan2`: an isotropic footprint keeps the leg's first axis. Exact normal incidence was
+  unaffected, because its legs are parallel and stay stigmatic.
+
+After these fixes, on an Apple M5:
+
+- **CPU oracle** (`wave_polarization_tests.cpp`, `[wave-polarization]`): every
+  measurement is within `2e-6` of the reference (worst `2.0e-7`), as is every Mueller
+  element (worst `3.5e-7`). Steps between neighbouring angles match the reference's
+  steps within twice the tolerance. Turning the sensor's frame changes no measurement by
+  more than `2.4e-7`; rotating the whole setup rigidly, which moves the world helper
+  axis, by more than `6.0e-7`. Glass transmission matches its analytic grazing limit
+  within `2e-6` for `cos_i` from 0 to `1e-6`. No case produces a NaN.
+- **GPU** (`wave_polarization_sweep_gpu_tests.cpp`, `[reference-compute]`): the
+  test-only kernel `wave_polarization_sweep_gpu.slang` runs `wave_polarization.slang` on
+  every case, with the sensor frame turned by a different angle per case. Its Mueller
+  matrices, light propagation and measurements equal the CPU oracle's within `2e-6`
+  (on Metal they are bit for bit equal), and its frame is unit and transverse. Its
+  covector, expressed in the CPU's frame, matches as well: near a frame switch one
+  rounding may choose a different `s` axis. Measurements lie within `2e-6` of the
+  binary64 reference (worst `2.2e-7`). The kernel dispatches 1,024 cases at a time,
+  within the RHI's default 256 KiB readback.
+- **Transport** (`reference_compute_tests.cpp`): reference captures of Malus's law
+  through a glass slab and by glass reflection, at tilts of 0, `4.9e-6`, `5.1e-6`,
+  `9.9e-6`, `1.01e-5` and `1e-3` radians, read `(1/2) cos^2(theta)` of the scalar capture
+  within `2e-5` per pixel on the CPU oracle and the GPU for analyzers at 0, 60 and
+  90 degrees. Before the relay fix the GPU rejected every tilt from `4.9e-6` to `1e-4`.
+  `wave_astigmatism_tests.cpp` checks the decomposition of isotropic and equal-diagonal
+  footprints, including a negative-zero half difference.
+- **Kernel sizes:** the fixes add no `[noinline]` helper. Cooked to SPIR-V, the largest
+  per-program kernel, ShadeWave of multiple-edge UTD with bidirectional light
+  vertices and polarization, grows from 1,666,732 to 1,669,804 bytes, 427,348 under
+  the 2 MiB artifact limit. With wave-aware light points it grows from 1,033,304 to
+  1,036,356 bytes. The Metal check "Scene wave graph repeats its wave and
+  closure-program exports bit for bit" passed 64 of 64 runs.
+
+Near the critical angle `cos_t = sqrt(1 - sin_i^2/eta^2)` is ill-conditioned:
+binary32 resolves `cos_t^2` only to about its unit roundoff `epsilon`, so `cos_t` and
+the Mueller matrix only to about `epsilon/cos_t`. The sweep widens its tolerance by
+that amount for each solid-glass event; this matters only for a relay that enters at
+grazing incidence and so leaves at the critical angle.
+
+Edge operators (UTD, multiple-edge UTD and Fraunhofer) build no frame: their
+coefficients are equal for both polarizations, so they leave the covector unchanged,
+and the sweep covers the receiver and light-vertex events around them.
 
 #### Approximations and omissions
 
@@ -14702,7 +14819,9 @@ shape of the leg's far end and is a cylinder where the near end is wider. A dist
 source's cone is the cylinder of `sqrt(2)` times its waist ellipse. The cone/triangle
 and cone/box tests of Emre, Kanak and Steinberg trace it unchanged. Its flattest
 admitted cross-section has a minor/major ratio of `0.001`
-(`LUDUS_WAVE_CONNECTION_MIN_MINOR_TO_MAJOR`); a flatter cone is widened to it.
+(`LUDUS_WAVE_CONNECTION_MIN_MINOR_TO_MAJOR`); a flatter cone is widened to it. A
+circular far end keeps the leg's first transverse axis (see
+[Frame and grazing singularities](#frame-and-grazing-singularities)).
 
 **Operators.**
 

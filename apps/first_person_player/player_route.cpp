@@ -3,6 +3,8 @@
 #include "player_world.h"
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/filesystem/filesystem.hpp>
+#include <ludus/foundation/logging/log.hpp>
+#include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 namespace ludus::first_person
@@ -11,6 +13,7 @@ using namespace foundation;
 using parsing::JsonValue;
 namespace
 {
+LUDUS_DEFINE_LOG_CATEGORY(LOG_ROUTE, "WorldRoute");
 namespace format = content::scene_format;
 constexpr usize MAX_ROUTE_BYTES = usize{64} * 1024;
 constexpr usize MAX_ROUTE_ENTRIES = 128;
@@ -41,10 +44,21 @@ bool ReadOpacitySamples(JsonValue samples, float64 endpoint, Array<float32>& out
     return opacity == endpoint;
 }
 
-bool ReadDoorway(JsonValue row, WorldDoorway& outDoorway) noexcept
+bool ReadRegion(JsonValue row, math::Vector3d& outCentreWorld, float64& outReachMetres) noexcept
 {
     constexpr usize COORDINATE_COUNT = 3;
     const JsonValue centre = row.Get("position");
+    return centre.Array() == true && centre.Count() == COORDINATE_COUNT &&
+           centre.At(0).Number(outCentreWorld.X) == true && centre.At(1).Number(outCentreWorld.Y) == true &&
+           centre.At(2).Number(outCentreWorld.Z) == true && math::IsFinite(outCentreWorld) == true &&
+           row.Get("reach").Number(outReachMetres) == true && math::IsFinite(outReachMetres) == true &&
+           outReachMetres > 0 && outReachMetres <= static_cast<float64>(format::MAX_PLAYABLE_INTERACT_REACH_METRES) &&
+           // Compare the decimal lower endpoint at the same precision as the cooked reach limit.
+           static_cast<float32>(outReachMetres) >= format::MIN_PLAYABLE_INTERACT_REACH_METRES;
+}
+
+bool ReadDoorway(JsonValue row, WorldDoorway& outDoorway) noexcept
+{
     const JsonValue fade = row.Get("fade");
     const bool isValid = fade.Valid() == false
                              ? row.Fields({"from", "to", "spawn", "position", "reach"})
@@ -54,13 +68,8 @@ bool ReadDoorway(JsonValue row, WorldDoorway& outDoorway) noexcept
                                    ReadOpacitySamples(fade.Get("in"), 0, outDoorway.FadeIn) == true;
     return isValid == true && ReadIdentity(row.Get("from"), outDoorway.From) == true &&
            ReadIdentity(row.Get("to"), outDoorway.Destination.World) == true &&
-           ReadIdentity(row.Get("spawn"), outDoorway.Destination.Spawn) == true && centre.Array() == true &&
-           centre.Count() == COORDINATE_COUNT && centre.At(0).Number(outDoorway.CentreWorld.X) == true &&
-           centre.At(1).Number(outDoorway.CentreWorld.Y) == true &&
-           centre.At(2).Number(outDoorway.CentreWorld.Z) == true && math::IsFinite(outDoorway.CentreWorld) == true &&
-           row.Get("reach").Number(outDoorway.ReachMetres) == true && math::IsFinite(outDoorway.ReachMetres) == true &&
-           outDoorway.ReachMetres >= static_cast<float64>(format::MIN_PLAYABLE_INTERACT_REACH_METRES) &&
-           outDoorway.ReachMetres <= static_cast<float64>(format::MAX_PLAYABLE_INTERACT_REACH_METRES);
+           ReadIdentity(row.Get("spawn"), outDoorway.Destination.Spawn) == true &&
+           ReadRegion(row, outDoorway.CentreWorld, outDoorway.ReachMetres);
 }
 } // namespace
 
@@ -146,8 +155,11 @@ bool PlayerRoute::Load(std::string_view path) noexcept
     uint64 version = 0;
     const usize separator = path.rfind('/');
     const std::string_view directory = separator == std::string_view::npos ? "" : path.substr(0, separator + 1);
-    if (root.Fields({"version", "start", "worlds", "doorways"}) == false ||
-        root.Get("version").Integer(version) == false || version != ROUTE_VERSION ||
+    const JsonValue pickups = root.Get("pickups");
+    const bool hasRouteFields = pickups.Valid() == true
+                                    ? root.Fields({"version", "start", "worlds", "doorways", "pickups"})
+                                    : root.Fields({"version", "start", "worlds", "doorways"});
+    if (hasRouteFields == false || root.Get("version").Integer(version) == false || version != ROUTE_VERSION ||
         start.Fields({"world", "spawn"}) == false ||
         ReadIdentity(start.Get("world"), candidate.mStart.World) == false ||
         ReadIdentity(start.Get("spawn"), candidate.mStart.Spawn) == false || worlds.Array() == false ||
@@ -181,6 +193,60 @@ bool PlayerRoute::Load(std::string_view path) noexcept
             return false;
         }
     }
+    if (pickups.Valid() == true && pickups.Array() == false)
+    {
+        LUDUS_LOG_ERROR(LOG_ROUTE, "{} / pickups must be an array. Supply one row per collectible prop.", path);
+        return false;
+    }
+    for (usize i = 0; i < pickups.Count(); ++i)
+    {
+        const JsonValue row = pickups.At(i);
+        WorldPickup pickup;
+        std::string_view retention;
+        if (row.Fields({"world", "entity", "position", "reach", "retention"}) == false ||
+            ReadIdentity(row.Get("world"), pickup.World) == false || candidate.hasWorld(pickup.World) == false ||
+            ReadIdentity(row.Get("entity"), pickup.Entity) == false ||
+            row.Get("retention").String(retention) == false || (retention != "session" && retention != "visit"))
+        {
+            LUDUS_LOG_ERROR(LOG_ROUTE,
+                            "{} / pickups[{}]: provide a route world, prop entity, position, reach and "
+                            "retention of session or visit.",
+                            path,
+                            i);
+            return false;
+        }
+        if (ReadRegion(row, pickup.CentreWorld, pickup.ReachMetres) == false)
+        {
+            LUDUS_LOG_ERROR(LOG_ROUTE,
+                            "{} / pickups[{}] / {} / {}: set position to three finite World coordinates "
+                            "and reach to {} through {} metres.",
+                            path,
+                            i,
+                            pickup.World,
+                            pickup.Entity,
+                            format::MIN_PLAYABLE_INTERACT_REACH_METRES,
+                            format::MAX_PLAYABLE_INTERACT_REACH_METRES);
+            return false;
+        }
+        for (const WorldPickup& existing : candidate.mPickups)
+        {
+            if (existing.World == pickup.World && existing.Entity == pickup.Entity)
+            {
+                LUDUS_LOG_ERROR(LOG_ROUTE,
+                                "{} / pickups[{}]: remove the duplicate binding for {} / {}.",
+                                path,
+                                i,
+                                pickup.World,
+                                pickup.Entity);
+                return false;
+            }
+        }
+        pickup.ShouldRetain = retention == "session";
+        if (candidate.mPickups.TryAdd(pickup) == false)
+        {
+            return false;
+        }
+    }
     *this = Move(candidate);
     return true;
 }
@@ -195,6 +261,11 @@ bool PlayerRoute::hasWorld(std::string_view world) const noexcept
         }
     }
     return false;
+}
+
+BorrowedView<WorldPickup> PlayerRoute::GetPickups() noexcept
+{
+    return mPickups.AsView();
 }
 
 WorldDestination PlayerRoute::GetStart() const noexcept
