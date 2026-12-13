@@ -8125,6 +8125,155 @@ byte offset 4 set to 39. Versions 39 and 40 have identical record layouts.
 The older version disables the near regions while preserving the compiled
 shaders, export size and World.
 
+#### Directional allocation beyond the near split
+
+**Keep the 10–12 m default.** Moving the overlap helped the narrow doorway
+crossing, but disabled the fine map on every wide view. The three-map control
+reduced error on this route at the cost of a coarser fallback and more caster
+draws. Neither warrants changing the default graph, World viewport controls or
+installed game packages. These are offline comparisons for
+[issue 1992](https://github.com/The-Ludus-Project/Ludus/issues/1992).
+
+Rebuild the relocated consumer above. Run from the repository root with
+Python 3.12 and NumPy 2 (measured with 2.5.5).
+
+```bash
+mkdir -p out
+LUDUS_MEASURE_DIRECTIONAL_REPLAY=1 LUDUS_DIRECTIONAL_CAPTURE=out/sdk.raw \
+  out/replay/ludus_directional_near_replay > out/replay.log
+python tests/sdk_consumer/directional_near/compare_sampling.py out/replay.log out/sdk.raw out/sampling.json
+python tests/sdk_consumer/directional_near/test_sampling.py
+```
+
+The arm64 Metal SDK at `792fc671a` recooked linear package SHA-256
+`ff8092fd0f6427b3f26a72c525d223503ebbe7484b661b3ed7356b630d9b1e7a`.
+Its first 24 images matched the **published** World hash above. The script
+checks that hash and consumes the SDK's actual camera and light sequence
+through revision 44. The maximum difference from the 44 measured centre
+values was 0.00162, rounded up. Only this baseline ran on Metal.
+
+The model intersects camera rays with the visible floor, excludes the wall
+and roof, and tests independent rays toward each light against the quads.
+At map texel centres it rasterizes their projected bounds, packs depth and
+slope, and compares four taps at exact receiver positions. This isolates
+allocation from depth reconstruction uncertainty. The extended views add
+0.7 and 1.35 radian lenses, a 12 cm opening, the ±1,500 m offscreen wall at
+0.05 rise/run, an elevated 12 cm receiver strip, a 40-to-9 m cut and turns
+across the doorway. There are 172 light frames and 889,581 receiver pixels,
+including 1,536 on the strip. The JSON includes each frame, both worst
+projected texel dimensions, and median, p95 and maximum absolute visibility
+error per depth band. Each nonzero blend contributor counts toward the
+worst footprint, following the maximum-error question in
+[Lloyd et al., §5](https://gamma-web.iacs.umd.edu/WNP/files/WNP-REVISED.pdf).
+
+| Forward depth (m) | Shipped worst X × Y (pixels) | Shipped MAE / p95 | Shifted MAE | Middle MAE | Current depth MAE | Pages MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Below 10 | 216 × 7 | 0.01092 / 0 | 0.01986 | 0.01092 | 0.02872 | 0.00221 |
+| 10–12 | 632 × 275 | 0.22741 / 0.972 | 0.01018 | 0.01415 | 0.02441 | 0.00173 |
+| 12–14 | 526 × 223 | 0.34927 / 1 | 0.00854 | 0.01367 | 0.01926 | 0.00227 |
+| 14–16 | 450 × 187 | 0.11405 / 1 | 0.04980 | 0.00892 | 0.01548 | 0.00177 |
+| 16–30 | 395 × 165 | 0.06307 / 1 | 0.06307 | 0.00217 | 0.02873 | 0.00172 |
+| 30–32 | 210 × 30 | 0.14119 / 1 | 0.14119 | 0.10470 | 0.14119 | 0.01644 |
+| 32 and beyond | 197 × 28 | 0.02222 / 0 | 0.02222 | 0.02222 | 0.02222 | 0.00322 |
+
+The common per-light reservation is 1,310,720 texels or 10 MiB at four
+bytes each for colour and depth, including a one-texel border per side.
+This counts occupied regions within the atlas. It excludes physical packing,
+sky and overlapping generations. The shipped 512² + 1024² and shifted
+14–16 m layouts use identical fits. The third range, suggested by
+[redorav's capture, Shadow Maps](https://www.elopezr.com/the-rendering-of-middle-earth-shadow-of-mordor/),
+uses 512² near, 512² at twice the step through 30–32 m, and 768 × 1024
+whole-scene. Apply the same snapped-sphere guard to each local range.
+A failed fit uses the next available map. At 9, 10, 11, 12 and 16 m the
+blocked Sun probe read 0, 0.010, 0.563, 1 and 1 in the baseline model,
+0, 0, 0, 0 and 0.996 shifted, and zero throughout with the middle map.
+
+| Policy | All-pixel MAE | Worst consecutive edge drift (m) | Missing edges | Cold draws |
+| --- | ---: | ---: | ---: | ---: |
+| Shipped | 0.06233 | 0.0875 | 36 | 688 |
+| Shifted | 0.02601 | 0.0459 | 32 | 624 |
+| Middle | 0.01136 | 0.0783 | 17 | 968 |
+| Current depth | 0.02725 | <0.0001 | 42 | 568 |
+| Previous frame | 0.02876 | <0.0001 | 41 | 572 |
+| Sparse depth | 0.03431 | 0.0004 | 43 | 580 |
+
+Track the 50% contour in 5 mm steps across a fixed world line even when
+off camera. Count missing geometric edges separately and never measure
+drift across a disappearance. Each enabled map costs two draws and 24
+triangles on a cold fill. These totals assume no reuse. For a replacement,
+require lower route error, no more than 0.005 extra mean error and at most
+10% growth in either worst footprint below 10 m and beyond 32 m.
+Shifting lost the near fit in 32 frames. Middle also lost its intermediate
+fit in 32 frames and increased the far X maximum from 196.7 to 265.5 pixels.
+Both fail before a GPU or atlas lifetime trial.
+
+- **Depth analysis.** Inspired by [Lauritzen, Salvi and Lefohn](https://www.intel.com/content/www/us/en/developer/articles/technical/sample-distribution-shadow-maps.html),
+  round the visible 90th percentile up to a metre and clamp the end to
+  12–20 m. Keep the two-metre blend. Previous-frame and every-128th
+  sampling changed 60 and 52 choices respectively. The current CPU selection
+  took 0.096 / 1.533 ms median / p95 on already available depths. A runtime
+  version would need depth production, reduction and a dependency before
+  caster submission, or delayed results. No GPU synchronization time is
+  included. Reuse the existing caster sets.
+- **Pitch.** At (0, 0, 2) sweep 0–89° from the Sun direction with a fixed
+  1.35 radian lens. Apply [Wimmer, Scherzer and Purgathofer, §§4.3–4.4](https://www.cg.tuwien.ac.at/research/vr/lispsm/wimmer-egsr04-lispsm.pdf)
+  to the same square with a 1 m design near distance and 12 m end. Preserve
+  the entire near width, leaving unused texels toward the far side. Both
+  dimensions were within 5% of uniform through 0.5°, outside by 1°.
+  At 45° the footprint grew from 2.65 × 1.87 to 7.08 × 8.97 pixels.
+  Maximum adjacent edge drift rose from zero to 0.105 m. The JSON flags
+  off-frustum projections, including the two extremes. These fixed probes
+  measure the mapping even when the camera cannot see the edge.
+- **Receiver pages.** Following [Giegl and Wimmer](https://www.cg.tuwien.ac.at/research/publications/2007/GIEGL-2007-QV1/),
+  rank world pages by pixel count. Replace only the near reservation with
+  64 pages of 64², each with 62² useful samples at quarter step. Demand
+  reached 379 pages. New requests were 25.5 / 289 / 341 median / p95 / max
+  per light frame. Fills were 11 / 56 / 64, totaling 2,858 or 5,716 caster
+  draws before culling. Whole-scene fallback covered 57,764 pixels and
+  combined MAE was 0.00223. This assumes immediate fills and excludes the
+  page table. The work spikes need a scheduling and residency budget.
+
+##### Separate contact from lost coverage
+
+For a receiver rising 0.5 m/m, sweep light rises 0.55, 0.6 and 0.8,
+vertical gaps 0, 2 and 10 mm and 64 phases of a wall over one near texel.
+Hold a 128 m local depth range. Compare the shipped caster plane against a
+receiver tangent at each tap with two depth codes of epsilon, adapting
+[Dou et al., §§2–3](https://jcgt.org/published/0003/04/08/paper-lowres.pdf).
+Both had zero false shadow on the bare slope. At 0.55 with true contact
+the worst horizontal detachment grew from 1.037 to 1.070 m. Even with
+perfect comparisons 12.94% of blocked samples had less than half caster
+coverage. Blending against the all-lit coarse endpoint raised mean blocked
+visibility from 0.178 at 10 m to 0.589 at 11 m and 1 at 12 m for the
+caster plane. Computing receiver gradients and projecting them per tap
+has no demonstrated benefit here.
+
+For a 0.2-texel projected strip moving over 256 phases, test one conservative
+interval per cell, inspired by [Lecocq et al.](https://jmarvie.com/publication/2014_03_i3d/sub-pixel-shadow-mapping/).
+Round two 8-bit endpoints outward. With bias removed, centre sampling
+missed 204 phases. Intervals missed none. Budget a second eight-byte
+record per texel and halve the one-dimensional resolution to match bytes.
+Mean absolute frame change on the moving stencil was 0.00713 at baseline,
+zero with full intervals and 0.01024 at equal bytes. Conservative GPU
+coverage and attachment support remain unproven. Keep this one-edge model
+offline.
+
+##### Static far receiver control
+
+A 512² patch at 0.0234375 m per light texel covers the thin opening at the
+fixed Sun pose. Merge four neighbours only when their floor depth intervals
+intersect, adapting [Scandolo, Bauszat and Eisemann](https://doi.org/10.1111/cgf.12835).
+The flat 16-bit map and 32-bit quadtree agreed with independent visibility
+at all grid centres and on the 128-sample split crossing. Moving 0.49 texel
+off centre gave 0.00781 MAE. Flat storage was 524,288 bytes, tree storage
+8,660 bytes and interval scratch 1,398,100 bytes, excluding Python objects.
+One offline run took 7.10 ms for the flat cook plus 13.26 ms to compress.
+The 128 lookups took 19 versus 182 µs. The model selects live shadows on
+wall, mask or light changes. This floor-only approximation does not justify
+a runtime format. The 18 km receiver is flat and the remote blocker is a
+mesh. There is no missed heightfield horizon here to trigger the conditional
+terrain compression, live rebuild or streaming studies.
+
 ### Sky visibility
 
 Without occlusion, environment and Atmosphere sky light reach every surface,
