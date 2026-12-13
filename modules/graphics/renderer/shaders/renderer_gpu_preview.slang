@@ -174,7 +174,8 @@ float4 Texel(uint t, int x, int y, uint map)
 // artifact limit. SPIRV-Cross still marks the MSL function always_inline, and
 // Slang emits no inlining hint for Metal, WGSL or GLSL source; Vulkan drivers
 // make their own inlining decision when compiling the SPIR-V.
-[noinline] float4 Texture(uint t, float2 uv, uint map = 0)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED
+float4 Texture(uint t, float2 uv, uint map = 0)
 {
     if ((map == 2 ? asuint(Surface(t, 8).z) : asuint(Surface(t, map == 1 ? 6 : 4).w)) == 0)
         return float4(1);

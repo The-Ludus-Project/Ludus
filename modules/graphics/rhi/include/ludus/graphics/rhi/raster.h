@@ -444,13 +444,13 @@ enum class RasterBindingIndexing : ludus::foundation::uint8
     /// Per-invocation indices; requires explicitly requested optional bindless support.
     NonUniform,
 };
-/// One immutable layout entry; binding numbers must be unique and below the enabled Interface.MaxBindings.
 /// Largest structured storage element (record stride) a DXIL shader admits, in bytes. A storage
 /// binding whose record is larger declares byte-address storage (RasterBinding::IsByteAddressed);
 /// the Direct3D 12 backend rejects a larger structured stride. Thanks to Microsoft and the DirectX
 /// Shader Compiler contributors, "DxilConstants.h" (DXIL::kMaxStructBufferStride):
 /// https://github.com/microsoft/DirectXShaderCompiler/blob/main/include/dxc/DXIL/DxilConstants.h
 inline constexpr ludus::foundation::usize MAX_DXIL_STRUCTURED_STRIDE_BYTES = 2048;
+/// One immutable layout entry. Binding numbers must be unique and below the enabled Interface.MaxBindings.
 struct RasterBinding final
 {
     /// Group/set-zero binding number.
