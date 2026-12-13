@@ -1,6 +1,8 @@
 """Scene compute passes: ComputePipeline nodes lowered into the ordered ray sequence."""
 from copy import deepcopy
 import json
+import struct as struct_module
+from unittest import mock
 import os
 import re
 import shutil
@@ -16,6 +18,7 @@ from test_render_graph_ray import find_ray_compute
 ROOT = Path(__file__).resolve().parents[2]
 SCENE_COMPUTE = ROOT / 'tests/sdk_consumer/rg2/scene_compute'
 COMPUTE_MIXED = ROOT / 'tests/sdk_consumer/rg2/compute_mixed'
+NATIVE_EDGE_TABLE = ROOT / 'tests/sdk_consumer/rg2/native_edge_table'
 NATIVE_TOOLS = ('LUDUS_RG1_SLANG', 'LUDUS_RG1_HELPER', 'LUDUS_RG1_CROSS')
 
 
@@ -734,7 +737,7 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
                 accepted = (root / 'build/current.json').read_bytes()
                 nodes['shade']['invocation']['traversal'] = 'NativeQuery'
                 graph_path.write_bytes(graph.canonical_asset(document))
-                with self.assertRaisesRegex(ToolingError, 'WebGPU scene compute.*software traversal'):
+                with self.assertRaisesRegex(ToolingError, 'WebGPU and Direct3D 12 scene compute.*software traversal'):
                     build.build_package(manifest_path, root / 'build', **options)
                 self.assertEqual(accepted, (root / 'build/current.json').read_bytes())
             if target == 'spirv':
@@ -1183,7 +1186,8 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             root = Path(temporary)
             package, recipe, wrapper = self.build(SCENE_COMPUTE, root, 'main_shaders/produce_diffraction.slang')
             self.assertTrue(recipe['color_input'])
-            self.assertIn('Texture2D<float4> GraphColorInput;', wrapper)
+            # Direct3D 12 binds by register, so the declaration also names its DXIL register.
+            self.assertRegex(wrapper, r'Texture2D<float4> GraphColorInput LUDUS_SHADER_DXIL_TEXTURE_REGISTER\(\d+\);')
             self.assertIn('RWTexture2D<float4> GraphStorageTexture;', wrapper)
             destination = root / 'color-input.lurgrt'
             execution.cook_runtime(package, destination, configuration='ColorInput')
@@ -1282,6 +1286,308 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
             self.assertEqual(['1'], self.cases(wrapper, '(scene, hit, queries, payload)'))
             self.assertEqual(['1'], self.cases(wrapper, '(scene, ray, queries, payload)'))
 
+
+# EdgesData of tests/sdk_consumer/rg2/native_edge_table/main_shaders/edges.luslh, laid out by hand with the std430
+# rules (a uint32x2 aligns to 8 bytes, an Edge is two float32x4, arrays keep their element size). The oracle owes
+# nothing to the cooker's reflection.
+EDGE_TABLE_ORACLE = {
+    'EdgesData': (9232, {'EdgesCount': 0, 'TotalWeight': 4, 'Padding': 8, 'Edges': 16, 'Weights': 8208}),
+    'Edge': (32, {'Begin': 0, 'End': 16}),
+}
+# The cooker's own limits, restored inside a test that forces byte-address storage.
+STRUCTURED_STRIDE_LIMITS = dict(ray.buffers.STRUCTURED_STRIDE_LIMITS)
+EDGE_TABLE_SLANG = ('struct Edge { float4 Begin; float4 End; };\n'
+                    'struct EdgesData { uint EdgesCount; float TotalWeight; uint2 Padding; '
+                    'Edge Edges[256]; float Weights[256]; };\n')
+
+
+def parse_record_constants(definitions):
+    """{struct: (stride, {field: offset}, record limit or None)} from byte_address_record_definitions."""
+    records = {}
+    for match in re.finditer(r'^extension (\w+) : _luslIRecordValue\n\{\n(.*?)^\}', definitions, re.S | re.M):
+        constants = dict(re.findall(r'static const uint (_lusl\w+) = (\d+);', match[2]))
+        if any(name.startswith('_luslOffset_') for name in constants):
+            fields = {name.removeprefix('_luslOffset_'): int(value) for name, value in constants.items()
+                      if name.startswith('_luslOffset_')}
+            limit = constants.get('_luslRecordLimit')
+            records[match[1]] = (int(constants['_luslStride']), fields, None if limit is None else int(limit))
+    return records
+
+
+def record_address(records, record_index, path):
+    """The byte address luslc's byte-address lowering computes for Hits[record_index].<path>.
+
+    path holds (field, element index or None) steps; the record index clamps to the record limit as in the
+    emitted `min(uint(i), T._luslRecordLimit) * T._luslStride` prefix.
+    """
+    stride, _, limit = records['EdgesData']
+    address = min(record_index, limit) * stride
+    struct = 'EdgesData'
+    for field, index in path:
+        address += records[struct][1][field]
+        if index is not None:
+            element = 'Edge' if field == 'Edges' else None
+            address += index * (records[element][0] if element else ray.buffers.WORD_BYTES)
+            struct = element
+    return address
+
+
+def write_edge_table(address_of):
+    """The bytes the fixture's primary.lusl stores into zeroed storage, placed by address_of(path)."""
+    data = bytearray(EDGE_TABLE_ORACLE['EdgesData'][0])
+
+    def store(path, form, *values):
+        struct_module.pack_into('<' + form, data, address_of(path), *values)
+    store((('EdgesCount', None),), 'I', 256)
+    store((('TotalWeight', None),), 'f', 1.0)
+    store((('Padding', None),), '2I', 7, 9)
+    store((('Edges', 0), ('Begin', None)), '4f', 0.0, 1.0, 0.0, 0.0)
+    store((('Edges', 255), ('End', None)), '4f', 0.25, 0.5, 0.75, 1.0)
+    store((('Weights', 42),), 'f', 1.0)
+    return bytes(data)
+
+
+def oracle_address(path):
+    """record_address computed from EDGE_TABLE_ORACLE for record 0."""
+    address = 0
+    struct = 'EdgesData'
+    for field, index in path:
+        address += EDGE_TABLE_ORACLE[struct][1][field]
+        if index is not None:
+            address += index * (EDGE_TABLE_ORACLE['Edge'][0] if field == 'Edges' else 4)
+            struct = 'Edge' if field == 'Edges' else None
+    return address
+
+
+class ByteAddressRecordSelectionTests(unittest.TestCase):
+    """Which records leave structured storage, and the address arithmetic their definitions bound."""
+
+    def test_only_records_past_a_structured_limit_use_byte_address_storage(self):
+        limit = ray.buffers.STRUCTURED_STRIDE_LIMITS['dxil'][1]
+        self.assertEqual(2048, limit)
+        # An ordinary record keeps its structured element on every target, Direct3D 12 included.
+        self.assertIsNone(ray.buffers.byte_address_condition(32))
+        self.assertIsNone(ray.buffers.byte_address_condition(limit))
+        self.assertEqual('defined(LUDUS_DXIL)', ray.buffers.byte_address_condition(limit + 4))
+        self.assertEqual('defined(LUDUS_DXIL)', ray.buffers.byte_address_condition(9232))
+        declaration = ray.buffers.native_record_declaration('EdgesData', False, 'GraphBuffer1', ' : register(t7)')
+        self.assertIn('#if defined(LUDUS_GRAPH_BYTE_ADDRESS_RECORDS)\nByteAddressBuffer GraphBuffer1 : register(t7);',
+                      declaration)
+        self.assertIn('#else\nStructuredBuffer<EdgesData> GraphBuffer1 : register(t7);', declaration)
+
+    def test_record_limit_keeps_every_address_inside_32_bits(self):
+        # Host admission: count × stride is capped at MAX_BUFFER_BYTES before allocation, and the emitted index
+        # clamp keeps limit × stride + the last word of a record inside both that cap and an unsigned 32-bit word.
+        for stride in (2052, 9232, ray.MAX_BUFFER_BYTES // 2 + 4, ray.MAX_BUFFER_BYTES):
+            with self.subTest(stride=stride):
+                limit = ray.MAX_BUFFER_BYTES // stride
+                last = limit * stride + stride - ray.buffers.WORD_BYTES
+                self.assertLessEqual(limit * stride, ray.MAX_BUFFER_BYTES)
+                self.assertLess(last, 2 ** 32)
+                self.assertGreater((limit + 1) * stride, ray.MAX_BUFFER_BYTES)
+
+    def test_byte_address_definitions_match_the_independent_layout_oracle(self):
+        shape = edge_table_shape()
+        definitions = ray.buffers.byte_address_record_definitions('EdgesData', 9232, shape, build)
+        records = parse_record_constants(definitions)
+        self.assertEqual({name: (stride, fields) for name, (stride, fields) in EDGE_TABLE_ORACLE.items()},
+                         {name: (stride, fields) for name, (stride, fields, _) in records.items()})
+        self.assertEqual(ray.MAX_BUFFER_BYTES // 9232, records['EdgesData'][2])
+        # The writer's stores land where the oracle puts them, and the reader decodes them from the same bytes.
+        written = write_edge_table(lambda path: record_address(records, 0, path))
+        self.assertEqual(write_edge_table(oracle_address), written)
+        self.assertEqual(256, struct_module.unpack_from('<I', written, record_address(records, 0, (('EdgesCount', None),)))[0])
+        self.assertEqual((0.25, 0.5, 0.75, 1.0), struct_module.unpack_from(
+            '<4f', written, record_address(records, 0, (('Edges', 255), ('End', None)))))
+        self.assertEqual(1.0, struct_module.unpack_from('<f', written, record_address(records, 0, (('Weights', 42),)))[0])
+        self.assertEqual(0.0, struct_module.unpack_from('<f', written, record_address(records, 0, (('Weights', 41),)))[0])
+        # The last valid edge ends exactly where the weights begin: the nested bound needs no slack.
+        self.assertEqual(EDGE_TABLE_ORACLE['EdgesData'][1]['Weights'],
+                         record_address(records, 0, (('Edges', 255), ('End', None))) + 16)
+        # A record index past the largest allocation clamps instead of wrapping into another record.
+        self.assertEqual(record_address(records, 0, ()) + records['EdgesData'][2] * 9232,
+                         record_address(records, 2 ** 32 - 1, ()))
+        self.assertLess(record_address(records, 2 ** 32 - 1, (('Weights', 255),)), 2 ** 32)
+
+    def test_a_mutated_offset_fails_the_oracle(self):
+        shape = edge_table_shape()
+        weights = next(field for field in shape['fields'] if field['name'] == 'Weights')
+        weights['binding']['offset'] += 4
+        records = parse_record_constants(
+            ray.buffers.byte_address_record_definitions('EdgesData', 9232, shape, build))
+        self.assertNotEqual(write_edge_table(oracle_address),
+                            write_edge_table(lambda path: record_address(records, 0, path)))
+
+    def test_byte_address_records_reject_layouts_they_cannot_address(self):
+        shape = edge_table_shape()
+        weights = next(field for field in shape['fields'] if field['name'] == 'Weights')
+        weights['type']['uniformStride'] = 16
+        with self.assertRaisesRegex(ToolingError, '16-byte element stride'):
+            ray.buffers.byte_address_record_definitions('EdgesData', 9232, shape, build)
+        shape = edge_table_shape()
+        shape['fields'][0]['binding']['offset'] = 2
+        with self.assertRaisesRegex(ToolingError, 'word-aligned offsets'):
+            ray.buffers.byte_address_record_definitions('EdgesData', 9232, shape, build)
+        shape = edge_table_shape()
+        shape['fields'][0]['type'] = {'kind': 'scalar', 'scalarType': 'float16'}
+        with self.assertRaisesRegex(ToolingError, '32-bit float, int, uint'):
+            ray.buffers.byte_address_record_definitions('EdgesData', 9232, shape, build)
+
+
+def edge_table_shape():
+    """EdgesData as SPIR-V std430 reflection describes it (the shape reflect_probe returns)."""
+    def scalar(kind):
+        return {'kind': 'scalar', 'scalarType': kind}
+
+    def vector(kind, count):
+        return {'kind': 'vector', 'elementCount': count, 'elementType': scalar(kind)}
+
+    def field(name, offset, size, shape):
+        return {'name': name, 'type': shape, 'binding': {'kind': 'uniform', 'offset': offset, 'size': size}}
+    edge = {'kind': 'struct', 'name': 'Edge', 'fields': [field('Begin', 0, 16, vector('float32', 4)),
+                                                          field('End', 16, 16, vector('float32', 4))]}
+    return {'kind': 'struct', 'name': 'EdgesData', 'fields': [
+        field('EdgesCount', 0, 4, scalar('uint32')),
+        field('TotalWeight', 4, 4, scalar('float32')),
+        field('Padding', 8, 8, vector('uint32', 2)),
+        field('Edges', 16, 8192, {'kind': 'array', 'elementCount': 256, 'uniformStride': 32, 'elementType': edge}),
+        field('Weights', 8208, 1024, {'kind': 'array', 'elementCount': 256, 'uniformStride': 4,
+                                       'elementType': scalar('float32')}),
+    ]}
+
+
+@unittest.skipUnless(all(os.environ.get(name) for name in NATIVE_TOOLS), 'requires pinned native shader tools')
+class NativeEdgeTableTests(unittest.TestCase):
+    """tests/sdk_consumer/rg2/native_edge_table: the Sample UTD record shared by two ordered scene compute passes."""
+
+    def cook(self, root, profiles, *, edit=None):
+        source = root / 'source'
+        shutil.copytree(NATIVE_EDGE_TABLE, source)
+        if edit is not None:
+            edit(source)
+        manifest = source / 'main.lushader.json'
+        manifest.write_text((source / 'main.lushader.json.in').read_text().replace(
+            '@RG2_TEST_PROFILES@', json.dumps(profiles)))
+        options = dict(helper=os.environ['LUDUS_RG1_HELPER'], compiler=os.environ['LUDUS_RG1_SLANG'],
+                       spirv_cross=os.environ['LUDUS_RG1_CROSS'])
+        if 'spirv' in profiles:
+            options['validator'] = os.environ['LUDUS_RG1_VALIDATOR']
+        return build.build_package(manifest, root / 'build', **options)
+
+    def check_record_interface(self, built, target, *, is_byte_addressed):
+        contents = execution._runtime_contents(built['package'], 'Default')
+        writer, reader = contents['passes'][:2]
+        self.assertEqual(writer['Buffer1'], reader['Buffer1'])
+        self.assertEqual(9232, contents['resources'][writer['Buffer1']]['Width'])
+        self.assertEqual(9232, contents['native_record_stride'])
+        for role, kind in (('RayTracing', 'StorageReadWrite'), ('RecordReadCompute', 'StorageRead')):
+            entries = contents['artifacts'][(role, 'compute', target)]['descriptor']['interface']['entries']
+            entry = next(entry for entry in entries if entry['binding'] == 7)
+            self.assertEqual((kind, 9232), (entry['kind'], entry['size']))
+            self.assertEqual(is_byte_addressed, entry.get('byte_address', False))
+        return contents
+
+    def force_byte_address_records(self):
+        """Lower the native record to byte-address storage on every target slangc compiles, as on DXIL."""
+        return mock.patch.dict(ray.buffers.STRUCTURED_STRIDE_LIMITS, {'dxil': ('__SLANG__', 2048)})
+
+    def test_native_records_stay_structured_where_the_target_holds_them(self):
+        for target, profiles in (('metal', ['metal']), ('spirv', ['spirv']), ('wgsl', ['wgsl'])):
+            if target == 'spirv' and not os.environ.get('LUDUS_RG1_VALIDATOR'):
+                continue
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
+                self.check_record_interface(self.cook(Path(temporary), profiles), target, is_byte_addressed=False)
+
+    def test_byte_address_lowering_cooks_and_validates_on_every_slang_target(self):
+        # DXC is Windows-only; forcing the lowering on Vulkan and WebGPU compiles, reflects and validates the same
+        # generated definitions and luslc output that the Direct3D 12 kernels use. SPIR-V needs the pinned validator.
+        for target, profiles in (('spirv', ['spirv']), ('wgsl', ['wgsl'])):
+            if target == 'spirv' and not os.environ.get('LUDUS_RG1_VALIDATOR'):
+                continue
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary, \
+                    self.force_byte_address_records():
+                built = self.cook(Path(temporary), profiles)
+                contents = self.check_record_interface(built, target, is_byte_addressed=True)
+                runtime = Path(temporary) / 'native-edges.lurgrt'
+                execution.cook_runtime(built['package'], runtime)
+                version = int.from_bytes(runtime.read_bytes()[4:8], 'little')
+                self.assertGreaterEqual(version, execution.RECORD_READER_PACKAGE_VERSION)
+                # Byte-address storage changes shader code only: the runtime package keeps the structured cook's
+                # version, stride and reader mask.
+                with tempfile.TemporaryDirectory() as structured_temporary, \
+                        mock.patch.dict(ray.buffers.STRUCTURED_STRIDE_LIMITS, STRUCTURED_STRIDE_LIMITS):
+                    structured = self.cook(Path(structured_temporary), profiles)
+                    self.check_record_interface(structured, target, is_byte_addressed=False)
+                    structured_runtime = Path(structured_temporary) / 'native-edges.lurgrt'
+                    execution.cook_runtime(structured['package'], structured_runtime)
+                    self.assertEqual(version, int.from_bytes(structured_runtime.read_bytes()[4:8], 'little'))
+                self.assertEqual(1 << contents['passes'][1]['RayProgram'], contents['record_reader_mask'])
+
+    def test_slang_callbacks_cannot_address_a_byte_address_record(self):
+        def to_slang(source):
+            shaders = source / 'main_shaders'
+            (shaders / 'edges.slang').write_text(EDGE_TABLE_SLANG)
+            graph_path = source / 'main.lurender.json'
+            document = json.loads(graph_path.read_text())
+            node = next(node for node in document['configurations'][0]['nodes'] if node['id'] == 'hits')
+            node['shader_struct']['source'] = 'main_shaders/edges.slang'
+            graph_path.write_bytes(graph.canonical_asset(document))
+            (shaders / 'primary.slang').write_text(
+                'float3 TracePrimary(SceneContext scene, RayLaunch launch, inout RayQueryContext queries,\n'
+                '                    TracePrimaryResources resources)\n'
+                '{\n    resources.Hits[0].EdgesCount = 1;\n    return float3(0);\n}\n')
+            (shaders / 'shade.slang').write_text(
+                'float3 ShadeRecordedHit(SceneContext scene, RayLaunch launch, inout RayQueryContext queries,\n'
+                '                        ShadeRecordedHitResources resources)\n'
+                '{\n    return resources.Hits[0].Edges[0].Begin.xyz;\n}\n')
+            manifest = source / 'main.lushader.json.in'
+            manifest.write_text(manifest.read_text().replace('.lusl"', '.slang"'))
+        with tempfile.TemporaryDirectory() as temporary, self.force_byte_address_records():
+            with self.assertRaisesRegex(ToolingError, 'only LUSL callbacks can address') as failure:
+                self.cook(Path(temporary), ['wgsl'], edit=to_slang)
+            self.assertIn('Packed words', failure.exception.message)
+
+    def test_read_only_record_bindings_reject_stores(self):
+        def store_in_reader(source):
+            shade = source / 'main_shaders/shade.lusl'
+            shade.write_text(shade.read_text().replace(
+                '    EdgesData edges = resources.Hits[0];\n',
+                '    resources.Hits[0].EdgesCount = 1;\n    EdgesData edges = resources.Hits[0];\n'))
+        # The checker rejects the store before either lowering, so byte-address storage keeps the rule.
+        read_only = r'shade\.lusl:29:5: error LUSL0509 not-assignable: StructuredBuffer<EdgesData> is read-only'
+        for is_forced in (False, True):
+            with self.subTest(byte_address=is_forced), tempfile.TemporaryDirectory() as temporary:
+                if is_forced:
+                    with self.force_byte_address_records(), self.assertRaisesRegex(ToolingError, read_only):
+                        self.cook(Path(temporary), ['wgsl'], edit=store_in_reader)
+                else:
+                    with self.assertRaisesRegex(ToolingError, read_only):
+                        self.cook(Path(temporary), ['wgsl'], edit=store_in_reader)
+
+    def test_record_capacity_is_admitted_before_allocation(self):
+        stride = 9232
+        largest = ray.MAX_BUFFER_BYTES // stride
+        # The 32-bit product of this count wraps to a small size; Python's exact product still exceeds the cap.
+        wrapping = 2 ** 32 // stride + 1
+        self.assertLess(wrapping * stride % 2 ** 32, ray.MAX_BUFFER_BYTES)
+
+        def with_count(count):
+            def edit(source):
+                graph_path = source / 'main.lurender.json'
+                document = json.loads(graph_path.read_text())
+                node = next(node for node in document['configurations'][0]['nodes'] if node['id'] == 'hits')
+                node['shader_struct']['count'] = count
+                graph_path.write_bytes(graph.canonical_asset(document))
+            return edit
+        for count in (largest + 1, wrapping):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as temporary:
+                with self.assertRaisesRegex(ToolingError, 'exceeds the persistent buffer limit'):
+                    self.cook(Path(temporary), ['wgsl'], edit=with_count(count))
+                self.assertFalse((Path(temporary) / 'build/current.json').exists())
+        with tempfile.TemporaryDirectory() as temporary:
+            built = self.cook(Path(temporary), ['wgsl'], edit=with_count(largest))
+            contents = execution._runtime_contents(built['package'], 'Default')
+            self.assertEqual(largest * stride, contents['resources'][contents['passes'][0]['Buffer1']]['Width'])
 
 if __name__ == '__main__':
     unittest.main()

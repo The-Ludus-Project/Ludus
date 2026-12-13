@@ -108,6 +108,24 @@ def supports_webgpu_records(profile):
             not (profile['storage_texture'] or profile['named_texture_count']))
 
 
+def supports_direct3d12_records(profile):
+    """Direct3D 12 runs an ordered native record with software traversal, as WebGPU does.
+
+    Its compute profile has no read/write storage textures and no depth texture reads, so a
+    profile that writes shader textures or reads the visibility buffer keeps Metal and Vulkan.
+    """
+    return supports_webgpu_records(profile) and not profile['visibility_buffer']
+
+
+# Software-traversal targets of ordered scene compute with native records, and the profiles each runs.
+RECORD_TARGETS = {'wgsl': supports_webgpu_records, 'dxil': supports_direct3d12_records}
+
+
+def supports_records(target, profile):
+    """Whether `target` cooks the ordered scene compute of `profile` (Metal and Vulkan cook every profile)."""
+    return target in ('metal', 'spirv') or (target in RECORD_TARGETS and RECORD_TARGETS[target](profile))
+
+
 def is_compute_variant(variant):
     """Scene compute kernels occupy only the ray-generation position of the sequence."""
     return len(callback_programs(variant)) == 1
@@ -741,6 +759,12 @@ static const float RAY_DIRECTION_SQUARED_TOLERANCE = 0.00001;
         result[compute_identity]['named_record_views'] = named_record_views
     if native_records:
         result[compute_identity]['native_graph_records'] = native_records
+        # Byte-address storage can address a record only from LUSL callbacks (define_record_storage).
+        result[compute_identity]['native_record_slang_sources'] = sorted(
+            {programs[variant[0]].get('language_source', programs[variant[0]]['source'])
+             for variant, fields in named_resources.items()
+             if any(buffers.is_native_record(field.get('record')) for field in fields) and
+             'language_source' not in programs[variant[0]]})
     if technique.get('scene_interface', {}).get('color_input', False):
         result[compute_identity]['color_input'] = True
         result[compute_identity]['sampled_texture_count'] = technique['scene_interface']['sampled_texture_count']
@@ -838,6 +862,9 @@ def check_interface(program, result, build, raw=None):
                     continue
                 (stride, shape), is_writable = layouts[binding]
                 expected.append((binding, 'StorageReadWrite' if is_writable else 'StorageRead', stride))
+                if any(entry['binding'] == binding and entry.get('byte_address') for entry in entries):
+                    # Byte-address storage is addressed at the authoritative layout's offsets.
+                    continue
                 reflected = parameters.get(f'GraphBuffer{slot}', {}).get('resultType', {})
                 build.require(buffers.storage_shape(reflected) == buffers.storage_shape(shape),
                               'ShaderInterface', program['id'],
@@ -1153,11 +1180,14 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
     if has_persistent_buffers:
         for slot in range(buffers.MAX_BUFFERS):
             if slot not in (native_records or {}):
-                prefix += f'[[vk::binding({buffers.FIRST_SLOT + slot}, 0)]] RWStructuredBuffer<uint4> GraphBuffer{slot};\n'
+                binding = buffers.FIRST_SLOT + slot
+                prefix += (f'[[vk::binding({binding}, 0)]] RWStructuredBuffer<uint4> GraphBuffer{slot} '
+                           f'LUDUS_SHADER_DXIL_STORAGE_REGISTER({binding});\n')
     prefix += 'uint GetGraphPassIndex() { return (Sampling.z >> LUDUS_GRAPH_PASS_INDEX_SHIFT) & LUDUS_GRAPH_PASS_INDEX_MASK; }\n'
     sampled_texture_count = interface.get('sampled_texture_count', 0)
     for index, slot in enumerate(buffers.SAMPLED_TEXTURE_SLOTS[:sampled_texture_count]):
-        prefix += f'[[vk::binding({slot}, 0)]] Texture2D<float4> {buffers.sampled_texture_name(index)};\n'
+        prefix += (f'[[vk::binding({slot}, 0)]] Texture2D<float4> {buffers.sampled_texture_name(index)} '
+                   f'LUDUS_SHADER_DXIL_TEXTURE_REGISTER({slot});\n')
     if interface.get('storage_texture', False):
         prefix += ('[format("rgba8")] LUDUS_SHADER_BINDING(LUDUS_GRAPH_STORAGE_TEXTURE_BINDING) '
                    'RWTexture2D<float4> GraphStorageTexture;\n')
@@ -1202,9 +1232,14 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
         dependencies.add(snapshot.buffer_layout_sources.get(record_source, record_source))
     for dependency in sorted(dependencies - {interface.get('payload')} - set((compatibility or {}).get('sources', {}))):
         prefix += '#include "' + dependency + '"\n'
+    if native_records:
+        # define_record_storage selects byte-address storage here once the record layout is reflected.
+        prefix += buffers.RECORD_STORAGE_MARKER
     for slot, (_, type_name, is_writable) in (native_records or {}).items():
-        access = 'RW' if is_writable else ''
-        prefix += f'[[vk::binding({buffers.FIRST_SLOT + slot}, 0)]] {access}StructuredBuffer<{type_name}> GraphBuffer{slot};\n'
+        binding = buffers.FIRST_SLOT + slot
+        register = 'STORAGE' if is_writable else 'TEXTURE'
+        prefix += f'[[vk::binding({binding}, 0)]]\n' + buffers.native_record_declaration(
+            type_name, is_writable, f'GraphBuffer{slot}', f' LUDUS_SHADER_DXIL_{register}_REGISTER({binding})')
     for view, (source, type_name, is_writable) in (named_record_views or {}).items():
         qualified_type = buffers.qualify_record_type(source, type_name, layout_namespaces)
         prefix += buffers.record_view_definition(view, qualified_type, is_writable)
@@ -1218,6 +1253,8 @@ def persistent_wrapper(programs, technique, variants, snapshot, build, recipe, c
         program = programs[variant[0]]
         function, source = program['function'], program['source']
         context = (f'struct {function}Resources {{\n' + ''.join(
+            buffers.native_record_declaration(field['record']['type'], field['writable'], field['field'])
+            if buffers.is_native_record(field.get('record')) else
             f'    {buffers.record_view_name(field)} {field["field"]};\n' for field in fields) + '};\n')
         source_contexts.setdefault(source, {})[function] = context
         for field in fields:

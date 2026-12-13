@@ -11,6 +11,7 @@
 #include "material_program_fixtures.h"
 #include "one_more_vertex_oracle.h"
 #include "recipe_ab_timing.h"
+#include "render_graph_native_edge_table_check.h"
 #include "renderer_composite.h"
 #include "rg2_compute_mixed.h"
 #include "rg2_compute_ray_tracing_template.h"
@@ -1831,6 +1832,18 @@ TEST_CASE("A scene compute pass hands packed triangle hits to a later ray pass",
         {LUDUS_RG3_COMPUTE_MIXED_DIRECTORY, "rg2_compute_mixed.lurgrt"},
         packages::rg2_compute_mixed::MakePrograms(shaders::renderer_composite::Vertex(),
                                                   shaders::renderer_composite::Fragment()));
+}
+
+TEST_CASE("Ordered scene compute passes share one oversized native graph record",
+          "[render-graph][gpu][compute-ray-tracing][native-edge-table]")
+{
+    // The Metal and Vulkan counterpart of the Direct3D 12 byte-address case (issue 2222): the same 9,232-byte record
+    // in native structured storage, checked against the same CPU byte oracle.
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_NATIVE_EDGE_TABLE_DIRECTORY, "rg2_native_edge_table.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    renderer::testing::CheckNativeEdgeTable<GraphGpuFixture>(package->GetPlan(), programs, WIDTH, HEIGHT, false, false);
 }
 
 namespace

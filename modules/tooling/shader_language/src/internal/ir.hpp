@@ -21,7 +21,7 @@
 /// Lowering resolves every language rule that has no direct Slang spelling: named arguments,
 /// defaults and evaluation order, untyped constants, the zero rule, designated initializers,
 /// signed wrapping, shift masking, development bounds checks, `groupshared` clears, case
-/// fallthrough and overload names. The emitter then only spells nodes. Types and symbols are
+/// fallthrough, overload names and byte-address record paths. The emitter then only spells nodes. Types and symbols are
 /// indices into the SemanticModel the IR was lowered from.
 namespace ludus::tooling::shader_language::internal
 {
@@ -132,12 +132,12 @@ enum class IrKind : foundation::uint8
     /// A constant member of a struct or a template parameter's constraint, `Owner::NAME`. Symbol: the
     /// constant. Index: the owner struct or type parameter symbol.
     TypeConstant,
-    /// `object.field`. Symbol: the field. Children: object.
+    /// `object.field`. Symbol: the field. Flags: IR_RECORD_PATH. Children: object.
     Member,
     /// `object.xyz`. Token: the swizzle. Children: object.
     Swizzle,
-    /// `object[index]`. Index: the failure code of a bounds check, or NO_INDEX. Children: object,
-    /// index.
+    /// `object[index]`. Index: the failure code of a bounds check, or NO_INDEX; Value: its CheckIndex
+    /// helper. Flags: IR_RECORD_PATH. Children: object, index.
     IndexAccess,
     /// Prefix `+`, `-` or `~`. Operator. Children: operand.
     Unary,
@@ -206,6 +206,11 @@ inline constexpr foundation::uint16 IR_IMPLICIT_THIS = 1U << 11U;
 inline constexpr foundation::uint16 IR_ATOMIC_STORAGE = 1U << 12U;
 inline constexpr foundation::uint16 IR_ALL_MEMORY = 1U << 13U;
 inline constexpr foundation::uint16 IR_BUFFER_DESTINATION = 1U << 14U;
+/// A step of a byte-address record path: the element of a buffer that
+/// EmitOptions::ByteAddressRecords lowers (the root), a field of a step, or an element of a step
+/// that is a fixed array or vector. The outermost marked node is spelled as one record reference
+/// whose address adds the offset of every step; see IrModule::IsByteAddressRecord.
+inline constexpr foundation::uint16 IR_RECORD_PATH = 1U << 15U;
 
 /// System-value semantics of compute entry point parameters, stored in IrNode::Index.
 enum class IrSemantic : foundation::uint8
@@ -270,8 +275,9 @@ enum class IrHelperKind : foundation::uint8
     /// positional Call or MethodCall. A method's adapter is a method of the same struct.
     CallAdapter,
     /// `_luslDimensionsN(Type resource)`: a texture's level-0 size as `uint2`, or a structured
-    /// buffer's element count as `uint`. Type: the resource type. Symbol: the atomic binding whose
-    /// `Atomic<T>` elements the parameter spells, or NO_SYMBOL.
+    /// buffer's element count as `uint`, which a byte-address record buffer computes from its byte
+    /// count. Type: the resource type. Symbol: the atomic binding whose `Atomic<T>` elements the
+    /// parameter spells, or NO_SYMBOL.
     Dimensions,
     /// Evaluate the operand once and return abs(ddx(value)) + abs(ddy(value)).
     Fwidth,
@@ -319,7 +325,27 @@ struct IrModule final
     foundation::Array<foundation::uint16> Includes;
     /// Thread-group sizes of entry points; an entry Function's Value indexes it.
     foundation::Array<IrThreadGroup> ThreadGroups;
+    /// One 0/1 byte per SemanticModel type, set for the structs EmitOptions::ByteAddressRecords
+    /// names; empty when no struct matches, so such a module is lowered and spelled as without the
+    /// option.
+    foundation::Array<foundation::uint8> IsByteAddressRecord;
 };
+
+/// @brief True when `type` is a structured buffer whose records are lowered to byte-address storage.
+/// @param model The model `module` was lowered from.
+/// @param type A type index of `model`, or NO_TYPE.
+[[nodiscard]] inline bool
+IsByteAddressBuffer(const SemanticModel& model, const IrModule& module, foundation::uint32 type) noexcept
+{
+    if (type >= model.Types.GetSize())
+    {
+        return false;
+    }
+    const SemanticType& shape = model.Types[type];
+    return shape.Kind == TypeKind::Resource &&
+           (shape.Resource == ResourceKind::StructuredBuffer || shape.Resource == ResourceKind::RWStructuredBuffer) &&
+           shape.Element < module.IsByteAddressRecord.GetSize() && module.IsByteAddressRecord[shape.Element] != 0;
+}
 
 /// The text of a borrowed character view, empty when the view is invalid.
 [[nodiscard]] inline std::string_view ViewText(const foundation::BorrowedView<const char>& view) noexcept

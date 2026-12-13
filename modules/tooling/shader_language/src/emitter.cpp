@@ -1,6 +1,7 @@
 #include <ludus/tooling/shader_language/emitter.hpp>
 
 #include <ludus/foundation/base/core.h>
+#include <ludus/tooling/shader_language/limits.hpp>
 
 #include "internal/analysis.hpp"
 #include "internal/diagnostic_sink.hpp"
@@ -39,6 +40,18 @@ Status EmitSlang(const PreprocessRequest& request,
                          SourceLocation{},
                          SourceLocation{},
                          internal::ComposeMessage("EmitSlang needs Ready preprocessing, parsing and checking results"));
+        outResult.Outcome = Status::InvalidRequest;
+        return outResult.Outcome;
+    }
+    if (options.ByteAddressRecords.IsValid() == false ||
+        options.ByteAddressRecords.GetSize() > MAX_BYTE_ADDRESS_RECORDS)
+    {
+        sink.ReportError(DiagnosticCode::InvalidRequest,
+                         SourceLocation{},
+                         SourceLocation{},
+                         internal::ComposeMessage("EmitSlang takes at most ",
+                                                  foundation::uint64{MAX_BYTE_ADDRESS_RECORDS},
+                                                  " byte-address record names"));
         outResult.Outcome = Status::InvalidRequest;
         return outResult.Outcome;
     }

@@ -326,18 +326,19 @@ def compile_graph_stage(args, lock):
     if native_pipeline and (target != 'metal' or stage != 'compute'):
         raise RuntimeError('Native ray stages require the Metal ray pipeline backend')
     software_rays = getattr(args, 'graph_software_rays', False)
-    translated_compute = native_rays or (software_rays and target != 'wgsl')
-    if software_rays and (native_rays or stage != 'compute' or target not in ('spirv', 'metal', 'wgsl')):
-        raise RuntimeError('Software ray traversal requires a Metal, Vulkan or WebGPU compute target')
+    # WGSL and DXIL compile software traversal directly; Metal goes through SPIR-V and SPIRV-Cross.
+    translated_compute = native_rays or (software_rays and target not in ('wgsl', 'dxil'))
+    if software_rays and (native_rays or stage != 'compute' or target not in ('spirv', 'metal', 'wgsl', 'dxil')):
+        raise RuntimeError('Software ray traversal requires a Metal, Vulkan, WebGPU or Direct3D 12 compute target')
     if native_rays and (stage != 'compute' or target not in ('spirv', 'metal')):
         raise RuntimeError('Hardware ray queries require a native Metal or Vulkan compute target')
     metal = target == 'metal'
     dxil = target == 'dxil'
     if dxil:
-        # Direct3D 12 graph stages are ordinary raster/compute programs; ray traversal
-        # needs a ray backend the D3D12 RHI does not provide.
-        if translated_compute or native_pipeline:
-            raise RuntimeError('DXIL graph stages exclude hardware and software ray traversal')
+        # Direct3D 12 graph stages are ordinary raster/compute programs. Scene compute traverses
+        # in software; native ray queries need a ray backend the D3D12 RHI does not provide.
+        if native_rays or native_pipeline:
+            raise RuntimeError('DXIL graph stages exclude hardware ray traversal')
         from compile_shader import require_pinned_dxc
         require_pinned_dxc(getattr(args, 'dxc_path', None), lock)
     slang_target = 'spirv' if target == 'glsl' or translated_compute else target
@@ -397,9 +398,11 @@ def compile_graph_stage(args, lock):
         artifact.write_text(code)
         reflection.write_text(json.dumps(document))
     try:
+        records = {int(binding): shape for binding, shape in json.loads(getattr(args, 'graph_native_records', '{}')).items()}
         interface = raster_interface(document, stage, metal and not translated_compute and not native_pipeline,
                                      structured_records=software_rays or native_rays or native_pipeline, dxil=dxil,
-                                     graph_storage_texture=getattr(args, 'graph_storage_texture', False))
+                                     graph_storage_texture=getattr(args, 'graph_storage_texture', False),
+                                     byte_address_records=records)
     except DuplicateRasterBinding as error:
         # Slang can emit a usable reflection record and a source caret for an overlapping binding.
         # Preserve that evidence on failure so the graph build can name the authored declaration.
