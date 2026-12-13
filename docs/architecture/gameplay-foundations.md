@@ -423,6 +423,11 @@ pp. 473-484, for exposing query and message-order tradeoffs.
 
 ## World loading and streaming
 
+The [outdoor World partition design](world-partition.md) applies this
+lifecycle to automatically cooked cells. It describes how to combine
+physical pins, visual demand and editor work areas while retaining one
+gameplay owner per active object.
+
 Share validation/cooking and runtime interpretation. Editable sources carry stable
 IDs and typed recipes; runtime packages carry fixed-width schemas, digests, bounds,
 dependencies and typed arrays. Validate offsets, sizes, arithmetic, capabilities,

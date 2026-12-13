@@ -10,10 +10,12 @@ and a packaged native or browser game.
 | --- | --- |
 | Atmosphere | The World ships an [Earth clear-sky Atmosphere](renderer-systems.md#clear-sky-atmosphere-design) with atmospheric scattering and aerial perspective on supported render graphs. The [editor workflow](../development/editor-workspace.md#add-a-clear-sky-atmosphere) covers Sun, Moon and night sky. Celestial drivers consume date, time and location. |
 | Clouds | [#1319](https://github.com/The-Ludus-Project/Ludus/issues/1319) tracks a bounded cloud-layer and aerial-perspective prototype. |
-| Climate, weather and wind | [ContentTerrain](../modules/content/terrain.md) supplies terrain-derived slope, drainage and wetness. The [CPU fluid field](fluid-field.md) supplies grid simulation and [Sandbox owns its wind modes](drift-game-integration.md). The reviewed engine and Kanban have no shared climate, weather or World wind system. |
-| Foliage | Ludus has [room-scoped deterministic scatter](procedural-content-generation.md#p0-room-scoped-scatter), terrain surface queries, indexed instancing, masked materials and authored mesh LOD. The room procedure is a starting point for the terrain cook. The 3D foliage authoring and player pipeline is proposed here. |
+| Climate, weather and wind | [ContentTerrain](../modules/content/terrain.md) supplies terrain-derived slope, drainage and wetness. The [CPU fluid field](fluid-field.md) supplies grid simulation and [Sandbox owns its wind modes](drift-game-integration.md). [GameplayWeather](../modules/gameplay/weather.md) provides regional weather samples. [Shared wind](https://github.com/The-Ludus-Project/Ludus/issues/1705) and [plant response](https://github.com/The-Ludus-Project/Ludus/issues/1697) have separate acceptance. |
+| Foliage | Ludus has [room-scoped deterministic scatter](procedural-content-generation.md#p0-room-scoped-scatter), terrain surface queries, indexed instancing, masked materials and authored mesh LOD. The [terrain cook](#terrain-cook) produces deterministic placements. Full World authoring and player integration remain proposed. |
 
-Foliage placement needs an authored terrain and species recipe. Calm is the
+The proposed [biome rules](environment-generation.md#biome-rules) produce
+masks and species inputs for the same placement rules as hand-authored
+layers. Foliage placement needs a terrain and species recipe. Calm is the
 default presentation input. Future climate maps can supply long-term
 suitability, for example through a versioned soil-moisture mask. Future weather
 can supply time-varying wind through the World input. Changing weather or time

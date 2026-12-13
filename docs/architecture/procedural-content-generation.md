@@ -2,9 +2,9 @@
 
 Status: proposed Ludus architecture, October 13, 2026. The initial draft used
 `ab49fe8`; integration boundaries were reconciled with `a8e041d`.
-The procedural modules and tools described here require implementation, except
-the headless scatter kernel of [P0](#p0-room-scoped-scatter) and its room-scoped
-integration in `apps/world_demo`. The
+See [P0 room scatter](#p0-room-scoped-scatter) and
+[P1 staged generation](#p1-staged-scatter-generation) for the implemented
+scope. Outdoor coordination remains proposed. The
 [Gems and research review](procedural-content-generation-gems-review.md) records
 consulted sources and the [research queue](procedural-content-generation-gems-review.md#conference-and-journal-research-plan)
 maps further reading to owners, delivery slices and acceptance evidence.
@@ -443,6 +443,11 @@ and return failure. Automatic retries cannot run forever or silently relax
 requirements. Validate cheap semantic failures before generating expensive meshes.
 
 ## Environment terrain and ecology
+
+The [editable environment design](environment-generation.md) specifies
+the inputs and invalidation rules for this consumer. Its preset dialog,
+viewport tools, optional graph and headless build all use the recipe and
+override contracts above.
 
 ### Terrain and natural structures
 

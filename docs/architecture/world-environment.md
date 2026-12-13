@@ -38,6 +38,13 @@ preparation can still finish.
 
 ## Authored climate and resolved weather
 
+The proposed [landscape generator](environment-generation.md#order-of-evaluation)
+can supply initial presets and regional schedules. Store the accepted result
+as ordinary climate data so an author can refine it in the Environment tool.
+Feed long-term regional conditions into biome decisions. Runtime precipitation
+and wind affect presentation and simulation without invalidating the cooked
+placement set.
+
 **Climate** describes persistent regional conditions. A climate asset binds
 an ordered weather schedule, seasonal schedule selection and optional
 long-term temperature and moisture fields. Start with a default climate

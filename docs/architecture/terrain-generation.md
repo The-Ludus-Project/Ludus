@@ -20,6 +20,12 @@ A pure pointwise profile supports bounded runtime generation when a game needs
 it. The recipe, its domain and output revision define the result; scheduling,
 camera movement and temporary preview quality do not.
 
+For a generated outdoor World, the
+[environment recipe](environment-generation.md#inputs-and-ownership)
+consumes the final terrain fields. An imported elevation source and a
+procedural source share that boundary. Keep geographic mapping and source
+credits with the [project inputs](open-world.md#creation-and-content).
+
 ## Source model and author controls
 
 Use a small ordered recipe with stable stage IDs, tagged operation types and
