@@ -286,6 +286,10 @@ bool WaitUntilReadable(NativeStream descriptor, foundation::time::Duration timeo
         {
             return true;
         }
+        if (timeout.Nanoseconds == 0)
+        {
+            return false;
+        }
         ::Sleep(1);
     } while (foundation::time::Now().Nanoseconds - start.Nanoseconds < timeout.Nanoseconds);
     return false;
