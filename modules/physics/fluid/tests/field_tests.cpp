@@ -1,4 +1,5 @@
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/physics/fluid/field.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -214,4 +215,138 @@ TEST_CASE("A flat resting lake and tiny corner intersections respect the mask", 
     REQUIRE(field.TryReset(mask) == Status::Success);
     CHECK(field.GetDiagnostics().MinDepth == 0.0);
     CHECK_FALSE(field.IsActive());
+}
+
+TEST_CASE("Fixed boundary inputs are atomic and reset restores closed walls", "[fluid]")
+{
+    Field field;
+    CHECK(field.TrySetBoundaryFaces({}) == Status::NotReady);
+    Config config;
+    constexpr usize SIDE = 4;
+    config.Width = SIDE;
+    config.Height = SIDE;
+    config.HalfExtent = {2.0, 2.0};
+    config.Depth = 1.0;
+    config.MaxSpeed = 2.0;
+    REQUIRE(field.TryInitialize(config) == Status::Success);
+    Array<uint8> mask(SIDE * SIDE);
+    mask[0] = 1;
+    REQUIRE(field.TryReset(mask) == Status::Success);
+    BoundaryFace inlet{BoundarySide::East, 1, 2.0, -1.0};
+    REQUIRE(field.TrySetBoundaryFaces({&inlet, 1}) == Status::Success);
+    inlet.NormalVelocity = 0.0;
+    const BoundaryFace solid{BoundarySide::West, 0, 1.0, 1.0};
+    CHECK(field.TrySetBoundaryFaces({&solid, 1}) == Status::SolidCell);
+    CHECK(field.TrySetBoundaryFaces({nullptr, 1}) == Status::InvalidArgument);
+    const ludus::foundation::StaticArray<BoundaryFace, 2> duplicate = {inlet, inlet};
+    CHECK(field.TrySetBoundaryFaces(duplicate) == Status::InvalidArgument);
+    constexpr float64 INVALID_SPEED = 2.5;
+    constexpr float64 INVALID_DEPTH = 18.0;
+    constexpr uint8 INVALID_SIDE = 9;
+    const float64 invalid = std::numeric_limits<float64>::quiet_NaN();
+    for (const BoundaryFace& face : {BoundaryFace{BoundarySide::West, SIDE, 1.0, 1.0},
+                                     BoundaryFace{static_cast<BoundarySide>(INVALID_SIDE), 0, 1.0, 1.0},
+                                     BoundaryFace{BoundarySide::East, 1, 0.0, 1.0},
+                                     BoundaryFace{BoundarySide::East, 1, INVALID_DEPTH, 1.0},
+                                     BoundaryFace{BoundarySide::East, 1, invalid, 1.0},
+                                     BoundaryFace{BoundarySide::East, 1, 1.0, invalid},
+                                     BoundaryFace{BoundarySide::East, 1, 1.0, -INVALID_SPEED}})
+    {
+        CHECK(field.TrySetBoundaryFaces({&face, 1}) == Status::InvalidArgument);
+    }
+    // The east face points left on inflow. Before stepping the next face is at rest.
+    Sample sample;
+    constexpr Point EAST_CENTER{1.5, -0.5};
+    REQUIRE(field.TrySample(EAST_CENTER, sample) == Status::Success);
+    CHECK(sample.VelocityX == -0.5);
+    StepInfo info;
+    constexpr float64 DURATION = 0.125;
+    constexpr float64 TOLERANCE = 1e-12;
+    REQUIRE(field.TryAdvance(DURATION, info) == Status::Success);
+    CHECK(info.Substeps > 1);
+    CHECK(std::abs(info.RealizedInflow - 2.0 * DURATION) < TOLERANCE);
+    CHECK(std::abs(field.GetDiagnostics().IntegratedHeight - info.RealizedInflow) < TOLERANCE);
+    REQUIRE(field.TrySetBoundaryFaces({}) == Status::Success);
+    REQUIRE(field.TryAdvance(DURATION, info) == Status::Success);
+    CHECK(info.RequestedInflow == 0.0);
+    CHECK(std::abs(field.GetDiagnostics().IntegratedHeight - 2.0 * DURATION) < TOLERANCE);
+    REQUIRE(field.TrySetBoundaryFaces({&solid, 1}) == Status::SolidCell);
+    REQUIRE(field.TryReset() == Status::Success);
+    REQUIRE(field.TrySetBoundaryFaces({&solid, 1}) == Status::Success);
+    REQUIRE(field.TryReset() == Status::Success);
+    REQUIRE(field.TryAdvance(DURATION, info) == Status::Success);
+    CHECK(info.Substeps == 0);
+    CHECK(info.RequestedOutflow == 0.0);
+}
+
+TEST_CASE("Outlet discharge respects the local speed cap and shares water with interior transport", "[fluid]")
+{
+    constexpr usize SIDE = 4;
+    constexpr float64 STEP = 0.0625;
+    constexpr float64 TOLERANCE = 1e-12;
+    Config config;
+    config.Width = SIDE;
+    config.Height = SIDE;
+    config.HalfExtent = {2.0, 2.0};
+    config.Depth = 1.0;
+    config.MaxSpeed = 1.0;
+    config.Gravity = 1.0;
+    config.MomentumDamping = 0.0;
+    Field field;
+    REQUIRE(field.TryInitialize(config) == Status::Success);
+    const BoundaryFace outlet{BoundarySide::South, 0, 2.0, 1.0};
+    REQUIRE(field.TrySetBoundaryFaces({&outlet, 1}) == Status::Success);
+    StepInfo info;
+    REQUIRE(field.TryAdvance(STEP, info) == Status::Success);
+    CHECK(info.RequestedOutflow == 2.0 * STEP);
+    CHECK(info.RealizedOutflow == STEP);
+    CHECK(field.GetCell(0, 0).Height == -STEP);
+
+    // The east-going interior speed self-advects from 1 toward a closed west wall.
+    constexpr float64 RESERVE = 0.03125;
+    config.MinimumDepth = config.Depth - RESERVE;
+    REQUIRE(field.TryInitialize(config) == Status::Success);
+    Array<float64> u(SIDE * (SIDE + 1));
+    Array<float64> v(SIDE * (SIDE + 1));
+    u[1] = 1.0;
+    REQUIRE(field.TrySetVelocity(u, v) == Status::Success);
+    REQUIRE(field.TrySetBoundaryFaces({&outlet, 1}) == Status::Success);
+    REQUIRE(field.TryAdvance(STEP, info) == Status::Success);
+    const float64 interior = field.GetCell(1, 0).Height;
+    CHECK(interior > 0.0);
+    CHECK(info.RealizedOutflow > interior);
+    CHECK(std::abs(interior + info.RealizedOutflow - RESERVE) < TOLERANCE);
+    CHECK(std::abs(field.GetDiagnostics().MinDepth - config.MinimumDepth) < TOLERANCE);
+    CHECK(std::abs(field.GetDiagnostics().IntegratedHeight + info.RealizedOutflow) < TOLERANCE);
+}
+
+TEST_CASE("Sustained supply can exceed the initial basin volume bound", "[fluid]")
+{
+    constexpr usize SIDE = 4;
+    constexpr float64 INLET_DEPTH = 16.0;
+    constexpr float64 SPEED = 100.0;
+    constexpr float64 SECONDS = 0.25;
+    constexpr float64 TOLERANCE = 1e-10;
+    Config config;
+    config.Width = SIDE;
+    config.Height = SIDE;
+    config.HalfExtent = {2.0, 2.0};
+    config.Depth = 1.0;
+    config.Gravity = 1.0;
+    config.MaxSpeed = SPEED;
+    Field field;
+    REQUIRE(field.TryInitialize(config) == Status::Success);
+    Array<uint8> mask(SIDE * SIDE);
+    for (usize i = 1; i < mask.GetSize(); ++i)
+    {
+        mask[i] = 1;
+    }
+    REQUIRE(field.TryReset(mask) == Status::Success);
+    const BoundaryFace source{BoundarySide::West, 0, INLET_DEPTH, -SPEED};
+    REQUIRE(field.TrySetBoundaryFaces({&source, 1}) == Status::Success);
+    StepInfo info;
+    REQUIRE(field.TryAdvance(SECONDS, info) == Status::Success);
+    constexpr float64 VOLUME = SECONDS * SPEED * INLET_DEPTH;
+    CHECK(std::abs(info.RealizedInflow - VOLUME) < TOLERANCE);
+    CHECK(std::abs(field.GetDiagnostics().MinDepth - (config.Depth + VOLUME)) < TOLERANCE);
 }

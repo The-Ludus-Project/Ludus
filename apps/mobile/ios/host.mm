@@ -6,6 +6,7 @@
 
 #if LUDUS_MOBILE_PLAYABLE
 #    include "../play_session.hpp"
+#    import <AVFoundation/AVFoundation.h>
 #    include <string_view>
 #endif
 
@@ -121,7 +122,7 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     const CGFloat scale = self.layer.contentsScale;
     for (UITouch* touch in touches)
     {
-        const uint64 key = reinterpret_cast<uint64>((__bridge void*)touch);
+        const uint64 key = reinterpret_cast<uint64>(touch);
         if (touch.type != UITouchTypeDirect && touch.type != UITouchTypePencil)
         {
             WritePlayRecord({"ignored-pointer",
@@ -190,6 +191,10 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     LudusMetalFixture* _graphics;
 #if LUDUS_MOBILE_PLAYABLE
     LudusDrawableView* _drawableView;
+    UILabel* _instruction;
+    std::string_view _caption;
+    bool mHasAudioSession;
+    bool mIsInterrupted;
 #endif
 }
 - (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session options:(UISceneConnectionOptions*)options
@@ -229,6 +234,35 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
         if (gPlay.IsReady() == true || OpenApplePlay() == true)
         {
             _stop.hidden = YES;
+            _instruction = [[UILabel alloc] init];
+            _instruction.textColor = UIColor.whiteColor;
+            _instruction.textAlignment = NSTextAlignmentCenter;
+            _instruction.adjustsFontSizeToFitWidth = YES;
+            _instruction.translatesAutoresizingMaskIntoConstraints = NO;
+            [view addSubview:_instruction];
+            UILayoutGuide* safe = view.safeAreaLayoutGuide;
+            [NSLayoutConstraint activateConstraints:@[
+                [_instruction.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+                [_instruction.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+                [_instruction.topAnchor constraintEqualToAnchor:safe.topAnchor]
+            ]];
+            NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+            [center addObserver:self
+                       selector:@selector(handleAudio:)
+                           name:AVAudioSessionInterruptionNotification
+                         object:nil];
+            [center addObserver:self
+                       selector:@selector(handleAudio:)
+                           name:AVAudioSessionRouteChangeNotification
+                         object:nil];
+            [center addObserver:self
+                       selector:@selector(handleAudio:)
+                           name:AVAudioSessionMediaServicesWereResetNotification
+                         object:nil];
+            [center addObserver:self
+                       selector:@selector(handlePressure:)
+                           name:UIApplicationDidReceiveMemoryWarningNotification
+                         object:nil];
         }
         else
         {
@@ -256,6 +290,14 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
 #if LUDUS_MOBILE_PLAYABLE
         UpdateApplePlayGeometry(_drawableView, _generation);
         gPlay.Advance(_session.GetSnapshot().Ticks - previousTick);
+        const std::string_view caption = gPlay.GetCaption();
+        if (_caption != caption)
+        {
+            _caption = caption;
+            _instruction.text = [[NSString alloc] initWithBytes:caption.data()
+                                                         length:caption.size()
+                                                       encoding:NSUTF8StringEncoding];
+        }
         [_graphics draw:&gPlay.BuildFrame()];
 #else
         [_graphics draw:nullptr];
@@ -263,6 +305,75 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     }
     _session.Drain(ReportEvent);
 }
+#if LUDUS_MOBILE_PLAYABLE
+- (void)handlePressure:(NSNotification*)notification
+{
+    (void)notification;
+    gPlay.RaiseMemoryPressure(MemoryPressure::Warning);
+}
+- (void)activateAudio
+{
+    if (_session.CanTick() == false || mIsInterrupted == true || mHasAudioSession == true || gPlay.IsReady() == false)
+    {
+        return;
+    }
+    AVAudioSession* audio = AVAudioSession.sharedInstance;
+    NSError* errorOrNull = nil;
+    mHasAudioSession = [audio setCategory:AVAudioSessionCategoryAmbient error:&errorOrNull] == YES &&
+                       [audio setActive:YES error:&errorOrNull] == YES;
+    if (mHasAudioSession == false)
+    {
+        WritePlayRecord({"audio-session-error",
+                         gPlay.GetGeneration(),
+                         0,
+                         0,
+                         static_cast<uint64>(errorOrNull.code),
+                         ludus::foundation::time::Now().Nanoseconds});
+    }
+    gPlay.SetAudioPermission(mHasAudioSession);
+}
+- (void)handleAudio:(NSNotification*)notification
+{
+    // Route notifications can arrive off the UIKit owner thread.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (self->_session.GetSnapshot().Application == State::Terminating)
+      {
+          return;
+      }
+      if ([notification.name isEqualToString:AVAudioSessionInterruptionNotification] == YES)
+      {
+          const NSUInteger type = [notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
+          if (type == AVAudioSessionInterruptionTypeBegan)
+          {
+              self->mIsInterrupted = true;
+              self->mHasAudioSession = false;
+              gPlay.SetAudioPermission(false);
+              return;
+          }
+          self->mIsInterrupted = false;
+          const NSUInteger options = [notification.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
+          if ((options & AVAudioSessionInterruptionOptionShouldResume) != 0)
+          {
+              [self activateAudio];
+          }
+      }
+      else if ([notification.name isEqualToString:AVAudioSessionMediaServicesWereResetNotification] == YES)
+      {
+          gPlay.SetAudioPermission(false);
+          self->mHasAudioSession = false;
+          [self activateAudio];
+      }
+      else
+      {
+          const NSUInteger reason = [notification.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
+          if (reason != AVAudioSessionRouteChangeReasonCategoryChange)
+          {
+              gPlay.SetAudioPermission(self->mHasAudioSession, true);
+          }
+      }
+    });
+}
+#endif
 - (void)updateState:(State)state
 {
 #if LUDUS_MOBILE_PLAYABLE
@@ -272,6 +383,11 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
         if (_session.GetSnapshot().Application == State::Active)
         {
             gPlay.Suspend();
+            if (mHasAudioSession == true)
+            {
+                [AVAudioSession.sharedInstance setActive:NO error:nil];
+                mHasAudioSession = false;
+            }
         }
     }
 #endif
@@ -280,6 +396,7 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     if (_session.CanTick() == true && gPlay.IsReady() == true)
     {
         _drawableView.inputSurface = _generation;
+        [self activateAudio];
     }
 #endif
     _session.Drain(ReportEvent);
@@ -308,6 +425,9 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
 }
 - (void)endSession
 {
+#if LUDUS_MOBILE_PLAYABLE
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+#endif
     [_displayLink invalidate];
     _displayLink = nil;
     [_graphics retire];

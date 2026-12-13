@@ -1,6 +1,7 @@
 #include "../src/internal/scene_material_validation.h"
 #include "../src/internal/spectral_sensor.h"
 #include "dispersive_prism_fixture.h"
+#include "fresnel_reference.h"
 #include "material_program_fixtures.h"
 #include "renderer_composite.h"
 #include "wave_fresnel_reference.h"
@@ -1168,6 +1169,173 @@ TEST_CASE("Scene wave graph with Fraunhofer edge diffraction relays a lamp throu
           "[renderer][gpu][wave-tracing][wave-fraunhofer][wave-relay][graph]")
 {
     CheckGlassRelayGraph(WaveConnection::FraunhoferEdgeDiffraction);
+}
+
+namespace
+{
+/// Samples per pixel of the copper mirror captures; the mirror's one continuation always finds the lamp.
+constexpr uint32 COPPER_MIRROR_SAMPLES = 8;
+/// The copper mirror's lamp radiance in each channel.
+constexpr float32 COPPER_MIRROR_LAMP_RADIANCE = 4;
+/// Capture the optical and geometric exports of a lamp seen in a smooth copper mirror at 45 degrees, or of the same
+/// lamp facing the camera in the mirror's place.
+void CaptureCopperMirror(WaveConnection connection,
+                         bool isMirrored,
+                         Array<math::Vector3>& outOptical,
+                         Array<math::Vector3>& outGeometric)
+{
+    // The camera looks down from its near plane at z = 1.5 onto a mirror through (0, 0, 1.25) whose normal
+    // (h + z) / sqrt(2), with h = (x + y) / sqrt(2), reflects the camera's rays along h. A black lamp 0.1 m along h
+    // faces the mirror, so the camera sees it only by reflection, at 45 degrees in the vertical plane through h.
+    // Without the mirror, the lamp lies in its place and faces the camera.
+    constexpr usize MIRROR_TABLE_COUNT = 2;
+    constexpr float32 MIRROR_DEPTH_WORLD = 1.25F;
+    constexpr float32 MIRROR_HALF_EXTENT_WORLD = 0.05F;
+    constexpr float32 LAMP_DISTANCE_WORLD = 0.1F;
+    constexpr float32 LAMP_HALF_EXTENT_WORLD = 0.05F;
+    const float32 inverseRoot = 1 / math::Sqrt(2.0F);
+    const math::Vector3 horizontalWorld{inverseRoot, inverseRoot, 0};
+    const math::Vector3 sWorld{inverseRoot, -inverseRoot, 0};
+    const math::Vector3 upWorld{0, 0, 1};
+    const math::Vector3 normalWorld = (horizontalWorld + upWorld) * inverseRoot;
+    const math::Vector3 mirrorCenterWorld{0, 0, MIRROR_DEPTH_WORLD};
+    const math::Vector3 mirrorUpWorld = math::Cross(normalWorld, sWorld);
+    const math::Vector3 lampCenterWorld = mirrorCenterWorld + horizontalWorld * LAMP_DISTANCE_WORLD;
+    // Corners at (-u, -v), (u, -v), (-u, v), (u, v): indices 0, 1, 2 face along cross(u, v).
+    const auto makeQuad = [](math::Vector3 centerWorld, math::Vector3 u, math::Vector3 v) {
+        return StaticArray<math::Vector3, QUAD_VERTICES>{
+            {centerWorld - u - v, centerWorld + u - v, centerWorld - u + v, centerWorld + u + v}};
+    };
+    // cross(s, n x s) = n faces the camera; cross(s, z) = -h faces the mirror.
+    const StaticArray<math::Vector3, QUAD_VERTICES> mirrorWorld =
+        makeQuad(mirrorCenterWorld, sWorld * MIRROR_HALF_EXTENT_WORLD, mirrorUpWorld * MIRROR_HALF_EXTENT_WORLD);
+    const StaticArray<math::Vector3, QUAD_VERTICES> lampWorld =
+        makeQuad(lampCenterWorld, sWorld * LAMP_HALF_EXTENT_WORLD, upWorld * LAMP_HALF_EXTENT_WORLD);
+    const StaticArray<math::Vector3, QUAD_VERTICES> facingLampWorld =
+        makeQuad(mirrorCenterWorld,
+                 math::Vector3{LAMP_HALF_EXTENT_WORLD, 0, 0},
+                 math::Vector3{0, LAMP_HALF_EXTENT_WORLD, 0});
+    const StaticArray<uint32, QUAD_INDICES> indices{{0, 1, 2, 1, 3, 2}};
+    StaticArray<renderer::RenderGraphMesh, MIRROR_TABLE_COUNT> meshes;
+    meshes[0].Geometry = {mirrorWorld.GetData(), mirrorWorld.GetSize(), indices.GetData(), indices.GetSize()};
+    meshes[1].Geometry = {lampWorld.GetData(), lampWorld.GetSize(), indices.GetData(), indices.GetSize()};
+    if (isMirrored == false)
+    {
+        meshes[1].Geometry = {facingLampWorld.GetData(),
+                              facingLampWorld.GetSize(),
+                              indices.GetData(),
+                              indices.GetSize()};
+    }
+    StaticArray<renderer::SceneShaderMaterial, MIRROR_TABLE_COUNT> materials;
+    materials[0].Scattering.Model = MaterialModel::Conductor;
+    materials[0].Scattering.Eta = {{ludus::renderer_tests::COPPER_INDEX_REAL,
+                                    ludus::renderer_tests::COPPER_INDEX_REAL,
+                                    ludus::renderer_tests::COPPER_INDEX_REAL}};
+    materials[0].Scattering.K = {{ludus::renderer_tests::COPPER_INDEX_IMAGINARY,
+                                  ludus::renderer_tests::COPPER_INDEX_IMAGINARY,
+                                  ludus::renderer_tests::COPPER_INDEX_IMAGINARY}};
+    materials[0].Scattering.AlphaU = ludus::content::scene_format::MIN_MATERIAL_ALPHA;
+    materials[0].Scattering.AlphaV = ludus::content::scene_format::MIN_MATERIAL_ALPHA;
+    materials[1].BaseColor = {0, 0, 0};
+    materials[1].Scattering.Model = MaterialModel::Diffuse;
+    materials[1].Emission = {COPPER_MIRROR_LAMP_RADIANCE, COPPER_MIRROR_LAMP_RADIANCE, COPPER_MIRROR_LAMP_RADIANCE};
+    const StaticArray<uint32, MIRROR_TABLE_COUNT> materialIndices{{0, 1}};
+    // The facing lamp is the last table entry, alone.
+    const usize firstItem = isMirrored == true ? 0 : MIRROR_TABLE_COUNT - 1;
+    const usize itemCount = MIRROR_TABLE_COUNT - firstItem;
+    StaticArray<renderer::RenderGraphItem, MIRROR_TABLE_COUNT> items;
+    for (usize item = 0; item < MIRROR_TABLE_COUNT; ++item)
+    {
+        items[item].SourceId = static_cast<uint32>(item + 1);
+        items[item].MeshIndex = static_cast<uint32>(item >= firstItem ? item - firstItem : item);
+        items[item].Material.Color = {1, 1, 1, 1};
+        items[item].MaterialOverrides = {&materialIndices[item], 1};
+    }
+    StaticArray<renderer::ViewDescription, CAMERA_COUNT> cameras;
+    cameras[0].OrthographicCamera = true;
+    cameras[0].WorldToClip.Columns[0].X = 10000;
+    cameras[0].WorldToClip.Columns[1].Y = 10000;
+    cameras[0].WorldToClip.Columns[2].Z = -2;
+    cameras[0].WorldToClip.Columns[3].Z = 3;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {materials.GetData(), materials.GetSize()};
+    WaveDevice device;
+    CreateWaveDevice(device, connection);
+    for (const uint32 pass : {WAVE_PASS, GEOMETRIC_PASS})
+    {
+        RunSceneWaveCapture(device,
+                            {meshes.GetData() + firstItem, itemCount},
+                            {items.GetData() + firstItem, itemCount},
+                            {cameras.GetData(), CAMERA_COUNT},
+                            inputs,
+                            pass,
+                            COPPER_MIRROR_SAMPLES,
+                            pass == WAVE_PASS ? outOptical : outGeometric,
+                            EXTENT,
+                            EXTENT);
+    }
+}
+} // namespace
+
+TEST_CASE("Scene wave graph relays a lamp by a smooth copper mirror with its Fresnel polarization",
+          "[renderer][gpu][wave-tracing][wave-relay][wave-polarization][graph]")
+{
+    // Issue #2953 (render-graph-authoring.md, "Smooth conductors"). A Conductor below LUDUS_SMOOTH_INTERFACE_ALPHA is
+    // a delta mirror, so the camera sees the lamp at its unpolarized Fresnel reflectance R = (|r_s|^2 + |r_p|^2) / 2,
+    // which a rough lobe at alpha 1e-4 could not deliver: optical captures count no emission that a rough vertex's
+    // continuation finds. With crossed polarizers, the lamp's polarizer along world x passes s-polarized light (the
+    // plane of incidence is vertical), the mirror reflects |r_s|^2 of it and the analyzer along y passes half, so the
+    // crossed cook measures |r_s|^2 / (4 R) of the unpolarized one in every pixel: 0.2574 at 45 degrees for copper,
+    // where a depolarizing or polarization-blind mirror gives 1/4.
+    constexpr float64 INCIDENT_RADIANS = math::kPi / 4;
+    // The exports sample the same wavelengths and the relayed field of an unobstructed lamp is the free beam's.
+    constexpr float64 OPEN_RATIO_TOLERANCE = 0.01;
+    // Each pixel's ratio to the lamp seen directly: every sample reads the same wavelength in both captures, and
+    // the grey reflectance applies to it unchanged.
+    constexpr float64 REFLECTANCE_TOLERANCE = 1e-4;
+    // Polarization draws no random numbers, so the crossed and unpolarized cooks follow the same paths.
+    constexpr float64 POLARIZATION_RATIO_TOLERANCE = 1e-4;
+    ludus::renderer_tests::Complex64 perpendicular;
+    ludus::renderer_tests::Complex64 parallel;
+    ludus::renderer_tests::ComputeReferenceFresnel(
+        INCIDENT_RADIANS,
+        {static_cast<float64>(ludus::renderer_tests::COPPER_INDEX_REAL),
+         static_cast<float64>(ludus::renderer_tests::COPPER_INDEX_IMAGINARY)},
+        perpendicular,
+        parallel);
+    const float64 perpendicularReflectance = ludus::renderer_tests::GetSquaredMagnitude(perpendicular);
+    const float64 reflectance = (perpendicularReflectance + ludus::renderer_tests::GetSquaredMagnitude(parallel)) / 2;
+    const float64 crossedRatio = perpendicularReflectance / (4 * reflectance);
+    Array<math::Vector3> optical;
+    Array<math::Vector3> geometric;
+    CaptureCopperMirror(WaveConnection::AngularSpectrum, true, optical, geometric);
+    Array<math::Vector3> directOptical;
+    Array<math::Vector3> directGeometric;
+    CaptureCopperMirror(WaveConnection::AngularSpectrum, false, directOptical, directGeometric);
+    REQUIRE(directGeometric.GetSize() == geometric.GetSize());
+    for (usize index = 0; index < optical.GetSize(); ++index)
+    {
+        const float64 opticalPower = static_cast<float64>(SumChannels(optical[index]));
+        const float64 geometricPower = static_cast<float64>(SumChannels(geometric[index]));
+        const float64 directPower = static_cast<float64>(SumChannels(directGeometric[index]));
+        CAPTURE(index, opticalPower, geometricPower, directPower, reflectance);
+        REQUIRE(geometricPower > 0);
+        CHECK(math::Abs(opticalPower - geometricPower) <= OPEN_RATIO_TOLERANCE * geometricPower);
+        CHECK(math::Abs(geometricPower - reflectance * directPower) <= REFLECTANCE_TOLERANCE * geometricPower);
+    }
+
+    Array<math::Vector3> crossed;
+    Array<math::Vector3> crossedGeometric;
+    CaptureCopperMirror(WaveConnection::CrossedPolarizers, true, crossed, crossedGeometric);
+    REQUIRE(crossed.GetSize() == optical.GetSize());
+    for (usize index = 0; index < optical.GetSize(); ++index)
+    {
+        const float64 unpolarized = static_cast<float64>(SumChannels(optical[index]));
+        const float64 measured = static_cast<float64>(SumChannels(crossed[index]));
+        CAPTURE(index, unpolarized, measured, crossedRatio);
+        REQUIRE(unpolarized > 0);
+        CHECK(math::Abs(measured - crossedRatio * unpolarized) <= POLARIZATION_RATIO_TOLERANCE * unpolarized);
+    }
 }
 
 #if defined(LUDUS_PLATFORM_MACOS)

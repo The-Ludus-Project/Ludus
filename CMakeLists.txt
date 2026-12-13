@@ -241,6 +241,7 @@ if(Git_FOUND)
     endforeach()
 endif()
 
+option(LUDUS_MOBILE_PLAYABLE "Build the packaged mobile route and runtime services" OFF)
 option(LUDUS_MOBILE_HOST "Build the static mobile host and toolchain probes" OFF)
 if(LUDUS_MOBILE_HOST)
     if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Android|iOS)$")
@@ -258,6 +259,13 @@ if(LUDUS_MOBILE_HOST)
     add_subdirectory(modules/foundation/logging)
     add_subdirectory(modules/foundation/filesystem)
     add_subdirectory(modules/input)
+    if(LUDUS_MOBILE_PLAYABLE)
+        add_subdirectory(modules/foundation/threading)
+        add_subdirectory(modules/foundation/profiling)
+        add_subdirectory(modules/localization)
+        add_subdirectory(third_party/miniaudio)
+        add_subdirectory(modules/audio)
+    endif()
     add_subdirectory(tools/mobile-probe)
     add_subdirectory(apps/mobile)
     return()
@@ -596,6 +604,8 @@ else()
     add_subdirectory(modules/graphics/ui_render)
     add_subdirectory(modules/graphics/ui_text)
 
+    # Built-in Qt-free World provider that GameHost loads for prepared-World Play (ADR 0028).
+    add_subdirectory(apps/world_provider)
     # Qt-free static GameHost runtime library and loader (project-live-reload
     # design section 2). Native-only: it uses dlopen and the Platform/RHI
     # session. The editor never links it; a project-owned host executable does.

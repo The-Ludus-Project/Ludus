@@ -99,7 +99,7 @@ enum class PacingStatus : foundation::uint8
 /// @brief What one FramePacer::Pace() call did.
 enum class PaceOutcome : foundation::uint8
 {
-    /// The pacer has no interval (default construction). The clock was not read and nothing waited.
+    /// No clock pacing. The pacer is unconfigured or the loop was paced by presentation. No clock read or wait.
     Disabled,
     /// The clock functions were null. Nothing was read or waited and the schedule is unchanged.
     InvalidClock,
@@ -128,7 +128,7 @@ struct PaceResult final
 {
     /// What the call did.
     PaceOutcome Outcome = PaceOutcome::Disabled;
-    /// The frame-start target this call honored. Equals Wake when the schedule was (re-)anchored.
+    /// Requested deadline, including the missed target on Rescheduled. Equals Wake on Baseline.
     foundation::time::Timestamp Target;
     /// The final clock reading: when the frame actually starts.
     foundation::time::Timestamp Wake;
@@ -204,5 +204,115 @@ private:
     foundation::time::Timestamp mNextTarget;
     foundation::time::Timestamp mLastReading;
     bool mIsScheduled = false;
+};
+
+/// Reporting categories shared by native loops. Keep the original PaceOutcome for diagnostics.
+enum class PaceCategory : foundation::uint8
+{
+    /// No clock pacing. A visible uncapped presentation can account for this frame.
+    Disabled,
+    /// The wait reached the target.
+    Waited,
+    /// The frame reached its target without waiting and kept the schedule phase.
+    Late,
+    /// Excess lateness forced a new phase.
+    Rescheduled,
+    /// The wait failed or exhausted its attempt limit.
+    IncompleteWait,
+    /// A baseline, invalid clock, clock regression or arithmetic overflow.
+    Other,
+};
+
+/// Group one outcome for reporting without changing the pacer's schedule or the detailed result.
+[[nodiscard]] PaceCategory ClassifyPaceOutcome(PaceOutcome outcome) noexcept;
+
+/// Which visible frames require clock pacing.
+enum class LoopPacingMode : foundation::uint8
+{
+    /// Pace every frame, including frames that present.
+    FixedInterval,
+    /// Let presentation pace visible, uncapped frames that submitted an image.
+    Presentation,
+};
+
+/// Highest accepted rate in frames per second, including an optional cap.
+inline constexpr foundation::uint32 MAXIMUM_LOOP_FRAMES_PER_SECOND = 1000;
+
+/// Native loop rates in frames per second. Intervals round to the nearest nanosecond.
+struct LoopPacingRates final
+{
+    /// Default fixed or idle frame rate.
+    static constexpr foundation::uint32 DEFAULT_VISIBLE = 60;
+    /// Default rate for minimized or occluded windows.
+    static constexpr foundation::uint32 DEFAULT_HIDDEN = 10;
+
+    /// Fixed rate or, in presentation mode, the uncapped idle rate.
+    foundation::uint32 Visible = DEFAULT_VISIBLE;
+    /// Rate while hidden, subject to the cap even when a frame presents.
+    foundation::uint32 Hidden = DEFAULT_HIDDEN;
+    /// Zero disables the cap. A cap replaces the presentation mode's idle rate and bounds fixed and hidden rates.
+    foundation::uint32 Limit = 0;
+};
+
+/// Allocation-free schedule for one native loop. Synchronize externally if shared.
+/// The caller chooses the wait point and reports presentation eligibility. Browsers use callbacks instead.
+class LoopPacing final
+{
+public:
+    /// Start visible and uncapped with the default LoopPacingRates and no schedule.
+    explicit LoopPacing(LoopPacingMode mode) noexcept;
+
+    /// Replace the rates and drop the schedule, preserving visibility.
+    /// @return False without changing any state if either rate is zero or any value exceeds
+    /// MAXIMUM_LOOP_FRAMES_PER_SECOND.
+    [[nodiscard]] bool Configure(const LoopPacingRates& rates) noexcept;
+
+    /// Switch rates and drop the schedule on a visibility change. Duplicate notifications preserve the phase.
+    void SetVisible(bool isVisible) noexcept;
+
+    /// Drop the current phase on a lifecycle change. The next clock-paced frame establishes a baseline.
+    LUDUS_INLINE void Reset() noexcept
+    {
+        mPacer.Reset();
+    }
+
+    /// Pace at the caller's frame boundary using a clock borrowed for this call.
+    /// @param clock Monotonic time and wait callbacks as for FramePacer::Pace.
+    /// @param hasPresented True when presentation can pace the completed frame. Leave false at frame start.
+    /// @return Disabled without reading the clock after dropping the idle schedule for a visible, uncapped
+    /// presentation in Presentation mode. Otherwise returns FramePacer::Pace diagnostics.
+    [[nodiscard]] PaceResult Pace(const PacingClock& clock, bool hasPresented = false) noexcept;
+
+    /// Whether an explicit frame-rate cap is in effect.
+    [[nodiscard]] LUDUS_INLINE bool HasLimit() const noexcept
+    {
+        return mRates.Limit != 0;
+    }
+
+    /// Latest reported visibility, initially true.
+    [[nodiscard]] LUDUS_INLINE bool IsVisible() const noexcept
+    {
+        return mIsVisible;
+    }
+
+    /// Active clock interval, including the idle interval when presentation can pace frames.
+    [[nodiscard]] LUDUS_INLINE foundation::time::Duration GetInterval() const noexcept
+    {
+        return mPacer.GetPolicy().Interval;
+    }
+
+    /// Borrow the loop's schedule for diagnostics for the lifetime of this loop.
+    [[nodiscard]] LUDUS_INLINE const FramePacer& GetPacer() const noexcept
+    {
+        return mPacer;
+    }
+
+private:
+    void applyRates() noexcept;
+
+    FramePacer mPacer;
+    LoopPacingRates mRates;
+    LoopPacingMode mMode;
+    bool mIsVisible = true;
 };
 } // namespace ludus::platform

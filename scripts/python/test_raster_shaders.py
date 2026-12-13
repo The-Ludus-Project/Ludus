@@ -6,6 +6,7 @@ from pathlib import Path
 import os
 import sys
 import struct
+import subprocess
 import unittest
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[2]
@@ -129,6 +130,30 @@ class NativeWorkerRequestTests(unittest.TestCase):
 
 
 class RasterReflectionTests(unittest.TestCase):
+    def test_installed_shader_wgsl_offsets_survive_python_optimization(self):
+        verifier = ROOT / 'tests/sdk_consumer/verify_shader_build.py'
+        code = ("import runpy, sys; "
+                "runpy.run_path(sys.argv[1])['verify_wgsl_layout'](sys.stdin.read())")
+        valid = """struct DiagnosticUniforms_0 {
+            @align(8) resolution_0: vec2<f32>,
+            @align(4) elapsedTime_0: f32,
+            @align(16) direction_0: vec3<f32>,
+            @align(16) tint_0: vec4<f32>,
+        }"""
+        # Move the scalar while leaving the total block size unchanged.
+        lines = valid.splitlines()
+        lines[1], lines[2] = lines[2], lines[1]
+        invalid = '\n'.join(lines)
+        for flags in ([], ['-O']):
+            with self.subTest(flags=flags):
+                command = [sys.executable, '-E', *flags, '-c', code, verifier]
+                accepted = subprocess.run(command, input=valid, text=True, capture_output=True)
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                rejected = subprocess.run(command, input=invalid, text=True, capture_output=True)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn('WGSL fields (name, offset, size)', rejected.stderr)
+                self.assertIn("('elapsedTime', 0, 4)", rejected.stderr)
+
     def test_metal_fragment_readonly_storage_ignores_unoccupied_resource_category(self):
         document = {'parameters': [{'name': 'TriangleWords',
                     'bindings': [{'kind': 'constantBuffer', 'index': 3},

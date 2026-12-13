@@ -380,6 +380,14 @@ HostedEndpointStatus HostedWindowEndpoint::SendRelease(foundation::uint32 genera
                                    : mState->Session.SendRelease(generation, image);
 }
 
+HostedEndpointStatus HostedWindowEndpoint::SendPresented(foundation::uint32 generation,
+                                                         foundation::uint32 image,
+                                                         foundation::uint64 sequence) noexcept
+{
+    return mState.Get() == nullptr ? HostedEndpointStatus::InvalidState
+                                   : mState->Session.SendPresented(generation, image, sequence);
+}
+
 HostedEndpointStatus HostedWindowEndpoint::SendRecordingRequest(const HostedRecordingRequest& request) noexcept
 {
     return mState.Get() == nullptr ? HostedEndpointStatus::InvalidState : mState->Session.SendRecordingRequest(request);
@@ -477,6 +485,11 @@ bool HostedWindowEndpoint::TryTakeSurfaceEvent([[maybe_unused]] HostedSurfaceEve
     return false;
 }
 HostedEndpointStatus HostedWindowEndpoint::SendRelease(foundation::uint32, foundation::uint32) noexcept
+{
+    return HostedEndpointStatus::InvalidState;
+}
+HostedEndpointStatus
+HostedWindowEndpoint::SendPresented(foundation::uint32, foundation::uint32, foundation::uint64) noexcept
 {
     return HostedEndpointStatus::InvalidState;
 }

@@ -1,15 +1,14 @@
 // T2 static adapter on a real device: the Lagazuoi crop drawn through the portable raster profile against a
-// per-pixel CPU ray cast of the decoded pages, and a two-material palette blend against its analytic ramp.
+// per-pixel CPU ray cast of the decoded pages, and a two-material palette blend against its analytic ramp. The
+// scenes and oracles are shared with the installed-SDK browser consumer (terrain_static_scenes.h).
 
 #include "renderer_terrain_static.h"
+#include "terrain_static_scenes.h"
 #include "terrain_test_fixtures.h"
 
 #include <ludus/content/terrain/terrain_materials.h>
-#include <ludus/content/terrain/terrain_surface.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
-#include <ludus/foundation/math/projection.hpp>
-#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
@@ -25,34 +24,19 @@ using namespace ludus::foundation;
 using namespace ludus::graphics::terrain;
 using namespace ludus::graphics::terrain::testing;
 namespace content_terrain = ludus::content::terrain;
-namespace math = ludus::foundation::math;
 namespace rhi = ludus::graphics::rhi;
 namespace timing = ludus::foundation::time;
 
 namespace
 {
-constexpr uint32 WIDTH = 160;
-constexpr uint32 HEIGHT = 120;
-constexpr usize CHANNELS = 4;
-constexpr usize ROW_BYTES = usize{WIDTH} * CHANNELS;
-constexpr usize IMAGE_BYTES = ROW_BYTES * HEIGHT;
-constexpr usize MATERIAL_COUNT = 4;
-constexpr uint8 SKY_CLASS = MATERIAL_COUNT;
-constexpr uint32 LAGAZUOI_PAGE_CELLS = 30;
+constexpr uint32 WIDTH = SCENE_WIDTH;
+constexpr uint32 HEIGHT = SCENE_HEIGHT;
+constexpr usize CHANNELS = SCENE_CHANNELS;
+constexpr usize ROW_BYTES = SCENE_ROW_BYTES;
+constexpr usize IMAGE_BYTES = SCENE_IMAGE_BYTES;
 constexpr uint32 LAGAZUOI_PATCH_CELLS = 15;
-constexpr float64 ANCHOR_HEIGHT_METRES = 2500;
-constexpr usize RAY_CELL_BUDGET = 4096;
-/// Largest 8-bit difference between the device image and an exactly representable expected color.
-constexpr int32 EXACT_COLOR_TOLERANCE = 1;
-/// Interpolated 8-bit weights and filtering may round once each in the blend test.
-constexpr int32 BLEND_TOLERANCE = 3;
-
-const StaticArray<StaticArray<uint8, CHANNELS>, MATERIAL_COUNT> MATERIAL_COLORS{{
-    {{230, 40, 40, 255}},
-    {{40, 200, 60, 255}},
-    {{50, 80, 220, 255}},
-    {{240, 220, 60, 255}},
-}};
+constexpr usize LAGAZUOI_PATCHES = 16;
+constexpr usize LAGAZUOI_PAGES = 4;
 
 struct DeviceOwner final
 {
@@ -184,122 +168,49 @@ Array<uint8> RenderAndRead(const DeviceOwner& owner, const TerrainStaticRenderer
     return pixels;
 }
 
-uint8 GetPatchMaterial(uint32 patchColumn, uint32 patchRow)
+/// Poll until the renderer publishes its pending state; NotReady past the deadline fails.
+void PollUntilReady(rhi::DeviceHandle device, TerrainStaticRenderer& inoutRenderer)
 {
-    return static_cast<uint8>((patchColumn + 2 * patchRow) % MATERIAL_COUNT);
-}
-
-struct PerspectiveCamera final
-{
-    math::Vector3 EyeAnchor{};
-    math::Vector3 TargetAnchor{};
-    float32 VerticalFovRadians = 0;
-    float32 NearMetres = 0;
-    float32 FarMetres = 0;
-};
-
-math::Vector3d ToVector3d(const math::Vector3& value)
-{
-    return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
-}
-
-math::Vector3d NormalizeOrFail(const math::Vector3d& value)
-{
-    const float64 length = math::Length(value);
-    REQUIRE(length > 0);
-    return value * (1 / length);
-}
-
-/// Nearest-hit material class (or SKY_CLASS) of every pixel centre, ray cast through each decoded page.
-Array<uint8>
-CastOracle(const CookedFixture& fixture, const TerrainRenderAnchor& anchor, const PerspectiveCamera& camera)
-{
-    const content_terrain::TerrainRevisionLayout& layout = fixture.Manifest.GetLayout();
-    const usize pageCount = fixture.Manifest.GetPageRecords().GetSize();
-    Array<content_terrain::TerrainPage> pages;
-    REQUIRE(pages.TryResize(pageCount) == true);
-    for (usize index = 0; index < pageCount; ++index)
+    timing::Deadline deadline;
+    REQUIRE(deadline.Arm(timing::Now(), timing::Seconds(10)) == timing::TimeStatus::Ok);
+    TerrainRenderStatus status = inoutRenderer.Poll(device);
+    while (status == TerrainRenderStatus::NotReady && deadline.IsExpired(timing::Now()) == false)
     {
-        REQUIRE(TryReadFixturePage(fixture, index, pages[index]) == true);
+        threading::YieldThread();
+        status = inoutRenderer.Poll(device);
     }
-    const math::Vector3d eye = ToVector3d(camera.EyeAnchor);
-    const math::Vector3d forward = NormalizeOrFail(ToVector3d(camera.TargetAnchor) - eye);
-    const math::Vector3d right = NormalizeOrFail(math::Cross(forward, math::Vector3d{0, 1, 0}));
-    const math::Vector3d up = math::Cross(right, forward);
-    const float64 halfFov = static_cast<float64>(camera.VerticalFovRadians) * 0.5;
-    const float64 tanHalf = math::Sin(halfFov) / math::Cos(halfFov);
-    const float64 aspect = static_cast<float64>(WIDTH) / HEIGHT;
-    const float64 spacing = static_cast<float64>(layout.SpacingMetres);
-    const int64 firstColumn = int64{layout.FirstPage.X} * layout.CellsPerPage;
-    const int64 firstRow = int64{layout.FirstPage.Z} * layout.CellsPerPage;
-    Array<uint8> classes;
-    REQUIRE(classes.TryResize(usize{WIDTH} * HEIGHT, SKY_CLASS) == true);
-    for (uint32 y = 0; y < HEIGHT; ++y)
+    REQUIRE(status == TerrainRenderStatus::Success);
+}
+
+/// One solid texture per scene color, with the scene's material IDs and repeat length.
+template <usize Count>
+void CreateMaterials(rhi::DeviceHandle device,
+                     const StaticArray<SceneColor, Count>& colors,
+                     const StaticArray<uint16, Count>& materialIds,
+                     float32 repeatMetres,
+                     StaticArray<SolidTexture, Count>& outTextures,
+                     StaticArray<TerrainMaterialTexture, Count>& outMaterials)
+{
+    for (usize index = 0; index < Count; ++index)
     {
-        for (uint32 x = 0; x < WIDTH; ++x)
+        outTextures[index] = CreateSolidTexture(device, colors[index]);
+        outMaterials[index] =
         {
-            const float64 ndcX = (2 * (x + 0.5)) / WIDTH - 1;
-            const float64 ndcY = 1 - (2 * (y + 0.5)) / HEIGHT;
-            const math::Vector3d direction = forward + right * (ndcX * tanHalf * aspect) + up * (ndcY * tanHalf);
-            float64 nearest = static_cast<float64>(camera.FarMetres);
-            bool hasHit = false;
-            int64 hitColumn = 0;
-            int64 hitRow = 0;
-            for (usize index = 0; index < pageCount; ++index)
-            {
-                const int64 pageColumn = firstColumn + static_cast<int64>(index % layout.PagesX) * layout.CellsPerPage;
-                const int64 pageRow = firstRow + static_cast<int64>(index / layout.PagesX) * layout.CellsPerPage;
-                const content_terrain::TerrainTileRay ray
-                {
-                    .OriginTile = {eye.X - static_cast<float64>(pageColumn - anchor.Sample.X) * spacing,
-                                   eye.Y + anchor.HeightMetres,
-                                   eye.Z - static_cast<float64>(pageRow - anchor.Sample.Z) * spacing},
-                    .DirectionTerrain = direction,
-                    .MaximumDistanceMetres = nearest,
-                };
-                content_terrain::TerrainTileHit hit;
-                const content_terrain::TerrainTileStatus status =
-                    content_terrain::TryRaycastTerrainTile(pages[index].GetTile(), ray, RAY_CELL_BUDGET, hit);
-                if (status == content_terrain::TerrainTileStatus::Success && hit.DistanceMetres < nearest)
-                {
-                    nearest = hit.DistanceMetres;
-                    hasHit = true;
-                    hitColumn =
-                        pageColumn - firstColumn + static_cast<int64>(math::Floor(hit.PositionTile.X / spacing));
-                    hitRow = pageRow - firstRow + static_cast<int64>(math::Floor(hit.PositionTile.Z / spacing));
-                }
-            }
-            if (hasHit == true)
-            {
-                const uint32 patchColumn = static_cast<uint32>(math::Min<int64>(hitColumn / LAGAZUOI_PATCH_CELLS, 3));
-                const uint32 patchRow = static_cast<uint32>(math::Min<int64>(hitRow / LAGAZUOI_PATCH_CELLS, 3));
-                classes[usize{y} * WIDTH + x] = GetPatchMaterial(patchColumn, patchRow);
-            }
-        }
+            .MaterialId = materialIds[index],
+            .Albedo = outTextures[index].View,
+            .RepeatMetres = repeatMetres,
+        };
     }
-    return classes;
 }
 
-bool IsNeighbourhoodUniform(const Array<uint8>& classes, uint32 x, uint32 y)
+void ReportMismatches(const SceneComparison& comparison)
 {
-    const uint8 centre = classes[usize{y} * WIDTH + x];
-    for (uint32 row = y - 1; row <= y + 1; ++row)
+    for (usize index = 0; index < comparison.Mismatches && index < SCENE_REPORTED_MISMATCHES; ++index)
     {
-        for (uint32 column = x - 1; column <= x + 1; ++column)
-        {
-            if (classes[usize{row} * WIDTH + column] != centre)
-            {
-                return false;
-            }
-        }
+        const StaticArray<uint32, SCENE_MISMATCH_FIELDS>& entry = comparison.Reported[index];
+        UNSCOPED_INFO("pixel " << entry[0] << "," << entry[1] << " got " << entry[2] << "," << entry[3] << ","
+                               << entry[4]);
     }
-    return true;
-}
-
-int32 GetChannelDifference(uint8 actual, uint8 expected)
-{
-    const int32 difference = static_cast<int32>(actual) - static_cast<int32>(expected);
-    return difference < 0 ? -difference : difference;
 }
 } // namespace
 
@@ -307,142 +218,85 @@ TEST_CASE("Static terrain draws the cooked Lagazuoi crop like a CPU ray cast", "
 {
     DeviceOwner owner;
     REQUIRE_PORTABLE_RASTER(owner);
-    CookedFixture fixture;
-    REQUIRE(TryCookLagazuoi(LAGAZUOI_PAGE_CELLS, {-1, -1}, fixture) == true);
-    const TerrainPatchMeshLayout mesh{ .CellsPerPatch = LAGAZUOI_PATCH_CELLS, .MaterialPhaseSamples = 30 };
+    TerrainScene scene;
+    REQUIRE(TryBuildLagazuoiScene(scene) == true);
     TerrainPatchGrid grid;
-    REQUIRE(TryGetTerrainPatchGrid(fixture.Manifest.GetLayout(), mesh, grid) == TerrainRenderStatus::Success);
-    const usize patches = usize{grid.PatchesX} * grid.PatchesZ;
+    REQUIRE(TryGetTerrainPatchGrid(scene.Fixture.Manifest.GetLayout(), scene.Mesh, grid) ==
+            TerrainRenderStatus::Success);
 
-    StaticArray<SolidTexture, MATERIAL_COUNT> textures{};
-    StaticArray<TerrainMaterialTexture, MATERIAL_COUNT> materials{};
-    for (usize index = 0; index < MATERIAL_COUNT; ++index)
+    StaticArray<SolidTexture, LAGAZUOI_MATERIAL_COUNT> textures{};
+    StaticArray<TerrainMaterialTexture, LAGAZUOI_MATERIAL_COUNT> materials{};
+    StaticArray<uint16, LAGAZUOI_MATERIAL_COUNT> materialIds{};
+    for (usize index = 0; index < LAGAZUOI_MATERIAL_COUNT; ++index)
     {
-        textures[index] = CreateSolidTexture(owner.Device, MATERIAL_COLORS[index]);
-        materials[index] =
-        {
-            .MaterialId = static_cast<uint16>(index + 1),
-            .Albedo = textures[index].View,
-            .RepeatMetres = 50,
-        };
+        materialIds[index] = static_cast<uint16>(index + 1);
     }
-    // One material per patch, so the image's material classes name the patch each pixel sees.
-    Array<content_terrain::TerrainPatchPalette> palettes;
-    Array<content_terrain::TerrainMaterialWeights> weights;
-    REQUIRE(palettes.TryResize(patches) == true);
-    content_terrain::TerrainMaterialWeights solid;
-    solid.Channels[0] = content_terrain::TERRAIN_MATERIAL_WEIGHT_ONE;
-    REQUIRE(weights.TryResize(patches * grid.VerticesPerPatch, solid) == true);
-    for (uint32 row = 0; row < grid.PatchesZ; ++row)
-    {
-        for (uint32 column = 0; column < grid.PatchesX; ++column)
-        {
-            content_terrain::TerrainPatchPalette& palette = palettes[usize{row} * grid.PatchesX + column];
-            palette.MaterialIds = {content_terrain::TERRAIN_MATERIAL_NONE,
-                                   content_terrain::TERRAIN_MATERIAL_NONE,
-                                   content_terrain::TERRAIN_MATERIAL_NONE,
-                                   content_terrain::TERRAIN_MATERIAL_NONE};
-            palette.MaterialIds[0] = static_cast<uint16>(GetPatchMaterial(column, row) + 1);
-            palette.Count = 1;
-        }
-    }
+    CreateMaterials(owner.Device, LAGAZUOI_MATERIAL_COLORS, materialIds, scene.RepeatMetres, textures, materials);
 
     RendererOwner rendererOwner(owner.Device);
     TerrainStaticRenderer& renderer = rendererOwner.Renderer;
     CreateRenderer(owner.Device, renderer);
-    const TerrainRenderAnchor anchor{ .Sample = {0, 0}, .HeightMetres = ANCHOR_HEIGHT_METRES };
     const TerrainRevisionInput input
     {
-        .ManifestBytes = fixture.Revision.GetManifestBytes(),
-        .PagePackBytes = fixture.Revision.GetPagePackBytes(),
-        .Anchor = anchor,
-        .Mesh = mesh,
+        .ManifestBytes = scene.Fixture.Revision.GetManifestBytes(),
+        .PagePackBytes = scene.Fixture.Revision.GetPagePackBytes(),
+        .Anchor = scene.Anchor,
+        .Mesh = scene.Mesh,
         .Materials = {materials.GetData(), materials.GetSize()},
-        .Palettes = palettes.AsView(),
-        .SampleWeights = weights.AsView(),
+        .Palettes = scene.Palettes.AsView(),
+        .SampleWeights = scene.Weights.AsView(),
     };
     REQUIRE(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::Success);
+    // The candidate is not drawable until Poll publishes it; without a view it publishes alone.
+    CHECK(renderer.GetStatistics().Pages == 0);
+    timing::Deadline deadline;
+    REQUIRE(deadline.Arm(timing::Now(), timing::Seconds(10)) == timing::TimeStatus::Ok);
+    while (renderer.GetStatistics().Pages == 0 && deadline.IsExpired(timing::Now()) == false)
+    {
+        REQUIRE(renderer.Poll(owner.Device) == TerrainRenderStatus::NotReady);
+        threading::YieldThread();
+    }
     const TerrainRenderStatistics statistics = renderer.GetStatistics();
-    CHECK(statistics.Pages == 4);
-    CHECK(statistics.Patches == 16);
-    CHECK(statistics.Palettes == MATERIAL_COUNT);
-    CHECK(statistics.Triangles == usize{16} * LAGAZUOI_PATCH_CELLS * LAGAZUOI_PATCH_CELLS * 2);
+    CHECK(statistics.Pages == LAGAZUOI_PAGES);
+    CHECK(statistics.Patches == LAGAZUOI_PATCHES);
+    CHECK(statistics.Palettes == LAGAZUOI_MATERIAL_COUNT);
+    CHECK(statistics.Triangles == LAGAZUOI_PATCHES * LAGAZUOI_PATCH_CELLS * LAGAZUOI_PATCH_CELLS * 2);
     CHECK(statistics.IndexBytes == usize{grid.IndicesPerPatch} * sizeof(uint16));
-    CHECK(statistics.VertexBytes == 16 * usize{grid.VerticesPerPatch} * TERRAIN_VERTEX_STRIDE_BYTES);
+    CHECK(statistics.VertexBytes == LAGAZUOI_PATCHES * usize{grid.VerticesPerPatch} * TERRAIN_VERTEX_STRIDE_BYTES);
 
-    // Record without a view is not ready; a rejected revision keeps the loaded one.
+    // Record without a view is not ready; a rejected revision keeps the published one.
     CHECK(renderer.Record(owner.Device) == TerrainRenderStatus::NotReady);
     TerrainRevisionInput broken = input;
-    broken.SampleWeights = {weights.GetData(), weights.GetSize() - 1};
+    broken.SampleWeights = {scene.Weights.GetData(), scene.Weights.GetSize() - 1};
     CHECK(renderer.TryLoadRevision(owner.Device, broken) == TerrainRenderStatus::PaletteMismatch);
     CHECK(renderer.GetStatistics().Patches == statistics.Patches);
 
-    const PerspectiveCamera camera
-    {
-        .EyeAnchor = {40, 520, 720},
-        .TargetAnchor = {0, 0, -40},
-        .VerticalFovRadians = 0.9F,
-        .NearMetres = 10,
-        .FarMetres = 4000,
-    };
-    math::Matrix4 view;
-    math::Matrix4 projection;
-    REQUIRE(math::TryLookAt(camera.EyeAnchor, camera.TargetAnchor, {0, 1, 0}, view) == math::MathStatus::Success);
-    REQUIRE(math::TryPerspectiveReverseZ(camera.VerticalFovRadians,
-                                         static_cast<float32>(WIDTH) / HEIGHT,
-                                         camera.NearMetres,
-                                         camera.FarMetres,
-                                         projection) == math::MathStatus::Success);
     REQUIRE(renderer.TrySetView(owner.Device,
                                 {
-                                    .AnchorToClip = projection * view,
+                                    .AnchorToClip = scene.AnchorToClip,
                                     .SunDirectionWorld = {0, 1, 0},
                                     .SunColor = {0, 0, 0},
                                     .AmbientColor = {1, 1, 1},
                                 }) == TerrainRenderStatus::Success);
+    PollUntilReady(owner.Device, renderer);
     const Array<uint8> pixels = RenderAndRead(owner, renderer);
-    const Array<uint8> classes = CastOracle(fixture, anchor, camera);
-
-    usize compared = 0;
-    usize terrain = 0;
-    usize sky = 0;
-    usize mismatches = 0;
-    for (uint32 y = 1; y + 1 < HEIGHT; ++y)
-    {
-        for (uint32 x = 1; x + 1 < WIDTH; ++x)
-        {
-            if (IsNeighbourhoodUniform(classes, x, y) == false)
-            {
-                continue;
-            }
-            const uint8 expectedClass = classes[usize{y} * WIDTH + x];
-            const StaticArray<uint8, CHANNELS> expected = expectedClass == SKY_CLASS
-                                                              ? StaticArray<uint8, CHANNELS>{{0, 0, 0, 255}}
-                                                              : MATERIAL_COLORS[expectedClass];
-            const usize pixel = (usize{y} * WIDTH + x) * CHANNELS;
-            bool isMatch = true;
-            for (usize channel = 0; channel < CHANNELS; ++channel)
-            {
-                isMatch = isMatch &&
-                          GetChannelDifference(pixels[pixel + channel], expected[channel]) <= EXACT_COLOR_TOLERANCE;
-            }
-            if (isMatch == false && mismatches < 8)
-            {
-                UNSCOPED_INFO("pixel " << x << "," << y << " class " << int32{expectedClass} << " got "
-                                       << int32{pixels[pixel]} << "," << int32{pixels[pixel + 1]} << ","
-                                       << int32{pixels[pixel + 2]});
-            }
-            mismatches += isMatch == true ? 0 : 1;
-            ++compared;
-            terrain += expectedClass == SKY_CLASS ? 0 : 1;
-            sky += expectedClass == SKY_CLASS ? 1 : 0;
-        }
-    }
-    CAPTURE(compared, terrain, sky);
-    CHECK(mismatches == 0);
+    Array<uint8> classes;
+    REQUIRE(TryCastLagazuoiOracle(scene, classes) == true);
+    const SceneComparison comparison = CompareLagazuoiImage(pixels.AsView(), classes.AsView());
+    ReportMismatches(comparison);
+    CAPTURE(comparison.Compared, comparison.Terrain, comparison.Sky);
+    CHECK(comparison.Mismatches == 0);
     // The view must show most of the crop and some sky for the comparison to cover depth and silhouettes.
-    CHECK(terrain > usize{WIDTH} * HEIGHT / 3);
-    CHECK(sky > usize{WIDTH} * HEIGHT / 20);
+    CHECK(comparison.Terrain > usize{WIDTH} * HEIGHT / 3);
+    CHECK(comparison.Sky > usize{WIDTH} * HEIGHT / 20);
+
+    // A second load stays pending behind the published revision until Poll publishes it.
+    REQUIRE(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::Success);
+    PollUntilReady(owner.Device, renderer);
+    CHECK(renderer.GetStatistics().Patches == statistics.Patches);
+    const Array<uint8> republished = RenderAndRead(owner, renderer);
+    CHECK(CompareLagazuoiImage(republished.AsView(), classes.AsView()).Mismatches == 0);
+
     renderer.Destroy(owner.Device);
     for (SolidTexture& texture : textures)
     {
@@ -454,81 +308,30 @@ TEST_CASE("Static terrain blends a two-material palette along its weight ramp", 
 {
     DeviceOwner owner;
     REQUIRE_PORTABLE_RASTER(owner);
-    // One flat 5-cell page of 2 m cells: material weights 51 * column sum exactly to 255 on every sample.
-    constexpr uint32 CELLS = 5;
-    constexpr float32 SIDE_METRES = 10;
-    content_terrain::TerrainRevisionLayout layout;
-    layout.Revision = 1;
-    layout.PagesX = 1;
-    layout.PagesZ = 1;
-    layout.CellsPerPage = CELLS;
-    layout.SpacingMetres = 2;
-    Array<float32> field;
-    REQUIRE(field.TryResize(usize{CELLS + 1} * (CELLS + 1), 0) == true);
-    CookedFixture fixture;
-    REQUIRE(TryCookField(layout, field.AsView(), fixture) == true);
-
-    const StaticArray<uint8, CHANNELS> red{{255, 0, 0, 255}};
-    const StaticArray<uint8, CHANNELS> blue{{0, 0, 255, 255}};
-    StaticArray<SolidTexture, 2> textures{
-        {CreateSolidTexture(owner.Device, red), CreateSolidTexture(owner.Device, blue)}};
-    const StaticArray<TerrainMaterialTexture, 2> materials{{
-        { .MaterialId = 7, .Albedo = textures[0].View, .RepeatMetres = 4 },
-        { .MaterialId = 9, .Albedo = textures[1].View, .RepeatMetres = 4 },
-    }};
-    content_terrain::TerrainPatchPalette palette;
-    palette.MaterialIds = {7, 9, content_terrain::TERRAIN_MATERIAL_NONE, content_terrain::TERRAIN_MATERIAL_NONE};
-    palette.Count = 2;
-    StaticArray<content_terrain::TerrainMaterialWeights, usize{CELLS + 1} * (CELLS + 1)> weights{};
-    for (usize sample = 0; sample < weights.GetSize(); ++sample)
-    {
-        const uint8 blueWeight = static_cast<uint8>(51 * (sample % (CELLS + 1)));
-        weights[sample].Channels[0] = static_cast<uint8>(content_terrain::TERRAIN_MATERIAL_WEIGHT_ONE - blueWeight);
-        weights[sample].Channels[1] = blueWeight;
-    }
+    TerrainScene scene;
+    REQUIRE(TryBuildBlendScene(scene) == true);
+    StaticArray<SolidTexture, BLEND_MATERIAL_COUNT> textures{};
+    StaticArray<TerrainMaterialTexture, BLEND_MATERIAL_COUNT> materials{};
+    CreateMaterials(owner.Device, BLEND_MATERIAL_COLORS, BLEND_MATERIAL_IDS, scene.RepeatMetres, textures, materials);
 
     RendererOwner rendererOwner(owner.Device);
     TerrainStaticRenderer& renderer = rendererOwner.Renderer;
     CreateRenderer(owner.Device, renderer);
     REQUIRE(renderer.TryLoadRevision(owner.Device,
                                      {
-                                         .ManifestBytes = fixture.Revision.GetManifestBytes(),
-                                         .PagePackBytes = fixture.Revision.GetPagePackBytes(),
-                                         .Mesh = { .CellsPerPatch = CELLS, .MaterialPhaseSamples = CELLS },
+                                         .ManifestBytes = scene.Fixture.Revision.GetManifestBytes(),
+                                         .PagePackBytes = scene.Fixture.Revision.GetPagePackBytes(),
+                                         .Mesh = scene.Mesh,
                                          .Materials = {materials.GetData(), materials.GetSize()},
-                                         .Palettes = {&palette, 1},
-                                         .SampleWeights = {weights.GetData(), weights.GetSize()},
+                                         .Palettes = scene.Palettes.AsView(),
+                                         .SampleWeights = scene.Weights.AsView(),
                                      }) == TerrainRenderStatus::Success);
-    // Straight down with north (-Z) up: image columns follow +X and image rows follow +Z.
-    const float32 half = SIDE_METRES * 0.5F;
-    math::Matrix4 view;
-    math::Matrix4 projection;
-    REQUIRE(math::TryLookAt({half, 100, half}, {half, 0, half}, {0, 0, -1}, view) == math::MathStatus::Success);
-    REQUIRE(math::TryOrthographicReverseZ(-half, half, -half, half, 1, 200, projection) == math::MathStatus::Success);
-    REQUIRE(renderer.TrySetView(owner.Device, { .AnchorToClip = projection * view }) == TerrainRenderStatus::Success);
+    REQUIRE(renderer.TrySetView(owner.Device, { .AnchorToClip = scene.AnchorToClip }) == TerrainRenderStatus::Success);
+    PollUntilReady(owner.Device, renderer);
     const Array<uint8> pixels = RenderAndRead(owner, renderer);
-
-    usize mismatches = 0;
-    for (uint32 y = 0; y < HEIGHT; ++y)
-    {
-        for (uint32 x = 0; x < WIDTH; ++x)
-        {
-            const float64 blueFraction = (x + 0.5) / WIDTH;
-            const uint8 expectedRed = static_cast<uint8>(math::Floor(255 * (1 - blueFraction) + 0.5));
-            const uint8 expectedBlue = static_cast<uint8>(math::Floor(255 * blueFraction + 0.5));
-            const usize pixel = (usize{y} * WIDTH + x) * CHANNELS;
-            const bool isMatch = GetChannelDifference(pixels[pixel], expectedRed) <= BLEND_TOLERANCE &&
-                                 pixels[pixel + 1] == 0 &&
-                                 GetChannelDifference(pixels[pixel + 2], expectedBlue) <= BLEND_TOLERANCE;
-            if (isMatch == false && mismatches < 8)
-            {
-                UNSCOPED_INFO("pixel " << x << "," << y << " got " << int32{pixels[pixel]} << ","
-                                       << int32{pixels[pixel + 1]} << "," << int32{pixels[pixel + 2]});
-            }
-            mismatches += isMatch == true ? 0 : 1;
-        }
-    }
-    CHECK(mismatches == 0);
+    const SceneComparison comparison = CompareBlendImage(pixels.AsView());
+    ReportMismatches(comparison);
+    CHECK(comparison.Mismatches == 0);
     renderer.Destroy(owner.Device);
     for (SolidTexture& texture : textures)
     {

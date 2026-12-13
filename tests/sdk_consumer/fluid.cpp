@@ -1,7 +1,9 @@
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/time/time.hpp>
 #include <ludus/physics/fluid/field.h>
 
 #include <iostream>
@@ -9,6 +11,7 @@
 
 namespace
 {
+namespace clockTime = ludus::foundation::time;
 namespace math = ludus::foundation::math;
 using ludus::foundation::float64;
 using ludus::foundation::StaticArray;
@@ -514,6 +517,237 @@ struct SurfaceProjection final
     const bool isFineRatioPassing = CheckDepthRatio("fine", results[FINE_SHALLOW], results[FINE_DEEP]);
     return isCoarseRatioPassing == true && isFineRatioPassing == true;
 }
+
+constexpr float64 DEPTH_TOLERANCE = 1e-12;
+
+[[nodiscard]] bool CheckExchange() noexcept
+{
+    Config config = MakeBasin({"exchange", SHALLOW_DEPTH_METERS});
+    config.MinimumDepth = 0.5;
+    config.MaxSubsteps = 1;
+    Field field;
+    StepInfo info;
+    constexpr float64 REQUEST_SECONDS = 0.25;
+    const BoundaryFace zero{BoundarySide::West, 0, 1.0, 0.0};
+    if (field.TryInitialize(config) != Status::Success || field.TrySetBoundaryFaces({&zero, 1}) != Status::Success ||
+        field.TryAdvance(REQUEST_SECONDS, info) != Status::Success || info.Substeps != 0 ||
+        info.RequestedInflow != 0.0 || info.RealizedOutflow != 0.0 || field.IsActive() == true)
+    {
+        return false;
+    }
+
+    // A 1 m wide south source and a 0.5 m wide east sink. Only one CFL step may run.
+    const StaticArray<BoundaryFace, 2> faces = {
+        BoundaryFace{BoundarySide::South, 0, 2.0, -0.5},
+        BoundaryFace{BoundarySide::East, 1, 1.0, 1.0},
+    };
+    const BoundaryFace invalid{BoundarySide::North, config.Width, 1.0, 1.0};
+    float64 limit = 0.0;
+    if (field.TrySetBoundaryFaces(faces) != Status::Success ||
+        field.TrySetBoundaryFaces({&invalid, 1}) != Status::InvalidArgument ||
+        field.TryGetStepLimit(limit) != Status::Success ||
+        field.TryAdvance(REQUEST_SECONDS, info) != Status::WorkLimit || info.AdvancedSeconds != limit ||
+        info.Substeps != 1 || info.RequestedInflow != limit || info.RealizedInflow != limit ||
+        info.RequestedOutflow != 0.5 * limit || info.RealizedOutflow != 0.5 * limit ||
+        math::Abs(field.GetDiagnostics().IntegratedHeight - 0.5 * limit) > MAX_VOLUME_DRIFT_CUBIC_METERS)
+    {
+        return false;
+    }
+
+    // Two exits share a corner donor. Uniform initial depth removes all interior pressure gradients.
+    constexpr float64 RESERVE = 0.001;
+    constexpr float64 CELL_AREA = 0.5;
+    StaticArray<CellState, COARSE_WIDTH * COARSE_HEIGHT> cells{};
+    for (CellState& cell : cells)
+    {
+        cell.Height = config.MinimumDepth + RESERVE - config.Depth;
+    }
+    const StaticArray<BoundaryFace, 2> exits = {
+        BoundaryFace{BoundarySide::North, 0, 1.0, 1.0},
+        BoundaryFace{BoundarySide::West, config.Height - 1, 1.0, 1.0},
+    };
+    if (field.TryReset({}, cells) != Status::Success || field.TrySetBoundaryFaces(exits) != Status::Success)
+    {
+        return false;
+    }
+    const float64 before = field.GetDiagnostics().IntegratedHeight;
+    if (field.TryAdvance(MAX_STEP_SECONDS, info) != Status::Success)
+    {
+        return false;
+    }
+    const Diagnostics after = field.GetDiagnostics();
+    constexpr float64 TOTAL_WIDTH = 1.5;
+    std::cout << "fluid-limited requested_m3=" << info.RequestedOutflow << " realized_m3=" << info.RealizedOutflow
+              << " min_depth_m=" << after.MinDepth << '\n';
+    return math::Abs(info.RequestedOutflow - TOTAL_WIDTH * MAX_STEP_SECONDS) < MAX_VOLUME_DRIFT_CUBIC_METERS &&
+           math::Abs(info.RealizedOutflow - RESERVE * CELL_AREA) < MAX_VOLUME_DRIFT_CUBIC_METERS &&
+           math::Abs(after.IntegratedHeight - before + info.RealizedOutflow) < MAX_VOLUME_DRIFT_CUBIC_METERS &&
+           math::Abs(after.MinDepth - config.MinimumDepth) < DEPTH_TOLERANCE;
+}
+
+constexpr float64 CURRENT = 0.5;
+constexpr float64 CHANNEL_GRAVITY = 4.0;
+constexpr float64 WAVE_SPEED = 2.0;
+constexpr float64 PULSE_WIDTH = 0.85;
+constexpr usize MARKER_SECONDS = 4;
+constexpr usize PULSE_SECONDS = 8;
+constexpr float64 GAUGE_X = 4.0;
+constexpr float64 MARKER_TOLERANCE = 0.01;
+constexpr float64 MAX_PULSE_HEIGHT = 0.02;
+constexpr float64 MIN_INCIDENT_FRACTION = 0.5;
+constexpr float64 MAX_RETURN_RATIO = 1.8;
+constexpr usize BASE_STEPS_PER_SECOND = 80;
+constexpr usize CHANNEL_HEIGHT = 8;
+constexpr usize CHANNEL_WIDTH = 32;
+
+[[nodiscard]] float64 GetPulse(float64 x) noexcept
+{
+    return WAVE_AMPLITUDE_METERS * math::Exp(-0.5 * x * x / (PULSE_WIDTH * PULSE_WIDTH));
+}
+
+[[nodiscard]] bool CheckChannel(const Config& config, usize stepsPerSecond, bool hasPulse) noexcept
+{
+    const Point spacing = GetSpacing(config);
+    const usize width = config.Width;
+    const usize height = config.Height;
+    ludus::foundation::Array<CellState> cells(width * height);
+    ludus::foundation::Array<float64> u((width + 1) * height);
+    ludus::foundation::Array<float64> v(width * (height + 1));
+    ludus::foundation::Array<BoundaryFace> faces(2 * height);
+    for (usize y = 0; y < height; ++y)
+    {
+        faces[2 * y] = {BoundarySide::West, y, config.Depth, -CURRENT};
+        faces[2 * y + 1] = {BoundarySide::East, y, config.Depth, CURRENT};
+        for (usize x = 0; x <= width; ++x)
+        {
+            const float64 position = static_cast<float64>(x) * spacing.X - config.HalfExtent.X;
+            const float64 perturbation = hasPulse == true ? WAVE_SPEED * GetPulse(position) / config.Depth : 0.0;
+            u[y * (width + 1) + x] = CURRENT + perturbation;
+            if (x < width && hasPulse == true)
+            {
+                cells[y * width + x].Height = GetPulse(position + 0.5 * spacing.X);
+            }
+        }
+    }
+    const usize markerRow = height / 2;
+    const usize markerColumn = width / 2;
+    if (hasPulse == false)
+    {
+        cells[markerRow * width + markerColumn].Foam = 1.0;
+    }
+    Field field;
+    if (field.TryInitialize(config) != Status::Success || field.TryReset({}, cells) != Status::Success ||
+        field.TrySetBoundaryFaces(faces) != Status::Success || field.TrySetVelocity(u, v) != Status::Success)
+    {
+        return false;
+    }
+    const float64 initialVolume = field.GetDiagnostics().IntegratedHeight;
+    const float64 dt = 1.0 / static_cast<float64>(stepsPerSecond);
+    const usize steps = stepsPerSecond * (hasPulse == true ? PULSE_SECONDS : MARKER_SECONDS);
+    float64 incident = 0.0;
+    float64 reflected = 0.0;
+    float64 minimum = config.Depth;
+    float64 maximum = config.Depth;
+    float64 inflow = 0.0;
+    float64 outflow = 0.0;
+    float64 maxResidual = 0.0;
+    ludus::foundation::uint64 ticks = 0;
+    for (usize step = 0; step < steps; ++step)
+    {
+        StepInfo info;
+        const ludus::foundation::uint64 start = clockTime::NowTicks();
+        const Status status = field.TryAdvance(dt, info);
+        ticks += clockTime::NowTicks() - start;
+        const float64 expected = CURRENT * config.Depth * LENGTH_Y_METERS * dt;
+        if (status != Status::Success || info.Substeps != 1 ||
+            math::Abs(info.RequestedInflow - expected) > MAX_VOLUME_DRIFT_CUBIC_METERS ||
+            math::Abs(info.RequestedOutflow - expected) > MAX_VOLUME_DRIFT_CUBIC_METERS ||
+            info.RealizedInflow != info.RequestedInflow || info.RealizedOutflow != info.RequestedOutflow)
+        {
+            return false;
+        }
+        inflow += info.RealizedInflow;
+        outflow += info.RealizedOutflow;
+        float64 volume = 0.0;
+        for (usize y = 0; y < height; ++y)
+        {
+            for (usize x = 0; x < width; ++x)
+            {
+                const float64 elevation = field.GetCell(x, y).Height;
+                if (math::IsFinite(elevation) == false)
+                {
+                    return false;
+                }
+                volume += elevation * spacing.X * spacing.Y;
+                minimum = math::Min(minimum, config.Depth + elevation);
+                maximum = math::Max(maximum, config.Depth + elevation);
+            }
+        }
+        maxResidual = math::Max(maxResidual, math::Abs(volume - initialVolume - (inflow - outflow)));
+        Sample gauge;
+        if (field.TrySample({GAUGE_X, 0.0}, gauge) != Status::Success)
+        {
+            return false;
+        }
+        // Incident peak near 1.6 s, first outlet return near 5.87 s. Stop before an inlet round trip.
+        if (step < steps / 2)
+        {
+            incident = math::Max(incident, math::Abs(gauge.Height));
+        }
+        else
+        {
+            reflected = math::Max(reflected, math::Abs(gauge.Height));
+        }
+    }
+    const float64 microseconds = static_cast<float64>(ticks) / static_cast<float64>(steps) /
+                                 static_cast<float64>(clockTime::NANOSECONDS_PER_MICROSECOND);
+    std::cout << "fluid-channel width=" << width << " dt_s=" << dt << " us/step=" << microseconds
+              << " min_depth_m=" << minimum << " max_depth_m=" << maximum << " in_m3=" << inflow
+              << " out_m3=" << outflow << " max_residual_m3=" << maxResidual;
+    const bool isConserved = maxResidual <= MAX_VOLUME_DRIFT_CUBIC_METERS;
+    if (hasPulse == true)
+    {
+        std::cout << " incident_m=" << incident << " reflected_m=" << reflected << '\n';
+        return isConserved == true && minimum >= config.Depth - MAX_PULSE_HEIGHT &&
+               maximum <= config.Depth + MAX_PULSE_HEIGHT &&
+               incident >= MIN_INCIDENT_FRACTION * WAVE_AMPLITUDE_METERS && reflected <= MAX_RETURN_RATIO * incident;
+    }
+    float64 mass = 0.0;
+    float64 moment = 0.0;
+    for (usize x = 0; x < width; ++x)
+    {
+        const float64 foam = field.GetCell(x, markerRow).Foam;
+        mass += foam;
+        moment += foam * (static_cast<float64>(x) - static_cast<float64>(markerColumn)) * spacing.X;
+    }
+    const float64 travel = mass > 0.0 ? moment / mass : 0.0;
+    std::cout << " travel_m=" << travel << '\n';
+    return isConserved == true &&
+           math::Abs(travel - CURRENT * static_cast<float64>(MARKER_SECONDS)) <= MARKER_TOLERANCE &&
+           minimum >= config.Depth - DEPTH_TOLERANCE && maximum <= config.Depth + DEPTH_TOLERANCE;
+}
+
+[[nodiscard]] bool CheckChannels() noexcept
+{
+    for (usize refinement = 1; refinement <= 2; ++refinement)
+    {
+        Config config = MakeBasin({"channel", SHALLOW_DEPTH_METERS});
+        config.Width = CHANNEL_WIDTH * refinement;
+        config.Height = CHANNEL_HEIGHT * refinement;
+        config.Gravity = CHANNEL_GRAVITY;
+        config.FoamDecay = 0.0;
+        for (usize stepRefinement = 1; stepRefinement <= 2; ++stepRefinement)
+        {
+            const usize stepsPerSecond = BASE_STEPS_PER_SECOND * stepRefinement;
+            if (CheckChannel(config, stepsPerSecond, false) == false ||
+                CheckChannel(config, stepsPerSecond, true) == false)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
 } // namespace
 
 bool ExerciseInstalledFluid() noexcept
@@ -539,6 +773,13 @@ bool ExerciseInstalledFluid() noexcept
     const std::streamsize previousPrecision = std::cout.precision(EVIDENCE_PRECISION);
     const bool isWavePassing = CheckStandingWaves();
     const bool isPressurePassing = CheckPressureBalance();
+    const bool isExchangePassing = CheckExchange();
+    if (isExchangePassing == false)
+    {
+        std::cout << "fluid-exchange failed zero, partial or limited volume check\n";
+    }
+    const bool isChannelPassing = CheckChannels();
     std::cout.precision(previousPrecision);
-    return isStrokePassing == true && isWavePassing == true && isPressurePassing == true;
+    return isStrokePassing == true && isWavePassing == true && isPressurePassing == true && isExchangePassing == true &&
+           isChannelPassing == true;
 }

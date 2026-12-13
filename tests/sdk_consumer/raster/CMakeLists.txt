@@ -234,3 +234,6 @@ endif()
 if(EMSCRIPTEN)
     add_subdirectory(../terrain_readback terrain_readback)
 endif()
+
+# T2 static terrain on the portable raster profile; natively a CTest, in the browser the raster suite's page.
+add_subdirectory(../terrain_static terrain_static)

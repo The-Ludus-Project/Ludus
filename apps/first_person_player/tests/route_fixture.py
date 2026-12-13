@@ -171,7 +171,121 @@ def verify_route_hitch(player, route, cwd, output):
     print(f"Validated matched native route hitch captures in {output / 'report.json'}")
 
 
-def verify_routes(installed_player, hitch_output=None):
+def verify_fade(player, route, cwd, manifest, green):
+    door = manifest["doorways"][0]
+    # Frame 21 is another fresh press. The latched door owns the transition through reveal.
+    door["fade"] = {"out": [.25, .5, .5, 1, 1], "in": [.5, 0]}
+    route.write_text(json.dumps(manifest), encoding="utf-8")
+    opacity = {17: .25, 18: .5, 19: .5, 20: 1, 21: 1, 22: 1, 23: .5}
+
+    def check_frames(accepted):
+        output, samples = run(player, route, cwd, ("--verify-route-fade",))
+        rows = re.findall(r"Drawable (\d+) extent (\d+) (\d+) scale (\S+) rgb (\d+) maximum (\d+)", output)
+        draws = {
+            int(frame): (int(width), int(height), float(scale), int(rgb), int(maximum))
+            for frame, width, height, scale, rgb, maximum in rows
+        }
+        if draws.keys() != samples.keys() or len(rows) != len(samples):
+            raise RuntimeError(f"Expected one drawable per route frame: {output[-5000:]}")
+        width, height, scale = draws[18][:3]
+        if (draws[19][:3] != (width + 37 * scale, height + 37 * scale, scale)
+                or draws[30][:3] != draws[18][:3]):
+            raise RuntimeError(f"Expected a resize during cover and restoration after reveal: {draws}")
+        for frame, sample in samples.items():
+            expected_world = "green" if accepted and frame >= 22 else "blue"
+            if sample[0] != expected_world or not sample[3]:
+                raise RuntimeError(f"Unexpected World or black graph export at {frame}: {sample}")
+            alpha = opacity.get(frame, 0)
+            rgb, maximum = draws[frame][3:]
+            # BGRA8Unorm presentation preserves the graph's sRGB codes before black source-over.
+            # Allow one code value for fixed-function blend rounding.
+            for shift in (0, 8, 16):
+                expected = ((sample[3] >> shift) & 255) * (1 - alpha)
+                if abs(((rgb >> shift) & 255) - expected) > 1:
+                    raise RuntimeError(f"Incorrect blend at {frame}, opacity {alpha}: {sample}, {draws[frame]}")
+            if alpha == 1 and maximum != 0:
+                raise RuntimeError(f"Uncovered drawable pixel at {frame}: {draws[frame]}")
+        if not (samples[17][5] > samples[16][5] == samples[30][5] and samples[17][5] == samples[18][5]):
+            raise RuntimeError(f"Expected bounded overlay storage and retirement: {samples}")
+        if accepted:
+            if (output.count("Entered World green") != 1 or samples[22][1] != "from-blue"
+                    or samples[21][3] == samples[22][3]):
+                raise RuntimeError("Expected the first distinct destination frame under black")
+        elif (output.count("Cannot read the cooked World") != 1 or "Entered World" in output
+              or samples[30][2][0] <= samples[24][2][0]):
+            raise RuntimeError("Expected one rejected load and retained movement after reveal")
+        print(f"Metal {width}x{height} at {scale}x to {draws[19][:2]}, accepted={accepted}, "
+              f"export/drawable RGB {[(i, samples[i][3], draws[i][3]) for i in range(16, 25)]}, "
+              f"resource bytes {[samples[i][5] for i in (16, 17, 30)]}")
+
+    check_frames(True)
+    green.unlink()
+    check_frames(False)
+    for invalid in ({"out": [.5], "in": [0]}, {"out": [1], "in": [.1]},
+                    {"out": [-.1, 1], "in": [0]}, {"out": [1], "in": [1.1, 0]},
+                    {"out": [], "in": [0]}, {"out": [1], "in": ["0"]}, None):
+        door["fade"] = invalid
+        route.write_text(json.dumps(manifest), encoding="utf-8")
+        result = subprocess.run([player, "--world-route", route, "--verify-fixture"],
+                                cwd=cwd, text=True, capture_output=True, timeout=90)
+        if not result.returncode or "opacity arrays" not in result.stdout + result.stderr:
+            raise RuntimeError(f"Expected actionable admission failure for fade {invalid}")
+
+
+# The scripted approach covers eight net walking frames at 4 metres per second.
+PICKUP_STOP_Z = -8 * 4 / 60
+
+
+def verify_pickup(player, route, cwd, manifest):
+    pickup = dict(world="blue", entity="amber-shard", position=[0, 1.6, -1], reach=.68, retention="session")
+    manifest["pickups"] = [pickup]
+    # Three strafe frames separate the two targets. Exercise the minimum valid route reach.
+    manifest["doorways"][0].update(position=[.2, 1.6, PICKUP_STOP_Z], reach=.1)
+
+    def play():
+        route.write_text(json.dumps(manifest), encoding="utf-8")
+        output, samples = run(player, route, cwd)
+        prompts = re.findall(r"Pickup prompt (shown|cleared) at frame (\d+)\.", output)
+        expected = [("shown", "8"), ("cleared", "11"), ("shown", "12"), ("cleared", "17")]
+        if pickup["retention"] == "visit":
+            expected.append(("shown", "26"))
+        if prompts != expected or output.count("Collected pickup blue / amber-shard.") != 1:
+            raise RuntimeError(f"Expected one fresh acquisition with prompts {expected}, got {prompts}: {output}")
+        if [samples[i][0] for i in range(31)] != ["blue"] * 21 + ["green"] * 4 + ["blue"] * 6:
+            raise RuntimeError(f"Expected a round trip on frames 21 and 25: {samples}")
+        before, after = samples[16][3], samples[17][3]
+        # The amber shard has more red than blue. Its removal reveals the blue wall.
+        if (before >> 16 <= (before & 255) or after >> 16 >= (after & 255) or samples[16][2] != samples[17][2]
+                or any(samples[i][3] != before for i in range(16))):
+            raise RuntimeError(f"Held input must leave the visible shard until the stationary press: {samples}")
+        expected_return = after if pickup["retention"] == "session" else before
+        if any(samples[i][3] != expected_return for i in range(25, 31)):
+            raise RuntimeError(f"Unexpected return visibility for {pickup['retention']}: {samples}")
+        print(f"{pickup['retention']} pickup RGB before {before}, after {after}, return {samples[25][3]}.")
+        return before, after
+
+    first = play()
+    if play() != first:
+        raise RuntimeError("A new session did not restore the original pickup.")
+    pickup["retention"] = "visit"
+    if play() != first:
+        raise RuntimeError("Visit retention changed the initial acquisition.")
+
+    for change, repair in [({"entity": "missing"}, "missing: no prepared prop"),
+                           ({"entity": "entrance"}, "entrance: no prepared prop"),
+                           ({"entity": "room"}, "disable Static Collider"),
+                           ({"reach": 0}, "set position"), ({"reach": 11}, "set position"),
+                           ({"position": [1, 2]}, "set position")]:
+        manifest["pickups"] = [dict(pickup, **change)]
+        route.write_text(json.dumps(manifest), encoding="utf-8")
+        result = subprocess.run([player, "--world-route", route, "--verify-fixture"],
+                                cwd=cwd, text=True, capture_output=True, timeout=90)
+        output = result.stdout + result.stderr
+        if not result.returncode or "pickups[0] / blue /" not in output or repair not in output:
+            raise RuntimeError(f"Expected a located repair for {change}: {output}")
+
+
+def verify_routes(installed_player, hitch_output=None, fade=False, pickup=False):
     with tempfile.TemporaryDirectory(prefix="ludus-world-route-") as temporary:
         root = Path(temporary)
         app = root / "Relocated Fixture.app" / "Contents"
@@ -185,11 +299,11 @@ def verify_routes(installed_player, hitch_output=None):
 
         blue = content / "blue.luplay"
         green = content / "green.luplay"
-        make_fixture(blue, world="blue", spawn="entrance", color=(45, 100, 220, 255))
+        make_fixture(blue, world="blue", spawn="entrance", color=(45, 100, 220, 255), pickup=pickup)
         header, payload = blue.read_bytes().split(b"\n", 1)
         world = json.loads(header)
         world["entities"].append(dict(id="from-green", spawn=dict(
-            eyeWorld=[0.5, 1.601, 0], orientation=[0, 0, 0, 1], speed=4,
+            eyeWorld=[0, 1.601, PICKUP_STOP_Z] if pickup else [0.5, 1.601, 0], orientation=[0, 0, 0, 1], speed=4,
         )))
         blue.write_bytes(json.dumps(world).encode() + b"\n" + payload)
         make_fixture(
@@ -213,6 +327,12 @@ def verify_routes(installed_player, hitch_output=None):
             route.write_text(json.dumps(manifest), encoding="utf-8")
 
         publish()
+        if pickup:
+            verify_pickup(player, route, unrelated, manifest)
+            return
+        if fade:
+            verify_fade(player, route, unrelated, manifest, green)
+            return
         if hitch_output is not None:
             verify_route_hitch(player, route, unrelated, hitch_output)
             return
@@ -231,12 +351,24 @@ def verify_routes(installed_player, hitch_output=None):
         verify_rejected(player, route, unrelated, "Spawn missing-spawn is missing")
         manifest["doorways"][0]["spawn"] = "from-blue"
         publish()
-        verify_round_trip(player, route, unrelated)
+        _, immediate = verify_round_trip(player, route, unrelated)
+
+        # Also cover the stock SDK build, which has no drawable observer.
+        manifest["doorways"][0]["fade"] = {"out": [.5, 1], "in": [.5, 0]}
+        publish()
+        _, faded = run(player, route, unrelated)
+        if (faded[17][:4] != immediate[16][:4] or faded[18][:4] != faded[17][:4]
+                or faded[19][:4] != immediate[17][:4] or faded[30][0] != "green"
+                or not faded[17][5] > faded[16][5] == faded[30][5]):
+            raise RuntimeError(f"Expected unchanged exports, delayed activation and retirement: {faded}")
+        print("The installed player switched on frame 19 and retired the fade after reveal.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("player", type=Path)
     parser.add_argument("--hitch-output", type=Path, help="record and compare native doorway and idle hitches")
+    parser.add_argument("--fade", action="store_true", help="inspect the test-enabled Metal player's presented fade")
+    parser.add_argument("--pickup", action="store_true", help="verify pickup visibility and retention through Play")
     args = parser.parse_args()
-    verify_routes(args.player.resolve(), args.hitch_output.resolve() if args.hitch_output is not None else None)
+    verify_routes(args.player.resolve(), args.hitch_output.resolve() if args.hitch_output is not None else None, args.fade, args.pickup)

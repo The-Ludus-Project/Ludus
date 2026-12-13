@@ -2,6 +2,7 @@
 #include "internal/backend.h"
 #include "internal/lifecycle.h"
 #include "internal/owner.h"
+#include "internal/presentation.h"
 #include "internal/resources.h"
 #include "internal/surface.h"
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -49,6 +50,7 @@ StartupError CreateSurface(foundation::usize, const WindowInfo&) noexcept
 }
 void DestroySurface(foundation::usize) noexcept {}
 void SelectSurface(foundation::usize) noexcept {}
+void PollPresentation(foundation::usize) noexcept {}
 SurfaceCompletion GetSurfaceCompletion(foundation::usize) noexcept
 {
     return {};

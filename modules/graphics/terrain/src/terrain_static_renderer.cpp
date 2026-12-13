@@ -8,9 +8,11 @@
 
 #include <cstring>
 
-// T2 static terrain adapter (docs/modules/graphics/terrain.md#draw-a-static-revision). Candidates are
-// built completely before they replace the drawable revision or view, so a failed load or view update
-// keeps the last drawable state (AGENTS.md "Pending preparation must retain the last drawable view").
+// T2 static terrain adapter (docs/modules/graphics/terrain.md#draw-a-static-revision). A new revision or view is
+// a candidate until Poll finds every resource it needs Ready, including the binding sets built for it, so a
+// pending or failed load or view update keeps the last drawable state (AGENTS.md "Pending preparation must retain
+// the last drawable view"). Browser backends create every object asynchronously, and the RHI rejects a pipeline
+// or binding set whose dependencies are still Pending; Poll therefore creates each dependent object a frame later.
 namespace ludus::graphics::terrain
 {
 using namespace foundation;
@@ -34,10 +36,20 @@ constexpr usize VIEW_BYTES = VIEW_FLOATS * sizeof(float32);
 constexpr usize PALETTE_BYTES = VECTOR_FLOATS * sizeof(float32);
 constexpr usize FALLBACK_TEXEL_BYTES = 4;
 constexpr uint8 FALLBACK_TEXEL_VALUE = 255;
+/// Shaders and layout the pipeline waits for.
+constexpr usize PIPELINE_DEPENDENCY_COUNT = 3;
+/// Pipeline, sampler and fallback view that must be Ready before a revision can publish.
+constexpr usize CREATED_OBJECT_COUNT = 3;
 
 [[nodiscard]] bool IsAccepted(Status status) noexcept
 {
     return status == Status::Ready || status == Status::Pending;
+}
+
+/// A status that a later poll may turn Ready.
+[[nodiscard]] bool IsPending(Status status) noexcept
+{
+    return status == Status::Pending || status == Status::NotReady;
 }
 
 [[nodiscard]] TerrainRenderStatus ToTerrainStatus(Status status) noexcept
@@ -239,52 +251,23 @@ HasInput(const rhi::RasterShaderDescription& vertex, uint32 location, rhi::Raste
 
 TerrainStaticRenderer::~TerrainStaticRenderer() noexcept
 {
-    LUDUS_ASSERT(mIsCreated == false && mRevision.Draws.IsEmpty() == true);
+    LUDUS_ASSERT(mState.IsCreated == false && mState.Published.Draws.IsEmpty() == true &&
+                 mState.Candidate.Draws.IsEmpty() == true);
 }
 
-TerrainStaticRenderer::TerrainStaticRenderer(TerrainStaticRenderer&& other) noexcept
-    : mIsCreated(other.mIsCreated), mVertexShader(other.mVertexShader), mFragmentShader(other.mFragmentShader),
-      mLayout(other.mLayout), mPipeline(other.mPipeline), mSampler(other.mSampler),
-      mFallbackTexture(other.mFallbackTexture), mFallbackView(other.mFallbackView), mViewUniform(other.mViewUniform),
-      mRevision(Move(other.mRevision))
+TerrainStaticRenderer::TerrainStaticRenderer(TerrainStaticRenderer&& other) noexcept : mState(Move(other.mState))
 {
-    other.mIsCreated = false;
-    other.mVertexShader = {};
-    other.mFragmentShader = {};
-    other.mLayout = {};
-    other.mPipeline = {};
-    other.mSampler = {};
-    other.mFallbackTexture = {};
-    other.mFallbackView = {};
-    other.mViewUniform = {};
-    other.mRevision = {};
+    other.mState = {};
 }
 
 TerrainStaticRenderer& TerrainStaticRenderer::operator=(TerrainStaticRenderer&& other) noexcept
 {
-    LUDUS_ASSERT(mIsCreated == false && mRevision.Draws.IsEmpty() == true);
+    LUDUS_ASSERT(mState.IsCreated == false && mState.Published.Draws.IsEmpty() == true &&
+                 mState.Candidate.Draws.IsEmpty() == true);
     if (this != &other)
     {
-        mIsCreated = other.mIsCreated;
-        mVertexShader = other.mVertexShader;
-        mFragmentShader = other.mFragmentShader;
-        mLayout = other.mLayout;
-        mPipeline = other.mPipeline;
-        mSampler = other.mSampler;
-        mFallbackTexture = other.mFallbackTexture;
-        mFallbackView = other.mFallbackView;
-        mViewUniform = other.mViewUniform;
-        mRevision = Move(other.mRevision);
-        other.mIsCreated = false;
-        other.mVertexShader = {};
-        other.mFragmentShader = {};
-        other.mLayout = {};
-        other.mPipeline = {};
-        other.mSampler = {};
-        other.mFallbackTexture = {};
-        other.mFallbackView = {};
-        other.mViewUniform = {};
-        other.mRevision = {};
+        mState = Move(other.mState);
+        other.mState = {};
     }
     return *this;
 }
@@ -292,7 +275,7 @@ TerrainStaticRenderer& TerrainStaticRenderer::operator=(TerrainStaticRenderer&& 
 TerrainRenderStatus TerrainStaticRenderer::TryCreate(rhi::DeviceHandle device,
                                                      const TerrainStaticRendererDescription& description) noexcept
 {
-    if (mIsCreated == true)
+    if (mState.IsCreated == true)
     {
         return TerrainRenderStatus::InvalidArgument;
     }
@@ -324,44 +307,25 @@ TerrainRenderStatus TerrainStaticRenderer::TryCreate(rhi::DeviceHandle device,
     }
 
     TerrainStaticRenderer candidate;
-    candidate.mIsCreated = true;
+    State& state = candidate.mState;
+    state.IsCreated = true;
+    state.Target = description.Target;
+    state.DepthCompare = description.DepthCompare;
     const auto fail = [&](TerrainRenderStatus status) noexcept {
         candidate.Destroy(device);
         return status;
     };
-    Status status = rhi::CreateRasterShader(device, description.VertexShader, candidate.mVertexShader);
+    Status status = rhi::CreateRasterShader(device, description.VertexShader, state.VertexShader);
     if (IsAccepted(status) == false)
     {
         return fail(ToTerrainStatus(status));
     }
-    status = rhi::CreateRasterShader(device, description.FragmentShader, candidate.mFragmentShader);
+    status = rhi::CreateRasterShader(device, description.FragmentShader, state.FragmentShader);
     if (IsAccepted(status) == false)
     {
         return fail(ToTerrainStatus(status));
     }
-    status = rhi::CreateBindingLayout(device, {bindings.GetData(), bindingCount}, candidate.mLayout);
-    if (IsAccepted(status) == false)
-    {
-        return fail(ToTerrainStatus(status));
-    }
-    const StaticArray<rhi::RasterVertexStream, 1> streams{{{TERRAIN_VERTEX_STRIDE_BYTES, false}}};
-    const StaticArray<rhi::RasterVertexAttribute, ATTRIBUTE_COUNT> attributes{{
-        {locations::INPUT_POSITION_ANCHOR, 0, TERRAIN_VERTEX_POSITION_OFFSET, rhi::RasterVertexFormat::Float3},
-        {locations::INPUT_NORMAL_WORLD, 0, TERRAIN_VERTEX_NORMAL_OFFSET, rhi::RasterVertexFormat::Float3},
-        {locations::INPUT_MATERIAL_METRES, 0, TERRAIN_VERTEX_MATERIAL_OFFSET, rhi::RasterVertexFormat::Float2},
-        {locations::INPUT_WEIGHTS, 0, TERRAIN_VERTEX_WEIGHTS_OFFSET, rhi::RasterVertexFormat::Float4},
-    }};
-    rhi::RasterPipelineDescription pipeline;
-    pipeline.Vertex = candidate.mVertexShader;
-    pipeline.Fragment = candidate.mFragmentShader;
-    pipeline.Layout = candidate.mLayout;
-    pipeline.Streams = {streams.GetData(), streams.GetSize()};
-    pipeline.Attributes = {attributes.GetData(), attributes.GetSize()};
-    pipeline.Depth = true;
-    pipeline.DepthWrite = true;
-    pipeline.DepthCompare = description.DepthCompare;
-    pipeline.Target = description.Target;
-    status = rhi::CreateRasterPipeline(device, pipeline, candidate.mPipeline);
+    status = rhi::CreateBindingLayout(device, {bindings.GetData(), bindingCount}, state.Layout);
     if (IsAccepted(status) == false)
     {
         return fail(ToTerrainStatus(status));
@@ -371,7 +335,7 @@ TerrainRenderStatus TerrainStaticRenderer::TryCreate(rhi::DeviceHandle device,
     sampler.U = rhi::RasterAddress::Repeat;
     sampler.V = rhi::RasterAddress::Repeat;
     sampler.MipFilter = rhi::RasterMipFilter::Linear;
-    status = rhi::CreateSampler(device, sampler, candidate.mSampler);
+    status = rhi::CreateSampler(device, sampler, state.Sampler);
     if (IsAccepted(status) == false)
     {
         return fail(ToTerrainStatus(status));
@@ -384,32 +348,104 @@ TerrainRenderStatus TerrainStaticRenderer::TryCreate(rhi::DeviceHandle device,
     status = rhi::CreateTexture(device,
                                 {1, 1, rhi::RasterFormat::Rgba8Unorm},
                                 {{white.GetData(), white.GetSize()}, FALLBACK_TEXEL_BYTES},
-                                candidate.mFallbackTexture);
+                                state.FallbackTexture);
     if (IsAccepted(status) == false)
     {
         return fail(ToTerrainStatus(status));
     }
-    status = rhi::CreateTextureView(device, candidate.mFallbackTexture, candidate.mFallbackView);
-    if (IsAccepted(status) == false)
+    // The pipeline and fallback view depend on objects that may still be Pending; Poll creates them.
+    const TerrainRenderStatus creation = candidate.pollCreation(device);
+    if (creation != TerrainRenderStatus::Success && creation != TerrainRenderStatus::NotReady)
     {
-        return fail(ToTerrainStatus(status));
+        return fail(creation);
     }
     *this = Move(candidate);
     return TerrainRenderStatus::Success;
 }
 
-TerrainRenderStatus TerrainStaticRenderer::buildBindingSets(rhi::DeviceHandle device,
-                                                            rhi::BufferHandle viewUniform,
-                                                            Revision& inoutRevision) const noexcept
+TerrainRenderStatus TerrainStaticRenderer::pollCreation(rhi::DeviceHandle device) noexcept
 {
+    State& state = mState;
+    if (state.HasPipeline == false)
+    {
+        const StaticArray<Status, PIPELINE_DEPENDENCY_COUNT> dependencies{rhi::GetStatus(device, state.VertexShader),
+                                                                          rhi::GetStatus(device, state.FragmentShader),
+                                                                          rhi::GetStatus(device, state.Layout)};
+        for (const Status dependency : dependencies)
+        {
+            if (dependency != Status::Ready)
+            {
+                return IsPending(dependency) == true ? TerrainRenderStatus::NotReady : ToTerrainStatus(dependency);
+            }
+        }
+        const StaticArray<rhi::RasterVertexStream, 1> streams{{{TERRAIN_VERTEX_STRIDE_BYTES, false}}};
+        const StaticArray<rhi::RasterVertexAttribute, ATTRIBUTE_COUNT> attributes{{
+            {locations::INPUT_POSITION_ANCHOR, 0, TERRAIN_VERTEX_POSITION_OFFSET, rhi::RasterVertexFormat::Float3},
+            {locations::INPUT_NORMAL_WORLD, 0, TERRAIN_VERTEX_NORMAL_OFFSET, rhi::RasterVertexFormat::Float3},
+            {locations::INPUT_MATERIAL_METRES, 0, TERRAIN_VERTEX_MATERIAL_OFFSET, rhi::RasterVertexFormat::Float2},
+            {locations::INPUT_WEIGHTS, 0, TERRAIN_VERTEX_WEIGHTS_OFFSET, rhi::RasterVertexFormat::Float4},
+        }};
+        rhi::RasterPipelineDescription pipeline;
+        pipeline.Vertex = state.VertexShader;
+        pipeline.Fragment = state.FragmentShader;
+        pipeline.Layout = state.Layout;
+        pipeline.Streams = {streams.GetData(), streams.GetSize()};
+        pipeline.Attributes = {attributes.GetData(), attributes.GetSize()};
+        pipeline.Depth = true;
+        pipeline.DepthWrite = true;
+        pipeline.DepthCompare = state.DepthCompare;
+        pipeline.Target = state.Target;
+        const Status status = rhi::CreateRasterPipeline(device, pipeline, state.Pipeline);
+        if (IsAccepted(status) == false)
+        {
+            return ToTerrainStatus(status);
+        }
+        state.HasPipeline = true;
+    }
+    if (state.HasFallbackView == false)
+    {
+        const Status texture = rhi::GetStatus(device, state.FallbackTexture);
+        if (texture != Status::Ready)
+        {
+            return IsPending(texture) == true ? TerrainRenderStatus::NotReady : ToTerrainStatus(texture);
+        }
+        const Status status = rhi::CreateTextureView(device, state.FallbackTexture, state.FallbackView);
+        if (IsAccepted(status) == false)
+        {
+            return ToTerrainStatus(status);
+        }
+        state.HasFallbackView = true;
+    }
+    const StaticArray<Status, CREATED_OBJECT_COUNT> objects{rhi::GetStatus(device, state.Pipeline),
+                                                            rhi::GetStatus(device, state.Sampler),
+                                                            rhi::GetStatus(device, state.FallbackView)};
+    for (const Status object : objects)
+    {
+        if (object != Status::Ready)
+        {
+            return IsPending(object) == true ? TerrainRenderStatus::NotReady : ToTerrainStatus(object);
+        }
+    }
+    return TerrainRenderStatus::Success;
+}
+
+TerrainRenderStatus TerrainStaticRenderer::buildCandidateSets(rhi::DeviceHandle device,
+                                                              const Revision& revision,
+                                                              rhi::BufferHandle viewUniform) noexcept
+{
+    State& state = mState;
+    if (state.CandidateSets.IsEmpty() == false)
+    {
+        return TerrainRenderStatus::Success;
+    }
     Array<rhi::BindingSetHandle> sets;
-    if (sets.TryResize(inoutRevision.Palettes.GetSize()) == false)
+    if (sets.TryResize(revision.Palettes.GetSize()) == false)
     {
         return TerrainRenderStatus::AllocationFailed;
     }
-    for (usize index = 0; index < inoutRevision.Palettes.GetSize(); ++index)
+    for (usize index = 0; index < revision.Palettes.GetSize(); ++index)
     {
-        const Palette& palette = inoutRevision.Palettes[index];
+        const Palette& palette = revision.Palettes[index];
         StaticArray<rhi::RasterBindingResource, EXPECTED_BINDING_COUNT> resources{};
         resources[0] = { .Binding = slots::VIEW, .Buffer = viewUniform, .Size = VIEW_BYTES };
         resources[1] = { .Binding = slots::PALETTE, .Buffer = palette.Uniform, .Size = PALETTE_BYTES };
@@ -419,42 +455,36 @@ TerrainRenderStatus TerrainStaticRenderer::buildBindingSets(rhi::DeviceHandle de
             resources[2 + channel] =
             {
                 .Binding = CHANNEL_SLOTS[channel],
-                .Texture = material == NO_MATERIAL ? mFallbackView : inoutRevision.Materials[material].Albedo,
+                .Texture = material == NO_MATERIAL ? state.FallbackView : revision.Materials[material].Albedo,
             };
         }
-        resources[EXPECTED_BINDING_COUNT - 1] = { .Binding = slots::MATERIAL_SAMPLER, .Sampler = mSampler };
+        resources[EXPECTED_BINDING_COUNT - 1] = { .Binding = slots::MATERIAL_SAMPLER, .Sampler = state.Sampler };
         const Status status =
-            rhi::CreateBindingSet(device, mLayout, {resources.GetData(), resources.GetSize()}, sets[index]);
+            rhi::CreateBindingSet(device, state.Layout, {resources.GetData(), resources.GetSize()}, sets[index]);
         if (IsAccepted(status) == false)
         {
-            for (rhi::BindingSetHandle& set : sets)
-            {
-                DestroyHandle(device, set);
-            }
+            destroySets(device, sets);
             return ToTerrainStatus(status);
         }
     }
-    destroyBindingSets(device, inoutRevision);
-    for (usize index = 0; index < inoutRevision.Palettes.GetSize(); ++index)
-    {
-        inoutRevision.Palettes[index].Bindings = sets[index];
-    }
+    state.CandidateSets = Move(sets);
     return TerrainRenderStatus::Success;
 }
 
-void TerrainStaticRenderer::destroyBindingSets(rhi::DeviceHandle device, Revision& inoutRevision) noexcept
+void TerrainStaticRenderer::destroySets(rhi::DeviceHandle device, Array<rhi::BindingSetHandle>& inoutSets) noexcept
 {
-    for (Palette& palette : inoutRevision.Palettes)
+    for (rhi::BindingSetHandle& set : inoutSets)
     {
-        DestroyHandle(device, palette.Bindings);
+        DestroyHandle(device, set);
     }
+    inoutSets = {};
 }
 
 void TerrainStaticRenderer::destroyRevision(rhi::DeviceHandle device, Revision& inoutRevision) noexcept
 {
-    destroyBindingSets(device, inoutRevision);
     for (Palette& palette : inoutRevision.Palettes)
     {
+        DestroyHandle(device, palette.Bindings);
         DestroyHandle(device, palette.Uniform);
     }
     for (rhi::BufferHandle& buffer : inoutRevision.PageBuffers)
@@ -468,7 +498,7 @@ void TerrainStaticRenderer::destroyRevision(rhi::DeviceHandle device, Revision& 
 TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle device,
                                                            const TerrainRevisionInput& input) noexcept
 {
-    if (mIsCreated == false)
+    if (mState.IsCreated == false)
     {
         return TerrainRenderStatus::NotReady;
     }
@@ -735,22 +765,16 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
         .IndexBytes = indices.GetSize() * sizeof(uint16),
         .MaximumHeightErrorMetres = maximumError,
     };
-    if (mHasView == true)
-    {
-        const TerrainRenderStatus setStatus = buildBindingSets(device, mViewUniform, candidate);
-        if (setStatus != TerrainRenderStatus::Success)
-        {
-            return fail(setStatus);
-        }
-    }
-    destroyRevision(device, mRevision);
-    mRevision = Move(candidate);
+    // The newest candidate wins; sets built for an older candidate no longer match.
+    destroySets(device, mState.CandidateSets);
+    destroyRevision(device, mState.Candidate);
+    mState.Candidate = Move(candidate);
     return TerrainRenderStatus::Success;
 }
 
 TerrainRenderStatus TerrainStaticRenderer::TrySetView(rhi::DeviceHandle device, const TerrainView& view) noexcept
 {
-    if (mIsCreated == false)
+    if (mState.IsCreated == false)
     {
         return TerrainRenderStatus::NotReady;
     }
@@ -790,42 +814,155 @@ TerrainRenderStatus TerrainStaticRenderer::TrySetView(rhi::DeviceHandle device, 
     {
         return ToTerrainStatus(status);
     }
-    if (mRevision.Palettes.IsEmpty() == false)
+    destroySets(device, mState.CandidateSets);
+    DestroyHandle(device, mState.CandidateView);
+    mState.CandidateView = uniform;
+    return TerrainRenderStatus::Success;
+}
+
+TerrainRenderStatus TerrainStaticRenderer::Poll(rhi::DeviceHandle device) noexcept
+{
+    State& state = mState;
+    if (state.IsCreated == false)
     {
-        const TerrainRenderStatus setStatus = buildBindingSets(device, uniform, mRevision);
-        if (setStatus != TerrainRenderStatus::Success)
+        return TerrainRenderStatus::NotReady;
+    }
+    const TerrainRenderStatus creation = pollCreation(device);
+    if (creation != TerrainRenderStatus::Success)
+    {
+        return creation;
+    }
+    const bool hasCandidateRevision = state.Candidate.Draws.IsEmpty() == false;
+    const bool hasCandidateView = state.CandidateView != rhi::BufferHandle{};
+    if (hasCandidateRevision == false && hasCandidateView == false)
+    {
+        return state.Published.Draws.IsEmpty() == false && state.PublishedView != rhi::BufferHandle{}
+                   ? TerrainRenderStatus::Success
+                   : TerrainRenderStatus::NotReady;
+    }
+    const Revision& revision = hasCandidateRevision == true ? state.Candidate : state.Published;
+    const rhi::BufferHandle view = hasCandidateView == true ? state.CandidateView : state.PublishedView;
+
+    // Every buffer the next published state reads must be Ready before its binding sets can exist. A failure
+    // outranks pending work, which outranks readiness.
+    TerrainRenderStatus buffers = TerrainRenderStatus::Success;
+    const auto accumulate = [&](Status status) noexcept {
+        if (status == Status::Ready)
         {
-            DestroyHandle(device, uniform);
-            return setStatus;
+            return;
+        }
+        if (IsPending(status) == true)
+        {
+            buffers = buffers == TerrainRenderStatus::Success ? TerrainRenderStatus::NotReady : buffers;
+            return;
+        }
+        buffers = ToTerrainStatus(status);
+    };
+    if (hasCandidateRevision == true)
+    {
+        for (const rhi::BufferHandle buffer : revision.PageBuffers)
+        {
+            accumulate(rhi::GetStatus(device, buffer));
+        }
+        accumulate(rhi::GetStatus(device, revision.Indices));
+        for (const Palette& palette : revision.Palettes)
+        {
+            accumulate(rhi::GetStatus(device, palette.Uniform));
         }
     }
-    if (mHasView == true)
+    if (hasCandidateView == true)
     {
-        DestroyHandle(device, mViewUniform);
+        accumulate(rhi::GetStatus(device, view));
     }
-    mViewUniform = uniform;
-    mHasView = true;
-    return TerrainRenderStatus::Success;
+    if (buffers != TerrainRenderStatus::Success)
+    {
+        if (buffers != TerrainRenderStatus::NotReady)
+        {
+            discardCandidates(device);
+        }
+        return buffers;
+    }
+    if (view == rhi::BufferHandle{})
+    {
+        // No view yet: publish the revision alone; the first view's sets are then built for it.
+        publish(device);
+        return TerrainRenderStatus::NotReady;
+    }
+    // NotReady here means a caller's material view is still Pending; the next Poll retries.
+    TerrainRenderStatus sets = buildCandidateSets(device, revision, view);
+    for (usize index = 0; sets == TerrainRenderStatus::Success && index < state.CandidateSets.GetSize(); ++index)
+    {
+        const Status status = rhi::GetStatus(device, state.CandidateSets[index]);
+        sets = status == Status::Ready     ? TerrainRenderStatus::Success
+               : IsPending(status) == true ? TerrainRenderStatus::NotReady
+                                           : ToTerrainStatus(status);
+    }
+    if (sets != TerrainRenderStatus::Success)
+    {
+        if (sets != TerrainRenderStatus::NotReady)
+        {
+            discardCandidates(device);
+        }
+        return sets;
+    }
+    publish(device);
+    return state.Published.Draws.IsEmpty() == false ? TerrainRenderStatus::Success : TerrainRenderStatus::NotReady;
+}
+
+void TerrainStaticRenderer::discardCandidates(rhi::DeviceHandle device) noexcept
+{
+    destroySets(device, mState.CandidateSets);
+    destroyRevision(device, mState.Candidate);
+    DestroyHandle(device, mState.CandidateView);
+}
+
+void TerrainStaticRenderer::publish(rhi::DeviceHandle device) noexcept
+{
+    State& state = mState;
+    if (state.Candidate.Draws.IsEmpty() == false)
+    {
+        destroyRevision(device, state.Published);
+        state.Published = Move(state.Candidate);
+        state.Candidate = {};
+    }
+    if (state.CandidateView != rhi::BufferHandle{})
+    {
+        DestroyHandle(device, state.PublishedView);
+        state.PublishedView = state.CandidateView;
+        state.CandidateView = {};
+    }
+    if (state.CandidateSets.IsEmpty() == false)
+    {
+        for (usize index = 0; index < state.Published.Palettes.GetSize(); ++index)
+        {
+            DestroyHandle(device, state.Published.Palettes[index].Bindings);
+            state.Published.Palettes[index].Bindings = state.CandidateSets[index];
+        }
+        state.CandidateSets = {};
+    }
 }
 
 TerrainRenderStatus TerrainStaticRenderer::Record(rhi::DeviceHandle device) const noexcept
 {
-    if (mIsCreated == false || mRevision.Draws.IsEmpty() == true || mHasView == false)
+    const State& state = mState;
+    if (state.IsCreated == false || state.Published.Draws.IsEmpty() == true ||
+        state.PublishedView == rhi::BufferHandle{} || state.HasPipeline == false)
     {
         return TerrainRenderStatus::NotReady;
     }
-    const usize vertexBytes = static_cast<usize>(mRevision.VertexCount) * TERRAIN_VERTEX_STRIDE_BYTES;
-    for (const PatchDraw& patch : mRevision.Draws)
+    const Revision& revision = state.Published;
+    const usize vertexBytes = static_cast<usize>(revision.VertexCount) * TERRAIN_VERTEX_STRIDE_BYTES;
+    for (const PatchDraw& patch : revision.Draws)
     {
         const StaticArray<rhi::RasterVertexSlice, 1> slices{
-            {{mRevision.PageBuffers[patch.Page], patch.VertexOffset, vertexBytes}}};
+            {{revision.PageBuffers[patch.Page], patch.VertexOffset, vertexBytes}}};
         rhi::RasterDraw draw;
-        draw.Pipeline = mPipeline;
-        draw.Bindings = mRevision.Palettes[patch.Palette].Bindings;
+        draw.Pipeline = state.Pipeline;
+        draw.Bindings = revision.Palettes[patch.Palette].Bindings;
         draw.Vertices = {slices.GetData(), slices.GetSize()};
-        draw.Indices = mRevision.Indices;
-        draw.IndexCount = mRevision.IndexCount;
-        draw.VertexCount = mRevision.VertexCount;
+        draw.Indices = revision.Indices;
+        draw.IndexCount = revision.IndexCount;
+        draw.VertexCount = revision.VertexCount;
         const Status status = rhi::DrawIndexed(device, draw);
         if (status != Status::Ready)
         {
@@ -837,19 +974,19 @@ TerrainRenderStatus TerrainStaticRenderer::Record(rhi::DeviceHandle device) cons
 
 void TerrainStaticRenderer::Destroy(rhi::DeviceHandle device) noexcept
 {
-    destroyRevision(device, mRevision);
-    if (mHasView == true)
-    {
-        DestroyHandle(device, mViewUniform);
-        mHasView = false;
-    }
-    DestroyHandle(device, mFallbackView);
-    DestroyHandle(device, mFallbackTexture);
-    DestroyHandle(device, mSampler);
-    DestroyHandle(device, mPipeline);
-    DestroyHandle(device, mLayout);
-    DestroyHandle(device, mFragmentShader);
-    DestroyHandle(device, mVertexShader);
-    mIsCreated = false;
+    State& state = mState;
+    destroySets(device, state.CandidateSets);
+    destroyRevision(device, state.Candidate);
+    destroyRevision(device, state.Published);
+    DestroyHandle(device, state.CandidateView);
+    DestroyHandle(device, state.PublishedView);
+    DestroyHandle(device, state.FallbackView);
+    DestroyHandle(device, state.FallbackTexture);
+    DestroyHandle(device, state.Sampler);
+    DestroyHandle(device, state.Pipeline);
+    DestroyHandle(device, state.Layout);
+    DestroyHandle(device, state.FragmentShader);
+    DestroyHandle(device, state.VertexShader);
+    state = {};
 }
 } // namespace ludus::graphics::terrain

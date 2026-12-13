@@ -52,9 +52,15 @@ enum class ReplayCase : uint8
     AssistedLedge,
     LongTrail,
     Blocked,
+    InsufficientClearance,
     Interrupted,
     RetiredRoute,
 };
+
+[[nodiscard]] constexpr bool IsBlockedRoute(ReplayCase scenario) noexcept
+{
+    return scenario == ReplayCase::Blocked || scenario == ReplayCase::InsufficientClearance;
+}
 
 struct Follower final
 {
@@ -110,7 +116,14 @@ public:
             LUDUS_REQUIRE(mRegistry.TryCreate(follower.Arrival) == Status::Success);
         }
         const float64 passage = scenario == ReplayCase::LongTrail ? WIDE_PASSAGE_Z : CLOSE_PASSAGE_Z;
-        const float64 adultPassage = scenario == ReplayCase::Blocked ? 0.0 : -passage;
+        float64 adultPassage = scenario == ReplayCase::Blocked ? 0.0 : -passage;
+        if (scenario == ReplayCase::InsufficientClearance)
+        {
+            // Thanks to Reddy Sambavaram, Navigation in Insomniac Engine, GDC 2011, slides 16–19
+            // (https://gdcvault.com/play/1014485/Navigation-in-Insomniac). At this authored bend
+            // the centerline clears the ledge by half a radius, so only the swept body should hit.
+            adultPassage = -(LEDGE_HALF_DEPTH + 0.5 * FOLLOWER_RADIUS);
+        }
         authorRoute(ADULT, adultPassage);
         authorRoute(GIRL, passage);
         prepare(ADULT, 1);
@@ -164,7 +177,7 @@ public:
                 }
                 if (result.Outcome == FollowWaypointOutcome::Blocked)
                 {
-                    LUDUS_REQUIRE(slot == ADULT && mScenario == ReplayCase::Blocked);
+                    LUDUS_REQUIRE(slot == ADULT && IsBlockedRoute(mScenario) == true);
                     LUDUS_REQUIRE(tick == follower.FirstObstructedTick + BLOCKED_TICK_LIMIT - 1);
                     LUDUS_REQUIRE(mFollowers[GIRL].PositionWorld != girlBeforeWorld);
                 }
@@ -187,9 +200,19 @@ public:
                 .HasRegrouped = follower.HasRegrouped,
             };
         }
-        if (mScenario == ReplayCase::Blocked)
+        if (IsBlockedRoute(mScenario) == true)
         {
-            LUDUS_REQUIRE(mFollowers[ADULT].PositionWorld.X < LEDGE_CENTER_X - LEDGE_HALF_WIDTH - FOLLOWER_RADIUS);
+            const Follower& adult = mFollowers[ADULT];
+            LUDUS_REQUIRE(adult.PositionWorld.X < LEDGE_CENTER_X - LEDGE_HALF_WIDTH - FOLLOWER_RADIUS);
+            if (adult.FirstObstructedTick != 0)
+            {
+                LUDUS_REQUIRE(adult.PositionWorld == adultBeforeWorld);
+                if (mScenario == ReplayCase::InsufficientClearance)
+                {
+                    const float64 gap = Abs(adult.PositionWorld.Z) - LEDGE_HALF_DEPTH;
+                    LUDUS_REQUIRE(adult.VisitedCount == 1 && gap > 0.0 && gap < FOLLOWER_RADIUS);
+                }
+            }
         }
     }
 
@@ -197,7 +220,7 @@ public:
     {
         LUDUS_REQUIRE(mFollowers[GIRL].HasRegrouped);
         LUDUS_REQUIRE(mFollowers[GIRL].FirstObstructedTick == 0);
-        if (mScenario == ReplayCase::Blocked)
+        if (IsBlockedRoute(mScenario) == true)
         {
             LUDUS_REQUIRE(mAdult.GetProgress().Outcome == FollowWaypointOutcome::Blocked);
             LUDUS_REQUIRE(mFollowers[ADULT].HasRegrouped == false);
@@ -445,7 +468,7 @@ void ReportTrace([[maybe_unused]] const char* scenario, const Trace& trace) noex
 int main()
 {
     using namespace ludus::foundation;
-    constexpr usize SCENARIO_COUNT = 5;
+    constexpr usize SCENARIO_COUNT = 6;
     struct Scenario final
     {
         ReplayCase Case;
@@ -455,6 +478,7 @@ int main()
         Scenario{ReplayCase::AssistedLedge, "Ledge route"},
         Scenario{ReplayCase::LongTrail, "Long route"},
         Scenario{ReplayCase::Blocked, "Blocked route"},
+        Scenario{ReplayCase::InsufficientClearance, "Insufficient clearance"},
         Scenario{ReplayCase::Interrupted, "Interrupted route"},
         Scenario{ReplayCase::RetiredRoute, "Retired route"},
     };

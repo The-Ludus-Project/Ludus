@@ -2042,6 +2042,32 @@ SampleDielectricTransport(MaterialSample material, float3 viewDirectionWorld, fl
                                      dot(material.ShadingNormalWorld, viewDirectionWorld) < 0,
                                      0);
 }
+/// True for a smooth conductor: a Conductor whose GGX widths both lie below LUDUS_SMOOTH_INTERFACE_ALPHA
+/// (IsSmoothConductorModel, material_scattering.slang). The standard BSDF calls keep its GGX lobe at the authored
+/// alpha; a graph whose estimator cannot connect lights through that near-delta lobe opts into a mirror with
+/// SampleSmoothConductorTransport, skips its light samples and continues from it as from glass. The wave-tracing
+/// template does, as optical reference captures do (render-graph-authoring.md, "Smooth conductors").
+bool IsSmoothConductorMaterial(MaterialSample material)
+{
+    return IsSmoothConductorModel(material.Model, material.AlphaU, material.AlphaV);
+}
+/// Mirror continuation of a smooth conductor about its shading normal, which must face viewDirectionWorld: an
+/// IsSpecular sample with Pdf one whose Weight is each channel's unpolarized Fresnel reflectance at the incident
+/// cosine (ComputeConductorFresnelRgb). A view on or below the shading normal's side has no sample.
+StandardBsdfTransportSample SampleSmoothConductorTransport(MaterialSample material, float3 viewDirectionWorld)
+{
+    StandardBsdfTransportSample result = (StandardBsdfTransportSample)0;
+    SmoothConductorSample sampled =
+        SampleSmoothConductor(material.Eta, material.K, material.ShadingNormalWorld, viewDirectionWorld);
+    result.HasSample = sampled.HasSample;
+    if (result.HasSample == false)
+        return result;
+    result.DirectionWorld = sampled.DirectionWorld;
+    result.Weight = sampled.Weight;
+    result.Pdf = 1;
+    result.IsSpecular = true;
+    return result;
+}
 CoatingMaterial MakeCoatingMaterial(MaterialSample material)
 {
     CoatingMaterial coating;
@@ -2407,6 +2433,18 @@ void ScatterDielectricPolarization(inout WavePolarization inoutState,
                                                dot(material.ShadingNormalWorld, viewDirectionWorld) < 0,
                                                dot(normalWorld, sampledDirectionWorld) > 0);
     ScatterWavePolarization(inoutState, -sampledDirectionWorld, normalWorld, mueller, 1);
+}
+/// Scatter a camera path's measurement through the mirror event of SampleSmoothConductorTransport that continued from
+/// viewDirectionWorld to sampledDirectionWorld: the Fresnel Mueller matrix of the conductor's channel-mean index at its
+/// shading normal, which must face viewDirectionWorld. The state's propagation must be viewDirectionWorld.
+void ScatterSmoothConductorPolarization(inout WavePolarization inoutState,
+                                        MaterialSample material,
+                                        float3 viewDirectionWorld,
+                                        float3 sampledDirectionWorld)
+{
+    float4 mueller = MakeWaveConductorMueller(dot(material.ShadingNormalWorld, viewDirectionWorld),
+                                              GetStandardBsdfWaveIndex(material));
+    ScatterWavePolarization(inoutState, -sampledDirectionWorld, material.ShadingNormalWorld, mueller, 1);
 }
 // Wave-aware light sampling (wave_sampling.slang; render-graph-authoring.md, "Wave-aware light sampling"): a graph
 // records a mesh light triangle's single-edge UTD terms through its own solver call on this connection, then builds the

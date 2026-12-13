@@ -1,6 +1,6 @@
 #pragma once
 
-#include "play_storage.hpp"
+#include "play_runtime.hpp"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/time/time.hpp>
@@ -60,11 +60,14 @@ struct PlayStudy final
 class PlaySession final
 {
 public:
-    explicit PlaySession(ReportPlay report, PlayStudy study = {}) noexcept;
+    explicit PlaySession(ReportPlay report, PlayStudy study = {}, audio::Mode mode = audio::Mode::Device) noexcept;
     [[nodiscard]] bool Open(const filesystem::ProviderHandle& package, PlayRoots roots) noexcept;
     [[nodiscard]] bool IsReady() const noexcept;
     void SetGeometry(const PlayGeometry& geometry) noexcept;
     void Suspend() noexcept;
+    void SetAudioPermission(bool canPlay, bool hasRouteChange = false) noexcept;
+    void RaiseMemoryPressure(MemoryPressure level) noexcept;
+    [[nodiscard]] std::string_view GetCaption() const noexcept;
     void CancelContacts() noexcept;
     void Ingest(input::TouchRecord record, uint32 nativePointerIndex = 0) noexcept;
     void Advance(uint64 steps) noexcept;
@@ -73,6 +76,9 @@ public:
     void ReportSubmission(uint64 revision) noexcept;
 
 private:
+    void startAudio() noexcept;
+    void stopAudio() noexcept;
+    void resetLayout() noexcept;
     void consume() noexcept;
     void rebuildLayout() noexcept;
     void collect(uint32 count) noexcept;
@@ -102,6 +108,12 @@ private:
     ReportPlay mReport;
     PlayStudy mStudy;
     PlayStorage mStorage{};
+    PlayCaptions mCaptions;
+    PlayAudio mAudio;
+    MemoryPressure mPendingPressure = MemoryPressure::None;
+    bool mCanPlayAudio = false;
+    bool mShouldRestoreAudio = false;
+    bool mHasCollected = false;
     PlayScene mScene{};
     input::TouchReducer mTouches{};
     input::TouchActions mActions{};
