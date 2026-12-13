@@ -123,6 +123,22 @@ constexpr usize MAX_TITLE_SPAN_BYTES = 64;
     return std::string_view(text.GetData(), text.GetSize());
 }
 
+/// Bytes of a Windows drive prefix such as `C:`.
+constexpr usize DRIVE_PREFIX_BYTES = 2;
+
+/// Whether `path` starts with a Windows drive prefix (`C:`) followed by a separator or its end.
+[[nodiscard]] bool IsDrivePrefix(std::string_view path) noexcept
+{
+    if (path.size() < DRIVE_PREFIX_BYTES || path[1] != ':')
+    {
+        return false;
+    }
+    const char letter = path[0];
+    const bool isLetter = (letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z');
+    return isLetter == true &&
+           (path.size() == DRIVE_PREFIX_BYTES || path[DRIVE_PREFIX_BYTES] == '/' || path[DRIVE_PREFIX_BYTES] == '\\');
+}
+
 /// The local path of a `file://` URI, percent-decoded; false for other schemes.
 [[nodiscard]] bool DecodeFileUri(std::string_view uri, Array<char>& outPath) noexcept
 {
@@ -137,6 +153,13 @@ constexpr usize MAX_TITLE_SPAN_BYTES = 64;
     {
         return false;
     }
+#if defined(LUDUS_PLATFORM_WINDOWS)
+    // `file:///C:/path` names the drive path `C:/path`.
+    if (IsDrivePrefix(uri.substr(1)) == true)
+    {
+        uri.remove_prefix(1);
+    }
+#endif
     for (usize i = 0; i < uri.size(); ++i)
     {
         char value = uri[i];
@@ -164,6 +187,13 @@ constexpr usize MAX_TITLE_SPAN_BYTES = 64;
     constexpr std::string_view DIGITS = "0123456789ABCDEF";
     outUri.Clear();
     bool isOk = AppendText(FILE_SCHEME, outUri);
+    // A drive path `C:/path` is `file:///C:/path`; the drive colon stays literal.
+    if (IsDrivePrefix(path) == true)
+    {
+        isOk = isOk == true && outUri.TryAdd('/') == true &&
+               AppendText(path.substr(0, DRIVE_PREFIX_BYTES), outUri) == true;
+        path.remove_prefix(DRIVE_PREFIX_BYTES);
+    }
     for (const char value : path)
     {
         if (IsIdentifierByte(value) == true || URI_SAFE.find(value) != std::string_view::npos)
