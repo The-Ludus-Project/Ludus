@@ -4544,6 +4544,361 @@ TEST_CASE("LUSL visibility-buffer and opaque material resolve templates match th
     }
 }
 
+namespace
+{
+/// Off-screen triangles ahead of the identity quad, so its primitive numbers need the G byte as well as R.
+constexpr uint32 IDENTITY_PREFIX_TRIANGLE_COUNT = 258;
+/// Primitive numbers of the identity quad's lower-right and upper-left triangles.
+constexpr uint32 IDENTITY_LOWER_RIGHT_PRIMITIVE = IDENTITY_PREFIX_TRIANGLE_COUNT;
+constexpr uint32 IDENTITY_UPPER_LEFT_PRIMITIVE = IDENTITY_PREFIX_TRIANGLE_COUNT + 1;
+constexpr usize IDENTITY_TRIANGLE_COUNT = IDENTITY_PREFIX_TRIANGLE_COUNT + 2;
+constexpr usize IDENTITY_VERTEX_COUNT = 7;
+constexpr usize IDENTITY_ITEM_COUNT = 2;
+/// Mesh-space corners of the quad (z = 0.5, inside the identity WorldToClip depth range).
+constexpr float32 IDENTITY_QUAD_HALF_WIDTH = .3F;
+constexpr float32 IDENTITY_QUAD_HALF_HEIGHT = .5F;
+constexpr float32 IDENTITY_DEPTH = .5F;
+/// World x offsets of the two instances: extraction item 0 on the right, item 1 on the left, so an instance
+/// number that follows screen order instead of extraction order is detected.
+constexpr StaticArray<float32, IDENTITY_ITEM_COUNT> IDENTITY_OFFSETS_WORLD{{.45F, -.45F}};
+/// Horizontal distance of each foreground sample from its quad's centre. On the y = 0 row this keeps the sample
+/// 0.25 world units (one eighth of the image) from the quad's diagonal and 0.15 from its vertical edges.
+constexpr float32 IDENTITY_SAMPLE_OFFSET = .15F;
+/// RGBA8 alpha reserved for an invalid visibility record.
+constexpr uint8 VISIBILITY_INVALID_ALPHA = 255;
+constexpr uint32 BITS_PER_BYTE = 8;
+
+/// One identity record of an RGBA8 visibility target, decoded by the documented encoding: the primitive's low,
+/// middle and high bytes in RGB, the extraction instance index plus one in A, and all-zero background.
+struct VisibilityIdentity final
+{
+    bool IsBackground = false;
+    bool IsInvalid = false;
+    uint32 Instance = 0;
+    uint32 Primitive = 0;
+};
+
+/// Decode the record at a pixel's byte address, independently of the shader's packing function.
+VisibilityIdentity DecodeVisibilityIdentity(const Array<uint8>& pixels, usize address)
+{
+    VisibilityIdentity identity;
+    const uint8 alpha = pixels[address + 3];
+    identity.IsBackground = pixels[address] == 0 && pixels[address + 1] == 0 && pixels[address + 2] == 0 && alpha == 0;
+    identity.IsInvalid = identity.IsBackground == false && (alpha == 0 || alpha == VISIBILITY_INVALID_ALPHA);
+    identity.Instance = alpha == 0 ? 0 : static_cast<uint32>(alpha) - 1;
+    identity.Primitive = static_cast<uint32>(pixels[address]) |
+                         (static_cast<uint32>(pixels[address + 1]) << BITS_PER_BYTE) |
+                         (static_cast<uint32>(pixels[address + 2]) << (2 * BITS_PER_BYTE));
+    return identity;
+}
+
+/// Pixels of two equally sized RGBA8 images whose four bytes differ; alpha carries the visibility instance.
+usize CountDifferentRecords(const Array<uint8>& left, const Array<uint8>& right)
+{
+    usize count = 0;
+    for (usize address = 0; address + 3 < left.GetSize(); address += 4)
+    {
+        bool isDifferent = false;
+        for (usize channel = 0; channel < 4; ++channel)
+        {
+            isDifferent = isDifferent == true || left[address + channel] != right[address + channel];
+        }
+        count += isDifferent == true ? 1 : 0;
+    }
+    return count;
+}
+
+/// One sampled pixel and the identity the fixture's geometry places there.
+struct IdentitySample final
+{
+    const char* NameOrNull = nullptr;
+    float32 XWorld = 0;
+    VisibilityIdentity Expected{};
+};
+constexpr usize IDENTITY_SAMPLE_COUNT = 5;
+/// Indices of the two upper-left samples: the same triangle of the same mesh and material on two instances, so they
+/// shade to one colour and a swap of their identity records is invisible in the final image.
+constexpr usize IDENTITY_SWAP_FIRST = 0;
+constexpr usize IDENTITY_SWAP_SECOND = 2;
+
+/// Expected identities derived from the fixture: interior points of each instance's two triangles, and the gap.
+StaticArray<IdentitySample, IDENTITY_SAMPLE_COUNT> MakeIdentitySamples()
+{
+    StaticArray<IdentitySample, IDENTITY_SAMPLE_COUNT> samples{};
+    for (uint32 item = 0; item < IDENTITY_ITEM_COUNT; ++item)
+    {
+        const float32 centerWorld = IDENTITY_OFFSETS_WORLD[item];
+        samples[item * 2] = {"upper-left",
+                             centerWorld - IDENTITY_SAMPLE_OFFSET,
+                             {false, false, item, IDENTITY_UPPER_LEFT_PRIMITIVE}};
+        samples[item * 2 + 1] = {"lower-right",
+                                 centerWorld + IDENTITY_SAMPLE_OFFSET,
+                                 {false, false, item, IDENTITY_LOWER_RIGHT_PRIMITIVE}};
+    }
+    samples[IDENTITY_SAMPLE_COUNT - 1] = {"background", 0, {true, false, 0, 0}};
+    return samples;
+}
+
+/// Byte address of the pixel containing world point (xWorld, 0) under the identity WorldToClip. The y = 0 row is
+/// the same pixel row whichever way a backend orients the image vertically.
+usize GetIdentitySamplePixel(float32 xWorld)
+{
+    const float32 column = (xWorld + 1) * .5F * static_cast<float32>(WIDTH);
+    return GetPixel(static_cast<usize>(column), HEIGHT / 2);
+}
+
+/// Mark the samples whose decoded identity differs from the fixture; return how many differ.
+usize CheckIdentitySamples(const Array<uint8>& pixels,
+                           const StaticArray<IdentitySample, IDENTITY_SAMPLE_COUNT>& samples,
+                           StaticArray<bool, IDENTITY_SAMPLE_COUNT>& outIsMismatched)
+{
+    usize mismatches = 0;
+    for (usize sample = 0; sample < IDENTITY_SAMPLE_COUNT; ++sample)
+    {
+        const VisibilityIdentity actual =
+            DecodeVisibilityIdentity(pixels, GetIdentitySamplePixel(samples[sample].XWorld));
+        const VisibilityIdentity& expected = samples[sample].Expected;
+        const bool isMatch = actual.IsInvalid == false && actual.IsBackground == expected.IsBackground &&
+                             (expected.IsBackground == true ||
+                              (actual.Instance == expected.Instance && actual.Primitive == expected.Primitive));
+        outIsMismatched[sample] = isMatch == false;
+        mismatches += isMatch == true ? 0 : 1;
+    }
+    return mismatches;
+}
+
+/// Two instances of one quad mesh behind off-screen prefix triangles, one emissive material and an orthographic view.
+struct IdentityScene final
+{
+    StaticArray<math::Vector3, IDENTITY_VERTEX_COUNT> Positions{{
+        {1.5F, -.1F, IDENTITY_DEPTH},
+        {1.9F, -.1F, IDENTITY_DEPTH},
+        {1.7F, .1F, IDENTITY_DEPTH},
+        {-IDENTITY_QUAD_HALF_WIDTH, -IDENTITY_QUAD_HALF_HEIGHT, IDENTITY_DEPTH},
+        {IDENTITY_QUAD_HALF_WIDTH, -IDENTITY_QUAD_HALF_HEIGHT, IDENTITY_DEPTH},
+        {IDENTITY_QUAD_HALF_WIDTH, IDENTITY_QUAD_HALF_HEIGHT, IDENTITY_DEPTH},
+        {-IDENTITY_QUAD_HALF_WIDTH, IDENTITY_QUAD_HALF_HEIGHT, IDENTITY_DEPTH},
+    }};
+    StaticArray<uint32, IDENTITY_TRIANGLE_COUNT * 3> Indices{};
+    StaticArray<renderer::RenderGraphMesh, 1> Meshes{};
+    StaticArray<renderer::RenderGraphItem, IDENTITY_ITEM_COUNT> Items{};
+    StaticArray<renderer::ViewDescription, 1> Cameras{};
+    uint32 MaterialIndex = 0;
+    renderer::SceneShaderMaterial Material;
+    renderer::SceneShaderInputs Inputs;
+
+    IdentityScene()
+    {
+        // Clockwise as seen from the camera, like the opaque resolve fixture's triangle.
+        constexpr StaticArray<uint32, 3> PREFIX{{0, 2, 1}};
+        constexpr StaticArray<uint32, 3> LOWER_RIGHT{{3, 5, 4}};
+        constexpr StaticArray<uint32, 3> UPPER_LEFT{{3, 6, 5}};
+        for (usize triangle = 0; triangle < IDENTITY_PREFIX_TRIANGLE_COUNT; ++triangle)
+        {
+            for (usize corner = 0; corner < 3; ++corner)
+            {
+                Indices[triangle * 3 + corner] = PREFIX[corner];
+            }
+        }
+        for (usize corner = 0; corner < 3; ++corner)
+        {
+            Indices[IDENTITY_LOWER_RIGHT_PRIMITIVE * 3 + corner] = LOWER_RIGHT[corner];
+            Indices[IDENTITY_UPPER_LEFT_PRIMITIVE * 3 + corner] = UPPER_LEFT[corner];
+        }
+        Meshes[0].Geometry = {Positions.GetData(), Positions.GetSize(), Indices.GetData(), Indices.GetSize()};
+        Meshes[0].MaterialBindings = {&MaterialIndex, 1};
+        for (usize item = 0; item < IDENTITY_ITEM_COUNT; ++item)
+        {
+            Items[item].SourceId = item + 1;
+            Items[item].Material.Color = {1, 1, 1, 1};
+            Items[item].MeshToWorld.Translation = {IDENTITY_OFFSETS_WORLD[item], 0, 0};
+        }
+        Cameras[0].OrthographicCamera = true;
+        Material.BaseColor = {1, 1, 1};
+        Material.Emission = {0, .5F, 0};
+        Material.IsEmissionTwoSided = true;
+        Inputs.Materials = {&Material, 1};
+        Inputs.Environment = {0, 0, 1};
+    }
+};
+
+/// Which RGBA8 target of an identity render to read back.
+enum class IdentityTarget : uint8
+{
+    Exported,      ///< The graph's exported resource (the visibility target).
+    LastPassColor, ///< The colour output of the graph's final pass (the resolve's shaded image).
+};
+
+/// Initialize a graph from a package, submit the identity scene, render one frame and read one RGBA8 target.
+void RenderIdentityExport(renderer::RenderGraph& inoutGraph,
+                          const GraphGpuFixture& fixture,
+                          const renderer::RenderGraphPackage& package,
+                          const IdentityScene& scene,
+                          IdentityTarget target,
+                          Array<uint8>& outPixels)
+{
+    const renderer::RenderGraphPlan plan = package.GetPlan();
+    const renderer::RenderGraphPrograms programs =
+        package.GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    WaitForGraph(inoutGraph, inoutGraph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT));
+    renderer::RenderGraphReport report;
+    constexpr uint64 REVISION = 1;
+    WaitForGraph(inoutGraph,
+                 inoutGraph.Update({scene.Meshes.GetData(), scene.Meshes.GetSize()},
+                                   {scene.Items.GetData(), scene.Items.GetSize()},
+                                   {scene.Cameras.GetData(), scene.Cameras.GetSize()},
+                                   REVISION,
+                                   renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                   report,
+                                   &scene.Inputs,
+                                   REVISION));
+    uint32 output = 0;
+    for (uint32 resource = 0; resource < plan.Resources.GetSize(); ++resource)
+    {
+        output = plan.Resources[resource].IsExported == 1 ? resource : output;
+    }
+    if (target == IdentityTarget::LastPassColor)
+    {
+        REQUIRE(plan.Passes.GetSize() > 0);
+        output = plan.Passes[plan.Passes.GetSize() - 1].Color;
+    }
+    RenderExport(inoutGraph, fixture, output, {}, outPixels);
+}
+
+/// Report each sample's decoded record, for the evidence log and for failures.
+std::string DescribeIdentitySamples(const Array<uint8>& pixels,
+                                    const StaticArray<IdentitySample, IDENTITY_SAMPLE_COUNT>& samples)
+{
+    std::string text;
+    for (usize sample = 0; sample < IDENTITY_SAMPLE_COUNT; ++sample)
+    {
+        const usize address = GetIdentitySamplePixel(samples[sample].XWorld);
+        const VisibilityIdentity actual = DecodeVisibilityIdentity(pixels, address);
+        text += std::string(samples[sample].NameOrNull) + "@x=" + std::to_string(samples[sample].XWorld) +
+                " rgba=" + std::to_string(pixels[address]) + "," + std::to_string(pixels[address + 1]) + "," +
+                std::to_string(pixels[address + 2]) + "," + std::to_string(pixels[address + 3]) +
+                (actual.IsBackground == true ? " background"
+                                             : " instance=" + std::to_string(actual.Instance) +
+                                                   " primitive=" + std::to_string(actual.Primitive)) +
+                "; ";
+    }
+    return text;
+}
+} // namespace
+
+// IEEE Software 28(6) differential check for #1737: Barnes and Jones, "Clear Climate Code: Rewriting Legacy Science
+// Software for Clarity" (doi:10.1109/MS.2011.113) compared a rewrite stage by stage, and McKeeman, "Differential
+// Testing for Software", Digital Technical Journal 10(1), pp. 100-107, compares implementations on one input. Here
+// the LUSL port and its retained Slang original export the same visibility target, whose identities are also checked
+// against expectations derived from the fixture, so a shared encoding error cannot pass by agreement alone.
+TEST_CASE("Visibility-buffer identities survive the LUSL port and are checked against the fixture",
+          "[render-graph][gpu][visibility-buffer][opaque-material-resolve][template][lusl-parity]")
+{
+    GraphGpuFixture fixture(false, false);
+    const IdentityScene scene;
+    const StaticArray<IdentitySample, IDENTITY_SAMPLE_COUNT> samples = MakeIdentitySamples();
+    const core::UniquePtr<renderer::RenderGraphPackage> luslVisibility =
+        LoadPackage({LUDUS_RG3_VISIBILITY_BUFFER_TEMPLATE_DIRECTORY, "rg2_visibility_buffer_template.lurgrt"});
+    const core::UniquePtr<renderer::RenderGraphPackage> slangVisibility =
+        LoadPackage({LUDUS_RG3_VISIBILITY_BUFFER_SLANG_ORACLE_DIRECTORY, "rg2_visibility_buffer_slang_oracle.lurgrt"});
+    const core::UniquePtr<renderer::RenderGraphPackage> luslResolve =
+        LoadPackage({LUDUS_RG3_OPAQUE_MATERIAL_RESOLVE_DIRECTORY, "rg2_opaque_material_resolve.lurgrt"});
+    const core::UniquePtr<renderer::RenderGraphPackage> slangResolve = LoadPackage(
+        {LUDUS_RG3_OPAQUE_MATERIAL_RESOLVE_SLANG_ORACLE_DIRECTORY, "rg2_opaque_material_resolve_slang_oracle.lurgrt"});
+    Array<uint8> luslIdentities;
+    Array<uint8> slangIdentities;
+    Array<uint8> luslShaded;
+    Array<uint8> slangShaded;
+    {
+        renderer::RenderGraph slangGraph;
+        RenderIdentityExport(fixture.Graph, fixture, *luslVisibility, scene, IdentityTarget::Exported, luslIdentities);
+        RenderIdentityExport(slangGraph, fixture, *slangVisibility, scene, IdentityTarget::Exported, slangIdentities);
+    }
+    {
+        renderer::RenderGraph luslGraph;
+        renderer::RenderGraph slangGraph;
+        RenderIdentityExport(luslGraph, fixture, *luslResolve, scene, IdentityTarget::LastPassColor, luslShaded);
+        RenderIdentityExport(slangGraph, fixture, *slangResolve, scene, IdentityTarget::LastPassColor, slangShaded);
+    }
+    REQUIRE(luslIdentities.GetSize() == slangIdentities.GetSize());
+    const usize visibilityDifferences = CountDifferentRecords(luslIdentities, slangIdentities);
+    REQUIRE(luslShaded.GetSize() == slangShaded.GetSize());
+    const usize shadedDifferences = CountDifferentRecords(luslShaded, slangShaded);
+    const char* firstMismatchStage = visibilityDifferences != 0 ? "visibility export"
+                                     : shadedDifferences != 0   ? "opaque material resolve"
+                                                                : "none";
+    StaticArray<bool, IDENTITY_SAMPLE_COUNT> isLuslMismatched{};
+    StaticArray<bool, IDENTITY_SAMPLE_COUNT> isSlangMismatched{};
+    const usize luslMismatches = CheckIdentitySamples(luslIdentities, samples, isLuslMismatched);
+    const usize slangMismatches = CheckIdentitySamples(slangIdentities, samples, isSlangMismatched);
+    const std::string luslRecords = DescribeIdentitySamples(luslIdentities, samples);
+    UNSCOPED_INFO("lusl visibility: " << luslRecords << "hash=0x" << std::hex << HashRenderedPixels(luslIdentities)
+                                      << " slang hash=0x" << HashRenderedPixels(slangIdentities)
+                                      << " lusl resolve hash=0x" << HashRenderedPixels(luslShaded)
+                                      << " slang resolve hash=0x" << HashRenderedPixels(slangShaded) << std::dec
+                                      << " visibility_differences=" << visibilityDifferences << " resolve_differences="
+                                      << shadedDifferences << " first_mismatch=" << firstMismatchStage);
+    CHECK(luslMismatches == 0);
+    CHECK(slangMismatches == 0);
+    CHECK(visibilityDifferences == 0);
+    CHECK(shadedDifferences == 0);
+    CHECK(CountFailurePixels(luslShaded) == 0);
+
+    // The two upper-left samples shade to one colour, so the final image cannot tell their instances apart.
+    const usize firstAddress = GetIdentitySamplePixel(samples[IDENTITY_SWAP_FIRST].XWorld);
+    const usize secondAddress = GetIdentitySamplePixel(samples[IDENTITY_SWAP_SECOND].XWorld);
+    for (usize channel = 0; channel < 4; ++channel)
+    {
+        CHECK(luslShaded[firstAddress + channel] == luslShaded[secondAddress + channel]);
+    }
+    // Sensitivity: swap their identity records in a copy of the capture. The identity check flags both positions.
+    Array<uint8> swapped;
+    REQUIRE(swapped.TryResize(luslIdentities.GetSize()) == true);
+    for (usize address = 0; address < luslIdentities.GetSize(); ++address)
+    {
+        swapped[address] = luslIdentities[address];
+    }
+    for (usize channel = 0; channel < 4; ++channel)
+    {
+        swapped[firstAddress + channel] = luslIdentities[secondAddress + channel];
+        swapped[secondAddress + channel] = luslIdentities[firstAddress + channel];
+    }
+    StaticArray<bool, IDENTITY_SAMPLE_COUNT> isSwapMismatched{};
+    CHECK(CheckIdentitySamples(swapped, samples, isSwapMismatched) == 2);
+    CHECK(isSwapMismatched[IDENTITY_SWAP_FIRST] == true);
+    CHECK(isSwapMismatched[IDENTITY_SWAP_SECOND] == true);
+
+    // A package cooked elsewhere, such as the Sample project's visibility_buffer instance built with an installed
+    // SDK, gets the same fixture checks and must match the in-tree LUSL capture byte for byte.
+    const char* externalPackageOrNull = std::getenv("LUDUS_VISIBILITY_IDENTITY_PACKAGE");
+    if (externalPackageOrNull != nullptr)
+    {
+        const std::string_view path = externalPackageOrNull;
+        const usize separator = path.rfind('/');
+        REQUIRE(separator != std::string_view::npos);
+        const core::UniquePtr<renderer::RenderGraphPackage> external =
+            LoadPackage({path.substr(0, separator), path.substr(separator + 1)});
+        Array<uint8> externalIdentities;
+        {
+            renderer::RenderGraph externalGraph;
+            RenderIdentityExport(externalGraph,
+                                 fixture,
+                                 *external,
+                                 scene,
+                                 IdentityTarget::Exported,
+                                 externalIdentities);
+        }
+        StaticArray<bool, IDENTITY_SAMPLE_COUNT> isExternalMismatched{};
+        const usize externalMismatches = CheckIdentitySamples(externalIdentities, samples, isExternalMismatched);
+        UNSCOPED_INFO("external visibility " << path << ": " << DescribeIdentitySamples(externalIdentities, samples)
+                                             << "hash=0x" << std::hex << HashRenderedPixels(externalIdentities)
+                                             << std::dec);
+        CHECK(externalMismatches == 0);
+        REQUIRE(externalIdentities.GetSize() == luslIdentities.GetSize());
+        CHECK(CountDifferentRecords(externalIdentities, luslIdentities) == 0);
+    }
+}
+
 TEST_CASE("LUSL wave-3 render-graph templates match their Slang originals",
           "[render-graph][gpu][template][lusl-parity]")
 {
