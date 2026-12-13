@@ -1110,9 +1110,9 @@ void RenderGraphPipelineEditor::addDrawSelection(QFormLayout& outForm)
     }
     const QJsonArray coverage = current.value(QStringLiteral("coverage")).toArray();
     selection->setCurrentIndex(coverage.size() == 1 ? selection->findData(coverage.first().toString()) : 0);
-    selection->setToolTip(QStringLiteral("State order draws the matching material family. Transparent loads the "
-                                         "previous color and depth, blends premultiplied color and preserves depth. "
-                                         "Connect both outputs of the preceding pass."));
+    selection->setToolTip(QStringLiteral("State order draws the matching material family. Transparent requires a "
+                                         "flat RendererStatic raster graph. It blends unlit premultiplied color "
+                                         "and preserves depth. Connect both color and depth from the opaque pass."));
     outForm.addRow(QStringLiteral("Coverage / Order"), selection);
     connect(selection, &QComboBox::currentIndexChanged, this, [this, selection]() {
         const QString choice = selection->currentData().toString();
