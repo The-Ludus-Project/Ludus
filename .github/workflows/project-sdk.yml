@@ -76,7 +76,7 @@ jobs:
         timeout-minutes: 10
         run: |
           bash .github/actions/apt-install/apt-install.sh --no-install-recommends \
-            sway wtype mesa-vulkan-drivers libvulkan1 pulseaudio pulseaudio-utils
+            sway xvfb xauth xdotool mesa-vulkan-drivers libvulkan1 pulseaudio pulseaudio-utils
           cd "$RUNNER_TEMP/relocated pilot"
           dbus-run-session -- python3 "$GITHUB_WORKSPACE/apps/world_demo/tests/linux_room_cues.py"
 
