@@ -2854,3 +2854,20 @@ if(LUDUS_BUILD_TESTS AND APPLE AND LUDUS_SLANG_COMPILER AND LUDUS_SPIRV_CROSS)
     include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/dedicated_ray/graph.cmake")
     ludus_add_dedicated_ray_consumer(ludus_dedicated_ray_acceptance)
 endif()
+
+# Opt-in native Crossing Sheets benchmark, driven by scripts/python/benchmark_transparency.py.
+if(TARGET ludus_rhi_render_tests AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(ludus_transparency_trial tests/transparency_trial.cpp)
+    target_link_libraries(ludus_transparency_trial PRIVATE Ludus::GraphicsRhi Ludus::FoundationThreading
+        Ludus::FoundationTime Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_transparency_trial)
+    ludus_enable_test_exceptions(ludus_transparency_trial)
+    target_compile_definitions(ludus_transparency_trial PRIVATE
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
+    foreach(stage IN ITEMS Object Count Build Sort Resolve Display Coverage Mask)
+        ludus_compile_shader(TARGET ludus_transparency_trial NAME "transparency_${stage}"
+            SOURCE tests/transparency_trial.slang VERTEX VertexMain FRAGMENT "${stage}Main" RASTER RASTER_STORAGE
+            INCLUDES "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+            DEPENDS tests/transparency_layout.h)
+    endforeach()
+endif()
