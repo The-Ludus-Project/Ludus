@@ -701,14 +701,13 @@ this desktop. Both play logs and the editor trace are in the measurement archive
 
 #### Energy per counted presentation
 
-**The Apple M5 energy comparison is inconclusive.** The [#1510 archive](gpu-budget-evidence/apple-m5-first-room.zip)
-has one timed run per setting, relative present-return intervals and screenshots.
-It contains neither meter readings nor a shared timestamp for joining a meter to
-successful presentations. On the M5 used to check [#1837](https://github.com/The-Ludus-Project/Ludus/issues/1837),
-AC was attached and the battery was not charging. The original `game.zip` was
-unavailable and `powermetrics` required administrator access. There is no
-measured idle, active or stationary energy, aligned count, or energy ranking.
-A rebuild has to establish its own identity and qualification.
+**The original archive cannot establish energy per frame.** The
+[#1510 archive](gpu-budget-evidence/apple-m5-first-room.zip) has one timed
+run per setting, relative return intervals and screenshots. It contains
+neither meter readings nor a shared timestamp for joining a meter to
+successful presentations. See the [separately qualified live replay](#live-first-room-replay-on-apple-m5)
+for the [#1837](https://github.com/The-Ludus-Project/Ludus/issues/1837)
+measurements and the limits of that comparison.
 
 Recompute the available evidence with
 `python3 tests/scenes/gpu_budget/audit_energy.py`. Each row spans 1,200
@@ -817,7 +816,7 @@ Give a reviewer the report alone. Ask which setting the observations support,
 what the meter covers, which rows justify the choice and what run would resolve
 uncertainty. Check the answer against the paired rows, window limits and
 quality checks. Record the answer and revise misleading wording before using
-the report to select a setting. A measured replay and reader check remain open.
+the report to select a setting. The independent reader check remains open.
 
 Thanks to Lou et al., [*Energy Profiling in Games*](https://doi.org/10.1109/MS.2025.3646195),
 for the frame metric, Johnsson and Akenine-Möller,
@@ -825,6 +824,173 @@ for the frame metric, Johnsson and Akenine-Möller,
 (§§3.1 and 5.2), for including idle gaps and testing forced completion, and
 Akenine-Möller and Johnsson, [*Performance per What?*](https://jcgt.org/published/0001/01/03/paper.pdf)
 (§2), for pixel normalization.
+
+##### Live first-room replay on Apple M5
+
+The [replay evidence](gpu-budget-evidence/apple-m5-energy.zip) includes
+meter brackets, surface-counter observations, tick and state hashes, the
+raw timing CSVs, display images and AC, display and thermal observations.
+Use `python3 tests/scenes/gpu_budget/replay_energy.py out/repeat` after
+extracting the archive into `out`. The trial is report-only.
+
+**Neither setting earns a recommendation.** In two complete blocks, half
+used 21.871 mJ per accepted submission and full used 22.197 mJ. The
+0.326 mJ difference was smaller than the 0.816 mJ threshold, which
+includes the larger within-setting range (0.283 mJ for full, 0.038 mJ
+for half) and both settings' alignment allowances. Pooled GPU p95 favored
+full at 11.384 ms versus 11.597 ms. Both settings passed the image check,
+4 W mean GPU ceiling and 12.5 ms GPU p95 limit in both windows. There
+is no measured reason to switch settings by camera. A repeat on a quieter
+desktop with better characterized counter latency could resolve the ranking.
+
+| Block and order | Full J / submissions | Half J / submissions | Half − full mJ/submission | Verdict |
+| --- | ---: | ---: | ---: | --- |
+| 1 full then half | 26.8062 / 1,200 | 26.2227 / 1,200 | −0.4862 | Both pass |
+| 2 half then full | — | — | — | Full read took 14.887 ms. Half had an event inside the uncertainty margin. |
+| 3 half then full | 26.4667 / 1,200 | 26.2678 / 1,200 | −0.1658 | Both pass |
+
+| Block | Window | Full W / mJ per submission / GPU p95 ms | Half W / mJ per submission / GPU p95 ms |
+| --- | --- | ---: | ---: |
+| 1 | Authored | 1.329 / 22.203 / 8.022 | 1.318 / 22.009 / 6.150 |
+| 1 | Wide | 1.349 / 22.474 / 0.240 | 1.302 / 21.696 / 6.709 |
+| 1 | Route | 1.339 / 22.338 / 2.853 | 1.310 / 21.852 / 6.524 |
+| 3 | Authored | 1.321 / 22.053 / 4.595 | 1.312 / 21.921 / 12.359 |
+| 3 | Wide | 1.323 / 22.058 / 12.126 | 1.312 / 21.858 / 12.130 |
+| 3 | Route | 1.322 / 22.056 / 11.802 | 1.312 / 21.890 / 12.153 |
+
+The repeat held the two displays at 2× and 60 Hz on AC, battery at 80%
+without charging, Low Power Mode off and thermal state fair at both ends.
+Other desktop work continued. The app requested foreground activation,
+but focus and brightness were not independently logged. Treat the readings
+as gross device-wide GPU model estimates on this desktop. The game-closed
+reference was 6.5819 J in 5.0110 s (1.3135 W). The archive retains each
+pre-launch reading, including the one before the rejected second block.
+
+Authored ticks 360–960 and wide ticks 1,860–2,460 each span 600 updates
+and 600 accepted submissions. The route sums these two windows with their
+idle gaps. It excludes the stop, warm-up, transitions and readbacks.
+Full and half change both internal and drawable size from 960 × 640 to
+480 × 320 in the same 960 × 640 backing area. Authored and wide covered
+537,600 and 134,400 nonblack pixels at full size. The three matched camera
+images preserved room layout, color and object positions, with coarser
+edges at half size. Each replay image matched its corresponding control
+byte for byte. Every included run had 1,200 completed GPU samples in
+each of the three holds, including the held-out camera.
+
+For the instrumentation check, the full and half controls returned
+59.976 and 59.254 times/s with p95/p99 gaps of 18.343/18.792 and
+18.239/18.622 ms. With timing and event logging, block 1 returned
+59.971 and 59.898 times/s with gaps of 18.230/18.682 and
+18.202/18.604 ms. These are whole-hold diagnostics across the three
+cameras. The report separately counts observed counter increments in the
+meter windows. Gaps longer than 16.67 ms occurred with both settings.
+Neither return cadence nor GPU time establishes display cadence.
+Across the accepted active routes the rate was 59.925–59.957 submissions/s,
+with 590–610 of 1,198 gaps over one target period. Whole-hold return
+rates in block 3 were 58.557 and 59.973/s. These observations cannot
+isolate the effect of instrumentation from changes in background load.
+
+**Foreground stationary play remains unmeasured.** At the authored
+checkpoint the pilot requested a three-second stop from tick 1,020 to
+1,200, allowing 4 ms deviation without rescaling the observed energy.
+All runs resumed and reached tick 4,500 with state `b56b861b3aaf77c4`.
+Blocks 1–3 lacked focus observations. In block 3 full reached only tick
+1,194 by the end of the meter interval. The extra stop trials in blocks 4
+and 5 recorded the game outside the foreground. macOS reported a locked
+screen during this investigation. The final block stopped before half.
+The report retains the individual counter deltas and idle readings.
+No stationary ratio or ranking follows from these attempts.
+
+Repeat both orders with the screen unlocked. Compile the archived
+`foreground.swift` as for `conditions.swift` and run `out/foreground`
+throughout each block, redirecting its output to a file in the trial
+directory. It samples whether MetalBudget is frontmost every 100 ms. Map
+each run name to that file in the plan's `foreground` object. The reporter
+requires positive observations bracketing and throughout the stop with
+no gap over 250 ms. Append blocks run only for this check to `stop_only`.
+Block 4 used direct execution. Block 5 used Launch Services with the same
+executable and arguments, passing the stream through a named pipe. Its
+command was `PYTHONPATH=tests/scenes/gpu_budget python3 out/launch.py "$package" out/trial/5-full-replay full replay`.
+
+The original archive was unavailable. Rebuilding the historical sources
+with the Cocoa fix produced the same SDK metadata, engine lock and release
+configuration but a different executable. The frozen rebuild SHA-256 was
+`a58824224551f6bba44208cc17bd3f9719bc1ea6d2b08235858f80744f20697e`.
+The first live replay SHA-256 was
+`fa268246b85d43b487e36bf94542f533e140865321ccc9af86a0e5a465b47eda`.
+All four initial runs reached the same endpoint, but between three and six
+of 3,600 GPU timings per run were still pending. Individual meter reads
+took up to 49.1 ms. One wide interval spanned 14.167 s for 600 ticks.
+Both blocks are excluded. Run the reporter on `out/initial` for their
+readings and rejection reasons. That directory includes the source
+differences from the repeat.
+
+The repeat used
+`76affcd8b8cc7df204dae3808211b58902f00e092e1f88b7b3672c3ed11013bb`.
+It requested only the GPU channel and read the previous timing after the
+next frame's update, just before rearming the probe. Neither change waits
+for GPU completion. This is a scripted Release workload. Its results apply to its own pacing.
+
+To reproduce the measured source combination, start in an isolated copy
+at `9def10d461343b26e56560e0728508eaa1052770`. Apply the changes through
+`93effea61` to `modules/platform`, `apps/world_demo` and
+`tests/scenes/gpu_budget`. Build and install the macOS arm64 Release preset
+with Clang 23.1.3, warnings as errors and ccache off. Use the current
+`pilot.cpp` with that checkout’s `package.py` and `WorldPilot.cmake`.
+Set `CMAKE_PREFIX_PATH` to the absolute `out/conan/macos-clang-release`
+directory for FreeType and HarfBuzz. Run `package.py out/standalone` there.
+From the current tree set `package` to that absolute working directory.
+The archive includes the Swift helper used to log the displays, thermal
+class and power mode. The following commands also remove the battery ID.
+
+```sh
+mkdir -p out/trial
+xcrun swiftc out/conditions.swift -o out/conditions
+record_conditions() {
+    date -u
+    out/conditions
+    pmset -g batt | sed -E 's/\(id=[0-9]+\)//'
+}
+for run in c-full-control c-half-control 1-full-replay 1-half-replay 2-half-replay 2-full-replay 3-half-replay 3-full-replay; do
+    pair=${run#*-}
+    record_conditions > "out/trial/$run.conditions"
+    python3 tests/scenes/gpu_budget/capture_energy.py "$package" "out/trial/$run" "${pair%-*}" "${pair#*-}" || exit 1
+    record_conditions >> "out/trial/$run.conditions"
+done
+```
+
+Before replaying a new dataset, use the archived `trial.json` as the plan.
+Freeze the settings, power ceiling, uncertainty, sequence and expected states.
+Supply the actual package hash, expected condition lines and independently
+reviewed control PNG hashes. Retain all attempts. Do not select the idle
+reading or an order based on which setting appears to win.
+
+Each camera hold advances 1,500 simulation ticks with one update per frame
+and no forced GPU completion inside the loop. The player reverses direction
+every 30 ticks, acting at each turn. Input stops for local ticks 961–1,320
+and resumes through the hold end. The guard disappears during warm-up.
+The live room has 59 visible quads. Readbacks follow the holds.
+The control omits timing, counter observation and event export. Replay
+polls the previous GPU sample once. A pending sample stays unavailable.
+The Metal surface counter advances when the
+backend commits a command with a drawable queued for presentation.
+The timestamp records when the app observes that increment. There is
+no scanout measurement.
+
+The counter is the macOS 26.6 IOReport Energy Model channel named
+`GPU Energy` in nJ. It covers GPU activity across the device, including
+other desktop work. The channel is private and uncalibrated. The unit
+does not establish accuracy. Never add the overlapping mJ channel.
+Thanks to [macmon](https://github.com/vladkens/macmon) and the
+[SiliconScope channel map](https://github.com/si-software-lab/siliconscope/blob/main/docs/ioreport-channels.md)
+for identifying the group and unit differences.
+
+Use the midpoint of each counter read bracket on the same uptime clock
+as the event stream. The pilot allows 4 ms either side and rejects a read
+longer than 8 ms or an event inside that margin. The 0.16 J sensitivity
+allowance assumes up to 20 W across both 4 ms edges. It covers software
+alignment only. The model’s internal update latency and absolute error
+are unknown. These observations cannot identify a particular pass.
 
 ## Scheduled workflow
 
