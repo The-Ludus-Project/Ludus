@@ -62,6 +62,7 @@ private:
     void addShadersHelp();
     void addColorOutputEditor();
     void updateColorOutputAccess(QJsonObject& inoutInvocation, bool isShaderWritable);
+    void addDrawSelection(QFormLayout& outForm);
     void addProperties(QFormLayout& outForm, const QString& name);
     void addRayStateProperties(QFormLayout& outForm);
     void addSceneComputeStateProperties(QFormLayout& outForm);

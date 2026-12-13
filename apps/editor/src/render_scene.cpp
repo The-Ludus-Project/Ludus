@@ -216,6 +216,8 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.StaticColliderEntityIds = authored.StaticColliderEntityIds;
     inoutScene.RenderableBinding = authored.RenderableBinding;
     inoutScene.TransformBinding = authored.TransformBinding;
+    inoutScene.BrowserGraphChoices = authored.BrowserGraphChoices;
+    inoutScene.BrowserGraphProblem = authored.BrowserGraphProblem;
     // Disabled authored lights stay listed, and switchable, beside the imported ones.
     inoutScene.LightBinding = authored.LightBinding;
     inoutScene.LightFixtures = authored.LightFixtures;
@@ -462,6 +464,43 @@ bool Read(const QString& root,
     return (file.error() == QFileDevice::NoError && outBytes.size() == file.size() &&
             outBytes.size() <= maximumBytes) ||
            Fail(outError, QStringLiteral("Preview file changed or could not be read: %1").arg(relative));
+}
+
+void ReadBrowserGraphChoices(const QJsonValue& value, const QString& root, RenderScene& inoutScene)
+{
+    if (value.isUndefined() == true)
+    {
+        return;
+    }
+    const QJsonArray choices = value.toArray();
+    const QString repair = QStringLiteral("Set browserGraph in authoring/render.preview.json to the requested cooked "
+                                          "configuration followed by its preferred raster fallbacks.");
+    if (choices.isEmpty() == true)
+    {
+        inoutScene.BrowserGraphProblem = repair;
+        return;
+    }
+    QVector<PreviewBrowserGraphChoice> parsed;
+    QSet<QString> names;
+    for (const QJsonValue choice : choices)
+    {
+        const QJsonObject entry = choice.toObject();
+        const QString name = entry.value(QStringLiteral("name")).toString();
+        const QString package = entry.value(QStringLiteral("package")).toString();
+        if (entry.size() != 2 || name.trimmed().isEmpty() == true || name.contains(QChar(0)) == true ||
+            names.contains(name) == true || QDir::isAbsolutePath(package) == true ||
+            package.contains(QChar(0)) == true || QDir::cleanPath(package) != package ||
+            package.startsWith(QStringLiteral("../")) == true || package.endsWith(QStringLiteral(".lurgrt")) == false)
+        {
+            inoutScene.BrowserGraphProblem =
+                QStringLiteral("Each browser configuration needs a unique name and a project-relative .lurgrt file. ") +
+                repair;
+            return;
+        }
+        names.insert(name);
+        parsed.append({name, QDir(root).filePath(package)});
+    }
+    inoutScene.BrowserGraphChoices = foundation::Move(parsed);
 }
 bool Decode(const QByteArray& bytes, parsing::JsonDocument& document, QString& error)
 {
@@ -1107,6 +1146,7 @@ bool RenderScene::Load(const QString& root,
     QJsonObject requiredDescriptor = descriptor;
     requiredDescriptor.remove(QStringLiteral("light"));
     requiredDescriptor.remove(QStringLiteral("luminaire"));
+    requiredDescriptor.remove(QStringLiteral("browserGraph"));
     if (Fields(requiredDescriptor,
                {QStringLiteral("version"),
                 QStringLiteral("schema"),
@@ -1230,6 +1270,7 @@ bool RenderScene::Load(const QString& root,
         return false;
     }
     RenderScene candidate;
+    ReadBrowserGraphChoices(descriptor.value(QStringLiteral("browserGraph")), canonical, candidate);
     candidate.RenderableBinding = renderable;
     candidate.TransformBinding = transform;
     candidate.LightBinding = lightBinding;

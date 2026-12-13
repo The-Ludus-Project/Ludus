@@ -1,8 +1,11 @@
 // Polarimetric wave tracing helpers (src/wave_polarization.cpp) against analytic polarizer and Fresnel references
 // evaluated independently in binary64. render-graph-authoring.md, "Polarimetric wave tracing", declares the
 // representation: a camera path carries the adjoint Stokes covector of its measurement.
+#include "../src/internal/reference_conductor.h"
 #include "../src/internal/wave_polarization.h"
+#include "fresnel_reference.h"
 #include <catch2/catch_test_macros.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
@@ -11,6 +14,11 @@ namespace
 using namespace ludus::foundation;
 namespace math = ludus::foundation::math;
 namespace internal = ludus::graphics::renderer::internal;
+using ludus::renderer_tests::Complex64;
+using ludus::renderer_tests::ComputeReferenceFresnel;
+using ludus::renderer_tests::Divide;
+using ludus::renderer_tests::GetSquaredMagnitude;
+using ludus::renderer_tests::WrapPhase;
 
 constexpr float64 RADIANS_PER_DEGREE = math::kPi / 180;
 constexpr float32 MEASUREMENT_TOLERANCE = 2e-6F;
@@ -22,59 +30,6 @@ constexpr float32 GLASS_ETA = static_cast<float32>(GLASS_INDEX);
 float64 Widen(float32 value) noexcept
 {
     return static_cast<float64>(value);
-}
-/// A binary64 complex number for the independent Fresnel references.
-struct Complex64 final
-{
-    float64 Real = 0;
-    float64 Imaginary = 0;
-};
-Complex64 Multiply(Complex64 first, Complex64 second) noexcept
-{
-    return {first.Real * second.Real - first.Imaginary * second.Imaginary,
-            first.Real * second.Imaginary + first.Imaginary * second.Real};
-}
-Complex64 Divide(Complex64 numerator, Complex64 denominator) noexcept
-{
-    const float64 squared = denominator.Real * denominator.Real + denominator.Imaginary * denominator.Imaginary;
-    const Complex64 product = Multiply(numerator, {denominator.Real, -denominator.Imaginary});
-    return {product.Real / squared, product.Imaginary / squared};
-}
-float64 GetSquaredMagnitude(Complex64 value) noexcept
-{
-    return value.Real * value.Real + value.Imaginary * value.Imaginary;
-}
-/// The square root whose real part is nonnegative, from the polar form.
-Complex64 ComputeSquareRoot(Complex64 value) noexcept
-{
-    const float64 magnitude = math::Sqrt(math::Sqrt(GetSquaredMagnitude(value)));
-    const float64 angle = math::Atan2(value.Imaginary, value.Real) / 2;
-    return {magnitude * math::Cos(angle), magnitude * math::Sin(angle)};
-}
-/// The textbook amplitude reflection coefficients r_s and r_p for light from vacuum onto index n + i kappa.
-void ComputeReferenceFresnel(float64 incidentRadians,
-                             Complex64 eta,
-                             // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): r_s then r_p, as in Fresnel.
-                             Complex64& outPerpendicular,
-                             Complex64& outParallel)
-{
-    const float64 cosine = math::Cos(incidentRadians);
-    const float64 sine = math::Sin(incidentRadians);
-    const Complex64 etaSquared = Multiply(eta, eta);
-    // eta cos_t = sqrt(eta^2 - sin^2).
-    const Complex64 etaTransmittedCosine = ComputeSquareRoot({etaSquared.Real - sine * sine, etaSquared.Imaginary});
-    outPerpendicular = Divide({cosine - etaTransmittedCosine.Real, -etaTransmittedCosine.Imaginary},
-                              {cosine + etaTransmittedCosine.Real, etaTransmittedCosine.Imaginary});
-    // r_p = (eta^2 cos_i - eta cos_t) / (eta^2 cos_i + eta cos_t).
-    const Complex64 etaSquaredCosine{etaSquared.Real * cosine, etaSquared.Imaginary * cosine};
-    outParallel = Divide({etaSquaredCosine.Real - etaTransmittedCosine.Real,
-                          etaSquaredCosine.Imaginary - etaTransmittedCosine.Imaginary},
-                         {etaSquaredCosine.Real + etaTransmittedCosine.Real,
-                          etaSquaredCosine.Imaginary + etaTransmittedCosine.Imaginary});
-}
-float64 WrapPhase(float64 radians) noexcept
-{
-    return math::Atan2(math::Sin(radians), math::Cos(radians));
 }
 math::Vector3 MakeDirection(float64 x, float64 y, float64 z) noexcept
 {
@@ -166,7 +121,7 @@ TEST_CASE("A conductor's reflection keeps the amplitude ratio and relative phase
     // Issue #2282's copper control at the helper level: a copper-like index at 633 nm, at two oblique angles. The
     // ellipsometric angles are tan(psi) = |r_p / r_s| and delta = arg(r_p / r_s); the normalized Mueller matrix
     // stores (1 + b) / (1 - b) = tan(psi)^2 and c + i d = r_s conj(r_p) / a, so delta = atan2(-d, c).
-    const math::Vector2 copper{0.27F, 3.41F};
+    const math::Vector2 copper{ludus::renderer_tests::COPPER_INDEX_REAL, ludus::renderer_tests::COPPER_INDEX_IMAGINARY};
     constexpr float64 ANGLES_DEGREES[]{45, 70};
     for (const float64 degrees : ANGLES_DEGREES)
     {
@@ -200,6 +155,65 @@ TEST_CASE("A conductor's reflection keeps the amplitude ratio and relative phase
                         2 * math::Sqrt(GetSquaredMagnitude(perpendicular) * GetSquaredMagnitude(parallel)) /
                             (GetSquaredMagnitude(perpendicular) + GetSquaredMagnitude(parallel))) <= FRESNEL_TOLERANCE);
     }
+}
+
+TEST_CASE("A smooth conductor is a delta mirror with the unpolarized Fresnel reflectance",
+          "[renderer][wave-polarization]")
+{
+    // Issue #2953: optical captures treat a Conductor below LUDUS_SMOOTH_INTERFACE_ALPHA as a delta mirror
+    // (render-graph-authoring.md, "Smooth conductors"). Its sample is the mirror direction, weighted per channel by
+    // (|r_s|^2 + |r_p|^2) / 2 of an independent binary64 evaluation.
+    namespace format = ludus::content::scene_format;
+    ludus::graphics::renderer::ReferenceBsdf bsdf;
+    bsdf.Scattering.Model = format::MaterialModel::Conductor;
+    bsdf.Scattering.AlphaU = format::MIN_MATERIAL_ALPHA;
+    bsdf.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
+    CHECK(internal::IsReferenceSmoothConductor(bsdf.Scattering) == true);
+    // The threshold is exclusive, and either rough axis makes the lobe rough.
+    bsdf.Scattering.AlphaV = format::LUDUS_SMOOTH_INTERFACE_ALPHA;
+    CHECK(internal::IsReferenceSmoothConductor(bsdf.Scattering) == false);
+    bsdf.Scattering.AlphaU = format::LUDUS_SMOOTH_INTERFACE_ALPHA;
+    bsdf.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
+    CHECK(internal::IsReferenceSmoothConductor(bsdf.Scattering) == false);
+    bsdf.Scattering.AlphaU = format::MIN_MATERIAL_ALPHA;
+    bsdf.Scattering.Model = format::MaterialModel::Dielectric;
+    CHECK(internal::IsReferenceSmoothConductor(bsdf.Scattering) == false);
+    bsdf.Scattering.Model = format::MaterialModel::Conductor;
+
+    // Copper in red, an aluminium-like index in green and a weakly absorbing index in blue.
+    bsdf.Scattering.Eta = {{ludus::renderer_tests::COPPER_INDEX_REAL, 1.2F, 1.5F}};
+    bsdf.Scattering.K = {{ludus::renderer_tests::COPPER_INDEX_IMAGINARY, 7.0F, 0.01F}};
+    const math::Vector3 normal{0, 0, 1};
+    for (const float64 degrees : {0.0, 45.0, 70.0, 85.0})
+    {
+        CAPTURE(degrees);
+        const float64 incident = degrees * RADIANS_PER_DEGREE;
+        const math::Vector3 view = MakeDirection(math::Sin(incident), 0, math::Cos(incident));
+        const ludus::graphics::renderer::ReferenceBsdfSample sample =
+            internal::SampleReferenceSmoothConductor(bsdf, normal, view);
+        REQUIRE(sample.Accepted == true);
+        CHECK(sample.IsSpecular == true);
+        CHECK(math::Abs(Widen(sample.Direction.X) + math::Sin(incident)) <= FRESNEL_TOLERANCE);
+        CHECK(math::Abs(Widen(sample.Direction.Y)) <= FRESNEL_TOLERANCE);
+        CHECK(math::Abs(Widen(sample.Direction.Z) - math::Cos(incident)) <= FRESNEL_TOLERANCE);
+        const StaticArray<float32, 3> weights{{sample.Weight.X, sample.Weight.Y, sample.Weight.Z}};
+        for (usize channel = 0; channel < weights.GetSize(); ++channel)
+        {
+            Complex64 perpendicular;
+            Complex64 parallel;
+            ComputeReferenceFresnel(incident,
+                                    {Widen(bsdf.Scattering.Eta[channel]), Widen(bsdf.Scattering.K[channel])},
+                                    perpendicular,
+                                    parallel);
+            const float64 reflectance = (GetSquaredMagnitude(perpendicular) + GetSquaredMagnitude(parallel)) / 2;
+            CAPTURE(channel, weights[channel], reflectance);
+            CHECK(math::Abs(Widen(weights[channel]) - reflectance) <= FRESNEL_TOLERANCE);
+        }
+    }
+    // A view below the surface has no mirror sample.
+    const ludus::graphics::renderer::ReferenceBsdfSample below =
+        internal::SampleReferenceSmoothConductor(bsdf, normal, MakeDirection(1, 0, -1));
+    CHECK(below.Accepted == false);
 }
 
 TEST_CASE("Glass events follow the Fresnel equations for solid and thin glass", "[renderer][wave-polarization]")

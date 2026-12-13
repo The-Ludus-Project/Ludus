@@ -205,6 +205,8 @@ configure_file(src/internal/render_graph_package_policy.h.in
 include(DesignTokens.cmake)
 
 set(editor_viewport_sources
+    src/internal/render_graph_extraction.h
+    src/render_graph_extraction.cpp
     src/internal/viewport_device_description.h
     src/viewport_device_description.cpp
     src/internal/viewport_frame_source.h
@@ -501,21 +503,8 @@ ludus_apply_project_defaults(ludus_editor_file_write)
 # The transition function, project store, tool-process protocol framing and log
 # buffer live in a library so offscreen tests can exercise them without creating
 # widgets or launching tools. All headers are private (src/internal).
-# Crash diagnostics: evidence decoding, field allowlist, redaction and limits shared by the external crash
-# handler's postprocessor, the tool-operation breadcrumbs and user-submitted reports. Qt-free so the handler,
-# which links no Qt, can use it. See docs/development/diagnostics.md#crash-diagnostics-manifest.
-add_library(ludus_editor_crash_diagnostics STATIC src/internal/crash_diagnostics.h src/crash_diagnostics.cpp)
-target_include_directories(ludus_editor_crash_diagnostics PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(ludus_editor_crash_diagnostics
-    PUBLIC
-        Ludus::FoundationBase
-        Ludus::FoundationContainers
-        Ludus::FoundationStrings
-    PRIVATE
-        Ludus::FoundationLogging
-        Ludus::FoundationParsingJson
-)
-ludus_apply_project_defaults(ludus_editor_crash_diagnostics)
+include(cmake/EditorCrashReporting.cmake)
+ludus_add_crash_diagnostics()
 
 add_library(ludus_editor_core STATIC
     src/browser_player.cpp
@@ -691,7 +680,6 @@ if(LUDUS_EDITOR_CRASH_CAPTURE)
     if(NOT APPLE OR EMSCRIPTEN)
         message(FATAL_ERROR "LUDUS_EDITOR_CRASH_CAPTURE currently supports native macOS only")
     endif()
-    include(cmake/EditorCrashReporting.cmake)
     ludus_editor_add_crash_capture()
     # Retain source locations in engine frames as well as app frames in optimized
     # distributions. This build-only interface is never exported to SDK consumers.
@@ -951,6 +939,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_earth_time_field.h src/world_earth_time_field.cpp
     src/internal/world_earth_time_zone.h src/world_earth_time_zone.cpp
     src/playable_world.cpp
+    src/world_ambience.cpp
     src/cooked_world_lighting.cpp
     src/world_play_behavior.cpp
     src/world_switch_inspector.cpp
@@ -1126,6 +1115,10 @@ endif()
 if(EMSCRIPTEN)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_BROWSER_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE src/browser_viewport.cpp src/internal/browser_viewport.h)
+    target_sources(ludus_editor_application PRIVATE
+        src/browser_render_graph.cpp src/internal/browser_render_graph.h
+        src/offscreen_frame_reader.cpp src/internal/offscreen_frame_reader.h
+        src/render_graph_device_profile.cpp src/internal/render_graph_device_profile.h)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::GraphicsRhi)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_flat renderer_composite renderer_material renderer_lit renderer_output renderer_shadow
@@ -1507,6 +1500,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         Ludus::FoundationBase Ludus::ShaderLanguage Catch2::Catch2 ludus_editor_tree_sitter)
     ludus_apply_project_defaults(ludus_code_editor_tests)
     ludus_enable_test_exceptions(ludus_code_editor_tests)
+    # The LUSL code action case starts this tree's `luslc lsp` through LUDUS_LUSLC.
+    if(TARGET luslc)
+        add_dependencies(ludus_code_editor_tests luslc)
+    endif()
     add_test(NAME ludus_code_editor_tests COMMAND ludus_code_editor_tests)
     # Linear-work and search cases assert wall-clock ceilings; keep them off a
     # runner shared with parallel CTest GPU cases.
@@ -1662,6 +1659,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/live_journey_tests.cpp
         tests/macos_journey_tests.cpp
         tests/cooked_gltf_delivery_tests.cpp
+        tests/world_release_journey_tests.cpp
         tests/native_session_listener.cpp
         # MainWindow compiles here without the application's crash capture; see ludus_editor_application.
         src/main_window.cpp)
@@ -1678,6 +1676,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_EDITOR_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\""
         "LUDUS_EDITOR_PROJECT_ROOT=\"${PROJECT_SOURCE_DIR}\""
         "LUDUS_EDITOR_TEST_SLANG=\"${LUDUS_SLANG_COMPILER}\""
+        "LUDUS_EDITOR_TEST_SPIRV_CROSS=\"${LUDUS_SPIRV_CROSS}\""
         # The configured spirv-val (empty without one), for tests that build SPIR-V profiles.
         "LUDUS_EDITOR_TEST_SPIRV_VALIDATOR=\"${LUDUS_SPIRV_VALIDATOR}\"")
     target_compile_definitions(ludus_editor_tests PRIVATE
@@ -1745,7 +1744,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     target_link_libraries(ludus_editor_tests PRIVATE Ludus::SceneCook Ludus::FoundationThreading ludus_stb_image)
     # The tests also replay committed migration manifests to produce version-2 World fixtures.
-    target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentIdentity ludus_playable_snapshot)
+    target_link_libraries(ludus_editor_tests PRIVATE Ludus::ContentIdentity Ludus::GameplayPlayableWorld)
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT APPLE)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::FoundationTime)
     endif()
@@ -1872,6 +1871,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_masked_mismatched_staged}")
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_masked_mismatched_baseline
             MANIFEST "${editor_masked_mismatched_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        set(editor_transparent_staged "${CMAKE_CURRENT_BINARY_DIR}/transparent-inputs")
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/transparent"
+            "${editor_transparent_staged}")
+        ludus_stage_render_graph_inputs("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/offscreen/main_shaders"
+            "${editor_transparent_staged}/main_shaders")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_transparent
+            MANIFEST "${editor_transparent_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            LUDUS_EDITOR_TRANSPARENT_GRAPH_FIXTURE="${editor_transparent_RUNTIME_PACKAGE}")
         # A graph whose masked techniques read the per-draw Mask.Threshold value, for World coverage and its repair.
         set(editor_masked_visibility_staged "${CMAKE_CURRENT_BINARY_DIR}/masked-visibility-inputs")
         ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/masked_visibility"
@@ -2053,7 +2061,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_editor_world_shared_renderable COMMAND ludus_editor_tests "[shared-renderable]")
     set_tests_properties(ludus_editor_world_shared_renderable PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
-    string(APPEND editor_shard_filter "~[world-switch]")
+    string(APPEND editor_shard_filter "~[ambience]~[world-switch]")
+    add_test(NAME ludus_editor_world_ambience COMMAND ludus_editor_tests "[ambience]")
+    set_tests_properties(ludus_editor_world_ambience PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_switch COMMAND ludus_editor_tests "[world-switch]")
     set_tests_properties(ludus_editor_world_switch PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")

@@ -620,6 +620,7 @@ RasterStatus LifetimePollTransfer(bool readback, usize slot) noexcept
     {
         return RasterStatus::Ready;
     }
+    static_cast<void>(Check(result));
     // An error is not proof of safe reuse. Close the session and let teardown
     // establish device-idle/lost ownership before releasing any ring allocation.
     internal::Fail(GetVulkan().Session,

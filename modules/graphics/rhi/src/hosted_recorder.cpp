@@ -219,7 +219,7 @@ void HostedGpuRecorder::startRecording(DeviceHandle device, const platform::Host
     {
         // A device without per-pass counters still measures whole frames, and the
         // acknowledgement says so; only a device that measures neither is Unsupported.
-        const RasterStatus passes = ArmGpuPassTimings(device);
+        const RasterStatus passes = ArmGpuPassTimings(device, true);
         const bool isFrameTiming = passes == RasterStatus::Unsupported && ArmGpuTiming(device) == RasterStatus::Ready;
         if (passes != RasterStatus::Ready && isFrameTiming == false)
         {
@@ -269,6 +269,7 @@ void HostedGpuRecorder::deliverBatch(const GpuPassTimings& batch) noexcept
         sample.ScopePassIndex = pass.ScopePassIndex;
         sample.LogicalPassCount = pass.Scope.LogicalPassCount;
         sample.Kind = GetPassKind(pass.Kind);
+        sample.Statistics = pass.Statistics;
         if (pass.HasCpuInterval == true && pass.EndTicks >= pass.StartTicks)
         {
             sample.HasCpuInterval = true;
@@ -317,7 +318,7 @@ void HostedGpuRecorder::sendSample(const platform::HostedRecordingSample& sample
 
 RasterStatus HostedGpuRecorder::armBatch(DeviceHandle device) const noexcept
 {
-    return mIsFrameTiming == true ? ArmGpuTiming(device) : ArmGpuPassTimings(device);
+    return mIsFrameTiming == true ? ArmGpuTiming(device) : ArmGpuPassTimings(device, true);
 }
 
 void HostedGpuRecorder::collectBatch(DeviceHandle device) noexcept

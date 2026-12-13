@@ -81,7 +81,7 @@ QList<ContentWorldUse> FindContentWorldUses(const QString& id, const ContentWorl
     for (const CodeJsonString& string : strings)
     {
         WorldReferenceKind kind = WorldReferenceKind::Mesh;
-        if (string.Value != id || FindWorldCatalogReferenceKind(string.Pointer, kind) == false)
+        if (string.Value != id || FindWorldCatalogReferenceKind(string.Pointer, string.Value, kind) == false)
         {
             continue;
         }

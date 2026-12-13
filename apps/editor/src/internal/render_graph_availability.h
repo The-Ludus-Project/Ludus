@@ -14,10 +14,10 @@ enum class RenderGraphDeviceKind : foundation::uint8
 {
     Unknown, ///< No device yet (or no GPU preview in this build): only engine-profile limits are reported.
     Native,  ///< A desktop Metal/Vulkan viewport device whose enabled capabilities are recorded below.
-    Browser, ///< The browser editor: render graphs never execute; the viewport uses its built-in renderer.
+    Browser, ///< An SDK-cooked graph can run in the browser Editor; an empty device name means startup is pending.
 };
 /// Capabilities of the device that previews render graphs, copied when the device starts.
-/// Fields are meaningful only for Native; Browser and Unknown ignore them.
+/// Browser uses HasCompute and DeviceName. Unknown makes no device claim.
 struct RenderGraphDeviceProfile final
 {
     RenderGraphDeviceKind Kind = RenderGraphDeviceKind::Unknown;

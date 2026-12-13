@@ -85,6 +85,9 @@ RasterStatus RayMetalCommandStatus(id<MTLCommandBuffer> command) noexcept
     if (command.status == MTLCommandBufferStatusError)
     {
         LogError(command.error);
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+        static_cast<void>(ReportMetalEncoderFault(command.error));
+#endif
         return RasterStatus::Failed;
     }
     return command.status == MTLCommandBufferStatusCompleted ? RasterStatus::Ready : RasterStatus::Pending;
@@ -250,7 +253,7 @@ RasterStatus EncodeRayMetalGeometry(usize slot,
     inoutGeometry.Scratch =
         [GetMetal().Device newBufferWithLength:GetRayMetalScratchAllocationBytes(sizes.buildScratchBufferSize)
                                        options:MTLResourceStorageModePrivate];
-    inoutGeometry.Command = [GetMetal().Queue commandBuffer];
+    inoutGeometry.Command = CreateMetalCommandBuffer(GetMetal().Queue);
     if (inoutGeometry.Structure == nil || inoutGeometry.Scratch == nil || inoutGeometry.Command == nil)
     {
         return RasterStatus::OutOfMemory;
@@ -518,7 +521,7 @@ RayCompactGeometry(usize slot, const internal::NativeRayCompaction& compaction, 
         }
         RayMetalGeometry geometry;
         geometry.Structure = [GetMetal().Device newAccelerationStructureWithSize:static_cast<usize>(compactedBytes)];
-        geometry.Command = [GetMetal().Queue commandBuffer];
+        geometry.Command = CreateMetalCommandBuffer(GetMetal().Queue);
         if (geometry.Structure == nil || geometry.Command == nil)
         {
             return RasterStatus::OutOfMemory;
@@ -627,7 +630,7 @@ RasterStatus RayMetalBuildScene(usize slot,
         scene.Scratch =
             [GetMetal().Device newBufferWithLength:GetRayMetalScratchAllocationBytes(sizes.buildScratchBufferSize)
                                            options:MTLResourceStorageModePrivate];
-        scene.Command = [GetMetal().Queue commandBuffer];
+        scene.Command = CreateMetalCommandBuffer(GetMetal().Queue);
         if (scene.Structure == nil || scene.Scratch == nil || scene.Command == nil)
         {
             return RasterStatus::OutOfMemory;
@@ -689,7 +692,7 @@ RasterStatus RaySubmit(usize slot, const internal::NativeRaySubmission& submissi
                                                      options:MTLResourceStorageModeShared];
         batch.Outputs = [GetMetal().Device newBufferWithLength:count * sizeof(RayResult)
                                                        options:MTLResourceStorageModeShared];
-        batch.Command = [GetMetal().Queue commandBuffer];
+        batch.Command = CreateMetalCommandBuffer(GetMetal().Queue);
         if (batch.Inputs == nil || batch.Outputs == nil || batch.Command == nil)
         {
             return RasterStatus::OutOfMemory;

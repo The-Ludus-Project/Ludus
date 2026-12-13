@@ -49,6 +49,7 @@
 #include "internal/world_visibility.h"
 
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/core.h>
 
@@ -69,7 +70,9 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFile>
+#include <QSpinBox>
 
 #include <QClipboard>
 #include <QFileDialog>
@@ -1318,6 +1321,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mWorldLists->addTab(mScatterPanel, QStringLiteral("Scatter"));
     mWorldLists->setTabVisible(mWorldLists->indexOf(mScatterPanel), false);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::ApplyRequested, this, &WorldWorkspace::applyClimateChange);
+    connect(mEnvironmentPanel, &WorldEnvironmentPanel::AmbienceRequested, this, &WorldWorkspace::editAmbience);
     connect(mScatterPanel, &WorldScatterPanel::SavedRecordChanged, this, &WorldWorkspace::applyScatterRecord);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::DraftChanged, this, &WorldWorkspace::updateClimateOverlay);
     connect(mWorldLists, &QTabWidget::currentChanged, this, &WorldWorkspace::updateClimateOverlay);
@@ -2773,6 +2777,78 @@ void WorldWorkspace::applyScatterRecord(const QString& message)
     mScatterPanel->ShowRecordRefused(error);
 }
 
+void WorldWorkspace::editAmbience()
+{
+    const QJsonObject original = Document_.Draft();
+    const QJsonObject binding = original.value(QStringLiteral("ambience")).toObject();
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("World Ambience"));
+    QFormLayout layout(&dialog);
+    QLabel help(
+        QStringLiteral("Choose a looping stereo music ID saved in Audio content. Leave the ID empty for silence."));
+    help.setWordWrap(true);
+    layout.addRow(&help);
+    QLineEdit cue(binding.value(QStringLiteral("cue")).toString());
+    cue.setPlaceholderText(QStringLiteral("music/…"));
+    layout.addRow(QStringLiteral("Music ID"), &cue);
+    QDoubleSpinBox gain;
+    gain.setRange(0, 1);
+    constexpr int GAIN_DECIMALS = 4;
+    constexpr foundation::float64 GAIN_STEP = 0.05;
+    gain.setDecimals(GAIN_DECIMALS);
+    gain.setSingleStep(GAIN_STEP);
+    gain.setValue(binding.value(QStringLiteral("gain")).toDouble(1));
+    const foundation::float64 initialGain = gain.value();
+    layout.addRow(QStringLiteral("Gain multiplier"), &gain);
+    QSpinBox fade;
+    fade.setRange(0, content::scene_format::MAX_AMBIENCE_FADE_MILLISECONDS);
+    fade.setValue(binding.value(QStringLiteral("fadeMilliseconds")).toInt());
+    fade.setSuffix(QStringLiteral(" ms"));
+    layout.addRow(QStringLiteral("Fade in"), &fade);
+    QLabel problem;
+    problem.setWordWrap(true);
+    problem.setTextFormat(Qt::PlainText);
+    layout.addRow(&problem);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout.addRow(&buttons);
+    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&]() {
+        if (SceneBusy() == true || Pending_ == true || original != Document_.Draft())
+        {
+            problem.setText(QStringLiteral("Cancel, finish pending World edits and reopen World Ambience."));
+            return;
+        }
+        QJsonObject candidate = original;
+        if (cue.text().isEmpty() == true)
+        {
+            candidate.remove(QStringLiteral("ambience"));
+        }
+        else
+        {
+            candidate.insert(
+                QStringLiteral("ambience"),
+                QJsonObject{
+                    {QStringLiteral("cue"), cue.text()},
+                    {QStringLiteral("gain"),
+                     gain.value() == initialGain ? binding.value(QStringLiteral("gain")).toDouble(1) : gain.value()},
+                    {QStringLiteral("fadeMilliseconds"), fade.value()}});
+        }
+        QString error;
+        if (Document_.Restore(candidate, error, "Edit Ambience") == false)
+        {
+            problem.setText(error);
+            return;
+        }
+        dialog.accept();
+    });
+    if (dialog.exec() == QDialog::Accepted && original != Document_.Draft())
+    {
+        Render();
+        Snapshot();
+        Changed(QStringLiteral("Ambience updated. Save the World to use the change in Play."));
+    }
+}
+
 void WorldWorkspace::applyClimateChange(const QJsonValue& climate)
 {
     if (SceneBusy() == true || Pending_ == true)
@@ -3049,7 +3125,7 @@ void WorldWorkspace::addMaterialGroup()
     ConfigureInspectorForm(*rows);
     const RenderScene& presented = Scene_->PreviewScene();
     const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presented, Selected_);
-    const QJsonObject scene = Document_.Entity(Selected_).value(QStringLiteral("scene")).toObject();
+    const QJsonObject scene = ReadWorldSceneSlot(Document_.Entity(Selected_));
     const QJsonObject localCoating = scene.value(QStringLiteral("coating")).toObject();
     const QJsonObject sharedCoating = Document_.GetSharedCoating(Document_.GetInheritedMaterialId(scene));
     const QJsonObject coating = localCoating.isEmpty() == true ? sharedCoating : localCoating;
@@ -3362,7 +3438,7 @@ void WorldWorkspace::assignHairCard(bool isAssigned)
         return;
     }
     const QJsonObject entity = Document_.Entity(Selected_);
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     if (isAssigned == true && scene.contains(QStringLiteral("coating")) == true)
     {
         QMessageBox confirmation(QMessageBox::Question,
@@ -3529,7 +3605,7 @@ void WorldWorkspace::assignEye(bool isAssigned)
         return;
     }
     const QJsonObject entity = Document_.Entity(Selected_);
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     if (isAssigned == true)
     {
         content::scene_format::EyeParameters eye;
@@ -3709,7 +3785,7 @@ void WorldWorkspace::assignSkin(bool isAssigned)
         return;
     }
     const QJsonObject entity = Document_.Entity(Selected_);
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     if (isAssigned == true && scene.contains(QStringLiteral("coating")) == true)
     {
         QMessageBox confirmation(QMessageBox::Question,
@@ -3895,7 +3971,7 @@ void WorldWorkspace::addProjectBrdfControls(QFormLayout& inoutRows,
     for (const QJsonValue value : entities)
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject slot = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject slot = ReadWorldSceneSlot(entity);
         if (slot.isEmpty() == false)
         {
             // A default World keys entities by UUID; GetEntityKey matches the presented object IDs either way.
@@ -3959,7 +4035,7 @@ void WorldWorkspace::assignProjectBrdf(const QString& material)
         return;
     }
     const QJsonObject entity = Document_.Entity(Selected_);
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     if (material.isEmpty() == true)
     {
         scene.remove(QStringLiteral("project_brdf"));
@@ -4010,7 +4086,7 @@ void WorldWorkspace::addMaterialRepair(QFormLayout& inoutRows)
     for (const QJsonValue value : entities)
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject placement = ReadWorldSceneSlot(entity);
         if (placement.isEmpty() == false && placement.contains(QStringLiteral("project_brdf")) == false)
         {
             bindings.insert(entity.value(QStringLiteral("id")).toString(),
@@ -4117,7 +4193,7 @@ void WorldWorkspace::createImportedMaterial(const QString& source, const QString
     for (const QJsonValue value : Document_.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject placement = ReadWorldSceneSlot(entity);
         if (placement.isEmpty() == false && placement.contains(QStringLiteral("project_brdf")) == false &&
             Document_.GetInheritedMaterialId(placement) == source)
         {
@@ -4166,7 +4242,7 @@ void WorldWorkspace::mapImportedMaterial(const QString& source, const QString& r
     for (const QJsonValue value : Document_.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject placement = ReadWorldSceneSlot(entity);
         if (placement.value(QStringLiteral("material")).toString() == source)
         {
             affected.append(entity.value(QStringLiteral("name")).toString() + QStringLiteral(" · ") +
@@ -4224,8 +4300,7 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
     }
     const RenderScene& presentedScene = Scene_->GetPresentedScene();
     const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presentedScene, entityId);
-    const QString resourceId =
-        Document_.GetMaterialResourceId(Document_.Entity(entityId).value(QStringLiteral("scene")).toObject());
+    const QString resourceId = Document_.GetMaterialResourceId(ReadWorldSceneSlot(Document_.Entity(entityId)));
     if (materialOrNull == nullptr || content::scene_format::IsCoatedModel(materialOrNull->Scattering.Model) == false ||
         resourceId.isEmpty() == true ||
         GetPresentedMaterialSlot(Scene_->GetPresentedLevel(), entityId, resourceId).isEmpty() == true)
@@ -4276,8 +4351,7 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
     mMaterialDocumentOrNull = view;
     const auto isTargetCurrent = [this, generation, entityId, resourceId]() {
         return DocumentGeneration_ == generation &&
-               Document_.GetMaterialResourceId(Document_.Entity(entityId).value(QStringLiteral("scene")).toObject()) ==
-                   resourceId;
+               Document_.GetMaterialResourceId(ReadWorldSceneSlot(Document_.Entity(entityId))) == resourceId;
     };
     const auto refresh = [this, view, isTargetCurrent, entityId, resourceId, materialName, model]() {
         MaterialDocumentState state;
@@ -4367,7 +4441,7 @@ bool WorldWorkspace::openMaterialDocument(const QString& entityId, QString& outE
 bool WorldWorkspace::setSlotCoating(const QString& entityId, const QJsonObject& coating, QString& outError)
 {
     const QJsonObject entity = Document_.Entity(entityId);
-    QJsonObject scene = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject scene = ReadWorldSceneSlot(entity);
     if (Pending_ == true || SceneBusy() == true || scene.isEmpty() == true)
     {
         outError = QStringLiteral("The slot cannot be edited now. Finish pending World edits or wait for the scene.");
@@ -4391,7 +4465,7 @@ bool WorldWorkspace::setSlotCoating(const QString& entityId, const QJsonObject& 
 
 void WorldWorkspace::restoreInheritedCoating()
 {
-    const QJsonObject scene = Document_.Entity(Selected_).value(QStringLiteral("scene")).toObject();
+    const QJsonObject scene = ReadWorldSceneSlot(Document_.Entity(Selected_));
     if (scene.contains(QStringLiteral("coating")) == false)
     {
         return;
@@ -4412,7 +4486,7 @@ void WorldWorkspace::applySharedCoating()
     {
         return;
     }
-    const QJsonObject placement = Document_.Entity(Selected_).value(QStringLiteral("scene")).toObject();
+    const QJsonObject placement = ReadWorldSceneSlot(Document_.Entity(Selected_));
     const QString material = Document_.GetInheritedMaterialId(placement);
     if (material.isEmpty() == true || placement.contains(QStringLiteral("coating")) == true)
     {
@@ -4443,7 +4517,7 @@ void WorldWorkspace::applySharedCoating()
     for (const QJsonValue value : Document_.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject slot = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject slot = ReadWorldSceneSlot(entity);
         if (Document_.GetInheritedMaterialId(slot) == material && slot.contains(QStringLiteral("coating")) == false &&
             slot.contains(QStringLiteral("project_brdf")) == false)
         {
@@ -5041,9 +5115,8 @@ void WorldWorkspace::RenderInspector()
                         {
                             continue;
                         }
-                        if (isFixtureMesh == true &&
-                            entry.value(QStringLiteral("scene")).toObject().value(QStringLiteral("emission_mode")) !=
-                                QJsonValue(QStringLiteral("display_only")))
+                        if (isFixtureMesh == true && ReadWorldSceneSlot(entry).value(QStringLiteral("emission_mode")) !=
+                                                         QJsonValue(QStringLiteral("display_only")))
                         {
                             continue;
                         }
@@ -5103,6 +5176,13 @@ void WorldWorkspace::RenderInspector()
             field->setObjectName(QStringLiteral("worldField:") + FieldKey(cid, pid));
             field->setProperty("worldType", type);
             field->setAccessibleName(p.value(QStringLiteral("label")).toString());
+#if defined(Q_OS_WASM)
+            if (cid == QStringLiteral("renderable") && pid == QStringLiteral("r") &&
+                IsWorldEditMeasurementEnabled() != 0)
+            {
+                new WorldControlPointTrace(*field, "worldTintRedPoint");
+            }
+#endif
             QString tooltip = p.value(QStringLiteral("help")).toString();
             if (type == QStringLiteral("number") || type == QStringLiteral("integer"))
             {

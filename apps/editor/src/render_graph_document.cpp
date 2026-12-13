@@ -1230,6 +1230,15 @@ RenderGraphDocumentStatus RenderGraphDocument::ApplyPipeline(const QString& file
     }
     RenderGraphSnapshot candidate = mDraft;
     QJsonObject pipeline = node;
+    const QString selectionError = ValidateDrawSelection(pipeline);
+    if (selectionError.isEmpty() == false)
+    {
+        if (outErrorOrNull != nullptr)
+        {
+            *outErrorOrNull = selectionError;
+        }
+        return RenderGraphDocumentStatus::InvalidEdit;
+    }
     QString manifest = mRootGraph;
     manifest.chop(QStringLiteral(".lurender.json").size());
     manifest += QStringLiteral(".lushader.json");

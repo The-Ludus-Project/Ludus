@@ -288,8 +288,7 @@ bool CanLinkWorldSubstituteLight(const QJsonObject& entity)
 {
     const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
     const QString kind = components.value(QStringLiteral("light")).toObject().value(QStringLiteral("kind")).toString();
-    return entity.contains(QStringLiteral("scene")) == false &&
-           components.value(QStringLiteral("transform")).isObject() == true &&
+    return HasWorldSceneSlot(entity) == false && components.value(QStringLiteral("transform")).isObject() == true &&
            (kind == QStringLiteral("point") || kind == QStringLiteral("spot"));
 }
 
@@ -370,7 +369,7 @@ bool LinkWorldSubstituteLights(WorldDocument& inoutWorld,
         return false;
     }
     const QJsonObject mesh = inoutWorld.Entity(meshId);
-    QJsonObject placement = mesh.value(QStringLiteral("scene")).toObject();
+    QJsonObject placement = ReadWorldSceneSlot(mesh);
     const resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(presented, meshId);
     if (inoutWorld.HasBuiltInSchema() == false || placement.isEmpty() == true || materialOrNull == nullptr ||
         materialOrNull->Emission == math::Vector3{} ||
@@ -389,7 +388,7 @@ bool LinkWorldSubstituteLights(WorldDocument& inoutWorld,
         if (id == meshId)
         {
             placement.insert(QStringLiteral("emission_mode"), QStringLiteral("display_only"));
-            entity.insert(QStringLiteral("scene"), placement);
+            WriteWorldSceneSlot(entity, placement);
             entities[index] = entity;
         }
         if (remaining.remove(id) == false)
@@ -447,7 +446,7 @@ bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
 {
     using namespace foundation;
     const QJsonObject entity = inoutWorld.Entity(meshId);
-    QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+    QJsonObject placement = ReadWorldSceneSlot(entity);
     const PreviewObject* objectOrNull = FindFixtureObjectOrNull(presented, meshId);
     if (inoutWorld.HasBuiltInSchema() == false || placement.isEmpty() == true || objectOrNull == nullptr ||
         objectOrNull->Surface < 0 || objectOrNull->Surface >= presented.Surfaces.size())

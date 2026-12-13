@@ -1815,6 +1815,76 @@ class RayCompilerAcceptance(unittest.TestCase):
             binding.write_text(custom)
             self.assertEqual(build.build_package(manifest, output, **options)['generation'], changed['generation'])
 
+    def test_restir_initial_proposal_provider_rebuilds_and_bad_binding_keeps_the_prior_generation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            project = graph.new_workspace(root / 'project', output='offscreen', renderer_static=True,
+                                          profiles=('metal',), template='restir-di')
+            manifest = project.with_name('main.lushader.json')
+            output = root / 'build'
+            options = dict(helper=os.environ['LUDUS_RG1_HELPER'], compiler=os.environ['LUDUS_RG1_SLANG'],
+                           spirv_cross=os.environ['LUDUS_RG1_CROSS'])
+            binding = project.parent / 'main_shaders/initial_candidate_proposal.luslh'
+            stock = binding.read_text()
+            default = build.build_package(manifest, output, **options)
+            provider = binding.with_name('authored_emitter_proposal.luslh')
+            weights = binding.with_name('authored_emitter_weights.luslh')
+            for path in (provider, weights):
+                shutil.copyfile(ROOT / 'tests/sdk_consumer/rg2/restir_di_proposal' / path.name, path)
+            custom = stock.replace('#define INITIAL_CANDIDATE_PROPOSAL StandardEmitterProposal',
+                                   '#include "authored_emitter_proposal.luslh"\n'
+                                   '#define INITIAL_CANDIDATE_PROPOSAL AuthoredEmitterProposal')
+            self.assertNotEqual(custom, stock)
+            binding.write_text(custom)
+            replacement = build.build_package(manifest, output, **options)
+            self.assertNotEqual(default['generation'], replacement['generation'])
+            self.assertGreater(replacement['cache_misses'], 0)
+            self.assertGreater(replacement['cache_hits'], 0)
+
+            # A changed prepared table is another generation: its reservoirs start empty.
+            table = weights.read_text()
+            revised = table.replace('3.0 : 1.0', '1.0 : 3.0')
+            self.assertNotEqual(revised, table)
+            weights.write_text(revised)
+            changed = build.build_package(manifest, output, **options)
+            self.assertNotEqual(replacement['generation'], changed['generation'])
+            self.assertGreater(changed['cache_misses'], 0)
+            self.assertGreater(changed['cache_hits'], 0)
+            published = (output / 'current.json').read_bytes()
+
+            # One undefined type and one concrete type that lacks the static contract.
+            for type_name in ('AbsentProposal', 'InitialEmitterSelection'):
+                with self.subTest(type_name=type_name):
+                    broken = custom.replace('PROPOSAL AuthoredEmitterProposal', f'PROPOSAL {type_name}')
+                    binding.write_text(broken)
+                    with self.assertRaises(ToolingError) as failed:
+                        build.build_package(manifest, output, **options)
+                    diagnostic = failed.exception
+                    self.assertEqual(diagnostic.code, 'RenderGraphBuildSource')
+                    self.assertEqual(diagnostic.location.get('source'), 'main_shaders/initial_candidate_proposal.luslh')
+                    binding_lines = {number for number, line in enumerate(broken.splitlines(), 1)
+                                     if line.startswith(('#define', 'static_assert'))}
+                    self.assertIn(diagnostic.location.get('line'), binding_lines)
+                    self.assertEqual((output / 'current.json').read_bytes(), published)
+            binding.write_text(custom.replace(provider.name, 'absent_provider.luslh'))
+            with self.assertRaises(ToolingError) as failed:
+                build.build_package(manifest, output, **options)
+            include_line = next(number for number, line in enumerate(custom.splitlines(), 1)
+                                if provider.name in line)
+            self.assertEqual(failed.exception.location,
+                             {'source': 'main_shaders/initial_candidate_proposal.luslh', 'line': include_line, 'column': 10})
+            binding.unlink()
+            with self.assertRaises(ToolingError) as failed:
+                build.build_package(manifest, output, **options)
+            reservoir = binding.with_name('initial_reservoir.luslh').read_text()
+            include_line = next(number for number, line in enumerate(reservoir.splitlines(), 1)
+                               if 'initial_candidate_proposal.luslh' in line)
+            self.assertEqual(failed.exception.location,
+                             {'source': 'main_shaders/initial_reservoir.luslh', 'line': include_line, 'column': 10})
+            self.assertEqual((output / 'current.json').read_bytes(), published)
+            binding.write_text(custom)
+            self.assertEqual(build.build_package(manifest, output, **options)['generation'], changed['generation'])
+
     def test_builtin_visibility_templates_keep_the_static_host_interface(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

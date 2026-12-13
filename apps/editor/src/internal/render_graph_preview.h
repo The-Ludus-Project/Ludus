@@ -14,6 +14,7 @@
 
 #include "internal/graph_display_frames.h"
 #include "internal/ray_path_capture.h"
+#include "internal/render_graph_extraction.h"
 #include "internal/render_graph_targets.h"
 #include "internal/render_scene.h"
 #include "internal/texture_inspection.h"
@@ -73,50 +74,6 @@ DescribeRenderGraphExtractionFailure(graphics::rhi::RasterStatus status,
 [[nodiscard]] QString
 DescribeRenderGraphActivationFailure(const graphics::renderer::RenderGraphActivationReport& report,
                                      const QString& sourceName = {});
-/// One World extraction converted to RenderGraph records. Mesh geometry borrows Scene's
-/// storage (its PreviewMesh arrays or its shared cooked Definition), which this value keeps
-/// alive by implicit sharing and reference counting until it is replaced.
-struct RenderGraphExtraction final
-{
-    RenderScene Scene;
-    QVector<graphics::renderer::RenderGraphMesh> Meshes;
-    QVector<graphics::renderer::RenderGraphItem> Items;
-    QVector<graphics::renderer::SceneShaderMaterial> Materials;
-    bool HasProceduralWater = false;
-    QVector<graphics::renderer::DirectLight> Lights;
-    /// Scene.Luminaires, which ShaderInputs.Luminaires borrows.
-    QVector<graphics::renderer::PanelLuminaire> Luminaires;
-    QVector<QImage> MaterialImages;
-    QVector<foundation::uint32> MaterialOverrides;
-    QSharedPointer<const WorldSurfaceBake> SurfaceBake;
-    QVector<graphics::renderer::SceneSurfaceChart> SurfaceCharts;
-    /// Placed GI Probe Receivers that sample SurfaceBake's probe atlas; empty without a ready atlas.
-    QVector<foundation::uint64> ProbeReceiverIds;
-    graphics::renderer::SceneShaderInputs ShaderInputs;
-    graphics::renderer::ViewDescription View{};
-    /// Nonzero caller revision; a changed revision makes the preview prepare again.
-    foundation::uint64 Revision = 0;
-    /// Nonzero identity changed with every non-camera input; zero disables scene reuse.
-    foundation::uint64 ContentRevision = 0;
-};
-
-/// Convert the World extraction used by the editor viewport into RenderGraph inputs: one static
-/// mesh per scene mesh and one item per object with its straight RGBA tint (object tint times
-/// surface tint). Translucent tints are declared Transparent, never silently made opaque.
-/// A cooked scene (imported or merged World, Definition set) keeps its geometry only in the
-/// decoded definition; its meshes are borrowed from there without copying. Otherwise the
-/// authored PreviewMesh arrays are borrowed.
-/// @param view Must use a finite projection, as the runtime admits; see
-/// RenderPreview::DescribeGraphView.
-/// @return False with outError when the scene exceeds the runtime format bounds, is empty or
-/// its definition does not parallel its mesh table; outExtraction is unchanged on failure.
-[[nodiscard]] bool MakeRenderGraphExtraction(const RenderScene& scene,
-                                             const graphics::renderer::ViewDescription& view,
-                                             foundation::uint64 revision,
-                                             RenderGraphExtraction& outExtraction,
-                                             QString& outError,
-                                             const QSharedPointer<const WorldSurfaceBake>& surfaceBake = {});
-
 /// Optional authoring provenance for a cooked package. The preview admits it only when
 /// Generation and RuntimeIdentity match the decoded build generation and exact package bytes.
 /// InputIdentity is the editor semantic source/configuration digest; empty means unverified.
@@ -292,9 +249,8 @@ public:
     [[nodiscard]] const QString& GetAttemptedPackagePath() const noexcept;
     /// True if a different, readable raster package can be selected by this preview.
     [[nodiscard]] bool HasRasterRecovery() const;
-    /// Name (or ID, when unnamed) of the World object behind an item SourceId of the latest extraction; empty when the
-    /// identity names no object of it.
-    [[nodiscard]] QString GetSourceObjectName(foundation::uint64 sourceId) const;
+    /// First rejected World object's name or ID, empty when the latest extraction has no such object.
+    [[nodiscard]] QString GetRejectedObjectName(const graphics::renderer::RenderGraphReport& report) const;
     /// Failure from the newest load when it stopped before staging. Empty after a successful decode and stage.
     [[nodiscard]] const QString& GetLoadProblem() const noexcept;
     /// The attached GPU session has stopped accepting work and must be recreated before retrying.

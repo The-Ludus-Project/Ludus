@@ -126,6 +126,16 @@ QJsonObject MakeTechnique(const QJsonObject& node, const QString& identity)
 
 bool HaveMatchingPrograms(const QJsonObject& left, const QJsonObject& right)
 {
+    // A flat context owns one depth/blend state, even when two passes share both shader programs.
+    const auto usesBlending = [](const QJsonObject& technique) {
+        const QJsonArray recipes = technique.value(QStringLiteral("recipes")).toArray();
+        return recipes.isEmpty() == false &&
+               recipes.first().toObject().value(QStringLiteral("blend")) == QStringLiteral("Premultiplied");
+    };
+    if (usesBlending(left) != usesBlending(right))
+    {
+        return false;
+    }
     for (const QString& stage : GetTechniqueStages(left.value(QStringLiteral("id")).toString()))
     {
         if (left.value(stage) != right.value(stage))

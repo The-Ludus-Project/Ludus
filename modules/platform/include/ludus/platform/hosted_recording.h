@@ -9,6 +9,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/profiling/gpu_pass_statistics.hpp>
 #include <ludus/platform/hosted_surface.h>
 
 namespace ludus::platform
@@ -165,6 +166,8 @@ struct HostedRecordingSample final
     foundation::uint64 ClockUncertaintyNanoseconds = 0;
     /// UTF-8 scope name: nonempty for a pass sample, empty for a frame sample.
     HostedPassName Name{};
+    /// Hardware counts for this physical raster pass. Frame and non-raster samples leave these empty.
+    foundation::profiling::GpuPassStatistics Statistics{};
 };
 
 /// @brief Kind of a HostedRecordingEvent.

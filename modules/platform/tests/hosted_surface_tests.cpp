@@ -891,6 +891,23 @@ TEST_CASE("Hosted recording messages round-trip through the recording codec", "[
     CHECK(received.EndTicks == 162);
     CHECK(std::strcmp(received.Name.GetData(), "Scene/Opaque") == 0);
 
+    sample.RecordingSample.Kind = HostedPassKind::Raster;
+    sample.RecordingSample.Statistics =
+    {
+        .VertexInvocations = 12,
+        .HasVertexInvocations = true,
+        .HasPassingSamples = true,
+    };
+    REQUIRE(hosted::TryEncodeMessage(sample, {bytes.GetData(), bytes.GetSize()}, size));
+    REQUIRE(hosted::TryDecodeMessage({bytes.GetData(), size}, decoded, consumed) == hosted::DecodeStatus::Ok);
+    CHECK(received.Statistics.HasVertexInvocations);
+    CHECK(received.Statistics.VertexInvocations == 12);
+    CHECK(received.Statistics.HasPassingSamples);
+    CHECK(received.Statistics.PassingSamples == 0);
+    CHECK_FALSE(received.Statistics.HasFragmentInvocations);
+    sample.RecordingSample.Kind = HostedPassKind::Compute;
+    CHECK_FALSE(hosted::IsValidRecordingSample(sample.RecordingSample));
+
     // Name padding past the terminator is reserved.
     ludus::foundation::StaticArray<uint8, hosted::MAX_MESSAGE_BYTES> padded = bytes;
     padded[size - 1] = 'x';

@@ -1,8 +1,8 @@
 {
   "checker": {
     "cldr": "48",
-    "data_bytes": 601168,
-    "data_fingerprint": "195d926a31a4989d363596a5e33ea4c2",
+    "data_bytes": 4625568,
+    "data_fingerprint": "cdbb12418d22ca7a5d12c57916f4d116",
     "icu": "78.3",
     "protocol": 1,
     "unicode": "17.0"

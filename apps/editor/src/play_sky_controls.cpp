@@ -111,7 +111,7 @@ PlaySkyControls::PlaySkyControls(QWidget* parent)
     hide();
 }
 
-QString PlaySkyControls::Begin()
+QString PlaySkyControls::Begin(bool hasSky)
 {
     End();
     mDirectory.reset(new QTemporaryDir());
@@ -122,7 +122,11 @@ QString PlaySkyControls::Begin()
     {
         return {};
     }
-    mPoll->start();
+    mHasSky = hasSky;
+    if (hasSky == true)
+    {
+        mPoll->start();
+    }
     return mDirectory->path();
 }
 
@@ -130,6 +134,8 @@ void PlaySkyControls::End()
 {
     mPoll->stop();
     mDirectory.reset();
+    mHasSky = false;
+    mHasReportedVisible = false;
     mSent = 0;
     mAcknowledged = 0;
     mHasQueuedScrub = false;
@@ -144,7 +150,19 @@ void PlaySkyControls::End()
 void PlaySkyControls::SetControllable(bool isControllable)
 {
     mIsControllable = isControllable;
-    setVisible(isControllable == true && mDirectory.isNull() == false);
+    if (isControllable == true && mHasReportedVisible == false && mDirectory.isNull() == false &&
+        mDirectory->isValid() == true)
+    {
+        QSaveFile receipt(mDirectory->filePath(QString::fromLatin1(VISIBLE_FILE)));
+        mHasReportedVisible = receipt.open(QIODevice::WriteOnly) == true && receipt.commit() == true;
+        if (mHasReportedVisible == false)
+        {
+            mMessage->setText(
+                QStringLiteral("Cannot signal Play readiness. Check the temporary folder and restart Play."));
+        }
+    }
+    setVisible(isControllable == true && mDirectory.isNull() == false &&
+               (mHasSky == true || mHasReportedVisible == false));
     updateControls();
 }
 

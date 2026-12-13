@@ -662,6 +662,22 @@ per pixel before occlusion by other ribbons or by the head. This metric describe
 the overlap presented to the depth test. GPU fragment work also depends on draw
 order, helper lanes, and hardware early depth.
 
+Read `pass_statistics[frame][pass]` against `pass_names[pass]`. Each entry
+contains `vertex_invocations`, `fragment_invocations` and `passing_samples`.
+JSON `null` means unavailable. Check `has_vertex_queries`, `has_fragment_queries`,
+`has_occlusion_queries` and `statistics_dropped_passes` before comparing.
+The counts cover the entire physical pass, including the head and any other
+geometry. The isolated `hair_control.overdraw` masks exclude that work.
+Transparent texels can also invoke a shader before discard, so the two
+measurements need not have equal totals.
+
+Each measured pair alternates which frame runs first. `gpu_frame_ms`,
+`cpu_render_ms` and `pass_ms` retain the timestamps-only run. Subtract each
+baseline frame from the matching `statistics_gpu_frame_ms` and
+`statistics_cpu_render_ms` entry and report the median paired differences.
+Only attribute these differences to counter overhead when the backend
+admitted the queries. See [counter semantics](../architecture/profiling-final.md#physical-raster-counts).
+
 On Apple M5 with Metal, the ForwardLit profile at 1600×1080 in
 `macos-clang-debug` produced the following whole-frame GPU timings.
 The grid was hidden. Each row is a separate process, and the last column

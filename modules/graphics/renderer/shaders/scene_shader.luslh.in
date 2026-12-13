@@ -164,6 +164,7 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 @declare CoatingRandomContext ComputeStandardBsdfCosine EvaluateStandardBsdf SCENE_SPECULAR_CHAIN_EVENTS SpecularChain FollowSpecularChain
 @declare EvaluateLightAlongRay EvaluateStandardSpecularLobe SampleStandardSpecularLobe
 @declare SampleStandardBsdf SampleStandardBsdfTransport SampleDielectricTransport SampleScatteringBsdf
+@declare IsSmoothConductorMaterial SampleSmoothConductorTransport
 @declare EvaluateGgxReflectionTerms OffsetPositionWorld
 @declare ComputeMaterialAlpha ComputeMaterialSpecularProbability ComputeConductorFresnelRgb IsCoatedModel
 @declare IsDielectricModel IsDielectricMaterial GetDielectricIndex IsSceneAnalyticLight IsSurfaceCovered
@@ -285,6 +286,7 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 @declare WaveQuery WavePolarization MakeWaveSensorPolarization ApplyWaveFresnelMueller ApplyWaveLinearPolarizer
 @declare ComputeWaveFresnelCoefficients ConvertWaveReflectanceToIndex MeasureWaveLinearPolarizer
 @declare MeasureWaveUnpolarized RotateWaveStokes ScatterStandardBsdfPolarization ScatterDielectricPolarization
+@declare ScatterSmoothConductorPolarization
 @declare WaveConnectionOperator
     struct WaveRelay
     {

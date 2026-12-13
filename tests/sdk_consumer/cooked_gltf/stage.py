@@ -8,10 +8,20 @@ import sys
 import tempfile
 
 
+def read_scene_slot(entity):
+    """The entity's imported mesh slot: its canonical Renderable or a legacy scene member, else None."""
+    if isinstance(entity.get("scene"), dict):
+        return entity["scene"]
+    renderable = entity.get("components", {}).get("renderable", {})
+    if str(renderable.get("mesh", "")).startswith("mesh/"):
+        return {key: value for key, value in renderable.items() if key != "visible"}
+    return None
+
+
 def project_level(world):
     """Project the fixture's one root instance with identity rotation and unit scale."""
-    [entity] = [entity for entity in world["entities"] if "scene" in entity]
-    scene = entity["scene"]
+    [entity] = [entity for entity in world["entities"] if read_scene_slot(entity) is not None]
+    scene = read_scene_slot(entity)
     if scene["parent"] != "" or scene["rotation"] != [0, 0, 0] or scene["scale"] != [1, 1, 1]:
         raise ValueError("The glTF qualification fixture requires a root instance with identity rotation and unit scale")
     placement = scene["position"]

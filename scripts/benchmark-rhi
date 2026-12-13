@@ -12,6 +12,10 @@ import hashlib
 from collections import Counter
 from datetime import datetime, timezone
 import math
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "python"))
+from runtime_profile import decode_adapter
 
 
 def percentile(values, fraction):
@@ -83,11 +87,11 @@ def main():
             raise SystemExit(f"Incomplete measurement: {len(rows)} of 1024 samples")
         identities = list(csv.reader(io.StringIO("\n".join(line for line in process.stdout.splitlines() if line.startswith("R7ADAPTER,")))))
         profiles = list(csv.reader(io.StringIO("\n".join(line for line in process.stdout.splitlines() if line.startswith("R7PROFILE,")))))
-        if len(identities) != 1 or len(identities[0]) != 7 or len(profiles) != 1 or len(profiles[0]) != 6:
+        if len(identities) != 1 or len(profiles) != 1 or len(profiles[0]) != 6:
             raise ValueError("Missing selected-adapter or enabled-profile observation")
-        current_adapter = {"name": bytes.fromhex(identities[0][1]).decode("utf-8", errors="replace"), "vendor_id": int(identities[0][2]),
-                           "device_id": int(identities[0][3]), "driver_version_raw": int(identities[0][4]) or None,
-                           "software_known": bool(int(identities[0][5])), "software": bool(int(identities[0][6]))}
+        current_adapter = decode_adapter(identities[0][1:])
+        current_adapter["software_known"] = current_adapter["software"] is not None
+        current_adapter["software"] = bool(current_adapter["software"])
         current_profile = dict(zip(("raster", "compute", "ordered_graph", "resources_per_kind", "draws_per_frame"), map(int, profiles[0][1:])))
         if adapter is not None and (adapter != current_adapter or enabled_profile != current_profile):
             raise ValueError("Adapter or enabled profile changed between runs")

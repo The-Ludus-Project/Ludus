@@ -410,6 +410,8 @@ def parse_runtime(data):
     result['program_compute_mask'] = take(1)[0] if version >= execution.PROGRAM_COMPUTE_PACKAGE_VERSION else 0
     if version >= execution.COLOR_ENCODING_PACKAGE_VERSION:
         result['color_encodings'] = take(resources)
+    if version >= execution.DRAW_SELECTION_PACKAGE_VERSION:
+        result['draw_selections'] = take(passes)
     assert offset == len(data)
     return result
 
@@ -469,6 +471,30 @@ class RuntimePackageTests(BuildFixture):
             else:
                 self.assertEqual([], stage['inputs'])
             self.assertEqual('rgEntry', stage['entry'])
+
+    def test_repackaging_preserves_the_deferred_resolves_point_shadow_layout(self):
+        package = Path(self.run_build()['package'])
+        generation = build.verify_package(package)
+        # Simulate repackaging an existing generation. Only the new resolve understands mixed face sizes.
+        for recipe in generation['recipes']:
+            recipe['clustered_deferred'] = True
+        header = self.root / 'Graph.h'
+        with patch.object(build, 'verify_package', return_value=generation):
+            for supported in (False, True):
+                if supported:
+                    for recipe in generation['recipes']:
+                        recipe['point_shadow_face_refinement'] = True
+                execution.emit_runtime(package, header, name='Graph')
+                self.assertEqual(supported, 'result.HasPointShadowFaceRefinement = true;' in header.read_text())
+                destination = self.root / 'graph.lurgrt'
+                execution.cook_runtime(package, destination)
+                expected = (execution.POINT_SHADOW_FACE_PACKAGE_VERSION if supported else
+                            execution.PROGRAM_NAME_PACKAGE_VERSION)
+                parsed = parse_runtime(destination.read_bytes())
+                self.assertEqual(expected, parsed['version'])
+                if supported:
+                    self.assertGreater(parsed['version'], execution.DRAW_SELECTION_PACKAGE_VERSION)
+                    self.assertEqual((0,) * len(parsed['passes']), parsed['draw_selections'])
 
     def test_hdr_runtime_package_preserves_stage_program_ids(self):
         document = graph._root_asset('offscreen')

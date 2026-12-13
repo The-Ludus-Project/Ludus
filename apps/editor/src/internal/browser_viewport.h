@@ -62,6 +62,8 @@ private:
     graphics::renderer::ViewportFrame mFrame;
     QTimer mService;
     foundation::uint64 mPresentedFrames = 0;
+    foundation::uint64 mPresentedGraphFrame = 0;
+    QString mGraphStatus;
     foundation::int32 mRequestedWidth = 0;
     foundation::int32 mRequestedHeight = 0;
     QSize mFixedDrawableSize;

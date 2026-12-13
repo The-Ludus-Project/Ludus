@@ -28,7 +28,7 @@ GRAPHICS_STATE = {
     'cull': ('None', 'Back', 'Front'),
     'front': ('Clockwise', 'CounterClockwise'),
     'depth_compare': ('Never', 'Less', 'LessEqual', 'Equal', 'Greater', 'GreaterEqual', 'Always'),
-    'blend': ('Opaque', 'Alpha', 'Additive'),
+    'blend': ('Opaque', 'Alpha', 'Additive', 'Premultiplied'),
 }
 
 
@@ -62,6 +62,36 @@ def _check_field(check, value, field, where, graph, *arguments):
         graph._fail(error.code.removeprefix('RenderGraph'), where,
                     f"{field} has invalid value {repr(value)[:160]}: {detail}. "
                     f"Fix {field} in Properties or the source JSON.")
+
+
+# Thanks to Tim Cooper, “Scriptable Render Pipeline Overview”, Unity Blog (2018),
+# “Filtering: Render Buckets and Layers” and “Draw Settings: How things should be drawn”.
+# https://web.archive.org/web/20180202205816/https://blogs.unity3d.com/2018/01/31/srp-overview/
+# Filter by the required coverage contract independently of visibility and shader compatibility.
+DEFAULT_COVERAGE = ('Opaque', 'Masked')
+
+
+def validate_draw_selection(node, where, graph):
+    invocation = node['invocation']
+    coverage = invocation.get('coverage', list(DEFAULT_COVERAGE))
+    order = invocation.get('order', 'State')
+    state = node['state']
+    graph._require(type(coverage) is list and 0 < len(coverage) <= len(DEFAULT_COVERAGE) and
+                   all(item in (*DEFAULT_COVERAGE, 'Transparent') for item in coverage) and
+                   len(set(coverage)) == len(coverage), 'Schema', where,
+                   'Invocation → coverage needs Opaque, Masked, both once each, or Transparent alone.')
+    if 'Transparent' in coverage:
+        graph._require(coverage == ['Transparent'] and order == 'BackToFront' and
+                       invocation['mode'] == 'ColorAndDepth' and invocation['material'] == 'DefaultOpaque' and
+                       state['blend'] == 'Premultiplied' and not state['depth_write'] and
+                       state['depth_compare'] == 'Less' and all(port.get('load') == 'Load' for port in node['outputs']),
+                       'Configuration', where, 'Select Transparent alone with BackToFront, DefaultOpaque '
+                       'ColorAndDepth, Premultiplied blend, Less, depth writes off and Load on both outputs.')
+    else:
+        required = 'Masked' if invocation['material'] == 'DefaultMasked' else 'Opaque'
+        graph._require(required in coverage and order == 'State' and state['blend'] != 'Premultiplied',
+                       'Configuration', where, f'Include {required} for this material and use State order '
+                       'with opaque blending, or select the Transparent preset.')
 
 
 def validate(node, where, graph):
@@ -154,10 +184,11 @@ def validate(node, where, graph):
             _check_field(graph._enum, state[field], f'Pipeline State → {field}', where, graph, choices)
         _check_field(graph._boolean, state['depth_write'], 'Pipeline State → depth_write', where, graph)
         _check_field(graph._integer, state['samples'], 'Pipeline State → samples', where, graph, 1, 64)
-        _check_field(graph._keys, invocation, 'Invocation', where, graph, ('mode', 'vertex_layout', 'material', 'scene', 'view'))
+        graph._keys(invocation, ('mode', 'vertex_layout', 'material', 'scene', 'view'), where, ('coverage', 'order'))
         _check_field(graph._enum, invocation['mode'], 'Invocation → mode', where, graph, graph.MODES)
         graph._identifier(invocation['vertex_layout'], where)
         graph._identifier(invocation['material'], where)
+        validate_draw_selection(node, where, graph)
         for name in ('scene', 'view'):
             _check_field(graph._identifier, invocation[name], f'Invocation → {name}', where, graph)
     elif is_scene_compute(node):

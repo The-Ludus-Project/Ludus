@@ -86,8 +86,10 @@ static const LightingLayoutValue MESH_LIGHT_SHADOW_CASTER_CORNER = 1;
 /// before the disk words read the zero-flag layout unchanged.
 static const LightingLayoutValue MESH_LIGHT_SHADOW_HEADER_WORDS = 1;
 /// Float4 words per caster: (position xyz in metres, range in metres), (light radius in metres, near distance over
-/// range, face slot side in texels, tangent of the slot's half field of view), then the atlas texel origins of the
-/// six faces, two per word. A face that receives no light has origin (-1, -1) and reads as unoccluded.
+/// range, base face slot side in texels, tangent of the base slot's half field of view), then the atlas texel origins
+/// of the six faces, two per word. For punctual lights the radius channel instead holds a one-based face index whose
+/// side is doubled with the same gutter width, or zero when all slots have the base size. A face that receives no light
+/// has origin (-1, -1) and reads as unoccluded.
 static const LightingLayoutValue MESH_LIGHT_SHADOW_CASTER_WORDS = 5;
 /// Float4 words per caster after every caster's MESH_LIGHT_SHADOW_CASTER_WORDS when the header's flag is one: (unit
 /// normal xyz of a one-sided caster's emitters, which face it, or zero for one enclosing them, radius in metres of the

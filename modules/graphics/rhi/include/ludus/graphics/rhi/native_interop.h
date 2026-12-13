@@ -275,6 +275,10 @@ struct NativeDeviceDescription final
     /// Vulkan only, false on other backends: the source enabled the fillModeNonSolid device feature, so raster
     /// pipelines may use RasterFillMode::Lines. Declaring a feature that the device did not enable is invalid usage.
     bool HasFillModeNonSolid = false;
+    /// Vulkan only. Set only if the borrowed logical device enabled pipelineStatisticsQuery.
+    bool HasPipelineStatisticsQuery = false;
+    /// Vulkan only. Set only if the borrowed logical device enabled occlusionQueryPrecise.
+    bool HasPreciseOcclusion = false;
 };
 
 /// Negotiated native sharing profile; query only after device startup is Ready.

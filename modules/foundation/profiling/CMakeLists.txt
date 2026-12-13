@@ -66,6 +66,7 @@ target_sources(
             include/ludus/foundation/profiling/clock.hpp
             include/ludus/foundation/profiling/zone.hpp
             include/ludus/foundation/profiling/trace_system.hpp
+            include/ludus/foundation/profiling/gpu_pass_statistics.hpp
             include/ludus/foundation/profiling/perfetto_export.hpp
             include/ludus/foundation/profiling/integration.hpp
             include/ludus/foundation/profiling/memory_gauges.hpp

@@ -65,7 +65,7 @@ public:
     void ShowStage(PlayProgressStage stage, const QString& world, const QString& spawn, bool isInViewport);
     /// Show note under the stage, such as what Engine Raster leaves out of the World; empty hides it.
     void SetNote(const QString& note);
-    [[nodiscard]] QString BeginSkyControls();
+    [[nodiscard]] QString BeginSessionControls(bool hasSky);
     /// The note shown under the stage; empty when none.
     [[nodiscard]] QString GetNote() const;
     /// The stage last shown; Hidden while the notice is hidden.

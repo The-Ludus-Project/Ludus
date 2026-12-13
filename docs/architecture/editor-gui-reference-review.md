@@ -70,12 +70,24 @@ reading.
 | --- | --- | --- | --- |
 | Ch. 5, Excise and Progressive Disclosure, selected 104–114 | 114–125 | Repetitive navigation costs time; contextual actions reduce travel, but hidden actions harm discovery | Remove permanent unused rows/panels; keep common commands in visible stable menus/context strips; narrow layouts use tabs/drawers |
 | Ch. 6, Evaluation, selected 117–129 | 128–139 | Match evaluation to the question; drawings cannot prove efficiency or large-data behavior | Use sketches for layout comprehension and runnable prototypes for latency, IME, accessibility, large lists and compositor integration; test role-appropriate tasks |
+| Ch. 4, Establish Measurements, 65–67; ch. 7, Comparing Measurements, 132–133; ch. 8, Calculating the Return on Investment, 144–145 | 76–78, 143–144, 155–156 | Choose efficiency or learnability from the stakeholders' goals, time the same task with fixed assets each iteration, and weigh improvements by users, frequency and seconds saved | [Measure and compare iterations](editor-interaction-design.md#measure-and-compare-iterations); no currency ROI, because Ludus has no staff-cost data |
+| Ch. 5, Feedback and Feed-Forward, 91–97 | 102–108 | Nielsen's 0.1 s, 1 s and 10 s limits decide when to show waiting and progress; too much feedback gets ignored; preview before commit | [Response-time feedback](editor-interaction-design.md#response-time-feedback); slow work stays off the GUI thread instead of showing a wait cursor. Transient drag previews already cover feed-forward |
+| Ch. 6, Perform a Heuristic Evaluation, 121–126 | 132–137 | Step through task flows against Nielsen's ten heuristics and rank findings by severity when no users are available | [Heuristic pass](editor-interaction-design.md#heuristic-pass-before-an-author-session) with each heuristic mapped to its Ludus contract; observation of an author still follows |
 
 The interface direction is now qualified by task success, recovery and actual
 keyboard/text behavior, rather than screenshot preference. Context menus and
 command search supplement discoverable commands. We do not adopt an arbitrary
 universal participant count, copy another application's UI, or treat the book's
 illustrations as contemporary toolkit performance evidence.
+
+A 2026-12-12 pass read the measurement, feedback, heuristic evaluation and
+return-on-investment sections above against the current editor. The activity
+chip, Problems and Warnings counts, transient previews and state views already
+cover most of the feedback chapter. The adopted gaps are a written response-time
+rule, a severity-ranked heuristic pass and a recorded baseline per iteration.
+Personas and scenario storyboards (ch. 4, pp. 67–69) are deferred until Ludus has
+more than a few authors whose goals differ. Focus groups and usage metrics alone
+are not adopted as evidence: the book itself places observation first.
 
 ### Adrian Hirst — A GUI Framework and Presentation Layer
 

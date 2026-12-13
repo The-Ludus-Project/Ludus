@@ -145,7 +145,8 @@ def run_project(host, module, project, frames, tooling_root):
 
     descriptor = project / "ludus.project.json"
     sidecar = read_play_descriptor(project)
-    preset = json.loads(descriptor.read_bytes())["preset"]
+    descriptor_data = json.loads(descriptor.read_bytes())
+    preset = descriptor_data["preset"]
     inputs = source_inputs(project, project, sidecar, project / "out/build" / preset)
     generation = fixture_publisher(project)(
         generations_root=project / ".ludus/generations" / preset, module_artifact=module, host_artifact=host,
@@ -173,9 +174,20 @@ def run_project(host, module, project, frames, tooling_root):
     if counter.read_bytes() != b"F" * frames:
         raise RuntimeError(f"Project Play executed {counter.stat().st_size} updates; expected {frames}")
     counter.unlink()
-    run(host, module, launch_arguments(project, []), env=env)
+    run(host, module, launch_arguments(project, descriptor_data["run"]["args"]), env=env)
     if counter.read_bytes() != b"F" * frames:
         raise RuntimeError(f"Standalone GameHost executed {counter.stat().st_size} updates; expected {frames}")
+
+
+def run_one_frame_check(host, module):
+    with tempfile.TemporaryDirectory() as directory:
+        project = Path(directory).resolve()
+        prepare_project(project, with_startup=False)
+        descriptor = project / "ludus.project.json"
+        configuration = json.loads(descriptor.read_bytes())
+        configuration["run"]["args"].extend(["--max-frames", "1"])
+        write(descriptor, configuration)
+        run_project(host.resolve(), module.resolve(), project, 1, Path(__file__).resolve().parents[4])
 
 
 def main():
@@ -206,6 +218,7 @@ def main():
                     args.frames, args.tooling_root.resolve())
     else:
         run_standalone_checks(args.host, args.module)
+        run_one_frame_check(args.host, args.module)
 
 
 if __name__ == "__main__":

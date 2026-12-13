@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import re
+import runpy
 import struct
 import unittest
 
@@ -56,6 +57,24 @@ class ExecutionTests(unittest.TestCase):
 
     def package(self):
         return build.verify_package(Path(self.run_build()['package']))
+
+    def test_draw_selection_cooks_the_same_order_into_header_and_runtime(self):
+        source = ROOT / 'tests/sdk_consumer/rg2/transparent'
+        self.graph.write_bytes((source / self.graph.name).read_bytes())
+        self.manifest.write_text((source / 'main.lushader.json.in').read_text().replace(
+            '@RG2_TEST_PROFILES@', '["metal", "wgsl"]'))
+        for shader in ('geometry.slang', 'color.slang'):
+            (self.graph.parent / 'main_shaders' / shader).write_bytes(
+                (source.parent / 'offscreen/main_shaders' / shader).read_bytes())
+        path = Path(self.run_build()['package'])
+        contents = execution._runtime_contents(path, 'Default')
+        self.assertEqual(['Opaque', 'Transparent'], [p['Selection'] for p in contents['passes']])
+        data = execution.encode_runtime_package(contents)
+        self.assertEqual(execution.DRAW_SELECTION_PACKAGE_VERSION, struct.unpack_from('<I', data, 4)[0])
+        self.assertEqual((1, 3), struct.unpack_from('<II', data, len(data) - 8))
+        header = self.root / 'panes.h'
+        execution.emit_runtime(path, header)
+        self.assertIn('format::DrawSelection::Transparent', header.read_text())
 
     def test_authored_assignment_and_shared_declaration_through_strict_cli_cook(self):
         fixture = ROOT / 'apps/editor/tests/fixtures/source-provenance.lurender.json'
@@ -333,6 +352,19 @@ class ExecutionTests(unittest.TestCase):
         destination = self.root / 'relative.h'
         execution.emit_runtime(self.output, destination, name='RelativeGraph')
         self.assertIn('1, 2, 0}', destination.read_text())
+
+    def test_sdk_depth_fixture_requires_named_program_runtime(self):
+        verifier = runpy.run_path(str(ROOT / 'tests/sdk_consumer/verify_render_graph_execution.py'))
+        self.graph = graph.new_workspace(self.root / 'depth', output='depth')
+        self.manifest = build.new_build_sources(self.graph, profiles=('metal', 'wgsl'), renderer_static=True)
+        package = Path(self.run_build()['package'])
+        destination = self.root / 'InstalledGraph.lurgrt'
+        runtime = execution.cook_runtime(package, destination)
+        data = bytearray(destination.read_bytes())
+        verifier['verify_runtime_header'](data, runtime)
+        struct.pack_into('<I', data, struct.calcsize('<I'), execution.PACKAGE_VERSION)
+        with self.assertRaisesRegex(RuntimeError, 'InstalledGraph header'):
+            verifier['verify_runtime_header'](data, runtime)
 
     def test_depth_only_export_has_explicit_technique_and_private_backing(self):
         self.graph = graph.new_workspace(self.root / 'depth', output='depth')

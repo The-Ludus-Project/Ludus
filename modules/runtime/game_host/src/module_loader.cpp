@@ -153,6 +153,9 @@ template <typename FieldPtr>
         case game_api::Capability::ScriptDebug:
             return t.AbiMinor >= 1 && FieldWithin(t.StructSize, &GameApiTable::ProcessScriptDebug) &&
                    t.ProcessScriptDebug != nullptr;
+        case game_api::Capability::WorldFrame:
+            return t.AbiMinor >= 2 && FieldWithin(t.StructSize, &GameApiTable::ExtractRenderFrame) &&
+                   t.ExtractRenderFrame != nullptr;
         case game_api::Capability::None:
             return true;
     }
@@ -241,9 +244,14 @@ bool LoadedModule::LoadStatic(game_api::GetGameApiFn entry, uint64 generation) n
         return false;
     }
     Table_ = api.Table;
+    Metadata_.Capabilities = 0;
     if (api.HasScriptDebug == true)
     {
-        Metadata_.Capabilities = static_cast<uint32>(game_api::Capability::ScriptDebug);
+        Metadata_.Capabilities |= static_cast<uint32>(game_api::Capability::ScriptDebug);
+    }
+    if (api.HasWorldFrame == true)
+    {
+        Metadata_.Capabilities |= static_cast<uint32>(game_api::Capability::WorldFrame);
     }
     Generation_ = generation;
     return true;
@@ -357,7 +365,8 @@ LoadStatus LoadModule(std::string_view path,
     // and a bounded identity. Published and query metadata must agree (L04).
     if (metadata.StructSize != sizeof(GameMetadata) || metadata.AbiMajor != hostAbiMajor ||
         metadata.AbiMinor != table.AbiMinor || metadata.IdentityLength > game_api::kIdentityMax ||
-        metadata.Reserved != 0 || table.Reserved != 0 || (metadata.Capabilities & ~uint32{15}) != 0)
+        metadata.Reserved != 0 || table.Reserved != 0 ||
+        (metadata.Capabilities & ~game_api::KNOWN_CAPABILITY_BITS) != 0)
     {
         (void)CloseLibrary(handle);
         return LoadStatus::MetadataInconsistent;
@@ -369,7 +378,8 @@ LoadStatus LoadModule(std::string_view path,
     for (const auto cap : {game_api::Capability::Reload,
                            game_api::Capability::Properties,
                            game_api::Capability::AssetReload,
-                           game_api::Capability::ScriptDebug})
+                           game_api::Capability::ScriptDebug,
+                           game_api::Capability::WorldFrame})
     {
         if (game_api::HasCapability(metadata.Capabilities, cap) && CapabilityComplete(table, cap) == false)
         {

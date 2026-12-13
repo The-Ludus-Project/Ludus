@@ -512,6 +512,9 @@ class PlaySupervisor:
     def pump_host(self):
         if self.child is None:
             return
+        # A short-lived host can write its final control event and exit after a
+        # nonblocking read. Observe exit first so the final drain includes it.
+        observed = self.child.wait_exit_nowait()
         stopped = debugger_stopped(self.child.pid)
         if stopped != self.debugger_paused:
             self.debugger_paused = stopped
@@ -528,15 +531,14 @@ class PlaySupervisor:
                                   "text":data.decode("utf-8", "replace")}, log=True)
         if self.control is not None:
             for _ in range(64):
-                if not self.host_frames:
+                if observed is not None or not self.host_frames:
                     break
                 try:
                     count = self.control.send(self.host_frames[0])
                 except (BlockingIOError, InterruptedError):
                     break
                 except (BrokenPipeError, ConnectionResetError):
-                    self.control.close()
-                    self.control = None
+                    # The peer can stop reading while its final reply is still buffered.
                     self.host_frames.clear()
                     self.host_bytes = 0
                     break
@@ -573,7 +575,6 @@ class PlaySupervisor:
                     payload = bytes(self.host_input[4:length+4])
                     del self.host_input[:length+4]
                     self.host_event(decode(payload))
-        observed = self.child.wait_exit_nowait()
         if observed is not None:
             self.finish_host(self.child.finalize_normal())
         elif self.stop_deadline is not None and time.monotonic() >= self.stop_deadline:

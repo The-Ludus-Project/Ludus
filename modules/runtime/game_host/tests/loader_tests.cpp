@@ -247,6 +247,43 @@ TEST_CASE("ABI 1.0 module without ScriptDebug retains its common prefix", "[load
     CHECK(module.Table().ProcessScriptDebug == nullptr);
 }
 
+TEST_CASE("WorldFrame requires minor 2 and a complete negotiated callback", "[loader][render-frame]")
+{
+    REQUIRE(std::getenv("LUDUS_FIXTURE_FAIL") == nullptr);
+    const char* cases[] = {"world-frame-null", "world-frame-truncated", "world-frame-minor"};
+    for (const char* failure : cases)
+    {
+        CAPTURE(failure);
+        REQUIRE(SetFixtureFailure(failure));
+        LoadedModule module;
+        const LoadStatus result = Load(LUDUS_FIXTURE_A_PATH, module, 1);
+        (void)SetFixtureFailure(nullptr);
+        CHECK(result == LoadStatus::MetadataInconsistent);
+        CHECK_FALSE(module.IsLoaded());
+    }
+
+    REQUIRE(SetFixtureFailure("world-frame"));
+    LoadedModule module;
+    const LoadStatus result = Load(LUDUS_FIXTURE_A_PATH, module, 1);
+    (void)SetFixtureFailure(nullptr);
+    REQUIRE(result == LoadStatus::Ok);
+    CHECK(ludus::runtime::game_api::HasCapability(module.Metadata().Capabilities,
+                                                  ludus::runtime::game_api::Capability::WorldFrame));
+    CHECK(module.Table().ExtractRenderFrame != nullptr);
+}
+
+TEST_CASE("an ABI 1.1 module keeps its prefix without RenderFrame extraction", "[loader][render-frame]")
+{
+    REQUIRE(SetFixtureFailure("script-debug-legacy"));
+    LoadedModule module;
+    const LoadStatus result = Load(LUDUS_FIXTURE_A_PATH, module, 1);
+    (void)SetFixtureFailure(nullptr);
+    REQUIRE(result == LoadStatus::Ok);
+    CHECK(module.Table().ExtractRenderFrame == nullptr);
+    CHECK(ludus::runtime::game_api::HasCapability(module.Metadata().Capabilities,
+                                                  ludus::runtime::game_api::Capability::WorldFrame) == false);
+}
+
 TEST_CASE("a truncated gameplay table is rejected before session callbacks", "[loader]")
 {
     REQUIRE(SetFixtureFailure("table-header-truncated"));

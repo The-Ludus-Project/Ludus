@@ -649,6 +649,20 @@ qualifies the server-side headless gate. A colocated server and 128 clients on
 one core exceed the full 60 Hz tick, and transport load over a real network
 requires separate measurement.
 
+These profiles establish capacity only for their uniform mix, in which every
+object is relevant and changes at every snapshot. Before claiming capacity for
+a game, record a representative playtest with the Session inspector. Compare
+its message kinds, changed objects per snapshot and bytes per tick with the
+profile, then adjust the load driver's mix until they agree within a stated
+tolerance. Player actions drive the load, so a game whose players gather in
+one place needs a profile that reproduces that pattern.
+
+<!-- Thanks to Larry Mellon, "Metrics in MMP Development and Operations",
+GDC 2004, slides 19-20, for calibrating automated load against measured live
+load and for analysing which player actions drive server cost. Ludus applies
+the calibration to its synthetic replication profiles; it does not adopt the
+talk's always-on player telemetry. -->
+
 The role prompts can be exercised with scripted responses to verify the control
 assignment, acknowledgement and both replicas. To qualify the human role
 exchange in #1211, record both directions with actual participants.

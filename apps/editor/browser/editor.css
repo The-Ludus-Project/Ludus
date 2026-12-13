@@ -267,3 +267,18 @@ dialog#web-player::backdrop { background: #000a; }
 .player-heading { display: flex; justify-content: space-between; align-items: center; }
 #web-player p { margin: 8px 0; }
 #web-player-frame { display: block; width: 100%; height: calc(100% - 80px); border: 0; }
+
+.ludus-render-graph-image {
+  object-fit: contain;
+  background: var(--ludus-surface-workspace);
+}
+
+.ludus-render-graph-status {
+  transform: translateY(-100%);
+  box-sizing: border-box;
+  padding: 4px 8px;
+  background: var(--ludus-surface-workspace);
+  color: var(--ludus-text-primary);
+  font: 12px/1.45 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}

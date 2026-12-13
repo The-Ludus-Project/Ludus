@@ -381,3 +381,29 @@ Recorded December 1, 2026 for issue #1184 as the C2 comparison baseline.
    optional visibility comparisons (Christie and Olivier, SIGGRAPH Asia 2009 course,
    issue #2622; Halper, Helbing and Strothotte, EG 2001, issue #2623), which need
    the target-visibility stage.
+
+#### Full Spectrum Warrior camera system
+
+Reviewed December 12, 2026. **Adopted** as guidance; no trial.
+
+1. **Source.** John Giors, *The Full Spectrum Warrior Camera System*, GDC 2004,
+   sections 4.2-4.7 (pages 3-5), autolook (pages 5-7), collision and flybys
+   (pages 7-9), and debugging (page 11). The paper reports playtest reception
+   only, with no measurements.
+2. **Adopted.** Separate target points from smoothing, state the lag behind a
+   moving target, compensate it with the target's own velocity rather than a
+   shorter smooth time, and shape the inputs before changing the follow to
+   avoid overshoot. See [damping and continuity](camera-systems.md#damping-and-continuity).
+   The existing orbit rig test already checks that the steady lag equals
+   velocity times smooth time.
+3. **Already covered.** Bounded collision sweeps and candidate recovery, fading
+   occluding characters, cuts, and the detached debug camera with replay.
+4. **Deferred.** Autolook continuously turns the view away from nearby walls.
+   The architecture's bounded yaw/pitch recovery candidates, scored against
+   deviation from player control, are the closest existing mechanism; no Ludus
+   game needs a continuous bias. The paper expects it to suit a world-space
+   reticle but not quick, precise screen-space aiming. Ray fans and independent
+   pan/tilt controllers are replaced by sweeps and quaternion orientation.
+   Revisit a target-velocity feed-forward option in the rig definition only
+   when a named game's vehicle or sprint follow visibly trails its framing
+   point.

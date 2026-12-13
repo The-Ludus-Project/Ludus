@@ -2119,10 +2119,13 @@ uint64 Session::computeCheckpointContentIdentity(uint32 version) noexcept
         MixBytes<sizeof(uint64)>(hash, WEIGHTED_REGROW_VARIANT_DIMENSION);
         MixBytes<sizeof(uint64)>(hash, foundation::math::INTEGER_WEIGHTED_SELECTION_VERSION);
     }
-    for (const foundation::math::RandomDomain& domain : RANDOM_DOMAINS)
-    {
-        MixBytes<sizeof(uint64)>(hash, domain.Id);
-    }
+    // These domain IDs and their order are part of the published LWDS v1-v3 identity.
+    // New random domains leave this sequence intact. A format migration can version it.
+    MixBytes<sizeof(uint64)>(hash, RANDOM_DOMAIN_SCATTER_PLACEMENT);
+    MixBytes<sizeof(uint64)>(hash, RANDOM_DOMAIN_SCATTER_VARIANT);
+    MixBytes<sizeof(uint64)>(hash, RANDOM_DOMAIN_SCATTER_TRANSFORM);
+    MixBytes<sizeof(uint64)>(hash, RANDOM_DOMAIN_SCATTER_REGROW);
+    MixBytes<sizeof(uint64)>(hash, RANDOM_DOMAIN_SCATTER_COSMETIC);
     for (const RoomCatalogEntry& room : ROOM_CATALOG)
     {
         MixBytes<sizeof(uint64)>(hash, room.Room);

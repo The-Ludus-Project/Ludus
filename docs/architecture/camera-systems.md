@@ -410,6 +410,25 @@ creates avoidable latency. Trace each contribution and set maximum lag/response
 limits per game. Speed/acceleration caps are explicit nonlinear policies, and
 hard safety can bypass them.
 
+A critical spring that steps toward a sampled moving target trails it. At a
+constant target velocity `v`, the steady lag is `v * SmoothTimeSeconds`. Some
+games want this lag; when a follow must stay on its framing point, feed the
+target's supplied velocity forward under the look-ahead rules above. Do not
+shorten the smooth time for this, because that also makes arrival and target
+changes sharper. An acceleration cap bounds the response to a sudden target
+change, but a camera that tracks exactly must then overshoot a target that
+stops abruptly. Shape the inputs first, for example by rate-limiting player
+control or filtering the target separately, before adding stop-detection
+logic to the follow.
+
+<!-- Thanks to John Giors, "The Full Spectrum Warrior Camera System", GDC 2004,
+sections 4.2-4.7, pages 3-5, for separating target points from smoothing,
+deriving moving-target lag, compensating it with the target velocity, and
+shaping inputs instead of the controller to avoid overshoot. Ludus keeps its
+analytic critical spring rather than the paper's acceleration-limited
+proportional controller. rig_tests.cpp "Moving-target damping keeps bounded lag
+at every rate" checks the lag relation. -->
+
 ## Transitions and cuts
 
 A normal blend updates outgoing and incoming rigs, then blends their samples.

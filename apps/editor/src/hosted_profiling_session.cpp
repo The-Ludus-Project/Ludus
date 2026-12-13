@@ -275,6 +275,7 @@ void HostedProfilingSession::acceptSample(const platform::HostedRecordingSample&
         .ExecutionStartTicks = sample.StartTicks,
         .ExecutionEndTicks = sample.EndTicks,
         .ClockUncertaintyNanoseconds = sample.ClockUncertaintyNanoseconds,
+        .Statistics = sample.Statistics,
     };
     if (mSamples.GetSize() >= mMaximumSamples || mSamples.TryAdd(recorded) == false)
     {

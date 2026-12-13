@@ -889,7 +889,8 @@ endpoint reports Unavailable.
   message with the reason (WrongUser, BadToken, IncompatibleVersion,
   MalformedHello or HandshakeTimeout) and is disconnected. The endpoint keeps
   listening for the real window and counts each refusal.
-- **Protocol.** The protocol is version 6 on Unix and version 7 on Windows.
+- **Protocol.** The protocol is version 7 on Unix and version 8 on Windows.
+  Rebuild both endpoints together. The previous version lacked per-pass raster statistics.
   Windows version 4 added NT handle values and a duplication acknowledgment.
   Version 1 had no hosted surface, version 2 no consumer adapter in the Welcome,
   version 3 (4 on Windows) no [hosted recording](#hosted-recording), version
@@ -918,7 +919,7 @@ endpoint reports Unavailable.
 | Release | endpoint → window | generation, image index |
 | RecordingRequest | endpoint → window | Start or Stop, recording identity, request number |
 | RecordingAcknowledgement | window → endpoint | request kind, result, flags (per-pass counters, successful Start only), recording, request, frame, game clock ticks, eight coverage counts, producer name (≤ 63 bytes) |
-| RecordingSample | window → endpoint | recording, frame, submission/collection ticks, duration, scope identity, pass index, logical count, kind, flags (calibrated interval, whole frame), calibrated interval and uncertainty, pass name (≤ 127 bytes; empty for a whole frame) |
+| RecordingSample | window → endpoint | recording, frame, submission/collection ticks, duration, scope identity, pass index, logical count, kind, flags (calibrated interval, whole frame, validity of each raster count), calibrated interval and uncertainty, vertex invocations, fragment invocations and passing samples (three uint64 values), pass name (≤ 127 bytes; empty for a whole frame) |
 
 Either side treats an unknown kind, a wrong size, a nonzero reserved byte or an
 out-of-range value as a violation and closes the channel. Names are zero-padded,

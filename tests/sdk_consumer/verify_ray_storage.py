@@ -1,5 +1,6 @@
 """Check the SDK fixture's physical layouts and its response to a wrong lowered field read."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -13,8 +14,15 @@ CONSUMER_SKIPPED = 77
 
 def check_layout(package, profile):
     generation = json.loads((package / 'current.json').read_text())['generation']
-    cooked = json.loads((package / 'generations' / generation / 'package.json').read_text())
-    kernel, = [p['descriptor'] for p in cooked['programs'] if p['id'] == 'GraphRayCompute' and p['profile'] == profile]
+    directory = package / 'generations' / generation
+    cooked = json.loads((directory / 'package.json').read_text())
+    program, = [p for p in cooked['programs'] if p['id'] == 'GraphRayCompute' and p['profile'] == profile]
+    kernel = program['descriptor']
+    artifact = directory / 'programs' / program['key'] / kernel['artifact']
+    digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    if kernel['target'] != profile or digest != kernel['sha256']:
+        raise ValueError(f'{artifact} does not match its {profile} descriptor')
+    print(f'{package.parent.name} {profile} GraphRayCompute SHA-256 {digest}')
     fields = [{'name': name, 'offset': offset, 'scalar': 'float32', 'width': 2}
               for name, offset in [('First', 0), ('Second', 8)]]
     expected = [{'name': name, 'binding': slot, 'kind': kind, 'size': 16, 'fields': fields}
@@ -23,6 +31,7 @@ def check_layout(package, profile):
                     key=lambda entry: entry['binding'])
     if actual != expected:
         raise ValueError(f'{profile} reflected storage layout {actual!r}, expected {expected!r}')
+    return digest
 
 
 def check_sensitivity(manifest, helper, compiler, cross, consumer):
@@ -71,11 +80,18 @@ if __name__ == '__main__':
     layout = commands.add_parser('layout')
     layout.add_argument('package', type=Path)
     layout.add_argument('profile')
+    layout.add_argument('mixed_package', type=Path)
     sensitivity = commands.add_parser('sensitivity')
     for name in ('manifest', 'helper', 'compiler', 'cross', 'consumer'):
         sensitivity.add_argument(name, type=Path)
     arguments = parser.parse_args()
     if arguments.command == 'layout':
-        check_layout(arguments.package, arguments.profile)
+        if arguments.profile == 'metal':
+            build = subprocess.check_output(['sw_vers', '-buildVersion'], text=True).strip()
+            print(f'Metal driver supplied by macOS build {build}')
+        control = check_layout(arguments.package, arguments.profile)
+        mixed = check_layout(arguments.mixed_package, arguments.profile)
+        if control == mixed:
+            raise ValueError('uniform and mixed callbacks emitted identical ray kernels')
     else:
         check_sensitivity(arguments.manifest, arguments.helper, arguments.compiler, arguments.cross, arguments.consumer)

@@ -5,6 +5,11 @@
 #include <ludus/graphics/rhi/render.h>
 #include <ludus/graphics/rhi/rhi.h>
 
+namespace ludus::graphics::rhi
+{
+struct GpuFaultPass;
+}
+
 namespace ludus::graphics::rhi::internal
 {
 // Explicit ownership shares the facade session; retained through failure/loss
@@ -45,6 +50,9 @@ struct BackendLimits final
 };
 void Complete(ludus::foundation::uint32 token, StartupError error, const BackendLimits& limits) noexcept;
 void Fail(ludus::foundation::uint32 token, StartupError error) noexcept;
+/// Stash fault evidence while the reporting native session is still live.
+void RecordGpuFaultPass(ludus::foundation::uint32 token, const GpuFaultPass& pass) noexcept;
+[[nodiscard]] bool GetGpuFaultPass(GpuFaultPass& outPass) noexcept;
 // Records which browser backend the dispatcher has committed to for this token
 // so GetStartup reports the actually selected backend, not merely the request.
 // Ignored for a stale token.

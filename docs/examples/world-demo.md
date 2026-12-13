@@ -44,7 +44,9 @@ exits through ordinary shutdown. `--trace-output <path>` captures the whole run
 with FoundationProfiling and writes a Perfetto trace there; it fails in a
 profiling-disabled Release build and is not available for the browser window.
 [Runtime profiling](../development/runtime-profiling.md) runs these modes on a
-schedule.
+schedule. The player exits before opening a window when an argument is unknown,
+lacks its value, is out of range or repeats the level choice. Its error names the
+option and the values it accepts.
 
 In Perfetto, the trace includes [allocation-domain gauges](../modules/foundation/profiling.md#memory-gauges)
 on the main thread alongside the timing events. Headless runs sample before
@@ -108,6 +110,68 @@ launch target. Tests with `world` in their names are separate executables.
 `--headless` runs the simulation without a window; `--frames 3` renders three
 frames through Cocoa/Metal and exits. No installed SDK consumer project is
 needed for this engine application.
+
+### Standalone macOS package
+
+The installed-SDK consumer in `tests/sdk_consumer/world_macos` packages this
+player and its renderer dependencies. It needs the checkout for the sample
+sources and an installed Development SDK with fatal packet and breadcrumb
+support for capture. It builds without Qt or the Editor. From a prepared
+checkout on Apple silicon, use a fresh build and install directory per variant.
+Set `sdk` to your installed prefix if it differs.
+
+```bash
+tools="$PWD/out/host-tools"
+sdk="$PWD/out/install/macos-clang-development"
+export PATH="$tools/venv/bin:$tools/bin:$PATH"
+export CC="$tools/bin/clang" CXX="$tools/bin/clang++" OBJCXX="$tools/bin/clang++"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+export CXXFLAGS="-stdlib=libc++ -nostdinc++ -isystem $tools/libcxx-include"
+export OBJCXXFLAGS="$CXXFLAGS"
+build_player() {
+    variant=$1
+    shift
+    cmake -S tests/sdk_consumer/world_macos -B "out/$variant" -G Ninja \
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_SYSROOT="$tools/macos-sdk" \
+        -DCMAKE_PREFIX_PATH="$sdk" -DLUDUS_WARNINGS_AS_ERRORS=ON \
+        -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" "$@" &&
+    cmake --build "out/$variant" --target ludus_world_demo &&
+    cmake --install "out/$variant" --prefix "$PWD/out/$variant-package"
+}
+build_player control
+build_player capture -DLUDUS_WORLD_CRASH_CAPTURE=ON \
+    -DLUDUS_WORLD_BUILD_ID=local-2105-a -DLUDUS_WORLD_CRASH_QUALIFICATION=ON
+python3 tests/sdk_consumer/world_macos/qualify.py out/capture-package out/control-package \
+    local-2105-a out/private-world-report
+```
+
+The default control package has no reporting dependency. With capture enabled,
+the player builds its own copy of the pinned Crashpad handler, installs the
+notices and generates a sibling dSYM. Use a unique build ID for each distribution.
+Reconfigure from the intended revision before building. The app records the
+configure-time revision, dirty flag, SDK revision and build flavor.
+
+**Keep qualification builds private.** Only these builds accept
+`--qualify-world-crash` and require an absolute `LUDUS_WORLD_TEST_PROFILE` for
+capture. The local test relocates both apps, runs Metal, crashes a child player
+once, verifies local retention, then submits that same dump and bounded
+diagnostics to a temporary loopback receiver. It rejects a configured remote
+destination. Keep the new evidence directory restricted and follow the
+[standalone symbol handoff](../development/diagnostics.md#standalone-world-demo-handoff).
+
+For ordinary builds omit `LUDUS_WORLD_CRASH_QUALIFICATION`. An empty
+`LUDUS_WORLD_SENTRY_DSN` keeps reports local. To enable submission, configure
+the player's own approved public HTTPS DSN in the form
+`https://PUBLIC_KEY@HOST/PROJECT_NUMBER`. Never embed an upload token.
+Run the installed `ludus_world_demo.app/Contents/MacOS/ludus_world_demo`.
+Launches default to local capture. Passing **`--send-crash-reports` as the
+first argument** authorizes sending pending and new reports for that destination
+on this launch. Omit it on the next launch to pause. An in-flight upload can
+finish. Run one instance per profile. Reports contain selected process memory,
+stacks, OS metadata and the [diagnostics manifest](../development/diagnostics.md#crash-diagnostics-manifest).
+They live in `~/Library/Application Support/Ludus/WorldDemo/CrashReports/<destination-hash>/`.
+Changing the destination selects a separate database. The Editor's preferences
+and team destination never authorize the player.
 
 ### Windows Direct3D 12
 
@@ -491,6 +555,94 @@ colliders and outstanding request reservations. `GetReplayHash` returns zero
 outside an idle boundary or while commands/completions await the next tick.
 A replay file format and
 cross-platform floating-point determinism are future work.
+
+### Spawn dust fixture
+
+A completed runtime Spawn event carries the anchor for one dust puff. The
+application consumes the outbox before acquiring the next image. An event's room,
+completed tick and sequence address its random samples under the session seed.
+The application samples motion at the latest completed tick, including when a
+presentation repeats a tick or catches up across several. World activation
+retires the previous pool. Particle state belongs to the application, and replay
+hashes cover authoritative World state.
+
+The puff lasts 25 ticks (about 0.42 s at 60 Hz). Its six clumps start in a
+shallow band under the spawn anchor. Their centres are 0.10–0.33 world units
+to either side and 0.38–0.54 units below. They spread sideways and rise as
+they grow and fade, travelling 0.32–0.72 units out and 0.28–0.50 units up over
+the nominal lifetime. The last sample is at age 24, and age 25 returns no
+draws. [KinemaFX §4.1.1](https://arxiv.org/html/2507.19782v1#S4.SS1.SSS1)
+
+The pool holds eight whole bursts (48 particles). A full pool preserves
+its current bursts and drops the incoming burst. Admission uses each event's own
+tick, so a skipped image cannot change which burst gets the last slot.
+
+The clumps use the unit quad and the existing straight-alpha Painter input over
+the room's Linear8 target. The renderer associates the colour when preparing
+the draw. For this untextured puff, the colour contract is one alpha-blended
+Painter layer with straight linear RGBA tints. A second consumer or measured
+bottleneck would justify revisiting that choice.
+
+To see the fixture on a native build, package the checked-in rooms and use the
+first room with its fixed camera. The guard appears at world position (2.5, 2.2)
+on tick 120, two seconds after activation. Leave the controls idle for a
+repeatable comparison.
+
+```bash
+python scripts/pack apps/world_demo/levels out/world-levels.lupak
+player=out/build/linux-clang-development/apps/world_demo/ludus_world_demo
+"$player" --level-pack out/world-levels.lupak first-room.world.json --spawn-dust-fixture
+"$player" --level-pack out/world-levels.lupak first-room.world.json --spawn-dust-baseline
+```
+
+Both runs issue the same Spawn at the same tick with the same room seed and
+camera. The baseline hides the dust. For an observed comparison, alternate
+which run each participant sees first. Ask what happened and where before
+explaining the cue. Record events they miss or misattribute, and whether the
+dust makes the new guard harder to see. Judge those observations alongside the
+scene raster cost within the 16.67 ms frame interval at 60 Hz.
+[How does Juicy Game Feedback Motivate?](https://people.csail.mit.edu/dkao/pdf/3613904.3642656.pdf)
+[User Experience Research and Design in Video Games](https://portal.findresearcher.sdu.dk/en/publications/user-experience-research-and-design-in-video-games/)
+
+The `[spawn-dust]` cases in `ludus_world_render_items_tests` compare the initial,
+early, middle and final samples at 30 and 144 Hz, stress overflow at expiry,
+compare World hashes against a presentation-free control, and exercise reset
+and World replacement. The GPU pixel check compares overlapping Painter draws
+against an independent straight-alpha blend and display transform.
+
+#### Native Vulkan evidence
+
+On an Intel UHD Graphics 620 with Mesa 26.0.8, both relocated package runs
+presented 175 frames and logged one Spawn at tick 120. The 960 × 640 Wayland
+readback sequence below uses the packaged room, a fixed 60 Hz fixture clock
+and the same crop around the spawn in every frame. Both modes had matching
+World hashes at the sampled ticks. The cue changed 162 pixels at birth, 236
+at the early sample, 340 at the middle sample and 626 at the final sample.
+The two images matched pixel for pixel before Spawn and from the first
+post-expiry sample. The guard remained visible above the clumps at birth and
+through the fading trail during visual inspection.
+
+![Cropped Vulkan frames showing the spawn before the event, a baseline at birth, and the cue at birth, early, middle, final and expired ticks](images/world-demo-spawn-dust.png)
+
+For cost, a local instrumented run held the same completed tick after the
+spawn and sampled the existing `Viewport/Scene` GPU scope. Each row contains
+at least 138 samples. The stress run queued ten Spawn events before tick 120
+and applied the same commands in visible and baseline runs. The CPU update at
+birth took 2.6 µs for one burst and 15.0 µs for stress in the visible run.
+Stress reached 48 particles and rejected two incoming bursts. The median CPU
+draw extraction time at the held tick was 0.86 µs for six particles and
+1.66 µs for 48.
+
+| Workload | Visible scene instances | Scene draw packets | GPU median | GPU p95 |
+| --- | ---: | ---: | ---: | ---: |
+| One Spawn, baseline | 61 | 1 | 0.425 ms | 0.775 ms |
+| One Spawn, cue visible | 67 | 2 | 0.452 ms | 0.789 ms |
+| Ten Spawns, baseline | 70 | 1 | 0.447 ms | 0.782 ms |
+| Ten Spawns, cue visible | 118 | 2 | 0.456 ms | 0.795 ms |
+
+The scope covers the scene raster pass. Its measured cost stays below 0.8 ms
+at p95 for this workload. Keep the effect demo-owned given the single consumer
+and the measured cost. The observed comparison with players is still pending.
 
 ## Rendering and validation
 

@@ -110,7 +110,7 @@
       "id": "Generate",
       "stage": "ray_generation",
       "source": "main_shaders/storage.@storage_language@",
-      "function": "GenerateRay",
+      "function": "@storage_function@",
       "input": "RayLaunch",
       "output": "Radiance",
       "bindings": [

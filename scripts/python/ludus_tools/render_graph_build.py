@@ -497,7 +497,12 @@ def validate_manifest(value, *, check_ray_targets=True):
             enum(recipe['front'], ('Clockwise', 'CounterClockwise'), 'front')
             enum(recipe['depth_compare'], ('Less', 'LessEqual', 'Equal', 'Always'), 'depth compare')
             require(type(recipe['depth_write']) is bool, 'Schema', recipe['id'], 'depth_write must be Boolean')
-            enum(recipe['blend'], ('Opaque',), 'blend')
+            enum(recipe['blend'], ('Opaque', 'Premultiplied'), 'blend')
+            if recipe['blend'] == 'Premultiplied':
+                require(technique['id'].startswith('DefaultStaticOpaque.ColorAndDepth') and
+                        not forward.is_forward(technique) and not recipe['depth_write'] and
+                        recipe['depth_compare'] == 'Less', 'Configuration', recipe['id'],
+                        'Use a flat ColorAndDepth recipe with Less and depth writes off for Premultiplied.')
         techniques[technique['id']] = technique
     require(techniques, 'Schema', 'techniques', 'nonempty authored techniques required')
     # A masked depth-only technique must name its own authored coverage function;
@@ -1718,6 +1723,9 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                                      if (not group.startswith('Deferred') or any(forward.is_deferred(item) for item in techniques.values())) and
                                                      (group != 'ForwardDepth' or is_clustered_depth or forward.is_clustered(technique)) and
                                                      (group not in forward.BAKED_LIGHTING_GROUPS or (forward.support_program(techniques, group, stage), target) in entries)}}
+                        if record['clustered_deferred']:
+                            # Preserve the resolve's layout contract if this generation is packaged by newer tools.
+                            record['point_shadow_face_refinement'] = True
                         record['canonical'] = deepcopy(record)
                         record['key'] = identity(record['canonical'])
                         recipes.append(record)

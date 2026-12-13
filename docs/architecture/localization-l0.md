@@ -224,9 +224,11 @@ plural-range, numbering-system, locale-alias, key-type and version data, and the
 currency tree. Two dependencies are not obvious: `DecimalFormatSymbols` fails
 with `U_MISSING_RESOURCE_ERROR` without the `curr` tree (it loads currency
 spacing even for plain numbers), and `PluralRules` fails without `pluralRanges`.
-The slice removes zones, units, collation and conversion data and is 601,168
-bytes. Whole locale bundles remain; resource-level filtering is a later size
-optimization that needs its own tests.
+The original L0 slice removed zones, units, collation and conversion data and
+measured 601,168 bytes. The Text paragraph profile retains the `timezoneTypes`
+alias table because `keyTypeData` references it when ICU resolves Unicode locale
+extensions. Whole locale bundles remain. Resource-level filtering needs its own
+tests.
 
 The host owns ICU's process state:
 
