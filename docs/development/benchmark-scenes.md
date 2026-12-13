@@ -765,6 +765,77 @@ does. Pre- and post-scatter texturing keeps the base colour's lips, brows and
 stubble sharp. Red, which scatters furthest, reaches into the shadow under the
 chin. Specular highlights are unchanged.
 
+## Paint across the Infinite head UV seam
+
+Codex painted a teal chevron on the nape of the Ludus
+[character bust](../architecture/scene-source-format.md#character-bust), then
+added a continuous gold stripe inside it. Each pass needed two strokes, one
+on each side of the texture. **Both joins worked on the first attempt.**
+This run showed the need to match two UV coordinates, with no corrective
+strokes or demonstrated seam-repair bottleneck.
+
+| Initial paint | Revision in progress | Accepted revision |
+| --- | --- | --- |
+| ![Teal chevron across the nape](fixtures/uv-paint/teal.png) | ![Gold stops at the split in the center](fixtures/uv-paint/first-inlay.png) | ![Gold continues through the center](fixtures/uv-paint/gold.png) |
+
+Compare the [unpainted view](fixtures/uv-paint/before.png),
+[first teal arm](fixtures/uv-paint/first-arm.png) and
+[oblique revision](fixtures/uv-paint/oblique.png). The intermediate views
+show unfinished strokes. All captures use the original mesh in an unlit
+WebGL 2 preview. The rear camera is orthographic and looks along positive
+mesh Z. The oblique view turns by 0.48 radians.
+
+### Timing and scope
+
+Codex operated a local Canvas 2D line brush (UV paint study 1.0, Edge 158)
+through browser controls. The study used the existing UV layout and a known
+split. The original unwrap time is unknown. The
+[event log](fixtures/uv-paint/events.csv) records the browser's monotonic
+clock in milliseconds. The [paint revision procedure](best-effort-scene-import.md#record-a-base-color-paint-revision)
+defines the evidence to keep.
+
+| Activity | Events | Elapsed | Included second-arm interval | Repair |
+| --- | --- | ---: | ---: | ---: |
+| Inspect both UV borders at 4× and hide the wireframe | 2–6 | 12.541 s | — | 0 s |
+| First teal endpoint through acceptance | 8–14 | 10.122 s | 3.929 s (10–13) | 0 s |
+| First gold endpoint through acceptance | 17–23 | 7.494 s | 4.311 s (19–22) | 0 s |
+
+The second-arm intervals include switching UV borders, aligning the next
+endpoint and drawing the other arm. They overlap the totals. The measurements
+include browser control latency, automatic capture and visual inspection.
+They exclude tool setup, time between phases and the later scene cooks.
+A chevron already needs two directions, so these intervals cannot isolate
+the extra time caused by the split. This single agent session gives no
+estimate of human painting speed.
+
+### Replay the paint and check the join
+
+Thanks to Lee Perry-Smith for *Infinite, 3D Head Scan*, via three.js
+([CC BY 3.0 and changes](fixtures/uv-paint/LICENSE.txt)). Start with
+[the source files](https://github.com/The-Ludus-Project/Ludus/tree/792fc671afd20b97b905bbbd70e2d1c078b4bd81/tests/scenes/characters/infinite-head).
+In a copy of `infinite-head.gltf`, replace only the `Map-COL.jpg` URI
+with [initial.png](fixtures/uv-paint/initial.png) or
+[revision.png](fixtures/uv-paint/revision.png). Keep the chosen PNG, mesh
+buffer, normal map and notices together. Both exports cooked with
+`ludus-cook gltf` (local LUSCN v7 writer) with zero warnings or errors.
+Each bundle contained the corresponding decoded RGBA8 pixels unchanged.
+
+To recreate the strokes on the 1024 × 1024 color map, use opaque round
+caps and pixel coordinates from the top left. Draw the two 18 px
+`#10565b` segments from (955, 810) to (1018, 838) and (6, 838) to (69, 810).
+For the revision, add two 6 px `#ffc75b` segments from (59, 814) to (6, 838)
+and (1018, 838) to (965, 814).
+
+On mesh 0, primitive 0, match vertices 4067 → 4062 of triangle 7437
+with 8695 → 8694 of triangle 16274 (zero-based). Their positions and normals
+match. At texture row coordinate 838 the gold stripe initially stopped on
+one side, giving a red-channel difference of 239. After the second stroke
+both samples were (255, 199, 91). To check beyond the center, interpolate
+each edge's U at the same V and sample bilinearly in 8-bit sRGB code values,
+with texel centers at half integers. Across 105 pairs from row 825 to 851
+inclusive in 0.25 px steps, the largest absolute RGB channel difference
+was 4.18 codes or less for each accepted map.
+
 ## Compare volume-encoded UVs after retessellation
 
 The Infinite head scan is the representative asset for this trial. The two
