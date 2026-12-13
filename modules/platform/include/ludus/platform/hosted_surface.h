@@ -170,6 +170,42 @@ struct HostedImageRelease final
     foundation::uint32 Image = 0;
 };
 
+/// @brief What happened to one frame the producer submitted to a hosted surface.
+///
+/// A frame ends its producer side with exactly one Announced or Discarded notice, in
+/// submission order. An Announced frame later gets at most one Presented notice and then
+/// exactly one Released notice. A Released frame without a Presented notice was never shown.
+enum class HostedFrameNoticeKind : foundation::uint8
+{
+    /// The frame's GPU work completed and its Present was sent to the consumer.
+    Announced = 1,
+    /// The frame's GPU work completed, but it will never be shown: its generation was replaced
+    /// or the channel was lost before it could be announced.
+    Discarded = 2,
+    /// The consumer's compositor submitted a frame sampling the image.
+    Presented = 3,
+    /// The consumer finished its last use of the image.
+    Released = 4,
+};
+
+/// @brief One frame notice; see HostedFrameNoticeKind for the order of notices.
+struct HostedFrameNotice final
+{
+    /// What happened.
+    HostedFrameNoticeKind Kind = HostedFrameNoticeKind::Announced;
+    /// Generation of the frame's image.
+    foundation::uint32 Generation = 0;
+    /// Index of the frame's image in its generation.
+    foundation::uint32 Image = 0;
+    /// The frame's sequence number, as its Present carries it.
+    foundation::uint64 Sequence = 0;
+};
+
+/// Frame notices a HostedSurfaceChannel keeps for a producer that tracks frames. A producer drains
+/// them every frame; one that falls this far behind loses tracking (TakeFrameNotice() then reports
+/// Unavailable).
+inline constexpr foundation::usize MAX_HOSTED_FRAME_NOTICES = 16 * HOSTED_SURFACE_IMAGE_COUNT;
+
 /// @brief Kind of a HostedSurfaceEvent.
 enum class HostedSurfaceEventKind : foundation::uint8
 {
@@ -263,6 +299,40 @@ public:
     /// @param outAdapter The consumer's adapter; unchanged unless true is returned.
     /// @return true when the endpoint announced an adapter.
     [[nodiscard]] virtual bool TryGetConsumerAdapter(HostedAdapterIdentity& outAdapter) const noexcept = 0;
+
+    /// @brief Start keeping a HostedFrameNotice for every frame from now on.
+    ///
+    /// Frame tracking serves a caller that needs to know when the consumer showed and returned
+    /// each frame, such as GameHost's World presentation. Without it no notice is kept, so a
+    /// producer that never drains them loses nothing. Tracking cannot be turned off.
+    /// @return true when this channel keeps frame notices. The default implementation keeps none.
+    [[nodiscard]] virtual bool TrackFrames() noexcept
+    {
+        return false;
+    }
+
+    /// @brief Record that a submitted frame completed without being announced.
+    ///
+    /// The producer calls it, in submission order with its Present() calls, for a completed frame
+    /// it will never present. It sends nothing to the consumer and works after channel loss.
+    /// @param generation Generation of the frame's image.
+    /// @param image Index of the frame's image in its generation.
+    /// @param sequence The frame's sequence number.
+    virtual void
+    DiscardFrame(foundation::uint32 generation, foundation::uint32 image, foundation::uint64 sequence) noexcept;
+
+    /// @brief Take the oldest frame notice, receiving from the channel first.
+    ///
+    /// Notices of Announced and Discarded frames follow submission order. Window events
+    /// received on the way stay queued for the next HandleEvent(), in order.
+    /// @param outNotice The notice; unchanged unless Ok.
+    /// @return Ok; Busy when none is pending; Disconnected once the channel is lost and every
+    /// kept notice was taken; Unavailable when frames are not tracked or the notice queue overflowed.
+    [[nodiscard]] virtual HostedSurfaceStatus TakeFrameNotice(HostedFrameNotice& outNotice) noexcept
+    {
+        static_cast<void>(outNotice);
+        return HostedSurfaceStatus::Unavailable;
+    }
 
 protected:
     /// Constructed only as part of a hosted window.

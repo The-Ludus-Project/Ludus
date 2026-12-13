@@ -89,6 +89,11 @@ public:
     [[nodiscard]] virtual graphics::rhi::RasterStatus TakeFrameRead(graphics::rhi::NativeDeviceLease device,
                                                                     const graphics::rhi::NativeDeviceIdentity& consumer,
                                                                     ViewportFrameRead& outRead) noexcept;
+    /// Report that the first Qt frame showing this read's image has been submitted
+    /// (`afterFrameEnd`). Called once per read, before EndFrameRead, only for an image that
+    /// replaced the shown one. A source whose producer counts presentations (Play in the
+    /// viewport) forwards it; the default does nothing.
+    virtual void PresentFrameRead(const ViewportFrameRead& read) noexcept;
     /// End a read after the Qt frame that sampled it has been submitted (`afterFrameEnd`).
     /// @return Ready once the source has its image back and inoutRead is cleared; Pending while
     /// the consumer queue has not yet finished sampling (call again later); otherwise a failure

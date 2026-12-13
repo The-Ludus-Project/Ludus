@@ -1017,6 +1017,8 @@ struct PreviewViewport::State final
         QSGTexture* Wrapper = nullptr;
         bool HasLease = false;
         bool IsRetiring = false;
+        /// Became the shown frame in this Qt frame; afterFrameEnd reports its presentation.
+        bool IsPresentationDue = false;
     };
     class ImageItem final : public QQuickItem
     {
@@ -1103,6 +1105,7 @@ struct PreviewViewport::State final
                 }
                 mState.Active = mState.Pending;
                 mState.Pending = -1;
+                next.IsPresentationDue = true;
                 delete mState.CpuWrapperOrNull;
                 mState.CpuWrapperOrNull = nullptr;
                 node->setTexture(next.Wrapper);
@@ -1516,6 +1519,7 @@ private:
                     Preview->EndCompositorFrame(true);
                 }
                 PaintTrace.EndPaint();
+                reportPresentation();
                 releaseRetired();
             },
             Qt::DirectConnection);
@@ -1630,6 +1634,19 @@ private:
         }
         releaseHiddenSurface();
         Window->show();
+    }
+    /// Report the frame this Qt frame started showing, before any release of its image.
+    void reportPresentation()
+    {
+        if (IsRecording == true || Active < 0 || Frames[Active].IsPresentationDue == false)
+        {
+            return;
+        }
+        Frames[Active].IsPresentationDue = false;
+        if (Frames[Active].HasLease == true && Source.isNull() == false)
+        {
+            Source->PresentFrameRead(Frames[Active].Read);
+        }
     }
     void releaseRetired()
     {

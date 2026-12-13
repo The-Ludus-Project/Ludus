@@ -93,6 +93,7 @@ struct SurfaceInfo final
     ludus::foundation::uint64 RenderedFrames = 0;
     /// Submitted frames handed to the platform's presentation queue or hosted consumer.
     /// Headless surfaces present nothing, so this stays zero. It is not a display time.
+    /// On Metal, GetSurfaceInfo() also announces the hosted frames whose GPU work has completed.
     ludus::foundation::uint64 PresentedFrames = 0;
 };
 

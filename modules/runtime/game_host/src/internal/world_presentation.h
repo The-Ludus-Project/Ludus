@@ -8,10 +8,12 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/runtime/game_api/api.h>
 #include <ludus/runtime/game_host/host.h>
 
 #include "internal/frame_admission.h"
+#include "internal/hosted_frame_tracker.h"
 #include "internal/prepared_world.h"
 #include "internal/render_frame_pool.h"
 
@@ -37,6 +39,10 @@ struct WorldPresentationCounters final
     foundation::uint64 Submitted = 0;   // Snapshots submitted to the device.
     foundation::uint64 Discarded = 0;   // Ready snapshots discarded without submission.
     foundation::uint64 Completed = 0;   // Producer completions matched to their slot.
+    foundation::uint64 Presented = 0;   // Viewport presentation acknowledgements matched to their slot.
+    foundation::uint64 Returned = 0;    // Consumer returns matched to their slot, shown or not.
+    foundation::uint64 Unshown = 0;     // Submitted snapshots whose image was never shown.
+    foundation::uint64 Late = 0;        // Notices that named no submitted frame of this session.
     foundation::uint64 FrameErrors = 0; // Permanent frame errors after admission.
 };
 
@@ -59,13 +65,15 @@ public:
     [[nodiscard]] WorldExtraction Extract(const game_api::GameApiTable& table,
                                           game_api::GameInstance& inoutInstance,
                                           foundation::uint64 moduleGeneration) noexcept;
-    /// Retire finished submissions and submit the Ready snapshot through presenterOrNull. A headless session
-    /// discards the Ready snapshot instead. Returns Ok unless the device or surface is lost.
+    /// Apply the presenter's frame notices, then submit the Ready snapshot through presenterOrNull once the
+    /// previous submission has a viewport decision. A headless session discards the Ready snapshot instead.
+    /// Returns Ok unless the device or surface is lost.
     [[nodiscard]] RunResult Present(FramePresenter* presenterOrNull) noexcept;
     /// Discard Ready snapshots of module generations older than activeGeneration, at reload commit.
     void RevokeModule(foundation::uint64 activeGeneration) noexcept;
-    /// Close admission, discard unsubmitted snapshots and drain submissions through presenterOrNull.
-    /// @return False when a submission was still in flight at the deadline; its storage stays owned.
+    /// Close admission, discard unsubmitted snapshots and drain submissions through presenterOrNull: their
+    /// producer completions and the viewport's returns.
+    /// @return False when a submission was still owned at the deadline; its storage stays owned.
     [[nodiscard]] bool Stop(FramePresenter* presenterOrNull) noexcept;
 
     [[nodiscard]] const RenderFramePool& GetPool() const noexcept;
@@ -78,16 +86,25 @@ private:
                              const RenderFrameTicket& ticket,
                              const RenderFrameIdentity& identity,
                              foundation::uint64 leaseSet) noexcept;
-    void retireSubmission(FramePresenter* presenterOrNull) noexcept;
+    struct SubmittedFrame final
+    {
+        RenderFrameTicket Ticket;
+        foundation::uint64 Frame = 0; // The presenter's World frame number; zero for a free entry.
+        bool IsProducerComplete = false;
+        bool IsReturned = false;
+    };
+
+    // Apply every waiting notice; without a presenter, every submission is treated as finished.
+    void applyNotices(FramePresenter* presenterOrNull) noexcept;
+    void applyNotice(const WorldFrameNotice& notice) noexcept;
+    [[nodiscard]] bool hasSubmissions() const noexcept;
 
     PreparedWorldCatalog mCatalog;
     RenderFramePool mPool;
     FrameAdmission mAdmission;
     FrameAdmissionResult mLastAdmission;
     WorldPresentationCounters mCounters;
-    RenderFrameTicket mInFlight;
-    foundation::uint64 mFrameSequence = 0;
-    bool mHasInFlight = false;
+    foundation::StaticArray<SubmittedFrame, RENDER_FRAME_SLOT_COUNT> mSubmitted{};
     bool mIsActive = false;
     bool mIsPinned = false;
 };

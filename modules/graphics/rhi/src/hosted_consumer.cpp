@@ -32,6 +32,8 @@ struct GenerationRecord final
     uint32 Width = 0;
     uint32 Height = 0;
     StaticArray<bool, platform::HOSTED_SURFACE_IMAGE_COUNT> IsHeld{};
+    /// The held frame of each image was reported presented; reset when the image is acquired again.
+    StaticArray<bool, platform::HOSTED_SURFACE_IMAGE_COUNT> IsPresented{};
 };
 
 /// A held frame returned after the consumer's queue finishes the sampling submitted before it.
@@ -410,7 +412,26 @@ HostedConsumerStatus HostedSurfaceConsumer::AcquireFrame(HostedFrame& outFrame) 
         return HostedConsumerStatus::Unavailable;
     }
     state.Generations[slot].IsHeld[pending.Image] = true;
+    state.Generations[slot].IsPresented[pending.Image] = false;
     outFrame = frame;
+    return HostedConsumerStatus::Ok;
+}
+
+HostedConsumerStatus HostedSurfaceConsumer::PresentFrame(const HostedFrame& frame) noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return HostedConsumerStatus::InvalidState;
+    }
+    State& state = *mState;
+    const usize slot = state.FindHeldSlot(frame);
+    if (slot == NO_SLOT || state.Generations[slot].IsPresented[frame.Image] == true)
+    {
+        return HostedConsumerStatus::InvalidState;
+    }
+    state.Generations[slot].IsPresented[frame.Image] = true;
+    // A window that is gone needs no report; one that queues it receives it before the release.
+    static_cast<void>(state.EndpointOrNull->SendPresented(frame.Generation, frame.Image, frame.Sequence));
     return HostedConsumerStatus::Ok;
 }
 
