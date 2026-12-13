@@ -15,11 +15,22 @@ const secondEdit = -1.25;
 const resizedEdit = 1.5;
 const finalEdit = 1.125;
 
+// The imported mesh slot of a World entity, or undefined. Default Worlds save it
+// as the built-in Renderable component, whose mesh is an imported resource
+// (`mesh/<uuid>`); Worlds with a project schema, and earlier Editors, keep the
+// entity-level `scene` member (docs/development/editor-workspace.md#imported-mesh-records).
+// Page-side callbacks repeat this test because they cannot import it.
+export function getImportedSlot(entity) {
+  if (entity.scene) return entity.scene;
+  const renderable = entity.components?.renderable;
+  return renderable?.mesh?.startsWith('mesh/') ? renderable : undefined;
+}
+
 // Extend the World that SceneCook actually imported. PBRT import batches
 // placements while World instances intentionally keep selection and placement
 // separate. Every added instance references the same cooked mesh and material.
 function repeatPlacements(world, placementCount) {
-  const [marker] = world.entities.filter(entity => entity.scene);
+  const [marker] = world.entities.filter(entity => getImportedSlot(entity));
   assert.ok(marker, 'The imported World has a scene placement');
   marker.name = 'Qualification marker';
   for (let index = 1; index < placementCount; ++index) {
@@ -34,8 +45,9 @@ function repeatPlacements(world, placementCount) {
     placed.name = 'Repeated placement ' + index;
     const column = (index - 1) % 8;
     const row = Math.floor((index - 1) / 8);
-    placed.scene.position = [(column - 3.5) * 0.36, 0.62 + row * 0.15, 0];
-    placed.scene.scale = [0.055, 0.055, 0.055];
+    const slot = getImportedSlot(placed);
+    slot.position = [(column - 3.5) * 0.36, 0.62 + row * 0.15, 0];
+    slot.scale = [0.055, 0.055, 0.055];
     world.entities.push(placed);
   }
   return marker.id || marker.uuid;
@@ -198,16 +210,19 @@ export async function waitForSavedWorld(page, matches) {
 
 function getPlacement(world, id) {
   const object = world.entities.find(entity => entity.id === id || entity.uuid === id);
-  assert.ok(object?.scene, `World is missing imported placement ${id}`);
-  return object.scene.position;
+  const slot = object ? getImportedSlot(object) : undefined;
+  assert.ok(slot, `World is missing imported placement ${id}`);
+  return slot.position;
 }
 
 async function waitForCheckpoint(page, id, x, after) {
   await page.waitForFunction(({id, x, after}) => window.qaWorld.accepted.some(({world, milliseconds}) =>
-    milliseconds >= after && world.entities.some(entity => (entity.id === id || entity.uuid === id) && entity.scene?.position[0] === x)),
+    milliseconds >= after && world.entities.some(entity => (entity.id === id || entity.uuid === id) &&
+      (entity.scene ?? entity.components?.renderable)?.position[0] === x)),
   {id, x, after}, {timeout: timeLimit});
   return page.evaluate(({id, x, after}) => window.qaWorld.accepted.find(({world, milliseconds}) =>
-    milliseconds >= after && world.entities.some(entity => (entity.id === id || entity.uuid === id) && entity.scene?.position[0] === x)),
+    milliseconds >= after && world.entities.some(entity => (entity.id === id || entity.uuid === id) &&
+      (entity.scene ?? entity.components?.renderable)?.position[0] === x)),
   {id, x, after});
 }
 
@@ -303,7 +318,8 @@ async function applyField(page) {
 
 function waitForSavedPlacement(page, id, x) {
   return waitForSavedWorld(page, world => id === null || world.entities.some(entity =>
-    (entity.id === id || entity.uuid === id) && entity.scene?.position[0] === x));
+    (entity.id === id || entity.uuid === id) &&
+      (entity.scene ?? entity.components?.renderable)?.position[0] === x));
 }
 
 export async function qualifyWorldEdits({browser, canvas, click, importScene, open, rendered, output, report}) {
@@ -382,11 +398,11 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
       const saved = await readSavedWorld(seed);
       await seed.close();
       const {page, opening} = await openSavedProject();
-      const placements = world.entities.filter(entity => entity.scene);
+      const placements = world.entities.filter(entity => getImportedSlot(entity));
       assert.equal(placements.length, placementCount);
-      assert.equal(new Set(placements.map(entity => entity.scene.mesh)).size, 1);
-      assert.equal(new Set(placements.map(entity => entity.scene.material)).size, 1);
-      const marker = placements.find(entity => entity.scene.position.every(value => value === 0));
+      assert.equal(new Set(placements.map(entity => getImportedSlot(entity).mesh)).size, 1);
+      assert.equal(new Set(placements.map(entity => getImportedSlot(entity).material)).size, 1);
+      const marker = placements.find(entity => getImportedSlot(entity).position.every(value => value === 0));
       assert.ok(marker, 'The World has an origin marker');
       sample.marker = {id, name: marker.name};
       const surface = canvas(page);
@@ -442,7 +458,7 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
         for (const original of placements) {
           const originalId = original.id || original.uuid;
           assert.deepEqual(getPlacement(checkpoint.world, originalId),
-            originalId === id ? [x, 0, 0] : original.scene.position);
+            originalId === id ? [x, 0, 0] : getImportedSlot(original).position);
         }
         const gpuAfter = await page.evaluate(() => window.qaWorld.gpu);
         const gpu = Object.fromEntries(Object.keys(gpuBefore).map(key => [key, gpuAfter[key] - gpuBefore[key]]));
@@ -510,7 +526,7 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
       const recovered = JSON.parse(await waitForSavedPlacement(page, id, finalEdit));
       for (const original of placements) {
         const originalId = original.id || original.uuid;
-        assert.deepEqual(getPlacement(recovered, originalId), originalId === id ? [finalEdit, 0, 0] : original.scene.position);
+        assert.deepEqual(getPlacement(recovered, originalId), originalId === id ? [finalEdit, 0, 0] : getImportedSlot(original).position);
       }
 
       await page.waitForFunction(() => window.ludusHostPendingWrites?.() === 0, null, {timeout: timeLimit});

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Viewport timing · Weekly review</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:3rem 5%;max-width:940px;background:#f6f6f0;color:#182e39;font:17px/1.5 system-ui}
+header{display:flex;justify-content:space-between;color:#186557;font-weight:650;border-bottom:2px solid;padding-bottom:.8rem}
+h1{font-size:clamp(24px,4vw,36px);line-height:1.2}fieldset,section{border:1px solid #becac9;border-radius:10px;padding:1.2rem;margin:1rem 0;background:white}
+legend{font-weight:700}input,select,button,textarea{display:block;font:inherit;border:1px solid #74858e;padding:.5rem;border-radius:5px;margin:.3rem 0 1rem;max-width:100%}
+textarea{width:100%}button,a{color:#07534c;font-weight:650}button{cursor:pointer;background:#07534c;color:white;border:none;padding:.6rem 1rem}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;font-size:.88rem}
+#numbers{font-variant-numeric:tabular-nums;font-weight:600}#plot{display:grid;grid-template-columns:minmax(120px,35%) 1fr;gap:.6rem;font-size:.87rem;margin:1rem 0}
+.track{background:#edf1ef;position:relative}.track:after{content:"";position:absolute;height:100%;left:50%;border-left:1px dashed #68807b}
+.tight:after{display:none}.mark{position:absolute;top:25%;height:50%;border-left:4px solid #00685b;background:#93cbbe}
+#plot:empty{display:none}small{color:#435963}#decision{border-left:4px solid #348477;padding-left:1rem}p{overflow-wrap:anywhere}
+</style>
+<header><span>Weekly review · Report only</span><span id="progress"></span></header>
+<h1 id="description"></h1>
+<small id="kind"></small>
+<form id="prior">
+<fieldset><legend>Before seeing the timings</legend>
+<label>Predicted change in p95 (%) · use a minus sign for a speedup<input name="prediction" type="number" step="any" required></label>
+<label>Confidence<select name="confidence"><option>Low</option><option>Medium</option><option>High</option></select></label>
+<label>What led you to that prediction?<textarea name="reason" required></textarea></label>
+<button>Show evidence</button></fieldset></form>
+<section id="evidence" hidden>
+<strong>Analytic lights · Orbit to presentation and GPU observation · p95</strong>
+<p id="numbers"></p><small id="source"></small>
+<div id="plot"></div><p id="uncertainty"></p><pre id="coverage"></pre>
+<p id="decision" hidden></p>
+<a href="#raw" id="open">Open underlying runs</a>
+<pre id="raw" hidden></pre>
+</section>
+<form id="reading" hidden>
+<fieldset><legend>First reading</legend>
+<label>Signed effect (%) · leave blank if incomparable<input name="effect" type="number" step="any"></label>
+<label>What does the uncertainty support?<select name="interpretation" required>
+<option value="">Choose one</option><option>No effect interval</option><option>Crosses threshold</option><option>Wholly above threshold</option>
+<option>Variability is the effect interval</option><option>Crossing proves a slowdown</option><option>Interval confirms the result</option></select></label>
+<label>Next action<select name="action" required><option value="">Choose one</option><option>no follow-up</option><option>rerun</option><option>investigate</option><option>incomparable</option></select></label>
+<label>Which observation or visual cue guided you? Identify any missing interval and precise recapture.<textarea name="cue" required></textarea></label>
+<button>Check the raw evidence</button></fieldset></form>
+<form id="revision" hidden>
+<fieldset><legend>After checking the runs and description</legend>
+<label>Recompute 100 × (head median − base median) / base median · leave blank if incomparable<input name="recomputed" type="number" step="any"></label>
+<label>Final action<select name="final" required></select></label>
+<label>Compare with the threshold. What changed your prediction or decision? Flag any misleading wording.<textarea name="observation" required></textarea></label>
+<button>Record and continue</button></fieldset></form>
+<section id="summary" hidden><h2>Review record</h2><p>Score predictions separately. Check the written explanations and recapture details against the answer key. Save this local file before closing.</p>
+<a id="save" download="viewport-review.json">Download review record</a><pre id="scores"></pre></section>
+<script>
+"use strict";
+const data = /*EVIDENCE*/;
+const el = id => document.getElementById(id);
+const answers = [];
+const percent = value => (value > 0 ? "+" : "") + Number(value.toFixed(5)) + "%";
+const ms = value => value / 1000000 + " ms";
+const fields = form => Object.fromEntries(new FormData(form));
+let current, entry;
+function begin() {
+    current = data.cases[answers.length];
+    entry = {openedEarly:false};
+    el("progress").textContent = (answers.length + 1) + " / " + data.cases.length;
+    el("kind").textContent = (current.measured ? "Measured" : "Constructed example") +
+        (current.chart === "text" ? " · Chart hidden" : "");
+    el("description").textContent = current.description;
+    for (const form of document.forms) form.reset();
+    for (const id of ["revision","evidence","decision","raw"]) el(id).hidden = true;
+    el("prior").hidden = false;
+    window.scrollTo(0,0);
+}
+function track(label, value, low, high, end=value) {
+    const title = document.createElement("span");
+    title.textContent = label;
+    const bar = document.createElement("div");
+    bar.className = current.chart === "tight" ? "track tight" : "track";
+    const mark = document.createElement("span");
+    mark.className = "mark";
+    mark.style.left = (100*(value-low)/(high-low))+"%";
+    mark.style.width = (100*(end-value)/(high-low))+"%";
+    bar.append(mark);
+    el("plot").append(title,bar);
+}
+function showEvidence() {
+    const d = current.decision, interval = current.interval;
+    el("source").textContent = data.source;
+    el("plot").replaceChildren();
+    el("coverage").textContent = "";
+    el("uncertainty").textContent = "";
+    el("raw").textContent = JSON.stringify(current.raw,null,2);
+    el("evidence").hidden = false;
+    if (d.reason) {
+        el("numbers").textContent = "No calibrated verdict. " + d.reason;
+        el("decision").textContent = "Incomparable. " + d.reason;
+        if (current.raw.base) for (const side of ["base","head"]) {
+            const s = current.raw[side];
+            el("coverage").textContent += side + " " + s.available + "/30 · steps 0–29 (+ observed, − missing)\n" +
+                s.order + "\n" + s.missing.map(m=>m.ordinal+" "+m.reason).join(", ")+"\n";
+        }
+        return;
+    }
+    const t = d.threshold_percent, effect = d.effect_percent;
+    el("numbers").textContent = "Base " + ms(d.base_ns) + " · Head " + ms(d.head_ns) + " · " + percent(effect) +
+        " · Same-revision bound " + percent(data.bound) + " · Minimum " + percent(data.minimum) +
+        " · Threshold " + percent(t) + " · " + d.confirmation;
+    el("decision").textContent = "Orbit p95 changed by " + percent(effect) + " (" + ms(d.base_ns) + " to " +
+        ms(d.head_ns) + "). The increase " + (effect>t ? "exceeds " : "does not exceed ") +
+        percent(t) + ". Status — " + d.confirmation + ". Next action — " + d.action + ".";
+    el("uncertainty").textContent = interval ? "Constructed 96.875% order-statistic interval for the median paired effect, " +
+        "minimum to maximum of six independent blocks, " + percent(interval[0]) + " to " + percent(interval[1]) :
+        "No effect interval estimated. The variability bound describes unchanged sessions.";
+    if (current.chart === "tight") {
+        const margin = Math.abs(d.head_ns-d.base_ns)*.1;
+        const low = d.base_ns-margin, high = d.head_ns+margin;
+        track("Base "+ms(d.base_ns), d.base_ns, low, high);
+        track("Head "+ms(d.head_ns), d.head_ns, low, high);
+        el("source").textContent += " · Tight axis from "+ms(low)+" to "+ms(high);
+    } else if (current.chart === "relative") {
+        const limit = Math.max(Math.abs(effect),t,interval ? interval[1] : 0)*1.15;
+        el("source").textContent += " · Signed scale "+percent(-limit)+" / 0% / "+percent(limit);
+        for (const [label,value] of [["Change",effect],["Variability",data.bound],["Minimum",data.minimum],["Threshold",t]])
+            track(label+" "+percent(value),value,-limit,limit);
+        if (interval) track("Effect interval", interval[0], -limit, limit, interval[1]);
+    }
+}
+function score(answer, example) {
+    const d = example.decision, reading = answer.reading, i = example.interval;
+    const wrong = value => d.reason ? value !== "" : value === "" || Math.abs(Number(value)-d.effect_percent) > .01;
+    const expected = !i ? "No effect interval" : i[0] > d.threshold_percent ? "Wholly above threshold" : "Crosses threshold";
+    return {effectError:wrong(reading.effect), recomputeError:wrong(answer.revision.recomputed),
+        actionError:reading.action !== d.action, finalError:answer.revision.final !== d.action,
+        falseEscalation:d.action==="no follow-up" && ["rerun","investigate"].includes(reading.action),
+        missedRerun:d.action==="rerun" && reading.action!=="rerun",
+        uncertaintyError:reading.interpretation!==expected,
+        confusedBound:reading.interpretation==="Variability is the effect interval",
+        crossingConclusive:reading.interpretation==="Crossing proves a slowdown",
+        substitutedConfirmation:reading.interpretation==="Interval confirms the result",
+        actionChanged:reading.action!==answer.revision.final};
+}
+el("revision").elements.final.innerHTML = el("reading").elements.action.innerHTML;
+el("prior").onsubmit = event => {
+    event.preventDefault();
+    entry.prior = fields(event.target);
+    event.target.hidden = true;
+    showEvidence();
+    el("reading").hidden = false;
+};
+el("open").onclick = () => {
+    if (!entry.reading) entry.openedEarly = true;
+    el("raw").hidden = false;
+};
+el("reading").onsubmit = event => {
+    event.preventDefault();
+    entry.reading = fields(event.target);
+    event.target.hidden = true;
+    for (const id of ["raw","decision","revision"]) el(id).hidden = false;
+    el("decision").scrollIntoView();
+};
+el("revision").onsubmit = event => {
+    event.preventDefault();
+    entry.revision = fields(event.target);
+    entry.score = score(entry,current);
+    answers.push(entry);
+    if (answers.length < data.cases.length) return begin();
+    el("description").textContent = "Walkthrough complete";
+    for (const id of ["revision","evidence","kind"]) el(id).hidden = true;
+    const record = JSON.stringify({answers,evidence:data},null,2);
+    el("save").href = URL.createObjectURL(new Blob([record],{type:"application/json"}));
+    el("scores").textContent = JSON.stringify(answers,null,2);
+    el("summary").hidden = false;
+    window.scrollTo(0,0);
+};
+begin();
+</script>
+</html>
