@@ -3,6 +3,8 @@
 
 #include <ludus/foundation/math/vector.hpp>
 
+#include "../../shaders/wave_polarization_layout.h"
+
 // Polarimetric wave tracing: the camera path's Stokes measurement covector and the Mueller matrices of its scattering
 // events. See wave_polarization.cpp for the attribution and render-graph-authoring.md, "Polarimetric wave tracing",
 // for the declared representation. wave_polarization.slang is the binary32 GPU twin, with the same operation order.
@@ -67,6 +69,27 @@ void ScatterWavePolarization(WavePolarization& inoutState,
                              math::Vector3 normalWorld,
                              math::Vector4 mueller,
                              float32 polarizingWeight) noexcept;
+/// The declared phase model of a volume (medium or subsurface) scattering event; WavePhaseModel in
+/// wave_polarization.slang, with the values of wave_polarization_layout.h. GPU records carry the value as a uint32
+/// word.
+enum class WavePhaseModel : uint8
+{
+    /// The isotropic phase function and an ideal depolarizer.
+    Depolarizing = LUDUS_WAVE_PHASE_MODEL_DEPOLARIZING,
+    /// Rayleigh scattering by small, optically isotropic spheres.
+    Rayleigh = LUDUS_WAVE_PHASE_MODEL_RAYLEIGH,
+};
+/// The phase function of `model` per steradian at the cosine of the scattering angle, normalized to one over the
+/// sphere: the first element of its phase matrix.
+[[nodiscard]] float32 EvaluateWavePhase(WavePhaseModel model, float32 cosine) noexcept;
+/// The normalized (1, b, c, d) Mueller matrix of `model` at the cosine of the scattering angle, in the s/p frames of
+/// the scattering plane; the identity for Depolarizing, which has no polarizing part.
+[[nodiscard]] math::Vector4 MakeWavePhaseMueller(WavePhaseModel model, float32 cosine) noexcept;
+/// Scatter the measurement backward through a volume event of `model` at which light arriving along incidentWorld
+/// leaves along the state's propagation; see ScatterWavePhasePolarization in wave_polarization.slang.
+void ScatterWavePhasePolarization(WavePolarization& inoutState,
+                                  math::Vector3 incidentWorld,
+                                  WavePhaseModel model) noexcept;
 /// The measured fraction of unpolarized unit light arriving along the state's propagation.
 [[nodiscard]] float32 MeasureWaveUnpolarized(const WavePolarization& state) noexcept;
 /// The measured fraction of unpolarized unit light that passed an ideal linear polarizer along axisWorld; for an axis
