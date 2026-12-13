@@ -22,30 +22,41 @@ def envelope(data, rate):
     return [sum(parts[i:i + 5]) for i in range(len(parts) - 4)]
 
 
+def locate(signal, reference, starts):
+    energy = sum(value * value for value in reference)
+    best = 0.0
+    position = 0
+    for start in starts:
+        segment = signal[start:start + len(reference) * 5:5]
+        norm = math.sqrt(energy * sum(value * value for value in segment))
+        if norm:
+            score = sum(a * b for a, b in zip(segment, reference)) / norm
+            if score > best:
+                best = score
+                position = start
+    return best, position
+
+
 def check_output(data, phrases):
-    # Mixer and server conversion change sample rates, level and startup latency.
-    # Locate each full speech envelope in order. The offline test checks exact samples.
+    # Device conversion changes the rate, gain and latency. Locate each expected
+    # phrase in order, then identify it independently among all eight recordings.
     signal = envelope(data, 48000)
+    references = {}
+    for path in (ROOT / "apps/world_demo/room-cues").glob("*-*.wav"):
+        with wave.open(str(path)) as sound:
+            references[path.name] = envelope(sound.readframes(sound.getnframes()), sound.getframerate())[::5]
     for name in phrases:
-        with wave.open(str(ROOT / "apps/world_demo/room-cues" / name)) as sound:
-            reference = envelope(sound.readframes(sound.getnframes()), sound.getframerate())[::5]
-        energy = sum(value * value for value in reference)
-        width = len(reference) * 5
-        best = 0.0
-        end = 0
-        for start in range(len(signal) - width + 1):
-            segment = signal[start:start + width:5]
-            norm = math.sqrt(energy * sum(value * value for value in segment))
-            if norm:
-                score = sum(a * b for a, b in zip(segment, reference)) / norm
-                if score > best:
-                    best = score
-                    end = start + width
-        print(f"{name} monitor envelope similarity {best:.3f}", flush=True)
-        # With these fixed clips the closest wrong bearing scores below 0.98.
-        if best < 0.985:
+        reference = references[name]
+        score, start = locate(signal, reference, range(len(signal) - len(reference) * 5 + 1))
+        # Allow the other labels to align within 200 ms of this onset, without
+        # matching a different item in the list. Check absolute quality as well.
+        nearby = range(max(0, start - 100), min(len(signal), start + 101))
+        other, alternative = max((locate(signal, clip, nearby)[0], filename)
+                                 for filename, clip in references.items() if filename != name)
+        print(f"{name} monitor similarity {score:.3f}, closest alternative {alternative} {other:.3f}", flush=True)
+        if score < 0.93 or score <= other:
             raise RuntimeError(f"Missing or incorrect {name} on the isolated playback monitor")
-        signal = signal[end:]
+        signal = signal[start + len(reference) * 5:]
 
 
 def exercise(env, runtime, mode, mark, key, code, labels):
@@ -54,7 +65,7 @@ def exercise(env, runtime, mode, mark, key, code, labels):
     player = ["stdbuf", "-oL", "./ludus_world_demo", "--level-pack", "rooms.lupak",
               mark, "--room-cues", mode, "--cue-companion", "active"]
     monitor = ["parec", "--device=pilot.monitor", "--format=s16le", "--channels=1",
-               "--rate=48000", "--latency-msec=20", "--raw"]
+               "--rate=48000", "--latency-msec=100", "--raw"]
     with running(monitor, env, output) as recorder:
         wait_for(lambda: output.stat().st_size > 0, recorder, "isolated monitor samples")
         with running(player, dict(env, WAYLAND_DEBUG="client"), log) as game:
