@@ -1424,6 +1424,32 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET wave_scene_bidirectional_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_bidirectional_directory)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE
         LUDUS_WAVE_SCENE_BIDIRECTIONAL_TEMPLATE_DIRECTORY="${wave_scene_bidirectional_directory}")
+    # Scalar cooks (WT_POLARIZATION 0) with camera subpaths (0), light vertices (1) and light subpaths (2), which
+    # estimate scalar transport only, so the graph tests compare WT_BIDIRECTIONAL 2 with both shipped strategies.
+    string(REGEX REPLACE "(\"WT_POLARIZATION\"[^}]*\"value\": )1" "\\10" wave_scene_scalar_manifest
+        "${wave_scene_manifest}")
+    if(wave_scene_scalar_manifest STREQUAL wave_scene_manifest)
+        message(FATAL_ERROR "The wave-tracing template no longer declares WT_POLARIZATION with value 1; "
+            "update the scalar graph variants in ${CMAKE_CURRENT_LIST_FILE}.")
+    endif()
+    foreach(wave_scene_variant IN ITEMS "scalar;0;SCALAR" "scalar_bidirectional;1;SCALAR_BIDIRECTIONAL"
+                                        "light_subpaths;2;LIGHT_SUBPATHS")
+        list(GET wave_scene_variant 0 wave_scene_variant_name)
+        list(GET wave_scene_variant 1 wave_scene_variant_value)
+        list(GET wave_scene_variant 2 wave_scene_variant_macro)
+        set(wave_scene_variant_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_${wave_scene_variant_name}_graph")
+        ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_variant_staged}")
+        string(REGEX REPLACE "(\"WT_BIDIRECTIONAL\"[^}]*\"value\": )0" "\\1${wave_scene_variant_value}"
+            wave_scene_variant_manifest "${wave_scene_scalar_manifest}")
+        file(CONFIGURE OUTPUT "${wave_scene_variant_staged}/main.lushader.json"
+            CONTENT "${wave_scene_variant_manifest}" @ONLY)
+        ludus_compile_render_graph(TARGET ludus_wave_graph_tests NAME wave_scene_${wave_scene_variant_name}_graph
+            MANIFEST "${wave_scene_variant_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        cmake_path(GET wave_scene_${wave_scene_variant_name}_graph_RUNTIME_PACKAGE PARENT_PATH
+            wave_scene_variant_directory)
+        target_compile_definitions(ludus_wave_graph_tests PRIVATE
+            LUDUS_WAVE_SCENE_${wave_scene_variant_macro}_TEMPLATE_DIRECTORY="${wave_scene_variant_directory}")
+    endforeach()
     # WT_BIDIRECTIONAL 1 with WT_OPTICAL_CONNECTION 3, which fits because the template links one kernel per ray program.
     set(wave_scene_multiple_bidirectional_staged
         "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_utd_multiple_bidirectional_graph")

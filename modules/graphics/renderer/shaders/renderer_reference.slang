@@ -79,6 +79,7 @@ static const uint FRAUNHOFER_CONNECTION_FLAG = LUDUS_REFERENCE_FRAUNHOFER_CONNEC
 static const uint UTD_MULTIPLE_EDGE_CONNECTION_FLAG = LUDUS_REFERENCE_UTD_MULTIPLE_EDGE_CONNECTION_FLAG;
 static const uint VISIBLE_SPECTRUM_FLAG = LUDUS_REFERENCE_VISIBLE_SPECTRUM_FLAG;
 static const uint BIDIRECTIONAL_FLAG = LUDUS_REFERENCE_BIDIRECTIONAL_FLAG;
+static const uint LIGHT_SUBPATHS_FLAG = LUDUS_REFERENCE_LIGHT_SUBPATHS_FLAG;
 static const uint WAVE_LIGHT_SAMPLING_FLAG = LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG;
 static const uint POLARIZATION_FLAG = LUDUS_REFERENCE_POLARIZATION_FLAG;
 static const uint LINEAR_FILTER_FLAG = 1;
@@ -1662,12 +1663,17 @@ ReferenceIncidentLight SampleWaveLightPoint(uint pixel,
 }
 #endif
 // The wavelength of next-event estimation's wave-aware light point at `depth`, or zero for the classical point: only
-// ReferenceOpticalLightSampling::WaveTerms samples it, and only where no light-vertex connection competes.
-float GetWaveLightSamplingWavelengthWorld(PathSample path, uint depth, bool isPreviousSpecular)
+// ReferenceOpticalLightSampling::WaveTerms samples it, and only where no light-vertex connection or light subpath
+// (hasCompetingLightSubpaths, HasCompetingLightSubpaths in reference_path.cpp) competes.
+float GetWaveLightSamplingWavelengthWorld(PathSample path,
+                                          uint depth,
+                                          bool isPreviousSpecular,
+                                          bool hasCompetingLightSubpaths)
 {
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
     if (HasOpticalConnections() == true && (Sampling.z & WAVE_LIGHT_SAMPLING_FLAG) != 0 &&
-        ((Sampling.z & BIDIRECTIONAL_FLAG) == 0 || depth == 0 || isPreviousSpecular == true))
+        ((Sampling.z & BIDIRECTIONAL_FLAG) == 0 || depth == 0 || isPreviousSpecular == true) &&
+        ((Sampling.z & LIGHT_SUBPATHS_FLAG) == 0 || hasCompetingLightSubpaths == false))
         return GetOpticalWavelengthWorld(path);
 #endif
     return 0;
@@ -2605,19 +2611,14 @@ LightVertexDensities EvaluateLightVertexDensities(LightEndpoint endpoint,
     result.Camera = max(bsdfPdf, 0) * abs(dot(vertexNormalWorld, cameraDirectionWorld)) / cameraDistanceSquared;
     return result;
 }
-// TraceLightRay: the light ray from `endpoint` along directionWorld to its first surface. False marks the path invalid.
-bool TraceLightRay(inout PathSample inoutPath,
-                   uint depth,
-                   LightEndpoint endpoint,
-                   float3 directionWorld,
-                   out Hit outHit)
+// TraceSubpathRay: the ray of a light subpath from originWorld along directionWorld to its first surface. False marks
+// the path invalid.
+bool TraceSubpathRay(inout PathSample inoutPath, uint depth, float3 originWorld, float3 directionWorld, out Hit outHit)
 {
     outHit = (Hit)0;
     outHit.Triangle = NO_TRIANGLE;
     Ray ray;
-    ray.OriginWorld = endpoint.Triangle == NO_TRIANGLE
-                          ? endpoint.PositionWorld
-                          : OffsetOrigin(endpoint.PositionWorld, endpoint.Triangle, directionWorld);
+    ray.OriginWorld = originWorld;
     ray.DirectionWorld = directionWorld;
     ray.MinimumDistanceWorld = 0;
     ray.MaximumDistanceWorld = Options.x;
@@ -2635,6 +2636,21 @@ bool TraceLightRay(inout PathSample inoutPath,
         return false;
     }
     return true;
+}
+// OffsetLightEndpoint: the ray origin of `endpoint` along directionWorld; an analytic or distant light's own position.
+float3 OffsetLightEndpoint(LightEndpoint endpoint, float3 directionWorld)
+{
+    return endpoint.Triangle == NO_TRIANGLE ? endpoint.PositionWorld
+                                            : OffsetOrigin(endpoint.PositionWorld, endpoint.Triangle, directionWorld);
+}
+// TraceLightRay: the light ray from `endpoint` along directionWorld to its first surface. False marks the path invalid.
+bool TraceLightRay(inout PathSample inoutPath,
+                   uint depth,
+                   LightEndpoint endpoint,
+                   float3 directionWorld,
+                   out Hit outHit)
+{
+    return TraceSubpathRay(inoutPath, depth, OffsetLightEndpoint(endpoint, directionWorld), directionWorld, outHit);
 }
 // ComputeNextEventWeight: the next-event weight at the rough vertex on `triangle` against the light-vertex strategy of
 // the rough camera vertex before it, which reaches this path only when the light ray towards the vertex lands on it. A
@@ -2677,23 +2693,26 @@ bool ComputeNextEventWeight(inout PathSample inoutPath,
         outWeight = PowerWeight(densities.Camera, densities.Light);
     return true;
 }
-// ConnectLightVertex: the light-vertex strategy at the rough camera vertex on `triangle`. A light subpath y0 -> y1,
-// drawn from the light vertex dimensions of `depth`, connects its rough vertex y1 to the camera vertex by a binary
-// visibility segment; the light segment keeps next-event estimation's optical connection at y1. False marks the path
-// invalid.
-bool ConnectLightVertex(inout PathSample inoutPath,
-                        uint pixel,
-                        uint sample,
-                        uint depth,
-                        uint triangle,
-                        float3 positionWorld,
-                        float3 scatteringNormalWorld,
-                        float3 normalWorld,
-                        float3 viewWorld,
-                        Bsdf bsdf,
-                        float3 throughput)
+// ReferenceLightSubpathStart: the light that a light subpath leaves, its endpoint y0 and the light ray's direction.
+struct LightSubpathStart
 {
-    uint lightCount = GetLightCount();
+    LightEndpoint Endpoint;
+    ReferenceIncidentLight Distant; // A distant light's incident proposal, the same at every receiver.
+    ReferenceLightChoice Choice;
+    float3 DirectionWorld;
+    float2 Barycentric; // The endpoint's barycentric coordinates on an emissive triangle.
+    bool HasStart;
+};
+// SampleLightSubpathStart: the start of the light subpath of the camera vertex at `depth`, drawn from its light vertex
+// dimensions; HasStart stays false when the light emits nothing along the drawn ray. False marks the path invalid.
+bool SampleLightSubpathStart(inout PathSample inoutPath,
+                             uint pixel,
+                             uint sample,
+                             uint depth,
+                             uint lightCount,
+                             out LightSubpathStart outStart)
+{
+    outStart = (LightSubpathStart)0;
     ReferenceLightChoice choice =
         SelectReferenceLightAt(pixel,
                                sample,
@@ -2768,10 +2787,44 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     float3 tangentWorld =
         NormalizeOrZero(cross(abs(axisWorld.z) < BASIS_POLE_COSINE ? float3(0, 0, 1) : float3(0, 1, 0), axisWorld));
     float3 bitangentWorld = cross(axisWorld, tangentWorld);
-    float3 lightDirectionWorld = endpoint.IsDistant == true
-                                     ? endpoint.DirectionWorld
-                                     : NormalizeOrZero(tangentWorld * (radial * cos(angle)) +
-                                                       bitangentWorld * (radial * sin(angle)) + axisWorld * axial);
+    outStart.Choice = choice;
+    outStart.Endpoint = endpoint;
+    outStart.Barycentric = barycentric;
+    outStart.Distant = distant;
+    outStart.DirectionWorld = endpoint.IsDistant == true
+                                  ? endpoint.DirectionWorld
+                                  : NormalizeOrZero(tangentWorld * (radial * cos(angle)) +
+                                                    bitangentWorld * (radial * sin(angle)) + axisWorld * axial);
+    outStart.HasStart = true;
+    return true;
+}
+// ConnectLightVertex: the light-vertex strategy at the rough camera vertex on `triangle`. A light subpath y0 -> y1,
+// drawn from the light vertex dimensions of `depth`, connects its rough vertex y1 to the camera vertex by a binary
+// visibility segment; the light segment keeps next-event estimation's optical connection at y1. False marks the path
+// invalid.
+bool ConnectLightVertex(inout PathSample inoutPath,
+                        uint pixel,
+                        uint sample,
+                        uint depth,
+                        uint triangle,
+                        float3 positionWorld,
+                        float3 scatteringNormalWorld,
+                        float3 normalWorld,
+                        float3 viewWorld,
+                        Bsdf bsdf,
+                        float3 throughput)
+{
+    uint lightCount = GetLightCount();
+    LightSubpathStart start;
+    if (SampleLightSubpathStart(inoutPath, pixel, sample, depth, lightCount, start) == false)
+        return false;
+    if (start.HasStart == false)
+        return true;
+    ReferenceLightChoice choice = start.Choice;
+    LightEndpoint endpoint = start.Endpoint;
+    float2 barycentric = start.Barycentric;
+    ReferenceIncidentLight distant = start.Distant;
+    float3 lightDirectionWorld = start.DirectionWorld;
     Hit hit;
     if (TraceLightRay(inoutPath, depth, endpoint, lightDirectionWorld, hit) == false)
         return false;
@@ -2940,6 +2993,813 @@ bool ConnectLightVertex(inout PathSample inoutPath,
         AddTransport(inoutPath, contribution * transmission, depth + 1, false);
     return true;
 }
+// --- Light subpaths (ReferenceOpticalPathSampling::BidirectionalLightSubpaths) -----------------------------------
+// reference_path.cpp owns the strategies, their declared integral, the multiple-importance recursions and the
+// attribution of Veach, Pharr et al. and Steinberg and Pharr; each function below mirrors its CPU oracle counterpart.
+static const uint LIGHT_GLASS_SOLID_BIT = 1;
+static const uint LIGHT_GLASS_INSIDE_BIT = 2;
+static const uint LIGHT_GLASS_REFLECTED_BIT = 4;
+// Flag bits per glass event of a light segment, which ConnectLightSubpath packs into one word.
+static const uint LIGHT_GLASS_FLAG_BITS = 3;
+bool HasLightSubpaths()
+{
+    return HasOpticalConnections() == true && (Sampling.z & LIGHT_SUBPATHS_FLAG) != 0;
+}
+uint GetLightSubpathDimension(uint depth, uint vertex, uint slot)
+{
+    return LUDUS_REFERENCE_LIGHT_SUBPATH_FIRST_DIMENSION +
+           (depth * LUDUS_REFERENCE_MAX_DEPTH + vertex) * LUDUS_REFERENCE_LIGHT_SUBPATH_DIMENSIONS + slot;
+}
+// ReferenceSubpathWeights (reference_data.h): the multiple-importance state that a camera subpath carries between its
+// rough vertices.
+struct SubpathWeights
+{
+    float3 LastRoughWorld;
+    float Sum;
+    float LastForwardDensity;
+    float LastLeaveCosine;
+    float LinkPdf;
+    bool HasLastRough;
+    bool IsLinkDirect;
+    bool HasEarlierDirectLink;
+};
+bool HasCompetingLightSubpaths(SubpathWeights weights)
+{
+    return weights.HasEarlierDirectLink == true || (weights.HasLastRough == true && weights.IsLinkDirect == true);
+}
+float ComputeSquaredRatio(float numerator, float denominator)
+{
+    if ((numerator > 0) == false || (denominator > 0) == false)
+        return 0;
+    float ratio = numerator / denominator;
+    return ratio * ratio;
+}
+float ComputeCameraForwardDensity(SubpathWeights weights, float3 vertexWorld, float arrivalCosine)
+{
+    if (weights.HasLastRough == false)
+        return 0;
+    float density = weights.LinkPdf * arrivalCosine;
+    if (weights.IsLinkDirect == true)
+    {
+        float3 deltaWorld = vertexWorld - weights.LastRoughWorld;
+        float distanceSquared = dot(deltaWorld, deltaWorld);
+        density = distanceSquared > 0 ? density / distanceSquared : 0;
+    }
+    return isfinite(density) == true ? density : 0;
+}
+// EvaluateReferenceBsdf (reference_bsdf.cpp): the value and density of lightWorld seen from viewWorld. False marks the
+// path invalid.
+bool TryEvaluateScattering(inout PathSample inoutPath,
+                           uint depth,
+                           Bsdf bsdf,
+                           float3 normalWorld,
+                           float3 viewWorld,
+                           float3 lightWorld,
+                           CoatingRandomContext random,
+                           out float4 outEvaluation)
+{
+    outEvaluation = 0;
+    if (IsValidBsdf(bsdf) == true && IsUnit(normalWorld) == true && IsUnit(viewWorld) == true &&
+        IsUnit(lightWorld) == true)
+    {
+        float4 evaluation = EvaluateBsdf(bsdf, normalWorld, viewWorld, lightWorld, random);
+        if (IsFiniteVector(evaluation.xyz) == true && isfinite(evaluation.w) == true && evaluation.w >= 0)
+        {
+            outEvaluation = evaluation;
+            return true;
+        }
+    }
+    MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_EVALUATION);
+    return false;
+}
+// ReferenceBsdfSample (SampleReferenceBsdf in reference_bsdf.cpp), drawn as TracePath draws a camera vertex's
+// continuation: Value and Pdf hold a rough lobe's evaluation, Weight a dielectric's or a coating's sample weight.
+struct ScatteringSample
+{
+    float3 DirectionWorld;
+    float3 Weight;
+    float3 Value;
+    float Pdf;
+    float MisPdf;
+    bool IsAccepted;
+    bool IsSpecular;
+};
+bool TrySampleScattering(inout PathSample inoutPath,
+                         uint depth,
+                         Bsdf bsdf,
+                         float3 normalWorld,
+                         float3 viewWorld,
+                         float3 samples,
+                         CoatingRandomContext random,
+                         out ScatteringSample outSample)
+{
+    outSample = (ScatteringSample)0;
+    if (IsValidBsdf(bsdf) == false || IsUnit(normalWorld) == false || IsUnit(viewWorld) == false || any(samples < 0) ||
+        any(samples >= 1))
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_SAMPLE);
+        return false;
+    }
+    ScatteringSample result = (ScatteringSample)0;
+    result.IsSpecular = IsDielectricModel(bsdf.Model);
+    bool hasCoating = IsCoatedModel(bsdf.Model);
+    CoatingSample coating = (CoatingSample)0;
+    DielectricSample specular = (DielectricSample)0;
+    float3 outgoingWorld;
+    if (result.IsSpecular == true)
+    {
+        specular = SampleDielectric(bsdf.Model,
+                                    ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, inoutPath.WavelengthNanometers),
+                                    bsdf.IsViewerInside,
+                                    normalWorld,
+                                    viewWorld,
+                                    samples.x);
+        outgoingWorld = specular.HasSample == true ? specular.DirectionWorld : float3(0);
+    }
+    else if (hasCoating == true)
+    {
+        coating = SampleCoating(MakeCoatingMaterial(bsdf), normalWorld, viewWorld, samples, random);
+        outgoingWorld = coating.Accepted == true ? coating.DirectionWorld : float3(0);
+    }
+    else
+        outgoingWorld = SampleBsdfDirection(bsdf, normalWorld, viewWorld, samples);
+    result.IsAccepted = all(outgoingWorld == 0) == false;
+    if (result.IsAccepted == true && result.IsSpecular == true)
+    {
+        if (IsUnit(outgoingWorld) == false || IsFiniteVector(specular.Weight) == false)
+        {
+            MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_SAMPLE);
+            return false;
+        }
+        result.Weight = specular.Weight;
+    }
+    else if (result.IsAccepted == true)
+    {
+        float4 evaluation = hasCoating == true ? float4(coating.Weight, coating.MisPdf)
+                                               : EvaluateBsdf(bsdf, normalWorld, viewWorld, outgoingWorld, random);
+        if (IsFiniteVector(evaluation.xyz) == false || isfinite(evaluation.w) == false || evaluation.w <= 0)
+        {
+            MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_BSDF_SAMPLE);
+            return false;
+        }
+        result.Weight = hasCoating == true ? coating.Weight : float3(0);
+        result.Value = evaluation.xyz;
+        result.Pdf = evaluation.w;
+        result.MisPdf = evaluation.w;
+    }
+    result.DirectionWorld = outgoingWorld;
+    outSample = result;
+    return true;
+}
+// ComputeCameraSubpathSum: the sum G of the squared density ratios of the light strategies that split the path before
+// the current rough vertex, for the light side's direction lightSideWorld there.
+bool ComputeCameraSubpathSum(inout PathSample inoutPath,
+                             uint pixel,
+                             uint sample,
+                             uint depth,
+                             SubpathWeights weights,
+                             Bsdf bsdf,
+                             float3 normalWorld,
+                             float3 vertexWorld,
+                             float3 viewWorld,
+                             float3 lightSideWorld,
+                             out float outSum)
+{
+    outSum = 0;
+    if (weights.HasLastRough == false)
+        return true;
+    float sum = weights.IsLinkDirect == true ? 1 : 0;
+    if (weights.Sum > 0)
+    {
+        float4 reverse;
+        if (TryEvaluateScattering(inoutPath,
+                                  depth,
+                                  bsdf,
+                                  normalWorld,
+                                  lightSideWorld,
+                                  viewWorld,
+                                  MakeMaterialRandomContext(pixel, sample, depth),
+                                  reverse) == false)
+            return false;
+        float reverseDensity = reverse.w * weights.LastLeaveCosine;
+        if (weights.IsLinkDirect == true)
+        {
+            float3 deltaWorld = vertexWorld - weights.LastRoughWorld;
+            float distanceSquared = dot(deltaWorld, deltaWorld);
+            reverseDensity = distanceSquared > 0 ? reverseDensity / distanceSquared : 0;
+        }
+        sum += ComputeSquaredRatio(reverseDensity, weights.LastForwardDensity) * weights.Sum;
+    }
+    outSum = sum;
+    return true;
+}
+// ComputeSubpathNextEventWeight: next-event estimation's weight at the rough camera vertex on `triangle` against every
+// light strategy that splits the same path, which reaches it only when the light ray from the endpoint lands on it.
+bool ComputeSubpathNextEventWeight(inout PathSample inoutPath,
+                                   uint pixel,
+                                   uint sample,
+                                   uint depth,
+                                   SubpathWeights weights,
+                                   LightProposal proposal,
+                                   Bsdf bsdf,
+                                   uint triangle,
+                                   float3 positionWorld,
+                                   float3 scatteringNormalWorld,
+                                   float3 normalWorld,
+                                   float3 viewWorld,
+                                   float3 previousPositionWorld,
+                                   float cameraForwardDensity,
+                                   out float outWeight)
+{
+    outWeight = 1;
+    float sum;
+    if (ComputeCameraSubpathSum(inoutPath,
+                                pixel,
+                                sample,
+                                depth,
+                                weights,
+                                bsdf,
+                                normalWorld,
+                                positionWorld,
+                                viewWorld,
+                                proposal.DirectionWorld,
+                                sum) == false)
+        return false;
+    if (sum <= 0 || (proposal.HasLightEndpoint == false && proposal.HasFiniteEndpoint == true))
+        return true;
+    LightEndpoint endpoint = MakeProposalEndpoint(proposal);
+    if (proposal.HasFiniteEndpoint == false &&
+        TryPlaceDistantLightEndpoint(proposal.DirectionWorld, float2(0), true, positionWorld, endpoint) == false)
+        return true;
+    LightVertexDensities densities =
+        EvaluateLightVertexDensities(endpoint, positionWorld, scatteringNormalWorld, previousPositionWorld, 0);
+    if (densities.Light <= 0)
+        return true;
+    if (cameraForwardDensity <= 0)
+    {
+        outWeight = 0;
+        return true;
+    }
+    Hit hit;
+    if (TraceLightRay(inoutPath,
+                      depth,
+                      endpoint,
+                      endpoint.IsDistant == true ? endpoint.DirectionWorld
+                                                 : NormalizeOrZero(positionWorld - endpoint.PositionWorld),
+                      hit) == false)
+        return false;
+    if (hit.Triangle == triangle)
+        outWeight = 1 / (1 + ComputeSquaredRatio(densities.Light, cameraForwardDensity) * sum);
+    return true;
+}
+// ReferenceLightSubpathVertex: the rough light vertex that a light subpath connects to the camera vertex, with the
+// multiple-importance state of the light subpath before it.
+struct LightSubpathVertex
+{
+    float3 PositionWorld;
+    float3 ScatteringNormalWorld;
+    float3 NormalWorld;
+    float3 ArrivalWorld; // Towards the light side, along which the light subpath arrived.
+    float3 Throughput;   // Estimate of the light arriving along ArrivalWorld.
+    float3 LastWorld;    // The rough light vertex before it, or the endpoint for the first rough vertex.
+    Bsdf Material;
+    uint Triangle;
+    float ReverseDensity;
+    float LastLeaveCosine;
+    float LastReverseDensity;
+    float LastSum;
+    bool IsFirst;
+    bool IsRelayed;
+    bool IsLinkDirect;
+};
+// ComputeLightSubpathSum: the light subpath's ratio sum at `vertex` for the camera's BSDF density cameraPdf there.
+float ComputeLightSubpathSum(LightSubpathVertex vertex, float cameraPdf)
+{
+    if (vertex.IsFirst == true)
+        return vertex.IsRelayed == true
+                   ? ComputeSquaredRatio(cameraPdf * vertex.LastLeaveCosine, vertex.LastReverseDensity)
+                   : 1;
+    float forward = cameraPdf * vertex.LastLeaveCosine;
+    if (vertex.IsLinkDirect == true)
+    {
+        float3 deltaWorld = vertex.PositionWorld - vertex.LastWorld;
+        float distanceSquared = dot(deltaWorld, deltaWorld);
+        forward = distanceSquared > 0 ? forward / distanceSquared : 0;
+    }
+    return (vertex.IsLinkDirect == true ? 1 : 0) +
+           ComputeSquaredRatio(forward, vertex.LastReverseDensity) * vertex.LastSum;
+}
+// ConnectLightSubpathVertex: the weighted contribution of rough light vertex `vertex` connected to the rough camera
+// vertex on `triangle` by a binary visibility segment, without the light segment's optical transmission.
+bool ConnectLightSubpathVertex(inout PathSample inoutPath,
+                               uint pixel,
+                               uint sample,
+                               uint depth,
+                               SubpathWeights weights,
+                               uint triangle,
+                               float3 positionWorld,
+                               float3 scatteringNormalWorld,
+                               float3 normalWorld,
+                               float3 viewWorld,
+                               Bsdf bsdf,
+                               float3 throughput,
+                               float cameraForwardDensity,
+                               LightSubpathVertex vertex,
+                               CoatingRandomContext vertexRandom,
+                               out float3 outContribution)
+{
+    outContribution = 0;
+    float3 connectionDeltaWorld = vertex.PositionWorld - positionWorld;
+    float distanceSquared = dot(connectionDeltaWorld, connectionDeltaWorld);
+    float connectionDistance = sqrt(distanceSquared);
+    if (connectionDistance <= 0 || isfinite(connectionDistance) == false)
+        return true;
+    float3 connectionWorld = connectionDeltaWorld / connectionDistance;
+    float3 vertexViewWorld = -connectionWorld;
+    float receiverCosine = dot(normalWorld, connectionWorld);
+    float receiverGeometricCosine = dot(scatteringNormalWorld, connectionWorld);
+    float vertexGeometricCosine = dot(vertex.ScatteringNormalWorld, vertexViewWorld);
+    float vertexCosine = dot(vertex.NormalWorld, vertex.ArrivalWorld);
+    float arrivalGeometricCosine = dot(vertex.ScatteringNormalWorld, vertex.ArrivalWorld);
+    if (receiverCosine <= 0 || receiverGeometricCosine <= 0 || vertexGeometricCosine <= 0 || vertexCosine <= 0 ||
+        arrivalGeometricCosine <= 0)
+        return true;
+    float4 receiverEvaluation;
+    float4 vertexEvaluation;
+    float4 vertexReverse;
+    if (TryEvaluateScattering(inoutPath,
+                              depth,
+                              bsdf,
+                              normalWorld,
+                              viewWorld,
+                              connectionWorld,
+                              MakeMaterialRandomContext(pixel, sample, depth),
+                              receiverEvaluation) == false ||
+        TryEvaluateScattering(inoutPath,
+                              depth,
+                              vertex.Material,
+                              vertex.NormalWorld,
+                              vertexViewWorld,
+                              vertex.ArrivalWorld,
+                              vertexRandom,
+                              vertexEvaluation) == false ||
+        TryEvaluateScattering(inoutPath,
+                              depth,
+                              vertex.Material,
+                              vertex.NormalWorld,
+                              vertex.ArrivalWorld,
+                              vertexViewWorld,
+                              vertexRandom,
+                              vertexReverse) == false)
+        return false;
+    float cameraSum;
+    if (ComputeCameraSubpathSum(inoutPath,
+                                pixel,
+                                sample,
+                                depth,
+                                weights,
+                                bsdf,
+                                normalWorld,
+                                positionWorld,
+                                viewWorld,
+                                connectionWorld,
+                                cameraSum) == false)
+        return false;
+    // A strategy that the receiver's own density cannot sample takes no weight.
+    if (vertex.ReverseDensity <= 0 || (cameraSum > 0 && cameraForwardDensity <= 0))
+        return true;
+    float vertexForward = receiverEvaluation.w * vertexGeometricCosine / distanceSquared;
+    float receiverReverse = vertexReverse.w * receiverGeometricCosine / distanceSquared;
+    float lightSum =
+        ComputeSquaredRatio(vertexForward, vertex.ReverseDensity) * ComputeLightSubpathSum(vertex, vertexEvaluation.w);
+    float cameraTerm = cameraSum > 0 ? ComputeSquaredRatio(receiverReverse, cameraForwardDensity) * cameraSum : 0;
+    float weight = 1 / (1 + lightSum + cameraTerm);
+    float scale =
+        receiverCosine * vertexGeometricCosine / distanceSquared * vertexCosine / arrivalGeometricCosine * weight;
+    float3 contribution = throughput * ProjectSpectrum(inoutPath, receiverEvaluation.xyz) *
+                          (ProjectSpectrum(inoutPath, vertexEvaluation.xyz) * vertex.Throughput) * scale;
+    if (IsValidContribution(contribution) == false)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_DIRECT_CONTRIBUTION);
+        return false;
+    }
+    if (HasPositiveComponent(contribution) == false)
+        return true;
+    // Binary visibility of the connection between the two rough vertices.
+    float3 startWorld = OffsetOrigin(positionWorld, triangle, connectionWorld);
+    float3 endWorld = OffsetOrigin(vertex.PositionWorld, vertex.Triangle, vertexViewWorld);
+    float3 segmentWorld = endWorld - startWorld;
+    float segmentDistance = length(segmentWorld);
+    if (isfinite(segmentDistance) == false || segmentDistance <= 0 || IsWithinWorld(startWorld) == false)
+    {
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT);
+        return false;
+    }
+    Ray shadow;
+    shadow.OriginWorld = startWorld;
+    shadow.DirectionWorld = segmentWorld / segmentDistance;
+    shadow.MinimumDistanceWorld = 0;
+    shadow.MaximumDistanceWorld = NextFloatDown(segmentDistance);
+    CountQuery(inoutPath, true);
+    Hit blocker = TraceScene(shadow, true);
+    if (blocker.HasExceededStack == true)
+    {
+        inoutPath.Status |= LUDUS_REFERENCE_CAPACITY_FLAG;
+        MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED);
+        return false;
+    }
+    if (blocker.Triangle == NO_TRIANGLE)
+        outContribution = contribution;
+    return true;
+}
+// ConnectLightSubpath: ReferenceOpticalPathSampling::BidirectionalLightSubpaths at the rough camera vertex on
+// `triangle`. The light subpath scatters from rough vertex to rough vertex, through glass between them, until the path
+// has the capture's surface vertices, and connects each rough vertex to the camera vertex; an emissive triangle's light
+// ray may reach its first rough vertex through glass, whose relayed optical connection the light segment then keeps.
+// False marks the path invalid.
+bool ConnectLightSubpath(inout PathSample inoutPath,
+                         uint pixel,
+                         uint sample,
+                         uint depth,
+                         SubpathWeights weights,
+                         uint triangle,
+                         float3 positionWorld,
+                         float3 scatteringNormalWorld,
+                         float3 normalWorld,
+                         float3 viewWorld,
+                         Bsdf bsdf,
+                         float3 throughput,
+                         float cameraForwardDensity)
+{
+    uint lightCount = GetLightCount();
+    LightSubpathStart start;
+    if (SampleLightSubpathStart(inoutPath, pixel, sample, depth, lightCount, start) == false)
+        return false;
+    if (start.HasStart == false)
+        return true;
+    LightEndpoint endpoint = start.Endpoint;
+    bool isEmissiveTriangle = endpoint.Triangle != NO_TRIANGLE;
+    uint vertexBudget = Dimensions.z - (depth + 1);
+    // The light segment's glass events in the light's order: position and index, and LIGHT_GLASS_* flags.
+    float4 glassEvents[LUDUS_WAVE_CONNECTION_LEGS - 1];
+    uint glassFlags = 0;
+    uint glassCount = 0;
+    bool hasGlassOverflow = false;
+    // The camera's throughput of the light segment's glass events.
+    float3 glassThroughput = 1;
+    float3 directionWorld = start.DirectionWorld;
+    float3 originWorld = OffsetLightEndpoint(endpoint, directionWorld);
+    // The light subpath's BSDF density per steradian of the direction that left its last vertex.
+    float linkPdf = endpoint.IsDistant == true ? 0 : EvaluateLightDirectionPdf(endpoint, directionWorld);
+    LightSubpathVertex vertex = (LightSubpathVertex)0;
+    vertex.LastSum = 1;
+    vertex.IsFirst = true;
+    vertex.IsLinkDirect = true;
+    vertex.LastWorld = endpoint.PositionWorld;
+    vertex.LastLeaveCosine = isEmissiveTriangle == true ? abs(dot(endpoint.NormalWorld, directionWorld)) : 0;
+    uint firstTriangle = NO_TRIANGLE;
+    float3 firstWorld = 0;
+    float3 firstArrivalWorld = 0;
+    LightProposal firstProposal = (LightProposal)0;
+    uint roughCount = 0;
+    float3 sum = 0;
+    for (uint index = 0; index < vertexBudget; ++index)
+    {
+        Hit hit;
+        if (TraceSubpathRay(inoutPath, depth, originWorld, directionWorld, hit) == false)
+            return false;
+        if (hit.Triangle == NO_TRIANGLE)
+            break;
+        uint hitTriangle = hit.Triangle;
+        float3 pointWorld = GetPositionWorld(hitTriangle, hit.U, hit.V);
+        float3 arrivalWorld = -directionWorld;
+        float3 geometricNormalWorld = GetOrientedGeometricNormalWorld(hitTriangle, hit.U, hit.V);
+        bool isBackFace = dot(geometricNormalWorld, arrivalWorld) < 0;
+        float3 vertexScatteringNormalWorld = isBackFace == true ? -geometricNormalWorld : geometricNormalWorld;
+        float arrivalCosine = dot(vertexScatteringNormalWorld, arrivalWorld);
+        if (arrivalCosine <= 0)
+            break;
+        float3 vertexNormalWorld;
+        Bsdf vertexBsdf;
+        if (TryPrepareSurface(inoutPath,
+                              depth,
+                              hitTriangle,
+                              hit.U,
+                              hit.V,
+                              geometricNormalWorld,
+                              isBackFace,
+                              vertexNormalWorld,
+                              vertexBsdf) == false)
+            return false;
+        CoatingRandomContext random = MakeMaterialRandomContext(pixel, sample, depth + 1 + index);
+        // A smooth conductor is a mirror, as on the camera subpath: like glass, it relays and is never a rough vertex.
+        bool isSmoothConductor = IsOpticalSmoothConductor(vertexBsdf);
+        ScatteringSample scattering = (ScatteringSample)0;
+        if (isSmoothConductor == true)
+        {
+            SmoothConductorSample mirror =
+                SampleSmoothConductor(vertexBsdf.Eta, vertexBsdf.K, vertexNormalWorld, arrivalWorld);
+            scattering.DirectionWorld = mirror.DirectionWorld;
+            scattering.Weight = mirror.Weight;
+            scattering.IsAccepted = mirror.HasSample;
+            scattering.IsSpecular = true;
+        }
+        else if (TrySampleScattering(
+                     inoutPath,
+                     depth,
+                     vertexBsdf,
+                     vertexNormalWorld,
+                     arrivalWorld,
+                     float3(
+                         RandomValue(pixel,
+                                     sample,
+                                     GetLightSubpathDimension(depth, index, LUDUS_REFERENCE_LIGHT_SUBPATH_LOBE_SLOT)),
+                         RandomValue(pixel,
+                                     sample,
+                                     GetLightSubpathDimension(depth, index, LUDUS_REFERENCE_LIGHT_SUBPATH_FIRST_SLOT)),
+                         RandomValue(
+                             pixel,
+                             sample,
+                             GetLightSubpathDimension(depth, index, LUDUS_REFERENCE_LIGHT_SUBPATH_SECOND_SLOT))),
+                     random,
+                     scattering) == false)
+            return false;
+        bool isTransmitted = scattering.IsSpecular == true && dot(vertexNormalWorld, scattering.DirectionWorld) < 0;
+        float side = dot(vertexScatteringNormalWorld, scattering.DirectionWorld);
+        bool isSampleOnSide = scattering.IsAccepted == true &&
+                              ((isTransmitted == true && side < 0) || (isTransmitted == false && side > 0));
+        if (IsDielectricModel(vertexBsdf.Model) == true || isSmoothConductor == true)
+        {
+            // Glass on the light segment relays only an emissive triangle's light; later glass joins rough vertices.
+            if (isSampleOnSide == false || (roughCount == 0 && isEmissiveTriangle == false))
+                break;
+            // The camera's weight of the event: a mirror's reflectance is reciprocal, and glass's light-side weight
+            // inverts the camera's.
+            float3 cameraWeight = isSmoothConductor == true ? scattering.Weight : 1 / scattering.Weight;
+            if (roughCount == 0)
+            {
+                glassThroughput *= ProjectSpectrum(inoutPath, cameraWeight);
+                if (glassCount < LUDUS_WAVE_CONNECTION_LEGS - 1)
+                {
+                    glassEvents[glassCount] = float4(
+                        pointWorld,
+                        isSmoothConductor == true
+                            ? 1.0
+                            : ComputeDielectricIndex(vertexBsdf.Eta.x, vertexBsdf.K.x, inoutPath.WavelengthNanometers));
+                    uint flags = (vertexBsdf.Model == MaterialModel::Dielectric ? LIGHT_GLASS_SOLID_BIT : 0u) |
+                                 (vertexBsdf.IsViewerInside == true ? LIGHT_GLASS_INSIDE_BIT : 0u) |
+                                 (isTransmitted == false ? LIGHT_GLASS_REFLECTED_BIT : 0u);
+                    glassFlags |= flags << (LIGHT_GLASS_FLAG_BITS * glassCount);
+                    ++glassCount;
+                }
+                else
+                    hasGlassOverflow = true;
+            }
+            else
+            {
+                vertex.Throughput *= ProjectSpectrum(inoutPath, cameraWeight);
+                vertex.IsLinkDirect = false;
+            }
+            if (IsValidContribution(glassThroughput) == false || IsValidContribution(vertex.Throughput) == false)
+            {
+                MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_THROUGHPUT);
+                return false;
+            }
+            directionWorld = scattering.DirectionWorld;
+            originWorld = OffsetOrigin(pointWorld, hitTriangle, directionWorld);
+            continue;
+        }
+        // The rough light vertex u_m.
+        ++roughCount;
+        vertex.Triangle = hitTriangle;
+        vertex.PositionWorld = pointWorld;
+        vertex.ScatteringNormalWorld = vertexScatteringNormalWorld;
+        vertex.NormalWorld = vertexNormalWorld;
+        vertex.ArrivalWorld = arrivalWorld;
+        vertex.Material = vertexBsdf;
+        if (roughCount == 1)
+        {
+            vertex.IsFirst = true;
+            vertex.IsRelayed = glassCount != 0 || hasGlassOverflow == true;
+            firstTriangle = hitTriangle;
+            firstWorld = pointWorld;
+            firstArrivalWorld = arrivalWorld;
+            if (vertex.IsRelayed == false)
+            {
+                // The light segment without glass: next-event estimation's proposal at u_1 for the same endpoint.
+                vertex.ReverseDensity =
+                    EvaluateLightVertexDensities(endpoint, pointWorld, vertexScatteringNormalWorld, positionWorld, 0)
+                        .Light;
+                ReferenceIncidentLight incident =
+                    isEmissiveTriangle == true
+                        ? EvaluateTriangleIncidentLight(start.Choice.Index, start.Barycentric, pointWorld)
+                        : (endpoint.IsDistant == true
+                               ? start.Distant
+                               : EvaluateAnalyticIncidentLight(pixel, sample, depth, start.Choice.Index, pointWorld));
+                firstProposal = MakeLightProposal(start.Choice, incident, pointWorld, lightCount);
+                if (isfinite(firstProposal.Pdf) == false || firstProposal.Pdf < 0 ||
+                    IsValidContribution(firstProposal.Radiance) == false)
+                {
+                    MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_LIGHT_SAMPLE);
+                    return false;
+                }
+                if (firstProposal.Pdf <= 0 || vertex.ReverseDensity <= 0 ||
+                    HasPositiveComponent(firstProposal.Radiance) == false)
+                    break;
+                vertex.Throughput = ProjectSpectrum(inoutPath, firstProposal.Radiance) *
+                                    (arrivalCosine / (firstProposal.Pdf * vertex.ReverseDensity));
+            }
+            else
+            {
+                // Through glass: the emitter's radiance over the light subpath's densities of y0 and its direction.
+                uint emitterInstance = GetInstance(endpoint.Triangle);
+                float2 emitterUv = GetTexcoordUv(endpoint.Triangle, start.Barycentric.x, start.Barycentric.y);
+                float emitterArea = GetArea(endpoint.Triangle);
+                float emitterDensity =
+                    emitterArea > 0 ? GetEmitterSelection(start.Choice.Index, lightCount) / emitterArea : 0;
+                vertex.ReverseDensity = linkPdf * arrivalCosine;
+                vertex.LastReverseDensity = emitterDensity;
+                if (emitterDensity <= 0 || vertex.ReverseDensity <= 0 ||
+                    IsOpaque(emitterInstance,
+                             emitterUv,
+                             GetVertexAlpha(endpoint.Triangle, start.Barycentric.x, start.Barycentric.y)) == false)
+                    break;
+                vertex.Throughput = ProjectSpectrum(inoutPath, SampleEmission(emitterInstance, emitterUv)) *
+                                    glassThroughput * (vertex.LastLeaveCosine / (emitterDensity * linkPdf));
+            }
+        }
+        else
+        {
+            vertex.IsFirst = false;
+            float reverse = linkPdf * arrivalCosine;
+            if (vertex.IsLinkDirect == true)
+            {
+                float3 deltaWorld = pointWorld - vertex.LastWorld;
+                float distanceSquared = dot(deltaWorld, deltaWorld);
+                reverse = distanceSquared > 0 ? reverse / distanceSquared : 0;
+            }
+            vertex.ReverseDensity = reverse;
+        }
+        if (IsValidContribution(vertex.Throughput) == false)
+        {
+            MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_THROUGHPUT);
+            return false;
+        }
+        if (HasPositiveComponent(vertex.Throughput) == false)
+            break;
+        float3 contribution;
+        if (ConnectLightSubpathVertex(inoutPath,
+                                      pixel,
+                                      sample,
+                                      depth,
+                                      weights,
+                                      triangle,
+                                      positionWorld,
+                                      scatteringNormalWorld,
+                                      normalWorld,
+                                      viewWorld,
+                                      bsdf,
+                                      throughput,
+                                      cameraForwardDensity,
+                                      vertex,
+                                      random,
+                                      contribution) == false)
+            return false;
+        sum += contribution;
+        // Continue from u_m with the light's direction convention: the light arrived along arrivalWorld.
+        if (index + 1 >= vertexBudget || isSampleOnSide == false || scattering.IsSpecular == true)
+            break;
+        float4 cameraEvaluation;
+        if (TryEvaluateScattering(inoutPath,
+                                  depth,
+                                  vertexBsdf,
+                                  vertexNormalWorld,
+                                  scattering.DirectionWorld,
+                                  arrivalWorld,
+                                  random,
+                                  cameraEvaluation) == false)
+            return false;
+        float shadingArrival = dot(vertexNormalWorld, arrivalWorld);
+        float leaveCosine = abs(dot(vertexScatteringNormalWorld, scattering.DirectionWorld));
+        float3 factor = 0;
+        if (IsCoatedModel(vertexBsdf.Model) == true)
+        {
+            // The layered sample's weight in the light's convention, turned into the camera's by reciprocity.
+            float shadingLeave = dot(vertexNormalWorld, scattering.DirectionWorld);
+            factor = shadingLeave > 0 ? ProjectSpectrum(inoutPath, scattering.Weight) *
+                                            (shadingArrival * leaveCosine / (shadingLeave * arrivalCosine))
+                                      : float3(0);
+        }
+        else if (scattering.Pdf > 0)
+            factor = ProjectSpectrum(inoutPath, cameraEvaluation.xyz) *
+                     (shadingArrival * leaveCosine / (arrivalCosine * scattering.Pdf));
+        float3 nextThroughput = vertex.Throughput * factor;
+        if (IsValidContribution(nextThroughput) == false)
+        {
+            MarkInvalid(inoutPath, depth, LUDUS_REFERENCE_FAILURE_INVALID_THROUGHPUT);
+            return false;
+        }
+        if (HasPositiveComponent(nextThroughput) == false || (scattering.MisPdf > 0) == false)
+            break;
+        vertex.LastSum = ComputeLightSubpathSum(vertex, cameraEvaluation.w);
+        vertex.LastReverseDensity = vertex.ReverseDensity;
+        vertex.LastWorld = pointWorld;
+        vertex.LastLeaveCosine = leaveCosine;
+        vertex.IsLinkDirect = true;
+        vertex.Throughput = nextThroughput;
+        linkPdf = scattering.MisPdf;
+        directionWorld = scattering.DirectionWorld;
+        originWorld = OffsetOrigin(pointWorld, hitTriangle, directionWorld);
+    }
+    if (HasPositiveComponent(sum) == false)
+        return true;
+    // The light segment's optical connection, shared by every vertex of the subpath.
+    float3 transmission;
+    if (glassCount == 0 && hasGlassOverflow == false)
+    {
+        if (TraceProposal(inoutPath,
+                          firstProposal,
+                          firstTriangle,
+                          firstWorld,
+                          pixel,
+                          sample,
+                          depth,
+                          GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT),
+                          transmission) == false)
+        {
+            MarkInvalid(inoutPath,
+                        depth,
+                        (inoutPath.Status & LUDUS_REFERENCE_CAPACITY_FLAG) != 0
+                            ? LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED
+                            : LUDUS_REFERENCE_FAILURE_INVALID_SHADOW_SEGMENT);
+            return false;
+        }
+    }
+    else
+    {
+        // Replay the light segment's glass events in the camera's order, as the camera's relay records them.
+        WaveRelay relay = BeginWaveRelay(OffsetOrigin(firstWorld, firstTriangle, firstArrivalWorld));
+        for (uint glassEvent = glassCount; glassEvent > 0; --glassEvent)
+        {
+            float4 glass = glassEvents[glassEvent - 1];
+            uint flags = glassFlags >> (LIGHT_GLASS_FLAG_BITS * (glassEvent - 1));
+            bool isLightInside = (flags & LIGHT_GLASS_INSIDE_BIT) != 0;
+            bool isReflected = (flags & LIGHT_GLASS_REFLECTED_BIT) != 0;
+            AppendWaveRelayEvent(relay,
+                                 (flags & LIGHT_GLASS_SOLID_BIT) != 0,
+                                 glass.w,
+                                 isReflected == true ? isLightInside : isLightInside == false,
+                                 isReflected,
+                                 glass.xyz);
+        }
+        // A light segment with more glass events than a relay holds: one more event marks the relay conflicting.
+        if (hasGlassOverflow == true)
+        {
+            float4 glass = glassEvents[0];
+            AppendWaveRelayEvent(relay, false, glass.w, false, false, glass.xyz);
+        }
+        CountQuery(inoutPath, true);
+        float2 field = float2(0);
+        bool isAdmitted;
+        WaveQuery status = EvaluateWaveRelay((SceneContext)0,
+                                             relay,
+                                             OffsetLightEndpoint(endpoint, start.DirectionWorld),
+                                             GetOpticalWavelengthWorld(inoutPath),
+                                             GetWaveConnectionOperator(),
+                                             isAdmitted,
+                                             field);
+        float relayed;
+        if (TryResolveRelayTransmission(inoutPath, depth, status, isAdmitted, field, relayed) == false)
+            return false;
+        transmission = relayed;
+    }
+    AddTransport(inoutPath, sum * transmission, depth + 1, false);
+    return true;
+}
+// ComputeRelayedEmissionWeight: the weight of emission that the camera found through glass after its last rough vertex
+// against the light strategies whose light segment reaches that vertex through the same glass.
+float ComputeRelayedEmissionWeight(SubpathWeights weights,
+                                   uint lightCount,
+                                   uint triangle,
+                                   float3 geometricNormalWorld,
+                                   float3 viewWorld)
+{
+    uint emitter;
+    float area = GetArea(triangle);
+    if (weights.HasLastRough == false || weights.Sum <= 0 || FindEmitter(triangle, emitter) == false || area <= 0)
+        return 1;
+    LightEndpoint endpoint = (LightEndpoint)0;
+    endpoint.Triangle = triangle;
+    endpoint.NormalWorld = geometricNormalWorld;
+    endpoint.IsTwoSided = IsEmissionTwoSided(GetInstance(triangle));
+    float emitterDensity = GetEmitterSelection(emitter, lightCount) / area;
+    float cameraEndpointDensity = weights.LinkPdf * abs(dot(geometricNormalWorld, viewWorld));
+    float lightVertexDensity = EvaluateLightDirectionPdf(endpoint, viewWorld) * weights.LastLeaveCosine;
+    if (weights.LastForwardDensity <= 0 || cameraEndpointDensity <= 0)
+        return 0;
+    return 1 / (1 + ComputeSquaredRatio(emitterDensity, cameraEndpointDensity) *
+                        ComputeSquaredRatio(lightVertexDensity, weights.LastForwardDensity) * weights.Sum);
+}
 #endif
 PathSample TracePath(uint pixel, uint sample)
 {
@@ -2980,6 +3840,8 @@ PathSample TracePath(uint pixel, uint sample)
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
     // Glass events since the last rough vertex, for relayed optical connections (reference_path.cpp).
     WaveRelay relay = BeginWaveRelay(ray.OriginWorld);
+    // ReferenceOpticalPathSampling::BidirectionalLightSubpaths: the camera subpath's multiple-importance state.
+    SubpathWeights weights = (SubpathWeights)0;
     if (HasOpticalConnections() == true && (Sampling.z & VISIBLE_SPECTRUM_FLAG) != 0)
         path.WavelengthNanometers =
             SampleWavelengthNanometers(RandomValue(pixel, sample, LUDUS_REFERENCE_WAVELENGTH_DIMENSION), 0);
@@ -3133,6 +3995,8 @@ PathSample TracePath(uint pixel, uint sample)
                 if (TryResolveRelayTransmission(path, depth, status, isAdmitted, field, transmission) == false)
                     return path;
                 weight *= transmission;
+                if (HasLightSubpaths() == true)
+                    weight *= ComputeRelayedEmissionWeight(weights, lights, triangle, geometricNormalWorld, viewWorld);
             }
             weight *= MeasureReferenceEmission(path.Polarization);
 #endif
@@ -3251,12 +4115,17 @@ PathSample TracePath(uint pixel, uint sample)
                                                bsdf.Roughness);
         // A delta lobe is zero in every light proposal's direction, so specular vertices skip next-event estimation.
         LightProposal proposal = (LightProposal)0;
+        bool hasCompetingLightSubpaths = false;
+#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+        hasCompetingLightSubpaths = HasCompetingLightSubpaths(weights);
+#endif
         if (isSpecular == false)
-            proposal = SampleLight(pixel,
-                                   sample,
-                                   depth,
-                                   positionWorld,
-                                   GetWaveLightSamplingWavelengthWorld(path, depth, isPreviousSpecular));
+            proposal = SampleLight(
+                pixel,
+                sample,
+                depth,
+                positionWorld,
+                GetWaveLightSamplingWavelengthWorld(path, depth, isPreviousSpecular, hasCompetingLightSubpaths));
         // The shadow segment is traced after the continuation advances depth.
         uint proposalCoherenceDimension = GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT);
         if (isfinite(proposal.Pdf) == false || proposal.Pdf < 0 || IsValidContribution(proposal.Radiance) == false)
@@ -3312,6 +4181,33 @@ PathSample TracePath(uint pixel, uint sample)
             pendingDirect *= nextEventWeight;
             hasShadow = HasPositiveComponent(pendingDirect);
         }
+        // The camera's density of this rough vertex given the rough vertex before it (ComputeCameraForwardDensity).
+        float cameraForwardDensity =
+            isSpecular == false && HasLightSubpaths() == true
+                ? ComputeCameraForwardDensity(weights, positionWorld, abs(dot(scatteringNormalWorld, viewWorld)))
+                : 0;
+        if (hasShadow == true && HasLightSubpaths() == true)
+        {
+            float nextEventWeight;
+            if (ComputeSubpathNextEventWeight(path,
+                                              pixel,
+                                              sample,
+                                              depth,
+                                              weights,
+                                              proposal,
+                                              bsdf,
+                                              triangle,
+                                              positionWorld,
+                                              scatteringNormalWorld,
+                                              normalWorld,
+                                              viewWorld,
+                                              previousPositionWorld,
+                                              cameraForwardDensity,
+                                              nextEventWeight) == false)
+                return path;
+            pendingDirect *= nextEventWeight;
+            hasShadow = HasPositiveComponent(pendingDirect);
+        }
 #endif
         if (isSpecular == false && Tile.x != 0 &&
             TraceDirectionalLight(path,
@@ -3339,6 +4235,21 @@ PathSample TracePath(uint pixel, uint sample)
                                viewWorld,
                                bsdf,
                                throughput) == false)
+            return path;
+        if (isSpecular == false && HasLightSubpaths() == true && depth + 1 < Dimensions.z &&
+            ConnectLightSubpath(path,
+                                pixel,
+                                sample,
+                                depth,
+                                weights,
+                                triangle,
+                                positionWorld,
+                                scatteringNormalWorld,
+                                normalWorld,
+                                viewWorld,
+                                bsdf,
+                                throughput,
+                                cameraForwardDensity) == false)
             return path;
 #endif
         float3 samples = float3(RandomValue(pixel, sample, GetBounceDimension(depth, BSDF_LOBE_SLOT)),
@@ -3461,6 +4372,36 @@ PathSample TracePath(uint pixel, uint sample)
                                                          outgoingWorld,
                                                          evaluation.xyz,
                                                          specularValue);
+                }
+                if (HasLightSubpaths() == true)
+                {
+                    if (isSpecular == true)
+                        weights.IsLinkDirect = false;
+                    else
+                    {
+                        float subpathSum;
+                        if (ComputeCameraSubpathSum(path,
+                                                    pixel,
+                                                    sample,
+                                                    depth,
+                                                    weights,
+                                                    bsdf,
+                                                    normalWorld,
+                                                    positionWorld,
+                                                    viewWorld,
+                                                    outgoingWorld,
+                                                    subpathSum) == false)
+                            return path;
+                        weights.HasEarlierDirectLink = weights.HasEarlierDirectLink == true ||
+                                                       (weights.HasLastRough == true && weights.IsLinkDirect == true);
+                        weights.Sum = subpathSum;
+                        weights.LastRoughWorld = positionWorld;
+                        weights.LastForwardDensity = cameraForwardDensity;
+                        weights.LastLeaveCosine = abs(dot(scatteringNormalWorld, outgoingWorld));
+                        weights.LinkPdf = evaluation.w;
+                        weights.HasLastRough = true;
+                        weights.IsLinkDirect = true;
+                    }
                 }
 #endif
                 previousPositionWorld = positionWorld;
