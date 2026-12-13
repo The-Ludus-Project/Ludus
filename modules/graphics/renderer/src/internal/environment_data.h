@@ -43,6 +43,8 @@ struct EnvironmentData final
 void RetainEnvironment(EnvironmentData* dataOrNull) noexcept;
 void ReleaseEnvironment(EnvironmentData* dataOrNull) noexcept;
 void EvaluateEnvironmentBasis(math::Vector3 direction, float32* outBasis) noexcept;
+/// Project validated, nonempty latitude/longitude pixels into the raster diffuse coefficients.
+void ProjectEnvironmentIrradiance(EnvironmentData& inoutData) noexcept;
 math::Vector3 EvaluateEnvironment(const EnvironmentData&, math::Vector3 direction) noexcept;
 /// Bilinear RGB reconstruction for the camera-visible atmosphere, wrapping longitude and clamping latitude.
 [[nodiscard]] math::Vector3 EvaluateFilteredEnvironment(const EnvironmentData& data,

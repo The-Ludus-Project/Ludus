@@ -39,7 +39,7 @@ template <typename ElementType>
 }
 
 /// Metric distance to each D8 neighbour, in TerrainFlowDirection order; D8 drops divide by it.
-using NeighbourDistances = foundation::StaticArray<float32, TERRAIN_FLOW_NEIGHBOURS>;
+using NeighbourDistances = foundation::StaticArray<float64, TERRAIN_FLOW_NEIGHBOURS>;
 
 [[nodiscard]] NeighbourDistances ComputeNeighbourDistances(const TerrainFieldGrid& grid) noexcept
 {
@@ -47,8 +47,8 @@ using NeighbourDistances = foundation::StaticArray<float32, TERRAIN_FLOW_NEIGHBO
     for (uint32 ordinal = 0; ordinal < TERRAIN_FLOW_NEIGHBOURS; ++ordinal)
     {
         const TerrainFlowOffset offset = GetTerrainFlowOffset(static_cast<TerrainFlowDirection>(ordinal));
-        const float32 x = static_cast<float32>(offset.X) * grid.SpacingXMetres;
-        const float32 z = static_cast<float32>(offset.Z) * grid.SpacingZMetres;
+        const float64 x = static_cast<float64>(offset.X) * static_cast<float64>(grid.SpacingXMetres);
+        const float64 z = static_cast<float64>(offset.Z) * static_cast<float64>(grid.SpacingZMetres);
         distances[ordinal] = math::Sqrt(x * x + z * z);
     }
     return distances;
@@ -246,9 +246,9 @@ void RouteFlow(const TerrainFieldGrid& grid, DrainageScratch& inoutScratch) noex
         for (uint32 x = 0; x < grid.Columns; ++x)
         {
             const uint32 sample = z * grid.Columns + x;
-            const float32 elevation = inoutScratch.FilledElevation[sample];
+            const float64 elevation = static_cast<float64>(inoutScratch.FilledElevation[sample]);
             TerrainFlowDirection chosen = TerrainFlowDirection::Outlet;
-            float32 steepestDrop = 0;
+            float64 steepestDrop = 0;
             for (uint32 ordinal = 0; ordinal < TERRAIN_FLOW_NEIGHBOURS; ++ordinal)
             {
                 const TerrainFlowDirection direction = static_cast<TerrainFlowDirection>(ordinal);
@@ -257,7 +257,8 @@ void RouteFlow(const TerrainFieldGrid& grid, DrainageScratch& inoutScratch) noex
                 {
                     continue;
                 }
-                const float32 drop = (elevation - inoutScratch.FilledElevation[neighbour]) / distances[ordinal];
+                const float64 drop =
+                    (elevation - static_cast<float64>(inoutScratch.FilledElevation[neighbour])) / distances[ordinal];
                 if (drop > steepestDrop)
                 {
                     steepestDrop = drop;
@@ -346,6 +347,14 @@ TerrainFieldStatus TryComputeTerrainSlope(const TerrainFieldGrid& grid,
     {
         return TerrainFieldStatus::NonFiniteInput;
     }
+    // A late out-of-range gradient must leave even the first output untouched.
+    Array<float32> slopes;
+    if (slopes.TryResize(samples) == false)
+    {
+        return TerrainFieldStatus::AllocationFailed;
+    }
+    // Widen before subtraction and spacing multiplication. Even the square of
+    // the largest finite binary32 rise divided by the smallest run fits in binary64.
     for (uint32 z = 0; z < grid.Rows; ++z)
     {
         const uint32 previousZ = z == 0 ? z : z - 1;
@@ -354,16 +363,24 @@ TerrainFieldStatus TryComputeTerrainSlope(const TerrainFieldGrid& grid,
         {
             const uint32 previousX = x == 0 ? x : x - 1;
             const uint32 nextX = math::Min(x + 1, grid.Columns - 1);
-            const float32 runX = static_cast<float32>(nextX - previousX) * grid.SpacingXMetres;
-            const float32 runZ = static_cast<float32>(nextZ - previousZ) * grid.SpacingZMetres;
-            const float32 riseX =
-                elevationMetres[z * grid.Columns + nextX] - elevationMetres[z * grid.Columns + previousX];
-            const float32 riseZ =
-                elevationMetres[nextZ * grid.Columns + x] - elevationMetres[previousZ * grid.Columns + x];
-            const float32 gradientX = riseX / runX;
-            const float32 gradientZ = riseZ / runZ;
-            outSlope[z * grid.Columns + x] = math::Sqrt(gradientX * gradientX + gradientZ * gradientZ);
+            const float64 runX = static_cast<float64>(nextX - previousX) * static_cast<float64>(grid.SpacingXMetres);
+            const float64 runZ = static_cast<float64>(nextZ - previousZ) * static_cast<float64>(grid.SpacingZMetres);
+            const float64 riseX = static_cast<float64>(elevationMetres[z * grid.Columns + nextX]) -
+                                  static_cast<float64>(elevationMetres[z * grid.Columns + previousX]);
+            const float64 riseZ = static_cast<float64>(elevationMetres[nextZ * grid.Columns + x]) -
+                                  static_cast<float64>(elevationMetres[previousZ * grid.Columns + x]);
+            const float64 gradientX = riseX / runX;
+            const float64 gradientZ = riseZ / runZ;
+            const float64 magnitude = math::Sqrt(gradientX * gradientX + gradientZ * gradientZ);
+            if (math::TryConvertToFloat32(magnitude, slopes[z * grid.Columns + x]) == false)
+            {
+                return TerrainFieldStatus::InvalidArgument;
+            }
         }
+    }
+    for (usize sample = 0; sample < samples; ++sample)
+    {
+        outSlope[sample] = slopes[sample];
     }
     return TerrainFieldStatus::Success;
 }
@@ -403,19 +420,28 @@ TerrainFieldStatus TryComputeTerrainDrainage(const TerrainFieldGrid& grid,
     (void)processed;
 
     TerrainDrainageSummary summary;
+    float64 maximumFillMetres = 0;
     for (usize sample = 0; sample < samples; ++sample)
     {
-        const float32 fill = scratch.FilledElevation[sample] - elevationMetres[sample];
+        const float64 fill =
+            static_cast<float64>(scratch.FilledElevation[sample]) - static_cast<float64>(elevationMetres[sample]);
         if (fill > 0)
         {
             ++summary.FilledSamples;
-            summary.MaximumFillMetres = math::Max(summary.MaximumFillMetres, fill);
+            maximumFillMetres = math::Max(maximumFillMetres, fill);
         }
         if (scratch.Direction[sample] == TerrainFlowDirection::Outlet)
         {
             ++summary.OutletSamples;
             summary.OutletAccumulation += scratch.Accumulation[sample];
         }
+    }
+    if (math::TryConvertToFloat32(maximumFillMetres, summary.MaximumFillMetres) == false)
+    {
+        return TerrainFieldStatus::InvalidArgument;
+    }
+    for (usize sample = 0; sample < samples; ++sample)
+    {
         outFilledElevationMetres[sample] = scratch.FilledElevation[sample];
         outFlowDirection[sample] = scratch.Direction[sample];
         outAccumulation[sample] = scratch.Accumulation[sample];
@@ -463,12 +489,13 @@ TerrainFieldStatus TryComputeTerrainWetness(const TerrainFieldGrid& grid,
     const float64 minimumIndex = static_cast<float64>(parameters.MinimumIndex);
     const float64 indexRange = static_cast<float64>(parameters.MaximumIndex) - minimumIndex;
     const float64 minimumSlope = static_cast<float64>(parameters.MinimumSlope);
-    const float64 sampleAreaSquareMetres = static_cast<float64>(GetTerrainSampleAreaSquareMetres(grid));
-    const float64 contourWidthMetres = math::Sqrt(sampleAreaSquareMetres);
+    // Specific catchment area is accumulation times the geometric mean cell width.
+    // Widen before taking the product, which can overflow or underflow in binary32.
+    const float64 contourWidthMetres =
+        math::Sqrt(static_cast<float64>(grid.SpacingXMetres) * static_cast<float64>(grid.SpacingZMetres));
     for (usize sample = 0; sample < samples; ++sample)
     {
-        const float64 catchmentArea =
-            static_cast<float64>(accumulation[sample]) * sampleAreaSquareMetres / contourWidthMetres;
+        const float64 catchmentArea = static_cast<float64>(accumulation[sample]) * contourWidthMetres;
         const float64 tangent = math::Max(static_cast<float64>(slope[sample]), minimumSlope);
         const float64 index = math::Log(catchmentArea / tangent);
         outWetness[sample] = static_cast<float32>(math::Clamp((index - minimumIndex) / indexRange, 0.0, 1.0));

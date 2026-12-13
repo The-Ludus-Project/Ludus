@@ -77,9 +77,10 @@ inline constexpr usize TOUCH_CONTACT_CAPACITY = 16;
 - iOS converts `locationInView:` (points of the game view) by the layer scale.
   Android positions are already pixels; the adapter subtracts the game surface's
   origin in the window, which is normally zero because the GameActivity surface
-  fills the window (M1 verifies it). If Android pre-rotates the
-  swapchain (an [M2 decision](mobile-application-lifecycle.md#surfaces-and-generations)),
-  positions still use the presented orientation, never the pre-transform space.
+  fills the window (M1 verifies it). The
+  [Android fixture](mobile-application-lifecycle.md#surfaces-and-generations)
+  draws in this same window orientation. Keep touch positions in that space
+  even when the surface reports a rotation.
 - Safe-area insets do not offset positions. UI hit-testing applies insets to its
   layout rectangles; gameplay that needs logical units divides by the published
   `Scale`.

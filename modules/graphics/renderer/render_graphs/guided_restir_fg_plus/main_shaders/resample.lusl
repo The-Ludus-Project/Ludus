@@ -33,7 +33,7 @@
                                                  gather.GeometricNormalWorld);
     }
     SetFgReceiver(receiver, launch, inout shifted);
-    outTarget = ComputeFgLuminance(EvaluateFgPath(scene, shifted, receiver, true, inout inoutQueries));
+    outTarget = ComputeSceneLinearLuminance(EvaluateFgPath(scene, shifted, receiver, true, inout inoutQueries));
     if (outJacobian <= 0 || IsFiniteBits(outJacobian) == false || outTarget <= 0)
     {
         outJacobian = 0;
@@ -52,8 +52,9 @@ FgPathReservoir MergeFgPathsBody(in SceneContext scene,
         return own;
     FgPoint ownReceiver = LoadFgReceiver(scene, own, inout inoutQueries);
     FgPoint otherReceiver = LoadFgReceiver(scene, other, inout inoutQueries);
-    float32 ownTarget = ComputeFgLuminance(EvaluateFgPath(scene, own, ownReceiver, false, inout inoutQueries));
-    float32 otherTarget = ComputeFgLuminance(EvaluateFgPath(scene, other, otherReceiver, false, inout inoutQueries));
+    float32 ownTarget = ComputeSceneLinearLuminance(EvaluateFgPath(scene, own, ownReceiver, false, inout inoutQueries));
+    float32 otherTarget =
+        ComputeSceneLinearLuminance(EvaluateFgPath(scene, other, otherReceiver, false, inout inoutQueries));
     float32 otherJacobian = 0.0;
     float32 shiftedOtherTarget = 0.0;
     FgPathReservoir shiftedOther = ShiftFgPath(scene, launch, other, inout inoutQueries, out otherJacobian, out shiftedOtherTarget);

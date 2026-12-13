@@ -108,14 +108,15 @@ def expand(programs, techniques, snapshot, helper, build, has_surface_charts=Fal
     # Capture the renderer manifest and its literal shader closure; consumers never guess paths/entries.
     build.require('_ludus_forward/recipes.json' not in snapshot.files, 'Source', 'ForwardLit', 'reserved engine forward helper path')
     captured = set()
-    snapshot.capture('_ludus_forward/recipes.json', build.read(helper / 'recipes.json'), external=helper / 'recipes.json')
+    snapshot.capture('_ludus_forward/recipes.json', build.read(helper / 'recipes.json', build.MAX_HELPER_FILE),
+                     external=helper / 'recipes.json')
     def capture(filename):
         relative = '_ludus_forward/' + filename
         if relative in captured:
             return
         build.require(relative not in snapshot.files, 'Source', relative, 'reserved engine forward helper path')
         captured.add(relative)
-        data = build.read(helper / filename)
+        data = build.read(helper / filename, build.MAX_HELPER_FILE)
         snapshot.capture(relative, data, external=helper / filename)
         # LUSL names Slang libraries with `extern slang "path"` as well as headers with `#include`.
         pattern = language.NAMED_PATH if filename.endswith(language.LANGUAGE_FILES) else re.compile(

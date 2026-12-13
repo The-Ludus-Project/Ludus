@@ -80,10 +80,10 @@ math::Vector4 GpuVector(math::Vector3 value, float32 w = 0) noexcept
 }
 // AreSceneCapturesEqual and WriteGpuPreviewCaptureUniform together name every field; classify a new
 // ReferenceCaptureDescription field in one of them. The description holds borrowed pointers and counts, so its size
-// follows the pointer width: 232 bytes on 64-bit targets and 200 bytes on 32-bit targets such as wasm32 (eight-byte
+// follows the pointer width: 248 bytes on 64-bit targets and 216 bytes on 32-bit targets such as wasm32 (eight-byte
 // aligned).
-constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT = 240;
-constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_32_BIT = 208;
+constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT = 248;
+constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_32_BIT = 216;
 constexpr usize POINTER_BYTES_64_BIT = 8;
 constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES = sizeof(void*) == POINTER_BYTES_64_BIT
                                                          ? EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT
@@ -114,6 +114,8 @@ bool AreSceneCapturesEqual(const ReferenceCaptureDescription& left, const Refere
            left.HasOpticalLightPolarizer == right.HasOpticalLightPolarizer &&
            left.OpticalAnalyzerAxisWorld == right.OpticalAnalyzerAxisWorld &&
            left.OpticalLightPolarizerAxisWorld == right.OpticalLightPolarizerAxisWorld &&
+           left.OpticalAnalyzerEllipticity == right.OpticalAnalyzerEllipticity &&
+           left.OpticalLightPolarizerEllipticity == right.OpticalLightPolarizerEllipticity &&
            left.MediumOrNull == right.MediumOrNull && left.StrandsOrNull == right.StrandsOrNull &&
            left.AtmosphereBackgroundOrNull == right.AtmosphereBackgroundOrNull &&
            left.ProbeRays.GetDataOrNull() == right.ProbeRays.GetDataOrNull() &&

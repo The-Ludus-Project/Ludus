@@ -179,7 +179,7 @@ public:
     HostedEndpointStatus SendRelativePointerMotion(const input::RelativePointerMotion& motion) noexcept;
     HostedEndpointStatus SendKey(input::Key key, input::KeyTransition transition, bool isRepeat) noexcept;
     HostedEndpointStatus SendClose() noexcept;
-    HostedEndpointStatus SendRelease(uint32 generation, uint32 image) noexcept;
+    HostedEndpointStatus SendRelease(uint32 generation, uint32 image, foundation::uint64 sequence) noexcept;
     HostedEndpointStatus SendPresented(uint32 generation, uint32 image, foundation::uint64 sequence) noexcept;
     HostedEndpointStatus SendRecordingRequest(const HostedRecordingRequest& request) noexcept;
     HostedEndpointStatus SendCaptureRequest(const HostedCaptureRequest& request) noexcept;

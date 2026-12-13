@@ -8,7 +8,6 @@
 
 #include <QAction>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QMenu>
 #include <QPointer>
 #include <QTextCursor>
@@ -378,23 +377,9 @@ void CodeStatusBar::updateFromHost()
 
 void CodeStatusBar::showGoToLine()
 {
-    CodeEditor* editor = editorOrNull();
-    if (editor == nullptr)
+    if (CodeEditor* editorOrNull = this->editorOrNull(); editorOrNull != nullptr)
     {
-        return;
-    }
-    bool isAccepted = false;
-    const int line = QInputDialog::getInt(this,
-                                          QStringLiteral("Go to Line"),
-                                          QStringLiteral("Line"),
-                                          editor->textCursor().blockNumber() + 1,
-                                          1,
-                                          editor->blockCount(),
-                                          1,
-                                          &isAccepted);
-    if (isAccepted == true)
-    {
-        editor->GoToLine(line);
+        editorOrNull->ShowGoToLineDialog();
     }
 }
 

@@ -1007,6 +1007,18 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         else if (shouldVerifySwitch == true)
         {
+            if (frames == 0)
+            {
+                // The first presented frame shows where the saved or selected spawn started the session.
+                LUDUS_LOG_INFO(LOG_PLAYER,
+                               "Fixture frame {} eye {} {} {} yaw {} pitch {}",
+                               frames,
+                               world.EyeWorld.X,
+                               world.EyeWorld.Y,
+                               world.EyeWorld.Z,
+                               world.Aim.Yaw,
+                               world.Aim.Pitch);
+            }
             if (frames == SWITCH_FIXTURE_END)
             {
 #if LUDUS_COMPILED_LOG_LEVEL <= LUDUS_LOG_LEVEL_INFO

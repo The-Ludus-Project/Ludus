@@ -421,6 +421,7 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_edge_diffraction_tests.cpp
         tests/wave_sampling_tests.cpp
         tests/wave_polarization_tests.cpp
+        tests/wave_elliptical_polarization_tests.cpp
         tests/wave_fraunhofer_diffraction_tests.cpp
         tests/wave_relay_tests.cpp
         tests/wave_astigmatism_tests.cpp
@@ -1001,6 +1002,17 @@ function(ludus_add_render_graph_pixel_fixtures target)
     target_link_libraries(${target} PRIVATE Ludus::FoundationFilesystem)
 endfunction()
 
+# Issue 2222: two ordered scene compute passes share a 9,232-byte native record, which Direct3D 12 holds in
+# byte-address storage. Cook it for the profiles RG2_TEST_PROFILES names in the calling scope.
+function(ludus_add_native_edge_table_fixture target)
+    set(staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/${target}/native_edge_table")
+    ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/native_edge_table" "${staged}")
+    ludus_compile_render_graph(TARGET ${target} NAME rg2_native_edge_table
+        MANIFEST "${staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_native_edge_table_RUNTIME_PACKAGE PARENT_PATH directory)
+    target_compile_definitions(${target} PRIVATE LUDUS_RG3_NATIVE_EDGE_TABLE_DIRECTORY="${directory}")
+endfunction()
+
 # Disable every ToneMap node of a staged root graph, so the graph exports clamped linear colour.
 include("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/renderer/linear_graph.cmake")
 
@@ -1185,6 +1197,7 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
         renderer_atmosphere_skin_deferred)
     set(RG2_TEST_PROFILES "[\"dxil\"]")
     ludus_add_render_graph_pixel_fixtures(ludus_render_graph_dxil_tests)
+    ludus_add_native_edge_table_fixture(ludus_render_graph_dxil_tests)
     ludus_add_default_render_graph_fixtures(ludus_render_graph_dxil_tests)
     target_link_libraries(ludus_render_graph_dxil_tests PRIVATE Ludus::ShaderDevelopment Ludus::FoundationTime)
     target_compile_definitions(ludus_render_graph_dxil_tests PRIVATE
@@ -1483,6 +1496,34 @@ if(TARGET ludus_renderer_render_tests)
     cmake_path(GET wave_scene_crossed_polarizers_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_polarizers_directory)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE
         LUDUS_WAVE_SCENE_CROSSED_POLARIZERS_TEMPLATE_DIRECTORY="${wave_scene_polarizers_directory}")
+    # The shipped template between right-circular polarizers (issue #2957): a right-circular polarizer on every light
+    # and a right-circular camera analyzer, so the graph tests check that a mirror at normal incidence flips the
+    # handedness that the analyzer then extinguishes.
+    set(wave_scene_circular_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_circular_polarizers_graph")
+    ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_circular_staged}")
+    string(REGEX REPLACE "(\"WT_LIGHT_POLARIZER\"[^}]*\"value\": )0" "\\11" wave_scene_circular_manifest
+        "${wave_scene_manifest}")
+    string(REGEX REPLACE "(\"WT_CAMERA_POLARIZER\"[^}]*\"value\": )0" "\\11" wave_scene_circular_manifest
+        "${wave_scene_circular_manifest}")
+    string(REGEX REPLACE "(\"WT_LIGHT_POLARIZER_ELLIPTICITY_DEGREES\"[^}]*\"value\": )0" "\\145"
+        wave_scene_circular_manifest "${wave_scene_circular_manifest}")
+    string(REGEX REPLACE "(\"WT_CAMERA_POLARIZER_ELLIPTICITY_DEGREES\"[^}]*\"value\": )0" "\\145"
+        wave_scene_circular_manifest "${wave_scene_circular_manifest}")
+    if(NOT wave_scene_circular_manifest MATCHES "\"WT_LIGHT_POLARIZER\"[^}]*\"value\": 1"
+       OR NOT wave_scene_circular_manifest MATCHES "\"WT_CAMERA_POLARIZER\"[^}]*\"value\": 1"
+       OR NOT wave_scene_circular_manifest MATCHES "\"WT_LIGHT_POLARIZER_ELLIPTICITY_DEGREES\"[^}]*\"value\": 45"
+       OR NOT wave_scene_circular_manifest MATCHES "\"WT_CAMERA_POLARIZER_ELLIPTICITY_DEGREES\"[^}]*\"value\": 45"
+       OR NOT wave_scene_circular_manifest MATCHES "\"WT_POLARIZATION\"[^}]*\"value\": 1")
+        message(FATAL_ERROR "The wave-tracing template no longer declares WT_POLARIZATION 1, unset polarizers and zero "
+            "ellipticities; update the circular-polarizer graph variant in ${CMAKE_CURRENT_LIST_FILE}.")
+    endif()
+    file(CONFIGURE OUTPUT "${wave_scene_circular_staged}/main.lushader.json"
+        CONTENT "${wave_scene_circular_manifest}" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_wave_graph_tests NAME wave_scene_circular_polarizers_graph
+        MANIFEST "${wave_scene_circular_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET wave_scene_circular_polarizers_graph_RUNTIME_PACKAGE PARENT_PATH wave_scene_circular_directory)
+    target_compile_definitions(ludus_wave_graph_tests PRIVATE
+        LUDUS_WAVE_SCENE_CIRCULAR_POLARIZERS_TEMPLATE_DIRECTORY="${wave_scene_circular_directory}")
     # Every template correctness case gets its own bounded acceptance deadline.
     catch_discover_tests(ludus_wave_graph_tests TEST_SPEC "~[.]" TEST_PREFIX "ludus_wave_graph_pixels: "
         TEST_LIST LUDUS_WAVE_GRAPH_CASES EXTRA_ARGS --durations yes
@@ -2017,6 +2058,7 @@ if(TARGET ludus_renderer_render_tests)
     ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_compute_mixed
         MANIFEST "${compute_mixed_staged}/main.lushader.json" RUNTIME_PACKAGE)
     cmake_path(GET rg2_compute_mixed_RUNTIME_PACKAGE PARENT_PATH compute_mixed_package_directory)
+    ludus_add_native_edge_table_fixture(ludus_render_graph_ray_tests)
     # Single-pass RayTracingPipeline reference for the compute-ray-tracing template (C4).
     set(direct_lighting_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/direct_lighting_reference")
     set(direct_lighting_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/direct_lighting_reference")

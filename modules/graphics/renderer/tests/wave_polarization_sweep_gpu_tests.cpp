@@ -60,7 +60,10 @@ void WriteCase(const sweep::SweepCase& sweepCase, usize caseIndex, math::Vector4
     outRecords[LUDUS_WAVE_POLARIZATION_SWEEP_LIGHT_RECORD] =
         MakeRecord(sweepCase.LightAxisWorld, sweepCase.HasLightPolarizer == true ? 1.0F : 0.0F);
     const math::Vector2 turn = GetTurn(caseIndex);
-    outRecords[LUDUS_WAVE_POLARIZATION_SWEEP_TURN_RECORD] = {turn.X, turn.Y, 0, 0};
+    outRecords[LUDUS_WAVE_POLARIZATION_SWEEP_TURN_RECORD] = {turn.X,
+                                                             turn.Y,
+                                                             sweepCase.AnalyzerEllipticity,
+                                                             sweepCase.LightEllipticity};
     for (usize index = 0; index < sweepCase.EventCount; ++index)
     {
         const sweep::SweepEvent& event = sweepCase.Events[index];

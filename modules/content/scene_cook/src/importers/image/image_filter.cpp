@@ -11,7 +11,6 @@ namespace math = foundation::math;
 namespace
 {
 constexpr usize FILTER_SAMPLE_COUNT = 4;
-constexpr usize COLOR_CHANNEL_COUNT = 3;
 constexpr usize CHANNEL_VALUE_COUNT = static_cast<usize>(DECODED_IMAGE_CHANNEL_MAXIMUM) + 1;
 constexpr float32 CHANNEL_MAXIMUM = static_cast<float32>(DECODED_IMAGE_CHANNEL_MAXIMUM);
 constexpr float32 FILTER_WEIGHT = 1.0F / static_cast<float32>(FILTER_SAMPLE_COUNT);
@@ -41,7 +40,9 @@ bool TryHalveImage(DecodedImage& inoutImage, ImageReductionProfile profile) noex
         return false;
     }
     foundation::StaticArray<float32, CHANNEL_VALUE_COUNT> linearChannels{};
-    if (profile == ImageReductionProfile::SrgbColor)
+    const bool isColor =
+        profile == ImageReductionProfile::SrgbColor || profile == ImageReductionProfile::SrgbMaskedColor;
+    if (isColor == true)
     {
         for (usize value = 0; value < CHANNEL_VALUE_COUNT; ++value)
         {
@@ -63,17 +64,31 @@ bool TryHalveImage(DecodedImage& inoutImage, ImageReductionProfile profile) noex
             const usize right = usize{math::Min(x * 2 + 1, inoutImage.Width - 1)} * DECODED_IMAGE_CHANNEL_COUNT;
             const foundation::StaticArray<const uint8*, FILTER_SAMPLE_COUNT> samples{
                 {top + left, top + right, bottom + left, bottom + right}};
+            // Thanks to Bartosz Ciechanowski, "Alpha Compositing", Filtering and Interpolation,
+            // https://ciechanow.ski/alpha-compositing/
+            // Average associated linear colour for a cut-out,
+            // then store straight RGB. A fully transparent footprint retains the ordinary mean fill colour.
+            float32 coverageSum = 0;
+            if (profile == ImageReductionProfile::SrgbMaskedColor)
+            {
+                for (const uint8* sample : samples)
+                {
+                    coverageSum += static_cast<float32>(sample[ALPHA_CHANNEL]);
+                }
+            }
             uint8* destination = texels.GetData() + (usize{y} * width + x) * DECODED_IMAGE_CHANNEL_COUNT;
             for (usize channel = 0; channel < DECODED_IMAGE_CHANNEL_COUNT; ++channel)
             {
-                if (profile == ImageReductionProfile::SrgbColor && channel < COLOR_CHANNEL_COUNT)
+                if (isColor == true && channel < ALPHA_CHANNEL)
                 {
                     float32 linear = 0;
                     for (const uint8* sample : samples)
                     {
-                        linear += linearChannels[sample[channel]];
+                        const float32 weight = coverageSum > 0 ? static_cast<float32>(sample[ALPHA_CHANNEL]) : 1.0F;
+                        linear += weight * linearChannels[sample[channel]];
                     }
-                    destination[channel] = EncodeUnitChannel(math::EncodeSrgb(linear * FILTER_WEIGHT));
+                    const float32 mean = coverageSum > 0 ? linear / coverageSum : linear * FILTER_WEIGHT;
+                    destination[channel] = EncodeUnitChannel(math::EncodeSrgb(mean));
                 }
                 else
                 {

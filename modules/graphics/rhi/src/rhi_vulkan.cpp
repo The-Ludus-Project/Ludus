@@ -155,7 +155,7 @@ struct VulkanSurface final
     uint64 PresentedFrames = 0;
 };
 /// @brief Vulkan instance, device, queue, frames, surfaces and fullscreen resources of one
-/// device owner (R14c). Every owner creates its own instance and device; see AcquireLoader.
+/// device owner (R14c). Owners that create their own device share one VkInstance (see SharedVulkanInstance).
 struct VulkanState final
 {
     VkInstance Instance = VK_NULL_HANDLE;

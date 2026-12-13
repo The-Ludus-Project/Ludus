@@ -440,20 +440,33 @@ MathStatus TryRaySphere(const Ray3& ray, const Sphere& sphere, const RayInterval
         return MathStatus::InvalidArgument;
     }
 
-    const float64 ox = (float64)ray.Origin.X - static_cast<float64>(sphere.Center.X);
-    const float64 oy = (float64)ray.Origin.Y - static_cast<float64>(sphere.Center.Y);
-    const float64 oz = (float64)ray.Origin.Z - static_cast<float64>(sphere.Center.Z);
-    const float64 dx = static_cast<float64>(ray.Direction.X), dy = static_cast<float64>(ray.Direction.Y),
-                  dz = static_cast<float64>(ray.Direction.Z);
-    const float64 a = dx * dx + dy * dy + dz * dz;
-    const float64 b = ox * dx + oy * dy + oz * dz; // half-b
-    const float64 c = ox * ox + oy * oy + oz * oz - (float64)sphere.Radius * static_cast<float64>(sphere.Radius);
-    const float64 discriminant = b * b - a * c;
+    const Vector3d offset{
+        static_cast<float64>(ray.Origin.X) - static_cast<float64>(sphere.Center.X),
+        static_cast<float64>(ray.Origin.Y) - static_cast<float64>(sphere.Center.Y),
+        static_cast<float64>(ray.Origin.Z) - static_cast<float64>(sphere.Center.Z),
+    };
+    const Vector3d direction{
+        static_cast<float64>(ray.Direction.X),
+        static_cast<float64>(ray.Direction.Y),
+        static_cast<float64>(ray.Direction.Z),
+    };
+    const float64 radius = static_cast<float64>(sphere.Radius);
+    const float64 radiusSquared = radius * radius;
+    const float64 a = Dot(direction, direction);
+
+    // Thanks to Eric Haines, Johannes Günther and Tomas Akenine-Möller, "Precision Improvements for
+    // Ray/Sphere Intersection", Ray Tracing Gems, ch. 7 (https://doi.org/10.1007/978-1-4842-4427-2_7).
+    // Compare squared perpendicular distance with radius squared. The cross product keeps both
+    // scaled by a, avoiding normalization and cancellation between large longitudinal terms.
+    const Vector3d cross = Cross(offset, direction);
+    const float64 discriminant = a * radiusSquared - Dot(cross, cross);
     if (discriminant < 0.0)
     {
         out = RayHit{HitResult::Miss, 0.0, 0.0};
         return MathStatus::Success;
     }
+    const float64 b = Dot(offset, direction); // half the linear coefficient
+    const float64 c = Dot(offset, offset) - radiusSquared;
     const float64 sqrtDisc = std::sqrt(discriminant);
     // Cancellation-resistant roots: q = -b - copysign(sqrtDisc, b).
     const float64 q = -b - std::copysign(sqrtDisc, b == 0.0 ? 1.0 : b);

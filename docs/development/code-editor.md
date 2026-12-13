@@ -424,6 +424,11 @@ writes nothing to the package; the work files are removed afterwards. A shader
 that several programs include shows different code for each context. A
 context that never calls the shader's functions may show no lines from it.
 
+To jump to a line in the generated text, focus **Target Code** and press
+**Ctrl+G** (**Command+G** on macOS). Enter a line number starting at 1.
+The dialog starts at the current line. Cancel keeps the caret in place.
+The same shortcut in a source tab uses that tab's line numbers.
+
 - **Source to generated.** The line under the shader's caret marks every
   generated line it produced, and the window scrolls to the first.
 - **Generated to source.** Moving the caret in the generated code moves the

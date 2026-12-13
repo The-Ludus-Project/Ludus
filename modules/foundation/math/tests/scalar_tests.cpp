@@ -46,6 +46,48 @@ TEST_CASE("TrySmoothStep ranged rejects bad bounds", "[math][scalar]")
     REQUIRE(v == keep);
 }
 
+namespace
+{
+template <typename ScalarType>
+void CheckSmoothStepRange()
+{
+    constexpr ScalarType HIGH = std::numeric_limits<ScalarType>::max();
+    constexpr ScalarType HALF = ScalarType{0.5};
+    constexpr ScalarType LOW = -HIGH;
+    constexpr ScalarType ZERO = ScalarType{0};
+    constexpr ScalarType ONE = ScalarType{1};
+    ScalarType result = ZERO;
+    CHECK(TrySmoothStep(LOW, HIGH, LOW, result) == MathStatus::Success);
+    CHECK(result == ZERO);
+    CHECK(TrySmoothStep(LOW, HIGH, ZERO, result) == MathStatus::Success);
+    CHECK(result == HALF);
+    CHECK(TrySmoothStep(LOW, HIGH, HIGH, result) == MathStatus::Success);
+    CHECK(result == ONE);
+
+    // The normalized position of zero on [-max/2, max] is one third.
+    CHECK(TrySmoothStep(LOW * HALF, HIGH, ZERO, result) == MathStatus::Success);
+    CHECK(std::fabs(result - ScalarType{7} / ScalarType{27}) <= std::numeric_limits<ScalarType>::epsilon());
+    CHECK(TrySmoothStep(LOW * HALF, HIGH, LOW, result) == MathStatus::Success);
+    CHECK(result == ZERO);
+    CHECK(TrySmoothStep(LOW, HIGH * HALF, HIGH, result) == MathStatus::Success);
+    CHECK(result == ONE);
+
+    constexpr ScalarType SMALL = std::numeric_limits<ScalarType>::min();
+    CHECK(TrySmoothStep(-SMALL, SMALL, ZERO, result) == MathStatus::Success);
+    CHECK(result == HALF);
+    CHECK(TrySmoothStep(ZERO, ONE, std::numeric_limits<ScalarType>::infinity(), result) == MathStatus::NonFiniteInput);
+    CHECK(result == HALF);
+    CHECK(TrySmoothStep(HIGH, LOW, ZERO, result) == MathStatus::InvalidArgument);
+    CHECK(result == HALF);
+}
+} // namespace
+
+TEST_CASE("TrySmoothStep preserves the Hermite curve across finite extremes", "[math][scalar]")
+{
+    CheckSmoothStepRange<float>();
+    CheckSmoothStepRange<double>();
+}
+
 TEST_CASE("NearlyEqual tolerance and infinity rules", "[math][scalar]")
 {
     REQUIRE(NearlyEqual(1.0f, 1.0f + 1e-7f, 0.0f, 1e-5f));

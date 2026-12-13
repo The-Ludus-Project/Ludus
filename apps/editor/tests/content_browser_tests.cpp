@@ -727,6 +727,58 @@ TEST_CASE("Content search matches every term against name, type and path, and ch
     CHECK(proxy.rowCount() == 0);
 }
 
+TEST_CASE("Texture thumbnails balance both phases of one-texel stripes", "[editor][content][thumbnail]")
+{
+    // Thanks to Eduardo S. L. Gastal and Manuel M. Oliveira, "Spectral Remapping for Image Downscaling",
+    // SIGGRAPH 2017, Figure 1, for the repeating-pattern control. Check a bounded average here.
+    // https://www.inf.ufrgs.br/~eslgastal/SpectralRemapping/
+    QTemporaryDir root;
+    const QString path = root.filePath(QStringLiteral("stripes.bin"));
+    constexpr uint32 SIDE = CONTENT_THUMBNAIL_SIZE * 4;
+    QImage expected(CONTENT_THUMBNAIL_SIZE, CONTENT_THUMBNAIL_SIZE, QImage::Format_ARGB32_Premultiplied);
+    expected.fill(qRgb(128, 0, 128)); // The full footprint contains equal counts of red and blue.
+    for (const bool isHorizontal : {true, false})
+    {
+        for (const uint32 phase : {0U, 1U})
+        {
+            CAPTURE(isHorizontal, phase);
+            QVector<uint32> texels;
+            for (uint32 y = 0; y < SIDE; ++y)
+            {
+                for (uint32 x = 0; x < SIDE; ++x)
+                {
+                    const uint32 position = isHorizontal == true ? y : x;
+                    texels.append((position + phase) % 2 == 0 ? OPAQUE_RED : OPAQUE_BLUE);
+                }
+            }
+            WriteTexture(path, SIDE, SIDE, texels);
+            QImage image;
+            QString failure;
+            REQUIRE(TryMakeTextureThumbnail(path, CONTENT_THUMBNAIL_SIZE, image, failure) == true);
+            CHECK(image == expected);
+        }
+    }
+}
+
+TEST_CASE("Texture thumbnails centre the row samples in odd-sized reductions", "[editor][content][thumbnail]")
+{
+    QTemporaryDir root;
+    const QString path = root.filePath(QStringLiteral("ramp.bin"));
+    constexpr uint32 HEIGHT = 9;
+    QVector<uint32> texels;
+    for (uint32 y = 0; y < HEIGHT; ++y)
+    {
+        texels.append(0xff000000U | (y * 20));
+    }
+    WriteTexture(path, 1, HEIGHT, texels);
+    QImage image;
+    QString failure;
+    REQUIRE(TryMakeTextureThumbnail(path, 2, image, failure) == true);
+    REQUIRE(image.size() == QSize(1, 2));
+    CHECK(image.pixel(0, 0) == qRgb(30, 0, 0));  // Mean over rows 0 through 3.
+    CHECK(image.pixel(0, 1) == qRgb(120, 0, 0)); // Mean over rows 4 through 8.
+}
+
 TEST_CASE("Cooked texture and material thumbnails are drawn from artifact bytes", "[editor][content][thumbnail]")
 {
     QTemporaryDir root;

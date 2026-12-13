@@ -68,7 +68,7 @@ bool TryLoadEmissiveTriangle(in SceneContext scene,
     // A planar triangle faces the receiver from every point on it, as EvaluateEmission tests at one point.
     if (material.IsEmissionTwoSided == true ||
         dot(outTriangle.GeometricNormalWorld, frame.PositionWorld - outTriangle.Position0World) > 0)
-        outEmissionLuminance = ComputeLuminance(max(material.Emission, float32x3(0)));
+        outEmissionLuminance = ComputeSceneLinearLuminance(max(material.Emission, float32x3(0)));
     return true;
 }
 

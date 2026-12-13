@@ -1257,7 +1257,8 @@ float32 MeasureReferenceEmission(WavePolarization polarization)
     if (IsPolarimetric() == false)
         return 1;
     float32x4 polarizer = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD);
-    return polarizer.w > 0 ? MeasureWaveLinearPolarizer(polarization, polarizer.xyz)
+    float32 ellipticity = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ELLIPTICITY_WORD).y;
+    return polarizer.w > 0 ? MeasureWaveEllipticalPolarizer(polarization, polarizer.xyz, ellipticity)
         : MeasureWaveUnpolarized(polarization);
 }
 // GetReferenceWaveIndex (reference_bsdf.cpp): the complex index of the GGX lobe's Fresnel term; a rough conductor
@@ -3023,7 +3024,11 @@ PathSample TracePath(uint32 pixel, uint32 sample)
     if (IsPolarimetric() == true)
     {
         float32x4 analyzer = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD);
-        path.Polarization = MakeWaveSensorPolarization(-ray.DirectionWorld, analyzer.xyz, analyzer.w > 0);
+        if (analyzer.w > 0)
+            path.Polarization = MakeWaveEllipticalSensorPolarization(
+                -ray.DirectionWorld, analyzer.xyz, GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ELLIPTICITY_WORD).x);
+        else
+            path.Polarization = MakeWaveSensorPolarization(-ray.DirectionWorld, analyzer.xyz, false);
     }
 #    endif
     uint32 lights = GetLightCount();
