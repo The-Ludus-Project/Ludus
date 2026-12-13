@@ -24,7 +24,7 @@ using namespace foundation;
 namespace internal = graphics::renderer::internal;
 
 /// The events of the sweep, as the transport builds them.
-enum class SweepEventKind : uint32
+enum class SweepEventKind : uint8
 {
     /// MakeWaveConductorMueller of Eta at Cosine.
     Conductor = LUDUS_WAVE_POLARIZATION_SWEEP_CONDUCTOR_KIND,
@@ -49,7 +49,7 @@ struct SweepEvent final
 constexpr usize MAX_SWEEP_EVENTS = LUDUS_WAVE_POLARIZATION_SWEEP_MAX_EVENTS;
 /// The geometries of the sweep: SweepAngleRadians is the incidence angle at the (first) event, or the angle between
 /// the light and the view of a rough event.
-enum class SweepGeometry : uint32
+enum class SweepGeometry : uint8
 {
     ConductorMirror,
     RoughBackscatter,
@@ -64,7 +64,7 @@ enum class SweepGeometry : uint32
 };
 constexpr uint32 SWEEP_GEOMETRY_COUNT = 10;
 /// The polarizers in front of the light and the sensor.
-enum class SweepPolarizers : uint32
+enum class SweepPolarizers : uint8
 {
     /// A light polarizer and an analyzer, both across their propagations, at one of three analyzer angles.
     Crossed,
@@ -444,6 +444,7 @@ inline math::Vector3d Reflect(math::Vector3d incidentWorld, math::Vector3d norma
 }
 /// A binary32 event between the binary32 roundings of the directions, at their binary32 cosine.
 inline SweepEvent
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): incident, normal, outgoing, as in SweepEvent.
 MakeSweepEvent(math::Vector3d incidentWorld, math::Vector3d normalWorld, math::Vector3d outgoingWorld) noexcept
 {
     SweepEvent event;
@@ -453,6 +454,7 @@ MakeSweepEvent(math::Vector3d incidentWorld, math::Vector3d normalWorld, math::V
     event.Cosine = math::Abs(math::Dot(event.IncidentWorld, event.NormalWorld));
     return event;
 }
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): incident, normal, outgoing, as in SweepEvent.
 inline SweepEvent MakeSweepDielectric(math::Vector3d incidentWorld,
                                       math::Vector3d normalWorld,
                                       math::Vector3d outgoingWorld,
