@@ -101,8 +101,10 @@ const terrain::TerrainRevisionInput input{
     .SampleWeights = sampleWeights,
 };
 const terrain::TerrainRenderStatus loaded = renderer.TryLoadRevision(device, input);
-// Each frame, inside an open raster pass with a depth attachment:
+// Each frame, between frames: stage the camera, then publish what is ready.
 const terrain::TerrainRenderStatus viewed = renderer.TrySetView(device, view);
+const terrain::TerrainRenderStatus polled = renderer.Poll(device);
+// Inside an open raster pass with a depth attachment:
 const terrain::TerrainRenderStatus recorded = renderer.Record(device);
 // Before the device is destroyed:
 renderer.Destroy(device);
@@ -111,11 +113,23 @@ renderer.Destroy(device);
 `TryCreate` checks the device for the portable raster profile, four vertex
 attributes and sampled, filterable `Rgba8Unorm` textures. It returns
 `Unsupported` without creating anything when one is missing. `TryLoadRevision`
-decodes and prepares every page, creates one vertex buffer per page and one
-shared index buffer, and replaces the loaded revision only when everything
-succeeded. A rejected revision keeps the previous one drawable. `Record` issues
-one indexed draw per patch, grouped by palette. `GetStatistics` reports the
-pages, patches, palettes, triangles and buffer bytes of the loaded revision.
+decodes and prepares every page and creates one vertex buffer per page and one
+shared index buffer. `TrySetView` creates the view constants. Both stage a
+candidate; a rejected input keeps the drawn revision and view.
+
+`Poll` publishes candidates. Browser backends create pipelines, buffers, texture
+views and binding sets asynchronously, and the RHI refuses an object whose
+dependencies are still pending. So `Poll` creates each dependent object once its
+inputs are Ready. It replaces the drawn revision or view only when the
+candidate's buffers and binding sets are all Ready. Until then `Record` keeps
+drawing the last published state, and `Poll` returns `NotReady`. A later
+`TryLoadRevision` or `TrySetView` replaces a candidate that is still pending.
+Native backends usually publish in the first `Poll`. `Poll` returns `Success`
+once a revision and a view are drawable and nothing is pending.
+
+`Record` issues one indexed draw per patch, grouped by palette. `GetStatistics`
+reports the pages, patches, palettes, triangles and buffer bytes of the
+published revision.
 
 Call every method on the device's owner thread between frames, except `Record`,
 which runs inside the raster pass. Use reverse-Z projections from
@@ -126,8 +140,9 @@ conventional projection with `Less`.
 
 Each `TerrainMaterialTexture` names a stable material ID, a sampled 2D albedo
 view on the renderer's device and its repeat length in metres. Keep the views alive
-while the revision is loaded: every `TrySetView` rebuilds the binding sets from
-them.
+until a later revision replaces this one: `Poll` rebuilds the binding sets from
+them each time it publishes a view. A view that is still pending only delays
+publication.
 
 Without palettes, every patch draws the first material. With palettes, pass one
 `TerrainPatchPalette` per revision patch in row-major order and the sample
@@ -162,11 +177,29 @@ reverse-Z camera and compares every pixel whose 3×3 neighbourhood agrees with a
 CPU ray cast of the decoded pages. It also checks a two-material blend against
 its analytic ramp.
 
-The GPU suite has passed on Metal (Apple M5). Batch validation runs it on the
-Vulkan and D3D12 hosts; their results go in the
-[GPU coverage ledger](../../development/gpu-coverage-ledger.md). The browser
-check on WebGPU and WebGL 2 and the GPU motion-precision comparison are still
-open on [#1199](https://github.com/The-Ludus-Project/Ludus/issues/1199).
+The scenes and their oracles live in `tests/terrain_static_scenes.h`, without
+Catch2 or device calls, so the native suite and the browser consumer compare
+the same image against the same oracle.
+
+The GPU suite has passed on Metal (Apple M5). Batch validation also runs it on
+Linux lavapipe (Vulkan). Results go in the
+[GPU coverage ledger](../../development/gpu-coverage-ledger.md). The GPU
+motion-precision comparison is still open on
+[#1199](https://github.com/The-Ludus-Project/Ludus/issues/1199).
+
+### Browser acceptance
+
+`tests/sdk_consumer/terrain_static.cpp` builds against the installed SDK. It
+draws both scenes through one renderer, so the second revision replaces the
+first through `Poll`. It runs one preparation stage per animation frame. In a
+browser build its page is part of the raster consumer artifact.
+`terrain-static-browser-test.mjs` in the `raster` suite of
+`tests/sdk_consumer/browser-suites.json` runs it in Chromium with forced
+WebGPU, forced WebGL 2, and Auto with WebGPU hidden. Every compared pixel must
+match the oracles. The batch runs Chromium on SwiftShader, a software adapter,
+so physical WebGPU and WebGL 2 adapters need their own ledger rows. Natively the
+same consumer is the `ludus_sdk_terrain_static_consumer` CTest of the raster
+consumer project.
 
 ## References
 
