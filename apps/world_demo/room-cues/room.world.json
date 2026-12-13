@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "schema": "ludus.world-demo.v1",
+  "entities": [
+    {
+      "id": "player-start",
+      "name": "player-start",
+      "components": {
+        "transform": {
+          "x": -5,
+          "y": 0,
+          "rotation": 0,
+          "scale_x": 1,
+          "scale_y": 1
+        },
+        "player": {
+          "speed": 4,
+          "health": 3,
+          "sprite": "player"
+        }
+      }
+    },
+    {
+      "id": "exit-a",
+      "name": "exit-a",
+      "components": {
+        "transform": {
+          "x": 5,
+          "y": 0,
+          "rotation": 0,
+          "scale_x": 1,
+          "scale_y": 1
+        },
+        "exit": {
+          "half_x": 0.5,
+          "half_y": 1,
+          "next_level": "second-room"
+        }
+      }
+    },
+    {
+      "id": "post",
+      "name": "post",
+      "components": {
+        "collision": {
+          "x": 4,
+          "y": 3,
+          "half_x": 0.35,
+          "half_y": 0.35
+        }
+      }
+    },
+    {
+      "id": "wall",
+      "name": "wall",
+      "components": {
+        "collision": {
+          "x": 2,
+          "y": 4.25,
+          "half_x": 0.4,
+          "half_y": 0.35
+        }
+      }
+    },
+    {
+      "id": "level-settings",
+      "name": "Level settings",
+      "components": {
+        "settings": {
+          "id": "cue-room",
+          "seed": "42",
+          "min_x": -12,
+          "min_y": -7,
+          "max_x": 12,
+          "max_y": 7,
+          "camera_x": 0,
+          "camera_y": 0,
+          "vertical_extent": 14
+        }
+      }
+    }
+  ]
+}

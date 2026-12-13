@@ -410,6 +410,11 @@ public:
                                bool followPlayer = false,
                                uint64 presentationSequence = 0) const noexcept;
     [[nodiscard]] EntityId FindAuthored(std::string_view id) const noexcept;
+    /// Borrow authored identities and collision boxes until this World is replaced.
+    [[nodiscard]] LUDUS_INLINE const Level& GetLevel() const noexcept
+    {
+        return mLevel;
+    }
     [[nodiscard]] const gameplay::world::EntityRegistry& Registry() const noexcept
     {
         return mRegistry;
