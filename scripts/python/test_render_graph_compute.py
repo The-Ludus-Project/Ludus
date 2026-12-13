@@ -1159,10 +1159,16 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
                 execution.cook_runtime(package, destination, configuration='ColorInput')
                 parsed = parse_runtime(destination.read_bytes())
                 self.assertEqual(tuple(writer['ShaderTextures']), parsed['shader_textures'][0][:2])
-                expected_version = (execution.SHADER_TEXTURE_CLEAR_PACKAGE_VERSION if has_image else
-                                    execution.SAMPLED_TEXTURES_PACKAGE_VERSION)
-                self.assertEqual(expected_version, parsed['version'])
-                self.assertEqual([1, 0] if has_image else [], parsed['shader_texture_clear_masks'])
+                # Both named stages require the program-name layout. It carries a clear
+                # mask for each pass even when every named texture loads its previous contents.
+                self.assertEqual(execution.PROGRAM_NAME_PACKAGE_VERSION, parsed['version'])
+                compute = contents['artifacts'][('RayTracing', 'compute', 'metal')]
+                self.assertTrue(native['program_id'] and compute['program_id'])
+                self.assertNotEqual(native['program_id'], compute['program_id'])
+                for artifact in (native, compute):
+                    self.assertEqual([artifact['program_id']], [stage['program_id'] for stage in parsed['stages']
+                                                               if stage['artifact'] == artifact['bytes']])
+                self.assertEqual([1, 0] if has_image else [0, 0], parsed['shader_texture_clear_masks'])
                 self.assertEqual((writer['ShaderTextures'][1], execution.ABSENT),
                                  parsed['additional_sampled_textures'][1])
                 header = root / 'named-textures.hpp'
