@@ -128,6 +128,13 @@ class ShaderContextTests(unittest.TestCase):
         self.assertEqual('Depth', second['context'])
         self.assertEqual(['Color', 'Depth'], second['contexts'][0]['programs'])
 
+    def test_slang_trace_fixture_captures_the_selected_source_and_include(self):
+        manifest, source = make_slang_trace_fixture(self.root / 'fixture')
+        snapshot, _, _, programs, *_ = build.capture_graph_shader_inputs(manifest, helper=self.helper)
+        closure = snapshot.shader_closure(programs['Trace']['source'])
+        self.assertIn(source, closure)
+        self.assertIn('main_shaders/draft_api.slang', closure)
+
     def test_completion_fixture_exposes_each_operand_only_in_its_own_context(self):
         manifest = make_shared_source_contexts(self.root / 'fixture')
         (manifest.parent / self.source).write_text(SHARED_FIXTURE_BEFORE + 'material' + SHARED_FIXTURE_AFTER)
@@ -334,6 +341,23 @@ SHARED_FIXTURE_BEFORE = ('float4 Shade(Material parameters)\n{\n    return float
 SHARED_FIXTURE_AFTER = ');\n}\n'
 
 
+def make_slang_trace_fixture(root):
+    """Select an authored Slang callback even when the shipped starter uses LUSL."""
+    graph_path = graph.new_workspace(root / 'source', output='offscreen', renderer_static=True,
+                                     profiles=('metal',), template='simple-compute-ray-tracing')
+    manifest = graph_path.with_name('main.lushader.json')
+    source = 'main_shaders/trace.slang'
+    value = json.loads(manifest.read_text())
+    trace = next(program for program in value['programs'] if program['id'] == 'Trace')
+    trace['source'] = source
+    manifest.write_text(json.dumps(value))
+    path = manifest.parent / source
+    helper = path.with_name('draft_api.slang')
+    helper.write_text('float ProjectTint(float value) { return value; }\n')
+    path.write_text('#include "draft_api.slang"\nfloat3 TracePixel(SceneContext scene, RayLaunch launch, inout RayQueryContext queries) { return 0; }\n')
+    return manifest, source
+
+
 def make_shared_source_contexts(root):
     """The PLDI '12 completion fixture (code editor M7): color.slang is the source of two programs
     the graph runs, Color and Highlight. Each binds its own Material operand (material, surface)
@@ -385,14 +409,7 @@ class SlangSemanticAcceptance(unittest.TestCase):
     def test_scene_material_shader_and_unsaved_package_symbols_use_compiler_context(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            graph_path = graph.new_workspace(root / 'source', output='offscreen', renderer_static=True,
-                                             profiles=('metal',), template='simple-compute-ray-tracing')
-            manifest = graph_path.with_name('main.lushader.json')
-            source = 'main_shaders/trace.slang'
-            path = manifest.parent / source
-            helper = path.with_name('draft_api.slang')
-            helper.write_text('float ProjectTint(float value) { return value; }\n')
-            path.write_text('#include "draft_api.slang"\nfloat3 TracePixel(SceneContext scene, RayLaunch launch, inout RayQueryContext queries) { return 0; }\n')
+            manifest, source = make_slang_trace_fixture(root)
             context = export_context(manifest, root / 'language', source, helper=os.environ['LUDUS_RG1_HELPER'])
             peer = ShaderLanguagePeer(os.environ['LUDUS_TEST_SLANGD'], root / 'language')
             try:
