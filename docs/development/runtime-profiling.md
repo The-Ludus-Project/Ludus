@@ -699,6 +699,133 @@ does not expose the per-frame visibility decision or standalone GPU durations.
 The player/platform owner can trace visibility and pacing policy selection on
 this desktop. Both play logs and the editor trace are in the measurement archive.
 
+#### Energy per counted presentation
+
+**The Apple M5 energy comparison is inconclusive.** The [#1510 archive](gpu-budget-evidence/apple-m5-first-room.zip)
+has one timed run per setting, relative present-return intervals and screenshots.
+It contains neither meter readings nor a shared timestamp for joining a meter to
+successful presentations. On the M5 used to check [#1837](https://github.com/The-Ludus-Project/Ludus/issues/1837),
+AC was attached and the battery was not charging. The original `game.zip` was
+unavailable and `powermetrics` required administrator access. There is no
+measured idle, active or stationary energy, aligned count, or energy ranking.
+A rebuild has to establish its own identity and qualification.
+
+Recompute the available evidence with
+`python3 tests/scenes/gpu_budget/audit_energy.py`. Each row spans 1,200
+return intervals, starting with the gap from the last warm-up return.
+The rate describes the completion-polled fixture. A gap longer than 1/60 s
+does not establish a dropped display frame.
+
+| Setting | Hold | Seconds | Returns/s | Gap p95 ms | Gaps over 1/60 s | GPU p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Full | Authored | 20.150 | 59.553 | 16.938 | 641 | 1.772 |
+| Full | Wide | 20.083 | 59.752 | 16.882 | 623 | 1.401 |
+| Full | Held out | 20.108 | 59.677 | 17.033 | 616 | 1.397 |
+| Half | Authored | 20.017 | 59.949 | 16.967 | 637 | 1.228 |
+| Half | Wide | 20.333 | 59.017 | 17.038 | 620 | 1.188 |
+| Half | Held out | 21.128 | 56.796 | 17.382 | 598 | 1.190 |
+
+##### Capture a comparable pair
+
+1. Verify `shasum -a 256 game.zip` against the hash above. Use the extracted
+   app and commands above with `full timed` and `half timed`. Alternate
+   full–half and half–full blocks on the same Mac. Retain the command line,
+   binary identity, raw traces, conditions and matched PNGs for each run.
+   Hold the foreground display, brightness, refresh rate, AC supply, power
+   mode, background load and thermal state fixed. For a wall meter exclude
+   battery charging and discharging. Measure idle with the game closed.
+2. Freeze the counter boundary, resolution, window error bound, mean power
+   ceiling and window plan before capture. Keep the 60 Hz target, 12.5 ms
+   GPU p95 limit and complete three-hold timing qualification above. Check
+   room layout and colors against each corresponding reference image, allowing
+   coarser half-resolution edges. Keep the 960 × 640 backing area fixed.
+   The setting changes both internal and drawable size. Start with the
+   authored hold. For the two-window trial confirm the wide view produces a
+   repeatably different workload before using it as the second window.
+3. For `scope=fixture` label the two observable markers within each warmed
+   hold and record zero ticks. The binary polls for completion every frame
+   even with GPU timing disabled. It cannot verify equivalent gameplay or
+   a stop and resume. For `scope=standalone` separately retain the qualified
+   Release archive hash (`standalone_sha256`) and evidence path (`qualification`).
+   Verify normal overlap, compare rate and p95/p99 gaps with instrumentation
+   on and off, and repeat the route and image checks. Freeze the input replay,
+   start and end state identifiers and completed simulation ticks. For
+   `stationary`, stop input at a named checkpoint for equal durations in the
+   foreground, hold the viewpoint and pacing, then resume to the same endpoint.
+4. Align counter readings and successful drawable events or accepted present
+   submissions on one nanosecond clock. Save the mapping, its worst-case
+   uncertainty and the trace loss count. Include between-frame time. Keep warm-up,
+   camera changes, image readback and teardown outside every interval. Use
+   cumulative joules at the exact markers, or zero and the measured total
+   for a window meter. Include alignment error in the energy bound. Do not
+   infer counts from a cap, loop iterations or `EndFrame`. A whole-system
+   meter supports only whole-system conclusions.
+
+##### Read and reproduce the paired report
+
+Generate a **synthetic** input example and run the same reporter used for
+captures. The example exercises the decision rules without measuring a Mac.
+
+```sh
+mkdir -p out
+python3 tests/scenes/gpu_budget/example_energy.py > out/controlled.json
+python3 tests/scenes/gpu_budget/energy.py out/controlled.json
+python3 -m unittest discover -s tests/scenes/gpu_budget
+```
+
+For a real report replace the example path with the archived capture JSON.
+Use the example's `plan`, game-closed `idle` and ordered `blocks` structure.
+For each measured run add its actual archive SHA-256 as `package` and the
+corresponding `analyze.py` JSON as `gpu_budget` (or the same three-hold
+summary from the standalone qualification). The reporter checks all three
+holds even for a single energy window. The plan lists windows in replay
+order. Each window supplies `range_ns` and
+`counter_j` endpoint pairs, observed `markers`, completed `ticks`, trace
+`coverage_ns`, `lost_events`, and ordered `events` pairs of successful event
+time and matched completed GPU duration, both in ns. Include events around
+the markers. Attach the `screenshot` path and record the human `quality`
+verdict. Set `complete` only after checking the endpoint and `resumed` only
+after a successful stationary trial. These declarations, the clock mapping
+and the underlying instrument coverage need independent review.
+
+The report counts events in `[start, end)` and excludes a block for uncertain
+assignment, missing evidence or unequal work. It reports gross joules,
+watts (joules / seconds), and nJ per output pixel (joules × 10⁹ / counted
+frames / 960 / 640). The route sums just the selected active windows.
+It never bridges the gaps between them. Stationary comparisons use joules
+per equal stop even when there are no frames. Individual frame or pass
+energies cannot be recovered from a window total.
+
+| Controlled block | Order | Full J / events | Half J / events | Half − full J/event |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Full then half | 17 / 120 | 16 / 120 | −0.008333 |
+| 2 | Half then full | 16 / 118 | 17 / 120 | +0.006073 |
+| 3 | Full only | Missing partner | — | Excluded |
+| 4 | Half then full | — | 59 of 60 wide ticks | Excluded |
+
+Pool summed joules over summed counts for each setting. Here full uses
+33/238 and half 33/240 J/event. Half's apparent saving of 0.00116 J/event
+falls inside the larger run range of 0.00833 J/event. The report requires
+both orders and a difference exceeding that range plus both settings'
+worst per-event error bounds. It also checks total joules for matched work.
+GPU p95 favors full (2 vs 3 ms). Both route means pass 10 W, yet full draws
+11 W in the authored window and half draws 11 W in the wide window. Repeat
+the interleaved experiment independently to check half for authored and
+full for wide. No runtime setting changes follow from this example.
+
+Give a reviewer the report alone. Ask which setting the observations support,
+what the meter covers, which rows justify the choice and what run would resolve
+uncertainty. Check the answer against the paired rows, window limits and
+quality checks. Record the answer and revise misleading wording before using
+the report to select a setting. A measured replay and reader check remain open.
+
+Thanks to Lou et al., [*Energy Profiling in Games*](https://doi.org/10.1109/MS.2025.3646195),
+for the frame metric, Johnsson and Akenine-Möller,
+[*Measuring Per-Frame Energy Consumption of Real-Time Graphics Applications*](https://jcgt.org/published/0003/01/03/paper.pdf)
+(§§3.1 and 5.2), for including idle gaps and testing forced completion, and
+Akenine-Möller and Johnsson, [*Performance per What?*](https://jcgt.org/published/0001/01/03/paper.pdf)
+(§2), for pixel normalization.
+
 ## Scheduled workflow
 
 [`.github/workflows/performance.yml`](../../.github/workflows/performance.yml)
