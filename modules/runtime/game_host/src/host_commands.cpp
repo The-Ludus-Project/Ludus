@@ -41,6 +41,62 @@ constexpr usize MAX_SCRIPT_DEBUG_PAYLOAD_BYTES = 4096;
 constexpr uint64 SCRIPT_DEBUG_EXTENSION_VERSION = 1;
 constexpr uint8 HEXADECIMAL_BASE = 16;
 constexpr uint8 HEXADECIMAL_LETTER_OFFSET = 10;
+/// Status record of a session that presents a World (ADR 0028).
+constexpr std::string_view WORLD_RECORD_KEY = "world";
+
+const char* GetRejectionName(const WorldRejection& rejection) noexcept
+{
+    switch (rejection.Source)
+    {
+        case WorldRejectionSource::None:
+            return "none";
+        case WorldRejectionSource::Writer:
+            return rejection.Limit == RenderFrameLimitKind::None ? "writer" : GetRenderFrameLimitName(rejection.Limit);
+        case WorldRejectionSource::Admission:
+            return GetFrameRejectionName(rejection.Reason);
+    }
+    return "unknown";
+}
+
+/// Copy the World presentation identities, occupancy and counters into a Status record: the active module
+/// generation is the reply's own field, the last accepted drawable and the last presented frame are here.
+void WriteWorldRecord(const WorldPresentation& world, Message& outRecord)
+{
+    const RenderFramePool& pool = world.GetPool();
+    const RenderFrameOccupancy occupancy = pool.GetOccupancy();
+    const WorldPresentationCounters& counters = world.GetCounters();
+    const RenderFrameIdentity& accepted = pool.GetLastAccepted();
+    const RenderFramePresented& presented = pool.GetLastPresented();
+    const WorldRejection& rejection = world.GetLastRejection();
+    outRecord.SetUint("slots", occupancy.Slots);
+    outRecord.SetUint("peak_slots", pool.GetPeakOccupancy().Slots);
+    outRecord.SetUint("lease_sets", occupancy.LeaseSets);
+    outRecord.SetUint("payload_bytes", occupancy.PayloadBytes);
+    outRecord.SetUint("deferrals", pool.GetDeferredCount());
+    outRecord.SetString("deferral", GetRenderFrameDeferralName(pool.GetLastDeferral()));
+    outRecord.SetUint("attempts", counters.Attempts);
+    outRecord.SetUint("accepted", counters.Accepted);
+    outRecord.SetUint("rejected", counters.Rejected);
+    outRecord.SetUint("submitted", counters.Submitted);
+    outRecord.SetUint("discarded", counters.Discarded);
+    outRecord.SetUint("completed", counters.Completed);
+    outRecord.SetUint("presented", counters.Presented);
+    outRecord.SetUint("returned", counters.Returned);
+    outRecord.SetUint("unshown", counters.Unshown);
+    outRecord.SetUint("late", counters.Late);
+    outRecord.SetUint("frame_errors", counters.FrameErrors);
+    outRecord.SetHexId("accepted_generation", accepted.ModuleGeneration);
+    outRecord.SetUint("accepted_sequence", accepted.Sequence);
+    outRecord.SetHexId("presented_generation", presented.IsValid == true ? presented.Snapshot.ModuleGeneration : 0);
+    outRecord.SetUint("presented_sequence", presented.IsValid == true ? presented.Snapshot.Sequence : 0);
+    outRecord.SetUint("presented_frame", presented.IsValid == true ? presented.Frame.FrameSequence : 0);
+    outRecord.SetString("rejection", GetRejectionName(rejection));
+    outRecord.SetHexId("rejection_generation", rejection.Identity.ModuleGeneration);
+    outRecord.SetUint("rejection_sequence", rejection.Identity.Sequence);
+    outRecord.SetUint("rejection_requested", rejection.Requested);
+    outRecord.SetUint("rejection_allowed", rejection.Allowed);
+    outRecord.SetUint("rejection_key", rejection.ResourceKey);
+}
 } // namespace
 
 void HostSession::dispatch(const Message& message) noexcept
@@ -235,6 +291,12 @@ void HostSession::handleStatus(const Message& command, uint64 requestId) noexcep
     Message timing;
     WriteTimingRecord(mTiming.GetReport(), timing);
     result.SetRecords(TIMING_RECORD_KEY, {&timing, 1});
+    if (mWorld.IsActive() == true)
+    {
+        Message world;
+        WriteWorldRecord(mWorld, world);
+        result.SetRecords(WORLD_RECORD_KEY, {&world, 1});
+    }
     uint64 reconcile = 0;
     if (command.Has("reconcile") == true)
     {
