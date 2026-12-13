@@ -84,7 +84,7 @@ constexpr float64 CENTRE_HIT_HALF_PIXELS = 10;
 constexpr float64 SHAFT_PRIORITY_PIXELS = 4;
 /// Unit vector, up and to the right on the screen, along which dragging the centre handle grows the scale.
 constexpr float64 UNIFORM_DRAG_COMPONENT = 0.70710678118654752;
-constexpr float64 MINIMUM_PLANE_DETERMINANT = 0.000000001;
+constexpr float64 MINIMUM_BASIS_SINE_SQUARED = 0.000000001;
 constexpr float64 MOVE_SNAP_METRES = 0.1;
 constexpr float64 ROTATE_SNAP_DEGREES = 15;
 constexpr float64 SCALE_SNAP = 0.1;
@@ -1947,15 +1947,21 @@ bool ViewportObjectInteraction::dragPlane(QPointF positionPixel, bool shouldSnap
     }
     // The pointer's travel in the plane, expressed in the parent-local axes the position is stored in.
     const math::Vector3 travelWorld = hitWorld - mDragPlaneStartWorld;
-    const math::Vector3 firstWorld = mParentToWorld.Columns[mDragPlaneFirstAxis];
-    const math::Vector3 secondWorld = mParentToWorld.Columns[mDragPlaneSecondAxis];
-    const float64 firstFirst = static_cast<float64>(math::Dot(firstWorld, firstWorld));
-    const float64 firstSecond = static_cast<float64>(math::Dot(firstWorld, secondWorld));
-    const float64 secondSecond = static_cast<float64>(math::Dot(secondWorld, secondWorld));
-    const float64 firstTravel = static_cast<float64>(math::Dot(firstWorld, travelWorld));
-    const float64 secondTravel = static_cast<float64>(math::Dot(secondWorld, travelWorld));
-    const float64 determinant = firstFirst * secondSecond - firstSecond * firstSecond;
-    if (math::Abs(determinant) < MINIMUM_PLANE_DETERMINANT)
+    const auto widen = [](math::Vector3 value) noexcept -> math::Vector3d {
+        return {static_cast<float64>(value.X), static_cast<float64>(value.Y), static_cast<float64>(value.Z)};
+    };
+    const math::Vector3d firstWorld = widen(mParentToWorld.Columns[mDragPlaneFirstAxis]);
+    const math::Vector3d secondWorld = widen(mParentToWorld.Columns[mDragPlaneSecondAxis]);
+    const float64 firstFirst = math::Dot(firstWorld, firstWorld);
+    const float64 firstSecond = math::Dot(firstWorld, secondWorld);
+    const float64 secondSecond = math::Dot(secondWorld, secondWorld);
+    const float64 firstTravel = math::Dot(firstWorld, widen(travelWorld));
+    const float64 secondTravel = math::Dot(secondWorld, widen(travelWorld));
+    // The Gram determinant scales with both squared lengths. Test the squared sine of the angle between
+    // axes so a small orthogonal parent remains draggable. Zero-length axes also fail this comparison.
+    const float64 lengthProductSquared = firstFirst * secondSecond;
+    const float64 determinant = lengthProductSquared - firstSecond * firstSecond;
+    if (determinant <= MINIMUM_BASIS_SINE_SQUARED * lengthProductSquared)
     {
         return false;
     }
