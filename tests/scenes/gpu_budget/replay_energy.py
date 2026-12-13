@@ -154,6 +154,9 @@ def render_trial(root):
         # qualification. Check its meter brackets independently.
         stop = report(assemble(root, stationary_only=True), stationary_only=True)
         lines.extend(["", stop])
+        if config.get("stop_only"):
+            first = len(config["order"]) + 1
+            lines.append(f"Blocks from {first} onward measure stationary play only. They never enter the active comparison.")
     lines.extend(["", "Diagnostics including excluded runs. No presentation inference from return gaps.",
                   "Run | Return Hz | Gap p95 / p99 ms | Completed GPU samples and observed p95 ms per hold",
                   "--- | --- | --- | ---"])

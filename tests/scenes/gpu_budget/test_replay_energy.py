@@ -106,7 +106,11 @@ class CaptureTests(unittest.TestCase):
                     self.assertGreaterEqual(pairs, 2)
                     self.assertIn("2 | excluded | half then full", result)
                     self.assertNotIn("2 | route |", result)
+                    self.assertIn("Blocks from 4 onward measure stationary play only", result)
                     self.assertIn("Game was outside the foreground", result)
+                    self.assertIn("6 | excluded | full then half", result)
+                    self.assertIn("7 | excluded | half then full", result)
+                    self.assertIn("authored has 1199/1200 GPU samples", result)
                     self.assertNotIn("stationary full / half J/stop", result)
                 for block in config["order"] + config.get("stop_only", []):
                     for name in block:
