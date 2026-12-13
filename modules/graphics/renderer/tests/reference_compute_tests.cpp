@@ -30,6 +30,8 @@
 #endif
 #include <catch2/generators/catch_generators.hpp>
 
+#include <ludus/content/scene_format/conductor_spectrum.h>
+#include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -264,6 +266,9 @@ enum class SphereSurfaces : uint8
     CoatedBlack,
     /// A smooth glass sphere (index 1.5) and a thin masked pane (index 1.33) in front of the wall.
     Glass,
+    /// Glass with a smooth copper mirror sphere (index 0.27 + 3.41i, GGX alpha below the smooth-interface threshold)
+    /// in place of the solid glass sphere.
+    GlassMirror,
     /// A closure program of diffuse, conductor and cosine-power lobes whose weights read the textured
     /// base colour and metallic inputs, on every reflector including the checker-textured quad.
     Program,
@@ -461,7 +466,8 @@ S BuildSphereSnapshot(rhi::DeviceHandle device,
             material.Metallic = i == 0 ? 0.8F : 0.2F;
             material.Roughness = i == 0 ? 0.35F : 0.7F;
         }
-        if (surfaces == SphereSurfaces::Glass && (i == 0 || i == 3))
+        if ((surfaces == SphereSurfaces::Glass && (i == 0 || i == 3)) ||
+            (surfaces == SphereSurfaces::GlassMirror && i == 3))
         {
             namespace format = ludus::content::scene_format;
             material.Scattering = {};
@@ -469,6 +475,18 @@ S BuildSphereSnapshot(rhi::DeviceHandle device,
                 i == 0 ? format::MaterialModel::Dielectric : format::MaterialModel::ThinDielectric;
             const float32 eta = i == 0 ? format::DEFAULT_DIELECTRIC_ETA : 1.33F;
             material.Scattering.Eta = {{eta, eta, eta}};
+            material.Scattering.AlphaU = format::MIN_MATERIAL_ALPHA;
+            material.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
+        }
+        if (surfaces == SphereSurfaces::GlassMirror && i == 0)
+        {
+            namespace format = ludus::content::scene_format;
+            material.Scattering = {};
+            material.Scattering.Model = format::MaterialModel::Conductor;
+            namespace tests = ludus::renderer_tests;
+            material.Scattering.Eta = {{tests::COPPER_INDEX_REAL, tests::COPPER_INDEX_REAL, tests::COPPER_INDEX_REAL}};
+            material.Scattering.K = {
+                {tests::COPPER_INDEX_IMAGINARY, tests::COPPER_INDEX_IMAGINARY, tests::COPPER_INDEX_IMAGINARY}};
             material.Scattering.AlphaU = format::MIN_MATERIAL_ALPHA;
             material.Scattering.AlphaV = format::MIN_MATERIAL_ALPHA;
         }
@@ -608,6 +626,7 @@ void Capture(Session& inoutSession,
     const uint64 startedTicks = time::NowTicks();
     rr::ReferenceCapture capture;
     const S begun = inoutSession.Renderer.BeginReferenceCapture(inoutSession.Snapshot, description, capture);
+    CAPTURE(static_cast<int32>(begun));
     REQUIRE((begun == S::Ready || begun == S::Pending));
     const S completed = Run(inoutSession.Renderer, capture, surface);
     REQUIRE(inoutSession.Renderer.GetReferenceCaptureInfo(capture, outInfo) == S::Ready);
@@ -964,6 +983,8 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
             comparison.MaximumDirect,
             comparison.MaximumIndirect,
             math::Sqrt(comparison.SquaredRadiance),
+            comparison.CpuMean.X,
+            comparison.GpuMean.X,
             oracleInfo.ClosestQueries,
             computeInfo.ClosestQueries,
             oracleInfo.VisibilityQueries,
@@ -1022,7 +1043,14 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
     const uint64 closestDifference = computeInfo.ClosestQueries > oracleInfo.ClosestQueries
                                          ? computeInfo.ClosestQueries - oracleInfo.ClosestQueries
                                          : oracleInfo.ClosestQueries - computeInfo.ClosestQueries;
-    CHECK(closestDifference <= (test.HasBoundaryOutlier == true ? BOUNDARY_OUTLIER_CLOSEST_DIFFERENCE : 0));
+    // A light subpath whose continuation test (a throughput or density at zero) resolves differently in the two
+    // precisions traces up to its remaining vertices in one of them; the multiple-edge UTD case traced two more on
+    // the CPU, whose five connections all carried zero, with bit-identical radiance.
+    const uint64 lightSubpathClosestDifference =
+        test.OpticalPathSampling == rr::ReferenceOpticalPathSampling::BidirectionalLightSubpaths ? test.MaxDepth - 1
+                                                                                                 : 0;
+    CHECK(closestDifference <=
+          (test.HasBoundaryOutlier == true ? BOUNDARY_OUTLIER_CLOSEST_DIFFERENCE : 0) + lightSubpathClosestDifference);
     CHECK(computeInfo.NullBsdfSamples == oracleInfo.NullBsdfSamples);
     CHECK(computeInfo.RouletteTerminations == oracleInfo.RouletteTerminations);
     const uint64 visibilityDifference = computeInfo.VisibilityQueries > oracleInfo.VisibilityQueries
@@ -1494,6 +1522,49 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: bidirectional Fraunhofer e
         .OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional,
         .IsFarConventional = false,
         .HasBoundaryOutlier = true,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: light subpaths with directional lights and environment map",
+          "[renderer][gpu][reference-compute][wave-bidirectional][wave-light-subpaths][wave-distant]")
+{
+    // Light subpaths of several rough vertices from every light kind: the finite lights, the emissive triangle, two
+    // directional lights and the importance-sampled environment map.
+    CheckReferenceRawAovs(
+    {
+        .Name = "light subpaths with directional lights and environment map",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2959,
+        .LightCount = 4,
+        .HasEnvironmentMap = true,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalPathSampling = rr::ReferenceOpticalPathSampling::BidirectionalLightSubpaths,
+        .IsFarConventional = false,
+        .HasSecondDirectionalLight = true,
+        .HasBoundaryOutlier = true,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: light subpaths with wave-aware multiple-edge UTD",
+          "[renderer][gpu][reference-compute][wave-bidirectional][wave-light-subpaths][wave-sampling]")
+{
+    // Wave-aware light points take next-event estimation only where no light subpath competes.
+    CheckReferenceRawAovs(
+    {
+        .Name = "light subpaths with wave-aware multiple-edge UTD",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2961,
+        .LightCount = 4,
+        .HasEnvironmentMap = false,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalConnection = rr::ReferenceOpticalConnection::UtdMultipleEdgeDiffraction,
+        .OpticalPathSampling = rr::ReferenceOpticalPathSampling::BidirectionalLightSubpaths,
+        .OpticalLightSampling = rr::ReferenceOpticalLightSampling::WaveTerms,
+        .IsFarConventional = false,
     });
 }
 
@@ -2281,6 +2352,9 @@ struct QuadItem final
     StaticArray<float32, 3> ConductorEta{{1, 1, 1}};
     StaticArray<float32, 3> ConductorK{};
     float32 ConductorAlpha = 1;
+    /// Conductor model only: a measured complex index spectrum for paths with a physical wavelength.
+    ludus::content::scene_format::ConductorSpectrum IndexSpectrum =
+        ludus::content::scene_format::ConductorSpectrum::None;
     /// A positive override supplies the conductor's bitangent width; zero uses ConductorAlpha.
     float32 BitangentAlpha = 0;
     math::Vector4 TangentWorld{};
@@ -2322,6 +2396,7 @@ void CreateQuadMaterial(rr::Renderer& inoutRenderer,
         material.Scattering.K = quad.ConductorK;
         material.Scattering.AlphaU = quad.ConductorAlpha;
         material.Scattering.AlphaV = quad.BitangentAlpha > 0 ? quad.BitangentAlpha : quad.ConductorAlpha;
+        material.Scattering.IndexSpectrum = quad.IndexSpectrum;
     }
     if (quad.Model == ludus::content::scene_format::MaterialModel::AnisotropicMetal)
     {
@@ -3307,11 +3382,12 @@ namespace
 void CheckGlassRelayedConnection(
     rr::ReferenceOpticalConnection connection,
     rr::ReferenceOpticalSpectrum spectrum,
-    rr::ReferenceOpticalPathSampling pathSampling = rr::ReferenceOpticalPathSampling::CameraSubpaths)
+    rr::ReferenceOpticalPathSampling pathSampling = rr::ReferenceOpticalPathSampling::CameraSubpaths,
+    SphereSurfaces surfaces = SphereSurfaces::Glass)
 {
     // The glass spheres (a solid dielectric and a thin one) relay the emissive sphere's connection: camera paths and
     // rough vertices reach it through reflections and refractions, and every operator evaluates the relayed chain.
-    CAPTURE(connection, spectrum, pathSampling);
+    CAPTURE(connection, spectrum, pathSampling, surfaces);
     rhi::Shutdown();
     struct Guard final
     {
@@ -3336,10 +3412,8 @@ void CheckGlassRelayedConnection(
     Session cpu;
     REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
     rr::Snapshot spheres[2];
-    REQUIRE(BuildSphereSnapshot(device, cpu.Renderer, cpu.Program, spheres[0], true, SphereSurfaces::Glass) ==
-            S::Ready);
-    REQUIRE(BuildSphereSnapshot(device, gpu.Renderer, gpu.Program, spheres[1], true, SphereSurfaces::Glass) ==
-            S::Ready);
+    REQUIRE(BuildSphereSnapshot(device, cpu.Renderer, cpu.Program, spheres[0], true, surfaces) == S::Ready);
+    REQUIRE(BuildSphereSnapshot(device, gpu.Renderer, gpu.Program, spheres[1], true, surfaces) == S::Ready);
     REQUIRE(cpu.Renderer.Release(cpu.Snapshot) == S::Ready);
     REQUIRE(gpu.Renderer.Release(gpu.Snapshot) == S::Ready);
     cpu.Snapshot = spheres[0];
@@ -3347,7 +3421,12 @@ void CheckGlassRelayedConnection(
     rr::ReferenceCaptureDescription capture;
     capture.Width = 32;
     capture.Height = 24;
-    capture.TargetSamples = 16;
+    // Light subpaths trace up to five vertices at every rough camera vertex: the debug CPU oracle drew ten samples of
+    // them a minute on a loaded host. The comparison follows the same samples whatever their count.
+    constexpr uint32 SAMPLES = 16;
+    constexpr uint32 LIGHT_SUBPATH_SAMPLES = 4;
+    capture.TargetSamples =
+        pathSampling == rr::ReferenceOpticalPathSampling::BidirectionalLightSubpaths ? LIGHT_SUBPATH_SAMPLES : SAMPLES;
     capture.MaxDepth = 6;
     capture.Seed = 99;
     capture.Environment = {.2F, .25F, .3F};
@@ -3433,6 +3512,26 @@ TEST_CASE(
     CheckGlassRelayedConnection(rr::ReferenceOpticalConnection::AngularSpectrum,
                                 rr::ReferenceOpticalSpectrum::Monochromatic,
                                 rr::ReferenceOpticalPathSampling::Bidirectional);
+}
+
+TEST_CASE("Light subpaths through glass relays match between CPU and GPU reference transport",
+          "[renderer][gpu][reference-compute][wave-relay][wave-bidirectional][wave-light-subpaths]")
+{
+    // Light rays that meet glass first relay the emissive triangle's light segment to their first rough vertex.
+    CheckGlassRelayedConnection(rr::ReferenceOpticalConnection::AngularSpectrum,
+                                rr::ReferenceOpticalSpectrum::Monochromatic,
+                                rr::ReferenceOpticalPathSampling::BidirectionalLightSubpaths);
+}
+
+TEST_CASE("Light subpaths through smooth-conductor mirrors match between CPU and GPU reference transport",
+          "[renderer][gpu][reference-compute][wave-relay][wave-bidirectional][wave-light-subpaths]")
+{
+    // Issue #2959 with #2953's mirrors: light rays that meet the smooth copper sphere first relay the emissive
+    // triangle's light segment through its reflection, weighted by its Fresnel reflectance, as camera paths do.
+    CheckGlassRelayedConnection(rr::ReferenceOpticalConnection::AngularSpectrum,
+                                rr::ReferenceOpticalSpectrum::Monochromatic,
+                                rr::ReferenceOpticalPathSampling::BidirectionalLightSubpaths,
+                                SphereSurfaces::GlassMirror);
 }
 
 TEST_CASE("UTD edge diffraction connections relayed through glass match between CPU and GPU reference transport",
@@ -4454,6 +4553,270 @@ TEST_CASE("Bidirectional light-vertex connections estimate the camera-only integ
     CHECK(comparison.MaximumRadiance <= 2e-3F);
     CHECK(math::Sqrt(comparison.SquaredRadiance) <= 1e-3F);
     static_cast<void>(checkAgreement(gpu, GPU_ROWS, "GPU compute"));
+}
+
+TEST_CASE("Light subpaths estimate the camera-only integral beside and through glass",
+          "[renderer][gpu][reference-compute][wave-bidirectional][wave-light-subpaths][wave-relay][wave-utd]")
+{
+    // Issue #2959, render-graph-authoring.md, "Bidirectional optical connections": a small two-sided area light hangs
+    // between a white ceiling and a thin glass sheet above a white floor, in front of a white wall that an orthographic
+    // camera sees. The floor under the sheet receives the light only through the glass: the camera reaches the light
+    // there by BSDF sampling through the sheet and relays its UTD connection back, and a light subpath reaches the
+    // floor through the same sheet. Light also reaches the wall over several rough bounces, which light subpaths with
+    // more than one rough vertex sample. Camera subpaths, one-vertex light subpaths and light subpaths of every length
+    // estimate one declared integral: the paired differences of their indirect light have zero mean, within four
+    // standard errors in every column and over the image, on the CPU oracle and on the GPU, and the GPU follows the
+    // oracle's samples. Repeated captures then report each estimator's per-pixel variance.
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session gpu;
+    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    if (enabled == S::Unsupported)
+    {
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
+    }
+    REQUIRE(enabled == S::Ready);
+    Session cpu;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
+    namespace format = ludus::content::scene_format;
+    constexpr float32 HALF_EXTENT_WORLD = 2;
+    constexpr float32 WALL_DEPTH_WORLD = 1;
+    constexpr float32 FLOOR_HEIGHT_WORLD = -0.4F;
+    constexpr float32 CEILING_HEIGHT_WORLD = 0.5F;
+    constexpr float32 SHEET_HEIGHT_WORLD = 0;
+    constexpr float32 SHEET_HALF_WIDTH_WORLD = 0.4F;
+    constexpr float32 SHEET_NEAR_WORLD = 0.2F;
+    constexpr float32 SHEET_FAR_WORLD = 0.8F;
+    // Every light connection spans at least 20 cm, beyond the 32 design wavelengths an optical connection needs.
+    constexpr float32 WHITE_ALBEDO = 0.8F;
+    constexpr float32 LIGHT_HEIGHT_WORLD = 0.2F;
+    constexpr float32 LIGHT_CENTRE_DEPTH_WORLD = 0.5F;
+    constexpr float32 LIGHT_HALF_EXTENT_WORLD = 0.05F;
+    constexpr float32 LIGHT_RADIANCE = 200;
+    constexpr usize QUAD_COUNT = 5;
+    StaticArray<QuadItem, QUAD_COUNT> quads{};
+    quads[0].CornersWorld = {{{-HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {-HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, WALL_DEPTH_WORLD}}};
+    quads[1].CornersWorld = {{{-HALF_EXTENT_WORLD, FLOOR_HEIGHT_WORLD, 0},
+                              {-HALF_EXTENT_WORLD, FLOOR_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, FLOOR_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                              {HALF_EXTENT_WORLD, FLOOR_HEIGHT_WORLD, 0}}};
+    quads[2].CornersWorld = {{{-HALF_EXTENT_WORLD, CEILING_HEIGHT_WORLD, 0},
+                              {HALF_EXTENT_WORLD, CEILING_HEIGHT_WORLD, 0},
+                              {HALF_EXTENT_WORLD, CEILING_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                              {-HALF_EXTENT_WORLD, CEILING_HEIGHT_WORLD, WALL_DEPTH_WORLD}}};
+    for (usize index = 0; index < 3; ++index)
+    {
+        quads[index].Model = format::MaterialModel::Diffuse;
+        quads[index].BaseColor = {WHITE_ALBEDO, WHITE_ALBEDO, WHITE_ALBEDO};
+    }
+    quads[3].CornersWorld = {{{-SHEET_HALF_WIDTH_WORLD, SHEET_HEIGHT_WORLD, SHEET_NEAR_WORLD},
+                              {-SHEET_HALF_WIDTH_WORLD, SHEET_HEIGHT_WORLD, SHEET_FAR_WORLD},
+                              {SHEET_HALF_WIDTH_WORLD, SHEET_HEIGHT_WORLD, SHEET_FAR_WORLD},
+                              {SHEET_HALF_WIDTH_WORLD, SHEET_HEIGHT_WORLD, SHEET_NEAR_WORLD}}};
+    quads[3].Model = format::MaterialModel::ThinDielectric;
+    // The emitter faces the sheet; it is two-sided, so it also lights the ceiling.
+    quads[4].CornersWorld = {
+        {{-LIGHT_HALF_EXTENT_WORLD, LIGHT_HEIGHT_WORLD, LIGHT_CENTRE_DEPTH_WORLD - LIGHT_HALF_EXTENT_WORLD},
+         {-LIGHT_HALF_EXTENT_WORLD, LIGHT_HEIGHT_WORLD, LIGHT_CENTRE_DEPTH_WORLD + LIGHT_HALF_EXTENT_WORLD},
+         {LIGHT_HALF_EXTENT_WORLD, LIGHT_HEIGHT_WORLD, LIGHT_CENTRE_DEPTH_WORLD + LIGHT_HALF_EXTENT_WORLD},
+         {LIGHT_HALF_EXTENT_WORLD, LIGHT_HEIGHT_WORLD, LIGHT_CENTRE_DEPTH_WORLD - LIGHT_HALF_EXTENT_WORLD}}};
+    quads[4].Model = format::MaterialModel::Diffuse;
+    quads[4].BaseColor = {};
+    quads[4].Emission = {LIGHT_RADIANCE, LIGHT_RADIANCE, LIGHT_RADIANCE};
+    REQUIRE(cpu.Renderer.Release(cpu.Snapshot) == S::Ready);
+    REQUIRE(gpu.Renderer.Release(gpu.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(cpu.Renderer, cpu.Program, quads.GetData(), QUAD_COUNT, cpu.Snapshot) == S::Ready);
+    REQUIRE(BuildQuadSnapshot(gpu.Renderer, gpu.Program, quads.GetData(), QUAD_COUNT, gpu.Snapshot) == S::Ready);
+    rr::ReferenceCaptureDescription capture;
+    constexpr uint32 COLUMNS = 16;
+    constexpr uint32 CPU_ROWS = 8;
+    constexpr uint32 GPU_ROWS = 64;
+    constexpr uint32 SAMPLES = 256;
+    // The CPU oracle's captures stay within the capture deadline on a loaded host: 128 samples of the light subpaths
+    // took the whole minute at a load average of 270. The agreement bounds are in standard errors of these samples.
+    constexpr uint32 CPU_SAMPLES = 64;
+    capture.Width = COLUMNS;
+    capture.Height = CPU_ROWS;
+    capture.TargetSamples = SAMPLES;
+    // Up to four surface vertices: the wall, then up to three rough or glass vertices before the light.
+    capture.MaxDepth = 4;
+    capture.RouletteDepth = 4;
+    capture.Seed = 2959;
+    capture.Environment = {};
+    constexpr float32 CAMERA_DEPTH_WORLD = 0.3F;
+    constexpr float32 HALF_WIDTH_WORLD = 0.18F;
+    constexpr float32 HALF_HEIGHT_WORLD = 0.0625F;
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[0].X = 1 / HALF_WIDTH_WORLD;
+    capture.WorldToClip.Columns[1].Y = 1 / HALF_HEIGHT_WORLD;
+    capture.WorldToClip.Columns[3].Z = -CAMERA_DEPTH_WORLD;
+    capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
+    // Design scale, as in the bidirectional slit: the 5 mm wavelength keeps UTD fringe phases exact in binary32.
+    constexpr float32 OPTICAL_WAVELENGTH_WORLD = 0.005F;
+    capture.OpticalWavelengthWorld = OPTICAL_WAVELENGTH_WORLD;
+    capture.OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction;
+    rr::ReferenceCaptureDescription lightVertex = capture;
+    lightVertex.OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional;
+    rr::ReferenceCaptureDescription subpaths = capture;
+    subpaths.OpticalPathSampling = rr::ReferenceOpticalPathSampling::BidirectionalLightSubpaths;
+    constexpr float64 STANDARD_ERRORS = 4;
+    const auto checkPair = [&](const Array<rr::ReferencePixel>& reference,
+                               const Array<rr::ReferencePixel>& candidate,
+                               uint32 rows,
+                               const char* name) {
+        CAPTURE(name);
+        usize differingDirect = 0;
+        for (usize pixel = 0; pixel < reference.GetSize(); ++pixel)
+        {
+            differingDirect += AreBitsEqual(reference[pixel].Direct, candidate[pixel].Direct) == true ? 0 : 1;
+        }
+        // Next-event estimation at the wall, the first vertex, has no light strategy to share its paths with.
+        CHECK(differingDirect == 0);
+        const PairedStatistics statistics =
+            ComputePairedIndirectStatistics(reference, candidate, { .Columns = COLUMNS, .Rows = rows });
+        // The camera strategies find the caustic through the sheet only rarely (their indirect variance is a hundred
+        // times the light subpaths'), so a column's standard error is meaningful only on the long GPU capture: the
+        // short CPU capture underestimated it in most columns of eight pixels. Its image bound and its parity with
+        // the GPU stand for it.
+        const bool shouldCheckColumns = rows != CPU_ROWS;
+        for (uint32 column = 0; column < COLUMNS && shouldCheckColumns == true; ++column)
+        {
+            INFO("column " << column << " difference " << statistics.ColumnDifferences[column] << " +- "
+                           << statistics.ColumnStandardErrors[column]);
+            CHECK(math::Abs(statistics.ColumnDifferences[column]) <=
+                  STANDARD_ERRORS * statistics.ColumnStandardErrors[column]);
+        }
+        WARN(name << ": image indirect " << statistics.ImageMean << " difference " << statistics.ImageDifference
+                  << " +- " << statistics.ImageStandardError);
+        CHECK(statistics.ImageMean > 0);
+        CHECK(math::Abs(statistics.ImageDifference) <= STANDARD_ERRORS * statistics.ImageStandardError);
+    };
+    const auto checkAgreement = [&](Session& inoutSession, uint32 rows, const char* name) {
+        CAPTURE(name, rows);
+        rr::ReferenceCaptureDescription cameraDescription = capture;
+        rr::ReferenceCaptureDescription lightVertexDescription = lightVertex;
+        rr::ReferenceCaptureDescription subpathDescription = subpaths;
+        const uint32 samples = rows == CPU_ROWS ? CPU_SAMPLES : SAMPLES;
+        cameraDescription.Height = rows;
+        lightVertexDescription.Height = rows;
+        subpathDescription.Height = rows;
+        cameraDescription.TargetSamples = samples;
+        lightVertexDescription.TargetSamples = samples;
+        subpathDescription.TargetSamples = samples;
+        Array<rr::ReferencePixel> cameraPixels;
+        Array<rr::ReferencePixel> lightVertexPixels;
+        Array<rr::ReferencePixel> subpathPixels;
+        rr::ReferenceCaptureInfo cameraInfo;
+        rr::ReferenceCaptureInfo lightVertexInfo;
+        rr::ReferenceCaptureInfo subpathInfo;
+        {
+            INFO("camera subpaths");
+            Capture(inoutSession, cameraDescription, surface, cameraPixels, cameraInfo);
+        }
+        {
+            INFO("light vertices");
+            Capture(inoutSession, lightVertexDescription, surface, lightVertexPixels, lightVertexInfo);
+        }
+        {
+            INFO("light subpaths");
+            Capture(inoutSession, subpathDescription, surface, subpathPixels, subpathInfo);
+        }
+        CHECK(cameraInfo.InvalidContributions == 0);
+        CHECK(lightVertexInfo.InvalidContributions == 0);
+        CHECK(subpathInfo.InvalidContributions == 0);
+        // Light subpaths continue past their first rough vertex and through the glass.
+        CAPTURE(cameraInfo.ClosestQueries, lightVertexInfo.ClosestQueries, subpathInfo.ClosestQueries);
+        CHECK(subpathInfo.ClosestQueries > lightVertexInfo.ClosestQueries);
+        checkPair(cameraPixels, subpathPixels, rows, "camera subpaths against light subpaths");
+        checkPair(lightVertexPixels, subpathPixels, rows, "light vertices against light subpaths");
+        return subpathPixels;
+    };
+    // Light subpaths need an optical wavelength and estimate scalar transport only.
+    {
+        rr::ReferenceCapture attempt;
+        rr::ReferenceCaptureDescription classical = subpaths;
+        classical.OpticalWavelengthWorld = 0;
+        CHECK(cpu.Renderer.BeginReferenceCapture(cpu.Snapshot, classical, attempt) == S::InvalidDescription);
+        rr::ReferenceCaptureDescription polarimetric = subpaths;
+        polarimetric.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+        CHECK(cpu.Renderer.BeginReferenceCapture(cpu.Snapshot, polarimetric, attempt) == S::InvalidDescription);
+        CHECK(gpu.Renderer.BeginReferenceCapture(gpu.Snapshot, polarimetric, attempt) == S::InvalidDescription);
+    }
+    const Array<rr::ReferencePixel> oracle = checkAgreement(cpu, CPU_ROWS, "CPU oracle");
+    // The GPU follows the CPU oracle's samples and paths on the short capture.
+    Array<rr::ReferencePixel> compute;
+    rr::ReferenceCaptureInfo computeInfo;
+    rr::ReferenceCaptureDescription parity = subpaths;
+    parity.Height = CPU_ROWS;
+    parity.TargetSamples = CPU_SAMPLES;
+    Capture(gpu, parity, surface, compute, computeInfo);
+    const Comparison comparison = Compare(oracle, compute, parity.TargetSamples);
+    CAPTURE(comparison.MaximumRadiance, math::Sqrt(comparison.SquaredRadiance));
+    CHECK(computeInfo.InvalidContributions == 0);
+    CHECK(comparison.MaximumRadiance <= 2e-3F);
+    CHECK(math::Sqrt(comparison.SquaredRadiance) <= 1e-3F);
+    static_cast<void>(checkAgreement(gpu, GPU_ROWS, "GPU compute"));
+    // Variance: the per-pixel variance of the indirect light over independent seeds, averaged over the image.
+    constexpr uint32 REPETITIONS = 8;
+    constexpr uint32 REPETITION_SAMPLES = 32;
+    const auto measure = [&](Session& inoutSession, uint32 rows, const rr::ReferenceCaptureDescription& description) {
+        rr::ReferenceCaptureDescription repeated = description;
+        repeated.Height = rows;
+        repeated.TargetSamples = REPETITION_SAMPLES;
+        const usize pixels = usize{COLUMNS} * rows;
+        Array<float64> sums;
+        Array<float64> squares;
+        REQUIRE(sums.TryResize(pixels) == true);
+        REQUIRE(squares.TryResize(pixels) == true);
+        for (uint32 repetition = 0; repetition < REPETITIONS; ++repetition)
+        {
+            repeated.Seed = description.Seed + 1 + repetition;
+            Array<rr::ReferencePixel> repeatedPixels;
+            rr::ReferenceCaptureInfo info;
+            Capture(inoutSession, repeated, surface, repeatedPixels, info);
+            for (usize pixel = 0; pixel < pixels; ++pixel)
+            {
+                const math::Vector3 indirect = repeatedPixels[pixel].Indirect;
+                const float64 value = static_cast<float64>(indirect.X) + static_cast<float64>(indirect.Y) +
+                                      static_cast<float64>(indirect.Z);
+                sums[pixel] += value;
+                squares[pixel] += value * value;
+            }
+        }
+        float64 variance = 0;
+        for (usize pixel = 0; pixel < pixels; ++pixel)
+        {
+            const float64 mean = sums[pixel] / REPETITIONS;
+            variance += (squares[pixel] / REPETITIONS - mean * mean) * REPETITIONS / (REPETITIONS - 1);
+        }
+        return variance / static_cast<float64>(pixels);
+    };
+    const auto report = [&](Session& inoutSession, uint32 rows, const char* name) {
+        const float64 cameraVariance = measure(inoutSession, rows, capture);
+        const float64 lightVertexVariance = measure(inoutSession, rows, lightVertex);
+        const float64 subpathVariance = measure(inoutSession, rows, subpaths);
+        WARN(name << ", glass sheet, " << REPETITION_SAMPLES << " samples per pixel: indirect variance "
+                  << cameraVariance << " with camera subpaths, " << lightVertexVariance << " with light vertices, "
+                  << subpathVariance << " with light subpaths");
+        CHECK(subpathVariance < cameraVariance);
+    };
+    report(cpu, CPU_ROWS, "CPU oracle");
+    report(gpu, GPU_ROWS, "GPU compute");
 }
 
 TEST_CASE("Wave-aware light sampling estimates the classical integral through a double slit",
@@ -5787,6 +6150,209 @@ TEST_CASE("A smooth copper mirror reflects the amplitude ratio and relative phas
     };
     checkReflection(45);
     checkReflection(70);
+}
+
+TEST_CASE("A measured copper spectrum polarizes visible-spectrum captures alike on CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-polarization][conductor-spectrum]")
+{
+    // Issue #2955 (render-graph-authoring.md, "Spectral conductor indices"): a Conductor that names the measured copper
+    // spectrum reflects each visible-spectrum path with Johnson and Christy's index at that path's wavelength. The
+    // copper control's geometry above: an orthographic camera looks along +z at a copper plate tilted about y by 70
+    // degrees, which reflects its rays towards a white panel, with a light polarizer at 45 degrees between p and s and
+    // an analyzer at 45 degrees on the reflected side. Both the smooth mirror (alpha 1e-4) and a rough GGX lobe are
+    // captured. The CPU oracle and GPU kernel trace the same paths, so their raw radiance must agree pixel by pixel;
+    // the same plate with the spectrum's RGB index and no spectrum must differ from it, which shows that both read the
+    // table; and the polarimetric capture without polarizers reproduces the scalar one, whose throughput stays RGB.
+    namespace format = ludus::content::scene_format;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session gpu;
+    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    if (enabled == S::Unsupported)
+    {
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
+    }
+    REQUIRE(enabled == S::Ready);
+    Session cpu;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
+    constexpr float32 PLATE_HALF_EXTENT_WORLD = 2;
+    constexpr float32 PANEL_HALF_EXTENT_WORLD = 0.5F;
+    constexpr float32 PANEL_DISTANCE_WORLD = 2;
+    constexpr uint32 WIDTH = 8;
+    constexpr uint32 HEIGHT = 4;
+    constexpr uint32 SAMPLES = 32;
+    constexpr float32 HALF_EXTENT_WORLD = 0.05F;
+    constexpr float32 CAMERA_DEPTH_WORLD = -0.5F;
+    constexpr float32 OPTICAL_WAVELENGTH_WORLD = 550e-9F;
+    constexpr float64 INCIDENT_DEGREES = 70;
+    constexpr float32 ROUGH_ALPHA = 0.2F;
+    // CPU-oracle and GPU raw radiance of the same pixel, relative to max(radiance, 1): binary32 arithmetic in
+    // different operation orders, as the copper control's parity.
+    constexpr float64 PARITY_TOLERANCE = 2e-5;
+    // The rough lobe samples and evaluates GGX in binary32 on both sides.
+    constexpr float64 ROUGH_PARITY_TOLERANCE = 1e-4;
+    // The measured and RGB index give analyzer readings that differ by far more than the parity tolerance.
+    constexpr float64 SPECTRUM_DIFFERENCE = 1e-3;
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = WIDTH;
+    capture.Height = HEIGHT;
+    capture.TargetSamples = SAMPLES;
+    capture.MaxDepth = 2;
+    capture.RouletteDepth = 64;
+    capture.Seed = 2955;
+    capture.CenterRays = true;
+    capture.Environment = {};
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[0].X = 1 / HALF_EXTENT_WORLD;
+    capture.WorldToClip.Columns[1].Y = 1 / HALF_EXTENT_WORLD;
+    capture.WorldToClip.Columns[3].Z = -CAMERA_DEPTH_WORLD;
+    capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
+    capture.OpticalWavelengthWorld = OPTICAL_WAVELENGTH_WORLD;
+    capture.OpticalSpectrum = rr::ReferenceOpticalSpectrum::Visible;
+
+    const float64 incident = math::DegreesToRadians(INCIDENT_DEGREES);
+    const float32 sine = static_cast<float32>(math::Sin(incident));
+    const float32 cosine = static_cast<float32>(math::Cos(incident));
+    const math::Vector3 tangentWorld{cosine, 0, -sine};
+    const math::Vector3 bitangentWorld{0, 1, 0};
+    const float64 doubleSine = math::Sin(2 * incident);
+    const float64 doubleCosine = math::Cos(2 * incident);
+    const math::Vector3 reflectedWorld{static_cast<float32>(-doubleSine), 0, static_cast<float32>(-doubleCosine)};
+    const math::Vector3 panelCenterWorld = reflectedWorld * PANEL_DISTANCE_WORLD;
+    const math::Vector3 panelUWorld{static_cast<float32>(doubleCosine), 0, static_cast<float32>(-doubleSine)};
+    const math::Vector3 incidentPWorld{static_cast<float32>(doubleCosine), 0, static_cast<float32>(-doubleSine)};
+    const math::Vector3 reflectedPWorld{-1, 0, 0};
+    const auto corner =
+        [](math::Vector3 centerWorld, math::Vector3 u, math::Vector3 v, float32 a, float32 b, float32 extent) {
+            return centerWorld + u * (a * extent) + v * (b * extent);
+        };
+    format::MaterialScattering measuredCopper;
+    measuredCopper.Model = format::MaterialModel::Conductor;
+    format::SetConductorSpectrumRgbIndex(format::ConductorSpectrum::Copper, measuredCopper);
+    const auto setPlate = [&](format::ConductorSpectrum spectrum, float32 alpha) {
+        StaticArray<QuadItem, 2> quads{};
+        // Wound so that cross(c1 - c0, c3 - c0) = cross(v, u) points along the normal, which faces the camera.
+        quads[0].CornersWorld = {{corner({}, tangentWorld, bitangentWorld, -1, -1, PLATE_HALF_EXTENT_WORLD),
+                                  corner({}, tangentWorld, bitangentWorld, -1, 1, PLATE_HALF_EXTENT_WORLD),
+                                  corner({}, tangentWorld, bitangentWorld, 1, 1, PLATE_HALF_EXTENT_WORLD),
+                                  corner({}, tangentWorld, bitangentWorld, 1, -1, PLATE_HALF_EXTENT_WORLD)}};
+        quads[0].Model = format::MaterialModel::Conductor;
+        quads[0].ConductorEta = measuredCopper.Eta;
+        quads[0].ConductorK = measuredCopper.K;
+        quads[0].ConductorAlpha = alpha;
+        quads[0].IndexSpectrum = spectrum;
+        quads[1].CornersWorld = {
+            {corner(panelCenterWorld, panelUWorld, bitangentWorld, -1, -1, PANEL_HALF_EXTENT_WORLD),
+             corner(panelCenterWorld, panelUWorld, bitangentWorld, 1, -1, PANEL_HALF_EXTENT_WORLD),
+             corner(panelCenterWorld, panelUWorld, bitangentWorld, 1, 1, PANEL_HALF_EXTENT_WORLD),
+             corner(panelCenterWorld, panelUWorld, bitangentWorld, -1, 1, PANEL_HALF_EXTENT_WORLD)}};
+        quads[1].Emission = {1, 1, 1};
+        quads[1].IsEmissionTwoSided = true;
+        quads[1].BaseColor = {};
+        quads[1].Model = format::MaterialModel::Diffuse;
+        for (Session* session : {&cpu, &gpu})
+        {
+            REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
+            REQUIRE(BuildQuadSnapshot(session->Renderer,
+                                      session->Program,
+                                      quads.GetData(),
+                                      quads.GetSize(),
+                                      session->Snapshot) == S::Ready);
+        }
+    };
+    // Each implementation's raw linear radiance (all three channels) of one capture, after checking their parity.
+    struct Radiance final
+    {
+        Array<math::Vector3> Cpu;
+        Array<math::Vector3> Gpu;
+    };
+    const auto captureBoth =
+        [&](const rr::ReferenceCaptureDescription& description, float64 tolerance, Radiance& outRadiance) {
+            for (Session* session : {&cpu, &gpu})
+            {
+                Array<rr::ReferencePixel> pixels;
+                rr::ReferenceCaptureInfo info;
+                Capture(*session, description, surface, pixels, info);
+                CHECK(info.InvalidContributions == 0);
+                Array<math::Vector3>& values = session == &cpu ? outRadiance.Cpu : outRadiance.Gpu;
+                values.Clear();
+                for (const rr::ReferencePixel& pixel : pixels)
+                {
+                    REQUIRE(values.TryAdd(pixel.Radiance) == true);
+                }
+            }
+            REQUIRE(outRadiance.Cpu.GetSize() == outRadiance.Gpu.GetSize());
+            float64 sum = 0;
+            for (usize pixel = 0; pixel < outRadiance.Cpu.GetSize(); ++pixel)
+            {
+                const float64 distance =
+                    static_cast<float64>(math::Distance(outRadiance.Cpu[pixel], outRadiance.Gpu[pixel]));
+                const float64 magnitude = static_cast<float64>(math::Length(outRadiance.Cpu[pixel]));
+                CAPTURE(pixel, magnitude, distance);
+                CHECK(distance <= tolerance * math::Max(magnitude, 1.0));
+                sum += magnitude;
+            }
+            // The camera sees the panel through the plate.
+            CHECK(sum > 0);
+        };
+    // The largest per-pixel radiance distance between two captures of one implementation.
+    const auto measureDifference = [](const Array<math::Vector3>& left, const Array<math::Vector3>& right) {
+        float64 largest = 0;
+        for (usize pixel = 0; pixel < left.GetSize(); ++pixel)
+        {
+            largest = math::Max(largest, static_cast<float64>(math::Distance(left[pixel], right[pixel])));
+        }
+        return largest;
+    };
+    for (const float32 alpha : {format::MIN_MATERIAL_ALPHA, ROUGH_ALPHA})
+    {
+        CAPTURE(alpha);
+        const float64 tolerance = alpha < ROUGH_ALPHA ? PARITY_TOLERANCE : ROUGH_PARITY_TOLERANCE;
+        rr::ReferenceCaptureDescription scalarDescription = capture;
+        scalarDescription.OpticalPolarization = rr::ReferenceOpticalPolarization::Scalar;
+        rr::ReferenceCaptureDescription unpolarizedDescription = capture;
+        unpolarizedDescription.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+        rr::ReferenceCaptureDescription analyzedDescription = unpolarizedDescription;
+        analyzedDescription.HasOpticalLightPolarizer = true;
+        REQUIRE(math::TryNormalize(incidentPWorld + bitangentWorld,
+                                   analyzedDescription.OpticalLightPolarizerAxisWorld) == math::MathStatus::Success);
+        analyzedDescription.HasOpticalAnalyzer = true;
+        REQUIRE(math::TryNormalize(reflectedPWorld + bitangentWorld, analyzedDescription.OpticalAnalyzerAxisWorld) ==
+                math::MathStatus::Success);
+
+        setPlate(format::ConductorSpectrum::Copper, alpha);
+        Radiance scalar;
+        Radiance unpolarized;
+        Radiance measured;
+        captureBoth(scalarDescription, tolerance, scalar);
+        captureBoth(unpolarizedDescription, tolerance, unpolarized);
+        captureBoth(analyzedDescription, tolerance, measured);
+        // Without polarizers the normalized Mueller matrices leave the scalar throughput unchanged.
+        CHECK(measureDifference(scalar.Cpu, unpolarized.Cpu) <= PARITY_TOLERANCE);
+        CHECK(measureDifference(scalar.Gpu, unpolarized.Gpu) <= PARITY_TOLERANCE);
+
+        // The declared fallback: the same RGB index without the spectrum.
+        setPlate(format::ConductorSpectrum::None, alpha);
+        Radiance fallback;
+        captureBoth(analyzedDescription, tolerance, fallback);
+        const float64 cpuDifference = measureDifference(measured.Cpu, fallback.Cpu);
+        const float64 gpuDifference = measureDifference(measured.Gpu, fallback.Gpu);
+        CAPTURE(cpuDifference, gpuDifference);
+        CHECK(cpuDifference > SPECTRUM_DIFFERENCE);
+        CHECK(gpuDifference > SPECTRUM_DIFFERENCE);
+    }
 }
 
 TEST_CASE("A grain-masked closure program matches between CPU and GPU reference transport",

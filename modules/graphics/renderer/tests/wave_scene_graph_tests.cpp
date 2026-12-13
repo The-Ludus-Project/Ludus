@@ -71,6 +71,12 @@ enum class WaveConnection : uint8
     BidirectionalUtdMultipleEdgeDiffraction,
     /// The shipped angular-spectrum lattice, cooked with WT_BIDIRECTIONAL 1.
     BidirectionalAngularSpectrum,
+    /// The angular-spectrum lattice with scalar transport (WT_POLARIZATION 0) and camera subpaths.
+    ScalarAngularSpectrum,
+    /// The angular-spectrum lattice with scalar transport and WT_BIDIRECTIONAL 1.
+    ScalarBidirectionalAngularSpectrum,
+    /// The angular-spectrum lattice with scalar transport and WT_BIDIRECTIONAL 2 (light subpaths).
+    LightSubpathsAngularSpectrum,
     /// The geometric RGB control of the Wave Tracing template.
     GeometricRgbComparison,
     /// The fixed-wavelength optical control of the Wave Tracing template.
@@ -114,6 +120,21 @@ void LoadPackage(WaveConnection connection, renderer::RenderGraphPackage& outPac
     {
         directoryPath = LUDUS_WAVE_SCENE_BIDIRECTIONAL_TEMPLATE_DIRECTORY;
         packageName = "wave_scene_bidirectional_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::ScalarAngularSpectrum)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_SCALAR_TEMPLATE_DIRECTORY;
+        packageName = "wave_scene_scalar_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::ScalarBidirectionalAngularSpectrum)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_SCALAR_BIDIRECTIONAL_TEMPLATE_DIRECTORY;
+        packageName = "wave_scene_scalar_bidirectional_graph.lurgrt";
+    }
+    else if (connection == WaveConnection::LightSubpathsAngularSpectrum)
+    {
+        directoryPath = LUDUS_WAVE_SCENE_LIGHT_SUBPATHS_TEMPLATE_DIRECTORY;
+        packageName = "wave_scene_light_subpaths_graph.lurgrt";
     }
     else if (connection == WaveConnection::UtdSlit)
     {
@@ -1464,6 +1485,8 @@ enum class CornerLight : uint8
     Directional,
     /// A constant environment; the lamp is dark.
     Environment,
+    /// The lamp under a smooth copper ceiling, which relays it to the floor and the wall as a mirror.
+    MirroredLamp,
 };
 /// Capture the optical export of a white wall lit by `light` directly and through a white floor.
 void CaptureLitCorner(WaveConnection connection,
@@ -1475,8 +1498,10 @@ void CaptureLitCorner(WaveConnection connection,
     // The camera looks down from its near plane at z = 1.5 onto the wall at z = 1.1, before its far plane at z = 1.
     // The floor at y = -0.3 rises from the wall to z = 2.1, and the small two-sided lamp hangs above it at y = 0.3,
     // outside the camera's view, so the wall receives the lamp directly and through the floor. The lamp is black, and
-    // nothing else scatters.
-    constexpr usize CORNER_TABLE_COUNT = 3;
+    // nothing else scatters. CornerLight::MirroredLamp adds a smooth copper ceiling at y = 0.6 above the lamp.
+    constexpr usize CORNER_TABLE_COUNT = 4;
+    const usize tableCount = light == CornerLight::MirroredLamp ? CORNER_TABLE_COUNT : CORNER_TABLE_COUNT - 1;
+    constexpr float32 CEILING_HEIGHT_WORLD = 0.6F;
     constexpr float32 WALL_DEPTH_WORLD = 1.1F;
     constexpr float32 FLOOR_HEIGHT_WORLD = -0.3F;
     constexpr float32 FLOOR_DEPTH_WORLD = 2.1F;
@@ -1496,11 +1521,16 @@ void CaptureLitCorner(WaveConnection connection,
          {LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD - LAMP_HALF_EXTENT_WORLD},
          {-LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD + LAMP_HALF_EXTENT_WORLD},
          {LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD + LAMP_HALF_EXTENT_WORLD}}};
+    const StaticArray<math::Vector3, QUAD_VERTICES> ceilingWorld{{{-1, CEILING_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                                                                  {-1, CEILING_HEIGHT_WORLD, FLOOR_DEPTH_WORLD},
+                                                                  {1, CEILING_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                                                                  {1, CEILING_HEIGHT_WORLD, FLOOR_DEPTH_WORLD}}};
     const StaticArray<uint32, QUAD_INDICES> indices{{0, 1, 2, 1, 3, 2}};
     StaticArray<renderer::RenderGraphMesh, CORNER_TABLE_COUNT> meshes;
     meshes[0].Geometry = {wallWorld.GetData(), wallWorld.GetSize(), indices.GetData(), indices.GetSize()};
     meshes[1].Geometry = {floorWorld.GetData(), floorWorld.GetSize(), indices.GetData(), indices.GetSize()};
     meshes[2].Geometry = {lampWorld.GetData(), lampWorld.GetSize(), indices.GetData(), indices.GetSize()};
+    meshes[3].Geometry = {ceilingWorld.GetData(), ceilingWorld.GetSize(), indices.GetData(), indices.GetSize()};
     StaticArray<renderer::SceneShaderMaterial, CORNER_TABLE_COUNT> materials;
     for (usize index = 0; index < 2; ++index)
     {
@@ -1509,10 +1539,20 @@ void CaptureLitCorner(WaveConnection connection,
     }
     materials[2].BaseColor = {0, 0, 0};
     materials[2].Scattering.Model = MaterialModel::Diffuse;
-    const float32 lampRadiance = light == CornerLight::Lamp ? LAMP_RADIANCE : 0;
+    const float32 lampRadiance = light == CornerLight::Lamp || light == CornerLight::MirroredLamp ? LAMP_RADIANCE : 0;
     materials[2].Emission = {lampRadiance, lampRadiance, lampRadiance};
     materials[2].IsEmissionTwoSided = true;
-    const StaticArray<uint32, CORNER_TABLE_COUNT> materialIndices{{0, 1, 2}};
+    // Below LUDUS_SMOOTH_INTERFACE_ALPHA, so the wave graph reflects the ceiling as a mirror.
+    materials[3].Scattering.Model = MaterialModel::Conductor;
+    materials[3].Scattering.Eta = {{ludus::renderer_tests::COPPER_INDEX_REAL,
+                                    ludus::renderer_tests::COPPER_INDEX_REAL,
+                                    ludus::renderer_tests::COPPER_INDEX_REAL}};
+    materials[3].Scattering.K = {{ludus::renderer_tests::COPPER_INDEX_IMAGINARY,
+                                  ludus::renderer_tests::COPPER_INDEX_IMAGINARY,
+                                  ludus::renderer_tests::COPPER_INDEX_IMAGINARY}};
+    materials[3].Scattering.AlphaU = ludus::content::scene_format::MIN_MATERIAL_ALPHA;
+    materials[3].Scattering.AlphaV = ludus::content::scene_format::MIN_MATERIAL_ALPHA;
+    const StaticArray<uint32, CORNER_TABLE_COUNT> materialIndices{{0, 1, 2, 3}};
     StaticArray<renderer::RenderGraphItem, CORNER_TABLE_COUNT> items;
     for (usize item = 0; item < CORNER_TABLE_COUNT; ++item)
     {
@@ -1528,7 +1568,7 @@ void CaptureLitCorner(WaveConnection connection,
     cameras[0].WorldToClip.Columns[2].Z = -2;
     cameras[0].WorldToClip.Columns[3].Z = 3;
     renderer::SceneShaderInputs inputs;
-    inputs.Materials = {materials.GetData(), materials.GetSize()};
+    inputs.Materials = {materials.GetData(), tableCount};
     // Down and towards the wall, so the light reaches the floor and the wall's lit face.
     renderer::DirectLight sun;
     sun.SourceId = uint64{CORNER_TABLE_COUNT} + 1;
@@ -1547,8 +1587,8 @@ void CaptureLitCorner(WaveConnection connection,
     WaveDevice device;
     CreateWaveDevice(device, connection);
     RunSceneWaveCapture(device,
-                        {meshes.GetData(), meshes.GetSize()},
-                        {items.GetData(), items.GetSize()},
+                        {meshes.GetData(), tableCount},
+                        {items.GetData(), tableCount},
                         {cameras.GetData(), CAMERA_COUNT},
                         inputs,
                         WAVE_PASS,
@@ -1608,6 +1648,20 @@ TEST_CASE("Scene wave graph's bidirectional light vertices estimate the camera-s
           "[renderer][gpu][wave-tracing][wave-bidirectional][graph][reference-compute]")
 {
     CheckCornerAgreement(CornerLight::Lamp);
+}
+
+TEST_CASE("Scene wave graph's light subpaths estimate the camera-subpath integral",
+          "[renderer][gpu][wave-tracing][wave-bidirectional][wave-light-subpaths][graph][reference-compute]")
+{
+    // WT_BIDIRECTIONAL 2 continues each light subpath past its first rough vertex (render-graph-authoring.md, "Deeper
+    // light subpaths"). It estimates scalar transport, so it is compared with the scalar camera-subpath and
+    // WT_BIDIRECTIONAL 1 cooks. The mirrored lamp relays light subpaths through a smooth conductor.
+    const CornerLight light = GENERATE(CornerLight::Lamp, CornerLight::Directional, CornerLight::MirroredLamp);
+    CAPTURE(static_cast<uint32>(light));
+    CheckCornerAgreement(light, WaveConnection::ScalarAngularSpectrum, WaveConnection::LightSubpathsAngularSpectrum);
+    CheckCornerAgreement(light,
+                         WaveConnection::ScalarBidirectionalAngularSpectrum,
+                         WaveConnection::LightSubpathsAngularSpectrum);
 }
 
 TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral",

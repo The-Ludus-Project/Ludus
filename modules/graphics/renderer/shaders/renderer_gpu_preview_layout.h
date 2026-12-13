@@ -139,6 +139,8 @@
 #define LUDUS_GPU_PREVIEW_EMISSION_WORD 4
 #define LUDUS_GPU_PREVIEW_TEXTURE_OPTIONS_WORD 5
 #define LUDUS_GPU_PREVIEW_SURFACE_MAP_WORD 6
+// Surface options: x emission-free surface texture, y its sampler flags, z authored inputs, w the scattering's
+// ConductorSpectrum tag (MaterialScattering::IndexSpectrum).
 #define LUDUS_GPU_PREVIEW_SURFACE_OPTIONS_WORD 7
 #define LUDUS_GPU_PREVIEW_EMISSION_MAP_WORD 8
 #define LUDUS_GPU_PREVIEW_SCATTERING_ETA_WORD 9

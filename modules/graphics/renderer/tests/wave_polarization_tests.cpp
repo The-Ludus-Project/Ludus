@@ -4,11 +4,14 @@
 // volume events is checked against the analytic degree of polarization of single scattering and against the induced
 // dipole of wave_rayleigh_reference.h.
 #include "../src/internal/reference_conductor.h"
+#include "../src/internal/reference_polarization.h"
 #include "../src/internal/wave_polarization.h"
 #include "fresnel_reference.h"
 #include "wave_polarization_sweep.h"
 #include "wave_rayleigh_reference.h"
 #include <catch2/catch_test_macros.hpp>
+#include <ludus/content/scene_format/conductor_spectrum.h>
+#include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -18,6 +21,7 @@ namespace
 using namespace ludus::foundation;
 namespace math = ludus::foundation::math;
 namespace internal = ludus::graphics::renderer::internal;
+namespace format = ludus::content::scene_format;
 namespace sweep = ludus::renderer_tests::wave_polarization_sweep;
 using ludus::renderer_tests::Complex64;
 using ludus::renderer_tests::ComputeReferenceFresnel;
@@ -170,6 +174,155 @@ TEST_CASE("A conductor's reflection keeps the amplitude ratio and relative phase
     }
 }
 
+namespace
+{
+/// The binary64 complex index of `spectrum` at `wavelengthNanometers`, interpolated linearly between its tabulated
+/// samples (content::scene_format::conductor_spectrum.h); the wavelength must lie inside the table.
+Complex64 InterpolateTabulatedIndex(format::ConductorSpectrum spectrum, float64 wavelengthNanometers)
+{
+    const usize tag = static_cast<usize>(spectrum) - 1;
+    const usize first = format::LUDUS_CONDUCTOR_SPECTRUM_FIRST_SAMPLE[tag];
+    const usize last = first + format::LUDUS_CONDUCTOR_SPECTRUM_SAMPLES[tag] - 1;
+    for (usize sample = first; sample < last; ++sample)
+    {
+        const float64 lower = Widen(format::LUDUS_CONDUCTOR_SPECTRUM_WAVELENGTH[sample]);
+        const float64 upper = Widen(format::LUDUS_CONDUCTOR_SPECTRUM_WAVELENGTH[sample + 1]);
+        if (wavelengthNanometers >= lower && wavelengthNanometers <= upper)
+        {
+            const float64 t = (wavelengthNanometers - lower) / (upper - lower);
+            const float64 lowerReal = Widen(format::LUDUS_CONDUCTOR_SPECTRUM_REAL[sample]);
+            const float64 lowerExtinction = Widen(format::LUDUS_CONDUCTOR_SPECTRUM_EXTINCTION[sample]);
+            return {lowerReal + (Widen(format::LUDUS_CONDUCTOR_SPECTRUM_REAL[sample + 1]) - lowerReal) * t,
+                    lowerExtinction +
+                        (Widen(format::LUDUS_CONDUCTOR_SPECTRUM_EXTINCTION[sample + 1]) - lowerExtinction) * t};
+        }
+    }
+    FAIL("wavelength outside the tabulated range");
+    return {};
+}
+} // namespace
+
+TEST_CASE("Measured conductor spectra give the tabulated reflectance and r_p / r_s phase at each wavelength",
+          "[renderer][wave-polarization]")
+{
+    // Issue #2955: the Fresnel terms of spectral polarimetric transport take a measured metal's complex index at the
+    // path's wavelength. Every check compares the binary32 helpers, fed by ComputeConductorSpectrumIndex, with the
+    // textbook Fresnel equations evaluated in binary64 on the tabulated n + i k: at every tabulated wavelength inside
+    // 380-780 nm, where the table is exact, and between samples, where both interpolate linearly.
+    constexpr format::ConductorSpectrum SPECTRA[]{format::ConductorSpectrum::Silver,
+                                                  format::ConductorSpectrum::Aluminium,
+                                                  format::ConductorSpectrum::Gold,
+                                                  format::ConductorSpectrum::Copper};
+    constexpr usize BETWEEN_SAMPLES_COUNT = 7;
+    constexpr StaticArray<float64, BETWEEN_SAMPLES_COUNT> BETWEEN_SAMPLES_NANOMETERS{
+        {405, 450, 532.5, 589, 633, 700, 775}};
+    constexpr float64 ANGLES_DEGREES[]{30, 60, 75};
+    for (const format::ConductorSpectrum spectrum : SPECTRA)
+    {
+        CAPTURE(format::GetConductorSpectrumName(spectrum));
+        const usize tag = static_cast<usize>(spectrum) - 1;
+        const usize first = format::LUDUS_CONDUCTOR_SPECTRUM_FIRST_SAMPLE[tag];
+        usize wavelengthCount = 0;
+        StaticArray<float64, format::LUDUS_CONDUCTOR_SPECTRUM_MAX_SAMPLES + BETWEEN_SAMPLES_COUNT> wavelengths{};
+        for (usize sample = first; sample < first + format::LUDUS_CONDUCTOR_SPECTRUM_SAMPLES[tag]; ++sample)
+        {
+            const float32 wavelength = format::LUDUS_CONDUCTOR_SPECTRUM_WAVELENGTH[sample];
+            if (wavelength >= format::LUDUS_CONDUCTOR_SPECTRUM_MINIMUM_NANOMETERS &&
+                wavelength <= format::LUDUS_CONDUCTOR_SPECTRUM_MAXIMUM_NANOMETERS)
+            {
+                wavelengths[wavelengthCount++] = Widen(wavelength);
+            }
+        }
+        for (const float64 wavelength : BETWEEN_SAMPLES_NANOMETERS)
+        {
+            wavelengths[wavelengthCount++] = wavelength;
+        }
+        for (usize i = 0; i < wavelengthCount; ++i)
+        {
+            const float64 wavelength = wavelengths[i];
+            CAPTURE(wavelength);
+            const Complex64 tabulated = InterpolateTabulatedIndex(spectrum, wavelength);
+            const format::ConductorIndex index =
+                format::ComputeConductorSpectrumIndex(spectrum, static_cast<float32>(wavelength));
+            const math::Vector2 eta{index.Real, index.Extinction};
+            // Normal incidence: R = ((n - 1)^2 + k^2) / ((n + 1)^2 + k^2) for both polarizations.
+            const float64 normalReflectance =
+                ((tabulated.Real - 1) * (tabulated.Real - 1) + tabulated.Imaginary * tabulated.Imaginary) /
+                ((tabulated.Real + 1) * (tabulated.Real + 1) + tabulated.Imaginary * tabulated.Imaginary);
+            math::Vector2 helperPerpendicular;
+            math::Vector2 helperParallel;
+            internal::ComputeWaveFresnelCoefficients(1, eta, helperPerpendicular, helperParallel);
+            CHECK(math::Abs(Widen(math::Dot(helperPerpendicular, helperPerpendicular)) - normalReflectance) <=
+                  FRESNEL_TOLERANCE);
+            CHECK(math::Abs(Widen(math::Dot(helperParallel, helperParallel)) - normalReflectance) <= FRESNEL_TOLERANCE);
+            for (const float64 degrees : ANGLES_DEGREES)
+            {
+                CAPTURE(degrees);
+                const float64 incident = degrees * RADIANS_PER_DEGREE;
+                const float32 cosine = static_cast<float32>(math::Cos(incident));
+                Complex64 perpendicular;
+                Complex64 parallel;
+                ComputeReferenceFresnel(incident, tabulated, perpendicular, parallel);
+                internal::ComputeWaveFresnelCoefficients(cosine, eta, helperPerpendicular, helperParallel);
+                CHECK(math::Abs(Widen(math::Dot(helperPerpendicular, helperPerpendicular)) -
+                                GetSquaredMagnitude(perpendicular)) <= FRESNEL_TOLERANCE);
+                CHECK(math::Abs(Widen(math::Dot(helperParallel, helperParallel)) - GetSquaredMagnitude(parallel)) <=
+                      FRESNEL_TOLERANCE);
+                // psi and delta of r_p / r_s through the normalized Mueller matrix, as for the RGB copper control.
+                const Complex64 ratio = Divide(parallel, perpendicular);
+                const math::Vector4 mueller = internal::MakeWaveConductorMueller(cosine, eta);
+                const float64 b = Widen(mueller.Y);
+                CHECK(math::Abs(math::Sqrt((1 + b) / (1 - b)) - math::Sqrt(GetSquaredMagnitude(ratio))) <=
+                      FRESNEL_TOLERANCE);
+                const float64 phase = math::Atan2(-Widen(mueller.W), Widen(mueller.Z));
+                const float64 expectedPhase = math::Atan2(ratio.Imaginary, ratio.Real);
+                CAPTURE(phase, expectedPhase);
+                CHECK(math::Abs(WrapPhase(phase - expectedPhase)) <= PHASE_TOLERANCE_RADIANS);
+            }
+        }
+    }
+}
+
+TEST_CASE("The reference wave index reads a measured spectrum only at a spectral path's wavelength",
+          "[renderer][wave-polarization]")
+{
+    // The declared fallback: RGB-authored conductors, and every conductor under RGB transport, keep the channel
+    // means of Eta and K, so their polarimetric output is unchanged by the spectrum tables.
+    constexpr float32 GREEN_NANOMETERS = 550;
+    constexpr format::MaterialModel MODELS[]{format::MaterialModel::Conductor,
+                                             format::MaterialModel::DiffuseConductorMix};
+    for (const format::MaterialModel model : MODELS)
+    {
+        CAPTURE(static_cast<uint32>(model));
+        ludus::graphics::renderer::ReferenceBsdf bsdf;
+        bsdf.Metallic = 1;
+        bsdf.Scattering.Model = model;
+        bsdf.Scattering.AlphaU = .1F;
+        bsdf.Scattering.AlphaV = .1F;
+        bsdf.Scattering.Eta = {{.2F, .9F, 1.1F}};
+        bsdf.Scattering.K = {{3.9F, 2.4F, 2.2F}};
+        const math::Vector2 rgb{(.2F + .9F + 1.1F) / 3, (3.9F + 2.4F + 2.2F) / 3};
+        bsdf.WavelengthNanometers = GREEN_NANOMETERS;
+        const math::Vector2 authored = internal::GetReferenceWaveIndex(bsdf);
+        CHECK(math::Abs(authored.X - rgb.X) <= MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(authored.Y - rgb.Y) <= MEASUREMENT_TOLERANCE);
+
+        format::SetConductorSpectrumRgbIndex(format::ConductorSpectrum::Gold, bsdf.Scattering);
+        bsdf.Scattering.IndexSpectrum = format::ConductorSpectrum::Gold;
+        const format::ConductorIndex gold =
+            format::ComputeConductorSpectrumIndex(format::ConductorSpectrum::Gold, GREEN_NANOMETERS);
+        const math::Vector2 spectral = internal::GetReferenceWaveIndex(bsdf);
+        CHECK(spectral.X == gold.Real);
+        CHECK(spectral.Y == gold.Extinction);
+        bsdf.WavelengthNanometers = 0;
+        const math::Vector2 rgbTransport = internal::GetReferenceWaveIndex(bsdf);
+        CHECK(math::Abs(rgbTransport.X - (bsdf.Scattering.Eta[0] + bsdf.Scattering.Eta[1] + bsdf.Scattering.Eta[2]) /
+                                             3) <= MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(rgbTransport.Y - (bsdf.Scattering.K[0] + bsdf.Scattering.K[1] + bsdf.Scattering.K[2]) / 3) <=
+              MEASUREMENT_TOLERANCE);
+    }
+}
+
 TEST_CASE("A smooth conductor is a delta mirror with the unpolarized Fresnel reflectance",
           "[renderer][wave-polarization]")
 {
@@ -286,8 +439,8 @@ TEST_CASE("Glass events follow the Fresnel equations for solid and thin glass", 
 
 TEST_CASE("One unpolarized event keeps the scalar measurement", "[renderer][wave-polarization]")
 {
-    // The scalar throughput carries each event's unpolarized value, so an unpolarized sensor reads one after any single
-    // event, polarizing or not, and an ideal depolarizer forgets an analyzer.
+    // The scalar throughput carries each event's unpolarized value, so an unpolarized sensor reads one after any
+    // single event, polarizing or not, and an ideal depolarizer forgets an analyzer.
     const math::Vector3 normalWorld = MakeDirection(0.2, -0.1, 1);
     const math::Vector3 incidentWorld = MakeDirection(0.6, 0.3, -0.7);
     const math::Vector3 outgoingWorld = MakeDirection(-0.3, 0.5, 0.8);
@@ -317,8 +470,8 @@ TEST_CASE("One unpolarized event keeps the scalar measurement", "[renderer][wave
 
 TEST_CASE("A measurement does not depend on the covector's frame", "[renderer][wave-polarization]")
 {
-    // The same analyzer expressed in a frame turned by phi, through the same two events, measures the same polarized
-    // light: the rotation into each event's s/p frame is consistent.
+    // The same analyzer expressed in a frame turned by phi, through the same two events, measures the same
+    // polarized light: the rotation into each event's s/p frame is consistent.
     const math::Vector3 outgoingWorld = MakeDirection(0.1, 0.2, 1);
     const math::Vector3 firstIncidentWorld = MakeDirection(0.7, -0.2, -0.6);
     const math::Vector3 firstNormalWorld = MakeDirection(-0.3, 0.1, 1);
@@ -355,9 +508,9 @@ TEST_CASE("A measurement does not depend on the covector's frame", "[renderer][w
 
 TEST_CASE("Polarizers obey Malus's law through a mirror at normal incidence", "[renderer][wave-polarization]")
 {
-    // At normal incidence the plane of incidence is undefined: the sensor looks straight at the mirror, so the incident
-    // direction, the normal and the propagation are parallel and the event falls back to the frame's own y axis. A
-    // mirror keeps linear polarization, so crossed polarizers still extinguish the light.
+    // At normal incidence the plane of incidence is undefined: the sensor looks straight at the mirror, so the
+    // incident direction, the normal and the propagation are parallel and the event falls back to the frame's own y
+    // axis. A mirror keeps linear polarization, so crossed polarizers still extinguish the light.
     const math::Vector3 normalWorld{0, 0, 1};
     const math::Vector3 lightAxisWorld{1, 0, 0};
     const math::Vector4 mirror = internal::MakeWaveConductorMueller(1, {0.27F, 3.41F});

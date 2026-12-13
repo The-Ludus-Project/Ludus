@@ -1566,7 +1566,10 @@ directives.
   `shader_compiler::Compiler::ReflectDeclarations`, which walks Slang's
   declaration reflection: return and parameter types with `in`/`out`/`inout`,
   struct fields, and constant types, spelled as LUSL. Generic declarations are
-  skipped.
+  skipped. One call reports at most `MAX_REFLECTED_DECLARATIONS` declarations
+  (4096; `scene_shader.slang` and its includes hold about 1030) and
+  `MAX_REFLECTED_MEMBERS` parameters and fields; a larger module fails with a
+  diagnostic that names the limit to raise.
 - `cmake/shaders/generate_luslh.py` expands the templates and wraps long
   signatures one parameter per line. A name the file does not declare, a
   resource or other type LUSL cannot spell, or an array (LUSL needs a named

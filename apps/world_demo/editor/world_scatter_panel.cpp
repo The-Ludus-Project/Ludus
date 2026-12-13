@@ -638,32 +638,32 @@ QString WorldScatterPanel::describeRoom(uint16 room) const
     return QStringLiteral("room %1").arg(static_cast<int32>(room));
 }
 
-QString WorldScatterPanel::describeLayer(uint16 room, foundation::uint8 layer) const
+QString WorldScatterPanel::describeLayer(ScatterLayerKey key) const
 {
     for (usize index = 0; index < mSession.GetRoomCount(); ++index)
     {
-        if (mSession.GetRecipe(index).Room != room)
+        if (mSession.GetRecipe(index).Room != key.Room)
         {
             continue;
         }
         const world_demo::RoomScatter& scatter = mSession.GetLevel(index).Scatter;
         for (usize authored = 0; authored < scatter.LayerCount; ++authored)
         {
-            if (scatter.Layers[authored].Layer == layer)
+            if (scatter.Layers[authored].Layer == key.Layer)
             {
                 return ToText(scatter.Layers[authored].Id.View());
             }
         }
         // The accepted placements and the overrides keep the layer's authored number after its recipe is gone.
-        return QStringLiteral("layer %1 (removed)").arg(static_cast<int32>(layer));
+        return QStringLiteral("layer %1 (removed)").arg(static_cast<int32>(key.Layer));
     }
-    return QStringLiteral("layer %1").arg(static_cast<int32>(layer));
+    return QStringLiteral("layer %1").arg(static_cast<int32>(key.Layer));
 }
 
 QString WorldScatterPanel::DescribePlacement(ScatterIdentity identity) const
 {
     return QStringLiteral("%1 · %2 · cell (%3, %4) · #%5")
-        .arg(describeRoom(identity.Room), describeLayer(identity.Room, identity.Layer))
+        .arg(describeRoom(identity.Room), describeLayer({ .Room = identity.Room, .Layer = identity.Layer }))
         .arg(static_cast<int32>(identity.CellX))
         .arg(static_cast<int32>(identity.CellY))
         .arg(static_cast<int32>(identity.Candidate));
@@ -958,7 +958,8 @@ void WorldScatterPanel::refreshCandidate()
         const uint16 room = static_cast<uint16>(record.Scope);
         QTreeWidgetItem* item = new QTreeWidgetItem(mTraceOrNull);
         item->setText(TRACE_ROOM_COLUMN, describeRoom(room));
-        item->setText(TRACE_LAYER_COLUMN, describeLayer(room, static_cast<foundation::uint8>(record.Stage)));
+        item->setText(TRACE_LAYER_COLUMN,
+                      describeLayer({ .Room = room, .Layer = static_cast<foundation::uint8>(record.Stage) }));
         item->setText(TRACE_OUTCOME_COLUMN,
                       record.Outcome == GenerationStageOutcome::CacheHit
                           ? QStringLiteral("Cache hit")
@@ -984,9 +985,10 @@ void WorldScatterPanel::refreshQuality()
     for (const ScatterQualityComparison& comparison : quality)
     {
         QTreeWidgetItem* layer = new QTreeWidgetItem(mQualityOrNull);
-        layer->setText(QUALITY_LAYER_COLUMN,
-                       QStringLiteral("%1 · %2").arg(describeRoom(comparison.Room),
-                                                     describeLayer(comparison.Room, comparison.Layer)));
+        layer->setText(
+            QUALITY_LAYER_COLUMN,
+            QStringLiteral("%1 · %2").arg(describeRoom(comparison.Room),
+                                          describeLayer({ .Room = comparison.Room, .Layer = comparison.Layer })));
         layer->setText(QUALITY_ACCEPTED_COLUMN,
                        comparison.HasAccepted == true ? DescribeScatterEvidence(comparison.Accepted)
                                                       : QStringLiteral("Not in the accepted placements"));
@@ -1155,7 +1157,7 @@ void WorldScatterPanel::updateOverrideEditor()
     if (getSelectedIdentity(identity) == true)
     {
         shownOrNull = findShownPlacementOrNull(identity);
-        layerOrNull = mSession.FindLayerOrNull(identity.Room, identity.Layer);
+        layerOrNull = mSession.FindLayerOrNull({ .Room = identity.Room, .Layer = identity.Layer });
     }
     const bool canOverride = shownOrNull != nullptr && canOverrideRoom(identity.Room) == true;
     const bool canEdit = canOverride == true && layerOrNull != nullptr;

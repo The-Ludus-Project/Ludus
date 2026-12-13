@@ -390,13 +390,18 @@ ReadEmission(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
     return status;
 }
 
-/// Read a rough conductor object: an isotropic GGX alpha and positive RGB indices with nonnegative extinction.
+/// Read a rough conductor object: an isotropic GGX alpha and either positive RGB indices with nonnegative extinction
+/// or, when canNameIndexSpectrum, a measured `"index_spectrum"` (silver, aluminium, gold or copper) in their place.
 [[nodiscard]] SceneSourceStatus ReadRoughConductor(JsonValue conductor,
                                                    const JsonPath& conductorPath,
+                                                   bool canNameIndexSpectrum,
                                                    Failure& inoutFailure,
                                                    SourceRoughConductor& outConductor) noexcept
 {
-    SceneSourceStatus status = CheckMembers(conductor, {"alpha", "eta", "k"}, {}, conductorPath, inoutFailure);
+    const bool hasIndexSpectrum = canNameIndexSpectrum == true && conductor.Get("index_spectrum").Valid() == true;
+    SceneSourceStatus status =
+        hasIndexSpectrum == true ? CheckMembers(conductor, {"alpha", "index_spectrum"}, {}, conductorPath, inoutFailure)
+                                 : CheckMembers(conductor, {"alpha", "eta", "k"}, {}, conductorPath, inoutFailure);
     if (status == SceneSourceStatus::Success)
     {
         status = ReadBoundedNumber(conductor.Get("alpha"),
@@ -406,6 +411,34 @@ ReadEmission(JsonValue value, const JsonPath& path, Failure& inoutFailure, Sourc
                                    inoutFailure,
                                    outConductor.Alpha,
                                    "must be in [0.0001, 1]; use 0.0001 for a mirror-like conductor");
+    }
+    if (status == SceneSourceStatus::Success && hasIndexSpectrum == true)
+    {
+        std::string_view name;
+        scene_format::ConductorSpectrum spectrum = scene_format::ConductorSpectrum::None;
+        if (conductor.Get("index_spectrum").String(name) == false)
+        {
+            return inoutFailure.Fail(SceneSourceStatus::Malformed,
+                                     "must be a string",
+                                     JsonPath(conductorPath, "index_spectrum"));
+        }
+        if (scene_format::TryFindConductorSpectrum(name, spectrum) == false ||
+            spectrum == scene_format::ConductorSpectrum::None)
+        {
+            return inoutFailure.Fail(SceneSourceStatus::InvalidValue,
+                                     "must be silver, aluminium, gold or copper; author eta and k for other metals",
+                                     JsonPath(conductorPath, "index_spectrum"));
+        }
+        scene_format::MaterialScattering scattering;
+        scene_format::SetConductorSpectrumRgbIndex(spectrum, scattering);
+        outConductor.IndexSpectrum = spectrum;
+        outConductor.Eta = {static_cast<float64>(scattering.Eta[0]),
+                            static_cast<float64>(scattering.Eta[1]),
+                            static_cast<float64>(scattering.Eta[2])};
+        outConductor.Extinction = {static_cast<float64>(scattering.K[0]),
+                                   static_cast<float64>(scattering.K[1]),
+                                   static_cast<float64>(scattering.K[2])};
+        return status;
     }
     constexpr float64 MAXIMUM = static_cast<float64>(scene_format::MAX_MATERIAL_OPTICAL_CONSTANT);
     if (status == SceneSourceStatus::Success)
@@ -452,6 +485,7 @@ ReadMix(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceMate
     {
         status = ReadRoughConductor(value.Get("conductor"),
                                     JsonPath(path, "conductor"),
+                                    true,
                                     inoutFailure,
                                     inoutMaterial.Conductor);
     }
@@ -503,6 +537,7 @@ ReadMix(JsonValue value, const JsonPath& path, Failure& inoutFailure, SourceMate
     {
         status = ReadRoughConductor(value.Get("conductor"),
                                     JsonPath(path, "conductor"),
+                                    false,
                                     inoutFailure,
                                     inoutMaterial.Conductor);
     }

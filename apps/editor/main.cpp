@@ -19,6 +19,9 @@
 #if defined(LUDUS_EDITOR_CRASH_CAPTURE)
 #    include "internal/crash_reporting.h"
 #endif
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
+#    include "internal/world_demo_editor.h"
+#endif
 #include "internal/qt_accessibility.h"
 #include "internal/startup_sound.h"
 #include "internal/theme_fonts.h"
@@ -87,6 +90,10 @@ void ForwardQtMessage(QtMsgType type, const QMessageLogContext& /*context*/, con
 
 int main(int argc, char** argv)
 {
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
+    // The optional World Demo sample library: its Worlds open, preview and save only when it is registered.
+    ludus::editor::RegisterWorldDemoSupport();
+#endif
     if (argc > 1 && std::string_view(argv[1]) == "--prepare-world")
     {
         QCoreApplication application(argc, argv);
@@ -107,10 +114,13 @@ int main(int argc, char** argv)
             QFile file(arguments[COMMAND_ARGUMENTS]);
             constexpr qint64 MAX_PACKAGE_BYTES =
                 static_cast<qint64>(ludus::content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES / 2);
-            if (file.open(QIODevice::ReadOnly) == false ||
-                (behaviorPackage = file.read(MAX_PACKAGE_BYTES + 1)).isEmpty() == true ||
-                behaviorPackage.size() > MAX_PACKAGE_BYTES || file.error() != QFileDevice::NoError ||
-                file.atEnd() == false)
+            const bool isOpen = file.open(QIODevice::ReadOnly) == true;
+            if (isOpen == true)
+            {
+                behaviorPackage = file.read(MAX_PACKAGE_BYTES + 1);
+            }
+            if (isOpen == false || behaviorPackage.isEmpty() == true || behaviorPackage.size() > MAX_PACKAGE_BYTES ||
+                file.error() != QFileDevice::NoError || file.atEnd() == false)
             {
                 QTextStream(stderr) << QStringLiteral(
                     "Cook the project scripts again and pass the resulting Behavior package.\n");

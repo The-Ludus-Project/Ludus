@@ -1,6 +1,8 @@
 #include <ludus/tooling/shader_compiler/compiler.hpp>
 
 #include <ludus/foundation/base/config.h>
+#include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
@@ -447,4 +449,41 @@ T Echo<T>(T value) { return value; }
     CHECK(result.Declarations.IsEmpty() == true);
     request.Source = View("library.lusl");
     CHECK(worker.ReflectDeclarations(request, result) == compiler::Status::InvalidRequest);
+}
+
+TEST_CASE("Native shader compiler names the limit a module with too many declarations exceeds", "[shader][compiler]")
+{
+    compiler::Compiler worker;
+    REQUIRE(worker.Initialize() == compiler::Status::Ready);
+    // One constant per line, named from base-26 digits: "static const uint Dabc = 0;".
+    constexpr usize NAME_DIGITS = 4;
+    constexpr usize LETTER_COUNT = 26;
+    constexpr std::string_view PREFIX = "static const uint D";
+    constexpr std::string_view SUFFIX = " = 0;\n";
+    Array<char> text;
+    for (usize i = 0; i <= compiler::MAX_REFLECTED_DECLARATIONS; ++i)
+    {
+        StaticArray<char, NAME_DIGITS> name{};
+        usize remainder = i;
+        for (usize digit = NAME_DIGITS; digit > 0; --digit)
+        {
+            name[digit - 1] = static_cast<char>('a' + remainder % LETTER_COUNT);
+            remainder /= LETTER_COUNT;
+        }
+        REQUIRE(text.TryAddRange(BorrowedView<const char>(PREFIX.data(), PREFIX.size())) == true);
+        REQUIRE(text.TryAddRange(BorrowedView<const char>(name.GetData(), name.GetSize())) == true);
+        REQUIRE(text.TryAddRange(BorrowedView<const char>(SUFFIX.data(), SUFFIX.size())) == true);
+    }
+    StaticArray<compiler::SourceFile, 1> files{};
+    files[0] = {View("constants.slang"), BorrowedView<const char>(text.GetData(), text.GetSize())};
+    compiler::Request request;
+    request.Files = {files.GetData(), files.GetSize()};
+    request.Source = View("constants.slang");
+    request.Entry = View("Unused");
+    compiler::DeclarationResult result;
+    CHECK(worker.ReflectDeclarations(request, result) == compiler::Status::InvalidRequest);
+    CHECK(result.Declarations.IsEmpty() == true);
+    const std::string_view diagnostics(reinterpret_cast<const char*>(result.Diagnostics.GetData()),
+                                       result.Diagnostics.GetSize());
+    CHECK(diagnostics.find("MAX_REFLECTED_DECLARATIONS") != std::string_view::npos);
 }
