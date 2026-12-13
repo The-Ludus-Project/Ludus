@@ -26,6 +26,11 @@ floor for negative positions. Preserve source precision through the
 [render anchor](../modules/graphics/terrain.md#render-anchor-and-precision)
 conversion. Changing an anchor or a partition must not reseed placements.
 
+A planar index can span many kilometres. Only the proposed
+[multi-chart extension](planetary-terrain.md#streaming-and-the-sky)
+needs oriented boundary links and ownership across surface charts.
+Keep them out of the default planar manifest.
+
 Keep the index replaceable. Terrain pages, foliage pages, gameplay cells,
 draw clusters and file chunks can have different extents. Intersect their
 bounds and deduplicate dependency IDs. Record oversized inseparable groups

@@ -49,6 +49,12 @@ as equally valid inputs. Preserve source provenance, scale, axis orientation,
 NoData policy and vertical datum when importing geographic data. A sea-level
 number cannot silently reconcile incompatible elevation datums.
 
+Importing a georeferenced surface does not select a planetary model.
+For a [curved region](planetary-terrain.md#the-canonical-surface), derive
+local grade and flow from the declared vertical reference and physical
+spacing. Store relief separately from the embedding so a change of view
+origin cannot drain a level lake or invalidate a biome rule.
+
 ## Ordered pipeline
 
 ```mermaid

@@ -125,6 +125,12 @@ A creator can use the resident path before the streamed path qualifies.
 The visual graph, winter effects and geographic imports are independent
 extensions to the basic creation journey.
 
+For a massive World, [measure the effect of planetary curvature](planetary-terrain.md#when-to-use-curvature)
+only when a named route or view has an accuracy requirement. Keep the
+planar path for ordinary scenes and the large streaming trials. A curved
+region, a survey ellipsoid and whole-body coverage have independent
+qualification decisions.
+
 ## Delivery order
 
 Three tasks can start independently. Measure combined budgets, define

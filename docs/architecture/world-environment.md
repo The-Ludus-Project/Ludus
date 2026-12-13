@@ -126,10 +126,12 @@ history cannot affect simulation outcomes.
 
 Use the World convention +X east, +Y up and −Z north for the Earth anchor.
 Atmosphere retains planet-relative radial height and binary64 intersections.
-A weather region declares a local frame and altitude reference. Cloud layers
-start as finite horizontal slabs in that frame, with explicit XZ bounds,
-base and top in metres, and a smooth footprint fade. A curved shell or
-orbital clouds require their own geometry and horizon acceptance. Evaluate
+A weather region declares a local frame and altitude reference. The control
+layer uses a bounded slab. The [weather deck](#weather-driven-cloud-layer)
+approximates curvature in its local frame. Neither changes terrain geometry.
+For a [planetary World](planetary-terrain.md#streaming-and-the-sky),
+check the approximation against the selected body and visible domain.
+Orbital clouds require their own geometry and horizon acceptance. Evaluate
 field addresses from stable World coordinates and use camera-relative
 positions for rendering. Preserve phase across origin rebases, motion and
 long sessions.

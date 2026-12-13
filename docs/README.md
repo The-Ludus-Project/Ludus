@@ -185,6 +185,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Physics collision module](architecture/physics-collision.md)
 - [Physics rigid module](architecture/physics-rigid.md)
 - [Physics systems architecture](architecture/physics-systems.md)
+- [Planetary curvature for massive Worlds](architecture/planetary-terrain.md)
 - [Platform detection](architecture/platform-detection.md)
 - [Primitive types and numeric boundaries](architecture/primitive-types.md)
 - [Procedural content generation architecture](architecture/procedural-content-generation.md)

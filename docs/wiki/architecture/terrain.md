@@ -24,6 +24,7 @@ provides a reading path.
 | Plan foliage placement, rendering and World authoring | [Terrain foliage architecture](../../architecture/foliage.md) |
 | Assess which Gems articles changed the design and which were deferred | [Gems and research review](../../architecture/terrain-gems-review.md) |
 | Plan research after the baseline is implemented and validated | [Post-baseline research queue](../../architecture/terrain-gems-review.md#post-baseline-research-queue) |
+| Decide whether a massive World needs curved terrain | [Planetary accuracy and qualification](../../architecture/planetary-terrain.md) |
 | Plan delivery and performance acceptance | [Terrain delivery gates](../../architecture/terrain.md#performance-and-delivery-gates) and [generation validation](../../architecture/terrain-generation.md#validation-and-delivery) |
 
 For existing engine integration, continue with [platform and rendering](rendering.md),
