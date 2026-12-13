@@ -425,7 +425,10 @@ def photograph(executable, root, prepared, editor):
 
     def source(x, y):
         at = (y * width + x) * 4
-        return math.ldexp(encoded[at + 1], encoded[at + 3] - 136)
+        exponent = encoded[at + 3]
+        if exponent == 0:
+            return 0.0
+        return math.ldexp(encoded[at + 1] + 0.5, exponent - 136)
 
     results = []
     source_values = []
