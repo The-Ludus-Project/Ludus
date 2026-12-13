@@ -6,6 +6,7 @@
 #include "renderer_atmosphere_transport.slang"
 #include "renderer_aurora_layer.slang"
 #include "renderer_cloud_layer.slang"
+#include "renderer_voxel_cloud.slang"
 
 struct AtmosphereViewParameters
 {
@@ -26,6 +27,7 @@ struct AtmosphereViewParameters
     float4 PlanetIlluminance[ATMOSPHERE_PLANET_CAPACITY];
     float4 CloudLayer[CLOUD_LAYER_UNIFORM_ROWS];
     float4 AuroraLayer[AURORA_LAYER_UNIFORM_ROWS];
+    float4 VoxelCloud[VOXEL_CLOUD_UNIFORM_ROWS];
 };
 LUDUS_SHADER_BINDING(0)
 ConstantBuffer<AtmosphereViewParameters> atmosphereView LUDUS_SHADER_UNIFORM_REGISTER(0);

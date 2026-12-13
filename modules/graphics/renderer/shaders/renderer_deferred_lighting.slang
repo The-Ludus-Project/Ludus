@@ -6,6 +6,7 @@
 #ifdef LUDUS_ATMOSPHERE_SURFACE
 #    include "renderer_aurora_layer.slang"
 #    include "renderer_cloud_layer.slang"
+#    include "renderer_voxel_cloud.slang"
 #endif
 
 struct DeferredViewParameters
@@ -25,6 +26,7 @@ struct DeferredViewParameters
     float4 AtmosphereCameraWorld;   // xyz: eye in metres, w: orthographic flag.
     float4 AtmosphereCloudLayer[CLOUD_LAYER_UNIFORM_ROWS];
     float4 AtmosphereAuroraLayer[AURORA_LAYER_UNIFORM_ROWS];
+    float4 AtmosphereVoxelCloud[VOXEL_CLOUD_UNIFORM_ROWS];
 #endif
 };
 LUDUS_SHADER_BINDING(LUDUS_DEFERRED_NORMAL_BINDING)

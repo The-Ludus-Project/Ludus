@@ -1142,8 +1142,8 @@ lowers its kernel with `luslc` before compiling it with the pinned Slang
 compiler (`scripts/python/lusl_compute.py`), and binds every buffer by the slot
 constant the lowering writes. Pass `--luslc <path>` to choose the compiler;
 without it, the driver builds the host compiler with `./scripts/bootstrap-luslc`.
-The rough-pair kernels call the `rough_pair_slice` template's
-`rough_pair_transport.slang` through `extern slang`.
+The rough-pair kernels include the `rough_pair_slice` template's
+`rough_pair_transport.luslh` directly.
 
 The connection-MIS baseline combines uniform reflector-area and cosine-weighted
 floor sampling. The recommended reference uses independently shifted Hammersley
@@ -1333,6 +1333,102 @@ The benchmark covers one regular chart with a reciprocal analytic lobe.
 Curved geometry and real materials still require root enumeration and a
 comparison against a full scene BDPT integrator. Spatial and temporal
 reservoirs would require their own reuse estimator and validation.
+
+#### Probabilistic connections on the rough pair
+
+Run the fixed-endpoint BDPT control and both pool variants with the same
+three equiprobable splits, patch visibility and quadrature as above.
+
+```bash
+python -m unittest discover -s tools/sms-benchmark
+python tools/sms-benchmark/benchmark_rough_pair.py \
+  --compiler out/shader-tools/slang/bin/slangc --output out/connections-wall \
+  --methods bdpt-mis pool-uniform pool-guided --batch 128 --runs 9 --budget wall --seconds 0.50
+python tools/sms-benchmark/benchmark_rough_pair.py \
+  --compiler out/shader-tools/slang/bin/slangc --output out/connections-gpu \
+  --methods bdpt-mis pool-uniform pool-guided --batch 128 --runs 9 --budget gpu --seconds 0.25
+```
+
+We adapted the reusable light paths and discrete selection of Popov,
+Ramamoorthi, Durand and Drettakis,
+[*Probabilistic Connections for Bidirectional Path Tracing*](https://doi.org/10.1111/cgf.12680)
+(EGSR 2015, §§4–5). Each lane draws four independent cosine-sampled
+light vertices and freezes them for one batch. Only the middle split
+connects to a pooled vertex. Uniform selection draws one index. Guided
+selection draws two indices with replacement and takes the smaller
+squared unwarped second-lobe residual, `|2 second − light − first|²`.
+The left draw wins ties. Every index can win against itself, even if its
+estimated importance is poor. Off-patch connections still count as zeros.
+
+For an index with `w` worse candidates and `t` tied candidates including
+itself, the realized probability `q` is `(2w + t) / 16` or `1/4` for uniform
+selection. Balance MIS uses the path **and the three unused vertices**.
+Any of four exchangeable slots can supply the middle connection. The
+other splits insert their actual second vertex alongside three independent
+pool vertices to evaluate the competing probability. Cancelling the
+common density of those three vertices gives the area denominator
+`(4 q p_middle + p_camera + p_light) / 3` on **every** split. Here each
+`p` is the original split density. Uniform selection recovers the BDPT
+denominator. A frozen pool alone need not reproduce the integral.
+
+The counting-measure check enumerates all 16 ordered pairs. For contributions
+`(1, 2, 3, 10)` the guided masses are `(7, 5, 3, 1) / 16`. With opposing
+camera and light masses `(4, 3, 2, 1) / 10` and its reverse, the brightest
+connection has mixture density `3/16`. Both methods recover the exact sum
+of 16. The physical probe also gives the brightest connection the lowest
+rank. Across 4,096 matched draws per method the GPU agreed exactly with
+float64 enumeration on indices, probabilities and patch membership.
+Maximum absolute density and raw contribution differences were `1.73e-6`
+and `4.02e-6` respectively (tolerances `0.001` relative plus `0.000025`
+absolute).
+
+The GPU accumulates the mean and squared mean of each batch. Each receiver
+has 32 independent pools per dispatch. Standard errors use the sample
+variance of pool means, counting each pool once. The two pooled methods
+share random addresses for matched work within a seed. New dispatches
+and seeds generate fresh pools. Both budgets include generation, ranking,
+selection, MIS and accumulation. Warm wall time includes submission and
+timestamp readback. Total wall time also includes buffer setup, discarded
+warm-up, final readback and reduction. The report lists one-time shader
+compilation and pipeline setup separately. Retained bytes count the logical
+FP32 vertex payload across all lanes, excluding transient registers and
+common output buffers.
+
+On Apple M5 Metal (macOS 26.6, Slang 2026.1.2, wgpu 0.32.0), all 54 images
+on the 8 × 8 grid passed the quadrature check. The two orders differed by
+at most `3.22e-10`. The table uses seeds 1000–1008 in rotating method order.
+RMSE and timings are medians. Signed error averages the raw estimate minus
+order-34 quadrature over receivers and seeds. Seed variance averages the
+per-receiver sample variance of the nine images.
+
+| Method | GPU budget RMSE | GPU budget signed error | GPU budget seed variance | Wall budget RMSE | Warm / total wall seconds at wall budget |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BDPT with MIS | 4.82e-4 | −2.84e-5 | 2.34e-7 | 8.26e-4 | 0.504 / 0.527 |
+| Uniform pool | 5.01e-4 | −2.99e-5 | 2.47e-7 | 8.85e-4 | 0.503 / 0.522 |
+| Guided pool | 5.16e-4 | −2.74e-5 | 2.77e-7 | 8.19e-4 | 0.504 / 0.519 |
+
+At 0.2501–0.2526 GPU seconds the uniform and guided methods used a median
+3,936 and 3,616 independent pools per receiver. The corresponding mean
+variances of the 128-draw pool means were `1.11e-3` and `1.10e-3`.
+Each retained 65,536 bytes at peak versus zero for the control.
+`report.json` records counts, costs and errors per seed. `linear.npz`
+stores the raw receiver estimates, standard errors and reference.
+
+**Decision for [#2393](https://github.com/The-Ludus-Project/Ludus/issues/2393).**
+Keep both proposals in the benchmark. Guidance cut nulls from 90.5% to
+89.3% but completed 20% fewer draws than BDPT at equal GPU time and raised
+median RMSE by 7%. The small wall-time difference changed sign in a
+seven-seed pilot. Host load varied, including concurrent source checks,
+and completed wall budgets ranged from 0.500 to 0.531 seconds.
+
+This result does not justify a separate integration proposal for the
+[bidirectional slit capture](render-graph-authoring.md#bidirectional-optical-connections).
+Its optical visibility cost is outside this analytic test. Revisit if a
+saved World profile shows negligible connections dominate its cost and a
+matched replay demonstrates an equal-time gain. The Editor's **Rough pair**
+template retains its cached and fresh configurations. Any future integration
+must reproduce the same raw World and installed-SDK capture with explicit
+fallback to ordinary BDPT.
 
 ## Ludus integration suites
 
@@ -2009,3 +2105,170 @@ RGB scattering distances. On the two iris regions, enabling skin changed the
 enabled, switching the eyes to PBR left all 23,345 sampled skin-coloured
 pixels around the lids unchanged. These display checks allow for rounding
 in the separate diffuse and specular targets.
+
+## Crossing Sheets transparency trial
+
+[Issue #1914](https://github.com/The-Ludus-Project/Ludus/issues/1914) asks
+whether a small fragment budget can fix object ordering. **Crossing Sheets**
+is an opt-in Linux Vulkan experiment. From a Development build configured
+with tests, the pinned Slang compiler and SPIR-V validator, run
+
+```bash
+build=out/build/linux-clang-development
+cmake --build "$build" --target ludus_transparency_trial
+python3 scripts/python/test_benchmark_transparency.py
+python3 scripts/python/benchmark_transparency.py \
+  "$build/modules/graphics/renderer/ludus_transparency_trial" out/transparency.json
+```
+
+The driver requires a physical adapter with [R12b fragment storage](fullscreen-rendering.md#raster-stage-storage-buffers-and-textures-r12b),
+two fragment buffers, sampled and blendable RGBA16F, four-sample depth and
+resolve, and frame and pass timestamps. Each invocation gets a fresh device.
+A missing readback or timing fails the run. The JSON reports scene-linear
+errors, retained-ID changes, overflow, memory and nearest-rank p95 in ms.
+Each region lists pixel count, overflowing pixel count and maximum RGB error.
+The driver also renders a background control, a 64×40 resize and a repeat
+at 96×56. These are cold starts, outside the Editor.
+
+### Shot and admission rule
+
+The 96×56 orthographic shot uses pixel-center coverage and positive camera
+depth in metres. Two half-alpha planes cross over black. An opaque rectangle
+at 3 m rejects fragments at or behind it. Two coplanar sheets overlap only
+partially. Sorting by increasing depth then stable sheet index puts red in
+front of blue. The overlap must give (0.5, 0, 0.25), and K=1 must retain red
+and report one loss. The two dense areas cover 32 pixels each. One contains
+a nearly opaque green sheet and the other moves one pixel before a cut.
+A thin HDR layer moves from 12 to 3 to 1 m. Two other patches reverse the
+order of equally opaque RGB tails under three identical pale layers.
+
+The budgets were fixed before measurement. Require maximum absolute RGB
+channel error ≤0.002 against the full sort, whole-frame GPU p95 ≤1 ms and
+≤786,432 bytes with two live generations. Compare raw RGB before the single
+display mapping `c / (1 + c)`. The independent Python oracle enumerates every
+covered sheet and integrates front to back in double precision. The native
+resolve walks retained IDs back to front. Check actual ranges, counts, IDs,
+FP16 storage rounding and displayed pixels separately from admission.
+Submission uses center-depth order, its reverse and an odd/even permutation.
+
+### What the GPU measures
+
+The baseline draws one indexed triangle per analytic sheet with premultiplied
+source-over into RGBA16F. For collection, one fullscreen raster invocation
+owns each pixel and enumerates the same planes. This isolates capacity and
+sorting without requiring fragment interlock. A record is a four-byte ID.
+Immutable planes provide depth and color on replay. Count, offset and retained
+length cost 12 bytes per pixel. The [ordered graph](fullscreen-rendering.md)
+publishes storage writes between passes. Fixed K inserts in sorted order
+during build and drops the tail. The pool counts first and grants slots in
+raster order within eight-pixel row tiles. An exhausted grant keeps the
+submitted prefix and sorts it in a separate pass. Its visible dependence on
+order under overflow is a failure control. Variable K uses the same counts
+and arena, granting one slot per nonempty pixel per round before nearest
+insertion. Both count and allocation run every frame.
+
+Weighted blending accumulates premultiplied RGBA with weight `2 − z/16` and
+multiplies uncovered fractions. The hybrid spends five of eight words on
+that aggregate behind the nearest three. Moment capture stores optical depth
+and its first four power sums at `z/8 − 1`. Resolve replays the planes using
+a three-node quadrature constrained at the query, with 0.0005 uniform bias.
+The driver compares sums with double precision and isolates reconstruction
+and storage effects on front transmittance. R10 exposes premultiplied over
+and backend-selected alpha-to-coverage. Independent additive and multiplicative
+blend factors, signed MIN on a second target and RG16F are absent. The weighted
+and moment cases use FP32 storage and explicit ordered reads. A particle depth
+proxy would need separate reduction or additional blend state. The
+[Spawn dust fixture](../examples/world-demo.md#spawn-dust-fixture) has no
+particle/mesh crossing to trigger that experiment.
+
+After eight warmups each case measures 40 completed frames. The GPU frame
+includes attachment clears, synchronization, resolve, copying linear pixels
+to FP32 storage in the display pass and the RGBA8 display write. Host readback,
+process startup and compilation are outside the interval. Memory uses RHI
+peak observed allocation spans with a second full generation alive, including
+private depth, padded images, both input buffers and instrumentation. Transfer
+rings, allocator slack and driver-private memory are outside that accounting.
+The timings apply to these analytic triangles on this small target.
+
+### Vulkan results on Intel UHD Graphics 620
+
+On 2026-12-13, Ubuntu 26.04.1 with Mesa 26.2.4, the opening frame gave the
+following results. GPU columns are independent p95s in ms. Build includes
+insertion for nearest K and allocation for both tiled methods. An em dash
+means there is no separate pass. The last column counts visible records
+outside the retained list, including records sent to a tail.
+
+| Method | Count | Build or draw | Sort | Resolve | Frame | Peak bytes | Max RGB error | Overflow |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Object | — | 0.265 | — | — | 0.437 | 454,060 | 0.250 | — |
+| Fixed 4 | — | 0.245 | — | 0.065 | 0.529 | 755,116 | 0.291 | 656 |
+| Pool 4 | 0.142 | 0.212 | 0.143 | 0.055 | 0.748 | 755,116 | 0.998 | 400 |
+| Variable 4 | 0.148 | 0.394 | — | 0.082 | 0.809 | 755,116 | 0.217 | 400 |
+| Pool 7 | 0.146 | 0.235 | 0.209 | 0.057 | 0.841 | 884,140 | 0.000441 | 0 |
+| Fixed 8 | — | 0.230 | — | 0.065 | 0.455 | 927,148 | 0.271 | 144 |
+| Nearest 3 plus tail | — | 0.320 | — | 0.058 | 0.569 | 927,148 | 0.531 | 848 |
+| Weighted | — | 0.323 | — | 0.053 | 0.545 | 798,124 | 0.991 | — |
+| Four moments | — | 0.330 | — | 0.145 | 0.640 | 798,124 | 0.358 | — |
+
+**No candidate qualified.** K=4 was the largest affordable cap in the 1–8
+sweep. Variable 4 overflowed on 32 pixels in the first pile, eight in the
+second and 128 in the RGB tail patches. Its peak channel error in those
+regions was 0.00106, 0.217 and 0.206 respectively. Reversing submission
+changed 32 sets of retained IDs and up to 0.634 RGB for pool 4. Fixed and
+variable retention reproduced IDs and RGB exactly. Pool 7 captured everything
+on the opening frame but exceeded memory. Even complete pool 8 reached
+0.00383 error after the cut when the bright sheet moved forward.
+
+The weighted method preserved the opening frame's background coefficient
+but bled through the nearly opaque green foreground. With 32 layers of
+alpha 31/32, FP32 lost the remaining background fraction of 2⁻¹⁶⁰. The
+hybrid's signed mean channel error was +0.00034, yet its largest change in
+error when the bright layer moved was 1.326. The four-moment sums differed
+from double precision by at most 3.46×10⁻⁷. Reconstructing front transmittance
+from exact sums missed by 0.996 versus a further 7.21×10⁻⁶ change from
+stored sums. A separate 11-coefficient linear fit on depth stacks of two
+through six layers needed 12 extra bytes per pixel for count and range, plus
+44 bytes of FP32 coefficients. Its held-out bright rear error was 0.916
+versus 0.255 for the analytical reconstruction.
+
+Four-sample color, depth and resolve raised peak bytes to 1,019,308.
+Hardware alpha-to-coverage took 0.673 ms per frame. Explicit independent,
+shared and cyclically stratified coverage masks took 0.768, 0.774 and
+0.727 ms. Over seeds 0–15, worst absolute mean bias on the crossing row
+was 0.156, 0.250 and 0.109, with mean per-channel variance 0.0341, 0.0201
+and 0.00981. Distinct depths were invariant to reversal. Strict less-than
+depth testing lets the first covered sample win a tie, so reversing coplanar
+draws changed RGB by up to 1. The JSON separates these probes from the moving
+edge, stepped alpha ramp and stacked interior.
+
+The additional `layered` GPU sweep stores one winning tail ID per stochastic
+sample. A miss contributes the opaque background. Average those samples,
+then composite exact front layers over that estimate. The first sweep holds
+four ID slots fixed and varies exact layers from zero to three. The second
+holds two stochastic samples fixed and varies the number of exact layers.
+Each record reports peak allocation, GPU p95 including the second enumeration
+of the planes, maximum seed-mean bias and average variance across seeds 0–7,
+and the largest change in error as the bright layer crosses the boundary.
+Reversal must preserve both exact and sampled IDs.
+
+The offline controls isolate three additional failure modes.
+
+- At distinct depths, collapsing red, green and blue into two RGBA32F
+  batches (32 bytes per pixel) preserved transmission. A disjoint A–A–B
+  split reproduced the exact color in front-to-back batch order. A–B–A
+  missed by 0.125 even in that order.
+- Under the K=8 allowance of 44 bytes per pixel including insertion scratch,
+  two adjacent-merge records with half-float color missed by up to 0.857.
+  Four FP32 visibility knots with a second color replay missed by 0.369.
+  Both missed quality before a GPU trial.
+- Across 64 randomizations, the four-ray cyclic dither reduced mean absolute
+  change in crossing error from 0.329 to 0.0831. Its worst seed-mean bias
+  was still 0.0234. The offline sweep varies rays and exact front layers
+  separately, including a moving thin edge and camera cut. These CPU controls
+  establish neither native ray costs nor a production shading path.
+
+Keep the object-sorted control for this fixture. World preview, hosted Play
+and relocated SDK activation are conditional on a qualifying result. The
+[scene importer](best-effort-scene-import.md) still approximates glTF BLEND
+as opaque. Admitting translucent materials, stable identities, depth policy
+and an authored graph fallback requires separate content work.

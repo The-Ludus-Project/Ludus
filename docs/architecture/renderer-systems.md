@@ -4142,11 +4142,28 @@ irradiance. This is the cost of the trial shader and its frame setup.
 Polygon integration, environment baking, material decoding and a
 full World frame require separate measurements on any admitted variant.
 
+On a physical Intel UHD Graphics 620 (8086:3ea0), Vulkan returned both
+frame and raster timestamps in three repetitions of the same 1920 × 1080
+linear RGBA8 trial. Each repetition alternated draw order for eight warmup
+pairs and 64 measured pairs. Both shaders produced opaque samples with
+positive RGB. Compensation increased all three channels and used the same
+16,640-byte table.
+
+| Run | Baseline frame p95 (ms) | Compensated frame p95 (ms) | Added frame time (ms) | Baseline raster p95 (ms) | Compensated raster p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.39825 | 7.71183 | 6.31358 | 1.12850 | 4.18325 |
+| 2 | 1.31075 | 9.56542 | 8.25467 | 1.09942 | 4.56425 |
+| 3 | 1.16642 | 10.52160 | 9.35517 | 1.05167 | 3.65167 |
+
+Every repetition exceeded the 0.25 ms frame budget. The frame and raster
+columns are independent percentiles. Their difference cannot isolate the
+cost of setup. See [Vulkan configuration and raw measurements](https://github.com/The-Ludus-Project/Ludus/issues/3122).
+
 The tested candidate stays in the offline and offscreen trials. Its added
-lobe exceeded the finite-light error budget and the Apple M5 frame-time
-budget. The split-sum route also lost the grazing highlight shape. The
+lobe exceeded the finite-light error budget and the frame-time budget
+on both physical adapters. The split-sum route also lost the grazing highlight shape. The
 Editor World and installed SDK graph replays apply to a candidate that
-meets those budgets. [Physical Vulkan timing follow-up](https://github.com/The-Ludus-Project/Ludus/issues/3122).
+meets those budgets.
 
 In the offline measured-material comparison, each model was fit independently
 to the same MERL directions with the same parameter bounds. For black oxidized

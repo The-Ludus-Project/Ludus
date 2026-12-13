@@ -120,7 +120,13 @@ def _cook(document):
     if cutoff is not None and (semantic != 'mask' or channels not in (1, 4) or type(cutoff) not in (int, float) or not math.isfinite(cutoff) or not 0 < cutoff <= 1):
         raise ValueError('Coverage cutoff requires R8/RGBA8 mask and finite (0,1] threshold')
     alpha = channels - 1
-    target = sum(pixels[i] / 255 >= cutoff for i in range(alpha, len(pixels), channels)) / (width * height) if cutoff is not None else 0
+    if cutoff is not None:
+        # Thanks to Cem Yuksel, "Alpha Distribution for Alpha Testing" (I3D 2018,
+        # abstract, https://www.cemyuksel.com/research/alphadistribution/) for
+        # the disappearing cutout case. We retain a single scale per mip.
+        # Multiplying the cutoff by 255 can round down to a failing byte.
+        first_passing = next(code for code in range(1, 256) if code / 255 >= cutoff)
+        target = sum(pixels[i] >= first_passing for i in range(alpha, len(pixels), channels)) / (width * height)
     blob, levels = bytearray(), []
     while True:
         pitch = (width * channels + 3) // 4 * 4
@@ -164,9 +170,9 @@ def _cook(document):
             # Discrete coverage cannot always equal the parent (e.g. one texel).
             # Choose the nearest count attainable by a single monotone alpha scale.
             values = reduced[alpha::channels]
-            scales = [0, 1] + [(math.ceil(cutoff * 255) - 0.5 + 1e-9) / v for v in set(values) if v > 0]
+            scales = [0, 1] + [(first_passing - 0.5 + 1e-9) / v for v in set(values) if v > 0]
             def score(scale):
-                coverage = sum(quantize(v * scale) / 255 >= cutoff for v in values) / len(values)
+                coverage = sum(quantize(v * scale) >= first_passing for v in values) / len(values)
                 return abs(coverage - target), abs(scale - 1), scale
             scale = min(scales, key=score)
             for i in range(alpha, len(reduced), channels):

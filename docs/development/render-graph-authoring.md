@@ -4273,7 +4273,7 @@ ports are required by the scene compute profile. The first pass fills a
 target-sized path buffer, and the second uses its own path and one shifted
 neighbor path with balance MIS. The last column of an odd-width target
 uses fresh slicing. Edit the analytic fixture in
-`main_shaders/rough_pair_transport.slang` in the generated package.
+`main_shaders/rough_pair_transport.luslh` in the generated package.
 
 Use **Capture** in the **Reference** window to read the linear estimate for either graph
 configuration. The [CPU/GPU benchmark](benchmark-scenes.md#coupled-two-rough-reflection-sampler)
