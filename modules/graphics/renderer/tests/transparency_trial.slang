@@ -1,3 +1,4 @@
+#include "math.slang"
 #include "raster_bindings.slang"
 #include "transparency_layout.h"
 
@@ -20,6 +21,7 @@ enum Method : uint
     Independent = TRIAL_INDEPENDENT,
     Shared = TRIAL_SHARED,
     Stratified = TRIAL_STRATIFIED,
+    Layered = TRIAL_LAYERED,
 };
 
 static const uint VERTICES_PER_SHEET = TRIAL_VERTICES;
@@ -183,7 +185,8 @@ void InsertNearest(uint start, uint count, uint cap, uint id, float2 positionPix
     const uint2 allocation = AllocateRange(pixel, cap, method);
     const uint start = allocation.x;
     const bool hasAggregate = method == Method::Weighted || method == Method::Tail || method == Method::Moments;
-    const uint limit = allocation.y - (hasAggregate == true ? TRIAL_AGGREGATE_WORDS : 0);
+    const uint samples = method == Method::Layered ? uint(Scene[1].w) : 0;
+    const uint limit = allocation.y - (hasAggregate == true ? TRIAL_AGGREGATE_WORDS : samples);
     uint count = 0;
     for (uint i = 0; i < uint(Scene[0].z); ++i)
     {
@@ -209,7 +212,15 @@ void InsertNearest(uint start, uint count, uint cap, uint id, float2 positionPix
     }
     Scratch[base + 1] = start;
     Scratch[base + 2] = retained;
-    if (hasAggregate == true)
+    // Thanks to Wyman, Exploring and Expanding the Continuum of OIT Algorithms,
+    // HPG '16 §§3–5, https://cwyman.org/papers/hpg16_oitContinuum.pdf.
+    // One winner ID per stochastic sample displaces one exact ID. The sheet
+    // count is an impossible ID and represents transmitted background.
+    for (uint sampleIndex = 0; sampleIndex < samples; ++sampleIndex)
+    {
+        Scratch[start + limit + sampleIndex] = uint(Scene[0].z);
+    }
+    if (hasAggregate == true || samples > 0)
     {
         float4 sum = float4(0);
         float scalar = method == Method::Moments ? 0 : 1;
@@ -220,11 +231,35 @@ void InsertNearest(uint start, uint count, uint cap, uint id, float2 positionPix
             {
                 continue;
             }
-            if (retained > 0 && IsEarlier(Scratch[start + retained - 1], id, positionPixel) == false)
+            if (retained > 0)
             {
-                continue;
+                if (IsEarlier(Scratch[start + retained - 1], id, positionPixel) == false)
+                {
+                    continue;
+                }
             }
             const float4 color = GetColor(id);
+            if (samples > 0)
+            {
+                const uint4 bits = Philox4x32(uint4(pixel, 0, 0, 0), uint2(uint(Scene[1].z), id));
+                for (uint sampleIndex = 0; sampleIndex < samples; ++sampleIndex)
+                {
+                    const uint slot = start + limit + sampleIndex;
+                    const uint previous = Scratch[slot];
+                    if (RandomFloat01(bits[sampleIndex]) < color.a)
+                    {
+                        if (previous < uint(Scene[0].z))
+                        {
+                            if (IsEarlier(previous, id, positionPixel) == true)
+                            {
+                                continue;
+                            }
+                        }
+                        Scratch[slot] = id;
+                    }
+                }
+                continue;
+            }
             const float depth = GetDepth(id, positionPixel) / FAR_METRES;
             if (method == Method::Moments)
             {
@@ -241,6 +276,10 @@ void InsertNearest(uint start, uint count, uint cap, uint id, float2 positionPix
                 sum += color * (2 - depth);
                 scalar *= 1 - color.a;
             }
+        }
+        if (samples > 0)
+        {
+            return float4(0);
         }
         const uint aggregate = start + limit;
         for (uint channel = 0; channel < WEIGHT_OR_DEPTH; ++channel)
@@ -330,6 +369,26 @@ float EstimateFront(float4 moments, float z)
             result = result * scalar + (1 - scalar) * sum.rgb / sum.a;
         }
     }
+    if (method == Method::Layered)
+    {
+        const uint samples = uint(Scene[1].w);
+        const uint first = start + uint(Scene[0].w) - samples;
+        float3 sum = float3(0);
+        for (uint i = 0; i < samples; ++i)
+        {
+            const uint id = Scratch[first + i];
+            if (id < uint(Scene[0].z))
+            {
+                const float4 color = GetColor(id);
+                sum += color.rgb / color.a;
+            }
+            else
+            {
+                sum += result;
+            }
+        }
+        result = sum / float(samples);
+    }
     for (uint i = count; i > 0; --i)
     {
         const float4 color = GetColor(Scratch[start + i - 1]);
@@ -347,8 +406,6 @@ float EstimateFront(float4 moments, float z)
     Raw[uint(input.PositionClip.y) * width + uint(input.PositionClip.x)] = float4(linear, 1);
     return float4(linear / (1 + linear), 1);
 }
-
-#include "math.slang"
 
 struct CoverageResult
 {

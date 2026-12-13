@@ -2857,7 +2857,7 @@ endif()
 
 # Opt-in native Crossing Sheets benchmark, driven by scripts/python/benchmark_transparency.py.
 if(TARGET ludus_rhi_render_tests AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(ludus_transparency_trial EXCLUDE_FROM_ALL tests/transparency_trial.cpp)
+    add_executable(ludus_transparency_trial tests/transparency_trial.cpp)
     target_link_libraries(ludus_transparency_trial PRIVATE Ludus::GraphicsRhi Ludus::FoundationThreading
         Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_transparency_trial)

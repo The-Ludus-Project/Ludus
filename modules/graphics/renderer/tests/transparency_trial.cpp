@@ -95,11 +95,17 @@ struct Shot final
         Height = ReadIndex(Scene[0][1], TRIAL_HEIGHT);
         Sheets = ReadIndex(Scene[0][2], TRIAL_MAX_SHEETS);
         Cap = ReadIndex(Scene[0][LAST_COMPONENT], TRIAL_MAX_CAP);
-        Method = ReadIndex(Scene[1][0], TRIAL_STRATIFIED);
+        Method = ReadIndex(Scene[1][0], TRIAL_LAYERED);
         REQUIRE(Width > 0);
         REQUIRE(Width % TRIAL_TILE_WIDTH == 0);
         REQUIRE(Height > 0);
         REQUIRE(Cap > 0);
+        if (Method == TRIAL_LAYERED)
+        {
+            const uint32 samples = ReadIndex(Scene[1][LAST_COMPONENT], TRIAL_SAMPLES);
+            REQUIRE(samples > 0);
+            REQUIRE(samples <= Cap);
+        }
         if (Method == TRIAL_TAIL)
         {
             REQUIRE(Cap > TRIAL_AGGREGATE_WORDS);
@@ -175,7 +181,7 @@ Generation CreateGeneration(rhi::DeviceHandle device, const Shot& shot)
     Array<uint32> zeros;
     REQUIRE(zeros.TryResize(pixels * CHANNELS) == true);
     CreateData(device, result.Raw, rhi::BufferRole::Storage, zeros.GetData(), pixels * sizeof(Vector));
-    result.HasSamples = shot.Method >= TRIAL_COVERAGE;
+    result.HasSamples = shot.Method >= TRIAL_COVERAGE && shot.Method <= TRIAL_STRATIFIED;
     if (shot.Method != TRIAL_OBJECT && result.HasSamples == false)
     {
         REQUIRE(zeros.TryResize(pixels * (TRIAL_CONTROL_WORDS + shot.Cap)) == true);
@@ -463,7 +469,7 @@ TEST_CASE("Measure Crossing Sheets on native raster", "[.transparency]")
     {
         SKIP("[capability-unavailable:rgba16float-color-attachment] Need blendable and sampled RGBA16F");
     }
-    if (shot.Method >= TRIAL_COVERAGE && (format.SampleCounts & TRIAL_SAMPLES) == 0)
+    if (shot.Method >= TRIAL_COVERAGE && shot.Method <= TRIAL_STRATIFIED && (format.SampleCounts & TRIAL_SAMPLES) == 0)
     {
         SKIP("[capability-unavailable:rgba16float-color-attachment] Need four samples and resolve");
     }

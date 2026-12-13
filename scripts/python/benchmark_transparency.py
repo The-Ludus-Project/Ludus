@@ -120,9 +120,9 @@ def submission(scene, permutation):
     return (order, order[::-1], order[1::2] + order[::2])[permutation]
 
 
-def encode(scene, width, height, method, cap, order, seed=0):
+def encode(scene, width, height, method, cap, order, seed=0, samples=0):
     require(sorted(order) == list(range(len(scene))), 'submission is not a permutation')
-    data = [VECTOR.pack(width, height, len(scene), cap), VECTOR.pack(WIRE[method.upper()], BLOCKER_DEPTH, seed, 0),
+    data = [VECTOR.pack(width, height, len(scene), cap), VECTOR.pack(WIRE[method.upper()], BLOCKER_DEPTH, seed, samples),
             VECTOR.pack(*BLOCKER), VECTOR.pack(*OPAQUE, 1)]
     for sheet, identity in zip(scene, order):
         data.extend((VECTOR.pack(*sheet.rectangle), VECTOR.pack(sheet.z, sheet.slope, 0, identity),
@@ -156,7 +156,7 @@ def expected_ids(hits, order, method, keep):
     return tuple(hit[1] for hit in hits[:keep])
 
 
-def audit(scene, width, height, order, method, cap, raw, display, scratch):
+def audit(scene, width, height, order, method, cap, raw, display, scratch, samples=0):
     reference = oracle(scene, width, height)
     tile = WIRE['TILE_WIDTH']
     control_words = len(reference) * WIRE['CONTROL_WORDS']
@@ -171,7 +171,7 @@ def audit(scene, width, height, order, method, cap, raw, display, scratch):
     reconstruction = quantization = 0.
     overflow = 0
     for start in range(0, len(reference), tile):
-        lengths = allocate([len(row[0]) for row in reference[start:start + tile]], cap, method)
+        lengths = allocate([len(row[0]) for row in reference[start:start + tile]], cap - samples, method)
         offset = control_words + start * cap
         for lane, keep in enumerate(lengths):
             pixel = start + lane
@@ -211,6 +211,19 @@ def audit(scene, width, height, order, method, cap, raw, display, scratch):
             if method in ('fixed', 'pool', 'variable'):
                 background_error = max(background_error, abs(transmission - math.prod(
                     1 - scene[i].color[3] for i in selected)))
+            if method == 'layered':
+                # Each stochastic slot stores the closest covered tail ID or the background sentinel.
+                end = offset
+                winners = scratch[end-samples:end]
+                allowed = {identity for _, identity, _ in hits[keep:]} | {len(scene)}
+                require(set(winners) <= allowed, f'non-tail winner at {pixel}')
+                def radiance(identity, channel):
+                    if identity == len(scene):
+                        return background[channel]
+                    color = scene[identity].color
+                    return color[channel] / color[3]
+                background = tuple(fmean(radiance(i, c) for i in winners) for c in range(3))
+                ids[-1] += winners
             if method not in ('weighted', 'moments', 'tail', *COVERAGE) or not hits or (method == 'tail' and not lost):
                 expected, _ = over((scene[i].color for i in selected), background)
                 # Vulkan FP16 attachment conversion can truncate one ULP. Keep the qualification
@@ -231,12 +244,12 @@ def audit(scene, width, height, order, method, cap, raw, display, scratch):
                 transmittance_error=max(background_error, max_transmission_error), moment_storage_error=max_moment_error), ids, residuals
 
 
-def run(executable, method, cap, frame=0, permutation=0, width=WIDTH, height=HEIGHT, empty=False, seed=0, custom=None):
+def run(executable, method, cap, frame=0, permutation=0, width=WIDTH, height=HEIGHT, empty=False, seed=0, custom=None, samples=0):
     scene = custom if custom is not None else (() if empty else sheets(frame))
     order = submission(scene, permutation)
     with tempfile.TemporaryDirectory(dir=executable.parent) as directory:
         root = Path(directory)
-        (root / 'scene.bin').write_bytes(encode(scene, width, height, method, cap, order, seed))
+        (root / 'scene.bin').write_bytes(encode(scene, width, height, method, cap, order, seed, samples))
         process = subprocess.run([executable, '[.transparency]'], cwd=root, text=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
         require(process.returncode == 0 and (root / 'raw.bin').exists(), process.stdout)
@@ -246,10 +259,10 @@ def run(executable, method, cap, frame=0, permutation=0, width=WIDTH, height=HEI
         if method not in DIRECT:
             data = (root / 'scratch.bin').read_bytes()
             scratch = struct.unpack(f'<{len(data)//4}I', data)
-        result, ids, residuals = audit(scene, width, height, order, method, cap, raw, display, scratch)
+        result, ids, residuals = audit(scene, width, height, order, method, cap, raw, display, scratch, samples)
         result['adapter'] = (root / 'adapter.bin').read_bytes().partition(b'\0')[0].decode()
         result['peak_bytes'], = struct.unpack('<Q', (root / 'peak.bin').read_bytes())
-        samples = list(struct.iter_unpack(f"<{WIRE['MAX_PASSES'] + 1}d", (root / 'times.bin').read_bytes()))
+        timings = list(struct.iter_unpack(f"<{WIRE['MAX_PASSES'] + 1}d", (root / 'times.bin').read_bytes()))
         stages = ['frame']
         if method in ('pool', 'variable'):
             stages.append('count')
@@ -259,9 +272,9 @@ def run(executable, method, cap, frame=0, permutation=0, width=WIDTH, height=HEI
         if method not in DIRECT:
             stages.append('resolve')
         stages.append('display')
-        require(len(samples) == WIRE['FRAMES'] and all(math.isfinite(v) and v > 0 for row in samples
+        require(len(timings) == WIRE['FRAMES'] and all(math.isfinite(v) and v > 0 for row in timings
                                             for v in row[:len(stages)]), 'missing GPU timestamps')
-        result['p95_ms'] = {name: sorted(row[i] for row in samples)[math.ceil(.95 * len(samples))-1] / 1e6
+        result['p95_ms'] = {name: sorted(row[i] for row in timings)[math.ceil(.95 * len(timings))-1] / 1e6
                             for i, name in enumerate(stages)}
         result['passes'] = (result['max_rgb'] <= MAX_ERROR and result['peak_bytes'] <= MAX_BYTES
                             and result['p95_ms']['frame'] <= MAX_MS)
@@ -321,6 +334,25 @@ def measure_coverage(executable):
     return results
 
 
+def measure_layered(executable):
+    """Compare four total IDs and, separately, two stochastic slots at different near caps."""
+    results = {}
+    for near, samples in [(0, 4), (1, 3), (2, 2), (3, 1), (0, 2), (1, 2), (3, 2)]:
+        def replay(**options):
+            return run(executable, 'layered', near + samples, samples=samples, **options)
+
+        baseline, ids, first = replay()
+        _, reversed_ids, reverse = replay(permutation=1)
+        require(ids == reversed_ids and first == reverse, 'layered winner changed on reversal')
+        baseline['boundary_motion'] = difference(first, replay(frame=1)[2])
+        seeded = [first] + [replay(seed=seed)[2] for seed in range(1, 8)]
+        channels = [[values[p][c] for values in seeded] for p in range(len(first)) for c in range(3)]
+        baseline['max_mean_bias'] = max(abs(fmean(row)) for row in channels)
+        baseline['mean_variance'] = fmean(pvariance(row) for row in channels)
+        results[f'{near}+{samples}'] = baseline
+    return results
+
+
 def benchmark(executable):
     records = {}
     for method, caps in [('object', (1,)), ('fixed', CAPS), ('pool', CAPS),
@@ -363,6 +395,11 @@ def benchmark(executable):
         stack = (Sheet((0, 0, 8, 8), 4, (31/32, 0, 0, 31/32)),) * layers
         records[f'precision-{layers}'] = run(executable, 'weighted', 5, custom=stack)[0]
     records['msaa'] = measure_coverage(executable)
+    print('layered', flush=True)
+    records['layered'] = measure_layered(executable)
+    for split, result in records['layered'].items():
+        cap = sum(map(int, split.split('+')))
+        require(result['peak_bytes'] == records[f'fixed-{cap}']['peak_bytes'], 'unequal layered bytes')
     records['batch'] = controls.batch_comparison(over, error)
     records['bounded'] = controls.bounded_controls([sheets(i) for i in range(3)], fragments, over, error)
     records['fitted'] = controls.fitted_control([sheets(i) for i in range(3)], fragments, over, error)

@@ -47,6 +47,20 @@ class CrossingSheetsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'tone map'):
             trial.audit(*arguments, bytes([255]) + display[1:], scratch)
 
+    def test_layered_winner_must_come_from_the_discarded_tail(self):
+        width = trial.WIRE['TILE_WIDTH']
+        scene = (trial.Sheet((0, 0, width, 1), 1, (.5, 0., 0., .5)),
+                 trial.Sheet((0, 0, width, 1), 2, (0., 0., .5, .5)))
+        raw = [(.5, 0., .5, 1.)] * width
+        display = bytes([85, 0, 85, 255]) * width
+        controls = tuple(word for i in range(width) for word in (2, 3 * width + 2*i, 1))
+        scratch = controls + (0, 1) * width
+        arguments = (scene, width, 1, [0, 1], 'layered', 2, raw, display)
+        result, _, _ = trial.audit(*arguments, scratch, samples=1)
+        self.assertEqual(result['overflow'], width)
+        with self.assertRaisesRegex(ValueError, 'non-tail winner'):
+            trial.audit(*arguments, scratch[:-1] + (0,), samples=1)
+
     def test_sheet_wire_order_is_independent_of_identity(self):
         scene = trial.sheets()
         order = trial.submission(scene, 1)

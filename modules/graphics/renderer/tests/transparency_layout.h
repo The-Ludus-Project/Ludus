@@ -1,7 +1,7 @@
 #pragma once
 
 // Crossing Sheets wire format. Scene starts with (width, height, sheet count, K),
-// (mode, blocker depth, seed, unused), blocker rectangle and opaque color.
+// (mode, blocker depth, seed, stochastic samples), blocker rectangle and opaque color.
 // Each sheet has a pixel rectangle, (z, dz/dx, dz/dy, submitted ID) and premultiplied RGBA.
 // All positions are evaluated at pixel centers. Sheet array indices are stable tie keys.
 #define TRIAL_SCENE_SLOT 0
@@ -32,4 +32,5 @@
 #define TRIAL_INDEPENDENT 8
 #define TRIAL_SHARED 9
 #define TRIAL_STRATIFIED 10
+#define TRIAL_LAYERED 11
 #define TRIAL_SAMPLES 4
