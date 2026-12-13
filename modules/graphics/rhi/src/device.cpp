@@ -1,6 +1,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 
 #include "internal/adapter.h"
 #include "internal/backend.h"
@@ -9,6 +10,7 @@
 #include "internal/measurement.h"
 #include "internal/native_interop.h"
 #include "internal/owner.h"
+#include "internal/presentation.h"
 #include "internal/profile.h"
 #include "internal/raster.h"
 #include "internal/ray_backend.h"
@@ -62,7 +64,7 @@ struct SurfaceRecord final
     const void* TargetOrNull = nullptr;
     foundation::uint32 Width = 0;
     foundation::uint32 Height = 0;
-    foundation::uint64 SubmittedFrames = 0;
+    internal::PresentationHistory History;
     bool IsLost = false;
 };
 /// Copied description and surface registry of one owner slot (R14c).
@@ -71,6 +73,7 @@ struct OwnerRecord final
     DeviceDescription Description;
     foundation::StaticArray<SurfaceRecord, MAX_DEVICE_SURFACES> Surfaces{};
     bool IsGpuTimingRequested = false;
+    bool ShouldCollectPresentationFeedback = false;
 };
 foundation::StaticArray<OwnerRecord, MAX_DEVICE_OWNERS> gOwnerRecords{};
 /// Surface identities are process-wide, so no owner resolves another owner's surface.
@@ -209,6 +212,7 @@ void PublishSurface(foundation::usize slot,
         .Width = window.Width,
         .Height = window.Height,
     };
+    internal::GetPresentationHistory(slot).Reset();
     DeviceAccess::Set(outSurface, owner);
     DeviceAccess::SetIdentity(outSurface, identity);
 }
@@ -268,32 +272,6 @@ ResourceStatus ResourceResult(ResourceStatus result) noexcept
 {
     return State() == DeviceStatus::DeviceLost ? ResourceStatus::DeviceLost : result;
 }
-// R14a: an explicit adapter must be a catalog entry meeting its backend baseline,
-// checked before any backend request so failure publishes no device.
-bool IsRequestedAdapterAvailable(const AdapterIdentity& adapter) noexcept
-{
-    AdapterCatalog catalog;
-    if (GetAdapterCatalog(catalog) != AdapterStatus::Ready)
-    {
-        return false;
-    }
-    for (foundation::usize i = 0; i < catalog.Count; ++i)
-    {
-        if (catalog.Adapters[i].Identity == adapter)
-        {
-            return catalog.Adapters[i].HasBackendBaseline;
-        }
-    }
-    return false;
-}
-// The backend honours the request during selection; an imported native device or a
-// backend that ignored it is caught here after Ready.
-bool IsSelectedAdapterRequested(const AdapterIdentity& adapter) noexcept
-{
-    AdapterInfo selected;
-    return adapter.IsAutomatic() == true ||
-           (backend::GetSelectedAdapter(selected) == true && selected.Identity == adapter);
-}
 void ReportAdapterUnavailable(StartupInfo* failureOrNull) noexcept
 {
     if (failureOrNull != nullptr)
@@ -303,6 +281,72 @@ void ReportAdapterUnavailable(StartupInfo* failureOrNull) noexcept
         failureOrNull->State = StartupState::Failed;
         failureOrNull->Error = StartupError::AdapterUnavailable;
     }
+}
+
+// Resolve UUID-only Vulkan requests once, before opening a session. The backend and the
+// post-start check then use the exact catalog identity, including the reported driver ID.
+bool ResolveRequestedAdapter(const AdapterIdentity& adapter,
+                             AdapterIdentity& outIdentity,
+                             StartupInfo* failureOrNull) noexcept
+{
+    if (adapter.IsAutomatic() == true)
+    {
+        outIdentity = adapter;
+        return true;
+    }
+    AdapterCatalog catalog;
+    if (GetAdapterCatalog(catalog) != AdapterStatus::Ready)
+    {
+        ReportAdapterUnavailable(failureOrNull);
+        return false;
+    }
+
+    const bool isUuidOnly = adapter.Api == Backend::Vulkan && adapter.DriverId == 0;
+    const AdapterInfo* matchOrNull = nullptr;
+    for (foundation::usize index = 0; index < catalog.Count; ++index)
+    {
+        const AdapterInfo& entry = catalog.Adapters[index];
+        if (entry.Identity.Api != adapter.Api || entry.Identity.Bytes != adapter.Bytes ||
+            (isUuidOnly == false && entry.Identity.DriverId != adapter.DriverId))
+        {
+            continue;
+        }
+        if (matchOrNull != nullptr && adapter.Api == Backend::Vulkan)
+        {
+            ReportAdapterUnavailable(failureOrNull);
+            internal::ReportAmbiguousAdapter(matchOrNull->Driver, entry.Driver, failureOrNull);
+            return false;
+        }
+        if (matchOrNull == nullptr)
+        {
+            matchOrNull = &entry;
+        }
+    }
+    if (isUuidOnly == true && matchOrNull != nullptr && catalog.ReportedCount > catalog.Count)
+    {
+        ReportAdapterUnavailable(failureOrNull);
+        internal::ReportAdapterSelectionMessage(
+            "The Vulkan catalog is truncated, so this UUID-only selection cannot be resolved. "
+            "Select an entry with a driver ID, or restrict Vulkan to one driver with VK_DRIVER_FILES and retry.",
+            failureOrNull);
+        return false;
+    }
+    if (matchOrNull == nullptr || matchOrNull->HasBackendBaseline == false)
+    {
+        ReportAdapterUnavailable(failureOrNull);
+        return false;
+    }
+    outIdentity = matchOrNull->Identity;
+    return true;
+}
+
+// The backend honours the request during selection; an imported native device or a
+// backend that ignored it is caught here after Ready.
+bool IsSelectedAdapterRequested(const AdapterIdentity& adapter) noexcept
+{
+    AdapterInfo selected;
+    return adapter.IsAutomatic() == true ||
+           (backend::GetSelectedAdapter(selected) == true && selected.Identity == adapter);
 }
 } // namespace
 DeviceStatus ValidateDeviceDescription(const DeviceDescription& description) noexcept
@@ -388,13 +432,13 @@ DeviceStatus CreateBoundDevice(const ApplicationInfo& application,
     {
         return DeviceStatus::IdentityExhausted;
     }
-    if (description.Adapter.IsAutomatic() == false && IsRequestedAdapterAvailable(description.Adapter) == false)
+    AdapterIdentity selectedIdentity;
+    if (ResolveRequestedAdapter(description.Adapter, selectedIdentity, failureOrNull) == false)
     {
-        ReportAdapterUnavailable(failureOrNull);
         return DeviceStatus::Failed;
     }
-    internal::SetGpuTimingRequest(description.EnableGpuTiming);
-    internal::SetAdapterRequest(description.Adapter);
+    internal::SetTimingRequests(description.EnableGpuTiming, description.ShouldCollectPresentationFeedback);
+    internal::SetAdapterRequest(selectedIdentity);
     internal::SetBindlessRequest(description.Required.BindlessTextureIndexing == true ||
                                      description.Preferred.BindlessTextureIndexing == true,
                                  description.Required.BindlessTextureIndexing);
@@ -429,7 +473,7 @@ DeviceStatus CreateBoundDevice(const ApplicationInfo& application,
         internal::Shutdown();
         return DeviceStatus::Failed;
     }
-    if (result == StartStatus::Ready && IsSelectedAdapterRequested(description.Adapter) == false)
+    if (result == StartStatus::Ready && IsSelectedAdapterRequested(selectedIdentity) == false)
     {
         internal::Shutdown();
         ReportAdapterUnavailable(failureOrNull);
@@ -521,6 +565,10 @@ DeviceStatus CreateNativeDevice(const ApplicationInfo& application,
         internal::ReleaseNativeDeviceSource();
     }
     return result;
+}
+bool GetGpuFaultPass(DeviceHandle device, GpuFaultPass& outPass) noexcept
+{
+    return Valid(device) == true && internal::GetGpuFaultPass(outPass) == true;
 }
 DeviceStatus GetDeviceInfo(DeviceHandle device, DeviceInfo& info) noexcept
 {
@@ -665,9 +713,18 @@ RasterStatus ValidateDeviceReadiness(DeviceHandle device) noexcept
             return RasterStatus::NotReady;
     }
 }
-void SetGpuTimingRequest(bool requested) noexcept
+bool IsPresentationRequested() noexcept
 {
-    GetOwnerRecord().IsGpuTimingRequested = requested;
+    return GetOwnerRecord().ShouldCollectPresentationFeedback;
+}
+PresentationHistory& GetPresentationHistory(foundation::usize slot) noexcept
+{
+    return GetOwnerRecord().Surfaces[slot].History;
+}
+void SetTimingRequests(bool shouldTimeGpu, bool shouldCollectPresentationFeedback) noexcept
+{
+    GetOwnerRecord().IsGpuTimingRequested = shouldTimeGpu;
+    GetOwnerRecord().ShouldCollectPresentationFeedback = shouldCollectPresentationFeedback;
 }
 bool GpuTimingRequested() noexcept
 {
@@ -686,6 +743,16 @@ DeviceStatus DestroyDevice(DeviceHandle& device) noexcept
 }
 namespace internal
 {
+void RecordSurfaceExtent(foundation::usize slot, const FrameTarget& target) noexcept
+{
+    SurfaceRecord& record = GetOwnerRecord().Surfaces[slot];
+    if (record.Width != target.Width || record.Height != target.Height)
+    {
+        record.History.Reset();
+        record.Width = target.Width;
+        record.Height = target.Height;
+    }
+}
 void LoseSurface(foundation::usize slot) noexcept
 {
     if (slot != 0 && slot < MAX_DEVICE_SURFACES && IsLive(GetOwnerRecord().Surfaces[slot]) == true)
@@ -723,13 +790,7 @@ DeviceStatus SetFrameTarget(DeviceHandle device, SurfaceHandle surface, const Fr
     {
         return DeviceStatus::SurfaceLost;
     }
-    const FrameStatus result = internal::SetSurfaceFrameTarget(slot, target);
-    if (result == FrameStatus::Ready)
-    {
-        GetOwnerRecord().Surfaces[slot].Width = target.Width;
-        GetOwnerRecord().Surfaces[slot].Height = target.Height;
-    }
-    return FrameResult(result);
+    return FrameResult(internal::SetSurfaceFrameTarget(slot, target));
 }
 DeviceStatus BeginFrame(DeviceHandle device, SurfaceHandle surface) noexcept
 {
@@ -853,6 +914,43 @@ DeviceStatus DestroySurface(DeviceHandle device, SurfaceHandle& inoutSurface) no
     backend::DestroySurface(slot);
     GetOwnerRecord().Surfaces[slot] = {};
     inoutSurface = {};
+    return DeviceStatus::Ready;
+}
+DeviceStatus GetPresentationFeedback(DeviceHandle device,
+                                     SurfaceHandle surface,
+                                     foundation::uint64 submission,
+                                     PresentationFeedback& outFeedback) noexcept
+{
+    const foundation::usize slot = FindSurface(device, surface);
+    if (slot == MAX_DEVICE_SURFACES)
+    {
+        return DeviceStatus::InvalidHandle;
+    }
+    if (State() != DeviceStatus::Ready)
+    {
+        return State();
+    }
+    if (internal::IsSurfaceLost(slot) == true)
+    {
+        return DeviceStatus::SurfaceLost;
+    }
+    const foundation::uint64 latest = internal::GetSurfaceSubmittedFrames(slot);
+    if (submission > latest)
+    {
+        return DeviceStatus::InvalidState;
+    }
+    const foundation::uint64 requested = submission == 0 ? latest : submission;
+    internal::PresentationHistory& history = internal::GetPresentationHistory(slot);
+    if (latest - requested >= PRESENTATION_HISTORY_SIZE)
+    {
+        outFeedback = { .Submission = requested, .Sequence = history.Sequence };
+        return DeviceStatus::Ready;
+    }
+    if (internal::IsPresentationRequested() == true)
+    {
+        backend::PollPresentation(slot);
+    }
+    outFeedback = history.Read(requested);
     return DeviceStatus::Ready;
 }
 DeviceStatus GetSurfaceInfo(DeviceHandle device, SurfaceHandle surface, SurfaceInfo& outInfo) noexcept

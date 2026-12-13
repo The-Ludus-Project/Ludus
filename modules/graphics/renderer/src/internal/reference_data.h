@@ -21,9 +21,12 @@
 #include "../../shaders/renderer_reference_layout.h"
 #include "../../shaders/wave_connection_layout.h"
 #include "environment_data.h"
+#include "reference_bvh.h"
+#include "reference_fiber.h"
 #include "reference_light_sampling.h"
 #include "reference_medium.h"
 #include "reference_sky.h"
+#include "reference_strand_scene.h"
 #include "wave_polarization.h"
 
 namespace ludus::graphics::renderer::internal
@@ -113,20 +116,7 @@ struct ReferenceInstance final
     usize FirstTriangle = 0, TriangleCount = 0;
     uint64 SourceId = 0;
 };
-/// Largest triangle count a BVH leaf may hold; larger ranges always split.
-inline constexpr uint32 REFERENCE_BVH_MAX_LEAF_TRIANGLES = 4;
-/// Deepest BVH leaf. Traversal keeps at most one deferred sibling per level, so this
-/// bound keeps both the CPU oracle's and the GPU kernel's 64-entry stacks sufficient.
-inline constexpr uint32 REFERENCE_BVH_MAX_DEPTH = 48;
 static_assert(REFERENCE_BVH_MAX_DEPTH + 2 < LUDUS_REFERENCE_STACK_SIZE, "traversal stack covers the deepest leaf");
-struct ReferenceBvhNode final
-{
-    math::Aabb3 Bounds;
-    uint32 Left = 0, Right = 0, First = 0, Count = 0;
-    /// Interior nodes: axis (0-2) whose lower centroids went to Left. Traversal visits
-    /// Left first when the ray direction along it is nonnegative. Zero for leaves.
-    uint32 SplitAxis = 0;
-};
 /// Per-triangle uint32 arrays of ReferenceSceneData (Order, Emitters and EmitterCdf)
 /// that scene memory estimates reserve before the BVH and emitter CDF are built.
 inline constexpr usize REFERENCE_TRIANGLE_INDEX_ARRAYS = 3;
@@ -256,6 +246,11 @@ inline constexpr usize REFERENCE_COMPUTE_STATUS_BYTES = LUDUS_REFERENCE_STATUS_W
 /// failing sample and returns Failed or CapacityExceeded when any pixel was rejected.
 rhi::RasterStatus ApplyReferenceComputeStatus(const StaticArray<uint8, REFERENCE_COMPUTE_STATUS_BYTES>& bytes,
                                               ReferenceCaptureInfo& inoutInfo) noexcept;
+struct ReferenceJob;
+struct ReferencePath;
+[[nodiscard]] rhi::RasterStatus
+TraceReferenceStrandPath(const ReferenceJob& job, ReferenceCaptureInfo& inoutInfo, ReferencePath& inoutPath) noexcept;
+
 /// Shared GPU-compute kernels and layout, created by EnableReferenceRendering.
 struct ReferenceComputePipelines final
 {
@@ -329,6 +324,9 @@ struct ReferenceJob final
     math::Matrix4 ClipToEye;
     math::RandomKey Key;
     ReferenceSceneData Scene;
+    ReferenceStrandScene StrandScene;
+    ReferenceFiberParameters StrandMaterial;
+    usize StrandGeometryByteBudget = 0;
     Array<ReferenceSurfaceData> FlatSurfaces;
     uint64 SourceGeneration = 0;
     uint32 SceneData = ::ludus::content::render_graph_format::SCENE_DATA_ALL;
@@ -657,6 +655,7 @@ struct ReferenceProbeAddress final
                                                                 const rhi::RasterShaderDescription& trace,
                                                                 const rhi::RasterShaderDescription* opticalTraceOrNull,
                                                                 const rhi::RasterShaderDescription& reduce,
+                                                                bool hasStrandTrace,
                                                                 ReferenceComputePipelines& outPipelines) noexcept;
 /// Advance layout/pipeline creation without waiting; Ready once every created pipeline is.
 [[nodiscard]] rhi::RasterStatus PollReferenceComputePipelines(rhi::DeviceHandle device,

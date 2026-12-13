@@ -7,17 +7,20 @@
 #include "internal/lifecycle.h"
 #include "internal/measurement.h"
 #include "internal/metal_compile_retry.h"
+#include "internal/metal_encoder_diagnostics.h"
 
 #include <ludus/graphics/rhi/lifetime.h>
 
 #include "internal/native_interop.h"
 #include "internal/native_preparation.h"
 #include "internal/owner.h"
+#include "internal/presentation.h"
 #include "internal/raster.h"
 #include "internal/ray_backend.h"
 #include "internal/resources.h"
 #include "internal/spatial_upscale_backend.h"
 #include "internal/surface.h"
+#include <atomic>
 #include <climits>
 #if defined(LUDUS_RHI_TEST_READBACK)
 #    include "internal/readback.h"
@@ -63,6 +66,7 @@
 #import <Metal/MTLRenderPipeline.h>
 #import <Metal/MTLSampler.h>
 #import <Metal/MTLVertexDescriptor.h>
+#import <QuartzCore/CABase.h>
 #import <QuartzCore/CAMetalLayer.h>
 #if defined(LUDUS_METAL_LOCAL_INFINITY)
 #    undef INFINITY
@@ -72,6 +76,19 @@
 #if !defined(LUDUS_PLATFORM_MACOS)
 #    error "The Metal backend requires macOS"
 #endif
+
+// One ARC lifetime per request. The handler can outlive the window, owner and history slot.
+// No callback captures the drawable, device or surface.
+@interface LudusPresentationObservation : NSObject {
+@public
+    std::atomic<ludus::foundation::float64> Seconds;
+    ludus::foundation::uint64 Before;
+    ludus::foundation::uint64 Host;
+    ludus::foundation::uint64 After;
+}
+@end
+@implementation LudusPresentationObservation
+@end
 
 // Thanks to Apple, "Graphics Rendering: Render Command Encoder", Metal
 // Programming Guide, for the drawable/command-buffer presentation sequence:
@@ -149,6 +166,7 @@ struct MetalSurface final
     FrameTarget Target{};
     /// This surface's committed frames not yet observed complete.
     StaticArray<id<MTLCommandBuffer>, FRAMES> PendingOrNull{};
+    StaticArray<LudusPresentationObservation*, PRESENTATION_HISTORY_SIZE> ObservationsOrNull{};
     uint64 RenderedFrames = 0;
     uint64 PresentedFrames = 0;
     bool IsConnected = false;
@@ -291,6 +309,97 @@ id<MTLRenderPipelineState> CreateMetalRenderPipeline(id<MTLDevice> device,
         },
         outError);
 }
+id<MTLCommandBuffer> CreateMetalCommandBuffer(id<MTLCommandQueue> queue) noexcept
+{
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    // Thanks to Apple, “Debug GPU-side errors in Metal” (WWDC20): opt in to
+    // encoder execution status before recording to recover labels from NSError.
+    // https://developer.apple.com/videos/play/wwdc2020/10616/
+    MTLCommandBufferDescriptor* descriptor = [[MTLCommandBufferDescriptor alloc] init];
+    descriptor.errorOptions = MTLCommandBufferErrorOptionEncoderExecutionStatus;
+    return [queue commandBufferWithDescriptor:descriptor];
+#else
+    return [queue commandBuffer];
+#endif
+}
+
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+internal::MetalEncoderState GetMetalEncoderState(MTLCommandEncoderErrorState state) noexcept
+{
+    switch (state)
+    {
+        case MTLCommandEncoderErrorStateCompleted:
+            return internal::MetalEncoderState::Completed;
+        case MTLCommandEncoderErrorStateAffected:
+            return internal::MetalEncoderState::Affected;
+        case MTLCommandEncoderErrorStatePending:
+            return internal::MetalEncoderState::Pending;
+        case MTLCommandEncoderErrorStateFaulted:
+            return internal::MetalEncoderState::Faulted;
+        case MTLCommandEncoderErrorStateUnknown:
+            return internal::MetalEncoderState::Unknown;
+    }
+    return internal::MetalEncoderState::Unknown;
+}
+
+[[nodiscard]] GpuFaultPass ReportMetalEncoderFault(NSError* errorOrNull) noexcept
+{
+    NSArray<id<MTLCommandBufferEncoderInfo>>* encodersOrNull =
+        errorOrNull.userInfo[MTLCommandBufferEncoderInfoErrorKey];
+    const usize available = encodersOrNull.count;
+    const usize count = internal::CountMetalEncoderRecords(available);
+    // Keep the last log slot for a faulted encoder beyond the bounded prefix.
+    const usize prefix = count < available ? count - 1 : count;
+    usize logged = 0;
+    GpuFaultPass faultPass;
+    for (usize index = 0; index < available; ++index)
+    {
+        const bool isBeyondPrefix = index >= prefix;
+        if (isBeyondPrefix == true && faultPass.Name.Text[0] != '\0')
+        {
+            break;
+        }
+        id<MTLCommandBufferEncoderInfo> encoder = encodersOrNull[index];
+        const internal::MetalEncoderState state = GetMetalEncoderState(encoder.errorState);
+        if (isBeyondPrefix == true && state != internal::MetalEncoderState::Faulted)
+        {
+            continue;
+        }
+        NSString* labelOrNull = encoder.label;
+        StaticArray<char, GPU_SCOPE_NAME_BYTES> text{};
+        NSUInteger length = 0;
+        NSRange remaining{};
+        if (labelOrNull.length != 0)
+        {
+            [labelOrNull getBytes:text.GetData()
+                        maxLength:text.GetSize() - 1
+                       usedLength:&length
+                         encoding:NSUTF8StringEncoding
+                          options:0
+                            range:NSMakeRange(0, labelOrNull.length)
+                   remainingRange:&remaining];
+        }
+        const internal::MetalEncoderRecord record =
+            internal::FormatMetalEncoderRecord(state, {text.GetData(), length}, remaining.length != 0);
+        if (isBeyondPrefix == true && record.Label.Text[0] == '\0')
+        {
+            continue;
+        }
+        LUDUS_LOG_ERROR(LOG_RHI, "{}", record.Message.GetView());
+        ++logged;
+        if (state == internal::MetalEncoderState::Faulted && faultPass.Name.Text[0] == '\0')
+        {
+            faultPass.Name = record.Label;
+        }
+    }
+    if (logged == 0 || logged < available)
+    {
+        LUDUS_LOG_ERROR(LOG_RHI, "Metal encoder records logged {}/{}", logged, available);
+    }
+    return faultPass;
+}
+#endif
+
 bool CheckCommand(id<MTLCommandBuffer> command) noexcept
 {
     if (command.status != MTLCommandBufferStatusError)
@@ -298,6 +407,9 @@ bool CheckCommand(id<MTLCommandBuffer> command) noexcept
         return true;
     }
     LogError(command.error);
+#if defined(LUDUS_RHI_DEVICE_FAULT_DIAGNOSTICS) && (defined(LUDUS_BUILD_DEBUG) || defined(LUDUS_BUILD_DEVELOPMENT))
+    internal::RecordGpuFaultPass(GetMetal().Token, ReportMetalEncoderFault(command.error));
+#endif
     const StartupError error = command.error.code == MTLCommandBufferErrorDeviceRemoved
                                    ? StartupError::DeviceLost
                                    : StartupError::RenderingUnavailable;
@@ -502,6 +614,7 @@ void DisconnectSurface(MetalSurface& inoutSurface) noexcept
         [commandOrNull waitUntilCompleted];
     }
     RefreshSurface(inoutSurface);
+    inoutSurface.ObservationsOrNull = {};
     inoutSurface.Hosted.Disconnect();
     if (inoutSurface.ViewOrNull != nil && inoutSurface.ViewOrNull.layer == inoutSurface.LayerOrNull)
     {
@@ -560,7 +673,7 @@ bool PollHostedSurfaces() noexcept
 }
 bool OpenFrameCommand() noexcept
 {
-    GetMetal().Command = [GetMetal().Queue commandBuffer];
+    GetMetal().Command = CreateMetalCommandBuffer(GetMetal().Queue);
     if (GetMetal().Command == nil)
     {
         return false;
@@ -857,7 +970,14 @@ SurfaceCompletion GetSurfaceCompletion(usize slot) noexcept
     {
         return {};
     }
-    RefreshSurface(GetMetal().Surfaces[slot]);
+    MetalSurface& surface = GetMetal().Surfaces[slot];
+    RefreshSurface(surface);
+    if (surface.Hosted.IsConnected() == true)
+    {
+        // Announce completed hosted frames without opening a frame, so an owner draining its
+        // submissions (GameHost's Stop) observes them. A failed poll is reported by BeginFrame.
+        static_cast<void>(surface.Hosted.Poll());
+    }
     return
     {
         .RenderedFrames = GetMetal().Surfaces[slot].RenderedFrames,
@@ -1031,6 +1151,71 @@ FrameStatus Begin() noexcept
         return FrameStatus::Ready;
     }
 }
+// Thanks to Apple, Metal, MTLDrawable.presentedTime and addPresentedHandler(_:)
+// https://developer.apple.com/documentation/metal/mtldrawable/presentedtime
+// Core Animation, CACurrentMediaTime(), uses Mach absolute time. Pair it with
+// NowTicks per request because the latter includes system sleep. Zero has
+// drop semantics only after the presented handler runs. AppKit's NSScreen
+// minimumRefreshInterval and maximumRefreshInterval describe the current mode.
+static uint64 ConvertHostSeconds(float64 seconds) noexcept
+{
+    constexpr float64 EXCLUSIVE_NANOSECOND_LIMIT = 0x1p64;
+    const float64 ticks = seconds * static_cast<float64>(time::NANOSECONDS_PER_SECOND);
+    return ticks > 0 && ticks < EXCLUSIVE_NANOSECOND_LIMIT ? static_cast<uint64>(ticks) : 0;
+}
+static void ObserveDrawable(MetalSurface& inoutSurface, usize slot) noexcept
+{
+    const uint64 submission = internal::GetSurfaceSubmittedFrames(slot) + 1;
+    PresentationFeedback& record = internal::GetPresentationHistory(slot).Begin(submission);
+    NSScreen* screenOrNull = inoutSurface.WindowOrNull.screen;
+    record.RefreshInterval.Nanoseconds = ConvertHostSeconds(screenOrNull.minimumRefreshInterval);
+    record.IsVariableRefresh = screenOrNull.maximumRefreshInterval > screenOrNull.minimumRefreshInterval;
+    LudusPresentationObservation* observationOrNull = [LudusPresentationObservation new];
+    inoutSurface.ObservationsOrNull[submission % PRESENTATION_HISTORY_SIZE] = observationOrNull;
+    if (observationOrNull == nil)
+    {
+        record.State = PresentationState::Failed;
+        return;
+    }
+    observationOrNull->Before = time::NowTicks();
+    observationOrNull->Host = ConvertHostSeconds(CACurrentMediaTime());
+    observationOrNull->After = time::NowTicks();
+    observationOrNull->Seconds.store(-1);
+    [GetMetal().Drawable
+        addPresentedHandler:^(id<MTLDrawable> drawable) { observationOrNull->Seconds.store(drawable.presentedTime); }];
+}
+void PollPresentation(usize slot) noexcept
+{
+    MetalSurface& surface = GetMetal().Surfaces[slot];
+    for (PresentationFeedback& record : internal::GetPresentationHistory(slot).Records)
+    {
+        if (record.State != PresentationState::Pending)
+        {
+            continue;
+        }
+        LudusPresentationObservation* __strong& observationOrNull =
+            surface.ObservationsOrNull[record.Submission % PRESENTATION_HISTORY_SIZE];
+        if (observationOrNull == nil)
+        {
+            record.State = PresentationState::Failed;
+            continue;
+        }
+        const float64 seconds = observationOrNull->Seconds.load();
+        if (seconds == -1)
+        {
+            continue;
+        }
+        const uint64 displayed = internal::MapPresentationTime(observationOrNull->Before,
+                                                               observationOrNull->Host,
+                                                               observationOrNull->After,
+                                                               ConvertHostSeconds(seconds));
+        observationOrNull = nil;
+        internal::GetPresentationHistory(slot).Resolve(record.Submission,
+                                                       {displayed},
+                                                       seconds == 0 ? PresentationState::Dropped
+                                                                    : PresentationState::Failed);
+    }
+}
 FrameStatus End() noexcept
 {
     @autoreleasepool
@@ -1049,6 +1234,10 @@ FrameStatus End() noexcept
         bool isPresented = false;
         if (GetMetal().Drawable != nil)
         {
+            if (internal::IsPresentationRequested() == true)
+            {
+                ObserveDrawable(surface, GetMetal().ActiveSurface);
+            }
             [GetMetal().Command presentDrawable:GetMetal().Drawable];
 #if defined(LUDUS_RHI_TEST_READBACK)
             ObserveFrame(MetalFrameEvent::PresentDrawable, GetMetal().Drawable);
@@ -1253,7 +1442,7 @@ bool ReadHeadlessPixels(std::span<uint8> pixels) noexcept
         const usize pitch = (width * 4 + 255) / 256 * 256;
         id<MTLBuffer> buffer = [GetMetal().Device newBufferWithLength:pitch * height
                                                               options:MTLResourceStorageModeShared];
-        id<MTLCommandBuffer> command = [GetMetal().Queue commandBuffer];
+        id<MTLCommandBuffer> command = CreateMetalCommandBuffer(GetMetal().Queue);
         id<MTLBlitCommandEncoder> encoder = [command blitCommandEncoder];
         if (buffer == nil || encoder == nil)
         {

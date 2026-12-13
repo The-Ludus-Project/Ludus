@@ -8,6 +8,7 @@
 #include "internal/render_graph_preview.h"
 #include "internal/world_lights_panel.h"
 #include "internal/world_materials_panel.h"
+#include "internal/world_renderable.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -335,7 +336,7 @@ TEST_CASE("World creates a substitute light and keeps its pose attached to the e
                                   .toObject();
     CHECK(light.value(WORLD_LIGHT_FIXTURE_MESH).toString() == fixtureId);
     const QJsonObject fixture = document.Entity(fixtureId);
-    CHECK(fixture.value(QStringLiteral("scene")).toObject().value(QStringLiteral("emission_mode")).toString() ==
+    CHECK(ReadWorldSceneSlot(fixture).value(QStringLiteral("emission_mode")).toString() ==
           QStringLiteral("display_only"));
 
     const auto findLight = [&lightId](const RenderScene& scene) -> ludus::resources::SceneLight {
@@ -355,8 +356,7 @@ TEST_CASE("World creates a substitute light and keeps its pose attached to the e
           (isSpot == true ? ludus::resources::SceneLightKind::Spot : ludus::resources::SceneLightKind::Point));
 
     const double offsetMetres = 2;
-    const QJsonArray originalPosition =
-        fixture.value(QStringLiteral("scene")).toObject().value(QStringLiteral("position")).toArray();
+    const QJsonArray originalPosition = ReadWorldSceneSlot(fixture).value(QStringLiteral("position")).toArray();
     REQUIRE(originalPosition.isEmpty() == false);
     REQUIRE(workspace.SelectEntity(fixtureId) == true);
     QLineEdit* xOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldField:scene/position0"));
@@ -388,7 +388,7 @@ TEST_CASE("World creates a substitute light and keeps its pose attached to the e
         // The fixture has an identity imported basis. Turning it about +Z turns its +Y beam toward -X.
         const double quarterTurnDegrees = 90;
         const QJsonObject rotated = moved.Entity(fixtureId);
-        QJsonObject movedFixture = rotated.value(QStringLiteral("scene")).toObject();
+        QJsonObject movedFixture = ReadWorldSceneSlot(rotated);
         movedFixture.insert(QStringLiteral("rotation"), QJsonArray{0, 0, quarterTurnDegrees});
         REQUIRE(moved.Edit(fixtureId,
                            rotated.value(QStringLiteral("components")).toObject(),
@@ -410,11 +410,8 @@ TEST_CASE("World creates a substitute light and keeps its pose attached to the e
     workspace.Undo();
     WaitForWorld(workspace);
     CHECK(workspace.Document().Entity(lightId).isEmpty() == true);
-    CHECK(workspace.Document()
-              .Entity(fixtureId)
-              .value(QStringLiteral("scene"))
-              .toObject()
-              .contains(QStringLiteral("emission_mode")) == false);
+    CHECK(ReadWorldSceneSlot(workspace.Document().Entity(fixtureId)).contains(QStringLiteral("emission_mode")) ==
+          false);
     CHECK(FindRow(*lightsOrNull, WorldLightOrigin::ImportedEmitter, 1) >= 0);
 }
 

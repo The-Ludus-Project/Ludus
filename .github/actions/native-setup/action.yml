@@ -59,8 +59,11 @@ runs:
           bash .github/actions/apt-install/use-required-sources.sh
           bash .github/actions/native-setup/install-packages.sh
         fi
-    - name: Select Lavapipe for Linux sanitizer tests
-      if: runner.os == 'Linux' && github.job == 'sanitizers' && inputs.preset == 'linux-clang-asan-ubsan' && inputs.editor == 'true'
+    - name: Select Lavapipe for Linux Development and sanitizer tests
+      if: >-
+        runner.os == 'Linux' &&
+        ((github.job == 'development' && inputs.preset == 'linux-clang-development') ||
+         (github.job == 'sanitizers' && inputs.preset == 'linux-clang-asan-ubsan' && inputs.editor == 'true'))
       shell: bash
       run: |
         # The hosted Vulkan tests exercise Mesa's software device. Default discovery also
@@ -73,6 +76,9 @@ runs:
           exit 1
         fi
         printf 'VK_DRIVER_FILES=%s\n' "$manifest" >> "$GITHUB_ENV"
+        if [[ "$GITHUB_JOB" == development ]]; then
+          printf 'LUDUS_TEST_VULKAN_LLVMPIPE=1\n' >> "$GITHUB_ENV"
+        fi
         printf 'Vulkan software driver manifest: %s\n' "$manifest"
     # Each batch starts about ten Linux jobs at once, and each downloaded the pinned
     # shader tools; a 403 from one package host then failed them all. Only the

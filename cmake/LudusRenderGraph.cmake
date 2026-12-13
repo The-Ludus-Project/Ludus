@@ -15,7 +15,7 @@ function(_ludus_render_graph_helper_files out)
         renderer_surface_functions.slang renderer_eye.slang material_scattering.slang material_program.slang material_program.h coated_diffuse.slang dielectric.slang coated_diffuse_layout.h material.h scene_shader.slang stochastic_reuse.slang primary_hit_record.slang emitter_chord.slang scene_payload.slang visibility_buffer.slang ray_shader.slang
         ray_shader.luslh math.luslh scene_shader.luslh scene_payload.luslh renderer_deferred_fullscreen.luslh
         wave_scene_layout.h wave_scene_queries.slang wave_connection_layout.h wave_connection.slang wave_field.slang wave_utd_edge.slang wave_sampling.slang wave_polarization.slang wave_sampling_layout.h wave_edge_diffraction.slang wave_fraunhofer_diffraction.slang wave_relay.slang wave_reference_scene.slang elliptical_cone.slang spectral_sensor.slang spectral_sensor_layout.h
-        ray_triangle_loop.slang ray_line_visibility.slang ray_bvh_nodes.slang ray_bvh_traversal.slang renderer_reference_layout.h scene_data.h
+        ray_triangle_loop.slang ray_line_visibility.slang ray_bvh_nodes.slang ray_bvh_box.slang ray_bvh_traversal.slang renderer_reference_layout.h scene_data.h
         scene_shader_layout.h lighting_layout.h deferred_layout.h deferred_binding_slots.inc
         renderer_atmosphere_transport.slang renderer_atmosphere_surface.slang renderer_cloud_layer.slang
         renderer_aurora_layer.slang

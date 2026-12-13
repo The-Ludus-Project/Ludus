@@ -1,4 +1,5 @@
 #include "internal/render_preview.h"
+#include "internal/gpu_fault_message.h"
 
 #include "internal/preview_gpu_generation.h"
 #include "internal/preview_lighting.h"
@@ -7,6 +8,9 @@
 #include "internal/viewport_device_description.h"
 #include "internal/viewport_tone_curve.h"
 #include "internal/viewport_walk_collision.h"
+#if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
+#    include "internal/browser_render_graph.h"
+#endif
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "renderer_overlay.h"
 #endif
@@ -987,6 +991,9 @@ void RenderPreview::Stop() noexcept
         mIsCompositorFrameOpen = false;
         // Borrowers such as the render-graph preview release their resources first.
         Q_EMIT DeviceStopping();
+#if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
+        mBrowserGraph.Reset();
+#endif
         releaseRayPathOverlay(true);
         mHasTimingAssociation = false;
         mIsTimingArmed = false;
@@ -1209,7 +1216,7 @@ void RenderPreview::serviceGpuPassTimings(bool shouldArm) noexcept
     }
     if (shouldArm == true && isMeasuring == true)
     {
-        const rhi::RasterStatus status = rhi::ArmGpuPassTimings(Device_);
+        const rhi::RasterStatus status = rhi::ArmGpuPassTimings(Device_, mIsGpuProfilingEnabled);
         mIsPassTimingArmed = status == rhi::RasterStatus::Ready;
         mIsPassTimingSupported = mIsPassTimingArmed;
         if (status == rhi::RasterStatus::Unsupported)
@@ -2251,6 +2258,7 @@ rhi::RasterStatus RenderPreview::PinDevice(rhi::NativeDeviceLease& outLease) noe
 }
 void RenderPreview::fail(const QString& message)
 {
+    const QString failure = AppendGpuFaultPass(message, Device_);
     if ((mRetiredResources.Get() != nullptr && mRetiredResources->ExternalLeases != 0) ||
         (mResources.Get() != nullptr && mResources->ExternalLeases != 0))
     {
@@ -2262,9 +2270,9 @@ void RenderPreview::fail(const QString& message)
     {
         Stop();
     }
-    Status_ = message;
+    Status_ = failure;
     Q_EMIT Changed();
-    Q_EMIT Failed(message);
+    Q_EMIT Failed(failure);
 }
 void RenderPreview::failGeneration(const QString& message)
 {
@@ -2277,9 +2285,10 @@ void RenderPreview::failGeneration(const QString& message)
     // image, so stopping the device here would erase the graph's output as well.
     mHasPreparationFailed = true;
     mNeedsResourceRestart = false;
-    Status_ = message;
+    const QString failure = AppendGpuFaultPass(message, Device_);
+    Status_ = failure;
     Q_EMIT Changed();
-    Q_EMIT BuiltInViewFailed(message);
+    Q_EMIT BuiltInViewFailed(failure);
 }
 void RenderPreview::clearBuiltInViewFailure() noexcept
 {
@@ -2405,6 +2414,12 @@ void RenderPreview::NotifyProjectFrame()
         }
     }
 }
+#if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
+const BrowserRenderGraph* RenderPreview::GetBrowserGraphOrNull() const noexcept
+{
+    return mBrowserGraph.Get();
+}
+#endif
 void RenderPreview::Tick()
 {
     LUDUS_PROFILE_SCOPE(EditorViewportTick);
@@ -2566,6 +2581,30 @@ void RenderPreview::Tick()
     {
         return;
     }
+#    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
+    if (mBrowserGraph.Get() == nullptr &&
+        (Scene_.BrowserGraphChoices.isEmpty() == false || Scene_.BrowserGraphProblem.isEmpty() == false))
+    {
+        mBrowserGraph.Reset(new (std::nothrow) BrowserRenderGraph(Device_, Surface_));
+    }
+    if (mBrowserGraph.Get() != nullptr)
+    {
+        const uint64 previousImage = mBrowserGraph->GetImageSerial();
+        if (mBrowserGraph->Tick(*this,
+                                QSize(static_cast<int32>(RequestedWidth_), static_cast<int32>(RequestedHeight_))) ==
+            true)
+        {
+            if (mBrowserGraph->GetImageSerial() != previousImage)
+            {
+                mBrowserCompletedSceneIdentity = mBrowserGraph->GetImageWorld();
+                mHasFrame = true;
+                ++Frames_;
+                Q_EMIT FrameReady();
+            }
+            return;
+        }
+    }
+#    endif
 #    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     if (ShouldRenderPresentation() == false)
     {

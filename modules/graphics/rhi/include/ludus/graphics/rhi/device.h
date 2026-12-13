@@ -93,6 +93,7 @@ struct SurfaceInfo final
     ludus::foundation::uint64 RenderedFrames = 0;
     /// Submitted frames handed to the platform's presentation queue or hosted consumer.
     /// Headless surfaces present nothing, so this stays zero. It is not a display time.
+    /// On Metal, GetSurfaceInfo() also announces the hosted frames whose GPU work has completed.
     ludus::foundation::uint64 PresentedFrames = 0;
 };
 
@@ -145,8 +146,9 @@ struct DeviceDescription final
     BackendSelection Selection = BackendSelection::Auto;
     /// Native adapter to start on, from GetAdapterCatalog (R14a). All-zero bytes keep the
     /// automatic choice. A foreign backend returns InvalidDescription, browser builds
-    /// Unsupported, and an identity absent from the catalog or below its backend baseline
-    /// fails with StartupError::AdapterUnavailable before any device is published.
+    /// Unsupported, and an absent, ambiguous or below-baseline identity fails with
+    /// StartupError::AdapterUnavailable before publication. A saved Vulkan UUID-only
+    /// selection is accepted when it resolves to exactly one catalog entry.
     AdapterIdentity Adapter{};
     /// Minimum effective fullscreen limits; checked on each backend attempt.
     DeviceRequirements Limits;
@@ -165,6 +167,8 @@ struct DeviceDescription final
     DeviceProfileRequirements RequiredProfile;
     /// Optional constraints; unmet values do not prevent Ready or elevate backend limits.
     DeviceProfileRequirements PreferredProfile;
+    /// Collect optional display feedback for window submissions. Unsupported surfaces still present normally.
+    bool ShouldCollectPresentationFeedback = false;
 };
 
 /// Result of an explicit device operation; each operation documents output preservation.

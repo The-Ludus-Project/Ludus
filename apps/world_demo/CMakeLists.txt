@@ -25,15 +25,16 @@ endif()
 include(model.cmake)
 ludus_add_world_demo_model()
 ludus_add_world_hitch_replay()
-# One RenderFrame-to-Renderer adapter shared by the player and the Editor's World viewport; no window or device.
-add_library(ludus_world_render_items STATIC render_items.cpp)
+# World-demo presentation and the RenderFrame adapter shared with the Editor's World viewport.
+add_library(ludus_world_render_items STATIC render_items.cpp spawn_dust.cpp)
 target_include_directories(ludus_world_render_items PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ludus_world_render_items PUBLIC ludus_world_demo_model ludus_world_camera_view Ludus::GraphicsRenderer Ludus::FoundationContainers Ludus::FoundationMath)
+target_link_libraries(ludus_world_render_items PUBLIC ludus_world_demo_model ludus_world_camera_view Ludus::GraphicsRenderer Ludus::FoundationContainers Ludus::FoundationMath
+    PRIVATE Ludus::FoundationProfiling)
 ludus_apply_project_defaults(ludus_world_render_items)
-# Native outer-loop pacing policy and --pacing-report measurements; no window or RHI dependency.
+# Native --pacing-report measurements; observations use the RHI clock and submission identity.
 add_library(ludus_world_demo_pacing STATIC frame_pacing.cpp)
 target_include_directories(ludus_world_demo_pacing PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ludus_world_demo_pacing PUBLIC Ludus::PlatformPacing Ludus::FoundationContainers Ludus::FoundationTime)
+target_link_libraries(ludus_world_demo_pacing PUBLIC Ludus::GraphicsRhi Ludus::PlatformPacing Ludus::FoundationContainers Ludus::FoundationTime)
 ludus_apply_project_defaults(ludus_world_demo_pacing)
 if(LUDUS_BUILD_TESTS)
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
@@ -83,13 +84,14 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_world_harvest_tests)
     add_test(NAME ludus_world_harvest_tests COMMAND ludus_world_harvest_tests)
     set_tests_properties(ludus_world_harvest_tests PROPERTIES LABELS "unit;world-demo;procedural")
-    add_executable(ludus_world_render_items_tests tests/render_items_tests.cpp)
+    add_executable(ludus_world_render_items_tests tests/render_items_tests.cpp tests/spawn_dust_tests.cpp)
     target_link_libraries(ludus_world_render_items_tests PRIVATE ludus_world_render_items Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_world_render_items_tests)
     ludus_enable_test_exceptions(ludus_world_render_items_tests)
     add_test(NAME ludus_world_render_items_tests COMMAND ludus_world_render_items_tests)
     set_tests_properties(ludus_world_render_items_tests PROPERTIES LABELS "unit;world-demo;renderer")
     add_executable(ludus_world_demo_pacing_tests tests/frame_pacing_tests.cpp)
+    target_include_directories(ludus_world_demo_pacing_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
     target_link_libraries(ludus_world_demo_pacing_tests PRIVATE ludus_world_demo_pacing ludus_world_demo_model Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_world_demo_pacing_tests)
     ludus_enable_test_exceptions(ludus_world_demo_pacing_tests)
@@ -153,6 +155,11 @@ if(LUDUS_BUILD_WORLD_DEMO)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/packed_world.py"
                 ${packed_world_arguments})
         set_tests_properties(ludus_world_packed_room PROPERTIES LABELS "world-demo;content" TIMEOUT 120)
+        # Every rejection happens before a window or GPU device opens.
+        add_test(NAME ludus_world_demo_argument_errors
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/argument_errors.py"
+                "$<TARGET_FILE:ludus_world_demo>" "${CMAKE_CURRENT_SOURCE_DIR}/levels")
+        set_tests_properties(ludus_world_demo_argument_errors PROPERTIES LABELS "world-demo" TIMEOUT 60)
         if(WIN32)
             add_test(NAME ludus_world_packed_room_d3d12
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/packed_world.py"

@@ -205,6 +205,7 @@ struct RenderGraphPackage::State final
     bool CanHaveDeferredSurfaceChartGBuffer = false;
     bool CanHaveClusteredForward = false;
     bool CanHaveDirectionalNearCascades = false;
+    bool CanRefinePointShadowFaces = false;
     bool CanHaveClusteredDeferred = false;
     bool HasExplicitAccumulation = false;
     bool HasExplicitToneMapping = false;
@@ -1187,7 +1188,8 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     const uint32 magic = reader.ReadWord();
     const uint32 version = reader.ReadWord();
     if (magic != expectedMagic ||
-        (version != format::COLOR_ENCODING_PACKAGE_VERSION && version != format::PROGRAM_NAME_PACKAGE_VERSION &&
+        (version != format::POINT_SHADOW_FACE_PACKAGE_VERSION && version != format::DRAW_SELECTION_PACKAGE_VERSION &&
+         version != format::COLOR_ENCODING_PACKAGE_VERSION && version != format::PROGRAM_NAME_PACKAGE_VERSION &&
          version != format::PROGRAM_COMPUTE_PACKAGE_VERSION && version != format::NAMED_UNIFORM_PACKAGE_VERSION &&
          version != format::SHADER_TEXTURE_CLEAR_PACKAGE_VERSION &&
          version != format::SAMPLED_TEXTURES_PACKAGE_VERSION &&
@@ -1225,6 +1227,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     candidate->CanHaveRecordReadCompute = version >= format::RECORD_READER_PACKAGE_VERSION;
     candidate->CanHaveProgramCompute = version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION;
     candidate->HasProgramNames = version >= format::PROGRAM_NAME_PACKAGE_VERSION;
+    candidate->CanRefinePointShadowFaces = version >= format::POINT_SHADOW_FACE_PACKAGE_VERSION;
     candidate->CanHaveDirectionalNearCascades = version >= format::DIRECTIONAL_NEAR_PACKAGE_VERSION;
     candidate->HasRelativeSizes = version >= format::VIEW_PACKAGE_VERSION;
     candidate->HasSceneData = version >= format::SCENE_PACKAGE_VERSION;
@@ -1640,6 +1643,18 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
             resource.Encoding = static_cast<format::ColorEncoding>(encoding);
         }
     }
+    if (version >= format::DRAW_SELECTION_PACKAGE_VERSION)
+    {
+        for (usize index = 0; index < candidate->Header.PassCount; ++index)
+        {
+            format::Pass& pass = candidate->Passes[index];
+            pass.Selection = static_cast<format::DrawSelection>(reader.ReadWord());
+            if (format::IsDrawSelectionValid(pass) == false)
+            {
+                return RenderGraphPackageStatus::Malformed;
+            }
+        }
+    }
     if (reader.IsComplete() == false)
     {
         return RenderGraphPackageStatus::Malformed;
@@ -1849,6 +1864,8 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
     {
         result.HasClusteredDeferred = result.HasClusteredDeferred == true || view.IsPresent == true;
     }
+    result.HasPointShadowFaceRefinement =
+        result.HasClusteredDeferred == true && state.CanRefinePointShadowFaces == true;
     result.HasDirectionalNearCascades =
         result.HasClusteredDeferred == true && state.CanHaveDirectionalNearCascades == true;
     for (usize pass = 0; pass < state.Header.PassCount; ++pass)

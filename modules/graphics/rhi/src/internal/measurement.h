@@ -130,7 +130,7 @@ private:
     foundation::uint64 Owner;
     bool Accepted = false;
 };
-void SetGpuTimingRequest(bool) noexcept;
+void SetTimingRequests(bool shouldTimeGpu, bool shouldCollectPresentationFeedback) noexcept;
 bool GpuTimingRequested() noexcept;
 } // namespace ludus::graphics::rhi::internal
 namespace ludus::graphics::rhi::backend

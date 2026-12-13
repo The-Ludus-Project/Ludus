@@ -85,6 +85,7 @@ TEST_CASE("named GPU pass counters escape names and retain physical group identi
         .ScopeIdentity = 3,
         .ScopePassIndex = 1,
         .LogicalPassCount = 2,
+        .Statistics = { .VertexInvocations = 12, .HasVertexInvocations = true, .HasPassingSamples = true },
     };
     Array<uint8> bytes;
     const GpuTraceCoverage coverage{ .IsGpuRequested = true, .IsPassTimingSupported = true, .QueryDroppedPasses = 4 };
@@ -96,6 +97,12 @@ TEST_CASE("named GPU pass counters escape names and retain physical group identi
     CHECK(json.find("\"logicalPassCount\":2") != std::string::npos);
     CHECK(json.find("\"queryDroppedPasses\":4") != std::string::npos);
     CHECK(json.find("\"ph\":\"X\"") == std::string::npos);
+    CHECK(json.find("[3:1:Raster]/VertexInvocations") != std::string::npos);
+    CHECK(json.find("[3:1:Raster]/PassingSamples") != std::string::npos);
+    CHECK(json.find("[3:1:Raster]/FragmentInvocations") == std::string::npos);
+    CHECK(json.find("\"vertexInvocations\":12") != std::string::npos);
+    CHECK(json.find("\"fragmentInvocations\":\"unavailable\"") != std::string::npos);
+    CHECK(json.find("\"passingSamples\":0") != std::string::npos);
     const usize originalSize = bytes.GetSize();
     sample.ScopeIdentity = 0;
     CHECK(SerializePerfettoTrace(bytes, {&sample, 1}, coverage, false) == false);

@@ -40,6 +40,7 @@
 
 namespace ludus::editor
 {
+class BrowserRenderGraph;
 class PreviewGpuGeneration;
 /// How the World viewport chooses the base exposure of its clustered deferred graph output.
 enum class ViewportExposureMode : foundation::uint8
@@ -500,6 +501,7 @@ public:
     {
         return mBrowserCompletedSceneIdentity;
     }
+    [[nodiscard]] const BrowserRenderGraph* GetBrowserGraphOrNull() const noexcept;
 #endif
 Q_SIGNALS:
     /// Drawable reference changed, in physical pixels before the preview rendering cap.
@@ -723,6 +725,9 @@ private:
     QString Status_;
     /// Browser viewport API of the current device and whether it has reached Ready at least once.
     BrowserViewportApi mBrowserApi = BrowserViewportApi::WebGpu;
+#if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
+    foundation::UniquePtr<BrowserRenderGraph> mBrowserGraph;
+#endif
     bool mHasBrowserDeviceStarted = false;
     QString mBrowserApiNote;
     QString mBrowserStartupFailure;

@@ -1,4 +1,5 @@
 #include "internal/world_coverage.h"
+#include "internal/world_renderable.h"
 
 #include "internal/world_document.h"
 
@@ -278,6 +279,10 @@ QJsonObject CompleteWorldDraft(const WorldDocument& world,
             continue;
         }
         QJsonObject renderable = components.value(RENDERABLE_COMPONENT).toObject();
+        if (IsWorldImportedRenderable(renderable) == true)
+        {
+            continue; // An imported slot draws its cooked material, not a renderable's per-draw values.
+        }
         WorldCoverage coverage;
         const QJsonValue authored = renderable.value(GetWorldCoverageKey());
         if (authored.isUndefined() == false && ParseWorldCoverage(authored, coverage, outError) == false)

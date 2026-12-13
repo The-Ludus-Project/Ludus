@@ -16,6 +16,7 @@
 #include <ludus/runtime/game_api/authored.h>
 #include <ludus/runtime/game_api/checkpoint.h>
 #include <ludus/runtime/game_api/properties.h>
+#include <ludus/runtime/game_api/render_frame.h>
 #include <ludus/runtime/game_api/services.h>
 
 #include <atomic>
@@ -79,6 +80,14 @@ constexpr usize PROPERTY_COUNT = HAS_ENERGY_PROPERTY == true ? 4 : 3;
 [[nodiscard]] bool UsesLegacyAbi() noexcept
 {
     return IS_LEGACY_ABI == true || ShouldFail("script-debug-legacy") == true;
+}
+
+// RenderFrame negotiation cases (ADR 0028). "world-frame" advertises a complete ABI 1.2 extraction;
+// the others advertise WorldFrame with a null, truncated or pre-1.2 callback.
+[[nodiscard]] bool AdvertisesWorldFrame() noexcept
+{
+    return ShouldFail("world-frame") == true || ShouldFail("world-frame-null") == true ||
+           ShouldFail("world-frame-truncated") == true || ShouldFail("world-frame-minor") == true;
 }
 
 // Checkpoint/property schema versions. Variant B bumps the checkpoint schema to
@@ -252,6 +261,14 @@ Status FixtureQuery(GameMetadata* out) noexcept
     if (ShouldFail("script-debug-minor") == true || UsesLegacyAbi() == true)
     {
         out->AbiMinor = 0;
+    }
+    if (AdvertisesWorldFrame() == true)
+    {
+        out->Capabilities |= static_cast<uint32>(Capability::WorldFrame);
+    }
+    if (ShouldFail("world-frame-minor") == true)
+    {
+        out->AbiMinor = 1;
     }
     out->PropertySchemaVersion = kPropertySchema;
     out->CheckpointSchemaVersion = kCheckpointSchema;
@@ -1005,6 +1022,17 @@ Status FixtureReloadAsset(GameInstance* instance,
     return Status::Ok;
 }
 
+// Describe one camera and no draws: enough for the host to seal a snapshot.
+Status ExtractFixtureFrame(GameInstance* /*instance*/, const RenderFrameWriter* writer) noexcept
+{
+    if (writer == nullptr || writer->Version != RENDER_FRAME_VERSION)
+    {
+        return Status::IncompatibleAbi;
+    }
+    const RenderFrameCamera camera = {};
+    return writer->SetCamera(writer->SinkOrNull, writer->Token, &camera, sizeof(camera));
+}
+
 const GameApiTable& FixtureTable() noexcept
 {
     static const GameApiTable table = [] {
@@ -1078,6 +1106,19 @@ LudusGetGameApi(ludus::foundation::uint32 hostAbiMajor,
     if (UsesLegacyAbi() == true)
     {
         full.StructSize = offsetof(GameApiTable, ProcessScriptDebug);
+    }
+    if (ShouldFail("world-frame") == true || ShouldFail("world-frame-truncated") == true ||
+        ShouldFail("world-frame-minor") == true)
+    {
+        full.ExtractRenderFrame = &ExtractFixtureFrame;
+    }
+    if (ShouldFail("world-frame-truncated") == true)
+    {
+        full.StructSize = offsetof(GameApiTable, ExtractRenderFrame);
+    }
+    if (ShouldFail("world-frame-minor") == true)
+    {
+        full.AbiMinor = 1;
     }
     const uint32 offeredSize = UsesLegacyAbi() == true ? full.StructSize : static_cast<uint32>(sizeof(GameApiTable));
     const uint32 common = hostSize < offeredSize ? hostSize : offeredSize;

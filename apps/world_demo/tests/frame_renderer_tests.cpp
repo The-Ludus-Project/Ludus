@@ -87,32 +87,53 @@ uint8 GetDisplayCode(float32 linear, bool isAlpha)
     const float32 encoded = mapped <= 0.0031308F ? 12.92F * mapped : 1.055F * std::pow(mapped, 1 / 2.4F) - 0.055F;
     return static_cast<uint8>(std::lround(encoded * 255.0F));
 }
-// The last box containing the pixel centre wins over the Renderer's black clear.
-bool TryGetReferenceColor(const RenderFrame& frame, math::Vector2 point, uint8 (&outColor)[RGBA_CHANNELS])
+// Apply one independently evaluated straight-alpha box at a pixel centre.
+bool TryBlendReferenceDraw(const Draw& draw, math::Vector2 point, float32 (&inoutLinear)[RGBA_CHANNELS])
 {
-    for (usize channel = 0; channel < RGBA_CHANNELS; ++channel)
+    const float32 deltaX = point.X - draw.Position.X;
+    const float32 deltaY = point.Y - draw.Position.Y;
+    const float32 localX = std::cos(draw.Rotation) * deltaX + std::sin(draw.Rotation) * deltaY;
+    const float32 localY = -std::sin(draw.Rotation) * deltaX + std::cos(draw.Rotation) * deltaY;
+    if (std::abs(std::abs(localX) - draw.HalfExtent.X) < EDGE_TOLERANCE ||
+        std::abs(std::abs(localY) - draw.HalfExtent.Y) < EDGE_TOLERANCE)
     {
-        outColor[channel] = GetDisplayCode(0, channel == RGBA_ALPHA);
+        return false;
     }
+    if (std::abs(localX) < draw.HalfExtent.X && std::abs(localY) < draw.HalfExtent.Y)
+    {
+        const float32 alpha = draw.Color[RGBA_ALPHA];
+        for (usize channel = 0; channel < RGBA_ALPHA; ++channel)
+        {
+            inoutLinear[channel] = draw.Color[channel] * alpha + inoutLinear[channel] * (1 - alpha);
+            inoutLinear[channel] = std::round(inoutLinear[channel] * 255.0F) / 255.0F;
+        }
+    }
+    return true;
+}
+
+bool TryGetReferenceColor(const RenderFrame& frame,
+                          ludus::foundation::BorrowedView<const Draw> overlays,
+                          math::Vector2 point,
+                          uint8 (&outColor)[RGBA_CHANNELS])
+{
+    float32 linear[RGBA_CHANNELS] = {};
     for (usize index = 0; index < frame.Count; ++index)
     {
-        const Draw& draw = frame.Draws[index];
-        const float32 deltaX = point.X - draw.Position.X;
-        const float32 deltaY = point.Y - draw.Position.Y;
-        const float32 localX = std::cos(draw.Rotation) * deltaX + std::sin(draw.Rotation) * deltaY;
-        const float32 localY = -std::sin(draw.Rotation) * deltaX + std::cos(draw.Rotation) * deltaY;
-        if (std::abs(std::abs(localX) - draw.HalfExtent.X) < EDGE_TOLERANCE ||
-            std::abs(std::abs(localY) - draw.HalfExtent.Y) < EDGE_TOLERANCE)
+        if (TryBlendReferenceDraw(frame.Draws[index], point, linear) == false)
         {
             return false;
         }
-        if (std::abs(localX) < draw.HalfExtent.X && std::abs(localY) < draw.HalfExtent.Y)
+    }
+    for (const Draw& draw : overlays)
+    {
+        if (TryBlendReferenceDraw(draw, point, linear) == false)
         {
-            for (usize channel = 0; channel < RGBA_CHANNELS; ++channel)
-            {
-                outColor[channel] = GetDisplayCode(draw.Color[channel], channel == RGBA_ALPHA);
-            }
+            return false;
         }
+    }
+    for (usize channel = 0; channel < RGBA_CHANNELS; ++channel)
+    {
+        outColor[channel] = GetDisplayCode(linear[channel], channel == RGBA_ALPHA);
     }
     return true;
 }
@@ -144,7 +165,20 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
     CHECK(renderer.Present(gpu.Surface, unused) == rhi::RasterStatus::NotReady);
 
     const RenderFrame frame = ExtractExample();
-    REQUIRE(renderer.Update(frame, WIDTH, HEIGHT) == rhi::RasterStatus::Ready);
+    const Draw painterDraws[]{
+        { .Position = {2, 2}, .HalfExtent = {1, 1}, .Color = {0.72F, 0.51F, 0.29F, 0.34F} },
+        { .Position = {2.5F, 2}, .HalfExtent = {1, 1}, .Color = {0.21F, 0.32F, 0.54F, 0.29F} },
+    };
+    ludus::foundation::BorrowedView<const Draw> overlays;
+    SECTION("Opaque room")
+    {
+        CHECK(overlays.IsEmpty());
+    }
+    SECTION("Straight-alpha overlapping world-space overlays")
+    {
+        overlays = painterDraws;
+    }
+    REQUIRE(renderer.Update(frame, WIDTH, HEIGHT, nullptr, overlays) == rhi::RasterStatus::Ready);
     // The viewport presents once its targets and first view are Ready, as the player's next frames do.
     rhi::SubmissionToken completion;
     REQUIRE(WaitFor(gpu, [&] { return renderer.Present(gpu.Surface, completion); }) == rhi::RasterStatus::Ready);
@@ -216,6 +250,7 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
     const float32 aspect = static_cast<float32>(WIDTH) / static_cast<float32>(HEIGHT);
     usize compared = 0;
     usize covered = 0;
+    usize overlapCompared = 0;
     for (uint32 y = 0; y < HEIGHT; ++y)
     {
         for (uint32 x = 0; x < WIDTH; ++x)
@@ -225,7 +260,7 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
             const math::Vector2 point{planar.Center.X + (u - 0.5F) * planar.VerticalSpan * aspect,
                                       planar.Center.Y - (v - 0.5F) * planar.VerticalSpan};
             uint8 expected[RGBA_CHANNELS] = {};
-            if (TryGetReferenceColor(frame, point, expected) == false)
+            if (TryGetReferenceColor(frame, overlays, point, expected) == false)
             {
                 continue;
             }
@@ -238,6 +273,10 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
             }
             INFO("pixel " << x << "," << y);
             CHECK(isMatch);
+            if (overlays.IsEmpty() == false && point.X > 1.55F && point.X < 2.95F && point.Y > 1.05F && point.Y < 2.95F)
+            {
+                ++overlapCompared;
+            }
             ++compared;
             covered += expected[0] != 0 ? 1 : 0;
         }
@@ -245,6 +284,10 @@ TEST_CASE("The player's FrameRenderer presents the Editor viewport's encoded ima
     // Scatter leaves many pixel centres within half a pixel of an edge; a quarter still covers every room feature.
     CHECK(compared > WIDTH * HEIGHT / 4);
     CHECK(covered > 0);
+    if (overlays.IsEmpty() == false)
+    {
+        CHECK(overlapCompared > 0);
+    }
 
     REQUIRE(renderer.Release(lease) == rhi::RasterStatus::Ready);
     renderer.Reset();

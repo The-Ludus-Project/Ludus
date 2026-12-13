@@ -25,10 +25,18 @@ IDENTITY_BYTES = 32
 
 
 def read_package_version():
-    """The generation version the cooker writes, as its C++ format owner declares it."""
+    """The depth fixture stores a program ID per stage, beyond the default runtime layout."""
     constants = dict(re.findall(r'inline constexpr foundation::uint32 (\w+) = (\w+);', FORMAT_HEADER.read_text()))
-    version = constants['PACKAGE_VERSION']
-    return int(constants.get(version, version))
+    return int(constants['PROGRAM_NAME_PACKAGE_VERSION'])
+
+
+def verify_runtime_header(data, runtime):
+    """Check the named depth program against the independent C++ format definition."""
+    magic, version, *_, stages = struct.unpack_from('<' + 'I' * HEADER_FIELDS, data)
+    expected = (PACKAGE_MAGIC, read_package_version(), runtime['stages'])
+    if (magic, version, stages) != expected:
+        raise RuntimeError(f'InstalledGraph header (magic, version, stages) is {(magic, version, stages)}, '
+                           f'expected {expected}. Check the depth fixture and SDK format against runtime_package.h.')
 
 
 def require_shader_helpers(sdk):
@@ -158,9 +166,7 @@ def verify_runtime_package(output, header, runtime, package):
     subprocess.run([sys.executable, '-m', 'ludus_tools', '--json', 'render-graph', 'cook-runtime', str(package), str(source)],
                    check=True, cwd=output, env=environment, stdout=subprocess.DEVNULL)
     assert source.read_bytes() == cli, 'installed and source-tree runtime generations differ'
-    magic, version, *_, stages = struct.unpack_from('<' + 'I' * HEADER_FIELDS, cli)
-    assert (magic, version) == (PACKAGE_MAGIC, read_package_version()) and stages == runtime['stages'], \
-        (hex(magic), version, stages, runtime)
+    verify_runtime_header(cli, runtime)
     identity = cli[HEADER_FIELDS * 4:HEADER_FIELDS * 4 + IDENTITY_BYTES]
     generation = cli[HEADER_FIELDS * 4 + IDENTITY_BYTES:HEADER_FIELDS * 4 + 2 * IDENTITY_BYTES]
     assert identity.hex() == runtime['interface_identity'] and generation.hex() == runtime['generation'], runtime

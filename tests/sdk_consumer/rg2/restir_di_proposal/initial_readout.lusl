@@ -1,0 +1,18 @@
+#include "scene_shader.luslh"
+#include "graph_settings.luslh"
+#include "graph_payload.luslh"
+#include "reservoir.luslh"
+
+// Test readout in place of the template's spatial pass: return this pixel's scratch reservoir as scene-linear
+// values (the target at its selected point, its multiplier W and its candidate count M) and keep it as history.
+void ShadeClosest(in SceneContext scene, in SurfaceHit hit, inout RayQueryContext inoutQueries, inout ScenePayload inoutPayload)
+{
+    Reservoir reservoir = LoadReservoir(inoutQueries.RandomPixel, false);
+    float32 target = 0.0;
+    if (reservoir.TriangleIndex != SCENE_INVALID_INDEX)
+    {
+        target = EvaluateSampleTarget(scene, hit, reservoir.TriangleIndex, reservoir.Barycentric);
+    }
+    StoreReservoir(inoutQueries.RandomPixel, true, reservoir);
+    inoutPayload.Radiance = float32x3(target, reservoir.Weight, float32(reservoir.CandidateCount));
+}

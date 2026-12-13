@@ -7,11 +7,13 @@
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
+#include <ludus/graphics/rhi/adapter.h>
 #include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/pipeline_preparation.h>
+#include <string_view>
 
 #include "cull.h"
 #include "cull_slots.h"
@@ -60,6 +62,7 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
     SECTION("Ordered graph optimizes unobservable passes")
     {
         mode = 3;
+        forceTiming = true;
     }
     SECTION("Ordered graph reference keeps every legal pass")
     {
@@ -312,17 +315,32 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
             {
                 rhi::MeasurementAdapter adapter;
                 REQUIRE(rhi::GetMeasurementAdapter(device, adapter) == rhi::RasterStatus::Ready);
+                const auto printHex = [](std::string_view text) {
+                    for (const char byte : text)
+                    {
+                        std::printf("%02x", static_cast<uint32>(static_cast<uint8>(byte)));
+                    }
+                };
                 std::printf("R7ADAPTER,");
-                for (usize byte = 0; byte < sizeof(adapter.Name) && adapter.Name[byte] != '\0'; ++byte)
-                {
-                    std::printf("%02x", static_cast<uint32>(static_cast<uint8>(adapter.Name[byte])));
-                }
-                std::printf(",%u,%u,%u,%u,%u\n",
+                printHex(adapter.Name);
+                const rhi::AdapterDriverInfo& driver = adapter.Driver;
+                std::printf(",%u,%u,%u,%u,%u,%u,%u,",
                             adapter.VendorId,
                             adapter.DeviceId,
                             adapter.DriverVersion,
-                            adapter.SoftwareKnown ? 1U : 0U,
-                            adapter.Software ? 1U : 0U);
+                            adapter.SoftwareKnown == true ? 1U : 0U,
+                            adapter.Software == true ? 1U : 0U,
+                            static_cast<uint32>(driver.Kind),
+                            driver.NativeId);
+                printHex(driver.Name.GetView());
+                std::printf(",");
+                printHex(driver.Info.GetView());
+                const rhi::DriverConformanceVersion& version = driver.ConformanceVersion;
+                std::printf(",%u.%u.%u.%u\n",
+                            static_cast<uint32>(version.Major),
+                            static_cast<uint32>(version.Minor),
+                            static_cast<uint32>(version.Subminor),
+                            static_cast<uint32>(version.Patch));
                 rhi::DeviceInfo profile;
                 REQUIRE(rhi::GetDeviceInfo(device, profile) == rhi::DeviceStatus::Ready);
                 std::printf("R7PROFILE,%u,%u,%u,%u,%u\n",
@@ -359,7 +377,7 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
                             description.EnableGpuTiming ? rhi::ArmGpuTiming(device) : rhi::RasterStatus::Unsupported;
                         REQUIRE((armed == rhi::RasterStatus::Ready || armed == rhi::RasterStatus::Unsupported));
                         const rhi::RasterStatus passesArmed = description.EnableGpuTiming == true
-                                                                  ? rhi::ArmGpuPassTimings(device)
+                                                                  ? rhi::ArmGpuPassTimings(device, benchmark == false)
                                                                   : rhi::RasterStatus::Unsupported;
                         REQUIRE(
                             (passesArmed == rhi::RasterStatus::Ready || passesArmed == rhi::RasterStatus::Unsupported));
@@ -402,6 +420,8 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
                             {
                                 const rhi::GpuPassTiming& passTiming = passes.Passes[passIndex];
                                 CHECK(passTiming.Timing.State == rhi::GpuTimingState::Available);
+                                CHECK(passTiming.Statistics.HasPassingSamples == passes.HasOcclusionQueries);
+                                CHECK(passTiming.Statistics.HasVertexInvocations == passes.HasVertexQueries);
                                 logicalPassCount += passTiming.Scope.LogicalPassCount;
                             }
                             CHECK(logicalPassCount == report.RasterPasses + report.MergedPasses);
@@ -485,7 +505,7 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
         }
         REQUIRE(rhi::Destroy(device, offscreenView) == rhi::RasterStatus::Ready);
         const rhi::RasterStatus passesArmed =
-            description.EnableGpuTiming == true ? rhi::ArmGpuPassTimings(device) : rhi::RasterStatus::Unsupported;
+            description.EnableGpuTiming == true ? rhi::ArmGpuPassTimings(device, true) : rhi::RasterStatus::Unsupported;
         REQUIRE((passesArmed == rhi::RasterStatus::Ready || passesArmed == rhi::RasterStatus::Unsupported));
         // NowTicks and timing::Now read the same monotonic clock; calibrated passes must lie inside this window.
         const uint64 executeTicks = timing::Now().Nanoseconds;
@@ -504,6 +524,11 @@ TEST_CASE("Portable indexed instances preserve texture origin, depth and detache
             {
                 const rhi::GpuPassTiming& passTiming = passes.Passes[passIndex];
                 CHECK(passTiming.Timing.State == rhi::GpuTimingState::Available);
+                const bool isRaster = passTiming.Kind == rhi::GpuPassKind::Raster;
+                CHECK(passTiming.Statistics.HasPassingSamples ==
+                      (isRaster == true && passes.HasOcclusionQueries == true));
+                CHECK(passTiming.Statistics.HasFragmentInvocations ==
+                      (isRaster == true && passes.HasFragmentQueries == true));
                 if (passTiming.Kind == rhi::GpuPassKind::Compute)
                 {
                     ++computePassCount;

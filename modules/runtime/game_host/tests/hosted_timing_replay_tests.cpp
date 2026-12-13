@@ -16,6 +16,7 @@
 #include <ludus/input/key.h>
 #include <ludus/input/keyboard_event.h>
 #include <ludus/platform/base/window.h>
+#include <ludus/platform/frame_pacing.h>
 #include <ludus/platform/keyboard_sink.h>
 #include <ludus/runtime/game_api/api.h>
 #include <ludus/runtime/game_host/host.h>
@@ -38,7 +39,7 @@ struct HostedFrameTraceAccess
 {
     static void AttachWindow(FramePresenter& inoutPresenter, core::UniquePtr<platform::Window> window) noexcept
     {
-        inoutPresenter.Window_ = core::Move(window);
+        inoutPresenter.mWindow = core::Move(window);
         inoutPresenter.attachKeyboardSink();
     }
 
@@ -230,6 +231,10 @@ void CheckTrace(const Replay& replay)
         previousActions = actual.HeldActions;
     }
     CHECK(presses == 1);
+    // The first Update sees the frame-start baseline. A visibility change during Poll affects the next start.
+    CHECK(replay.Observations[0].Pace == platform::PaceOutcome::Baseline);
+    CHECK(replay.Observations[HIDE_POLL].Pace != platform::PaceOutcome::Baseline);
+    CHECK(replay.Observations[RESTORE_POLL].Pace != platform::PaceOutcome::Baseline);
     CHECK(replay.Observations[PRESS_POLL].Pace == platform::PaceOutcome::Rescheduled);
     CHECK(replay.Observations[HIDE_POLL + 1].Pace == platform::PaceOutcome::Baseline);
     CHECK(replay.Observations[RESTORE_POLL + 1].Pace == platform::PaceOutcome::Baseline);
@@ -255,7 +260,7 @@ struct ControlPair
 TEST_CASE("the native host replays delayed, hidden and paused frames for ABI 1 modules", "[session][timing][abi]")
 {
     const char* path = LUDUS_FIXTURE_B_PATH;
-    uint32 expectedMinor = 1;
+    uint32 expectedMinor = game_api::kAbiMinor;
     SECTION("current module") {}
     SECTION("legacy module")
     {

@@ -1,4 +1,5 @@
 #include "internal/world_parent_conflict.h"
+#include "internal/world_renderable.h"
 
 #include "internal/world_document.h"
 
@@ -14,7 +15,7 @@ QHash<QString, QString> GetParents(const WorldDocument& document, const QJsonObj
     for (const QJsonValue& value : world.value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        const QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+        const QJsonObject placement = ReadWorldSceneSlot(entity);
         if (placement.isEmpty() == false)
         {
             parents.insert(document.GetEntityKey(entity), placement.value(QStringLiteral("parent")).toString());
@@ -61,11 +62,11 @@ QString DescribeWorldParentConflict(const WorldDocument& draft, const QByteArray
         QJsonObject entity = entities.at(index).toObject();
         const QString key = disk.GetEntityKey(entity);
         if (savedParents.contains(key) == false || draftParents.contains(key) == false ||
-            entity.contains(QStringLiteral("scene")) == false)
+            HasWorldSceneSlot(entity) == false)
         {
             continue;
         }
-        QJsonObject placement = entity.value(QStringLiteral("scene")).toObject();
+        QJsonObject placement = ReadWorldSceneSlot(entity);
         const QString savedParent = savedParents.value(key);
         const QString draftParent = draftParents.value(key);
         const QString diskParent = placement.value(QStringLiteral("parent")).toString();
@@ -82,7 +83,7 @@ QString DescribeWorldParentConflict(const WorldDocument& draft, const QByteArray
                 hasDifferentProposals = true;
             }
             placement.insert(QStringLiteral("parent"), draftParent);
-            entity.insert(QStringLiteral("scene"), placement);
+            WriteWorldSceneSlot(entity, placement);
             entities.replace(index, entity);
         }
     }

@@ -393,13 +393,20 @@ void ReadCoverage(MessageReader& inoutReader, HostedRecordingCoverage& outCovera
     inoutWriter.Write<uint32>(sample.ScopePassIndex);
     inoutWriter.Write<uint32>(sample.LogicalPassCount);
     inoutWriter.Write<uint8>(static_cast<uint8>(sample.Kind));
-    inoutWriter.Write<uint8>(static_cast<uint8>((sample.HasCpuInterval == true ? SAMPLE_FLAG_CPU_INTERVAL : 0) |
-                                                (sample.IsFrame == true ? SAMPLE_FLAG_FRAME : 0)));
+    inoutWriter.Write<uint8>(
+        static_cast<uint8>((sample.HasCpuInterval == true ? SAMPLE_FLAG_CPU_INTERVAL : 0) |
+                           (sample.IsFrame == true ? SAMPLE_FLAG_FRAME : 0) |
+                           (sample.Statistics.HasVertexInvocations == true ? SAMPLE_FLAG_VERTEX : 0) |
+                           (sample.Statistics.HasFragmentInvocations == true ? SAMPLE_FLAG_FRAGMENT : 0) |
+                           (sample.Statistics.HasPassingSamples == true ? SAMPLE_FLAG_PASSING : 0)));
     inoutWriter.Write<uint8>(static_cast<uint8>(nameLength));
     inoutWriter.Write<uint8>(0);
     inoutWriter.Write<uint64>(sample.StartTicks);
     inoutWriter.Write<uint64>(sample.EndTicks);
     inoutWriter.Write<uint64>(sample.ClockUncertaintyNanoseconds);
+    inoutWriter.Write<uint64>(sample.Statistics.VertexInvocations);
+    inoutWriter.Write<uint64>(sample.Statistics.FragmentInvocations);
+    inoutWriter.Write<uint64>(sample.Statistics.PassingSamples);
     WriteName<HOSTED_RECORDING_PASS_NAME_BYTES>(sample.Name, inoutWriter);
     return true;
 }
@@ -456,8 +463,13 @@ void ReadCoverage(MessageReader& inoutReader, HostedRecordingCoverage& outCovera
     sample.StartTicks = inoutReader.Read<uint64>();
     sample.EndTicks = inoutReader.Read<uint64>();
     sample.ClockUncertaintyNanoseconds = inoutReader.Read<uint64>();
-    return IsValidPassKind(kind) == true && (flags & ~(SAMPLE_FLAG_CPU_INTERVAL | SAMPLE_FLAG_FRAME)) == 0 &&
-           hasZeroReserved == true &&
+    sample.Statistics.HasVertexInvocations = (flags & SAMPLE_FLAG_VERTEX) != 0;
+    sample.Statistics.HasFragmentInvocations = (flags & SAMPLE_FLAG_FRAGMENT) != 0;
+    sample.Statistics.HasPassingSamples = (flags & SAMPLE_FLAG_PASSING) != 0;
+    sample.Statistics.VertexInvocations = inoutReader.Read<uint64>();
+    sample.Statistics.FragmentInvocations = inoutReader.Read<uint64>();
+    sample.Statistics.PassingSamples = inoutReader.Read<uint64>();
+    return IsValidPassKind(kind) == true && (flags & ~SAMPLE_FLAGS) == 0 && hasZeroReserved == true &&
            TryReadName<HOSTED_RECORDING_PASS_NAME_BYTES>(inoutReader, nameLength, sample.Name) == true &&
            IsValidRecordingSample(sample) == true;
 }
@@ -723,6 +735,16 @@ bool TryEncodePayload(const Message& message, MessageWriter& inoutWriter) noexce
             WriteReserved(RESERVED_REFERENCE_BYTES, inoutWriter);
             inoutWriter.Write<uint64>(message.Sequence);
             return true;
+        case MessageKind::Presented:
+            if (IsValidImageReference(message.Generation, message.Image) == false || message.Sequence == 0)
+            {
+                return false;
+            }
+            inoutWriter.Write<uint32>(message.Generation);
+            inoutWriter.Write<uint8>(static_cast<uint8>(message.Image));
+            WriteReserved(RESERVED_REFERENCE_BYTES, inoutWriter);
+            inoutWriter.Write<uint64>(message.Sequence);
+            return true;
         case MessageKind::Release:
             if (IsValidImageReference(message.Generation, message.Image) == false)
             {
@@ -771,6 +793,8 @@ usize GetPayloadBytes(MessageKind kind) noexcept
             return PRESENT_PAYLOAD_BYTES;
         case MessageKind::Release:
             return RELEASE_PAYLOAD_BYTES;
+        case MessageKind::Presented:
+            return PRESENTED_PAYLOAD_BYTES;
         case MessageKind::ImagesCopied:
             return IMAGES_COPIED_PAYLOAD_BYTES;
         case MessageKind::RecordingRequest:
@@ -789,7 +813,7 @@ usize GetPayloadBytes(MessageKind kind) noexcept
 
 bool IsKnownKind(uint16 value) noexcept
 {
-    return value >= static_cast<uint16>(MessageKind::Hello) && value <= static_cast<uint16>(MessageKind::CaptureReport);
+    return value >= static_cast<uint16>(MessageKind::Hello) && value <= static_cast<uint16>(MessageKind::Presented);
 }
 
 bool TryDecodeHello(MessageReader& inoutReader, usize payloadSize, Message& inoutMessage) noexcept
@@ -917,6 +941,14 @@ bool TryDecodePayload(MessageReader& inoutReader, usize payloadSize, Message& in
         case MessageKind::ImagesCopied:
             inoutMessage.Generation = inoutReader.Read<uint32>();
             return inoutMessage.Generation != 0;
+        case MessageKind::Presented: {
+            inoutMessage.Generation = inoutReader.Read<uint32>();
+            inoutMessage.Image = inoutReader.Read<uint8>();
+            const bool hasZeroReserved = IsReservedZero(RESERVED_REFERENCE_BYTES, inoutReader);
+            inoutMessage.Sequence = inoutReader.Read<uint64>();
+            return hasZeroReserved == true && inoutMessage.Sequence != 0 &&
+                   IsValidImageReference(inoutMessage.Generation, inoutMessage.Image);
+        }
         case MessageKind::Release: {
             inoutMessage.Generation = inoutReader.Read<uint32>();
             inoutMessage.Image = inoutReader.Read<uint8>();
@@ -1000,6 +1032,16 @@ bool IsValidRecordingAcknowledgement(const HostedRecordingAcknowledgement& ackno
 bool IsValidRecordingSample(const HostedRecordingSample& sample) noexcept
 {
     usize nameLength = 0;
+    const foundation::profiling::GpuPassStatistics& counts = sample.Statistics;
+    if ((counts.HasVertexInvocations == false && counts.VertexInvocations != 0) ||
+        (counts.HasFragmentInvocations == false && counts.FragmentInvocations != 0) ||
+        (counts.HasPassingSamples == false && counts.PassingSamples != 0) ||
+        ((sample.IsFrame == true || sample.Kind != HostedPassKind::Raster) &&
+         (counts.HasVertexInvocations == true || counts.HasFragmentInvocations == true ||
+          counts.HasPassingSamples == true)))
+    {
+        return false;
+    }
     if (sample.Recording == 0 || sample.Frame == 0 || sample.LogicalPassCount == 0 ||
         IsValidPassKind(static_cast<uint8>(sample.Kind)) == false || sample.CollectionTicks < sample.SubmissionTicks ||
         (sample.HasCpuInterval == true && sample.EndTicks < sample.StartTicks) ||

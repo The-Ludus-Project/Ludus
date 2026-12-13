@@ -605,13 +605,12 @@ injected keyboard events into the native window and verified that a scripted
 marked candidate was inserted once, with a fresh Return required to submit.
 The controller handoff used scripted controls.
 
-Live qualification records OS and input profile, screen-reader announcements,
-focus sequence, outcome and action count, together with pointer, vision and
-timing dependencies. Repeat with the display hidden for neighbor and group
-tasks and record selection and spoken value during the repeated-word
-correction. For the reading check, compare the same wording with F2 at a fixed
-narrow width and record rereads, incorrect actions and time. Check the pending
-and completed states with the same focus, then repeat with game sound muted.
-VoiceOver speech, user observations, magnification, physical controllers and
-system touch keyboards need observations on the supported host with the
-required device or participant.
+On 2026-12-12 the Sandbox built against an SDK from develop fda578dcc, which
+includes the AppKit focus fix, and all five Sandbox CTests passed again.
+
+Live qualification records OS and input profile, focus sequence, outcome and
+action count for the keyboard and host IME paths, together with pointer and
+timing dependencies. Screen-reader sessions are not required; the in-process
+AppKit checks cover the semantic tree. Physical-controller runs are tracked in
+[#3254](https://github.com/The-Ludus-Project/Ludus/issues/3254) and player
+sessions in [#3253](https://github.com/The-Ludus-Project/Ludus/issues/3253).

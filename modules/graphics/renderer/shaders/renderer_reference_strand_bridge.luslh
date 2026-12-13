@@ -1,0 +1,15 @@
+#pragma once
+
+extern slang "renderer_reference_strand_bridge.slang"
+{
+    struct ReferenceStrandStep
+    {
+        uint32 Status;
+        uint32 Primitive;
+        float32x3 PositionWorld;
+        float32x3 DirectionWorld;
+        float32x3 Weight;
+        bool HasSample;
+    };
+    ReferenceStrandStep SampleReferenceStrandStep(BvhRay ray, uint32 excludedPrimitive, float32x4 draws);
+}

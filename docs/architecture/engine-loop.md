@@ -25,7 +25,7 @@ registered update lists. The engine supplies the building blocks:
 
 | Step | Engine owner | Building block |
 | --- | --- | --- |
-| Wait for the next frame start | `Ludus::Platform` | `platform::FramePacer`, `PacingClock` ([frame_pacing.h](../../modules/platform/include/ludus/platform/frame_pacing.h)) |
+| Wait for the next frame start | `Ludus::PlatformPacing` | `platform::LoopPacing`, `FramePacer`, `PacingClock` ([frame_pacing.h](../../modules/platform/include/ludus/platform/frame_pacing.h)) |
 | Pump window and browser events | `Ludus::Platform` | `Window::HandleEvent`, `PollBrowserInput`, keyboard sinks |
 | Close one input step | `Ludus::Input` | `InputSystem::ConsumeStep`, `GetAction` ([actions.h](../../modules/input/include/ludus/input/actions.h)) |
 | Read one timestamp and clamp it | `Ludus::FoundationTime` | `time::Now`, `FrameClock::Sample` ([timers.hpp](../../modules/foundation/time/include/ludus/foundation/time/timers.hpp)) |
@@ -87,9 +87,10 @@ flowchart TD
 8. **Render and present.** `FrameRenderer::Update` and `Present` draw,
    tone-map, encode and present in one submission through the explicit
    `DeviceHandle`. A skipped target is not a failure.
-9. **Pace.** `LoopPacing::EndFrame` lets the FIFO swapchain pace presented
-   frames, waits at an idle rate when nothing was presented, applies an
-   optional cap and uses a low hidden rate while minimized or occluded.
+9. **Pace.** `Application::Pace` tells `platform::LoopPacing` whether the frame
+   presented. With a visible window and no cap, FIFO paces submitted frames
+   and the clock paces idle frames. The clock also enforces the optional cap
+   and the hidden rate while minimized or occluded.
 
 In the browser the same `Frame` runs from `emscripten_set_main_loop`
 ([main.cpp](../../apps/world_demo/main.cpp)), and the presentation callback
@@ -99,7 +100,7 @@ paces it; `Pace` returns without waiting.
 
 | Executable | Loop owner | Time model | Rendering path |
 | --- | --- | --- | --- |
-| Game host, editor play session | `HostSession::RunLoop` ([host_session.cpp](../../modules/runtime/game_host/src/host_session.cpp)) | One fixed 1/60 s `Update` per frame (four with debug fast-forward); `FrameClock` is diagnostic only | `FramePresenter::Present`: global RHI session, clear colour only |
+| Game host, editor play session | `HostSession::RunLoop` ([host_session.cpp](../../modules/runtime/game_host/src/host_session.cpp)) | One fixed 1/60 s `Update` per frame (four with debug fast-forward); `FrameClock` is diagnostic only | `FramePresenter::Present`: explicit `DeviceHandle` and primary surface, clear colour only |
 | Shipping static game | `RunStatic` enters `HostSession::RunLoop` ([static_session.cpp](../../modules/runtime/game_host/src/static_session.cpp)) | One fixed 1/60 s `Update` per running iteration | Same presenter |
 | Browser game player | `Frame` from `emscripten_set_main_loop` ([game_player.cpp](../../apps/web_samples/game_player.cpp)) | One fixed 1/60 s `Update` per visible, running callback | Global RHI session, clear colour only |
 | World reference (native, browser, editor-hosted window) | `Application::Frame` ([application.cpp](../../apps/world_demo/application.cpp)) | Bounded fixed-step accumulator with interpolation | Explicit `DeviceHandle` and engine `Renderer` |
@@ -119,10 +120,12 @@ thread.
 ### Game host
 
 `game_host::Run` starts a `FramePresenter` (window, keyboard sink, bindings for
-three actions, global RHI session), loads the gameplay module and calls
-`HostSession::RunLoop`. Each iteration:
+three actions, an explicit RHI device and its primary surface), loads the
+gameplay module and calls `HostSession::RunLoop`. A failed device start keeps
+its error, destroys what started and releases the window. The headless profile
+creates neither a window nor a device. Each iteration:
 
-1. `HostPacing::Pace` waits for an absolute 60 Hz (hidden: 10 Hz) start.
+1. `platform::LoopPacing` waits for the next fixed frame start at 60 Hz while visible or 10 Hz while hidden.
 2. `FrameClock::Sample` feeds timing telemetry only.
 3. `FramePresenter::Poll` pumps the window and closes the input step;
    `PumpControl` reads the non-blocking control socket and dispatches validated
@@ -131,8 +134,10 @@ three actions, global RHI session), loads the gameplay module and calls
 4. `stepFrame` calls the module's `Update` with a `FrameInput` (fixed delta,
    simulation seconds, size, held-action bits, paused flag). A script-debug
    pause makes the tick partial; any other non-Ok status fails the session.
-5. `FramePresenter::Present` validates the returned `RenderParams` and clears
-   and presents the window.
+5. `FramePresenter::Present` validates the returned `RenderParams`, sets the
+   frame target on its device and surface, and clears and presents the window.
+   A skipped acquisition (a zero-sized or unavailable surface) opens no frame
+   and counts as no presentation.
 
 The reload transaction (Validate, Quiesce, Snapshot, Stage, Commit, Retire) runs
 inside a dispatched command, between frames, so it is serialized with stepping.
@@ -254,7 +259,7 @@ in any refactoring:
 | 5 | [Three game-API frame loops](#5-three-game-api-frame-loops) | Medium | S | [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787) |
 | 6 | [`HostSession` concentrates five responsibilities](#6-hostsession-concentrates-five-responsibilities) | Medium | M | [#1788](https://github.com/The-Ludus-Project/Ludus/issues/1788) |
 | 7 | [Frame bookkeeping is repeated above the RHI](#7-frame-bookkeeping-is-repeated-above-the-rhi) | Medium | M | [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789) |
-| 8 | [Two pacing policies over one pacer](#8-two-pacing-policies-over-one-pacer) | Low | S | [#1790](https://github.com/The-Ludus-Project/Ludus/issues/1790) |
+| 8 | [Two pacing policies over one pacer](#8-two-pacing-policies-over-one-pacer) | Resolved | S | [#1790](https://github.com/The-Ludus-Project/Ludus/issues/1790) |
 | 9 | [The lifecycle runner has one consumer](#9-the-lifecycle-runner-has-one-consumer) | Low | S | [#1791](https://github.com/The-Ludus-Project/Ludus/issues/1791) |
 | 10 | [Two RHI frame entry points and an unused synchronous API](#10-two-rhi-frame-entry-points-and-an-unused-synchronous-api) | Low | S | [#1792](https://github.com/The-Ludus-Project/Ludus/issues/1792) |
 | 11 | [The input step contract names the wrong unit](#11-the-input-step-contract-names-the-wrong-unit) | Low | S | [#1793](https://github.com/The-Ludus-Project/Ludus/issues/1793) |
@@ -302,7 +307,9 @@ is tracked in [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787).
 The hosted ABI's `RenderParams` is a clear colour plus four reserved scalars
 that are validated but never rendered
 ([services.h](../../modules/runtime/game_api/include/ludus/runtime/game_api/services.h)).
-`FramePresenter::Present` clears and presents a window. World Demo runs its own
+`FramePresenter::Present` clears and presents a window on its own explicit
+device and surface ([ADR 0028](../decisions/0028-hosted-world-presentation.md#implementation-status)).
+World Demo runs its own
 World extraction and Renderer, and the Editor links the sample's codec and
 draw conversion through
 [world_demo_adapter.h](../../apps/editor/src/internal/world_demo_adapter.h).
@@ -494,25 +501,25 @@ decisions as part of the architecture.
 
 #### 8. Two pacing policies over one pacer
 
-`HostPacing` ([host_pacing.h](../../modules/runtime/game_host/src/internal/host_pacing.h))
-and `LoopPacing` ([frame_pacing.h](../../apps/world_demo/internal/frame_pacing.h))
-both wrap `platform::FramePacer` with the same visibility switch and schedule
-reset. One paces at a fixed 60 Hz; the other relies on the swapchain, with
-idle, cap and hidden rates. Their statistics, `TimingTelemetry` and
-`PacingReport`, classify the same `PaceOutcome` values separately.
+**Resolved.** Both native loops use [`platform::LoopPacing`](../../modules/platform/include/ludus/platform/frame_pacing.h).
+GameHost waits before sampling the frame clock and polling the window. World
+checks whether the frame presented before pacing at frame end. Each loop owns
+its own schedule. Platform handles visibility changes, caps and phase resets
+under the [native pacing contract](high-resolution-time.md#native-frame-pacing).
 
-**Recommendation.** Move one loop-pacing policy into Platform, configurable for
-fixed-interval or presentation pacing, an optional cap and a hidden rate, and
-use it from both loops. Keep the two reports, since they produce different
-outputs, but share the outcome classification.
+`ClassifyPaceOutcome` groups outcomes for both reports. GameHost counts
+incomplete waits separately and retains the exact last outcome for the editor.
+World counts those waits under `Other` and reports presentation-paced frames
+separately. The shared [clock trace](../../tests/support/loop_pacing_trace.h)
+checks both schedules through a duplicate hide, a reveal and a late wake.
 
 #### 9. The lifecycle runner has one consumer
 
 The [module lifecycle](module-lifecycle.md) runner is private to
 [apps/smoke](../../apps/smoke/internal/lifecycle.h). The game host and the
 World reference order window, RHI and renderer startup by hand and stop them in
-destructors and `Shutdown` functions. `FramePresenter`'s destructor, for
-example, shuts down the RHI.
+destructors and `Shutdown` functions. `FramePresenter::Stop`, for example,
+destroys its device and then releases its window.
 
 **Recommendation.** Promote the runner when a second loop adopts it, most
 naturally the game host once its presenter gains a renderer (finding 3).
@@ -576,4 +583,3 @@ lines.
 4. Finding 6's three extractions and finding 7's frame producer helper, one
    boundary per change.
 5. Finding 3 as an ADR, followed by findings 9 and 10, which depend on it.
-6. Finding 8 whenever pacing is next changed.

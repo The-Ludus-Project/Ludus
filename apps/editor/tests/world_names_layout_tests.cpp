@@ -1,6 +1,7 @@
 #include "internal/controller.h"
 #include "internal/inspector_fields.h"
 #include "internal/workspace_style.h"
+#include "internal/world_renderable.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -255,7 +256,7 @@ TEST_CASE("Properties shows as much of an identifier as fits", "[editor][world][
     for (const QJsonValue value : workspace.Document().Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
-        if (entity.value(QStringLiteral("scene")).isObject() == true && renderable.isEmpty() == true)
+        if (HasWorldSceneSlot(entity) == true && renderable.isEmpty() == true)
         {
             renderable = workspace.Document().GetEntityKey(entity);
         }

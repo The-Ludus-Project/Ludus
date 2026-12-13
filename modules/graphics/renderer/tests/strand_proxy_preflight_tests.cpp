@@ -4,6 +4,7 @@
 // https://pbrt.org/fileformat-v4#curve, for the cylindrical cubic B-spline and width
 // representation. This reader accepts only the shape records used by Hair Curls.
 #include "../shaders/renderer_gpu_preview_layout.h"
+#include "../src/internal/reference_strand_scene.h"
 
 #include "importers/pbrt/pbrt_tokenizer.h"
 #include "importers/source_resolver.h"
@@ -31,6 +32,8 @@ using namespace ludus::foundation;
 namespace scene_cook = ludus::content::scene_cook;
 namespace importers = scene_cook::importers;
 namespace pbrt = importers::pbrt;
+namespace reference = ludus::graphics::renderer::internal;
+namespace rhi = ludus::graphics::rhi;
 
 constexpr usize CONTROL_CAPACITY = 128;
 constexpr usize GROOM_STRAND_LIMIT = 10000;
@@ -45,15 +48,7 @@ constexpr uint64 PACKED_TRIANGLE_BYTES = LUDUS_GPU_PREVIEW_TRIANGLE_WORDS * size
 constexpr uint32 FIRST_CAP = 1;
 constexpr uint32 LAST_CAP = 1U << 1;
 
-struct CompactSpan final
-{
-    math::CubicBezier3 Curve;
-    float32 StartRadius = 0;
-    float32 EndRadius = 0;
-    uint32 Strand = 0;
-    uint32 Caps = 0;
-};
-static_assert(sizeof(CompactSpan) == CUBIC_CONTROL_COUNT * sizeof(math::Vector4));
+using CompactSpan = reference::ReferenceStrandSpan;
 
 struct CompactGroom final
 {
@@ -237,37 +232,6 @@ template <typename AcceptStrand>
     return counts;
 }
 
-[[nodiscard]] bool TryBoundCompactSpan(const CompactSpan& span, math::Aabb3& outBounds) noexcept
-{
-    // The Bezier centerline lies inside the control hull and every disc lies
-    // within max(radius) of its center. Round the bounds outward after adding
-    // the radius so a very thin fiber cannot collapse to a zero-width box.
-    math::Vector3 lower = span.Curve.Control[0];
-    math::Vector3 upper = lower;
-    for (const math::Vector3 control : span.Curve.Control)
-    {
-        if (math::IsFinite(control) == false)
-        {
-            return false;
-        }
-        lower = {math::Min(lower.X, control.X), math::Min(lower.Y, control.Y), math::Min(lower.Z, control.Z)};
-        upper = {math::Max(upper.X, control.X), math::Max(upper.Y, control.Y), math::Max(upper.Z, control.Z)};
-    }
-    const float32 radius = math::Max(span.StartRadius, span.EndRadius);
-    const math::Vector3 minimum{math::NextFloatDown(lower.X - radius),
-                                math::NextFloatDown(lower.Y - radius),
-                                math::NextFloatDown(lower.Z - radius)};
-    const math::Vector3 maximum{-math::NextFloatDown(-upper.X - radius),
-                                -math::NextFloatDown(-upper.Y - radius),
-                                -math::NextFloatDown(-upper.Z - radius)};
-    if (math::IsFinite(minimum) == false || math::IsFinite(maximum) == false)
-    {
-        return false;
-    }
-    outBounds = {minimum, maximum};
-    return true;
-}
-
 [[nodiscard]] bool
 TryCookCompactGroom(importers::ByteSource& inoutSource, usize spanCount, uint64 byteBudget, CompactGroom& inoutActive)
 {
@@ -293,14 +257,14 @@ TryCookCompactGroom(importers::ByteSource& inoutSource, usize spanCount, uint64 
             const uint32 lastCap = index + 1 == strand.SpanCount ? LAST_CAP : 0;
             const CompactSpan span
             {
-                .Curve = ConvertSpan(strand.Controls, index),
-                .StartRadius = strand.Radius,
-                .EndRadius = strand.Radius,
+                .CurveWorld = ConvertSpan(strand.Controls, index),
+                .StartRadiusWorld = strand.Radius,
+                .EndRadiusWorld = strand.Radius,
                 .Strand = strand.Index,
                 .Caps = firstCap | lastCap,
             };
             math::Aabb3 bounds;
-            if (TryBoundCompactSpan(span, bounds) == false || candidate.Spans.TryAdd(span) == false ||
+            if (reference::TryBoundReferenceStrand(span, bounds) == false || candidate.Spans.TryAdd(span) == false ||
                 candidate.Bounds.TryAdd(bounds) == false)
             {
                 return false;
@@ -435,4 +399,53 @@ TEST_CASE("Pack compact Hair Curls spans and conservative procedural bounds", "[
          << counts.Strands << " spans=" << counts.Spans << " count_ns=" << countNanoseconds
          << " cook_ns=" << cookNanoseconds << " host_span_bytes=" << spanBytes << " host_aabb_bytes=" << boundsBytes
          << " host_and_reserved_device_input_bytes=" << 2 * (spanBytes + boundsBytes));
+
+    reference::ReferenceStrandScene scene;
+    const usize sourceBytes = spanBytes + boundsBytes;
+    // Include the retained offline cook while the renderer copies and builds
+    // its candidate. The trace then uses only the published compact BVH.
+    const uint64 buildStart = time::NowTicks();
+    REQUIRE(reference::BuildReferenceStrandScene({groom.Spans.GetData(), groom.Spans.GetSize()},
+                                                 GEOMETRY_BUDGET_BYTES - sourceBytes,
+                                                 scene) == rhi::RasterStatus::Ready);
+    const uint64 buildNanoseconds = time::NowTicks() - buildStart;
+    constexpr usize TRACE_SIDE = 16;
+    constexpr float32 CAMERA_PADDING_WORLD = 1;
+    const math::Vector3 lowerWorld = scene.Bounds.Min;
+    const math::Vector3 upperWorld = scene.Bounds.Max;
+    const float32 rayRangeWorld = upperWorld.Z - lowerWorld.Z + 2 * CAMERA_PADDING_WORLD;
+    usize hits = 0;
+    usize unresolved = 0;
+    const uint64 traceStart = time::NowTicks();
+    for (usize y = 0; y < TRACE_SIDE; ++y)
+    {
+        for (usize x = 0; x < TRACE_SIDE; ++x)
+        {
+            const float32 u = (float32(x) + 0.5F) / TRACE_SIDE;
+            const float32 v = (float32(y) + 0.5F) / TRACE_SIDE;
+            const math::Vector3 originWorld{math::Lerp(lowerWorld.X, upperWorld.X, u),
+                                            math::Lerp(lowerWorld.Y, upperWorld.Y, v),
+                                            lowerWorld.Z - CAMERA_PADDING_WORLD};
+            const reference::ReferenceStrandRay ray
+            {
+                .RayWorld = { .Origin = originWorld, .Direction = {0, 0, 1} },
+                .MaximumDistanceWorld = rayRangeWorld,
+            };
+            reference::ReferenceStrandHit hit;
+            const reference::ReferenceStrandIntersection status = reference::TraceReferenceStrandScene(scene, ray, hit);
+            hits += status == reference::ReferenceStrandIntersection::Hit ? 1U : 0U;
+            unresolved += status == reference::ReferenceStrandIntersection::Unresolved ? 1U : 0U;
+        }
+    }
+    const uint64 traceNanoseconds = time::NowTicks() - traceStart;
+    const usize packedBytes = reference::GetReferenceStrandSceneWordCount(scene) * sizeof(math::Vector4);
+    const usize peakWithUploadAllowance = sourceBytes + scene.PeakBuildBytes + 2 * packedBytes;
+    CHECK(peakWithUploadAllowance <= GEOMETRY_BUDGET_BYTES);
+    CHECK(hits > 0);
+    WARN("Hair Curls compact CPU BVH: nodes="
+         << scene.Nodes.GetSize() << " build_ns=" << buildNanoseconds << " retained_host_bytes=" << scene.ResidentBytes
+         << " incremental_peak_host_bytes=" << sourceBytes + scene.PeakBuildBytes << " rays=" << TRACE_SIDE * TRACE_SIDE
+         << " packed_device_words_bytes=" << packedBytes
+         << " peak_with_upload_allowance_bytes=" << peakWithUploadAllowance << " hits=" << hits
+         << " unresolved=" << unresolved << " trace_ns=" << traceNanoseconds);
 }

@@ -12,6 +12,7 @@ RENDER_GRAPH_HEADERS = Path('modules/content/render_graph_format/include/ludus/c
 OWNERS = (
     (RENDERER_SHADERS / 'renderer_gpu_preview_layout.h', ('scene_shader_layout.luslh',)),
     (RENDERER_SHADERS / 'renderer_reference_layout.h', ('renderer_gpu_preview_layout.luslh',)),
+    (RENDERER_SHADERS / 'reference_strand_layout.h', ()),
     (RENDERER_HEADERS / 'scene_shader_layout.h', ()),
     (GEOMETRY_HEADERS / 'point_search_layout.h', ()),
     (RENDERER_HEADERS / 'detail' / 'deferred_binding_slots.inc', ()),

@@ -2,6 +2,8 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/foundation/base/borrowed_view.hpp>
+
 #include <span>
 
 namespace ludus::physics::fluid
@@ -85,10 +87,33 @@ struct Stroke final
     float64 Strength = 1.8; ///< Velocity change per meter of stroke.
 };
 
+/// Fixed domain edge, with normals in world coordinates.
+enum class BoundarySide : uint8
+{
+    West,  ///< Negative X.
+    East,  ///< Positive X.
+    South, ///< Negative Y.
+    North, ///< Positive Y.
+};
+
+/// Prescribed discharge per unit face width is ExteriorDepth * NormalVelocity (m²/s).
+struct BoundaryFace final
+{
+    BoundarySide Side = BoundarySide::West; ///< Domain edge.
+    usize Index = 0;              ///< Zero-based row on west/east or column on south/north, increasing with Y or X.
+    float64 ExteriorDepth = 1.0;  ///< Reference water column in metres, from MinimumDepth to 17 times rest depth.
+    float64 NormalVelocity = 0.0; ///< Outward m/s within +/-MaxSpeed. Negative supplies water and normal velocity.
+};
+
+/// Totals for one advance, including only completed substeps. All exchange volumes are unsigned magnitudes.
 struct StepInfo final
 {
-    usize Substeps = 0;
-    float64 AdvancedSeconds = 0.0;
+    usize Substeps = 0;             ///< Solver steps executed.
+    float64 AdvancedSeconds = 0.0;  ///< Simulated duration, including idle time.
+    float64 RequestedInflow = 0.0;  ///< Prescribed incoming volume in m³.
+    float64 RealizedInflow = 0.0;   ///< Delivered incoming volume in m³.
+    float64 RequestedOutflow = 0.0; ///< Prescribed outgoing volume in m³.
+    float64 RealizedOutflow = 0.0;  ///< Removed volume in m³ after speed and donor limits.
 };
 
 /// @brief Single-owner CPU shallow-water field.
@@ -120,6 +145,11 @@ public:
     ///
     /// Closed faces are forced to zero. Invalid inputs preserve state.
     [[nodiscard]] Status TrySetVelocity(std::span<const float64> u, std::span<const float64> v) noexcept;
+    /// Replace the fixed exterior faces until reset or replacement. Omitted faces are closed.
+    /// The caller keeps the view alive for this call only. Each face must be unique and touch water.
+    /// Invalid inputs preserve the previous prescription. TrySetVelocity changes only interior flow.
+    /// Outlets share the interior donor budget and cannot exceed MaxSpeed at the local depth.
+    [[nodiscard]] Status TrySetBoundaryFaces(foundation::BorrowedView<const BoundaryFace> faces) noexcept;
     /// @brief Surface pressure divided by density, in m^2/s^2.
     ///
     /// Held until replaced.

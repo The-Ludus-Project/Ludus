@@ -521,6 +521,55 @@ supported.
 
 ## M4: qualify the required runtime surface
 
+### Run the packaged runtime
+
+Build the [playable fixture](#build-the-playable-fixture) with
+`LUDUS_MOBILE_PLAYABLE=ON`. Use the same pack and M3 log collection procedure.
+The two hosts share the following runtime contracts.
+
+- The schema 2 route accepts the static `route-v1` behavior. Its normalized
+  distance per tick and collection threshold must both lie in (0, 1]. An
+  unknown profile rejects the scene. The display link and GameActivity loop
+  advance the route after input reduction with the session's fixed ticks.
+  Resume establishes a fresh clock baseline. The sample requires no network,
+  physics solver or script VM. Mobile Luau admission remains disabled in
+  `config/behavior_profiles.json` pending interpreter qualification.
+- A startup job validates the packaged English literal catalog and binds every
+  instruction before `route-ready`. The owner waits for completion before
+  publishing the bindings. UIKit and Android display the current instruction
+  above the route. The sample takes no text input. IME, additional languages
+  and ICU formatting are outside this fixture.
+- UIKit owns the ambient audio session. Android requests game audio focus.
+  The host services Ludus Audio once per active frame, including zero-tick
+  frames. A successful collect requests one short WAV clip from the pack.
+  Losing focus stops playback. Output changes rebuild the device and clip
+  only while permitted. A device error leaves touch, rendering and saves
+  usable. Reconnect the output or foreground the app to retry.
+- The next frame consumes the strongest pending [memory pressure](../architecture/mobile-application-lifecycle.md#memory-pressure).
+  It drops delayed frame history, retains the live scene, catalog and score,
+  then releases the audio device and decoded clip. The next permitted collect
+  can reload the clip from the retained mount. A failed save displays a retry
+  instruction. An unreadable save stays protected against replacement.
+
+### Verify on each physical profile
+
+1. Confirm `route-ready`, `audio-ready`, `first-present` and advancing ticks.
+   Follow the captions to move, collect and save. Check one audible chime per
+   `audio-collect`. The event records command admission only. On Apple devices
+   turn off Silent Mode for the audible check. The [ambient audio session](https://developer.apple.com/documentation/AVFAudio/AVAudioSession/Category-swift.struct/ambient)
+   respects Silent Mode even at nonzero volume.
+2. Interrupt playback, background and resume. Verify silence during loss,
+   `audio-stopped`, a new baseline, and no duplicate action or deferred sound.
+   Connect and remove headphones during play and while inactive. Check
+   `audio-route`, device recovery and a fresh collect on the intended output.
+3. Deliver a memory warning with unsaved progress. Look for `memory-trim`
+   (value 1 for warning, 2 for critical), then verify unchanged controls,
+   score and a fresh chime. On a low-storage test profile verify a failed
+   save leaves the previous durable score readable and retry after freeing space.
+4. Record model, OS build, fixture revision, output routes and observed results
+   with the trace. Exercise the device-specific transitions below. Host tests
+   use offline audio and cannot establish audible output or device qualification.
+
 Audit each checklist row; classify unavailable features as unsupported with
 explicit behavior rather than omitting them. Verify audio start/stop, silence on
 interruption, route changes and resume with the existing private audio dependency
@@ -538,6 +587,31 @@ explicitly; none is implied by core touch support.
 
 Exit: required module contracts, platform-independent reducer tests, and actual
 device interruption/failure journeys pass with evidence attached to their rows.
+
+### Check Android Activity recreation
+
+Android can preserve a focused window across Activity recreation. The new
+GameActivity still needs focus before its native loop can tick. Run the
+instrumentation check on an unlocked device with the playable pack and a
+fresh or readable save. This restarts the fixture process. Save any progress
+you want to keep first.
+
+```bash
+build="$PWD/out/build/android-clang-development"
+package=org.ludus.mobile.smoke.m4
+gradle -p apps/mobile/android -PsmokeApplicationId="$package" \
+    -PnativeLibs="$build/apps/mobile/jniLibs" -PplayAssets="$build/apps/mobile/assets" \
+    assembleDebug assembleDebugAndroidTest
+adb -d install -r apps/mobile/android/build/outputs/apk/debug/*.apk
+adb -d install -r apps/mobile/android/build/outputs/apk/androidTest/debug/*.apk
+adb -d shell am instrument -w "$package.test/org.ludus.mobile.RecreationCheck"
+```
+
+Expect `INSTRUMENTATION_CODE: -1`. The check waits for the native instruction
+in both the original and replacement Activity. If it times out, inspect
+`LudusM2` for `INIT_WINDOW`, `GAINED_FOCUS` and a new `first-present`. A Java
+resume alone does not establish recovery. Also verify that a physical fold
+and unfold preserve live progress if the process survives.
 
 ## M5 and M6: qualification and distribution
 
@@ -760,7 +834,7 @@ Device/tool versions and logs belong in evidence, not speculative completion dat
 | M1 | Passed · [implementation PR](https://github.com/The-Ludus-Project/Ludus/pull/2658), [all six records](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7357673599) | Passed · [healthy](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7357608663) and [control](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7357673599) | Passed · [healthy](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7357445190) and [control](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7357367019) | Passed · [healthy and control](https://github.com/The-Ludus-Project/Ludus/issues/1230#issuecomment-7329223485) |
 | M2 | not started | not started | not started | not started |
 | M3 | In progress · [playable fixture](#m3-make-the-same-game-playable) | Physical qualification pending | Physical qualification pending | Physical qualification pending |
-| M4 | not started | not started | not started | not started |
+| M4 | [Packaged runtime](#run-the-packaged-runtime) in progress | Physical qualification pending | Startup observed, interruption and route checks pending | Physical qualification pending |
 | M5 | not started | not started | not started | not started |
 | M6 | not started | not started | not started | not started |
 

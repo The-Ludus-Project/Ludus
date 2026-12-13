@@ -91,6 +91,8 @@ struct QtViewportDevice::State final
     graphics::rhi::NativeCalibratedTimestamps CalibratedTimestamps = graphics::rhi::NativeCalibratedTimestamps::None;
     /// The device enabled fillModeNonSolid, so the RHI admits wireframe pipelines.
     bool HasFillModeNonSolid = false;
+    bool HasPipelineStatisticsQuery = false;
+    bool HasPreciseOcclusion = false;
     ~State()
     {
         if (Device != VK_NULL_HANDLE)
@@ -251,6 +253,8 @@ bool QtViewportDevice::PrepareWindow(QQuickWindow& inoutWindow)
     mState->IsHostedImportEnabled = hasHostedImport;
     mState->CalibratedTimestamps = calibratedTimestamps;
     mState->HasFillModeNonSolid = features.fillModeNonSolid == VK_TRUE;
+    mState->HasPipelineStatisticsQuery = features.pipelineStatisticsQuery == VK_TRUE;
+    mState->HasPreciseOcclusion = features.occlusionQueryPrecise == VK_TRUE;
     mState->Instance.deviceFunctions(mState->Device)
         ->vkGetDeviceQueue(mState->Device, best.QueueFamily, SHARED_QUEUE_INDEX, &mState->Queue);
     inoutWindow.setGraphicsDevice(
@@ -286,6 +290,8 @@ bool QtViewportDevice::GetDescription(QQuickWindow& inoutWindow, graphics::rhi::
     outDescription.SerializedOwnerQueue = true;
     outDescription.CalibratedTimestamps = mState->CalibratedTimestamps;
     outDescription.HasFillModeNonSolid = mState->HasFillModeNonSolid;
+    outDescription.HasPipelineStatisticsQuery = mState->HasPipelineStatisticsQuery;
+    outDescription.HasPreciseOcclusion = mState->HasPreciseOcclusion;
     // IsCompatible confirms Qt Quick really adopted this device and queue.
     return IsCompatible(inoutWindow, outDescription.Identity);
 }

@@ -27,6 +27,10 @@ internal::StorageTable<NativeVulkanRead>& GetNativeVulkanReads() noexcept
 }
 RasterStatus NativeVkResult(VkResult result) noexcept
 {
+    if (result == VK_ERROR_DEVICE_LOST)
+    {
+        static_cast<void>(Check(result));
+    }
     return result == VK_SUCCESS                             ? RasterStatus::Ready
            : result == VK_NOT_READY || result == VK_TIMEOUT ? RasterStatus::Pending
            : result == VK_ERROR_DEVICE_LOST                 ? RasterStatus::DeviceLost

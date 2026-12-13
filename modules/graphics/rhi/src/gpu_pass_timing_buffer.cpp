@@ -35,6 +35,9 @@ void GpuPassTimingBuffer::resetReport(GpuTimingState state) noexcept
     // Clear entries in place so the backend never needs a full report on the call stack.
     mReport.State = state;
     mReport.Count = 0;
+    mReport.HasVertexQueries = false;
+    mReport.HasFragmentQueries = false;
+    mReport.HasOcclusionQueries = false;
     mReport.DroppedPasses = 0;
     mReport.ClockUncertaintyNanoseconds = 0;
     for (GpuPassTiming& pass : mReport.Passes)

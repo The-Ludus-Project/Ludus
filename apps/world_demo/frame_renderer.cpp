@@ -11,6 +11,7 @@ namespace rhi = graphics::rhi;
 namespace rr = graphics::renderer;
 /// Manual exposure of the display transform, the same as the Editor's World viewport.
 constexpr float32 DISPLAY_EXPOSURE = 1;
+static_assert(MAX_FRAME_ITEMS <= rr::Limits{}.Objects);
 bool IsAccepted(rhi::RasterStatus status) noexcept
 {
     return status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending;
@@ -117,8 +118,11 @@ rhi::RasterStatus FrameRenderer::prepareViewport(uint32 width, uint32 height) no
     return rhi::RasterStatus::Ready;
 }
 
-rhi::RasterStatus
-FrameRenderer::Update(const RenderFrame& frame, uint32 width, uint32 height, rr::ViewReport* outReportOrNull) noexcept
+rhi::RasterStatus FrameRenderer::Update(const RenderFrame& frame,
+                                        uint32 width,
+                                        uint32 height,
+                                        rr::ViewReport* outReportOrNull,
+                                        foundation::BorrowedView<const Draw> overlays) noexcept
 {
     if (mStage != FrameRendererStage::Ready || width == 0 || height == 0)
     {
@@ -130,8 +134,9 @@ FrameRenderer::Update(const RenderFrame& frame, uint32 width, uint32 height, rr:
     {
         return status;
     }
+    view.OverlayToClip = view.WorldToClip;
     usize count = 0;
-    status = TryBuildFrameItems(frame, mQuad, mItems, count);
+    status = TryBuildFrameItems(frame, mQuad, mItems, count, overlays);
     if (status != rhi::RasterStatus::Ready)
     {
         return status;

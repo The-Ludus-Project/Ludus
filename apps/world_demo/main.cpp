@@ -1,4 +1,7 @@
 #include "internal/application.h"
+#if defined(LUDUS_WORLD_CRASH_CAPTURE)
+#    include "world_crash_reporting.h"
+#endif
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/parse_number.hpp>
 #include <ludus/foundation/base/pointer.hpp>
@@ -138,6 +141,49 @@ bool LogStartupReport([[maybe_unused]] const ludus::world_demo::Application& app
 
 constexpr ludus::foundation::uint64 HEADLESS_DEFAULT_TICKS = 120;
 constexpr ludus::foundation::usize MAX_TRACE_PATH_BYTES = 4096;
+
+// Every rejected argument is reported with the option and the values it accepts, so the exit code is never the
+// only clue. Thanks to David H. Eberly, "3D Game Engine Architecture: Engineering Real-Time Applications with Wild
+// Magic", Morgan Kaufmann, 2005, section 8.1.1 "Processing Command Line Parameters", pp. 603-607, for separating
+// an option without its argument, an argument out of range and an unexpected argument. Departure: the player
+// reports the first such argument at once; it neither records errors for a later GetLastError query nor defers
+// unknown arguments to an ExcessArguments pass, and it keeps its explicit option loop rather than a parser class.
+constexpr std::string_view PLAYER_OPTIONS =
+    "Use --headless, --follow-camera, --frames N, --frame-rate N, --pacing-report, --pacing-trace, "
+    "--pacing-slowdown, --startup-report, "
+    "--trace-output PATH, --level FILE, --level-pack PACK ENTRY, --spawn-dust-fixture or --spawn-dust-baseline.";
+
+// The accepted form of an option that takes values, or empty for a flag or an unknown argument.
+[[nodiscard]] std::string_view GetOptionValueForm(std::string_view option) noexcept
+{
+    if (option == "--frames")
+    {
+        return "--frames N";
+    }
+    if (option == "--frame-rate")
+    {
+        return "--frame-rate N";
+    }
+    if (option == "--trace-output")
+    {
+        return "--trace-output PATH";
+    }
+    if (option == "--level")
+    {
+        return "--level FILE";
+    }
+    if (option == "--level-pack")
+    {
+        return "--level-pack PACK ENTRY";
+    }
+    return {};
+}
+
+// How many arguments follow an option that GetOptionValueForm describes.
+[[nodiscard]] ludus::foundation::int32 GetOptionValueCount(std::string_view option) noexcept
+{
+    return option == "--level-pack" ? 2 : 1;
+}
 // Windowed --pacing-report runs retain records for startup and loading iterations beyond --frames.
 constexpr ludus::foundation::usize PACING_REPORT_EXTRA_RECORDS = 1024;
 void LogDistribution([[maybe_unused]] std::string_view name,
@@ -154,8 +200,29 @@ void LogDistribution([[maybe_unused]] std::string_view name,
                    distribution.Maximum,
                    distribution.Mean);
 }
+// Thanks to Alen Ladavac, "The Elusive Frame Timing", GDC 2018, slides 21–51.
+// https://gpuopen.com/download/gdc_2018_tutorial_elusive_frame_timing.pptx
+// Preserve order and holes alongside the histograms (HR-01).
+[[maybe_unused]] const char* GetObservationName(ludus::graphics::rhi::PresentationState state) noexcept
+{
+    using ludus::graphics::rhi::PresentationState;
+    switch (state)
+    {
+        case PresentationState::Available:
+            return "available";
+        case PresentationState::Pending:
+            return "pending";
+        case PresentationState::Unavailable:
+            return "unavailable";
+        case PresentationState::Dropped:
+            return "dropped";
+        case PresentationState::Failed:
+            return "failed";
+    }
+    return "unknown";
+}
 // --pacing-report: log the outcome counts and distributions of one run (see the evidence page).
-bool LogPacingReport(const ludus::world_demo::PacingReport& report) noexcept
+bool LogPacingReport(const ludus::world_demo::PacingReport& report, bool shouldTrace) noexcept
 {
     ludus::world_demo::PacingSummary summary;
     if (report.Summarize(summary) == false)
@@ -177,6 +244,26 @@ bool LogPacingReport(const ludus::world_demo::PacingReport& report) noexcept
     LogDistribution("wake lateness", summary.WakeLateness);
     LogDistribution("frame start interval", summary.FrameStart);
     LogDistribution("present return interval", summary.PresentReturn);
+    LogDistribution("presented interval", summary.Presented);
+    LogDistribution("refresh interval", summary.Refresh);
+    LUDUS_LOG_INFO(ludus::foundation::logging::LOG_CORE, "Pacing variable refresh samples={}", summary.VariableRefresh);
+    if (shouldTrace == true)
+    {
+        for ([[maybe_unused]] const ludus::world_demo::PacingRecord& record : report.GetRecords())
+        {
+            LUDUS_LOG_INFO(ludus::foundation::logging::LOG_CORE,
+                           "Pacing trace sequence={} submission={} start_ns={} return_ns={} state={} display_ns={} "
+                           "refresh_ns={} variable={}",
+                           record.Display.Sequence,
+                           record.Display.Submission,
+                           record.CpuStart.Nanoseconds,
+                           record.PresentReturn.Nanoseconds,
+                           GetObservationName(record.Display.State),
+                           record.Display.PresentedTime.Nanoseconds,
+                           record.Display.RefreshInterval.Nanoseconds,
+                           record.Display.IsVariableRefresh);
+        }
+    }
     return true;
 }
 // Thanks to Milos Tosic and the MTuner contributors for correlating memory behavior with a timeline
@@ -294,6 +381,30 @@ int main(int argc, char** argv)
             ludus::foundation::logging::LogSystem::Shutdown();
         }
     } cleanup;
+#if defined(LUDUS_WORLD_CRASH_CAPTURE)
+    const bool canSubmit = argc > 1 && std::string_view(argv[1]) == "--send-crash-reports";
+    if (canSubmit == true)
+    {
+        --argc;
+        ++argv;
+    }
+    if (StartWorldCrashReporting(canSubmit) == false)
+    {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                        "World crash reporting unavailable. Check the packaged handler and writable profile. "
+                        "Sending requires a configured destination. Omit --send-crash-reports to play locally.");
+        if (canSubmit == true)
+        {
+            return 1;
+        }
+    }
+#    if LUDUS_WORLD_CRASH_QUALIFICATION
+    else if (argc == 2 && std::string_view(argv[1]) == "--qualify-world-crash")
+    {
+        TriggerWorldQualificationCrash();
+    }
+#    endif
+#endif
     // --level is an explicit bounded read. The same codec validates Editor and
     // runtime; loading never rewrites, builds or repairs the source project.
     // Static storage: the 64 KiB buffer on main's frame left the browser build's
@@ -303,15 +414,24 @@ int main(int argc, char** argv)
     LevelReadTiming levelReadTiming;
     std::string_view startupPackEntry;
     bool isStartupReported = false;
+    SpawnDustFixture spawnDustFixture = SpawnDustFixture::Off;
     bool headless = false;
     bool follow = false;
     uint64 frameLimit = 0;
     uint64 frameRateLimit = 0;
     bool isPacingReported = false;
+    bool shouldTracePacing = false;
+    bool shouldSlowPacing = false;
     std::string_view traceOutput;
     for (int argument = 1; argument < argc; ++argument)
     {
         const std::string_view flag(argv[argument]);
+        const std::string_view valueForm = GetOptionValueForm(flag);
+        if (valueForm.empty() == false && argument + GetOptionValueCount(flag) >= argc)
+        {
+            LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "{} is missing its value. Use {}.", flag, valueForm);
+            return 1;
+        }
         if (flag == "--headless")
         {
             headless = true;
@@ -320,21 +440,32 @@ int main(int argc, char** argv)
         {
             follow = true;
         }
-        else if (flag == "--frames" && argument + 1 < argc)
+        else if (flag == "--spawn-dust-fixture" || flag == "--spawn-dust-baseline")
+        {
+            spawnDustFixture = flag == "--spawn-dust-fixture" ? SpawnDustFixture::Visible : SpawnDustFixture::Baseline;
+        }
+        else if (flag == "--frames")
         {
             const std::string_view text(argv[++argument]);
             if (ParseUint64(text.data(), text.size(), frameLimit) != NumberParseStatus::Success || frameLimit == 0)
             {
+                LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                                "--frames needs a whole number of at least 1, not '{}'.",
+                                text);
                 return 1;
             }
         }
-        else if (flag == "--frame-rate" && argument + 1 < argc)
+        else if (flag == "--frame-rate")
         {
-            // Native frame-rate cap; validated by LoopPacing (1 to MAXIMUM_FRAMES_PER_SECOND).
+            // Zero means uncapped internally. An explicit --frame-rate must be positive.
             const std::string_view text(argv[++argument]);
             if (ParseUint64(text.data(), text.size(), frameRateLimit) != NumberParseStatus::Success ||
-                frameRateLimit == 0 || frameRateLimit > MAXIMUM_FRAMES_PER_SECOND)
+                frameRateLimit == 0 || frameRateLimit > ludus::platform::MAXIMUM_LOOP_FRAMES_PER_SECOND)
             {
+                LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                                "--frame-rate needs a whole number from 1 to {} frames per second, not '{}'.",
+                                ludus::platform::MAXIMUM_LOOP_FRAMES_PER_SECOND,
+                                text);
                 return 1;
             }
         }
@@ -353,36 +484,61 @@ int main(int argc, char** argv)
                 isStartupReported = true;
             }
         }
+        else if (flag == "--pacing-trace" || flag == "--pacing-slowdown")
+        {
+            shouldSlowPacing = shouldSlowPacing == true || flag == "--pacing-slowdown";
+            shouldTracePacing = true;
+            isPacingReported = true;
+        }
         else if (flag == "--pacing-report")
         {
             isPacingReported = true;
         }
-        else if (flag == "--trace-output" && argument + 1 < argc)
+        else if (flag == "--trace-output")
         {
             traceOutput = std::string_view(argv[++argument]);
             if (traceOutput.empty() == true || traceOutput.size() > MAX_TRACE_PATH_BYTES)
             {
+                LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                                "--trace-output needs a path of 1 to {} bytes; this one has {}.",
+                                MAX_TRACE_PATH_BYTES,
+                                traceOutput.size());
                 return 1;
             }
         }
-        else if ((flag == "--level" || flag == "--level-pack") && argument + 1 < argc)
+        else if (flag == "--level" || flag == "--level-pack")
         {
+            if (levelSize != 0)
+            {
+                LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                                "{} repeats the level choice. Supply --level or --level-pack once.",
+                                flag);
+                return 1;
+            }
             const std::string_view path(argv[++argument]);
+            if (path.empty() == true || path.size() > filesystem::MAX_ROOT_BYTES)
+            {
+                LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                                "{} needs a file path of 1 to {} bytes; this one has {}.",
+                                flag,
+                                filesystem::MAX_ROOT_BYTES,
+                                path.size());
+                return 1;
+            }
             std::string_view packedPath;
             if (flag == "--level-pack")
             {
-                if (argument + 1 >= argc)
-                {
-                    return 1;
-                }
                 packedPath = argv[++argument];
                 if (filesystem::ValidPath(packedPath) == false)
                 {
+                    LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                                    "--level-pack needs an entry path inside the pack, such as "
+                                    "first-room.world.json, not '{}'.",
+                                    packedPath);
                     return 1;
                 }
             }
-            if (levelSize != 0 || path.empty() == true || path.size() > filesystem::MAX_ROOT_BYTES ||
-                ReadLevelSource({ .NativePath = path, .PackedPath = packedPath },
+            if (ReadLevelSource({ .NativePath = path, .PackedPath = packedPath },
                                 levelBytes,
                                 levelSize,
                                 levelReadTiming) == false)
@@ -405,6 +561,7 @@ int main(int argc, char** argv)
         }
         else
         {
+            LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "Unknown option '{}'. {}", flag, PLAYER_OPTIONS);
             return 1;
         }
     }
@@ -415,12 +572,29 @@ int main(int argc, char** argv)
                         "Use --startup-report with --level-pack and --frames 1 in a native window.");
         return 1;
     }
+    if (spawnDustFixture != SpawnDustFixture::Off)
+    {
+        if constexpr (LUDUS_TARGET_OS == LUDUS_OS_WEB)
+        {
+            LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                            "The browser build has no Spawn dust fixture. Run it in the native player.");
+            return 1;
+        }
+        else if (headless == true || follow == true)
+        {
+            LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                            "Run the Spawn dust fixture in a native window with the default fixed camera.");
+            return 1;
+        }
+    }
     const std::string_view source = levelSize != 0 ? std::string_view(levelBytes.GetData(), levelSize) : ExampleLevel();
 #if LUDUS_TARGET_OS == LUDUS_OS_WEB
     // A browser trace leaves MEMFS only through an explicit page download
     // (trace_system.hpp), which this demo does not implement.
     if (headless == false && traceOutput.empty() == false)
     {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                        "The browser build cannot save a windowed trace. Add --headless or remove --trace-output.");
         return 1;
     }
 #endif
@@ -428,14 +602,43 @@ int main(int argc, char** argv)
     // Browsers pace with presentation callbacks and never wait in the frame loop.
     if (frameRateLimit != 0 || isPacingReported == true)
     {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                        "The browser paces frames itself. Remove --frame-rate, --pacing-report, --pacing-trace and "
+                        "--pacing-slowdown.");
         return 1;
     }
 #endif
+    if (shouldTracePacing == true && headless == true)
+    {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                        "Run a pacing trace in a native window without --headless.");
+        return 1;
+    }
+    if (isPacingReported == true)
+    {
+        if constexpr (LUDUS_COMPILED_LOG_LEVEL > LUDUS_LOG_LEVEL_INFO)
+        {
+            LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "Use a build with info logging for pacing reports.");
+            return 1;
+        }
+    }
     // A report needs a bounded run: --frames sets the presented (or headless) frame count.
     PacingReport pacingReport;
-    if (isPacingReported == true && (frameLimit == 0 || pacingReport.Reserve(static_cast<usize>(frameLimit) +
-                                                                             PACING_REPORT_EXTRA_RECORDS) == false))
+    if (isPacingReported == true && frameLimit == 0)
     {
+        LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE, "--pacing-report needs --frames N to bound the run.");
+        return 1;
+    }
+    if (isPacingReported == true &&
+        (frameLimit > MAXIMUM_PACING_RECORDS - PACING_REPORT_EXTRA_RECORDS ||
+         pacingReport.Reserve(static_cast<usize>(frameLimit) + PACING_REPORT_EXTRA_RECORDS,
+                              headless == true ? 0 : static_cast<usize>(frameLimit)) == false))
+    {
+        LUDUS_LOG_ERROR(
+            ludus::foundation::logging::LOG_CORE,
+            "Cannot reserve the pacing trace for {} frames. Use --frames with 1 to {} frames or reduce the count.",
+            frameLimit,
+            MAXIMUM_PACING_RECORDS - PACING_REPORT_EXTRA_RECORDS);
         return 1;
     }
     const ludus::platform::PacingClock pacingClock = ludus::platform::GetSystemPacingClock();
@@ -478,8 +681,8 @@ int main(int argc, char** argv)
         const uint64 tickCount = frameLimit != 0 ? frameLimit : HEADLESS_DEFAULT_TICKS;
         // --frame-rate paces each headless iteration: a graphics-free measurement of operating-system
         // waits. Pacing never changes the ticks run, so the replay hash is unchanged.
-        LoopPacing headlessPacing;
-        if (frameRateLimit != 0 && headlessPacing.Configure(static_cast<uint32>(frameRateLimit)) == false)
+        ludus::platform::LoopPacing headlessPacing{ludus::platform::LoopPacingMode::Presentation};
+        if (frameRateLimit != 0 && headlessPacing.Configure({ .Limit = static_cast<uint32>(frameRateLimit) }) == false)
         {
             return 1;
         }
@@ -492,14 +695,14 @@ int main(int argc, char** argv)
             LUDUS_PROFILE_FRAME();
             if (headlessPacing.HasLimit() == true)
             {
-                const ludus::platform::PaceResult pace = headlessPacing.EndFrame(false, pacingClock);
+                const ludus::platform::PaceResult pace = headlessPacing.Pace(pacingClock);
                 if (isPacingReported == true)
                 {
                     pacingReport.Record({ .Pace = pace, .PresentReturn = {}, .HasPresented = false });
                 }
             }
         }
-        if (isPacingReported == true && LogPacingReport(pacingReport) == false)
+        if (isPacingReported == true && LogPacingReport(pacingReport, shouldTracePacing) == false)
         {
             return 1;
         }
@@ -523,35 +726,61 @@ int main(int argc, char** argv)
 #else
     Application application;
     application.SetCameraFollow(follow);
+    application.SetSpawnDustFixture(spawnDustFixture);
     if (application.SetFrameRateLimit(static_cast<uint32>(frameRateLimit)) == false)
     {
         return 1;
     }
     if (application.Start(ludus::graphics::rhi::BackendSelection::Auto,
                           levelSize != 0 ? levelBytes.GetData() : nullptr,
-                          levelSize) == false)
+                          levelSize,
+                          isPacingReported) == false)
     {
         return 1;
     }
     uint64 presentedFrames = 0;
-    while (application.Frame() != AppState::Stopped && application.GetState() != AppState::Failed)
+    for (;;)
     {
-        const bool hasPresented = application.GetPresentedFrames() != presentedFrames;
-        presentedFrames = application.GetPresentedFrames();
-        if (frameLimit != 0 && presentedFrames >= frameLimit)
+        PacingRecord record;
+        if (isPacingReported == true)
+        {
+            record.CpuStart = timing::Now();
+        }
+        if (application.Frame() == AppState::Stopped || application.GetState() == AppState::Failed)
         {
             break;
         }
-        // Wait for the next frame's target: the cap, or the idle rate when nothing was presented.
-        const ludus::platform::PaceResult pace = application.Pace(pacingClock);
+        record.HasPresented = application.GetPresentedFrames() != presentedFrames;
+        presentedFrames = application.GetPresentedFrames();
+        record.IsFinal = frameLimit != 0 && presentedFrames >= frameLimit;
+        if (record.IsFinal == false)
+        {
+            // HR-01 control. Delay the producer once and then for ten consecutive frames.
+            // The next frame samples real elapsed time through the unchanged fixed-step driver.
+            constexpr uint64 ISOLATED_DELAY = 20;
+            constexpr uint64 SLOW_START = 40;
+            constexpr uint64 RECOVERY = 50;
+            constexpr timing::Duration DELAY = timing::Milliseconds(150);
+            if (shouldSlowPacing == true && record.HasPresented == true &&
+                (presentedFrames == ISOLATED_DELAY || (presentedFrames >= SLOW_START && presentedFrames < RECOVERY)) &&
+                pacingClock.WaitForOrNull(pacingClock.ContextOrNull, DELAY) !=
+                    ludus::platform::PacingWaitStatus::Completed)
+            {
+                LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
+                                "Pacing slowdown interrupted after frame {}. Repeat the run with --pacing-slowdown.",
+                                presentedFrames);
+                application.Shutdown();
+                return 1;
+            }
+            record.Pace = application.Pace(pacingClock);
+        }
         if (isPacingReported == true)
         {
-            pacingReport.Record(
-            {
-                .Pace = pace,
-                .PresentReturn = application.GetLastPresentReturn(),
-                .HasPresented = hasPresented,
-            });
+            application.RecordPacing(pacingReport, record);
+        }
+        if (record.IsFinal == true)
+        {
+            break;
         }
     }
     LUDUS_LOG_INFO(ludus::foundation::logging::LOG_CORE,
@@ -566,7 +795,7 @@ int main(int argc, char** argv)
         (void)ludus::foundation::profiling::RecordMemoryGauges();
     }
     application.Shutdown();
-    const bool isReportWritten = isPacingReported == false || LogPacingReport(pacingReport) == true;
+    const bool isReportWritten = isPacingReported == false || LogPacingReport(pacingReport, shouldTracePacing) == true;
     const bool isTraceWritten = WriteRequestedTrace(traceOutput);
     return state == AppState::Failed || hasStartupReport == false || isTraceWritten == false || isReportWritten == false
                ? 1

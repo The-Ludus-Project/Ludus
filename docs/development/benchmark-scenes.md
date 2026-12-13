@@ -460,9 +460,8 @@ of, the 0.1-radius silhouette.
 The triangle counts include both caps. At 256 packed bytes per triangle the
 largest fixture requires about 0.50 MiB and 1.00 MiB respectively. These
 synthetic measurements test the geometry and pruning contract. The exact
-rational candidate provides a control for a finite-precision implementation.
-Runtime traversal, full-lock cost, GPU execution and fiber transport remain
-part of [#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374).
+rational candidate provides a control for the
+[compact curved-strand hierarchy](#build-and-trace-the-compact-curved-strand-hierarchy).
 
 ```bash
 python3 scripts/python/benchmark_strand_intersections.py
@@ -493,6 +492,31 @@ and density tolerance is 0.005. Two sets of 16,384 draws at grazing test the
 marginal density in the lowest elevation bin. Absorption attenuates the
 longer internal path more strongly than TT and leaves R unchanged.
 
+A directional sweep compares each separated lobe with binary64
+quadrature of the spherical longitudinal proposal and the closed-form
+trimmed logistic azimuth. The control uses a 1.55 index, a signed offset
+of 0.42, a 0.035-radian tilt, a 0.085 first-order variance and a
+0.11-radian azimuth scale. Linear RGB absorption per radius is
+(0.45, 0.9, 1.3). Lobe widths are measured above half-maximum and
+clipped at the elevation limits. All three azimuthal widths are 22.22°.
+
+| View elevation | Order | Azimuth peak relative to view | Incident elevation peak | Longitudinal width | Red integrated energy |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0° | R | −49.67° | 4.125° | 40.25° | 0.04723 |
+| 0° | TT | 161.77° | −2.125° | 19.50° | 0.38171 |
+| 0° | TRT | 13.22° | −9.875° | 94.00° | 0.00758 |
+| 80° | R | −49.67° | −89.875° | 24.00° | 0.42862 |
+| 80° | TT | 137.32° | −89.875° | 12.50° | 0.10201 |
+| 80° | TRT | −35.70° | −89.875° | 40.00° | 0.01366 |
+
+The longitudinal profile must agree within 0.2% of peak height after
+matching the scale. Peak and width tolerances are one and two elevation
+bins, respectively. The azimuth tolerances use the corresponding
+azimuth bins. The folded pole at grazing has the first bin as the
+reported peak. The distinct azimuth peaks are consistent with the
+out-of-plane highlight separation in
+[Marschner et al.’s measurements](https://www.cs.cornell.edu/~srm/research/hair.html).
+
 The compute control compares 64 matched directional inputs and proposal
 samples. It also compares raw linear angular integrals with common random
 numbers, using eight seeds of 512 samples for each combination of optical
@@ -516,10 +540,9 @@ ctest --preset linux-clang-development -R '^ludus_reference_fiber_(tests|compute
 ```
 
 The angular control exercises native compute storage and produces no scene
-images. Bounded strand cooking, runtime hit recovery, bundle transport,
-and render capture qualification remain with
-[#1374](https://github.com/The-Ludus-Project/Ludus/issues/1374). The control
-also builds for the Metal test path. Its physical Metal run remains pending.
+images. It also builds for the Metal test path. The
+[compact hierarchy and capture fixture](#build-and-trace-the-compact-curved-strand-hierarchy)
+cover cooking, curved hit recovery and end-to-end transport on Vulkan.
 
 ### Trace paired straight-fiber bundle controls
 
@@ -554,8 +577,48 @@ absorbing control it is `0.03 × max(0.000005, |CPU|)` to resolve its small
 nonzero cross-strand contribution. Cross-strand paths carry 19% of the sparse
 red output and 69% of the dense red output. This fixture motivates measuring
 cross-strand scattering on the complete lock before choosing an approximation.
-The existing reference capture path still needs compact curved-strand
-traversal and admission for that measurement.
+The [static strand capture profile](../architecture/renderer-systems.md#static-strands-in-reference-captures)
+runs compact curved geometry through the reference renderer.
+
+### Build and trace the compact curved-strand hierarchy
+
+The renderer's compact scene builder uses the same binned SAH as its triangle
+reference. The builder budgets current host data, candidate storage and scratch
+before it allocates. It publishes the candidate only after bounds validation
+and the build succeed. The packed compute hierarchy keeps source strand IDs and
+primitive order separate. Its leaves re-evaluate bounds from the cubic controls
+and radius, so the device needs no second array of primitive boxes.
+
+Both intersectors project the cubic into a ray-aligned view. They bound position
+and derivative using the Bernstein control hulls to reject each signed
+half-chord against the disc plane and finite ray interval. A simple retained
+root is refined on the degree-ten equation before recovering distance from the
+plane. The perpendicular and grazing controls also check a half-chord recovery
+against the original disc equation. An axial continuum or exhausted traversal
+limit reports an unresolved query. The binary32 control tolerances are 0.000025
+fixture units in distance and 0.002 in normal, tangent and signed offset.
+
+The compact CPU hierarchy for Hair Curls built 448,873 nodes in 1.94 s. It
+reserved 115,200,000 bytes of host scene storage. Incremental host peak,
+including the preflight's retained source and hierarchy scratch, was budgeted
+at 174,080,000 bytes. Peak process RSS was 139,832 KiB. A 16 × 16 orthographic
+grid across the lock's XY bounds traced in 0.115 s. It found 113 hits and no
+unresolved queries. This run measures a portable compact hierarchy on the CPU.
+The native Vulkan fixture compares packed BVH traversal to analytic nearest
+hits and their source IDs. The packed lock uses 72,745,920 bytes. The total
+peak budget including two packed copies is 319,571,840 bytes.
+
+A manual Vulkan dispatch on Intel UHD Graphics 620 used the same 256 rays
+and the full packed lock. Five GPU timestamp measurements took 51.4–53.3 ms
+for closest-hit traversal, excluding allocation, upload and readback. All
+statuses, primitive IDs and strand IDs matched the CPU. The maximum distance
+difference was 0.00000012 metres. This timing covers closest-hit queries.
+The separate capture fixture exercises multiple scattering and linear
+accumulation on single fibers and six-strand bundles. It compares raw RGB,
+direct and indirect outputs for four probe rays, 64 paths per ray, two
+seeds and a six-event limit. Each channel group uses an absolute RGB vector
+tolerance of 0.008. A rigid rotation of the single-strand geometry and
+all its rays preserves the raw RGB in both traversals.
 
 ## Measure raster hair on the character bust
 
@@ -598,6 +661,22 @@ Samples divided by the footprint gives the average number of covered ribbons
 per pixel before occlusion by other ribbons or by the head. This metric describes
 the overlap presented to the depth test. GPU fragment work also depends on draw
 order, helper lanes, and hardware early depth.
+
+Read `pass_statistics[frame][pass]` against `pass_names[pass]`. Each entry
+contains `vertex_invocations`, `fragment_invocations` and `passing_samples`.
+JSON `null` means unavailable. Check `has_vertex_queries`, `has_fragment_queries`,
+`has_occlusion_queries` and `statistics_dropped_passes` before comparing.
+The counts cover the entire physical pass, including the head and any other
+geometry. The isolated `hair_control.overdraw` masks exclude that work.
+Transparent texels can also invoke a shader before discard, so the two
+measurements need not have equal totals.
+
+Each measured pair alternates which frame runs first. `gpu_frame_ms`,
+`cpu_render_ms` and `pass_ms` retain the timestamps-only run. Subtract each
+baseline frame from the matching `statistics_gpu_frame_ms` and
+`statistics_cpu_render_ms` entry and report the median paired differences.
+Only attribute these differences to counter overhead when the backend
+admitted the queries. See [counter semantics](../architecture/profiling-final.md#physical-raster-counts).
 
 On Apple M5 with Metal, the ForwardLit profile at 1600×1080 in
 `macos-clang-debug` produced the following whole-frame GPU timings.
@@ -685,6 +764,77 @@ normal map's pores and the hard shadow edge across the cheek, as measured skin
 does. Pre- and post-scatter texturing keeps the base colour's lips, brows and
 stubble sharp. Red, which scatters furthest, reaches into the shadow under the
 chin. Specular highlights are unchanged.
+
+## Paint across the Infinite head UV seam
+
+Codex painted a teal chevron on the nape of the Ludus
+[character bust](../architecture/scene-source-format.md#character-bust), then
+added a continuous gold stripe inside it. Each pass needed two strokes, one
+on each side of the texture. **Both joins worked on the first attempt.**
+This run showed the need to match two UV coordinates, with no corrective
+strokes or demonstrated seam-repair bottleneck.
+
+| Initial paint | Revision in progress | Accepted revision |
+| --- | --- | --- |
+| ![Teal chevron across the nape](fixtures/uv-paint/teal.png) | ![Gold stops at the split in the center](fixtures/uv-paint/first-inlay.png) | ![Gold continues through the center](fixtures/uv-paint/gold.png) |
+
+Compare the [unpainted view](fixtures/uv-paint/before.png),
+[first teal arm](fixtures/uv-paint/first-arm.png) and
+[oblique revision](fixtures/uv-paint/oblique.png). The intermediate views
+show unfinished strokes. All captures use the original mesh in an unlit
+WebGL 2 preview. The rear camera is orthographic and looks along positive
+mesh Z. The oblique view turns by 0.48 radians.
+
+### Timing and scope
+
+Codex operated a local Canvas 2D line brush (UV paint study 1.0, Edge 158)
+through browser controls. The study used the existing UV layout and a known
+split. The original unwrap time is unknown. The
+[event log](fixtures/uv-paint/events.csv) records the browser's monotonic
+clock in milliseconds. The [paint revision procedure](best-effort-scene-import.md#record-a-base-color-paint-revision)
+defines the evidence to keep.
+
+| Activity | Events | Elapsed | Included second-arm interval | Repair |
+| --- | --- | ---: | ---: | ---: |
+| Inspect both UV borders at 4× and hide the wireframe | 2–6 | 12.541 s | — | 0 s |
+| First teal endpoint through acceptance | 8–14 | 10.122 s | 3.929 s (10–13) | 0 s |
+| First gold endpoint through acceptance | 17–23 | 7.494 s | 4.311 s (19–22) | 0 s |
+
+The second-arm intervals include switching UV borders, aligning the next
+endpoint and drawing the other arm. They overlap the totals. The measurements
+include browser control latency, automatic capture and visual inspection.
+They exclude tool setup, time between phases and the later scene cooks.
+A chevron already needs two directions, so these intervals cannot isolate
+the extra time caused by the split. This single agent session gives no
+estimate of human painting speed.
+
+### Replay the paint and check the join
+
+Thanks to Lee Perry-Smith for *Infinite, 3D Head Scan*, via three.js
+([CC BY 3.0 and changes](fixtures/uv-paint/LICENSE.txt)). Start with
+[the source files](https://github.com/The-Ludus-Project/Ludus/tree/792fc671afd20b97b905bbbd70e2d1c078b4bd81/tests/scenes/characters/infinite-head).
+In a copy of `infinite-head.gltf`, replace only the `Map-COL.jpg` URI
+with [initial.png](fixtures/uv-paint/initial.png) or
+[revision.png](fixtures/uv-paint/revision.png). Keep the chosen PNG, mesh
+buffer, normal map and notices together. Both exports cooked with
+`ludus-cook gltf` (local LUSCN v7 writer) with zero warnings or errors.
+Each bundle contained the corresponding decoded RGBA8 pixels unchanged.
+
+To recreate the strokes on the 1024 × 1024 color map, use opaque round
+caps and pixel coordinates from the top left. Draw the two 18 px
+`#10565b` segments from (955, 810) to (1018, 838) and (6, 838) to (69, 810).
+For the revision, add two 6 px `#ffc75b` segments from (59, 814) to (6, 838)
+and (1018, 838) to (965, 814).
+
+On mesh 0, primitive 0, match vertices 4067 → 4062 of triangle 7437
+with 8695 → 8694 of triangle 16274 (zero-based). Their positions and normals
+match. At texture row coordinate 838 the gold stripe initially stopped on
+one side, giving a red-channel difference of 239. After the second stroke
+both samples were (255, 199, 91). To check beyond the center, interpolate
+each edge's U at the same V and sample bilinearly in 8-bit sRGB code values,
+with texel centers at half integers. Across 105 pairs from row 825 to 851
+inclusive in 0.25 px steps, the largest absolute RGB channel difference
+was 4.18 codes or less for each accepted map.
 
 ## Compare volume-encoded UVs after retessellation
 

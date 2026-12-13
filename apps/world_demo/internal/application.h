@@ -1,6 +1,7 @@
 #pragma once
 #include "frame_pacing.h"
 #include "frame_renderer.h"
+#include "spawn_dust.h"
 #include "world.h"
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/pointer.hpp>
@@ -11,6 +12,7 @@
 #include <ludus/input/keyboard.h>
 #include <ludus/platform/base/window.h>
 #include <ludus/platform/browser/window.h>
+#include <ludus/platform/frame_pacing.h>
 namespace ludus::world_demo
 {
 enum class AppState : uint8
@@ -19,6 +21,13 @@ enum class AppState : uint8
     Loading,
     Playing,
     Failed
+};
+/// Optional fixed-tick Spawn in the first room, with a matching baseline for visual comparison.
+enum class SpawnDustFixture : uint8
+{
+    Off,
+    Visible,
+    Baseline
 };
 /// The World-demo player: one window, one explicit RHI device and the engine Renderer.
 ///
@@ -32,13 +41,19 @@ class Application final
 public:
     [[nodiscard]] bool Start(graphics::rhi::BackendSelection selection = graphics::rhi::BackendSelection::Auto,
                              const char* levelBytes = nullptr,
-                             usize levelSize = 0) noexcept;
+                             usize levelSize = 0,
+                             bool shouldCollectPresentationFeedback = false) noexcept;
+    void RecordPacing(PacingReport& inoutReport, PacingRecord record) const noexcept;
     [[nodiscard]] AppState Frame() noexcept;
     void Shutdown() noexcept;
     /// Opt in to immediate planar player follow; default retains authored fixed camera.
     void SetCameraFollow(bool enabled) noexcept
     {
         mCameraFollow = enabled;
+    }
+    LUDUS_INLINE void SetSpawnDustFixture(SpawnDustFixture fixture) noexcept
+    {
+        mSpawnDustFixture = fixture;
     }
     [[nodiscard]] const Session& GetSession() const noexcept
     {
@@ -52,11 +67,11 @@ public:
     {
         return mState;
     }
-    /// Select the native frame-rate cap; zero keeps swapchain pacing with idle waits (see LoopPacing).
+    /// Select the native frame-rate cap; zero keeps swapchain pacing with idle waits (see platform::LoopPacing).
     /// @return false for an out-of-range cap, preserving the previous one.
-    [[nodiscard]] bool SetFrameRateLimit(uint32 framesPerSecond) noexcept
+    [[nodiscard]] LUDUS_INLINE bool SetFrameRateLimit(uint32 framesPerSecond) noexcept
     {
-        return mPacing.Configure(framesPerSecond);
+        return mPacing.Configure({ .Limit = framesPerSecond });
     }
     /// Pace the native outer loop after Frame(). Browser builds, stopped and failed applications
     /// return Disabled without waiting: browsers pace with presentation callbacks.
@@ -106,6 +121,10 @@ private:
     foundation::UniquePtr<platform::Window> mWindow;
     Session mSession;
     RenderFrame mFrame;
+    SpawnDust mSpawnDust;
+    SpawnDustDraws mSpawnDustDraws;
+    usize mSpawnDustDrawCount = 0;
+    SpawnDustFixture mSpawnDustFixture = SpawnDustFixture::Off;
     graphics::rhi::DeviceHandle mDevice;
     graphics::rhi::SurfaceHandle mSurface;
     graphics::rhi::Backend mSelectedBackend = graphics::rhi::Backend::Vulkan;
@@ -115,7 +134,7 @@ private:
     /// Attached only in a hosted window; a detached bridge ignores every frame.
     graphics::rhi::HostedGraphicsCapture mCapture;
     bool mIsRendererReady = false;
-    LoopPacing mPacing;
+    platform::LoopPacing mPacing{platform::LoopPacingMode::Presentation};
     foundation::time::Timestamp mPresentReturn;
     foundation::time::Timestamp mFirstWorldActivation;
     foundation::time::Timestamp mFirstRendererReady;

@@ -1032,6 +1032,21 @@ still has the existing bounded encoded-input limitation until a separate streami
 implementation proves otherwise. Optional native accelerators are capability
 choices; unsupported platforms use the same semantic pipeline with simpler I/O.
 
+Decompress into cached CPU memory, then hand the bytes to the RHI. Today the
+[pack reader](filesystem.md#contracts-for-f3) decodes each block into its own scratch,
+checks the decoded CRC32 and copies into the caller's destination, and the RHI
+copies a borrowed texture chain into its owned staging before returning. Keep
+that order when chunked streaming tries to remove a copy. An LZ decoder reads
+earlier output to expand matches, and the CRC check reads the whole block, so
+decoding straight into mapped write-combined or uncached upload memory turns
+those reads into uncached reads. Treat decode-into-staging as a backend
+experiment, and measure its decode time against the copy it saves on the target.
+Thanks to Charles Bloom, *Improving the compression of block-compressed textures
+Revisited*, cbloom rants, March 25, 2018
+([post](https://cbloomrants.blogspot.com/2018/03/improving-compression-of-block.html)),
+whose closing caution against LZ-decoding into uncached GPU memory this rule
+adopts.
+
 ### Native texture streaming qualification
 
 The installed-SDK raster project at

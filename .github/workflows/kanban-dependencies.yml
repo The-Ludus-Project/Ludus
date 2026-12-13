@@ -33,17 +33,15 @@ jobs:
           persist-credentials: false
       # The repository GITHUB_TOKEN cannot write organization projects. The
       # secret is a fine-grained token with organization Projects read/write
-      # and repository Issues read access.
+      # and repository Issues read access. The tool appends one outcome to the
+      # job summary. Without the secret it reports the missing setup there and
+      # in a warning, and exits 0 so scheduled runs do not fail hourly.
       - name: Sync fields from issue dependencies
         env:
           LUDUS_PROJECT_TOKEN: ${{ secrets.LUDUS_PROJECT_TOKEN }}
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
-          if [ -z "$LUDUS_PROJECT_TOKEN" ]; then
-            echo "::warning title=Kanban fields not synced::Add the LUDUS_PROJECT_TOKEN repository secret (organization Projects read/write, Issues read) to keep Actionable and Unlocks current."
-            exit 0
-          fi
-          arguments=(sync)
+          arguments=(sync --missing-credential warn)
           if [ "$DRY_RUN" = "true" ]; then
             arguments+=(--dry-run)
           fi

@@ -20,6 +20,11 @@ EXECUTABLE = "ludus_first_person_player"
 ENTRY_POINT = f"{APP}/Contents/MacOS/{EXECUTABLE}"
 SNAPSHOT = f"{APP}/Contents/Resources/world.luplay"
 SPAWN = f"{APP}/Contents/Resources/spawn.txt"
+FRAMEWORKS = f"{APP}/Contents/Frameworks"
+# The player's install names the SDK runtime libraries it loads (apps/first_person_player/CMakeLists.txt).
+PLAYER_RUNTIME = f"{EXECUTABLE}.runtime.json"
+MAX_PLAYER_RUNTIME_BYTES = 16 * 1024
+MAX_PLAYER_FRAMEWORKS = 32
 START_FILE = "ludus.start.json"
 MAX_PLAY_START_BYTES = 16 * 1024
 MAX_WORLD_PATH_BYTES = 4096
@@ -118,6 +123,47 @@ def verify_start_record(root: Path, record: dict, inventory: list[dict]) -> None
         fail("packaged Behavior data differs from the recorded World", "InvalidPackage")
 
 
+def copy_player_frameworks(prefix: Path, payload: Path, runner, env) -> list[str]:
+    """Copy the SDK runtime libraries the player names into the app's Frameworks.
+
+    Each copy also searches its own directory, so its package-relative @rpath dependencies resolve
+    beside it. An SDK whose player names no libraries, or predates the record, copies nothing.
+    """
+    record = prefix / "share/Ludus/players" / PLAYER_RUNTIME
+    if not record.exists():
+        return []
+    if not record.is_file() or record.is_symlink():
+        fail(f"Cannot read the player's runtime record {PLAYER_RUNTIME}. Reinstall the matching macOS Release SDK.",
+             "MissingTools")
+    with record.open("rb") as handle:
+        raw = handle.read(MAX_PLAYER_RUNTIME_BYTES + 1)
+    runtime = json_bytes(raw, PLAYER_RUNTIME, maximum=MAX_PLAYER_RUNTIME_BYTES)
+    fields(runtime, {"schemaVersion", "frameworks"}, set(), PLAYER_RUNTIME)
+    names = runtime["frameworks"]
+    if (type(runtime["schemaVersion"]) is not int or runtime["schemaVersion"] != 1 or not isinstance(names, list)
+            or len(names) > MAX_PLAYER_FRAMEWORKS
+            or any(not isinstance(name, str) or not name.endswith(".dylib") or "/" in name or name.startswith(".")
+                   for name in names)):
+        fail(f"The player's runtime record {PLAYER_RUNTIME} is invalid. Reinstall the matching macOS Release SDK.",
+             "MissingTools")
+    if not names:
+        return []
+    destination = payload / FRAMEWORKS
+    destination.mkdir(parents=True)
+    for name in names:
+        source = prefix / "lib" / name
+        if not source.is_file():
+            fail(f"The selected SDK is missing {name}, which its Raster player loads. "
+                 "Reinstall the matching macOS Release SDK.", "MissingTools")
+        copy = destination / name
+        shutil.copyfile(source, copy)
+        copy.chmod(0o755)
+        if runner(["/usr/bin/install_name_tool", "-add_rpath", "@loader_path", str(copy)], cwd=payload, env=env) != 0:
+            fail(f"Cannot prepare {name} for the app. Check that the Xcode command-line tools are installed.",
+                 "BuildFailed")
+    return names
+
+
 def prepare_payload(*, editor: Path | None, root: Path, resolution,
                     start: SavedStart, payload: Path, scratch: Path, name: str, runner, env) -> tuple[Path, dict]:
     if editor is None or not editor.is_absolute() or not editor.is_file() or not os.access(editor, os.X_OK):
@@ -159,6 +205,7 @@ def prepare_payload(*, editor: Path | None, root: Path, resolution,
     entry = payload / ENTRY_POINT
     entry.parent.mkdir(parents=True)
     shutil.copy2(player, entry)
+    copy_player_frameworks(resolution.prefix, payload, runner, env)
     (payload / SPAWN).write_bytes(start.spawn.encode("utf-8"))
     (payload / APP / "Contents/Info.plist").write_bytes(plistlib.dumps({
         "CFBundleName": name,

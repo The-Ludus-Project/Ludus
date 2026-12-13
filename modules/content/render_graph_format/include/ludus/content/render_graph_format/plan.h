@@ -263,6 +263,15 @@ enum class RayTraversal : foundation::uint32
     HardwarePipeline, ///< Native ray-generation/hit/miss stages with hardware BVH traversal.
     ComputeBvh,       ///< Ordinary GPU compute walks the renderer's packed BVH; no native ray resources.
 };
+/// Admitted draw classes. Transparent fixes the order to back-to-front, all other choices use state order.
+// NOLINTNEXTLINE(performance-enum-size): serialized as one 32-bit word.
+enum class DrawSelection : foundation::uint32
+{
+    OpaqueAndMasked, ///< Historical default, narrowed by the pass's material technique.
+    Opaque,          ///< Only solid static items.
+    Masked,          ///< Only masked items using the authored discard technique.
+    Transparent,     ///< Flat premultiplied color with read-only depth testing.
+};
 /// One retained scene raster or triangle ray operation; indices are checked before GPU setup.
 struct Pass final
 {
@@ -325,7 +334,26 @@ struct Pass final
     foundation::uint32 AdditionalSampledTextures[MAX_ADDITIONAL_SAMPLED_TEXTURES]{ABSENT, ABSENT};
     /// One bit per occupied ShaderTextures slot. Set to clear the full target to transparent black before dispatch.
     foundation::uint32 ShaderTextureClearMask = 0;
+    /// Raster selection and associated ordering policy. Other operations retain the default.
+    DrawSelection Selection = DrawSelection::OpaqueAndMasked;
 };
+/// Check the selection against the shader family and attachment loads before creating device resources.
+[[nodiscard]] LUDUS_INLINE constexpr bool IsDrawSelectionValid(const Pass& pass) noexcept
+{
+    const Technique family = GetTechniqueFamily(pass.Program);
+    switch (pass.Selection)
+    {
+        case DrawSelection::OpaqueAndMasked:
+            return true;
+        case DrawSelection::Opaque:
+            return family == Technique::ColorAndDepth || family == Technique::DepthOnly;
+        case DrawSelection::Masked:
+            return family == Technique::MaskedColorAndDepth || family == Technique::MaskedDepthOnly;
+        case DrawSelection::Transparent:
+            return family == Technique::ColorAndDepth && pass.ColorLoad == Load::Load && pass.DepthLoad == Load::Load;
+    }
+    return false;
+}
 /// Number of occupied slots. An admitted Pass has no gaps between bound slots.
 [[nodiscard]] LUDUS_INLINE constexpr foundation::uint32 GetShaderTextureCount(const Pass& pass) noexcept
 {

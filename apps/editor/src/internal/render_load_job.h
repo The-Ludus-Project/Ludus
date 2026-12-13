@@ -6,12 +6,14 @@
 #include "internal/world_document.h"
 
 #include <QObject>
-#include <QThread>
+#if !defined(Q_OS_WASM)
+#    include <QThread>
+#endif
 
 namespace ludus::editor
 {
-// One bounded CPU extraction on an owned worker. Results are read only after
-// Finished on the GUI thread. No device/widget or live document crosses threads.
+// One bounded CPU extraction from a captured World. Native uses an owned worker;
+// single-threaded Qt/Wasm queues the extraction on its event loop.
 class RenderLoadJob final : public QObject
 {
     Q_OBJECT
@@ -46,7 +48,9 @@ Q_SIGNALS:
     void Finished();
 
 private:
+#if !defined(Q_OS_WASM)
     QThread Thread_;
+#endif
     QString Root_;
     WorldDocument World_;
     RenderScene Scene_;

@@ -227,6 +227,10 @@
     "source": "renderer_reference.lusl",
     "compute": "TraceMain"
   },
+  "renderer_reference_strand": {
+    "source": "renderer_reference_strand.lusl",
+    "compute": "TraceMain"
+  },
   "renderer_reference_optical": {
     "source": "renderer_reference_optical.lusl",
     "compute": "TraceMain"

@@ -1,6 +1,7 @@
 #include "internal/adapter.h"
 #include "internal/device.h"
 #include "internal/lifecycle.h"
+#include "internal/presentation.h"
 #include "internal/resources.h"
 #include "internal/surface.h"
 
@@ -532,6 +533,95 @@ TEST_CASE("R14a explicit adapters are admitted only from the native catalog", "[
     CHECK(device == DeviceHandle{});
 }
 
+TEST_CASE("Vulkan UUIDs can select a driver explicitly or resolve a unique saved choice", "[rhi][device][adapter]")
+{
+    const AdapterFixture fixture;
+    backend::ActiveKind = Backend::Vulkan;
+    backend::CatalogStatus = AdapterStatus::Ready;
+    backend::Catalog.Api = Backend::Vulkan;
+    backend::Catalog.Count = backend::Catalog.ReportedCount = 2;
+    AdapterInfo& first = backend::Catalog.Adapters[0];
+    AdapterInfo& second = backend::Catalog.Adapters[1];
+    const AdapterIdentity saved = MakeAdapter(Backend::Vulkan, FIRST_ADAPTER_BYTE);
+    first.Identity = second.Identity = saved;
+    first.Identity.DriverId = 17;
+    second.Identity.DriverId = 23;
+    first.HasBackendBaseline = second.HasBackendBaseline = true;
+    REQUIRE(first.Driver.Name.TryAssign("First driver") == ludus::foundation::StringStatus::Ok);
+    REQUIRE(second.Driver.Name.TryAssign("Second driver") == ludus::foundation::StringStatus::Ok);
+    backend::ShouldCompleteDuringStart = true;
+    backend::HasSelectedAdapter = true;
+
+    DeviceHandle device;
+    SurfaceHandle surface;
+    DeviceDescription description;
+    SECTION("each driver is selectable even though both entries have the same UUID")
+    {
+        for (const AdapterInfo* requested : {&first, &second})
+        {
+            description.Adapter = requested->Identity;
+            backend::SelectedAdapter = *requested;
+            REQUIRE(CreateDevice({}, {}, description, device, surface) == DeviceStatus::Ready);
+            CHECK(backend::StartedAdapter == requested->Identity);
+            REQUIRE(DestroyDevice(device) == DeviceStatus::Ready);
+            surface = {};
+        }
+    }
+    SECTION("a prior saved UUID resolves to the current catalog driver when unique")
+    {
+        second.Identity.Bytes[0] = SECOND_ADAPTER_BYTE;
+        description.Adapter = saved;
+        backend::SelectedAdapter = first;
+        REQUIRE(CreateDevice({}, {}, description, device, surface) == DeviceStatus::Ready);
+        CHECK(backend::StartedAdapter == first.Identity);
+        DeviceInfo info;
+        REQUIRE(GetDeviceInfo(device, info) == DeviceStatus::Ready);
+        CHECK(info.Adapter.Identity == first.Identity);
+        CHECK(info.Description.Adapter == saved);
+        REQUIRE(DestroyDevice(device) == DeviceStatus::Ready);
+    }
+    SECTION("a driver-specific request cannot fall back to a different driver")
+    {
+        description.Adapter = second.Identity;
+        backend::SelectedAdapter = first;
+        StartupInfo failure;
+        REQUIRE(CreateDevice({}, {}, description, device, surface, &failure) == DeviceStatus::Failed);
+        CHECK(failure.Error == StartupError::AdapterUnavailable);
+        CHECK(backend::StartedAdapter == second.Identity);
+        CHECK(device == DeviceHandle{});
+        CHECK(surface == SurfaceHandle{});
+    }
+    SECTION("a saved UUID cannot choose between several drivers")
+    {
+        description.Adapter = saved;
+        StartupInfo failure;
+        const ludus::foundation::uint32 token = backend::PendingToken;
+        REQUIRE(CreateDevice({}, {}, description, device, surface, &failure) == DeviceStatus::Failed);
+        CHECK(failure.Error == StartupError::AdapterUnavailable);
+        CHECK(failure.AdapterSelectionMessage.GetView().contains("First driver"));
+        CHECK(failure.AdapterSelectionMessage.GetView().contains("Second driver"));
+        CHECK(failure.AdapterSelectionMessage.GetView().contains("VK_DRIVER_FILES"));
+        CHECK(backend::PendingToken == token);
+        CHECK(device == DeviceHandle{});
+        CHECK(surface == SurfaceHandle{});
+    }
+    SECTION("an exact duplicate is rejected before startup even if only one qualifies")
+    {
+        second.Identity = first.Identity;
+        second.HasBackendBaseline = false;
+        description.Adapter = first.Identity;
+        StartupInfo failure;
+        const ludus::foundation::uint32 token = backend::PendingToken;
+        REQUIRE(CreateDevice({}, {}, description, device, surface, &failure) == DeviceStatus::Failed);
+        CHECK(failure.Error == StartupError::AdapterUnavailable);
+        CHECK(failure.AdapterSelectionMessage.GetView().contains("First driver"));
+        CHECK(failure.AdapterSelectionMessage.GetView().contains("Second driver"));
+        CHECK(backend::PendingToken == token);
+        CHECK(device == DeviceHandle{});
+        CHECK(surface == SurfaceHandle{});
+    }
+}
+
 TEST_CASE("R14a selected adapters are reported apart from the enabled profile", "[rhi][device][adapter]")
 {
     const AdapterFixture fixture;
@@ -995,4 +1085,94 @@ TEST_CASE("R14c single-owner backends keep refusing a second device", "[rhi][dev
     REQUIRE(DestroyDevice(first) == DeviceStatus::Ready);
     REQUIRE(CreateReadyOwner(second, secondSurface, token) == DeviceStatus::Ready);
     REQUIRE(DestroyDevice(second) == DeviceStatus::Ready);
+}
+
+TEST_CASE("Presentation observations are scoped to a submission and a surface lifetime", "[rhi][device][presentation]")
+{
+    Reset();
+    backend::AdditionalSurfaces = 1;
+    DeviceHandle device;
+    SurfaceHandle primary;
+    DeviceDescription description;
+    description.ShouldCollectPresentationFeedback = true;
+    REQUIRE(CreateDevice({}, {}, description, device, primary) == DeviceStatus::Pending);
+    Ready();
+    SurfaceHandle surface;
+    REQUIRE(CreateSurface(device, { .Width = 2, .Height = 2 }, surface) == DeviceStatus::Ready);
+    PresentationFeedback sample;
+    REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
+    CHECK(sample.Submission == 0);
+    CHECK(sample.State == PresentationState::Unavailable);
+    const ludus::foundation::uint64 firstSequence = sample.Sequence;
+    REQUIRE(BeginFrame(device, surface) == DeviceStatus::Ready);
+    REQUIRE(EndFrame(device) == DeviceStatus::Ready);
+    REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
+    CHECK(sample.Submission == 1);
+    CHECK(sample.State == PresentationState::Unavailable);
+    CHECK(sample.PresentedTime.Nanoseconds == 0);
+    internal::PresentationHistory& history = internal::GetPresentationHistory(1);
+    history.Begin(1);
+    REQUIRE(GetPresentationFeedback(device, surface, 1, sample) == DeviceStatus::Ready);
+    CHECK(sample.State == PresentationState::Pending);
+    CHECK(sample.PresentedTime.Nanoseconds == 0);
+    history.Resolve(1, {}, PresentationState::Dropped);
+    history.Resolve(1, {100}, PresentationState::Failed);
+    REQUIRE(GetPresentationFeedback(device, surface, 1, sample) == DeviceStatus::Ready);
+    CHECK(sample.State == PresentationState::Dropped);
+    CHECK(sample.PresentedTime.Nanoseconds == 0);
+    REQUIRE(BeginFrame(device, surface) == DeviceStatus::Ready);
+    REQUIRE(EndFrame(device) == DeviceStatus::Ready);
+    history.Begin(2).RefreshInterval = {12};
+    history.Resolve(2, {101}, PresentationState::Failed);
+    REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
+    CHECK(sample.State == PresentationState::Available);
+    CHECK(sample.PresentedTime.Nanoseconds == 101);
+    CHECK(sample.RefreshInterval.Nanoseconds == 12);
+    REQUIRE(SetFrameTarget(device, surface, { .Width = 2, .Height = 2 }) == DeviceStatus::Ready);
+    CHECK(history.Read(2).State == PresentationState::Available);
+    REQUIRE(SetFrameTarget(device, surface, { .Width = 0, .Height = 0 }) == DeviceStatus::Ready);
+    backend::NextFrame = FrameStatus::Skipped;
+    REQUIRE(BeginFrame(device, surface) == DeviceStatus::Skipped);
+    backend::NextFrame = FrameStatus::Ready;
+    REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
+    CHECK(sample.Sequence != firstSequence);
+    CHECK(sample.Submission == 2);
+    CHECK(sample.State == PresentationState::Unavailable);
+    CHECK(sample.PresentedTime.Nanoseconds == 0);
+    const SurfaceHandle stale = surface;
+    const ludus::foundation::uint64 resized = sample.Sequence;
+    REQUIRE(DestroySurface(device, surface) == DeviceStatus::Ready);
+    REQUIRE(CreateSurface(device, { .Width = 2, .Height = 2 }, surface) == DeviceStatus::Ready);
+    CHECK(GetPresentationFeedback(device, stale, 1, sample) == DeviceStatus::InvalidHandle);
+    CHECK(sample.Sequence == resized);
+    REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
+    CHECK(sample.Sequence != resized);
+    CHECK(sample.Submission == 0);
+    CHECK(sample.State == PresentationState::Unavailable);
+    REQUIRE(DestroyDevice(device) == DeviceStatus::Ready);
+}
+TEST_CASE("Late display results cannot overwrite recycled observations", "[rhi][presentation]")
+{
+    internal::PresentationHistory history;
+    history.Reset();
+    history.Begin(1);
+    constexpr ludus::foundation::uint64 NEXT = PRESENTATION_HISTORY_SIZE + 1;
+    history.Begin(NEXT);
+    history.Resolve(1, {20}, PresentationState::Failed);
+    CHECK(history.Read(1).State == PresentationState::Unavailable);
+    CHECK(history.Read(NEXT).State == PresentationState::Pending);
+    history.FinishPending(PresentationState::Failed);
+    CHECK(history.Read(NEXT).State == PresentationState::Failed);
+    CHECK(history.Read(NEXT).PresentedTime.Nanoseconds == 0);
+}
+
+TEST_CASE("Display clock calibration preserves elapsed host time across different epochs", "[rhi][presentation]")
+{
+    CHECK(internal::MapPresentationTime(1000, 50, 1004, 70) == 1022);
+    CHECK(internal::MapPresentationTime(1000, 50, 1004, 0) == 0);
+    CHECK(internal::MapPresentationTime(1000, 50, 1004, 49) == 0);
+    CHECK(internal::MapPresentationTime(1000, 50, 999, 70) == 0);
+    CHECK(internal::MapPresentationTime(1000, 50, 1000000, 70) == 0);
+    constexpr ludus::foundation::uint64 MAXIMUM = ~ludus::foundation::uint64{0};
+    CHECK(internal::MapPresentationTime(MAXIMUM, 1, MAXIMUM, 2) == 0);
 }

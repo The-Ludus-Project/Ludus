@@ -349,6 +349,12 @@ class Identity(unittest.TestCase):
         self.assertEqual(ident.assert_policy.policy_version, 2)
         self.assertTrue(ident.assert_policy.enable_asserts)
 
+    def test_manifest_without_gameplay_abi_is_abi_1_1(self) -> None:
+        # SDKs installed before ABI 1.2 omit the field and stamp abi-1.1 into gameplay identities.
+        self.assertEqual(identity.SdkIdentity.from_json(_manifest_json()).gameplay_abi, "1.1")
+        current = dict(_manifest_json(), gameplay_abi="1.2")
+        self.assertEqual(identity.SdkIdentity.from_json(current).gameplay_abi, "1.2")
+
 
 class ManifestTemplate(unittest.TestCase):
     """The extended SDK manifest template renders to valid, schema-conformant JSON.
@@ -371,6 +377,7 @@ class ManifestTemplate(unittest.TestCase):
         "LUDUS_COMPILER_ID": "Clang",
         "LUDUS_COMPILER_VERSION": "18.1.8",
         "LUDUS_CXX_RUNTIME_ABI": "libstdc++-cxx11",
+        "LUDUS_GAMEPLAY_ABI": "1.2",
         "LUDUS_DISTRO_BASELINE": "ubuntu-24.04",
         "LUDUS_SDK_VARIANT": "assert-v2-Development-RelWithDebInfo-dialogs-0-asan-0-ubsan-0-tsan-0",
         "LUDUS_BUILD_FLAVOR": "Development",
@@ -411,6 +418,7 @@ class ManifestTemplate(unittest.TestCase):
         self.assertEqual(ident.target_triple, "x86_64-linux-gnu")
         self.assertEqual(ident.components, ["FoundationBase", "GraphicsRhi", "Text"])
         self.assertEqual([dep["name"] for dep in ident.dependencies], ["volk", "freetype"])
+        self.assertEqual(ident.gameplay_abi, "1.2")
 
     def test_keeps_legacy_flat_fields(self) -> None:
         d = self._render()

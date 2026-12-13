@@ -11,7 +11,12 @@
 // Only the system-clock case sleeps, and it checks lower bounds alone.
 
 using namespace ludus::foundation;
+using ludus::platform::ClassifyPaceOutcome;
 using ludus::platform::FramePacer;
+using ludus::platform::LoopPacing;
+using ludus::platform::LoopPacingMode;
+using ludus::platform::LoopPacingRates;
+using ludus::platform::PaceCategory;
 using ludus::platform::PaceOutcome;
 using ludus::platform::PaceResult;
 using ludus::platform::PacingClock;
@@ -121,6 +126,81 @@ PacingWaitStatus WaitSynthetic(void* contextOrNull, Duration interval) noexcept
     return EPOCH_NANOSECONDS + index * INTERVAL_60HZ_NANOSECONDS;
 }
 } // namespace
+
+TEST_CASE("Loop rates validate both phases and preserve a pending target on failure", "[pacing]")
+{
+    SyntheticClock synthetic;
+    const PacingClock clock = MakeClock(synthetic);
+    LoopPacing loop{LoopPacingMode::FixedInterval};
+    constexpr LoopPacingRates RATES{ .Visible = 50, .Hidden = 8, .Limit = 100 };
+    constexpr uint64 VISIBLE_INTERVAL = 20'000'000;
+    constexpr uint64 HIDDEN_INTERVAL = 125'000'000;
+    constexpr uint32 LOWER_CAP = 5;
+    constexpr uint64 CAPPED_INTERVAL = 200'000'000;
+    REQUIRE(loop.Configure(RATES));
+    CHECK(loop.GetInterval().Nanoseconds == VISIBLE_INTERVAL);
+    REQUIRE(loop.Pace(clock, true).Outcome == PaceOutcome::Baseline);
+    synthetic.Now += FRAME_WORK_NANOSECONDS;
+    CHECK(loop.Configure({ .Visible = 0 }) == false);
+    CHECK(loop.Configure({ .Hidden = 0 }) == false);
+    CHECK(loop.Configure({ .Hidden = ludus::platform::MAXIMUM_LOOP_FRAMES_PER_SECOND + 1 }) == false);
+    CHECK(loop.Configure({ .Limit = ludus::platform::MAXIMUM_LOOP_FRAMES_PER_SECOND + 1 }) == false);
+    CHECK(loop.Pace(clock, true).Outcome == PaceOutcome::Waited);
+    CHECK(synthetic.LastRequestNanoseconds == VISIBLE_INTERVAL - FRAME_WORK_NANOSECONDS);
+    loop.SetVisible(false);
+    CHECK(loop.GetInterval().Nanoseconds == HIDDEN_INTERVAL);
+    CHECK(loop.Pace(clock).Outcome == PaceOutcome::Baseline);
+    REQUIRE(loop.Configure({ .Visible = RATES.Visible, .Hidden = RATES.Hidden, .Limit = LOWER_CAP }));
+    CHECK(loop.IsVisible() == false);
+    CHECK(loop.GetPacer().IsScheduled() == false);
+    CHECK(loop.GetInterval().Nanoseconds == CAPPED_INTERVAL);
+    CHECK(loop.Pace(clock).Outcome == PaceOutcome::Baseline);
+    // The cap makes both rates equal. The visibility transition still drops the old phase.
+    loop.SetVisible(true);
+    CHECK(loop.GetPacer().IsScheduled() == false);
+    CHECK(loop.GetInterval().Nanoseconds == CAPPED_INTERVAL);
+}
+
+TEST_CASE("Presentation pacing bypasses the clock only for visible uncapped submissions", "[pacing]")
+{
+    SyntheticClock synthetic;
+    const PacingClock clock = MakeClock(synthetic);
+    LoopPacing loop{LoopPacingMode::Presentation};
+    constexpr LoopPacingRates RATES{ .Visible = 25, .Hidden = 5 };
+    constexpr uint64 IDLE_INTERVAL = 40'000'000;
+    constexpr uint64 HIDDEN_INTERVAL = 200'000'000;
+    constexpr uint32 HIGHER_CAP = 120;
+    constexpr uint64 CAPPED_INTERVAL = 8'333'333;
+    REQUIRE(loop.Configure(RATES));
+    CHECK(loop.Pace(clock, false).Outcome == PaceOutcome::Baseline);
+    CHECK(loop.GetInterval().Nanoseconds == IDLE_INTERVAL);
+    CHECK(loop.Pace(clock, true).Outcome == PaceOutcome::Disabled);
+    CHECK(synthetic.ReadCount == 1);
+    CHECK(loop.GetPacer().IsScheduled() == false);
+    loop.SetVisible(false);
+    CHECK(loop.Pace(clock, true).Outcome == PaceOutcome::Baseline);
+    CHECK(loop.Pace(clock, true).Outcome == PaceOutcome::Waited);
+    CHECK(synthetic.LastRequestNanoseconds == HIDDEN_INTERVAL);
+    loop.SetVisible(true);
+    REQUIRE(loop.Configure({ .Limit = HIGHER_CAP }));
+    CHECK(loop.Pace(clock, true).Outcome == PaceOutcome::Baseline);
+    CHECK(loop.Pace(clock, true).Outcome == PaceOutcome::Waited);
+    CHECK(synthetic.LastRequestNanoseconds == CAPPED_INTERVAL);
+}
+
+TEST_CASE("Pacing categories distinguish presentation from incomplete waits", "[pacing]")
+{
+    CHECK(ClassifyPaceOutcome(PaceOutcome::Disabled) == PaceCategory::Disabled);
+    CHECK(ClassifyPaceOutcome(PaceOutcome::Waited) == PaceCategory::Waited);
+    CHECK(ClassifyPaceOutcome(PaceOutcome::Late) == PaceCategory::Late);
+    CHECK(ClassifyPaceOutcome(PaceOutcome::Rescheduled) == PaceCategory::Rescheduled);
+    CHECK(ClassifyPaceOutcome(PaceOutcome::WaitFailed) == PaceCategory::IncompleteWait);
+    CHECK(ClassifyPaceOutcome(PaceOutcome::WaitLimit) == PaceCategory::IncompleteWait);
+    CHECK(ClassifyPaceOutcome(PaceOutcome::InvalidClock) == PaceCategory::Other);
+    CHECK(ClassifyPaceOutcome(PaceOutcome::Baseline) == PaceCategory::Other);
+    CHECK(ClassifyPaceOutcome(PaceOutcome::ClockRegression) == PaceCategory::Other);
+    CHECK(ClassifyPaceOutcome(PaceOutcome::Overflow) == PaceCategory::Other);
+}
 
 TEST_CASE("A default pacer is disabled and never touches the clock", "[pacing]")
 {

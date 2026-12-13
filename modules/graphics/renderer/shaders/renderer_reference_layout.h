@@ -51,6 +51,7 @@
 // words follow the packed scene at the one-based word offset in BoundsMaximumWorld.w: the analyzer's unit world axis
 // with w one when present, then the light polarizer's.
 #define LUDUS_REFERENCE_POLARIZATION_FLAG 32768
+#define LUDUS_REFERENCE_STRAND_FLAG 65536
 #define LUDUS_REFERENCE_POLARIZATION_WORDS 2
 #define LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD 0
 #define LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD 1

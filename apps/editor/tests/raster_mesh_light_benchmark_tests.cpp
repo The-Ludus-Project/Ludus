@@ -42,6 +42,16 @@ namespace rhi = ludus::graphics::rhi;
 namespace shaders = ludus::shaders;
 namespace
 {
+QJsonObject DescribeStatistics(const profiling::GpuPassStatistics& counts)
+{
+    const auto encode = [](bool hasCount, uint64 count) {
+        return hasCount == true ? QJsonValue(static_cast<qint64>(count)) : QJsonValue(QJsonValue::Null);
+    };
+    return {{QStringLiteral("vertex_invocations"), encode(counts.HasVertexInvocations, counts.VertexInvocations)},
+            {QStringLiteral("fragment_invocations"), encode(counts.HasFragmentInvocations, counts.FragmentInvocations)},
+            {QStringLiteral("passing_samples"), encode(counts.HasPassingSamples, counts.PassingSamples)}};
+}
+
 void OpenFixtureWorld(const QDir& project, const QString& worldPath, WorldWorkspace& inoutWorkspace)
 {
     ProjectStore projects;
@@ -275,6 +285,15 @@ TEST_CASE("The MakeHuman World opens with skin, masked hair and two typed eyes",
     CHECK(leftMesh != rightMesh);
 }
 
+TEST_CASE("Raster benchmark distinguishes a zero sample count from missing invocations", "[editor][profiling]")
+{
+    const QJsonObject counts =
+        DescribeStatistics({ .VertexInvocations = 12, .HasVertexInvocations = true, .HasPassingSamples = true });
+    CHECK(counts.value(QStringLiteral("vertex_invocations")).toInteger() == 12);
+    CHECK(counts.value(QStringLiteral("fragment_invocations")).isNull() == true);
+    CHECK(counts.value(QStringLiteral("passing_samples")).toInteger(-1) == 0);
+}
+
 TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchmark]")
 {
     const QString root = qEnvironmentVariable("LUDUS_RASTER_BENCHMARK_PROJECT");
@@ -414,10 +433,21 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
         QJsonArray cpuRenderMilliseconds;
         QJsonArray passFrames;
         QJsonArray passNames;
-        for (uint32 frame = 0; frame < WARMUP_FRAMES + MEASURED_FRAMES; ++frame)
+        QJsonArray passStatistics;
+        QJsonArray droppedPasses;
+        QJsonArray statisticsFrameMilliseconds;
+        QJsonArray statisticsCpuMilliseconds;
+        bool hasVertexQueries = false;
+        bool hasFragmentQueries = false;
+        bool hasOcclusionQueries = false;
+        // Alternate the pair order. Keep the existing timing series free of counter overhead.
+        constexpr uint32 PAIR_SIZE = 2;
+        for (uint32 iteration = 0; iteration < PAIR_SIZE * (WARMUP_FRAMES + MEASURED_FRAMES); ++iteration)
         {
+            const uint32 frame = iteration / PAIR_SIZE;
+            const bool shouldMeasure = iteration % PAIR_SIZE == frame % PAIR_SIZE;
             REQUIRE(rhi::ArmGpuTiming(device) == rhi::RasterStatus::Ready);
-            REQUIRE(rhi::ArmGpuPassTimings(device) == rhi::RasterStatus::Ready);
+            REQUIRE(rhi::ArmGpuPassTimings(device, shouldMeasure) == rhi::RasterStatus::Ready);
             rhi::SubmissionToken completion;
             timer.restart();
             status = graph.Render(surface, BENCHMARK_WIDTH, BENCHMARK_HEIGHT, completion);
@@ -441,8 +471,8 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
             {
                 continue;
             }
-            frames.append(static_cast<float64>(timing.DurationNanoseconds) / NANOSECONDS_PER_MILLISECOND);
-            cpuRenderMilliseconds.append(cpuMilliseconds);
+            const float64 frameMilliseconds =
+                static_cast<float64>(timing.DurationNanoseconds) / NANOSECONDS_PER_MILLISECOND;
             if (passNames.isEmpty() == true)
             {
                 // Name each physical pass by its innermost scope, as the viewport statistics do, so the deferred
@@ -452,6 +482,30 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
                     passNames.append(QString::fromUtf8(passes.Passes[pass].InnerScope.Name.GetData()));
                 }
             }
+            REQUIRE(static_cast<usize>(passNames.size()) == passes.Count);
+            for (usize pass = 0; pass < passes.Count; ++pass)
+            {
+                REQUIRE(passNames.at(static_cast<qsizetype>(pass)).toString() ==
+                        QString::fromUtf8(passes.Passes[pass].InnerScope.Name.GetData()));
+            }
+            if (shouldMeasure == true)
+            {
+                statisticsFrameMilliseconds.append(frameMilliseconds);
+                statisticsCpuMilliseconds.append(cpuMilliseconds);
+                hasVertexQueries = passes.HasVertexQueries;
+                hasFragmentQueries = passes.HasFragmentQueries;
+                hasOcclusionQueries = passes.HasOcclusionQueries;
+                QJsonArray counts;
+                for (usize pass = 0; pass < passes.Count; ++pass)
+                {
+                    counts.append(DescribeStatistics(passes.Passes[pass].Statistics));
+                }
+                passStatistics.append(counts);
+                droppedPasses.append(static_cast<qint64>(passes.DroppedPasses));
+                continue;
+            }
+            frames.append(frameMilliseconds);
+            cpuRenderMilliseconds.append(cpuMilliseconds);
             QJsonArray passMilliseconds;
             for (usize pass = 0; pass < passes.Count; ++pass)
             {
@@ -629,6 +683,13 @@ TEST_CASE("Supplied World times lit raster passes", "[.raster-mesh-light-benchma
             {QStringLiteral("gpu_frame_ms"), frames},
             {QStringLiteral("pass_names"), passNames},
             {QStringLiteral("pass_ms"), passFrames},
+            {QStringLiteral("pass_statistics"), passStatistics},
+            {QStringLiteral("statistics_dropped_passes"), droppedPasses},
+            {QStringLiteral("has_vertex_queries"), hasVertexQueries},
+            {QStringLiteral("has_fragment_queries"), hasFragmentQueries},
+            {QStringLiteral("has_occlusion_queries"), hasOcclusionQueries},
+            {QStringLiteral("statistics_gpu_frame_ms"), statisticsFrameMilliseconds},
+            {QStringLiteral("statistics_cpu_render_ms"), statisticsCpuMilliseconds},
             {QStringLiteral("skin_control"), shouldCompareSkin == true ? materialControl : QJsonObject{}},
             {QStringLiteral("hair_control"), shouldCompareHair == true ? materialControl : QJsonObject{}},
             {QStringLiteral("eye_control"), shouldCompareEye == true ? materialControl : QJsonObject{}}};

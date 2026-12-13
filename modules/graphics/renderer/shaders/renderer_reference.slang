@@ -864,6 +864,11 @@ struct Bsdf
     // (ComputeSubsurfaceTransmission). Zero for every other surface.
     float3 SubsurfaceViewWorld;
 };
+// IsOpticalSmoothConductor (reference_path.cpp): an optical capture reflects a smooth conductor as a mirror.
+bool IsOpticalSmoothConductor(Bsdf bsdf)
+{
+    return HasOpticalConnections() == true && IsSmoothConductorModel(bsdf.Model, bsdf.Alpha, bsdf.AlphaV) == true;
+}
 MaterialProgramInputs MakeMaterialProgramInputs(Bsdf bsdf)
 {
     MaterialProgramInputs inputs;
@@ -2800,8 +2805,9 @@ bool ConnectLightVertex(inout PathSample inoutPath,
                           vertexNormalWorld,
                           vertexBsdf) == false)
         return false;
-    if (IsDielectricModel(vertexBsdf.Model) == true)
-        return true; // Coherent relays through glass stay with the camera strategies.
+    // Coherent relays through glass and smooth conductors stay with the camera strategies.
+    if (IsDielectricModel(vertexBsdf.Model) == true || IsOpticalSmoothConductor(vertexBsdf) == true)
+        return true;
     // Next-event estimation's proposal at y1 for the same endpoint or direction.
     ReferenceIncidentLight incident =
         endpoint.Triangle != NO_TRIANGLE
@@ -3225,7 +3231,8 @@ PathSample TracePath(uint pixel, uint sample)
                     TransportSubsurfaceView(entryViewWorld, entryNormalWorld, geometricNormalWorld);
             }
         }
-        bool isSpecular = IsDielectricModel(bsdf.Model);
+        bool isSmoothConductor = IsOpticalSmoothConductor(bsdf);
+        bool isSpecular = IsDielectricModel(bsdf.Model) == true || isSmoothConductor == true;
         ReferenceReceiverFrame frame = previousFrame;
         TargetTotal targetTotal = MakeTargetTotal();
         if (isResampled == true && isSpecular == false)
@@ -3340,7 +3347,15 @@ PathSample TracePath(uint pixel, uint sample)
         CoatingSample coating = (CoatingSample)0;
         DielectricSample specular = (DielectricSample)0;
         float3 outgoingWorld;
-        if (isSpecular == true)
+        if (isSmoothConductor == true)
+        {
+            SmoothConductorSample mirror = SampleSmoothConductor(bsdf.Eta, bsdf.K, normalWorld, viewWorld);
+            specular.DirectionWorld = mirror.DirectionWorld;
+            specular.Weight = mirror.Weight;
+            specular.HasSample = mirror.HasSample;
+            outgoingWorld = specular.HasSample == true ? specular.DirectionWorld : float3(0);
+        }
+        else if (isSpecular == true)
         {
             specular = SampleDielectric(bsdf.Model,
                                         ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
@@ -3412,20 +3427,26 @@ PathSample TracePath(uint pixel, uint sample)
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
                 if (IsPolarimetric() == true)
                 {
-                    // The shading normal faces the viewer, as SampleDielectric requires. Coated samples carry a path
+                    // The shading normal faces the viewer, as SampleDielectric and SampleSmoothConductor require. A
+                    // smooth conductor reflects with the Fresnel matrix of its index. Coated samples carry a path
                     // representation, whose zero specular value depolarizes.
                     if (isSpecular == true)
+                    {
+                        float cosine = dot(normalWorld, viewWorld);
                         ScatterWavePolarization(
                             path.Polarization,
                             -outgoingWorld,
                             normalWorld,
-                            MakeWaveDielectricMueller(
-                                dot(normalWorld, viewWorld),
-                                ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
-                                bsdf.Model == MaterialModel::ThinDielectric,
-                                bsdf.IsViewerInside,
-                                isTransmitted == false),
+                            isSmoothConductor == true
+                                ? MakeWaveConductorMueller(cosine, GetReferenceWaveIndex(bsdf))
+                                : MakeWaveDielectricMueller(
+                                      cosine,
+                                      ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
+                                      bsdf.Model == MaterialModel::ThinDielectric,
+                                      bsdf.IsViewerInside,
+                                      isTransmitted == false),
                             1);
+                    }
                     else
                         ScatterReferenceBsdfPolarization(path.Polarization,
                                                          bsdf,
@@ -3472,10 +3493,14 @@ PathSample TracePath(uint pixel, uint sample)
 #if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
             if (HasOpticalConnections() == true)
             {
+                // A smooth conductor is a reflecting surface event, like a thin pane's reflection: both legs lie
+                // outside.
                 if (isSpecular == true)
                     AppendWaveRelayEvent(relay,
                                          bsdf.Model == MaterialModel::Dielectric,
-                                         ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
+                                         isSmoothConductor == true
+                                             ? 1.0
+                                             : ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
                                          bsdf.IsViewerInside,
                                          isTransmitted == false,
                                          positionWorld);

@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/graphics/rhi/adapter.h>
+#include <ludus/graphics/rhi/rhi.h>
 
 #include <string_view>
 
@@ -24,6 +25,12 @@ namespace ludus::graphics::rhi::internal
 void SetAdapterRequest(const AdapterIdentity& adapter) noexcept;
 /// Requested identity, or null when the automatic choice applies.
 [[nodiscard]] const AdapterIdentity* GetRequestedAdapterOrNull() noexcept;
+/// Report an adapter selection failure through the optional startup output and the RHI log.
+void ReportAdapterSelectionMessage(std::string_view message, StartupInfo* failureOrNull) noexcept;
+/// Name the first two matching drivers and explain how to resolve the selection.
+void ReportAmbiguousAdapter(const AdapterDriverInfo& first,
+                            const AdapterDriverInfo& second,
+                            StartupInfo* failureOrNull) noexcept;
 /// Store a reported UTF-8 name, shortened at a code point boundary to the name capacity; a name
 /// with an ill-formed sequence keeps only the well-formed bytes before it.
 void AssignAdapterName(std::string_view reported, AdapterName& outName) noexcept;

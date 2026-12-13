@@ -273,6 +273,8 @@ struct WaveSymmetricAxes final
     float64 Cosine = 1;
     float64 Sine = 0;
 };
+/// Decompose `value` into WaveSymmetricAxes. An isotropic matrix keeps the first axis (Cosine 1, Sine 0); equal
+/// diagonals with XY != 0 give the diagonal eigenvector, with no atan2 of a zero denominator.
 [[nodiscard]] WaveSymmetricAxes DecomposeWaveSymmetric(const WaveTransverseSymmetric& value) noexcept;
 /// Paraxial astigmatism of a chain's Gaussian mode, carried leg by leg (render-graph-authoring.md, "Astigmatic
 /// relays"). Oblique refraction between different indices magnifies the beam in the plane of incidence by

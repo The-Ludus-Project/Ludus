@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/foundation/strings/static_string.hpp>
 #include <ludus/graphics/rhi/profile.h>
 #include <ludus/platform/native_window.h>
 
@@ -128,6 +129,10 @@ enum class RequirementFailure : ludus::foundation::uint8
     /// A required general raster/compute limit or format/use constraint was unmet.
     Profile,
 };
+/// Maximum bytes for adapter selection diagnostics, including two bounded driver names
+/// and instructions for resolving a conflicting selection.
+inline constexpr ludus::foundation::usize MAX_ADAPTER_SELECTION_MESSAGE_BYTES = 768;
+
 struct StartupInfo final
 {
     /// The backend actually selected for this session (not merely requested).
@@ -144,6 +149,8 @@ struct StartupInfo final
     RequirementFailure UnmetRequirement = RequirementFailure::None;
     /// First unmet required profile constraint of the final attempt; preserved on failure.
     ProfileDiagnostic ProfileFailure;
+    /// Details and repair for an ambiguous adapter selection. Empty on unrelated startup outcomes.
+    ludus::foundation::StaticString<MAX_ADAPTER_SELECTION_MESSAGE_BYTES> AdapterSelectionMessage;
 };
 /// @brief Start the main-thread session using Auto backend selection.
 ///

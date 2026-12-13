@@ -77,7 +77,7 @@ uint32 CheckNode(const internal::ReferenceSceneData& scene, uint32 node, Array<u
     const internal::ReferenceBvhNode& value = scene.Nodes[node];
     if (value.Count != 0)
     {
-        CHECK(value.Count <= internal::REFERENCE_BVH_MAX_LEAF_TRIANGLES);
+        CHECK(value.Count <= internal::REFERENCE_BVH_MAX_LEAF_PRIMITIVES);
         for (uint32 i = value.First; i < value.First + value.Count; ++i)
         {
             const internal::ReferenceTriangle& triangle = scene.Triangles[scene.Order[i]];

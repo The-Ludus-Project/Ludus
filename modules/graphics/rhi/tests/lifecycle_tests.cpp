@@ -2,6 +2,7 @@
 #include "internal/backend.h"
 #include "internal/lifecycle.h"
 #include "internal/owner.h"
+#include "internal/presentation.h"
 #include "internal/resources.h"
 #include "internal/surface.h"
 #include "reference_raster.h"
@@ -118,6 +119,7 @@ void SelectSurface(foundation::usize slot) noexcept
 {
     SelectedSurface = slot;
 }
+void PollPresentation(foundation::usize) noexcept {}
 SurfaceCompletion GetSurfaceCompletion(foundation::usize slot) noexcept
 {
     return SurfaceCompletions[slot];

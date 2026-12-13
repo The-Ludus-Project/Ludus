@@ -49,6 +49,8 @@ using ludus::platform::HOSTED_ADAPTER_UUID_BYTES;
 using ludus::platform::HOSTED_SURFACE_IMAGE_COUNT;
 using ludus::platform::HostedAdapterIdentity;
 using ludus::platform::HostedEndpointStatus;
+using ludus::platform::HostedFrameNotice;
+using ludus::platform::HostedFrameNoticeKind;
 using ludus::platform::HostedHandleKind;
 using ludus::platform::HostedImageFormat;
 using ludus::platform::HostedImageHandle;
@@ -581,6 +583,97 @@ TEST_CASE("Presents reach the endpoint and releases reach the window in order", 
           HostedEndpointStatus::InvalidArgument);
 }
 
+namespace
+{
+HostedSurfaceStatus TakeFrameNoticeWithin(HostedSurfaceChannel& inoutChannel, HostedFrameNotice& outNotice)
+{
+    HostedSurfaceStatus status = HostedSurfaceStatus::Busy;
+    for (usize i = 0; i < PUMP_ROUNDS && status == HostedSurfaceStatus::Busy; ++i)
+    {
+        status = inoutChannel.TakeFrameNotice(outNotice);
+    }
+    return status;
+}
+
+void RequireFrameNotice(HostedSurfaceChannel& inoutChannel, const HostedFrameNotice& expected)
+{
+    HostedFrameNotice notice;
+    REQUIRE(TakeFrameNoticeWithin(inoutChannel, notice) == HostedSurfaceStatus::Ok);
+    CHECK(notice.Kind == expected.Kind);
+    CHECK(notice.Generation == 1);
+    CHECK(notice.Image == expected.Image);
+    CHECK(notice.Sequence == expected.Sequence);
+}
+} // namespace
+
+TEST_CASE("A tracking window reports each frame's announcement, presentation and release in order",
+          "[platform][hosted][surface]")
+{
+    SurfacePair pair;
+    Connect(pair, false);
+    PublishDescriptorGeneration(pair, 1);
+    HostedSurfaceChannel& channel = pair.GetChannel();
+    HostedFrameNotice notice;
+    // Without tracking nothing is kept, so a producer that never drains loses nothing.
+    CHECK(channel.TakeFrameNotice(notice) == HostedSurfaceStatus::Unavailable);
+    REQUIRE(channel.Present(1, 0, 1) == HostedSurfaceStatus::Ok);
+    REQUIRE(channel.TrackFrames());
+
+    REQUIRE(channel.Present(1, 1, 2) == HostedSurfaceStatus::Ok);
+    channel.DiscardFrame(1, 2, 3);
+    REQUIRE(channel.Present(1, 2, 4) == HostedSurfaceStatus::Ok);
+    RequireFrameNotice(channel, { .Kind = HostedFrameNoticeKind::Announced, .Image = 1, .Sequence = 2 });
+    RequireFrameNotice(channel, { .Kind = HostedFrameNoticeKind::Discarded, .Image = 2, .Sequence = 3 });
+    RequireFrameNotice(channel, { .Kind = HostedFrameNoticeKind::Announced, .Image = 2, .Sequence = 4 });
+    CHECK(channel.TakeFrameNotice(notice) == HostedSurfaceStatus::Busy);
+
+    HostedSurfaceEvent event;
+    for (usize i = 0; i < 3; ++i)
+    {
+        REQUIRE(TryTakeEvent(pair, event));
+    }
+    // Frame 2 is shown, then replaced by frame 4; frame 1 was announced before tracking began.
+    CHECK(pair.Session.SendPresented(1, 1, 2) == HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendRelease(1, 0) == HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendPresented(1, 2, 4) == HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendRelease(1, 1) == HostedEndpointStatus::Ok);
+    // A repeated report of a shown frame changes nothing.
+    CHECK(pair.Session.SendPresented(1, 2, 4) == HostedEndpointStatus::Ok);
+    CHECK(pair.Session.SendRelease(1, 2) == HostedEndpointStatus::Ok);
+    RequireFrameNotice(channel, { .Kind = HostedFrameNoticeKind::Presented, .Image = 1, .Sequence = 2 });
+    RequireFrameNotice(channel, { .Kind = HostedFrameNoticeKind::Presented, .Image = 2, .Sequence = 4 });
+    RequireFrameNotice(channel, { .Kind = HostedFrameNoticeKind::Released, .Image = 1, .Sequence = 2 });
+    RequireFrameNotice(channel, { .Kind = HostedFrameNoticeKind::Released, .Image = 2, .Sequence = 4 });
+    CHECK(channel.TakeFrameNotice(notice) == HostedSurfaceStatus::Busy);
+
+    // The producer still takes every release, including the one announced before tracking.
+    HostedImageRelease release;
+    for (const uint32 image : {0U, 1U, 2U})
+    {
+        REQUIRE(TakeReleaseWithin(channel, release) == HostedSurfaceStatus::Ok);
+        CHECK(release.Image == image);
+    }
+    CHECK(pair.Session.SendPresented(0, 0, 1) == HostedEndpointStatus::InvalidArgument);
+    CHECK(pair.Session.SendPresented(1, 0, 0) == HostedEndpointStatus::InvalidArgument);
+}
+
+TEST_CASE("A window refuses a Presented for a frame it never announced", "[platform][hosted][surface]")
+{
+    SurfacePair pair;
+    Connect(pair, false);
+    PublishDescriptorGeneration(pair, 1);
+    HostedSurfaceChannel& channel = pair.GetChannel();
+    REQUIRE(channel.TrackFrames());
+    REQUIRE(channel.Present(1, 0, 1) == HostedSurfaceStatus::Ok);
+    HostedSurfaceEvent event;
+    REQUIRE(TryTakeEvent(pair, event));
+    CHECK(pair.Session.SendPresented(1, 0, 2) == HostedEndpointStatus::Ok);
+    HostedFrameNotice notice;
+    REQUIRE(TakeFrameNoticeWithin(channel, notice) == HostedSurfaceStatus::Ok);
+    CHECK(notice.Kind == HostedFrameNoticeKind::Announced);
+    CHECK(TakeFrameNoticeWithin(channel, notice) == HostedSurfaceStatus::Disconnected);
+}
+
 TEST_CASE("A consumer that stops taking events holds the producer back", "[platform][hosted][surface]")
 {
     SurfacePair pair;
@@ -890,6 +983,23 @@ TEST_CASE("Hosted recording messages round-trip through the recording codec", "[
     CHECK(received.HasCpuInterval);
     CHECK(received.EndTicks == 162);
     CHECK(std::strcmp(received.Name.GetData(), "Scene/Opaque") == 0);
+
+    sample.RecordingSample.Kind = HostedPassKind::Raster;
+    sample.RecordingSample.Statistics =
+    {
+        .VertexInvocations = 12,
+        .HasVertexInvocations = true,
+        .HasPassingSamples = true,
+    };
+    REQUIRE(hosted::TryEncodeMessage(sample, {bytes.GetData(), bytes.GetSize()}, size));
+    REQUIRE(hosted::TryDecodeMessage({bytes.GetData(), size}, decoded, consumed) == hosted::DecodeStatus::Ok);
+    CHECK(received.Statistics.HasVertexInvocations);
+    CHECK(received.Statistics.VertexInvocations == 12);
+    CHECK(received.Statistics.HasPassingSamples);
+    CHECK(received.Statistics.PassingSamples == 0);
+    CHECK_FALSE(received.Statistics.HasFragmentInvocations);
+    sample.RecordingSample.Kind = HostedPassKind::Compute;
+    CHECK_FALSE(hosted::IsValidRecordingSample(sample.RecordingSample));
 
     // Name padding past the terminator is reserved.
     ludus::foundation::StaticArray<uint8, hosted::MAX_MESSAGE_BYTES> padded = bytes;

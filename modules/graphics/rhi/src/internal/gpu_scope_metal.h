@@ -34,6 +34,11 @@ struct GpuScopeMetalState final
 {
     internal::GpuPassTimingBuffer PassTimings;
     id<MTLCounterSampleBuffer> PassSamplesOrNull = nil;
+    id<MTLCounterSampleBuffer> StatisticsOrNull = nil;
+    bool HasCheckedStatistics = false;
+    bool HasVertexCounter = false;
+    bool HasFragmentCounter = false;
+    bool HasPassingCounter = false;
     id<MTLCommandBuffer> PassCommandOrNull = nil;
     /// Innermost open scope name, which labels each new encoder; nil without a scope.
     NSString* PassLabelOrNull = nil;
@@ -113,6 +118,11 @@ internal::ClockCalibration ToCalibration(const ClockSample& sample) noexcept
 void ResetPassTimings() noexcept
 {
     GetGpuScopeMetal().PassSamplesOrNull = nil;
+    GetGpuScopeMetal().StatisticsOrNull = nil;
+    GetGpuScopeMetal().HasCheckedStatistics = false;
+    GetGpuScopeMetal().HasVertexCounter = false;
+    GetGpuScopeMetal().HasFragmentCounter = false;
+    GetGpuScopeMetal().HasPassingCounter = false;
     GetGpuScopeMetal().PassCommandOrNull = nil;
     GetGpuScopeMetal().PassLabelOrNull = nil;
     ClearScopeLabels();
@@ -120,6 +130,51 @@ void ResetPassTimings() noexcept
     GetGpuScopeMetal().ScopeEncoderDepth = 0;
     GetGpuScopeMetal().HasPassSubmitClock = false;
     GetGpuScopeMetal().PassTimings.Reset();
+}
+// Thanks to Apple, Metal MTLCounters.h, MTLCounterResultStatistic. Difference each
+// counter over its own stage, never across the potentially overlapping stages.
+bool TryMeasureCounter(uint64 begin, uint64 end, uint64& outCount) noexcept
+{
+    if (begin == MTLCounterErrorValue || end == MTLCounterErrorValue || end < begin)
+    {
+        return false;
+    }
+    outCount = end - begin;
+    return true;
+}
+void ReadPassStatistics(GpuPassTimings& inoutReport) noexcept
+{
+    if (inoutReport.HasVertexQueries == false && inoutReport.HasFragmentQueries == false &&
+        inoutReport.HasOcclusionQueries == false)
+    {
+        return;
+    }
+    const usize count = inoutReport.Count * PASS_SAMPLE_STRIDE;
+    NSData* dataOrNull = [GetGpuScopeMetal().StatisticsOrNull resolveCounterRange:NSMakeRange(0, count)];
+    if (dataOrNull == nil || dataOrNull.length != count * sizeof(MTLCounterResultStatistic))
+    {
+        return;
+    }
+    const uint8* bytes = static_cast<const uint8*>(dataOrNull.bytes);
+    for (usize index = 0; index < inoutReport.Count; ++index)
+    {
+        GpuPassTiming& pass = inoutReport.Passes[index];
+        if (pass.Kind != GpuPassKind::Raster)
+        {
+            continue;
+        }
+        StaticArray<MTLCounterResultStatistic, PASS_SAMPLE_STRIDE> values;
+        std::memcpy(values.GetData(), bytes + index * sizeof(values), sizeof(values));
+        profiling::GpuPassStatistics& counts = pass.Statistics;
+        counts.HasVertexInvocations =
+            TryMeasureCounter(values[0].vertexInvocations, values[1].vertexInvocations, counts.VertexInvocations);
+        counts.HasFragmentInvocations = TryMeasureCounter(values[2].fragmentInvocations,
+                                                          values[FRAGMENT_END_SAMPLE].fragmentInvocations,
+                                                          counts.FragmentInvocations);
+        counts.HasPassingSamples = TryMeasureCounter(values[2].fragmentsPassed,
+                                                     values[FRAGMENT_END_SAMPLE].fragmentsPassed,
+                                                     counts.PassingSamples);
+    }
 }
 GpuPassTimings PollPassTimings() noexcept
 {
@@ -191,13 +246,14 @@ GpuPassTimings PollPassTimings() noexcept
                 }
             }
         }
+        ReadPassStatistics(report);
         report.State = GpuTimingState::Available;
         GetGpuScopeMetal().PassCommandOrNull = nil;
         GetGpuScopeMetal().HasPassSubmitClock = false;
     }
     return report;
 }
-RasterStatus ArmPassTimings() noexcept
+RasterStatus ArmPassTimings(bool shouldCollectStatistics) noexcept
 {
     static_cast<void>(PollPassTimings());
     if (GetMetal().Device == nil)
@@ -247,7 +303,57 @@ RasterStatus ArmPassTimings() noexcept
             return RasterStatus::OutOfMemory;
         }
     }
-    GetGpuScopeMetal().PassTimings.Arm();
+    GpuScopeMetalState& state = GetGpuScopeMetal();
+    state.PassTimings.Arm();
+    if (shouldCollectStatistics == true && state.HasCheckedStatistics == false)
+    {
+        state.HasCheckedStatistics = true;
+        for (id<MTLCounterSet> counterSet in GetMetal().Device.counterSets)
+        {
+            if ([counterSet.name isEqualToString:MTLCommonCounterSetStatistic] == YES)
+            {
+                // Apple permits a partial common set. The resolved layout still includes the
+                // omitted members, filled with MTLCounterErrorValue.
+                for (id<MTLCounter> counter in counterSet.counters)
+                {
+                    if ([counter.name isEqualToString:MTLCommonCounterVertexInvocations] == YES)
+                    {
+                        state.HasVertexCounter = true;
+                    }
+                    else if ([counter.name isEqualToString:MTLCommonCounterFragmentInvocations] == YES)
+                    {
+                        state.HasFragmentCounter = true;
+                    }
+                    else if ([counter.name isEqualToString:MTLCommonCounterFragmentsPassed] == YES)
+                    {
+                        state.HasPassingCounter = true;
+                    }
+                }
+                if (state.HasVertexCounter == false && state.HasFragmentCounter == false &&
+                    state.HasPassingCounter == false)
+                {
+                    break;
+                }
+                MTLCounterSampleBufferDescriptor* descriptorOrNull = [MTLCounterSampleBufferDescriptor new];
+                if (descriptorOrNull != nil)
+                {
+                    descriptorOrNull.counterSet = counterSet;
+                    descriptorOrNull.sampleCount = PASS_SAMPLE_COUNT;
+                    descriptorOrNull.storageMode = MTLStorageModeShared;
+                    descriptorOrNull.label = @"Ludus per-pass statistics";
+                    state.StatisticsOrNull = [GetMetal().Device newCounterSampleBufferWithDescriptor:descriptorOrNull
+                                                                                               error:nullptr];
+                }
+                state.HasCheckedStatistics = state.StatisticsOrNull != nil;
+                break;
+            }
+        }
+    }
+    GpuPassTimings& report = state.PassTimings.GetReport();
+    const bool hasBuffer = shouldCollectStatistics == true && state.StatisticsOrNull != nil;
+    report.HasVertexQueries = hasBuffer == true && state.HasVertexCounter == true;
+    report.HasFragmentQueries = hasBuffer == true && state.HasFragmentCounter == true;
+    report.HasOcclusionQueries = hasBuffer == true && state.HasPassingCounter == true;
     return RasterStatus::Ready;
 }
 // Thanks to Apple, "pushDebugGroup(_:)" and "label", Metal command-buffer/encoder
@@ -385,6 +491,16 @@ void ConfigurePassTiming(MTLRenderPassDescriptor* description) noexcept
         attachment.endOfVertexSampleIndex = first + 1;
         attachment.startOfFragmentSampleIndex = first + 2;
         attachment.endOfFragmentSampleIndex = first + PASS_SAMPLE_STRIDE - 1;
+        const GpuPassTimings& report = GetGpuScopeMetal().PassTimings.GetReport();
+        if (report.HasVertexQueries == true || report.HasFragmentQueries == true || report.HasOcclusionQueries == true)
+        {
+            MTLRenderPassSampleBufferAttachmentDescriptor* statistics = description.sampleBufferAttachments[1];
+            statistics.sampleBuffer = GetGpuScopeMetal().StatisticsOrNull;
+            statistics.startOfVertexSampleIndex = attachment.startOfVertexSampleIndex;
+            statistics.endOfVertexSampleIndex = attachment.endOfVertexSampleIndex;
+            statistics.startOfFragmentSampleIndex = attachment.startOfFragmentSampleIndex;
+            statistics.endOfFragmentSampleIndex = attachment.endOfFragmentSampleIndex;
+        }
     }
 }
 void ConfigurePassTiming(MTLComputePassDescriptor* description, GpuPassKind kind = GpuPassKind::Compute) noexcept

@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import socket
+import struct
 from types import SimpleNamespace
 import tempfile
 import unittest
@@ -76,6 +78,46 @@ class ToolingTests(unittest.TestCase):
             self.assertIsNone(supervisor.candidate)
             self.assertIsNone(supervisor.probe)
             self.assertFalse(supervisor.host_frames)
+
+    def test_host_exit_preserves_the_buffered_start_result(self):
+        in_fd, input_write = os.pipe()
+        out_read, out_fd = os.pipe()
+        for fd in (in_fd, input_write, out_read, out_fd):
+            self.addCleanup(os.close, fd)
+        supervisor = PlaySupervisor(None, in_fd, out_fd)
+        control, peer = socket.socketpair()
+        self.addCleanup(control.close)
+        self.addCleanup(peer.close)
+        control.setblocking(False)
+        supervisor.control = control
+        supervisor.project = self.root / "ludus.project.json"
+        supervisor.plan = SimpleNamespace(descriptor=SimpleNamespace(preset="development"))
+        supervisor.epoch = "0000000000000001"
+        supervisor.session = "0000000000000002"
+        request = "0000000000000003"
+        generation = "0000000000000004"
+        supervisor.active = dict(generation=generation)
+        supervisor.candidate = dict(kind="start", request=request)
+        supervisor.pending[request] = dict(result=None)
+        supervisor.send_host(dict(command="Status"))
+        payload = json.dumps(dict(protocol=1, epoch=supervisor.epoch, session=supervisor.session,
+                                  event="ModuleReady", generation=generation)).encode()
+
+        def report_exit():
+            peer.sendall(struct.pack("<I", len(payload)) + payload)
+            peer.close()
+            return 0, None
+
+        supervisor.child = SimpleNamespace(
+            pid=123, stdout_fd=None, stderr_fd=None, wait_exit_nowait=report_exit,
+            finalize_normal=lambda: SimpleNamespace(confirmed=True, exit_code=0, signal=None))
+        with patch("play_tool.debugger_stopped", return_value=False), patch("play_tool.read_pipe", return_value=b""), \
+             patch("play_tool.collect_generations"):
+            supervisor.pump_host()
+
+        self.assertEqual("Ok", supervisor.pending[request]["result"]["status"])
+        events = [json.loads(frame) for frame in supervisor.output.frames]
+        self.assertEqual(["ready", "result", "host", "ended"], [event["type"] for event in events])
 
     def test_v2_uses_canonical_saved_sdk_and_exact_compiler(self):
         sdk = _write_sdk_prefix(self.root / "sdk", _manifest_json())

@@ -1,7 +1,7 @@
 // RG3 runtime generations through the installed SDK, natively and in a browser.
-// The installed ludus_compile_render_graph helper cooks two offscreen graphs into
+// The installed ludus_compile_render_graph helper cooks offscreen graphs into
 // compiled headers and `.lurgrt` runtime generations: the opaque static graph and
-// the masked graph whose authored coverage reads a per-draw uniform value. For each,
+// the masked graph with per-draw uniforms, plus a native two-pass transparency graph. For each,
 // this consumer renders the header's graph, then decodes the generation and
 // activates it twice through RenderGraphActivation. Every exported RGBA8 byte of
 // each activated generation must equal the compiled header's bytes; reading back
@@ -14,6 +14,10 @@
 #include "rg3_runtime_package.h"
 
 #include <ludus/foundation/base/config.h>
+#if !defined(LUDUS_PLATFORM_WEB)
+#    include "rg3_transparent.h"
+#    include "rg3_transparent_package.h"
+#endif
 #include <ludus/foundation/base/pointer.hpp>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -42,7 +46,7 @@ constexpr uint32 WIDTH = 96;
 constexpr uint32 HEIGHT = 64;
 constexpr usize BYTES_PER_PIXEL = 4;
 constexpr usize PIXEL_BYTES = usize{WIDTH} * HEIGHT * BYTES_PER_PIXEL;
-/// Both graphs export their color target as logical resource zero.
+/// All graphs export their color target as logical resource zero.
 constexpr uint32 EXPORTED_COLOR = 0;
 /// Activate the same generation twice: a first activation and a replacement at a frame boundary.
 constexpr uint64 GENERATION_COUNT = 2;
@@ -59,7 +63,15 @@ constexpr usize CENTER_PIXEL = GetPixel(WIDTH / 2, HEIGHT / 2);
 /// Masked graph probes at mid height: mesh x = +0.125 is covered, x = -0.125 is below the threshold.
 constexpr usize KEPT_PIXEL = GetPixel(54, HEIGHT / 2);
 constexpr usize DISCARDED_PIXEL = GetPixel(42, HEIGHT / 2);
-/// One cooked graph: compiled header entry points, host interface and embedded runtime generation.
+/// Scene used to qualify a two-pass graph, or None for the original single-pass fixtures.
+enum class Composite : uint8
+{
+    None,
+    Panes,
+    Blocked,
+    LayerOverride,
+    EqualDepth,
+};
 struct GraphFixture final
 {
     renderer::RenderGraphPlan (*MakePlan)() noexcept = nullptr;
@@ -69,21 +81,44 @@ struct GraphFixture final
     BorrowedView<const uint8> Package;
     BorrowedView<const renderer::RenderGraphRecipeKey> Recipes;
     bool IsMasked = false;
+    Composite Scene = Composite::None;
 };
+#if defined(LUDUS_PLATFORM_WEB)
 constexpr usize FIXTURE_COUNT = 2;
-const StaticArray<GraphFixture, FIXTURE_COUNT> FIXTURES{
-    {{opaque::MakePlan,
-      opaque::MakePrograms,
-      {opaque::INTERFACE_IDENTITY.GetData(), opaque::INTERFACE_IDENTITY.GetSize()},
-      {RG3_RUNTIME_PACKAGE.GetData(), RG3_RUNTIME_PACKAGE.GetSize()},
-      {opaque::RECIPE_KEYS.GetData(), opaque::RECIPE_KEYS.GetSize()},
-      false},
-     {masked::MakePlan,
-      masked::MakePrograms,
-      {masked::INTERFACE_IDENTITY.GetData(), masked::INTERFACE_IDENTITY.GetSize()},
-      {RG3_MASKED_PACKAGE.GetData(), RG3_MASKED_PACKAGE.GetSize()},
-      {masked::RECIPE_KEYS.GetData(), masked::RECIPE_KEYS.GetSize()},
-      true}}};
+#else
+namespace panes = ludus::render_graph_packages::rg3_transparent;
+constexpr usize FIXTURE_COUNT = 6;
+GraphFixture MakeTransparentFixture(Composite scene) noexcept
+{
+    return {panes::MakePlan,
+            panes::MakePrograms,
+            {panes::INTERFACE_IDENTITY.GetData(), panes::INTERFACE_IDENTITY.GetSize()},
+            {RG3_TRANSPARENT_PACKAGE.GetData(), RG3_TRANSPARENT_PACKAGE.GetSize()},
+            {panes::RECIPE_KEYS.GetData(), panes::RECIPE_KEYS.GetSize()},
+            false,
+            scene};
+}
+#endif
+const StaticArray<GraphFixture, FIXTURE_COUNT> FIXTURES{{
+    {opaque::MakePlan,
+     opaque::MakePrograms,
+     {opaque::INTERFACE_IDENTITY.GetData(), opaque::INTERFACE_IDENTITY.GetSize()},
+     {RG3_RUNTIME_PACKAGE.GetData(), RG3_RUNTIME_PACKAGE.GetSize()},
+     {opaque::RECIPE_KEYS.GetData(), opaque::RECIPE_KEYS.GetSize()},
+     false},
+    {masked::MakePlan,
+     masked::MakePrograms,
+     {masked::INTERFACE_IDENTITY.GetData(), masked::INTERFACE_IDENTITY.GetSize()},
+     {RG3_MASKED_PACKAGE.GetData(), RG3_MASKED_PACKAGE.GetSize()},
+     {masked::RECIPE_KEYS.GetData(), masked::RECIPE_KEYS.GetSize()},
+     true},
+#if !defined(LUDUS_PLATFORM_WEB)
+    MakeTransparentFixture(Composite::Panes),
+    MakeTransparentFixture(Composite::Blocked),
+    MakeTransparentFixture(Composite::LayerOverride),
+    MakeTransparentFixture(Composite::EqualDepth),
+#endif
+}};
 /// Per-draw Mask values for the masked graph: cover mesh x >= 0.
 StaticArray<float32, masked::UNIFORM_VALUE_COUNT> gMask{};
 /// Steps of the qualification, in order.
@@ -110,7 +145,8 @@ renderer::RenderGraphActivation gActivation;
 StaticArray<math::Vector3, VERTEX_COUNT> gPositions{{{-.5F, -.5F, .5F}, {.5F, -.5F, .5F}, {0, .5F, .5F}}};
 StaticArray<uint32, INDEX_COUNT> gIndices{{0, 1, 2}};
 StaticArray<renderer::RenderGraphMesh, TABLE_COUNT> gMeshes{};
-StaticArray<renderer::RenderGraphItem, TABLE_COUNT> gItems{};
+constexpr usize COMPOSITE_ITEMS = 3;
+StaticArray<renderer::RenderGraphItem, COMPOSITE_ITEMS> gItems{};
 StaticArray<renderer::ViewDescription, TABLE_COUNT> gCameras{};
 StaticArray<uint8, PIXEL_BYTES> gExpected{};
 StaticArray<uint8, PIXEL_BYTES> gPixels{};
@@ -186,6 +222,64 @@ renderer::RenderGraphPrograms MakeCompiledPrograms() noexcept
     return FIXTURES[gFixture].MakePrograms(shaders::renderer_composite::Vertex(),
                                            shaders::renderer_composite::Fragment());
 }
+// All three triangles have the same footprint. Conventional depth increases away from the camera.
+constexpr math::Vector4 PLATE{0, 0, 1, 1};
+constexpr math::Vector4 FAR_PANE{0, 1, 0, .5F};
+constexpr math::Vector4 NEAR_PANE{1, 0, 0, .5F};
+constexpr float32 PLATE_OFFSET = .25F;
+constexpr float32 PANE_OFFSET = .125F;
+
+math::Vector4 CompositeOver(math::Vector4 front, math::Vector4 back) noexcept
+{
+    const float32 remaining = 1 - front.W;
+    return {front.X * front.W + back.X * remaining,
+            front.Y * front.W + back.Y * remaining,
+            front.Z * front.W + back.Z * remaining,
+            front.W + back.W * remaining};
+}
+
+bool MatchesComposite(Composite scene) noexcept
+{
+    math::Vector4 expected = PLATE;
+    if (scene == Composite::Panes)
+    {
+        expected = CompositeOver(NEAR_PANE, CompositeOver(FAR_PANE, PLATE));
+    }
+    // At equal depth source 2 draws before source 3, even when submitted in reverse.
+    if (scene == Composite::LayerOverride || scene == Composite::EqualDepth)
+    {
+        expected = CompositeOver(FAR_PANE, CompositeOver(NEAR_PANE, PLATE));
+    }
+    constexpr float32 UNORM_MAX = 255;
+    // Each of two hardware blends can round the stored UNORM result.
+    constexpr float32 TOLERANCE_CODES = 2;
+    const StaticArray<float32, BYTES_PER_PIXEL> channels{{expected.X, expected.Y, expected.Z, expected.W}};
+    // The shared triangle spans half the width and half the height. No edge crosses a pixel center.
+    constexpr usize TRIANGLE_PIXELS = (WIDTH / 2) * (HEIGHT / 2) / 2;
+    usize covered = 0;
+    for (usize offset = 0; offset < PIXEL_BYTES; offset += BYTES_PER_PIXEL)
+    {
+        bool isClear = true;
+        bool isComposite = true;
+        for (usize channel = 0; channel < channels.GetSize(); ++channel)
+        {
+            const uint8 code = gExpected[offset + channel];
+            isClear = isClear == true && code == gExpected[channel];
+            const float32 error = static_cast<float32>(code) - channels[channel] * UNORM_MAX;
+            isComposite = isComposite == true && error >= -TOLERANCE_CODES && error <= TOLERANCE_CODES;
+        }
+        if (isComposite == true)
+        {
+            ++covered;
+        }
+        else if (isClear == false || offset == CENTER_PIXEL)
+        {
+            return false;
+        }
+    }
+    return covered == TRIANGLE_PIXELS;
+}
+
 rhi::RasterStatus UpdateScene(bool isActivation) noexcept
 {
     ++gRevision;
@@ -195,18 +289,38 @@ rhi::RasterStatus UpdateScene(bool isActivation) noexcept
         isMasked == true ? renderer::RenderGraphMaterial::Masked : renderer::RenderGraphMaterial::Opaque;
     gItems[0].Uniforms = isMasked == true ? BorrowedView<const float32>{gMask.GetData(), gMask.GetSize()}
                                           : BorrowedView<const float32>{};
+    const Composite scene = FIXTURES[gFixture].Scene;
+    const usize itemCount = scene == Composite::None ? TABLE_COUNT : COMPOSITE_ITEMS;
+    if (scene != Composite::None)
+    {
+        gItems[0].Material.Color = PLATE;
+        gItems[0].MeshToWorld.Translation.Z = scene == Composite::Blocked ? -PLATE_OFFSET : PLATE_OFFSET;
+        // Reverse submission between the header and runtime. Every readback byte must stay identical.
+        renderer::RenderGraphItem& nearPane = gItems[isActivation == true ? 2 : 1];
+        renderer::RenderGraphItem& farPane = gItems[isActivation == true ? 1 : 2];
+        nearPane.SourceId = 2;
+        nearPane.Coverage = renderer::RenderGraphMaterial::Transparent;
+        nearPane.Material.Color = NEAR_PANE;
+        nearPane.MeshToWorld.Translation.Z = -PANE_OFFSET;
+        nearPane.SortLayer = scene == Composite::LayerOverride ? -1 : 0;
+        farPane.SourceId = COMPOSITE_ITEMS;
+        farPane.Coverage = renderer::RenderGraphMaterial::Transparent;
+        farPane.Material.Color = FAR_PANE;
+        farPane.MeshToWorld.Translation.Z = scene == Composite::EqualDepth ? -PANE_OFFSET : PANE_OFFSET;
+        farPane.SortLayer = 0;
+    }
     renderer::RenderGraphReport report;
     if (isActivation == true)
     {
         return gActivation.Update({gMeshes.GetData(), gMeshes.GetSize()},
-                                  {gItems.GetData(), gItems.GetSize()},
+                                  {gItems.GetData(), itemCount},
                                   {gCameras.GetData(), gCameras.GetSize()},
                                   gRevision,
                                   renderer::RenderGraphCoveragePolicy::RejectIncomplete,
                                   report);
     }
     return gCompiled.Update({gMeshes.GetData(), gMeshes.GetSize()},
-                            {gItems.GetData(), gItems.GetSize()},
+                            {gItems.GetData(), itemCount},
                             {gCameras.GetData(), gCameras.GetSize()},
                             gRevision,
                             renderer::RenderGraphCoveragePolicy::RejectIncomplete,
@@ -296,16 +410,10 @@ bool CaptureFrame(renderer::RenderGraph& inoutGraph) noexcept
     gCapture = Capture::Render;
     return true;
 }
-// Both fixtures have one raster recipe on the selected device. Before the first draw, the
-// installed header and activated runtime must report the same inventory key and complete preparation.
-bool CheckPreparedRecipe(const renderer::RenderGraph& graph) noexcept
+// Every selected recipe must be ready and attributed before its first draw.
+bool IsPrepared(const renderer::RenderGraphPipelineRecipe& row,
+                const renderer::RenderGraphPipelineReport& report) noexcept
 {
-    renderer::RenderGraphPipelineReport report;
-    if (graph.GetPipelineReport(report) != rhi::RasterStatus::Ready || report.RecipeCount != 1)
-    {
-        return false;
-    }
-    const renderer::RenderGraphPipelineRecipe& row = report.Recipes[0];
     if (row.HasRecipeKey == false || row.ReadyPipelines == 0 || row.ReadyPipelines != row.NativePipelines ||
         row.FirstUseMisses != 0 || row.DrawnPipelines != 0)
     {
@@ -326,6 +434,23 @@ bool CheckPreparedRecipe(const renderer::RenderGraph& graph) noexcept
         }
     }
     return false;
+}
+bool CheckPreparedRecipe(const renderer::RenderGraph& graph) noexcept
+{
+    renderer::RenderGraphPipelineReport report;
+    const uint32 expectedCount = FIXTURES[gFixture].Scene == Composite::None ? 1 : 2;
+    if (graph.GetPipelineReport(report) != rhi::RasterStatus::Ready || report.RecipeCount != expectedCount)
+    {
+        return false;
+    }
+    for (usize index = 0; index < report.RecipeCount; ++index)
+    {
+        if (IsPrepared(report.Recipes[index], report) == false)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 /// Advance the activation until the target generation is active and drawable.
 bool AdvanceActivation() noexcept
@@ -485,9 +610,11 @@ void Tick() noexcept
             gMismatches += gPixels[i] != gExpected[i] ? 1 : 0;
         }
         // The masked graph keeps the covered half and leaves the discarded half at the cleared background.
+        const Composite scene = FIXTURES[gFixture].Scene;
         const bool isDrawn = FIXTURES[gFixture].IsMasked == true
                                  ? gExpected[KEPT_PIXEL] != 0 && gExpected[DISCARDED_PIXEL] == gExpected[0]
-                                 : gExpected[CENTER_PIXEL] != 0;
+                             : scene != Composite::None ? MatchesComposite(scene)
+                                                        : gExpected[CENTER_PIXEL] != 0;
         if (gMismatches != 0 || isDrawn == false)
         {
             Stop(false);

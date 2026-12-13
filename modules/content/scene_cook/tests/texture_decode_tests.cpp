@@ -883,6 +883,50 @@ TEST_CASE("Texture reduction filters colour energy and coverage in their own dom
     }
 }
 
+// A linear 8-bit intermediate would map the darkest sRGB codes to black and merge
+// others. Alan "demofox" Wolfe, "Don't Convert sRGB U8 to Linear U8!", The blog at the
+// bottom of the sea, 10 March 2018:
+// https://blog.demofox.org/2018/03/10/dont-convert-srgb-u8-to-linear-u8/
+TEST_CASE("Texture reduction of uniform sRGB blocks reproduces every byte code", "[scene_cook][texture]")
+{
+    constexpr uint32 CODE_COUNT = 256;
+    constexpr uint32 BLOCK_EXTENT = 2;
+    constexpr usize CHANNEL_COUNT = 4;
+    constexpr ludus::foundation::core::uint8 OPAQUE_ALPHA = 255;
+    DecodedImage image;
+    image.Width = CODE_COUNT * BLOCK_EXTENT;
+    image.Height = BLOCK_EXTENT;
+    REQUIRE(image.Texels.TryResize(usize{image.Width} * image.Height * CHANNEL_COUNT) == true);
+    for (uint32 y = 0; y < image.Height; ++y)
+    {
+        for (uint32 x = 0; x < image.Width; ++x)
+        {
+            const usize offset = (usize{y} * image.Width + x) * CHANNEL_COUNT;
+            const ludus::foundation::core::uint8 code = static_cast<ludus::foundation::core::uint8>(x / BLOCK_EXTENT);
+            image.Texels[offset] = code;
+            image.Texels[offset + 1] = code;
+            image.Texels[offset + 2] = code;
+            image.Texels[offset + 3] = OPAQUE_ALPHA;
+        }
+    }
+    REQUIRE(TryHalveImage(image, ImageReductionProfile::SrgbColor) == true);
+    REQUIRE(image.Width == CODE_COUNT);
+    REQUIRE(image.Height == 1);
+    uint32 changedCodeCount = 0;
+    for (uint32 code = 0; code < CODE_COUNT; ++code)
+    {
+        for (usize channel = 0; channel < CHANNEL_COUNT; ++channel)
+        {
+            const uint32 expected = channel == 3 ? OPAQUE_ALPHA : code;
+            if (image.Texels[usize{code} * CHANNEL_COUNT + channel] != expected)
+            {
+                ++changedCodeCount;
+            }
+        }
+    }
+    CHECK(changedCodeCount == 0);
+}
+
 TEST_CASE("Texture reduction averages reconstructed normal directions before encoding", "[scene_cook][texture]")
 {
     constexpr usize IMAGE_BYTES = 16;

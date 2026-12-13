@@ -208,10 +208,9 @@ ViewportRenderRecovery RendererWorkspace::GetViewportRenderRecovery() const
              report.CandidateRejection != graphics::renderer::RenderGraphSceneRejection::None)
     {
         recovery.Message +=
-            QLatin1Char(' ') +
-            DescribeRenderGraphSceneRejection(report.CandidateRejection,
-                                              report.CandidateReport,
-                                              preview.GetSourceObjectName(report.CandidateReport.UniformSetSourceId));
+            QLatin1Char(' ') + DescribeRenderGraphSceneRejection(report.CandidateRejection,
+                                                                 report.CandidateReport,
+                                                                 preview.GetRejectedObjectName(report.CandidateReport));
     }
     else
     {
@@ -281,7 +280,19 @@ ViewportRenderRecovery RendererWorkspace::GetViewportRenderRecovery() const
             }
         }
     }
-    if (hasFrame == true)
+    const bool isResourceContractDraftFailure = shouldShowBuildFailure == true &&
+                                                request.Source == RenderGraphSource::Draft &&
+                                                mLastResult.Code == QStringLiteral("RenderGraphBuildResourceContract");
+    if (isResourceContractDraftFailure == true)
+    {
+        recovery.Message = QStringLiteral("Draft revision %1 rejected.").arg(request.DraftRevision);
+        if (hasFrame == true)
+        {
+            recovery.Message +=
+                QStringLiteral(" Showing retained generation %1.").arg(preview.GetPresentedGeneration());
+        }
+    }
+    else if (hasFrame == true)
     {
         recovery.Message += QStringLiteral(" The last rendered image is still shown.");
     }

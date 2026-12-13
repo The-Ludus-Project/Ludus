@@ -2516,24 +2516,38 @@ clustered deferred profile for skin. See
 and the [`hair_skin_bust` fixture](https://github.com/The-Ludus-Project/Ludus/tree/develop/tests/sdk_consumer/hair_skin_bust).
 [Installed SDK #1400](https://github.com/The-Ludus-Project/Ludus/issues/1400)
 
-Defer strand production work until a named static groom and memory budget
-justify a paired CPU and GPU prototype. The candidate is Matt Jen-Yuan Chiang,
-Benedikt Bitterli, Chuck Tappan and Brent Burley, *A Practical and
-Controllable Hair and Fur Model for Production Path Tracing* (Computer
-Graphics Forum, 2016). Its near-field model needs the tangent and signed
-offset at the fiber hit. Try bounded triangle proxies using
-[FoundationMath cubic evaluation](curves-surfaces.md#implemented-kernel-g1), then
-measure cook expansion, build cost, peak memory and tracing cost before
-considering native procedural traversal. Revisit real-time strands and groom
-authoring when those measurements are available and a game or editor workflow
-needs them. Animated raster integration follows the skinned character
-renderer. Live deformed ray scenes follow RT3.
+### Static strands in reference captures
 
-The [Hair Curls preflight](../development/benchmark-scenes.md#check-the-hair-curls-strand-proxy-budget)
-selects one complete black lock and a 1 GiB geometry budget. Its four- and
-eight-sided tube candidates exceed the budget in packed GPU triangle records
-alone. Evaluate a compact curve representation on an admitted procedural
-profile before allocating either candidate’s triangle mesh.
+The Hair Curls prototype uses compact cubic sweeps. Its
+[geometry preflight](../development/benchmark-scenes.md#check-the-hair-curls-strand-proxy-budget)
+rejected the four- and eight-sided triangle tubes against the 1 GiB budget.
+The compact hierarchy fits the entire black lock and preserves the tangent
+and signed cross-section offset needed by Chiang's near-field model.
+It uses an ordinary compute pipeline and shader BVH traversal. The physical
+acceptance target for this prototype is Vulkan with compute storage.
+
+Supply `ReferenceCaptureDescription::StrandsOrNull` with a nonempty borrowed
+array of world-space cubic spans, shared Chiang parameters and a geometry
+budget. Give every physical strand a stable ID and set cap flags only at
+its endpoints. Begin and Update copy the inputs. Set `RouletteDepth` to
+`MaxDepth`. Start from an empty snapshot, keep a finite camera range and
+supply a constant RGB environment or an HDR environment map. For
+`GpuCompute`, compile the `renderer_reference_strand` and
+`renderer_reference_reduce` SDK recipes and enable reference rendering with
+`HasStrandTrace` set. The usual `CpuOracle` setup takes the same description.
+
+The profile estimates a bounded-depth RGB integral with continuation samples
+from the Chiang mixture and the environment evaluated on escape. Flat caps
+absorb and the first continuation query excludes the just-hit span, whose
+internal scattering the fiber event already estimates. Unresolved bounded
+intersections fail the capture with a traversal diagnostic. Native hardware
+ray queries, interactive preview, triangle instances, analytic lights,
+atmosphere backgrounds, participating media, optical connections and active
+roulette return `Unsupported`. Geometry that exceeds its budget returns
+`CapacityExceeded`; a rejected update preserves the previously accepted
+capture and its samples. Real-time strands, groom authoring and live
+deformation remain separate work.
+
 [Strand prototype #1374](https://github.com/The-Ludus-Project/Ludus/issues/1374) ·
 [Chiang et al.](https://media.disneyanimation.com/uploads/production/publication_asset/152/asset/eurographics2016Fur_Smaller.pdf) ·
 [Procedural traversal #1246](https://github.com/The-Ludus-Project/Ludus/issues/1246) ·
@@ -2798,6 +2812,15 @@ required capability on the target device.
 [Fernando et al., *Adaptive Shadow Maps*](https://www.graphics.cornell.edu/pubs/2001/FFBG01.pdf) ·
 [Epic's Fortnite virtual shadow map report](https://www.unrealengine.com/tech-blog/virtual-shadow-maps-in-fortnite-battle-royale-chapter-4) ·
 [Apple Metal feature tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)
+
+Perspective and trapezoidal shadow maps, which warp one map toward the camera,
+are not candidates. Tom Forsyth's *Practical Shadows*, GDC 2004, lists the
+special cases each warp must handle: directional lights become point lights,
+and casters can lie behind the camera plane. Warped shadows also shimmer as the
+camera moves, and a camera facing the light gains nothing. Stabilized cascades
+avoid these cases with a fixed footprint per split. Forsyth's alternative of
+several frustums per light, each sized to the texel density its objects need,
+is the demand-driven idea that adaptive and virtual shadow maps above refine.
 
 The fixed-footprint design adapts Michal Valient's enclosing-sphere stabilization
 and Microsoft's texel placement and filter guidance. The directional sky-field
@@ -3733,8 +3756,15 @@ the third corner's weight by one minus the second's. The oracle's float64
 quotients, cast to float32, already satisfy that bound.
 Normalization and the environment CDF also use float32. These can change an
 individual path at grazing or near-edge hits; they do not change the declared
-integral. One dispatch covers the whole image, so very large dense scenes can
-approach a device's command timeout; there is no tiling yet.
+integral. One dispatch covers the whole image; there is no tiling yet. Scaling
+the Staircase2 device time below (about 16 ms per sample at 512×225) linearly
+with pixel count puts one sample of the Editor's largest capture, 2048 pixels on
+the long side, at about 0.35 s for a 16:9 view and 0.6 s for a square one on that
+GPU. Both exceed the 0.25 s band that
+[render-graph captures](render-graph-frame-capture.md#decision) keep under the
+device watchdog. A slower adapter or a denser scene could reach the timeout.
+[#3256](https://github.com/The-Ludus-Project/Ludus/issues/3256) measures these
+dispatches and bands them by rows if they miss that target.
 
 The CPU oracle and the GPU kernel share one BVH. It is built with a 16-bin
 surface area heuristic over triangle centroids (Wald, "On fast Construction of
@@ -4496,7 +4526,18 @@ provides a further check on emission weights and compensated path termination;
 Ludus's RGB/bounded profile differs from its broader transport implementation.
 
 Use deterministic random sample addressing by pixel, sample index and dimension,
-with a capture seed and versioned sampler. Retries reproduce uncommitted samples;
+with a capture seed and versioned sampler. Work partitioning never enters an
+address or the accumulation: the CPU oracle's `TilePixels` sets how many pixels
+advance in one step, not the committed bits. The test *RT1 CPU oracle raw AOVs
+are bitwise independent of tile size* compares one-pixel, partial, whole-image and
+oversized tiles under one- and two-shadow-ray light sampling. Thanks to Aras
+Pranckevičius for the cases behind this check. His Daily Pathtracer series shared
+one random state between worker threads, which he replaced for its cache
+contention ([Part 2](https://aras-p.info/blog/2018/03/28/Daily-Pathtracer-Part-2-Fix-Stupid/));
+such a state also ties each sample to thread scheduling. An sRGB conversion inside
+its accumulation made the converged image depend on samples per frame
+([Part 4](https://aras-p.info/blog/2018/03/31/Daily-Pathtracer-Part-4-Fixes-Mitsuba/)).
+Retries reproduce uncommitted samples;
 the accepted-work boundary controls accumulation just as it controls other
 histories. Store an accumulation key containing camera, viewport/resolution,
 scene/pose, lights, materials/textures, origin, sampler and integrator versions.
@@ -4921,6 +4962,16 @@ queue. This decision completes issue
 [#1250](https://github.com/The-Ludus-Project/Ludus/issues/1250). Revisit it
 only if a scene's measured non-traversal share is large.
 
+A small, independent data point agrees. Aras Pranckevičius rebuilt a
+sphere-only path tracer breadth-first, with ray buffers per bounce. On a GTX
+1080 Ti the D3D11 version reached 644 Mray/s against 778 Mray/s for the
+one-pass kernel, after replacing per-ray global atomics with one reservation
+per thread group and staging rays in groupshared memory. The CPU version reached 156 against 187 Mray/s; he suspected ray-buffer
+bandwidth ([Daily Pathtracer 11](https://aras-p.info/blog/2018/04/19/Daily-Pathtracer-11-Buffer-Oriented/)
+and [12](https://aras-p.info/blog/2018/04/25/Daily-Pathtracer-12-GPU-Buffer-Oriented-D3D11/)).
+His scene had three simple materials and no hierarchy, so the result measures
+queue overhead rather than the benefit of grouping hits.
+
 The renderer timestamps cover one transport dispatch, so the benchmark compares
 it with diagnostic kernels cooked from the same source.
 `renderer_reference_repeat_closest` traces every closest-hit query twice, and
@@ -5293,9 +5344,14 @@ same test executable and compiled shader.
 The original layout control exists only in test builds; production always partitions.
 `LUDUS_OPACITY_BASELINE=1` selects that control for a standalone `[opacity]` run.
 `LUDUS_OPACITY_SCENE` optionally selects `empty`, `opaque`, `masked` or `mixed`.
-The runner writes a JSON comparison of per-run/pooled timing medians and displayed
-and raw linear differences. It reports differences without treating timing or
-image similarity as independent CPU-oracle acceptance.
+The runner reports GPU medians and p95 side by side. In `comparison.json`, each
+layout has per-run and pooled medians for setup, GPU and wall time. GPU and wall
+time also have nearest-rank p95 in milliseconds. `run_p95_ms` takes the 38th
+smallest of each run’s 40 warm intervals. `p95_ms` ranks all warm intervals from
+that layout and scene together. Setup stays separate. The speedup ratio uses
+medians. Check the per-run spread and the unchanged controls before attributing
+a timing difference to opacity. The displayed and raw linear differences still
+need independent CPU-oracle validation.
 
 The benchmark uses 512×512 pixels, depth two, seed one and 48 accumulated samples
 per scene; it discards the first eight timing samples. Each scene writes its final
@@ -7110,6 +7166,72 @@ glow red-orange, and the image gains about 4 %. At 64 samples the skin images ar
 dominated by variance: half of the events scatter below the surface, and the
 tangent probes of a nearly flat neighbourhood rarely hit it.
 
+#### Surface-area integration under retessellation
+
+The [retessellation study](../../tests/sdk_consumer/skin_retessellation/verify.py)
+compares two closed 6 m × 6 m × 1 m slabs with the same skin optics as the
+front-lit slab above. The 72 front triangles have equal areas in one mesh and a
+10,000:1 area ratio in the other. Matching subdivisions on the side walls preserve
+the closed connected region. A 64-sided aperture projects a 10 mm radius spot
+from the centre of a 36 mm square emitter onto the slab. The finite emitter widens
+the spot's support to 18.5 mm and the surrounding surface stays in geometric
+shadow. The camera and light stay fixed across the study. The leak control moves
+the slab's right edge to 39 mm from the spot centre and adds a separate patch in
+the same mesh across a 1 mm gap. The dark probes are within the scattering radius
+and the same probes in the connected slab see diffusion in geometric shadow.
+
+The native Editor captures each cooked fixture through **Reference…**'s capture
+pipeline with both `CpuOracle` and `GpuCompute`. It checks that the positive-distance
+`Skin` slot rejects `NativeQueries`. The installed `reference_scene` app loads the
+same LUSCN bytes and replays the first seed in both admitted modes. The comparison
+reads complete scene-linear LUHDR, verifies the camera and profile metadata, and
+compares every raw RGB pixel. The Metal check runs in the macOS native check plan.
+
+The detector averages matched front-plane pixel cells in six radial bins out to
+0.5 m and integrates RGB radiance using the cells' equal world-space areas. The
+total includes surface reflection in the spot. A separate spill integral starts
+at 30 mm, clear of directly lit pixel footprints. These are fixed-view reflected
+energy measurements in radiance × m². Six matched seeds at 64 samples per pixel
+give the standard error of each mean and of the paired differences. Retessellation
+and CPU/GPU parity each use five paired standard errors plus a rounding floor.
+Five paired standard errors for each energy integral must resolve a 5% change.
+The measured uncertainty covers sampling of the selected diffusion integral.
+The slab's finite aperture, angular viewing response, radial binning and the
+diffusion model's physical limits are shared by both tessellations.
+
+Run the study with a native Metal Editor test build, `ludus-cook`, and
+[`reference_scene`](../examples/reference-scene.md) built against an installed SDK:
+
+```sh
+python3 tests/sdk_consumer/skin_retessellation/verify.py \
+  --cook <build>/modules/content/scene_cook/ludus-cook \
+  --editor-tests <build>/apps/editor/ludus_editor_tests \
+  --sdk-capture <sdk-consumer-build>/reference_scene \
+  --output out/skin-retessellation
+```
+
+Each run retains the cooked scenes, raw captures and `evidence.json` with
+per-channel means, paired errors, profile admission and leak probe counts.
+
+On physical Apple M5 Metal (macOS 26.6, Clang 23.1.3, Development),
+the largest retessellation shift across the fixed-view RGB energy integrals
+and spill integrals was `1.42e-8` relative. The largest relative standard
+error of those paired differences was `1.87e-8`. The largest radial-bin
+shift was `8.15e-10` in scene-linear radiance. CPU/Metal differences across
+the energy and spill integrals stayed below `1.20e-7` relative. The absolute
+estimates varied more across seeds, with standard errors of 4.2–5.6% for
+total energy and 8.9–10.3% for spill.
+
+All 24 disconnected probes were exactly black in both modes in the Editor
+and the standalone SDK app. The same probes on the uniform slab received
+scattered light. The installed SDK replay differed from the Editor by at most
+`4e-8` of peak radiance per RGB component across the three fixtures.
+
+Thanks to Nathan A. Carr, Jesse D. Hall and John C. Hart for the surface-area
+invariant in [*GPU Algorithms for Radiosity and Subsurface Scattering*,
+GH '03, §4, Eqs. 5–10 and §4.1](https://people.computing.clemson.edu/~geist/seminar/p51-carr.pdf).
+The study applies it to RT1's normalized diffusion and surface queries.
+
 #### Plane-parallel slab comparison
 
 The baseline slab study isolates the thickness effect seen in the backlit ear.
@@ -7193,6 +7315,109 @@ true transmitted amount unresolved. Use the slab comparison for the controlled
 thickness trend and calibrate the optical coefficients and interfaces before
 using absolute values as skin targets. Validate the hemispherical energy budget
 and recapture the authored ear for the visual decision.
+
+#### Nearest-exit sampling on the slab
+
+[Study #2548](https://github.com/The-Ludus-Project/Ludus/issues/2548) asks whether
+biasing a walk toward escape makes the independent comparator cheaper. The
+baseline transmission gap motivated the finite-slab correction measured below.
+This experiment changes only the sampling of the offline control.
+
+Use the plane-parallel geometry, extinction, boundary and 3 W/m² axial beam
+above. Raise the single-scattering albedo to 0.95 in **all** trials to stress
+long walks (190 m⁻¹ scattering, 10 m⁻¹ absorption). Keep the detector at the
+front. By reciprocity, launch along its inward normal and score normal
+illumination from either face. Depth `z` runs from 0 to optical thickness
+`τ`. The 50 mm front-lit case targets reflection and the 5 mm backlit case
+targets transmission. The 25 mm backlit stress case conditions the first
+collision on `z < τ/2`, so the nearest exit always points away from the useful
+light at that collision. Its two means are conditional. They cannot be
+compared directly with the full 25 mm capture.
+
+**Proposal and score.** Draw independent uniform variates. The first flight is
+normal with depth `−log(1−u)`. For the conditional case use
+`−log(1−u(1−exp(−τ/2)))` under both laws. At each interior collision, absorb
+with probability 0.05. On scattering, add
+`3 w (exp(−z), exp(z−τ)) / (4π)` to the reflected and transmitted axial
+radiance before choosing the next direction. Start with `w = 1`. These
+next-event estimates exclude the ballistic beam.
+
+- The ordinary walk samples a uniform sphere. The guided walk reselects
+  the nearest face at every scatter (front on a tie), chooses its hemisphere
+  with probability 0.6 and the opposite one with probability 0.4. Within
+  each, the absolute normal cosine is uniform on [0, 1] and azimuth is
+  uniform on [0, 2π). The slab integrates out azimuth. For hemisphere
+  probability `p`, the solid-angle density is `p/(2π)`. Multiply `w` by
+  `1/(2p)` for the continuation. Ordinary sampling has `p = 0.5`.
+- Both laws sample independent optical lengths with density `exp(−s)`
+  for `s ≥ 0`. Advance by signed cosine times length. Reaching either
+  plane terminates the path, with no internal reflection or extra score.
+  The flight likelihood ratio is one for both collisions and the entire
+  escape tail `exp(−distance to boundary)` along the ray. Absorption also
+  cancels. There is no weight clamp or depth cutoff.
+
+The nearest-face choice adapts [Meng, Hanika and Dachsbacher, *Improving the
+Dwivedi Sampling Scheme*, §3.1](https://doi.org/10.1111/cgf.12947).
+Recomputing a plane is cheap here. The two hemisphere probabilities isolate
+direction selection from changes to free flight.
+
+Run `python3 scripts/python/skin_slab_walks.py` to repeat the study and
+`python3 scripts/python/test_skin_slab_walks.py` for the sampling checks.
+The [trial data](../assets/renderer/reference-skin-slab-walks.json) record
+seeds, counts, CPU seconds, score sums and diagnostics. For each slab the
+ordinary reference uses 16 independent batches of 524,288 walks. Require
+its standard error (SE) to be below 0.5% of each mean. Compare each method
+with it using 16 more independent trials per method, alternating which
+runs first. Use 0.2 seconds of single-process CPU time per trial, finishing
+the last 256-walk block. Counts vary by machine. Report the mean of trial
+means ± their sample standard deviation divided by four. Require agreement
+within four combined SEs (root sum of squared SEs). RMSE uses each timed
+trial's deviation from the independent reference mean, including reference
+noise. All radiance values are in W/(m² sr).
+
+| Slab | Walk | Reflected | Transmitted | RMSE R / T |
+| --- | --- | ---: | ---: | ---: |
+| 50 mm | Reference | 0.488938 ± 0.000181 | 0.024408 ± 0.000047 | — |
+| 50 mm | Ordinary | 0.488240 ± 0.000384 | 0.024372 ± 0.000212 | 0.001642 / 0.000822 |
+| 50 mm | Nearest | 0.488588 ± 0.000820 | 0.024871 ± 0.000442 | 0.003195 / 0.001774 |
+| 5 mm | Reference | 0.226870 ± 0.000100 | 0.206623 ± 0.000095 | — |
+| 5 mm | Ordinary | 0.226695 ± 0.000198 | 0.206461 ± 0.000177 | 0.000786 / 0.000703 |
+| 5 mm | Nearest | 0.226958 ± 0.000262 | 0.206664 ± 0.000284 | 0.001019 / 0.001099 |
+| 25 mm, near first | Reference | 0.499812 ± 0.000148 | 0.125950 ± 0.000068 | — |
+| 25 mm, near first | Ordinary | 0.499067 ± 0.000372 | 0.125925 ± 0.000311 | 0.001624 / 0.001204 |
+| 25 mm, near first | Nearest | 0.501226 ± 0.000582 | 0.126125 ± 0.000439 | 0.002662 / 0.001708 |
+
+Flights include the initial beam and the final flight. Exits are raw counts as
+percentages of launched walks, including ballistic escape. The remainder
+ended in absorption. Peak weight is the largest cumulative likelihood ratio
+seen on any flight, including those that escaped.
+
+| Slab | Walk | CPU s | Walks | Flights/walk | Front / rear exits | Peak weight |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 50 mm | Ordinary | 3.210 | 674,048 | 9.445 | 53.50% / 1.93% | 1.00 |
+| 50 mm | Nearest | 3.212 | 611,584 | 7.523 | 64.09% / 1.56% | 276.49 |
+| 5 mm | Ordinary | 3.202 | 3,178,240 | 2.438 | 30.16% / 62.26% | 1.00 |
+| 5 mm | Nearest | 3.203 | 2,487,808 | 2.329 | 31.41% / 61.64% | 18.19 |
+| 25 mm, near first | Ordinary | 3.208 | 864,256 | 7.493 | 55.69% / 10.04% | 1.00 |
+| 25 mm, near first | Nearest | 3.208 | 756,224 | 6.219 | 64.52% / 8.08% | 113.25 |
+
+**Decision.** Keep the ordinary walk as the offline comparator. On Apple M5
+(macOS 26.6, CPython 3.12.15), all timed means were within 2.36 combined
+SEs of the independent reference. Its largest relative SE was 0.192%.
+The nearest-face proposal shortened walks but completed fewer of them
+per CPU second. Its measured RMSE was higher for both detectors on all
+three slabs. On the opposite-exit control it reduced rear exits from
+10.04% to 8.08% and raised transmitted RMSE by 42%. These timing results
+apply to this Python implementation. The maxima describe observed tails,
+not bounds on future weights.
+
+Retain this proposal as a control for the separate
+[Dwivedi study](https://github.com/The-Ludus-Project/Ludus/issues/2550).
+The comparison leaves the paired reference tracers and the editor's
+front/back bust captures unchanged. The
+[standalone bust](../development/hair-skin-standalone-qualification.md)
+uses clustered-deferred raster diffusion, so these timings do not predict
+game performance.
 
 #### Scattering-order diagnostic
 
@@ -7609,6 +7834,53 @@ The measured profile gap motivates the directional transport comparison in
 ctest --preset macos-clang-profile -R 'Reference skin measures narrow-spot directionality' --verbose
 python3 scripts/python/skin_narrow_spot_transport.py --oblique
 ```
+
+#### Can the first scatter explain the oblique shift?
+
+For [#3146](https://github.com/The-Ludus-Project/Ludus/issues/3146), the
+`--oblique` command above also tests a split suggested by Tianyi Zhang and
+Eugene d’Eon, [*Real-Time Subsurface Scattering via Hybrid ReSTIR-Path-Tracing
+and Diffusion*, SIGGRAPH 2025 Advances, slides 44–46 and 71–78](https://advances.realtimerendering.com/s2025/content/sss-siggraph-2025-advances-published.pdf#page=67).
+They trace zero and one scattering event and remove single scattering from
+the diffusion profile to avoid counting it twice. The zero-event beam exits
+the rear of this index-matched slab and contributes nothing to front reflection.
+
+Give the hybrid the walk's single-scattering profile and the exact disk
+radiance from all higher orders, spread symmetrically about the spot.
+This isolates the effect of losing direction after the first collision.
+It bypasses the talk's semi-infinite, index-1.4 fit and reservoir sampling.
+Refraction would change the incident path and exit weights. Anisotropy
+would change the collision directions. Either needs a new control.
+
+For each in-disk score `w` at order two or higher, accumulate `x w` and
+`sign(x) w`. Divide each sum by the pooled **all-order** disk radiance.
+These are the walk minus hybrid centroid and half-plane imbalance because
+the symmetric term contributes zero to both numerators. The absolute
+imbalance difference bounds the normalized profile L1 error from below.
+A small bound cannot establish profile agreement. The shared raw radiance
+gives zero error by construction against the 3% tolerance.
+
+The same 12 batches of 262,144 photons per channel and angle give the
+following RGB results. The largest standard errors on the paired differences
+were 0.084 mm and 0.057 percentage points. Independent half runs differed
+by at most 0.106 mm and 0.188 percentage points.
+
+| Incidence | Walk minus hybrid centroid (mm) | Walk minus hybrid imbalance (%) | Shared disk radiance (sr⁻¹) |
+| --- | --- | --- | --- |
+| Normal | −0.02 / −0.10 / +0.01 | +0.02 / −0.10 / +0.02 | 0.23851 / 0.17809 / 0.11312 |
+| +45° | +25.00 / +14.66 / +8.54 | +29.45 / +30.65 / +29.64 | 0.23909 / 0.18414 / 0.12160 |
+| −45° | −24.95 / −14.71 / −8.50 | −29.44 / −30.65 / −29.53 | 0.23903 / 0.18419 / 0.12151 |
+
+**Decision.** Reject a centered, symmetric multiple-scattering term for
+this directional target. At +45° the first scatter accounts for only
+3.24 mm of the red channel's 28.24 mm displacement. Both tilts miss the
+1 mm centroid and 10% normalized profile limits in every channel. Even
+lowering total radiance by the allowed 3% while holding the single scatter
+fixed would increase that 3.24 mm by only 0.10 mm. A future candidate needs
+to carry the illumination direction into higher orders. Keep the existing
+paired skin model and its documented limits. This experiment measures
+front reflection on the thick slab and says nothing about the cost or
+quality of raster transmission on the bust.
 
 #### Photon beam diffusion cross-check
 

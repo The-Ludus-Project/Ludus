@@ -12,6 +12,8 @@ using foundation::usize;
 
 inline constexpr char COMMAND_FILE[] = "sky-command";
 inline constexpr char PRESENTED_FILE[] = "sky-presented";
+/// Created by the Editor only after the hosted World reaches Controllable.
+inline constexpr char VISIBLE_FILE[] = "world-visible";
 inline constexpr uint64 SPEED_PERCENT = 100;
 inline constexpr foundation::int64 J2000_UNIX_MILLISECONDS = 946728000000;
 inline constexpr foundation::int64 MILLISECONDS_PER_DAY = 86400000;

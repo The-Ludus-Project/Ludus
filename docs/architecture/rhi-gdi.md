@@ -233,6 +233,55 @@ is an API constraint reference. Extension availability and the pinned Emscripten
 surface must be checked during implementation; do not treat experimental WebGL
 compute specifications as the deployed WebGL 2 baseline.
 
+### Subgroup operations
+
+Subgroup operations exchange or combine values among the invocations that one
+GPU SIMD unit runs together. Vulkan calls the unit a subgroup, Direct3D 12 a
+wave, Metal a SIMD-group and WebGPU a subgroup. Ludus does not admit them yet:
+no profile reports a subgroup size, stage or operation set, and LUSL has no
+syntax for them. Engine shaders must not depend on a subgroup width. No measured
+workload needs them today, as the following cases show:
+
+- The light-transformer encoder deliberately has no subgroup-width requirement.
+- The tiled-NEE prefix loop accounted for at most 4.9% of a many-emitter frame
+  ([profile](../development/render-graph-authoring.md#profile-tile-preparation)).
+- Ray-path capture's per-record atomic append is diagnostic-only.
+
+[Issue 3226](https://github.com/The-Ludus-Project/Ludus/issues/3226) tracks
+admission. Its trigger is a named workload that measures the cost these
+operations would remove, such as the
+[rough-pair exchange trial](https://github.com/The-Ludus-Project/Ludus/issues/2008)
+or a GPU visibility/indirect proposal's compaction counter.
+
+Admission must follow these rules:
+
+- Query each operation category and stage separately. Vulkan 1.1 guarantees
+  only the basic category in compute. Vote, ballot, arithmetic, shuffle,
+  relative shuffle, clustered and quad operations are optional on every
+  backend. WebGPU exposes subgroups only through its optional `subgroups`
+  feature, which the pinned emdawnwebgpu port declares. WebGL 2 has none.
+- Treat subgroup size as a reported range, not a constant. Vendors differ,
+  and Vulkan size control, Direct3D 12 `WaveLaneCountMin/Max` and WebGPU's
+  `subgroupMinSize/MaxSize` allow more than one size on a device. Algorithms
+  must stay correct at every reported size and must not assume that a workgroup
+  equals one subgroup.
+- Operations combine only active invocations. Early returns, divergent branches
+  and partial edge workgroups therefore change their results. A render-graph
+  pixel callback runs after the generated entry point has dropped out-of-range
+  and finished pixels, and an authored workgroup shape changes which pixels
+  share a subgroup.
+- Keep a workgroup-memory or atomic control path for unsupported categories.
+  It must match the subgroup path's raw output, and adoption requires a timing
+  gain beyond an A/A control on a physical adapter.
+
+Thanks to Neil Henning for the query, guarantee and active-invocation model in
+[*Vulkan Subgroup Tutorial*](https://www.khronos.org/blog/vulkan-subgroup-tutorial)
+(Khronos blog, March 13, 2018), from its sections "How to Query for Subgroup
+Support" and "Active Invocations are Happy Invocations", and for the
+ballot/arithmetic stream-compaction example that motivates the compaction
+trigger. The tutorial predates subgroup size control and WebGPU subgroups.
+Ludus adds the size-range and fallback rules above.
+
 ## Resource and command contracts
 
 Expose only the concepts needed by real consumers. This table describes target
@@ -469,6 +518,12 @@ or reuse a binding slot based only on a frame index. Material edits and texture
 replacement publish a new binding snapshot; old packets use the old retained
 version. Shader hot reload similarly builds new pipelines and atomically
 publishes a ready compatible version at a frame boundary.
+
+Select per-draw data with R11a dynamic offsets into a retained snapshot. Do not
+use Vulkan push descriptors as a substitute for Direct3D 12 root parameters:
+they rewrite a driver-versioned set on every draw. The
+[binding review](rhi-gdi-gems-review.md#vulkan-bindings-and-per-draw-data)
+records the source and when to revisit this.
 
 A WebGL shadow cache belongs to its context and can cover program, VAO,
 framebuffer, texture/sampler units, uniform ranges, blend/depth/raster state,
@@ -815,10 +870,48 @@ surface image when it opens and records one submission. Moving acquisition after
 offscreen work waits on the acquisition-wait measurement in
 [#2978](https://github.com/The-Ludus-Project/Ludus/issues/2978). Tearing and
 mailbox modes stay unsupported until an app selects them through a presentation policy.
-Present only from the platform's present layout or state. The RHI does not yet
-report when a frame reached the display or the refresh interval;
-[#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) adds that
-feedback without a CPU-timestamp fallback.
+Present only from the platform's present layout or state.
+
+Set `DeviceDescription::ShouldCollectPresentationFeedback` before device
+creation. On the owner thread, poll `GetPresentationFeedback` with the surface
+and its one-based `SurfaceInfo::SubmittedFrames` ordinal. Zero selects the
+latest submission. A skipped acquisition leaves that ordinal unchanged.
+Poll a pending ordinal again on later frames. The most recent 32 submissions
+share a bounded history per surface. A resize or swapchain replacement starts
+a new sequence and discards old samples. Destroying the surface invalidates
+its handle. Keep sequence and submission together when recording results.
+
+Only `Available` carries a display time in FoundationTime nanoseconds.
+`Pending` awaits a result, `Dropped` means the backend reported a skipped
+image, and `Failed` indicates a query or conversion failure. `Unavailable`
+covers disabled, unsupported, missing and expired observations. No path
+substitutes a CPU return time or GPU completion. The refresh interval can be
+known independently. Zero means unknown. For reported variable refresh the
+interval is the minimum and `IsVariableRefresh` is true.
+
+- Metal reads [drawable presented time](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime)
+  in the presented handler. A zero result there means a dropped drawable.
+  Each request pairs [Core Animation host time](https://developer.apple.com/documentation/quartzcore/cacurrentmediatime())
+  with bracketed FoundationTime readings to account for sleep. The window's
+  screen supplies the minimum and maximum refresh intervals.
+- D3D12 matches the flip chain's last present ID with
+  [DXGI frame statistics](https://learn.microsoft.com/windows/win32/api/dxgi/ns-dxgi-dxgi_frame_statistics).
+  It converts QPC only when the sync and present refresh counts match.
+  The monitor mode supplies a nominal integer frequency. It cannot establish
+  variable refresh or fractional rates.
+- Vulkan requests [EXT timing](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_present_timing.html)
+  with present ID 2 and calibrated timestamps. It chooses first pixel visible
+  or, if absent, first pixel out (start of scanout). It accepts monotonic
+  results only. [GOOGLE display timing](https://docs.vulkan.org/refpages/latest/refpages/source/VK_GOOGLE_display_timing.html)
+  supplies actual presentation time and refresh duration as a fallback.
+  Missing extensions, incompatible clocks and full queues leave an observation
+  unavailable. No target time is scheduled.
+- WebGPU, WebGL 2, headless and offscreen targets have no display feedback.
+  The Editor's hosted viewport passes an image to a compositor and reports
+  `Unavailable` for application scanout.
+
+See the [native pacing measurements](high-resolution-time.md#native-frame-pacing).
+
 The [presentation review](rhi-gdi-gems-review.md#presentation-queue-depth-and-surface-acquisition)
 records the sources and triggers.
 
@@ -1173,6 +1266,14 @@ complete after the wait and the relevant work. Test a delayed producer, a
 consumer that stays in flight, and cancellation before submission. Compare
 images or buffer bytes with the control and report tail GPU/CPU time and peak
 backing in the same run. Keep the control selectable on each enabled profile.
+
+Count overlap from a timeline of each queue's execution, such as a vendor or
+operating-system GPU trace, not from the difference between pass timestamps.
+Report how often one queue switches between compute and graphics work, since
+some drivers serialize at that switch. A queue priority is a scheduling hint:
+it does not establish that a running dispatch yields to a waiting one. Matt
+Pettineo's [*Breaking Down Barriers*, part 6](https://mynameismjp.wordpress.com/2018/12/09/breaking-down-barriers-part-6-experimenting-with-overlap-and-preemption/)
+measured all three effects; see the [review](rhi-gdi-gems-review.md#synchronization-attachments-and-schedules).
 
 ### Qualification targets
 

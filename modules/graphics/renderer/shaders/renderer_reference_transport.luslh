@@ -828,6 +828,11 @@ struct Bsdf
     // (ComputeSubsurfaceTransmission). Zero for every other surface.
     float32x3 SubsurfaceViewWorld;
 };
+// IsOpticalSmoothConductor (reference_path.cpp): an optical capture reflects a smooth conductor as a mirror.
+bool IsOpticalSmoothConductor(Bsdf bsdf)
+{
+    return HasOpticalConnections() == true && IsSmoothConductorModel(bsdf.Model, bsdf.Alpha, bsdf.AlphaV) == true;
+}
 MaterialProgramInputs MakeMaterialProgramInputs(Bsdf bsdf)
 {
     MaterialProgramInputs inputs = void;
@@ -2769,8 +2774,9 @@ bool ConnectLightVertex(inout PathSample inoutPath,
                           out vertexNormalWorld,
                           out vertexBsdf) == false)
         return false;
-    if (IsDielectricModel(vertexBsdf.Model) == true)
-        return true; // Coherent relays through glass stay with the camera strategies.
+    // Coherent relays through glass and smooth conductors stay with the camera strategies.
+    if (IsDielectricModel(vertexBsdf.Model) == true || IsOpticalSmoothConductor(vertexBsdf) == true)
+        return true;
     // Next-event estimation's proposal at y1 for the same endpoint or direction.
     ReferenceIncidentLight incident = endpoint.Triangle != NO_TRIANGLE
         ? EvaluateTriangleIncidentLight(choice.Index, barycentric, vertexWorld)
@@ -2895,6 +2901,60 @@ bool ConnectLightVertex(inout PathSample inoutPath,
     return true;
 }
 #endif
+#if LUDUS_REFERENCE_STRAND_CAPTURE != 0
+#    include "renderer_reference_strand_bridge.luslh"
+#    include "reference_strand_layout.luslh"
+
+PathSample TraceStrandPath(Ray ray, uint32 pixel, uint32 sample, PathSample path)
+{
+    float32x3 throughput = float32x3(1);
+    uint32 excluded = LUDUS_REFERENCE_STRAND_NO_PRIMITIVE;
+    for (uint32 depth = 0; depth <= Dimensions.z; ++depth)
+    {
+        CountQuery(inout path, false);
+        BvhRay strandRay = void;
+        strandRay.OriginWorld = ray.OriginWorld;
+        strandRay.DirectionWorld = ray.DirectionWorld;
+        strandRay.MinimumDistanceWorld = ray.MinimumDistanceWorld;
+        strandRay.MaximumDistanceWorld = ray.MaximumDistanceWorld;
+        uint32 dimension = LUDUS_REFERENCE_STRAND_FIRST_RANDOM_DIMENSION + depth * LUDUS_REFERENCE_STRAND_RANDOM_DIMENSIONS;
+        float32x4 draws = float32x4(RandomValue(pixel, sample, dimension),
+                                    RandomValue(pixel, sample, dimension + 1),
+                                    RandomValue(pixel, sample, dimension + 2),
+                                    RandomValue(pixel, sample, dimension + LUDUS_REFERENCE_STRAND_RANDOM_DIMENSIONS - 1));
+        ReferenceStrandStep step = SampleReferenceStrandStep(strandRay, excluded, draws);
+        if (step.Status == LUDUS_REFERENCE_STRAND_MISS)
+        {
+            float32x3 radiance = throughput * EvaluateEnvironmentWorld(ray.DirectionWorld, false).xyz;
+            if (IsValidContribution(radiance) == false)
+                MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
+            else
+                AddTransport(inout path, radiance, depth, true);
+            return path;
+        }
+        if (step.Status == LUDUS_REFERENCE_STRAND_UNRESOLVED)
+        {
+            MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_TRAVERSAL_CAPACITY_EXCEEDED);
+            return path;
+        }
+        if (step.HasSample == false || depth == Dimensions.z)
+            return path;
+        throughput *= step.Weight;
+        if (IsValidContribution(throughput) == false)
+        {
+            MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_THROUGHPUT);
+            return path;
+        }
+        excluded = step.Primitive;
+        ray.OriginWorld = step.PositionWorld;
+        ray.DirectionWorld = step.DirectionWorld;
+        ray.MinimumDistanceWorld = 0;
+        ray.MaximumDistanceWorld = Options.x;
+    }
+    return path;
+}
+#endif
+
 PathSample TracePath(uint32 pixel, uint32 sample)
 {
     PathSample path = void;
@@ -2928,11 +2988,24 @@ PathSample TracePath(uint32 pixel, uint32 sample)
         MarkInvalid(inout path, 0, LUDUS_REFERENCE_FAILURE_INVALID_CAMERA_RAY);
         return path;
     }
+#if LUDUS_REFERENCE_STRAND_CAPTURE != 0
+    if ((Sampling.z & LUDUS_REFERENCE_STRAND_FLAG) == 0)
+    {
+        MarkInvalid(inout path, 0, LUDUS_REFERENCE_FAILURE_INVALID_SCENE_LAYOUT);
+        return path;
+    }
+    return TraceStrandPath(ray, pixel, sample, path);
+#else
+    if ((Sampling.z & LUDUS_REFERENCE_STRAND_FLAG) != 0)
+    {
+        MarkInvalid(inout path, 0, LUDUS_REFERENCE_FAILURE_INVALID_SCENE_LAYOUT);
+        return path;
+    }
     float32x3 throughput = float32x3(1);
     float32x3 previousPositionWorld = 0;
     float32 previousPdf = 0;
     bool isPreviousSpecular = false;
-#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+#    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
     // Glass events since the last rough vertex, for relayed optical connections (reference_path.cpp).
     WaveRelay relay = BeginWaveRelay(ray.OriginWorld);
     if (HasOpticalConnections() == true && (Sampling.z & VISIBLE_SPECTRUM_FLAG) != 0)
@@ -2943,7 +3016,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
         float32x4 analyzer = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD);
         path.Polarization = MakeWaveSensorPolarization(-ray.DirectionWorld, analyzer.xyz, analyzer.w > 0);
     }
-#endif
+#    endif
     uint32 lights = GetLightCount();
     // The resampled modes keep the previous vertex's receiver and Z-hat for the BSDF-hit density.
     bool isResampled = IsResampled();
@@ -2987,7 +3060,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
             float32 weight = depth == 0 || isPreviousSpecular == true
                 ? 1
                 : (HasOpticalConnections() == true ? 0 : PowerWeight(previousPdf, lightPdf));
-#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+#    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
             if (depth > 0 && isPreviousSpecular == true && HasOpticalConnections() == true &&
                 HasPositiveComponent(environment.xyz) == true)
             {
@@ -3016,7 +3089,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 weight *= transmission;
             }
             weight *= MeasureReferenceEmission(path.Polarization);
-#endif
+#    endif
             AddTransport(inout path, throughput * ProjectSpectrum(path, environment.xyz) * weight, depth, true);
             if (HasValidTransport(path) == false)
                 MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RADIANCE);
@@ -3064,7 +3137,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
             float32 weight = depth == 0 || isPreviousSpecular == true
                 ? 1
                 : (HasOpticalConnections() == true ? 0 : PowerWeight(previousPdf, pdf));
-#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+#    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
             if (depth > 0 && isPreviousSpecular == true && HasOpticalConnections() == true)
             {
                 // Relay the emitter's connection back through the glass events to the vertex that ended coherence.
@@ -3085,7 +3158,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 weight *= transmission;
             }
             weight *= MeasureReferenceEmission(path.Polarization);
-#endif
+#    endif
             AddTransport(inout path, throughput * ProjectSpectrum(path, SampleEmission(instance, uv)) * weight, depth, true);
         }
         // pbrt-v4's reflection models scatter on the viewer's side of the surface (reference_path.cpp cites the
@@ -3185,7 +3258,8 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 bsdf.SubsurfaceViewWorld = TransportSubsurfaceView(entryViewWorld, entryNormalWorld, geometricNormalWorld);
             }
         }
-        bool isSpecular = IsDielectricModel(bsdf.Model);
+        bool isSmoothConductor = IsOpticalSmoothConductor(bsdf);
+        bool isSpecular = IsDielectricModel(bsdf.Model) == true || isSmoothConductor == true;
         ReferenceReceiverFrame frame = previousFrame;
         TargetTotal targetTotal = MakeTargetTotal();
         if (isResampled == true && isSpecular == false)
@@ -3240,7 +3314,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                    out pendingDirect) == false)
             return path;
         bool hasShadow = HasPositiveComponent(pendingDirect);
-#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+#    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
         if (hasShadow == true && IsBidirectional() == true)
         {
             float32 nextEventWeight;
@@ -3258,7 +3332,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
             pendingDirect *= nextEventWeight;
             hasShadow = HasPositiveComponent(pendingDirect);
         }
-#endif
+#    endif
         if (isSpecular == false && Tile.x != 0 &&
             TraceDirectionalLight(inout path,
                                   pixel,
@@ -3272,7 +3346,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                   normalWorld,
                                   viewWorld) == false)
             return path;
-#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+#    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
         if (isSpecular == false && IsBidirectional() == true && depth + 1 < Dimensions.z &&
             ConnectLightVertex(inout path,
                                pixel,
@@ -3286,7 +3360,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                                bsdf,
                                throughput) == false)
             return path;
-#endif
+#    endif
         float32x3 samples = float32x3(RandomValue(pixel, sample, GetBounceDimension(depth, BSDF_LOBE_SLOT)),
                                       RandomValue(pixel, sample, GetBounceDimension(depth, BSDF_FIRST_SLOT)),
                                       RandomValue(pixel, sample, GetBounceDimension(depth, BSDF_SECOND_SLOT)));
@@ -3300,7 +3374,15 @@ PathSample TracePath(uint32 pixel, uint32 sample)
         CoatingSample coating = 0;
         DielectricSample specular = 0;
         float32x3 outgoingWorld;
-        if (isSpecular == true)
+        if (isSmoothConductor == true)
+        {
+            SmoothConductorSample mirror = SampleSmoothConductor(bsdf.Eta, bsdf.K, normalWorld, viewWorld);
+            specular.DirectionWorld = mirror.DirectionWorld;
+            specular.Weight = mirror.Weight;
+            specular.HasSample = mirror.HasSample;
+            outgoingWorld = specular.HasSample == true ? specular.DirectionWorld : float32x3(0);
+        }
+        else if (isSpecular == true)
         {
             specular = SampleDielectric(bsdf.Model,
                                         ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
@@ -3368,28 +3450,34 @@ PathSample TracePath(uint32 pixel, uint32 sample)
             }
             if (HasPositiveComponent(throughput) == true)
             {
-#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+#    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
                 if (IsPolarimetric() == true)
                 {
-                    // The shading normal faces the viewer, as SampleDielectric requires. Coated samples carry a path
+                    // The shading normal faces the viewer, as SampleDielectric and SampleSmoothConductor require. A
+                    // smooth conductor reflects with the Fresnel matrix of its index. Coated samples carry a path
                     // representation, whose zero specular value depolarizes.
                     if (isSpecular == true)
+                    {
+                        float32 cosine = dot(normalWorld, viewWorld);
                         ScatterWavePolarization(
                             inout path.Polarization,
                             -outgoingWorld,
                             normalWorld,
-                            MakeWaveDielectricMueller(
-                                dot(normalWorld, viewWorld),
+                            isSmoothConductor == true
+                            ? MakeWaveConductorMueller(cosine, GetReferenceWaveIndex(bsdf))
+                            : MakeWaveDielectricMueller(
+                                cosine,
                                 ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
                                 bsdf.Model == MaterialModel::ThinDielectric,
                                 bsdf.IsViewerInside,
                                 isTransmitted == false),
                             1);
+                    }
                     else
                         ScatterReferenceBsdfPolarization(
                             inout path.Polarization, bsdf, viewWorld, outgoingWorld, evaluation.xyz, specularValue);
                 }
-#endif
+#    endif
                 previousPositionWorld = positionWorld;
                 previousPdf = isSpecular == true ? 0 : evaluation.w;
                 isPreviousSpecular = isSpecular;
@@ -3424,20 +3512,24 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                 MarkInvalid(inout path, depth, LUDUS_REFERENCE_FAILURE_INVALID_RAY_ORIGIN);
                 return path;
             }
-#if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
+#    if LUDUS_REFERENCE_OPTICAL_CONNECTIONS != 0
             if (HasOpticalConnections() == true)
             {
+                // A smooth conductor is a reflecting surface event, like a thin pane's reflection: both legs lie
+                // outside.
                 if (isSpecular == true)
                     AppendWaveRelayEvent(inout relay,
                                          bsdf.Model == MaterialModel::Dielectric,
-                                         ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
+                                         isSmoothConductor == true
+                                         ? 1.0
+                                         : ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
                                          bsdf.IsViewerInside,
                                          isTransmitted == false,
                                          positionWorld);
                 else
                     relay = BeginWaveRelay(next.OriginWorld);
             }
-#endif
+#    endif
         }
         if (HasValidTransport(path) == false)
         {
@@ -3477,6 +3569,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
         ray = next;
     }
     return path;
+#endif
 }
 
 // Kahan-compensated committed sum, matching ReferenceSum::Add.

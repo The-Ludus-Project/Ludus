@@ -2,11 +2,14 @@
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/views.hpp>
+#include <ludus/graphics/rhi/graph.h>
 
 #include "player_raster.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
+#include "renderer_overlay.h"
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 
@@ -26,10 +29,13 @@ template <typename Poll>
 Status AwaitStatus(Status status, const Poll& poll) noexcept
 {
     constexpr uint64 PREPARE_TIMEOUT = 60 * time::NANOSECONDS_PER_SECOND;
+    // On macOS yielding between Metal polls can cost a full scheduler quantum.
+    // Request a short sleep on both the ordinary and instrumented player paths.
+    constexpr time::Duration POLL_INTERVAL = time::Microseconds(250);
     const uint64 start = time::NowTicks();
     while (status == Status::Pending && time::NowTicks() - start < PREPARE_TIMEOUT)
     {
-        threading::YieldThread();
+        threading::SleepFor(POLL_INTERVAL);
         status = poll();
     }
     return status;
@@ -141,7 +147,7 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
     {
         ++mInstanceRevision;
     }
-    // Fluid surfaces change geometry. Interact Sequence changes only instance transforms.
+    // Fluid surfaces change geometry. Sequences and pickups change instance transforms or exclusions.
     const rr::RenderGraphSceneRevisions revisions
     {
         .Geometry = geometryRevision,
@@ -175,23 +181,147 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
     // The graph publishes replacement attachments only with a drawable scene at the new size.
     return mShouldPreparePresentation == false || preparePresentation() == true ? Status::Ready : Status::Failed;
 }
-Status PlayerRenderer::Present(rhi::SurfaceHandle surface) noexcept
+bool PlayerRenderer::PrepareResponseMarker(bool isLower) noexcept
 {
+    constexpr usize CORNERS = 4;
+    constexpr uint32 LAST_CORNER = CORNERS - 1;
+    constexpr usize TRIANGLE_INDICES = 6;
+    constexpr StaticArray<math::Vector3, CORNERS> POSITIONS_CLIP{{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}};
+    constexpr StaticArray<uint32, TRIANGLE_INDICES> INDICES{{0, 1, 2, 0, 2, LAST_CORNER}};
+    rr::Mesh mesh;
+    if (WaitReady(
+            mCompositor.CreateMesh({POSITIONS_CLIP.GetData(), CORNERS, INDICES.GetData(), TRIANGLE_INDICES}, mesh),
+            [&] { return mCompositor.GetStatus(mesh); }) == false)
+    {
+        return false;
+    }
+    const auto prepare = [&](float32 level, rr::PreparedView& outMarker) {
+        const rr::SceneItem item
+        {
+            .Geometry = mesh,
+            .Material = {{level, level, level, 1}},
+            .SourceId = 1,
+            .Pass = rr::Layer::Overlay,
+        };
+        rr::Snapshot snapshot;
+        rr::ViewReport report;
+        return mCompositor.CreateSnapshot(&item, 1, snapshot) == Status::Ready &&
+               WaitReady(mCompositor.PrepareView(snapshot, {}, outMarker, report),
+                         [&] { return mCompositor.GetStatus(outMarker); }) == true &&
+               mCompositor.Release(snapshot) == Status::Ready;
+    };
+    mIsLower = isLower;
+    mHasMarker = prepare(0, mDarkMarker) == true && prepare(1, mLightMarker) == true &&
+                 mCompositor.Release(mesh) == Status::Ready;
+    return mHasMarker;
+}
+
+void PlayerRenderer::LightResponseMarker() noexcept
+{
+    mIsLit = true;
+}
+
+bool PlayerRenderer::prepareFade(float32 opacity, rr::PreparedOverlay& outOverlay) noexcept
+{
+    if (mHasFade == false)
+    {
+        if (mFadeList.Initialize() != Status::Ready ||
+            WaitReady(
+                mFade.Initialize(mDevice, shaders::renderer_overlay::Vertex(), shaders::renderer_overlay::Fragment()),
+                [&] { return mFade.Poll(); }) == false)
+        {
+            mFade.Reset();
+            return false;
+        }
+        mHasFade = true;
+    }
+
+    mFadeList.Clear();
+    if (mFadeList.Quad({0, 0, static_cast<float32>(mWidth), static_cast<float32>(mHeight)},
+                       {},
+                       {0, 0, 0, opacity},
+                       mWidth,
+                       mHeight) != Status::Ready)
+    {
+        return false;
+    }
+    const Status prepared = mFade.Prepare(mFadeList, {}, outOverlay);
+    if (prepared != Status::Ready && prepared != Status::Pending)
+    {
+        return false;
+    }
+    if (WaitReady(prepared, [&] {
+            static_cast<void>(rhi::PollLifetime(mDevice));
+            return mFade.GetStatus(outOverlay);
+        }) == false)
+    {
+        static_cast<void>(mFade.Release(outOverlay));
+        return false;
+    }
+    return true;
+}
+
+Status PlayerRenderer::Present(rhi::SurfaceHandle surface, float32 fadeOpacity) noexcept
+{
+    rr::PreparedOverlay overlay;
+    const bool shouldFade = fadeOpacity != 0;
+    if (shouldFade == true && prepareFade(fadeOpacity, overlay) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                        "Cannot prepare the screen fade. Check GPU memory or remove the doorway fade and relaunch.");
+        return Status::Failed;
+    }
+    if (shouldFade == false && mHasFade == true)
+    {
+        mFade.Reset();
+        mHasFade = false;
+    }
     const rhi::DeviceStatus acquired = rhi::BeginFrame(mDevice, surface);
     if (acquired != rhi::DeviceStatus::Ready)
     {
+        if (shouldFade == true)
+        {
+            static_cast<void>(mFade.Release(overlay));
+        }
         return acquired == rhi::DeviceStatus::Skipped ? Status::NotReady : Status::Failed;
     }
-    const bool isDrawn =
-        mGraph.Encode(surface) == Status::Ready && mCompositor.DrawPresentation(mPresentation) == Status::Ready;
+    // OverlayRenderer loads read-only surface depth even for an Always command.
+    // Keep the normal memoryless depth path for frames without an overlay.
+    const rhi::RasterStore depthStore = shouldFade == true ? rhi::RasterStore::Store : rhi::RasterStore::Discard;
+    const rhi::RasterPassDescription composite
+    {
+        .ColorLoad = rhi::RasterLoad::Load,
+        .DepthStore = depthStore,
+    };
+    bool isDrawn = mGraph.Encode(surface) == Status::Ready &&
+                   mCompositor.DrawPresentation(mPresentation, composite) == Status::Ready;
+    if (isDrawn == true && mHasMarker == true)
+    {
+        const uint32 y = mIsLower == true ? mHeight - MARKER_INSET_PIXELS - MARKER_SIDE_PIXELS : MARKER_INSET_PIXELS;
+        const rhi::RasterPassDescription pass
+        {
+            .ColorLoad = rhi::RasterLoad::Load,
+            .DepthStore = depthStore,
+            .Viewport = {MARKER_INSET_PIXELS, y, MARKER_SIDE_PIXELS, MARKER_SIDE_PIXELS},
+            .UseViewport = true,
+        };
+        isDrawn = mCompositor.DrawView(mIsLit == true ? mLightMarker : mDarkMarker, pass) == Status::Ready;
+    }
+    if (isDrawn == true && shouldFade == true)
+    {
+        isDrawn = mFade.Draw(overlay, {}) == Status::Ready;
+    }
     rhi::SubmissionToken completion;
     const Status ended = rhi::EndFrame(mDevice, completion);
+    // EndFrame retains the submitted version until completion, even when graph confirmation fails.
+    const bool isReleased = shouldFade == false || mFade.Release(overlay) == Status::Ready;
     const Status confirmed =
         mGraph.HasUnconfirmedEncoding() == true ? mGraph.ConfirmSubmission(completion) : Status::Failed;
-    if (ended != Status::Ready || isDrawn == false || WaitReady(confirmed, [&] {
-                                                          static_cast<void>(rhi::PollLifetime(mDevice));
-                                                          return rhi::GetStatus(mDevice, completion);
-                                                      }) == false)
+    if (ended != Status::Ready || isReleased == false || isDrawn == false ||
+        WaitReady(confirmed, [&] {
+            static_cast<void>(rhi::PollLifetime(mDevice));
+            return rhi::GetStatus(mDevice, completion);
+        }) == false)
     {
         return Status::Failed;
     }

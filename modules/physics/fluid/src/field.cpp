@@ -68,6 +68,8 @@ struct Field::Storage final
     Array<float64> U, V, NextU, NextV, Pressure, DrainScale;
     Array<Cell> Cells, NextCells;
     Array<uint8> Solid;
+    Array<BoundaryFace> Boundaries;
+    usize BoundaryCount = 0;
     Point HalfExtent;
     float64 Dx = 1.0;
     float64 Dy = 1.0;
@@ -209,7 +211,98 @@ struct Field::Storage final
         return (Velocity({p.X + Dx * 0.5, p.Y}).Y - Velocity({p.X - Dx * 0.5, p.Y}).Y) / Dx -
                (Velocity({p.X, p.Y + Dy * 0.5}).X - Velocity({p.X, p.Y - Dy * 0.5}).X) / Dy;
     }
-    void Step(float64 dt) noexcept
+    struct BoundaryLocation final
+    {
+        usize CellIndex;
+        usize FaceIndex;
+        bool IsU;
+        float64 Sign;
+    };
+
+    // Convert the outward convention to the staggered array's positive axis.
+    [[nodiscard]] BoundaryLocation LocateBoundary(const BoundaryFace& face) const noexcept
+    {
+        const bool isU = face.Side == BoundarySide::West || face.Side == BoundarySide::East;
+        const bool isPositive = face.Side == BoundarySide::East || face.Side == BoundarySide::North;
+        const usize x = isU == true ? (isPositive == true ? Width : 0) : face.Index;
+        const usize y = isU == true ? face.Index : (isPositive == true ? Height : 0);
+        return {CellIndex(math::Min(x, Width - 1), math::Min(y, Height - 1)),
+                y * (isU == true ? Width + 1 : Width) + x,
+                isU,
+                isPositive == true ? 1.0 : -1.0};
+    }
+
+    [[nodiscard]] float64 GetBoundarySpeed(const BoundaryFace& face, usize cell) const noexcept
+    {
+        if (face.NormalVelocity <= 0.0)
+        {
+            return face.NormalVelocity;
+        }
+        const float64 depth = Settings.Depth + Cells[cell].Height;
+        return depth > Settings.MinimumDepth
+                   ? math::Min(Settings.MaxSpeed, face.ExteriorDepth * face.NormalVelocity / depth)
+                   : 0.0;
+    }
+
+    void SetBoundaryVelocity() noexcept
+    {
+        for (usize i = 0; i < BoundaryCount; ++i)
+        {
+            const BoundaryFace& face = Boundaries[i];
+            const BoundaryLocation location = LocateBoundary(face);
+            (location.IsU == true ? U : V)[location.FaceIndex] =
+                location.Sign * GetBoundarySpeed(face, location.CellIndex);
+        }
+    }
+
+    // Thanks to Alexey Stomakhin and Andrew Selle, "Fluxed Animated Boundary Method",
+    // SIGGRAPH 2017, sections 4.1-4.4 (https://alexey.stomakhin.com/research/siggraph2017_fab.pdf).
+    // Relative normal motion selects source or sink. Here the boundary is stationary
+    // and we transport water columns on the grid, without particle reseeding.
+    void WriteBoundaryFluxes(float64 dt, StepInfo& inoutInfo) noexcept
+    {
+        for (usize i = 0; i < BoundaryCount; ++i)
+        {
+            const BoundaryFace& face = Boundaries[i];
+            const BoundaryLocation location = LocateBoundary(face);
+            const float64 width = location.IsU == true ? Dy : Dx;
+            const float64 requested = face.ExteriorDepth * face.NormalVelocity;
+            float64 flux = requested;
+            if (requested > 0.0)
+            {
+                inoutInfo.RequestedOutflow += requested * width * dt;
+                const float64 depth = Settings.Depth + Cells[location.CellIndex].Height;
+                flux = math::Min(requested, Settings.MaxSpeed * math::Max(0.0, depth));
+            }
+            else
+            {
+                inoutInfo.RequestedInflow -= requested * width * dt;
+                inoutInfo.RealizedInflow -= flux * width * dt;
+            }
+            (location.IsU == true ? NextU : NextV)[location.FaceIndex] = location.Sign * flux;
+        }
+    }
+
+    void ApplyBoundaryLimits(float64 dt, StepInfo& inoutInfo) noexcept
+    {
+        for (usize i = 0; i < BoundaryCount; ++i)
+        {
+            const BoundaryFace& face = Boundaries[i];
+            const BoundaryLocation location = LocateBoundary(face);
+            float64& flux = (location.IsU == true ? NextU : NextV)[location.FaceIndex];
+            float64 velocity = location.Sign * face.NormalVelocity;
+            if (face.NormalVelocity > 0.0)
+            {
+                flux *= DrainScale[location.CellIndex];
+                inoutInfo.RealizedOutflow += location.Sign * flux * (location.IsU == true ? Dy : Dx) * dt;
+                const float64 depth = Settings.Depth + Cells[location.CellIndex].Height;
+                velocity = depth > 0.0 ? flux / depth : 0.0;
+            }
+            (location.IsU == true ? U : V)[location.FaceIndex] = velocity;
+        }
+    }
+
+    void Step(float64 dt, StepInfo& inoutInfo) noexcept
     {
         const float64 damping = math::Exp(-Settings.MomentumDamping * dt);
         // Semi-Lagrangian self-advection of staggered momentum, then free-surface
@@ -320,6 +413,7 @@ struct Field::Storage final
                     OpenV(x, y) ? V[i] * (Settings.Depth + Cells[CellIndex(x, V[i] > 0.0 ? y - 1 : y)].Height) : 0.0;
             }
         }
+        WriteBoundaryFluxes(dt, inoutInfo);
         for (usize y = 0; y < Height; ++y)
         {
             for (usize x = 0; x < Width; ++x)
@@ -349,6 +443,7 @@ struct Field::Storage final
                 NextV[i] *= DrainScale[CellIndex(x, NextV[i] > 0.0 ? y - 1 : y)];
             }
         }
+        ApplyBoundaryLimits(dt, inoutInfo);
         for (usize y = 0; y < Height; ++y)
         {
             for (usize x = 0; x < Width; ++x)
@@ -443,7 +538,8 @@ Status Field::TryInitialize(const Config& config) noexcept
             candidate->NextCells.TryResize(candidate->CellCount) == false ||
             candidate->Solid.TryResize(candidate->CellCount) == false ||
             candidate->Pressure.TryResize(candidate->CellCount) == false ||
-            candidate->DrainScale.TryResize(candidate->CellCount) == false)
+            candidate->DrainScale.TryResize(candidate->CellCount) == false ||
+            candidate->Boundaries.TryResize(2 * (config.Width + config.Height)) == false)
         {
             delete candidate;
             return Status::AllocationFailure;
@@ -482,6 +578,7 @@ Status Field::TryReset(std::span<const uint8> solids, std::span<const CellState>
             return Status::InvalidArgument;
         }
     }
+    s.BoundaryCount = 0;
     s.Active = false;
     for (usize i = 0; i < s.UFaceCount; ++i)
     {
@@ -541,6 +638,58 @@ Status Field::TrySetVelocity(std::span<const float64> u, std::span<const float64
             s.Active |= s.V[i] != 0.0;
         }
     }
+    s.SetBoundaryVelocity();
+    return Status::Success;
+}
+
+Status Field::TrySetBoundaryFaces(foundation::BorrowedView<const BoundaryFace> faces) noexcept
+{
+    if (IsReady() == false)
+    {
+        return Status::NotReady;
+    }
+    Storage& storage = *mStorage;
+    if (faces.IsValid() == false || faces.GetSize() > storage.Boundaries.GetSize())
+    {
+        return Status::InvalidArgument;
+    }
+    const Config& settings = storage.Settings;
+    for (usize i = 0; i < faces.GetSize(); ++i)
+    {
+        const BoundaryFace& face = faces[i];
+        const bool isU = face.Side == BoundarySide::West || face.Side == BoundarySide::East;
+        const bool isV = face.Side == BoundarySide::South || face.Side == BoundarySide::North;
+        if ((isU == false && isV == false) || face.Index >= (isU == true ? storage.Height : storage.Width) ||
+            math::IsFinite(face.NormalVelocity) == false || math::Abs(face.NormalVelocity) > settings.MaxSpeed ||
+            math::IsFinite(face.ExteriorDepth) == false || face.ExteriorDepth < settings.MinimumDepth ||
+            face.ExteriorDepth > settings.Depth * (1.0 + MAX_INITIAL_HEIGHT_DEPTHS))
+        {
+            return Status::InvalidArgument;
+        }
+        if (storage.Solid[storage.LocateBoundary(face).CellIndex] != 0)
+        {
+            return Status::SolidCell;
+        }
+        for (usize j = 0; j < i; ++j)
+        {
+            if (faces[j].Side == face.Side && faces[j].Index == face.Index)
+            {
+                return Status::InvalidArgument;
+            }
+        }
+    }
+    for (usize i = 0; i < storage.BoundaryCount; ++i)
+    {
+        const Storage::BoundaryLocation location = storage.LocateBoundary(storage.Boundaries[i]);
+        (location.IsU == true ? storage.U : storage.V)[location.FaceIndex] = 0.0;
+    }
+    storage.BoundaryCount = faces.GetSize();
+    for (usize i = 0; i < faces.GetSize(); ++i)
+    {
+        storage.Boundaries[i] = faces[i];
+        storage.Active |= faces[i].NormalVelocity != 0.0;
+    }
+    storage.SetBoundaryVelocity();
     return Status::Success;
 }
 
@@ -707,7 +856,7 @@ Status Field::TryAdvance(float64 seconds, StepInfo& info) noexcept
         (void)TryGetStepLimit(limit);
         const float64 remaining = seconds - info.AdvancedSeconds;
         const float64 dt = math::Min(remaining, limit);
-        mStorage->Step(dt);
+        mStorage->Step(dt, info);
         ++info.Substeps;
         info.AdvancedSeconds = dt == remaining ? seconds : info.AdvancedSeconds + dt;
     }
@@ -763,7 +912,8 @@ Diagnostics Field::GetDiagnostics() const noexcept
         return result;
     }
     const auto& s = *mStorage;
-    result.MinDepth = s.Settings.Depth * 17.0 * static_cast<float64>(s.CellCount);
+    // Sustained inflow can exceed any bound based on the initial water volume.
+    bool hasWater = false;
     for (usize y = 0; y < s.Height; ++y)
     {
         for (usize x = 0; x < s.Width; ++x)
@@ -783,12 +933,10 @@ Diagnostics Field::GetDiagnostics() const noexcept
             result.MaxDivergence = math::Max(result.MaxDivergence, math::Abs(s.Divergence(x, y)));
             result.MaxHeight = math::Max(result.MaxHeight, math::Abs(height));
             result.IntegratedHeight += height * s.Dx * s.Dy;
-            result.MinDepth = math::Min(result.MinDepth, s.Settings.Depth + height);
+            const float64 depth = s.Settings.Depth + height;
+            result.MinDepth = hasWater == true ? math::Min(result.MinDepth, depth) : depth;
+            hasWater = true;
         }
-    }
-    if (result.MinDepth == s.Settings.Depth * 17.0 * static_cast<float64>(s.CellCount))
-    {
-        result.MinDepth = 0.0;
     }
     return result;
 }

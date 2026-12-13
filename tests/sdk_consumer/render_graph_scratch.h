@@ -67,7 +67,9 @@ struct ScratchShape final
     uint32 passes = 0;
     uint32 cameras = 0;
     if (ReadWord(offscreen, 0, magic) == false || magic != format::PACKAGE_MAGIC ||
-        ReadWord(offscreen, sizeof(uint32), version) == false || version != format::PACKAGE_VERSION ||
+        ReadWord(offscreen, sizeof(uint32), version) == false ||
+        (version != format::PACKAGE_VERSION &&
+         (version < format::NAMED_UNIFORM_PACKAGE_VERSION || version > format::COLOR_ENCODING_PACKAGE_VERSION)) ||
         ReadWord(offscreen, RESOURCE_COUNT_FIELD * sizeof(uint32), resources) == false ||
         ReadWord(offscreen, PASS_COUNT_FIELD * sizeof(uint32), passes) == false ||
         ReadWord(offscreen, CAMERA_COUNT_FIELD * sizeof(uint32), cameras) == false ||
@@ -76,10 +78,21 @@ struct ScratchShape final
     {
         return false;
     }
-    const usize camerasAt = format::HEADER_BYTES + usize{resources} * format::RESOURCE_RECORD_BYTES;
+    const usize headerBytes = format::GetPackageHeaderBytes(version);
+    const usize camerasAt = headerBytes + usize{resources} * format::RESOURCE_RECORD_BYTES;
     const usize passesAt = camerasAt + usize{cameras} * format::CAMERA_RECORD_BYTES;
     const usize restAt = passesAt + usize{passes} * format::PASS_RECORD_BYTES;
-    if (restAt > offscreen.GetSize())
+    const bool hasPassTables = version >= format::NAMED_UNIFORM_PACKAGE_VERSION;
+    const bool hasProgramMask = version >= format::PROGRAM_COMPUTE_PACKAGE_VERSION;
+    const bool hasColorEncodings = version >= format::COLOR_ENCODING_PACKAGE_VERSION;
+    const usize passTableWords =
+        hasPassTables == true
+            ? usize{passes} * (format::MAX_SHADER_TEXTURES + format::MAX_ADDITIONAL_SAMPLED_TEXTURES + 1)
+            : 0;
+    const usize tailBytes =
+        (passTableWords + (hasProgramMask == true ? 1 : 0) + (hasColorEncodings == true ? resources : 0)) *
+        sizeof(uint32);
+    if (restAt > offscreen.GetSize() || tailBytes > offscreen.GetSize() - restAt)
     {
         return false;
     }
@@ -89,9 +102,8 @@ struct ScratchShape final
         uint32 word = 0;
         static_cast<void>(ReadWord(offscreen, offset, word));
         const usize field = offset / sizeof(uint32);
-        const bool isResource = offset >= format::HEADER_BYTES;
-        const usize resourceField =
-            isResource == true ? (offset - format::HEADER_BYTES) / sizeof(uint32) % RESOURCE_FIELDS : 0;
+        const bool isResource = offset >= headerBytes;
+        const usize resourceField = isResource == true ? (offset - headerBytes) / sizeof(uint32) % RESOURCE_FIELDS : 0;
         if (field == RESOURCE_COUNT_FIELD)
         {
             word += 2 * scratchCount;
@@ -164,7 +176,8 @@ struct ScratchShape final
             WriteWord(bytes, word);
         }
     }
-    for (usize offset = restAt; offset < offscreen.GetSize(); ++offset)
+    usize tableOffset = offscreen.GetSize() - tailBytes;
+    for (usize offset = restAt; offset < tableOffset; ++offset)
     {
         bytes.Add(offscreen[offset]);
     }
@@ -178,6 +191,53 @@ struct ScratchShape final
             bytes.Add(static_cast<uint8>(character));
         }
         bytes.Add(static_cast<uint8>(SCRATCH_NAME_PADDING));
+    }
+    // Pass names precede every table whose row count tracks the resized plan.
+    struct TableExtension final
+    {
+        usize SourceWords = 0;
+        usize AddedWords = 0;
+        uint32 DefaultWord = 0;
+    };
+    const auto appendTable = [&offscreen, &bytes, &tableOffset](const TableExtension& table) {
+        const usize end = tableOffset + table.SourceWords * sizeof(uint32);
+        for (; tableOffset < end; ++tableOffset)
+        {
+            bytes.Add(offscreen[tableOffset]);
+        }
+        for (usize index = 0; index < table.AddedWords; ++index)
+        {
+            WriteWord(bytes, table.DefaultWord);
+        }
+    };
+    if (hasPassTables == true)
+    {
+        appendTable(
+        {
+            .SourceWords = usize{passes} * format::MAX_SHADER_TEXTURES,
+            .AddedWords = usize{scratchCount} * format::MAX_SHADER_TEXTURES,
+            .DefaultWord = format::ABSENT,
+        });
+        appendTable(
+        {
+            .SourceWords = usize{passes} * format::MAX_ADDITIONAL_SAMPLED_TEXTURES,
+            .AddedWords = usize{scratchCount} * format::MAX_ADDITIONAL_SAMPLED_TEXTURES,
+            .DefaultWord = format::ABSENT,
+        });
+        appendTable({ .SourceWords = passes, .AddedWords = scratchCount });
+    }
+    if (hasProgramMask == true)
+    {
+        appendTable({ .SourceWords = 1 });
+    }
+    if (hasColorEncodings == true)
+    {
+        appendTable(
+        {
+            .SourceWords = resources,
+            .AddedWords = usize{2} * scratchCount,
+            .DefaultWord = static_cast<uint32>(format::ColorEncoding::Rgba8Unorm),
+        });
     }
     outBytes = Move(bytes);
     return true;

@@ -104,12 +104,13 @@ and command path.
   **Shift+F1** convention to return focus and release the pointer, with the hint
   visible when capture begins. Focus loss and Stop both release capture and
   clear held inputs.
-- Play the latest applied World snapshot, including applied edits that are
-  still unsaved. Show **Playing unsaved edits** beside the session status when
-  applicable. An incomplete inspector edit has to be applied or corrected
-  before launch. If the World has never been saved, prompt for its path before
-  persisting it as the project start. Export uses the saved project and Worlds
-  and offers **Save and Continue** for valid unsaved documents.
+- Play starts from the saved World. When the open World has unsaved edits,
+  **Save World Before Play** offers **Save and Play**; **Cancel** keeps the file
+  and starts nothing. Playing applied but unsaved edits, with **Playing unsaved
+  edits** beside the session status, is planned and not yet available. If the
+  World has never been saved, prompt for its path before persisting it as the
+  project start. Export uses the saved project and Worlds and offers **Save and
+  Continue** for valid unsaved documents.
 - **Restart** starts from the same accepted launch snapshot. An explicit
   **Play With Latest Edits** prepares a replacement. If preparation fails, show
   the failure and keep the accepted session available. **Stop** returns to the
@@ -188,10 +189,31 @@ samples and script results. The fixture packages two saved bindings through
 the Editor Release adapter and checks that a missing World preserves the prior
 archive. `--offline` also denies network access during one relocated run.
 
+The fixture also packages an Earth day–night World three times. The first
+package has no switch. Its relocated walk starts at the saved spawn, stops at
+the gate and strafes clear while the Sun sets: the Sun and Moon cast shadows at
+the first sample and only the Moon at the last. The other two saved revisions
+bind an **On Interact** switch to **Lamp A** and then **Lamp B**. Each relocated
+app must report the blocked, out-of-reach and toggled outcomes for its own
+target and leave the other lamp unchanged. The Lamp A app also pauses, scrubs,
+steps and resets its running sky. `--cycle-only` runs just these packages.
+
 ```sh
 python3 apps/first_person_player/tests/release_fixture.py \
   --editor /absolute/path/to/ludus_editor --sdk /absolute/path/to/release-sdk \
   --workspace /absolute/path/to/new-fixture-directory --offline
+```
+
+The Cocoa Editor journey uses the actual **Package Release** dialog. It
+packages Lamp A, applies an unsaved retarget to Lamp B and cancels both the
+Play and Release save prompts. The World file must stay at revision A, the A
+archive must keep its digest and no package may appear. **Save and Continue**
+then writes revision B and packages it beside the unchanged A package. Each
+package is replayed from a moved extraction.
+
+```sh
+QT_QPA_PLATFORM=cocoa LUDUS_RELEASE_TEST_SDK=/absolute/path/to/release-sdk \
+  out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-world-release-journey]'
 ```
 
 ## Architecture and ownership
@@ -253,6 +275,43 @@ captures on a left click in the Play viewport. Shift+F1 returns focus and the
 pointer to the editor. Losing focus and stopping both release capture and clear
 held keys. Relative capture is currently available on macOS.
 
+## Add looping ambience to native Play
+
+1. In [Audio content](../examples/audio-content.md#composer-workflow), import a stereo WAV or FLAC
+   up to 32 MiB. Save a version-one music definition with looping enabled and loop points inside
+   the recording. Use the music, master or sfx bus.
+2. In the built-in World's **Environment** tab, choose **World Ambience…**. Enter the music ID,
+   set the gain multiplier from 0 to 1 and choose a fade-in from 0 to 60,000 milliseconds.
+   Clear the ID to return to silence. Confirm the edit and save the World. Undo restores the previous binding.
+3. Start **Play**. The macOS Raster player starts one stream after the first presented frame.
+   In the viewport it also waits for the Editor to show that frame. The audio device clock drives
+   the fade and loop independently of the sky clock. Stop closes the session, including a pending
+   load. Restart opens a new stream from the beginning. A silent World opens no audio device.
+
+The World stores one optional top-level member, for example
+`"ambience": {"cue":"music/room","gain":0.5,"fadeMilliseconds":250}`.
+The music definition owns the source, loop region and base gain. Preparation reports missing
+or incompatible content before replacing the snapshot. Restore the named source or change the
+music ID and retry. If the device fails, the World remains playable. Check **Output**, select
+a working stereo device and restart Play.
+
+Version 12 snapshots carry the binding and an audio revision. The preparation command writes
+an adjacent `ambience-<revision>` directory with a two-entry catalog, music definition and encoded
+source. Keep that directory beside the snapshot when copying it to the standalone player.
+World Release includes it under app resources. The player streams from that copy, so it can
+run without the original project. Older snapshots and Worlds without a binding stay silent.
+
+To check playback on a Mac, use a disposable project with an empty content directory.
+Generate the original two-second stereo tone with
+`python3 examples/audio-content/generate_fixtures.py /path/to/project-copy/content`.
+Copy `tests/fixtures/first_play/first-play.world.json` into that project, set **World Ambience**
+to `music/theme`, gain 0.25 and fade 200 ms, save and reopen it. Run the
+[Play start-up test](#measure-play-start-up) with the World path, spawn `entrance`,
+`LUDUS_PLAY_TIMING_RUNS=2` and `LUDUS_PLAY_AMBIENCE_CUE=music/theme`. The test checks for
+one start after readiness in each Play and the standalone player. Listen for the tone to
+continue past two seconds and stop between runs. The player test executable
+`ludus_player_ambience_tests '[.device]'` checks both output meters on a real device.
+
 ## Prepare a first-person World snapshot
 
 The native Editor can prepare a saved built-in World without opening a window or creating
@@ -298,6 +357,9 @@ asset IDs with their exact artifact keys. World identity
 uses the v2 document UUID, the v1 imported level UUID, or the project-relative path for a
 v1 World without a level. Object bindings follow the decoded LUSCN object order.
 `DecodePlayableSnapshot` reads the file in memory without Qt, an asset catalog, or raw sources.
+It belongs to the `Ludus::GameplayPlayableWorld` engine module
+(`<ludus/gameplay/playable_world/playable_snapshot.h>`), which the first-person player, the
+Editor's preparation tests and hosted Play share.
 It replaces a previous runtime snapshot only after validating the new candidate. It separates an
 unsupported renderer from an unreadable file: when the manifest is well-formed but its `renderer`
 is a renderer the player cannot draw (the player draws only `raster`), the decoder reports the
@@ -308,6 +370,39 @@ The redistributable acceptance fixture uses SceneCook's CC0 `gltf/maps` source. 
 moved instance, mapped material textures, lighting, spawn identity and collider membership
 through the runtime decoder. The installed-SDK game and relocated Release qualification
 use the separate [cooked glTF acceptance issue](https://github.com/The-Ludus-Project/Ludus/issues/1399).
+
+## Play a prepared World through GameHost
+
+GameHost can draw a prepared World itself, without the first-person player, under
+[ADR 0028](../decisions/0028-hosted-world-presentation.md). Pass the snapshot with
+`--prepared-world` and load the built-in provider module as the gameplay module:
+
+```sh
+./ludus_game_host --module /path/to/ludus_world_provider.dylib \
+    --prepared-world /path/to/output/walk.luplay --authored-document /path/to/provider.json
+```
+
+The provider document names the snapshot and the spawn entity:
+`{"preparedWorld": "/path/to/output/walk.luplay", "spawn": "<spawn entity>"}`. Left and Right
+turn and Space walks forward at the spawn's speed. The provider is Qt-free and links no Editor
+code.
+
+GameHost decodes the snapshot before the module's `Create`. It rejects an unreadable file or one
+prepared for another renderer with `BadArguments`. Each frame, the provider extracts a RenderFrame
+snapshot through GameApi 1.2's `ExtractRenderFrame`. It names the prepared scene, meshes and
+materials by the logical keys of `<ludus/gameplay/playable_world/playable_resource_keys.h>`.
+GameHost admits the snapshot and resolves those keys against the same file. It leases that
+content generation until the snapshot's slot is reclaimed, then draws through Engine Raster on
+the presenter's explicit device. A rejection names its reason and, for a resource, its key and
+kind. The previous image stays visible.
+
+The first path draws on macOS Metal. Other builds return `RenderingUnavailable` for a windowed
+World session. A headless session admits each snapshot and then discards it without acquiring
+graphics resources. The Editor's in-viewport Play still launches the first-person player. Hosted
+frame identity and presentation acknowledgement are tracked in the
+[ADR's implementation status](../decisions/0028-hosted-world-presentation.md#implementation-status).
+`ludus_game_host_world_tests` checks the catalog, admission, the provider, a headless session,
+and the drawn wall colour of two fixture Worlds.
 
 ## Set up Play for a project
 
@@ -501,6 +596,193 @@ checks initial aim and continued input from straight-up and straight-down spawns
 python3 apps/first_person_player/tests/native_fixture.py /path/to/ludus_first_person_player
 ```
 
+### Measure first-person input response
+
+Use a macOS Metal Development player with Info logging. Run from the source
+checkout with a new output directory. Keep the window visible on one display.
+The scripted series opens and closes native windows. It uses the same player
+and cooked snapshot directly and through the Editor Play supervisor's
+already-prepared native-window stage. This excludes Editor preparation,
+viewport hosting and forwarding.
+
+```sh
+tests=apps/first_person_player/tests
+player=out/build/macos-clang-development/apps/first_person_player/ludus_first_person_player
+python3 "$tests/test_input_response.py"
+python3 "$tests/input_qualification.py" "$player" out/response --setup setup.json
+python3 "$tests/input_response.py" out/response/native/walk0
+```
+
+The launcher creates the neutral `response-doorway` World. Only the explicit
+`--input-trial` launch on that fixture accepts a delay. Both conditions use a 320 × 240 point
+window (640 × 480 backing pixels at 2×). The player runs one
+1/60 s gameplay step per frame with a 60 Hz cap, the normal camera mapping
+(0.0025 rad per unit), 4 m/s walking and the same standing collision shape.
+The trial disables jumping. After 30 warm-up frames the player samples
+movement and relative look together, then consumes that sample either
+immediately or after the chosen whole ticks. The queue never sleeps to add
+latency. It records at most 1,800 frames in memory and publishes on exit.
+Repeat a lost-focus, resized or interrupted run in a fresh directory.
+
+`frames.json` uses the [runtime monotonic clock](high-resolution-time.md#runtime-timing-telemetry).
+The input sample ID is its one-based source frame. A consuming row's `input`
+points back to it, with zero for the empty queue. The native frame pacer
+records `target_ns` and `wake_ns` before pumping events. A late wake
+restarts the interval so the next queued sample gets a full tick. The
+`timing` distributions separate wake lateness, wake to receipt and pose to
+Present return. The last interval includes polling for Metal completion.
+Both normal Play and the fixture request a 250 µs sleep between pending
+polls. The actual wait can be longer. `received_ns` is game
+receipt after event pumping and pointer aggregation. USB reports and the OS
+callback occur earlier. `consumed_ns` precedes camera and walking integration,
+`pose_ns` follows it and `present_return_ns` records successful CPU return from
+the player's Present call. The first horizontal movement or aim change driven
+by input lights the marker in that frame. Keep `identity.json`, the snapshot,
+log and frames together. The report checks the World and trace hashes and
+retains the executable hash, launch path and drawable size.
+
+**Qualify delivery first.** The local script preloads two +100-unit horizontal
+samples and a zero release at 250, 450 and 650 ms from one start. The launcher
+pauses its own output handling for 800 ms after the start message in the pause
+control. Its clock is separate. Compare relative intervals in the child.
+Reject missing, reordered or over 25 ms late samples, or spacing off by over
+25 ms. Compare frame intervals after warm-up. Require median difference at
+most 2 ms, p95 difference at most 5 ms and both p95s at most 25 ms.
+Inspect rejected runs in `qualification.json`. The separate
+[uneven pacing investigation](https://github.com/The-Ludus-Project/Ludus/issues/1511)
+covers stale samples and hitches. The walk adds one second of forward input.
+It must reach the stripe without a jamb contact. Script timing and the
+provisional app-side delay establish neither physical latency nor player cost.
+
+**Check automated steering without a participant.** Use the same player
+and the successful scripted series above. Include `display` and
+`display_mode` in its setup. Preserve unobserved fields as such.
+
+```sh
+python3 "$tests/input_controller.py" "$player" out/response out/controller
+```
+
+The runner skips a path whose scripted timing failed and records the
+reason in `controller.json`. The controller reads the previous frame's
+internal pose after Present returns. Starting 250 ms into the sequence,
+each tick corrects one third
+of the yaw error toward zero, capped at 40 pointer units, with a 0.005 rad
+deadband. In `agent-route` it also holds forward while within ±0.05 rad
+and short of the near edge of the stripe at 3.9 m. It has no knowledge of
+the queued inputs or trial condition. Input ends at three seconds, followed
+by a half-second drain.
+
+`controller.json` keeps the three `agent-aim` pairs and the left and right
+route pairs per launch path, with alternating delay order. It scores both
+tolerances on each fixed-turn trace. Inspect exclusions, corrections,
+checkpoint times and missed stops. These differences describe one feedback
+rule acting on internal pose. They cannot measure device delivery, displayed
+latency or perceived responsiveness. Participant reports reject agent traces.
+
+**Calibrate before collecting player outcomes.** Record a private `setup.json`
+with the wired USB `device`, `connection` including any hub, observed
+`report_hz`, `display`, `display_mode` including refresh, `instrument` and
+`precision_ns`. Hold these fixed across paths. Use the same setup file for the scripted series so its display and mode
+can be checked. The local source bypasses the device. Use a separate
+manifest per path. Replace `native` with `supervised` for the other path.
+
+```sh
+python3 "$tests/input_fixture.py" "$player" out/study/b1 turn --path native --setup setup.json
+python3 "$tests/input_pairs.py" out/study/study.json
+```
+
+For live trials, click the game window if it opens in the background. The
+first frame stays visible for up to 30 seconds while the window acquires
+keyboard focus. Once focused, keep the window active through the trial.
+Allow half a second for warm-up, then press Enter to capture the pointer.
+Turn from +0.5 rad to center the vertical mark at yaw zero, then hold.
+Close the window after settling and allowing the queue to drain. Use three or more fresh upper-marker runs at baseline. Start
+the manifest with `{"calibration":[{"run":"b1"},{"run":"b2"},{"run":"b3"}]}`.
+Names are relative to the manifest. For each externally measured turn add
+`optical` beside `run` with the matching `input`, `tick`, `frame`,
+`actuation_ns` and `light_ns`. Set `aligned` true only after independently
+mapping both observations to the player's clock. The 24-pixel square begins
+48 backing pixels from the left and top. Repeat at least three baseline turns
+with `--location lower` (48 pixels from the bottom). Keep the location effect
+separate. Use upper for every comparison.
+
+Choose the first whole tick count exceeding both the upper baseline range
+plus two precision bins and the script delivery tolerance. Repeat at least
+three turns with `--delay N` using the reported count and append those runs.
+Require the delayed range to clear baseline by more than instrument precision,
+with increased queue time. Examine the individual samples, including tails and
+peaks, for both delivery intervals. Investigate changed earlier delivery before
+attributing a difference. Without aligned clocks leave the split unmeasured.
+Without optics leave display time unmeasured and label the comparison app-only.
+
+**Collect a session.** In the calibration manifest add
+`"qualification": "../response"` alongside `calibration` to identify the
+scripted series relative to the manifest. Before comparing participants the
+report rereads all ten traces for the selected path. It checks their hashes,
+cadence, pause, release, delay and walk against the original limits and
+matches the build, fixed-turn World, display, mode, drawable and tick rate
+to calibration. Keep the directory with the study.
+
+After calibration, use a fresh session filename beside the manifest.
+Keep the order file, raw traces and answers private. Give the participant
+only the prompts and the player window.
+
+```sh
+python3 "$tests/input_session.py" "$player" out/study/study.json out/study/session-a.json
+python3 "$tests/input_pairs.py" out/study/session-a.json
+```
+
+The session asks permission before recording. It saves the schedule before
+launching, uses neutral run names, and saves the manifest after each pair.
+It runs two route pairs, a concealed turn pair and two pairs per aiming
+tolerance. Alternate the `--reverse` flag between participants to vary order.
+It measures seconds from launcher return to the neutral cue, including the
+initial answer. An interruption leaves the completed pairs and raw runs
+available for inspection. Use a fresh session name to repeat. For independent
+clip review or manual collection follow the same manifest format below.
+
+**Predeclared route decision.** Test whether delayed feedback increases time
+from first entry within ±0.05 rad of the doorway heading to confirmation of
+200 ms continuously inside it. A median increase of at least 100 ms (six
+nominal ticks) over at least two complete pairs per player merits inspection
+if repeated across players with finer instrumentation. This is a fixture
+decision rule. Retain first entry, signed excursion beyond zero and reversals
+of look deltas exceeding two units separately. A player who never settles has
+no settling difference. Missing input, pose or frame identity excludes the
+comparison. Keep incomplete and missed checkpoints visible and omit their
+times. Never replace a missing time with zero.
+
+Use `route` instead of `turn`. Alternate `--side left` and `--side right`
+between pairs and reverse baseline/delay order on successive pairs. Start
+timing at first game receipt. Turn toward the mark and walk through the gap.
+Each crossing belongs only to the segment it ends. Turn ends at 0.5 m forward
+within 1 m of center. Doorway ends at 2.5 m within 0.7 m. Count separate
+episodes of horizontal motion constrained by more than 1 mm within 0.26 m
+of the jamb plane. Stop on the stripe at 4 m within 0.1 m longitudinally and
+1 m laterally for 200 ms without movement. Report crossing excess and maximum
+travel beyond the stripe in metres.
+
+Add a `players` list to the manifest. Each record has an anonymous `id`,
+first-person `familiarity` and `pairs`. Each pair names its `task` and two
+`runs` in presentation order. For each `route` pair include two `accounts`
+in that order. Capture `initial` responsiveness before cues or condition
+labels. With permission use the same `format` for both, a `clip` from turn
+exit to doorway exit or a neutral `description` of that interval. Record
+`elapsed_s` since the run and the separate `prompted` account of what they
+corrected and why. Check recall against the retained trace without revising
+the measure.
+
+After the route, run a concealed `blind` pair of fixed turns. Vary order and
+record `slower` as `first`, `second` or `unsure`. Also alternate matched
+fixed turns under `wide` (±0.05 rad) and `narrow` (±0.025 rad) instructions.
+Keep the same start and target. Compare sustained acquisition, failures and
+corrections at each tolerance. Report individual delayed-minus-baseline
+differences, medians, counts, exclusions and sample limits alongside the
+independent calibration. Use repeatable segment cost and participant
+observations to decide where to investigate before changing the mapping or
+setting any budget. The [measurement issue](https://github.com/The-Ludus-Project/Ludus/issues/1838)
+records the research rationale for these controls.
+
 ### Add a switch that toggles a light
 
 In the World viewport or Hierarchy, select the switch entity. In **Properties**,
@@ -606,7 +888,78 @@ fails, the title offers a retry and the player log names the failing snapshot,
 spawn or Raster stage. Repair or replace that snapshot, then press **E** again.
 The route file is read at launch. Relaunch to apply changes to the route itself.
 
-This SDK entry point covers doorway activation. The project's authored
+#### Collect a prop in Play
+
+Add an optional `pickups` array beside `doorways` in the game’s route file.
+Use the saved World and entity IDs. Prepare the prop with visible geometry
+and **Static Collider** off. One entity can own several mesh parts.
+
+```json
+"pickups": [
+  {"world": "blue-room", "entity": "amber-shard", "position": [0, 1.6, -1],
+   "reach": 0.68, "retention": "session"}
+]
+```
+
+Place the interaction centre on the prop in World metres. After movement,
+Play checks the distance from the eye to that centre and the line of sight
+through static collision. Use a reach from 0.1 to 10 metres. The closest
+uncollected pickup in range wins, with ties in route order. A blocked
+centre cannot redirect a press to a farther pickup. Doorways take priority
+over pickups, followed by the existing entity actions.
+
+The window title shows **E: Pick up** while the pickup is reachable.
+Leave reach to clear the prompt. Press **E** to collect once. Holding
+**E** while approaching requires a release and a fresh press. When Raster
+accepts removal, Play hides every part of that entity and clears the
+prompt. The game chooses how long the grant lasts with `retention`.
+
+- `session` keeps the item collected across World changes. Play resolves
+  the same ID before the first frame on return. Relaunch to start fresh.
+- `visit` restores the prop each time the World is entered.
+
+Declare each World and entity pair once. The route admits up to 128
+pickups within its 64 KiB limit. A diagnostic such as `pickups[0]`
+identifies the first row. Fix the region or entity there and relaunch,
+or prepare the missing geometry again. Collection leaves the snapshot
+unchanged.
+
+To check the installed macOS player with Info logging enabled, run
+`python3 apps/first_person_player/tests/route_fixture.py "$LUDUS_SDK_PREFIX/share/Ludus/players/ludus_first_person_player" --pickup`.
+The fixture launches a relocated app, checks the prompt and rendered
+shard, travels to a second World and back, then starts a new session.
+
+#### Fade a doorway to black
+
+Add a `fade` object to an individual doorway in the route file. The game
+chooses the opacity for each presented frame and how long to wait before
+changing Worlds. For example, this doorway spends two frames at full black
+before starting the load.
+
+```json
+{
+  "from": "blue", "to": "green", "spawn": "from-blue",
+  "position": [0, 1.6, -1.1], "reach": 0.5,
+  "fade": { "out": [0.25, 0.5, 0.75, 1, 1], "in": [0.75, 0.5, 0.25, 0] }
+}
+```
+
+Both arrays take 1 to 128 finite numbers in [0, 1]. End `out` at 1 and
+`in` at 0. A fresh press selects the destination once. Skipped presentations
+consume no samples. The last black frame stays on screen during synchronous
+preparation. The player presents the destination spawn under full black
+before consuming `in`. If preparation fails, the same reveal shows the
+retained World. Wait for the reveal to finish before pressing **E** again.
+Durations depend on presentation rate.
+
+The macOS Raster player blends one solid black overlay over the composed
+drawable at its current backing-pixel extent. Tone mapping and graph exports
+are unchanged. Zero opacity skips the overlay. Omit `fade` for an immediate
+doorway with no overlay setup. To verify drawable pixels, resize and resource
+retirement, run the route fixture below with `--fade` against a player built
+with tests and Info logs enabled.
+
+The project's authored
 geometry supplies the closed door. To replay the original validation fixture
 against an installed player built with Info logs, pass its path to
 `apps/first_person_player/tests/route_fixture.py`. The script copies the

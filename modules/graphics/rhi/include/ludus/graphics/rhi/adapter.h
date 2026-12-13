@@ -41,17 +41,118 @@ enum class AdapterKind : ludus::foundation::uint8
     Software,
 };
 
+/// Driver implementation as reported by a graphics backend.
+enum class AdapterDriverKind : ludus::foundation::uint8
+{
+    /// The backend did not report a driver ID.
+    Unavailable = 0,
+    /// AMD proprietary.
+    AmdProprietary = 1,
+    /// AMD open source (AMDVLK).
+    AmdOpenSource = 2,
+    /// Mesa RADV.
+    MesaRadv = 3,
+    /// NVIDIA proprietary.
+    NvidiaProprietary = 4,
+    /// Intel proprietary Windows.
+    IntelProprietaryWindows = 5,
+    /// Intel open-source Mesa.
+    IntelOpenSourceMesa = 6,
+    /// Imagination proprietary.
+    ImaginationProprietary = 7,
+    /// Qualcomm proprietary.
+    QualcommProprietary = 8,
+    /// Arm proprietary.
+    ArmProprietary = 9,
+    /// Google SwiftShader.
+    GoogleSwiftShader = 10,
+    /// Google Stadia proprietary.
+    GoogleStadia = 11,
+    /// Broadcom proprietary.
+    BroadcomProprietary = 12,
+    /// Mesa llvmpipe.
+    MesaLlvmPipe = 13,
+    /// MoltenVK.
+    MoltenVk = 14,
+    /// Core Avionics proprietary.
+    CoreAvionicsProprietary = 15,
+    /// Juice proprietary.
+    JuiceProprietary = 16,
+    /// VeriSilicon proprietary.
+    VeriSiliconProprietary = 17,
+    /// Mesa Turnip.
+    MesaTurnip = 18,
+    /// Mesa V3DV.
+    MesaV3dv = 19,
+    /// Mesa PanVK.
+    MesaPanVk = 20,
+    /// Samsung proprietary.
+    SamsungProprietary = 21,
+    /// Mesa Venus.
+    MesaVenus = 22,
+    /// Mesa Dozen.
+    MesaDozen = 23,
+    /// Mesa NVK.
+    MesaNvk = 24,
+    /// Imagination open-source Mesa.
+    ImaginationOpenSourceMesa = 25,
+    /// Mesa Honeykrisp.
+    MesaHoneykrisp = 26,
+    /// Vulkan Safety Critical emulation on Vulkan.
+    VulkanSafetyCriticalEmulation = 27,
+    /// Mesa Kosmickrisp.
+    MesaKosmickrisp = 28,
+    /// Mesa Gfxstream.
+    MesaGfxstream = 29,
+    /// Ape Soft.
+    ApeSoft = 30,
+    /// The backend reported a driver ID this build does not recognize.
+    Unknown = 255,
+};
+
+/// Conformance test suite version reported by a graphics driver.
+struct DriverConformanceVersion final
+{
+    /// Major CTS version.
+    ludus::foundation::uint8 Major = 0;
+    /// Minor CTS version.
+    ludus::foundation::uint8 Minor = 0;
+    /// Subminor CTS version.
+    ludus::foundation::uint8 Subminor = 0;
+    /// Patch CTS version.
+    ludus::foundation::uint8 Patch = 0;
+};
+
+/// Driver properties copied from the native API. Metal, Direct3D 12 and browser builds
+/// currently leave these fields unavailable.
+struct AdapterDriverInfo final
+{
+    /// Recognized implementation; independent of device vendor and driver version.
+    AdapterDriverKind Kind = AdapterDriverKind::Unavailable;
+    /// Backend's stable implementation ID (VkDriverId on Vulkan), or zero if unavailable.
+    ludus::foundation::uint32 NativeId = 0;
+    /// API-reported driver name, or empty when unavailable. Uses the AdapterName UTF-8 bound.
+    AdapterName Name{};
+    /// API-reported driver information, or empty when unavailable. Uses the AdapterName UTF-8 bound.
+    AdapterName Info{};
+    /// Reported CTS version; unavailable when NativeId is zero.
+    DriverConformanceVersion ConformanceVersion{};
+};
+
 /// @brief Stable identity of one adapter within one native backend; never a pointer.
 ///
-/// Survives process restarts while the driver and hardware are unchanged. Vulkan uses
-/// VkPhysicalDeviceIDProperties::deviceUUID; Direct3D 12 the adapter LUID (valid until
-/// reboot); Metal the MTLDevice registry ID. All-zero bytes mean the automatic choice.
+/// Vulkan uses VkPhysicalDeviceIDProperties::deviceUUID and the stable VkDriverId
+/// when reported. Direct3D 12 uses the adapter LUID (valid until reboot) and Metal
+/// uses the MTLDevice registry ID. All-zero bytes mean the automatic choice.
 struct AdapterIdentity final
 {
     /// Backend whose API produced Bytes; an identity is never valid on another backend.
     Backend Api = Backend::Vulkan;
     /// Backend identity bytes; all zero selects the automatic adapter choice.
     ludus::foundation::StaticArray<ludus::foundation::uint8, ADAPTER_IDENTITY_BYTES> Bytes{};
+    /// Vulkan driver ID. Zero selects by UUID alone for saved choices that predate
+    /// driver reporting or for drivers that do not report an ID. Other backends use zero.
+    ludus::foundation::uint32 DriverId = 0;
 
     /// True when every identity byte is zero, the automatic adapter choice.
     [[nodiscard]] LUDUS_INLINE bool IsAutomatic() const noexcept
@@ -65,13 +166,13 @@ struct AdapterIdentity final
         }
         return true;
     }
-    /// Compare backend and bytes; equal identities name the same adapter.
+    /// Compare backend, bytes and driver ID exactly. Selection may resolve a legacy UUID-only request.
     [[nodiscard]] LUDUS_INLINE bool operator==(const AdapterIdentity&) const noexcept = default;
 };
 
 /// @brief Raw claims of one adapter as reported by the graphics API.
 ///
-/// These values describe hardware, not enabled operations. Admission, limits and
+/// These values describe the adapter and driver. Admission, limits and
 /// formats come only from DeviceInfo::Profile after a device is Ready; a large raw
 /// value here never raises an enabled limit.
 struct AdapterInfo final
@@ -95,6 +196,10 @@ struct AdapterInfo final
     /// queue, Metal Mac2/Apple4 family, Direct3D 12 feature level 11.0). Required
     /// workloads may still reject it during device creation.
     bool HasBackendBaseline = false;
+    /// Raw Vulkan driverVersion, encoded by the selected implementation. Zero means unavailable.
+    ludus::foundation::uint32 DriverVersion = 0;
+    /// Native implementation details when the backend exposes them.
+    AdapterDriverInfo Driver{};
 };
 
 /// Bounded snapshot of the adapters one native backend reports, in API order.

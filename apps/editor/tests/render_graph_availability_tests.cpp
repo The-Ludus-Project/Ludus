@@ -254,17 +254,23 @@ TEST_CASE("availability compares enabled nodes and nested imports with the devic
         CHECK(availability.Nodes.isEmpty() == true);
         CHECK(availability.Summary.isEmpty() == true);
     }
-    SECTION("the browser editor runs no graph and has no device repair")
+    SECTION("WebGL 2 requires a raster fallback while cooked WebGPU compute is available")
     {
         RenderGraphDeviceProfile browser;
         browser.Kind = RenderGraphDeviceKind::Browser;
+        browser.DeviceName = QStringLiteral("WebGL 2");
         const RenderGraphConfigurationAvailability availability =
             InspectRenderGraphAvailability(document, ROOT_GRAPH, DEFAULT_CONFIGURATION, browser);
         CHECK(availability.Nodes.value(QStringLiteral("native")).Label == QStringLiteral("Desktop editor only"));
         CHECK(availability.Nodes.value(QStringLiteral("software")).Availability ==
               RenderGraphAvailability::Unavailable);
         CHECK(availability.Nodes.value(QStringLiteral("native")).Repair == RenderGraphAvailabilityRepair::None);
-        CHECK(availability.Summary.contains(QStringLiteral("desktop editor")) == true);
+        CHECK(availability.Summary.contains(QStringLiteral("SDK-cooked")) == true);
+        browser.DeviceName = QStringLiteral("WebGPU");
+        browser.HasCompute = true;
+        const RenderGraphConfigurationAvailability webGpu =
+            InspectRenderGraphAvailability(document, ROOT_GRAPH, DEFAULT_CONFIGURATION, browser);
+        CHECK(webGpu.Nodes.contains(QStringLiteral("software")) == false);
     }
     // Inspection is read-only.
     CHECK(document.GetDraft(ROOT_GRAPH) == draft);

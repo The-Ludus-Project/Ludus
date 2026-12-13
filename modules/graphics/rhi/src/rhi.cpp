@@ -14,6 +14,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/render.h>
 #include <ludus/graphics/rhi/rhi.h>
 
@@ -36,6 +37,7 @@ struct SurfaceFrames final
 struct SessionState final
 {
     StartupInfo Startup;
+    GpuFaultPass FaultPass;
     /// Callback token of the current startup attempt; zero when none is live.
     uint32 Token = 0;
     ludus::foundation::uint64 DeviceOwner = 0;
@@ -150,6 +152,24 @@ bool Current(uint32 token) noexcept
         return false;
     }
     BindOwnerSlot(slot);
+    return true;
+}
+void RecordGpuFaultPass(uint32 token, const GpuFaultPass& pass) noexcept
+{
+    if (Current(token) == true && pass.Name.Text[0] != '\0')
+    {
+        GetSession().FaultPass = pass;
+    }
+}
+bool GetGpuFaultPass(GpuFaultPass& outPass) noexcept
+{
+    const StartupState state = GetSession().Startup.State;
+    if ((state != StartupState::DeviceLost && state != StartupState::Failed) ||
+        GetSession().FaultPass.Name.Text[0] == '\0')
+    {
+        return false;
+    }
+    outPass = GetSession().FaultPass;
     return true;
 }
 void Fail(uint32 token, StartupError error) noexcept
@@ -321,6 +341,7 @@ StartStatus StartSelected(const ApplicationInfo& app,
     if (internal::ConfigureStorage(storage) == false)
     {
         GetSession().Startup = {};
+        GetSession().FaultPass = {};
         GetSession().Startup.State = StartupState::Failed;
         GetSession().Startup.Error = StartupError::DeviceUnavailable;
         return StartStatus::Failed;
@@ -425,6 +446,7 @@ FrameStatus SetSurfaceFrameTarget(ludus::foundation::usize slot, const FrameTarg
     const FrameStatus result = backend::SetTarget(target);
     if (result == FrameStatus::Ready)
     {
+        RecordSurfaceExtent(slot, target);
         GetSession().SurfaceFrames[slot].IsTargetEmpty = target.Width == 0 || target.Height == 0;
         GetSession().SurfaceFrames[slot].IsTargetOffscreen = target.ShouldPresentToSurface == false;
     }
@@ -517,7 +539,7 @@ void internal::Shutdown() noexcept
     GetSession().SurfaceFrames.Fill({});
     GetSession().FrameSurface = 0;
     GetSession().DeviceOwner = 0;
-    internal::SetGpuTimingRequest(false);
+    internal::SetTimingRequests(false, false);
     GetSession().IsRayProfileRequested = false;
     internal::SetBindlessRequest(false);
     internal::SetRuntimeTextureArrayRequest(false);
@@ -533,6 +555,7 @@ void internal::Shutdown() noexcept
         internal::FinishNativeInteropShutdown();
     }
     GetSession().Startup = {};
+    GetSession().FaultPass = {};
     GetSession().IsFrameOpen = false;
 }
 namespace internal

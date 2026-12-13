@@ -208,8 +208,8 @@ the name.
 | LUSL0310 | `syntax-node-limit` | `MAX_SYNTAX_NODES` exceeded |
 | LUSL0311 | `syntax-depth-limit` | `MAX_SYNTAX_DEPTH` exceeded |
 | LUSL0401 | `formatted-source-limit` | The formatted text would exceed `shader_compiler::MAX_SOURCE_BYTES` |
-| LUSL0501 | `unknown-name` | No visible declaration of the name |
-| LUSL0502 | `unknown-type` | Not a built-in or declared type |
+| LUSL0501 | `unknown-name` | No visible declaration of the name; [HLSL spellings](#hlsl-spellings) name their LUSL repair |
+| LUSL0502 | `unknown-type` | Not a built-in or declared type; [HLSL spellings](#hlsl-spellings) name their LUSL repair |
 | LUSL0503 | `redeclaration` | A name declared twice in one scope, or a function signature defined twice |
 | LUSL0504 | `type-mismatch` | A value of the wrong type; LUSL has no implicit conversions |
 | LUSL0505 | `constant-out-of-range` | An untyped constant its target cannot represent exactly, or a constant index out of range |
@@ -508,6 +508,24 @@ directly when the test should require all three components to be finite.
 In the two-, three-operand element-wise rows, a scalar may stand beside vectors:
 `lerp(a, b, 0.5)`, `max(v, 0)`.
 
+#### HLSL spellings
+
+Authors coming from HLSL, including Unity-style shader tutorials, reach first for
+spellings that LUSL replaces. The checker reports each with its LUSL form. Where
+the rewrite keeps the meaning, it also attaches a [fix](#fixes).
+
+| HLSL | Diagnostic | Repair |
+| --- | --- | --- |
+| `mul(matrix, vector)`, `mul(matrix, matrix)`, `mul` with a scalar | LUSL0501 | Fix to `(a * b)`. When an operand would need parentheses, such as `mul(m, a + b)`, the message gives the form without a fix |
+| `mul(vector, vector)` | LUSL0501 | Fix to `dot(a, b)` |
+| `mul(vector, matrix)`, the row-vector product | LUSL0501 | Message only: write `transpose(matrix) * vector`. `vector * matrix` gets the same advice as LUSL0507 |
+| `fixed`, `fixed4`, `fixed3x3` as a type or construction | LUSL0502 | Fix to the `float` spelling of the same shape. Use the `half` form only where the target profile has `float16` |
+| `tex2D`, `tex2Dlod`, `texCUBE` and the other `tex*` reads | LUSL0501 | Message only: read the binding with `texture.Sample(sampler, uv)` or `texture.SampleLevel(sampler, uv, level)` |
+| `sampler2D`, `samplerCUBE` and the other combined samplers | LUSL0502 | Message only: declare a texture such as `Texture2D<float32x4>` and a `SamplerState` |
+
+`!condition`, C casts and `if (count)` have their own diagnostics:
+LUSL0001, LUSL0306 and LUSL0508.
+
 ### Entry points and attributes
 
 **Compute entry points:**
@@ -679,6 +697,10 @@ A `Diagnostic` may carry a `DiagnosticFix`:
 - **When it is offered:** only when the affected tokens are spelled in a file,
   not produced by a macro or a configuration value, and when the repair keeps
   the expression's grouping.
+- **How authors apply it:** the [language server](#language-server) offers each
+  fix as a preferred `quickfix` code action. In the Editor's code editor, rest
+  the caret on the diagnostic and choose the light bulb or press Ctrl+.; the
+  repair is one undoable edit. `luslc check` prints the diagnostic's message only.
 
 | Diagnostic | Fix |
 | --- | --- |
@@ -689,6 +711,8 @@ A `Diagnostic` may carry a `DiagnosticFix`:
 | `use-before-assignment` | Initialize the declaration with ` = 0` |
 | `groupshared-initializer` without an initializer | Append ` = 0` |
 | `bare-bool-operand` | Append ` == true` |
+| `unknown-name` for `mul(a, b)` | `(a * b)` when both operands bind tighter than `*`; `dot(a, b)` for two vectors |
+| `unknown-type` for `fixed`, `fixedN`, `fixedNxM` | The `float` spelling of the same shape |
 
 Capability-gated types (`float16`, `int16`, 64-bit types) are accepted here;
 target profiles gate them when LUSL lowers to Slang.
@@ -1281,16 +1305,29 @@ luslc lsp --root shaders --include-directory _ludus_ray
   | `textDocument/documentSymbol` | Module-level declarations, with struct, enum and interface members |
   | `textDocument/formatting` | One edit with the [formatter](#formatting)'s layout, or none |
   | `textDocument/completion` | After `.`, the fields and methods of the struct; otherwise keywords, built-in and resource types, and the module's names |
+  | `textDocument/codeAction` | One preferred `quickfix` per diagnostic in the range whose [fix](#fixes) the server can offer, titled with the change (``Change `fixed4` to `float4` ``) |
 
   Other requests answer `MethodNotFound`. `shutdown` then `exit` ends the
   server with status 0; `exit` alone, or the end of input, with 1.
+- **Code actions.** `initialize` advertises `codeActionProvider` with the
+  `quickfix` kind. Each action carries the diagnostic as published and a
+  `WorkspaceEdit` with the fix's edits in UTF-16 positions. The server checks
+  its current text before it answers, so the edits match the latest change it
+  received. When the client supports `documentChanges`, the edit names that
+  document version and the client refuses it if its text has moved on. A
+  document whose last change the server could not apply gets no actions until
+  the client sends its full text. A diagnostic without a fix, a fix that a
+  macro or configuration value withdrew, a fix in an included file and a
+  request whose `context.only` excludes `quickfix` get no action.
 - **Limits.** Messages are bounded by twice `shader_compiler::MAX_SOURCE_BYTES`,
   and the snapshot keeps the compiler's file and byte limits. Built-in
   functions have no declaration to navigate to.
 - **Evidence.** `luslc_tests` drives the server as a client would: diagnostics
   after opening, an incremental fix, definition in an included header, hover,
   symbols, member and name completion, formatting, unknown requests and the
-  exit status.
+  exit status. It applies the `logical-not`, `mul(matrix, vector)` and `fixed4`
+  code actions, one after non-ASCII text on its line, until the document checks
+  clean, and checks versioned answers after a change and the cases with no action.
 
 **In the editor.** The code editor registers LUSL (`.lusl`, `.luslh`; a
 generated `.lusl.slang` module stays Slang):
@@ -1300,8 +1337,10 @@ generated `.lusl.slang` module stays Slang):
   for Slang.
 - **Format Document** runs the LUSL formatter in process as one undoable edit;
   a source that does not lex is retained, with the reason in the status bar.
-- **Completion, signature help and Go to Definition** in a render-graph
-  program's LUSL source use `luslc lsp`. `ludus render-graph shader-context`
+- **Completion, signature help, Go to Definition and quick fixes** in a
+  render-graph program's LUSL source use `luslc lsp`. A quick fix applies as one
+  undoable edit, and the next check clears its diagnostic
+  (`ludus_code_editor_tests`). `ludus render-graph shader-context`
   stages what the program's lowering reads (the source, its headers, the SDK
   headers below `_ludus_ray` and the generated `_ludus_graph/graph_schemas.luslh`)
   and returns `luslc lsp --root <context> --include-directory ...` as the server
@@ -1852,21 +1891,8 @@ float32x3 ShadeMiss(in Ray ray)
     declarations. A GPU test renders a room with nested blocks through both
     packages; every pixel encodes exact hit, secondary-hit and visibility
     outcomes, and the images are identical.
-  - The installed-SDK `ray_storage_lusl` and `ray_storage_slang` fixtures use the
-    same two-by-two graph and storage schema. The Editor's shader-assistance
-    test opens the authored generation callback and checks its generated
-    read-only and writable declarations. Both cooks check target reflection
-    for slots 6 and 7, field offsets 0 and 8, and a 16-byte record stride.
-    The runtime consumer activates each cooked package. The first submission
-    writes four records, one per pixel. After it completes, each pixel reads
-    its neighbor's record and the zero-initialized read-only buffer. The four
-    raw RGB sums and sample counts must match independent host expectations.
-    On Apple M5 both Metal packages matched. Redirecting one field read in the
-    lowered LUSL module also cooked successfully and changed pixel zero from
-    `(14, 6, 10)` to `(6, 6, 10)`, which the consumer rejected. Run
-    `ctest --test-dir out/renderer-sdk -V -R '^ludus_sdk_ray_storage_'` after
-    building the native renderer SDK consumers. Vulkan execution requires a
-    device with inline ray queries and remains pending.
+  - The [installed SDK ray-storage comparison](#ray-storage-comparison) runs
+    uniform and mixed control flow in LUSL and hand-authored Slang.
   - `rg2_bound_lusl` is the L3 acceptance graph. It is the raster graph
     `rg2_bound` with its vertex, color and depth callbacks ported to LUSL,
     reading `graph_schemas.luslh`. A GPU test renders both packages with two
@@ -1876,6 +1902,56 @@ float32x3 ShadeMiss(in Ray ray)
     from its parameters. It keeps the original arithmetic and bindings. The
     test also compares every output byte of the two LUSL packages on the same
     backend.
+
+### Ray-storage comparison
+
+Build `ludus_sdk_ray_storage_consumer` in the native renderer SDK suite and run
+`ctest --test-dir out/renderer-sdk -V --no-tests=error -R '^ludus_sdk_ray_storage_'`.
+Each language runs its uniform control and mixed package on one device. Both
+use the same two-by-two graph. The Editor's shader-assistance test checks
+the generated read-only and writable declarations. Each cook checks reflection
+at slots 6 and 7, field offsets 0 and 8, and a 16-byte stride. The consumer
+checks the decoded bindings and activates each package separately.
+
+The sample index is uniform. Each pixel writes its own record on the first
+submission. After completion the host checks four black sums with count one.
+On the second submission each pixel reads its horizontal neighbor and its
+own zero-initialized reference. The control reads the same components in
+every lane. In the mixed callback even pixels add a scalar to the second
+field and odd pixels take the first field. Both use the scalar for blue.
+The two pixels in each row take opposite paths in the same 64 × 1 × 1
+workgroup. This adapts the divergence and liveness ideas from
+[Xiao et al., PLDI 2025, §§4.2–4.3](https://daoyuan14.github.io/papers/PLDI25_ShaDiv.pdf)
+to deterministic inputs.
+
+On 2026-12-11, Metal on Apple M5 (macOS 26.6, driver build `25G72`) matched
+the independent host sums below with count two in both languages. Redirecting
+the control's red read in lowered LUSL still cooked and the host rejected
+pixel zero at `(6, 6, 10)`.
+
+| Pixel in row order | Uniform RGB | Mixed RGB |
+| --- | --- | --- |
+| 0 | (14, 6, 10) | (26, 30, 16) |
+| 1 | (13, 5, 9) | (1, 5, 14) |
+| 2 | (16, 8, 12) | (32, 36, 20) |
+| 3 | (15, 7, 11) | (3, 7, 18) |
+
+Both mixed kernels retained `OpBranchConditional` on pixel parity in the
+Metal build's SPIR-V intermediate. The emitted Metal source retained
+`if/else` with the scalar computed before the branch and used after it.
+Neither stage converted that branch to a select. The driver's final machine
+code was not inspected.
+
+| Package | Emitted Metal `GraphRayCompute` SHA-256 |
+| --- | --- |
+| `ray_storage_lusl` | `f60485bb6ed4bf7b958dadf2792c06b7b41a0aedab78c3bc02f9daf01a5f9e1e` |
+| `ray_storage_lusl_mixed` | `dfb1523ba94115840208780720cf7c3cb5c892f11a8a54a4368e4dccc0f7404d` |
+| `ray_storage_slang` | `9749b478d5741f6f61269d91a7c1d19112d6ffdf31b3f1f19a1f6f4a9564bbe1` |
+| `ray_storage_slang_mixed` | `54922e6091ad5c1794d573793598247192395f7055e1ed9e424976adf815533a` |
+
+The same tests run on Vulkan. [Issue 2997](https://github.com/The-Ludus-Project/Ludus/issues/2997)
+tracks execution on a physical device with inline ray queries. A capability
+skip or inspection of the Metal intermediate leaves that gap open.
 
 ## Tests and fuzzing
 

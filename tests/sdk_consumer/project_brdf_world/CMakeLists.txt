@@ -63,6 +63,8 @@ else()
 endif()
 install(TARGETS project_brdf_capture RUNTIME DESTINATION bin)
 install(FILES "${compute_ray_tracing_RUNTIME_PACKAGE}" DESTINATION . RENAME compute_ray_tracing.lurgrt)
+install(FILES "${compute_ray_tracing_RUNTIME_PACKAGE}.resources.json" DESTINATION .
+    RENAME compute_ray_tracing.lurgrt.resources.json)
 ludus_install_denoiser_runtime(TARGET project_brdf_capture DESTINATION lib)
 
 unset(_pbw_manifest)

@@ -620,12 +620,14 @@ The installed SDK consumer also checks kept and discarded pixels after loading
 the cooked masked color graph. See the [qualification evidence for issue
 #1315](https://github.com/The-Ludus-Project/Ludus/issues/1315).
 
-Godot 3 used shader effects such as vertex displacement and fragment discard
+[Godot 3](https://godotengine.org/article/godot-3-renderer-design-explained/#shader-abstraction)
+used shader effects such as vertex displacement and fragment discard
 to decide when geometry could share an opaque depth shader. Ludus expresses
-coverage in its techniques. For example, the default graph's opaque
-**ZPrepass** cannot draw a World with alpha-masked materials. Selecting
-**Default** keeps their cutouts. [Godot 3’s renderer design explained, “Shader
-abstraction”](https://godotengine.org/article/godot-3-renderer-design-explained/#shader-abstraction)
+coverage in its techniques. The built-in clustered graph preserves cutouts in
+both **Default** and **ZPrepass**. In the prepass, opaque draws use the depth
+fragment and masked draws use the shadow coverage fragment with color writes
+disabled. A replacement must preserve the same holes in depth and color.
+[Check masked coverage in the built-in graph](../development/render-graph-authoring.md#check-masked-coverage-with-zprepass).
 
 Add a manifest slot when a second concrete implementation needs to be selectable
 under the same contract. Cross-stage interpolation, stage placement and effect

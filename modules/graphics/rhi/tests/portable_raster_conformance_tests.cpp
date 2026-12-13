@@ -25,17 +25,18 @@
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/rhi/compute.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
 
 #if defined(_WIN32)
 #    include "internal/d3d12_device.h"
 #    include <d3d12sdklayers.h>
-#    include <ludus/graphics/rhi/gpu_scope.h>
 #    include <string_view>
 #endif
 
 #include <cstring>
+#include <initializer_list>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -65,15 +66,13 @@ struct DeviceOwner final
 #if defined(_WIN32)
     rhi::backend::d3d12::ComOwner<ID3D12InfoQueue> Messages;
 #endif
-    explicit DeviceOwner(bool shouldRequireCompute = false)
+    explicit DeviceOwner(bool shouldRequireCompute = false, bool shouldMeasure = false)
     {
         rhi::Shutdown();
         rhi::DeviceDescription description;
         description.Required.PortableRaster = true;
         description.Required.Compute = shouldRequireCompute;
-#if defined(_WIN32)
-        description.EnableGpuTiming = shouldRequireCompute;
-#endif
+        description.EnableGpuTiming = shouldRequireCompute == true || shouldMeasure == true;
         rhi::StartupInfo failure;
         const rhi::DeviceStatus status =
             rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, Device, Surface, &failure);
@@ -133,6 +132,174 @@ ludus::foundation::BorrowedView<const uint8> GetBytes(const StaticArray<T, COUNT
     return {reinterpret_cast<const uint8*>(values.GetData()), sizeof(T) * COUNT};
 }
 } // namespace
+
+TEST_CASE("Layered triangles count physical raster work with and without depth",
+          "[rhi][gpu][portable-raster][pass-statistics]")
+{
+    DeviceOwner owner(false, true);
+    const rhi::RasterShaderDescription vertex = ludus::shaders::raster::Vertex();
+    const rhi::RasterShaderDescription fragment = ludus::shaders::raster::Fragment();
+    rhi::RasterShaderHandle vertexShader;
+    rhi::RasterShaderHandle fragmentShader;
+    rhi::BindingLayoutHandle layout;
+    REQUIRE(rhi::CreateRasterShader(owner.Device, vertex, vertexShader) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::CreateRasterShader(owner.Device, fragment, fragmentShader) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::CreateBindingLayout(owner.Device, fragment.Bindings, layout) == rhi::RasterStatus::Ready);
+    const StaticArray<float32, CHANNELS> tint{1, 1, 1, 1};
+    rhi::BufferHandle uniform;
+    REQUIRE(rhi::CreateBuffer(owner.Device, {rhi::BufferRole::Uniform, sizeof(tint)}, GetBytes(tint), uniform) ==
+            rhi::RasterStatus::Ready);
+    const StaticArray<uint8, CHANNELS> image{255, 255, 255, 255};
+    rhi::TextureHandle texture;
+    const rhi::RasterStatus textureStatus = rhi::CreateTexture(owner.Device,
+                                                               {1, 1, rhi::RasterFormat::Rgba8Unorm},
+                                                               {{image.GetData(), image.GetSize()}, CHANNELS},
+                                                               texture);
+    RequireReady(owner.Device, texture, textureStatus);
+    rhi::TextureViewHandle view;
+    rhi::SamplerHandle sampler;
+    REQUIRE(rhi::CreateTextureView(owner.Device, texture, view) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::CreateSampler(owner.Device, {}, sampler) == rhi::RasterStatus::Ready);
+    StaticArray<rhi::RasterBindingResource, BINDING_COUNT> bindings{};
+    bindings[0] = { .Binding = ludus::shaders::raster::slots::TINT, .Buffer = uniform, .Size = sizeof(tint) };
+    bindings[1] = { .Binding = ludus::shaders::raster::slots::IMAGE, .Texture = view };
+    bindings[2] = { .Binding = ludus::shaders::raster::slots::IMAGE_SAMPLER, .Sampler = sampler };
+    rhi::BindingSetHandle set;
+    REQUIRE(rhi::CreateBindingSet(owner.Device, layout, {bindings.GetData(), bindings.GetSize()}, set) ==
+            rhi::RasterStatus::Ready);
+    const StaticArray<rhi::RasterVertexStream, STREAM_COUNT> streams{{{20, false}, {8, true}}};
+    const StaticArray<rhi::RasterVertexAttribute, ATTRIBUTE_COUNT> attributes{
+        {{ludus::shaders::raster::locations::INPUT_POSITION, 0, 0, rhi::RasterVertexFormat::Float3},
+         {ludus::shaders::raster::locations::INPUT_UV, 0, 12, rhi::RasterVertexFormat::Float2},
+         {ludus::shaders::raster::locations::INPUT_OFFSET, 1, 0, rhi::RasterVertexFormat::Float2}}};
+
+    rhi::RasterPipelineDescription description{vertexShader, fragmentShader, layout, streams, attributes};
+    rhi::RasterPipelineHandle withoutDepth;
+    rhi::RasterPipelineHandle withDepth;
+    REQUIRE(rhi::CreateRasterPipeline(owner.Device, description, withoutDepth) == rhi::RasterStatus::Ready);
+    description.Depth = true;
+    REQUIRE(rhi::CreateRasterPipeline(owner.Device, description, withDepth) == rhi::RasterStatus::Ready);
+
+    // Each oversized triangle covers all sample centers. Unique indices remove cache reuse.
+    constexpr usize LAYERS = 4;
+    constexpr usize CORNERS = 3;
+    constexpr usize VERTICES = LAYERS * CORNERS;
+    constexpr usize VALUES = 5;
+    constexpr uint64 PIXELS = WIDTH * HEIGHT;
+    StaticArray<float32, VERTICES * VALUES> points{};
+    StaticArray<uint16, VERTICES> indexData{};
+    for (usize index = 0; index < VERTICES; ++index)
+    {
+        points[index * VALUES] = index % CORNERS == 2 ? 3.0F : -1.0F;
+        points[index * VALUES + 1] = index % CORNERS == 1 ? 3.0F : -1.0F;
+        points[index * VALUES + 2] = static_cast<float32>(1 + index / CORNERS) / static_cast<float32>(LAYERS + 1);
+        indexData[index] = static_cast<uint16>(index);
+    }
+    const StaticArray<float32, FLOAT2_VALUES> center{0, 0};
+    rhi::BufferHandle vertices;
+    rhi::BufferHandle instances;
+    rhi::BufferHandle indices;
+    REQUIRE(rhi::CreateBuffer(owner.Device, {rhi::BufferRole::Vertex, sizeof(points)}, GetBytes(points), vertices) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(rhi::CreateBuffer(owner.Device, {rhi::BufferRole::Vertex, sizeof(center)}, GetBytes(center), instances) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(
+        rhi::CreateBuffer(owner.Device, {rhi::BufferRole::Index16, sizeof(indexData)}, GetBytes(indexData), indices) ==
+        rhi::RasterStatus::Ready);
+    const StaticArray<rhi::RasterVertexSlice, STREAM_COUNT> slices{
+        {{vertices, 0, sizeof(points)}, {instances, 0, sizeof(center)}}};
+    rhi::GpuScopeDescription scope;
+    REQUIRE(rhi::MakeGpuScope(1, {"Layers", sizeof("Layers") - 1}, scope) == true);
+    constexpr usize COVERAGE_PASSES = 2;
+    for (const bool shouldMeasure : {true, false})
+    {
+        const rhi::RasterStatus status = rhi::ArmGpuPassTimings(owner.Device, shouldMeasure);
+        if (status == rhi::RasterStatus::Unsupported)
+        {
+            SKIP("[capability-unavailable:timestamp-queries] Pass timestamps unavailable");
+        }
+        REQUIRE(status == rhi::RasterStatus::Ready);
+        REQUIRE(rhi::BeginFrame(owner.Device, owner.Surface) == rhi::DeviceStatus::Ready);
+        REQUIRE(rhi::BeginGpuScope(owner.Device, scope) == rhi::RasterStatus::Ready);
+        // Overflow the native slots on the instrumented frame. The last draw must still execute.
+        const usize passCount = shouldMeasure == true ? rhi::MAX_GPU_TIMED_PASSES + 1 : COVERAGE_PASSES;
+        for (usize index = 0; index < passCount; ++index)
+        {
+            const rhi::RasterDraw
+                draw{index == 0 ? withoutDepth : withDepth, set, slices, indices, 0, VERTICES, VERTICES, 1};
+            rhi::RasterPassDescription pass;
+            // The last measured slot rejects every sample. The surplus pass must draw white again.
+            if (index == rhi::MAX_GPU_TIMED_PASSES - 1)
+            {
+                pass.ClearDepth = 0;
+            }
+            REQUIRE(rhi::BeginRasterPass(owner.Device, pass) == rhi::RasterStatus::Ready);
+            REQUIRE(rhi::DrawIndexed(owner.Device, draw) == rhi::RasterStatus::Ready);
+        }
+        REQUIRE(rhi::EndFrame(owner.Device) == rhi::DeviceStatus::Ready);
+        StaticArray<uint8, PIXEL_BYTES> pixels{};
+        REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(pixels)) == true);
+        rhi::GpuPassTimings batch;
+        REQUIRE(rhi::GetGpuPassTimings(owner.Device, batch) == rhi::RasterStatus::Ready);
+        REQUIRE(batch.State == rhi::GpuTimingState::Available);
+        REQUIRE(batch.Count == (shouldMeasure == true ? rhi::MAX_GPU_TIMED_PASSES : COVERAGE_PASSES));
+        CHECK(batch.DroppedPasses == passCount - batch.Count);
+        CHECK(pixels[0] == 255);
+        if (shouldMeasure == true && (batch.HasVertexQueries == false || batch.HasFragmentQueries == false ||
+                                      batch.HasOcclusionQueries == false))
+        {
+            WARN("[capability-unavailable:raster-pass-statistics] Checking only the counters admitted by this device");
+        }
+        if (shouldMeasure == false)
+        {
+            CHECK(batch.HasVertexQueries == false);
+            CHECK(batch.HasFragmentQueries == false);
+            CHECK(batch.HasOcclusionQueries == false);
+        }
+#if defined(_WIN32)
+        CHECK(batch.HasVertexQueries == shouldMeasure);
+        CHECK(batch.HasFragmentQueries == shouldMeasure);
+        CHECK(batch.HasOcclusionQueries == shouldMeasure);
+#elif defined(LUDUS_PLATFORM_LINUX)
+        rhi::MeasurementAdapter adapter;
+        REQUIRE(rhi::GetMeasurementAdapter(owner.Device, adapter) == rhi::RasterStatus::Ready);
+        if (std::strstr(adapter.Name, "llvmpipe") != nullptr)
+        {
+            CHECK(batch.HasVertexQueries == shouldMeasure);
+            CHECK(batch.HasFragmentQueries == shouldMeasure);
+            CHECK(batch.HasOcclusionQueries == shouldMeasure);
+        }
+#endif
+        for (usize index = 0; index < batch.Count; ++index)
+        {
+            const rhi::GpuPassTiming& pass = batch.Passes[index];
+            const profiling::GpuPassStatistics& counts = pass.Statistics;
+            CAPTURE(index, counts.VertexInvocations, counts.FragmentInvocations, counts.PassingSamples);
+            CHECK(pass.ScopePassIndex == index);
+            CHECK(pass.Timing.State == rhi::GpuTimingState::Available);
+            CHECK(counts.HasPassingSamples == batch.HasOcclusionQueries);
+            CHECK(counts.HasVertexInvocations == batch.HasVertexQueries);
+            CHECK(counts.HasFragmentInvocations == batch.HasFragmentQueries);
+            const uint64 expected = index == 0 ? LAYERS * PIXELS : index == rhi::MAX_GPU_TIMED_PASSES - 1 ? 0 : PIXELS;
+            if (counts.HasPassingSamples == true)
+            {
+                CHECK(counts.PassingSamples == expected);
+            }
+            if (counts.HasVertexInvocations == true)
+            {
+                CHECK(counts.VertexInvocations == VERTICES);
+            }
+            if (counts.HasFragmentInvocations == true)
+            {
+                // Late tests may shade every layer. Allow helper quads along clipped edges.
+                constexpr uint64 HELPER_BUDGET = 4 * (WIDTH + HEIGHT);
+                CHECK(counts.FragmentInvocations >= expected);
+                CHECK(counts.FragmentInvocations <= LAYERS * (PIXELS + HELPER_BUDGET));
+            }
+        }
+    }
+    owner.CheckDebugMessages();
+}
 
 TEST_CASE("Portable raster complete images cover depth blending indices and clipped rectangles",
           "[rhi][gpu][portable-raster]")
