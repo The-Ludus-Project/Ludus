@@ -1669,7 +1669,14 @@ Status GltfReader::loadPrimitive(JsonValue primitive) noexcept
             key != "TEXCOORD_0" && key != "TANGENT")
         {
             MessageBuilder message;
-            (void)message.Append("vertex attribute ignored: ").Append(key);
+            // Put the repair before the unbounded source name so truncation cannot hide it.
+            (void)message
+                .Append(key.starts_with("TEXCOORD_") == true
+                            ? "To retain texture mapping, re-export with the UVs and texture bindings on TEXCOORD_0. "
+                            : "To preserve a static appearance, bake the effect into geometry or base color before "
+                              "export. ")
+                .Append("Ignored vertex attribute: ")
+                .Append(key);
             inform(codes::ATTRIBUTE_IGNORED, message.GetView());
         }
     }
@@ -1699,7 +1706,12 @@ Status GltfReader::loadPrimitive(JsonValue primitive) noexcept
             if (isRead == true)
             {
                 MessageBuilder message;
-                (void)message.Append(key).Append(" count differs from POSITION; attribute dropped");
+                (void)message.Append(key)
+                    .Append(" count ")
+                    .AppendUnsigned(outValues.GetSize() / components)
+                    .Append(" differs from POSITION count ")
+                    .AppendUnsigned(vertexCount)
+                    .Append(". Optional attribute dropped. Re-export with one value per vertex.");
                 warn(codes::ATTRIBUTE_IGNORED, message.GetView());
             }
             outValues.Clear();

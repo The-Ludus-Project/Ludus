@@ -512,6 +512,78 @@ TEST_CASE("glTF JSON with external files and the equivalent GLB cook identical b
     CHECK(jpegReport.find("\"texture_width\": 8") != std::string_view::npos);
 }
 
+TEST_CASE("glTF attribute reports distinguish unsupported data from mismatched counts", "[scene_cook][gltf]")
+{
+    // The first two primitives repeat the same optional metadata. Only the last has a malformed UV count.
+    constexpr std::string_view SOURCE = R"gltf({
+        "asset":{"version":"2.0"},
+        "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[
+            {"attributes":{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":1,"_PIVOT":0}},
+            {"attributes":{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":1,"_PIVOT":0}},
+            {"attributes":{"POSITION":0,"TEXCOORD_0":2}}
+        ]}],
+        "buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"}],
+        "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"},
+            {"bufferView":1,"componentType":5126,"count":2,"type":"VEC2"}
+        ]
+    })gltf";
+    SceneIr scene;
+    DiagnosticLog log;
+    REQUIRE(ReadGltf(SOURCE, scene, log) == Status::Ok);
+    REQUIRE(log.HasErrors() == false);
+    REQUIRE(scene.Meshes.GetSize() == 3);
+    REQUIRE(scene.Meshes[0].Uvs.GetSize() == 6);
+    CHECK(scene.Meshes[0].Uvs[2] == 1);
+    CHECK(scene.Meshes[1].Uvs.GetSize() == 6);
+    CHECK(scene.Meshes[2].Uvs.IsEmpty() == true);
+    CHECK(scene.Meshes[2].Indices.GetSize() == 3);
+    CHECK(log.CountOccurrences(codes::ATTRIBUTE_IGNORED) == 5);
+
+    const auto findMessage =
+        [&](std::string_view name, DiagnosticSeverity severity, uint32 occurrences) -> std::string_view {
+        for (const Diagnostic& entry : log.GetEntries())
+        {
+            if (entry.Code.GetView() == codes::ATTRIBUTE_IGNORED && entry.Message.GetView().contains(name) == true)
+            {
+                CHECK(entry.Severity == severity);
+                CHECK(entry.Count == occurrences);
+                return entry.Message.GetView();
+            }
+        }
+        return {};
+    };
+    const std::string_view extraUvs = findMessage("TEXCOORD_1", DiagnosticSeverity::Info, 2);
+    CHECK(extraUvs.contains("re-export") == true);
+    CHECK(extraUvs.contains("TEXCOORD_0") == true);
+    CHECK(findMessage("_PIVOT", DiagnosticSeverity::Info, 2).contains("bake") == true);
+    const std::string_view mismatch = findMessage("attribute dropped", DiagnosticSeverity::Warning, 1);
+    CHECK(mismatch.contains("TEXCOORD_0 count 2") == true);
+    CHECK(mismatch.contains("POSITION count 3") == true);
+    CHECK(mismatch.contains("one value per vertex") == true);
+
+    ScratchDirectory scratch;
+    const std::string path = scratch.GetPath("attributes.gltf");
+    WriteFile(path, SOURCE);
+    for (const bool isDryRun : {true, false})
+    {
+        CAPTURE(isDryRun);
+        BestEffortOptions options;
+        options.IsDryRun = isDryRun;
+        BestEffortResult result;
+        CookError error;
+        REQUIRE(ImportGltfBestEffort(path, options, result, error) == true);
+        const std::string_view report(reinterpret_cast<const char*>(result.Report.GetData()), result.Report.GetSize());
+        CHECK(report.contains("TEXCOORD_1") == true);
+        CHECK(report.contains("_PIVOT") == true);
+        CHECK(report.contains("one value per vertex") == true);
+        CHECK(result.Bundle.IsEmpty() == isDryRun);
+    }
+}
+
 TEST_CASE("glTF morph fallback reports how to retain a static pose", "[scene_cook][gltf]")
 {
     ScratchDirectory scratch;
