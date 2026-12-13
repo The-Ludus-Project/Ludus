@@ -27,6 +27,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
+#include <QStringList>
 #include <QTemporaryDir>
 
 #include <catch2/catch_approx.hpp>
@@ -211,30 +213,72 @@ TEST_CASE("Native Play keeps one stable draw and collider per mesh in a mixed Wo
     CHECK(authored.SourceId == ComputeRenderSceneSourceId(cube));
     CHECK(authored.Transform.Translation == foundation::math::Vector3{});
 
-    // A World an older Editor saved keeps the slot in its scene member; it publishes the same draws and colliders.
-    REQUIRE(GetWorldSceneSlotRecord(world.Entity(prop)) == WorldSceneSlotRecord::Renderable);
-    QJsonObject candidate = world.Draft();
-    QJsonArray entities = candidate.value("entities"_L1).toArray();
-    for (qsizetype index = 0; index < entities.size(); ++index)
+    SECTION("Duplicating a solid cube survives saved Play preparation, Undo and Redo")
     {
-        if (entities[index].toObject().value("id"_L1) == QJsonValue(prop))
+        // Thanks to Dan Sumaili and Sander van der Steen, Creating a Tools Pipeline for Horizon Zero Dawn,
+        // GDC 2017, slides 83-95. Replay the structural edit from the authored World on each preparation.
+        // https://gdcvault.com/play/1024685/Creating-a-Tools-Pipeline-for
+        const QByteArray originalWorld = ReadBytes(path);
+        const QByteArray originalSnapshot = ReadBytes(output);
+        QStringList copies;
+        REQUIRE(world.DuplicateEntities(entropy, {cube}, copies, error) == true);
+        REQUIRE(copies.size() == 1);
+        const foundation::uint64 copyId = ComputeRenderSceneSourceId(copies.first());
+        const QSet<foundation::uint64> expected{imported.SourceId, authored.SourceId, copyId};
+        constexpr foundation::usize OBJECT_COUNT = 3;
+        REQUIRE(static_cast<foundation::usize>(expected.size()) == OBJECT_COUNT);
+
+        first_person::PlayableSnapshot candidate;
+        prepare(candidate);
+        REQUIRE(candidate.Scene.Objects.GetSize() == OBJECT_COUNT);
+        REQUIRE(candidate.ColliderObjects.GetSize() == OBJECT_COUNT);
+        QSet<foundation::uint64> colliderIds;
+        for (const foundation::usize index : candidate.ColliderObjects)
         {
-            entities[index] = MakeLegacySceneEntity(entities[index].toObject());
+            REQUIRE(index < candidate.Scene.Objects.GetSize());
+            colliderIds.insert(candidate.Scene.Objects[index].SourceId);
         }
+        CHECK(colliderIds == expected);
+        const QByteArray duplicatedWorld = ReadBytes(path);
+        const QByteArray duplicatedSnapshot = ReadBytes(output);
+
+        REQUIRE(world.Undo() == true);
+        prepare(candidate);
+        CHECK(ReadBytes(path) == originalWorld);
+        CHECK(ReadBytes(output) == originalSnapshot);
+
+        REQUIRE(world.Redo() == true);
+        prepare(candidate);
+        CHECK(ReadBytes(path) == duplicatedWorld);
+        CHECK(ReadBytes(output) == duplicatedSnapshot);
     }
-    candidate.insert("entities"_L1, entities);
-    REQUIRE(world.Restore(candidate, error, "Make Legacy Slot") == true);
-    REQUIRE(GetWorldSceneSlotRecord(world.Entity(prop)) == WorldSceneSlotRecord::SceneMember);
-    first_person::PlayableSnapshot legacy;
-    prepare(legacy);
-    REQUIRE(legacy.Scene.Objects.GetSize() == 2);
-    REQUIRE(legacy.ColliderObjects.GetSize() == 2);
-    const resources::SceneObject& legacyImported = legacy.Scene.Objects[legacy.ColliderObjects[0]];
-    const resources::SceneObject& legacyAuthored = legacy.Scene.Objects[legacy.ColliderObjects[1]];
-    CHECK(legacyImported.SourceId == original.SourceId);
-    CHECK(legacyImported.Transform.Translation == original.Transform.Translation);
-    CHECK(legacyImported.Material == original.Material);
-    CHECK(legacyAuthored.SourceId == authored.SourceId);
+
+    SECTION("A legacy scene member publishes the same draws and colliders")
+    {
+        REQUIRE(GetWorldSceneSlotRecord(world.Entity(prop)) == WorldSceneSlotRecord::Renderable);
+        QJsonObject candidate = world.Draft();
+        QJsonArray entities = candidate.value("entities"_L1).toArray();
+        for (qsizetype index = 0; index < entities.size(); ++index)
+        {
+            if (entities[index].toObject().value("id"_L1) == QJsonValue(prop))
+            {
+                entities[index] = MakeLegacySceneEntity(entities[index].toObject());
+            }
+        }
+        candidate.insert("entities"_L1, entities);
+        REQUIRE(world.Restore(candidate, error, "Make Legacy Slot") == true);
+        REQUIRE(GetWorldSceneSlotRecord(world.Entity(prop)) == WorldSceneSlotRecord::SceneMember);
+        first_person::PlayableSnapshot legacy;
+        prepare(legacy);
+        REQUIRE(legacy.Scene.Objects.GetSize() == 2);
+        REQUIRE(legacy.ColliderObjects.GetSize() == 2);
+        const resources::SceneObject& legacyImported = legacy.Scene.Objects[legacy.ColliderObjects[0]];
+        const resources::SceneObject& legacyAuthored = legacy.Scene.Objects[legacy.ColliderObjects[1]];
+        CHECK(legacyImported.SourceId == original.SourceId);
+        CHECK(legacyImported.Transform.Translation == original.Transform.Translation);
+        CHECK(legacyImported.Material == original.Material);
+        CHECK(legacyAuthored.SourceId == authored.SourceId);
+    }
 }
 
 TEST_CASE("Playable World freezes an applied glTF placement and admits only a complete replacement",
