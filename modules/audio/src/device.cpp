@@ -4,7 +4,9 @@
 
 #include <new>
 
-#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS
+#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS || LUDUS_TARGET_OS == LUDUS_OS_IOS ||       \
+    LUDUS_TARGET_OS == LUDUS_OS_ANDROID
+#    define LUDUS_AUDIO_NATIVE_DEVICE 1
 #    include <pthread.h>
 #    include <time.h>
 
@@ -13,7 +15,7 @@
 
 namespace ludus::audio
 {
-#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS
+#if defined(LUDUS_AUDIO_NATIVE_DEVICE)
 namespace
 {
 struct NativeDevice final
@@ -69,7 +71,7 @@ bool AudioSystem::Impl::InitializeDeviceRenderer(Impl& outRenderer) noexcept
 }
 Status AudioSystem::Impl::StartDevice() noexcept
 {
-#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS
+#if defined(LUDUS_AUDIO_NATIVE_DEVICE)
     auto* native = new (std::nothrow) NativeDevice();
     auto* renderer = new (std::nothrow) Impl();
     if (native == nullptr || renderer == nullptr)
@@ -85,17 +87,27 @@ Status AudioSystem::Impl::StartDevice() noexcept
         return Status::OutOfMemory;
     }
     // Never permit miniaudio's null backend to certify real device playback.
-#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    ma_context_config contextConfig = ma_context_config_init();
+#    if LUDUS_TARGET_OS == LUDUS_OS_IOS
+    // The UIKit host exclusively owns category, activation and interruption recovery.
+    contextConfig.coreaudio.sessionCategory = ma_ios_session_category_none;
+    contextConfig.coreaudio.noAudioSessionActivate = MA_TRUE;
+    contextConfig.coreaudio.noAudioSessionDeactivate = MA_TRUE;
+#    endif
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS || LUDUS_TARGET_OS == LUDUS_OS_IOS
     // Thanks to David Reid, miniaudio Programming Manual, sections 1.1 and 17
     // (https://miniaud.io/docs/manual/index.html), for explicit backend selection
     // and owner-side device teardown. Ludus retains its own callback mixer.
     const ma_backend backends[] = {ma_backend_coreaudio};
-    constexpr uint32 backendCount = 1;
+    constexpr uint32 BACKEND_COUNT = 1;
+#    elif LUDUS_TARGET_OS == LUDUS_OS_ANDROID
+    const ma_backend backends[] = {ma_backend_aaudio};
+    constexpr uint32 BACKEND_COUNT = 1;
 #    else
     const ma_backend backends[] = {ma_backend_pulseaudio, ma_backend_alsa};
-    constexpr uint32 backendCount = 2;
+    constexpr uint32 BACKEND_COUNT = 2;
 #    endif
-    if (ma_context_init(backends, backendCount, nullptr, &native->Context) != MA_SUCCESS)
+    if (ma_context_init(backends, BACKEND_COUNT, &contextConfig, &native->Context) != MA_SUCCESS)
     {
         delete renderer;
         delete native;
@@ -148,7 +160,7 @@ Status AudioSystem::Impl::StartDevice() noexcept
 }
 void AudioSystem::Impl::CloseDevice() noexcept
 {
-#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS
+#if defined(LUDUS_AUDIO_NATIVE_DEVICE)
     auto* native = static_cast<NativeDevice*>(Device);
     if (native != nullptr)
     {
@@ -174,7 +186,7 @@ Status AudioSystem::Impl::StartWorker() noexcept
     {
         return Status::Ok;
     }
-#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS
+#if defined(LUDUS_AUDIO_NATIVE_DEVICE)
     auto* worker = new (std::nothrow) NativeWorker();
     if (worker == nullptr)
     {
@@ -210,7 +222,7 @@ Status AudioSystem::Impl::StartWorker() noexcept
 }
 void AudioSystem::Impl::CloseWorker() noexcept
 {
-#if LUDUS_TARGET_OS == LUDUS_OS_LINUX || LUDUS_TARGET_OS == LUDUS_OS_MACOS
+#if defined(LUDUS_AUDIO_NATIVE_DEVICE)
     auto* worker = static_cast<NativeWorker*>(Worker);
     if (worker != nullptr)
     {

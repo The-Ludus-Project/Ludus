@@ -29,6 +29,7 @@ if(NOT ludus_sdk_result EQUAL 0 OR ludus_sdk_path STREQUAL "")
 endif()
 
 set(CMAKE_SYSTEM_NAME iOS)
+set(CMAKE_SYSTEM_PROCESSOR arm64)
 set(CMAKE_OSX_ARCHITECTURES arm64)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "${LUDUS_IOS_DEPLOYMENT_TARGET}" CACHE STRING "Minimum mobile OS")
 set(CMAKE_OSX_SYSROOT "${ludus_sdk_path}")

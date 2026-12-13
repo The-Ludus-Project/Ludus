@@ -1,4 +1,13 @@
 {
+  "behavior": {"profile": "route-v1", "step_distance": 0.01, "collect_threshold": 0.85},
+  "captions": {
+    "move": "Hold the left arrow to move",
+    "collect": "Tap the right button to collect",
+    "save": "Collected! Tap the middle button to save",
+    "saved": "Saved. Hold the left arrow to move",
+    "retry": "Save failed. Check storage and tap Save again",
+    "preserved": "Save unreadable. Back it up and restore a valid save"
+  },
   "camera_height": 8.0,
   "actor_vertices": [
     [-0.52, -0.36, 0.0, 0.0],
