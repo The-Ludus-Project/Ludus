@@ -307,6 +307,8 @@ public:
     void DuplicateLines();
     void MoveLines(bool shouldMoveDown);
     void DeleteLines();
+    /// Prompt for a one-based line in this view, including read-only generated code.
+    void ShowGoToLineDialog();
     /// Clamp a one-based line, and an optional one-based Unicode scalar column, to
     /// the document and reveal that position. Column 0 selects the line start.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): line then column is the universal order.
@@ -463,7 +465,6 @@ Q_SIGNALS:
     void DiagnosticsChanged();
     void FindRequested();
     void ReplaceRequested();
-    void GoToLineRequested();
     void UndoRequested();
     void RedoRequested();
     void HistoryAvailabilityChanged();

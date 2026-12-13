@@ -134,6 +134,14 @@ names only, because JSON values carry no line numbers.
 | Extensions | `KHR_lights_punctual`, `KHR_materials_emissive_strength` and `KHR_mesh_quantization` are implemented. The [scalar anisotropy profile](#gltf-anisotropy) admits an optional subset of `KHR_materials_anisotropy`. The importer rejects other required extensions with `EXTENSION_REQUIRED` and reports ignored optional extensions with `EXTENSION_IGNORED`. It also reports approximated texture transforms with `TEXTURE_APPROXIMATED`. |
 | Not imported (reported) | ambient occlusion textures (`TEXTURE_DROPPED`), skins and animation (`ANIMATION_IGNORED`, undeformed mesh with static node transforms), morph targets, sparse accessors, Draco/meshopt without an uncompressed fallback, `KHR_texture_basisu`/WebP images, `KHR_materials_*` beyond emissive strength and the scalar anisotropy profile |
 
+For an optional `KHR_texture_basisu` or `EXT_texture_webp` image, Ludus reads
+the core PNG or JPEG fallback. If `TEXTURE_UNREADABLE` names
+`textures[2].source`, the third texture lacks a usable core image index.
+Re-export with the fallback enabled and verify the texture in **Albedo** after
+a full import. If the asset requires the compressed extension, disable it on
+export so the asset can load without it. See the
+[Khronos fallback examples](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_texture_basisu/README.md).
+
 If the asset requires Draco, the CLI and World import preview reject it with
 `EXTENSION_REQUIRED`. Re-export with **Draco mesh compression** disabled. If
 Draco is optional, the importer uses ordinary accessors. It skips a
@@ -494,6 +502,13 @@ environments keep linear energy and are box-halved (preserving mean radiance)
 until they fit 4096 texels and the bundle budget; values beyond the profile's
 radiance bound still reject the import as before.
 
+Reimport a Radiance `.hdr` to apply the [Radiance RGBE midpoint rule](https://github.com/NREL/Radiance/blob/master/src/common/color.c#L283-L298).
+An exponent byte of zero means black. Otherwise each channel uses the center of
+its quantization interval, including a channel with a zero mantissa. Earlier
+imports used the lower edge. Existing cooked assets keep their previous values
+until the next import. This applies before environment reduction or texture
+clamping and sRGB conversion.
+
 ### Parallel texture decoding
 
 Decoding the texture images (for example inflating Main Sponza's 4K PNGs) is
@@ -780,7 +795,12 @@ Each cooked mesh carries one material, so the planner:
    4096 texels and 16 MiB and all fit the byte budget (`TEXTURE_DOWNSCALED`).
    Geometry and authored lighting bytes are reserved first.
    RGB color and emission are decoded to linear light before box filtering and
-   encoded back to sRGB. Packed normal RG reconstructs positive Z, averages unit
+   encoded back to sRGB. For a masked base texture, the importer weights each
+   color by its final opacity and stores straight RGB with the average coverage.
+   Transparent texels cannot tint a visible neighbor. A fully transparent box
+   retains its ordinary mean color. Opaque materials and emission ignore alpha
+   when averaging RGB.
+   Packed normal RG reconstructs positive Z, averages unit
    directions and renormalizes; roughness, metallic and coverage remain linear
    scalar channels. Untextured slots get a 4×4 sRGB swatch. Halving averages
    coverage too, which slightly erodes thin cut-outs.

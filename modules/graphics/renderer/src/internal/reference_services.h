@@ -233,6 +233,9 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
         data[first + LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD] =
             GpuVector(internal::ReferenceNormalize(description.OpticalLightPolarizerAxisWorld),
                       description.HasOpticalLightPolarizer == true ? 1.0F : 0.0F);
+        data[first + LUDUS_REFERENCE_POLARIZATION_ELLIPTICITY_WORD] = GpuVector(
+            math::Vector3{description.OpticalAnalyzerEllipticity, description.OpticalLightPolarizerEllipticity, 0},
+            0);
         data[first + LUDUS_REFERENCE_POLARIZATION_PLATE_NORMAL_WORD] =
             GpuVector(internal::ReferenceNormalize(description.OpticalPlateNormalWorld),
                       description.HasOpticalPlate == true ? 1.0F : 0.0F);
@@ -488,6 +491,8 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.HasOpticalLightPolarizer != b.HasOpticalLightPolarizer ||
         d.OpticalAnalyzerAxisWorld != b.OpticalAnalyzerAxisWorld ||
         d.OpticalLightPolarizerAxisWorld != b.OpticalLightPolarizerAxisWorld ||
+        d.OpticalAnalyzerEllipticity != b.OpticalAnalyzerEllipticity ||
+        d.OpticalLightPolarizerEllipticity != b.OpticalLightPolarizerEllipticity ||
         d.HasOpticalPlate != b.HasOpticalPlate || d.OpticalPlateNormalWorld != b.OpticalPlateNormalWorld ||
         d.OpticalPlateAxisWorld != b.OpticalPlateAxisWorld ||
         d.OpticalPlateOrdinaryIndex != b.OpticalPlateOrdinaryIndex ||
@@ -607,7 +612,9 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
         (isPolarimetric == true && d.OpticalWavelengthWorld == 0) ||
         ((d.HasOpticalAnalyzer == true || d.HasOpticalLightPolarizer == true) && isPolarimetric == false) ||
         (d.HasOpticalAnalyzer == true && isPolarizerAxisValid(d.OpticalAnalyzerAxisWorld) == false) ||
-        (d.HasOpticalLightPolarizer == true && isPolarizerAxisValid(d.OpticalLightPolarizerAxisWorld) == false))
+        (d.HasOpticalLightPolarizer == true && isPolarizerAxisValid(d.OpticalLightPolarizerAxisWorld) == false) ||
+        internal::IsWaveEllipticityValid(d.OpticalAnalyzerEllipticity) == false ||
+        internal::IsWaveEllipticityValid(d.OpticalLightPolarizerEllipticity) == false)
     {
         return Status::InvalidDescription;
     }

@@ -1380,7 +1380,15 @@ template subdirectories under `graphs/Main/`, leaving wave-4 project-only Slang 
 clean-cook and warm-cook with full cache hits (`18/18` on `forward_lit`, `9/9` on `HybridReflections`, `19/19` on
 `Main`), and match pre-migration Metal baselines (`HybridReflections` bit-exact `0x9b0c90ed3df0ca08`, `Main/UtdRgb`
 bit-exact `0xd66c862922318792`, `Main/Default` and `Main/UtdWave` matching 6-digit `mean_rgb=0.255531 0.223310 0.197344`
-with zero failures). Linux Vulkan and Windows D3D12 parity remain pending batch CI qualification on `develop`.
+with zero failures). A differential visibility-identity check renders two instanced quads through the LUSL and
+retained Slang `visibility_buffer` and `opaque_material_resolve` packages and decodes each sampled record against the
+instance and primitive the fixture submitted, so an encoding error both languages share cannot pass by agreement
+alone. On physical Metal (Apple M5) every `[lusl-parity]` case passes, and the identities and both shaded outputs match
+byte for byte, including a package cooked from Sample's `visibility_buffer` instance. No physical Vulkan or D3D12
+adapter runs these cases: batch CI runs them on Linux only under Lavapipe, which skips the native-query sections, and
+no Windows job builds them. The [GPU coverage ledger](../development/gpu-coverage-ledger.md) records both gaps,
+tracked by [#3292](https://github.com/The-Ludus-Project/Ludus/issues/3292) and
+[#3293](https://github.com/The-Ludus-Project/Ludus/issues/3293).
 
 ### Acceptance
 

@@ -685,10 +685,12 @@ struct ReferenceRawAovCase final
     rr::ReferenceOpticalPathSampling OpticalPathSampling = rr::ReferenceOpticalPathSampling::CameraSubpaths;
     rr::ReferenceOpticalLightSampling OpticalLightSampling = rr::ReferenceOpticalLightSampling::Classical;
     rr::ReferenceOpticalPolarization OpticalPolarization = rr::ReferenceOpticalPolarization::Scalar;
-    /// Polarimetric captures only: ideal linear polarizers in front of the camera and every light, along fixed
-    /// unnormalized world axes.
+    /// Polarimetric captures only: ideal polarizers in front of the camera and every light, along fixed unnormalized
+    /// world axes, linear unless their ellipticity angles (radians) are nonzero.
     bool HasOpticalAnalyzer = false;
     bool HasOpticalLightPolarizer = false;
+    float32 OpticalAnalyzerEllipticity = 0;
+    float32 OpticalLightPolarizerEllipticity = 0;
     bool IsFarConventional = false;
     rr::ReferenceLightSampling LightSampling = rr::ReferenceLightSampling::UniformArea;
     bool HasSecondDirectionalLight = false;
@@ -903,6 +905,8 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
     capture.HasOpticalLightPolarizer = test.HasOpticalLightPolarizer;
     capture.OpticalAnalyzerAxisWorld = {1, 2, 0};
     capture.OpticalLightPolarizerAxisWorld = {0, 1, 1};
+    capture.OpticalAnalyzerEllipticity = test.OpticalAnalyzerEllipticity;
+    capture.OpticalLightPolarizerEllipticity = test.OpticalLightPolarizerEllipticity;
     capture.RouletteDepth = test.RouletteDepth;
     capture.Seed = test.Seed;
     capture.LightSampling = test.LightSampling;
@@ -1226,6 +1230,33 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: polarimetric scene connect
         .OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric,
         .HasOpticalAnalyzer = true,
         .HasOpticalLightPolarizer = true,
+        .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: polarimetric scene connections through elliptical polarizers",
+          "[renderer][gpu][reference-compute][wave-polarization]")
+{
+    // Issue #2957: the same scene between an elliptical analyzer (a quarter-wave retarder and a linear polarizer at
+    // 0.6 rad) and left-handed elliptical light polarizers, so S3 reaches every Mueller matrix's retardance terms.
+    constexpr float32 ANALYZER_ELLIPTICITY = 0.6F;
+    constexpr float32 LIGHT_ELLIPTICITY = -0.3F;
+    CheckReferenceRawAovs(
+    {
+        .Name = "polarimetric scene connections through elliptical polarizers",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2957,
+        .LightCount = 4,
+        .HasEnvironmentMap = false,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric,
+        .HasOpticalAnalyzer = true,
+        .HasOpticalLightPolarizer = true,
+        .OpticalAnalyzerEllipticity = ANALYZER_ELLIPTICITY,
+        .OpticalLightPolarizerEllipticity = LIGHT_ELLIPTICITY,
         .IsFarConventional = false,
         .HasBoundaryOutlier = true,
     });
@@ -5251,6 +5282,73 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
                                               0};
             captureRatio(malus, 0.5 * math::Cos(theta) * math::Cos(theta), "Malus: analyzer at theta");
         }
+        // Ellipticity angles beyond a quarter turn, or not finite, are rejected.
+        {
+            constexpr float32 BEYOND_CIRCULAR = 0.79F;
+            rr::ReferenceCaptureDescription rejected = malus;
+            rr::ReferenceCapture attempt;
+            rejected.OpticalAnalyzerEllipticity = BEYOND_CIRCULAR;
+            CHECK(cpu.Renderer.BeginReferenceCapture(cpu.Snapshot, rejected, attempt) == S::InvalidDescription);
+            rejected.OpticalAnalyzerEllipticity = 0;
+            rejected.OpticalLightPolarizerEllipticity = __builtin_nanf("");
+            CHECK(cpu.Renderer.BeginReferenceCapture(cpu.Snapshot, rejected, attempt) == S::InvalidDescription);
+        }
+        // Issue #2957 (render-graph-authoring.md, "Circular and elliptical polarization"). Elliptical polarizers
+        // (psi_s, chi_s) and analyzers (psi_a, chi_a) measure (1/4) (1 + u_a . u_s) of their Stokes directions.
+        const auto ellipticalRatio =
+            [](float64 analyzerAngle, float64 analyzerEllipticity, float64 lightAngle, float64 lightEllipticity) {
+                return 0.25 * (1 +
+                               math::Cos(2 * analyzerEllipticity) * math::Cos(2 * lightEllipticity) *
+                                   math::Cos(2 * (analyzerAngle - lightAngle)) +
+                               math::Sin(2 * analyzerEllipticity) * math::Sin(2 * lightEllipticity));
+            };
+        const float64 quarterTurn = math::kPi / 4;
+        const auto setEllipticities = [&](float64 analyzerEllipticity, float64 lightEllipticity) {
+            malus.OpticalAnalyzerEllipticity = static_cast<float32>(analyzerEllipticity);
+            malus.OpticalLightPolarizerEllipticity = static_cast<float32>(lightEllipticity);
+        };
+        // A circular analyzer extinguishes circular light of the opposite handedness and passes all of its own.
+        malus.OpticalAnalyzerAxisWorld = {1, 0, 0};
+        setEllipticities(quarterTurn, quarterTurn);
+        captureRatio(malus, 0.5, "Circular: same handedness");
+        setEllipticities(-quarterTurn, quarterTurn);
+        captureRatio(malus, 0, "Circular: right light, left analyzer");
+        setEllipticities(quarterTurn, -quarterTurn);
+        captureRatio(malus, 0, "Circular: left light, right analyzer");
+        setEllipticities(0, quarterTurn);
+        captureRatio(malus, 0.25, "Circular: linear analyzer");
+        // The analyzer's quarter-wave retarder turns linear light at 45 degrees from its fast axis into circular
+        // light, which its linear polarizer passes by half at every ellipticity; light along the fast axis stays
+        // linear, so the polarizer follows Malus's law at the ellipticity angle.
+        constexpr int32 ELLIPTICITY_DEGREES[]{-45, -20, 0, 20, 45};
+        for (const int32 degrees : ELLIPTICITY_DEGREES)
+        {
+            const float64 chi = math::DegreesToRadians(static_cast<float64>(degrees));
+            setEllipticities(chi, 0);
+            malus.OpticalLightPolarizerAxisWorld = {1, 1, 0};
+            captureRatio(malus, 0.25, "Quarter-wave: linear light at 45 degrees");
+            malus.OpticalLightPolarizerAxisWorld = {1, 0, 0};
+            captureRatio(malus, 0.5 * math::Cos(chi) * math::Cos(chi), "Quarter-wave: light along the fast axis");
+        }
+        // General elliptical states.
+        const float64 lightAngle = math::DegreesToRadians(30.0);
+        const float64 lightEllipticity = math::DegreesToRadians(20.0);
+        malus.OpticalLightPolarizerAxisWorld = {static_cast<float32>(math::Cos(lightAngle)),
+                                                static_cast<float32>(math::Sin(lightAngle)),
+                                                0};
+        constexpr int32 ELLIPTICAL_ANALYZER_DEGREES[]{0, 50, 110};
+        for (const int32 degrees : ELLIPTICAL_ANALYZER_DEGREES)
+        {
+            const float64 analyzerAngle = math::DegreesToRadians(static_cast<float64>(degrees));
+            const float64 analyzerEllipticity = math::DegreesToRadians(static_cast<float64>(degrees - 60) / 4);
+            malus.OpticalAnalyzerAxisWorld = {static_cast<float32>(math::Cos(analyzerAngle)),
+                                              static_cast<float32>(math::Sin(analyzerAngle)),
+                                              0};
+            setEllipticities(analyzerEllipticity, lightEllipticity);
+            captureRatio(malus,
+                         ellipticalRatio(analyzerAngle, analyzerEllipticity, lightAngle, lightEllipticity),
+                         "Elliptical polarizers");
+        }
     }
 
     // Brewster: glass through the origin, tilted about y so that the camera's rays meet it at `incident`, reflects
@@ -5306,9 +5404,22 @@ TEST_CASE("Polarimetric captures obey Malus's law and Brewster's angle on CPU an
         captureRatio(brewster, reflectanceP / (reflectanceP + reflectanceS), "Brewster: analyzer in the plane");
         brewster.OpticalAnalyzerAxisWorld = {0, 1, 0};
         captureRatio(brewster, reflectanceS / (reflectanceP + reflectanceS), "Brewster: analyzer across the plane");
+        // Issue #2957: right-circular light reflects with the normalized retardance term c = 2 r_s r_p / (R_s + R_p)
+        // into the state (1, b, 0, c), so a right-circular analyzer reads (1 + c) / 4 and a left-circular one
+        // (1 - c) / 4. At normal incidence c = -1: the reflection flips the handedness.
+        const float64 quarterTurn = math::kPi / 4;
+        const float64 retardance = 2 * amplitudeS * amplitudeP / (reflectanceS + reflectanceP);
+        brewster.HasOpticalLightPolarizer = true;
+        brewster.OpticalLightPolarizerAxisWorld = {1, 0, 0};
+        brewster.OpticalLightPolarizerEllipticity = static_cast<float32>(quarterTurn);
+        brewster.OpticalAnalyzerEllipticity = static_cast<float32>(quarterTurn);
+        captureRatio(brewster, 0.25 * (1 + retardance), "Circular: right light, right analyzer");
+        brewster.OpticalAnalyzerEllipticity = static_cast<float32>(-quarterTurn);
+        captureRatio(brewster, 0.25 * (1 - retardance), "Circular: right light, left analyzer");
     };
     checkReflection(math::Atan2(GLASS_INDEX, 1.0), "Brewster's angle");
     checkReflection(math::DegreesToRadians(30.0), "thirty degrees");
+    checkReflection(0, "normal incidence");
 
     // Issue #2954: Malus's law through glass at and near normal incidence, where the plane of incidence is undefined
     // and ScatterWavePolarization falls back from i x n to i x P and then to the frame's y axis. Glass tilted about y

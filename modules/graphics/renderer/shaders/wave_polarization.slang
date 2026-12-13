@@ -10,6 +10,12 @@
 // steinberg-physical-optics template. A path traced from the camera carries the adjoint of its measurement, a Stokes
 // covector c with intensity c . S, and the frame in which it is expressed (WavePolarization). A scattering event with
 // the Mueller matrix M maps the covector to M^T c; frame rotations act on covectors as on vectors.
+//
+// Handedness: S3 = 2 Im(E_x conj(E_y)) for the field E e^{i(kz - wt)} of the Fresnel coefficients below, so S3 > 0 is
+// right-handed light, (1, -i) / sqrt(2) for right-circular: its field turns clockwise as seen by an observer who looks
+// toward the source (Born and Wolf; Chipman, Lam and Young, "Polarized Light and Optical Systems", 2018; opposite to
+// the IEEE convention). A positive ellipticity angle chi in (1, cos 2chi cos 2psi, cos 2chi sin 2psi, sin 2chi) is
+// right-handed, and chi = +-pi/4 is circular.
 static const float WAVE_POLARIZATION_MAXIMUM_REFLECTANCE = 0.99;
 /// Squared sine below which two directions are parallel for the plane of incidence, and below which an axis projected
 /// across a propagation direction vanishes.
@@ -61,6 +67,26 @@ float4 RotateWaveStokes(float4 stokes, float angle)
 float ApplyWaveLinearPolarizer(float4 stokes, float angle)
 {
     return max(0.5 * (stokes.x + cos(2 * angle) * stokes.y + sin(2 * angle) * stokes.z), 0.0);
+}
+/// The fully polarized Stokes vector of unit intensity whose ellipse has its major axis along the frame's x axis and
+/// the ellipticity angle `ellipticity` radians, in [-pi/4, pi/4]: (1, cos 2chi, 0, sin 2chi). Positive angles are
+/// right-handed; zero is linear polarization along x, and pi/4 right-circular polarization.
+float4 MakeWaveEllipticalStokes(float ellipticity)
+{
+    return float4(1, cos(2 * ellipticity), 0, sin(2 * ellipticity));
+}
+/// The Stokes vector `stokes` behind an ideal quarter-wave linear retarder whose fast axis is the frame's x axis: the
+/// Mueller matrix [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1], [0, 0, -1, 0]] of the y component's quarter-wave delay.
+/// Linear polarization at 45 degrees from the fast axis, (1, 0, 1, 0), leaves left-circular, (1, 0, 0, -1).
+float4 ApplyWaveQuarterWaveRetarder(float4 stokes)
+{
+    return float4(stokes.x, stokes.y, stokes.w, -stokes.z);
+}
+/// The covector `covector` of a measurement behind the quarter-wave retarder of ApplyWaveQuarterWaveRetarder, carried
+/// backward through it: the transposed Mueller matrix, (c0, c1, -c3, c2).
+float4 ApplyWaveQuarterWaveRetarderToCovector(float4 covector)
+{
+    return float4(covector.x, covector.y, -covector.w, covector.z);
 }
 /// Square root on the principal branch whose real part is nonnegative; a negative real number, either sign of zero
 /// imaginary part, has the positive imaginary root. Recovers the smaller component from 2 real imaginary = value.y.
@@ -248,6 +274,28 @@ WavePolarization MakeWaveSensorPolarization(float3 propagationWorld, float3 anal
         result.Covector = float4(0.5, 0, 0, 0);
     return result;
 }
+/// The measurement of a camera ray whose light travels along propagationWorld behind an ideal elliptical analyzer: a
+/// quarter-wave retarder (ApplyWaveQuarterWaveRetarder) whose fast axis is analyzerAxisWorld projected across the
+/// propagation, followed by an ideal linear polarizer turned by `ellipticity` radians from that axis toward
+/// cross(propagation, axis). It transmits the state of MakeWaveEllipticalStokes(ellipticity) fully and its orthogonal
+/// state not at all: zero is MakeWaveSensorPolarization's linear analyzer, pi/4 a right-circular and -pi/4 a
+/// left-circular analyzer. The covector is (1/2) (1, cos 2chi, 0, sin 2chi) in the frame whose x is the axis. An axis
+/// along the propagation measures the analyzer averaged over its orientations, (1/2) (1, 0, 0, sin 2chi).
+WavePolarization
+MakeWaveEllipticalSensorPolarization(float3 propagationWorld, float3 analyzerAxisWorld, float ellipticity)
+{
+    WavePolarization result;
+    result.PropagationWorld = propagationWorld;
+    result.AxisWorld = MakeWavePolarizationAxis(propagationWorld, analyzerAxisWorld);
+    float3 projectedWorld = ProjectWavePolarizationAxis(propagationWorld, analyzerAxisWorld);
+    float4 linearAnalyzer = float4(1, cos(2 * ellipticity), sin(2 * ellipticity), 0) * 0.5;
+    // An axis along the propagation: the analyzer averaged over its orientations keeps only its circular part.
+    if (dot(projectedWorld, projectedWorld) <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+        result.Covector = float4(0.5, 0, 0, linearAnalyzer.z);
+    else
+        result.Covector = ApplyWaveQuarterWaveRetarderToCovector(linearAnalyzer);
+    return result;
+}
 /// Scatter the measurement backward through one event at which light travelling along incidentWorld leaves along the
 /// state's propagation. The plane of incidence holds incidentWorld and normalWorld (the microsurface normal); when
 /// they are parallel it holds both propagations, and when those are parallel too the frame's y axis is kept as s.
@@ -360,4 +408,22 @@ void ApplyWaveBirefringentPlate(inout WavePolarization inoutState,
                                  cosine * covector.z - sine * covector.w,
                                  sine * covector.z + cosine * covector.w);
     inoutState.AxisWorld = ordinaryWorld;
+}
+/// The measured fraction of unpolarized light of unit intensity that passed an ideal elliptical polarizer, which
+/// transmits the state of MakeWaveEllipticalStokes(ellipticity) in the frame whose x is axisWorld projected across the
+/// state's propagation (the direction the light leaves the polarizer in): (1/2) c . (1, cos 2chi, 0, sin 2chi) after
+/// the covector turns into that frame. Zero ellipticity is MeasureWaveLinearPolarizer, and +-pi/4 is right- or
+/// left-circular whatever the axis. An axis along the propagation has no transverse orientation: the polarizer
+/// averaged over its orientations, (1/2) (c0 + sin 2chi c3), which keeps only its circular part.
+float MeasureWaveEllipticalPolarizer(WavePolarization state, float3 axisWorld, float ellipticity)
+{
+    float3 projectedWorld = ProjectWavePolarizationAxis(state.PropagationWorld, axisWorld);
+    float lengthSquared = dot(projectedWorld, projectedWorld);
+    if (lengthSquared <= WAVE_POLARIZATION_PARALLEL_SINE_SQUARED)
+        return max(0.5 * (state.Covector.x + sin(2 * ellipticity) * state.Covector.w), 0.0);
+    float2 axis = float2(dot(projectedWorld, state.AxisWorld),
+                         dot(projectedWorld, cross(state.PropagationWorld, state.AxisWorld))) /
+                  sqrt(lengthSquared);
+    float4 covector = RotateWaveStokesToAxis(state.Covector, axis);
+    return max(0.5 * dot(covector, MakeWaveEllipticalStokes(ellipticity)), 0.0);
 }

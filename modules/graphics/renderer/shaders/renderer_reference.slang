@@ -1291,7 +1291,8 @@ float MeasureReferenceEmission(WavePolarization polarization)
     if (IsPolarimetric() == false)
         return 1;
     float4 polarizer = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD);
-    return polarizer.w > 0 ? MeasureWaveLinearPolarizer(polarization, polarizer.xyz)
+    float ellipticity = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ELLIPTICITY_WORD).y;
+    return polarizer.w > 0 ? MeasureWaveEllipticalPolarizer(polarization, polarizer.xyz, ellipticity)
                            : MeasureWaveUnpolarized(polarization);
 }
 // GetReferenceWaveIndex (reference_bsdf.cpp): the complex index of the GGX lobe's Fresnel term.
@@ -2985,7 +2986,13 @@ PathSample TracePath(uint pixel, uint sample)
     if (IsPolarimetric() == true)
     {
         float4 analyzer = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD);
-        path.Polarization = MakeWaveSensorPolarization(-ray.DirectionWorld, analyzer.xyz, analyzer.w > 0);
+        if (analyzer.w > 0)
+            path.Polarization =
+                MakeWaveEllipticalSensorPolarization(-ray.DirectionWorld,
+                                                     analyzer.xyz,
+                                                     GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_ELLIPTICITY_WORD).x);
+        else
+            path.Polarization = MakeWaveSensorPolarization(-ray.DirectionWorld, analyzer.xyz, false);
         // The birefringent plate between the scene and the analyzer (reference_path.cpp).
         float4 plateNormal = GetPolarizerWord(LUDUS_REFERENCE_POLARIZATION_PLATE_NORMAL_WORD);
         if (plateNormal.w > 0)

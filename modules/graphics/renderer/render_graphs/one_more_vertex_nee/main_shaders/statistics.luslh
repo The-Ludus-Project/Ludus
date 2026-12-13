@@ -20,7 +20,6 @@ static const uint32 OMV_AXIS1_WORD = OMV_AXIS0_WORD + 1;
 static const uint32 OMV_AXIS2_WORD = OMV_AXIS1_WORD + 1;
 static const float32 OMV_TRIANGLE_MOMENT_DIVISOR = 12;
 static const float32 OMV_DIELECTRIC_REFLECTANCE = 0.04;
-static const float32x3 OMV_LUMINANCE_WEIGHTS = float32x3(0.2126, 0.7152, 0.0722);
 
 struct GeometryStatistics
 {

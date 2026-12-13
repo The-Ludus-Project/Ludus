@@ -291,8 +291,10 @@ CollisionWorldQueries::raycastConvex(const Slot& slot, const RaycastInput& rayLo
         .Traversal = rayLocal.Traversal,
     };
     ConvexCastResult contact;
-    const Status status =
-        internal::CastPosedConvexAgainstConvex(internal::PoseConvexShape(slot.Convex, {}), point, contact);
+    const Status status = internal::CastPosedConvexAgainstConvex(internal::PoseConvexShape(slot.Convex, {}),
+                                                                 point,
+                                                                 contact,
+                                                                 &rayLocal.DirectionMesh);
     if (status != Status::Success)
     {
         return status;
@@ -423,7 +425,7 @@ Status CollisionWorldQueries::Raycast(const CollisionWorld& world,
             // Start at the collider's bounds: they lie inside the envelope, and nothing before them can be hit.
             const ClipInterval clip = ClipToBox({ .Origin = originLocal, .Direction = directionLocal },
                                                 { .Minimum = slot.BoundsMinLocal, .Maximum = slot.BoundsMaxLocal });
-            if (clip.HasOverlap == false || clip.Exit < 0.0 || clip.Enter >= limit)
+            if (clip.HasOverlap == false || clip.Exit < 0.0 || clip.Enter > limit)
             {
                 return Status::Success;
             }
@@ -447,8 +449,7 @@ Status CollisionWorldQueries::Raycast(const CollisionWorld& world,
         }
         else
         {
-            status = mode == CollectMode::Any ? internal::RaycastAnyHit(*slot.MeshOrNull, localRay, local)
-                                              : slot.MeshOrNull->RaycastClosest(localRay, local);
+            status = internal::RaycastColliderMesh(*slot.MeshOrNull, localRay, mode == CollectMode::Any, local);
         }
         if (status != Status::Success)
         {

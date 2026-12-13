@@ -17,6 +17,8 @@
 // - A rough event is the mixture of its single-scattering microfacet lobe, which has the Fresnel Mueller matrix of
 //   the half vector, and an ideal depolarizer for its remaining (diffuse, multiple-scattering, layered) value.
 // - Free-space operators (lattice, Fraunhofer, UTD and multiple-edge chains) are scalar on each Jones component.
+// - Elliptical polarizers and analyzers (issue #2957) are ideal: the analyzer is a quarter-wave retarder followed by a
+//   linear polarizer, and S3 > 0 is right-handed in the optics convention declared in wave_polarization.slang.
 // - Glass transmittances come from the Fresnel denominators rather than 1 - R, and a polarizer or analyzer whose axis
 //   lies along the propagation measures the average over its orientations; render-graph-authoring.md, "Frame and
 //   grazing singularities", records the sweep behind both (issue #2954).
@@ -38,6 +40,8 @@ constexpr float32 MAXIMUM_REFLECTANCE = 0.99f;
 constexpr float32 PARALLEL_SINE_SQUARED = 1e-10f;
 /// Absolute direction component below which MakeWavePolarizationAxis may use the y axis as its helper.
 constexpr float32 HELPER_COSINE = 0.9f;
+/// The largest ellipticity angle, a quarter of pi radians: circular polarization.
+constexpr float32 MAXIMUM_ELLIPTICITY = math::kPiF / 4; // ludus-style: magic-number a quarter of pi
 /// The power transmittance T = TRANSMITTANCE_SCALE cos_i Re(...) / |...|^2 of a Fresnel interface; see
 /// ComputeReducedTransmittances.
 constexpr float32 TRANSMITTANCE_SCALE = 4;
@@ -232,6 +236,46 @@ math::Vector2 ConvertWaveReflectanceToIndex(float32 reflectance) noexcept
     return {n, math::Sqrt(math::Max(extinctionSquared, 0.0f))};
 }
 
+bool IsWaveEllipticityValid(float32 ellipticity) noexcept
+{
+    return math::IsFinite(ellipticity) == true && math::Abs(ellipticity) <= MAXIMUM_ELLIPTICITY;
+}
+
+math::Vector4 MakeWaveEllipticalStokes(float32 ellipticity) noexcept
+{
+    return {1, math::Cos(2 * ellipticity), 0, math::Sin(2 * ellipticity)};
+}
+
+math::Vector4 ApplyWaveQuarterWaveRetarder(math::Vector4 stokes) noexcept
+{
+    return {stokes.X, stokes.Y, stokes.W, -stokes.Z};
+}
+
+math::Vector4 ApplyWaveQuarterWaveRetarderToCovector(math::Vector4 covector) noexcept
+{
+    return {covector.X, covector.Y, -covector.W, covector.Z};
+}
+
+WavePolarization MakeWaveEllipticalSensorPolarization(math::Vector3 propagationWorld,
+                                                      math::Vector3 analyzerAxisWorld,
+                                                      float32 ellipticity) noexcept
+{
+    WavePolarization result;
+    result.PropagationWorld = propagationWorld;
+    result.AxisWorld = MakeWavePolarizationAxis(propagationWorld, analyzerAxisWorld);
+    const math::Vector3 projectedWorld = ProjectAxisAcross(propagationWorld, analyzerAxisWorld);
+    if (math::Dot(projectedWorld, projectedWorld) <= PARALLEL_SINE_SQUARED)
+    {
+        // The analyzer averaged over its orientations keeps only its circular part.
+        result.Covector = math::Vector4{1, 0, 0, math::Sin(2 * ellipticity)} * 0.5f;
+        return result;
+    }
+    const math::Vector4 linearAnalyzer =
+        math::Vector4{1, math::Cos(2 * ellipticity), math::Sin(2 * ellipticity), 0} * 0.5f;
+    result.Covector = ApplyWaveQuarterWaveRetarderToCovector(linearAnalyzer);
+    return result;
+}
+
 WavePolarization
 MakeWaveSensorPolarization(math::Vector3 propagationWorld, math::Vector3 analyzerAxisWorld, bool hasAnalyzer) noexcept
 {
@@ -357,5 +401,23 @@ float32 MeasureWaveLinearPolarizer(const WavePolarization& state, math::Vector3 
     const float32 y = math::Dot(projectedWorld, math::Cross(state.PropagationWorld, state.AxisWorld));
     const math::Vector4 stokes{0.5f, 0.5f * (x * x - y * y) / lengthSquared, x * y / lengthSquared, 0};
     return math::Max(math::Dot(state.Covector, stokes), 0.0f);
+}
+
+float32
+MeasureWaveEllipticalPolarizer(const WavePolarization& state, math::Vector3 axisWorld, float32 ellipticity) noexcept
+{
+    const math::Vector3 projectedWorld = ProjectAxisAcross(state.PropagationWorld, axisWorld);
+    const float32 lengthSquared = math::Dot(projectedWorld, projectedWorld);
+    if (lengthSquared <= PARALLEL_SINE_SQUARED)
+    {
+        // The polarizer averaged over its orientations keeps only its circular part.
+        return math::Max(0.5f * (state.Covector.X + math::Sin(2 * ellipticity) * state.Covector.W), 0.0f);
+    }
+    const math::Vector2 axis =
+        math::Vector2{math::Dot(projectedWorld, state.AxisWorld),
+                      math::Dot(projectedWorld, math::Cross(state.PropagationWorld, state.AxisWorld))} /
+        math::Sqrt(lengthSquared);
+    const math::Vector4 covector = RotateWaveStokesToAxis(state.Covector, axis);
+    return math::Max(0.5f * math::Dot(covector, MakeWaveEllipticalStokes(ellipticity)), 0.0f);
 }
 } // namespace ludus::graphics::renderer::internal

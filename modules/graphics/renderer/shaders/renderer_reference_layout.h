@@ -49,16 +49,18 @@
 #define LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG 16384
 // Parameters Sampling.z flag selecting ReferenceOpticalPolarization::Polarimetric for optical captures. Its polarizer
 // words follow the packed scene at the one-based word offset in BoundsMaximumWorld.w: the analyzer's unit world axis
-// with w one when present, then the light polarizer's, then the birefringent plate's unit normal with w one when
-// present, its unit optic axis with w its thickness in world metres, and its (ordinary, extraordinary) indices.
+// with w one when present, then the light polarizer's, then the ellipticity angles in radians (x the analyzer's, y the
+// light polarizer's), then the birefringent plate's unit normal with w one when present, its unit optic axis with w
+// its thickness in world metres, and its (ordinary, extraordinary) indices.
 #define LUDUS_REFERENCE_POLARIZATION_FLAG 32768
 #define LUDUS_REFERENCE_STRAND_FLAG 65536
-#define LUDUS_REFERENCE_POLARIZATION_WORDS 5
+#define LUDUS_REFERENCE_POLARIZATION_WORDS 6
 #define LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD 0
 #define LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD 1
-#define LUDUS_REFERENCE_POLARIZATION_PLATE_NORMAL_WORD 2
-#define LUDUS_REFERENCE_POLARIZATION_PLATE_AXIS_WORD 3
-#define LUDUS_REFERENCE_POLARIZATION_PLATE_INDEX_WORD 4
+#define LUDUS_REFERENCE_POLARIZATION_ELLIPTICITY_WORD 2
+#define LUDUS_REFERENCE_POLARIZATION_PLATE_NORMAL_WORD 3
+#define LUDUS_REFERENCE_POLARIZATION_PLATE_AXIS_WORD 4
+#define LUDUS_REFERENCE_POLARIZATION_PLATE_INDEX_WORD 5
 
 // Sampler 4 keeps the version-1 addresses and reserves a separate dimension per
 // depth after all version-2/3 bounce dimensions. Tile.x carries the directional

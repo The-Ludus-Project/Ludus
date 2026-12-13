@@ -23,7 +23,8 @@
 // capture: the endpoint sends CaptureRequest, and the window answers and reports progress
 // with CaptureReport. Version 7 (8 on Windows) adds per-pass statistics. Version 8 (9 on
 // Windows) adds Presented: the endpoint reports each compositor submission that sampled an
-// announced image, before that image's Release.
+// announced image, before that image's Release. Version 9 (10 on Windows) adds the frame
+// sequence to Release, so a duplicate or late release cannot return a later use of its image.
 // A peer of another version is refused as IncompatibleVersion.
 
 #include <ludus/foundation/base/core.h>
@@ -52,9 +53,9 @@ using foundation::usize;
 
 /// Wire protocol version carried by Hello and Welcome.
 #if LUDUS_TARGET_OS == LUDUS_OS_WINDOWS
-inline constexpr uint16 PROTOCOL_VERSION = 9;
+inline constexpr uint16 PROTOCOL_VERSION = 10;
 #else
-inline constexpr uint16 PROTOCOL_VERSION = 8;
+inline constexpr uint16 PROTOCOL_VERSION = 9;
 #endif
 /// First field of every Hello payload: "LHWN" read as little-endian bytes.
 inline constexpr uint32 HELLO_MAGIC = 0x4E57484C;
@@ -154,8 +155,8 @@ inline constexpr usize CLOSE_PAYLOAD_BYTES = 0;
 inline constexpr usize IMAGES_PAYLOAD_BYTES =
     4 + 4 + 4 + 1 + 1 + 2 + (8 * HOSTED_SURFACE_IMAGE_COUNT) + 4 + (2 * HOSTED_ADAPTER_UUID_BYTES);
 inline constexpr usize PRESENT_PAYLOAD_BYTES = 4 + 1 + 3 + 8;
-inline constexpr usize RELEASE_PAYLOAD_BYTES = 4 + 1 + 3;
-/// Presented names the announced frame exactly as its Present did.
+/// Release and Presented name the announced frame exactly as its Present did.
+inline constexpr usize RELEASE_PAYLOAD_BYTES = PRESENT_PAYLOAD_BYTES;
 inline constexpr usize PRESENTED_PAYLOAD_BYTES = PRESENT_PAYLOAD_BYTES;
 inline constexpr usize IMAGES_COPIED_PAYLOAD_BYTES = sizeof(uint32);
 /// Request kind, recording and request number.
@@ -256,7 +257,7 @@ struct Message final
     uint32 Generation = 0;
     /// Present, Presented and Release: image index, below HOSTED_SURFACE_IMAGE_COUNT.
     uint32 Image = 0;
-    /// Present and Presented: nonzero frame sequence number.
+    /// Present, Presented and Release: nonzero frame sequence number.
     uint64 Sequence = 0;
     /// Images (with Width and Height, each 1 to MAX_EXTENT_PIXELS).
     HostedImageFormat Format = HostedImageFormat::Rgba8Unorm;

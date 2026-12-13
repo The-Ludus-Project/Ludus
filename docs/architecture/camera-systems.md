@@ -1491,9 +1491,9 @@ view.Release();
 The game builds one adapter per update over an immutable snapshot and its filter,
 which must exclude the followed bodies explicitly. Any failed, incomplete or
 malformed answer makes the update fail with `QueryUnavailable`; it is never read
-as clear. One solve spends at most `MAX_CAMERA_COLLISION_QUERIES` (13): four per
-candidate and one for the held pose, a bound fixed by construction so candidate
-search cannot starve the mandatory checks.
+as clear. The solve reserves four queries per candidate and one for the held
+pose. Only the desired shot can spend up to three additional sweeps on a detour,
+for a total limit of 16 (`MAX_CAMERA_COLLISION_QUERIES`).
 
 **Guard.** `TryComputeCameraGuardRadius` implements the near-plane radius above
 from the final lens and the frame's `ViewportAspect`, adds `GuardMargin` and is
@@ -1514,17 +1514,35 @@ has a shoulder offset.
    freshly queried safe length. A partly compressed boom waits until the safe
    length grows by `RecoveryHysteresis`; a clear boom always recovers. A zero delta
    pauses recovery but never delays shortening.
-3. The movement sweep from the last safe eye stops at a hit if the anchor still
-   reaches the stopped eye with a clear sweep. If it does not, or a moving blocker
-   now covers the last safe eye, the boom eye is taken and reported as a cut.
+3. Sweep from the previous eye to the proposed eye. On a hit, the desired shot
+   tries one lateral waypoint by default. If that fails, stop just short of the
+   hit when the anchor can reach the stop. If the stop loses that reach, take
+   the boom eye as a cut. A blocker already covering the previous eye rules out
+   continuous motion and still causes a cut.
 4. Check the resulting eye and its movement against any authored region.
    An overlap test validates a candidate that passes the region checks.
 
 If every candidate fails, the last safe eye is held (`HeldPose`) if it passes the
 current region and overlap checks. Otherwise the update fails with `NoValidPose`.
 Shortening toward the anchor keeps the anchor at the same image position and
-preserves the C1 control aim. Wall sliding (issue #2624) and target visibility
-(issue #2622) are follow-up work.
+preserves the C1 control aim. Target visibility remains separate (issue #2622).
+
+**Movement detour.** The solver backs off from the proposed eye along the
+movement by one guard radius, capped at half the movement. It offsets this
+point along camera X toward the opposite shoulder (right for a centered shot)
+by one guard diameter, capped at the movement length. This gives one waypoint
+without a scene search. Both legs and the anchor-to-waypoint path must clear the
+same body and near-plane guard. The waypoint must also respect the boom minimum,
+region and final overlap check. The director publishes only the waypoint. The
+next update solves again with the new shot and scene, so a clear second leg
+never authorizes travel in a later snapshot.
+
+A waypoint can briefly shift the subject off its intended screen position.
+Orientation and the damped boom target stay unchanged. Set
+`Collision.ShouldTryDetour = false` for the original stop-or-cut response and
+13-query ceiling. Inspect `CameraDirectorTrace::Collision.Detour` to distinguish
+a waypoint from a blocked leg, lost anchor reach, limit rejection, overlap or
+an unattempted detour. A failed query still aborts the entire update.
 
 **Rig region bounds.** Set `CameraRigDefinition::Collision.RegionBounds` on a rig
 with collision enabled to confine the eye to an inclusive, world-axis-aligned
@@ -1575,7 +1593,7 @@ enclosed-anchor case through the exported targets.
 The route replays a moving post that crosses the boom (1.5 m/s) with start times
 derived from geometry so its nominal boom entry falls one tick before, at and after
 the corner tick, plus a static post and an unobstructed control. Same-build replays
-reproduce every accepted eye exactly. Measured on the delivered revision:
+reproduce every accepted eye exactly. The original local response measured as follows.
 
 | Variant | Constrained ticks | Collision cuts | Largest step | Ticks to regain control view |
 | --- | --- | --- | --- | --- |
@@ -1586,13 +1604,10 @@ reproduce every accepted eye exactly. Measured on the delivered revision:
 | Moving post, entry 91 | 91–94 | 2 | 1.77 m | 5 |
 
 "Regain" counts ticks after the post last constrained the eye until it is within
-0.1 m of the control. No tick failed and no candidate switch occurred. The result
-is boundary dependent in the number of cuts, not in recovery time: bounded local
-recovery regains the view within 5 ticks, but a blocker sweeping over the eye
-produces one cut per tick it covers the retained eye. Those cuts are the visible
-cost of preferring a reachable eye over a stopped one; reducing them (wall sliding
-or a bounded two-segment probe) is a later improvement, recorded in the
-[reference review](camera-systems-gems-review.md#review-and-experiment-records).
+0.1 m of the control. With detours enabled the moving runs took 2, 0 and 0
+cuts respectively and still regained the view within five ticks. No tick
+failed in either mode. See the [detour experiment](camera-systems-gems-review.md#c2-bounded-movement-detour)
+for the query costs, step sizes and short corridor comparison.
 
 ## C3 runtime and usage
 

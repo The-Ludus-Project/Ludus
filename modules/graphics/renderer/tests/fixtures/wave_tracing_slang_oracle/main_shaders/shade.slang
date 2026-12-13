@@ -34,11 +34,12 @@
 // WT_POLARIZATION 1 makes the transport polarimetric (Steinberg and Pharr's Section 3; wave_polarization.cpp owns the
 // attribution): each path carries its camera measurement's Stokes covector, which surface and glass events scatter
 // through their Fresnel Mueller matrices and which measures every light's emission. WT_CAMERA_POLARIZER puts an ideal
-// linear analyzer in front of the camera, and WT_LIGHT_POLARIZER an ideal linear polarizer in front of every light
-// (render-graph-authoring.md, "Polarimetric wave tracing"). WT_PLATE 1 puts a uniaxial birefringent plate between the
-// scene and that analyzer (Steinberg, "Analytic Spectral Integration of Birefringence-Induced Iridescence", EGSR 2019;
-// wave_polarization.cpp owns the attribution and render-graph-authoring.md, "Birefringent plate", the model).
-// WT_POLARIZATION 0 is the scalar transport, which ignores both polarizers and the plate.
+// analyzer in front of the camera, and WT_LIGHT_POLARIZER an ideal polarizer in front of every light; each is linear,
+// or elliptical or circular by its _ELLIPTICITY_DEGREES setting (positive right-handed, +-45 circular)
+// (render-graph-authoring.md, "Polarimetric wave tracing"). WT_PLATE 1 puts a uniaxial birefringent plate between
+// the scene and that analyzer (Steinberg, "Analytic Spectral Integration of Birefringence-Induced Iridescence",
+// EGSR 2019; wave_polarization.cpp owns the attribution and render-graph-authoring.md, "Birefringent plate", the
+// model). WT_POLARIZATION 0 is the scalar transport, which ignores both polarizers and the plate.
 static const float WAVE_METRES_PER_NANOMETRE = 0.000000001;
 static const float WAVE_MAXIMUM_TRACE_DISTANCE_WORLD = 2000000;
 static const uint WAVE_VERTEX_LIMIT = 8;
@@ -86,7 +87,7 @@ static const float WAVE_FRAME_POLE_COSINE = 0.999;
 /// Depth of a distant light's disk beyond the scene sphere's centre, in sphere radii (reference_path.cpp
 /// LIGHT_DISK_DEPTH_RADII): one radius clear of the sphere.
 static const float WAVE_LIGHT_DISK_DEPTH_RADII = 2;
-/// WT_POLARIZATION 1: polarimetric transport; WT_CAMERA_POLARIZER and WT_LIGHT_POLARIZER 1: an ideal linear polarizer.
+/// WT_POLARIZATION 1: polarimetric transport; WT_CAMERA_POLARIZER and WT_LIGHT_POLARIZER 1: an ideal polarizer.
 static const uint WAVE_POLARIZATION = 1;
 static const uint WAVE_POLARIZER = 1;
 /// WT_PLATE 1: a uniaxial birefringent plate in front of the camera.
@@ -136,11 +137,13 @@ CoatingRandomContext MakeWaveMaterialRandom(RayLaunch launch, uint depth)
 }
 /// The camera ray's measurement for light of optical wavelength wavelengthWorld travelling along viewWorld.
 /// WT_CAMERA_POLARIZER_DEGREES turns the analyzer from the image's right toward its up direction (the clip x and y
-/// axes). With WT_PLATE 1 a uniaxial birefringent plate between the scene and the analyzer retards the light first
-/// (ApplyWaveBirefringentPlate; render-graph-authoring.md, "Birefringent plate"): its normal is the camera's view axis,
-/// its optic axis is turned by WT_PLATE_AXIS_DEGREES from the image's right toward its up direction and tilted by
-/// WT_PLATE_AXIS_TILT_DEGREES toward the view axis, and WT_PLATE_THICKNESS_MICROMETERS shares the scale of
-/// WT_WAVELENGTH_NANOMETERS.
+/// axes). The analyzer is a quarter-wave retarder whose fast axis is that axis, then a linear polarizer turned by
+/// WT_CAMERA_POLARIZER_ELLIPTICITY_DEGREES from it: 0 is a linear analyzer, 45 a right-circular and -45 a
+/// left-circular one (right-handed light turns clockwise on the image). With WT_PLATE 1 a uniaxial birefringent plate
+/// between the scene and the analyzer retards the light first (ApplyWaveBirefringentPlate; render-graph-authoring.md,
+/// "Birefringent plate"): its normal is the camera's view axis, its optic axis is turned by WT_PLATE_AXIS_DEGREES
+/// from the image's right toward its up direction and tilted by WT_PLATE_AXIS_TILT_DEGREES toward the view axis, and
+/// WT_PLATE_THICKNESS_MICROMETERS shares the scale of WT_WAVELENGTH_NANOMETERS.
 WavePolarization MakeWaveCameraPolarization(RayLaunch launch, float3 viewWorld, float wavelengthWorld)
 {
     float4x4 columnsClipToEye = transpose(launch.CameraClipToEye);
@@ -148,7 +151,12 @@ WavePolarization MakeWaveCameraPolarization(RayLaunch launch, float3 viewWorld, 
     float3 upWorld = NormalizeOrZero(columnsClipToEye[1].xyz);
     float angle = WT_CAMERA_POLARIZER_DEGREES * WAVE_RADIANS_PER_DEGREE;
     float3 axisWorld = rightWorld * cos(angle) + upWorld * sin(angle);
-    WavePolarization result = MakeWaveSensorPolarization(viewWorld, axisWorld, WT_CAMERA_POLARIZER == WAVE_POLARIZER);
+    WavePolarization result = MakeWaveSensorPolarization(viewWorld, axisWorld, false);
+    if (WT_CAMERA_POLARIZER == WAVE_POLARIZER)
+        result =
+            MakeWaveEllipticalSensorPolarization(viewWorld,
+                                                 axisWorld,
+                                                 WT_CAMERA_POLARIZER_ELLIPTICITY_DEGREES * WAVE_RADIANS_PER_DEGREE);
     if (WT_POLARIZATION == WAVE_POLARIZATION && WT_PLATE == WAVE_PLATE)
     {
         float2 centrePixel = float2(launch.ExtentPixel) * 0.5 - float2(launch.PositionPixel);
@@ -167,8 +175,8 @@ WavePolarization MakeWaveCameraPolarization(RayLaunch launch, float3 viewWorld, 
     return result;
 }
 /// The measured fraction of a light's emission arriving along the state's propagation: one for the scalar transport;
-/// with WT_LIGHT_POLARIZER 1, emission that passed a linear polarizer whose axis is WT_LIGHT_POLARIZER_DEGREES from
-/// world +X toward +Y.
+/// with WT_LIGHT_POLARIZER 1, emission that passed a polarizer whose axis is WT_LIGHT_POLARIZER_DEGREES from world +X
+/// toward +Y and whose ellipticity angle about the emitted direction is WT_LIGHT_POLARIZER_ELLIPTICITY_DEGREES.
 float MeasureWaveEmission(WavePolarization polarization)
 {
     if (WT_POLARIZATION != WAVE_POLARIZATION)
@@ -176,7 +184,9 @@ float MeasureWaveEmission(WavePolarization polarization)
     if (WT_LIGHT_POLARIZER == WAVE_POLARIZER)
     {
         float angle = WT_LIGHT_POLARIZER_DEGREES * WAVE_RADIANS_PER_DEGREE;
-        return MeasureWaveLinearPolarizer(polarization, float3(cos(angle), sin(angle), 0));
+        return MeasureWaveEllipticalPolarizer(polarization,
+                                              float3(cos(angle), sin(angle), 0),
+                                              WT_LIGHT_POLARIZER_ELLIPTICITY_DEGREES * WAVE_RADIANS_PER_DEGREE);
     }
     return MeasureWaveUnpolarized(polarization);
 }

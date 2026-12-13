@@ -889,9 +889,10 @@ endpoint reports Unavailable.
   message with the reason (WrongUser, BadToken, IncompatibleVersion,
   MalformedHello or HandshakeTimeout) and is disconnected. The endpoint keeps
   listening for the real window and counts each refusal.
-- **Protocol.** The protocol is version 8 on Unix and version 9 on Windows.
-  Rebuild both endpoints together. The previous version lacked the Presented
-  message, and the one before it per-pass raster statistics.
+- **Protocol.** The protocol is version 9 on Unix and version 10 on Windows.
+  Rebuild both endpoints together. The previous version's Release named no
+  frame sequence, the one before it lacked the Presented message, and the one
+  before that per-pass raster statistics.
   Windows version 4 added NT handle values and a duplication acknowledgment.
   Version 1 had no hosted surface, version 2 no consumer adapter in the Welcome,
   version 3 (4 on Windows) no [hosted recording](#hosted-recording), version
@@ -918,7 +919,7 @@ endpoint reports Unavailable.
 | ImagesCopied | endpoint → window | generation whose NT handles the editor duplicated, Windows only |
 | Present | window → endpoint | generation, image index, frame sequence |
 | Presented | endpoint → window | generation, image index, frame sequence of a frame the editor's compositor showed; sent before its Release |
-| Release | endpoint → window | generation, image index |
+| Release | endpoint → window | generation, image index, frame sequence of the Present that announced this use of the image |
 | RecordingRequest | endpoint → window | Start or Stop, recording identity, request number |
 | RecordingAcknowledgement | window → endpoint | request kind, result, flags (per-pass counters, successful Start only), recording, request, frame, game clock ticks, eight coverage counts, producer name (≤ 63 bytes) |
 | RecordingSample | window → endpoint | recording, frame, submission/collection ticks, duration, scope identity, pass index, logical count, kind, flags (calibrated interval, whole frame, validity of each raster count), calibrated interval and uncertainty, vertex invocations, fragment invocations and passing samples (three uint64 values), pass name (≤ 127 bytes; empty for a whole frame) |
@@ -1103,6 +1104,11 @@ does not use it until P6.
   `TakeRelease`, all nonblocking.
   - `TakeRelease` takes Release messages out of the receive buffer. Window
     events stay queued, in order, for `HandleEvent`.
+  - The window keeps each announced frame until its Release. A Release applies
+    only to the use of the image its sequence names: a duplicate or late
+    Release of an image that was since announced again is ignored, so it cannot
+    return the newer frame. A Release of a frame never announced is a protocol
+    violation.
   - A full socket returns Busy, and nothing is consumed.
   - Frame tracking is opt-in. After `TrackFrames`, the window keeps a
     `HostedFrameNotice` for each frame: Announced when `Present` succeeds,

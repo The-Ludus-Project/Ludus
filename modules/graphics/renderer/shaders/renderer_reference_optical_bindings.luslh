@@ -99,6 +99,10 @@ extern slang "renderer_reference_optical_bindings.slang"
                                         in bool isViewerInside,
                                         in bool isReflected);
     float32x2 ConvertWaveReflectanceToIndex(in float32 reflectance);
+    WavePolarization MakeWaveEllipticalSensorPolarization(in float32x3 propagationWorld,
+                                                          in float32x3 analyzerAxisWorld,
+                                                          in float32 ellipticity);
+    float32 MeasureWaveEllipticalPolarizer(in WavePolarization state, in float32x3 axisWorld, in float32 ellipticity);
     void ApplyWaveBirefringentPlate(inout WavePolarization inoutState,
                                     in float32x3 normalWorld,
                                     in float32x3 opticAxisWorld,

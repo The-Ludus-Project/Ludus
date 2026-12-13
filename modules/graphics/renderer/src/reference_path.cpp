@@ -109,7 +109,7 @@ bool IsOpticalSmoothConductor(const ReferenceJob& job, const ReferenceBsdf& bsdf
     return job.Description.OpticalWavelengthWorld > 0 && IsReferenceSmoothConductor(bsdf.Scattering) == true;
 }
 /// The measured fraction of a light's emission arriving along the measurement's propagation: one for scalar
-/// captures, a polarizer's transmission with HasOpticalLightPolarizer.
+/// captures, a (linear, elliptical or circular) polarizer's transmission with HasOpticalLightPolarizer.
 float32 MeasureReferenceEmission(const ReferenceJob& job, const WavePolarization& polarization) noexcept
 {
     if (IsPolarimetric(job) == false)
@@ -117,8 +117,9 @@ float32 MeasureReferenceEmission(const ReferenceJob& job, const WavePolarization
         return 1;
     }
     return job.Description.HasOpticalLightPolarizer == true
-               ? MeasureWaveLinearPolarizer(polarization,
-                                            ReferenceNormalize(job.Description.OpticalLightPolarizerAxisWorld))
+               ? MeasureWaveEllipticalPolarizer(polarization,
+                                                ReferenceNormalize(job.Description.OpticalLightPolarizerAxisWorld),
+                                                job.Description.OpticalLightPolarizerEllipticity)
                : MeasureWaveUnpolarized(polarization);
 }
 /// Scatter the measurement through a rough event of `bsdf` with value `value` for unit view and light directions: the
@@ -2006,9 +2007,12 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     if (path.Depth == 0 && job.Description.OpticalWavelengthWorld > 0)
     {
         BeginWaveRelay(path.OpticalRelay, ReferenceOrigin(path.Ray));
-        path.Polarization = MakeWaveSensorPolarization(-ReferenceDirection(path.Ray),
-                                                       ReferenceNormalize(job.Description.OpticalAnalyzerAxisWorld),
-                                                       job.Description.HasOpticalAnalyzer);
+        const math::Vector3 analyzerAxisWorld = ReferenceNormalize(job.Description.OpticalAnalyzerAxisWorld);
+        path.Polarization = job.Description.HasOpticalAnalyzer == true
+                                ? MakeWaveEllipticalSensorPolarization(-ReferenceDirection(path.Ray),
+                                                                       analyzerAxisWorld,
+                                                                       job.Description.OpticalAnalyzerEllipticity)
+                                : MakeWaveSensorPolarization(-ReferenceDirection(path.Ray), analyzerAxisWorld, false);
         path.WavelengthNanometers =
             job.Description.OpticalSpectrum == ReferenceOpticalSpectrum::Visible
                 ? SampleWavelengthNanometers(ReferenceRandom(job, path, LUDUS_REFERENCE_WAVELENGTH_DIMENSION))

@@ -22,7 +22,9 @@ namespace ludus::physics::collision::internal
 /// Validate a raycast: finiteness, then the unit direction, distance and enumerators, then the envelope.
 [[nodiscard]] Status ValidateRaycast(const RaycastInput& input) noexcept;
 
-/// Like TriangleMesh::RaycastClosest, but stops at the first hit the traversal finds: a hit, not the nearest.
-[[nodiscard]] Status
-RaycastAnyHit(const TriangleMesh& mesh, const RaycastInput& input, RaycastResult& outResult) noexcept;
+/// The validated world ray can clip to just its endpoint in the collider's local frame.
+[[nodiscard]] Status RaycastColliderMesh(const TriangleMesh& mesh,
+                                         const RaycastInput& input,
+                                         bool shouldStopAtFirstHit,
+                                         RaycastResult& outResult) noexcept;
 } // namespace ludus::physics::collision::internal

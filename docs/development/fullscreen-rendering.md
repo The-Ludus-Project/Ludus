@@ -1298,7 +1298,12 @@ sizes and storage binding lengths are multiples of four; binding offsets obey
 obeys `Compute.MaxStorageRange`. Layouts obey `Compute.MaxStorageBindings`,
 `Interface.MaxBindings` and each enabled per-stage descriptor count. Uniform buffers can also be read by
 compute. Compute storage entries use `StorageRead` or `StorageReadWrite`,
-`RasterVisibility::Compute`, and a reflected minimum element stride. Read-only
+`RasterVisibility::Compute`, and a reflected minimum element stride. A storage
+binding whose shader declares `ByteAddressBuffer` or `RWByteAddressBuffer` sets
+`RasterBinding::IsByteAddressed`; the shader's reflected binding and the layout
+entry must agree on it. Only Direct3D 12 binds it differently, through
+[raw views](../architecture/windows-direct3d12.md#compute-and-ordered-graphs-d4b)
+that admit records above its structured stride limit. Read-only
 `StorageRead` also admits `RasterVisibility::Fragment` on the compute/storage
 profile (Metal, Vulkan, WebGPU and Direct3D 12). Ordered raster passes declare that exact
 fragment read and receive compute-write-to-fragment-read synchronization. Vertex

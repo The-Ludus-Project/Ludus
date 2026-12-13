@@ -101,10 +101,11 @@ def prepare(archive, root):
     # Keep all fixture values in the SDK's linear readback range. Ratios are unchanged.
     scale = 6 / linear.max()
     linear *= scale
-    _, exponent = np.frexp(linear.max(axis=2))
+    peak = linear.max(axis=2)
+    _, exponent = np.frexp(peak)
     encoded = np.empty((HEIGHT, WIDTH, 4), dtype=np.uint8)
     encoded[:, :, :3] = np.floor(linear * np.exp2(8 - exponent[:, :, None]))
-    encoded[:, :, 3] = exponent + 128
+    encoded[:, :, 3] = np.where(peak == 0, 0, exponent + 128)
     with (root / "environment.hdr").open("wb") as out:
         out.write(
             f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {HEIGHT} +X {WIDTH}\n".encode()
@@ -140,8 +141,13 @@ def prepare(archive, root):
     for p in probes:
         p["ratio"] = p["reference"] / reference
     # Integrate the green seam strip with exact row solid angles in the consumer check.
-    decoded = encoded[:, :, :3] * np.exp2(encoded[:, :, 3:].astype(float) - 136)
-    green = decoded[:, :, CHANNEL]
+    # Ward RGBE reconstructs the bin center except for the reserved black exponent.
+    stored_exponent = encoded[:, :, 3].astype(float)
+    green = np.where(
+        stored_exponent == 0,
+        0.0,
+        (encoded[:, :, CHANNEL] + 0.5) * np.exp2(stored_exponent - 136),
+    )
     rows = np.cos(np.arange(HEIGHT + 1) * np.pi / HEIGHT)
     stripe = np.concatenate((green[:, : WIDTH // 16], green[:, -WIDTH // 16 :]), axis=1)
     report = dict(

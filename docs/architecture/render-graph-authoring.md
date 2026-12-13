@@ -1575,6 +1575,24 @@ and builds on [the original named Buffer issue](https://github.com/The-Ludus-Pro
 WebGPU cooks the software writer and reader directly to WGSL. The cooker verifies
 the emitted nested members, array strides and storage access against reflection.
 
+Direct3D 12 runs the same software writer and reader as DXIL (issue 2222). DXIL
+limits a structured element to 2,048 bytes (`kMaxStructBufferStride` in DXC's
+`DxilConstants.h`), and the Sample edge table is 9,232 bytes. A larger record
+therefore keeps its authored struct, fields and arrays in LUSL, and the compiler
+lowers each access path to a byte address in `{RW}ByteAddressBuffer` storage
+([byte-address records](../modules/tooling/shader-language.md#byte-address-records)).
+The cooker generates the offsets, strides and word loads and stores from the
+authoritative SPIR-V std430 layout, so the bytes match the structured record on
+every other target. The ray wrapper selects the lowering with a preprocessor
+condition (`LUDUS_DXIL` and a record past the limit), and LUSL callbacks are
+lowered both ways and combined under that condition. Records within the limit
+stay structured on Direct3D 12. Slang callbacks cannot address a byte-address
+record, so the cooker rejects them with a repair: port the callback to LUSL or
+choose **Packed words**. The renderer marks the record binding
+`RasterBinding::IsByteAddressed` from the cooked stride on every backend. Direct3D
+12 then creates writable and read-only raw views of the one graph allocation;
+other backends ignore the flag.
+
 **Authoring.** Keep the existing Buffer node, struct picker and named ports.
 For a newly configured struct Buffer, **Structured** is the default once the
 selected targets and shader languages qualify. **Packed words** selects the

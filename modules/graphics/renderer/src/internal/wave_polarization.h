@@ -39,6 +39,22 @@ void ComputeWaveFresnelCoefficients(float32 cosine,
 MakeWaveDielectricMueller(float32 cosine, float32 eta, bool isThin, bool isViewerInside, bool isReflected) noexcept;
 /// Gulbrandsen's (n, kappa) of normal reflectance `reflectance`, with edge tint g = r.
 [[nodiscard]] math::Vector2 ConvertWaveReflectanceToIndex(float32 reflectance) noexcept;
+/// Whether `ellipticity` is a finite ellipticity angle within [-pi/4, pi/4] radians (binary32 pi/4 included).
+[[nodiscard]] bool IsWaveEllipticityValid(float32 ellipticity) noexcept;
+/// The unit fully polarized Stokes vector (1, cos 2chi, 0, sin 2chi) of ellipticity angle `ellipticity` radians in
+/// [-pi/4, pi/4], whose major axis is the frame's x; positive angles are right-handed (wave_polarization.slang).
+[[nodiscard]] math::Vector4 MakeWaveEllipticalStokes(float32 ellipticity) noexcept;
+/// `stokes` behind an ideal quarter-wave retarder whose fast axis is the frame's x: (S0, S1, S3, -S2).
+[[nodiscard]] math::Vector4 ApplyWaveQuarterWaveRetarder(math::Vector4 stokes) noexcept;
+/// A measurement covector carried backward through ApplyWaveQuarterWaveRetarder's retarder: (c0, c1, -c3, c2).
+[[nodiscard]] math::Vector4 ApplyWaveQuarterWaveRetarderToCovector(math::Vector4 covector) noexcept;
+/// The camera ray's measurement behind an ideal elliptical analyzer: a quarter-wave retarder whose fast axis is
+/// analyzerAxisWorld projected across propagationWorld, then a linear polarizer turned by `ellipticity` radians from
+/// it. It transmits MakeWaveEllipticalStokes(ellipticity) in that axis's frame; +-pi/4 are circular analyzers. An axis
+/// along the propagation measures the average over the analyzer's orientations, (1/2) (1, 0, 0, sin 2chi).
+[[nodiscard]] WavePolarization MakeWaveEllipticalSensorPolarization(math::Vector3 propagationWorld,
+                                                                    math::Vector3 analyzerAxisWorld,
+                                                                    float32 ellipticity) noexcept;
 /// The camera ray's measurement for light travelling along propagationWorld: an ideal analyzer along
 /// analyzerAxisWorld when hasAnalyzer, otherwise the unpolarized sensor. An analyzer axis along the propagation
 /// measures the average over the analyzer's orientations, (1/2, 0, 0, 0).
@@ -71,4 +87,9 @@ void ApplyWaveBirefringentPlate(WavePolarization& inoutState,
 /// The measured fraction of unpolarized unit light that passed an ideal linear polarizer along axisWorld; for an axis
 /// along the propagation, the average over the polarizer's orientations, (1/2) c0.
 [[nodiscard]] float32 MeasureWaveLinearPolarizer(const WavePolarization& state, math::Vector3 axisWorld) noexcept;
+/// The measured fraction of unpolarized unit light that passed an ideal elliptical polarizer transmitting
+/// MakeWaveEllipticalStokes(ellipticity) in the frame whose x is axisWorld projected across the state's propagation.
+/// For an axis along the propagation, the average over the polarizer's orientations, (1/2) (c0 + sin 2chi c3).
+[[nodiscard]] float32
+MeasureWaveEllipticalPolarizer(const WavePolarization& state, math::Vector3 axisWorld, float32 ellipticity) noexcept;
 } // namespace ludus::graphics::renderer::internal

@@ -22,7 +22,6 @@ static const uint32 EXTENT_MASK = 0xffff;
 static const uint32 EXTENT_SHIFT = 16;
 static const float32 MINIMUM_AREA_TARGET = 0.000001;
 static const float32 MAXIMUM_TRACE_DISTANCE_WORLD = 3.402823466e38;
-static const float32x3 LUMINANCE_WEIGHTS = float32x3(0.2126, 0.7152, 0.0722);
 static const uint32 MATERIAL_RANDOM_SCOPE = 0x43524953;
 static const uint32 PREFIX_MATERIAL_EVENT = 0;
 static const uint32 DIRECT_MATERIAL_EVENT = 1;
@@ -391,13 +390,14 @@ float32x3 EvaluateAreaContribution(in SceneContext scene,
         suffix.SuffixBounces > 0
         ? suffix.TailCoefficient
         : EvaluateMaterial(scene, GetSurfaceHit(scene, suffix.TriangleIndex, suffix.Barycentric)).Emission;
-    return max(dot(coefficient, LUMINANCE_WEIGHTS), MINIMUM_AREA_TARGET);
+    return max(ComputeSceneLinearLuminance(coefficient), MINIMUM_AREA_TARGET);
 }
 
 float32 EvaluateTarget(in SceneContext scene, in Prefix support, in Reservoir suffix, inout RayQueryContext inoutQueries)
 {
     float32 intrinsic = EvaluateIntrinsicTarget(scene, suffix);
-    float32 connection = dot(EvaluateAreaContribution(scene, support, suffix, false, inout inoutQueries), LUMINANCE_WEIGHTS);
+    float32 connection =
+        ComputeSceneLinearLuminance(EvaluateAreaContribution(scene, support, suffix, false, inout inoutQueries));
     // Stable connection/(intrinsic+connection), even when both finite inputs approach float's limit.
     float32 ratio = connection > intrinsic ? 1 / (1 + intrinsic / connection)
         : (connection / intrinsic) / (1 + connection / intrinsic);
