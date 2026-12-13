@@ -166,6 +166,8 @@ struct DeviceDescription final
     DeviceProfileRequirements RequiredProfile;
     /// Optional constraints; unmet values do not prevent Ready or elevate backend limits.
     DeviceProfileRequirements PreferredProfile;
+    /// Collect optional display feedback for window submissions. Unsupported surfaces still present normally.
+    bool ShouldCollectPresentationFeedback = false;
 };
 
 /// Result of an explicit device operation; each operation documents output preservation.

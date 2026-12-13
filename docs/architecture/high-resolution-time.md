@@ -273,10 +273,35 @@ four-interval lateness bound. Intervals are whole nanoseconds, so a 60 Hz cap is
 rational phase is unaffected. A cap that does not divide the display refresh rate
 beats against FIFO's vblank quantization on a fixed-refresh display: a 50 Hz cap
 on a 60 Hz display shows alternating one- and two-refresh frames. A
-variable-refresh display may follow the cap instead. Matching caps to a display and frame
-timing feedback (presentation timestamps, queue-depth control) remain RHI work;
-see HR-01 below. Presented times and the refresh interval are tracked in
-[#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016).
+variable-refresh display may follow the cap instead. World Demo observes [RHI presentation feedback](rhi-gdi.md#threads-surfaces-and-rendering-conventions)
+after submission. Neither the cap nor the fixed simulation step follows the samples.
+
+Run a Development build in a visible window with `--frames 300 --pacing-report`.
+The presented interval distribution uses adjacent available submissions in
+one sequence. An idle poll leaves the pair intact. A missing observation for
+a submitted frame breaks the pair. The refresh distribution uses
+the intervals the backend supplied, including known minima for variable
+refresh. A count of zero means no measurement. The existing present return
+series measures CPU time and includes queueing.
+
+Use `--pacing-trace` in place of `--pacing-report` to log each iteration in
+order after the run. Redirect both output streams to keep the trace. A zero
+submission marks an iteration without a presented frame. Each submitted row
+keeps its sequence, ordinal, CPU start, EndFrame return, observation state,
+display time and refresh interval. The last observations may still be pending
+when the loop stops. Each requested submission has a reserved slot. Up to
+1,024 additional records cover startup and idle polls, for at most 100,000
+records overall. The summary's `dropped` count includes omitted iterations
+when this allowance runs out. A drawable that Metal dropped still has its
+own row with `state=dropped`.
+
+For the [HR-01 trial](#qualify-display-timing-before-changing-pacing), run
+`ludus_world_demo --frames 90 --pacing-slowdown > pacing.log 2>&1`.
+This includes the trace and delays the CPU producer by 150 ms after frame 20
+and after frames 40 through 49. Compare the isolated gap, sustained delays
+and recovery with the same scene under `--pacing-trace`. Measure a GPU-limited
+load separately and confirm the GPU bottleneck independently.
+See [display observation evidence](../development/high-resolution-time-evidence.md#display-observations).
 
 ## Runtime timing telemetry
 
@@ -402,7 +427,7 @@ Alen Ladavac's Croteam case study shows how an incorrect frame-duration
 estimate or uneven delivery to the display can make motion look uneven.
 The Vulkan prototype retrieves presentation
 feedback by frame ID and uses it to adjust future presentation and simulation
-steps. The Ludus trial will use the feedback to measure cadence while keeping
+steps. The Ludus trial uses the feedback to measure cadence while keeping
 the authoritative simulation step fixed. [*The Elusive Frame Timing*, GDC 2018,
 slides 21–40 and 41–51](https://gpuopen.com/download/gdc_2018_tutorial_elusive_frame_timing.pptx).
 

@@ -50,6 +50,7 @@ checks it.
 | `ray-motion` | `RayCapabilities::Motion` |
 | `compute-storage` | Compute storage pipelines are admitted (reference compute traversal returns Ready) |
 | `timestamp-queries` | `rhi::ArmGpuPassTimings` returns Ready |
+| `presentation-feedback` | Surface submission identity, backend display timestamp and refresh interval, or explicit Unavailable on browser surfaces |
 | `raster-pass-statistics` | Per-pass vertex and fragment invocations and precise passing samples match the [layered triangle fixture](../architecture/profiling-final.md#physical-raster-counts) |
 | `surface-presentation` | A native surface presents to a window system |
 | `device-loss-recovery` | The device recovers from an actual GPU hardware loss (reset or removal), not an injected one |
@@ -136,6 +137,11 @@ missing evidence.
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Metal | `presentation-feedback` | Passed | physical | Apple M5, fixed 60 Hz | Metal (25G72) | macOS 26.6 | manual | `bda4c7075` | 2026-12-12 | [Display timestamps, refresh and GPU load](high-resolution-time-evidence.md#display-observations) | |
+| Vulkan | `presentation-feedback` | Gap | physical | EXT and GOOGLE timing | — | — | manual | — | 2026-12-11 | [#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) | [#3196](https://github.com/The-Ludus-Project/Ludus/issues/3196) |
+| D3D12 | `presentation-feedback` | Gap | physical | Flip-model frame statistics | — | — | manual | — | 2026-12-11 | [#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) | [#3197](https://github.com/The-Ludus-Project/Ludus/issues/3197) |
+| WebGPU | `presentation-feedback` | Gap | physical | Unavailable contract | — | — | manual | — | 2026-12-11 | [#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) | [#3198](https://github.com/The-Ludus-Project/Ludus/issues/3198) |
+| WebGL 2 | `presentation-feedback` | Gap | physical | Unavailable contract | — | — | manual | — | 2026-12-11 | [#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) | [#3199](https://github.com/The-Ludus-Project/Ludus/issues/3199) |
 | Vulkan | `dual-driver-selection` | Gap | physical | One GPU exposed by two Vulkan implementations | Two drivers required | Linux | manual | — | 2026-12-11 | [#2989](https://github.com/The-Ludus-Project/Ludus/issues/2989) | [#3181](https://github.com/The-Ludus-Project/Ludus/issues/3181) |
 | D3D12 | `raster-pass-statistics` | Passed | software | WARP, layered triangles (debug layer unavailable) | WARP (version not recorded) | Windows Server 2022 | hosted-ci | `53f389b63` | 2026-12-12 | [MSBuild D3D12 suite](https://github.com/The-Ludus-Project/Ludus/actions/runs/48943636724/job/150534367608) | |
 | Vulkan | `raster-pass-statistics` | Passed | software | lavapipe (llvmpipe LLVM 20.1.2, 256 bits), layered triangles with validation layers | Mesa 25.2.8-0ubuntu0.24.04.5 | Ubuntu 24.04.5 LTS | hosted-ci | `51b7d8102` | 2026-12-12 | [RHI raster suite](https://github.com/The-Ludus-Project/Ludus/actions/runs/48949723069/job/150555186244#step:27:2398) | |

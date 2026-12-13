@@ -62,7 +62,10 @@ Key MapKey(platform::browser::Key key) noexcept
     }
 }
 } // namespace
-bool Application::Start(rhi::BackendSelection selection, const char* levelBytes, usize levelSize) noexcept
+bool Application::Start(rhi::BackendSelection selection,
+                        const char* levelBytes,
+                        usize levelSize,
+                        bool shouldCollectPresentationFeedback) noexcept
 {
     Shutdown();
     mSession = Session{};
@@ -122,6 +125,7 @@ bool Application::Start(rhi::BackendSelection selection, const char* levelBytes,
     description.Selection = selection;
     description.Required.PortableRaster = true;
     description.EnableGpuTiming = isHosted;
+    description.ShouldCollectPresentationFeedback = shouldCollectPresentationFeedback;
     const rhi::DeviceStatus status =
         rhi::CreateDevice({ .Name = "World reference", .Version = 1 }, native, description, mDevice, mSurface);
     mHasDevice = status == rhi::DeviceStatus::Ready || status == rhi::DeviceStatus::Pending;
@@ -354,6 +358,16 @@ bool Application::render(const platform::browser::WindowState& window) noexcept
     mPresentReturn = foundation::time::Now();
     ++mPresentedFrames;
     return true;
+}
+void Application::RecordPacing(PacingReport& inoutReport, PacingRecord record) const noexcept
+{
+    if (record.HasPresented == true)
+    {
+        record.PresentReturn = mPresentReturn;
+        (void)rhi::GetPresentationFeedback(mDevice, mSurface, 0, record.Display);
+    }
+    inoutReport.Poll(mDevice, mSurface);
+    inoutReport.Record(record);
 }
 platform::PaceResult Application::Pace(const platform::PacingClock& clock) noexcept
 {

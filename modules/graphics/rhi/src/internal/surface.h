@@ -44,6 +44,8 @@ namespace ludus::graphics::rhi::internal
 void LoseSurface(ludus::foundation::usize slot) noexcept;
 /// True while a created surface is marked Lost.
 [[nodiscard]] bool IsSurfaceLost(ludus::foundation::usize slot) noexcept;
+/// Invalidate observations on accepted extent changes from either facade.
+void RecordSurfaceExtent(foundation::usize slot, const FrameTarget& target) noexcept;
 /// SetFrameTarget for one surface slot; the slot-0 form is the public facade call.
 [[nodiscard]] FrameStatus SetSurfaceFrameTarget(ludus::foundation::usize slot, const FrameTarget& target) noexcept;
 /// BeginFrameStatus for one surface slot; the slot-0 form is the public facade call.

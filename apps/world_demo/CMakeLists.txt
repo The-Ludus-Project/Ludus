@@ -31,10 +31,10 @@ target_include_directories(ludus_world_render_items PUBLIC "${CMAKE_CURRENT_SOUR
 target_link_libraries(ludus_world_render_items PUBLIC ludus_world_demo_model ludus_world_camera_view Ludus::GraphicsRenderer Ludus::FoundationContainers Ludus::FoundationMath
     PRIVATE Ludus::FoundationProfiling)
 ludus_apply_project_defaults(ludus_world_render_items)
-# Native outer-loop pacing policy and --pacing-report measurements; no window or RHI dependency.
+# Native outer-loop pacing policy and --pacing-report measurements; observations use the RHI clock and submission identity.
 add_library(ludus_world_demo_pacing STATIC frame_pacing.cpp)
 target_include_directories(ludus_world_demo_pacing PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ludus_world_demo_pacing PUBLIC Ludus::PlatformPacing Ludus::FoundationContainers Ludus::FoundationTime)
+target_link_libraries(ludus_world_demo_pacing PUBLIC Ludus::GraphicsRhi Ludus::PlatformPacing Ludus::FoundationContainers Ludus::FoundationTime)
 ludus_apply_project_defaults(ludus_world_demo_pacing)
 if(LUDUS_BUILD_TESTS)
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
