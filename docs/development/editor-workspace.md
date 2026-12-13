@@ -5642,9 +5642,16 @@ damping gradually settles the surface. A zero initial ripple starts at rest.
 Procedural Water uses the native clustered deferred Final view on HDR-capable
 Metal or Vulkan devices. When the edit viewport cannot use the water pass,
 it displays the assigned material and reports the fallback. Atmosphere and
-skin diffusion cannot share the transmission pass. Start with an unrotated
-horizontal rectangle and size the source mesh in metres for physically
-meaningful wave speed. Scaling the entity stretches the rendered result.
+skin diffusion cannot share the transmission pass.
+
+If both **Procedural Water** and **Atmosphere** are enabled, **Play** and
+**Release** stop during preparation and keep the previous snapshot. To keep
+the sky and the simulated waves, clear **Procedural Water** on the named
+**Fluid Surface**, save the World and retry. The player will animate the mesh
+with its assigned material.
+
+Start with an unrotated horizontal rectangle and size the source mesh in metres
+for physically meaningful wave speed. Scaling the entity stretches the result.
 Splash audio and ending logic belong to the gameplay event that handles
 entering the pool. [Shallow-water field contract](../architecture/fluid-field.md)
 

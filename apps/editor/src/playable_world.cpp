@@ -414,6 +414,7 @@ bool PreparePlayableWorld(const QString& root,
         outError = owners.join(QStringLiteral(", ")) + QStringLiteral(" / Atmosphere: ") + authored.AtmosphereStatus;
         return false;
     }
+    const graphics::renderer::AtmosphereDescription sky = authored.GetAtmosphereForView();
     QJsonObject level = world.SceneLevel();
     cook::EditorSceneResult assembly;
     if (level.isEmpty() == false && AssembleImports(root, level, cancelOrNull, assembly, outError) == false)
@@ -522,6 +523,17 @@ bool PreparePlayableWorld(const QString& root,
             const QString waterProperty = QString::fromLatin1(format::PLAYABLE_FLUID_PROCEDURAL_WATER);
             if (settings.value(waterProperty).toBool() == true)
             {
+                // Thanks to Stephen McAuley, "The Challenges of Rendering an Open World in Far Cry 5",
+                // SIGGRAPH 2018, slides 18–37 (https://advances.realtimerendering.com/s2018/).
+                // Check water and atmosphere together. Only Edit allows the opaque fallback on this profile.
+                if (sky.IsEnabled == true)
+                {
+                    outError = QStringLiteral("%1 (%2): Engine Raster cannot draw Procedural Water with Atmosphere. "
+                                              "Turn off Procedural Water on the Fluid Surface to keep the simulation "
+                                              "and sky, then save the World and retry.")
+                                   .arg(world.Entity(owner).value("name"_L1).toString(), owner);
+                    return false;
+                }
                 fluid.insert(waterProperty, true);
                 manifestVersion = format::PLAYABLE_WORLD_PROCEDURAL_WATER_VERSION;
             }
@@ -609,7 +621,7 @@ bool PreparePlayableWorld(const QString& root,
         {"entities"_L1, entities},
         {"objects"_L1, objects},
         {"earthObserver"_L1, observer},
-        {"atmosphere"_L1, EncodeAtmosphere(authored.GetAtmosphereForView())},
+        {"atmosphere"_L1, EncodeAtmosphere(sky)},
         {"climate"_L1, climate},
         {"artifacts"_L1, dependencies},
         {"warnings"_L1, warnings}};
