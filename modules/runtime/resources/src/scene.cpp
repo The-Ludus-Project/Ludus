@@ -93,6 +93,22 @@ bool ReadMaterialProgram(Reader& inoutReader, format::MaterialProgram& outProgra
     return bytesOrNull != nullptr &&
            format::DecodeMaterialProgram({bytesOrNull, format::MATERIAL_PROGRAM_BYTES}, outProgram) == true;
 }
+/// Read the LUSCN v19 ConductorSpectrumRecord that follows a rough conductor's extension, if its version has one;
+/// other materials keep ConductorSpectrum::None.
+bool ReadConductorSpectrum(Reader& inoutReader, uint32 version, format::MaterialScattering& inoutScattering) noexcept
+{
+    if (format::HasConductorSpectrumRecord(version, inoutScattering.Model) == false)
+    {
+        return true;
+    }
+    uint32 tag = 0;
+    if (inoutReader.Read(tag) == false || format::IsConductorSpectrumTagValid(tag) == false)
+    {
+        return false;
+    }
+    inoutScattering.IndexSpectrum = static_cast<format::ConductorSpectrum>(tag);
+    return true;
+}
 bool IsNonnegative(const math::Vector3& value, float32 maximum) noexcept
 {
     return value.X >= 0 && value.Y >= 0 && value.Z >= 0 && value.X <= maximum && value.Y <= maximum &&
@@ -377,6 +393,7 @@ Status SceneDefinition::Decode(const uint8* bytesOrNull, usize count, SceneDefin
             if (reader.Read(material.Scattering.AlphaU) == false || reader.Read(material.Scattering.AlphaV) == false ||
                 reader.Read(material.Scattering.CoatingEta) == false ||
                 reader.Read(material.Scattering.CoatingThickness) == false ||
+                ReadConductorSpectrum(reader, version, material.Scattering) == false ||
                 format::IsStoredMaterialScatteringValid(material.Scattering) == false ||
                 (format::RequiresZeroMetallic(material.Scattering.Model) == true && material.Metallic != 0) ||
                 (material.Scattering.Model == format::MaterialModel::Program &&

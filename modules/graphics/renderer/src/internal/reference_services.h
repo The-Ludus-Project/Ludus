@@ -691,6 +691,11 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         {
             bytes += sizeof(uint32) + content::scene_format::MATERIAL_SCATTERING_FLOATS * sizeof(float32);
         }
+        if (inoutJob.Scene.Instances[i].Surface->Bsdf.Scattering.IndexSpectrum !=
+            content::scene_format::ConductorSpectrum::None)
+        {
+            bytes += sizeof(uint32);
+        }
         if (inoutJob.Scene.Instances[i].Surface->Bsdf.Scattering.Model == content::scene_format::MaterialModel::Program)
         {
             bytes += FINGERPRINT_PROGRAM_BYTES;
@@ -781,6 +786,11 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
             scalar(surface.Bsdf.Scattering.AlphaV);
             scalar(surface.Bsdf.Scattering.CoatingEta);
             scalar(surface.Bsdf.Scattering.CoatingThickness);
+            // RGB-authored conductors keep their fingerprints; a measured spectrum extends the integral.
+            if (surface.Bsdf.Scattering.IndexSpectrum != content::scene_format::ConductorSpectrum::None)
+            {
+                word(static_cast<uint32>(surface.Bsdf.Scattering.IndexSpectrum));
+            }
         }
         if (surface.Bsdf.Scattering.Model == content::scene_format::MaterialModel::Program)
         {

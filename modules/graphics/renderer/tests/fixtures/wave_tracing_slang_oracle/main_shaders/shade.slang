@@ -41,8 +41,10 @@
 // through their Fresnel Mueller matrices and which measures every light's emission. WT_CAMERA_POLARIZER puts an ideal
 // analyzer in front of the camera, and WT_LIGHT_POLARIZER an ideal polarizer in front of every light; each is linear,
 // or elliptical or circular by its _ELLIPTICITY_DEGREES setting (positive right-handed, +-45 circular)
-// (render-graph-authoring.md, "Polarimetric wave tracing"). WT_POLARIZATION 0 is the scalar transport, which ignores
-// both polarizers.
+// (render-graph-authoring.md, "Polarimetric wave tracing"). A rough conductor that names a measured index spectrum
+// reflects with that metal's complex index at a spectral path's wavelength (ScatterStandardBsdfSpectralPolarization;
+// "Spectral conductor indices"); RGB paths and RGB-authored conductors keep the channel-mean index. WT_POLARIZATION 0
+// is the scalar transport, which ignores both polarizers.
 static const float WAVE_METRES_PER_NANOMETRE = 0.000000001;
 static const float WAVE_MAXIMUM_TRACE_DISTANCE_WORLD = 2000000;
 static const uint WAVE_VERTEX_LIMIT = 8;
@@ -1276,12 +1278,18 @@ float3 TraceWaveLightSubpath(SceneContext scene,
     if (WT_POLARIZATION == WAVE_POLARIZATION)
     {
         // The light reaches y1 along light.DirectionWorld's reverse and the receiver along connectionWorld's.
-        ScatterStandardBsdfPolarization(polarization, material, viewWorld, connectionWorld, receiverValue);
-        ScatterStandardBsdfPolarization(polarization,
-                                        vertexMaterial,
-                                        vertexViewWorld,
-                                        light.DirectionWorld,
-                                        vertexValue);
+        ScatterStandardBsdfSpectralPolarization(polarization,
+                                                material,
+                                                viewWorld,
+                                                connectionWorld,
+                                                receiverValue,
+                                                wavelengthNanometers);
+        ScatterStandardBsdfSpectralPolarization(polarization,
+                                                vertexMaterial,
+                                                vertexViewWorld,
+                                                light.DirectionWorld,
+                                                vertexValue,
+                                                wavelengthNanometers);
         scale *= MeasureWaveEmission(polarization);
     }
     float3 contribution = ProjectWaveSpectrum(wavelengthNanometers, receiverValue) *
@@ -1501,7 +1509,12 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                         if (WT_POLARIZATION == WAVE_POLARIZATION)
                         {
                             WavePolarization lit = polarization;
-                            ScatterStandardBsdfPolarization(lit, material, viewWorld, light.DirectionWorld, value);
+                            ScatterStandardBsdfSpectralPolarization(lit,
+                                                                    material,
+                                                                    viewWorld,
+                                                                    light.DirectionWorld,
+                                                                    value,
+                                                                    wavelengthNanometers);
                             contribution *= MeasureWaveEmission(lit);
                         }
                         shouldAccumulate = true;
@@ -1581,7 +1594,8 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                             ScatterSmoothConductorPolarization(polarization,
                                                                material,
                                                                viewWorld,
-                                                               continuation.DirectionWorld);
+                                                               continuation.DirectionWorld,
+                                                               wavelengthNanometers);
                         else if (continuation.IsSpecular == true)
                             ScatterDielectricPolarization(polarization,
                                                           material,
@@ -1591,14 +1605,15 @@ float3 TraceOpticalSurfacePath(SceneContext scene,
                         else
                             // The value f = Weight pdf / |cos|: the proposal's density is exact for the uncoated
                             // models, and coated events depolarize whatever the value.
-                            ScatterStandardBsdfPolarization(
+                            ScatterStandardBsdfSpectralPolarization(
                                 polarization,
                                 material,
                                 viewWorld,
                                 continuation.DirectionWorld,
                                 continuation.Weight * (continuation.Pdf / max(abs(dot(material.ShadingNormalWorld,
                                                                                       continuation.DirectionWorld)),
-                                                                              WAVE_MINIMUM_CONTINUATION_COSINE)));
+                                                                              WAVE_MINIMUM_CONTINUATION_COSINE)),
+                                wavelengthNanometers);
                     }
                     if (isLightSubpaths == true && continuation.IsSpecular == true)
                         weights.IsLinkDirect = false;

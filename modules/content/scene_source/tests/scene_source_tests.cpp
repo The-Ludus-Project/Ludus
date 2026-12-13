@@ -152,6 +152,61 @@ TEST_CASE("Scene source Mix requires a weight and valid rough conductor paramete
         "conductor.eta");
 }
 
+TEST_CASE("Scene source Mix may name a measured conductor index spectrum", "[scene-source][mix]")
+{
+    namespace format = ludus::content::scene_format;
+    constexpr std::string_view MODEL = R"("model": "diffuse")";
+    SceneSource scene;
+    SceneSourceError error;
+    const SceneSourceStatus status = ParseSceneSource(
+        ReplaceInValid(MODEL, R"("model":"mix","weight":1,"conductor":{"alpha":0.1,"index_spectrum":"copper"})"),
+        scene,
+        error);
+    INFO(error.Message.View());
+    REQUIRE(status == SceneSourceStatus::Success);
+    const ludus::content::scene_source::SourceRoughConductor& conductor = scene.Materials[0].Conductor;
+    CHECK(conductor.IndexSpectrum == format::ConductorSpectrum::Copper);
+    // Eta and k are the measured index at the RGB read wavelengths, for RGB transport.
+    format::MaterialScattering copper;
+    format::SetConductorSpectrumRgbIndex(format::ConductorSpectrum::Copper, copper);
+    CHECK(conductor.Eta == math::Vector3d{static_cast<float64>(copper.Eta[0]),
+                                          static_cast<float64>(copper.Eta[1]),
+                                          static_cast<float64>(copper.Eta[2])});
+    CHECK(conductor.Extinction == math::Vector3d{static_cast<float64>(copper.K[0]),
+                                                 static_cast<float64>(copper.K[1]),
+                                                 static_cast<float64>(copper.K[2])});
+    // RGB-authored conductors keep no spectrum.
+    REQUIRE(
+        ParseSceneSource(
+            ReplaceInValid(MODEL, R"("model":"mix","weight":1,"conductor":{"alpha":0.1,"eta":[1,1,1],"k":[2,2,2]})"),
+            scene,
+            error) == SceneSourceStatus::Success);
+    CHECK(scene.Materials[0].Conductor.IndexSpectrum == format::ConductorSpectrum::None);
+
+    RequireFailure(
+        ReplaceInValid(MODEL, R"("model":"mix","weight":1,"conductor":{"alpha":0.1,"index_spectrum":"tin"})"),
+        SceneSourceStatus::InvalidValue,
+        "conductor.index_spectrum");
+    RequireFailure(
+        ReplaceInValid(MODEL, R"("model":"mix","weight":1,"conductor":{"alpha":0.1,"index_spectrum":"none"})"),
+        SceneSourceStatus::InvalidValue,
+        "conductor.index_spectrum");
+    RequireFailure(ReplaceInValid(MODEL, R"("model":"mix","weight":1,"conductor":{"alpha":0.1,"index_spectrum":3})"),
+                   SceneSourceStatus::Malformed,
+                   "conductor.index_spectrum");
+    // The spectrum replaces eta and k rather than accompanying them.
+    RequireFailure(ReplaceInValid(MODEL,
+                                  R"("model":"mix","weight":1,
+                                     "conductor":{"alpha":0.1,"index_spectrum":"gold","eta":[1,1,1],"k":[2,2,2]})"),
+                   SceneSourceStatus::Malformed,
+                   "conductor.eta");
+    // A coated conductor's index stays RGB-authored.
+    RequireFailure(ReplaceInValid(MODEL, R"("model":"coated_conductor","coat":{"alpha":0.05,"eta":1.5,"thickness":0.01},
+                                     "conductor":{"alpha":0.1,"index_spectrum":"gold"})"),
+                   SceneSourceStatus::Malformed,
+                   "conductor.index_spectrum");
+}
+
 TEST_CASE("Scene source checks the versioned project BRDF program", "[scene-source][project-brdf]")
 {
     constexpr std::string_view MATERIAL = R"("name": "Wall", "model": "diffuse")";

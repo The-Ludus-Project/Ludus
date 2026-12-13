@@ -9275,7 +9275,8 @@ includes are conservatively tracked; a conditional pragma is not treated as a gu
 The compiler reads staged captured sources only, and its dependency file is
 checked against that closure. The combined build snapshot is bounded to 512
 files/4 MiB, including graph metadata, authored shaders and SDK helpers; each
-file is at most 128 KiB, with include depth 16. The native shader worker retains
+authored file is at most 128 KiB and each SDK helper at most 256 KiB, with include
+depth 16. The native shader worker retains
 its separate 64-file request limit, including the generated wrapper. Each stage
 receives only its captured closure from the larger package snapshot. Source or
 compiler limit failures preserve the prior package. Generated artifacts are at most 2 MiB each
@@ -13288,7 +13289,8 @@ helpers.
 | `MakeWaveSensorPolarization(propagation, analyzerAxis, hasAnalyzer)` | A camera path's [polarization state](#polarimetric-wave-tracing): the measurement's Stokes covector for light travelling along `propagation`, through an ideal analyzer when `hasAnalyzer` |
 | `ScatterWavePolarization(inout state, incident, normal, mueller, polarizingWeight)` | Scatter the state back through an event: rotate into its s/p frame, apply the normalized Mueller matrix with weight `polarizingWeight` and depolarize the rest |
 | `MakeWaveConductorMueller(cosine, eta)`, `MakeWaveDielectricMueller(cosine, eta, isThin, isViewerInside, isReflected)` | Normalized Mueller matrices of Fresnel reflection by a complex index, and of solid and thin glass events |
-| `ScatterStandardBsdfPolarization`, `ScatterDielectricPolarization`, `ScatterSmoothConductorPolarization` | The same for a `MaterialSample`'s rough event, glass event or [smooth conductor](#smooth-conductors) mirror |
+| `ScatterStandardBsdfSpectralPolarization`, `ScatterDielectricPolarization`, `ScatterSmoothConductorPolarization` | The same for a `MaterialSample`'s rough event, glass event or [smooth conductor](#smooth-conductors) mirror, each at the path's wavelength in nanometres (zero for RGB transport). `ScatterStandardBsdfPolarization` is the rough event without a wavelength, kept for templates copied before [spectral conductor indices](#spectral-conductor-indices) |
+| `ComputeConductorSpectrumIndex(spectrum, wavelength)`, `SelectConductorSpectrumIndex(spectrum, wavelength, eta, k)` | A [measured conductor](#spectral-conductor-indices)'s complex index at a wavelength, and the index a rough conductor uses: the measured one at a positive wavelength, otherwise the channel means of `eta` and `k` |
 | `MeasureWaveUnpolarized(state)`, `MeasureWaveLinearPolarizer(state, axis)` | The measured fraction of natural light, or of light that left an ideal linear polarizer along `axis` |
 | `MakeWaveEllipticalSensorPolarization(propagation, analyzerAxis, ellipticity)`, `MeasureWaveEllipticalPolarizer(state, axis, ellipticity)` | The same through an ideal [elliptical or circular](#circular-and-elliptical-polarization) analyzer (a quarter-wave retarder and a linear polarizer), and from an ideal elliptical polarizer; ellipticity is the angle `chi` in radians, positive right-handed, `+-pi/4` circular |
 | `MakeWaveEllipticalStokes(ellipticity)`, `ApplyWaveQuarterWaveRetarder(stokes)`, `ApplyWaveQuarterWaveRetarderToCovector(covector)` | The unit elliptical Stokes vector `(1, cos 2chi, 0, sin 2chi)`, and an ideal quarter-wave retarder with its fast axis along `x` applied to a Stokes vector or, transposed, to a measurement covector |
@@ -13741,6 +13743,61 @@ Eq. (1), checks the ellipsometric ratio `r_p/r_s = tan(Psi) exp(i Delta)`:
   same `Psi` and `Delta`.
 - **Unpolarized control.** Without polarizers the polarimetric capture reproduces
   the scalar capture, whose mirror reflects the analytic `(|r_s|^2 + |r_p|^2)/2`.
+
+#### Spectral conductor indices
+
+A rough conductor lobe (`Conductor` and `DiffuseConductorMix`) may name a
+measured complex index spectrum `n(lambda) + i k(lambda)` instead of only RGB
+constants (issue #2955). Its polarimetric Fresnel term then uses that metal's
+index at a path's vacuum wavelength: in the `wave-tracing` template, the
+wavelength each path samples (`WT_SPECTRUM` `1`) or `WT_WAVELENGTH_NANOMETERS`
+(`WT_SPECTRUM` `0`), and in a reference capture with
+`ReferenceOpticalSpectrum::Visible`, each path's sampled wavelength. The template's
+rough and mirror events (`ScatterStandardBsdfSpectralPolarization` and
+`ScatterSmoothConductorPolarization`) pass that wavelength to
+`SelectConductorSpectrumIndex`. The reference oracle and the GPU reference
+kernel read the same table through `GetReferenceWaveIndex`, for rough lobes and
+[smooth conductor](#smooth-conductors) mirrors alike.
+
+| Spectrum | Table | Source |
+| --- | --- | --- |
+| `silver` | Ag | P. B. Johnson and R. W. Christy, "Optical Constants of the Noble Metals", Phys. Rev. B 6(12), 4370, 1972 |
+| `gold` | Au | Johnson and Christy 1972 |
+| `copper` | Cu | Johnson and Christy 1972 |
+| `aluminium` | Al | A. D. Rakić, "Algorithm for the determination of intrinsic optical constants of metal films: application to aluminum", Applied Optics 34(22), 4755, 1995 |
+
+The samples are those of refractiveindex.info (CC0) between 380 and 780 nm,
+held in `ludus/content/scene_format/conductor_spectrum.h` for C++, Slang and
+LUSL. The index is interpolated linearly in wavelength, and the end samples
+are held outside the table. Gulbrandsen's artist-friendly mapping (JCGT 3(4),
+2014) still gives the index of non-conductor lobes. The wavelength-dependent
+polarimetric Fresnel follows Steinberg and Pharr's Wave Tracing (CGF 45(2),
+2026). Ludus consulted only the papers, not wave_tracer's code.
+
+**Declared fallback.** Without a spectrum, or on a path without a physical
+wavelength (RGB transport, monochromatic reference captures), the index is the channel
+mean of the record's `Eta` and `K`, as before this change. A spectrum's
+record stores the table at 630, 532 and 465 nm as its RGB `Eta` and `K`, so
+RGB transport and raster previews use that RGB fit. A path's scalar
+throughput keeps the RGB-uplifted Fresnel reflectance. The measured index
+changes the Mueller matrix, and so the polarization state and what an analyzer
+passes, not the unpolarized reflectance of RGB transport.
+
+**Authoring.** In a scene source, a Mix's `conductor` names
+`"index_spectrum": "copper"` with only `alpha`. The pbrt importer maps
+`"spectrum eta" "metal-Cu-eta"` with `"spectrum k" "metal-Cu-k"` (and the Ag,
+Al and Au pairs) on a `conductor` to the same spectrum. The two names must name
+one metal, and RGB `eta` or `k` cannot accompany them. The Editor's material
+inspector shows the spectrum in its **Index spectrum** row. A coated conductor
+and a medium interface keep RGB constants.
+
+**Validation.** `wave_polarization_tests.cpp` compares `|r_s|^2`, `|r_p|^2` and
+`r_p/r_s` (Psi and Delta) in binary64 against the tables at every tabulated
+wavelength and between samples, at normal incidence and at 30, 60 and 75
+degrees. Reflectances agree within `2e-5` and phases within `1e-4` rad, the
+binary32 evaluation's error. The paired reference captures of
+`reference_compute_tests.cpp` compare the CPU oracle and the GPU kernel on a
+copper scene with matched inputs.
 
 #### Sources and sensor
 
