@@ -13,11 +13,13 @@ from pathlib import Path
 from fixture import (
     CENTER,
     FEATURES,
+    FLOOR,
     SIZE,
     analytic,
     basis,
     direction,
     dot,
+    merge_channel,
     radiance,
     reflection,
     unit,
@@ -129,18 +131,28 @@ def directional(executable, root):
     w, h, pixels = cooked(root)
     if (w, h) != (128, 64):
         raise ValueError("Unexpected bracket resolution")
+    # Separate camera quantization from RGBE quantization. These normal-range
+    # bin centres are exactly representable in the cooked half-float image.
+    background = tuple(map(merge_channel, FLOOR))
+    reference = pixels[h // 2 * w + w // 2]
+    check("bracket background", reference, bracket_midpoint(background), 0)
     for axis, _, expected in FEATURES:
         x, y, z = unit(axis)
         i = int((math.atan2(z, x) / math.tau % 1) * w)
         j = min(int(math.acos(y) / math.pi * h), h - 1)
-        # Relative to the red channel of the dark background.
-        reference = pixels[h // 2 * w + w // 2][0]
+        merged = tuple(map(merge_channel, expected))
         check(
             "bracket exposure ratio",
-            tuple(c / reference for c in pixels[j * w + i]),
-            tuple(c / 0.125 for c in expected),
+            tuple(c / background[0] for c in merged),
+            tuple(c / FLOOR[0] for c in expected),
             0.4,
         )
+        check("cooked bracket", pixels[j * w + i], bracket_midpoint(merged), 0)
+
+
+def bracket_midpoint(rgb):
+    step = math.ldexp(1.0, math.frexp(max(rgb))[1] - 8)
+    return tuple((math.floor(channel / step) + 0.5) * step for channel in rgb)
 
 
 def diffuse(executable, root):
