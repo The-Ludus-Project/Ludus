@@ -8158,7 +8158,11 @@ increasing longitude turns toward +Z. RGB is finite radiance in [0,1e12]; alpha
 is ignored. Width/height are bounded at 4096 each. Initialization copies the
 source, builds a luminance/solid-angle CDF, integrates nine diffuse SH coefficients
 with binary64 accumulation, and creates a deterministic GGX-filtered RGBA16F
-latitude/longitude mip chain. Default filtering uses width 128 and 128 samples;
+latitude/longitude mip chain. Diffuse projection uses all source radiance for
+the constant band. It subtracts the minimum of each RGB channel before sampling
+the directional bands at texel centers. This keeps a uniform sky independent of
+surface orientation even at 1×1. Directional detail still depends on source
+resolution. Default filtering uses width 128 and 128 samples;
 quality and a positive CPU byte budget are caller inputs. Preparation is cold
 setup work, never part of a draw. Unsupported HDR devices reject explicitly.
 
