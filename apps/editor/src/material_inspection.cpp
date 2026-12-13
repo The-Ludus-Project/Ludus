@@ -43,7 +43,7 @@ constexpr usize SURFACE_METALLIC_CHANNEL = format::TEXEL_BYTES - 1;
 constexpr float32 MAX_BYTE_CODE = 255;
 /// Byte of a cooked RGBA8 texel holding alpha, after the three colour bytes.
 constexpr usize BASE_COLOUR_ALPHA_CHANNEL = format::MATERIAL_RGB_CHANNELS;
-/// Percentages the Base colour range row prints.
+/// Percentages the Colour range row prints.
 constexpr usize PERCENT = 100;
 
 /// The base colour the renderer uses before the map: legacy materials without source parameters reflect their
@@ -92,14 +92,15 @@ GetGridTexel(const resources::SceneTexture& texture, usize column, usize columns
     return texture.Pixels.GetData() + (y * texture.Width + x) * format::TEXEL_BYTES;
 }
 
-/// A count as a percentage of total for the Base colour range row: "<1%" for a count too small to round to one.
+/// A count as a percentage of total for the Colour range row: "<1%" for a count too small to round to one.
 QString FormatShare(usize count, usize total)
 {
     const usize percent = total == 0 ? 0 : (count * PERCENT + total / 2) / total;
     return percent == 0 && count > 0 ? QStringLiteral("<1%") : QStringLiteral("%1%").arg(percent);
 }
 
-/// The Base colour range row: a short verdict in Value and the counts, ranges and repair in Detail.
+/// The Colour range row, which checks the base colour: a short verdict in Value and the counts, ranges and repair in
+/// Detail.
 MaterialPropertyRow MakeBaseColourRangeRow(const BaseColourRange& range)
 {
     QStringList findings;
@@ -156,7 +157,7 @@ MaterialPropertyRow MakeBaseColourRangeRow(const BaseColourRange& range)
             "reflectance, or lower its metallic where dirt or rust covers it. Switch the viewport to Albedo "
             "to find the regions. Rendering uses the authored values unchanged.");
     }
-    return {QStringLiteral("Base colour range"), value, false, {}, {}, detail};
+    return {QStringLiteral("Colour range"), value, false, {}, {}, detail};
 }
 
 QString FormatScalar(float32 value)
