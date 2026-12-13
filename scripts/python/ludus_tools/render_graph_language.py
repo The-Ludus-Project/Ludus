@@ -81,7 +81,7 @@ def _load(snapshot, helper, build, relative):
         path = Path(helper) / name
         if '/' in name or not path.is_file():
             return None
-        data = build.read(path)
+        data = build.read(path, build.MAX_HELPER_FILE)
         snapshot.capture(relative, data, external=path)
         return data
     if relative.startswith('../') or relative == '..' or posixpath.isabs(relative):

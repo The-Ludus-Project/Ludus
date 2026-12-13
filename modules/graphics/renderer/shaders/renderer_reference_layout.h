@@ -4,7 +4,7 @@
 // renderer_reference.slang. The packed scene and Parameters block reuse the GPU
 // preview layout (renderer_gpu_preview_layout.h); strides count 16-byte words.
 // Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 21
+#define LUDUS_REFERENCE_KERNEL_VERSION 22
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -54,6 +54,8 @@
 // its thickness in world metres, and its (ordinary, extraordinary) indices.
 #define LUDUS_REFERENCE_POLARIZATION_FLAG 32768
 #define LUDUS_REFERENCE_STRAND_FLAG 65536
+// Parameters Sampling.z flag selecting ReferenceOpticalPathSampling::BidirectionalLightSubpaths for optical captures.
+#define LUDUS_REFERENCE_LIGHT_SUBPATHS_FLAG 131072
 #define LUDUS_REFERENCE_POLARIZATION_WORDS 6
 #define LUDUS_REFERENCE_POLARIZATION_ANALYZER_WORD 0
 #define LUDUS_REFERENCE_POLARIZATION_LIGHT_WORD 1
@@ -127,6 +129,17 @@
 // every coherence dimension. Trial 0 reuses the classical light point's own dimensions.
 #define LUDUS_REFERENCE_WAVE_SAMPLING_FIRST_DIMENSION                                                                  \
     (LUDUS_REFERENCE_COHERENCE_FIRST_DIMENSION + LUDUS_REFERENCE_COHERENCE_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH)
+// ReferenceOpticalPathSampling::BidirectionalLightSubpaths: the light subpath of the camera vertex at `depth` draws the
+// scattering of its surface vertex `vertex` (zero for the light ray's first surface) from the LIGHT_SUBPATH_DIMENSIONS
+// dimensions at LIGHT_SUBPATH_FIRST + (depth * MAX_DEPTH + vertex) * LIGHT_SUBPATH_DIMENSIONS, after every wave
+// sampling dimension, in the order of the LIGHT_SUBPATH_*_SLOT offsets below. Its light endpoint keeps the light-vertex
+// dimensions. Other captures draw none, so their addresses and output are unchanged.
+#define LUDUS_REFERENCE_LIGHT_SUBPATH_FIRST_DIMENSION                                                                  \
+    (LUDUS_REFERENCE_WAVE_SAMPLING_FIRST_DIMENSION + LUDUS_WAVE_SAMPLING_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH)
+#define LUDUS_REFERENCE_LIGHT_SUBPATH_DIMENSIONS 3
+#define LUDUS_REFERENCE_LIGHT_SUBPATH_LOBE_SLOT 0
+#define LUDUS_REFERENCE_LIGHT_SUBPATH_FIRST_SLOT 1
+#define LUDUS_REFERENCE_LIGHT_SUBPATH_SECOND_SLOT 2
 // Probability that a skin vertex scatters below its surface; the remainder takes the surface lobes.
 #define LUDUS_REFERENCE_SUBSURFACE_EVENT_PROBABILITY 0.5
 // Probabilities of probing along the entry frame's normal and along each of its two tangents.

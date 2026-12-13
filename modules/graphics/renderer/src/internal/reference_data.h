@@ -184,6 +184,29 @@ struct ReferenceOpticalRelay final
     /// Two events disagreed about a segment's medium, or the chain needs more than LUDUS_WAVE_CONNECTION_LEGS legs.
     bool HasConflict = false;
 };
+/// ReferenceOpticalPathSampling::BidirectionalLightSubpaths: the multiple-importance state that a camera subpath
+/// carries between its rough vertices (reference_path.cpp, "Light subpaths"). A density is the area density of a rough
+/// vertex given the rough vertex before it; across a link through glass it drops the squared distance and the Fresnel
+/// choices, which every strategy that samples the link shares.
+struct ReferenceSubpathWeights final
+{
+    /// The last rough vertex before the current vertex.
+    math::Vector3 LastRoughWorld{};
+    /// Sum of the squared density ratios of the light strategies that split the path before the last rough vertex,
+    /// relative to the camera's, finalized with the direction that left that vertex.
+    float32 Sum = 0;
+    /// The camera's density of the last rough vertex; zero for the first rough vertex.
+    float32 LastForwardDensity = 0;
+    /// |cos| between the last rough vertex's geometric normal and the direction that left it.
+    float32 LastLeaveCosine = 0;
+    /// The camera's BSDF density per steradian of the direction that left the last rough vertex.
+    float32 LinkPdf = 0;
+    bool HasLastRough = false;
+    /// The link from the last rough vertex to the current vertex crossed no glass.
+    bool IsLinkDirect = false;
+    /// A link without glass joined two rough vertices before the last rough vertex.
+    bool HasEarlierDirectLink = false;
+};
 struct ReferencePath final
 {
     math::Vector3 Emission{}, Direct{}, Indirect{}, Throughput{1, 1, 1};
@@ -203,6 +226,9 @@ struct ReferencePath final
     /// ReferenceOpticalPolarization::Polarimetric: the camera measurement's Stokes covector, scattered back through
     /// every vertex so far (wave_polarization.h). Unused by scalar captures.
     WavePolarization Polarization{};
+    /// ReferenceOpticalPathSampling::BidirectionalLightSubpaths: multiple-importance state of the rough vertices so
+    /// far.
+    ReferenceSubpathWeights SubpathWeights{};
     /// Medium inside count (0 or 1) at the current ray's origin; derived from the primary ray's crossings.
     uint32 MediumInside = 0;
     /// ReferenceOpticalSpectrum::Visible: the path's sampled vacuum wavelength in nanometres, drawn with its primary

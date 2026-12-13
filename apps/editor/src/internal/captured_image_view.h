@@ -34,7 +34,7 @@ public:
         return mImage;
     }
     /// Put the full-resolution image on the system clipboard. False when no image is shown.
-    bool CopyImage() const;
+    [[nodiscard]] bool CopyImage() const;
     /// Write the full-resolution image to path as PNG. False when no image is shown or the write fails, with
     /// the reason in outError; an existing file is then unchanged.
     [[nodiscard]] bool SaveImage(const QString& path, QString& outError) const;

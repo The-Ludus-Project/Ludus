@@ -1,5 +1,6 @@
 // Header self-sufficiency and layout contract for Ludus::SceneFormat.
 
+#include <ludus/content/scene_format/conductor_spectrum.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
@@ -410,7 +411,8 @@ TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and
     CHECK(format::GetMaterialModelBundleVersion(format::MaterialModel::CoatedConductor) == format::VERSION_15);
     CHECK(format::IsSupportedVersion(format::VERSION_15) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_18) == true);
-    CHECK(format::IsSupportedVersion(format::VERSION_18 + 1) == false);
+    CHECK(format::IsSupportedVersion(format::VERSION_19) == true);
+    CHECK(format::IsSupportedVersion(format::VERSION_19 + 1) == false);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_17, format::EMISSION_DISPLAY_ONLY, 0, true) == false);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_18, format::EMISSION_DISPLAY_ONLY, 0, true) == true);
     CHECK(format::AreMaterialEmissionFlagsValid(format::VERSION_18, format::EMISSION_DISPLAY_ONLY, 1, true) == false);
@@ -568,4 +570,153 @@ TEST_CASE("An eye validates its cornea and ordered globe extents in LUSCN v16", 
     parameters = defaults;
     parameters.IrisDepth = std::numeric_limits<format::float32>::quiet_NaN();
     CHECK(format::IsEyeParametersValid(parameters) == false);
+}
+
+TEST_CASE("Measured conductor spectra reproduce their tabulated indices",
+          "[scene_format][materials][conductor-spectrum]")
+{
+    using format::ConductorSpectrum;
+    using ludus::foundation::uint32;
+    const ConductorSpectrum measured[] = {
+        ConductorSpectrum::Silver,
+        ConductorSpectrum::Aluminium,
+        ConductorSpectrum::Gold,
+        ConductorSpectrum::Copper,
+    };
+    REQUIRE(static_cast<uint32>(format::LAST_CONDUCTOR_SPECTRUM) == format::LUDUS_CONDUCTOR_SPECTRUM_MEASURED_COUNT);
+    uint32 total = 0;
+    for (const ConductorSpectrum spectrum : measured)
+    {
+        const uint32 tag = static_cast<uint32>(spectrum);
+        CAPTURE(tag);
+        const uint32 first = format::LUDUS_CONDUCTOR_SPECTRUM_FIRST_SAMPLE[tag - 1];
+        const uint32 count = format::LUDUS_CONDUCTOR_SPECTRUM_SAMPLES[tag - 1];
+        // The spectra are stored back to back, each within the search bound.
+        CHECK(first == total);
+        CHECK(count >= 2);
+        CHECK(count <= format::LUDUS_CONDUCTOR_SPECTRUM_MAX_SAMPLES);
+        total += count;
+        // Each table brackets the spectral sensor's range with strictly increasing wavelengths.
+        CHECK(format::LUDUS_CONDUCTOR_SPECTRUM_WAVELENGTH[first] <=
+              format::LUDUS_CONDUCTOR_SPECTRUM_MINIMUM_NANOMETERS);
+        CHECK(format::LUDUS_CONDUCTOR_SPECTRUM_WAVELENGTH[first + count - 1] >=
+              format::LUDUS_CONDUCTOR_SPECTRUM_MAXIMUM_NANOMETERS);
+        CHECK(format::LUDUS_CONDUCTOR_SPECTRUM_WAVELENGTH[first + 1] >
+              format::LUDUS_CONDUCTOR_SPECTRUM_MINIMUM_NANOMETERS);
+        CHECK(format::LUDUS_CONDUCTOR_SPECTRUM_WAVELENGTH[first + count - 2] <
+              format::LUDUS_CONDUCTOR_SPECTRUM_MAXIMUM_NANOMETERS);
+        for (uint32 sample = first; sample < first + count; ++sample)
+        {
+            CAPTURE(sample);
+            const format::float32 wavelength = format::LUDUS_CONDUCTOR_SPECTRUM_WAVELENGTH[sample];
+            if (sample > first)
+            {
+                CHECK(wavelength > format::LUDUS_CONDUCTOR_SPECTRUM_WAVELENGTH[sample - 1]);
+            }
+            CHECK(format::LUDUS_CONDUCTOR_SPECTRUM_REAL[sample] > 0);
+            CHECK(format::LUDUS_CONDUCTOR_SPECTRUM_EXTINCTION[sample] > 0);
+            // Every tabulated pair is reproduced exactly at its wavelength.
+            const format::ConductorIndex index = format::ComputeConductorSpectrumIndex(spectrum, wavelength);
+            CHECK(index.Real == format::LUDUS_CONDUCTOR_SPECTRUM_REAL[sample]);
+            CHECK(index.Extinction == format::LUDUS_CONDUCTOR_SPECTRUM_EXTINCTION[sample]);
+            if (sample + 1 < first + count)
+            {
+                // Halfway between two samples lies the mean of their indices.
+                const format::float32 next = format::LUDUS_CONDUCTOR_SPECTRUM_WAVELENGTH[sample + 1];
+                const format::ConductorIndex middle =
+                    format::ComputeConductorSpectrumIndex(spectrum, (wavelength + next) * 0.5F);
+                constexpr format::float32 INTERPOLATION_TOLERANCE = 1e-5F;
+                const format::float32 realMean = (format::LUDUS_CONDUCTOR_SPECTRUM_REAL[sample] +
+                                                  format::LUDUS_CONDUCTOR_SPECTRUM_REAL[sample + 1]) *
+                                                 0.5F;
+                const format::float32 extinctionMean = (format::LUDUS_CONDUCTOR_SPECTRUM_EXTINCTION[sample] +
+                                                        format::LUDUS_CONDUCTOR_SPECTRUM_EXTINCTION[sample + 1]) *
+                                                       0.5F;
+                CHECK(middle.Real - realMean <= INTERPOLATION_TOLERANCE);
+                CHECK(realMean - middle.Real <= INTERPOLATION_TOLERANCE);
+                CHECK(middle.Extinction - extinctionMean <= INTERPOLATION_TOLERANCE);
+                CHECK(extinctionMean - middle.Extinction <= INTERPOLATION_TOLERANCE);
+            }
+        }
+        // Outside its samples a table holds its end values.
+        CHECK(format::ComputeConductorSpectrumIndex(spectrum, 100).Real ==
+              format::LUDUS_CONDUCTOR_SPECTRUM_REAL[first]);
+        CHECK(format::ComputeConductorSpectrumIndex(spectrum, 2000).Extinction ==
+              format::LUDUS_CONDUCTOR_SPECTRUM_EXTINCTION[first + count - 1]);
+        // A material naming the spectrum stores its index at the declared channel wavelengths for RGB transport.
+        format::MaterialScattering conductor;
+        conductor.Model = format::MaterialModel::Conductor;
+        conductor.IndexSpectrum = spectrum;
+        format::SetConductorSpectrumRgbIndex(spectrum, conductor);
+        CHECK(conductor.Eta[0] ==
+              format::ComputeConductorSpectrumIndex(spectrum, format::LUDUS_CONDUCTOR_SPECTRUM_RED_NANOMETERS).Real);
+        CHECK(conductor.K[1] ==
+              format::ComputeConductorSpectrumIndex(spectrum, format::LUDUS_CONDUCTOR_SPECTRUM_GREEN_NANOMETERS)
+                  .Extinction);
+        CHECK(conductor.Eta[2] ==
+              format::ComputeConductorSpectrumIndex(spectrum, format::LUDUS_CONDUCTOR_SPECTRUM_BLUE_NANOMETERS).Real);
+        CHECK(conductor.IndexSpectrum == spectrum);
+        CHECK(format::IsMaterialScatteringValid(conductor) == true);
+        CHECK(format::GetMaterialScatteringBundleVersion(conductor) == format::VERSION_19);
+    }
+    CHECK(total == format::LUDUS_CONDUCTOR_SPECTRUM_SAMPLE_COUNT);
+    // Spot values of the published tables (Johnson and Christy 1972; Rakic 1995).
+    CHECK(format::ComputeConductorSpectrumIndex(ConductorSpectrum::Copper, 659.5F).Real == 0.22F);
+    CHECK(format::ComputeConductorSpectrumIndex(ConductorSpectrum::Gold, 548.6F).Extinction == 2.455F);
+    CHECK(format::ComputeConductorSpectrumIndex(ConductorSpectrum::Aluminium, 563.57F).Real == 1.0728F);
+    CHECK(format::ComputeConductorSpectrumIndex(ConductorSpectrum::Silver, 413.3F).Extinction == 2.275F);
+    // No spectrum is the default index.
+    CHECK(format::ComputeConductorSpectrumIndex(ConductorSpectrum::None, 550).Real == 1);
+    CHECK(format::ComputeConductorSpectrumIndex(ConductorSpectrum::None, 550).Extinction == 0);
+}
+
+TEST_CASE("Only rough conductor lobes name a measured index spectrum", "[scene_format][materials][conductor-spectrum]")
+{
+    using format::ConductorSpectrum;
+    using format::MaterialModel;
+    format::MaterialScattering scattering;
+    scattering.Model = MaterialModel::Conductor;
+    scattering.Eta = {{0.2F, 0.9F, 1.1F}};
+    scattering.K = {{3.9F, 2.4F, 2.2F}};
+    scattering.AlphaU = 0.1F;
+    scattering.AlphaV = 0.1F;
+    // An RGB-authored conductor keeps version 7 and has no spectrum record before version 19.
+    CHECK(format::IsMaterialScatteringValid(scattering) == true);
+    CHECK(format::GetMaterialScatteringBundleVersion(scattering) == format::VERSION_7);
+    CHECK(format::HasConductorSpectrumRecord(format::VERSION_18, MaterialModel::Conductor) == false);
+    CHECK(format::HasConductorSpectrumRecord(format::VERSION_19, MaterialModel::Conductor) == true);
+    CHECK(format::HasConductorSpectrumRecord(format::VERSION_19, MaterialModel::DiffuseConductorMix) == true);
+    CHECK(format::HasConductorSpectrumRecord(format::VERSION_19, MaterialModel::CoatedConductor) == false);
+    CHECK(format::HasConductorSpectrumRecord(format::VERSION_19, MaterialModel::Diffuse) == false);
+    scattering.IndexSpectrum = ConductorSpectrum::Gold;
+    CHECK(format::IsIndexSpectrumValid(scattering) == true);
+    CHECK(format::IsMaterialScatteringValid(scattering) == true);
+    scattering.Model = MaterialModel::DiffuseConductorMix;
+    CHECK(format::IsMaterialScatteringValid(scattering) == true);
+    CHECK(format::GetMaterialScatteringBundleVersion(scattering) == format::VERSION_19);
+    for (const MaterialModel other : {MaterialModel::Diffuse,
+                                      MaterialModel::CoatedConductor,
+                                      MaterialModel::AnisotropicMetal,
+                                      MaterialModel::MetallicRoughness})
+    {
+        CAPTURE(static_cast<format::uint32>(other));
+        format::MaterialScattering changed = scattering;
+        changed.Model = other;
+        CHECK(format::IsIndexSpectrumValid(changed) == false);
+        CHECK(format::IsMaterialScatteringValid(changed) == false);
+    }
+    format::MaterialScattering glass = format::MakeDielectricScattering(MaterialModel::Dielectric, {});
+    glass.IndexSpectrum = ConductorSpectrum::Copper;
+    CHECK(format::IsMaterialScatteringValid(glass) == false);
+    format::MaterialScattering medium;
+    medium.Model = MaterialModel::MediumInterface;
+    CHECK(format::IsMediumInterfaceValid(medium) == true);
+    medium.IndexSpectrum = ConductorSpectrum::Silver;
+    CHECK(format::IsMediumInterfaceValid(medium) == false);
+    // Tags past the last measured spectrum are rejected.
+    CHECK(format::IsConductorSpectrumTagValid(format::LUDUS_CONDUCTOR_SPECTRUM_MEASURED_COUNT) == true);
+    CHECK(format::IsConductorSpectrumTagValid(format::LUDUS_CONDUCTOR_SPECTRUM_MEASURED_COUNT + 1) == false);
+    scattering.Model = MaterialModel::Conductor;
+    scattering.IndexSpectrum = static_cast<ConductorSpectrum>(format::LUDUS_CONDUCTOR_SPECTRUM_MEASURED_COUNT + 1);
+    CHECK(format::IsMaterialScatteringValid(scattering) == false);
 }

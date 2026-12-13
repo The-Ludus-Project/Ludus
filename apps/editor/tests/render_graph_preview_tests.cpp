@@ -45,7 +45,6 @@
 #include "internal/viewport_raster_capture.h"
 #include "internal/viewport_render_recovery.h"
 #include "internal/viewport_trace.h"
-#include "internal/world_demo_adapter.h"
 #include "internal/world_document.h"
 #include "internal/world_graph_view.h"
 #include "internal/world_lighting_coverage.h"
@@ -55,6 +54,11 @@
 #include "renderer_composite.h"
 #include "scene_fixture.h"
 #include "viewport_fixture.h"
+
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
+#    include "internal/level.h"
+#    include "internal/world_demo_support.h"
+#endif
 
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/types.h>
@@ -604,6 +608,7 @@ TEST_CASE("Unlit World objects reach the lit default as emission over a black ba
     CHECK(sprite.ColorTexture.Bytes == sprite.EmissionTexture.Bytes);
 }
 
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("RG3b World-demo Worlds feed the render-graph preview like any other World",
           "[editor][render-graph][preview]")
 {
@@ -614,7 +619,7 @@ TEST_CASE("RG3b World-demo Worlds feed the render-graph preview like any other W
     REQUIRE(world.LoadSchema(schemaFile.readAll(), error));
     const std::string_view level = ludus::world_demo::ExampleLevel();
     REQUIRE(world.Load(QByteArray(level.data(), static_cast<qsizetype>(level.size())), error));
-    REQUIRE(IsWorldDemo(world));
+    REQUIRE(HasWorldDemoSchema(world));
     RenderScene scene;
     REQUIRE(RenderScene::Load({}, world, scene, error));
     // The viewport's own camera, converted for the conventional-depth runtime profile.
@@ -637,6 +642,7 @@ TEST_CASE("RG3b World-demo Worlds feed the render-graph preview like any other W
         CHECK(extraction.Items[i].MeshToWorld == scene.Objects[i].Transform);
     }
 }
+#endif
 
 TEST_CASE("RG3b cooked World extraction borrows the decoded definition's geometry", "[editor][render-graph][preview]")
 {
@@ -4167,6 +4173,7 @@ TEST_CASE("The color picker edits an annotated shader color and Live Preview fol
     rhi::Shutdown();
 }
 
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("Selected project World edits reach the delegated graph viewport", "[editor][render-graph][world-graph]")
 {
     constexpr int32 TIMEOUT_MILLISECONDS = 30000;
@@ -4264,6 +4271,7 @@ TEST_CASE("Selected project World edits reach the delegated graph viewport", "[e
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
 }
+#endif
 
 TEST_CASE("The World viewport draws the character bust through light edits, orbit and resize",
           "[editor][render-graph][world-graph][skin][hair-card][eye]")
@@ -4902,6 +4910,7 @@ TEST_CASE("The character bust World exports its cooked scene and matched capture
     REQUIRE(updated.commit() == true);
 }
 
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("Graph output menu offers built-in debug views drawn by the World preview",
           "[editor][render-graph][world-graph][shading]")
 {
@@ -5057,6 +5066,7 @@ TEST_CASE("Graph output menu offers built-in debug views drawn by the World prev
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
 }
+#endif
 
 TEST_CASE("DDGI resolves continuous bounce near a brightly lit floor", "[editor][render-graph][preview][ddgi]")
 {
@@ -5417,6 +5427,7 @@ TEST_CASE("Graph output menu offers the deferred resolve's lighting views", "[ed
     rhi::Shutdown();
 }
 
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("An empty World shows the World preview's own view instead of the previous World's graph image",
           "[editor][render-graph][world-graph][empty-world]")
 {
@@ -5491,6 +5502,7 @@ TEST_CASE("An empty World shows the World preview's own view instead of the prev
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
 }
+#endif
 
 TEST_CASE("Undoing deletion of the last imported entity restores its viewport frame",
           "[editor][render-graph][world-graph][empty-world]")
@@ -5723,6 +5735,7 @@ TEST_CASE("A debug view the World preview cannot prepare returns to the graph's 
     rhi::Shutdown();
 }
 
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("Reference capture window names the viewport's render graph and follows its toolbar",
           "[editor][render-graph][world-graph][reference-capture]")
 {
@@ -5815,6 +5828,7 @@ TEST_CASE("Reference capture window names the viewport's render graph and follow
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
 }
+#endif
 
 TEST_CASE("Graph comparison offers each graph output and None as its baseline", "[editor][reference-capture]")
 {
@@ -5970,6 +5984,7 @@ TEST_CASE("Raster comparison reports a terminal failure for an infinite-far view
     CHECK(capture.GetError().contains(QStringLiteral("Give the camera a finite far plane.")) == true);
 }
 
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("Reference capture window offers the render graph source once the viewport requests its graph",
           "[editor][render-graph][world-graph][reference-capture]")
 {
@@ -6317,6 +6332,7 @@ TEST_CASE("Reference capture window offers the render graph source once the view
     CHECK(incompleteOrNull->findChildren<QLabel*>(QStringLiteral("savedComparisonThumbnail")).size() ==
           EXPECTED_THUMBNAILS - 1);
 }
+#endif
 
 namespace
 {
@@ -8362,6 +8378,7 @@ TEST_CASE("Graph GPU display snapshots retain consumers and bypass frame readbac
     CHECK(reads.Held[2].Token == 0);
 }
 
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("A saved bilinear graph presents the selected World on Metal", "[.authored-pooling-viewport]")
 {
     REQUIRE(PreviewViewport::GetPresentation() == ViewportPresentation::SharedDevice);
@@ -8486,6 +8503,7 @@ TEST_CASE("A saved bilinear graph presents the selected World on Metal", "[.auth
     world.StopPreview();
     renderer.SetPreviewSource(nullptr);
 }
+#endif
 
 TEST_CASE("Live graph viewport presents GPU images through navigation and resize", "[.render-native][gpu-display]")
 {

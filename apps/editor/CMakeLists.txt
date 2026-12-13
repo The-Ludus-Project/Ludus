@@ -963,11 +963,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_aperture.cpp
     src/internal/world_absorbing_medium.h
     src/world_absorbing_medium.cpp
-    src/world_demo_adapter.cpp
-    src/internal/scatter_generation_session.h
-    src/scatter_generation_session.cpp
-    src/internal/world_scatter_panel.h
-    src/world_scatter_panel.cpp
+    src/internal/world_demo_support.h
+    src/world_demo_support.cpp
     src/internal/material_inspection.h
     src/material_inspection.cpp
     src/internal/inspector_fields.h
@@ -1058,11 +1055,6 @@ target_link_libraries(ludus_editor_application
         Ludus::RenderGraphFormat
         ludus_editor_core
         ludus_editor_code
-        ludus_world_demo_model
-        ludus_world_render_items
-        # The Scatter tab stages room scatter on the generation executor (Generation P1).
-        Ludus::ProceduralCore
-        Ludus::ProceduralEnvironment
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -1196,15 +1188,12 @@ qt_add_resources(ludus_editor_application_resources ludus_startup_sound
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorSampleResources.cmake")
 ludus_collect_editor_sample_files(editor_sample_files "${PROJECT_SOURCE_DIR}/examples"
     cornell-box live-edit-game scripted-game editor-sdk-project)
-set(world_demo_schema "${PROJECT_SOURCE_DIR}/apps/world_demo/authoring/world.schema.json")
 ludus_editor_add_builtin_world(ludus_editor_application_resources)
 if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     qt_add_resources(ludus_editor_application_resources ludus_diffraction_tutorial
         PREFIX "/editor-help" BASE "${PROJECT_SOURCE_DIR}/docs/examples"
         FILES "${PROJECT_SOURCE_DIR}/docs/examples/diffraction-power.md")
 endif()
-qt_add_resources(ludus_editor_application_resources world_demo_schema
-    PREFIX "/world-demo" BASE "${PROJECT_SOURCE_DIR}/apps/world_demo/authoring" FILES ${world_demo_schema})
 qt_add_resources(ludus_editor_application_resources ludus_samples
     PREFIX "/samples" BASE "${PROJECT_SOURCE_DIR}/examples" FILES ${editor_sample_files})
 # The browser editor creates projects without the Python tooling. Render the CLI's
@@ -1253,6 +1242,12 @@ endif()
 set(editor_application_resources
     ludus_editor_application_resources ludus_editor_render_graph_resources ludus_editor_shader_api_resources
     ludus_editor_icon_resources)
+# The optional World Demo sample library, the only Editor input from apps/world_demo.
+set(editor_world_demo_libraries)
+if(LUDUS_EDITOR_WORLD_DEMO)
+    include("${PROJECT_SOURCE_DIR}/apps/world_demo/editor/editor_plugin.cmake")
+    set(editor_world_demo_libraries ludus_editor_world_demo ludus_editor_world_demo_resources)
+endif()
 
 if(NOT EMSCRIPTEN)
     set(LUDUS_EDITOR_INCIDENT_INTAKE_URL "" CACHE STRING "Approved private HTTPS endpoint for Editor problem reports")
@@ -1308,7 +1303,11 @@ if(APPLE)
 endif()
 target_include_directories(ludus_editor PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(ludus_editor PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
-target_link_libraries(ludus_editor PRIVATE ${editor_application_objects} ${editor_application_resources})
+target_link_libraries(ludus_editor PRIVATE ${editor_application_objects} ${editor_application_resources}
+    ${editor_world_demo_libraries})
+if(LUDUS_EDITOR_WORLD_DEMO)
+    target_compile_definitions(ludus_editor PRIVATE LUDUS_EDITOR_WORLD_DEMO=1)
+endif()
 ludus_apply_project_defaults(ludus_editor)
 if(LUDUS_EDITOR_CRASH_CAPTURE)
     # dSYM is produced from this exact linked executable, before any later stripping/signing.
@@ -1610,9 +1609,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/viewport_frame_pump_tests.cpp
         tests/viewport_frame_source_tests.cpp
         tests/viewport_screenshot_tests.cpp
-        tests/world_demo_workspace_tests.cpp
         tests/world_identity_tests.cpp
-        tests/world_scatter_panel_tests.cpp
         tests/browser_import_tests.cpp
         tests/configuration_workspace_tests.cpp
         tests/audio_content_tests.cpp
@@ -1708,11 +1705,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         PRIVATE
             ${editor_application_objects}
             ${editor_application_resources}
+            ${editor_world_demo_libraries}
             Ludus::RenderGraphFormat
             ludus_editor_core
             ludus_editor_code
-            ludus_world_demo_model
-            ludus_world_render_items
             Qt6::Core
             Qt6::Gui
             Qt6::Widgets
@@ -1740,6 +1736,14 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             Catch2::Catch2)
     ludus_apply_project_defaults(ludus_editor_tests)
     target_link_libraries(ludus_editor_tests PRIVATE Ludus::Platform)
+    if(LUDUS_EDITOR_WORLD_DEMO)
+        # The World Demo sample's editor journeys; with the option OFF the tests compile nothing from apps/world_demo.
+        target_sources(ludus_editor_tests PRIVATE
+            tests/world_demo_support_listener.cpp
+            tests/world_demo_workspace_tests.cpp
+            tests/world_scatter_panel_tests.cpp)
+        target_compile_definitions(ludus_editor_tests PRIVATE LUDUS_EDITOR_WORLD_DEMO=1)
+    endif()
     if(WIN32)
         target_link_libraries(ludus_editor_tests PRIVATE Ludus::FoundationFilesystem)
     endif()
@@ -1970,7 +1974,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             add_dependencies(ludus_editor_tests ludus_rhi_hosted_producer)
             target_include_directories(ludus_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/tests")
         endif()
-        if(TARGET ludus_world_demo)
+        if(TARGET ludus_world_demo AND LUDUS_EDITOR_WORLD_DEMO)
             # The World-demo player: the journey plays it in the World viewport.
             target_compile_definitions(ludus_editor_tests PRIVATE
                 LUDUS_WORLD_DEMO_PLAYER="$<TARGET_FILE:ludus_world_demo>")

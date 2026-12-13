@@ -31,7 +31,7 @@ out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as
   apps/editor/src/controller_play.cpp apps/editor/src/workspace.cpp \
   apps/editor/src/main_window.cpp apps/editor/src/main_window_layout.cpp \
   apps/editor/src/recent_projects.cpp apps/editor/tests/controller_tests.cpp \
-  apps/editor/src/world_demo_adapter.cpp \
+  apps/world_demo/editor/world_demo_adapter.cpp \
   apps/editor/src/world_document.cpp apps/editor/src/world_workspace.cpp \
   apps/editor/src/render_scene.cpp apps/editor/src/render_preview.cpp \
   apps/editor/src/editor_camera_controller.cpp apps/editor/src/viewport_navigation.cpp \

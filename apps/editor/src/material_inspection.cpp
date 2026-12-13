@@ -225,6 +225,27 @@ QString DescribeCapabilities(format::MaterialCapabilityBits capabilities)
     names.front()[0] = names.front()[0].toUpper();
     return names.join(QStringLiteral(", "));
 }
+/// The Index spectrum row of a rough conductor lobe: its measured metal and the source of its table, or the RGB
+/// fallback that spectral wave tracing uses for an RGB-authored conductor (render-graph-authoring.md, "Spectral
+/// conductor indices").
+MaterialPropertyRow DescribeIndexSpectrum(format::ConductorSpectrum spectrum)
+{
+    MaterialPropertyRow row{QStringLiteral("Index spectrum"), QStringLiteral("RGB")};
+    row.Detail = QStringLiteral("Spectral wave tracing reflects polarization with the channel means of η and k");
+    if (spectrum == format::ConductorSpectrum::None)
+    {
+        return row;
+    }
+    const std::string_view name = format::GetConductorSpectrumName(spectrum);
+    row.Value = QStringLiteral("Measured %1").arg(QLatin1StringView(name.data(), static_cast<qsizetype>(name.size())));
+    const QString source = spectrum == format::ConductorSpectrum::Aluminium
+                               ? QStringLiteral("Rakić 1995")
+                               : QStringLiteral("Johnson and Christy 1972");
+    row.Detail = QStringLiteral("%1, 380–780 nm. Spectral wave tracing reads the complex index at each path's "
+                                "wavelength; η and k above are its values at 630, 532 and 465 nm")
+                     .arg(source);
+    return row;
+}
 } // namespace
 
 QString DescribeMaterialModel(format::MaterialModel model)
@@ -850,6 +871,7 @@ bool DescribeSceneObjectMaterial(const RenderScene& scene,
         rows.append({QStringLiteral("Extinction k (RGB)"), FormatRgb(scattering.K)});
         rows.append({QStringLiteral("GGX α (U, V)"),
                      QStringLiteral("%1, %2").arg(FormatScalar(scattering.AlphaU), FormatScalar(scattering.AlphaV))});
+        rows.append(DescribeIndexSpectrum(scattering.IndexSpectrum));
     }
     else if (scattering.Model == format::MaterialModel::CoatedDiffuse)
     {

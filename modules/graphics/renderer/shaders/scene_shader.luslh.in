@@ -98,6 +98,7 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 /// Outcome of TraceClosest, TestVisibility and TraceAndShade.
 @declare SceneQuery
 @declare SceneLightKind SceneMaterialKind MaterialModel IncidentLightMeasure LightSelectionPolicy
+@declare ConductorSpectrum
 
 /// A ray segment; distances are along DirectionWorld.
 @declare Ray
@@ -286,6 +287,7 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 @declare WaveQuery WavePolarization MakeWaveSensorPolarization ApplyWaveFresnelMueller ApplyWaveLinearPolarizer
 @declare ComputeWaveFresnelCoefficients ConvertWaveReflectanceToIndex MeasureWaveLinearPolarizer
 @declare MeasureWaveUnpolarized RotateWaveStokes ScatterStandardBsdfPolarization ScatterDielectricPolarization
+@declare ScatterStandardBsdfSpectralPolarization
 @declare MakeWaveEllipticalStokes ApplyWaveQuarterWaveRetarder ApplyWaveQuarterWaveRetarderToCovector
 @declare MakeWaveEllipticalSensorPolarization MeasureWaveEllipticalPolarizer
 @declare ScatterSmoothConductorPolarization

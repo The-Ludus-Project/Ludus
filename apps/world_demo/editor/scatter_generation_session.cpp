@@ -352,17 +352,16 @@ usize ScatterGenerationSession::findRoomIndex(foundation::uint16 room) const noe
     return mRoomCount;
 }
 
-const procedural::ScatterLayer* ScatterGenerationSession::FindLayerOrNull(foundation::uint16 room,
-                                                                          foundation::uint8 layer) const noexcept
+const procedural::ScatterLayer* ScatterGenerationSession::FindLayerOrNull(ScatterLayerKey key) const noexcept
 {
-    const usize index = findRoomIndex(room);
+    const usize index = findRoomIndex(key.Room);
     if (index == mRoomCount)
     {
         return nullptr;
     }
     for (const procedural::ScatterLayer& candidate : mRooms[index].Recipe.Layers)
     {
-        if (candidate.Id == layer)
+        if (candidate.Id == key.Layer)
         {
             return &candidate;
         }

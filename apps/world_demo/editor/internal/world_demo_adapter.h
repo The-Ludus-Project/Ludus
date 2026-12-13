@@ -9,15 +9,20 @@
 namespace ludus::editor
 {
 // World owns all durable authoring state. This adapter only converts the sample's
-// legacy files and projects snapshots into its trusted renderer/player codec.
-[[nodiscard]] bool IsWorldDemo(const WorldDocument& document) noexcept;
+// legacy files and projects snapshots into its trusted renderer/player codec. It belongs
+// to the World Demo sample's editor library, which the Editor reaches through
+// WorldDemoSupport (internal/world_demo_support.h) when built with LUDUS_EDITOR_WORLD_DEMO=ON.
 // A colliding settings-entity ID is replaced by one minted from `entropy`; when
 // it is unavailable the import fails with `outError` and `inoutDocument` unchanged.
 [[nodiscard]] bool ImportWorldDemo(WorldDocument& inoutDocument,
                                    const foundation::identity::EntropySource& entropy,
                                    const QByteArray& source,
                                    QString& outError);
-[[nodiscard]] bool ProjectWorldDemo(const WorldDocument& document, world_demo::Level& output, QString& error);
+/// @brief Project a World-demo World into the sample's level, validated by the game's own reader.
+/// @param document World-demo World to project.
+/// @param outLevel Written on success; its contents are unspecified after a failure.
+/// @param outError The failed rule and its repair, written only on failure.
+[[nodiscard]] bool ProjectWorldDemo(const WorldDocument& document, world_demo::Level& outLevel, QString& outError);
 /// Build the World viewport's scene from the game's own first-frame extraction.
 ///
 /// Builds the World-demo GameWorld from the projected level without ticking it, extracts

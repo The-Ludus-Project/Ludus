@@ -811,7 +811,7 @@ def stage_helpers(snapshot, helper, roots, build):
     staged = set()
     while pending:
         filename = pending.pop(0)
-        data = build.read(helper / filename)
+        data = build.read(helper / filename, build.MAX_HELPER_FILE)
         relative = '_ludus_ray/' + filename
         if relative in snapshot.files:
             build.require(snapshot.external.get(relative) == helper / filename and snapshot.files[relative] == data,

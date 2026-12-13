@@ -60,7 +60,12 @@ DERIVED_BUDGETS = ('artifacts', 'pipelines')
 # Optional authored budgets. budgets.specializations bounds the LUSL template specializations
 # of the whole package; luslc owns its upper limit (MAX_SPECIALIZATIONS).
 OPTIONAL_BUDGETS = ('specializations', sampled_resources.BUDGET)
+# One authored source; the Editor mirrors it as MAX_BUILD_SOURCE_FILE_BYTES.
 MAX_FILE = 128 * 1024
+# One SDK helper staged from the engine (captured with `external`). The engine's shared
+# shader libraries, such as scene_shader.slang, outgrow an authored file's budget; the
+# package-wide MAX_BYTES still bounds them.
+MAX_HELPER_FILE = 256 * 1024
 MAX_BYTES = 4 * 1024 * 1024
 # A package combines independent stage closures, graph metadata and SDK helpers.
 # Keep its aggregate bound separate from the native compiler's per-request bound.
@@ -188,9 +193,14 @@ class Snapshot:
     def capture(self, relative, data, *, external=None, generated=False):
         """Admit an authored source or SDK helper before mutating the bounded snapshot."""
         require(relative not in self.files, 'Source', relative, 'source already captured')
-        require(len(data) <= MAX_FILE, 'Capacity', relative,
-                f'source has {len(data)} bytes, more than the per-file limit ({MAX_FILE}). '
-                'Split the source into smaller files connected by literal quoted includes and build again.')
+        if external is None:
+            require(len(data) <= MAX_FILE, 'Capacity', relative,
+                    f'source has {len(data)} bytes, more than the per-file limit ({MAX_FILE}). '
+                    'Split the source into smaller files connected by literal quoted includes and build again.')
+        else:
+            require(len(data) <= MAX_HELPER_FILE, 'Capacity', relative,
+                    f'SDK helper has {len(data)} bytes, more than the helper file limit ({MAX_HELPER_FILE}). '
+                    'The selected SDK is damaged or unsupported; reinstall it.')
         require(len(self.files) < MAX_FILES, 'Capacity', relative,
                 f'source file limit exceeded: the build already reads {len(self.files)} manifest and shader '
                 f'files, the most one build snapshot holds ({MAX_FILES}). {SOURCE_LIMIT_REPAIR}')
@@ -274,7 +284,11 @@ class Snapshot:
         for relative, data in self.files.items():
             if relative in self.generated:
                 continue
-            require(read(self.external.get(relative, self.path(relative))) == data, 'Stale', relative, 'source changed during build; prior package retained')
+            if relative in self.external:
+                current = read(self.external[relative], MAX_HELPER_FILE)
+            else:
+                current = read(self.path(relative))
+            require(current == data, 'Stale', relative, 'source changed during build; prior package retained')
 
 
 def validate_manifest(value, *, check_ray_targets=True):
@@ -1277,7 +1291,7 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
     snapshot.language_tool = program_language_tool or payload_language_tool or snapshot.language_tool
     visibility_helper = helper / 'visibility_buffer.slang'
     if visibility_helper.is_file():
-        snapshot.capture('_ludus_visibility.slang', read(visibility_helper), external=visibility_helper)
+        snapshot.capture('_ludus_visibility.slang', read(visibility_helper, MAX_HELPER_FILE), external=visibility_helper)
     # Registered programs include authoring drafts. Only explicit techniques select
     # executable stages; unused callbacks must never be compiled as entry points.
     closures = {pid: snapshot.shader_closure(p['source']) for pid, p in programs.items()}

@@ -7,7 +7,8 @@
 #include "internal/world_aperture.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
-#include "internal/world_demo_adapter.h"
+#include "internal/world_demo_support.h"
+#include "internal/world_document.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_terrain.h"
@@ -1105,7 +1106,7 @@ RenderSceneSource RenderScene::GetSource(const QString& root, const WorldDocumen
     {
         return RenderSceneSource::None;
     }
-    if (IsWorldDemo(world) == true)
+    if (HasWorldDemoSchema(world) == true)
     {
         return RenderSceneSource::WorldDemo;
     }
@@ -1125,7 +1126,13 @@ bool RenderScene::Load(const QString& root,
     if (GetSource(root, world) == RenderSceneSource::WorldDemo)
     {
         // The game's own extraction, so the World viewport draws exactly what the player draws.
-        return LoadWorldDemoScene(world, outScene, outError);
+        const WorldDemoSupport* supportOrNull = GetWorldDemoSupportOrNull();
+        if (supportOrNull == nullptr)
+        {
+            outError = DescribeWorldDemoUnavailable();
+            return false;
+        }
+        return supportOrNull->LoadScene(world, outScene, outError);
     }
     const auto canonical = QFileInfo(root).canonicalFilePath();
     QByteArray bytes;
@@ -2385,7 +2392,7 @@ bool RenderScene::View(const PreviewViewOptions& options, rr::ViewDescription& o
 }
 namespace
 {
-void WriteSourceMaterialExtension(QDataStream& inoutStream, const resources::SceneMaterial& material)
+void WriteSourceMaterialExtension(QDataStream& inoutStream, const resources::SceneMaterial& material, uint32 version)
 {
     inoutStream << material.SourceIdentity << static_cast<uint32>(material.Name.View().size());
     inoutStream.writeRawData(material.Name.View().data(), static_cast<int32>(material.Name.View().size()));
@@ -2416,6 +2423,11 @@ void WriteSourceMaterialExtension(QDataStream& inoutStream, const resources::Sce
         content::scene_format::EncodeMaterialProgram(material.Program, program);
         inoutStream.writeRawData(reinterpret_cast<const char*>(program.GetData()),
                                  static_cast<int32>(program.GetSize()));
+    }
+    // LUSCN v19 follows every rough conductor's extension with its measured index spectrum record.
+    if (content::scene_format::HasConductorSpectrumRecord(version, material.Scattering.Model) == true)
+    {
+        inoutStream << static_cast<uint32>(material.Scattering.IndexSpectrum);
     }
 }
 } // namespace
@@ -2505,10 +2517,10 @@ bool ComposeWorldScene(const RenderScene& authored,
     uint32 version = format::VERSION_7;
     for (const resources::SceneMaterial& material : imported.Materials)
     {
-        version = math::Max(version, format::GetMaterialModelBundleVersion(material.Scattering.Model));
+        version = math::Max(version, format::GetMaterialScatteringBundleVersion(material.Scattering));
         if (material.IsEmissionDisplayOnly == true)
         {
-            version = format::VERSION_18;
+            version = math::Max(version, format::VERSION_18);
         }
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
@@ -2577,7 +2589,7 @@ bool ComposeWorldScene(const RenderScene& authored,
                << (material.IsAlphaMasked == true ? format::ALPHA_MASKED : format::ALPHA_OPAQUE)
                << (material.IsAlphaMasked == true ? material.AlphaCutoff : float32{0}) << material.SurfaceTexture
                << material.EmissionTexture << material.NormalScale;
-        WriteSourceMaterialExtension(stream, material);
+        WriteSourceMaterialExtension(stream, material, version);
     }
     for (int32 i = 0; i < authored.Objects.size(); ++i)
     {
@@ -2598,7 +2610,7 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             material.Scattering.Model = format::MaterialModel::Diffuse;
         }
-        WriteSourceMaterialExtension(stream, material);
+        WriteSourceMaterialExtension(stream, material, version);
     }
     usize vertexCount = 0;
     usize indexCount = 0;
