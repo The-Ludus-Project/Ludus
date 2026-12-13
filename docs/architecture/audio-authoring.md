@@ -208,6 +208,12 @@ context. General IPC and embedded play are separate milestones.
 
 ## World and session integration
 
+For [generated outdoor ambience](world-building.md#history-and-living-systems),
+the zone resolver proposes cue weights at the selected listener. Keep the
+resolved cue IDs and gain targets inspectable even when a voice cannot be
+admitted. A spatial zone does not acquire session ownership by spanning
+several streaming cells.
+
 A game-owned AudioPresentation adapter consumes the proposed persistent presentation
 outbox once per request, independently of image acquisition or render success.
 Resolve authored keys before warm playback. Requests contain numeric resource
