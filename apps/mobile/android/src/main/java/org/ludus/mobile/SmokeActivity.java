@@ -36,6 +36,13 @@ public final class SmokeActivity extends GameActivity {
     private AudioFocusRequest request;
     private long focusGeneration;
     private TextView instruction;
+    private boolean hasForwardedFocus;
+
+    // Activity.recreate() can preserve the focused window without sending a
+    // new focus transition to the replacement GameActivity's native loop.
+    private final Runnable restoreWindowFocus = () -> {
+        if (!hasForwardedFocus && hasWindowFocus()) onWindowFocusChanged(true);
+    };
     private final AudioDeviceCallback devices = new AudioDeviceCallback() {
         private void changed(AudioDeviceInfo[] devices) {
             for (AudioDeviceInfo device : devices) {
@@ -66,8 +73,14 @@ public final class SmokeActivity extends GameActivity {
         });
     }
 
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        hasForwardedFocus = hasFocus;
+        super.onWindowFocusChanged(hasFocus);
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        getWindow().getDecorView().post(restoreWindowFocus);
         if (audio == null) return;
         audio.registerAudioDeviceCallback(devices, null);
         long generation = ++focusGeneration;
@@ -83,6 +96,7 @@ public final class SmokeActivity extends GameActivity {
     }
 
     @Override protected void onPause() {
+        getWindow().getDecorView().removeCallbacks(restoreWindowFocus);
         if (request != null) {
             audio.abandonAudioFocusRequest(request);
             request = null;

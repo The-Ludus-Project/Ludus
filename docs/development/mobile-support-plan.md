@@ -555,7 +555,9 @@ The two hosts share the following runtime contracts.
 
 1. Confirm `route-ready`, `audio-ready`, `first-present` and advancing ticks.
    Follow the captions to move, collect and save. Check one audible chime per
-   `audio-collect`. The event records command admission only.
+   `audio-collect`. The event records command admission only. On Apple devices
+   turn off Silent Mode for the audible check. The [ambient audio session](https://developer.apple.com/documentation/AVFAudio/AVAudioSession/Category-swift.struct/ambient)
+   respects Silent Mode even at nonzero volume.
 2. Interrupt playback, background and resume. Verify silence during loss,
    `audio-stopped`, a new baseline, and no duplicate action or deferred sound.
    Connect and remove headphones during play and while inactive. Check
@@ -585,6 +587,31 @@ explicitly; none is implied by core touch support.
 
 Exit: required module contracts, platform-independent reducer tests, and actual
 device interruption/failure journeys pass with evidence attached to their rows.
+
+### Check Android Activity recreation
+
+Android can preserve a focused window across Activity recreation. The new
+GameActivity still needs focus before its native loop can tick. Run the
+instrumentation check on an unlocked device with the playable pack and a
+fresh or readable save. This restarts the fixture process. Save any progress
+you want to keep first.
+
+```bash
+build="$PWD/out/build/android-clang-development"
+package=org.ludus.mobile.smoke.m4
+gradle -p apps/mobile/android -PsmokeApplicationId="$package" \
+    -PnativeLibs="$build/apps/mobile/jniLibs" -PplayAssets="$build/apps/mobile/assets" \
+    assembleDebug assembleDebugAndroidTest
+adb -d install -r apps/mobile/android/build/outputs/apk/debug/*.apk
+adb -d install -r apps/mobile/android/build/outputs/apk/androidTest/debug/*.apk
+adb -d shell am instrument -w "$package.test/org.ludus.mobile.RecreationCheck"
+```
+
+Expect `INSTRUMENTATION_CODE: -1`. The check waits for the native instruction
+in both the original and replacement Activity. If it times out, inspect
+`LudusM2` for `INIT_WINDOW`, `GAINED_FOCUS` and a new `first-present`. A Java
+resume alone does not establish recovery. Also verify that a physical fold
+and unfold preserve live progress if the process survives.
 
 ## M5 and M6: qualification and distribution
 
