@@ -502,6 +502,13 @@ environments keep linear energy and are box-halved (preserving mean radiance)
 until they fit 4096 texels and the bundle budget; values beyond the profile's
 radiance bound still reject the import as before.
 
+Reimport a Radiance `.hdr` to apply the [Radiance RGBE midpoint rule](https://github.com/NREL/Radiance/blob/master/src/common/color.c#L283-L298).
+An exponent byte of zero means black. Otherwise each channel uses the center of
+its quantization interval, including a channel with a zero mantissa. Earlier
+imports used the lower edge. Existing cooked assets keep their previous values
+until the next import. This applies before environment reduction or texture
+clamping and sRGB conversion.
+
 ### Parallel texture decoding
 
 Decoding the texture images (for example inflating Main Sponza's 4K PNGs) is

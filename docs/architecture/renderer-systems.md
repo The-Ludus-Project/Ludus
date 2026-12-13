@@ -8322,6 +8322,10 @@ python3 tests/sdk_consumer/environment/qualify.py out/renderer-sdk/environment/l
   --editor out/build/macos-clang-development/apps/editor/ludus_editor_tests
 ```
 
+The measurements below record the original lower-edge RGBE decode. Regenerate
+`capture.json` and the panorama together for the [midpoint decoder](../development/best-effort-scene-import.md).
+The historic Metal readings do not qualify a new cook.
+
 The static chrome-ball exposures are 1/24, 1/60, 1/120, 1/205 and 1/553 second.
 Register the cropped spheres on a common disk, fit a smooth response per JPEG
 channel, combine reliable exposures in log radiance and reproject the reflection
