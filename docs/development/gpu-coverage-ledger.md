@@ -129,6 +129,16 @@ not. Logs recorded before the tag existed are read through the script's
 `LEGACY_MESSAGES`. The script exits with 1 for a failed or inconsistent row and
 2 for invalid input.
 
+## Standalone benchmark evidence
+
+These runs exercise the named capabilities through wgpu directly. They
+do not qualify Ludus RHI admission or timing APIs.
+
+| Backend | Capability | Adapter | Driver and OS | Commit | Date | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| Metal | `compute-storage` | Physical Apple M5 | Metal 25G72, macOS 26.6 | `634670294` | 2026-12-13 | [Rough-pair CPU/GPU parity and quadrature](benchmark-scenes.md#probabilistic-connections-on-the-rough-pair) |
+| Metal | `timestamp-queries` | Physical Apple M5 | Metal 25G72, macOS 26.6 | `634670294` | 2026-12-13 | [Rough-pair connection timings](benchmark-scenes.md#probabilistic-connections-on-the-rough-pair) |
+
 ## Ledger
 
 One row per backend, capability and adapter kind, with the latest evidence.

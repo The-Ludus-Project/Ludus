@@ -1142,8 +1142,8 @@ lowers its kernel with `luslc` before compiling it with the pinned Slang
 compiler (`scripts/python/lusl_compute.py`), and binds every buffer by the slot
 constant the lowering writes. Pass `--luslc <path>` to choose the compiler;
 without it, the driver builds the host compiler with `./scripts/bootstrap-luslc`.
-The rough-pair kernels call the `rough_pair_slice` template's
-`rough_pair_transport.slang` through `extern slang`.
+The rough-pair kernels include the `rough_pair_slice` template's
+`rough_pair_transport.luslh` directly.
 
 The connection-MIS baseline combines uniform reflector-area and cosine-weighted
 floor sampling. The recommended reference uses independently shifted Hammersley
@@ -1333,6 +1333,102 @@ The benchmark covers one regular chart with a reciprocal analytic lobe.
 Curved geometry and real materials still require root enumeration and a
 comparison against a full scene BDPT integrator. Spatial and temporal
 reservoirs would require their own reuse estimator and validation.
+
+#### Probabilistic connections on the rough pair
+
+Run the fixed-endpoint BDPT control and both pool variants with the same
+three equiprobable splits, patch visibility and quadrature as above.
+
+```bash
+python -m unittest discover -s tools/sms-benchmark
+python tools/sms-benchmark/benchmark_rough_pair.py \
+  --compiler out/shader-tools/slang/bin/slangc --output out/connections-wall \
+  --methods bdpt-mis pool-uniform pool-guided --batch 128 --runs 9 --budget wall --seconds 0.50
+python tools/sms-benchmark/benchmark_rough_pair.py \
+  --compiler out/shader-tools/slang/bin/slangc --output out/connections-gpu \
+  --methods bdpt-mis pool-uniform pool-guided --batch 128 --runs 9 --budget gpu --seconds 0.25
+```
+
+We adapted the reusable light paths and discrete selection of Popov,
+Ramamoorthi, Durand and Drettakis,
+[*Probabilistic Connections for Bidirectional Path Tracing*](https://doi.org/10.1111/cgf.12680)
+(EGSR 2015, §§4–5). Each lane draws four independent cosine-sampled
+light vertices and freezes them for one batch. Only the middle split
+connects to a pooled vertex. Uniform selection draws one index. Guided
+selection draws two indices with replacement and takes the smaller
+squared unwarped second-lobe residual, `|2 second − light − first|²`.
+The left draw wins ties. Every index can win against itself, even if its
+estimated importance is poor. Off-patch connections still count as zeros.
+
+For an index with `w` worse candidates and `t` tied candidates including
+itself, the realized probability `q` is `(2w + t) / 16` or `1/4` for uniform
+selection. Balance MIS uses the path **and the three unused vertices**.
+Any of four exchangeable slots can supply the middle connection. The
+other splits insert their actual second vertex alongside three independent
+pool vertices to evaluate the competing probability. Cancelling the
+common density of those three vertices gives the area denominator
+`(4 q p_middle + p_camera + p_light) / 3` on **every** split. Here each
+`p` is the original split density. Uniform selection recovers the BDPT
+denominator. A frozen pool alone need not reproduce the integral.
+
+The counting-measure check enumerates all 16 ordered pairs. For contributions
+`(1, 2, 3, 10)` the guided masses are `(7, 5, 3, 1) / 16`. With opposing
+camera and light masses `(4, 3, 2, 1) / 10` and its reverse, the brightest
+connection has mixture density `3/16`. Both methods recover the exact sum
+of 16. The physical probe also gives the brightest connection the lowest
+rank. Across 4,096 matched draws per method the GPU agreed exactly with
+float64 enumeration on indices, probabilities and patch membership.
+Maximum absolute density and raw contribution differences were `1.73e-6`
+and `4.02e-6` respectively (tolerances `0.001` relative plus `0.000025`
+absolute).
+
+The GPU accumulates the mean and squared mean of each batch. Each receiver
+has 32 independent pools per dispatch. Standard errors use the sample
+variance of pool means, counting each pool once. The two pooled methods
+share random addresses for matched work within a seed. New dispatches
+and seeds generate fresh pools. Both budgets include generation, ranking,
+selection, MIS and accumulation. Warm wall time includes submission and
+timestamp readback. Total wall time also includes buffer setup, discarded
+warm-up, final readback and reduction. The report lists one-time shader
+compilation and pipeline setup separately. Retained bytes count the logical
+FP32 vertex payload across all lanes, excluding transient registers and
+common output buffers.
+
+On Apple M5 Metal (macOS 26.6, Slang 2026.1.2, wgpu 0.32.0), all 54 images
+on the 8 × 8 grid passed the quadrature check. The two orders differed by
+at most `3.22e-10`. The table uses seeds 1000–1008 in rotating method order.
+RMSE and timings are medians. Signed error averages the raw estimate minus
+order-34 quadrature over receivers and seeds. Seed variance averages the
+per-receiver sample variance of the nine images.
+
+| Method | GPU budget RMSE | GPU budget signed error | GPU budget seed variance | Wall budget RMSE | Warm / total wall seconds at wall budget |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BDPT with MIS | 4.82e-4 | −2.84e-5 | 2.34e-7 | 8.26e-4 | 0.504 / 0.527 |
+| Uniform pool | 5.01e-4 | −2.99e-5 | 2.47e-7 | 8.85e-4 | 0.503 / 0.522 |
+| Guided pool | 5.16e-4 | −2.74e-5 | 2.77e-7 | 8.19e-4 | 0.504 / 0.519 |
+
+At 0.2501–0.2526 GPU seconds the uniform and guided methods used a median
+3,936 and 3,616 independent pools per receiver. The corresponding mean
+variances of the 128-draw pool means were `1.11e-3` and `1.10e-3`.
+Each retained 65,536 bytes at peak versus zero for the control.
+`report.json` records counts, costs and errors per seed. `linear.npz`
+stores the raw receiver estimates, standard errors and reference.
+
+**Decision for [#2393](https://github.com/The-Ludus-Project/Ludus/issues/2393).**
+Keep both proposals in the benchmark. Guidance cut nulls from 90.5% to
+89.3% but completed 20% fewer draws than BDPT at equal GPU time and raised
+median RMSE by 7%. The small wall-time difference changed sign in a
+seven-seed pilot. Host load varied, including concurrent source checks,
+and completed wall budgets ranged from 0.500 to 0.531 seconds.
+
+This result does not justify a separate integration proposal for the
+[bidirectional slit capture](render-graph-authoring.md#bidirectional-optical-connections).
+Its optical visibility cost is outside this analytic test. Revisit if a
+saved World profile shows negligible connections dominate its cost and a
+matched replay demonstrates an equal-time gain. The Editor's **Rough pair**
+template retains its cached and fresh configurations. Any future integration
+must reproduce the same raw World and installed-SDK capture with explicit
+fallback to ordinary BDPT.
 
 ## Ludus integration suites
 
