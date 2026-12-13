@@ -278,7 +278,8 @@ after submission. Neither the cap nor the fixed simulation step follows the samp
 
 Run a Development build in a visible window with `--frames 300 --pacing-report`.
 The presented interval distribution uses adjacent available submissions in
-one sequence. A missing sample breaks the pair. The refresh distribution uses
+one sequence. An idle poll leaves the pair intact. A missing observation for
+a submitted frame breaks the pair. The refresh distribution uses
 the intervals the backend supplied, including known minima for variable
 refresh. A count of zero means no measurement. The existing present return
 series measures CPU time and includes queueing.
@@ -288,8 +289,11 @@ order after the run. Redirect both output streams to keep the trace. A zero
 submission marks an iteration without a presented frame. Each submitted row
 keeps its sequence, ordinal, CPU start, EndFrame return, observation state,
 display time and refresh interval. The last observations may still be pending
-when the loop stops. Logs are bounded to 100,000 records including 1,024
-reserved for startup and loading.
+when the loop stops. Each requested submission has a reserved slot. Up to
+1,024 additional records cover startup and idle polls, for at most 100,000
+records overall. The summary's `dropped` count includes omitted iterations
+when this allowance runs out. A drawable that Metal dropped still has its
+own row with `state=dropped`.
 
 For the [HR-01 trial](#qualify-display-timing-before-changing-pacing), run
 `ludus_world_demo --frames 90 --pacing-slowdown > pacing.log 2>&1`.

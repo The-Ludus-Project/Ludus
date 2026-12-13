@@ -178,30 +178,68 @@ summary has exact nearest-rank percentiles and counts dropped records.
 
 ### Display observations
 
-On December 11, 2026, the #3016 Development build on an Apple M5 running
-macOS 26.6 (25G72) recorded [two ordered traces](evidence/metal-presentation-3016.csv).
-The screen reported fixed 60 Hz, with equal minimum and maximum intervals
-and no variable refresh (ProMotion inactive). Both runs used the default room
-and the existing fixed simulation step. The session was locked. World Demo
-paused simulation and paced the hidden window at 10 Hz.
+On December 12, 2026, World Demo ran in a visible 960 × 640 point window
+on an Apple M5 with macOS 26.6 (25G72). The built-in screen reported fixed
+60 Hz with equal minimum and maximum periods and ProMotion inactive.
+A separate display link reported a 16.666 ms period. The two-drawable
+Metal configuration and fixed simulation step stayed unchanged.
 
-| 90 submissions per run | CPU return p50 / p90 / p99 (ms) | Refresh p50 / p90 / p99 (ms) | Display intervals |
-| --- | --- | --- | --- |
-| `--pacing-trace` | 100.002 / 100.104 / 100.372 | 16.666 / 16.666 / 16.666 | 0 samples |
-| `--pacing-slowdown` | 100.008 / 150.711 / 151.311 | 16.666 / 16.666 / 16.666 | 0 samples |
+The [ordered trace](evidence/metal-presentation-3016.csv) keeps one row per
+submission, including dropped and pending identities. Times are nanoseconds.
+Zero display time means no observation. Blank GPU durations mean the run
+had no command-buffer instrumentation. The table gives nearest-rank p50 /
+p90 / p99 in milliseconds, computed again from the CSV. Each refresh series
+contains one sample per submission.
 
-The slowdown trace shows a 150.702 ms CPU start interval into submission
-21, followed by 49.301 ms as the pacer returned to its schedule. Intervals
-into 41–50 stayed between 150.683 and 151.314 ms. After 91.772 ms into 51,
-the interval into 52 was 100.052 ms. The steady run kept the same range of
-submissions near 100 ms. Each trace includes four startup iterations without
-a submission. Metal reported submissions 1–89 dropped and 90 was pending
-at exit. Zero display times preserve those missing observations.
+| Run | Submissions | Display intervals | Display p50 / p90 / p99 | Refresh p50 / p90 / p99 | GPU p50 / p90 / p99 |
+| --- | ---: | ---: | --- | --- | --- |
+| Light (120 Hz cap) | 300 | 292 | 16.667 / 16.667 / 33.333 | 16.666 / 16.666 / 16.666 | — |
+| Light (240 Hz cap) | 120 | 111 | 16.667 / 16.667 / 33.333 | 16.666 / 16.666 / 16.666 | 0.906 / 4.590 / 13.123 |
+| Steady | 90 | 85 | 33.333 / 33.333 / 50.000 | 16.666 / 16.666 / 16.666 | — |
+| Slowdown | 90 | 84 | 33.333 / 133.333 / 166.666 | 16.666 / 16.666 / 16.666 | — |
+| Baseline | 300 | 289 | 33.333 / 33.333 / 50.000 | 16.666 / 16.666 / 16.666 | 0.941 / 5.067 / 11.217 |
+| GPU load | 300 | 290 | 66.666 / 83.333 / 116.666 | 16.666 / 16.666 / 16.666 | 49.294 / 58.847 / 65.215 |
 
-The traces establish drop handling and producer timing only.
-[Metal qualification #3203](https://github.com/The-Ludus-Project/Ludus/issues/3203)
-tracks visible refresh-limited and GPU-limited runs and the display cadence
-through [slowdown and recovery](../architecture/high-resolution-time.md#native-frame-pacing).
+**Light load.** On the same built-in screen after the build load subsided,
+the unmodified player at `bda4c7075` ran `--frames 300 --frame-rate 120
+--pacing-trace`. The 120 Hz cap applies to loop iterations, including idle
+polls. The 604 iterations produced 300 submissions. Of 292 consecutive
+display intervals, 285 lasted one refresh, five took two, one took three
+and one took five. Four drawables were dropped and two were pending.
+The 16.667 ms median agrees with 60 Hz. With a 240 Hz cap the median stayed
+at 16.667 ms, with 105 single-refresh intervals out of 111. This second
+control placed the window on the built-in screen and measured command
+buffer durations as below. It made 305 iterations for 120 submissions.
+The median GPU duration was 0.906 ms. Both runs used the same fixed step.
+
+**Slowdown and recovery.** The 90-frame runs used the default room with
+`--pacing-trace` and `--pacing-slowdown` respectively. The latter delayed
+the CPU after submission 20 and after 40–49. The interval into 21 rose to
+133.333 ms and returned to 33.333 ms at 22. Intervals into 41–50 alternated
+between 133.333 and 166.666 ms, returning to 33.333 ms at 51. During the
+repeated delays, CPU return intervals stayed near 151 ms. The ordered rows
+distinguish the isolated delay from the sustained run. Metal dropped one
+and three drawables respectively. Both runs ended with two pending.
+
+**GPU control.** The 300-frame runs used `--frames 300 --pacing-trace`
+on `bda4c7075` with a local measurement build. In both runs a completion
+handler recorded the difference between Metal's `GPUEndTime` and
+`GPUStartTime` for each frame command buffer. For the loaded run only,
+before presenting the drawable, a blit encoder filled one private 32 MiB
+buffer and copied it 64 times, alternating source and destination between
+two such buffers. The GPU median exceeded two refresh periods. The control
+and measurement handler are absent from the shipped player. Each run
+reported six dropped drawables and two pending. The loaded run omitted
+278 idle polls after filling the 1,024 extra slots. All 300 submissions
+remained in order. The 90-frame runs preceded this reservation fix and
+fit without omissions.
+
+**Limits.** The uncapped baseline recorded two refresh periods for 260 of
+289 intervals and one for only seven during concurrent builds. A window
+placement trial on another 60 Hz screen also measured a two-period median.
+Occluded trials with no available observations contribute no intervals.
+These runs show why the measured display distribution and the reported
+refresh period need separate columns. See the [measurement procedure](../architecture/high-resolution-time.md#native-frame-pacing).
 
 ### Host measurements
 
