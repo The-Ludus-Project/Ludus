@@ -7,6 +7,9 @@
 #include "player_sky_control.h"
 #include "player_world.h"
 #include "route_hitch.h"
+#if defined(LUDUS_ROUTE_DRAWABLE_TEST)
+#    include "tests/route_drawable.h"
+#endif
 
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/filesystem/filesystem.hpp>
@@ -44,6 +47,9 @@ volatile sig_atomic_t gShouldStop = 0;
 /// A standalone capture launch (--capture-next-frame); unrequested otherwise.
 PlayerCapture gCapture;
 InputTrial gTrial;
+#if defined(LUDUS_ROUTE_DRAWABLE_TEST)
+bool shouldReadRouteDrawable = false;
+#endif
 constexpr std::string_view SKY_CONTROL_OPTION = "--sky-control";
 std::string_view gSkyControlDirectory;
 
@@ -267,6 +273,12 @@ bool ReportRouteFrame(PlayerWorld& inoutWorld,
     {
         return false;
     }
+#if defined(LUDUS_ROUTE_DRAWABLE_TEST)
+    if (shouldReadRouteDrawable == true && ReportRouteDrawable(native, frame) == false)
+    {
+        return false;
+    }
+#endif
     rhi::StorageUsage usage;
     if (rhi::GetStorageUsage(device, usage) != rhi::RasterStatus::Ready)
     {
@@ -293,6 +305,7 @@ struct TransitionFrame final
     rhi::DeviceHandle Device;
     rhi::SurfaceHandle Surface;
     rhi::FrameTarget Target;
+    float32 FadeOpacity = 0;
 };
 
 [[nodiscard]] core::UniquePtr<PlayerWorld>
@@ -353,7 +366,7 @@ PrepareDestination(const PlayerRoute& route, WorldDestination destination, bool 
                         destination.World);
         return {};
     }
-    if (candidate->Renderer.Present(frame.Surface) != rhi::RasterStatus::Ready)
+    if (candidate->Renderer.Present(frame.Surface, frame.FadeOpacity) != rhi::RasterStatus::Ready)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
                         "Cannot present World {}. Keep the game window visible and press E to retry.",
@@ -386,6 +399,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             "Input trial requires the response-doorway fixture and Metal overlay. Rebuild the fixture and player.");
         return false;
     }
+#if defined(LUDUS_ROUTE_DRAWABLE_TEST)
+    if (shouldReadRouteDrawable == true && ObserveRouteDrawable(inoutWindow.GetNativeWindowInfo()) == false)
+    {
+        return false;
+    }
+#endif
     NameCapturedWorld(inoutHostedCapture, *inoutActive);
     Controls controls;
     if (controls.Actions.IsValid() == false ||
@@ -414,6 +433,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     DoorPrompt prompt = DoorPrompt::None;
     const WorldDoorway* promptedDoorwayOrNull = nullptr;
     uint32 nextSwitchFixtureFrame = 0;
+    DoorwayTransition transition;
     const bool shouldVerifyRoute = shouldVerifyFixture == true && routeOrNull != nullptr;
     while (gShouldStop == 0)
     {
@@ -653,8 +673,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                                     : nullptr;
             const SwitchProbe switchProbe =
                 hasPresented == true ? world.Switches.Probe(world.EyeWorld, world.Walk) : SwitchProbe{};
-            const bool hasPressedInteract =
-                hasPresented == true && interact.Pressed == true && doorwayOrNull == nullptr;
+            const bool hasPressedInteract = hasPresented == true && interact.Pressed == true &&
+                                            doorwayOrNull == nullptr && transition.IsActive() == false;
             constexpr float64 MAX_INTERACT_REACH =
                 static_cast<float64>(content::scene_format::MAX_PLAYABLE_INTERACT_REACH_METRES);
             constexpr float64 MAX_INTERACT_REACH_SQUARED = MAX_INTERACT_REACH * MAX_INTERACT_REACH;
@@ -684,11 +704,19 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 world.Switches.ObserveInput(interact, inputStep);
             }
-            if (doorwayOrNull != nullptr && interact.Pressed == true)
+            if (doorwayOrNull != nullptr && interact.Pressed == true && transition.IsActive() == false)
             {
-                const TransitionFrame frame{device, surface, { .Width = width, .Height = height }};
+                transition.Begin(*doorwayOrNull);
+            }
+            const WorldDestination* destinationOrNull = transition.TakeDestinationOrNull();
+            if (destinationOrNull != nullptr)
+            {
+                const TransitionFrame frame{device,
+                                            surface,
+                                            { .Width = width, .Height = height },
+                                            transition.GetOpacity()};
                 core::UniquePtr<PlayerWorld> candidate = EnterDoorway(*routeOrNull,
-                                                                      doorwayOrNull->Destination,
+                                                                      *destinationOrNull,
                                                                       frame,
                                                                       shouldRunProjectBehavior,
                                                                       shouldVerifyFixture);
@@ -696,6 +724,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 if (candidate.Get() != nullptr)
                 {
                     // The replacement has presented on the same surface. Only now retire the previous World.
+                    transition.OnPresented();
                     inoutActive = Move(candidate);
                     NameCapturedWorld(inoutHostedCapture, *inoutActive);
                     simulationSeconds = 0;
@@ -815,7 +844,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             stagedUtcDays = utcDays;
         }
-        const rhi::RasterStatus presented = world.Renderer.Present(surface);
+        const rhi::RasterStatus presented = world.Renderer.Present(surface, transition.GetOpacity());
         if (isTrial == true)
         {
             if (presented != rhi::RasterStatus::Ready)
@@ -837,6 +866,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         {
             return false;
         }
+        transition.OnPresented();
         if (hasPresented == false)
         {
             previous = time::NowTicks();
@@ -1081,7 +1111,8 @@ bool RunRoute(std::string_view manifest,
     if (route.Load(manifest) == false)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
-                        "Cannot read route {}. Check the World and spawn keys, snapshot names, and doorway reach.",
+                        "Cannot read route {}. Check the World and spawn keys, snapshot names, and doorway reach. "
+                        "For a fade, provide out and in opacity arrays in [0,1] ending at 1 and 0 respectively.",
                         manifest);
         return false;
     }
@@ -1216,6 +1247,13 @@ int main(int argc, char** argv)
                             "<upper|lower> <empty directory>.");
         }
     }
+#if defined(LUDUS_ROUTE_DRAWABLE_TEST)
+    else if (option == "--verify-route-fade" && std::string_view(argv[1]) == "--world-route")
+    {
+        shouldReadRouteDrawable = true;
+        isSuccessful = RunRoute(argv[2], true, true);
+    }
+#endif
     else if (argc == ROUTE_HITCH_ARGUMENT_COUNT && std::string_view(argv[1]) == "--world-route" &&
              std::string_view(argv[REQUIRED_ARGUMENTS]) == "--verify-route-hitch")
     {

@@ -134,6 +134,15 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
 
     if(LUDUS_BUILD_TESTS AND LUDUS_COMPILED_LOG_LEVEL LESS_EQUAL 2)
         ludus_require_python("Native World route fixture")
+        target_sources(ludus_first_person_player PRIVATE tests/route_drawable.mm)
+        ludus_configure_cocoa_target(ludus_first_person_player)
+        target_include_directories(ludus_first_person_player PRIVATE "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src")
+        target_compile_definitions(ludus_first_person_player PRIVATE LUDUS_ROUTE_DRAWABLE_TEST)
+        target_link_libraries(ludus_first_person_player PRIVATE "-framework Metal" "-framework QuartzCore")
+        add_test(NAME ludus_first_person_world_fade
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/route_fixture.py"
+                "$<TARGET_FILE:ludus_first_person_player>" --fade)
+        set_tests_properties(ludus_first_person_world_fade PROPERTIES TIMEOUT 240 LABELS "native;renderer;gpu")
         add_test(NAME ludus_first_person_world_route
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/route_fixture.py"
                 "$<TARGET_FILE:ludus_first_person_player>")
@@ -197,7 +206,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         set_tests_properties(ludus_first_person_standalone_capture PROPERTIES TIMEOUT 300
             LABELS "native;renderer;graphics-capture")
     endif()
-    ludus_compile_renderer_shaders(TARGET ludus_first_person_player SHADERS renderer_flat renderer_composite)
+    ludus_compile_renderer_shaders(TARGET ludus_first_person_player SHADERS renderer_flat renderer_composite renderer_overlay)
     get_property(player_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
     ludus_compile_render_graph(TARGET ludus_first_person_player NAME player_raster
         MANIFEST "${player_graph}/main.lushader.json")
