@@ -32,13 +32,15 @@ PresentationFeedback* PresentationHistory::FindPendingOrNull(uint64 submission) 
     PresentationFeedback& record = Records[submission % PRESENTATION_HISTORY_SIZE];
     return record.Submission == submission && record.State == PresentationState::Pending ? &record : nullptr;
 }
-void PresentationHistory::Resolve(uint64 submission, uint64 nanoseconds, PresentationState missing) noexcept
+void PresentationHistory::Resolve(uint64 submission,
+                                  foundation::time::Timestamp presentedTime,
+                                  PresentationState missing) noexcept
 {
     PresentationFeedback* recordOrNull = FindPendingOrNull(submission);
     if (recordOrNull != nullptr)
     {
-        recordOrNull->PresentedTime.Nanoseconds = nanoseconds;
-        recordOrNull->State = nanoseconds == 0 ? missing : PresentationState::Available;
+        recordOrNull->PresentedTime = presentedTime;
+        recordOrNull->State = presentedTime.Nanoseconds == 0 ? missing : PresentationState::Available;
     }
 }
 void PresentationHistory::FinishPending(PresentationState state) noexcept

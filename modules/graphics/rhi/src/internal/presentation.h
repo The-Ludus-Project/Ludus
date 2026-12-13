@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/measurement.h>
 
 namespace ludus::graphics::rhi::internal
@@ -19,7 +20,9 @@ struct PresentationHistory final
     foundation::StaticArray<PresentationFeedback, PRESENTATION_HISTORY_SIZE> Records{};
 
     void Reset() noexcept;
-    void Resolve(foundation::uint64 submission, foundation::uint64 nanoseconds, PresentationState missing) noexcept;
+    void Resolve(foundation::uint64 submission,
+                 foundation::time::Timestamp presentedTime,
+                 PresentationState missing) noexcept;
     void FinishPending(PresentationState state) noexcept;
     PresentationFeedback& Begin(foundation::uint64 submission) noexcept;
     PresentationFeedback* FindPendingOrNull(foundation::uint64 submission) noexcept;

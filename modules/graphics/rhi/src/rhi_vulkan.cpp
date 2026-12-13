@@ -2588,7 +2588,7 @@ FrameStatus End() noexcept
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_SURFACE_LOST_KHR)
         {
             internal::GetPresentationHistory(GetVulkan().ActiveSurface)
-                .Resolve(request.Submission, 0, PresentationState::Unavailable);
+                .Resolve(request.Submission, {}, PresentationState::Unavailable);
         }
         // Outdated/lost surfaces still enqueue the wait and presentation fence.
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR ||

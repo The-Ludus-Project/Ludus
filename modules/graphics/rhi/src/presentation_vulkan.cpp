@@ -34,9 +34,12 @@ void VulkanPresentation::Configure(VkPhysicalDevice physical,
     VkPresentTimingSurfaceCapabilitiesEXT timing{};
     timing.sType = VK_STRUCTURE_TYPE_PRESENT_TIMING_SURFACE_CAPABILITIES_EXT;
     timing.pNext = &identity;
-    VkSurfaceCapabilities2KHR capabilities{};
-    capabilities.sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR;
-    capabilities.pNext = &timing;
+    VkSurfaceCapabilities2KHR capabilities
+    {
+        .sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR,
+        .pNext = &timing,
+        .surfaceCapabilities = { .currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR },
+    };
     VkPhysicalDeviceSurfaceInfo2KHR surface{};
     surface.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR;
     surface.surface = inoutInfo.surface;
@@ -131,7 +134,7 @@ void VulkanPresentation::Poll(VkDevice device,
                 const bool hasTime =
                     report.timeDomain == MONOTONIC && report.presentStageCount == 1 && stages[index].stage == mStage;
                 inoutHistory.Resolve(report.presentId,
-                                     hasTime == true ? stages[index].time : 0,
+                                     {hasTime == true ? stages[index].time : 0},
                                      PresentationState::Unavailable);
             }
         }
@@ -149,7 +152,7 @@ void VulkanPresentation::Poll(VkDevice device,
         for (uint32 index = 0; index < count; ++index)
         {
             inoutHistory.Resolve(reports[index].presentID,
-                                 reports[index].actualPresentTime,
+                                 {reports[index].actualPresentTime},
                                  PresentationState::Unavailable);
         }
     }

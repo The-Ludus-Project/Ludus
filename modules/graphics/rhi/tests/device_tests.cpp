@@ -1115,15 +1115,15 @@ TEST_CASE("Presentation observations are scoped to a submission and a surface li
     REQUIRE(GetPresentationFeedback(device, surface, 1, sample) == DeviceStatus::Ready);
     CHECK(sample.State == PresentationState::Pending);
     CHECK(sample.PresentedTime.Nanoseconds == 0);
-    history.Resolve(1, 0, PresentationState::Dropped);
-    history.Resolve(1, 100, PresentationState::Failed);
+    history.Resolve(1, {}, PresentationState::Dropped);
+    history.Resolve(1, {100}, PresentationState::Failed);
     REQUIRE(GetPresentationFeedback(device, surface, 1, sample) == DeviceStatus::Ready);
     CHECK(sample.State == PresentationState::Dropped);
     CHECK(sample.PresentedTime.Nanoseconds == 0);
     REQUIRE(BeginFrame(device, surface) == DeviceStatus::Ready);
     REQUIRE(EndFrame(device) == DeviceStatus::Ready);
     history.Begin(2).RefreshInterval = {12};
-    history.Resolve(2, 101, PresentationState::Failed);
+    history.Resolve(2, {101}, PresentationState::Failed);
     REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
     CHECK(sample.State == PresentationState::Available);
     CHECK(sample.PresentedTime.Nanoseconds == 101);
@@ -1158,7 +1158,7 @@ TEST_CASE("Late display results cannot overwrite recycled observations", "[rhi][
     history.Begin(1);
     constexpr ludus::foundation::uint64 NEXT = PRESENTATION_HISTORY_SIZE + 1;
     history.Begin(NEXT);
-    history.Resolve(1, 20, PresentationState::Failed);
+    history.Resolve(1, {20}, PresentationState::Failed);
     CHECK(history.Read(1).State == PresentationState::Unavailable);
     CHECK(history.Read(NEXT).State == PresentationState::Pending);
     history.FinishPending(PresentationState::Failed);

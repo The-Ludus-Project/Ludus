@@ -1570,7 +1570,7 @@ void PollPresentation(usize slot) noexcept
             continue;
         }
         history.Resolve(record.Submission,
-                        ticks / rate * SECOND + ticks % rate * SECOND / rate,
+                        {ticks / rate * SECOND + ticks % rate * SECOND / rate},
                         PresentationState::Failed);
         for (PresentationFeedback& previous : history.Records)
         {

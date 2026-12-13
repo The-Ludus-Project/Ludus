@@ -1204,7 +1204,7 @@ void PollPresentation(usize slot) noexcept
                                                                ConvertHostSeconds(seconds));
         observationOrNull = nil;
         internal::GetPresentationHistory(slot).Resolve(record.Submission,
-                                                       displayed,
+                                                       {displayed},
                                                        seconds == 0 ? PresentationState::Dropped
                                                                     : PresentationState::Failed);
     }
