@@ -19,7 +19,7 @@ struct LoweringOptions final
 {
     /// Style setting of the checker.
     CheckOptions Check;
-    /// Development bounds checks of the emitter.
+    /// Development bounds checks and byte-address records of the emitter.
     EmitOptions Emit;
 };
 
@@ -63,7 +63,7 @@ struct LoweringResult final
 ///
 /// Deterministic and reentrant; keeps no state between calls.
 /// @param request Snapshot, root file and configuration values; borrowed for the call.
-/// @param options Style setting and development bounds checks.
+/// @param options Style setting, development bounds checks and byte-address records.
 /// @param outResult Receives the result; any previous contents are replaced. It owns its text and
 /// does not borrow the request.
 /// @return The same value as `outResult.Outcome`.

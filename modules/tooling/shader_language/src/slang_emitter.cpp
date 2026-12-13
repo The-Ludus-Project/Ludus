@@ -36,6 +36,15 @@ constexpr uint64 BITS_PER_BYTE = 8;
 constexpr uint32 INT16_BITS = 16;
 constexpr uint32 INT32_BITS = 32;
 constexpr uint32 INT64_BITS = 64;
+/// Names that the code including a module with byte-address records defines
+/// (EmitOptions::ByteAddressRecords): the reference to a value of a writable and of a read-only
+/// buffer, a type's byte stride, the largest record index whose address fits 32 bits, and the
+/// prefix of a field's byte offset in its struct.
+constexpr std::string_view RECORD_REFERENCE = "_luslRecordReference";
+constexpr std::string_view READ_ONLY_RECORD_REFERENCE = "_luslReadOnlyRecordReference";
+constexpr std::string_view RECORD_STRIDE = "._luslStride";
+constexpr std::string_view RECORD_LIMIT = "._luslRecordLimit";
+constexpr std::string_view RECORD_OFFSET_PREFIX = "._luslOffset_";
 
 /// Bounded output text that counts lines.
 class TextWriter final
@@ -728,6 +737,15 @@ private:
             }
             return;
         }
+        if (IsByteAddressBuffer(mInputs.Model, mModule, entry.Type) == true)
+        {
+            // A byte-address buffer reports bytes; its records are one stride apart.
+            write("    uint bytes;\n    resource.GetDimensions(bytes);\n    return bytes / ");
+            writeRecordType(getType(entry.Type).Element);
+            write(RECORD_STRIDE);
+            write(";\n}\n");
+            return;
+        }
         write("    uint count;\n    uint stride;\n    resource.GetDimensions(count, stride);\n    return count;\n}\n");
     }
 
@@ -1221,6 +1239,12 @@ private:
                 write(getName(shape.Symbol));
                 return;
             case TypeKind::Resource:
+                if (IsByteAddressBuffer(mInputs.Model, mModule, type) == true)
+                {
+                    write(shape.Resource == ResourceKind::RWStructuredBuffer ? "RWByteAddressBuffer"
+                                                                             : "ByteAddressBuffer");
+                    return;
+                }
                 write(internal::GetResourceName(shape.Resource));
                 if (shape.Element != NO_TYPE)
                 {
@@ -1240,7 +1264,7 @@ private:
     void writeResourceType(uint32 type, bool isAtomic) noexcept
     {
         const SemanticType& shape = getType(type);
-        if (isAtomic == false || shape.Element == NO_TYPE)
+        if (isAtomic == false || shape.Element == NO_TYPE || IsByteAddressBuffer(mInputs.Model, mModule, type) == true)
         {
             writeType(type);
             return;
@@ -1249,6 +1273,23 @@ private:
         write("<Atomic<");
         writeType(shape.Element);
         write(">>");
+    }
+
+    /// Write a type where a byte-address record names it: a fixed array as `Array<Element, Count>`,
+    /// which takes a member such as `._luslStride`, and any other type as in value position.
+    void writeRecordType(uint32 type) noexcept
+    {
+        const SemanticType& shape = getType(type);
+        if (shape.Kind != TypeKind::Array)
+        {
+            writeType(type);
+            return;
+        }
+        write("Array<");
+        writeRecordType(shape.Element);
+        write(", ");
+        writeUnsigned(shape.Count);
+        write(">");
     }
 
     /// Write `type name[dimensions]`, the C declaration form; `Atomic<element>` for atomic storage.
@@ -2291,6 +2332,11 @@ private:
                 write(getName(node.Symbol));
                 return;
             case IrKind::Member:
+                if ((node.Flags & IR_RECORD_PATH) != 0)
+                {
+                    writeRecordAccess(expression);
+                    return;
+                }
                 writeExpression(node.FirstChild, false);
                 write(".");
                 write(getName(node.Symbol));
@@ -2634,15 +2680,27 @@ private:
 
     void writeIndexAccess(uint32 expression) noexcept
     {
+        if ((at(expression).Flags & IR_RECORD_PATH) != 0)
+        {
+            writeRecordAccess(expression);
+            return;
+        }
+        writeExpression(at(expression).FirstChild, false);
+        write("[");
+        writeIndex(expression);
+        write("]");
+    }
+
+    /// The index of IndexAccess `expression`: the expression itself, or with a development bounds
+    /// check the CheckIndex call that clamps it and latches the failure code.
+    void writeIndex(uint32 expression) noexcept
+    {
         const IrNode& node = at(expression);
         const uint32 object = node.FirstChild;
         const uint32 index = at(object).NextSibling;
-        writeExpression(object, false);
-        write("[");
         if (node.Index == NO_INDEX)
         {
             writeExpression(index, true);
-            write("]");
             return;
         }
         const uint32 helper = static_cast<uint32>(node.Value);
@@ -2658,7 +2716,72 @@ private:
         writeLiteral(indexType, count);
         write(", ");
         writeUnsigned(node.Index);
-        write("u)]");
+        write("u)");
+    }
+
+    /// True for a node lowering marked as a step of a byte-address record path.
+    [[nodiscard]] bool isRecordPath(uint32 expression) const noexcept
+    {
+        return expression != NO_IR && (at(expression).Flags & IR_RECORD_PATH) != 0;
+    }
+
+    /// @brief A byte-address record path, from its outermost step `expression`.
+    ///
+    /// `records[i].Edges[k].Begin` becomes `_luslRecordReference<float4>(records, address).Value`,
+    /// whose address is the record's (`min(uint(i), T._luslRecordLimit) * T._luslStride`; the clamp
+    /// keeps a wrapped 32-bit product from reaching valid bytes) plus the offset of each step. The
+    /// including code gives `Value` a getter and, for a writable buffer, a setter, so the spelling
+    /// reads, assigns, updates and binds to `out` and `inout` parameters.
+    void writeRecordAccess(uint32 expression) noexcept
+    {
+        uint32 root = expression;
+        while (isRecordPath(at(root).FirstChild) == true)
+        {
+            root = at(root).FirstChild;
+        }
+        const uint32 buffer = at(root).FirstChild;
+        const SemanticType& bufferShape = getType(at(buffer).Type);
+        const uint32 record = bufferShape.Element;
+        write(bufferShape.Resource == ResourceKind::RWStructuredBuffer ? RECORD_REFERENCE : READ_ONLY_RECORD_REFERENCE);
+        write("<");
+        writeRecordType(at(expression).Type);
+        write(">(");
+        writeExpression(buffer, true);
+        write(", min(uint(");
+        writeExpression(at(buffer).NextSibling, true);
+        write("), ");
+        writeRecordType(record);
+        write(RECORD_LIMIT);
+        write(") * ");
+        writeRecordType(record);
+        write(RECORD_STRIDE);
+        writeRecordSteps(expression, root);
+        write(").Value");
+    }
+
+    /// Write ` + offset` for each step of a record path after `root`, innermost first: a field's
+    /// offset in its struct, or an element's index times the element stride.
+    void writeRecordSteps(uint32 step, uint32 root) noexcept
+    {
+        if (step == root || step == NO_IR)
+        {
+            return;
+        }
+        const IrNode& node = at(step);
+        writeRecordSteps(node.FirstChild, root);
+        if (node.Kind == IrKind::Member)
+        {
+            write(" + ");
+            write(getName(getSymbol(node.Symbol).Parent));
+            write(RECORD_OFFSET_PREFIX);
+            write(getName(node.Symbol));
+            return;
+        }
+        write(" + uint(");
+        writeIndex(step);
+        write(") * ");
+        writeRecordType(node.Type);
+        write(RECORD_STRIDE);
     }
 
     /// Largest element count a clear loop counts with a uint32.

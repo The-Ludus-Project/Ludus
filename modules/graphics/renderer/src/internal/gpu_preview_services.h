@@ -513,7 +513,7 @@ Status PackGpuScene(const ReferenceJob& job,
             .X = GpuBits(static_cast<uint32>(textures[i * LUDUS_GPU_PREVIEW_TEXTURES_PER_SURFACE + 1])),
             .Y = GpuBits(flags & LUDUS_GPU_PREVIEW_TEXTURE_SAMPLER_FLAGS),
             .Z = GpuBits(surface.AreAuthoredInputsEnabled == true ? 1U : 0U),
-            .W = 0,
+            .W = GpuBits(static_cast<uint32>(scattering.IndexSpectrum)),
         };
         surfaceWords[LUDUS_GPU_PREVIEW_EMISSION_MAP_WORD] =
         {

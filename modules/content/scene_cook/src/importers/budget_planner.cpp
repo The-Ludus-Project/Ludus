@@ -188,7 +188,7 @@ struct MaterialUse final
 };
 } // namespace
 
-usize CountMaterialProgramBytes(const CookPlan& plan) noexcept
+usize CountMaterialTrailingRecordBytes(const CookPlan& plan) noexcept
 {
     usize bytes = 0;
     for (const PlannedMaterial& material : plan.Materials)
@@ -196,6 +196,11 @@ usize CountMaterialProgramBytes(const CookPlan& plan) noexcept
         if (material.Scattering.Model == format::MaterialModel::Program)
         {
             bytes += format::MATERIAL_PROGRAM_BYTES;
+        }
+        // An upper bound: a version 19 bundle gives every rough conductor a spectrum record.
+        if (format::HasConductorSpectrumRecord(format::VERSION_19, material.Scattering.Model) == true)
+        {
+            bytes += format::CONDUCTOR_SPECTRUM_RECORD_BYTES;
         }
     }
     return bytes;
@@ -596,7 +601,7 @@ PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, con
         scene.AnalyticLights.GetSize() * sizeof(format::LightRecord) +
         plan.Materials.GetSize() * (sizeof(format::MeshRecord) + sizeof(format::MaterialRecordV6) +
                                     format::MATERIAL_EXTENSION_V7_BYTES + sizeof(format::ObjectRecordV3)) +
-        CountMaterialProgramBytes(plan);
+        CountMaterialTrailingRecordBytes(plan);
     uint32 totalVertices = 0;
     uint32 totalIndices = 0;
     for (const uint32 index : order)

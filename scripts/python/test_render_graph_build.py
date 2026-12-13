@@ -1216,6 +1216,22 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolingError, 'contain source root'):
             self.run_build()
 
+    def test_sdk_helpers_have_their_own_file_limit(self):
+        # Engine helpers (scene_shader.slang) outgrow an authored source's budget, which the
+        # Editor mirrors; only sources captured as SDK helpers take MAX_HELPER_FILE.
+        self.assertGreater(build.MAX_HELPER_FILE, build.MAX_FILE)
+        helper = self.root / 'sdk_helper.slang'
+        helper.write_bytes(b' ' * (build.MAX_FILE + 1))
+        snapshot = build.Snapshot(self.manifest.parent)
+        data = build.read(helper, build.MAX_HELPER_FILE)
+        snapshot.capture('_ludus_ray/sdk_helper.slang', data, external=helper)
+        snapshot.verify()
+        with self.assertRaisesRegex(ToolingError, 'per-file limit'):
+            build.Snapshot(self.manifest.parent).capture('authored.slang', data)
+        oversized = b' ' * (build.MAX_HELPER_FILE + 1)
+        with self.assertRaisesRegex(ToolingError, 'helper file limit'):
+            build.Snapshot(self.manifest.parent).capture('_ludus_ray/large.slang', oversized, external=helper)
+
     def add_shader_dependencies(self, program, count):
         source = self.manifest.parent / program['source']
         includes = []

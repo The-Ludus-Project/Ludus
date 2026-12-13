@@ -155,6 +155,54 @@ void EvaluateEnvironmentBasis(math::Vector3 direction, float32* outBasis) noexce
     outBasis[7] = 1.0925484306F * direction.X * direction.Z;
     outBasis[8] = .5462742153F * (direction.X * direction.X - direction.Y * direction.Y);
 }
+void ProjectEnvironmentIrradiance(EnvironmentData& inoutData) noexcept
+{
+    constexpr usize COLOR_CHANNELS = 3;
+    constexpr usize SECOND_ORDER_BEGIN = 4;
+    constexpr float32 FIRST_ORDER_WEIGHT = 2 * math::kPiF / 3;
+    constexpr float32 SECOND_ORDER_WEIGHT = math::kPiF / 4;
+    // A constant has no directional harmonics. Texel-center quadrature can give it a
+    // false direction on coarse maps. Remove the shared radiance in each channel
+    // from the higher bands while keeping the full radiance for the constant band.
+    math::Vector3 minimumRadiance = ReadColor(inoutData.Pixels[0]);
+    for (const math::Vector4& pixel : inoutData.Pixels)
+    {
+        minimumRadiance.X = math::Min(minimumRadiance.X, pixel.X);
+        minimumRadiance.Y = math::Min(minimumRadiance.Y, pixel.Y);
+        minimumRadiance.Z = math::Min(minimumRadiance.Z, pixel.Z);
+    }
+    float64 irradiance[ENVIRONMENT_SH_COUNT][COLOR_CHANNELS]{};
+    for (usize i = 0; i < inoutData.Pixels.GetSize(); ++i)
+    {
+        const math::Vector3 radiance = ReadColor(inoutData.Pixels[i]);
+        const float64 solidAngle = ComputeSolidAngle(inoutData, i);
+        const float32 u = (static_cast<float32>(i % inoutData.Width) + .5F) / static_cast<float32>(inoutData.Width);
+        const usize row = i / inoutData.Width;
+        const float32 v = (static_cast<float32>(row) + .5F) / static_cast<float32>(inoutData.Height);
+        float32 basis[ENVIRONMENT_SH_COUNT]{};
+        EvaluateEnvironmentBasis(MakeDirectionWorld({u, math::Cos(math::kPiF * v)}), basis);
+        for (usize coefficient = 0; coefficient < ENVIRONMENT_SH_COUNT; ++coefficient)
+        {
+            const float32 convolution = coefficient == 0                   ? math::kPiF
+                                        : coefficient < SECOND_ORDER_BEGIN ? FIRST_ORDER_WEIGHT
+                                                                           : SECOND_ORDER_WEIGHT;
+            const float64 scale =
+                static_cast<float64>(basis[coefficient]) * solidAngle * static_cast<float64>(convolution);
+            const math::Vector3 contribution = coefficient == 0 ? radiance : radiance - minimumRadiance;
+            irradiance[coefficient][0] += static_cast<float64>(contribution.X) * scale;
+            irradiance[coefficient][1] += static_cast<float64>(contribution.Y) * scale;
+            irradiance[coefficient][2] += static_cast<float64>(contribution.Z) * scale;
+        }
+    }
+    for (usize coefficient = 0; coefficient < ENVIRONMENT_SH_COUNT; ++coefficient)
+    {
+        inoutData.Irradiance[coefficient] = {static_cast<float32>(irradiance[coefficient][0]),
+                                             static_cast<float32>(irradiance[coefficient][1]),
+                                             static_cast<float32>(irradiance[coefficient][2]),
+                                             0};
+    }
+    inoutData.Irradiance[0].W = inoutData.RadianceScale;
+}
 math::Vector3 EvaluateEnvironment(const EnvironmentData& data, math::Vector3 direction) noexcept
 {
     return ReadColor(data.Pixels[FindPixel(data, direction)]);
@@ -342,36 +390,7 @@ rhi::RasterStatus EnvironmentMap::Initialize(rhi::DeviceHandle device,
         delete dataOrNull;
         return distributionStatus;
     }
-    float64 irradiance[internal::ENVIRONMENT_SH_COUNT][3]{};
-    for (usize i = 0; i < count; ++i)
-    {
-        const math::Vector3 radiance = ReadColor(dataOrNull->Pixels[i]);
-        const float64 solidAngle = ComputeSolidAngle(*dataOrNull, i);
-        const float32 u = (static_cast<float32>(i % dataOrNull->Width) + .5F) / static_cast<float32>(dataOrNull->Width);
-        const usize row = i / dataOrNull->Width;
-        const float32 v = (static_cast<float32>(row) + .5F) / static_cast<float32>(dataOrNull->Height);
-        float32 basis[internal::ENVIRONMENT_SH_COUNT]{};
-        internal::EvaluateEnvironmentBasis(MakeDirectionWorld({u, math::Cos(math::kPiF * v)}), basis);
-        for (usize coefficient = 0; coefficient < internal::ENVIRONMENT_SH_COUNT; ++coefficient)
-        {
-            const float32 convolution = coefficient == 0  ? math::kPiF
-                                        : coefficient < 4 ? 2 * math::kPiF / 3
-                                                          : math::kPiF / 4;
-            const float64 scale =
-                static_cast<float64>(basis[coefficient]) * solidAngle * static_cast<float64>(convolution);
-            irradiance[coefficient][0] += static_cast<float64>(radiance.X) * scale;
-            irradiance[coefficient][1] += static_cast<float64>(radiance.Y) * scale;
-            irradiance[coefficient][2] += static_cast<float64>(radiance.Z) * scale;
-        }
-    }
-    for (usize coefficient = 0; coefficient < internal::ENVIRONMENT_SH_COUNT; ++coefficient)
-    {
-        dataOrNull->Irradiance[coefficient] = {static_cast<float32>(irradiance[coefficient][0]),
-                                               static_cast<float32>(irradiance[coefficient][1]),
-                                               static_cast<float32>(irradiance[coefficient][2]),
-                                               0};
-    }
-    dataOrNull->Irradiance[0].W = dataOrNull->RadianceScale;
+    internal::ProjectEnvironmentIrradiance(*dataOrNull);
     Array<uint8> bytes;
     if (bytes.TryResize(uploadBytes) == false)
     {

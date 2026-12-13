@@ -234,9 +234,15 @@ bool HasDxilBindings(std::span<const uint8> bytes, const RasterLayout& layout) n
     constexpr uint32 SAMPLER_TYPE = 1;
     constexpr uint32 UNIFORM_TYPE = 2;
     constexpr uint32 TEXTURE_TYPE = 3;
+    // PSVResourceType SRVRaw/UAVRaw and PSVResourceKind RawBuffer describe
+    // ByteAddressBuffer/RWByteAddressBuffer; the structured values describe
+    // StructuredBuffer/RWStructuredBuffer (DxilPipelineStateValidation.h, cited above).
+    constexpr uint32 RAW_SRV_TYPE = 4;
     constexpr uint32 STRUCTURED_SRV_TYPE = 5;
     constexpr uint32 TYPED_UAV_TYPE = 6;
+    constexpr uint32 RAW_UAV_TYPE = 7;
     constexpr uint32 STRUCTURED_UAV_TYPE = 8;
+    constexpr uint32 RAW_BUFFER_KIND = 11;
     constexpr uint32 STRUCTURED_BUFFER_KIND = 12;
     constexpr uint32 TEXTURE2D_KIND = 2;
     constexpr uint32 TEXTURE3D_KIND = 4;
@@ -303,17 +309,22 @@ bool HasDxilBindings(std::span<const uint8> bytes, const RasterLayout& layout) n
             }
             const bool isStorage =
                 binding.Kind == RasterBindingKind::StorageRead || binding.Kind == RasterBindingKind::StorageReadWrite;
+            // A byte-addressed binding is bound through a raw view, so only a raw resource
+            // may use it; a structured resource needs the stride a structured view encodes.
+            const uint32 storageReadType = binding.IsByteAddressed == true ? RAW_SRV_TYPE : STRUCTURED_SRV_TYPE;
+            const uint32 storageWriteType = binding.IsByteAddressed == true ? RAW_UAV_TYPE : STRUCTURED_UAV_TYPE;
+            const uint32 storageKind = binding.IsByteAddressed == true ? RAW_BUFFER_KIND : STRUCTURED_BUFFER_KIND;
             const uint32 expectedType = binding.Kind == RasterBindingKind::UniformBuffer      ? UNIFORM_TYPE
                                         : binding.Kind == RasterBindingKind::Sampler          ? SAMPLER_TYPE
-                                        : binding.Kind == RasterBindingKind::StorageRead      ? STRUCTURED_SRV_TYPE
-                                        : binding.Kind == RasterBindingKind::StorageReadWrite ? STRUCTURED_UAV_TYPE
+                                        : binding.Kind == RasterBindingKind::StorageRead      ? storageReadType
+                                        : binding.Kind == RasterBindingKind::StorageReadWrite ? storageWriteType
                                         : binding.Kind == RasterBindingKind::StorageTexture2D ? TYPED_UAV_TYPE
                                                                                               : TEXTURE_TYPE;
             // A depth aspect reaches DXIL as a Texture2D<float> SRV, read through an R32_FLOAT view.
             const bool isTexture2D = binding.Kind == RasterBindingKind::Texture2D ||
                                      binding.Kind == RasterBindingKind::TextureDepth2D ||
                                      binding.Kind == RasterBindingKind::StorageTexture2D;
-            const uint32 expectedKind = isStorage == true                                   ? STRUCTURED_BUFFER_KIND
+            const uint32 expectedKind = isStorage == true                                   ? storageKind
                                         : binding.Kind == RasterBindingKind::UniformBuffer  ? UNIFORM_KIND
                                         : binding.Kind == RasterBindingKind::Sampler        ? SAMPLER_KIND
                                         : isTexture2D == true                               ? TEXTURE2D_KIND

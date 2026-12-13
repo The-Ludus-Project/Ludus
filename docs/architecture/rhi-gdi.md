@@ -50,13 +50,13 @@ owns actual attachment bounds, full clears and completion semantics.
 ## Current implementation and compatibility
 
 The current RHI has Vulkan on Linux, Metal on macOS, Direct3D 12 on Windows,
-and WebGPU or WebGL 2 in the browser. General APIs share the compatibility facade's
-owner and registry.
-Their capabilities describe implemented operations on the enabled device.
+and WebGPU or WebGL 2 in the browser. Each explicit device owner has its own
+registry. Calls through the device-less compatibility facade use the first
+owner slot. Capabilities describe implemented operations on the enabled device.
 
 | Existing boundary | Implemented scope | Design boundary |
 | --- | --- | --- |
-| [Lifecycle](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h), [explicit device](../../modules/graphics/rhi/include/ludus/graphics/rhi/device.h), [adapter catalog](../../modules/graphics/rhi/include/ludus/graphics/rhi/adapter.h) and [facade](../../modules/graphics/rhi/src/rhi.cpp) | Main-thread devices with a primary borrowed surface and further surfaces (Metal, Vulkan, Direct3D 12, WebGPU); several concurrent owners on Metal; copied requirements, asynchronous browser startup, owner validation, explicit native adapter selection and explicit loss/restart | Enabled raster/compute/format constraints are negotiated before Ready; multiple owners on Vulkan, Direct3D 12 and the browser remain extensions |
+| [Lifecycle](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h), [explicit device](../../modules/graphics/rhi/include/ludus/graphics/rhi/device.h), [adapter catalog](../../modules/graphics/rhi/include/ludus/graphics/rhi/adapter.h) and [facade](../../modules/graphics/rhi/src/rhi.cpp) | Main-thread devices with a borrowed primary surface, [concurrent owners](../development/fullscreen-rendering.md#multiple-device-owners-r14c) on all five backends, copied requirements, asynchronous browser startup, owner validation, explicit native adapter selection and explicit loss/restart | Devices negotiate raster, compute and format constraints before Ready. Metal, Vulkan, Direct3D 12 and WebGPU support [additional surfaces per device](../development/fullscreen-rendering.md#multiple-surfaces-per-device-r14b). Each WebGL 2 owner presents to one canvas. |
 | [Fullscreen resources](../../modules/graphics/rhi/include/ludus/graphics/rhi/render.h) | Eight resources per kind, one uniform binding, one fullscreen triangle and legacy `InUse` rejection | Preserve this compatibility contract separately from general resources |
 | [Portable raster](../../modules/graphics/rhi/include/ludus/graphics/rhi/raster.h) | Typed generational resources, reflected immutable bindings/pipelines and indexed/instanced draws; renderer L1–L3 extend depth, targets and sampled mip formats | R8 adds bounded mutation/copy/readback; extended attachment/view and descriptor APIs remain deferred |
 | [Lifetime services](../../modules/graphics/rhi/include/ludus/graphics/rhi/lifetime.h) | Retained command batches, actual completion tokens, bounded buffer/texture transfers, initialized mip primitives and canonical pipeline requests | Partial sampled views, sparse memory/eviction and persistent driver cache remain extensions |

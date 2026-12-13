@@ -32,6 +32,8 @@ inline constexpr usize MAX_DECODED_IMAGE_PIXELS = usize{8192} * 8192;
 
 /// Channels per pixel in DecodedImage::Texels (RGBA8).
 inline constexpr usize DECODED_IMAGE_CHANNEL_COUNT = 4;
+/// Texel channel holding straight alpha in decoded RGBA8 images.
+inline constexpr usize ALPHA_CHANNEL = DECODED_IMAGE_CHANNEL_COUNT - 1;
 /// Full-scale value of an 8-bit DecodedImage channel.
 inline constexpr float64 DECODED_IMAGE_CHANNEL_MAXIMUM = 255.0;
 /// Channels per pixel in DecodedLightingImage::Rgb (linear float RGB).

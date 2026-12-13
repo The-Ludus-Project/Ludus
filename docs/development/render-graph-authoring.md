@@ -1375,6 +1375,15 @@ chained operator. Its largest kernel now keeps 388,856 bytes of headroom. The co
 draws add about 9 KB to `MeasureTransmission` and 20–29 KB to `ShadeWave`; no
 out-of-line helper was added.
 
+[Deeper light subpaths](#deeper-light-subpaths) (`WT_BIDIRECTIONAL` `2`) estimate scalar
+transport, so they were measured against the scalar `WT_BIDIRECTIONAL` `1` cook, both with
+`WT_POLARIZATION` `0` and the lattice operator: `ShadeWave` grows from 1,464,088 to
+1,765,408 bytes, keeping 331,744 bytes of headroom, and the other three kernels keep their
+sizes. A first version was 2,325,320 bytes. Light subpaths therefore trace every vertex
+through one closest-hit site and evaluate a vertex's five BSDF values in one loop, since
+each inlined `TraceClosest` or `EvaluateStandardBsdf` adds its whole traversal or material
+model to the kernel. No out-of-line helper was added.
+
 To measure a kernel's SPIR-V size on a Mac, copy the staged graph inputs
 (`<build>/modules/graphics/renderer/rg2-inputs/<graph>`) and set
 `"profiles": ["spirv"]` in the copied manifest. Cook the copy with
@@ -1574,8 +1583,24 @@ configuration to **Compute BVH**. The WebGPU package binds the same structured
 allocation as read/write storage in the writer and read-only storage in the
 reader. Metal also supports a hardware ray reader.
 
-Direct3D 12 currently lacks this ordered scene shader profile. WebGL 2 has no
-compute or writable shader storage, so it needs an authored raster configuration.
+Direct3D 12 runs the same ordered writer and reader. List the `dxil` profile,
+which builds on a Windows host with the pinned DXC, and set traversal on every
+scene pass in the configuration to **Compute BVH**, as for WebGPU. These passes
+cannot write shader textures or read the visibility buffer on Direct3D 12.
+A record of at most 2,048 bytes binds as a structured buffer there too. DXIL
+limits a structured element to 2,048 bytes, so a larger record, such as the
+9,232-byte `EdgesData` below, is held in byte-address storage: the writer binds
+the graph allocation as `RWByteAddressBuffer` and the reader binds the same
+allocation as `ByteAddressBuffer`. Your LUSL callbacks keep their record types,
+fields and arrays; the build turns each access into a byte offset taken from
+the reflected layout (see
+[byte-address records](../modules/tooling/shader-language.md#byte-address-records)).
+Write the callbacks that use such a record in LUSL. A Slang callback that uses
+it stops the build and asks you to port it to LUSL or to choose **Packed
+words**. `Interlocked` operations on the record are a LUSL build error.
+
+WebGL 2 has no compute or writable shader storage, so it needs an authored
+raster configuration.
 
 In the LUSL reader, include `graph_resources.luslh` and
 `scene_shader.luslh`. For an `EdgesData` table with capacity one, read the
@@ -5563,6 +5588,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
 | SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
 | SampleUniformUInt | Uniform unsigned integer in a half-open range from the invocation stream |
+| ComputeSceneLinearLuminance | Relative luminance of linear RGB with Rec. 709 primaries, preserving negative and HDR values |
 | SampleSceneWeightedIndex | Categorical index from caller-provided weights using the invocation stream |
 | MakeCameraRay | Camera ray through a chosen subpixel position |
 | RequireSceneBsdf | Check the assigned scene materials against a pass’s transport or fixed-dimension reflection requirements and report a repairable failure. The renderer decides from each material's declared capabilities, not its model name |
@@ -5695,6 +5721,13 @@ the [emitter chords](#sample-lights-along-lines) of line sampling and the defaul
 Search them, and the [Shader API panel](#author-scene-compute-passes), before
 writing a helper. A ray pipeline whose callbacks need only `float3 Radiance` omits
 the manifest's `payload` and uses the default.
+
+Use `ComputeSceneLinearLuminance(linearRgb)` in scene shaders to reduce a linear
+RGB contribution to a scalar sampling target. It returns the dot product with
+`(0.2126, 0.7152, 0.0722)`. Decode encoded colors before calling it and keep any
+clamp or support floor in your estimator. For example, ReSTIR DI applies
+`max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
+so a sample can retain support at a different receiver.
 
 When you write a template or engine shader:
 
@@ -5934,7 +5967,7 @@ and [tiled vbuffer NEE](../../modules/graphics/renderer/render_graphs/tiled_vbuf
 Existing graph folders are never overwritten; cancelling creation writes nothing.
 
 The secondary-ray starter calls `LoadVisibilitySurface` in
-`main_shaders/generate.slang`, evaluates the resolved material, and traces one
+[`main_shaders/generate.lusl`](../../modules/graphics/renderer/render_graphs/visibility_secondary_rays/main_shaders/generate.lusl), evaluates the resolved material, and traces one
 base-color-tinted ideal reflection with `SpawnSurfaceRay` and `TraceAndShade`.
 Its closest-hit callback returns authored surface emission; its miss callback
 returns the authored environment. Primary surface emission is added separately.
@@ -5947,7 +5980,7 @@ lighting produces black. These are editable transport choices, not engine lights
 
 The **Hybrid shadows** starter is the first RT2 effect: raster primary visibility
 with ray-traced visibility for the World's directional, point and spot lights.
-`main_shaders/shade.slang` calls `LoadVisibilitySurface`, evaluates the resolved
+[`main_shaders/shade.lusl`](../../modules/graphics/renderer/render_graphs/hybrid_shadows/main_shaders/shade.lusl) calls `LoadVisibilitySurface`, evaluates the resolved
 material and emission, and visits the analytic lights in scene catalog order.
 Each light that can reach the receiver adds the standard BSDF times its
 incident coefficient and receiver cosine, and `TestVisibility` traces one shadow
@@ -6302,7 +6335,7 @@ See the [light sampling architecture](../architecture/renderer-systems.md#unifie
 
 The **Hybrid reflections** starter is the second RT2 effect: raster primary
 visibility, ray-shadowed analytic light and one reflection ray per pixel whose
-spread follows the surface roughness. `main_shaders/shade.slang` calls
+spread follows the surface roughness. [`main_shaders/shade.lusl`](../../modules/graphics/renderer/render_graphs/hybrid_reflections/main_shaders/shade.lusl) calls
 `LoadVisibilitySurface` and lights the first surface with the World's directional,
 point and spot lights as [Hybrid shadows](#shadow-analytic-lights-with-rays) does,
 with the standard BSDF and one `TestVisibility` shadow ray per light. It then draws
@@ -9242,7 +9275,8 @@ includes are conservatively tracked; a conditional pragma is not treated as a gu
 The compiler reads staged captured sources only, and its dependency file is
 checked against that closure. The combined build snapshot is bounded to 512
 files/4 MiB, including graph metadata, authored shaders and SDK helpers; each
-file is at most 128 KiB, with include depth 16. The native shader worker retains
+authored file is at most 128 KiB and each SDK helper at most 256 KiB, with include
+depth 16. The native shader worker retains
 its separate 64-file request limit, including the generated wrapper. Each stage
 receives only its captured closure from the larger package snapshot. Source or
 compiler limit failures preserve the prior package. Generated artifacts are at most 2 MiB each
@@ -10421,8 +10455,11 @@ What each fixture establishes:
   DXIL stage's cache identity only, so changing them recompiles DXIL alone. DXIL
   stages accept the bindings the Direct3D 12 raster profile allows: one resource
   per binding, uniform buffers, sampled color or depth textures and structured
-  buffer reads in raster stages, and storage writes only in compute. Ray traversal
-  programs are refused for `dxil`. On the Windows lane,
+  buffer reads in raster stages, and storage writes only in compute. Hardware ray
+  traversal is refused for `dxil`; ordered scene compute with a shared native
+  record and **Compute BVH** traversal builds for it, with a record past 2,048
+  bytes in byte-address storage (see "Use **Compute** invocation" above). On the
+  Windows lane,
   `ludus_render_graph_dxil_tests` builds the rg2 pixel fixtures for `dxil`
   alone, cooks them, and checks that each `surface` and `bound` color stage decodes
   to a signed DXIL container with its entry. The same executable runs the portable
@@ -10432,8 +10469,12 @@ What each fixture establishes:
   headlessly on Direct3D 12 (WARP in CI); depth exports are read through
   depth-aspect views, and the deferred lighting resolve reads its light tables as
   fragment-stage structured SRVs. On Windows the default graph's manifest lists
-  `dxil` alone. Graphs whose stages need ray traversal, descriptor arrays or
-  storage writes outside compute do not build for `dxil`.
+  `dxil` alone. It also renders the `native_edge_table` fixture: two ordered
+  scene compute passes share a 9,232-byte record through writable and read-only
+  byte-address views of one allocation, and the test compares the record's bytes
+  with a CPU oracle laid out from the fixture's declaration. Graphs whose stages
+  need hardware ray traversal, descriptor arrays or storage writes outside compute
+  do not build for `dxil`.
 - The cooked-fixture `[render-graph][activation]` test decodes the CMake-cooked
   `rg2_surface.lurgrt` and compares it with its compiled header: plan records,
   CPU interface identity and every stage artifact (SPIR-V words, DXIL bytes,
@@ -13248,7 +13289,8 @@ helpers.
 | `MakeWaveSensorPolarization(propagation, analyzerAxis, hasAnalyzer)` | A camera path's [polarization state](#polarimetric-wave-tracing): the measurement's Stokes covector for light travelling along `propagation`, through an ideal analyzer when `hasAnalyzer` |
 | `ScatterWavePolarization(inout state, incident, normal, mueller, polarizingWeight)` | Scatter the state back through an event: rotate into its s/p frame, apply the normalized Mueller matrix with weight `polarizingWeight` and depolarize the rest |
 | `MakeWaveConductorMueller(cosine, eta)`, `MakeWaveDielectricMueller(cosine, eta, isThin, isViewerInside, isReflected)` | Normalized Mueller matrices of Fresnel reflection by a complex index, and of solid and thin glass events |
-| `ScatterStandardBsdfPolarization`, `ScatterDielectricPolarization`, `ScatterSmoothConductorPolarization` | The same for a `MaterialSample`'s rough event, glass event or [smooth conductor](#smooth-conductors) mirror |
+| `ScatterStandardBsdfSpectralPolarization`, `ScatterDielectricPolarization`, `ScatterSmoothConductorPolarization` | The same for a `MaterialSample`'s rough event, glass event or [smooth conductor](#smooth-conductors) mirror, each at the path's wavelength in nanometres (zero for RGB transport). `ScatterStandardBsdfPolarization` is the rough event without a wavelength, kept for templates copied before [spectral conductor indices](#spectral-conductor-indices) |
+| `ComputeConductorSpectrumIndex(spectrum, wavelength)`, `SelectConductorSpectrumIndex(spectrum, wavelength, eta, k)` | A [measured conductor](#spectral-conductor-indices)'s complex index at a wavelength, and the index a rough conductor uses: the measured one at a positive wavelength, otherwise the channel means of `eta` and `k` |
 | `MeasureWaveUnpolarized(state)`, `MeasureWaveLinearPolarizer(state, axis)` | The measured fraction of natural light, or of light that left an ideal linear polarizer along `axis` |
 | `MakeWaveEllipticalSensorPolarization(propagation, analyzerAxis, ellipticity)`, `MeasureWaveEllipticalPolarizer(state, axis, ellipticity)` | The same through an ideal [elliptical or circular](#circular-and-elliptical-polarization) analyzer (a quarter-wave retarder and a linear polarizer), and from an ideal elliptical polarizer; ellipticity is the angle `chi` in radians, positive right-handed, `+-pi/4` circular |
 | `MakeWaveEllipticalStokes(ellipticity)`, `ApplyWaveQuarterWaveRetarder(stokes)`, `ApplyWaveQuarterWaveRetarderToCovector(covector)` | The unit elliptical Stokes vector `(1, cos 2chi, 0, sin 2chi)`, and an ideal quarter-wave retarder with its fast axis along `x` applied to a Stokes vector or, transposed, to a measurement covector |
@@ -13701,6 +13743,61 @@ Eq. (1), checks the ellipsometric ratio `r_p/r_s = tan(Psi) exp(i Delta)`:
   same `Psi` and `Delta`.
 - **Unpolarized control.** Without polarizers the polarimetric capture reproduces
   the scalar capture, whose mirror reflects the analytic `(|r_s|^2 + |r_p|^2)/2`.
+
+#### Spectral conductor indices
+
+A rough conductor lobe (`Conductor` and `DiffuseConductorMix`) may name a
+measured complex index spectrum `n(lambda) + i k(lambda)` instead of only RGB
+constants (issue #2955). Its polarimetric Fresnel term then uses that metal's
+index at a path's vacuum wavelength: in the `wave-tracing` template, the
+wavelength each path samples (`WT_SPECTRUM` `1`) or `WT_WAVELENGTH_NANOMETERS`
+(`WT_SPECTRUM` `0`), and in a reference capture with
+`ReferenceOpticalSpectrum::Visible`, each path's sampled wavelength. The template's
+rough and mirror events (`ScatterStandardBsdfSpectralPolarization` and
+`ScatterSmoothConductorPolarization`) pass that wavelength to
+`SelectConductorSpectrumIndex`. The reference oracle and the GPU reference
+kernel read the same table through `GetReferenceWaveIndex`, for rough lobes and
+[smooth conductor](#smooth-conductors) mirrors alike.
+
+| Spectrum | Table | Source |
+| --- | --- | --- |
+| `silver` | Ag | P. B. Johnson and R. W. Christy, "Optical Constants of the Noble Metals", Phys. Rev. B 6(12), 4370, 1972 |
+| `gold` | Au | Johnson and Christy 1972 |
+| `copper` | Cu | Johnson and Christy 1972 |
+| `aluminium` | Al | A. D. Rakić, "Algorithm for the determination of intrinsic optical constants of metal films: application to aluminum", Applied Optics 34(22), 4755, 1995 |
+
+The samples are those of refractiveindex.info (CC0) between 380 and 780 nm,
+held in `ludus/content/scene_format/conductor_spectrum.h` for C++, Slang and
+LUSL. The index is interpolated linearly in wavelength, and the end samples
+are held outside the table. Gulbrandsen's artist-friendly mapping (JCGT 3(4),
+2014) still gives the index of non-conductor lobes. The wavelength-dependent
+polarimetric Fresnel follows Steinberg and Pharr's Wave Tracing (CGF 45(2),
+2026). Ludus consulted only the papers, not wave_tracer's code.
+
+**Declared fallback.** Without a spectrum, or on a path without a physical
+wavelength (RGB transport, monochromatic reference captures), the index is the channel
+mean of the record's `Eta` and `K`, as before this change. A spectrum's
+record stores the table at 630, 532 and 465 nm as its RGB `Eta` and `K`, so
+RGB transport and raster previews use that RGB fit. A path's scalar
+throughput keeps the RGB-uplifted Fresnel reflectance. The measured index
+changes the Mueller matrix, and so the polarization state and what an analyzer
+passes, not the unpolarized reflectance of RGB transport.
+
+**Authoring.** In a scene source, a Mix's `conductor` names
+`"index_spectrum": "copper"` with only `alpha`. The pbrt importer maps
+`"spectrum eta" "metal-Cu-eta"` with `"spectrum k" "metal-Cu-k"` (and the Ag,
+Al and Au pairs) on a `conductor` to the same spectrum. The two names must name
+one metal, and RGB `eta` or `k` cannot accompany them. The Editor's material
+inspector shows the spectrum in its **Index spectrum** row. A coated conductor
+and a medium interface keep RGB constants.
+
+**Validation.** `wave_polarization_tests.cpp` compares `|r_s|^2`, `|r_p|^2` and
+`r_p/r_s` (Psi and Delta) in binary64 against the tables at every tabulated
+wavelength and between samples, at normal incidence and at 30, 60 and 75
+degrees. Reflectances agree within `2e-5` and phases within `1e-4` rad, the
+binary32 evaluation's error. The paired reference captures of
+`reference_compute_tests.cpp` compare the CPU oracle and the GPU kernel on a
+copper scene with matched inputs.
 
 #### Sources and sensor
 
@@ -15228,10 +15325,10 @@ for example in a diffracted shadow that only the optical connection lights, the 
 strategy keeps weight one. The weights ignore Russian roulette, which both strategies
 compensate on their own. They need not see it to sum to one.
 
-**Scope.** Light subpaths have one rough vertex, and they connect only to rough camera
-vertices, not to the camera: light tracing to the camera would splat into other pixels.
-Deeper light subpaths, relays through glass on the light side and connections at glass
-vertices are not implemented. Directional lights and the environment start their light
+**Scope.** `Bidirectional` light subpaths have one rough vertex, and they connect only
+to rough camera vertices, not to the camera: light tracing to the camera would splat into
+other pixels. [Deeper light subpaths](#deeper-light-subpaths) add more rough vertices and
+relays through glass on the light side. Directional lights and the environment start their light
 subpaths on a light disk across the sampled direction
 ([distant emission](#distant-and-environment-emission)). The first rough vertex's
 next-event estimate (the Direct output of captures) is unchanged. The strategy adds up
@@ -15288,6 +15385,107 @@ Evidence for bidirectional connections, on an Apple M5 with Metal:
   have zero mean within four standard errors: 0.0020 ± 0.0032 of a mean of 1.33 over
   16 by 16 pixels at 64 samples. With next-event estimation's weight taken as one, the
   difference is 0.118, 49 standard errors.
+
+### Deeper light subpaths
+
+`ReferenceOpticalPathSampling::BidirectionalLightSubpaths` extends the light-vertex
+strategy of [bidirectional optical connections](#bidirectional-optical-connections) to
+the full family of bidirectional strategies under the same declared integral. The
+`wave-tracing` template selects it with `WT_BIDIRECTIONAL` `2`, for scalar transport and at
+most four `WT_PATH_VERTICES`, so that every query of a sample fits the template's 24 surface
+and 16 visibility queries; other settings report their limit in the graph's diagnostics.
+The template's camera traces no continuation from its last surface vertex, so it finds
+emission by a hit one vertex before next-event estimation's last vertex. A relayed light
+segment has only that camera strategy, so a template light subpath that relays its light
+segment stops one surface vertex earlier than one with a direct light segment; otherwise it
+would add relayed paths that the camera's integral does not contain. The reference transport
+traces the camera's last continuation and keeps both at `MaxDepth`.
+
+**Strategies.** At every rough camera vertex `r_c` (camera depth `d`), one light subpath
+starts from `y_0` with the light-vertex strategy's light selection and direction. It
+scatters from rough vertex to rough vertex, through glass between them, until the path
+has the capture's `MaxDepth` surface vertices, and connects each of its rough vertices
+`u_m` to `r_c` by a binary visibility segment. Glass on the light subpath before its first
+rough vertex `u_1` *relays* the light segment, but only from an emissive triangle, whose
+light ray then reaches `u_1` through the glass as the camera's emission-through-glass
+strategy does: the relay replays the glass events in the camera's order and evaluates the
+selected operator's relayed connection, exactly as the camera's relay evaluates it. Glass
+between later rough vertices takes binary visibility like every other link. A glass vertex
+has no BSDF density, so it never ends a strategy: connections at glass vertices are the
+connections of the rough vertices on either side of the glass, and the strategies that
+split a path at a glass vertex are exactly those that split it at the nearest rough vertex.
+A [smooth conductor](#smooth-conductors) is a mirror on the light subpath as on the camera's:
+it relays like a pane's reflection, with air on both legs, and weighs the subpath by its
+reciprocal Fresnel reflectance.
+
+**Weights.** Every strategy samples the same paths, the camera from one end, the light from
+the other. The power heuristic compares their area densities at each rough vertex, and the
+weights use the recursions of Veach Chapter 10 and pbrt-v3 Section 16.3.4 so that each
+strategy evaluates the same pseudo-densities. A link through glass carries no squared
+distance and no cosine at the glass; its density is the BSDF density times the cosine at
+its rough end. The camera keeps
+
+```text
+G_k = rho_k^2 * G_(k-1) + [link into r_k is direct]
+```
+
+for the light strategies that split the path before `r_k`, where `rho_k` is the ratio of
+the light subpath's to the camera's density of `r_(k-1)`. Next-event estimation at `r_k`
+takes `1 / (1 + (p_light(r_k) / p_camera(r_k))^2 * G_k)`, and like the light-vertex weight
+counts the light strategies only when the light ray from the endpoint lands on `r_k`.
+Emission that the camera finds through glass after `r_k` weighs itself against the light
+strategies whose light segment reaches `r_k` through the same glass, with the emitter's area
+density in place of the light ray's. A connection `u_m -> r_c` weighs
+`1 / (1 + A_m + C_c)`, where `A_m` is the light subpath's own recursion,
+`A_m = (p_camera(u_m) / p_light(u_m))^2 * ([link into u_(m-1) is direct] + ...)`, and `C_c`
+the camera's `G` at `r_c` scaled by its density ratio there. Russian roulette stays outside
+the weights, as for the light vertex.
+
+**Scope.** Light subpaths estimate scalar transport; `Polarimetric` with
+`BidirectionalLightSubpaths` is rejected, as is a capture without an optical wavelength.
+Light subpaths from analytic and distant lights do not relay through glass: their glass
+events end the light subpath, and those paths keep the camera strategies. Wave-aware light
+points stay with next-event estimation where no light strategy competes (the first rough
+vertex, or after only glass links). Each subpath vertex draws three random dimensions after
+the light vertices', addressed by camera depth and light vertex, so camera subpaths and
+their samples are unchanged. The strategy adds a closest-hit query per light-subpath vertex
+and a visibility query per connection. Raw `LUHDR01` exports set flag 262144 for it.
+
+Evidence, on an Apple M5 with Metal:
+
+- `reference_compute_tests.cpp` (`[wave-light-subpaths]`) renders a white wall, floor and
+  ceiling that a small two-sided area light lights beside and through a thin glass sheet,
+  with the UTD operator at the 5 mm design wavelength. Camera subpaths, light vertices and
+  light subpaths share their camera subpaths, so the per-pixel differences of their Indirect
+  outputs carry only the strategies and their weights. On the GPU's 16 x 64 pixels at 256
+  samples, light subpaths differ from camera subpaths by -0.030 +- 0.030 and from light
+  vertices by -0.032 +- 0.030 over an image Indirect mean of 1.60, and lie within four
+  standard errors in every column. The CPU oracle's 16 x 8 pixels at 64 samples meet the image
+  bound; the camera strategies find the caustic through the sheet too rarely there for a
+  column's standard error to mean much, so the CPU's columns rest on its parity with the GPU.
+  The Direct outputs are bit-identical, and the CPU oracle and GPU compute captures agree
+  within the raw AOV bounds.
+- Variance on that caustic-through-glass scene, per pixel over 8 seeds of 32 samples: the
+  Indirect variance is 7.03 with camera subpaths, 6.94 with light vertices and 0.053 with
+  light subpaths on the GPU (5.78, 5.70 and 0.055 on the CPU oracle), about 130 times less.
+- The raw-AOV scene (`[wave-light-subpaths]`) runs light subpaths with every light kind and
+  with wave-aware light points; the glass-sphere relays (`[wave-relay][wave-light-subpaths]`)
+  run light subpaths whose light rays meet glass, and a variant replaces the solid glass
+  sphere with a smooth copper mirror. CPU oracle and GPU compute meet the bounds of the
+  camera-subpath cases, except that the CPU oracle may count up to `MaxDepth - 1` more
+  closest queries than the GPU on the UTD case, with the same radiance. The LUSL kernels
+  match their Slang original bit for bit.
+- The template's corner scene (`wave_scene_graph_tests.cpp`, `[wave-light-subpaths]`) cooks
+  `WT_BIDIRECTIONAL` `2` and compares it with the scalar `0` and `1` cooks over 16 x 16 pixels
+  at 64 samples. With the lamp, light subpaths differ by 0.0017 +- 0.0032 and -0.0003 +-
+  0.0003 over a mean of 1.33; with a directional light by 0.0002 +- 0.0011 and 0.0002 +-
+  0.0004 over 0.77; with the lamp under a smooth copper ceiling, which relays it, by 0.0016
+  +- 0.0031 and -0.0003 +- 0.0003 over 1.73. Before relayed light subpaths stopped one
+  vertex earlier, that scene showed +0.095 +- 0.004.
+
+The implementation is original; it follows the sources cited for
+[bidirectional optical connections](#bidirectional-optical-connections) and Steinberg and
+Pharr's Section 6.1. Thank you to the authors.
 
 ### Wave-aware light sampling
 

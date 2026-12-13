@@ -111,6 +111,7 @@ void CopyRgb(math::Vector3d value, float64 (&outRgb)[IR_RGB_CHANNEL_COUNT]) noex
         material.Scattering.K = {{static_cast<float32>(source.Conductor.Extinction.X),
                                   static_cast<float32>(source.Conductor.Extinction.Y),
                                   static_cast<float32>(source.Conductor.Extinction.Z)}};
+        material.Scattering.IndexSpectrum = source.Conductor.IndexSpectrum;
     }
     if (source.Model == SourceMaterialModel::ProjectBrdf)
     {

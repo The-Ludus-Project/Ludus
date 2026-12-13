@@ -237,6 +237,8 @@ std::string_view GetDiagnosticCodeName(DiagnosticCode code) noexcept
             return "extern-slang-not-found";
         case DiagnosticCode::LoweringLimit:
             return "lowering-limit";
+        case DiagnosticCode::ByteAddressRecordAccess:
+            return "byte-address-record-access";
     }
     return {};
 }

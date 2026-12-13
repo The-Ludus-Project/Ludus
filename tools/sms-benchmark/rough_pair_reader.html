@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RT1 · Reader exercise</title>
+<style>
+body {max-width:46rem;margin:8vh auto;font:17px/1.5 system-ui;color:#182d43;padding:1rem}
+table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th {padding:.55rem;text-align:left;border-bottom:1px solid #ccd9dc}
+td:last-child {text-align:right}
+.track {width:55%}
+.axis {background:#cfdbdf;height:2px;position:relative}
+.dot {position:absolute;background:#046961;width:12px;height:12px;border-radius:100%;transform:translate(-50%,-5px)}
+button,input {font:inherit;padding:.45rem .85rem}
+button {background:#046961;color:white;border:none;border-radius:5px;cursor:pointer}
+pre {white-space:pre-wrap}
+</style>
+<h1>RT1 · Reader exercise</h1>
+<p id="intro">Compare four runs at a time. Look up a named value, then identify the run
+with the largest value. Copy values as displayed and enter full run IDs. Timing begins
+when you reveal each question and ends when you submit. Use one sitting without notes.
+Responses stay in this page. Save the summary when finished.</p>
+<button id="start">Reveal question</button>
+<form hidden>
+<h2></h2>
+<p id="units"></p>
+<table></table>
+<p><input required aria-label="Answer" autocomplete="off" pattern=".*\S.*"> <button>Submit</button></p>
+</form>
+<pre></pre>
+<script>
+// Thanks to Saket, Endert and Demiralp, Task-Based Effectiveness of Basic Visualizations,
+// IEEE TVCG 25(7), pp. 2505–2512, https://doi.org/10.1109/TVCG.2018.2829750.
+// Time lookup and maximum separately in a small matched comparison.
+const sets = __SETS__
+const trials = []
+for (const round of [0,1]) {
+  sets.forEach((set, index) => {
+    const mode = (round + index) % 2 ? 'plot' : 'table'
+    for (const task of ['lookup','largest']) trials.push({set, mode, task})
+  })
+}
+const start = document.querySelector('#start')
+const form = document.querySelector('form')
+const input = document.querySelector('input')
+const answers = []
+let began
+start.onclick = () => {
+  const {set, mode, task} = trials[answers.length]
+  const plot = mode === 'plot'
+  const limit = Math.max(...Object.values(set.values).map(Number)) * 1.1
+  const axis = plot ? '<th>0 — ' + limit.toPrecision(5) + '</th>' : ''
+  const rows = Object.entries(set.values).map(([id, value]) => {
+    const mark = plot ? '<td class="track"><div class="axis"><span class="dot" style="left:' +
+      100 * Number(value) / limit + '%"></span></div></td>' : ''
+    return '<tr><td>' + id + '</td>' + mark + '<td>' + value + '</td></tr>'
+  })
+  document.querySelector('table').innerHTML = '<tr><th>Run ID</th>' + axis + '<th>p99</th></tr>' + rows.join('')
+  document.querySelector('h2').textContent = task === 'lookup' ?
+    'What is the exact value for ' + set.named + '?' : 'Which run ID has the largest value?'
+  document.querySelector('#units').textContent = set.name + ' · caustic [4,8) × [2,6) · p99 absolute scene-linear error'
+  document.querySelector('#intro').hidden = true
+  start.hidden = true
+  form.hidden = false
+  input.value = ''
+  input.focus()
+  began = performance.now()
+}
+form.onsubmit = event => {
+  event.preventDefault()
+  const seconds = (performance.now() - began) / 1000
+  const {set, mode, task} = trials[answers.length]
+  const answer = input.value.trim()
+  const error = task === 'lookup' ? Number(answer) !== Number(set.values[set.named]) : answer !== set.largest
+  answers.push({set:set.name, mode, task, answer, error, seconds})
+  form.hidden = true
+  if (answers.length < trials.length) {
+    start.hidden = false
+    start.textContent = 'Reveal question ' + (answers.length+1) + ' of ' + trials.length
+    return
+  }
+  const scores = {}
+  for (const row of answers) {
+    const score = scores[row.mode + '-' + row.task] ??= {errors:0, seconds:0}
+    score.errors += Number(row.error)
+    score.seconds += row.seconds
+  }
+  const a = scores['plot-largest']
+  const b = scores['table-largest']
+  const keepPlot = a.errors < b.errors || (a.errors === b.errors && a.seconds <= 0.8*b.seconds)
+  document.querySelector('pre').textContent = JSON.stringify({scores, keepPlot, answers}, null, 2)
+}
+</script>

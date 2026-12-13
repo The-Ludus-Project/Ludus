@@ -88,8 +88,9 @@ struct CookPlan final
 /// Plan scene against the format limits; diagnostics go to inoutLog.
 /// @return Ok, Invalid when no drawable geometry exists or the complete scene
 /// exceeds the bundle budget, Cancelled or OutOfMemory. Failure preserves outPlan.
-/// Bytes of the LUSCN v11 program records the plan's Program slots append to their materials.
-[[nodiscard]] usize CountMaterialProgramBytes(const CookPlan& plan) noexcept;
+/// Bytes of the records that follow material extensions: the LUSCN v11 program record of each Program slot and, as
+/// an upper bound, the v19 conductor spectrum record of each rough conductor slot.
+[[nodiscard]] usize CountMaterialTrailingRecordBytes(const CookPlan& plan) noexcept;
 
 [[nodiscard]] Status
 PlanBudget(const SceneIr& scene, DiagnosticLog& inoutLog, CookPlan& outPlan, const Cancellation* cancelOrNull) noexcept;

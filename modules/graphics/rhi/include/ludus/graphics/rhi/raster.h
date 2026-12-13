@@ -444,7 +444,13 @@ enum class RasterBindingIndexing : ludus::foundation::uint8
     /// Per-invocation indices; requires explicitly requested optional bindless support.
     NonUniform,
 };
-/// One immutable layout entry; binding numbers must be unique and below the enabled Interface.MaxBindings.
+/// Largest structured storage element (record stride) a DXIL shader admits, in bytes. A storage
+/// binding whose record is larger declares byte-address storage (RasterBinding::IsByteAddressed);
+/// the Direct3D 12 backend rejects a larger structured stride. Thanks to Microsoft and the DirectX
+/// Shader Compiler contributors, "DxilConstants.h" (DXIL::kMaxStructBufferStride):
+/// https://github.com/microsoft/DirectXShaderCompiler/blob/main/include/dxc/DXIL/DxilConstants.h
+inline constexpr ludus::foundation::usize MAX_DXIL_STRUCTURED_STRIDE_BYTES = 2048;
+/// One immutable layout entry. Binding numbers must be unique and below the enabled Interface.MaxBindings.
 struct RasterBinding final
 {
     /// Group/set-zero binding number.
@@ -480,6 +486,16 @@ struct RasterBinding final
     RasterFormat StorageFormat = RasterFormat::Rgba8Unorm;
     /// Declares the shader's traversal contract for RayScene. Other binding kinds require the default.
     RaySceneProfile RayProfile = RaySceneProfile::StaticTriangles;
+    /// The shader declares a byte-address buffer (ByteAddressBuffer for StorageRead,
+    /// RWByteAddressBuffer for StorageReadWrite) instead of a structured buffer.
+    /// StorageRead and StorageReadWrite only; every other kind requires false. MinSize
+    /// remains the record stride: a multiple of four bytes that the bound Offset and Size
+    /// must be multiples of on Direct3D 12, where it may exceed the 2,048-byte structured
+    /// stride limit. Direct3D 12 creates raw (R32 typeless) views addressed in 32-bit
+    /// words; other backends bind the same storage buffer range as for a structured
+    /// binding and ignore the flag natively. A shader's reflected binding and the layout
+    /// entry it is matched with must agree on this flag on every backend.
+    bool IsByteAddressed = false;
 };
 /// Byte offsets indexed by group-zero binding number, copied into each accepted packet.
 /// Non-dynamic and absent bindings require zero. Values are added to the snapshot

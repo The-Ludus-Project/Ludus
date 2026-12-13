@@ -877,6 +877,31 @@ bool IsBidirectional(const ReferenceJob& job) noexcept
     return job.Description.OpticalWavelengthWorld > 0 &&
            job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional;
 }
+// Thanks to Eric Veach, "Robust Monte Carlo Methods for Light Transport Simulation", PhD thesis, Stanford University
+// (1997), Chapter 10 ("Bidirectional Path Tracing"), https://graphics.stanford.edu/papers/veach_thesis/ , and to Matt
+// Pharr, Wenzel Jakob and Greg Humphreys, Physically Based Rendering, 3rd ed., section 16.3 ("Bidirectional Path
+// Tracing"), https://pbr-book.org/3ed-2018/Light_Transport_III_Bidirectional_Methods/Bidirectional_Path_Tracing : a
+// path is sampled by every split between a camera subpath and a light subpath, and the power heuristic weighs each
+// split by ratios of the per-vertex densities with which either side samples it. Specular vertices take no connection.
+// ReferenceOpticalPathSampling::BidirectionalLightSubpaths applies that to Steinberg and Pharr's wave-tracing integral
+// ("Wave Tracing", CGF 45(2) e70322 (2026), Section 6.1, https://doi.org/10.1111/cgf.70322): only the light segment,
+// from the emitter to the first rough vertex, keeps its optical connection, so every split estimates one declared
+// integral. The camera subpath carries its sum of density ratios forward (ReferenceSubpathWeights) and each light
+// subpath carries its own, so every strategy computes a path's weight from the same densities. A link through glass
+// takes pseudo-densities without the squared distance and Fresnel choices that every strategy sampling it shares. This
+// implementation is original (render-graph-authoring.md, "Bidirectional optical connections").
+bool HasLightSubpaths(const ReferenceJob& job) noexcept
+{
+    return job.Description.OpticalWavelengthWorld > 0 &&
+           job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::BidirectionalLightSubpaths;
+}
+// Whether a light subpath can split a path that next-event estimation at the current camera vertex samples: a link
+// without glass joins two rough vertices of the camera subpath.
+bool HasCompetingLightSubpaths(const ReferencePath& path) noexcept
+{
+    const ReferenceSubpathWeights& weights = path.SubpathWeights;
+    return weights.HasEarlierDirectLink == true || (weights.HasLastRough == true && weights.IsLinkDirect == true);
+}
 // Thanks to Shlomi Steinberg and Matt Pharr, "Wave Tracing: Generalizing The Path Integral To Wave Optics", CGF 45(2),
 // e70322 (2026), Section 5.2.1, https://doi.org/10.1111/cgf.70322 : sample a scattered direction by rejection from the
 // interference of an interaction's terms (wave_sampling.cpp). ReferenceOpticalLightSampling::WaveTerms applies it to
@@ -890,7 +915,8 @@ bool ShouldSampleWaveLight(const ReferenceJob& job,
     return job.Description.OpticalWavelengthWorld > 0 &&
            job.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms &&
            choice.Kind == ReferenceLightChoiceKind::Triangle &&
-           (IsBidirectional(job) == false || path.Depth == 0 || path.IsPreviousSpecular == true);
+           (IsBidirectional(job) == false || path.Depth == 0 || path.IsPreviousSpecular == true) &&
+           (HasLightSubpaths(job) == false || HasCompetingLightSubpaths(path) == false);
 }
 // Dimension `slot` of the light subpath that the camera vertex at the path's depth draws.
 uint16 LightVertexDimension(const ReferencePath& path, uint32 slot) noexcept
@@ -1254,7 +1280,147 @@ struct ReferenceDirectReceiver final
     /// whose Fresnel transmission with each light direction scales the exit's white Lambertian lobe
     /// (ComputeReferenceSubsurfaceTransmission). Zero at every other vertex.
     math::Vector3 SubsurfaceViewWorld{};
+    /// ReferenceOpticalPathSampling::BidirectionalLightSubpaths: the camera's density of this vertex given the rough
+    /// vertex before it (ComputeCameraForwardDensity).
+    float32 CameraForwardDensity = 0;
 };
+// (numerator / denominator)^2 of two densities, zero when either is not positive.
+float32 ComputeSquaredRatio(float32 numerator, float32 denominator) noexcept
+{
+    if ((numerator > 0) == false || (denominator > 0) == false)
+    {
+        return 0;
+    }
+    const float32 ratio = numerator / denominator;
+    return ratio * ratio;
+}
+// The camera's density of the current rough vertex at vertexWorld given the last rough vertex: the BSDF density of the
+// direction that left it times the vertex's |cos| with the arriving direction (arrivalCosine), over the squared
+// distance for a link without glass. Zero at the first rough vertex.
+float32 ComputeCameraForwardDensity(const ReferenceSubpathWeights& weights,
+                                    math::Vector3 vertexWorld,
+                                    float32 arrivalCosine) noexcept
+{
+    if (weights.HasLastRough == false)
+    {
+        return 0;
+    }
+    float32 density = weights.LinkPdf * arrivalCosine;
+    if (weights.IsLinkDirect == true)
+    {
+        const math::Vector3 deltaWorld = vertexWorld - weights.LastRoughWorld;
+        const float32 distanceSquared = math::Dot(deltaWorld, deltaWorld);
+        density = distanceSquared > 0 ? density / distanceSquared : 0;
+    }
+    return math::IsFinite(density) == true ? density : 0;
+}
+// The sum G of the squared density ratios of the light strategies that split the path before the current rough vertex,
+// for the light side's direction lightSideWorld there: a light subpath through this vertex leaves it along the camera's
+// arriving direction (`view`) towards the last rough vertex.
+rhi::RasterStatus ComputeCameraSubpathSum(const ReferenceJob& job,
+                                          ReferenceCaptureInfo& inoutInfo,
+                                          const ReferencePath& path,
+                                          const ReferenceBsdf& bsdf,
+                                          const ReferenceDirectReceiver& receiver,
+                                          math::Vector3 lightSideWorld,
+                                          float32& outSum) noexcept
+{
+    const math::Vector3 shadingNormalWorld = receiver.ShadingNormalWorld;
+    const math::Vector3 vertexWorld = receiver.PositionWorld;
+    const math::Vector3 viewWorld = receiver.ViewDirectionWorld;
+    const ReferenceSubpathWeights& weights = path.SubpathWeights;
+    outSum = 0;
+    if (weights.HasLastRough == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    float32 sum = weights.IsLinkDirect == true ? 1.F : 0.F;
+    if (weights.Sum > 0)
+    {
+        ReferenceBsdfEvaluation reverse;
+        if (EvaluateReferenceBsdf(bsdf,
+                                  shadingNormalWorld,
+                                  lightSideWorld,
+                                  viewWorld,
+                                  reverse,
+                                  MakeMaterialRandomContext(job, path)) != rhi::RasterStatus::Ready)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidBsdfEvaluation);
+        }
+        float32 reverseDensity = reverse.Pdf * weights.LastLeaveCosine;
+        if (weights.IsLinkDirect == true)
+        {
+            const math::Vector3 deltaWorld = vertexWorld - weights.LastRoughWorld;
+            const float32 distanceSquared = math::Dot(deltaWorld, deltaWorld);
+            reverseDensity = distanceSquared > 0 ? reverseDensity / distanceSquared : 0;
+        }
+        sum += ComputeSquaredRatio(reverseDensity, weights.LastForwardDensity) * weights.Sum;
+    }
+    outSum = sum;
+    return rhi::RasterStatus::Ready;
+}
+// Next-event weight at rough camera vertex `receiver` against every light strategy that splits the same path: one
+// over one plus the camera sum times the squared ratio of the light ray's density at the receiver to the camera's.
+// The light strategies reach this path only when the light ray from the endpoint lands on the receiver's triangle.
+rhi::RasterStatus ComputeSubpathNextEventWeight(const ReferenceJob& job,
+                                                ReferenceCaptureInfo& inoutInfo,
+                                                const ReferencePath& path,
+                                                const ReferenceLightChoice& choice,
+                                                const ReferenceIncidentLight& proposal,
+                                                const ReferenceBsdf& bsdf,
+                                                const ReferenceDirectReceiver& receiver,
+                                                float32& outWeight) noexcept
+{
+    outWeight = 1;
+    float32 sum = 0;
+    if (ComputeCameraSubpathSum(job, inoutInfo, path, bsdf, receiver, proposal.DirectionWorld, sum) !=
+        rhi::RasterStatus::Ready)
+    {
+        return rhi::RasterStatus::Failed;
+    }
+    if (sum <= 0)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const ReferenceLightEndpoint endpoint = MakeLightEndpoint(job, choice, proposal, receiver.PositionWorld);
+    if (endpoint.HasEndpoint == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const ReferenceLightVertexDensities densities =
+        EvaluateLightVertexDensities(endpoint,
+                                     {
+                                         .VertexWorld = receiver.PositionWorld,
+                                         .VertexNormalWorld = receiver.ScatteringNormalWorld,
+                                         .CameraVertexWorld = path.PreviousPoint,
+                                         .BsdfPdf = 0,
+                                     });
+    if (densities.Light <= 0)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    if (receiver.CameraForwardDensity <= 0)
+    {
+        outWeight = 0;
+        return rhi::RasterStatus::Ready;
+    }
+    rhi::RayResult hit;
+    if (TraceLightRay(job,
+                      inoutInfo,
+                      path,
+                      endpoint,
+                      endpoint.IsDistant == true ? endpoint.DirectionWorld
+                                                 : ReferenceNormalize(receiver.PositionWorld - endpoint.PositionWorld),
+                      hit) != rhi::RasterStatus::Ready)
+    {
+        return rhi::RasterStatus::Failed;
+    }
+    if (GetHitTriangle(job, hit) == receiver.TriangleIndex)
+    {
+        outWeight = 1 / (1 + ComputeSquaredRatio(densities.Light, receiver.CameraForwardDensity) * sum);
+    }
+    return rhi::RasterStatus::Ready;
+}
 rhi::RasterStatus QueueDirectContribution(const ReferenceJob& job,
                                           ReferenceCaptureInfo& inoutInfo,
                                           ReferencePath& inoutPath,
@@ -1321,6 +1487,22 @@ rhi::RasterStatus QueueDirectContribution(const ReferenceJob& job,
                                    receiver.PositionWorld,
                                    receiver.ScatteringNormalWorld,
                                    nextEventWeight) != rhi::RasterStatus::Ready)
+        {
+            return rhi::RasterStatus::Failed;
+        }
+        contribution = contribution * nextEventWeight;
+    }
+    if (Positive(contribution) == true && HasLightSubpaths(job) == true)
+    {
+        float32 nextEventWeight = 1;
+        if (ComputeSubpathNextEventWeight(job,
+                                          inoutInfo,
+                                          inoutPath,
+                                          choice,
+                                          proposal,
+                                          bsdf,
+                                          receiver,
+                                          nextEventWeight) != rhi::RasterStatus::Ready)
         {
             return rhi::RasterStatus::Failed;
         }
@@ -1712,20 +1894,27 @@ rhi::RasterStatus ScatterReferenceSubsurface(const ReferenceJob& job,
     inoutVertex.Material.Bsdf.Metallic = 0;
     return rhi::RasterStatus::Ready;
 }
-// The light-vertex strategy at rough camera vertex `receiver`: a light subpath y0 -> y1 drawn from the light vertex
-// dimensions, its rough vertex y1 connected to the receiver by a binary visibility segment. The integrand is next-event
-// estimation's at y1, optical light connection included, so the contribution is that estimate's value divided by the
-// light ray's area density at y1 instead of the camera's, weighted against it by the power heuristic. A directional
-// light or the environment starts its subpath on its light disk (TryPlaceDistantLightEndpoint), along a direction that
-// next-event estimation's distribution draws from the light vertex's direction dimensions.
-rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
-                                     ReferenceCaptureInfo& inoutInfo,
-                                     ReferencePath& inoutPath,
-                                     const ReferenceDirectReceiver& receiver,
-                                     const ReferenceBsdf& bsdf) noexcept
+// The start of a light subpath: the light that it leaves, its endpoint y0 and the light ray's direction. A distant
+// light's incident proposal is the same at every receiver.
+struct ReferenceLightSubpathStart final
 {
-    ReferencePath& path = inoutPath;
-    const usize lights = GetReferenceLightCount(job);
+    ReferenceLightChoice Choice{};
+    ReferenceLightEndpoint Endpoint{};
+    /// The endpoint's barycentric coordinates on an emissive triangle.
+    math::Vector2 Barycentric{};
+    ReferenceIncidentLight Distant{};
+    math::Vector3 DirectionWorld{};
+    bool HasStart = false;
+};
+// Draw the start of the light subpath of the camera vertex at the path's depth from its light vertex dimensions. Ready
+// with HasStart false when the light emits nothing along the drawn ray.
+rhi::RasterStatus SampleLightSubpathStart(const ReferenceJob& job,
+                                          ReferenceCaptureInfo& inoutInfo,
+                                          const ReferencePath& path,
+                                          usize lights,
+                                          ReferenceLightSubpathStart& outStart) noexcept
+{
+    outStart = {};
     const ReferenceLightChoice choice =
         SelectReferenceLightAt(job,
                                path,
@@ -1746,17 +1935,16 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
     const math::Vector2 positionSample{
         ReferenceRandom(job, path, LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_POSITION_FIRST_SLOT)),
         ReferenceRandom(job, path, LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_POSITION_SECOND_SLOT))};
-    ReferenceLightEndpoint endpoint;
-    math::Vector2 barycentric;
-    // A distant light's incident proposal, the same at every receiver.
-    ReferenceIncidentLight distant;
+    ReferenceLightSubpathStart start;
+    start.Choice = choice;
+    ReferenceLightEndpoint& endpoint = start.Endpoint;
     if (choice.Kind == ReferenceLightChoiceKind::Triangle)
     {
         endpoint.TriangleIndex = job.Scene.Emitters[choice.Index];
         const ReferenceTriangle& emitter = job.Scene.Triangles[endpoint.TriangleIndex];
-        barycentric = SampleTriangleBarycentric(positionSample.X, positionSample.Y);
-        endpoint.PositionWorld = Position(emitter, barycentric.X, barycentric.Y);
-        endpoint.NormalWorld = OrientReferenceGeometricNormal(emitter, barycentric.X, barycentric.Y);
+        start.Barycentric = SampleTriangleBarycentric(positionSample.X, positionSample.Y);
+        endpoint.PositionWorld = Position(emitter, start.Barycentric.X, start.Barycentric.Y);
+        endpoint.NormalWorld = OrientReferenceGeometricNormal(emitter, start.Barycentric.X, start.Barycentric.Y);
         endpoint.IsTwoSided = job.Scene.Instances[emitter.Instance].Surface->IsEmissionTwoSided;
     }
     else if (choice.Kind == ReferenceLightChoiceKind::Analytic && isDirectional == false)
@@ -1765,19 +1953,19 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
     }
     else if (choice.Kind == ReferenceLightChoiceKind::Environment || isDirectional == true)
     {
-        distant = isDirectional == true
-                      ? EvaluateDirectionalIncidentLight(
-                            job,
-                            path,
-                            GetOrderedReferenceLight(job, choice.Index),
-                            LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_FIRST_SLOT))
-                      : SampleEnvironmentIncidentLightAt(job, first, second);
-        if (ValidContribution(distant.Radiance) == false)
+        start.Distant = isDirectional == true
+                            ? EvaluateDirectionalIncidentLight(
+                                  job,
+                                  path,
+                                  GetOrderedReferenceLight(job, choice.Index),
+                                  LightVertexDimension(path, LUDUS_REFERENCE_LIGHT_VERTEX_DIRECTION_FIRST_SLOT))
+                            : SampleEnvironmentIncidentLightAt(job, first, second);
+        if (ValidContribution(start.Distant.Radiance) == false)
         {
             return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidLightSample);
         }
-        if (Positive(distant.Radiance) == false ||
-            TryPlaceDistantLightEndpoint(job, distant.DirectionWorld, positionSample, nullptr, endpoint) == false)
+        if (Positive(start.Distant.Radiance) == false ||
+            TryPlaceDistantLightEndpoint(job, start.Distant.DirectionWorld, positionSample, nullptr, endpoint) == false)
         {
             return rhi::RasterStatus::Ready;
         }
@@ -1804,11 +1992,42 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
         math::Cross(math::Abs(axisWorld.Z) < DISK_FRAME_POLE_COSINE ? math::Vector3{0, 0, 1} : math::Vector3{0, 1, 0},
                     axisWorld));
     const math::Vector3 bitangentWorld = math::Cross(axisWorld, tangentWorld);
-    const math::Vector3 lightDirectionWorld =
-        endpoint.IsDistant == true
-            ? endpoint.DirectionWorld
-            : ReferenceNormalize(tangentWorld * (radial * math::Cos(angle)) +
-                                 bitangentWorld * (radial * math::Sin(angle)) + axisWorld * axial);
+    start.DirectionWorld = endpoint.IsDistant == true
+                               ? endpoint.DirectionWorld
+                               : ReferenceNormalize(tangentWorld * (radial * math::Cos(angle)) +
+                                                    bitangentWorld * (radial * math::Sin(angle)) + axisWorld * axial);
+    start.HasStart = true;
+    outStart = start;
+    return rhi::RasterStatus::Ready;
+}
+// The light-vertex strategy at rough camera vertex `receiver`: a light subpath y0 -> y1 drawn from the light vertex
+// dimensions, its rough vertex y1 connected to the receiver by a binary visibility segment. The integrand is next-event
+// estimation's at y1, optical light connection included, so the contribution is that estimate's value divided by the
+// light ray's area density at y1 instead of the camera's, weighted against it by the power heuristic. A directional
+// light or the environment starts its subpath on its light disk (TryPlaceDistantLightEndpoint), along a direction that
+// next-event estimation's distribution draws from the light vertex's direction dimensions.
+rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
+                                     ReferenceCaptureInfo& inoutInfo,
+                                     ReferencePath& inoutPath,
+                                     const ReferenceDirectReceiver& receiver,
+                                     const ReferenceBsdf& bsdf) noexcept
+{
+    ReferencePath& path = inoutPath;
+    const usize lights = GetReferenceLightCount(job);
+    ReferenceLightSubpathStart start;
+    if (SampleLightSubpathStart(job, inoutInfo, path, lights, start) != rhi::RasterStatus::Ready)
+    {
+        return rhi::RasterStatus::Failed;
+    }
+    if (start.HasStart == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const ReferenceLightChoice choice = start.Choice;
+    const ReferenceLightEndpoint endpoint = start.Endpoint;
+    const math::Vector2 barycentric = start.Barycentric;
+    const ReferenceIncidentLight distant = start.Distant;
+    const math::Vector3 lightDirectionWorld = start.DirectionWorld;
     rhi::RayResult hit;
     if (TraceLightRay(job, inoutInfo, path, endpoint, lightDirectionWorld, hit) != rhi::RasterStatus::Ready)
     {
@@ -1994,6 +2213,606 @@ rhi::RasterStatus ConnectLightVertex(const ReferenceJob& job,
     AddTransport(path, contribution * transmission, path.Depth + 1, false);
     return rhi::RasterStatus::Ready;
 }
+// Dimension `slot` of the scattering at surface vertex `vertex` of the light subpath that the camera vertex at the
+// path's depth draws.
+uint16 LightSubpathDimension(const ReferencePath& path, uint32 vertex, uint32 slot) noexcept
+{
+    return static_cast<uint16>(
+        LUDUS_REFERENCE_LIGHT_SUBPATH_FIRST_DIMENSION +
+        (path.Depth * LUDUS_REFERENCE_MAX_DEPTH + vertex) * LUDUS_REFERENCE_LIGHT_SUBPATH_DIMENSIONS + slot);
+}
+// A glass event of a light segment, in the light's order, with the side the light arrived from.
+struct ReferenceLightGlassEvent final
+{
+    math::Vector3 PositionWorld{};
+    float32 RefractiveIndex = 1;
+    bool IsSolid = false;
+    bool IsLightInside = false;
+    bool IsReflected = false;
+};
+// The rough light vertex u_m that a light subpath connects to the camera vertex, with the multiple-importance state of
+// the light subpath before it (ConnectLightSubpath).
+struct ReferenceLightSubpathVertex final
+{
+    usize TriangleIndex = 0;
+    math::Vector3 PositionWorld{};
+    math::Vector3 ScatteringNormalWorld{};
+    /// Unit direction from the vertex towards the light side, along which the light subpath arrived.
+    math::Vector3 ArrivalWorld{};
+    ReferenceSurfacePoint Material{};
+    /// Estimate of the light arriving along ArrivalWorld (ConnectLightSubpath's beta).
+    math::Vector3 Throughput{};
+    /// The light subpath's density of this vertex.
+    float32 ReverseDensity = 0;
+    /// The vertex u_{m-1} before it: a rough light vertex, or the endpoint y0 for the first rough vertex.
+    math::Vector3 LastWorld{};
+    /// |cos| between u_{m-1}'s geometric normal and the direction that left it towards this vertex.
+    float32 LastLeaveCosine = 0;
+    /// The light subpath's density of u_{m-1}; the endpoint's area density for the first rough vertex.
+    float32 LastReverseDensity = 0;
+    /// The light subpath's ratio sum A_{m-1} before u_{m-1}.
+    float32 LastSum = 1;
+    /// The first rough vertex: u_{m-1} is the endpoint.
+    bool IsFirst = true;
+    /// The first rough vertex's light segment crossed glass.
+    bool IsRelayed = false;
+    /// The link from u_{m-1} crossed no glass.
+    bool IsLinkDirect = true;
+};
+// The light subpath's ratio sum A_m at `vertex` once the camera's direction there (towards cameraSideWorld) is known:
+// the strategies that sample the light-side vertices from the camera, relative to the light subpath's. cameraPdf is the
+// camera's BSDF density per steradian at the vertex from cameraSideWorld towards the light side.
+float32 ComputeLightSubpathSum(const ReferenceLightSubpathVertex& vertex, float32 cameraPdf) noexcept
+{
+    if (vertex.IsFirst == true)
+    {
+        // Next-event estimation draws the endpoint as the light subpath does; through glass the camera's emission
+        // strategy draws it from its BSDF.
+        return vertex.IsRelayed == true
+                   ? ComputeSquaredRatio(cameraPdf * vertex.LastLeaveCosine, vertex.LastReverseDensity)
+                   : 1.F;
+    }
+    float32 forward = cameraPdf * vertex.LastLeaveCosine;
+    if (vertex.IsLinkDirect == true)
+    {
+        const math::Vector3 deltaWorld = vertex.PositionWorld - vertex.LastWorld;
+        const float32 distanceSquared = math::Dot(deltaWorld, deltaWorld);
+        forward = distanceSquared > 0 ? forward / distanceSquared : 0;
+    }
+    return (vertex.IsLinkDirect == true ? 1.F : 0.F) +
+           ComputeSquaredRatio(forward, vertex.LastReverseDensity) * vertex.LastSum;
+}
+// Connect rough light vertex `vertex` to rough camera vertex `receiver` by a binary visibility segment and return the
+// weighted contribution without the light segment's optical transmission, which ConnectLightSubpath applies to every
+// vertex of the subpath at once.
+rhi::RasterStatus ConnectLightSubpathVertex(const ReferenceJob& job,
+                                            ReferenceCaptureInfo& inoutInfo,
+                                            const ReferencePath& path,
+                                            const ReferenceDirectReceiver& receiver,
+                                            const ReferenceBsdf& bsdf,
+                                            const ReferenceLightSubpathVertex& vertex,
+                                            ReferenceBsdfRandomContext vertexRandom,
+                                            math::Vector3& outContribution) noexcept
+{
+    outContribution = {};
+    const math::Vector3 connectionDeltaWorld = vertex.PositionWorld - receiver.PositionWorld;
+    const float32 distanceSquared = math::Dot(connectionDeltaWorld, connectionDeltaWorld);
+    const float32 connectionDistance = math::Sqrt(distanceSquared);
+    if (connectionDistance <= 0 || math::IsFinite(connectionDistance) == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const math::Vector3 connectionWorld = connectionDeltaWorld / connectionDistance;
+    const math::Vector3 vertexViewWorld = -connectionWorld;
+    const float32 receiverCosine = math::Dot(receiver.ShadingNormalWorld, connectionWorld);
+    const float32 receiverGeometricCosine = math::Dot(receiver.ScatteringNormalWorld, connectionWorld);
+    const float32 vertexGeometricCosine = math::Dot(vertex.ScatteringNormalWorld, vertexViewWorld);
+    const float32 vertexCosine = math::Dot(vertex.Material.ShadingNormalWorld, vertex.ArrivalWorld);
+    const float32 arrivalGeometricCosine = math::Dot(vertex.ScatteringNormalWorld, vertex.ArrivalWorld);
+    if (receiverCosine <= 0 || receiverGeometricCosine <= 0 || vertexGeometricCosine <= 0 || vertexCosine <= 0 ||
+        arrivalGeometricCosine <= 0)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    ReferenceBsdfEvaluation receiverEvaluation;
+    ReferenceBsdfEvaluation vertexEvaluation;
+    ReferenceBsdfEvaluation vertexReverse;
+    if (EvaluateReferenceBsdf(bsdf,
+                              receiver.ShadingNormalWorld,
+                              receiver.ViewDirectionWorld,
+                              connectionWorld,
+                              receiverEvaluation,
+                              MakeMaterialRandomContext(job, path)) != rhi::RasterStatus::Ready ||
+        EvaluateReferenceBsdf(vertex.Material.Bsdf,
+                              vertex.Material.ShadingNormalWorld,
+                              vertexViewWorld,
+                              vertex.ArrivalWorld,
+                              vertexEvaluation,
+                              vertexRandom) != rhi::RasterStatus::Ready ||
+        EvaluateReferenceBsdf(vertex.Material.Bsdf,
+                              vertex.Material.ShadingNormalWorld,
+                              vertex.ArrivalWorld,
+                              vertexViewWorld,
+                              vertexReverse,
+                              vertexRandom) != rhi::RasterStatus::Ready)
+    {
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidBsdfEvaluation);
+    }
+    float32 cameraSum = 0;
+    if (ComputeCameraSubpathSum(job, inoutInfo, path, bsdf, receiver, connectionWorld, cameraSum) !=
+        rhi::RasterStatus::Ready)
+    {
+        return rhi::RasterStatus::Failed;
+    }
+    // A strategy that the receiver's own density cannot sample takes no weight.
+    if (vertex.ReverseDensity <= 0 || (cameraSum > 0 && receiver.CameraForwardDensity <= 0))
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const float32 vertexForward = receiverEvaluation.Pdf * vertexGeometricCosine / distanceSquared;
+    const float32 receiverReverse = vertexReverse.Pdf * receiverGeometricCosine / distanceSquared;
+    const float32 lightSum = ComputeSquaredRatio(vertexForward, vertex.ReverseDensity) *
+                             ComputeLightSubpathSum(vertex, vertexEvaluation.Pdf);
+    const float32 cameraTerm =
+        cameraSum > 0 ? ComputeSquaredRatio(receiverReverse, receiver.CameraForwardDensity) * cameraSum : 0.F;
+    const float32 weight = 1 / (1 + lightSum + cameraTerm);
+    const float32 scale =
+        receiverCosine * vertexGeometricCosine / distanceSquared * vertexCosine / arrivalGeometricCosine * weight;
+    const math::Vector3 contribution =
+        math::Hadamard(math::Hadamard(path.Throughput, ProjectReferenceSpectrum(path, receiverEvaluation.Value)),
+                       math::Hadamard(ProjectReferenceSpectrum(path, vertexEvaluation.Value), vertex.Throughput)) *
+        scale;
+    if (ValidContribution(contribution) == false)
+    {
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidDirectContribution);
+    }
+    if (Positive(contribution) == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    // Binary visibility of the connection between the two rough vertices.
+    const math::Vector3 startWorld =
+        Offset(receiver.PositionWorld, job.Scene.Triangles[receiver.TriangleIndex], connectionWorld);
+    const math::Vector3 endWorld =
+        Offset(vertex.PositionWorld, job.Scene.Triangles[vertex.TriangleIndex], vertexViewWorld);
+    const math::Vector3 segmentWorld = endWorld - startWorld;
+    const float32 segmentDistance = math::Length(segmentWorld);
+    if (math::IsFinite(segmentDistance) == false || segmentDistance <= 0)
+    {
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
+    }
+    rhi::RayInput shadow =
+        ReferenceRay(startWorld, segmentWorld / segmentDistance, math::NextFloatDown(segmentDistance));
+    shadow.VisibilityOnly = 1;
+    rhi::RayResult visibility;
+    ++inoutInfo.VisibilityQueries;
+    if (TraceReferenceOracle(job.Scene, shadow, visibility) != rhi::RasterStatus::Ready)
+    {
+        return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidShadowSegment);
+    }
+    if (visibility.Hit == 0)
+    {
+        outContribution = contribution;
+    }
+    return rhi::RasterStatus::Ready;
+}
+// ReferenceOpticalPathSampling::BidirectionalLightSubpaths at rough camera vertex `receiver`: a light subpath from the
+// light vertex dimensions scatters from rough vertex to rough vertex, through glass between them, until the path has
+// MaxDepth surface vertices, and connects each of its rough vertices to the receiver. A light ray from an emissive
+// triangle may reach its first rough vertex through glass, which the camera's emission strategy also samples; the
+// light segment then keeps its relayed optical connection. Light-side glass takes the camera's throughput, the inverse
+// of its light-side weight, and the light subpath evaluates every BSDF in the camera's direction convention, with
+// pbrt's shading-normal correction for light transport (pbrt-v3, section 16.1.3,
+// https://pbr-book.org/3ed-2018/Light_Transport_III_Bidirectional_Methods/The_Path-Space_Measurement_Equation ).
+rhi::RasterStatus ConnectLightSubpath(const ReferenceJob& job,
+                                      ReferenceCaptureInfo& inoutInfo,
+                                      ReferencePath& inoutPath,
+                                      const ReferenceDirectReceiver& receiver,
+                                      const ReferenceBsdf& bsdf) noexcept
+{
+    ReferencePath& path = inoutPath;
+    const usize lights = GetReferenceLightCount(job);
+    ReferenceLightSubpathStart start;
+    if (SampleLightSubpathStart(job, inoutInfo, path, lights, start) != rhi::RasterStatus::Ready)
+    {
+        return rhi::RasterStatus::Failed;
+    }
+    if (start.HasStart == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    const ReferenceLightEndpoint& endpoint = start.Endpoint;
+    const bool isEmissiveTriangle = endpoint.TriangleIndex != NO_REFERENCE_TRIANGLE;
+    const uint32 vertexBudget = job.Description.MaxDepth - (path.Depth + 1);
+    StaticArray<ReferenceLightGlassEvent, LUDUS_WAVE_CONNECTION_LEGS - 1> glassEvents{};
+    uint32 glassCount = 0;
+    bool hasGlassOverflow = false;
+    // The camera's throughput of the light segment's glass events.
+    math::Vector3 glassThroughput{1, 1, 1};
+    math::Vector3 directionWorld = start.DirectionWorld;
+    math::Vector3 originWorld = OffsetLightEndpoint(job, endpoint, directionWorld);
+    // The light subpath's BSDF density per steradian of the direction that left its last vertex; the endpoint's
+    // direction density for the light ray.
+    float32 linkPdf = endpoint.IsDistant == true ? 0.F : EvaluateLightDirectionPdf(endpoint, directionWorld);
+    ReferenceLightSubpathVertex vertex;
+    vertex.LastWorld = endpoint.PositionWorld;
+    vertex.LastLeaveCosine =
+        isEmissiveTriangle == true ? math::Abs(math::Dot(endpoint.NormalWorld, directionWorld)) : 0.F;
+    // The first rough vertex: its triangle, position and next-event proposal, for the light segment's connection.
+    usize firstTriangle = NO_REFERENCE_TRIANGLE;
+    math::Vector3 firstWorld{};
+    math::Vector3 firstArrivalWorld{};
+    ReferenceIncidentLight firstIncident;
+    uint32 roughCount = 0;
+    math::Vector3 sum{};
+    for (uint32 index = 0; index < vertexBudget; ++index)
+    {
+        if (math::IsFinite(originWorld) == false)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidRayOrigin);
+        }
+        rhi::RayResult hit;
+        ++inoutInfo.ClosestQueries;
+        if (TraceReferenceOracle(job.Scene,
+                                 ReferenceRay(originWorld, directionWorld, job.Description.SecondaryDistance),
+                                 hit) != rhi::RasterStatus::Ready)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidHit);
+        }
+        if (hit.Hit == 0)
+        {
+            break;
+        }
+        const usize triangleIndex = GetHitTriangle(job, hit);
+        if (triangleIndex == NO_REFERENCE_TRIANGLE || math::IsFinite(hit.U) == false || math::IsFinite(hit.V) == false)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidHit);
+        }
+        const ReferenceInstance& instance = job.Scene.Instances[hit.Instance];
+        const ReferenceTriangle& triangle = job.Scene.Triangles[triangleIndex];
+        const math::Vector3 pointWorld = Position(triangle, hit.U, hit.V);
+        const math::Vector3 arrivalWorld = -directionWorld;
+        const math::Vector3 geometricNormal = OrientReferenceGeometricNormal(triangle, hit.U, hit.V);
+        const bool isBackFace = math::Dot(geometricNormal, arrivalWorld) < 0;
+        const math::Vector3 scatteringNormal = isBackFace == true ? -geometricNormal : geometricNormal;
+        const float32 arrivalCosine = math::Dot(scatteringNormal, arrivalWorld);
+        if (arrivalCosine <= 0)
+        {
+            break;
+        }
+        ReferenceSurfacePoint material;
+        if (PrepareReferenceSurface(job,
+                                    inoutInfo,
+                                    path,
+                                    instance,
+                                    triangle,
+                                    {hit.U, hit.V},
+                                    geometricNormal,
+                                    isBackFace,
+                                    material) != rhi::RasterStatus::Ready)
+        {
+            return rhi::RasterStatus::Failed;
+        }
+        const ReferenceBsdfRandomContext random{job.Key,
+                                                {path.Pixel, path.Sample, static_cast<uint16>(path.Depth + 1 + index)}};
+        // A smooth conductor is a mirror, as on the camera subpath: like glass, it relays and is never a rough vertex.
+        const bool isSmoothConductor = IsOpticalSmoothConductor(job, material.Bsdf);
+        ReferenceBsdfSample sample;
+        if (isSmoothConductor == true)
+        {
+            sample = SampleReferenceSmoothConductor(material.Bsdf, material.ShadingNormalWorld, arrivalWorld);
+        }
+        else if (SampleReferenceBsdf(
+                     material.Bsdf,
+                     material.ShadingNormalWorld,
+                     arrivalWorld,
+                     {ReferenceRandom(job,
+                                      path,
+                                      LightSubpathDimension(path, index, LUDUS_REFERENCE_LIGHT_SUBPATH_LOBE_SLOT)),
+                      ReferenceRandom(job,
+                                      path,
+                                      LightSubpathDimension(path, index, LUDUS_REFERENCE_LIGHT_SUBPATH_FIRST_SLOT)),
+                      ReferenceRandom(job,
+                                      path,
+                                      LightSubpathDimension(path, index, LUDUS_REFERENCE_LIGHT_SUBPATH_SECOND_SLOT))},
+                     sample,
+                     random) != rhi::RasterStatus::Ready)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidBsdfSample);
+        }
+        const bool isTransmitted =
+            sample.IsSpecular == true && math::Dot(material.ShadingNormalWorld, sample.Direction) < 0;
+        const float32 side = math::Dot(scatteringNormal, sample.Direction);
+        const bool isSampleOnSide = sample.Accepted == true && (isTransmitted == true ? side < 0 : side > 0);
+        if (IsReferenceDielectric(material.Bsdf.Scattering.Model) == true || isSmoothConductor == true)
+        {
+            // Glass on the light segment relays only an emissive triangle's light, which the camera also reaches
+            // through glass; later glass joins two rough vertices.
+            if (isSampleOnSide == false || (roughCount == 0 && isEmissiveTriangle == false))
+            {
+                break;
+            }
+            // The camera's weight of the event: a mirror's reflectance is reciprocal, and glass's light-side weight
+            // inverts the camera's.
+            const math::Vector3 cameraWeight =
+                isSmoothConductor == true
+                    ? sample.Weight
+                    : math::Vector3{1 / sample.Weight.X, 1 / sample.Weight.Y, 1 / sample.Weight.Z};
+            if (roughCount == 0)
+            {
+                glassThroughput = math::Hadamard(glassThroughput, ProjectReferenceSpectrum(path, cameraWeight));
+                if (glassCount < glassEvents.GetSize())
+                {
+                    glassEvents[glassCount] =
+                    {
+                        .PositionWorld = pointWorld,
+                        // A mirror is a reflecting event with air on both legs, as the camera's relay records it.
+                        .RefractiveIndex =
+                            isSmoothConductor == true ? 1.0F : GetReferenceDielectricIndex(material.Bsdf),
+                        .IsSolid = material.Bsdf.Scattering.Model == content::scene_format::MaterialModel::Dielectric,
+                        .IsLightInside = material.Bsdf.IsViewerInside,
+                        .IsReflected = isTransmitted == false,
+                    };
+                    ++glassCount;
+                }
+                else
+                {
+                    hasGlassOverflow = true;
+                }
+            }
+            else
+            {
+                vertex.Throughput = math::Hadamard(vertex.Throughput, ProjectReferenceSpectrum(path, cameraWeight));
+                vertex.IsLinkDirect = false;
+            }
+            if (ValidContribution(glassThroughput) == false || ValidContribution(vertex.Throughput) == false)
+            {
+                return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidThroughput);
+            }
+            directionWorld = sample.Direction;
+            originWorld = Offset(pointWorld, triangle, directionWorld);
+            continue;
+        }
+        // The rough light vertex u_m.
+        ++roughCount;
+        vertex.TriangleIndex = triangleIndex;
+        vertex.PositionWorld = pointWorld;
+        vertex.ScatteringNormalWorld = scatteringNormal;
+        vertex.ArrivalWorld = arrivalWorld;
+        vertex.Material = material;
+        if (roughCount == 1)
+        {
+            vertex.IsFirst = true;
+            vertex.IsRelayed = glassCount != 0 || hasGlassOverflow == true;
+            firstTriangle = triangleIndex;
+            firstWorld = pointWorld;
+            firstArrivalWorld = arrivalWorld;
+            if (vertex.IsRelayed == false)
+            {
+                // The light segment without glass: next-event estimation's proposal at u_1 for the same endpoint.
+                vertex.ReverseDensity = EvaluateLightVertexDensities(endpoint,
+                                                                     {
+                                                                         .VertexWorld = pointWorld,
+                                                                         .VertexNormalWorld = scatteringNormal,
+                                                                         .CameraVertexWorld = receiver.PositionWorld,
+                                                                         .BsdfPdf = 0,
+                                                                     })
+                                            .Light;
+                firstIncident =
+                    isEmissiveTriangle == true
+                        ? EvaluateTriangleIncidentLight(job, start.Choice.Index, start.Barycentric, pointWorld)
+                        : (endpoint.IsDistant == true
+                               ? start.Distant
+                               : EvaluateAnalyticIncidentLight(job,
+                                                               path,
+                                                               GetOrderedReferenceLight(job, start.Choice.Index),
+                                                               pointWorld));
+                const float32 lightProbability =
+                    EvaluateSampledLightProbability(job, start.Choice, firstIncident, pointWorld, lights);
+                if (math::IsFinite(lightProbability) == false || lightProbability < 0 ||
+                    ValidContribution(firstIncident.Radiance) == false)
+                {
+                    return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidLightSample);
+                }
+                if (lightProbability <= 0 || vertex.ReverseDensity <= 0 || Positive(firstIncident.Radiance) == false)
+                {
+                    break;
+                }
+                vertex.Throughput = ProjectReferenceSpectrum(path, firstIncident.Radiance) *
+                                    (arrivalCosine / (lightProbability * vertex.ReverseDensity));
+            }
+            else
+            {
+                // Through glass: the emitter's radiance over the light subpath's densities of y0 and its direction.
+                const ReferenceTriangle& emitter = job.Scene.Triangles[endpoint.TriangleIndex];
+                const ReferenceInstance& emitterInstance = job.Scene.Instances[emitter.Instance];
+                const math::Vector2 emitterUv = Uv(emitter, start.Barycentric.X, start.Barycentric.Y);
+                const float32 emitterDensity =
+                    emitter.Area > 0 ? ComputeEmitterSelection(job, start.Choice.Index, lights) / emitter.Area : 0.F;
+                vertex.ReverseDensity = linkPdf * arrivalCosine;
+                vertex.LastReverseDensity = emitterDensity;
+                if (emitterDensity <= 0 || vertex.ReverseDensity <= 0 ||
+                    ReferenceOpacity(emitterInstance,
+                                     emitterUv,
+                                     InterpolateReferenceColor(emitter, start.Barycentric.X, start.Barycentric.Y).W) ==
+                        false)
+                {
+                    break;
+                }
+                vertex.Throughput =
+                    math::Hadamard(ProjectReferenceSpectrum(path, SampleReferenceEmission(emitterInstance, emitterUv)),
+                                   glassThroughput) *
+                    (vertex.LastLeaveCosine / (emitterDensity * linkPdf));
+            }
+        }
+        else
+        {
+            vertex.IsFirst = false;
+            float32 reverse = linkPdf * arrivalCosine;
+            if (vertex.IsLinkDirect == true)
+            {
+                const math::Vector3 deltaWorld = pointWorld - vertex.LastWorld;
+                const float32 distanceSquared = math::Dot(deltaWorld, deltaWorld);
+                reverse = distanceSquared > 0 ? reverse / distanceSquared : 0;
+            }
+            vertex.ReverseDensity = reverse;
+        }
+        if (ValidContribution(vertex.Throughput) == false)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidThroughput);
+        }
+        if (Positive(vertex.Throughput) == false)
+        {
+            break;
+        }
+        math::Vector3 contribution;
+        if (ConnectLightSubpathVertex(job, inoutInfo, path, receiver, bsdf, vertex, random, contribution) !=
+            rhi::RasterStatus::Ready)
+        {
+            return rhi::RasterStatus::Failed;
+        }
+        sum = sum + contribution;
+        // Continue from u_m with the light's direction convention: the light arrived along arrivalWorld.
+        if (index + 1 >= vertexBudget || isSampleOnSide == false || sample.IsSpecular == true)
+        {
+            break;
+        }
+        ReferenceBsdfEvaluation cameraEvaluation;
+        if (EvaluateReferenceBsdf(material.Bsdf,
+                                  material.ShadingNormalWorld,
+                                  sample.Direction,
+                                  arrivalWorld,
+                                  cameraEvaluation,
+                                  random) != rhi::RasterStatus::Ready)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidBsdfEvaluation);
+        }
+        const float32 shadingArrival = math::Dot(material.ShadingNormalWorld, arrivalWorld);
+        const float32 leaveCosine = math::Abs(math::Dot(scatteringNormal, sample.Direction));
+        math::Vector3 factor{};
+        if (content::scene_format::IsCoatedModel(material.Bsdf.Scattering.Model) == true)
+        {
+            // The layered sample's weight in the light's convention, turned into the camera's by reciprocity.
+            const float32 shadingLeave = math::Dot(material.ShadingNormalWorld, sample.Direction);
+            factor = shadingLeave > 0 ? ProjectReferenceSpectrum(path, sample.Weight) *
+                                            (shadingArrival * leaveCosine / (shadingLeave * arrivalCosine))
+                                      : math::Vector3{};
+        }
+        else if (sample.Evaluation.Pdf > 0)
+        {
+            factor = ProjectReferenceSpectrum(path, cameraEvaluation.Value) *
+                     (shadingArrival * leaveCosine / (arrivalCosine * sample.Evaluation.Pdf));
+        }
+        const math::Vector3 nextThroughput = math::Hadamard(vertex.Throughput, factor);
+        if (ValidContribution(nextThroughput) == false)
+        {
+            return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidThroughput);
+        }
+        if (Positive(nextThroughput) == false || (sample.MisPdf > 0) == false)
+        {
+            break;
+        }
+        const float32 nextSum = ComputeLightSubpathSum(vertex, cameraEvaluation.Pdf);
+        vertex.LastSum = nextSum;
+        vertex.LastReverseDensity = vertex.ReverseDensity;
+        vertex.LastWorld = pointWorld;
+        vertex.LastLeaveCosine = leaveCosine;
+        vertex.IsLinkDirect = true;
+        vertex.Throughput = nextThroughput;
+        linkPdf = sample.MisPdf;
+        directionWorld = sample.Direction;
+        originWorld = Offset(pointWorld, triangle, directionWorld);
+    }
+    if (Positive(sum) == false)
+    {
+        return rhi::RasterStatus::Ready;
+    }
+    // The light segment's optical connection, shared by every vertex of the subpath.
+    float32 transmission = 0;
+    const ReferenceTriangle& first = job.Scene.Triangles[firstTriangle];
+    if (glassCount == 0 && hasGlassOverflow == false)
+    {
+        ReferenceLightSegment segment;
+        if (ResolveLightSegment(inoutInfo, path, first, firstWorld, firstIncident, segment) !=
+                rhi::RasterStatus::Ready ||
+            (firstIncident.HasFiniteEndpoint == true
+                 ? EvaluateOpticalLightConnection(job, inoutInfo, path, segment, transmission)
+                 : EvaluateOpticalDistantConnection(job,
+                                                    inoutInfo,
+                                                    path,
+                                                    segment,
+                                                    ReferenceCoherenceSlot::LightVertex,
+                                                    transmission)) != rhi::RasterStatus::Ready)
+        {
+            return rhi::RasterStatus::Failed;
+        }
+    }
+    else
+    {
+        // Replay the light segment's glass events in the camera's order, as the camera's relay records them.
+        ReferenceOpticalRelay relay;
+        BeginWaveRelay(relay, Offset(firstWorld, first, firstArrivalWorld));
+        for (uint32 event = glassCount; event > 0; --event)
+        {
+            const ReferenceLightGlassEvent& glass = glassEvents[event - 1];
+            AppendWaveRelayEvent(relay,
+                                 glass.IsSolid,
+                                 glass.RefractiveIndex,
+                                 glass.IsReflected == true ? glass.IsLightInside : glass.IsLightInside == false,
+                                 glass.IsReflected,
+                                 glass.PositionWorld);
+        }
+        relay.HasConflict = relay.HasConflict == true || hasGlassOverflow == true;
+        bool isAdmitted = false;
+        WaveField field;
+        const rhi::RasterStatus status = EvaluateOpticalRelay(job,
+                                                              path,
+                                                              relay,
+                                                              OffsetLightEndpoint(job, endpoint, start.DirectionWorld),
+                                                              isAdmitted,
+                                                              field);
+        if (ResolveOpticalRelayTransmission(inoutInfo, path, status, isAdmitted, field, transmission) !=
+            rhi::RasterStatus::Ready)
+        {
+            return rhi::RasterStatus::Failed;
+        }
+    }
+    ++inoutInfo.VisibilityQueries;
+    AddTransport(path, sum * transmission, path.Depth + 1, false);
+    return rhi::RasterStatus::Ready;
+}
+// Weight of emission that the camera found through glass after rough vertex r_n against the light strategies whose
+// light segment reaches r_n through the same glass: one over one plus the camera sum G_n times the squared ratios of
+// the light subpath's densities of r_n and y0 to the camera's. A glass link's densities drop its squared distance.
+float32 ComputeRelayedEmissionWeight(const ReferenceJob& job,
+                                     const ReferencePath& path,
+                                     uint32 triangleIndex,
+                                     math::Vector3 geometricNormal,
+                                     math::Vector3 viewWorld,
+                                     usize lights) noexcept
+{
+    const ReferenceSubpathWeights& weights = path.SubpathWeights;
+    const ReferenceTriangle& triangle = job.Scene.Triangles[triangleIndex];
+    usize emitter = 0;
+    if (weights.HasLastRough == false || weights.Sum <= 0 ||
+        FindReferenceEmitter(job.Scene, triangleIndex, emitter) == false || triangle.Area <= 0)
+    {
+        return 1;
+    }
+    ReferenceLightEndpoint endpoint;
+    endpoint.TriangleIndex = triangleIndex;
+    endpoint.NormalWorld = geometricNormal;
+    endpoint.IsTwoSided = job.Scene.Instances[triangle.Instance].Surface->IsEmissionTwoSided;
+    const float32 emitterDensity = ComputeEmitterSelection(job, emitter, lights) / triangle.Area;
+    const float32 cameraEndpointDensity = weights.LinkPdf * math::Abs(math::Dot(geometricNormal, viewWorld));
+    const float32 lightVertexDensity = EvaluateLightDirectionPdf(endpoint, viewWorld) * weights.LastLeaveCosine;
+    if (weights.LastForwardDensity <= 0 || cameraEndpointDensity <= 0)
+    {
+        return 0;
+    }
+    return 1 / (1 + ComputeSquaredRatio(emitterDensity, cameraEndpointDensity) *
+                        ComputeSquaredRatio(lightVertexDensity, weights.LastForwardDensity) * weights.Sum);
+}
 } // namespace
 rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                          ReferenceCaptureInfo& inoutInfo,
@@ -2149,6 +2968,10 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                 return rhi::RasterStatus::Failed;
             }
             weight *= transmission;
+            if (HasLightSubpaths(job) == true)
+            {
+                weight *= ComputeRelayedEmissionWeight(job, path, triangleIndex, geometricNormal, view, lights);
+            }
         }
         weight *= MeasureReferenceEmission(job, path.Polarization);
         AddTransport(
@@ -2266,6 +3089,12 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         .ShadingNormalWorld = normal,
         .ViewDirectionWorld = vertexView,
         .SubsurfaceViewWorld = vertex.SubsurfaceViewWorld,
+        .CameraForwardDensity =
+            isSpecular == false && HasLightSubpaths(job) == true
+                ? ComputeCameraForwardDensity(path.SubpathWeights,
+                                              vertexPoint,
+                                              math::Abs(math::Dot(vertexScatteringNormal, vertexView)))
+                : 0.F,
     };
     if (isSpecular == false && job.DirectionalLightCount != 0)
     {
@@ -2306,6 +3135,11 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
     }
     if (isSpecular == false && IsBidirectional(job) == true && path.Depth + 1 < job.Description.MaxDepth &&
         ConnectLightVertex(job, inoutInfo, path, receiver, bsdf) != rhi::RasterStatus::Ready)
+    {
+        return rhi::RasterStatus::Failed;
+    }
+    if (isSpecular == false && HasLightSubpaths(job) == true && path.Depth + 1 < job.Description.MaxDepth &&
+        ConnectLightSubpath(job, inoutInfo, path, receiver, bsdf) != rhi::RasterStatus::Ready)
     {
         return rhi::RasterStatus::Failed;
     }
@@ -2385,6 +3219,32 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
                                              vertexView,
                                              sample.Direction,
                                              sample.Evaluation.Value);
+        }
+    }
+    if (HasLightSubpaths(job) == true)
+    {
+        ReferenceSubpathWeights& weights = path.SubpathWeights;
+        if (isSpecular == true)
+        {
+            weights.IsLinkDirect = false;
+        }
+        else
+        {
+            float32 sum = 0;
+            if (ComputeCameraSubpathSum(job, inoutInfo, path, bsdf, receiver, sample.Direction, sum) !=
+                rhi::RasterStatus::Ready)
+            {
+                return rhi::RasterStatus::Failed;
+            }
+            weights.HasEarlierDirectLink =
+                weights.HasEarlierDirectLink == true || (weights.HasLastRough == true && weights.IsLinkDirect == true);
+            weights.Sum = sum;
+            weights.LastRoughWorld = vertexPoint;
+            weights.LastForwardDensity = receiver.CameraForwardDensity;
+            weights.LastLeaveCosine = math::Abs(math::Dot(vertexScatteringNormal, sample.Direction));
+            weights.LinkPdf = sample.MisPdf;
+            weights.HasLastRough = true;
+            weights.IsLinkDirect = true;
         }
     }
     path.PreviousPoint = vertexPoint;

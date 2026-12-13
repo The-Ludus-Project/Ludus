@@ -1,0 +1,6 @@
+{
+  "description": "Listed analysis sources that moved. A batch runs main's workflow files, whose --tidy-sources lists are one promotion behind the candidate; scripts/check analyzes each moved source at its new path and says so. Remove an entry once main's workflow names the new path. See docs/development/continuous-integration.md#batch-workflow-definitions.",
+  "moves": {
+    "apps/editor/src/world_demo_adapter.cpp": "apps/world_demo/editor/world_demo_adapter.cpp"
+  }
+}

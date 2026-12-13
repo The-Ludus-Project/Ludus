@@ -2105,17 +2105,23 @@ struct SourceMaterialRecord final
     /// Closure program of a Program material; zero otherwise.
     format::MaterialProgram Program{};
 };
+/// Optional member of a material description's "source_material": the GetConductorSpectrumName of a rough conductor's
+/// measured index spectrum. Absent for ConductorSpectrum::None.
+constexpr std::string_view SOURCE_INDEX_SPECTRUM_KEY = "index_spectrum";
 /// Hex digits of one program record in a material description's "program" member.
 constexpr usize MATERIAL_PROGRAM_HEX_DIGITS = 2 * format::MATERIAL_PROGRAM_BYTES;
 /// Bits of one hex digit.
 constexpr uint32 HEX_DIGIT_BITS = 4;
 /// Report whether a version 7 or later material record carries typed source parameters: the V7 extension, and the
-/// LUSCN v11 program record after it for a Program material.
+/// LUSCN v11 program record after it for a Program material or the v19 conductor spectrum record after it for a
+/// rough conductor.
 [[nodiscard]] bool IsTypedMaterialRecord(std::span<const uint8> bytes) noexcept
 {
     return bytes.size() == MATERIAL_RECORD_V6_BYTES + format::MATERIAL_EXTENSION_V7_BYTES ||
            bytes.size() ==
-               MATERIAL_RECORD_V6_BYTES + format::MATERIAL_EXTENSION_V7_BYTES + format::MATERIAL_PROGRAM_BYTES;
+               MATERIAL_RECORD_V6_BYTES + format::MATERIAL_EXTENSION_V7_BYTES + format::MATERIAL_PROGRAM_BYTES ||
+           bytes.size() ==
+               MATERIAL_RECORD_V6_BYTES + format::MATERIAL_EXTENSION_V7_BYTES + format::CONDUCTOR_SPECTRUM_RECORD_BYTES;
 }
 [[nodiscard]] bool DecodeSourceMaterial(foundation::BorrowedView<const uint8> bytes,
                                         SourceMaterialRecord& outRecord,
@@ -2123,7 +2129,8 @@ constexpr uint32 HEX_DIGIT_BITS = 4;
 {
     if (bytes.IsValid() == false ||
         (bytes.GetSize() != format::MATERIAL_EXTENSION_V7_BYTES &&
-         bytes.GetSize() != format::MATERIAL_EXTENSION_V7_BYTES + format::MATERIAL_PROGRAM_BYTES))
+         bytes.GetSize() != format::MATERIAL_EXTENSION_V7_BYTES + format::MATERIAL_PROGRAM_BYTES &&
+         bytes.GetSize() != format::MATERIAL_EXTENSION_V7_BYTES + format::CONDUCTOR_SPECTRUM_RECORD_BYTES))
     {
         return inoutFailure.FailInvalid("truncated source material");
     }
@@ -2169,6 +2176,19 @@ constexpr uint32 HEX_DIGIT_BITS = 4;
     outRecord.Scattering.AlphaV = read();
     outRecord.Scattering.CoatingEta = read();
     outRecord.Scattering.CoatingThickness = read();
+    // A record cut from a version 19 bundle keeps its rough conductor's spectrum record (HasConductorSpectrumRecord).
+    const bool hasSpectrum =
+        format::HasRoughConductorLobe(outRecord.Scattering.Model) == true &&
+        bytes.GetSize() == format::MATERIAL_EXTENSION_V7_BYTES + format::CONDUCTOR_SPECTRUM_RECORD_BYTES;
+    if (hasSpectrum == true)
+    {
+        const uint32 tag = DecodeUint32(bytes.GetDataOrNull() + format::MATERIAL_EXTENSION_V7_BYTES);
+        if (format::IsConductorSpectrumTagValid(tag) == false)
+        {
+            return inoutFailure.FailInvalid("unknown conductor index spectrum; recook the material's scene source");
+        }
+        outRecord.Scattering.IndexSpectrum = static_cast<format::ConductorSpectrum>(tag);
+    }
     if (format::IsStoredMaterialScatteringValid(outRecord.Scattering) == false ||
         math::IsFinite(outRecord.Reflectance) == false || outRecord.Reflectance.X < 0 || outRecord.Reflectance.X > 1 ||
         outRecord.Reflectance.Y < 0 || outRecord.Reflectance.Y > 1 || outRecord.Reflectance.Z < 0 ||
@@ -2177,8 +2197,9 @@ constexpr uint32 HEX_DIGIT_BITS = 4;
         return inoutFailure.FailInvalid("invalid source material parameters");
     }
     const bool isProgram = outRecord.Scattering.Model == format::MaterialModel::Program;
-    if (bytes.GetSize() !=
-        format::MATERIAL_EXTENSION_V7_BYTES + (isProgram == true ? format::MATERIAL_PROGRAM_BYTES : 0))
+    if (bytes.GetSize() != format::MATERIAL_EXTENSION_V7_BYTES +
+                               (isProgram == true ? format::MATERIAL_PROGRAM_BYTES : 0) +
+                               (hasSpectrum == true ? format::CONDUCTOR_SPECTRUM_RECORD_BYTES : 0))
     {
         return inoutFailure.FailInvalid("a closure-program material record must be followed by its program alone");
     }
@@ -2220,6 +2241,12 @@ JsonIndex AddSourceMaterial(JsonTree& inoutTree, const SourceMaterialRecord& rec
     inoutTree.SetMember(result,
                         "coating_thickness",
                         inoutTree.AddFloat(static_cast<float64>(record.Scattering.CoatingThickness)));
+    if (record.Scattering.IndexSpectrum != format::ConductorSpectrum::None)
+    {
+        inoutTree.SetMember(result,
+                            SOURCE_INDEX_SPECTRUM_KEY,
+                            inoutTree.AddString(format::GetConductorSpectrumName(record.Scattering.IndexSpectrum)));
+    }
     if (record.Scattering.Model == format::MaterialModel::Program)
     {
         // The exact record bytes keep the description canonical and decode through the shared validator.
@@ -2291,10 +2318,33 @@ JsonIndex AddSourceMaterial(JsonTree& inoutTree, const SourceMaterialRecord& rec
                                                         "coating_eta",
                                                         "coating_thickness",
                                                         "program"};
+    static constexpr std::string_view SPECTRUM_KEYS[] = {"identity",
+                                                         "name",
+                                                         "model",
+                                                         "reflectance",
+                                                         "eta",
+                                                         "k",
+                                                         "alpha_u",
+                                                         "alpha_v",
+                                                         "coating_eta",
+                                                         "coating_thickness",
+                                                         SOURCE_INDEX_SPECTRUM_KEY};
     const JsonIndex program = tree.GetMember(source, "program");
-    if ((program == NO_JSON_NODE ? tree.HasExactKeys(source, KEYS) : tree.HasExactKeys(source, PROGRAM_KEYS)) == false)
+    const JsonIndex spectrum = tree.GetMember(source, SOURCE_INDEX_SPECTRUM_KEY);
+    const bool hasExactKeys = program != NO_JSON_NODE    ? tree.HasExactKeys(source, PROGRAM_KEYS)
+                              : spectrum != NO_JSON_NODE ? tree.HasExactKeys(source, SPECTRUM_KEYS)
+                                                         : tree.HasExactKeys(source, KEYS);
+    if (hasExactKeys == false)
     {
         return inoutFailure.FailInvalid("invalid source material fields");
+    }
+    if (spectrum != NO_JSON_NODE &&
+        (tree.GetKind(spectrum) != JsonKind::String ||
+         format::TryFindConductorSpectrum(tree.GetText(spectrum), outRecord.Scattering.IndexSpectrum) == false ||
+         outRecord.Scattering.IndexSpectrum == format::ConductorSpectrum::None))
+    {
+        return inoutFailure.FailInvalid(
+            "invalid source material index spectrum: name silver, aluminium, gold or copper, or omit it");
     }
     const JsonNode& identity = tree.GetNode(tree.GetMember(source, "identity"));
     const JsonNode& model = tree.GetNode(tree.GetMember(source, "model"));
@@ -2372,7 +2422,7 @@ JsonIndex AddSourceMaterial(JsonTree& inoutTree, const SourceMaterialRecord& rec
     }
     return true;
 }
-void AppendSourceMaterial(ByteWriter& inoutWriter, const SourceMaterialRecord& record) noexcept
+void AppendSourceMaterial(ByteWriter& inoutWriter, const SourceMaterialRecord& record, uint32 version) noexcept
 {
     inoutWriter.AppendUint32(record.Identity);
     inoutWriter.AppendUint32(static_cast<uint32>(record.Name.size()));
@@ -2403,6 +2453,10 @@ void AppendSourceMaterial(ByteWriter& inoutWriter, const SourceMaterialRecord& r
         format::MaterialProgramBytes bytes{};
         format::EncodeMaterialProgram(record.Program, bytes);
         inoutWriter.AppendBytes({bytes.GetData(), bytes.GetSize()});
+    }
+    if (format::HasConductorSpectrumRecord(version, record.Scattering.Model) == true)
+    {
+        inoutWriter.AppendUint32(static_cast<uint32>(record.Scattering.IndexSpectrum));
     }
 }
 struct BundleMaterial final
@@ -2583,10 +2637,17 @@ struct BundleParts final
             {
                 return false;
             }
-            const bool isProgram = DecodeUint32(extension.data() + offsetof(format::MaterialExtensionV7, Model)) ==
-                                   static_cast<uint32>(format::MaterialModel::Program);
+            const format::MaterialModel model = static_cast<format::MaterialModel>(
+                DecodeUint32(extension.data() + offsetof(format::MaterialExtensionV7, Model)));
+            const bool isProgram = model == format::MaterialModel::Program;
             std::span<const uint8> program;
             if (isProgram == true && inoutReader.Take(format::MATERIAL_PROGRAM_BYTES, program, inoutFailure) == false)
+            {
+                return false;
+            }
+            std::span<const uint8> spectrum;
+            if (format::HasConductorSpectrumRecord(version, model) == true &&
+                inoutReader.Take(format::CONDUCTOR_SPECTRUM_RECORD_BYTES, spectrum, inoutFailure) == false)
             {
                 return false;
             }
@@ -2596,7 +2657,7 @@ struct BundleParts final
             {
                 return false;
             }
-            if (version < format::GetMaterialModelBundleVersion(source.Scattering.Model))
+            if (version < format::GetMaterialScatteringBundleVersion(source.Scattering))
             {
                 return inoutFailure.FailInvalid("Material model requires a newer LUSCN version");
             }
@@ -3774,6 +3835,11 @@ struct MaterialVariant final
                     math::Max(typedVersion,
                               format::GetMaterialModelBundleVersion(static_cast<format::MaterialModel>(value.Integer)));
             }
+            // A measured conductor index spectrum is stored from LUSCN v19 (ConductorSpectrumRecord).
+            if (description.Tree.GetMember(source, SOURCE_INDEX_SPECTRUM_KEY) != NO_JSON_NODE)
+            {
+                typedVersion = math::Max(typedVersion, format::VERSION_19);
+            }
         }
     }
     for (const MaterialVariant& variant : variants)
@@ -3781,7 +3847,7 @@ struct MaterialVariant final
         if (variant.IsEmissionDisplayOnly == true)
         {
             isVersion7 = true;
-            typedVersion = format::VERSION_18;
+            typedVersion = math::Max(typedVersion, format::VERSION_18);
         }
         if (variant.Definition.IsAssigned == true)
         {
@@ -3881,6 +3947,12 @@ struct MaterialVariant final
         {
             bundleBytes += format::MATERIAL_PROGRAM_BYTES;
         }
+        // A version 19 bundle stores a ConductorSpectrumRecord after every rough conductor. Material definitions and
+        // coating overrides can change a variant's model, so count each variant as an upper bound.
+        if (isVersion7 == true && typedVersion >= format::VERSION_19)
+        {
+            bundleBytes += format::CONDUCTOR_SPECTRUM_RECORD_BYTES;
+        }
     }
     if (isVersion3 == true && lighting.IsEmpty() == true)
     {
@@ -3955,8 +4027,8 @@ struct MaterialVariant final
     {
         return inoutFailure.FailWorldByteLimit("Assembled World", bundleBytes, limits.BundleBytes);
     }
-    // bundleBytes is the exact assembled size: reserve it so appending hundreds of megabytes of texels and
-    // vertices never reallocates and copies the partial bundle.
+    // bundleBytes is the assembled size (exact apart from the conductor spectrum upper bound): reserve it so appending
+    // hundreds of megabytes of texels and vertices never reallocates and copies the partial bundle.
     if (outBundle.TryEnsureCapacity(static_cast<usize>(bundleBytes)) == false)
     {
         return inoutFailure.FailOutOfMemory();
@@ -4167,7 +4239,7 @@ struct MaterialVariant final
         }
         if (isVersion7 == true)
         {
-            AppendSourceMaterial(writer, source);
+            AppendSourceMaterial(writer, source, version);
         }
     }
     for (const std::string_view identity : meshes)

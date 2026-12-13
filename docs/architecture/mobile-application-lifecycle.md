@@ -188,12 +188,14 @@ version before depending on it, and reports a blocker if it differs.
   the layer's acquisition timeout, the frame is skipped with a status. The loop
   does not retry inside the same frame. A zero extent skips acquisition, as RHI
   already specifies.
-- **Transform.** Android publishes the surface's current transform after
-  rotation. The M2 fixture uses the surface's current transform for its
-  swapchain and records it with each drawable extent. After a resize command or
-  a suboptimal result, the fixture rechecks the capabilities while the window
-  settles. Touch positions and UI
-  layout use the orientation the user sees. On iOS, UIKit
+- **Transform.** The Android fixture requests `VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR`
+  for the swapchain's `preTransform` and leaves display rotation to the
+  compositor. If the surface does not support identity, the fixture reports
+  `unsupported` and stops swapchain creation. The draw list, UI layout and
+  [touch positions](touch-input.md) use the window orientation the user sees.
+  The fixture records the surface's `currentTransform` with each drawable extent.
+  After a resize command or a suboptimal result, it rechecks both values while
+  the window settles. A change to either triggers a resize. On iOS, UIKit
   rotates the layer, so the transform is always `Identity`.
 
 ## Extent, scale, safe areas and configuration

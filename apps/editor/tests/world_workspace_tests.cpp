@@ -26,6 +26,7 @@
 #include "internal/viewport_gizmo_readout.h"
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_celestial_light.h"
+#include "internal/world_demo_support.h"
 #include "internal/world_document.h"
 #include "internal/world_earth_location.h"
 #include "internal/world_earth_time_field.h"
@@ -3149,6 +3150,59 @@ TEST_CASE("Viewport move axes follow a rotated scaled parent and preserve parent
     CHECK(position[0].toDouble() > 2);
     CHECK(position[1].toDouble() == 3);
     CHECK(position[2].toDouble() == 4);
+}
+
+TEST_CASE("A visible Move plane gives the same world motion under a small parent",
+          "[editor][world][object-interaction][gizmo]")
+{
+    using namespace ludus::foundation;
+    const auto drag = [](float32 scale) {
+        QJsonObject level = ImportedLevel();
+        QJsonArray objects = level.value(QStringLiteral("objects")).toArray();
+        QJsonObject child = objects[0].toObject();
+        QJsonObject parent = child;
+        const QString parentId = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9701");
+        child.insert(QStringLiteral("parent"), parentId);
+        parent.insert(QStringLiteral("id"), parentId);
+        const float64 factor = static_cast<float64>(scale);
+        parent.insert(QStringLiteral("transform"), QJsonArray{factor, 0, 0, 0, factor, 0, 0, 0, 1, 0, 0, 0});
+        objects[0] = child;
+        objects.append(parent);
+        level.insert(QStringLiteral("objects"), objects);
+        WorldDocument document = UnboundDocument();
+        QString error;
+        REQUIRE(document.ImportScene(level, error) == true);
+
+        RenderScene scene = MakeInteractionScene();
+        PreviewObject parentObject;
+        parentObject.Id = parentId;
+        parentObject.Transform.Columns[0] = {scale, 0, 0};
+        parentObject.Transform.Columns[1] = {0, scale, 0};
+        scene.Objects[0].Transform = math::Compose(parentObject.Transform, scene.Objects[0].Transform);
+        scene.Cameras[0].Sample.Pose.Position = {2 * factor, 3 * factor, 10};
+        scene.Objects.append(parentObject);
+        RenderPreview preview;
+        ConfigureInteractionPreview(preview, scene);
+        ViewportObjectInteraction interaction(preview, nullptr);
+        interaction.SetWorld(document, scene.Objects[0].Id, true);
+        QSignalSpy committed(&interaction, &ViewportObjectInteraction::PlacementCommitted);
+        const QRectF frame{0, 0, 800, 600};
+        ViewportObjectOverlay overlay;
+        interaction.BuildOverlay(frame, overlay);
+        REQUIRE(overlay.HandleFills.GetSize() == 5);
+        const QPointF centrePixel = GetFillCentre(overlay.HandleFills[3]);
+        const QJsonArray position =
+            DragCommittedPosition(interaction, committed, frame, centrePixel, centrePixel + QPointF(40, -20), false);
+        CHECK(position[2].toDouble() == 4);
+        return QPointF((position[0].toDouble() - 2) * factor, (position[1].toDouble() - 3) * factor);
+    };
+
+    const QPointF controlWorld = drag(1);
+    const QPointF smallWorld = drag(0.004F);
+    REQUIRE(controlWorld.x() > 0);
+    REQUIRE(controlWorld.y() > 0);
+    CHECK(smallWorld.x() == Catch::Approx(controlWorld.x()).margin(0.001));
+    CHECK(smallWorld.y() == Catch::Approx(controlWorld.y()).margin(0.001));
 }
 
 TEST_CASE("Viewport picking reads immutable cooked geometry and matches orthographic letterboxed images",
@@ -7297,6 +7351,51 @@ TEST_CASE("An open World publishes newly imported diffuse conductor Mix geometry
     workspace.StopPreview();
 }
 
+TEST_CASE("An open World keeps an imported Mix conductor's measured index spectrum",
+          "[editor][world][mix][conductor-spectrum]")
+{
+    // Issue #2955: the composed World writes the LUSCN v19 spectrum record after the Mix's extension, and the preview
+    // scene decodes the tag with the RGB index the cooker read from the copper table.
+    namespace format = ludus::content::scene_format;
+    QTemporaryDir directory;
+    WorldWorkspace workspace;
+    if (PreviewViewport::CanPresent() == true)
+    {
+        workspace.show();
+    }
+    static_cast<void>(OpenPlacementWorld(directory, workspace));
+    WaitForValidatedScene(workspace);
+    const QString source = directory.filePath(QStringLiteral("copper.luscene.json"));
+    Write(source, QByteArrayLiteral(R"({
+        "format":"ludus.scene","version":1,"name":"Copper scene",
+        "materials":[{"name":"Copper panel","model":"mix","base_color":[0.2,0.4,0.6],
+                      "weight":1,"conductor":{"alpha":0.125,"index_spectrum":"copper"}}],
+        "objects":[{"name":"Panel","material":"Copper panel",
+                    "positions":[[2,0,0],[3,0,0],[2,1,0]],"polygons":[[0,1,2]]}]
+    })"));
+    REQUIRE(workspace.ImportScene(source) == true);
+    WaitForValidatedScene(workspace);
+    format::MaterialScattering copper;
+    copper.Model = format::MaterialModel::DiffuseConductorMix;
+    format::SetConductorSpectrumRgbIndex(format::ConductorSpectrum::Copper, copper);
+    const RenderScene& scene = GetLevel(workspace).PreviewScene();
+    bool hasCopper = false;
+    for (const PreviewObject& object : scene.Objects)
+    {
+        const ludus::resources::SceneMaterial* materialOrNull = GetSceneObjectMaterialOrNull(scene, object.Id);
+        REQUIRE(materialOrNull != nullptr);
+        if (materialOrNull->Scattering.Model == format::MaterialModel::DiffuseConductorMix)
+        {
+            hasCopper = true;
+            CHECK(materialOrNull->Scattering.IndexSpectrum == format::ConductorSpectrum::Copper);
+            CHECK(materialOrNull->Scattering.Eta[0] == copper.Eta[0]);
+            CHECK(materialOrNull->Scattering.K[2] == copper.K[2]);
+        }
+    }
+    CHECK(hasCopper == true);
+    workspace.StopPreview();
+}
+
 TEST_CASE("World power opens the offending material and confirms conversion before editing", "[editor][world-power]")
 {
     namespace format = ludus::content::scene_format;
@@ -10833,4 +10932,55 @@ TEST_CASE("World conflict identifies two independently valid parent edits that f
         CHECK(DescribeWorldParentConflict(draft, disk.Encode()).contains(QStringLiteral("pass World validation")) ==
               true);
     }
+}
+
+namespace
+{
+/// Restores the World Demo registration of the test run when a case that cleared it ends.
+class WorldDemoSupportRestore final
+{
+public:
+    WorldDemoSupportRestore() noexcept : mRegisteredOrNull(GetWorldDemoSupportOrNull()) {}
+    WorldDemoSupportRestore(const WorldDemoSupportRestore&) = delete;
+    WorldDemoSupportRestore& operator=(const WorldDemoSupportRestore&) = delete;
+    ~WorldDemoSupportRestore()
+    {
+        SetWorldDemoSupport(mRegisteredOrNull);
+    }
+
+private:
+    const WorldDemoSupport* mRegisteredOrNull = nullptr;
+};
+} // namespace
+
+TEST_CASE("An Editor without the World Demo sample refuses World-demo Worlds and names the option that adds it",
+          "[editor][world][world-demo-boundary]")
+{
+    // Every configuration exercises the refusal: an Editor built with LUDUS_EDITOR_WORLD_DEMO=OFF has no registration.
+    const WorldDemoSupportRestore restore;
+    SetWorldDemoSupport(nullptr);
+    QTemporaryDir directory;
+    const QString ordinary = Fixture(directory);
+    const QDir root(QFileInfo(directory.path()).canonicalFilePath());
+    const QString world = root.filePath(QStringLiteral("room.world.json"));
+    Write(world, QByteArrayLiteral(R"({"version":1,"schema":"ludus.world-demo.v1","entities":[]})"));
+    const QString legacy = root.filePath(QStringLiteral("legacy-room.json"));
+    Write(legacy, QByteArrayLiteral(R"({"settings":{"min_x":-1,"min_y":-1,"max_x":1,"max_y":1}})"));
+    WorldWorkspace view;
+    view.SetProject(root.path(), 1);
+    QLabel* problemOrNull = view.findChild<QLabel*>(QStringLiteral("worldOpenProblemText"));
+    REQUIRE(problemOrNull != nullptr);
+    for (const QString& path : {world, legacy})
+    {
+        INFO(path.toStdString());
+        CHECK(view.Open(path) == false);
+        CHECK(view.Document().Loaded() == false);
+        CHECK(problemOrNull->text().contains(DescribeWorldDemoUnavailableReason()) == true);
+        CHECK(problemOrNull->text().contains(QStringLiteral("-DLUDUS_EDITOR_WORLD_DEMO=ON")) == true);
+    }
+    // The legacy conversion never wrote its sibling World.
+    CHECK(QFileInfo::exists(root.filePath(QStringLiteral("legacy-room.world.json"))) == false);
+    // An ordinary World of the project still opens.
+    CHECK(view.Open(ordinary) == true);
+    CHECK(HasWorldDemoSchema(view.Document()) == false);
 }

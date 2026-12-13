@@ -276,6 +276,42 @@ Occluded trials with no available observations contribute no intervals.
 These runs show why the measured display distribution and the reported
 refresh period need separate columns. See the [measurement procedure](../architecture/high-resolution-time.md#native-frame-pacing).
 
+### WebGL 2 presentation feedback
+
+On December 13, 2026, three fresh browser runs of a local RHI consumer at
+`ffe5aa3d8` returned identical traces for
+[#3199](https://github.com/The-Ludus-Project/Ludus/issues/3199).
+Each run used Emscripten 4.0.23, Ubuntu 26.04.1 and headless Chrome
+159.0.8154.58 with an 800 × 600 display at scale 1. Both canvases reported
+ANGLE Vulkan 1.4.354 on the physical Intel UHD Graphics 620 (8086:3ea0),
+Mesa 26.2.4. The browser selected Vulkan through
+`--enable-gpu --use-gl=angle --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface`.
+
+Set `DeviceDescription::Selection` to `BackendSelection::WebGL2` and
+`ShouldCollectPresentationFeedback` to true. Confirm the selected backend,
+clear the canvas in a frame callback with `BeginFrame` and `EndFrame`, then
+poll `GetPresentationFeedback` on the owner thread. Query zero requests the
+latest submission. The table groups consecutive polls with the same sequence.
+Sequence values identify lifetimes and callers should compare them for equality.
+
+| Action | Requested ordinals | Returned ordinals | Observed sequence |
+| --- | --- | --- | --- |
+| Create a 96 × 64 canvas | 0 | 0 | 1 |
+| Submit one frame | 0, 1 | 1, 1 | 1 |
+| Submit a second frame and query the first again | 0, 1 | 2, 1 | 1 |
+| Set a zero-sized target and observe `BeginFrame` return `Skipped` | 0 | 2 | 2 |
+| Resize the canvas and target to 121 × 73 and submit | 0, 3 | 3, 3 | 3 |
+| Retire the device and open a new primary surface on a different 96 × 64 canvas | 0 | 0 | 4 |
+| Submit on the replacement | 0, 1 | 1, 1 | 4 |
+
+All eleven polls per run returned `Ready` with state `Unavailable`, zero
+`PresentedTime` and `RefreshInterval`, and `IsVariableRefresh` false.
+A separate query using the old surface with the new device returned
+`InvalidHandle` and preserved the caller's submission sentinel.
+Chrome logged GPU stalls attributed to `ReadPixels`. The test measured
+neither display latency nor refresh rate. It checks that a browser submission
+keeps its identity without inventing display timing.
+
 ### Host measurements
 
 These measurements used the original `nanosleep(2)` wait; the
