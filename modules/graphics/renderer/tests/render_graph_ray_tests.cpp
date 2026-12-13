@@ -4709,11 +4709,19 @@ struct IdentityScene final
     }
 };
 
-/// Initialize a graph from a package, submit the identity scene, render one frame and read its exported RGBA8 target.
+/// Which RGBA8 target of an identity render to read back.
+enum class IdentityTarget : uint8
+{
+    Exported,      ///< The graph's exported resource (the visibility target).
+    LastPassColor, ///< The colour output of the graph's final pass (the resolve's shaded image).
+};
+
+/// Initialize a graph from a package, submit the identity scene, render one frame and read one RGBA8 target.
 void RenderIdentityExport(renderer::RenderGraph& inoutGraph,
                           const GraphGpuFixture& fixture,
                           const renderer::RenderGraphPackage& package,
                           const IdentityScene& scene,
+                          IdentityTarget target,
                           Array<uint8>& outPixels)
 {
     const renderer::RenderGraphPlan plan = package.GetPlan();
@@ -4735,6 +4743,11 @@ void RenderIdentityExport(renderer::RenderGraph& inoutGraph,
     for (uint32 resource = 0; resource < plan.Resources.GetSize(); ++resource)
     {
         output = plan.Resources[resource].IsExported == 1 ? resource : output;
+    }
+    if (target == IdentityTarget::LastPassColor)
+    {
+        REQUIRE(plan.Passes.GetSize() > 0);
+        output = plan.Passes[plan.Passes.GetSize() - 1].Color;
     }
     RenderExport(inoutGraph, fixture, output, {}, outPixels);
 }
@@ -4785,14 +4798,14 @@ TEST_CASE("Visibility-buffer identities survive the LUSL port and are checked ag
     Array<uint8> slangShaded;
     {
         renderer::RenderGraph slangGraph;
-        RenderIdentityExport(fixture.Graph, fixture, *luslVisibility, scene, luslIdentities);
-        RenderIdentityExport(slangGraph, fixture, *slangVisibility, scene, slangIdentities);
+        RenderIdentityExport(fixture.Graph, fixture, *luslVisibility, scene, IdentityTarget::Exported, luslIdentities);
+        RenderIdentityExport(slangGraph, fixture, *slangVisibility, scene, IdentityTarget::Exported, slangIdentities);
     }
     {
         renderer::RenderGraph luslGraph;
         renderer::RenderGraph slangGraph;
-        RenderIdentityExport(luslGraph, fixture, *luslResolve, scene, luslShaded);
-        RenderIdentityExport(slangGraph, fixture, *slangResolve, scene, slangShaded);
+        RenderIdentityExport(luslGraph, fixture, *luslResolve, scene, IdentityTarget::LastPassColor, luslShaded);
+        RenderIdentityExport(slangGraph, fixture, *slangResolve, scene, IdentityTarget::LastPassColor, slangShaded);
     }
     REQUIRE(luslIdentities.GetSize() == slangIdentities.GetSize());
     const usize visibilityDifferences = CountDifferentRecords(luslIdentities, slangIdentities);
@@ -4855,7 +4868,12 @@ TEST_CASE("Visibility-buffer identities survive the LUSL port and are checked ag
         Array<uint8> externalIdentities;
         {
             renderer::RenderGraph externalGraph;
-            RenderIdentityExport(externalGraph, fixture, *external, scene, externalIdentities);
+            RenderIdentityExport(externalGraph,
+                                 fixture,
+                                 *external,
+                                 scene,
+                                 IdentityTarget::Exported,
+                                 externalIdentities);
         }
         StaticArray<bool, IDENTITY_SAMPLE_COUNT> isExternalMismatched{};
         const usize externalMismatches = CheckIdentitySamples(externalIdentities, samples, isExternalMismatched);
