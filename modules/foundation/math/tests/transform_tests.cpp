@@ -78,6 +78,27 @@ TEST_CASE("Normal transform stays perpendicular to transformed tangent", "[math]
     REQUIRE(out == keep);
 }
 
+TEST_CASE("Raw normal matrix preserves a nonzero pairing under scale and shear", "[math][transform]")
+{
+    // Thanks to Nathan Reed, "Normals and the Inverse Transpose, Part 2: Dual Spaces", "The Natural Pairing"
+    // (https://www.reedbeta.com/blog/normals-inverse-transpose-part-2/), for the invariant tested here.
+    Affine3 meshToWorld = Affine3::Identity();
+    meshToWorld.Columns[0] = Vector3{2, 0, 0};
+    meshToWorld.Columns[1] = Vector3{1, 1, 0};
+    meshToWorld.Translation = Vector3{1, 2, 0};
+
+    Matrix3 normalMeshToWorld{};
+    REQUIRE(TryNormalMatrix(meshToWorld, InversePolicy{}, normalMeshToWorld) == MathStatus::Success);
+
+    // The plane x = 0 becomes (x - y + 1) / 2 = 0. A cofactor would double the pairing here.
+    const Vector3 normalMesh{1, 0, 0};
+    const Vector3 normalWorld = normalMeshToWorld * normalMesh;
+    CHECK(CloseVec(normalWorld, Vector3{0.5f, -0.5f, 0}) == true);
+    const Vector3 displacementMesh{1, 2, 0};
+    const Vector3 displacementWorld = TransformVector(meshToWorld, displacementMesh);
+    CHECK(Close(Dot(normalWorld, displacementWorld), Dot(normalMesh, displacementMesh)) == true);
+}
+
 TEST_CASE("Normal transform keeps the outward side under a mirroring transform", "[math][transform]")
 {
     // Mirrored, non-uniformly scaled and rotated: det(L) < 0. The cofactor matrix det(L) * transpose(inverse(L))
