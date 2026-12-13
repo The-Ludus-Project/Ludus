@@ -2,6 +2,7 @@
 
 #include "../../first_person_player/player_sky_protocol.h"
 #include "internal/play_sky_controls.h"
+#include "internal/world_earth_time_zone.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -36,7 +37,7 @@ foundation::uint64 ToJ2000(const QDateTime& instant)
 
 QDateTime MakeUtc(int hour, int minute, int second)
 {
-    return QDateTime(QDate(2026, 6, 22), QTime(hour, minute, second), QTimeZone(QTimeZone::UTC));
+    return QDateTime(QDate(2026, 6, 22), QTime(hour, minute, second), editor::GetUtcTimeZone());
 }
 
 /// Writes the record a paused player presents after acknowledging @p serial.
