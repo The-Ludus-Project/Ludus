@@ -888,6 +888,47 @@ fails, the title offers a retry and the player log names the failing snapshot,
 spawn or Raster stage. Repair or replace that snapshot, then press **E** again.
 The route file is read at launch. Relaunch to apply changes to the route itself.
 
+#### Collect a prop in Play
+
+Add an optional `pickups` array beside `doorways` in the game’s route file.
+Use the saved World and entity IDs. Prepare the prop with visible geometry
+and **Static Collider** off. One entity can own several mesh parts.
+
+```json
+"pickups": [
+  {"world": "blue-room", "entity": "amber-shard", "position": [0, 1.6, -1],
+   "reach": 0.68, "retention": "session"}
+]
+```
+
+Place the interaction centre on the prop in World metres. After movement,
+Play checks the distance from the eye to that centre and the line of sight
+through static collision. Use a reach from 0.1 to 10 metres. The closest
+uncollected pickup in range wins, with ties in route order. A blocked
+centre cannot redirect a press to a farther pickup. Doorways take priority
+over pickups, followed by the existing entity actions.
+
+The window title shows **E: Pick up** while the pickup is reachable.
+Leave reach to clear the prompt. Press **E** to collect once. Holding
+**E** while approaching requires a release and a fresh press. When Raster
+accepts removal, Play hides every part of that entity and clears the
+prompt. The game chooses how long the grant lasts with `retention`.
+
+- `session` keeps the item collected across World changes. Play resolves
+  the same ID before the first frame on return. Relaunch to start fresh.
+- `visit` restores the prop each time the World is entered.
+
+Declare each World and entity pair once. The route admits up to 128
+pickups within its 64 KiB limit. A diagnostic such as `pickups[0]`
+identifies the first row. Fix the region or entity there and relaunch,
+or prepare the missing geometry again. Collection leaves the snapshot
+unchanged.
+
+To check the installed macOS player with Info logging enabled, run
+`python3 apps/first_person_player/tests/route_fixture.py "$LUDUS_SDK_PREFIX/share/Ludus/players/ludus_first_person_player" --pickup`.
+The fixture launches a relocated app, checks the prompt and rendered
+shard, travels to a second World and back, then starts a new session.
+
 #### Fade a doorway to black
 
 Add a `fade` object to an individual doorway in the route file. The game
@@ -918,7 +959,7 @@ doorway with no overlay setup. To verify drawable pixels, resize and resource
 retirement, run the route fixture below with `--fade` against a player built
 with tests and Info logs enabled.
 
-This SDK entry point covers doorway activation. The project's authored
+The project's authored
 geometry supplies the closed door. To replay the original validation fixture
 against an installed player built with Info logs, pass its path to
 `apps/first_person_player/tests/route_fixture.py`. The script copies the
