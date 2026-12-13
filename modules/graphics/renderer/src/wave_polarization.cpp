@@ -17,6 +17,8 @@
 // - A rough event is the mixture of its single-scattering microfacet lobe, which has the Fresnel Mueller matrix of
 //   the half vector, and an ideal depolarizer for its remaining (diffuse, multiple-scattering, layered) value.
 // - Free-space operators (lattice, Fraunhofer, UTD and multiple-edge chains) are scalar on each Jones component.
+// - Elliptical polarizers and analyzers (issue #2957) are ideal: the analyzer is a quarter-wave retarder followed by a
+//   linear polarizer, and S3 > 0 is right-handed in the optics convention declared in wave_polarization.slang.
 // The implementation is original; it uses neither paper's code.
 namespace ludus::graphics::renderer::internal
 {
@@ -27,6 +29,8 @@ constexpr float32 MAXIMUM_REFLECTANCE = 0.99f;
 constexpr float32 PARALLEL_SINE_SQUARED = 1e-10f;
 /// Absolute direction component below which MakeWavePolarizationAxis may use the y axis as its helper.
 constexpr float32 HELPER_COSINE = 0.9f;
+/// The largest ellipticity angle, a quarter of pi radians: circular polarization.
+constexpr float32 MAXIMUM_ELLIPTICITY = math::kPiF / 4; // ludus-style: magic-number a quarter of pi
 math::Vector2 MultiplyComplex(math::Vector2 first, math::Vector2 second) noexcept
 {
     return {first.X * second.X - first.Y * second.Y, first.X * second.Y + first.Y * second.X};
@@ -184,6 +188,39 @@ math::Vector2 ConvertWaveReflectanceToIndex(float32 reflectance) noexcept
     return {n, math::Sqrt(math::Max(extinctionSquared, 0.0f))};
 }
 
+bool IsWaveEllipticityValid(float32 ellipticity) noexcept
+{
+    return math::IsFinite(ellipticity) == true && math::Abs(ellipticity) <= MAXIMUM_ELLIPTICITY;
+}
+
+math::Vector4 MakeWaveEllipticalStokes(float32 ellipticity) noexcept
+{
+    return {1, math::Cos(2 * ellipticity), 0, math::Sin(2 * ellipticity)};
+}
+
+math::Vector4 ApplyWaveQuarterWaveRetarder(math::Vector4 stokes) noexcept
+{
+    return {stokes.X, stokes.Y, stokes.W, -stokes.Z};
+}
+
+math::Vector4 ApplyWaveQuarterWaveRetarderToCovector(math::Vector4 covector) noexcept
+{
+    return {covector.X, covector.Y, -covector.W, covector.Z};
+}
+
+WavePolarization MakeWaveEllipticalSensorPolarization(math::Vector3 propagationWorld,
+                                                      math::Vector3 analyzerAxisWorld,
+                                                      float32 ellipticity) noexcept
+{
+    WavePolarization result;
+    result.PropagationWorld = propagationWorld;
+    result.AxisWorld = MakeWavePolarizationAxis(propagationWorld, analyzerAxisWorld);
+    const math::Vector4 linearAnalyzer =
+        math::Vector4{1, math::Cos(2 * ellipticity), math::Sin(2 * ellipticity), 0} * 0.5f;
+    result.Covector = ApplyWaveQuarterWaveRetarderToCovector(linearAnalyzer);
+    return result;
+}
+
 WavePolarization
 MakeWaveSensorPolarization(math::Vector3 propagationWorld, math::Vector3 analyzerAxisWorld, bool hasAnalyzer) noexcept
 {
@@ -243,5 +280,23 @@ float32 MeasureWaveLinearPolarizer(const WavePolarization& state, math::Vector3 
     const float32 y = math::Dot(projectedWorld, math::Cross(state.PropagationWorld, state.AxisWorld));
     const math::Vector4 stokes{0.5f, 0.5f * (x * x - y * y) / lengthSquared, x * y / lengthSquared, 0};
     return math::Max(math::Dot(state.Covector, stokes), 0.0f);
+}
+
+float32
+MeasureWaveEllipticalPolarizer(const WavePolarization& state, math::Vector3 axisWorld, float32 ellipticity) noexcept
+{
+    const math::Vector3 projectedWorld =
+        axisWorld - state.PropagationWorld * math::Dot(axisWorld, state.PropagationWorld);
+    const float32 lengthSquared = math::Dot(projectedWorld, projectedWorld);
+    if (lengthSquared <= PARALLEL_SINE_SQUARED)
+    {
+        return 0;
+    }
+    const math::Vector2 axis =
+        math::Vector2{math::Dot(projectedWorld, state.AxisWorld),
+                      math::Dot(projectedWorld, math::Cross(state.PropagationWorld, state.AxisWorld))} /
+        math::Sqrt(lengthSquared);
+    const math::Vector4 covector = RotateWaveStokesToAxis(state.Covector, axis);
+    return math::Max(0.5f * math::Dot(covector, MakeWaveEllipticalStokes(ellipticity)), 0.0f);
 }
 } // namespace ludus::graphics::renderer::internal
