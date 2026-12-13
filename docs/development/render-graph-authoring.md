@@ -5563,6 +5563,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
 | SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
 | SampleUniformUInt | Uniform unsigned integer in a half-open range from the invocation stream |
+| ComputeSceneLinearLuminance | Relative luminance of linear RGB with Rec. 709 primaries, preserving negative and HDR values |
 | SampleSceneWeightedIndex | Categorical index from caller-provided weights using the invocation stream |
 | MakeCameraRay | Camera ray through a chosen subpixel position |
 | RequireSceneBsdf | Check the assigned scene materials against a pass’s transport or fixed-dimension reflection requirements and report a repairable failure. The renderer decides from each material's declared capabilities, not its model name |
@@ -5695,6 +5696,13 @@ the [emitter chords](#sample-lights-along-lines) of line sampling and the defaul
 Search them, and the [Shader API panel](#author-scene-compute-passes), before
 writing a helper. A ray pipeline whose callbacks need only `float3 Radiance` omits
 the manifest's `payload` and uses the default.
+
+Use `ComputeSceneLinearLuminance(linearRgb)` in scene shaders to reduce a linear
+RGB contribution to a scalar sampling target. It returns the dot product with
+`(0.2126, 0.7152, 0.0722)`. Decode encoded colors before calling it and keep any
+clamp or support floor in your estimator. For example, ReSTIR DI applies
+`max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
+so a sample can retain support at a different receiver.
 
 When you write a template or engine shader:
 

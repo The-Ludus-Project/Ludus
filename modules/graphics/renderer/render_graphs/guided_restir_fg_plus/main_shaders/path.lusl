@@ -48,7 +48,8 @@ void GatherFgPhotons(in SceneContext scene,
             candidate.GatherTriangle = gather.Hit.TriangleIndex;
             candidate.GatherBarycentric = gather.Hit.Barycentric;
             candidate.Flags = isRadiance == true ? FG_RADIANCE_FLAG : 0;
-            float32 target = ComputeFgLuminance(EvaluateFgPath(scene, candidate, receiver, false, inout inoutQueries));
+            float32 target =
+                ComputeSceneLinearLuminance(EvaluateFgPath(scene, candidate, receiver, false, inout inoutQueries));
             float32 weight = target * sourceWeight;
             if (IsFiniteBits(weight) == false || weight < 0)
             {
@@ -134,7 +135,8 @@ float32x3 GeneratePathSamples(in SceneContext scene, in RayLaunch launch, inout 
         // Its density estimate competes with the final gather in the path reservoir.
         if (receiver.Depth > 0)
             GatherFgPhotons(scene, launch, receiver, receiver, true, 1, inout inoutQueries, inout result, inout weightSum, inout coin);
-        float32 target = ComputeFgLuminance(EvaluateFgPath(scene, result, receiver, false, inout inoutQueries));
+        float32 target =
+            ComputeSceneLinearLuminance(EvaluateFgPath(scene, result, receiver, false, inout inoutQueries));
         result.Weight = target > 0 ? weightSum / target : 0;
     }
     FinishFgPath(true, scene, launch, result, inout inoutQueries);

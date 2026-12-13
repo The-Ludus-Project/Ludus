@@ -63,7 +63,7 @@ function(stage_proposal name)
     endif()
     if(proposal_ORACLE)
         file(READ "${shaders}/reservoir.luslh" stock)
-        string(REPLACE "    return max(dot(contribution, luminanceWeights), MINIMUM_TARGET_RADIANCE_PER_AREA);"
+        string(REPLACE "    return max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA);"
             "    float32 areaWorld = GetTriangle(scene, triangleIndex).AreaWorld;\n    return areaWorld < 1.0 ? 1.0 : areaWorld < 4.0 ? 3.0 : 2.0;"
             oracle "${stock}")
         if(oracle STREQUAL stock)

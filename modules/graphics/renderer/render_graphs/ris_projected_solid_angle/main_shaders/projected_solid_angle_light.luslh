@@ -34,7 +34,6 @@
 // TryApproximateClampedCosinePolygonIntegral) instead of clipping and integrating both polygons, as Shah et al. do for
 // speed. A defensive term keeps it positive wherever the triangle has area above the horizon.
 
-static const float32x3 BT709_LUMINANCE_WEIGHTS = float32x3(0.2126, 0.7152, 0.0722);
 // Peters 2021, section 4.2: the diffuse technique alone covers the whole polygon above the horizon.
 static const float32 MINIMUM_DIFFUSE_TECHNIQUE_ALBEDO = 0.01;
 // The dielectric Schlick F0 of the standard BSDF (Evaluate in renderer_gpu_preview.slang).
@@ -45,11 +44,6 @@ static const float32 FRAME_HELPER_AXIS_LIMIT = 0.999;
 // proxy of the unclipped solid angle, whenever a vertex lies above the horizon: Hill and Heitz's proxy sphere can lie
 // below the horizon while part of the triangle is above it, and the RIS support invariant needs p-hat > 0 there.
 static const float32 APPROXIMATE_TARGET_DEFENSIVE_FRACTION = 0.015625;
-
-float32 ComputeLuminance(in float32x3 value)
-{
-    return dot(value, BT709_LUMINANCE_WEIGHTS);
-}
 
 /// The receiver's shading frame (+z the unit shading normal) and its two light techniques. These guide sampling and
 /// weights only; the BSDF is always evaluated exactly.
@@ -105,11 +99,12 @@ ReceiverLightingFrame MakeReceiverLightingFrame(in float32x3 positionWorld,
         LookupSpecularLtc(roughness, TransformWorldToTangent(frame, viewDirectionWorld), specularReflectance);
     frame.HasSpecular = TryMakeLinearlyTransformedCosine(specular.InverseTransform, out frame.Specular);
     frame.SpecularAlbedoLuminance =
-        frame.HasSpecular == true ? max(ComputeLuminance(ComputeSpecularLtcAlbedo(specular, specularReflectance)), 0)
+        frame.HasSpecular == true
+        ? max(ComputeSceneLinearLuminance(ComputeSpecularLtcAlbedo(specular, specularReflectance)), 0)
         : 0;
     float32x3 diffuseAlbedo =
         max(baseColor * (1 - metallic) * (1 - specularReflectance), float32x3(MINIMUM_DIFFUSE_TECHNIQUE_ALBEDO));
-    frame.DiffuseAlbedoLuminance = ComputeLuminance(diffuseAlbedo);
+    frame.DiffuseAlbedoLuminance = ComputeSceneLinearLuminance(diffuseAlbedo);
     return frame;
 }
 
