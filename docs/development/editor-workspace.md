@@ -5764,8 +5764,10 @@ the browser remain follow-up work. The `[content][thumbnail][scale]` fixture
 checks that a 5,000-row list generates thumbnails only for the rows it paints.
 
 Rows draw a thumbnail where one is cheap to make from the cooked bytes alone:
-textures show a box-filtered copy of their RGBA8 texels over a checkerboard where
-they are translucent, and materials show a sphere lit by one key light with their
+textures show a reduced copy of their RGBA8 texels over a checkerboard where
+they are translucent. Each thumbnail pixel averages its source columns across
+at most two rows, sampled symmetrically within the row range. Fine patterns can
+still alias. Materials show a sphere lit by one key light with their
 base colour texture, roughness, metalness and emission. Every other type shows
 its typed icon. Thumbnails are requested only by rows the view actually paints,
 generated on a private pool of two worker threads (one request per event loop
