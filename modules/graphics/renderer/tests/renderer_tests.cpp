@@ -1,3 +1,5 @@
+#include "../src/internal/environment_data.h"
+#include "../src/internal/half_float.h"
 #include "../src/internal/reference_data.h"
 #include "internal/lifecycle.h"
 #include "internal/resources.h"
@@ -2567,6 +2569,26 @@ TEST_CASE("Pending viewport replacements retain the drawable view through failur
     REQUIRE(session.Renderer.Release(replacement) == rhi::RasterStatus::Ready);
     REQUIRE(session.Renderer.Release(original) == rhi::RasterStatus::Ready);
     REQUIRE(session.Renderer.Release(other) == rhi::RasterStatus::Ready);
+}
+
+// Thanks to Matias, "The road to 16-bit floats GPU is paved with our blood", Yosoygames (2022),
+// https://www.yosoygames.com.ar/wp/2022/01/the-road-to-16-bit-floats-gpu-is-paved-with-our-blood/
+// for prompting a precision check. Here we test the stored channel bits before shader arithmetic.
+TEST_CASE("HDR environment upload rounds half channels to nearest with even ties", "[renderer][authored]")
+{
+    using rr::internal::EncodeHalf;
+    CHECK(EncodeHalf(0.0F) == 0);
+    CHECK(EncodeHalf(0x1.fffffep-26F) == 0);
+    CHECK(EncodeHalf(0x1p-25F) == 0);
+    CHECK(EncodeHalf(0x1.000002p-25F) == 1);
+    CHECK(EncodeHalf(0x1.8p-25F) == 1);
+    CHECK(EncodeHalf(0x1p-24F) == 1);
+    CHECK(EncodeHalf(0x1.8p-24F) == 2);
+    CHECK(EncodeHalf(0x1.4p-23F) == 2);
+    CHECK(EncodeHalf(0x1.ffcp-15F) == 0x0400);
+    CHECK(EncodeHalf(0x1p-14F) == 0x0400);
+    CHECK(EncodeHalf(0x1.ffep-1F) == 0x3c00);
+    CHECK(EncodeHalf(65504.0F) == 0x7bff);
 }
 
 TEST_CASE("HDR environment preparation rejects invalid input and preserves empty ownership", "[renderer][authored]")
