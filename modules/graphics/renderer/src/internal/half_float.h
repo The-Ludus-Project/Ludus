@@ -18,7 +18,8 @@ namespace ludus::graphics::renderer::internal
     constexpr uint32 SINGLE_EXPONENT_MASK = 0xffU;
     constexpr uint32 SINGLE_MANTISSA_MASK = 0x7fffffU;
     constexpr uint32 SINGLE_IMPLICIT_BIT = 0x800000U;
-    constexpr uint32 SMALLEST_SUBNORMAL_EXPONENT = 103;
+    // At 2^-25 the even tie rounds to zero. Larger values in the same exponent bin round up.
+    constexpr uint32 ZERO_MIDPOINT_EXPONENT = 102;
     constexpr uint32 SMALLEST_NORMAL_EXPONENT = 113;
     constexpr uint32 SUBNORMAL_SHIFT_BASE = 126;
     constexpr uint32 MANTISSA_DROPPED_BITS = 13;
@@ -28,7 +29,7 @@ namespace ludus::graphics::renderer::internal
     std::memcpy(&bits, &value, sizeof(bits));
     const uint32 exponent = (bits >> SINGLE_MANTISSA_BITS) & SINGLE_EXPONENT_MASK;
     const uint32 mantissa = bits & SINGLE_MANTISSA_MASK;
-    if (exponent < SMALLEST_SUBNORMAL_EXPONENT)
+    if (exponent < ZERO_MIDPOINT_EXPONENT)
     {
         return 0;
     }

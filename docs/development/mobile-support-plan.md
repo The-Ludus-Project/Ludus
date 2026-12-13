@@ -539,7 +539,10 @@ The two hosts share the following runtime contracts.
   publishing the bindings. UIKit and Android display the current instruction
   above the route. The sample takes no text input. IME, additional languages
   and ICU formatting are outside this fixture.
-- UIKit owns the ambient audio session. Android requests game audio focus.
+- UIKit owns a [playback session](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
+  that [mixes with other apps](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/mixwithothers).
+  While the game is active, the chime follows media volume even in Silent Mode.
+  UIKit deactivates the session when the game becomes inactive. Android requests game audio focus.
   The host services Ludus Audio once per active frame, including zero-tick
   frames. A successful collect requests one short WAV clip from the pack.
   Losing focus stops playback. Output changes rebuild the device and clip
@@ -556,8 +559,9 @@ The two hosts share the following runtime contracts.
 1. Confirm `route-ready`, `audio-ready`, `first-present` and advancing ticks.
    Follow the captions to move, collect and save. Check one audible chime per
    `audio-collect`. The event records command admission only. On Apple devices
-   turn off Silent Mode for the audible check. The [ambient audio session](https://developer.apple.com/documentation/AVFAudio/AVAudioSession/Category-swift.struct/ambient)
-   respects Silent Mode even at nonzero volume.
+   set media volume to a comfortable, audible level. Collect once with Silent
+   Mode on and once with it off. Expect one chime each time. With music playing
+   in another app, verify it continues through launch and collection.
 2. Interrupt playback, background and resume. Verify silence during loss,
    `audio-stopped`, a new baseline, and no duplicate action or deferred sound.
    Connect and remove headphones during play and while inactive. Check

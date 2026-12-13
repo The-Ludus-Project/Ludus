@@ -133,9 +133,10 @@ struct Result final
     /// identity; empty for Slang sources.
     foundation::Array<char> GeneratedSource;
 };
-/// Most module-level declarations one ReflectDeclarations call reports. The renderer's scene_shader.slang, the
-/// largest module that generate_luslh.py reflects, has 1,034 (issue #2956); its generated-source check fails first.
-inline constexpr foundation::usize MAX_REFLECTED_DECLARATIONS = 2048;
+/// Most declarations one ReflectDeclarations call reports. The renderer's scene_shader.slang, the
+/// largest module the LUSL header generator reflects, holds about 1030; the limit leaves room for
+/// the helpers it gains.
+inline constexpr foundation::usize MAX_REFLECTED_DECLARATIONS = 4096;
 /// Most parameters and fields one ReflectDeclarations call reports.
 inline constexpr foundation::usize MAX_REFLECTED_MEMBERS = 8192;
 
@@ -271,7 +272,8 @@ public:
     /// are not used, but must be valid. A `.lusl` Source is an InvalidRequest.
     /// @param request The snapshot and the Slang source to reflect.
     /// @param outResult Replaced; declarations are reported only on Ready. CompileFailed when Slang
-    /// rejects the module, InvalidRequest beyond MAX_REFLECTED_DECLARATIONS or MAX_REFLECTED_MEMBERS.
+    /// rejects the module, InvalidRequest beyond MAX_REFLECTED_DECLARATIONS or MAX_REFLECTED_MEMBERS,
+    /// with Diagnostics naming the limit.
     /// @return The same status stored in outResult. May allocate; never call on a rendering thread.
     [[nodiscard]] Status ReflectDeclarations(const Request& request, DeclarationResult& outResult) noexcept;
 

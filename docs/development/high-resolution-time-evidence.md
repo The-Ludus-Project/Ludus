@@ -145,6 +145,41 @@ synthetic timestamps at a 2^62 ns epoch:
 The Linux reference profile, sanitizer execution, browser presets and build budget
 are validated by the pull request's CI tiers.
 
+## WebGPU presentation feedback
+
+Three fresh Chrome profiles returned identical results on December 13, 2026
+for [#3198](https://github.com/The-Ludus-Project/Ludus/issues/3198).
+A local RHI consumer built from `ffe5aa3d8` with Emscripten 4.0.23 ran on
+Ubuntu 26.04.1 in headless Chrome 159.0.8154.58, 800 × 600 at scale 1.
+Chrome used `--enable-gpu --enable-features=Vulkan --use-angle=vulkan`.
+On both canvases, the configured WebGPU device reported `intel`, `gen-9`
+and `isFallbackAdapter = false`. The host's only physical Vulkan adapter
+was an Intel UHD Graphics 620 (8086:3ea0), Mesa 26.2.4, Vulkan 1.4.354.
+
+Select `BackendSelection::WebGPU` with `ShouldCollectPresentationFeedback`
+enabled and wait for the device to report Ready. Check the selected backend
+and clear the primary canvas in frame callbacks. After each submission, poll
+`GetPresentationFeedback` on the owner thread. Query 0 asks for the latest
+submission. The log below groups consecutive calls. Compare sequences for
+equality because their numeric values can vary across lifetimes.
+
+| Action | Queries | Returned submissions | Observed sequence |
+| --- | --- | --- | --- |
+| Open a 96 × 64 canvas | 0 | 0 | 1 |
+| Submit the first frame | 0, 1 | 1, 1 | 1 |
+| Submit the second frame | 0, 1 | 2, 1 | 1 |
+| Set a zero extent and observe a skipped frame | 0 | 2 | 2 |
+| Resize to 121 × 73 and submit | 0, 3 | 3, 3 | 3 |
+| Destroy the device and open a new one on a second 96 × 64 canvas | 0 | 0 | 4 |
+| Submit on the replacement surface | 0, 1 | 1, 1 | 4 |
+
+All 33 valid polls returned `Ready` with state `Unavailable`, zero display
+and refresh times, and variable refresh false. Each run also queried
+submission 1 using the old surface with the new device. It returned
+`InvalidHandle` and left the output submission sentinel (99) unchanged.
+This verifies browser submission identity and unavailable timing. Headless
+execution gives no measurement of physical display latency or refresh.
+
 ## Native frame pacing
 
 October 16, 2026. Scope: the pacing half of the

@@ -732,7 +732,7 @@ does not establish a dropped display frame.
 
 ##### Capture a comparable pair
 
-1. Verify `shasum -a 256 game.zip` against the hash above. Use the extracted
+1. For the original fixture, verify `shasum -a 256 game.zip` against the hash above. Use the extracted
    app and commands above with `full timed` and `half timed`. Alternate
    full–half and half–full blocks on the same Mac. Retain the command line,
    binary identity, raw traces, conditions and matched PNGs for each run.
@@ -822,7 +822,29 @@ Give a reviewer the report alone. Ask which setting the observations support,
 what the meter covers, which rows justify the choice and what run would resolve
 uncertainty. Check the answer against the paired rows, window limits and
 quality checks. Record the answer and revise misleading wording before using
-the report to select a setting. The independent reader check remains open.
+the report to select a setting.
+
+**Reader check, 13 December 2026.** At the maintainer's request, a separate
+AI agent read only the measured and controlled text reports, without a
+walkthrough. This checks one agent's interpretation. It provides no
+evidence about human comprehension.
+
+The reader recommended neither setting for the live route. It identified
+the device-wide GPU model, accepted submissions, both passing image and
+budget checks, and the difference below the decision threshold. It proposed
+repeating both orders with better counter timing or a lower-error meter.
+Checking the raw rows confirmed its savings estimates for half of 0.486
+and 0.166 mJ per submission in blocks 1 and 3. Block 2 failed clock
+alignment even though its GPU samples were complete.
+
+In the controlled example the reader identified the whole-system boundary,
+the ordering reversal, both excluded blocks and the nominal saving inside
+the observed range. It proposed independently testing half for authored
+and full for wide. Those choices match the two 11 W failures above.
+The reader also distinguished the stationary result from the active route.
+Its feedback led to separate labels for aggregate and window verdicts,
+an explanation of long gaps at the pacing target, and a note identifying
+the blocks reserved for stationary play.
 
 Thanks to Lou et al., [*Energy Profiling in Games*](https://doi.org/10.1109/MS.2025.3646195),
 for the frame metric, Johnsson and Akenine-Möller,
@@ -903,7 +925,10 @@ All runs resumed and reached tick 4,500 with state `b56b861b3aaf77c4`.
 Blocks 1–3 lacked focus observations. In block 3 full reached only tick
 1,194 by the end of the meter interval. The extra stop trials in blocks 4
 and 5 recorded the game outside the foreground. macOS reported a locked
-screen during this investigation. The final block stopped before half.
+screen during those attempts. Block 5 stopped before half. With the Mac
+unlocked, neither order in blocks 6 and 7 kept the game in front during
+the stop. In block 7 half reached tick 1,198 and full reached tick 1,136
+instead of 1,200. Full also lacked one authored GPU sample.
 The report retains the individual counter deltas and idle readings.
 No stationary ratio or ranking follows from these attempts.
 
@@ -914,9 +939,16 @@ directory. It samples whether MetalBudget is frontmost every 100 ms. Map
 each run name to that file in the plan's `foreground` object. The reporter
 requires positive observations bracketing and throughout the stop with
 no gap over 250 ms. Append blocks run only for this check to `stop_only`.
-Block 4 used direct execution. Block 5 used Launch Services with the same
-executable and arguments, passing the stream through a named pipe. Its
-command was `PYTHONPATH=tests/scenes/gpu_budget python3 out/launch.py "$package" out/trial/5-full-replay full replay`.
+Block 4 used direct execution. Subsequent blocks used Launch Services with the same
+executable and arguments, passing the stream through a named pipe. Block 5
+used `PYTHONPATH=tests/scenes/gpu_budget python3 out/launch.py "$package" out/trial/5-full-replay full replay`.
+
+**Package decision, 13 December 2026.** The maintainer accepted the
+independently qualified standalone package from
+[PR #3382](https://github.com/The-Ludus-Project/Ludus/pull/3382) for
+[#1837](https://github.com/The-Ludus-Project/Ludus/issues/1837).
+The #1510 hash identifies the reference workload only. The measured
+package has its own hash and qualification below.
 
 The original archive was unavailable. Rebuilding the historical sources
 with the Cocoa fix produced the same SDK metadata, engine lock and release
