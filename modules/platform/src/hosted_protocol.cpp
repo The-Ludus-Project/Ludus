@@ -736,15 +736,6 @@ bool TryEncodePayload(const Message& message, MessageWriter& inoutWriter) noexce
             inoutWriter.Write<uint64>(message.Sequence);
             return true;
         case MessageKind::Presented:
-            if (IsValidImageReference(message.Generation, message.Image) == false || message.Sequence == 0)
-            {
-                return false;
-            }
-            inoutWriter.Write<uint32>(message.Generation);
-            inoutWriter.Write<uint8>(static_cast<uint8>(message.Image));
-            WriteReserved(RESERVED_REFERENCE_BYTES, inoutWriter);
-            inoutWriter.Write<uint64>(message.Sequence);
-            return true;
         case MessageKind::Release:
             if (IsValidImageReference(message.Generation, message.Image) == false || message.Sequence == 0)
             {

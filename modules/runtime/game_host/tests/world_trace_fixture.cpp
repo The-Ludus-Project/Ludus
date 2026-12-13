@@ -38,13 +38,13 @@ namespace math = ludus::foundation::math;
 namespace first_person = ludus::first_person;
 
 /// Generation markers: the colour of the fixture's light.
-enum class Marker : uint32
+enum class Marker : uint8
 {
     White = 0,
     Blue = 1
 };
 /// Faults of an instance's first extraction.
-enum class Fault : uint32
+enum class Fault : uint8
 {
     None = 0,
     OverBound = 1,  // Append one draw beyond the writer's limit.
@@ -207,16 +207,24 @@ RenderFrameResource MakeResource(RenderFrameResourceKind kind, uint64 key) noexc
     return resource;
 }
 
-RenderFrameDraw MakeDraw(uint64 objectId, uint32 mesh, uint32 material) noexcept
+/// A draw of one prepared mesh and material, placed where the cooked World authored it.
+struct TraceDraw final
+{
+    uint64 ObjectId = 0;
+    uint32 Mesh = 0;
+    uint32 Material = 0;
+};
+
+RenderFrameDraw MakeDraw(const TraceDraw& source) noexcept
 {
     RenderFrameDraw draw;
-    draw.ObjectId = objectId;
+    draw.ObjectId = source.ObjectId;
     for (usize i = 0; i < RENDER_FRAME_VECTOR_ELEMENTS; ++i)
     {
         draw.MeshToWorld[i * (RENDER_FRAME_VECTOR_ELEMENTS + 1)] = 1;
     }
-    draw.Mesh = mesh;
-    draw.Material = material;
+    draw.Mesh = source.Mesh;
+    draw.Material = source.Material;
     return draw;
 }
 
@@ -255,8 +263,8 @@ Status ExtractRenderFrame(GameInstance* instance, const RenderFrameWriter* write
     }
     const uint32 materialIndex = first + RESOURCE_COUNT - 1;
     const RenderFrameDraw draws[] = {
-        MakeDraw(1, first + 1, materialIndex),
-        MakeDraw(2, first + 2, materialIndex),
+        MakeDraw({ .ObjectId = 1, .Mesh = first + 1, .Material = materialIndex }),
+        MakeDraw({ .ObjectId = 2, .Mesh = first + 2, .Material = materialIndex }),
     };
     constexpr uint32 DRAW_COUNT = sizeof(draws) / sizeof(draws[0]);
     if (status == Status::Ok)

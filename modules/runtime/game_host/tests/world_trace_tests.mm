@@ -518,7 +518,7 @@ private:
                 {
                     std::string phase;
                     static_cast<void>(event.GetString("phase", phase));
-                    mTrace += "event " + name + " " + phase + "\n";
+                    mTrace.append("event ").append(name).append(" ").append(phase).append("\n");
                 }
                 REQUIRE(mEvents.TryAdd(event) == true);
             }
@@ -570,8 +570,17 @@ rhi::HostedFrame ShowFirstFrame(PlaySession& inoutSession)
 }
 
 /// Run the reload trace with a B module whose first extraction is rejected for the expected reason.
-void RunReloadTrace(std::string_view moduleB, std::string_view expectedRejection)
+/// One B module of the reload trace and the rejection its first candidate must report.
+struct ReloadTraceCase final
 {
+    std::string_view ModuleB;
+    std::string_view Rejection;
+};
+
+void RunReloadTrace(const ReloadTraceCase& traceCase)
+{
+    const std::string_view moduleB = traceCase.ModuleB;
+    const std::string_view expectedRejection = traceCase.Rejection;
     PlaySession session(TRACE_A_PATH);
     // A0 is composed; A1 arrives and stays queued while the Editor still shows A0.
     const rhi::HostedFrame a0 = ShowFirstFrame(session);
@@ -664,13 +673,13 @@ void RunReloadTrace(std::string_view moduleB, std::string_view expectedRejection
 TEST_CASE("a supervised reload keeps A's image through an over-bound B candidate and its corrected retry",
           "[world][trace][reload][gpu]")
 {
-    RunReloadTrace(TRACE_B_OVER_BOUND_PATH, "draws");
+    RunReloadTrace({ .ModuleB = TRACE_B_OVER_BOUND_PATH, .Rejection = "draws" });
 }
 
 TEST_CASE("a supervised reload keeps A's image through an unresolved B resource and its corrected retry",
           "[world][trace][reload][gpu]")
 {
-    RunReloadTrace(TRACE_B_UNRESOLVED_PATH, "missing resource");
+    RunReloadTrace({ .ModuleB = TRACE_B_UNRESOLVED_PATH, .Rejection = "missing resource" });
 }
 
 TEST_CASE("a held viewport handoff defers extraction at three slots and recovers when released",
