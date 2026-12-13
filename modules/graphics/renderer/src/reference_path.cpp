@@ -1321,12 +1321,13 @@ rhi::RasterStatus ComputeCameraSubpathSum(const ReferenceJob& job,
                                           ReferenceCaptureInfo& inoutInfo,
                                           const ReferencePath& path,
                                           const ReferenceBsdf& bsdf,
-                                          math::Vector3 shadingNormalWorld,
-                                          math::Vector3 vertexWorld,
-                                          math::Vector3 viewWorld,
+                                          const ReferenceDirectReceiver& receiver,
                                           math::Vector3 lightSideWorld,
                                           float32& outSum) noexcept
 {
+    const math::Vector3 shadingNormalWorld = receiver.ShadingNormalWorld;
+    const math::Vector3 vertexWorld = receiver.PositionWorld;
+    const math::Vector3 viewWorld = receiver.ViewDirectionWorld;
     const ReferenceSubpathWeights& weights = path.SubpathWeights;
     outSum = 0;
     if (weights.HasLastRough == false)
@@ -1372,15 +1373,8 @@ rhi::RasterStatus ComputeSubpathNextEventWeight(const ReferenceJob& job,
 {
     outWeight = 1;
     float32 sum = 0;
-    if (ComputeCameraSubpathSum(job,
-                                inoutInfo,
-                                path,
-                                bsdf,
-                                receiver.ShadingNormalWorld,
-                                receiver.PositionWorld,
-                                receiver.ViewDirectionWorld,
-                                proposal.DirectionWorld,
-                                sum) != rhi::RasterStatus::Ready)
+    if (ComputeCameraSubpathSum(job, inoutInfo, path, bsdf, receiver, proposal.DirectionWorld, sum) !=
+        rhi::RasterStatus::Ready)
     {
         return rhi::RasterStatus::Failed;
     }
@@ -2345,15 +2339,8 @@ rhi::RasterStatus ConnectLightSubpathVertex(const ReferenceJob& job,
         return FailReferencePath(inoutInfo, path, ReferenceFailure::InvalidBsdfEvaluation);
     }
     float32 cameraSum = 0;
-    if (ComputeCameraSubpathSum(job,
-                                inoutInfo,
-                                path,
-                                bsdf,
-                                receiver.ShadingNormalWorld,
-                                receiver.PositionWorld,
-                                receiver.ViewDirectionWorld,
-                                connectionWorld,
-                                cameraSum) != rhi::RasterStatus::Ready)
+    if (ComputeCameraSubpathSum(job, inoutInfo, path, bsdf, receiver, connectionWorld, cameraSum) !=
+        rhi::RasterStatus::Ready)
     {
         return rhi::RasterStatus::Failed;
     }
@@ -3244,15 +3231,8 @@ rhi::RasterStatus PrepareReferenceVertex(const ReferenceJob& job,
         else
         {
             float32 sum = 0;
-            if (ComputeCameraSubpathSum(job,
-                                        inoutInfo,
-                                        path,
-                                        bsdf,
-                                        normal,
-                                        vertexPoint,
-                                        vertexView,
-                                        sample.Direction,
-                                        sum) != rhi::RasterStatus::Ready)
+            if (ComputeCameraSubpathSum(job, inoutInfo, path, bsdf, receiver, sample.Direction, sum) !=
+                rhi::RasterStatus::Ready)
             {
                 return rhi::RasterStatus::Failed;
             }
