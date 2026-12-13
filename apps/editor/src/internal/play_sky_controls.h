@@ -6,6 +6,7 @@
 
 #include <QDate>
 #include <QScopedPointer>
+#include <QString>
 #include <QTemporaryDir>
 #include <QWidget>
 
@@ -48,6 +49,7 @@ private:
     foundation::uint64 mSent = 0;
     foundation::uint64 mAcknowledged = 0;
     foundation::int64 mQueuedScrub = 0;
+    QString mPresentedText;
     QDate mPresentedDate;
     QDate mDragDate;
     bool mHasQueuedScrub = false;

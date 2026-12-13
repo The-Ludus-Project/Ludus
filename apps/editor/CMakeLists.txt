@@ -1648,6 +1648,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/play_start_timing_tests.cpp
         tests/play_hosted_capture_tests.cpp
         tests/play_setup_tests.cpp
+        tests/play_sky_controls_tests.cpp
         tests/play_spawn_footing_tests.cpp
         tests/browser_folder_tests.cpp
         tests/engine_pin_tests.cpp
