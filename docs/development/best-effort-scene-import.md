@@ -134,6 +134,14 @@ names only, because JSON values carry no line numbers.
 | Extensions | `KHR_lights_punctual`, `KHR_materials_emissive_strength` and `KHR_mesh_quantization` are implemented. The [scalar anisotropy profile](#gltf-anisotropy) admits an optional subset of `KHR_materials_anisotropy`. The importer rejects other required extensions with `EXTENSION_REQUIRED` and reports ignored optional extensions with `EXTENSION_IGNORED`. It also reports approximated texture transforms with `TEXTURE_APPROXIMATED`. |
 | Not imported (reported) | ambient occlusion textures (`TEXTURE_DROPPED`), skins and animation (`ANIMATION_IGNORED`, undeformed mesh with static node transforms), morph targets, sparse accessors, Draco/meshopt without an uncompressed fallback, `KHR_texture_basisu`/WebP images, `KHR_materials_*` beyond emissive strength and the scalar anisotropy profile |
 
+For an optional `KHR_texture_basisu` or `EXT_texture_webp` image, Ludus reads
+the core PNG or JPEG fallback. If `TEXTURE_UNREADABLE` names
+`textures[2].source`, the third texture lacks a usable core image index.
+Re-export with the fallback enabled and verify the texture in **Albedo** after
+a full import. If the asset requires the compressed extension, disable it on
+export so the asset can load without it. See the
+[Khronos fallback examples](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_texture_basisu/README.md).
+
 If the asset requires Draco, the CLI and World import preview reject it with
 `EXTENSION_REQUIRED`. Re-export with **Draco mesh compression** disabled. If
 Draco is optional, the importer uses ordinary accessors. It skips a
