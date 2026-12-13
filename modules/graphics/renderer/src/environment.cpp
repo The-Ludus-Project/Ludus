@@ -9,6 +9,7 @@
 #include <new>
 
 #include "internal/environment_data.h"
+#include "internal/half_float.h"
 
 // Thanks to Romain Guy and Mathias Agopian, Physically Based Rendering in
 // Filament, sections 5.3 and 9.6, https://google.github.io/filament/main/filament.html:
@@ -62,29 +63,6 @@ float64 ComputeSolidAngle(const internal::EnvironmentData& data, usize pixel) no
 math::Vector3 ReadColor(math::Vector4 value) noexcept
 {
     return {value.X, value.Y, value.Z};
-}
-// Finite nonnegative binary32 -> binary16, round-to-nearest/ties-to-even.
-// This private upload codec never receives infinities, NaNs or values above 65504.
-uint16 EncodeHalf(float32 value) noexcept
-{
-    uint32 bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    const uint32 exponent = (bits >> 23U) & 255U;
-    const uint32 mantissa = bits & 0x7fffffU;
-    if (exponent < 103U)
-    {
-        return 0;
-    }
-    if (exponent < 113U)
-    {
-        const uint32 shift = 126U - exponent;
-        const uint32 significand = mantissa | 0x800000U;
-        const uint32 halfway = uint32{1} << (shift - 1U);
-        const uint32 rounded = (significand + halfway - 1U + ((significand >> shift) & 1U)) >> shift;
-        return static_cast<uint16>(rounded);
-    }
-    const uint32 rounded = mantissa + 0xfffU + ((mantissa >> 13U) & 1U);
-    return static_cast<uint16>(((exponent - 112U) << 10U) + (rounded >> 13U));
 }
 float32 ComputeRadicalInverse(uint32 bits) noexcept
 {
@@ -427,8 +405,9 @@ rhi::RasterStatus EnvironmentMap::Initialize(rhi::DeviceHandle device,
                 const float32 channels[]{radiance.X, radiance.Y, radiance.Z, 1};
                 for (usize channel = 0; channel < 4; ++channel)
                 {
-                    static_cast<void>(TryWriteLittleEndian(EncodeHalf(math::Min(channels[channel], HALF_MAXIMUM)),
-                                                           {bytes.GetData() + offset, sizeof(uint16)}));
+                    static_cast<void>(
+                        TryWriteLittleEndian(internal::EncodeHalf(math::Min(channels[channel], HALF_MAXIMUM)),
+                                             {bytes.GetData() + offset, sizeof(uint16)}));
                     offset += sizeof(uint16);
                 }
             }

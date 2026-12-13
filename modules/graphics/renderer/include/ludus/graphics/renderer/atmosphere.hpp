@@ -6,6 +6,7 @@
 #include <ludus/foundation/math/vector.hpp>
 
 #include <ludus/graphics/renderer/lighting_layout.h>
+#include <ludus/graphics/renderer/voxel_cloud.hpp>
 
 namespace ludus::graphics::renderer
 {
@@ -276,6 +277,9 @@ struct AtmosphereDescription final
     /// inside the clear-air shell on the native atmospheric deferred renderer. ShouldLightScene enables depth
     /// clipping at opaque surfaces beyond the emission base. Surface lighting and reference captures omit it.
     AuroraLayerDescription Aurora{};
+    /// Optional bounded voxel cloud, a prototype drawn in front of Clouds where the clustered deferred graph draws
+    /// the layer; the layer remains the fallback on other graphs and views.
+    VoxelCloudDescription VoxelCloud{};
 };
 /// Compute the signed altitude in metres above an Earth clear-sky surface.
 /// Invalid anchor, up or eye coordinates preserve outAltitudeMetres.

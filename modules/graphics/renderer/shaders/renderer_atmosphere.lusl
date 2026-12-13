@@ -1,5 +1,5 @@
 // Atmosphere table and display passes: the transmittance, multiple-scattering and sky-view tables,
-// and the background display. Port of renderer_atmosphere.slang (LUSL L5d wave 2). The four
+// the voxel cloud atlas copy and the background display. Port of renderer_atmosphere.slang (LUSL L5d wave 2). The four
 // recipes share one slot table: the view uniform, then the transmittance, sky and multiple tables.
 // The transport, celestial, cloud and aurora libraries stay Slang, because the deferred lighting
 // recipes and render-graph helpers include them, and are reached through `extern slang`.
@@ -12,6 +12,7 @@
 // libraries name the layer counts CLOUD_LAYER_UNIFORM_ROWS and AURORA_LAYER_UNIFORM_ROWS.
 static const uint32 CLOUD_LAYER_ROWS = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
 static const uint32 AURORA_LAYER_ROWS = LUDUS_AURORA_LAYER_UNIFORM_ROWS;
+static const uint32 VOXEL_CLOUD_ROWS = LUDUS_VOXEL_CLOUD_UNIFORM_ROWS;
 static const uint32 CLIP_TO_EYE_ROWS = 4;
 
 extern slang "display_tone_mapping.slang"
@@ -147,6 +148,29 @@ extern slang "renderer_cloud_layer.slang"
                                 in float32x3 clearRadiance);
 };
 
+extern slang "renderer_voxel_cloud.slang"
+{
+    struct VoxelCloudParameters
+    {
+        float32x4 AxisXWorld;
+        float32x4 UpWorld;
+        float32x4 AxisZWorld;
+        float32x4 CameraLocal;
+        float32x4 Medium;
+    };
+
+    VoxelCloudParameters UnpackVoxelCloud(in float32x4 rows[VOXEL_CLOUD_ROWS]);
+    CloudLayerSegment IntegrateVoxelCloud(in Texture2D<float32x4> table,
+                                          in Texture2D<float32x4> skyTable,
+                                          in VoxelCloudParameters cloud,
+                                          in float32x3 directionWorld,
+                                          in float32x3 upWorld,
+                                          in float32x3 sunWorld,
+                                          in float32x3 solarIlluminance,
+                                          in float32 heightKilometres,
+                                          in float32 maximumMetres);
+};
+
 static const uint32 ZENITH_SAMPLES = LUDUS_ATMOSPHERE_MULTIPLE_ZENITH_SAMPLES;
 static const uint32 AZIMUTH_SAMPLES = LUDUS_ATMOSPHERE_MULTIPLE_AZIMUTH_SAMPLES;
 static const uint32 MULTIPLE_STEPS = LUDUS_ATMOSPHERE_MULTIPLE_STEPS;
@@ -175,12 +199,15 @@ struct AtmosphereViewParameters
     float32x4 PlanetIlluminance[ATMOSPHERE_PLANET_CAPACITY];
     float32x4 CloudLayer[CLOUD_LAYER_ROWS];
     float32x4 AuroraLayer[AURORA_LAYER_ROWS];
+    float32x4 VoxelCloud[VOXEL_CLOUD_ROWS];
 };
 
 ConstantBuffer<AtmosphereViewParameters> atmosphereView;
 Texture2D<float32x4> atmosphereTransmittance;
 Texture2D<float32x4> atmosphereSky;
 Texture2D<float32x4> atmosphereMultiple;
+// The voxel cloud's field as an RGBA16F atlas of LUDUS_VOXEL_CLOUD_ATLAS_HEIGHT rows, uploaded once by the program.
+Texture2D<float32x4> voxelCloudSource;
 
 [stage(fragment)]
 float32x4 AtmosphereTransmittanceMain(in DeferredVarying input)
@@ -247,6 +274,16 @@ float32x4 AtmosphereCloudShadowMain(in DeferredVarying input)
                                                        uint32x2(input.PositionClip.xy) -
                                                        uint32x2(0, LUDUS_CLOUD_SHADOW_MAP_ROW));
     return float32x4(transmittance, transmittance, transmittance, 1.0);
+}
+
+// The voxel cloud atlas in the transmittance table's texture from row LUDUS_VOXEL_CLOUD_ATLAS_ROW: a copy of
+// voxelCloudSource, drawn every frame the view has a voxel cloud, like the cloud shadow map, because the transmittance
+// table's first draw clears the whole texture.
+[stage(fragment)]
+float32x4 AtmosphereVoxelCloudCopyMain(in DeferredVarying input)
+{
+    int32x2 texel = int32x2(input.PositionClip.xy) - int32x2(0, LUDUS_VOXEL_CLOUD_ATLAS_ROW);
+    return voxelCloudSource.Load(int32x3(texel, 0));
 }
 
 float32x3 GetViewDirectionWorld(in float32x2 positionPixel)
@@ -428,6 +465,49 @@ float32x3 ComposeSkyCloudLayer(in float32x3 directionWorld, in float32x3 clearRa
                              clearRadiance);
 }
 
+// The voxel cloud in front of the sky composed so far, which includes the cloud layer. Like the layer, the ray continues
+// to the ground or the top of the shell, and the air in front of the cloud's entry is integrated in the layer's shade.
+float32x3 ComposeSkyVoxelCloud(in float32x3 directionWorld, in float32x3 skyRadiance)
+{
+    float32 height = atmosphereView.RadialUpWorld.w;
+    float32x3 upWorld = atmosphereView.RadialUpWorld.xyz;
+    float32x3 sunWorld = atmosphereView.DirectionToSunWorld.xyz;
+    float32 zenithCosine = clamp(dot(directionWorld, upWorld), -1.0, 1.0);
+    bool isGroundHit = zenithCosine < ComputeHorizonCosine(height);
+    float32 boundary =
+        isGroundHit == true ? GetDistanceToGround(height, zenithCosine) : GetDistanceToTop(height, zenithCosine);
+    CloudLayerSegment cloud = IntegrateVoxelCloud(atmosphereTransmittance,
+                                                  atmosphereSky,
+                                                  UnpackVoxelCloud(atmosphereView.VoxelCloud),
+                                                  directionWorld,
+                                                  upWorld,
+                                                  sunWorld,
+                                                  atmosphereView.SolarIlluminance.xyz,
+                                                  height,
+                                                  boundary * CLOUD_LAYER_METRES_PER_KILOMETRE);
+    if (cloud.ExitMetres <= cloud.EntryMetres)
+    {
+        return skyRadiance;
+    }
+    AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(atmosphereView.CloudLayer),
+                                                             atmosphereTransmittance,
+                                                             sunWorld);
+    AtmosphereSegment air = IntegrateShadedAtmosphere(atmosphereTransmittance,
+                                                      atmosphereMultiple,
+                                                      height,
+                                                      zenithCosine,
+                                                      atmosphereView.DirectionToSunWorld.w,
+                                                      clamp(dot(directionWorld, sunWorld), -1.0, 1.0),
+                                                      cloud.EntryMetres / CLOUD_LAYER_METRES_PER_KILOMETRE,
+                                                      CLOUD_LAYER_AIR_STEPS,
+                                                      atmosphereView.Lighting.x > 0.0,
+                                                      shade);
+    return ComposeCloudLayer(cloud,
+                             air.Radiance * atmosphereView.SolarIlluminance.xyz,
+                             air.Transmittance,
+                             skyRadiance);
+}
+
 [stage(fragment)]
 float32x4 AtmosphereDisplayMain(in DeferredVarying input)
 {
@@ -472,6 +552,10 @@ float32x4 AtmosphereDisplayMain(in DeferredVarying input)
     if (atmosphereView.CloudLayer[0].w > 0.0)
     {
         radiance = ComposeSkyCloudLayer(directionWorld, radiance);
+    }
+    if (atmosphereView.VoxelCloud[0].w > 0.0)
+    {
+        radiance = ComposeSkyVoxelCloud(directionWorld, radiance);
     }
     if (atmosphereView.Output.z > 0.0)
     {

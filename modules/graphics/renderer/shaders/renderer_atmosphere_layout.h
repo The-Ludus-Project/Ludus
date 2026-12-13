@@ -70,6 +70,26 @@
 #define LUDUS_CLOUD_SHADOW_MAP_TEXEL_METRES 100.0
 #define LUDUS_CLOUD_SHADOW_MAP_BASE_TOLERANCE_METRES 1.0
 #define LUDUS_CLOUD_SHADOW_MAP_BELOW_BASE_METRES 0.5
+// Voxel cloud prototype (VoxelCloudDescription, renderer_voxel_cloud.slang): float4 rows of its uniform in the sky
+// and deferred uniforms (VoxelCloudUniform); the voxel counts of its field (voxel_cloud.hpp); the atlas of the field in
+// the transmittance table's texture below the cloud shadow map, one 64 x 64 X-Z slice per Y layer, eight slices per
+// atlas row, with density in red and the distance to the nearest occupied voxel, in voxels, in green; the most view
+// steps of one march; and the march toward the Sun: its sample count, its first step in voxels (each later step
+// doubles) and the octaves of the multiple-scattering approximation, each halving the weight, the optical depth and
+// the phase asymmetry of the last.
+#define LUDUS_VOXEL_CLOUD_UNIFORM_ROWS 5
+#define LUDUS_VOXEL_CLOUD_COUNT_X 64
+#define LUDUS_VOXEL_CLOUD_COUNT_Y 32
+#define LUDUS_VOXEL_CLOUD_COUNT_Z 64
+#define LUDUS_VOXEL_CLOUD_ATLAS_SLICES_PER_ROW 8
+#define LUDUS_VOXEL_CLOUD_ATLAS_ROW 576
+#define LUDUS_VOXEL_CLOUD_ATLAS_HEIGHT 256
+#define LUDUS_VOXEL_CLOUD_MAXIMUM_DISTANCE_VOXELS 64.0
+#define LUDUS_VOXEL_CLOUD_MAXIMUM_STEPS 256
+#define LUDUS_VOXEL_CLOUD_SUN_STEPS 6
+#define LUDUS_VOXEL_CLOUD_SUN_FIRST_STEP_VOXELS 0.5
+#define LUDUS_VOXEL_CLOUD_SCATTERING_OCTAVES 3
+#define LUDUS_VOXEL_CLOUD_OCTAVE_FACTOR 0.5
 // Upper bound in metres of any path through an admitted slab, used to clip rays toward the Sun.
 #define LUDUS_CLOUD_LAYER_MAXIMUM_PATH_METRES 1000000.0
 
