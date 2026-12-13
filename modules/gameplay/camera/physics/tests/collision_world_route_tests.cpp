@@ -17,6 +17,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -378,9 +379,12 @@ struct RouteRecord final
     uint32 FirstBlockerTick = ROUTE_TICKS;
     uint32 LastBlockerTick = 0;
     float64 LargestStep = 0;
+    usize Queries = 0;
+    usize PeakQueries = 0;
+    uint32 Waypoints = 0;
 };
 
-RouteRecord ReplayRoute(const RoutePath& path, BlockerKind kind, float64 startSeconds)
+RouteRecord ReplayRoute(const RoutePath& path, BlockerKind kind, float64 startSeconds, bool shouldTryDetour = true)
 {
     Scene scene;
     AddCorridor(scene, path);
@@ -394,7 +398,9 @@ RouteRecord ReplayRoute(const RoutePath& path, BlockerKind kind, float64 startSe
         blocker = scene.Add(GetMovingBlockerCenter(0, startSeconds), BLOCKER_HALF_EXTENTS, BLOCKER);
     }
     CameraDirector director;
-    REQUIRE(director.SetBaseRig(MakeChase(MakeCollision())) == CameraStatus::Success);
+    CameraCollisionParameters parameters = MakeCollision();
+    parameters.ShouldTryDetour = shouldTryDetour;
+    REQUIRE(director.SetBaseRig(MakeChase(parameters)) == CameraStatus::Success);
     RouteRecord record;
     bool hasPrevious = false;
     math::Vector3d previous{};
@@ -424,6 +430,18 @@ RouteRecord ReplayRoute(const RoutePath& path, BlockerKind kind, float64 startSe
         }
         CAPTURE(tick);
         CheckSafety(scene, sample, trace, hasPrevious == true ? &previous : nullptr);
+        record.Queries += trace.Collision.QueryCount;
+        record.PeakQueries = math::Max(record.PeakQueries, trace.Collision.QueryCount);
+        if (trace.Collision.Detour == CameraDetourOutcome::Waypoint)
+        {
+            ++record.Waypoints;
+            CHECK(trace.CutReason == CameraCutReason::None);
+            const math::Vector3d pivot = trace.Incoming.Pivot;
+            const math::Vector3d proposed =
+                pivot + (trace.Collision.DesiredEyeWorld - pivot) * trace.Collision.BoomScale;
+            CHECK(scene.GetSegmentClearance(sample.Pose.Position, proposed) >=
+                  trace.Collision.GuardRadius - CLEARANCE_TOLERANCE);
+        }
         record.Eyes[tick] = sample.Pose.Position;
         record.Candidates[tick] = trace.Collision.Candidate;
         if (trace.CutReason == CameraCutReason::CollisionCorrection)
@@ -595,7 +613,11 @@ TEST_CASE("Chase camera rounds a corner past static and moving blockers", "[came
     CHECK(control.Cuts == 0);
     CHECK(control.FirstBlockerTick == ROUTE_TICKS);
 
+    const RouteRecord localFixed = ReplayRoute(path, BlockerKind::Static, 0, false);
     const RouteRecord fixed = ReplayRoute(path, BlockerKind::Static, 0);
+    REQUIRE(localFixed.FailedTicks == 0);
+    CHECK(fixed.Cuts <= localFixed.Cuts);
+    CHECK(fixed.LargestStep <= localFixed.LargestStep);
     CHECK(fixed.FailedTicks == 0);
     CHECK(fixed.FirstBlockerTick < ROUTE_TICKS);
     const uint32 fixedRegain = MeasureRegainTicks(fixed, control);
@@ -606,6 +628,10 @@ TEST_CASE("Chase camera rounds a corner past static and moving blockers", "[came
             fixed.LargestStep,
             fixedRegain);
     CHECK(fixedRegain <= 60);
+    const uint32 localFixedRegain = MeasureRegainTicks(localFixed, control);
+    SUCCEED("static local last " << localFixed.LastBlockerTick << " cuts " << localFixed.Cuts << " step "
+                                 << localFixed.LargestStep << " regain " << localFixedRegain << " queries "
+                                 << localFixed.Queries);
 
     // Blocker start ticks whose nominal boom entry is one tick before, at and one tick after the corner tick,
     // derived from geometry alone.
@@ -623,6 +649,7 @@ TEST_CASE("Chase camera rounds a corner past static and moving blockers", "[came
             }
         }
         REQUIRE(startSeconds >= 0);
+        const RouteRecord local = ReplayRoute(path, BlockerKind::Moving, startSeconds, false);
         const RouteRecord moving = ReplayRoute(path, BlockerKind::Moving, startSeconds);
         const uint32 regain = MeasureRegainTicks(moving, control);
         CAPTURE(target,
@@ -637,15 +664,27 @@ TEST_CASE("Chase camera rounds a corner past static and moving blockers", "[came
         CHECK(moving.FailedTicks == 0);
         CHECK(moving.FirstBlockerTick < ROUTE_TICKS);
         CHECK(moving.FirstBlockerTick >= target - 1);
-        CHECK(regain <= 60);
+        REQUIRE(local.FailedTicks == 0);
+        CHECK(local.Waypoints == 0);
+        CHECK(moving.Waypoints > 0);
+        CHECK(moving.CandidateSwitches == 0);
+        CHECK(moving.Cuts < local.Cuts);
+        CHECK(moving.LargestStep <= local.LargestStep);
+        CHECK(regain <= 5);
         // Record the measurements in the -s report.
         SUCCEED("arrival " << target << " start " << startSeconds << " first " << moving.FirstBlockerTick << " last "
                            << moving.LastBlockerTick << " cuts " << moving.Cuts << " switches "
-                           << moving.CandidateSwitches << " largest step " << moving.LargestStep << " regain "
-                           << regain);
+                           << moving.CandidateSwitches << " largest step " << moving.LargestStep << " regain " << regain
+                           << " queries " << moving.Queries << " peak " << moving.PeakQueries << " waypoints "
+                           << moving.Waypoints << " local cuts " << local.Cuts << " step " << local.LargestStep
+                           << " regain " << MeasureRegainTicks(local, control) << " queries " << local.Queries
+                           << " peak " << local.PeakQueries);
 
         // Replays at fixed ticks reproduce the same accepted eyes exactly.
         const RouteRecord replay = ReplayRoute(path, BlockerKind::Moving, startSeconds);
+        CHECK(replay.Queries == moving.Queries);
+        CHECK(replay.Cuts == moving.Cuts);
+        CHECK(replay.FailedTicks == 0);
         for (uint32 tick = 0; tick < ROUTE_TICKS; ++tick)
         {
             CHECK(replay.Eyes[tick] == moving.Eyes[tick]);
@@ -655,5 +694,119 @@ TEST_CASE("Chase camera rounds a corner past static and moving blockers", "[came
                             << control.LargestStep << "; static first " << fixed.FirstBlockerTick << " last "
                             << fixed.LastBlockerTick << " cuts " << fixed.Cuts << " switches "
                             << fixed.CandidateSwitches << " largest step " << fixed.LargestStep << " regain "
-                            << fixedRegain);
+                            << fixedRegain << " control queries " << control.Queries << " peak " << control.PeakQueries
+                            << " static queries " << fixed.Queries << " peak " << fixed.PeakQueries);
+}
+
+TEST_CASE("A clear corridor endpoint needs a reachable route", "[camera][collision][physics][corridor]")
+{
+    // The right wall protrudes across the eye's straight path. Extending the left wall past the bend
+    // blocks only the return leg. These marks are fixed independently of the solver's output.
+    constexpr math::Vector3d START{1.5, 1.5, 0};
+    constexpr math::Vector3d MARK{1.1, 1.5, 1.05};
+    constexpr math::Vector3d GOAL{1.5, 1.5, 1.25};
+    constexpr math::Vector3d PIVOT{0, 1.5, 0};
+    constexpr uint32 OBSERVATION_TICKS = 4;
+    constexpr usize OPTION_COUNT = 2;
+    constexpr ludus::foundation::StaticArray<bool, OPTION_COUNT> OPTIONS{{false, true}};
+    for (const bool isBlocked : OPTIONS)
+    {
+        Scene scene;
+        scene.Add({-0.5, 1, 0}, {0.1, 2, 3}, 1);
+        scene.Add({2, 1, 0}, {0.1, 2, 3}, 2);
+        scene.Add({1.75, 1, 0.825}, {0.27, 2, 0.025}, BLOCKER);
+        if (isBlocked == true)
+        {
+            scene.Add({0.4, 1, 1.3}, {0.81, 2, 0.01}, 3);
+        }
+        float64 guard = 0;
+        REQUIRE(TryComputeCameraGuardRadius(MakeLens(), ASPECT, MakeCollision(), guard) == CameraStatus::Success);
+        REQUIRE(scene.GetPointClearance(GOAL) > guard);
+        REQUIRE(scene.GetSegmentClearance(PIVOT, GOAL) > guard);
+        REQUIRE(scene.GetSegmentClearance(START, GOAL) < guard);
+        REQUIRE(scene.GetSegmentClearance(PIVOT, MARK) > guard);
+        REQUIRE(scene.GetSegmentClearance(START, MARK) > guard);
+        REQUIRE((scene.GetSegmentClearance(MARK, GOAL) < guard) == isBlocked);
+
+        for (const bool shouldTryDetour : OPTIONS)
+        {
+            CAPTURE(isBlocked, shouldTryDetour);
+            CameraDirector director;
+            CameraRigRequest rig = MakeChase(MakeCollision());
+            rig.Definition.Orbit.ShoulderOffset.X = 1.5F;
+            rig.Definition.Orbit.ArmLength = 1.25F;
+            rig.Definition.Collision.ShouldTryDetour = shouldTryDetour;
+            REQUIRE(director.SetBaseRig(rig) == CameraStatus::Success);
+            CameraTargetSample targets[] = {{ .Position = {0, 0, -1.25}, .BindingId = SUBJECT }};
+            CameraFrameInput frame{ .DeltaSeconds = TICK_SECONDS, .Targets = targets };
+            CameraSample sample;
+            CameraDirectorTrace trace;
+            REQUIRE(scene.Update(director, frame, 1, sample, trace) == CameraStatus::Success);
+            CheckSafety(scene, sample, trace, nullptr);
+            REQUIRE(sample.Pose.Position == START);
+            targets[0].Position.Z = 0;
+            uint32 lostTicks = 0;
+            uint32 recoveryTick = 0;
+            usize queries = 0;
+            for (uint32 tick = 1; tick <= OBSERVATION_TICKS; ++tick)
+            {
+                CAPTURE(tick);
+                const math::Vector3d previous = sample.Pose.Position;
+                frame.CurrentTick = tick + 1;
+                REQUIRE(scene.Update(director, frame, tick + 1, sample, trace) == CameraStatus::Success);
+                CheckSafety(scene, sample, trace, &previous);
+                REQUIRE(trace.CutReason == CameraCutReason::None);
+                REQUIRE(trace.Collision.DesiredEyeWorld == GOAL);
+                queries += trace.Collision.QueryCount;
+                if (math::Distance(sample.Pose.Position, GOAL) > REGAINED_DISTANCE)
+                {
+                    ++lostTicks;
+                }
+                else if (recoveryTick == 0)
+                {
+                    recoveryTick = tick;
+                }
+                if (shouldTryDetour == false || isBlocked == true)
+                {
+                    CameraDetourOutcome expected = CameraDetourOutcome::NotTried;
+                    if (shouldTryDetour == true)
+                    {
+                        expected =
+                            tick == 1 ? CameraDetourOutcome::SecondLegBlocked : CameraDetourOutcome::FirstLegBlocked;
+                    }
+                    CHECK(trace.Collision.Detour == expected);
+                    CHECK(trace.Collision.IsMovementBlocked == true);
+                    CHECK(trace.Collision.BlockerId == BLOCKER);
+                    CHECK(sample.Pose.Position.Z < MARK.Z);
+                }
+                else if (tick == 1)
+                {
+                    CHECK(trace.Collision.Detour == CameraDetourOutcome::Waypoint);
+                    CHECK(math::Distance(sample.Pose.Position, MARK) < CLEARANCE_TOLERANCE);
+                    CHECK(trace.Collision.QueryCount == 6);
+                }
+                else
+                {
+                    CHECK(trace.Collision.Detour == CameraDetourOutcome::NotTried);
+                    CHECK(sample.Pose.Position == GOAL);
+                }
+            }
+            const bool canRecover = shouldTryDetour == true && isBlocked == false;
+            CHECK(recoveryTick == (canRecover == true ? 2U : 0U));
+            CHECK(lostTicks == (canRecover == true ? 1U : OBSERVATION_TICKS));
+            SUCCEED("corridor detour " << shouldTryDetour << " blocked " << isBlocked << " recovery tick "
+                                       << recoveryTick << " lost ticks " << lostTicks << " queries " << queries);
+            if (isBlocked == true && shouldTryDetour == true)
+            {
+                // No candidate or held eye survives. Keep the drawable publication and report the failure.
+                const CameraSample drawable = sample;
+                Scene enclosed;
+                enclosed.Add({0, 1, 0}, {3, 3, 3}, 4);
+                CHECK(enclosed.Update(director, frame, OBSERVATION_TICKS + 2, sample, trace) ==
+                      CameraStatus::NoValidPose);
+                CHECK(sample == drawable);
+                CHECK(director.GetPublished() == drawable);
+            }
+        }
+    }
 }
