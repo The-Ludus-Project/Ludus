@@ -242,7 +242,7 @@ Status internal::ValidateRaycast(const RaycastInput& input) noexcept
 class TriangleMeshRaycaster final
 {
 public:
-    enum class Mode
+    enum class Mode : uint8
     {
         MeshClosest,
         ColliderClosest,
