@@ -475,6 +475,14 @@ struct ReferenceCaptureDescription final
     /// the axis is blocked. It halves the emitted power. Recorded in the integral key. True with Scalar polarization is
     /// rejected as InvalidDescription.
     bool HasOpticalLightPolarizer = false;
+    /// Polarimetric only: a uniform uniaxial birefringent plate in front of the camera, between the scene and the
+    /// analyzer, that every camera ray crosses at its own incidence. It is an ideal linear retarder whose
+    /// eigenpolarizations are the ordinary and extraordinary waves' and whose retardance at a path's optical wavelength
+    /// is that of their order-0 paths (Steinberg, EGSR 2019, Eqs. (2) and (24)); its faces transmit fully and reflect
+    /// nothing, and the indices do not disperse (render-graph-authoring.md, "Birefringent plate"). Recorded in the
+    /// integral key. True with Scalar polarization, a nonfinite or zero normal or axis, an index below one or a
+    /// negative or nonfinite thickness is rejected as InvalidDescription.
+    bool HasOpticalPlate = false;
     /// The ellipticity angle chi, in radians within [-pi/4, pi/4], of the state that the camera analyzer transmits:
     /// the analyzer is a quarter-wave retarder whose fast axis is the projected OpticalAnalyzerAxisWorld, followed by a
     /// linear polarizer turned by chi from it toward cross(propagation, axis), where the propagation points into the
@@ -496,6 +504,20 @@ struct ReferenceCaptureDescription final
     /// The light polarizer's world axis when HasOpticalLightPolarizer; finite and nonzero, otherwise
     /// InvalidDescription. Need not be unit length.
     ludus::foundation::math::Vector3 OpticalLightPolarizerAxisWorld{1, 0, 0};
+    /// The plate's normal when HasOpticalPlate; finite and nonzero, either side. Need not be unit length.
+    ludus::foundation::math::Vector3 OpticalPlateNormalWorld{0, 0, 1};
+    /// The plate's optic axis when HasOpticalPlate; finite and nonzero, either sense. Need not be unit length.
+    ludus::foundation::math::Vector3 OpticalPlateAxisWorld{1, 0, 0};
+    /// The plate's ordinary refractive index when HasOpticalPlate; at least one. An extraordinary index equal to it
+    /// makes an isotropic plate that leaves every measurement unchanged.
+    foundation::float32 OpticalPlateOrdinaryIndex = 1;
+    /// The plate's extraordinary refractive index when HasOpticalPlate, for light polarized along the optic axis; at
+    /// least one. Above the ordinary index the plate is positively birefringent (quartz), below it negatively
+    /// (calcite).
+    foundation::float32 OpticalPlateExtraordinaryIndex = 1;
+    /// The plate's thickness in world metres when HasOpticalPlate, on the scale of OpticalWavelengthWorld: the
+    /// retardance depends on its ratio to each path's optical wavelength.
+    foundation::float32 OpticalPlateThicknessWorld = 0;
     /// Zero retains geometric reference transport. Positive metres enable scalar paraxial Gaussian-mode
     /// coupling on light connections, including coherent diffraction by successive scene regions. Directional lights
     /// and the environment connect as one spatially coherent beam per direction from a plane beyond the scene's

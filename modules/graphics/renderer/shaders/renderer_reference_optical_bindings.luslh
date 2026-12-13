@@ -103,4 +103,9 @@ extern slang "renderer_reference_optical_bindings.slang"
                                                           in float32x3 analyzerAxisWorld,
                                                           in float32 ellipticity);
     float32 MeasureWaveEllipticalPolarizer(in WavePolarization state, in float32x3 axisWorld, in float32 ellipticity);
+    void ApplyWaveBirefringentPlate(inout WavePolarization inoutState,
+                                    in float32x3 normalWorld,
+                                    in float32x3 opticAxisWorld,
+                                    in float32x2 indices,
+                                    in float32 wavenumberThickness);
 };
