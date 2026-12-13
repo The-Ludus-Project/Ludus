@@ -5926,10 +5926,16 @@ void WorldWorkspace::addProbeBakeStatus(QFormLayout& inoutRows, const QCheckBox&
                 case WorldProbeBakeStatus::Baking:
                     message = QStringLiteral("Baking the current World…");
                     break;
-                case WorldProbeBakeStatus::Ready:
+                case WorldProbeBakeStatus::Ready: {
                     message = QStringLiteral("Ready for the current World.");
+                    const QString warning = preview.GetSurfaceBakeState().DescribeRejectedProbes(preview.Scene());
+                    if (warning.isEmpty() == false)
+                    {
+                        message += QLatin1Char(' ') + warning;
+                    }
                     viewportUse = describeProbeViewportUse();
                     break;
+                }
                 case WorldProbeBakeStatus::Failed:
                     message = preview.GetSurfaceBakeFailure();
                     canRetry = true;
@@ -5987,8 +5993,8 @@ QString WorldWorkspace::describeProbeViewportUse()
                                     "the receiver meshes are renderable.");
     }
     return shown.ProbeReceiverDraws == 1
-               ? QStringLiteral("Probe GI in use on 1 receiver draw.")
-               : QStringLiteral("Probe GI in use on %1 receiver draws.").arg(shown.ProbeReceiverDraws);
+               ? QStringLiteral("Probe atlas bound to 1 receiver draw.")
+               : QStringLiteral("Probe atlas bound to %1 receiver draws.").arg(shown.ProbeReceiverDraws);
 }
 
 void WorldWorkspace::configureProbeVolumeFields(QWidget& inoutGroup,
