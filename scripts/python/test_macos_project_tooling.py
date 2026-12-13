@@ -9,10 +9,11 @@ from unittest.mock import patch
 
 from ludus_tools import creation_engine, native, operations, project_setup as setup
 from ludus_tools.create import create_project
-from ludus_tools.errors import ToolingError
+from ludus_tools.errors import SDK_INCOMPATIBLE, ToolingError
 from ludus_tools.identity import load_prefix_manifest
 from ludus_tools.sdkstore import SdkStore, default_store_root
-from test_ludus_tools import _manifest_json, _write_sdk_prefix
+from test_ludus_tools import _make_sdk_tar, _manifest_json, _write_sdk_prefix
+import test_ludus_ci_setup as ci
 import test_project_setup as fixtures
 
 
@@ -47,6 +48,48 @@ class MacosProjectSetupTests(fixtures.ProjectSetupTests):
             if preset["name"].startswith("macos-"):
                 preset["condition"] = True
         setup.write_object(path, presets)
+
+    # Thanks to Diomidis Spinellis, "Don't Install Software by Hand" (IEEE Software
+    # 29(4), pp. 86–87, https://www.spinellis.gr/pubs/jrnl/2005-IEEESW-TotT/html/v29n4.html),
+    # and Dolstra, Visser and de Jonge, "Imposing a Memory Management Discipline on
+    # Software Deployment" (ICSE 2004 §§2, 6, https://eelcovisser.org/publications/2004/DolstraVJ04.pdf).
+    # Check the installed variant as a postcondition independent of the archive digest.
+    @unittest.skipIf(os.name == "nt", "runs POSIX stand-ins for gh and ludus")
+    def test_generated_ci_archive_must_match_the_development_profile(self):
+        manifest = dict(self.manifest(), source_revision=ci.TOOLS_REF)
+        for flavor in ("Development", "Release"):
+            root = self.root / flavor
+            root.mkdir()
+            with self.subTest(flavor=flavor), patch.dict(os.environ, {"LUDUS_SDK_STORE": str(root / "store")}):
+                if flavor == "Release":
+                    manifest.update(build_flavor=flavor,
+                                    sdk_variant="assert-v2-Release-Release-dialogs-0-asan-0-ubsan-0-tsan-0",
+                                    assert_policy=dict(manifest["assert_policy"], enable_asserts=False,
+                                                       break_on_check=False))
+                archive = root / "game-sdk.tar"
+                _make_sdk_tar(archive, manifest)
+                profile, prefix = ci.archive_repair_inputs(self, root, self.profile, archive.read_bytes())
+                self.assertEqual(profile, self.profile)
+                identity = load_prefix_manifest(Path(prefix))
+                self.assertEqual((identity.engine_version, identity.source_revision, identity.target_triple,
+                                  identity.flavor), (manifest["version"], ci.TOOLS_REF, "arm64-apple-darwin", flavor))
+
+                self.calls.clear()
+                options = dict(tooling_root=self.tools, sdk=Path(prefix), profile=profile, runner=self.runner)
+                if flavor == "Development":
+                    setup.repair_project(self.project, **options)
+                    local = setup.read_object(self.project / "CMakeUserPresets.json")
+                    preset, = local["configurePresets"]
+                    self.assertEqual(preset["cacheVariables"]["CMAKE_PREFIX_PATH"], prefix)
+                    self.assertEqual(preset["name"], "ludus-local-" + self.profile)
+                    self.assertIn(["--build", "--preset", preset["name"]], [call[1:] for call in self.calls])
+                else:
+                    before = self.snapshot()
+                    with self.assertRaisesRegex(ToolingError, "flavor: expected 'Development', got 'Release'") as error:
+                        setup.repair_project(self.project, **options)
+                    self.assertEqual(error.exception.code, SDK_INCOMPATIBLE)
+                    self.assertEqual(self.calls, [])
+                    self.assertEqual(self.snapshot(), before)
 
     def test_mac_flags_match_sdk_and_avoid_producer_conan_paths(self):
         producer = self.tools / "out/conan" / self.profile

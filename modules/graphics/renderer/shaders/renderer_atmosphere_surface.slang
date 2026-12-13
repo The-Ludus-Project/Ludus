@@ -383,15 +383,43 @@ void IntegrateClearAtmosphereViewSegment(in float3 positionWorld,
     outTransmittance = segment.Transmittance;
     outInscattered = deferredView.AtmosphereIlluminance.rgb * segment.Radiance;
 }
-// The view segment from the camera to positionWorld, through the clear air and the optional cloud layer. A surface's
-// radiance L reaches the camera as L * outTransmittance + outInscattered. The cloud sits between the air in front of
-// its entry and the rest of the segment (ComposeCloudLayer), which keeps the composition affine in L.
+// Composes one cloud segment along the view segment: the air in front of the cloud's entry, then the cloud, then the
+// rest of the segment composed so far, which keeps the composition affine in the surface radiance (ComposeCloudLayer).
+void ComposeAtmosphereCloudSegment(in CloudLayerSegment segment,
+                                   in float3 originWorld,
+                                   in float3 rayWorld,
+                                   inout float3 inoutTransmittance,
+                                   inout float3 inoutInscattered)
+{
+    if (segment.ExitMetres <= segment.EntryMetres)
+    {
+        return;
+    }
+    float3 airTransmittance;
+    float3 airInscattered;
+    IntegrateClearAtmosphereViewSegment(originWorld + rayWorld * segment.EntryMetres, airTransmittance, airInscattered);
+    inoutInscattered = airInscattered + airTransmittance * segment.Radiance +
+                       segment.Transmittance * (inoutInscattered - airInscattered);
+    inoutTransmittance *= segment.Transmittance;
+}
+
+// The view segment from the camera to positionWorld, through the clear air, the optional cloud layer and the optional
+// voxel cloud. A surface's radiance L reaches the camera as L * outTransmittance + outInscattered. Each cloud sits
+// between the air in front of its entry and the rest of the segment (ComposeAtmosphereCloudSegment); the voxel cloud
+// is composed in front of the layer. The skin resolves omit the voxel cloud: its march is too large for the Metal
+// compiler service on that recipe, like the exact cloud shadow march.
 void IntegrateAtmosphereViewSegment(in float3 positionWorld, out float3 outTransmittance, out float3 outInscattered)
 {
     IntegrateClearAtmosphereViewSegment(positionWorld, outTransmittance, outInscattered);
     CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
     AuroraLayerParameters aurora = UnpackAuroraLayer(deferredView.AtmosphereAuroraLayer);
-    if (cloud.AxisXWorld.w <= 0 && aurora.AxisXWorld.w <= 0)
+#if defined(LUDUS_DEFERRED_SKIN) && LUDUS_DEFERRED_SKIN != 0
+    bool hasVoxelCloud = false;
+#else
+    VoxelCloudParameters voxelCloud = UnpackVoxelCloud(deferredView.AtmosphereVoxelCloud);
+    bool hasVoxelCloud = voxelCloud.AxisXWorld.w > 0;
+#endif
+    if (cloud.AxisXWorld.w <= 0 && aurora.AxisXWorld.w <= 0 && hasVoxelCloud == false)
     {
         return;
     }
@@ -412,31 +440,36 @@ void IntegrateAtmosphereViewSegment(in float3 positionWorld, out float3 outTrans
                 emission * SampleTransmittance(atmosphereTransmittanceTexture, height, dot(upWorld, rayWorld));
         }
     }
-    if (cloud.AxisXWorld.w <= 0)
+    if (cloud.AxisXWorld.w > 0)
     {
-        return;
+        CloudLayerSegment segment = IntegrateCloudLayer(atmosphereTransmittanceTexture,
+                                                        atmosphereSkyTexture,
+                                                        cloud,
+                                                        rayWorld,
+                                                        upWorld,
+                                                        sunWorld,
+                                                        deferredView.AtmosphereIlluminance.rgb,
+                                                        deferredView.AtmosphereRadialUpWorld.w,
+                                                        clamp(dot(rayWorld, upWorld), -1, 1),
+                                                        clamp(dot(sunWorld, upWorld), -1, 1),
+                                                        distanceMetres);
+        ComposeAtmosphereCloudSegment(segment, originWorld, rayWorld, outTransmittance, outInscattered);
     }
-    CloudLayerSegment segment = IntegrateCloudLayer(atmosphereTransmittanceTexture,
-                                                    atmosphereSkyTexture,
-                                                    cloud,
-                                                    rayWorld,
-                                                    upWorld,
-                                                    sunWorld,
-                                                    deferredView.AtmosphereIlluminance.rgb,
-                                                    deferredView.AtmosphereRadialUpWorld.w,
-                                                    clamp(dot(rayWorld, upWorld), -1, 1),
-                                                    clamp(dot(sunWorld, upWorld), -1, 1),
-                                                    distanceMetres);
-    if (segment.ExitMetres <= segment.EntryMetres)
+#if !defined(LUDUS_DEFERRED_SKIN) || LUDUS_DEFERRED_SKIN == 0
+    if (hasVoxelCloud == true)
     {
-        return;
+        CloudLayerSegment segment = IntegrateVoxelCloud(atmosphereTransmittanceTexture,
+                                                        atmosphereSkyTexture,
+                                                        voxelCloud,
+                                                        rayWorld,
+                                                        upWorld,
+                                                        sunWorld,
+                                                        deferredView.AtmosphereIlluminance.rgb,
+                                                        deferredView.AtmosphereRadialUpWorld.w,
+                                                        distanceMetres);
+        ComposeAtmosphereCloudSegment(segment, originWorld, rayWorld, outTransmittance, outInscattered);
     }
-    float3 airTransmittance;
-    float3 airInscattered;
-    IntegrateClearAtmosphereViewSegment(originWorld + rayWorld * segment.EntryMetres, airTransmittance, airInscattered);
-    outInscattered = airInscattered + airTransmittance * segment.Radiance +
-                     segment.Transmittance * (outInscattered - airInscattered);
-    outTransmittance *= segment.Transmittance;
+#endif
 }
 
 float3 ComposeAtmosphereSegment(in float3 surfaceRadiance, in float3 positionWorld)

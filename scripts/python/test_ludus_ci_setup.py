@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -15,6 +17,7 @@ import unittest
 import unittest.mock
 import urllib.error
 from pathlib import Path
+from string import Template
 from unittest import mock
 
 from ludus_tools import (ci_pin, ci_setup, cli, create, project_platforms, published_sdk, target_platforms,
@@ -235,17 +238,13 @@ class WorldAssetTests(unittest.TestCase):
             world_assets.check_world_assets(self.root)
 
 
-@unittest.skipIf(os.name == "nt", "runs POSIX stand-ins for gh and ludus")
-class ReleaseSdkDownloadTests(unittest.TestCase):
-    """Run the generated SDK step's script against stand-in ``gh`` and ``ludus`` commands."""
+class SdkDownload:
+    """Run a generated archive step with a local GitHub asset and an isolated installer."""
 
     REPOSITORY = "owner/game"
-    ARCHIVE = b"sdk archive"
 
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+    def __init__(self, root: Path, archive: bytes):
+        self.root = root
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.runner_temp = self.root / "runner"
@@ -259,11 +258,7 @@ class ReleaseSdkDownloadTests(unittest.TestCase):
             pathlib.Path({str(self.root / "gh-argv.json")!r}).write_text(json.dumps(arguments))
             directory = pathlib.Path(arguments[arguments.index("--dir") + 1])
             directory.mkdir(parents=True, exist_ok=True)
-            (directory / arguments[arguments.index("--pattern") + 1]).write_bytes({self.ARCHIVE!r})
-        """)
-        self.write_command("ludus", """
-            import json, sys
-            print(json.dumps({"installed": {"prefix": "/sdk/" + sys.argv[sys.argv.index("--digest") + 1]}}))
+            (directory / arguments[arguments.index("--pattern") + 1]).write_bytes({archive!r})
         """)
 
     def write_command(self, name: str, body: str) -> None:
@@ -271,16 +266,36 @@ class ReleaseSdkDownloadTests(unittest.TestCase):
         path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body))
         path.chmod(0o755)
 
-    def run_step(self, url: str, digest: str) -> subprocess.CompletedProcess:
-        step = workflow_steps.release_sdk_step("Acquire SDK", "invalid SDK variables")
-        script = textwrap.dedent(step.split("<<'PYTHON'\n", 1)[1].split("          PYTHON\n", 1)[0])
+    def run_step(self, step: str, url: str, digest: str) -> subprocess.CompletedProcess:
+        script = step_script(step)
         env = {"PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", os.defpath), "SDK_URL": url,
                "SDK_SHA256": digest, "GITHUB_REPOSITORY": self.REPOSITORY, "RUNNER_TEMP": str(self.runner_temp),
+               "LUDUS_SDK_STORE": str(self.root / "store"),
                "GITHUB_ENV": str(self.github_env), "GH_TOKEN": "job-token",
                # Direct downloads go through an unreachable proxy so tests never use the network.
                "HTTPS_PROXY": "http://127.0.0.1:1", "https_proxy": "http://127.0.0.1:1"}
         return subprocess.run([sys.executable, "-I", "-"], input=script, env=env, text=True, capture_output=True,
                               timeout=60)
+
+
+@unittest.skipIf(os.name == "nt", "runs POSIX stand-ins for gh and ludus")
+class ReleaseSdkDownloadTests(unittest.TestCase):
+    REPOSITORY = SdkDownload.REPOSITORY
+    ARCHIVE = b"sdk archive"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.download = SdkDownload(self.root, self.ARCHIVE)
+        self.download.write_command("ludus", """
+            import json, sys
+            print(json.dumps({"installed": {"prefix": "/sdk/" + sys.argv[sys.argv.index("--digest") + 1]}}))
+        """)
+
+    def run_step(self, url: str, digest: str) -> subprocess.CompletedProcess:
+        step = workflow_steps.release_sdk_step("Acquire SDK", "invalid SDK variables")
+        return self.download.run_step(step, url, digest)
 
     def test_step_passes_the_job_token_to_gh(self):
         step = workflow_steps.release_sdk_step("Acquire SDK", "invalid SDK variables")
@@ -298,16 +313,17 @@ class ReleaseSdkDownloadTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads((self.root / "gh-argv.json").read_text()),
                          ["release", "download", "ludus-sdk-1", "--repo", self.REPOSITORY, "--pattern",
-                          "ludus-sdk.tar", "--dir", str(self.runner_temp / "ludus-release-sdk-download"), "--clobber"])
-        self.assertEqual((self.runner_temp / "ludus-release-sdk.tar").read_bytes(), self.ARCHIVE)
-        self.assertEqual(self.github_env.read_text(), f"LUDUS_RELEASE_SDK_PREFIX=/sdk/{digest}\n")
+                          "ludus-sdk.tar", "--dir", str(self.download.runner_temp / "ludus-release-sdk-download"),
+                          "--clobber"])
+        self.assertEqual((self.download.runner_temp / "ludus-release-sdk.tar").read_bytes(), self.ARCHIVE)
+        self.assertEqual(self.download.github_env.read_text(), f"LUDUS_RELEASE_SDK_PREFIX=/sdk/{digest}\n")
 
     def test_own_release_asset_with_another_digest_is_not_installed(self):
         url = f"https://github.com/{self.REPOSITORY}/releases/download/ludus-sdk-1/ludus-sdk.tar"
         result = self.run_step(url, "0" * 64)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SDK archive digest mismatch", result.stderr)
-        self.assertEqual(self.github_env.read_text(), "")
+        self.assertEqual(self.download.github_env.read_text(), "")
 
     def test_other_urls_are_downloaded_directly_without_gh(self):
         digest = hashlib.sha256(self.ARCHIVE).hexdigest()
@@ -319,7 +335,7 @@ class ReleaseSdkDownloadTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("urlopen", result.stderr)
                 self.assertFalse((self.root / "gh-argv.json").exists())
-                self.assertEqual(self.github_env.read_text(), "")
+                self.assertEqual(self.download.github_env.read_text(), "")
 
     def test_invalid_variables_fail_before_any_download(self):
         digest = hashlib.sha256(self.ARCHIVE).hexdigest()
@@ -332,10 +348,37 @@ class ReleaseSdkDownloadTests(unittest.TestCase):
                 self.assertFalse((self.root / "gh-argv.json").exists())
 
 
-
 def step_script(step: str) -> str:
     """Return the Python program of a generated ``python3 - <<'PYTHON'`` step."""
     return textwrap.dedent(step.split("<<'PYTHON'\n", 1)[1].split("          PYTHON\n", 1)[0])
+
+
+def run_source_step(step, revision, response, variables):
+    script = step_script(step)
+    requested: list[str] = []
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exception):
+            return False
+
+    def urlopen(url, timeout):
+        requested.append(url)
+        if isinstance(response, Exception):
+            raise response
+        return Response(response if isinstance(response, bytes) else json.dumps(response).encode())
+
+    with tempfile.TemporaryDirectory() as temporary:
+        output, summary = Path(temporary) / "output", Path(temporary) / "summary"
+        environment = {"SDK_URL": variables[0], "SDK_SHA256": variables[1], "LUDUS_REVISION": revision,
+                       "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
+        with mock.patch.dict(os.environ, environment), mock.patch("urllib.request.urlopen", urlopen), \
+                contextlib.redirect_stdout(io.StringIO()):
+            exec(compile(script, "sdk-source", "exec"), {"__name__": "__main__"})
+        outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        return outputs, summary.read_text(), requested
 
 
 class PublishedSdkSourceTests(unittest.TestCase):
@@ -364,31 +407,8 @@ class PublishedSdkSourceTests(unittest.TestCase):
 
     def choose(self, response, *, platform="macos-arm64", flavor="Development", variables=("", "")):
         """Run the step; ``response`` is a manifest, an exception, or bytes. Return (outputs, summary, urls)."""
-        script = step_script(ci_setup._source_step(platform, flavor, "URL_VAR", "SHA_VAR"))
-        requested: list[str] = []
-
-        class Response(io.BytesIO):
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exception):
-                return False
-
-        def urlopen(url, timeout):
-            requested.append(url)
-            if isinstance(response, Exception):
-                raise response
-            return Response(response if isinstance(response, bytes) else json.dumps(response).encode())
-
-        with tempfile.TemporaryDirectory() as temporary:
-            output, summary = Path(temporary) / "output", Path(temporary) / "summary"
-            environment = {"SDK_URL": variables[0], "SDK_SHA256": variables[1], "LUDUS_REVISION": self.REVISION,
-                           "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
-            with mock.patch.dict(os.environ, environment), mock.patch("urllib.request.urlopen", urlopen), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                exec(compile(script, "sdk-source", "exec"), {"__name__": "__main__"})
-            outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
-            return outputs, summary.read_text(), requested
+        step = ci_setup._source_step(platform, flavor, "URL_VAR", "SHA_VAR")
+        return run_source_step(step, self.REVISION, response, variables)
 
     def test_repository_variables_win_without_reading_the_release(self):
         outputs, summary, requested = self.choose(self.manifest(), variables=("https://x/sdk.tar", ""))
@@ -507,24 +527,177 @@ class PinnedLlvmInstallTests(unittest.TestCase):
         self.assertEqual((self.root / "path").read_text(), "")
 
 
+# Thanks to Ipek Ozkaya, "Infrastructure as Code and Software Architecture Conformance
+# Checking" (IEEE Software 40(1), pp. 4–8, https://ieeexplore.ieee.org/document/9994061),
+# and Murphy, Notkin and Sullivan, "Software Reflexion Models: Bridging the Gap Between
+# Source and High-Level Models" (FSE 1995 §§1–2, https://doi.org/10.1145/222124.222136),
+# for comparing declared intent with extracted relationships. Thanks to Kakarla, Yan and
+# Beckett, "Diffy: Data-Driven Bug Finding for Configurations" (PLDI 2024 §§1–2,
+# https://doi.org/10.1145/3656385), for aligning sibling steps by role. The generator
+# inputs tell us exactly which differences to expect.
+SOURCE_CHOICE = "Choose the Ludus SDK source"
+SOURCE_INSTALL = "Build and install the pinned Ludus SDK"
+REPAIR = "Build and test the game"
+MAC_DEVELOPMENT = "macos-clang-development"
+
+
+def generated_jobs(case, platforms, preset):
+    """Read only the generator's fixed indentation. Host tests do not require PyYAML."""
+    files = {file.relpath: file.content for file in ci_setup.ci_files(platforms, TOOLS_REF, preset=preset)}
+    case.assertEqual(files["config/ludus-tools-revision.txt"], TOOLS_REF + "\n")
+    jobs = files[ci_setup.WORKFLOW_RELPATH].split("\njobs:\n", 1)[1]
+    return dict(block.split(":\n", 1) for block in re.split(r"(?m)^  (?=build-and-test)", jobs)[1:])
+
+
+def job_steps(job):
+    steps = {}
+    for block in re.split(r"(?m)^      - ", job)[1:]:
+        title, body = block.split("\n", 1)
+        if title.startswith("name: "):
+            steps[title.removeprefix("name: ")] = body
+        elif title.startswith("uses: actions/checkout@") and "repository: The-Ludus-Project/Ludus" in body:
+            steps["Ludus checkout"] = body
+    return steps
+
+
+def field(block, key):
+    matches = re.findall(rf"^ +{key}: (.+)$", block, re.MULTILINE)
+    if len(matches) != 1:
+        raise AssertionError(f"Expected one generated {key} field, found {matches}")
+    return matches[0]
+
+
+def command(step, start):
+    """Read one command in a generated run block, joining shell continuation lines."""
+    line, = (line.strip() for line in step.replace("\\\n", "").splitlines() if line.strip().startswith(start))
+    return shlex.split(line)
+
+
+def repair_inputs(step, profile, prefix):
+    arguments = command(step, "ludus project repair ")
+    environment = {"LUDUS_CI_PROFILE": profile, "LUDUS_CI_SDK_PREFIX": prefix}
+    return tuple(Template(arguments[arguments.index(flag) + 1]).substitute(environment)
+                 for flag in ("--profile", "--sdk"))
+
+
+def archive_repair_inputs(case, root, preset, archive):
+    """Follow repository variables through the generated chooser, download and repair."""
+    job = generated_jobs(case, ("macos-arm64",), preset)["build-and-test"]
+    steps = job_steps(job)
+    choice = steps[SOURCE_CHOICE]
+    acquire = steps["Acquire digest-pinned Development SDK"]
+    variables = {
+        "${{ vars.LUDUS_DEVELOPMENT_SDK_URL }}":
+            f"https://github.com/{SdkDownload.REPOSITORY}/releases/download/sdk/game-sdk.tar",
+        "${{ vars.LUDUS_DEVELOPMENT_SDK_SHA256 }}": hashlib.sha256(archive).hexdigest(),
+    }
+
+    def inputs(step):
+        return variables[field(step, "SDK_URL")], variables[field(step, "SDK_SHA256")]
+
+    outputs, _, requested = run_source_step(choice, TOOLS_REF, None, inputs(choice))
+    case.assertEqual(requested, [])
+    case.assertEqual(outputs["source"], "variables")
+    condition = f"steps.{field(choice, 'id')}.outputs.source == '{outputs['source']}'"
+    case.assertEqual(field(acquire, "if"), condition)
+    case.assertEqual(field(steps[SOURCE_INSTALL], "if"), f"steps.{field(choice, 'id')}.outputs.source == 'build'")
+
+    download = SdkDownload(root, archive)
+    # Route the generated install command to this checkout's CLI and a temporary SDK store.
+    download.write_command("ludus", f"""
+        import sys
+        sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+        from ludus_tools import cli
+        sys.exit(cli.main(sys.argv[1:]))
+    """)
+    result = download.run_step(acquire, *inputs(acquire))
+    case.assertEqual(result.returncode, 0, result.stderr)
+    environment = dict(line.split("=", 1) for line in download.github_env.read_text().splitlines())
+    return repair_inputs(steps[REPAIR], field(job, "LUDUS_CI_PROFILE"), environment["LUDUS_CI_SDK_PREFIX"])
+
+
+class GeneratedProfileTests(unittest.TestCase):
+    def check_jobs(self, jobs, platforms, preset):
+        flavor = preset.rsplit("-", 1)[1].capitalize()
+        for platform in platforms:
+            name = "build-and-test" if len(platforms) == 1 else "build-and-test-" + platform
+            self.check_job(name, jobs[name], platform, flavor)
+
+    def check_job(self, name, job, platform, flavor):
+        expected = f"{platform.split('-')[0]}-clang-{flavor.lower()}"
+        suffix = "" if name == "build-and-test" else "_" + platform.upper().replace("-", "_")
+        steps = job_steps(job)
+        profile = field(job, "LUDUS_CI_PROFILE")
+        self.assertEqual(profile, expected, name)
+        self.assertEqual(field(job, "runs-on"), workflow_steps.runner_for(platform))
+        pin = steps["Read pinned Ludus revision"]
+        self.assertIn("          revision=$(cat config/ludus-tools-revision.txt)", pin.splitlines())
+        self.assertIn('          echo "revision=$revision" >> "$GITHUB_OUTPUT"', pin.splitlines())
+        revision = "${{ steps." + field(pin, "id") + ".outputs.revision }}"
+        self.assertEqual(field(steps["Ludus checkout"], "ref"), revision)
+        choice = steps[SOURCE_CHOICE]
+        self.assertEqual(field(choice, "LUDUS_REVISION"), revision)
+        for key in ("URL", "SHA256"):
+            variable = f"LUDUS_{flavor.upper()}_SDK_{key}{suffix}"
+            for step in (choice, steps[f"Acquire digest-pinned {flavor} SDK"]):
+                self.assertEqual(field(step, "SDK_" + key), "${{ vars." + variable + " }}")
+        self.assertIn(f"'{platform}', '{flavor}'", choice)
+        self.assertIn(f"'ludus-sdk-{platform}-{flavor.lower()}.tar.gz'", choice)
+        # No repository variables or published SDK for this pin.
+        outputs, _, requested = run_source_step(choice, TOOLS_REF, urllib.error.URLError("offline"), ("", ""))
+        self.assertEqual(requested, [published_sdk.download_url(TOOLS_REF, published_sdk.MANIFEST_NAME)])
+        self.assertEqual(outputs["source"], "build")
+        install = steps[SOURCE_INSTALL]
+        self.assertEqual(field(install, "if"), f"steps.{field(choice, 'id')}.outputs.source == 'build'")
+
+        self.check_commands(name, steps, profile, expected)
+
+    def check_commands(self, name, steps, profile, expected):
+        install = steps[SOURCE_INSTALL]
+        tooling = "Prepare pinned Ludus tooling"
+        for role in (tooling, SOURCE_INSTALL):
+            self.assertEqual(field(steps[role], "working-directory"), field(steps["Ludus checkout"], "path"))
+        init = command(steps[tooling], "./init.sh ")
+        preset = init[init.index("--preset") + 1]
+        _, sdk = command(install, "./scripts/install-sdk ")
+        _, export, redirect, destination = command(install, 'echo "LUDUS_CI_SDK_PREFIX=')
+        self.assertEqual((redirect, destination), (">>", "$GITHUB_ENV"))
+        environment = {"LUDUS_CI_PROFILE": profile, "PWD": field(install, "working-directory")}
+        prefix = Template(export.split("=", 1)[1]).substitute(environment)
+        repair, selected = repair_inputs(steps[REPAIR], profile, prefix)
+        for role, observed in ((tooling, Template(preset).substitute(environment)),
+                               (SOURCE_INSTALL, Template(sdk).substitute(environment)), (REPAIR, repair)):
+            self.assertEqual(observed, expected, f"{name} / {role}: expected {expected}, observed {observed}")
+        self.assertEqual(prefix, f"{environment['PWD']}/out/install/{expected}", f"{name} / SDK prefix")
+        self.assertEqual(selected, prefix, f"{name} / {REPAIR}")
+
+    def test_dolomites_and_sibling_source_profiles(self):
+        for platforms, preset in ((("macos-arm64",), MAC_DEVELOPMENT),
+                                  (workflow_steps.HOSTED_PLATFORMS, MAC_DEVELOPMENT),
+                                  (workflow_steps.HOSTED_PLATFORMS, "macos-clang-release")):
+            with self.subTest(platforms=platforms, preset=preset):
+                self.check_jobs(generated_jobs(self, platforms, preset), platforms, preset)
+
+    def test_only_the_install_command_uses_another_valid_profile(self):
+        for platforms, wrong in ((("macos-arm64",), "macos-clang-release"),
+                                 (workflow_steps.HOSTED_PLATFORMS, "linux-clang-development")):
+            with self.subTest(wrong=wrong):
+                jobs = generated_jobs(self, platforms, MAC_DEVELOPMENT)
+                name = "build-and-test" if len(platforms) == 1 else "build-and-test-macos-arm64"
+                original = './scripts/install-sdk "$LUDUS_CI_PROFILE"'
+                self.assertEqual(jobs[name].count(original), 1)
+                jobs[name] = jobs[name].replace(original, f'./scripts/install-sdk "{wrong}"')
+                with self.assertRaisesRegex(AssertionError, f"{name} / {SOURCE_INSTALL}: "
+                                                           f"expected {MAC_DEVELOPMENT}, observed {wrong}"):
+                    self.check_jobs(jobs, platforms, MAC_DEVELOPMENT)
+
+
 class MultiPlatformWorkflowTests(unittest.TestCase):
     PLATFORMS = ("macos-arm64", "linux-x64", "linux-x64")
 
-    def test_each_platform_gets_the_selected_flavor_and_its_own_sdk_variables(self):
-        text = ci_setup.workflow_text(*self.PLATFORMS, preset="macos-clang-development")
+    def test_deduplicates_and_orders_platforms(self):
+        text = ci_setup.workflow_text(*self.PLATFORMS, preset=MAC_DEVELOPMENT)
         self.assertNotIn("  build-and-test:\n", text)
-        for platform in workflow_steps.HOSTED_PLATFORMS:
-            suffix = platform.upper().replace("-", "_")
-            url = "LUDUS_DEVELOPMENT_SDK_URL_" + suffix
-            sha = "LUDUS_DEVELOPMENT_SDK_SHA256_" + suffix
-            job = text.split(f"  build-and-test-{platform}:\n", 1)[1].split("\n  build-and-test-", 1)[0]
-            family = platform.split("-", 1)[0]
-            self.assertIn(f"LUDUS_CI_PROFILE: {family}-clang-development", job)
-            self.assertIn(f"runs-on: {workflow_steps.runner_for(platform)}", job)
-            self.assertIn("SDK_URL: ${{ vars." + url + " }}", job)
-            self.assertIn("SDK_SHA256: ${{ vars." + sha + " }}", job)
-            self.assertIn(f"'{platform}', 'Development'", job)
-            self.assertIn(f"'ludus-sdk-{platform}-development.tar.gz'", job)
         self.assertEqual(text.count("  build-and-test-"), 2)
         self.assertLess(text.index("build-and-test-linux-x64:"), text.index("build-and-test-macos-arm64:"))
 

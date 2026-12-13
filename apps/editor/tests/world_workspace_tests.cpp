@@ -3151,6 +3151,59 @@ TEST_CASE("Viewport move axes follow a rotated scaled parent and preserve parent
     CHECK(position[2].toDouble() == 4);
 }
 
+TEST_CASE("A visible Move plane gives the same world motion under a small parent",
+          "[editor][world][object-interaction][gizmo]")
+{
+    using namespace ludus::foundation;
+    const auto drag = [](float32 scale) {
+        QJsonObject level = ImportedLevel();
+        QJsonArray objects = level.value(QStringLiteral("objects")).toArray();
+        QJsonObject child = objects[0].toObject();
+        QJsonObject parent = child;
+        const QString parentId = QStringLiteral("b8517f65-8127-4bf4-99c2-e53b1a6d9701");
+        child.insert(QStringLiteral("parent"), parentId);
+        parent.insert(QStringLiteral("id"), parentId);
+        const float64 factor = static_cast<float64>(scale);
+        parent.insert(QStringLiteral("transform"), QJsonArray{factor, 0, 0, 0, factor, 0, 0, 0, 1, 0, 0, 0});
+        objects[0] = child;
+        objects.append(parent);
+        level.insert(QStringLiteral("objects"), objects);
+        WorldDocument document = UnboundDocument();
+        QString error;
+        REQUIRE(document.ImportScene(level, error) == true);
+
+        RenderScene scene = MakeInteractionScene();
+        PreviewObject parentObject;
+        parentObject.Id = parentId;
+        parentObject.Transform.Columns[0] = {scale, 0, 0};
+        parentObject.Transform.Columns[1] = {0, scale, 0};
+        scene.Objects[0].Transform = math::Compose(parentObject.Transform, scene.Objects[0].Transform);
+        scene.Cameras[0].Sample.Pose.Position = {2 * factor, 3 * factor, 10};
+        scene.Objects.append(parentObject);
+        RenderPreview preview;
+        ConfigureInteractionPreview(preview, scene);
+        ViewportObjectInteraction interaction(preview, nullptr);
+        interaction.SetWorld(document, scene.Objects[0].Id, true);
+        QSignalSpy committed(&interaction, &ViewportObjectInteraction::PlacementCommitted);
+        const QRectF frame{0, 0, 800, 600};
+        ViewportObjectOverlay overlay;
+        interaction.BuildOverlay(frame, overlay);
+        REQUIRE(overlay.HandleFills.GetSize() == 5);
+        const QPointF centrePixel = GetFillCentre(overlay.HandleFills[3]);
+        const QJsonArray position =
+            DragCommittedPosition(interaction, committed, frame, centrePixel, centrePixel + QPointF(40, -20), false);
+        CHECK(position[2].toDouble() == 4);
+        return QPointF((position[0].toDouble() - 2) * factor, (position[1].toDouble() - 3) * factor);
+    };
+
+    const QPointF controlWorld = drag(1);
+    const QPointF smallWorld = drag(0.004F);
+    REQUIRE(controlWorld.x() > 0);
+    REQUIRE(controlWorld.y() > 0);
+    CHECK(smallWorld.x() == Catch::Approx(controlWorld.x()).margin(0.001));
+    CHECK(smallWorld.y() == Catch::Approx(controlWorld.y()).margin(0.001));
+}
+
 TEST_CASE("Viewport picking reads immutable cooked geometry and matches orthographic letterboxed images",
           "[editor][world][object-interaction]")
 {

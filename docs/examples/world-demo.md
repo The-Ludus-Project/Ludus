@@ -556,6 +556,168 @@ outside an idle boundary or while commands/completions await the next tick.
 A replay file format and
 cross-platform floating-point determinism are future work.
 
+## Optional room audio pilot
+
+The Linux and macOS players can speak a nearby landmark on request. Ordinary
+play opens no audio device. For the [#1473 trial](https://github.com/The-Ludus-Project/Ludus/issues/1473),
+use the Linux Development player built above and a working native output device.
+The guard-free room, starting marks and ten sounds travel together. The player
+opens the same pack for the World and every clip.
+
+```bash
+build=out/build/linux-clang-development
+cmake --build "$build" --target ludus_world_demo ludus_world_room_cue_tests
+ctest --test-dir "$build" -R '^ludus_world_room_cue_tests$' --output-on-failure
+mkdir -p out/pilot
+cp "$build/apps/world_demo/ludus_world_demo" out/pilot/
+python3 apps/world_demo/package_room_cues.py out/pilot/rooms.lupak
+mv out/pilot out/relocated-pilot
+cd out/relocated-pilot
+./ludus_world_demo --level-pack rooms.lupak room.world.json --room-cues scan
+./ludus_world_demo --level-pack rooms.lupak room.world.json --room-cues list
+```
+
+Before entering, give the player the selected mode and controls in their preferred
+format. The console also prints them on startup. **Scan** uses the arrow keys
+for north, east, south and west. **List** uses **L**. **X** stops, **C** repeats
+the request from the current position, and **R** restarts at the packed mark.
+**WASD** always controls movement. Use `--room-cues both` for the interruption
+exercise only. Hold no keys to stay quiet. If sound fails, the console names
+the device or pack repair and the room stays playable.
+
+### What the cue reports
+
+After simulation, the request samples the last completed tick. The green exit
+(`exit-a`, centre 5, 0) and the small collision box (`post`, centre 4, 3) qualify
+within **10 metres inclusive**, excluding a coincident centre. The larger absolute
+axis gives the bearing, with exact diagonals going east or west. North is +Y.
+Touching any other collision box, even at a corner, blocks the sight line to
+the centre. The list speaks the exit first and then the post when eligible.
+Scan gives just the nearest eligible object in one sector. The exit wins ties.
+The result stays a snapshot until the next request. Leaving the room, restarting
+or losing focus clears playback, the list and repeat memory. The exit leads to
+the normal second room, where there is no post.
+
+| Pack entry | Player position (m) | Expected result at rest |
+| --- | --- | --- |
+| `room.world.json` | −5, 0 | Both east, post nearer, exit exactly at range |
+| `far.world.json` | −6, 0 | Neither within range |
+| `split.world.json` | 2, 0 | Exit east, post north |
+| `tie.world.json` | −3, −1 | Both east at equal distance, scan selects exit |
+| `corner.world.json` | 0, 5.5 | North empty, east blocked, exit south |
+
+Use a different entry in the same launch command to reset to a mark.
+The fixture uses fixed English WAVs generated with eSpeak NG 1.52.0
+(`espeak-ng -v en-us -s 155 -w exit-east.wav "exit, east."` and the other
+object/bearing pairs). The short tones are windowed sine waves. Playback
+requires no speech service. The pack test removes the loose staging tree,
+checks the offline Ludus mixer and rejects a pack missing a label.
+
+- Add `--empty-tone` to hear a 90 ms tone for a deliberately empty or blocked
+  request. Neither case names an object. An empty request during speech leaves
+  speech alone and suppresses the tone.
+- Leave the companion off for audio only. Use `--cue-companion static` for
+  white signs with bearing arrows, `active` to mark the current row in yellow
+  with a bar, or `visual` for the static signs alone. Console text gives the
+  same World, tick, object ID and bearing. In active mode pair the mixer and
+  marker changes by those identifiers and the audio frame. These are owner
+  observations of the mixed voice and requested overlay. Speaker onset and
+  physical display onset are unavailable. A stopped voice may finish its
+  brief device fade. The next item waits for the previous voice to retire.
+- For matched incidental-sound runs, the first label is scheduled 600 ms
+  after the request on the mixer clock. Omit `--cue-sound` for quiet. Use
+  `long` or `short` with that flag to end a 150 ms chime 350 or 50 ms before
+  speech, or `overlap` to start it with the label. Keep gain and route fixed.
+
+### Check the Linux package before a session
+
+Run the automated check separately from any player session. From a checkout
+of the revision to test, dispatch the focused Linux job with
+`gh workflow run project-sdk.yml --ref develop -f room_cues=true`.
+The job runs the offline tests, moves the player and pack together outside
+the checkout, then sends synthetic keys to a private Sway display. Only
+the test player's output reaches the private PulseAudio monitor. The check
+uses no microphone and keeps no audio file after it exits.
+
+The right arrow at the initial mark must produce **post east**. **L** at
+the split mark must produce **exit east**, then **post north**. The check
+pairs each active marker with its mixed voice by World, tick, object and
+bearing, verifies ordered start and end frames, and matches the recorded
+output to the expected WAVs in order. It compares 10 ms amplitude envelopes
+at 2 ms offsets to accommodate resampling and startup delay. Each phrase
+must have a cosine similarity of at least 0.93 and beat every other label
+near the same onset. The offline test separately checks exact mixer samples.
+
+Before inviting a player, repeat those two requests on the actual Linux
+setup with their chosen output. Listen for the words in order, stop a
+list with **X**, move and repeat with **C**. Restart with **R** and check
+that **C** stays quiet. If a label is missing or unclear, check the output
+route and rebuild the pack before proceeding. The automated run cannot
+establish physical audibility, intelligibility or display timing.
+
+### Participant briefing and observation sheet
+
+Run the comparison only with blind or low-vision players who choose to take
+part, after verifying audible output from the relocated Linux package.
+Offer this explanation in the player's preferred format before starting.
+
+> Try finding the exit twice, once with each control. Pick something else
+> you would enjoy trying, such as retracing your path. You can ask for help,
+> pause or stop at any time. You needn't talk while moving. I'll take notes
+> on your setup, choices, turns, retries, time, what helped and what got in
+> your way. We'll share group findings on the project issue. You can take
+> part with notes alone. Screen, voice and input recordings are each optional.
+> We will agree on the purpose, audience and retention of each before starting
+> it and ask again before changing how we use it.
+
+Rehearse notes only and separately agreed capture with a volunteer before
+recruitment. Ask what would be collected and shared if they declined recording.
+Revise unclear wording. No capture is required. Leave traces and recording
+tools off and do not save console output for notes-only runs. Keep individual
+sheets private. Use one anonymous sheet per route.
+
+For the rehearsal, try these two choices with the same exit task and one
+untimed recovery. Ask the reader to explain each choice back before the run.
+
+1. **Notes only.** Decline every recording. Use the sheet to reconstruct
+   the first turn, any help, the outcome and the recovery. Confirm that
+   only group findings would appear on the issue.
+2. **Separate permissions.** Rehearse agreeing to one use, such as a screen
+   recording for a private review, while declining voice and input capture.
+   Note the agreed audience and deletion date. Propose a different use, such
+   as sharing the clip publicly. Check that declining it leaves the original
+   limits in place and the route available. A rehearsal needs no actual clip.
+
+| Field | Note |
+| --- | --- |
+| Run | Anonymous ID, order, mark, mode, display, sound condition, consent choices |
+| Context | Preferred and actual setup, missing options, familiarity, chosen goal |
+| Expectations | What will Scan report here? What does an empty answer mean? What next? |
+| During route | Request and first turn times, intended object, contacts, corrections, repeats, shortcuts, unintended or dropped input, help |
+| Outcome | Exit reached, post discovered independently, recovery strategy and prompts, sight-only facts, chosen goal, route time |
+| Immediate debrief | At one noted turn, what did you hear, why move that way, what helped or interrupted you? Pace, effort, willingness to reuse, debrief time |
+
+Alternate scan/list order on matched routes. At the close and split marks
+compare standing with crossing on foot. Ask for the object and bearing after
+each run and check against the request tick. Vary quiet, both gaps and overlap.
+At the corner alternate silence and tone, then ask the player to find the exit.
+Note confusion with failed activation and unnecessary retries. Interrupt the
+list, move, scan again, then restart or cross the exit during speech and try
+repeat. Check for a stale voice or marker. Only with players who choose the
+companion, alternate static and active lists and compare visual alone with
+static plus speech. Note missed turns and return to the right item.
+
+After timing, offer an untimed reset for a player-chosen recovery. Mark each
+step independent, helped or described. Ask the player to correct the notes
+and suggest a change in any preferred format, including after an unaided run.
+Read it back, agree on success and retest one feasible suggestion at the same
+mark. Offer follow-up only by agreement. Report aggregates and conflicting
+experiences on the issue. Decide from the player's goal, agency and friction
+alongside time. Distance, advance warnings, extra detail, concurrent cues,
+tutorials and transition sounds remain conditional on the observations in
+[#1473](https://github.com/The-Ludus-Project/Ludus/issues/1473). No participant
+outcomes or default change are established by the automated test.
+
 ### Spawn dust fixture
 
 A completed runtime Spawn event carries the anchor for one dust puff. The

@@ -152,7 +152,7 @@ float32 EvaluateNodeImportance(in SceneContext scene, in uint32 nodeIndex, in Ge
         }
         value /= 1.0 + 2.0 * float32(OMV_SPATIAL_AXIS_COUNT) * OMV_GAUSSIAN_OFFSET_WEIGHT;
     }
-    float32 importance = dot(value, OMV_LUMINANCE_WEIGHTS);
+    float32 importance = ComputeSceneLinearLuminance(value);
     // A singular/overflowing proxy is not transport: bound it without removing proposal support.
     importance = IsFiniteBits(importance) == true ? clamp(importance, 0, OMV_MAXIMUM_IMPORTANCE) : OMV_MAXIMUM_IMPORTANCE;
     return min(statistics.AreaWorld * (importance + OMV_DEFENSIVE_WEIGHT), OMV_MAXIMUM_IMPORTANCE);

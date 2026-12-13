@@ -375,12 +375,71 @@ Recorded December 1, 2026 for issue #1184 as the C2 comparison baseline.
    sweeps over the retained eye. Fewer cuts with a later arrival point to a
    boundary-dependent cut count rather than an exhausted recovery budget.
 6. **Decision.** Keep bounded local recovery for C2: it never stalled at the
-   corner, so the two-segment probe from Christie and Olivier's survey (EG 2006
-   STAR) is not triggered by this evidence. Deferred: reducing cuts by sliding or a
-   bounded detour when a blocker covers the retained eye (issue #2624), and the
+   corner. The [subsequent experiment](#c2-bounded-movement-detour) addresses
+   cuts on the moving route (issue #2624). Still deferred are the
    optional visibility comparisons (Christie and Olivier, SIGGRAPH Asia 2009 course,
    issue #2622; Halper, Helbing and Strothotte, EG 2001, issue #2623), which need
    the target-visibility stage.
+
+#### C2 bounded movement detour
+
+December 13, 2026 · [#2624](https://github.com/The-Ludus-Project/Ludus/issues/2624)
+
+Marc Christie and Patrick Olivier discuss the additional constraints of finding
+a camera path through a scene in [*Camera Control in Computer Graphics*](https://doi.org/10.2312/egst.20061054),
+Eurographics 2006 STAR, pp. 96–98. We used the distinction between a clear
+viewpoint and a reachable one. The single lateral waypoint and the query budget
+are Ludus choices. The question was whether steering before the post reaches
+the retained eye could avoid repeated cuts without delaying recovery.
+
+Run `ludus_gameplay_camera_physics_tests "[route]" -s` and
+`ludus_gameplay_camera_physics_tests "[corridor]" -s`. The route compares
+`ShouldTryDetour` off and on with the same [baseline](#c2-baseline-moving-blocker-during-corner-recovery)
+inputs and independent box checks on every tick. The waypoint also gets a
+second-leg clearance check against the same boxes. Values below are **local →
+detour**, Linux Clang 23 Development, 240 updates per run. Queries count
+sweeps and overlaps, with the highest single-tick count in parentheses.
+
+| Post entry | Collision cuts | Largest step (m) | Regain (ticks) | Queries (peak) |
+| --- | --- | --- | --- | --- |
+| 89 | 4 → 2 | 1.638 → 1.538 | 5 → 5 | 720 (4) → 722 (6) |
+| 90 | 3 → 0 | 1.586 → 1.488 | 5 → 5 | 720 (4) → 725 (6) |
+| 91 | 2 → 0 | 1.773 → 1.624 | 5 → 5 | 720 (4) → 725 (6) |
+
+No failed tick or candidate switch occurred. All runs regained the view within
+0.1 m of the control five ticks after the last post constraint. The two
+remaining cuts at the earliest entry occurred when the previous eye was
+already covered. With the detour, the walls-only run took 719 queries, no cuts
+and a 0.550 m maximum step. Against the static post, queries fell from 728 to
+722, cuts from one to zero and the maximum step from 1.748 to 1.599 m. The
+last constrained tick moved from 99 to 95. Regain took four ticks after that
+point instead of one, so the camera returned to the control view on tick 99
+instead of tick 100.
+
+**Short corridor.** At eye height 1.5 m, the XZ segment from (1.5, 0) to
+(1.5, 1.25) crosses a wall. The goal and its boom are clear. Independent box
+distances verify both legs via (1.1, 1.05) and the boom to that mark. Extending
+the opposite wall blocks only the second leg on the first attempt. View loss
+counts updates more than 0.1 m from the goal in a four-tick window after
+priming. Target visibility is a separate measurement.
+
+| Geometry and response | First recovery tick | Lost ticks | Queries | Outcome |
+| --- | --- | --- | --- | --- |
+| Either corridor, local | None in window | 4 | 16 | Safe stop |
+| Open bend, detour | 2 | 1 | 13 | Waypoint then goal |
+| Blocked bend, detour | None in window | 4 | 21 | Second leg blocked, then first leg blocked from the stop |
+
+Exhausting the single probe leaves the local response available. Enclosing
+every option returns `NoValidPose` and preserves the drawable publication.
+A scripted worst case spends all 16 queries including the held-eye overlap.
+An unavailable answer anywhere in that sequence aborts the solve.
+
+**Decision.** Enable the [bounded detour](camera-systems.md#c2-runtime-and-usage)
+on collision rigs. The three moving arrivals improved in both cuts and largest
+step. The tradeoffs are extra sweeps on blocked moves and temporary lateral
+framing error. Games can disable the probe per rig. The planned C7 support
+preview could use the trace to distinguish a blocked route from an invalid
+endpoint when previewing constrained moves.
 
 #### Full Spectrum Warrior camera system
 

@@ -26,4 +26,5 @@
 @declare EvaluateWaveSamplingDensityRatio
 @declare WavePolarization MakeWaveSensorPolarization ScatterWavePolarization MeasureWaveUnpolarized
 @declare MeasureWaveLinearPolarizer MakeWaveConductorMueller MakeWaveDielectricMueller ConvertWaveReflectanceToIndex
+@declare MakeWaveEllipticalSensorPolarization MeasureWaveEllipticalPolarizer
 @end

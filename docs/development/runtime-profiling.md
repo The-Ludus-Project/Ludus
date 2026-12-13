@@ -90,15 +90,21 @@ and the median, p95 and maximum interval between consecutive
 point. Percentiles use the nearest-rank convention
 shared with `scripts/benchmark-rhi`.
 
-`frames/long_interval_fraction` is the share of those intervals longer than
-1.5 times the run's median interval. With FIFO presentation, a missed refresh
-doubles the interval while ordinary jitter stays below that ratio, so the
-share counts dropped frames without knowing the refresh rate. It complements
-the median, which describes throughput, and p95, which hides up to one slow
-interval in twenty. A uniformly slow run reports a slower median and no long
-intervals. The intervals are CPU timestamps at the marker, not display times;
-see [#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) for
-backend-reported presentation feedback.
+An interval counts as long when it exceeds 1.5 times the run's median interval.
+Read the two shares together to distinguish frequent delays from rare stalls.
+
+- `frames/long_interval_fraction` counts long intervals divided by all intervals.
+- `frames/long_interval_time_fraction` divides the full duration of those long
+  intervals by the elapsed time between the first and last markers. When all
+  markers coincide, both shares report zero.
+
+For example, 99 intervals of 1 ms and one of 101 ms give a p95 of 1 ms.
+Only 1% of intervals run long, yet that stall occupies 50.5% of the measured
+time. A uniformly slow run has a slower median and no long intervals.
+These CPU marker intervals include pacing and scheduling. A missed refresh
+can double the interval under FIFO presentation. Use
+[#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) for
+backend-reported display timing.
 
 Each `max_ns` or `interval_max_ns` sample is the longest observed value in one
 measured repetition. The Markdown row's **Median** gives the typical
@@ -699,6 +705,299 @@ does not expose the per-frame visibility decision or standalone GPU durations.
 The player/platform owner can trace visibility and pacing policy selection on
 this desktop. Both play logs and the editor trace are in the measurement archive.
 
+#### Energy per counted presentation
+
+**The original archive cannot establish energy per frame.** The
+[#1510 archive](gpu-budget-evidence/apple-m5-first-room.zip) has one timed
+run per setting, relative return intervals and screenshots. It contains
+neither meter readings nor a shared timestamp for joining a meter to
+successful presentations. See the [separately qualified live replay](#live-first-room-replay-on-apple-m5)
+for the [#1837](https://github.com/The-Ludus-Project/Ludus/issues/1837)
+measurements and the limits of that comparison.
+
+Recompute the available evidence with
+`python3 tests/scenes/gpu_budget/audit_energy.py`. Each row spans 1,200
+return intervals, starting with the gap from the last warm-up return.
+The rate describes the completion-polled fixture. A gap longer than 1/60 s
+does not establish a dropped display frame.
+
+| Setting | Hold | Seconds | Returns/s | Gap p95 ms | Gaps over 1/60 s | GPU p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Full | Authored | 20.150 | 59.553 | 16.938 | 641 | 1.772 |
+| Full | Wide | 20.083 | 59.752 | 16.882 | 623 | 1.401 |
+| Full | Held out | 20.108 | 59.677 | 17.033 | 616 | 1.397 |
+| Half | Authored | 20.017 | 59.949 | 16.967 | 637 | 1.228 |
+| Half | Wide | 20.333 | 59.017 | 17.038 | 620 | 1.188 |
+| Half | Held out | 21.128 | 56.796 | 17.382 | 598 | 1.190 |
+
+##### Capture a comparable pair
+
+1. Verify `shasum -a 256 game.zip` against the hash above. Use the extracted
+   app and commands above with `full timed` and `half timed`. Alternate
+   full–half and half–full blocks on the same Mac. Retain the command line,
+   binary identity, raw traces, conditions and matched PNGs for each run.
+   Hold the foreground display, brightness, refresh rate, AC supply, power
+   mode, background load and thermal state fixed. For a wall meter exclude
+   battery charging and discharging. Measure idle with the game closed.
+2. Freeze the counter boundary, resolution, window error bound, mean power
+   ceiling and window plan before capture. Keep the 60 Hz target, 12.5 ms
+   GPU p95 limit and complete three-hold timing qualification above. Check
+   room layout and colors against each corresponding reference image, allowing
+   coarser half-resolution edges. Keep the 960 × 640 backing area fixed.
+   The setting changes both internal and drawable size. Start with the
+   authored hold. For the two-window trial confirm the wide view produces a
+   repeatably different workload before using it as the second window.
+3. For `scope=fixture` label the two observable markers within each warmed
+   hold and record zero ticks. The binary polls for completion every frame
+   even with GPU timing disabled. It cannot verify equivalent gameplay or
+   a stop and resume. For `scope=standalone` separately retain the qualified
+   Release archive hash (`standalone_sha256`) and evidence path (`qualification`).
+   Verify normal overlap, compare rate and p95/p99 gaps with instrumentation
+   on and off, and repeat the route and image checks. Freeze the input replay,
+   start and end state identifiers and completed simulation ticks. For
+   `stationary`, stop input at a named checkpoint for equal durations in the
+   foreground, hold the viewpoint and pacing, then resume to the same endpoint.
+4. Align counter readings and successful drawable events or accepted present
+   submissions on one nanosecond clock. Save the mapping, its worst-case
+   uncertainty and the trace loss count. Include between-frame time. Keep warm-up,
+   camera changes, image readback and teardown outside every interval. Use
+   cumulative joules at the exact markers, or zero and the measured total
+   for a window meter. Include alignment error in the energy bound. Do not
+   infer counts from a cap, loop iterations or `EndFrame`. A whole-system
+   meter supports only whole-system conclusions.
+
+##### Read and reproduce the paired report
+
+Generate a **synthetic** input example and run the same reporter used for
+captures. The example exercises the decision rules without measuring a Mac.
+
+```sh
+mkdir -p out
+python3 tests/scenes/gpu_budget/example_energy.py > out/controlled.json
+python3 tests/scenes/gpu_budget/energy.py out/controlled.json
+python3 -m unittest discover -s tests/scenes/gpu_budget
+```
+
+For a real report replace the example path with the archived capture JSON.
+Use the example's `plan`, game-closed `idle` and ordered `blocks` structure.
+For each measured run add its actual archive SHA-256 as `package` and the
+corresponding `analyze.py` JSON as `gpu_budget` (or the same three-hold
+summary from the standalone qualification). The reporter checks all three
+holds even for a single energy window. The plan lists windows in replay
+order. Each window supplies `range_ns` and
+`counter_j` endpoint pairs, observed `markers`, completed `ticks`, trace
+`coverage_ns`, `lost_events`, and ordered `events` pairs of successful event
+time and matched completed GPU duration, both in ns. Include events around
+the markers. Attach the `screenshot` path and record the human `quality`
+verdict. Set `complete` only after checking the endpoint and `resumed` only
+after a successful stationary trial. These declarations, the clock mapping
+and the underlying instrument coverage need independent review.
+
+The report counts events in `[start, end)` and excludes a block for uncertain
+assignment, missing evidence or unequal work. It reports gross joules,
+watts (joules / seconds), and nJ per output pixel (joules × 10⁹ / counted
+frames / 960 / 640). The route sums just the selected active windows.
+It never bridges the gaps between them. Stationary comparisons use joules
+per equal stop even when there are no frames. Individual frame or pass
+energies cannot be recovered from a window total.
+
+| Controlled block | Order | Full J / events | Half J / events | Half − full J/event |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Full then half | 17 / 120 | 16 / 120 | −0.008333 |
+| 2 | Half then full | 16 / 118 | 17 / 120 | +0.006073 |
+| 3 | Full only | Missing partner | — | Excluded |
+| 4 | Half then full | — | 59 of 60 wide ticks | Excluded |
+
+Pool summed joules over summed counts for each setting. Here full uses
+33/238 and half 33/240 J/event. Half's apparent saving of 0.00116 J/event
+falls inside the larger run range of 0.00833 J/event. The report requires
+both orders and a difference exceeding that range plus both settings'
+worst per-event error bounds. It also checks total joules for matched work.
+GPU p95 favors full (2 vs 3 ms). Both route means pass 10 W, yet full draws
+11 W in the authored window and half draws 11 W in the wide window. Repeat
+the interleaved experiment independently to check half for authored and
+full for wide. No runtime setting changes follow from this example.
+
+Give a reviewer the report alone. Ask which setting the observations support,
+what the meter covers, which rows justify the choice and what run would resolve
+uncertainty. Check the answer against the paired rows, window limits and
+quality checks. Record the answer and revise misleading wording before using
+the report to select a setting. The independent reader check remains open.
+
+Thanks to Lou et al., [*Energy Profiling in Games*](https://doi.org/10.1109/MS.2025.3646195),
+for the frame metric, Johnsson and Akenine-Möller,
+[*Measuring Per-Frame Energy Consumption of Real-Time Graphics Applications*](https://jcgt.org/published/0003/01/03/paper.pdf)
+(§§3.1 and 5.2), for including idle gaps and testing forced completion, and
+Akenine-Möller and Johnsson, [*Performance per What?*](https://jcgt.org/published/0001/01/03/paper.pdf)
+(§2), for pixel normalization.
+
+##### Live first-room replay on Apple M5
+
+The [replay evidence](gpu-budget-evidence/apple-m5-energy.zip) includes
+meter brackets, surface-counter observations, tick and state hashes, the
+raw timing CSVs, display images and AC, display and thermal observations.
+Use `python3 tests/scenes/gpu_budget/replay_energy.py out/repeat` after
+extracting the archive into `out`. The trial is report-only.
+
+**Neither setting earns a recommendation.** In two complete blocks, half
+used 21.871 mJ per accepted submission and full used 22.197 mJ. The
+0.326 mJ difference was smaller than the 0.816 mJ threshold, which
+includes the larger within-setting range (0.283 mJ for full, 0.038 mJ
+for half) and both settings' alignment allowances. Pooled GPU p95 favored
+full at 11.384 ms versus 11.597 ms. Both settings passed the image check,
+4 W mean GPU ceiling and 12.5 ms GPU p95 limit in both windows. There
+is no measured reason to switch settings by camera. A repeat on a quieter
+desktop with better characterized counter latency could resolve the ranking.
+
+| Block and order | Full J / submissions | Half J / submissions | Half − full mJ/submission | Verdict |
+| --- | ---: | ---: | ---: | --- |
+| 1 full then half | 26.8062 / 1,200 | 26.2227 / 1,200 | −0.4862 | Both pass |
+| 2 half then full | — | — | — | Full read took 14.887 ms. Half had an event inside the uncertainty margin. |
+| 3 half then full | 26.4667 / 1,200 | 26.2678 / 1,200 | −0.1658 | Both pass |
+
+| Block | Window | Full W / mJ per submission / GPU p95 ms | Half W / mJ per submission / GPU p95 ms |
+| --- | --- | ---: | ---: |
+| 1 | Authored | 1.329 / 22.203 / 8.022 | 1.318 / 22.009 / 6.150 |
+| 1 | Wide | 1.349 / 22.474 / 0.240 | 1.302 / 21.696 / 6.709 |
+| 1 | Route | 1.339 / 22.338 / 2.853 | 1.310 / 21.852 / 6.524 |
+| 3 | Authored | 1.321 / 22.053 / 4.595 | 1.312 / 21.921 / 12.359 |
+| 3 | Wide | 1.323 / 22.058 / 12.126 | 1.312 / 21.858 / 12.130 |
+| 3 | Route | 1.322 / 22.056 / 11.802 | 1.312 / 21.890 / 12.153 |
+
+The repeat held the two displays at 2× and 60 Hz on AC, battery at 80%
+without charging, Low Power Mode off and thermal state fair at both ends.
+Other desktop work continued. The app requested foreground activation,
+but focus and brightness were not independently logged. Treat the readings
+as gross device-wide GPU model estimates on this desktop. The game-closed
+reference was 6.5819 J in 5.0110 s (1.3135 W). The archive retains each
+pre-launch reading, including the one before the rejected second block.
+
+Authored ticks 360–960 and wide ticks 1,860–2,460 each span 600 updates
+and 600 accepted submissions. The route sums these two windows with their
+idle gaps. It excludes the stop, warm-up, transitions and readbacks.
+Full and half change both internal and drawable size from 960 × 640 to
+480 × 320 in the same 960 × 640 backing area. Authored and wide covered
+537,600 and 134,400 nonblack pixels at full size. The three matched camera
+images preserved room layout, color and object positions, with coarser
+edges at half size. Each replay image matched its corresponding control
+byte for byte. Every included run had 1,200 completed GPU samples in
+each of the three holds, including the held-out camera.
+
+For the instrumentation check, the full and half controls returned
+59.976 and 59.254 times/s with p95/p99 gaps of 18.343/18.792 and
+18.239/18.622 ms. With timing and event logging, block 1 returned
+59.971 and 59.898 times/s with gaps of 18.230/18.682 and
+18.202/18.604 ms. These are whole-hold diagnostics across the three
+cameras. The report separately counts observed counter increments in the
+meter windows. Gaps longer than 16.67 ms occurred with both settings.
+Neither return cadence nor GPU time establishes display cadence.
+Across the accepted active routes the rate was 59.925–59.957 submissions/s,
+with 590–610 of 1,198 gaps over one target period. Whole-hold return
+rates in block 3 were 58.557 and 59.973/s. These observations cannot
+isolate the effect of instrumentation from changes in background load.
+
+**Foreground stationary play remains unmeasured.** At the authored
+checkpoint the pilot requested a three-second stop from tick 1,020 to
+1,200, allowing 4 ms deviation without rescaling the observed energy.
+All runs resumed and reached tick 4,500 with state `b56b861b3aaf77c4`.
+Blocks 1–3 lacked focus observations. In block 3 full reached only tick
+1,194 by the end of the meter interval. The extra stop trials in blocks 4
+and 5 recorded the game outside the foreground. macOS reported a locked
+screen during this investigation. The final block stopped before half.
+The report retains the individual counter deltas and idle readings.
+No stationary ratio or ranking follows from these attempts.
+
+Repeat both orders with the screen unlocked. Compile the archived
+`foreground.swift` as for `conditions.swift` and run `out/foreground`
+throughout each block, redirecting its output to a file in the trial
+directory. It samples whether MetalBudget is frontmost every 100 ms. Map
+each run name to that file in the plan's `foreground` object. The reporter
+requires positive observations bracketing and throughout the stop with
+no gap over 250 ms. Append blocks run only for this check to `stop_only`.
+Block 4 used direct execution. Block 5 used Launch Services with the same
+executable and arguments, passing the stream through a named pipe. Its
+command was `PYTHONPATH=tests/scenes/gpu_budget python3 out/launch.py "$package" out/trial/5-full-replay full replay`.
+
+The original archive was unavailable. Rebuilding the historical sources
+with the Cocoa fix produced the same SDK metadata, engine lock and release
+configuration but a different executable. The frozen rebuild SHA-256 was
+`a58824224551f6bba44208cc17bd3f9719bc1ea6d2b08235858f80744f20697e`.
+The first live replay SHA-256 was
+`fa268246b85d43b487e36bf94542f533e140865321ccc9af86a0e5a465b47eda`.
+All four initial runs reached the same endpoint, but between three and six
+of 3,600 GPU timings per run were still pending. Individual meter reads
+took up to 49.1 ms. One wide interval spanned 14.167 s for 600 ticks.
+Both blocks are excluded. Run the reporter on `out/initial` for their
+readings and rejection reasons. That directory includes the source
+differences from the repeat.
+
+The repeat used
+`76affcd8b8cc7df204dae3808211b58902f00e092e1f88b7b3672c3ed11013bb`.
+It requested only the GPU channel and read the previous timing after the
+next frame's update, just before rearming the probe. Neither change waits
+for GPU completion. This is a scripted Release workload. Its results apply to its own pacing.
+
+To reproduce the measured source combination, start in an isolated copy
+at `9def10d461343b26e56560e0728508eaa1052770`. Apply the changes through
+`93effea61` to `modules/platform`, `apps/world_demo` and
+`tests/scenes/gpu_budget`. Build and install the macOS arm64 Release preset
+with Clang 23.1.3, warnings as errors and ccache off. Use the current
+`pilot.cpp` with that checkout’s `package.py` and `WorldPilot.cmake`.
+Set `CMAKE_PREFIX_PATH` to the absolute `out/conan/macos-clang-release`
+directory for FreeType and HarfBuzz. Run `package.py out/standalone` there.
+From the current tree set `package` to that absolute working directory.
+The archive includes the Swift helper used to log the displays, thermal
+class and power mode. The following commands also remove the battery ID.
+
+```sh
+mkdir -p out/trial
+xcrun swiftc out/conditions.swift -o out/conditions
+record_conditions() {
+    date -u
+    out/conditions
+    pmset -g batt | sed -E 's/\(id=[0-9]+\)//'
+}
+for run in c-full-control c-half-control 1-full-replay 1-half-replay 2-half-replay 2-full-replay 3-half-replay 3-full-replay; do
+    pair=${run#*-}
+    record_conditions > "out/trial/$run.conditions"
+    python3 tests/scenes/gpu_budget/capture_energy.py "$package" "out/trial/$run" "${pair%-*}" "${pair#*-}" || exit 1
+    record_conditions >> "out/trial/$run.conditions"
+done
+```
+
+Before replaying a new dataset, use the archived `trial.json` as the plan.
+Freeze the settings, power ceiling, uncertainty, sequence and expected states.
+Supply the actual package hash, expected condition lines and independently
+reviewed control PNG hashes. Retain all attempts. Do not select the idle
+reading or an order based on which setting appears to win.
+
+Each camera hold advances 1,500 simulation ticks with one update per frame
+and no forced GPU completion inside the loop. The player reverses direction
+every 30 ticks, acting at each turn. Input stops for local ticks 961–1,320
+and resumes through the hold end. The guard disappears during warm-up.
+The live room has 59 visible quads. Readbacks follow the holds.
+The control omits timing, counter observation and event export. Replay
+polls the previous GPU sample once. A pending sample stays unavailable.
+The Metal surface counter advances when the
+backend commits a command with a drawable queued for presentation.
+The timestamp records when the app observes that increment. There is
+no scanout measurement.
+
+The counter is the macOS 26.6 IOReport Energy Model channel named
+`GPU Energy` in nJ. It covers GPU activity across the device, including
+other desktop work. The channel is private and uncalibrated. The unit
+does not establish accuracy. Never add the overlapping mJ channel.
+Thanks to [macmon](https://github.com/vladkens/macmon) and the
+[SiliconScope channel map](https://github.com/si-software-lab/siliconscope/blob/main/docs/ioreport-channels.md)
+for identifying the group and unit differences.
+
+Use the midpoint of each counter read bracket on the same uptime clock
+as the event stream. The pilot allows 4 ms either side and rejects a read
+longer than 8 ms or an event inside that margin. The 0.16 J sensitivity
+allowance assumes up to 20 W across both 4 ms edges. It covers software
+alignment only. The model’s internal update latency and absolute error
+are unknown. These observations cannot identify a particular pass.
+
 ## Scheduled workflow
 
 [`.github/workflows/performance.yml`](../../.github/workflows/performance.yml)
@@ -767,7 +1066,7 @@ p95 metric is the median across repetitions of their individual p95 values.
 | Workflow | Scenario and metric | Use |
 | --- | --- | --- |
 | Editor camera navigation | `editor-viewport-navigation`, `EDVIEW/workload=<workload>/latency_p95_ns` | Review analytic-light and mesh-light workloads individually. Inspect `cpu_p95_ns`, `gpu_p95_ns`, the log's `EDVIEWPASS` rows and the trace to attribute a change. The latency metric reaches the test's new-presentation and GPU-sample observation, so it moves in display-refresh steps: a frame whose GPU work no longer fits before the next refresh adds a whole interval. |
-| Engine frame pacing | `world-presented`, `frames/long_interval_fraction`, `frames/interval_p95_ns` and `frames/interval_max_ns` | The long-interval share estimates dropped frames. Look for recurring slow frames and isolated hitches. The marker intervals include pacing and scheduling. Use `scope=WorldFrame/p95_ns` and the trace to inspect frame work. |
+| Engine frame pacing | `world-presented`, `frames/long_interval_fraction`, `frames/long_interval_time_fraction`, `frames/interval_p95_ns` and `frames/interval_max_ns` | Compare how often intervals run long with how much time they occupy. Use `scope=WorldFrame/p95_ns` and the trace to inspect frame work. |
 | Engine simulation | `world-headless`, `scope=WorldTick/p95_ns` | Track the fixed simulation fixture. Inspect tick phase scopes when the total moves. |
 
 Use `renderer-view-preparation`, `editor-texture-display`, and the other module

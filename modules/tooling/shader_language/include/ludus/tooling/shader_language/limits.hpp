@@ -72,4 +72,6 @@ inline constexpr foundation::usize MAX_IR_NODES = foundation::usize{1} << 22;
 /// Most generated Slang helpers (zero values, initializers, wrapping operations, call adapters)
 /// for one translation unit.
 inline constexpr foundation::usize MAX_GENERATED_HELPERS = foundation::usize{1} << 16;
+/// Most EmitOptions::ByteAddressRecords names in one request.
+inline constexpr foundation::usize MAX_BYTE_ADDRESS_RECORDS = 64;
 } // namespace ludus::tooling::shader_language

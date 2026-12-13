@@ -1,5 +1,5 @@
 // Quaternion construction, action agreement, q/-q equivalence, rotation-between
-// (equal/opposite/near-opposite), matrix conversion, interpolation endpoints.
+// (equal/opposite/near-opposite), matrix conversion, shortest-path interpolation.
 
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
@@ -107,20 +107,32 @@ TEST_CASE("Matrix<->quaternion round trip and non-rotation rejection", "[math][q
 
 TEST_CASE("Nlerp/Slerp endpoints and hemisphere correction", "[math][quaternion]")
 {
+    constexpr float32 TURN_RADIANS = 1.5f;
+    constexpr float32 ANGLE_TOLERANCE_RADIANS = 1e-4f;
+    constexpr ludus::foundation::float64 UNIT_LENGTH_TOLERANCE = 2e-6;
     const Quaternion a = QuaternionIdentity();
     Quaternion b{};
-    REQUIRE(TryFromAxisAngle(Vector3{0, 0, 1}, 1.5f, b) == MathStatus::Success);
+    REQUIRE(TryFromAxisAngle(Vector3{0, 0, 1}, TURN_RADIANS, b) == MathStatus::Success);
     REQUIRE(SameRotation(SlerpShortest(a, b, 0.0f), a, 1e-5f));
     REQUIRE(SameRotation(SlerpShortest(a, b, 1.0f), b, 1e-5f));
     REQUIRE(SameRotation(NlerpShortest(a, b, 0.0f), a, 1e-5f));
     REQUIRE(SameRotation(NlerpShortest(a, b, 1.0f), b, 1e-5f));
 
-    // Opposite-sign b: still interpolates the shorter path (same rotations).
-    const Quaternion nb{-b.X, -b.Y, -b.Z, -b.W};
-    REQUIRE(SameRotation(SlerpShortest(a, nb, 1.0f), b, 1e-4f));
+    const Quaternion negatedEnd{-b.X, -b.Y, -b.Z, -b.W};
+    REQUIRE(SameRotation(SlerpShortest(a, negatedEnd, 1.0f), b, ANGLE_TOLERANCE_RADIANS) == true);
 
-    // Slerp midpoint equals the half-angle rotation within tolerance.
+    // Thanks to Allen Chou, "Game Math: Deriving the Slerp Formula", The Derivation,
+    // https://allenchou.net/2018/05/game-math-deriving-the-slerp-formula/
+    // Equal sine weights at halfway give the normalized sum on the chosen arc.
+    // Only the short arc passes through the expected half-angle rotation.
     Quaternion half{};
-    REQUIRE(TryFromAxisAngle(Vector3{0, 0, 1}, 0.75f, half) == MathStatus::Success);
-    REQUIRE(SameRotation(SlerpShortest(a, b, 0.5f), half, 1e-4f));
+    REQUIRE(TryFromAxisAngle(Vector3{0, 0, 1}, TURN_RADIANS * 0.5f, half) == MathStatus::Success);
+    REQUIRE(SameRotation(SlerpShortest(a, b, 0.5f), half, ANGLE_TOLERANCE_RADIANS) == true);
+
+    const Quaternion sphericalMidpoint = SlerpShortest(a, negatedEnd, 0.5f);
+    const Quaternion normalizedMidpoint = NlerpShortest(a, negatedEnd, 0.5f);
+    CHECK(SameRotation(sphericalMidpoint, half, ANGLE_TOLERANCE_RADIANS) == true);
+    CHECK(SameRotation(normalizedMidpoint, half, ANGLE_TOLERANCE_RADIANS) == true);
+    CHECK(std::fabs(mt::QuatLen(sphericalMidpoint) - 1.0) < UNIT_LENGTH_TOLERANCE);
+    CHECK(std::fabs(mt::QuatLen(normalizedMidpoint) - 1.0) < UNIT_LENGTH_TOLERANCE);
 }

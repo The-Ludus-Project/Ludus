@@ -189,10 +189,15 @@ samples and script results. The fixture packages two saved bindings through
 the Editor Release adapter and checks that a missing World preserves the prior
 archive. `--offline` also denies network access during one relocated run.
 
-The fixture also packages an Earth day–night World three times. The first
-package has no switch. Its relocated walk starts at the saved spawn, stops at
-the gate and strafes clear while the Sun sets: the Sun and Moon cast shadows at
-the first sample and only the Moon at the last. The other two saved revisions
+The fixture also packages an Earth day–night World four times. The first two
+packages have no switch and differ only in a movable blocker with a collider.
+It first stands in the forward walk and is then saved on the strafe path. Each
+relocated walk starts at the saved spawn. It must stop one player clearance
+from the blocker's authored face, or at the gate once the blocker has moved.
+It then strafes clear, or stops at the moved blocker. The same inputs run
+through Editor Play's preparation and the SDK player must reach the same poses.
+The Sun sets during each walk: the Sun and Moon cast shadows at the first
+sample and only the Moon at the last. The other two saved revisions
 bind an **On Interact** switch to **Lamp A** and then **Lamp B**. Each relocated
 app must report the blocked, out-of-reach and toggled outcomes for its own
 target and leave the other lamp unchanged. The Lamp A app also pauses, scrubs,
@@ -204,8 +209,11 @@ python3 apps/first_person_player/tests/release_fixture.py \
   --workspace /absolute/path/to/new-fixture-directory --offline
 ```
 
-The Cocoa Editor journey uses the actual **Package Release** dialog. It
-packages Lamp A, applies an unsaved retarget to Lamp B and cancels both the
+The Cocoa Editor journey uses the actual **Package Release** dialog. It first
+uses **Play From Selected Spawn** on a second First Person Player, Lookout,
+and checks that the launched session starts there while `ludus.start.json`
+keeps Entrance. Every package then starts at Entrance. The journey packages
+Lamp A, applies an unsaved retarget to Lamp B and cancels both the
 Play and Release save prompts. The World file must stay at revision A, the A
 archive must keep its digest and no package may appear. **Save and Continue**
 then writes revision B and packages it beside the unchanged A package. Each

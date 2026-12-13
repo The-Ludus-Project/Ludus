@@ -5,6 +5,7 @@
 // explicit preconditions and expected outcomes. See docs/architecture/playable-world-workflow.md.
 #include "internal/controller.h"
 #include "internal/main_window.h"
+#include "internal/play_progress.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -20,11 +21,13 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QProcess>
@@ -33,7 +36,9 @@
 #include <QTest>
 #include <QTimer>
 
-#if defined(Q_OS_MACOS) && defined(LUDUS_EDITOR_EXECUTABLE)
+#include <string>
+
+#if defined(Q_OS_MACOS) && defined(LUDUS_EDITOR_EXECUTABLE) && defined(LUDUS_FIRST_PERSON_PLAYER)
 namespace
 {
 using namespace ludus::editor;
@@ -42,6 +47,8 @@ using namespace Qt::StringLiterals;
 constexpr int32 WORKSPACE_TIMEOUT = 30'000;
 constexpr int32 PACKAGE_TIMEOUT = 300'000;
 constexpr int32 PROMPT_POLL_MILLISECONDS = 25;
+constexpr int32 PLAY_TIMEOUT = 180'000;
+constexpr int32 FILE_WATCH_SETTLE_MILLISECONDS = 1500;
 constexpr QLatin1StringView PROFILE{"macos-world-release"};
 constexpr QLatin1StringView SWITCH{"wall.switch"};
 
@@ -246,6 +253,20 @@ TEST_CASE("Cocoa Release packages the saved switch target, not an unsaved retarg
     tooling.AdapterPath = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/scripts/python/editor_tool.py");
     tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
     tooling.EditorExecutablePath = QStringLiteral(LUDUS_EDITOR_EXECUTABLE);
+    // Record the snapshot and spawn each Play launches, then run the real player with them.
+    const QString recording = temporary.filePath("play-recording"_L1);
+    REQUIRE(QDir().mkpath(recording) == true);
+    const QString recorder = temporary.filePath("record-player.sh"_L1);
+    {
+        QFile script(recorder);
+        REQUIRE(script.open(QIODevice::WriteOnly) == true);
+        const QByteArray text = "#!/bin/sh\ncp \"$1\" '" + recording.toUtf8() + "/play.luplay'\nprintf %s \"$2\" > '" +
+                                recording.toUtf8() + "/spawn.txt'\nexec '" LUDUS_FIRST_PERSON_PLAYER "' \"$@\"\n";
+        REQUIRE(script.write(text) == text.size());
+        script.close();
+        REQUIRE(script.setPermissions(script.permissions() | QFileDevice::ExeOwner) == true);
+    }
+    tooling.BuiltInPlayerPath = recorder;
     EditorController controller(tooling, nullptr, temporary.filePath("recent.json"_L1));
     MainWindow window(&controller, nullptr, temporary.filePath("workspace.json"_L1));
     window.show();
@@ -266,7 +287,92 @@ TEST_CASE("Cocoa Release packages the saved switch target, not an unsaved retarg
     REQUIRE(worldOrNull->Open(worldPath) == true);
     REQUIRE(QTest::qWaitFor([worldOrNull] { return worldOrNull->CanSave(); }, WORKSPACE_TIMEOUT) == true);
 
+    // Play From Selected Spawn starts the lookout once and leaves the saved default start, entrance, unchanged.
+    const QString startFile = QDir(project).filePath("ludus.start.json"_L1);
+    const QString savedStart = GetSha256(startFile);
+    REQUIRE(worldOrNull->SelectEntity(QStringLiteral("lookout")) == true);
+    worldOrNull->SetPlayMode(PlayMode::SeparateWindow);
+    QAction* selectedSpawnOrNull = window.findChild<QAction*>(QStringLiteral("play.selectedSpawn"));
+    PlayProgressNotice* noticeOrNull = window.findChild<PlayProgressNotice*>();
+    REQUIRE(selectedSpawnOrNull != nullptr);
+    REQUIRE(noticeOrNull != nullptr);
+    // Opening the project starts a read-only setup check, and macOS reports the fixture's project writes up to about
+    // half a second late, which reloads the project and checks it again. Play starts once both are over.
+    const auto isReadyToPlay = [&controller, selectedSpawnOrNull] {
+        return controller.State().OperationPhase == Phase::Idle && controller.State().Result.Kind != Outcome::None &&
+               selectedSpawnOrNull->isEnabled() == true;
+    };
+    QElapsedTimer settled;
+    settled.start();
+    REQUIRE(QTest::qWaitFor(
+                [&isReadyToPlay, &settled] {
+                    if (isReadyToPlay() == false)
+                    {
+                        settled.restart();
+                    }
+                    return settled.elapsed() >= FILE_WATCH_SETTLE_MILLISECONDS;
+                },
+                PLAY_TIMEOUT) == true);
+    {
+        // Name what Play showed if it never becomes controllable.
+        selectedSpawnOrNull->trigger();
+        QLabel* statusOrNull = window.findChild<QLabel*>(QStringLiteral("workspaceStatus"));
+        REQUIRE(statusOrNull != nullptr);
+        QStringList statuses;
+        QList<int32> stages;
+        const bool isControllable = QTest::qWaitFor(
+            [noticeOrNull, statusOrNull, &statuses, &stages] {
+                if (statuses.isEmpty() == true || statuses.back() != statusOrNull->text())
+                {
+                    statuses.append(statusOrNull->text());
+                }
+                const int32 stage = static_cast<int32>(noticeOrNull->GetStage());
+                if (stages.isEmpty() == true || stages.back() != stage)
+                {
+                    stages.append(stage);
+                }
+                return noticeOrNull->GetStage() == PlayProgressStage::Controllable;
+            },
+            PLAY_TIMEOUT);
+        QStringList stageNames;
+        for (const int32 stage : stages)
+        {
+            stageNames.append(QString::number(stage));
+        }
+        INFO("Statuses: " << statuses.join(" | "_L1).toStdString()
+                          << "\nPlay stages: " << stageNames.join(QStringLiteral(" ")).toStdString()
+                          << "\nPlay message: " << controller.PlayState().Message.toStdString());
+        REQUIRE(isControllable == true);
+    }
+    QPushButton* stopOrNull = noticeOrNull->findChild<QPushButton*>(QStringLiteral("playProgressStop"));
+    REQUIRE(stopOrNull != nullptr);
+    stopOrNull->click();
+    REQUIRE(QTest::qWaitFor(
+                [&controller, noticeOrNull] {
+                    return controller.State().OperationPhase == Phase::Idle &&
+                           noticeOrNull->GetStage() == PlayProgressStage::Hidden;
+                },
+                PLAY_TIMEOUT) == true);
+    {
+        QFile launched(QDir(recording).filePath("spawn.txt"_L1));
+        REQUIRE(launched.open(QIODevice::ReadOnly) == true);
+        CHECK(launched.readAll() == "lookout");
+    }
+    CHECK(GetSha256(startFile) == savedStart);
+    RunFixture({QStringLiteral("verify-play-start"),
+                QStringLiteral("--player"),
+                QStringLiteral(LUDUS_FIRST_PERSON_PLAYER),
+                QStringLiteral("--snapshot"),
+                QDir(recording).filePath("play.luplay"_L1),
+                QStringLiteral("--spawn"),
+                QStringLiteral("lookout")});
+
     // Revision A: the saved switch targets Lamp A, so Release packages without asking.
+    REQUIRE(QTest::qWaitFor(
+                [&controller, packageOrNull] {
+                    return controller.Caps().CanPackage == true && packageOrNull->isEnabled() == true;
+                },
+                WORKSPACE_TIMEOUT) == true);
     const QString revisionA = GetSha256(worldPath);
     QStringList before = ListPackages(project);
     CHECK(PackageFromDialog(window, *packageOrNull, "0.1.0"_L1, releaseSdk, SavePromptAnswer::Cancel) == false);
@@ -288,7 +394,6 @@ TEST_CASE("Cocoa Release packages the saved switch target, not an unsaved retarg
 
     // Play asks to save before it starts. Cancelling keeps revision A on disk and starts no game.
     REQUIRE(worldOrNull->SelectEntity(QStringLiteral("entrance")) == true);
-    worldOrNull->SetPlayMode(PlayMode::SeparateWindow);
     QPushButton* playOrNull = window.findChild<QPushButton*>(QStringLiteral("worldPlay"));
     REQUIRE(playOrNull != nullptr);
     CHECK(AnswerModal("playSaveWorld"_L1, "Cancel"_L1, [playOrNull]() { playOrNull->click(); }) == true);

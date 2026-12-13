@@ -413,7 +413,8 @@ def _parse_report(text, build, source, configuration=None):
     return report
 
 
-def _lower(files, build, tool, source, style, specialization_budget, include_directories, configuration, bounds_checks):
+def _lower(files, build, tool, source, style, specialization_budget, include_directories, configuration, bounds_checks,
+           byte_address_records=()):
     with tempfile.TemporaryDirectory(prefix='ludus-lusl-') as directory:
         root = Path(directory) / 'source'
         for relative, data in files.items():
@@ -430,6 +431,8 @@ def _lower(files, build, tool, source, style, specialization_budget, include_dir
             command += ['--max-specializations', str(specialization_budget)]
         if bounds_checks:
             command.append('--bounds-checks')
+        for record in byte_address_records:
+            command += ['--byte-address-record', record]
         command.append(source)
         try:
             result = subprocess.run(command, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, check=False)
@@ -620,6 +623,7 @@ def prepare_resource_headers(snapshot, programs, contracts, compiler, cancel, bu
                         element = record['type']
                         if buffers.is_native_record(record):
                             members.append(f'{view} {field["field"]};')
+                            snapshot.language_native_records.setdefault(source, set()).add(record['type'])
                             continue
                         array_access = _record_array_declarations(shape, field['writable'])
                     else:
@@ -699,6 +703,13 @@ def lower_sources(snapshot, programs, helper, build, *, luslc=None, style='stric
                                       for p in programs.values())
         data, reports[source] = _lower(files, build, tool, source, style, specialization_budget,
                                        include_directories, configurations[source], checks)
+        native_records = sorted(snapshot.language_native_records.get(source, ()))
+        if native_records:
+            # A linked kernel defines buffers.BYTE_ADDRESS_MACRO where a target holds its native record in
+            # byte-address storage (define_record_storage); the same callbacks then address it by byte offset.
+            byte_address, _ = _lower(files, build, tool, source, style, specialization_budget,
+                                     include_directories, configurations[source], checks, native_records)
+            data = combine_target_variants(data, byte_address, buffers.BYTE_ADDRESS_MACRO)
         if reports[source].get('bounds_checks'):
             # Several lowered modules can be included in one global Slang scope.
             # Rename only compiler-reserved instrumentation identifiers in that module.

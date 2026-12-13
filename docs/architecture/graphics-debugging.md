@@ -641,9 +641,31 @@ to the program name in the viewer.
 | ZPrepass | 2864 | `DeferredOpaqueGBufferFragment` |
 | ZPrepass | 2935 | `DeferredLighting` |
 
-The same fixture also passed with Metal capture disabled. Linux Vulkan
-[headless RenderDoc replay and the disabled-extension control](https://github.com/The-Ludus-Project/Ludus/issues/3178)
-need access to a physical Linux adapter. Windows PIX inspection is pending in
+The same fixture also passed with Metal capture disabled.
+
+On 2026-12-13, [headless Vulkan replay](https://github.com/The-Ludus-Project/Ludus/issues/3178)
+passed on a physical Intel UHD Graphics 620 (WHL GT2), Mesa 26.2.4-1ubuntu1~26.04.1,
+Ubuntu 26.04.1, RenderDoc 1.47 and Clang 23.1.4. Revision `ffe5aa3d8` ran
+with Wayland disabled. The [replay helper](#g3-measured-headless-replay-evidence)
+checked the bound pipeline against the cooked program IDs at each draw in
+all eight LUSL and Slang captures. Each replay matched the fixture readback.
+The table lists representative events from the LUSL captures.
+
+| Capture | Event | Bound manifest program |
+| --- | --- | --- |
+| Default | 2534 | `DeferredOpaqueGBufferFragment` |
+| Default | 2569 | `DeferredLighting` |
+| ZPrepass | 24 | `Depth` |
+| ZPrepass | 2559 | `DeferredDepthCopyFragment` |
+| ZPrepassCutout | 40 | `ForwardShadowFragment` |
+| ZPrepassCutout | 2709 | `DeferredGBufferFragment` |
+
+A temporary control build omitted the `VK_EXT_debug_utils` request and
+rejected instance creation if any extension was enabled or debug labels
+were active. All eight final images and cooked packages matched the named
+run byte for byte. The original build also passed without RenderDoc attached.
+[Wayland capture](https://github.com/The-Ludus-Project/Ludus/issues/3100)
+remains open. Windows PIX inspection is pending in
 the [physical D3D12 qualification](https://github.com/The-Ludus-Project/Ludus/issues/1273).
 The [browser graphics debugging qualification](https://github.com/The-Ludus-Project/Ludus/issues/2194)
 covers WebGPU viewer inspection.
