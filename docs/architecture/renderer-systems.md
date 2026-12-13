@@ -7436,6 +7436,101 @@ front/back bust captures unchanged. The
 uses clustered-deferred raster diffusion, so these timings do not predict
 game performance.
 
+#### Dwivedi guiding on the thin slab
+
+[Study #2550](https://github.com/The-Ludus-Project/Ludus/issues/2550)
+tests whether guiding **both** the direction and the free path improves
+equal-time estimates of escaping light. Run
+`python3 scripts/python/skin_dwivedi.py` for the offline trial and
+`python3 scripts/python/test_skin_dwivedi.py` for deterministic checks.
+The [trial data](../assets/renderer/reference-skin-dwivedi.json) include the
+seed, counts, score sums, iteration tails and CPU time of every batch.
+
+**Measurements.** Use the same index-matched 5 mm slab and 3 W/m² normal
+beam as the nearest-exit study, at albedo α = 0.95. Launch at the origin of
+the front face. Measure total escape probability and hemispherical reflected
+and transmitted flux per unit launch area, including the ballistic beam.
+Also tally scattered flux reaching either plane within three radial bins
+around the beam, [0, 2.5), [2.5, 7.5) and [7.5, ∞) mm. These are integrated
+bin contributions, with no division by ring area. Each path ends on escape
+or absorption. Compare methods separately for the physical phase function
+(1 + h cos θ)/(4π), with h = 0 and 0.9 (mean cosine 0 and 0.3 respectively).
+The previous axial radiance measurements use a different detector.
+
+**Sampling.** Use optical units (one mean free path is 5 mm). All timed
+walks sample the physical first flight and absorb at each collision with
+probability 1 − α. The ordinary walk samples the phase function about the
+incoming direction and an independent unit exponential flight. For each
+guided walk draw that same physical pair with probability 0.8. Otherwise
+select the nearer face, front on a tie, and use one of two proposals.
+
+- Nearest samples a uniform hemisphere toward the face and the physical
+  flight. This recovers the previous 60/40 law for isotropic scattering and
+  keeps the phase function in the physical branch for forward scattering.
+- Dwivedi samples cosine μ relative to the outward face normal with density
+  α/(2r), where r = 1 − βμ, then an exponential flight of rate r. Both
+  guides sample azimuth uniformly. Solve α atanh(β) = β for the nonzero
+  root by bisection once per trial (β ≈ 0.3794852).
+
+Thanks to Eugene d’Eon and Jaroslav Křivánek,
+[*Zero-Variance Theory for Efficient Subsurface Scattering*, SIGGRAPH 2020
+course notes, §6.6, equations 65–69](https://eugenedeon.com/pdfs/zv2020.pdf#page=23),
+for the exponential half-space proposal. Here it guides a finite slab even
+in the forward case. Its derivation assumes isotropy. The mixture preserves
+the physical law through a likelihood correction, without any zero-variance
+assumption.
+
+For either branch multiply weight by p / (0.8p + 0.2q), using the joint
+direction and flight densities of the physical law p and guide q. For a
+collision at optical length s the Dwivedi joint density is α exp(−rs)/(4π).
+At a boundary distance d integrate all flights reaching the boundary, giving
+α exp(−rd)/(4πr). The physical exit tail is exp(−d) times the phase density.
+A correction is at most 1.25 per flight. There is no cumulative clamp or
+iteration cutoff. A successful exit contributes the final weight to escape
+and three times that weight to its flux bins.
+
+**Checks.** Independently sample the reference direction by rejection from
+the global sphere, weight by α at every collision and follow each photon
+until escape. Use 16 independent 131,072-path batches per phase. Require a
+standard error (SE) below 0.5% of each reference mean. Rotate timed method
+order for 16 trials each, with independent seeds. Include guide setup in each
+0.3 second process CPU budget, finishing the current 256-path block. Compare
+trial means against the reference within four combined SEs, using the root
+sum of squared SEs. The variance below is the sample variance of the 16
+escape estimates. Flight counts include the first beam and any escape
+flight. Average p99 over trials and report the largest observed count.
+
+| Mean cosine | Walk | Escape | Front / rear (W/m²) | Inner / middle / outer (W/m²) |
+| --- | --- | ---: | ---: | ---: |
+| 0 | Reference | 0.92417 | 0.90478 / 1.86774 | 0.75074 / 0.64014 / 0.27898 |
+| 0 | Ordinary | 0.92387 | 0.90420 / 1.86742 | 0.74890 / 0.64149 / 0.27734 |
+| 0 | Nearest | 0.92438 | 0.90629 / 1.86684 | 0.75215 / 0.64098 / 0.27827 |
+| 0 | Dwivedi | 0.92341 | 0.90274 / 1.86750 | 0.74783 / 0.63810 / 0.28031 |
+| 0.3 | Reference | 0.92405 | 0.64295 / 2.12919 | 0.66487 / 0.66358 / 0.33974 |
+| 0.3 | Ordinary | 0.92414 | 0.63988 / 2.13256 | 0.65942 / 0.66560 / 0.34122 |
+| 0.3 | Nearest | 0.92422 | 0.64202 / 2.13065 | 0.66538 / 0.66485 / 0.33997 |
+| 0.3 | Dwivedi | 0.92352 | 0.64052 / 2.13003 | 0.66395 / 0.66116 / 0.34085 |
+
+| Mean cosine | Walk | CPU s | Paths | Escape variance × 10⁶ | Flights p99 / max | Mean setup µs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | Ordinary | 4.819 | 755,712 | 1.06 | 9 / 25 | 0 |
+| 0 | Nearest | 4.824 | 537,600 | 4.52 | 8 / 24 | 0 |
+| 0 | Dwivedi | 4.829 | 437,248 | 5.02 | 9 / 27 | 28.94 |
+| 0.3 | Ordinary | 4.826 | 487,936 | 4.41 | 9 / 25 | 0 |
+| 0.3 | Nearest | 4.822 | 370,432 | 7.40 | 8 / 22 | 0 |
+| 0.3 | Dwivedi | 4.848 | 289,792 | 5.70 | 9 / 21 | 34.61 |
+
+**Decision.** Retain the ordinary offline walk. On an Intel Core i5-8265U
+with CPython 3.14.4 the largest reference relative SE was 0.206% and every
+timed result was within 2.76 combined SEs. The Dwivedi mixture completed
+about 58–59% as many paths as ordinary sampling. It increased escape variance
+in both cases without reducing p99. It had lower observed variance in the
+outer isotropic bin, which alone does not justify a change. These results
+apply to the stated mixture and CPU implementation. A different guide or
+a thicker slab can change the comparison. The Editor and installed game
+retain their existing skin paths. Any change to reference transport still
+requires both CPU and GPU implementations with matched raw captures.
+
 #### Scattering-order diagnostic
 
 The offline comparator additionally tallies hemispherical escape power by
