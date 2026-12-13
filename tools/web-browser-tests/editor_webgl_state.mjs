@@ -4,7 +4,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {PNG} from 'pngjs';
 import {installWebGlStateProbe} from './webgl_state_probe.mjs';
-import {exposeEditor, openProject, readSavedWorld, worldFile} from './editor_world_edit.mjs';
+import {exposeEditor, getImportedSlot, openProject, readSavedWorld, worldFile} from './editor_world_edit.mjs';
 
 const viewport = {width: 1440, height: 1000};
 const query = '?viewport-backend=webgl2';
@@ -45,7 +45,8 @@ async function seedWorld({context, click, importScene, open, rendered, output}) 
     await page.waitForFunction(async name => {
       try {
         const file = await (await window.qaWorld.folder.getFileHandle(name)).getFile();
-        return JSON.parse(await file.text()).entities.filter(entity => entity.scene).length === 2;
+        return JSON.parse(await file.text()).entities.filter(entity => entity.scene ||
+          entity.components?.renderable?.mesh?.startsWith('mesh/')).length === 2;
       } catch (error) {
         if (error.name === 'NotFoundError') return false;
         throw error;
@@ -72,9 +73,9 @@ async function seedWorld({context, click, importScene, open, rendered, output}) 
 // IEEE CG&A 32(5), pp. 98–104, https://doi.org/10.1109/MCG.2012.102.
 // Adapt the controlled-workload comparison to an opaque World raster submission.
 function makeFixture(world) {
-  const prototypes = world.entities.filter(entity => entity.scene);
-  assert.equal(new Set(prototypes.map(entity => entity.scene.mesh)).size, 2);
-  assert.equal(new Set(prototypes.map(entity => entity.scene.material)).size, 2);
+  const prototypes = world.entities.filter(entity => getImportedSlot(entity));
+  assert.equal(new Set(prototypes.map(entity => getImportedSlot(entity).mesh)).size, 2);
+  assert.equal(new Set(prototypes.map(entity => getImportedSlot(entity).material)).size, 2);
   const drawables = Array.from({length: placementCount}, (_, index) => {
     const entity = structuredClone(prototypes[index % 2]);
     const suffix = String(index + 1).padStart(12, '0');
@@ -86,18 +87,19 @@ function makeFixture(world) {
       entity.id = identity;
     }
     entity.name = 'Draw ' + suffix;
-    entity.scene.position = [(index % columns - (columns - 1) / 2) * 0.3,
+    const slot = getImportedSlot(entity);
+    slot.position = [(index % columns - (columns - 1) / 2) * 0.3,
       (Math.floor(index / columns) - (rows - 1) / 2) * 0.3, 0];
-    entity.scene.scale = [0.11, 0.11, 0.11];
+    slot.scale = [0.11, 0.11, 0.11];
     return entity;
   });
-  return {...world, entities: [...world.entities.filter(entity => !entity.scene), ...drawables]};
+  return {...world, entities: [...world.entities.filter(entity => !getImportedSlot(entity)), ...drawables]};
 }
 
 function orderFixture(world, order) {
   if (order === 'alternating') return world;
-  const alternating = world.entities.filter(entity => entity.scene);
-  return {...world, entities: [...world.entities.filter(entity => !entity.scene),
+  const alternating = world.entities.filter(entity => getImportedSlot(entity));
+  return {...world, entities: [...world.entities.filter(entity => !getImportedSlot(entity)),
     ...alternating.filter((_, index) => index % 2 === 0), ...alternating.filter((_, index) => index % 2 === 1)]};
 }
 
