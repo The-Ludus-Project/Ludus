@@ -319,7 +319,13 @@ void ReportGraphics(const ludus::graphics::rhi::mobile::GraphicsEvent& event) no
     }
     AVAudioSession* audio = AVAudioSession.sharedInstance;
     NSError* errorOrNull = nil;
-    mHasAudioSession = [audio setCategory:AVAudioSessionCategoryAmbient error:&errorOrNull] == YES &&
+    // Thanks to Apple, Audio Session Programming Guide, Table B-1, and AVAudioSession, mixWithOthers.
+    // Playback follows media volume in Silent Mode. Keep mixing with other apps while the game is active.
+    // https://developer.apple.com/library/archive/documentation/Audio/Conceptual/AudioSessionProgrammingGuide/AudioSessionCategoriesandModes/AudioSessionCategoriesandModes.html
+    // https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/mixwithothers
+    mHasAudioSession = [audio setCategory:AVAudioSessionCategoryPlayback
+                              withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                                    error:&errorOrNull] == YES &&
                        [audio setActive:YES error:&errorOrNull] == YES;
     if (mHasAudioSession == false)
     {
