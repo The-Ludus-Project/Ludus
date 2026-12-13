@@ -8,6 +8,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/enclosure.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/random.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -492,6 +493,96 @@ TEST_CASE("Equal world hits resolve to the lower collider slot", "[collision][wo
         CastOrFail(view,
                    { .Shape = MakeSphereShape(0.2), .PositionWorld = {0.5, 1.0, 0.5}, .TranslationWorld = {0, -2, 0} });
     CHECK(contact.Collider == first);
+}
+
+TEST_CASE("Clipped world rays keep the inclusive endpoint for every query mode", "[collision][world][ray]")
+{
+    constexpr float64 FLOOR_METERS = 9000.0;
+    constexpr float64 START_METERS = -99000.0;
+    constexpr float64 REACH_METERS = FLOOR_METERS - START_METERS;
+    MeshData triangle;
+    triangle.AddTriangle({0, 0, 0}, {0, 0, 1}, {1, 0, 0});
+    GeometryStore store;
+    InitializeOrFail(store, 2);
+    ShapeHandle floor;
+    ShapeHandle sphere;
+    REQUIRE(store.TryAddTriangleMesh(CookOrFail(triangle), floor) == Status::Success);
+    REQUIRE(store.TryAddPrimitive(MakeSphereShape(1), sphere) == Status::Success);
+    CollisionWorld world;
+    InitializeOrFail(world, store, 2);
+    const ColliderHandle floorCollider =
+        CreateOrFail(world, { .Shape = floor, .Pose = { .PositionWorld = {0, FLOOR_METERS, 0} } });
+    const ColliderHandle sphereCollider =
+        CreateOrFail(world, { .Shape = sphere, .Pose = { .PositionWorld = {4, FLOOR_METERS + 1, 0} } });
+    CollisionReadView view;
+    REQUIRE(world.TryAcquireReadView(view) == Status::Success);
+    // The same convex entry must count without any local clipping.
+    WorldRaycastInput nearRay
+    {
+        .OriginWorld = {4, FLOOR_METERS - 1, 0},
+        .DirectionWorld = {0, 1, 0},
+        .MaxDistanceMeters = 1,
+    };
+    const WorldRaycastResult nearHit = RaycastOrFail(view, nearRay);
+    CHECK(nearHit.Collider == sphereCollider);
+    CHECK(nearHit.DistanceMeters == 1);
+    nearRay.MaxDistanceMeters = math::NextFloat64Down(1);
+    CHECK(RaycastOrFail(view, nearRay).HasHit == false);
+    // A shape that first touches at fraction one still has no hit.
+    const WorldConvexCastInput cast
+    {
+        .Shape = MakeSphereShape(1),
+        .PositionWorld = {4, FLOOR_METERS - 2, 0},
+        .TranslationWorld = {0, 1, 0},
+    };
+    CHECK(CastOrFail(view, cast).HasHit == false);
+
+    for (const QueryTraversal traversal : {QueryTraversal::Hierarchy, QueryTraversal::AllTriangles})
+    {
+        for (const bool isSphere : {false, true})
+        {
+            CAPTURE(isSphere);
+            WorldRaycastInput ray
+            {
+                .OriginWorld =
+                    isSphere == true ? math::Vector3d{4, START_METERS, 0} : math::Vector3d{0.25, START_METERS, 0.25},
+                .DirectionWorld = {0, 1, 0},
+                .MaxDistanceMeters = math::NextFloat64Down(REACH_METERS),
+                .Traversal = traversal,
+            };
+            CHECK(RaycastOrFail(view, ray).HasHit == false);
+            ray.MaxDistanceMeters = math::NextFloat64Up(REACH_METERS);
+            CHECK(RaycastOrFail(view, ray).HasHit == true);
+            ray.MaxDistanceMeters = REACH_METERS;
+            const ColliderHandle expected = isSphere == true ? sphereCollider : floorCollider;
+            const WorldRaycastResult closest = RaycastOrFail(view, ray);
+            CHECK(closest.HasHit == true);
+            CHECK(closest.Collider == expected);
+            CHECK(closest.DistanceMeters == REACH_METERS);
+            CHECK(closest.IsFrontFace == isSphere);
+            CHECK(closest.HasNormal == true);
+            WorldRaycastResult any;
+            REQUIRE(view.RaycastAny(ray, any) == Status::Success);
+            CHECK(any.HasHit == true);
+            CHECK(any.Collider == expected);
+            WorldRaycastResult record;
+            WorldHitsResult hits;
+            REQUIRE(view.RaycastAll(ray, BorrowedView<WorldRaycastResult>(&record, 1), hits) == Status::Success);
+            CHECK(hits.HitCount == 1);
+            CHECK(record.Collider == expected);
+            CHECK(record.DistanceMeters == REACH_METERS);
+            if (isSphere == false)
+            {
+                ray.FacePolicy = TriangleFacePolicy::FrontFacesOnly;
+                CHECK(RaycastOrFail(view, ray).HasHit == false);
+                ray.FacePolicy = TriangleFacePolicy::TwoSided;
+                ray.OriginWorld = {0.75, START_METERS, 0.75};
+                CHECK(RaycastOrFail(view, ray).HasHit == false);
+            }
+            ray.MaxDistanceMeters = 0;
+            CHECK(view.RaycastClosest(ray, any) == Status::InvalidArgument);
+        }
+    }
 }
 
 TEST_CASE("Queries reach colliders whose local frame puts the start outside the envelope", "[collision][world]")

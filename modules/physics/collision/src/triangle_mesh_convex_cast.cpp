@@ -267,8 +267,10 @@ bool HasDifference(const internal::Simplex& simplex, math::Vector3d differenceMe
 
 /// One target over the whole translation. The arithmetic never depends on
 /// the current best hit, so hierarchy and brute-force traversal agree.
-TriangleOutcome
-CastAgainst(const ConvexCastContext& cast, const CastTarget& target, ConvexCandidate& outCandidate) noexcept
+TriangleOutcome CastAgainst(const ConvexCastContext& cast,
+                            const CastTarget& target,
+                            ConvexCandidate& outCandidate,
+                            const math::Vector3d* rayDirectionMeshOrNull = nullptr) noexcept
 {
     const math::Vector3d translationMesh = cast.TranslationMesh;
     // Both rounding radii add: the cores are cast against each other at their combined margin.
@@ -323,7 +325,8 @@ CastAgainst(const ConvexCastContext& cast, const CastTarget& target, ConvexCandi
                 break;
             }
             const float64 advanced = fraction - (planeDistanceScaled - margin * separation) / approach;
-            if ((advanced < 1.0) == false)
+            const bool isInRange = rayDirectionMeshOrNull == nullptr ? advanced < 1.0 : advanced <= 1.0;
+            if (isInRange == false)
             {
                 stop = CastStop::Miss;
                 isStopped = true;
@@ -379,8 +382,11 @@ CastAgainst(const ConvexCastContext& cast, const CastTarget& target, ConvexCandi
             outCandidate.IsInitiallyOverlapping = true;
             outCandidate.Fraction = 0.0;
             return TriangleOutcome::Hit;
-        case CastStop::Touch:
-            if (math::Dot(separationMesh, translationMesh) >= 0.0)
+        case CastStop::Touch: {
+            // An inclusive ray can clip to a single point. Its direction still distinguishes entry from exit.
+            const math::Vector3d directionMesh =
+                rayDirectionMeshOrNull == nullptr ? translationMesh : *rayDirectionMeshOrNull;
+            if (math::Dot(separationMesh, directionMesh) >= 0.0)
             {
                 // Touching while moving away or parallel is not a contact.
                 return TriangleOutcome::Miss;
@@ -391,6 +397,7 @@ CastAgainst(const ConvexCastContext& cast, const CastTarget& target, ConvexCandi
             outCandidate.WitnessMesh = GetSurfaceWitness(witnessMesh, target.MarginMeters, separationMesh);
             outCandidate.HasWitness = true;
             return TriangleOutcome::Hit;
+        }
         case CastStop::Contact:
             outCandidate.HasHit = true;
             // A contact entered at exactly zero may carry a negative zero; report +0.
@@ -791,7 +798,8 @@ ConvexTargetCast MakeConvexTargetCast(const PosedConvex& target, const PosedConv
 
 Status CastPosedConvexAgainstConvex(const PosedConvex& target,
                                     const PosedConvexCast& request,
-                                    ConvexCastResult& outResult) noexcept
+                                    ConvexCastResult& outResult,
+                                    const math::Vector3d* rayDirectionMeshOrNull) noexcept
 {
     if (IsWithinMagnitude(request.PositionMesh, static_cast<float64>(MAX_COORDINATE_METERS)) == false ||
         IsWithinMagnitude(request.TranslationMesh, MAX_LOCAL_TRANSLATION_METERS) == false)
@@ -800,7 +808,7 @@ Status CastPosedConvexAgainstConvex(const PosedConvex& target,
     }
     const ConvexTargetCast cast = MakeConvexTargetCast(target, request);
     ConvexCandidate candidate;
-    const TriangleOutcome outcome = CastAgainst(cast.Context, cast.Target, candidate);
+    const TriangleOutcome outcome = CastAgainst(cast.Context, cast.Target, candidate, rayDirectionMeshOrNull);
     if (outcome == TriangleOutcome::NotConverged)
     {
         return Status::NotConverged;
