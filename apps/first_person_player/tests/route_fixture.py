@@ -232,7 +232,60 @@ def verify_fade(player, route, cwd, manifest, green):
             raise RuntimeError(f"Expected actionable admission failure for fade {invalid}")
 
 
-def verify_routes(installed_player, hitch_output=None, fade=False):
+# The scripted approach covers eight net walking frames at 4 metres per second.
+PICKUP_STOP_Z = -8 * 4 / 60
+
+
+def verify_pickup(player, route, cwd, manifest):
+    pickup = dict(world="blue", entity="amber-shard", position=[0, 1.6, -1], reach=.68, retention="session")
+    manifest["pickups"] = [pickup]
+    # Three strafe frames separate the two targets. Exercise the minimum valid route reach.
+    manifest["doorways"][0].update(position=[.2, 1.6, PICKUP_STOP_Z], reach=.1)
+
+    def play():
+        route.write_text(json.dumps(manifest), encoding="utf-8")
+        output, samples = run(player, route, cwd)
+        prompts = re.findall(r"Pickup prompt (shown|cleared) at frame (\d+)\.", output)
+        expected = [("shown", "8"), ("cleared", "11"), ("shown", "12"), ("cleared", "17")]
+        if pickup["retention"] == "visit":
+            expected.append(("shown", "26"))
+        if prompts != expected or output.count("Collected pickup blue / amber-shard.") != 1:
+            raise RuntimeError(f"Expected one fresh acquisition with prompts {expected}, got {prompts}: {output}")
+        if [samples[i][0] for i in range(31)] != ["blue"] * 21 + ["green"] * 4 + ["blue"] * 6:
+            raise RuntimeError(f"Expected a round trip on frames 21 and 25: {samples}")
+        before, after = samples[16][3], samples[17][3]
+        # The amber shard has more red than blue. Its removal reveals the blue wall.
+        if (before >> 16 <= (before & 255) or after >> 16 >= (after & 255) or samples[16][2] != samples[17][2]
+                or any(samples[i][3] != before for i in range(16))):
+            raise RuntimeError(f"Held input must leave the visible shard until the stationary press: {samples}")
+        expected_return = after if pickup["retention"] == "session" else before
+        if any(samples[i][3] != expected_return for i in range(25, 31)):
+            raise RuntimeError(f"Unexpected return visibility for {pickup['retention']}: {samples}")
+        print(f"{pickup['retention']} pickup RGB before {before}, after {after}, return {samples[25][3]}.")
+        return before, after
+
+    first = play()
+    if play() != first:
+        raise RuntimeError("A new session did not restore the original pickup.")
+    pickup["retention"] = "visit"
+    if play() != first:
+        raise RuntimeError("Visit retention changed the initial acquisition.")
+
+    for change, repair in [({"entity": "missing"}, "missing: no prepared prop"),
+                           ({"entity": "entrance"}, "entrance: no prepared prop"),
+                           ({"entity": "room"}, "disable Static Collider"),
+                           ({"reach": 0}, "set position"), ({"reach": 11}, "set position"),
+                           ({"position": [1, 2]}, "set position")]:
+        manifest["pickups"] = [dict(pickup, **change)]
+        route.write_text(json.dumps(manifest), encoding="utf-8")
+        result = subprocess.run([player, "--world-route", route, "--verify-fixture"],
+                                cwd=cwd, text=True, capture_output=True, timeout=90)
+        output = result.stdout + result.stderr
+        if not result.returncode or "pickups[0] / blue /" not in output or repair not in output:
+            raise RuntimeError(f"Expected a located repair for {change}: {output}")
+
+
+def verify_routes(installed_player, hitch_output=None, fade=False, pickup=False):
     with tempfile.TemporaryDirectory(prefix="ludus-world-route-") as temporary:
         root = Path(temporary)
         app = root / "Relocated Fixture.app" / "Contents"
@@ -246,11 +299,11 @@ def verify_routes(installed_player, hitch_output=None, fade=False):
 
         blue = content / "blue.luplay"
         green = content / "green.luplay"
-        make_fixture(blue, world="blue", spawn="entrance", color=(45, 100, 220, 255))
+        make_fixture(blue, world="blue", spawn="entrance", color=(45, 100, 220, 255), pickup=pickup)
         header, payload = blue.read_bytes().split(b"\n", 1)
         world = json.loads(header)
         world["entities"].append(dict(id="from-green", spawn=dict(
-            eyeWorld=[0.5, 1.601, 0], orientation=[0, 0, 0, 1], speed=4,
+            eyeWorld=[0, 1.601, PICKUP_STOP_Z] if pickup else [0.5, 1.601, 0], orientation=[0, 0, 0, 1], speed=4,
         )))
         blue.write_bytes(json.dumps(world).encode() + b"\n" + payload)
         make_fixture(
@@ -274,6 +327,9 @@ def verify_routes(installed_player, hitch_output=None, fade=False):
             route.write_text(json.dumps(manifest), encoding="utf-8")
 
         publish()
+        if pickup:
+            verify_pickup(player, route, unrelated, manifest)
+            return
         if fade:
             verify_fade(player, route, unrelated, manifest, green)
             return
@@ -313,5 +369,6 @@ if __name__ == "__main__":
     parser.add_argument("player", type=Path)
     parser.add_argument("--hitch-output", type=Path, help="record and compare native doorway and idle hitches")
     parser.add_argument("--fade", action="store_true", help="inspect the test-enabled Metal player's presented fade")
+    parser.add_argument("--pickup", action="store_true", help="verify pickup visibility and retention through Play")
     args = parser.parse_args()
-    verify_routes(args.player.resolve(), args.hitch_output.resolve() if args.hitch_output is not None else None, args.fade)
+    verify_routes(args.player.resolve(), args.hitch_output.resolve() if args.hitch_output is not None else None, args.fade, args.pickup)
