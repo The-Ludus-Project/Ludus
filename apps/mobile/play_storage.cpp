@@ -24,24 +24,28 @@ using foundation::uint8;
 using foundation::usize;
 using Word = uint32;
 
-constexpr Word SCENE_SCHEMA = 1;
+constexpr Word SCENE_SCHEMA = 2;
+constexpr Word ROUTE_BEHAVIOR = 1;
+constexpr usize BEHAVIOR_WORDS = 3;
 constexpr Word SAVE_SCHEMA = 1;
 constexpr usize SAVE_BYTES = sizeof(Word) + sizeof(uint32);
-constexpr uint32 SCENE_BLOCK_BYTES = 256;
+constexpr uint32 RESOURCE_COUNT = 3;
 constexpr usize SCENE_VERTEX_WORDS = 4;
 constexpr usize SCENE_WORDS =
-    2 + presentation::PLAY_VERTEX_CAPACITY * SCENE_VERTEX_WORDS + presentation::PLAY_TEXEL_COUNT;
+    2 + BEHAVIOR_WORDS + presentation::PLAY_VERTEX_CAPACITY * SCENE_VERTEX_WORDS + presentation::PLAY_TEXEL_COUNT;
 constexpr usize SCENE_BYTES = SCENE_WORDS * sizeof(Word);
 constexpr const char* SCENE_NAME = "route.scene";
 constexpr foundation::uint64 ASSET_MOUNT = 1;
 constexpr foundation::uint64 SAVE_MOUNT = 2;
 constexpr foundation::uint64 CACHE_MOUNT = 3;
 
-Result ReadExact(const filesystem::MountSnapshot& mounts,
-                 filesystem::Root root,
-                 const char* name,
-                 BorrowedView<uint8> outBytes) noexcept
+Result ReadFile(const filesystem::MountSnapshot& mounts,
+                filesystem::Root root,
+                const char* name,
+                BorrowedView<uint8> outBytes,
+                usize& outSize) noexcept
 {
+    LUDUS_ASSERT(name != nullptr);
     filesystem::VirtualPath path;
     const Result key = path.Set(root, name);
     if (key.Succeeded() == false)
@@ -54,16 +58,32 @@ Result ReadExact(const filesystem::MountSnapshot& mounts,
     {
         return found;
     }
-    if (file.Size() != outBytes.GetSize())
+    if (file.Size() == 0 || file.Size() > outBytes.GetSize())
     {
         return {Status::CorruptData};
     }
-    const filesystem::ReadResult read = file.ReadAt(0, {outBytes.GetDataOrNull(), outBytes.GetSize()});
+    const usize size = static_cast<usize>(file.Size());
+    const filesystem::ReadResult read = file.ReadAt(0, {outBytes.GetDataOrNull(), size});
     if (read.Outcome.Succeeded() == false)
     {
         return read.Outcome;
     }
-    return read.BytesRead == outBytes.GetSize() ? Result{} : Result{Status::CorruptData};
+    if (read.BytesRead != size)
+    {
+        return {Status::CorruptData};
+    }
+    outSize = size;
+    return {};
+}
+
+Result ReadExact(const filesystem::MountSnapshot& mounts,
+                 filesystem::Root root,
+                 const char* name,
+                 BorrowedView<uint8> outBytes) noexcept
+{
+    usize size = 0;
+    const Result result = ReadFile(mounts, root, name, outBytes, size);
+    return result.Succeeded() == true && size != outBytes.GetSize() ? Result{Status::CorruptData} : result;
 }
 
 struct SceneReader final
@@ -93,11 +113,11 @@ Result PlayStorage::Mount(const filesystem::ProviderHandle& package, PlayRoots r
     {
         .MaxPackBytes = MAX_PLAY_PACK_BYTES,
         .MaxIndexBytes = MAX_PLAY_PACK_BYTES,
-        .MaxFileBytes = SCENE_BYTES,
-        .MaxDecodedBytes = SCENE_BYTES,
-        .MaxFiles = 1,
-        .MaxBlocks = 1,
-        .MaxBlockBytes = SCENE_BLOCK_BYTES,
+        .MaxFileBytes = MAX_RESOURCE_BYTES,
+        .MaxDecodedBytes = SCENE_BYTES + 2 * MAX_RESOURCE_BYTES,
+        .MaxFiles = RESOURCE_COUNT,
+        .MaxBlocks = RESOURCE_COUNT,
+        .MaxBlockBytes = MAX_RESOURCE_BYTES,
     };
     filesystem::ProviderHandle assets;
     const Result packed = filesystem::CreatePackProvider(package, PLAY_PACK_NAME, limits, assets);
@@ -162,6 +182,17 @@ Result PlayStorage::LoadScene(PlayScene& outScene) const noexcept
     {
         return {Status::CorruptData};
     }
+    if (reader.ReadWord() != ROUTE_BEHAVIOR)
+    {
+        return {Status::Unsupported};
+    }
+    scene.StepDistance = reader.ReadFloat();
+    scene.CollectThreshold = reader.ReadFloat();
+    if ((scene.StepDistance > 0 && scene.StepDistance <= 1 && scene.CollectThreshold > 0 &&
+         scene.CollectThreshold <= 1) == false)
+    {
+        return {Status::CorruptData};
+    }
     for (presentation::PlayVertex& vertex : scene.Actor.Vertices)
     {
         vertex = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
@@ -178,6 +209,15 @@ Result PlayStorage::LoadScene(PlayScene& outScene) const noexcept
     }
     outScene = scene;
     return {};
+}
+
+Result PlayStorage::LoadResource(const char* name, PlayResource& outResource) const noexcept
+{
+    return ReadFile(mMounts,
+                    filesystem::Root::Assets,
+                    name,
+                    {outResource.Bytes.GetData(), MAX_RESOURCE_BYTES},
+                    outResource.Size);
 }
 
 Result PlayStorage::LoadScore(uint32& outScore) const noexcept
