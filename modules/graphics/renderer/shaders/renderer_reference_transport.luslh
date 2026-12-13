@@ -824,6 +824,8 @@ struct Bsdf
     float32x4 TangentWorld;
     float32 CoatingEta;
     float32 CoatingThickness;
+    // Measured index spectrum of a rough conductor lobe (GPU preview surface options word w), or None.
+    ConductorSpectrum IndexSpectrum;
     bool IsViewerInside;
     // A skin exit point's white Lambertian lobe: the entry point's view direction rotated into the exit's frame
     // (TransportSubsurfaceView), whose Fresnel transmission with the light direction scales the lobe
@@ -1333,9 +1335,13 @@ ReferencePendingMeasurement MakePendingMeasurement(WavePolarization lit)
     pending.PropagationWorld = lit.PropagationWorld;
     return pending;
 }
-// GetReferenceWaveIndex (reference_bsdf.cpp): the complex index of the GGX lobe's Fresnel term.
-float32x2 GetReferenceWaveIndex(Bsdf bsdf)
+// GetReferenceWaveIndex (reference_bsdf.cpp): the complex index of the GGX lobe's Fresnel term; a rough conductor
+// lobe's measured IndexSpectrum at a spectral path's wavelength, otherwise the RGB fallback.
+float32x2 GetReferenceWaveIndex(Bsdf bsdf, float32 wavelengthNanometers)
 {
+    if (HasRoughConductorLobe(bsdf.Model) == true && bsdf.IndexSpectrum != ConductorSpectrum::None &&
+        wavelengthNanometers > 0)
+        return ComputeConductorSpectrumIndex(bsdf.IndexSpectrum, wavelengthNanometers);
     if (HasRoughConductorLobe(bsdf.Model) == true)
         return float32x2((bsdf.Eta.x + bsdf.Eta.y + bsdf.Eta.z) * CHANNEL_MEAN_WEIGHT,
                          (bsdf.K.x + bsdf.K.y + bsdf.K.z) * CHANNEL_MEAN_WEIGHT);
@@ -1345,13 +1351,15 @@ float32x2 GetReferenceWaveIndex(Bsdf bsdf)
     return ConvertWaveReflectanceToIndex((reflectance.x + reflectance.y + reflectance.z) * CHANNEL_MEAN_WEIGHT);
 }
 // ScatterReferenceBsdfPolarization (reference_path.cpp): a rough event of value `value`, whose single-scattering GGX
-// lobe's part specularValue has the half vector's Fresnel Mueller matrix; the rest depolarizes.
+// lobe's part specularValue has the half vector's Fresnel Mueller matrix at the path's wavelength in nanometres
+// (zero for RGB transport); the rest depolarizes.
 void ScatterReferenceBsdfPolarization(inout WavePolarization inoutState,
                                       Bsdf bsdf,
                                       float32x3 viewWorld,
                                       float32x3 lightWorld,
                                       float32x3 value,
-                                      float32x3 specularValue)
+                                      float32x3 specularValue,
+                                      float32 wavelengthNanometers)
 {
     float32x3 halfWorld = NormalizeOrZero(viewWorld + lightWorld);
     float32x4 mueller = float32x4(1, 0, 1, 0);
@@ -1360,7 +1368,7 @@ void ScatterReferenceBsdfPolarization(inout WavePolarization inoutState,
     if (total > 0)
     {
         weight = (specularValue.x + specularValue.y + specularValue.z) / total;
-        mueller = MakeWaveConductorMueller(dot(viewWorld, halfWorld), GetReferenceWaveIndex(bsdf));
+        mueller = MakeWaveConductorMueller(dot(viewWorld, halfWorld), GetReferenceWaveIndex(bsdf, wavelengthNanometers));
     }
     ScatterWavePolarization(inout inoutState, -lightWorld, halfWorld, mueller, weight);
 }
@@ -1928,7 +1936,7 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
     {
         WavePolarization lit = inoutPath.Polarization;
         ScatterReferenceBsdfPolarization(
-            inout lit, bsdf, viewWorld, proposal.DirectionWorld, evaluation.xyz, specularValue);
+            inout lit, bsdf, viewWorld, proposal.DirectionWorld, evaluation.xyz, specularValue, inoutPath.WavelengthNanometers);
         // The conducting edge model's connection may polarize: its measurement waits for the connection.
         if (IsConductingEdge() == true)
             outPending = MakePendingMeasurement(lit);
@@ -2542,6 +2550,7 @@ bool TryPrepareSurface(inout PathSample inoutPath,
     bsdf.CoatingEta = coatingParameters.y;
     bsdf.CoatingThickness = coatingParameters.z;
     bsdf.ProgramOffset = asuint(coatingParameters.w);
+    bsdf.IndexSpectrum = ConductorSpectrum(asuint(SurfaceValue(instance, LUDUS_GPU_PREVIEW_SURFACE_OPTIONS_WORD).w));
     float32x4 surfaceMap = SurfaceValue(instance, 6);
     if (asuint(surfaceMap.w) != 0)
     {
@@ -2994,13 +3003,13 @@ bool ConnectLightVertex(inout PathSample inoutPath,
         // The light reaches y1 along the proposal direction's reverse and the receiver along the connection's.
         WavePolarization lit = inoutPath.Polarization;
         ScatterReferenceBsdfPolarization(
-            inout lit, bsdf, viewWorld, connectionWorld, receiverEvaluation.xyz, receiverSpecularValue);
+            inout lit, bsdf, viewWorld, connectionWorld, receiverEvaluation.xyz, receiverSpecularValue, inoutPath.WavelengthNanometers);
         ScatterReferenceBsdfPolarization(inout lit,
                                          vertexBsdf,
                                          vertexViewWorld,
                                          proposal.DirectionWorld,
                                          vertexEvaluation.xyz,
-                                         vertexSpecularValue);
+                                         vertexSpecularValue, inoutPath.WavelengthNanometers);
         // The light segment's connection may polarize: measure after it (TraceProposal).
         if (IsConductingEdge() == true)
             lightVertexPending = MakePendingMeasurement(lit);
@@ -3798,6 +3807,7 @@ bool ConnectLightSubpath(inout PathSample inoutPath,
                           sample,
                           depth,
                           GetCoherenceDimension(depth, LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT),
+                          MakeNoPendingMeasurement(),
                           out transmission) == false)
         {
             MarkInvalid(inout inoutPath,
@@ -3843,7 +3853,13 @@ bool ConnectLightSubpath(inout PathSample inoutPath,
                                              out isAdmitted,
                                              inout field);
         float32 relayed;
-        if (TryResolveRelayTransmission(inout inoutPath, depth, status, isAdmitted, field, out relayed) == false)
+        WaveJonesAnisotropy noAnisotropy = 0;
+        if (TryResolveRelayTransmission(inout inoutPath,
+                                        depth,
+                                        status,
+                                        isAdmitted,
+                                        MakeReferenceOpticalJones(field, noAnisotropy, float32x3(0)),
+                                        out relayed) == false)
             return false;
         transmission = float32x3(relayed);
     }
@@ -4511,7 +4527,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                             -outgoingWorld,
                             normalWorld,
                             isSmoothConductor == true
-                            ? MakeWaveConductorMueller(cosine, GetReferenceWaveIndex(bsdf))
+                            ? MakeWaveConductorMueller(cosine, GetReferenceWaveIndex(bsdf, path.WavelengthNanometers))
                             : MakeWaveDielectricMueller(
                                 cosine,
                                 ComputeDielectricIndex(bsdf.Eta.x, bsdf.K.x, path.WavelengthNanometers),
@@ -4522,7 +4538,7 @@ PathSample TracePath(uint32 pixel, uint32 sample)
                     }
                     else
                         ScatterReferenceBsdfPolarization(
-                            inout path.Polarization, bsdf, viewWorld, outgoingWorld, evaluation.xyz, specularValue);
+                            inout path.Polarization, bsdf, viewWorld, outgoingWorld, evaluation.xyz, specularValue, path.WavelengthNanometers);
                 }
                 if (HasLightSubpaths() == true)
                 {

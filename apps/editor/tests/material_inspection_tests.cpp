@@ -57,8 +57,10 @@ const MaterialPropertyRow* FindRowOrNull(const QVector<MaterialPropertyRow>& row
 /// A cooked scene of three objects: a named textured conductor, an emissive masked coated diffuse
 /// with a surface map, and an untextured third material of thirdModel (legacy by default).
 /// @param dielectricAbbeNumber The third material's Abbe number when it is a dielectric; zero is nondispersive.
+/// @param conductorSpectrum The conductor's measured index spectrum, whose RGB index replaces the authored one.
 RenderScene MakeScene(format::MaterialModel thirdModel = format::MaterialModel::MetallicRoughness,
-                      ludus::foundation::float32 dielectricAbbeNumber = 0)
+                      ludus::foundation::float32 dielectricAbbeNumber = 0,
+                      format::ConductorSpectrum conductorSpectrum = format::ConductorSpectrum::None)
 {
     using namespace ludus::foundation;
     SharedPtr<ludus::resources::SceneDefinition> definition;
@@ -103,6 +105,11 @@ RenderScene MakeScene(format::MaterialModel thirdModel = format::MaterialModel::
     conductor.Scattering.K = {{3.9F, 2.4F, 2.2F}};
     conductor.Scattering.AlphaU = .09F;
     conductor.Scattering.AlphaV = .09F;
+    if (conductorSpectrum != format::ConductorSpectrum::None)
+    {
+        format::SetConductorSpectrumRgbIndex(conductorSpectrum, conductor.Scattering);
+        conductor.Scattering.IndexSpectrum = conductorSpectrum;
+    }
 
     ludus::resources::SceneMaterial& coated = definition->Materials[1];
     coated.HasSourceMaterial = true;
@@ -154,6 +161,17 @@ RenderScene MakeScene(format::MaterialModel thirdModel = format::MaterialModel::
 }
 } // namespace
 
+TEST_CASE("Material inspection names a conductor's measured index spectrum", "[editor][world][material]")
+{
+    const RenderScene scene = MakeScene(format::MaterialModel::MetallicRoughness, 0, format::ConductorSpectrum::Copper);
+    QVector<MaterialPropertyRow> rows;
+    REQUIRE(DescribeSceneObjectMaterial(scene, QString(CONDUCTOR_ID), rows) == true);
+    CHECK(FindValue(rows, QStringLiteral("Index spectrum")) == QStringLiteral("Measured copper"));
+    // Only rough conductor lobes carry the row.
+    REQUIRE(DescribeSceneObjectMaterial(scene, QString(LEGACY_ID), rows) == true);
+    CHECK(FindValue(rows, QStringLiteral("Index spectrum")).isNull() == true);
+}
+
 TEST_CASE("Material inspection follows the scattering model of the selected object", "[editor][world][material]")
 {
     const RenderScene scene = MakeScene();
@@ -169,6 +187,7 @@ TEST_CASE("Material inspection follows the scattering model of the selected obje
     CHECK(FindValue(rows, QStringLiteral("IOR η (RGB)")) == QStringLiteral("0.2, 0.9, 1.1"));
     CHECK(FindValue(rows, QStringLiteral("Extinction k (RGB)")) == QStringLiteral("3.9, 2.4, 2.2"));
     CHECK(FindValue(rows, QStringLiteral("GGX α (U, V)")) == QStringLiteral("0.09, 0.09"));
+    CHECK(FindValue(rows, QStringLiteral("Index spectrum")) == QStringLiteral("RGB"));
     CHECK(FindValue(rows, QStringLiteral("Coating IOR")).isNull() == true);
     CHECK(FindValue(rows, QStringLiteral("Surface map")) == QStringLiteral("None"));
     CHECK(FindValue(rows, QStringLiteral("Normal scale")).isNull() == true);

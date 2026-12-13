@@ -543,6 +543,12 @@ IsParameterAllowed(std::string_view command, std::string_view key, std::string_v
     {
         return true;
     }
+    // A conductor may name a tabulated metal's eta and k spectra (ReadConductorSpectrum).
+    if (typedMaterialType == "conductor" && command == "MakeNamedMaterial" &&
+        (key == "spectrum eta" || key == "spectrum k"))
+    {
+        return true;
+    }
     static const AllowedParams TABLE[] = {
         {"Integrator", {"integer maxdepth", "string lightsampler", "float trainingBudgetRatio"}},
         {"Sampler", {"integer pixelsamples"}},
@@ -703,7 +709,7 @@ IsParameterAllowed(std::string_view command, std::string_view key, std::string_v
         std::string_view typedMaterialType;
         if (shouldAdmitCoatingParameters == true)
         {
-            for (const std::string_view type : {"coateddiffuse", "dielectric", "thindielectric"})
+            for (const std::string_view type : {"coateddiffuse", "dielectric", "thindielectric", "conductor"})
             {
                 if (HasSingleValue(FindParameter(command, "string type"), type) == true)
                 {
@@ -3109,6 +3115,32 @@ ResolveCoatingParameters(Cooker& inoutCooker, const MaterialReference& source, M
     outDispersion = dispersion;
     return true;
 }
+/// pbrt-v4 conductor whose eta and k name the same measured metal ("spectrum eta" "metal-Cu-eta" with
+/// "spectrum k" "metal-Cu-k"): the measured index spectrum, with RGB Eta and K read from it
+/// (format::SetConductorSpectrumRgbIndex) for RGB transport.
+[[nodiscard]] bool ReadConductorSpectrum(Cooker& inoutCooker,
+                                         const MaterialReference& source,
+                                         format::MaterialScattering& inoutScattering) noexcept
+{
+    const Parameter* etaOrNull = inoutCooker.FindMaterialParameter(source, "spectrum eta");
+    const Parameter* extinctionOrNull = inoutCooker.FindMaterialParameter(source, "spectrum k");
+    format::ConductorSpectrum eta = format::ConductorSpectrum::None;
+    format::ConductorSpectrum extinction = format::ConductorSpectrum::None;
+    if (etaOrNull == nullptr || extinctionOrNull == nullptr || etaOrNull->Values.GetSize() != 1 ||
+        extinctionOrNull->Values.GetSize() != 1 ||
+        importers::LookUpConductorSpectrum(etaOrNull->Values[0].GetView(), eta) == false ||
+        importers::LookUpConductorSpectrum(extinctionOrNull->Values[0].GetView(), extinction) == false ||
+        eta != extinction || inoutCooker.FindMaterialParameter(source, "rgb eta") != nullptr ||
+        inoutCooker.FindMaterialParameter(source, "rgb k") != nullptr)
+    {
+        return inoutCooker.Context.Errors.FailInvalid(
+            "unsupported conductor spectra: name the same metal for spectrum eta and spectrum k (metal-Ag, metal-Al, "
+            "metal-Au or metal-Cu, suffixed -eta and -k), or give rgb eta and rgb k instead");
+    }
+    inoutScattering.IndexSpectrum = eta;
+    format::SetConductorSpectrumRgbIndex(eta, inoutScattering);
+    return true;
+}
 /// pbrt-v4 smooth dielectric: scalar eta or an index spectrum, and an effectively smooth interface. Rough
 /// transmission is rejected.
 [[nodiscard]] bool
@@ -3283,7 +3315,16 @@ ResolveDielectricParameters(Cooker& inoutCooker, const MaterialReference& source
         {
             return inoutCooker.Context.Errors.FailInvalid("material reflectance outside [0,1]");
         }
-        if (type == "conductor")
+        if (type == "conductor" && (inoutCooker.FindMaterialParameter(source, "spectrum eta") != nullptr ||
+                                    inoutCooker.FindMaterialParameter(source, "spectrum k") != nullptr))
+        {
+            if (ReadConductorSpectrum(inoutCooker, source, material.Scattering) == false)
+            {
+                return false;
+            }
+            material.Metallic = 1;
+        }
+        else if (type == "conductor")
         {
             Array<float64> eta;
             Array<float64> extinction;
@@ -3487,9 +3528,14 @@ void WriteMaterialExtension(ByteWriter& inoutWriter, const Material& material) n
     {
         return false;
     }
+    uint32 version = format::VERSION_7;
+    for (const Material& material : cooker.Materials)
+    {
+        version = math::Max(version, format::GetMaterialScatteringBundleVersion(material.Scattering));
+    }
     ByteWriter writer(outResult.Bundle);
     writer.Append(format::MAGIC);
-    writer.AppendUint32(format::VERSION_7);
+    writer.AppendUint32(version);
     writer.AppendUint32(static_cast<uint32>(meshes.GetSize()));
     writer.AppendUint32(static_cast<uint32>(cooker.Materials.GetSize()));
     writer.AppendUint32(static_cast<uint32>(cooker.Images.GetSize()));
@@ -3527,6 +3573,10 @@ void WriteMaterialExtension(ByteWriter& inoutWriter, const Material& material) n
         writer.AppendUint32(format::NO_TEXTURE);
         writer.AppendFloat32(0);
         WriteMaterialExtension(writer, material);
+        if (format::HasConductorSpectrumRecord(version, material.Scattering.Model) == true)
+        {
+            writer.AppendUint32(static_cast<uint32>(material.Scattering.IndexSpectrum));
+        }
     }
     for (const Mesh& mesh : meshes)
     {

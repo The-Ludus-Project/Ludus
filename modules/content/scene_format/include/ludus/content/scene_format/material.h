@@ -3,6 +3,8 @@
 #ifdef __cplusplus
 #    include <ludus/foundation/base/types.h>
 #    include <ludus/foundation/containers/static_array.hpp>
+
+#    include <ludus/content/scene_format/conductor_spectrum.h>
 namespace ludus::content::scene_format
 {
 /// Integer representation of material-model wire tags, also consumed by Slang.
@@ -12,6 +14,7 @@ using MaterialScalar = foundation::float32;
 /// Bit mask of material capabilities, the LUDUS_MATERIAL_CAPABILITY_* values; also consumed by Slang.
 using MaterialCapabilityBits = foundation::uint32;
 #else
+#    include "conductor_spectrum.h"
 typedef uint MaterialModelTag;
 typedef float MaterialScalar;
 typedef uint MaterialCapabilityBits;
@@ -285,12 +288,43 @@ struct MaterialScattering final
     foundation::float32 CoatingThickness =
         DEFAULT_COATING_THICKNESS; ///< Optical thickness, project BRDF guarantee (0 or 1), or AnisotropicMetal
                                    ///< tangent-to-bitangent rotation in turns within [-0.5, 0.5].
+    /// Measured index of a rough conductor lobe (HasRoughConductorLobe), or ConductorSpectrum::None for every other
+    /// model and for an RGB-authored conductor. Spectral transport that carries a wavelength may take the conductor's
+    /// index from this spectrum (ComputeConductorSpectrumIndex); RGB transport reads Eta and K, which the cooker fills
+    /// from the spectrum when a material names one without authoring them (SetConductorSpectrumRgbIndex).
+    ConductorSpectrum IndexSpectrum = ConductorSpectrum::None;
 };
 /// Report whether the model consumes an oriented tangent frame for unequal GGX widths.
 [[nodiscard]] constexpr bool UsesDirectionalGgx(const MaterialScattering& scattering) noexcept
 {
     return (scattering.Model == MaterialModel::Conductor || scattering.Model == MaterialModel::AnisotropicMetal) &&
            scattering.AlphaU != scattering.AlphaV;
+}
+/// Report whether a scattering's IndexSpectrum is admissible: ConductorSpectrum::None, or a measured spectrum on a
+/// model with a rough conductor lobe (Conductor or DiffuseConductorMix).
+[[nodiscard]] constexpr bool IsIndexSpectrumValid(const MaterialScattering& scattering) noexcept
+{
+    const ConductorSpectrumTag tag = static_cast<ConductorSpectrumTag>(scattering.IndexSpectrum);
+    return scattering.IndexSpectrum == ConductorSpectrum::None ||
+           (IsConductorSpectrumTagValid(tag) == true && HasRoughConductorLobe(scattering.Model) == true);
+}
+/// Store the RGB Eta and K that a conductor naming a measured spectrum keeps when its source does not author them:
+/// the spectrum's index at LUDUS_CONDUCTOR_SPECTRUM_RED_NANOMETERS, _GREEN_NANOMETERS and _BLUE_NANOMETERS, which
+/// RGB transport evaluates per channel. Leaves every other field, IndexSpectrum included, unchanged.
+/// @param spectrum A measured spectrum; ConductorSpectrum::None stores the default index (1, 0) in every channel.
+/// @param inoutScattering The scattering whose Eta and K are replaced.
+constexpr void SetConductorSpectrumRgbIndex(ConductorSpectrum spectrum, MaterialScattering& inoutScattering) noexcept
+{
+    const foundation::StaticArray<foundation::float32, MATERIAL_RGB_CHANNELS> wavelengths{
+        {LUDUS_CONDUCTOR_SPECTRUM_RED_NANOMETERS,
+         LUDUS_CONDUCTOR_SPECTRUM_GREEN_NANOMETERS,
+         LUDUS_CONDUCTOR_SPECTRUM_BLUE_NANOMETERS}};
+    for (foundation::usize channel = 0; channel < MATERIAL_RGB_CHANNELS; ++channel)
+    {
+        const ConductorIndex index = ComputeConductorSpectrumIndex(spectrum, wavelengths[channel]);
+        inoutScattering.Eta[channel] = index.Real;
+        inoutScattering.K[channel] = index.Extinction;
+    }
 }
 /// Report the capabilities of one material's scattering, including a project BRDF's declared
 /// fixed-dimension sampler (stored in CoatingThickness as 0 or 1).
@@ -557,9 +591,14 @@ inline constexpr foundation::usize MATERIAL_SCATTERING_FLOATS = MATERIAL_RGB_CHA
 /// IsHairCardValid. Skin admits only its scattering distances in K, each in
 /// [0, MAX_SKIN_SCATTERING_DISTANCE], with every other field at its default. A dielectric's
 /// K holds its declared dispersion (IsDielectricDispersionValid) and zero K[1..2].
-/// AnisotropicMetal requires default optical constants, AlphaV <= AlphaU, and a finite tangent rotation.
+/// AnisotropicMetal requires default optical constants, AlphaV <= AlphaU, and a finite tangent rotation. Only
+/// Conductor and DiffuseConductorMix may name a measured IndexSpectrum (IsIndexSpectrumValid).
 [[nodiscard]] constexpr bool IsMaterialScatteringValid(const MaterialScattering& scattering) noexcept
 {
+    if (IsIndexSpectrumValid(scattering) == false)
+    {
+        return false;
+    }
     if (scattering.Model == MaterialModel::Program)
     {
         const MaterialScattering defaults;
@@ -659,9 +698,9 @@ inline constexpr foundation::usize MATERIAL_SCATTERING_FLOATS = MATERIAL_RGB_CHA
 [[nodiscard]] constexpr bool IsMediumInterfaceValid(const MaterialScattering& scattering) noexcept
 {
     const MaterialScattering defaults;
-    if (scattering.Model != MaterialModel::MediumInterface || scattering.AlphaU != defaults.AlphaU ||
-        scattering.AlphaV != defaults.AlphaV || scattering.CoatingEta != defaults.CoatingEta ||
-        scattering.CoatingThickness != defaults.CoatingThickness)
+    if (scattering.Model != MaterialModel::MediumInterface || scattering.IndexSpectrum != defaults.IndexSpectrum ||
+        scattering.AlphaU != defaults.AlphaU || scattering.AlphaV != defaults.AlphaV ||
+        scattering.CoatingEta != defaults.CoatingEta || scattering.CoatingThickness != defaults.CoatingThickness)
     {
         return false;
     }

@@ -38,6 +38,8 @@
 /// Version 7 appends MaterialExtensionV7 after each MaterialRecordV6 to preserve
 /// source names, reflectance and typed optical parameters; other v6 records remain unchanged.
 /// Version 18 admits display-only material emission in the same layout.
+/// Version 19 appends a ConductorSpectrumRecord after the extension of every material whose model has a
+/// rough conductor lobe (HasConductorSpectrumRecord), and only there.
 /// Versions 8 to 10 and 12 to 17 admit further material models in the same layout. Version 11 appends a
 /// MaterialProgram record (material_program.h) after the extension of every material whose
 /// model is MaterialModel::Program, and only there.
@@ -94,6 +96,8 @@ inline constexpr uint32 VERSION_16 = 16;
 inline constexpr uint32 VERSION_17 = 17;
 /// Version 18 admits display-only emission with no emitter identity or power.
 inline constexpr uint32 VERSION_18 = 18;
+/// Version 19 stores a conductor's measured index spectrum (ConductorSpectrumRecord after its extension).
+inline constexpr uint32 VERSION_19 = 19;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
@@ -109,6 +113,27 @@ inline constexpr uint32 VERSION_18 = 18;
            : model == MaterialModel::DiffuseConductorMix ? VERSION_8
                                                          : VERSION_7;
 }
+/// Earliest typed bundle version that can store a validated material scattering: its model's version
+/// (GetMaterialModelBundleVersion), or VERSION_19 when it names a measured IndexSpectrum.
+[[nodiscard]] constexpr uint32 GetMaterialScatteringBundleVersion(const MaterialScattering& scattering) noexcept
+{
+    const uint32 modelVersion = GetMaterialModelBundleVersion(scattering.Model);
+    return scattering.IndexSpectrum != ConductorSpectrum::None && modelVersion < VERSION_19 ? VERSION_19 : modelVersion;
+}
+/// True when a material of `model` in a bundle of `version` is followed by a ConductorSpectrumRecord: version 19
+/// and later, for Conductor and DiffuseConductorMix (HasRoughConductorLobe).
+[[nodiscard]] constexpr bool HasConductorSpectrumRecord(uint32 version, MaterialModel model) noexcept
+{
+    return version >= VERSION_19 && HasRoughConductorLobe(model) == true;
+}
+/// Exact serialized width of a ConductorSpectrumRecord.
+inline constexpr usize CONDUCTOR_SPECTRUM_RECORD_BYTES = sizeof(uint32);
+/// Version 19 record after a rough conductor's extension.
+struct ConductorSpectrumRecord final
+{
+    uint32 IndexSpectrum; ///< ConductorSpectrum tag, at most LAST_CONDUCTOR_SPECTRUM; None for an RGB-authored index.
+};
+static_assert(sizeof(ConductorSpectrumRecord) == CONDUCTOR_SPECTRUM_RECORD_BYTES);
 /// Exact serialized material extension width, derived from its field schema.
 inline constexpr usize MATERIAL_EXTENSION_V7_BYTES =
     3 * sizeof(uint32) + MAX_MATERIAL_NAME_BYTES +
@@ -197,7 +222,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_18.
+    uint32 Version;       ///< VERSION_1 through VERSION_19.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -492,7 +517,7 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_18;
+    return version >= VERSION_1 && version <= VERSION_19;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).

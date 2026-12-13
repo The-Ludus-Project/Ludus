@@ -133,8 +133,9 @@ struct Result final
     /// identity; empty for Slang sources.
     foundation::Array<char> GeneratedSource;
 };
-/// Most declarations and members one ReflectDeclarations call reports.
-inline constexpr foundation::usize MAX_REFLECTED_DECLARATIONS = 1024;
+/// Most module-level declarations one ReflectDeclarations call reports. The renderer's scene_shader.slang, the
+/// largest module that generate_luslh.py reflects, has 1,034 (issue #2956); its generated-source check fails first.
+inline constexpr foundation::usize MAX_REFLECTED_DECLARATIONS = 2048;
 /// Most parameters and fields one ReflectDeclarations call reports.
 inline constexpr foundation::usize MAX_REFLECTED_MEMBERS = 8192;
 

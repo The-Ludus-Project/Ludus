@@ -583,6 +583,10 @@ int main(int argc, char** argv)
     }
     if (options.Command == "lsp")
     {
+#if defined(LUDUS_PLATFORM_WINDOWS)
+        // Base-protocol headers end in CRLF and Content-Length counts bytes; text mode would translate both.
+        (void)::_setmode(STANDARD_INPUT, _O_BINARY);
+#endif
         LanguageServerOptions server;
         server.Root = options.HasRoot == true ? options.Root : std::string_view{};
         server.IncludeDirectories = BorrowedView<const BorrowedView<const char>>(options.IncludeDirectories.GetData(),

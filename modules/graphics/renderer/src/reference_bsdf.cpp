@@ -713,6 +713,13 @@ math::Vector3 EvaluateReferenceSpecularLobe(const ReferenceBsdf& bsdf,
 }
 math::Vector2 GetReferenceWaveIndex(const ReferenceBsdf& bsdf) noexcept
 {
+    if (format::HasRoughConductorLobe(bsdf.Scattering.Model) == true &&
+        bsdf.Scattering.IndexSpectrum != format::ConductorSpectrum::None && bsdf.WavelengthNanometers > 0)
+    {
+        const format::ConductorIndex index =
+            format::ComputeConductorSpectrumIndex(bsdf.Scattering.IndexSpectrum, bsdf.WavelengthNanometers);
+        return {index.Real, index.Extinction};
+    }
     if (format::HasRoughConductorLobe(bsdf.Scattering.Model) == true)
     {
         return {(bsdf.Scattering.Eta[0] + bsdf.Scattering.Eta[1] + bsdf.Scattering.Eta[2]) * CHANNEL_MEAN_WEIGHT,

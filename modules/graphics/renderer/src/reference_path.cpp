@@ -2856,8 +2856,9 @@ rhi::RasterStatus ConnectLightSubpath(const ReferenceJob& job,
     {
         return rhi::RasterStatus::Ready;
     }
-    // The light segment's optical connection, shared by every vertex of the subpath.
-    float32 transmission = 0;
+    // The light segment's optical connection, shared by every vertex of the subpath. Light subpaths keep scalar
+    // transport with absorbing edges, so only the connection's power applies.
+    ReferenceOpticalTransmission transmission;
     const ReferenceTriangle& first = job.Scene.Triangles[firstTriangle];
     if (glassCount == 0 && hasGlassOverflow == false)
     {
@@ -2893,7 +2894,7 @@ rhi::RasterStatus ConnectLightSubpath(const ReferenceJob& job,
         }
         relay.HasConflict = relay.HasConflict == true || hasGlassOverflow == true;
         bool isAdmitted = false;
-        WaveField field;
+        WavePolarizedField field;
         const rhi::RasterStatus status = EvaluateOpticalRelay(job,
                                                               path,
                                                               relay,
@@ -2907,7 +2908,7 @@ rhi::RasterStatus ConnectLightSubpath(const ReferenceJob& job,
         }
     }
     ++inoutInfo.VisibilityQueries;
-    AddTransport(path, sum * transmission, path.Depth + 1, false);
+    AddTransport(path, sum * transmission.Power, path.Depth + 1, false);
     return rhi::RasterStatus::Ready;
 }
 // Weight of emission that the camera found through glass after rough vertex r_n against the light strategies whose

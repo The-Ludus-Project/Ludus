@@ -196,6 +196,8 @@ struct MaterialSample
     float AlphaV;
     float CoatingEta;
     float CoatingThickness;
+    /// A rough conductor's measured index, or None.
+    ConductorSpectrum IndexSpectrum;
     float3 BaseColor;
     float Metallic;
     float Roughness;
@@ -493,6 +495,7 @@ MaterialSample GetMaterial(SceneContext scene, uint materialIndex)
     result.AlphaV = SceneValue(base + LUDUS_GPU_PREVIEW_SCATTERING_ALPHA_WORD).x;
     result.CoatingEta = SceneValue(base + LUDUS_GPU_PREVIEW_SCATTERING_ALPHA_WORD).y;
     result.CoatingThickness = SceneValue(base + LUDUS_GPU_PREVIEW_SCATTERING_ALPHA_WORD).z;
+    result.IndexSpectrum = ConductorSpectrum(asuint(SceneValue(base + LUDUS_GPU_PREVIEW_SURFACE_OPTIONS_WORD).w));
     result.BaseColor = SceneValue(base).xyz;
     result.Metallic = SceneValue(base).w;
     result.Roughness = SceneValue(base + 1).x;
@@ -2397,15 +2400,13 @@ bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
 static const float SCENE_DIELECTRIC_REFLECTANCE = .04;
 /// The weight of each RGB channel in a channel mean.
 static const float SCENE_CHANNEL_MEAN_WEIGHT = 1.0 / 3;
-/// The complex index (n, kappa) of the standard BSDF's GGX Fresnel term: the channel means of a conductor lobe's Eta
-/// and K (Conductor and DiffuseConductorMix), otherwise Gulbrandsen's index (ConvertWaveReflectanceToIndex) of the
-/// channel mean of the normal reflectance, which is the base color for AnisotropicMetal and 0.04 (1 - Metallic) +
-/// BaseColor Metallic for MetallicRoughness.
-float2 GetStandardBsdfWaveIndex(MaterialSample material)
+/// The (n, kappa) of the standard BSDF's GGX Fresnel term at a wavelength in nm (0 for RGB): a conductor lobe's
+/// SelectConductorSpectrumIndex, else ConvertWaveReflectanceToIndex of the mean normal reflectance (AnisotropicMetal:
+/// base color; MetallicRoughness: 0.04 (1 - Metallic) + BaseColor Metallic).
+float2 GetStandardBsdfWaveIndex(MaterialSample material, float wavelengthNanometers)
 {
     if (HasRoughConductorLobe(material.Model) == true)
-        return float2(dot(material.Eta, float3(SCENE_CHANNEL_MEAN_WEIGHT)),
-                      dot(material.K, float3(SCENE_CHANNEL_MEAN_WEIGHT)));
+        return SelectConductorSpectrumIndex(material.IndexSpectrum, wavelengthNanometers, material.Eta, material.K);
     float3 reflectance =
         material.Model == MaterialModel::AnisotropicMetal
             ? material.BaseColor
@@ -2413,15 +2414,15 @@ float2 GetStandardBsdfWaveIndex(MaterialSample material)
     return ConvertWaveReflectanceToIndex(dot(reflectance, float3(SCENE_CHANNEL_MEAN_WEIGHT)));
 }
 /// Scatter a camera path's measurement through the standard BSDF event of EvaluateStandardBsdf's `value` for the unit
-/// view and light directions; the state's propagation must be viewDirectionWorld. The single-scattering GGX lobe
-/// (EvaluateStandardSpecularLobe) has the Fresnel Mueller matrix of the half vector, and it describes the fraction of
-/// `value` that its value's channel mean is; the remainder, and every coated, Program and ProjectBrdf event, is ideally
-/// depolarizing.
-void ScatterStandardBsdfPolarization(inout WavePolarization inoutState,
-                                     MaterialSample material,
-                                     float3 viewDirectionWorld,
-                                     float3 lightDirectionWorld,
-                                     float3 value)
+/// view and light directions at a wavelength in nm (0 for RGB); the state's propagation must be viewDirectionWorld.
+/// The GGX lobe (EvaluateStandardSpecularLobe) has the half vector's Fresnel Mueller matrix for its channel-mean share
+/// of `value`; the rest, and every coated, Program and ProjectBrdf event, is ideally depolarizing.
+void ScatterStandardBsdfSpectralPolarization(inout WavePolarization inoutState,
+                                             MaterialSample material,
+                                             float3 viewDirectionWorld,
+                                             float3 lightDirectionWorld,
+                                             float3 value,
+                                             float wavelengthNanometers)
 {
     float3 halfWorld = NormalizeOrZero(viewDirectionWorld + lightDirectionWorld);
     float4 mueller = float4(1, 0, 1, 0);
@@ -2433,9 +2434,19 @@ void ScatterStandardBsdfPolarization(inout WavePolarization inoutState,
         float pdf;
         EvaluateStandardSpecularLobe(material, viewDirectionWorld, lightDirectionWorld, lobe, pdf);
         weight = dot(lobe, float3(1)) / total;
-        mueller = MakeWaveConductorMueller(dot(viewDirectionWorld, halfWorld), GetStandardBsdfWaveIndex(material));
+        mueller = MakeWaveConductorMueller(dot(viewDirectionWorld, halfWorld),
+                                           GetStandardBsdfWaveIndex(material, wavelengthNanometers));
     }
     ScatterWavePolarization(inoutState, -lightDirectionWorld, halfWorld, mueller, weight);
+}
+/// ScatterStandardBsdfSpectralPolarization for RGB transport.
+void ScatterStandardBsdfPolarization(inout WavePolarization inoutState,
+                                     MaterialSample material,
+                                     float3 viewDirectionWorld,
+                                     float3 lightDirectionWorld,
+                                     float3 value)
+{
+    ScatterStandardBsdfSpectralPolarization(inoutState, material, viewDirectionWorld, lightDirectionWorld, value, 0);
 }
 /// Scatter a camera path's measurement through the glass event of SampleDielectricTransport that continued from
 /// viewDirectionWorld to sampledDirectionWorld, at its wavelength in nanometres (zero for n_d); the state's propagation
@@ -2455,15 +2466,16 @@ void ScatterDielectricPolarization(inout WavePolarization inoutState,
     ScatterWavePolarization(inoutState, -sampledDirectionWorld, normalWorld, mueller, 1);
 }
 /// Scatter a camera path's measurement through the mirror event of SampleSmoothConductorTransport that continued from
-/// viewDirectionWorld to sampledDirectionWorld: the Fresnel Mueller matrix of the conductor's channel-mean index at its
-/// shading normal, which must face viewDirectionWorld. The state's propagation must be viewDirectionWorld.
+/// viewDirectionWorld to sampledDirectionWorld at a wavelength in nm (0 for RGB): GetStandardBsdfWaveIndex's Fresnel
+/// Mueller matrix at the shading normal, which must face viewDirectionWorld, the state's propagation.
 void ScatterSmoothConductorPolarization(inout WavePolarization inoutState,
                                         MaterialSample material,
                                         float3 viewDirectionWorld,
-                                        float3 sampledDirectionWorld)
+                                        float3 sampledDirectionWorld,
+                                        float wavelengthNanometers)
 {
     float4 mueller = MakeWaveConductorMueller(dot(material.ShadingNormalWorld, viewDirectionWorld),
-                                              GetStandardBsdfWaveIndex(material));
+                                              GetStandardBsdfWaveIndex(material, wavelengthNanometers));
     ScatterWavePolarization(inoutState, -sampledDirectionWorld, material.ShadingNormalWorld, mueller, 1);
 }
 // Wave-aware light sampling (wave_sampling.slang; render-graph-authoring.md, "Wave-aware light sampling"): a graph
