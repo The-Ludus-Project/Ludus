@@ -90,15 +90,21 @@ and the median, p95 and maximum interval between consecutive
 point. Percentiles use the nearest-rank convention
 shared with `scripts/benchmark-rhi`.
 
-`frames/long_interval_fraction` is the share of those intervals longer than
-1.5 times the run's median interval. With FIFO presentation, a missed refresh
-doubles the interval while ordinary jitter stays below that ratio, so the
-share counts dropped frames without knowing the refresh rate. It complements
-the median, which describes throughput, and p95, which hides up to one slow
-interval in twenty. A uniformly slow run reports a slower median and no long
-intervals. The intervals are CPU timestamps at the marker, not display times;
-see [#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) for
-backend-reported presentation feedback.
+An interval counts as long when it exceeds 1.5 times the run's median interval.
+Read the two shares together to distinguish frequent delays from rare stalls.
+
+- `frames/long_interval_fraction` counts long intervals divided by all intervals.
+- `frames/long_interval_time_fraction` divides the full duration of those long
+  intervals by the elapsed time between the first and last markers. When all
+  markers coincide, both shares report zero.
+
+For example, 99 intervals of 1 ms and one of 101 ms give a p95 of 1 ms.
+Only 1% of intervals run long, yet that stall occupies 50.5% of the measured
+time. A uniformly slow run has a slower median and no long intervals.
+These CPU marker intervals include pacing and scheduling. A missed refresh
+can double the interval under FIFO presentation. Use
+[#3016](https://github.com/The-Ludus-Project/Ludus/issues/3016) for
+backend-reported display timing.
 
 Each `max_ns` or `interval_max_ns` sample is the longest observed value in one
 measured repetition. The Markdown row's **Median** gives the typical
@@ -767,7 +773,7 @@ p95 metric is the median across repetitions of their individual p95 values.
 | Workflow | Scenario and metric | Use |
 | --- | --- | --- |
 | Editor camera navigation | `editor-viewport-navigation`, `EDVIEW/workload=<workload>/latency_p95_ns` | Review analytic-light and mesh-light workloads individually. Inspect `cpu_p95_ns`, `gpu_p95_ns`, the log's `EDVIEWPASS` rows and the trace to attribute a change. The latency metric reaches the test's new-presentation and GPU-sample observation, so it moves in display-refresh steps: a frame whose GPU work no longer fits before the next refresh adds a whole interval. |
-| Engine frame pacing | `world-presented`, `frames/long_interval_fraction`, `frames/interval_p95_ns` and `frames/interval_max_ns` | The long-interval share estimates dropped frames. Look for recurring slow frames and isolated hitches. The marker intervals include pacing and scheduling. Use `scope=WorldFrame/p95_ns` and the trace to inspect frame work. |
+| Engine frame pacing | `world-presented`, `frames/long_interval_fraction`, `frames/long_interval_time_fraction`, `frames/interval_p95_ns` and `frames/interval_max_ns` | Compare how often intervals run long with how much time they occupy. Use `scope=WorldFrame/p95_ns` and the trace to inspect frame work. |
 | Engine simulation | `world-headless`, `scope=WorldTick/p95_ns` | Track the fixed simulation fixture. Inspect tick phase scopes when the total moves. |
 
 Use `renderer-view-preparation`, `editor-texture-display`, and the other module

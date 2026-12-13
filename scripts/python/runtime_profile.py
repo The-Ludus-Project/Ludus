@@ -575,12 +575,18 @@ def parse_perfetto_scopes(trace: Mapping[str, object] | Sequence[object]) -> dic
     if len(frames) > 1:
         ordered = sorted(frames)
         intervals = [(b - a) * NANOSECONDS_PER_MICROSECOND for a, b in zip(ordered, ordered[1:])]
-        metrics["frames/interval_median_ns"] = median(intervals)
+        typical = median(intervals)
+        metrics["frames/interval_median_ns"] = typical
         metrics["frames/interval_p95_ns"] = percentile(intervals, 0.95)
         metrics["frames/interval_max_ns"] = max(intervals)
-        typical = median(intervals)
-        long_intervals = sum(interval > LONG_FRAME_INTERVAL_RATIO * typical for interval in intervals)
-        metrics["frames/long_interval_fraction"] = long_intervals / len(intervals)
+        long_intervals = [interval for interval in intervals if interval > LONG_FRAME_INTERVAL_RATIO * typical]
+        metrics["frames/long_interval_fraction"] = len(long_intervals) / len(intervals)
+        # Thanks to Matias, “You’re calculating framerate percentiles wrong!” (Yosoygames,
+        # 25 September 2023, “Solution”), for distinguishing elapsed time from frame count.
+        # https://www.yosoygames.com.ar/wp/2023/09/youre-calculating-framerate-percentiles-wrong/
+        # Weight the existing long-frame share by duration and keep nearest-rank p95.
+        elapsed = sum(intervals)
+        metrics["frames/long_interval_time_fraction"] = sum(long_intervals) / elapsed if elapsed > 0 else 0.0
     if not metrics:
         raise ProfileError("trace contains no scopes or frame marks")
     return metrics
