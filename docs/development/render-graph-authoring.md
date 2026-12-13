@@ -13504,10 +13504,11 @@ treats polarization as follows:
   diffracted edge field is also omitted: Steinberg et al.'s free-space diffraction
   BSDF is a scalar formulation.
 - **UTD** (`1`) and **multiple-edge UTD** (`3`) treat every edge as an absorbing
-  edge, whose coefficient is the mean of the soft and hard coefficients and is the
-  same for both polarizations. The connection therefore multiplies the Stokes vector
-  by `|u|^2` and leaves its polarization unchanged. A conducting wedge's different
-  soft and hard coefficients are not modelled.
+  edge by default, whose coefficient is the mean of the soft and hard coefficients and
+  is the same for both polarizations. The connection then multiplies the Stokes vector
+  by `|u|^2` and leaves its polarization unchanged. With
+  [conducting edges](#conducting-edges), an edge whose faces are all conductors
+  diffracts the two polarizations by their own coefficients.
 - **Relays through glass** apply each glass event's Mueller matrix to the camera
   path's covector. The coherent chain's field ratio is a scalar common to both
   polarizations, so a relayed emitter's measurement factors into
@@ -13521,6 +13522,101 @@ light. [Wave-aware light sampling](#wave-aware-light-sampling) draws the light p
 from the scalar interference proposal; the polarization factor is part of the
 integrand, and the estimator divides by the proposal's exact density, so the
 estimate stays unbiased.
+
+#### Conducting edges
+
+`WT_EDGE_BOUNDARY` `1` and `ReferenceOpticalEdgeBoundary::Conducting` (issue #2956)
+select Kouyoumjian and Pathak's perfectly conducting edge for the UTD operators
+(`WT_OPTICAL_CONNECTION` `1` and `3`). `0` and `Absorbing`, the defaults, keep every
+edge absorbing and reproduce earlier results bit for bit. The other operators reject
+the conducting model: a reference capture returns `InvalidDescription`, and the
+template reports `SCENE_FAILURE_WAVE_OPERATOR_SETTINGS`.
+
+| Graph setting | Reference capture field | Meaning |
+| --- | --- | --- |
+| `WT_EDGE_BOUNDARY` | `OpticalEdgeBoundary` | `0` absorbing edges, `1` conducting edges |
+
+**Boundary condition per material class.** An edge conducts when every face that
+meets along it is a `Conductor` or `AnisotropicMetal` material; its faces are then
+treated as perfect conductors. Edges with any other face (diffuse, glossy, coated,
+glass, skin, programs) and scenes without materials stay absorbing.
+
+**Coefficients.** Kouyoumjian and Pathak's coefficients are
+`D_s,h = D_incident -/+ D_reflection`. The absorbing coefficient keeps only the
+incident shadow-boundary terms `D_incident`, the mean of the two. A conducting edge
+adds the reflection shadow-boundary terms `R`, which have the same form as the incident
+terms with the angle sum `phi + phi'` in place of the difference. Its soft (Dirichlet)
+field is `F - R` and its hard (Neumann) field `F + R`. The operator carries no
+reflected geometric-optics wave, because path tracing reflects from the conducting
+faces. Each reflection term is therefore tapered by `1 - exp(-X)`, where `X` is its
+transition-function argument (`LUDUS_WAVE_UTD_REFLECTION_TAPER_ARGUMENT` is `1`). The
+taper falls to zero on the reflection boundary, where the omitted reflected wave would
+appear, so each polarization stays continuous there. Once `X` exceeds 28, the taper
+differs from one by less than `1e-12`.
+
+**Edge-fixed frames.** The soft field belongs to the polarization component along the
+edge's tangent (Kouyoumjian and Pathak's `beta` component) and the hard field to the
+component across it. With the edge tangent at angle `psi` in a leg's transverse frame,
+the edge's Jones matrix is `F I - R (cos 2psi Z + sin 2psi X)`, where `Z` and `X` are
+the Pauli matrices of the linear components. A multiple-edge chain multiplies these
+matrices in order from the light. A slope term of a grazing pair replaces both of its
+edges by their slope matrices. Later legs of a relay take their frames from the
+carried polarization frames. The connection reports the isotropic part, which is the
+scalar operator's field for a single edge, and the anisotropic parts in the frame of
+its first leg.
+
+**Measurement.** A polarimetric path measures the light after the connection: the
+covector `c` becomes `J^H Gamma(c) J` normalized by the unpolarized power
+`|I|^2 + |L|^2 + |D|^2 + |R|^2` of `J = I + L Z + D X + R i Y`, and that power is the
+connection's scalar transmission. Scalar transport uses the power alone.
+
+**Declared approximations.**
+
+- The Fraunhofer and angular-spectrum lattice operators stay scalar, as above.
+- A relay's anisotropy is applied at the light end of its chain, after the glass
+  events' Mueller matrices.
+- Wave-aware light sampling records the isotropic field only. The polarization factor
+  is part of the integrand, so the estimate stays unbiased.
+- Conductor faces are perfect conductors for diffraction, whatever their complex
+  index. Their reflection keeps the Fresnel Mueller matrices of the material.
+
+#### Evidence for conducting edges
+
+On an Apple M5 with Metal:
+
+- `wave_edge_diffraction_tests.cpp` (`[wave-conducting]`, CPU) compares the
+  conducting operator with analytic wedge results for both polarizations. At 40
+  receivers around a right-angle wedge lit by a point source, the soft and hard
+  fields equal Kouyoumjian and Pathak's coefficients, less the geometric-optics
+  reflected wave the operator omits, within `1e-7` of the unit field outside the
+  taper's window. Both fields stay continuous within `2e-4` across the reflection
+  boundary, where `|R|^2` falls below `1e-5`. A half-plane 100 wavelengths from 48
+  receivers at three incidences reproduces Sommerfeld's exact soft and hard
+  solutions within `1e-7`. A conductor knife-edge screen in a scene diffracts the
+  polarization along its edge like Sommerfeld's soft solution and the one across it
+  like the hard solution. The off-diagonal and rotation parts of its Jones matrix
+  vanish. A diffuse screen keeps an isotropic connection. Every absorbing edge
+  returns the earlier field bit for bit.
+- `wave_polarization_tests.cpp` checks the Jones measurement against ideal optics:
+  Malus's law through an isotropic connection, a linear polarizer and a quarter-turn
+  rotator, at analyzer and light angles from 0 to 180 degrees.
+- `reference_compute_tests.cpp` adds two raw-AOV cases through polarizers with
+  conducting edges: single-edge UTD, and bidirectional multiple-edge UTD with an
+  environment map. Both match the CPU oracle within the existing per-pixel bounds,
+  and the LUSL kernel commits the same bytes as its Slang original. Every earlier
+  raw-AOV case is unchanged. A capture that sets `Conducting` without an optical
+  wavelength, or with a Fraunhofer or angular-spectrum operator, or that sets an
+  out-of-range value, returns `InvalidDescription`.
+- `wave_scene_graph_tests.cpp` cooks the template with `WT_EDGE_BOUNDARY` `1`. A
+  screen with the default material reproduces the absorbing UTD cook bit for bit.
+  A conductor screen transmits at least the absorbing power at every pixel, and at
+  most `1e-5` more near the shadow boundary, where the soft and hard fields agree.
+- The largest per-program SPIR-V kernel, multiple-edge UTD with bidirectional
+  connections, measures 1,731,804 bytes with `WT_EDGE_BOUNDARY` `1` and 1,720,500
+  with `0`, within the 2 MiB limit. The UTD cook measures 1,008,968 and 997,428
+  bytes. The change adds no `[noinline]` function.
+- The Metal repeat-export check, "Scene wave graph repeats its wave and
+  closure-program exports bit for bit", passed 64 of 64 runs.
 
 #### Approximations and omissions
 

@@ -114,7 +114,8 @@ bool AreSceneCapturesEqual(const ReferenceCaptureDescription& left, const Refere
            left.HasOpticalLightPolarizer == right.HasOpticalLightPolarizer &&
            left.OpticalAnalyzerAxisWorld == right.OpticalAnalyzerAxisWorld &&
            left.OpticalLightPolarizerAxisWorld == right.OpticalLightPolarizerAxisWorld &&
-           left.MediumOrNull == right.MediumOrNull && left.StrandsOrNull == right.StrandsOrNull &&
+           left.OpticalEdgeBoundary == right.OpticalEdgeBoundary && left.MediumOrNull == right.MediumOrNull &&
+           left.StrandsOrNull == right.StrandsOrNull &&
            left.AtmosphereBackgroundOrNull == right.AtmosphereBackgroundOrNull &&
            left.ProbeRays.GetDataOrNull() == right.ProbeRays.GetDataOrNull() &&
            left.ProbeRays.GetSize() == right.ProbeRays.GetSize();

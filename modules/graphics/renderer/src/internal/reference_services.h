@@ -157,6 +157,8 @@ constexpr uint32 HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG = 32768;
 constexpr uint32 HDR_WAVE_LIGHT_SAMPLING_FLAG = 65536;
 /// LUHDR01 flags bit identifying ReferenceOpticalPolarization::Polarimetric; always set with HDR_OPTICAL_FLAG.
 constexpr uint32 HDR_POLARIMETRIC_FLAG = 131072;
+/// LUHDR01 flags bit identifying ReferenceOpticalEdgeBoundary::Conducting; always set with HDR_OPTICAL_FLAG.
+constexpr uint32 HDR_CONDUCTING_EDGE_FLAG = 262144;
 constexpr usize HDR_SCENE_FINGERPRINT_OFFSET = 64;
 constexpr usize HDR_OPTICAL_WAVELENGTH_OFFSET = 92;
 
@@ -213,6 +215,10 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     if (inoutJob.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms)
     {
         uniform.Sampling[2] |= LUDUS_REFERENCE_WAVE_LIGHT_SAMPLING_FLAG;
+    }
+    if (inoutJob.Description.OpticalEdgeBoundary == ReferenceOpticalEdgeBoundary::Conducting)
+    {
+        uniform.Sampling[2] |= LUDUS_REFERENCE_CONDUCTING_EDGE_FLAG;
     }
     // The reference kernel reads BoundsMaximumWorld.w as the one-based start of the polarizer words
     // (renderer_reference_layout.h); render-graph kernels keep the scene generation's high word there.
@@ -478,6 +484,7 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.HasOpticalLightPolarizer != b.HasOpticalLightPolarizer ||
         d.OpticalAnalyzerAxisWorld != b.OpticalAnalyzerAxisWorld ||
         d.OpticalLightPolarizerAxisWorld != b.OpticalLightPolarizerAxisWorld ||
+        d.OpticalEdgeBoundary != b.OpticalEdgeBoundary ||
         d.EnvironmentCoherenceWidthMeters != b.EnvironmentCoherenceWidthMeters || a.Sky.Words != sky.Words ||
         d.LightCount != lights.Count || internal::IsSameReferenceMedium(a.Medium, b.MediumOrNull) == false ||
         IsSameStrandProfile(a, b.StrandsOrNull) == false)
@@ -593,6 +600,14 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
         ((d.HasOpticalAnalyzer == true || d.HasOpticalLightPolarizer == true) && isPolarimetric == false) ||
         (d.HasOpticalAnalyzer == true && isPolarizerAxisValid(d.OpticalAnalyzerAxisWorld) == false) ||
         (d.HasOpticalLightPolarizer == true && isPolarizerAxisValid(d.OpticalLightPolarizerAxisWorld) == false))
+    {
+        return Status::InvalidDescription;
+    }
+    const bool isConductingEdge = d.OpticalEdgeBoundary == ReferenceOpticalEdgeBoundary::Conducting;
+    if ((d.OpticalEdgeBoundary != ReferenceOpticalEdgeBoundary::Absorbing && isConductingEdge == false) ||
+        (isConductingEdge == true && (d.OpticalWavelengthWorld == 0 ||
+                                      (d.OpticalConnection != ReferenceOpticalConnection::UtdEdgeDiffraction &&
+                                       d.OpticalConnection != ReferenceOpticalConnection::UtdMultipleEdgeDiffraction))))
     {
         return Status::InvalidDescription;
     }
@@ -2602,7 +2617,9 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
         (job.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms ? HDR_WAVE_LIGHT_SAMPLING_FLAG
                                                                                           : 0U) |
         (job.Description.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric ? HDR_POLARIMETRIC_FLAG
-                                                                                           : 0U);
+                                                                                           : 0U) |
+        (job.Description.OpticalEdgeBoundary == ReferenceOpticalEdgeBoundary::Conducting ? HDR_CONDUCTING_EDGE_FLAG
+                                                                                         : 0U);
     Put32(output + 44, flags);
     Put64(output + 48, job.Description.Seed);
     Put64(output + 56, job.Info.Revision);

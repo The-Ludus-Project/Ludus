@@ -233,6 +233,64 @@ void ScatterWavePolarization(inout WavePolarization inoutState,
     inoutState.AxisWorld = normalize(cross(perpendicularWorld, incidentWorld));
     inoutState.PropagationWorld = incidentWorld;
 }
+/// The complex conjugate of a field.
+float2 ConjugateWavePolarizationField(float2 value)
+{
+    return float2(value.x, -value.y);
+}
+/// A coherent Jones matrix [[Isotropic + Linear, Diagonal + Rotation], [Diagonal - Rotation, Isotropic - Linear]] of
+/// exp(-i k r) fields in a transverse frame (WaveJonesMatrix in wave_polarization.h).
+struct WaveJonesMatrix
+{
+    float2 Isotropic;
+    float2 Linear;
+    float2 Diagonal;
+    float2 Rotation;
+};
+/// Scatter the measurement through a connection whose Jones matrix `jones` is expressed in the frame (axisXWorld,
+/// cross(propagation, axisXWorld)) of the state's propagation (ScatterWaveJonesPolarization in wave_polarization.cpp):
+/// the covector becomes J^H Gamma J divided by the matrix's power |Isotropic|^2 + |Linear|^2 + |Diagonal|^2 +
+/// |Rotation|^2, which this returns. A power that is not positive and finite returns zero and leaves the state.
+float ScatterWaveJonesPolarization(inout WavePolarization inoutState, WaveJonesMatrix jones, float3 axisXWorld)
+{
+    float power = dot(jones.Isotropic, jones.Isotropic) + dot(jones.Linear, jones.Linear) +
+                  dot(jones.Diagonal, jones.Diagonal) + dot(jones.Rotation, jones.Rotation);
+    if ((power > 0) == false || isfinite(power) == false)
+        return 0;
+    float3 axisWorld = MakeWavePolarizationAxis(inoutState.PropagationWorld, axisXWorld);
+    float3 stateYWorld = cross(inoutState.PropagationWorld, inoutState.AxisWorld);
+    float4 covector = RotateWaveStokesToAxis(inoutState.Covector,
+                                             float2(dot(axisWorld, inoutState.AxisWorld), dot(axisWorld, stateYWorld)));
+    // The operators' exp(-i k r) fields are the conjugates of the exp(+i k r) fields of the Stokes convention.
+    float2 first = ConjugateWavePolarizationField(jones.Isotropic + jones.Linear);
+    float2 upper = ConjugateWavePolarizationField(jones.Diagonal + jones.Rotation);
+    float2 lower = ConjugateWavePolarizationField(jones.Diagonal - jones.Rotation);
+    float2 last = ConjugateWavePolarizationField(jones.Isotropic - jones.Linear);
+    float topLeft = covector.x + covector.y;
+    float bottomRight = covector.x - covector.y;
+    float2 offDiagonal = covector.zw;
+    float2 productTopLeft = first * topLeft + MultiplyWaveField(offDiagonal, lower);
+    float2 productTopRight = upper * topLeft + MultiplyWaveField(offDiagonal, last);
+    float2 productBottomLeft =
+        MultiplyWaveField(ConjugateWavePolarizationField(offDiagonal), first) + lower * bottomRight;
+    float2 productBottomRight =
+        MultiplyWaveField(ConjugateWavePolarizationField(offDiagonal), upper) + last * bottomRight;
+    float resultTopLeft = (MultiplyWaveField(ConjugateWavePolarizationField(first), productTopLeft) +
+                           MultiplyWaveField(ConjugateWavePolarizationField(lower), productBottomLeft))
+                              .x;
+    float2 resultTopRight = MultiplyWaveField(ConjugateWavePolarizationField(first), productTopRight) +
+                            MultiplyWaveField(ConjugateWavePolarizationField(lower), productBottomRight);
+    float resultBottomRight = (MultiplyWaveField(ConjugateWavePolarizationField(upper), productTopRight) +
+                               MultiplyWaveField(ConjugateWavePolarizationField(last), productBottomRight))
+                                  .x;
+    inoutState.Covector = float4(0.5 * (resultTopLeft + resultBottomRight),
+                                 0.5 * (resultTopLeft - resultBottomRight),
+                                 resultTopRight.x,
+                                 resultTopRight.y) /
+                          power;
+    inoutState.AxisWorld = axisWorld;
+    return power;
+}
 /// The measured fraction of unpolarized light of unit intensity arriving along the state's propagation.
 float MeasureWaveUnpolarized(WavePolarization state)
 {

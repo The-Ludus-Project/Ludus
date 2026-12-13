@@ -426,6 +426,7 @@ extern slang
     struct UtdEdgeField
     {
         float32x2 Field;
+        float32x2 ReflectionField;
         float32x3 PointWorld;
         bool IsDiffracting;
     };
@@ -990,6 +991,23 @@ extern slang
                                        in float32x3 viewDirectionWorld,
                                        in float32x3 sampledDirectionWorld,
                                        in float32 wavelengthNanometers);
+    struct WaveJonesAnisotropy
+    {
+        float32x2 Linear;
+        float32x2 Diagonal;
+        float32x2 Rotation;
+    };
+    struct WaveJonesMatrix
+    {
+        float32x2 Isotropic;
+        float32x2 Linear;
+        float32x2 Diagonal;
+        float32x2 Rotation;
+    };
+    float32 ScatterWaveJonesPolarization(inout WavePolarization inoutState,
+                                         in WaveJonesMatrix jones,
+                                         in float32x3 axisXWorld);
+    float32x3 MakeWaveConnectionAxis(in float32x3 directionWorld);
     enum class WaveConnectionOperator : uint32
     {
         AngularSpectrum = 0,
@@ -1052,6 +1070,15 @@ extern slang
                                     in bool isRecordingTerms,
                                     inout WaveSamplingTerms inoutTerms,
                                     inout float32x2 inoutField);
+    WaveQuery EvaluateWaveEdgeBoundaryChain(in SceneContext scene,
+                                            in WaveConnectionChain chain,
+                                            in float32 wavelengthWorld,
+                                            in WaveConnectionOperator connectionOperator,
+                                            in bool isRecordingTerms,
+                                            inout WaveSamplingTerms inoutTerms,
+                                            in bool isConducting,
+                                            inout WaveJonesAnisotropy inoutAnisotropy,
+                                            inout float32x2 inoutField);
     WaveConnectionChain MakeStraightWaveConnection(in float32x3 sourceWorld,
                                                    in float32x3 receiverWorld,
                                                    in float32x3 directionWorld,

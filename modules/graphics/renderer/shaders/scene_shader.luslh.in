@@ -285,6 +285,7 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 @declare WaveQuery WavePolarization MakeWaveSensorPolarization ApplyWaveFresnelMueller ApplyWaveLinearPolarizer
 @declare ComputeWaveFresnelCoefficients ConvertWaveReflectanceToIndex MeasureWaveLinearPolarizer
 @declare MeasureWaveUnpolarized RotateWaveStokes ScatterStandardBsdfPolarization ScatterDielectricPolarization
+@declare WaveJonesAnisotropy WaveJonesMatrix ScatterWaveJonesPolarization MakeWaveConnectionAxis
 @declare WaveConnectionOperator
     struct WaveRelay
     {
@@ -323,6 +324,7 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
     };
 @declare BeginWaveRelay AppendWaveRelayEvent
 @declare TryMakeWaveRelayChain TryMakeDistantWaveRelayChain EvaluateWaveEdgeChain
+@declare EvaluateWaveEdgeBoundaryChain
 @declare MakeStraightWaveConnection TryMakeDistantWaveConnection EvaluateWaveChainConnection
 @declare EvaluateWaveConnectionToReceiver EvaluateUtdConnectionToReceiver EvaluateFraunhoferConnectionToReceiver
 @declare ComputeDistantCoherenceDeviation SampleDistantCoherenceDirection

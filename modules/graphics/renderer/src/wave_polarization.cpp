@@ -16,7 +16,8 @@
 //   the event's normalized Mueller matrix, whose first element is one.
 // - A rough event is the mixture of its single-scattering microfacet lobe, which has the Fresnel Mueller matrix of
 //   the half vector, and an ideal depolarizer for its remaining (diffuse, multiple-scattering, layered) value.
-// - Free-space operators (lattice, Fraunhofer, UTD and multiple-edge chains) are scalar on each Jones component.
+// - Free-space operators (lattice, Fraunhofer, UTD and multiple-edge chains) are scalar on each Jones component, except
+//   for the conducting edge model's UTD edges, whose connection Jones matrix ScatterWaveJonesPolarization applies.
 // The implementation is original; it uses neither paper's code.
 namespace ludus::graphics::renderer::internal
 {
@@ -78,6 +79,10 @@ math::Vector4 MakeReflectionMueller(math::Vector2 perpendicular, math::Vector2 p
                             0.5f * (parallelSquared - perpendicularSquared),
                             cross.X,
                             cross.Y);
+}
+math::Vector2 ConjugateComplex(math::Vector2 value) noexcept
+{
+    return {value.X, -value.Y};
 }
 } // namespace
 
@@ -243,5 +248,55 @@ float32 MeasureWaveLinearPolarizer(const WavePolarization& state, math::Vector3 
     const float32 y = math::Dot(projectedWorld, math::Cross(state.PropagationWorld, state.AxisWorld));
     const math::Vector4 stokes{0.5f, 0.5f * (x * x - y * y) / lengthSquared, x * y / lengthSquared, 0};
     return math::Max(math::Dot(state.Covector, stokes), 0.0f);
+}
+
+float32 ScatterWaveJonesPolarization(WavePolarization& inoutState,
+                                     const WaveJonesMatrix& jones,
+                                     math::Vector3 axisXWorld) noexcept
+{
+    const float32 power = math::Dot(jones.Isotropic, jones.Isotropic) + math::Dot(jones.Linear, jones.Linear) +
+                          math::Dot(jones.Diagonal, jones.Diagonal) + math::Dot(jones.Rotation, jones.Rotation);
+    if ((power > 0) == false || math::IsFinite(power) == false)
+    {
+        return 0;
+    }
+    // Express the covector in the matrix's frame, then map it to J^H Gamma J with Gamma = [[c0 + c1, c2 + i c3],
+    // [c2 - i c3, c0 - c1]], so that the measurement tr(Gamma rho) of a coherency matrix rho = E E^H is c . S. The
+    // operators' exp(-i k r) fields are the conjugates of the exp(+i k r) fields that the Stokes convention assumes.
+    const math::Vector3 axisWorld = MakeWavePolarizationAxis(inoutState.PropagationWorld, axisXWorld);
+    const math::Vector3 stateYWorld = math::Cross(inoutState.PropagationWorld, inoutState.AxisWorld);
+    const math::Vector4 covector =
+        RotateWaveStokesToAxis(inoutState.Covector,
+                               {math::Dot(axisWorld, inoutState.AxisWorld), math::Dot(axisWorld, stateYWorld)});
+    const math::Vector2 first = ConjugateComplex(jones.Isotropic + jones.Linear);
+    const math::Vector2 upper = ConjugateComplex(jones.Diagonal + jones.Rotation);
+    const math::Vector2 lower = ConjugateComplex(jones.Diagonal - jones.Rotation);
+    const math::Vector2 last = ConjugateComplex(jones.Isotropic - jones.Linear);
+    const float32 topLeft = covector.X + covector.Y;
+    const float32 bottomRight = covector.X - covector.Y;
+    const math::Vector2 offDiagonal{covector.Z, covector.W};
+    // Gamma J: rows (topLeft, offDiagonal) and (conj(offDiagonal), bottomRight) times the columns (first, lower) and
+    // (upper, last).
+    const math::Vector2 productTopLeft = first * topLeft + MultiplyComplex(offDiagonal, lower);
+    const math::Vector2 productTopRight = upper * topLeft + MultiplyComplex(offDiagonal, last);
+    const math::Vector2 productBottomLeft = MultiplyComplex(ConjugateComplex(offDiagonal), first) + lower * bottomRight;
+    const math::Vector2 productBottomRight = MultiplyComplex(ConjugateComplex(offDiagonal), upper) + last * bottomRight;
+    // J^H (Gamma J): the first row of J^H is (conj(first), conj(lower)), the second (conj(upper), conj(last)).
+    const float32 resultTopLeft = (MultiplyComplex(ConjugateComplex(first), productTopLeft) +
+                                   MultiplyComplex(ConjugateComplex(lower), productBottomLeft))
+                                      .X;
+    const math::Vector2 resultTopRight = MultiplyComplex(ConjugateComplex(first), productTopRight) +
+                                         MultiplyComplex(ConjugateComplex(lower), productBottomRight);
+    const float32 resultBottomRight = (MultiplyComplex(ConjugateComplex(upper), productTopRight) +
+                                       MultiplyComplex(ConjugateComplex(last), productBottomRight))
+                                          .X;
+    const float32 inversePower = 1 / power;
+    inoutState.Covector = math::Vector4{0.5f * (resultTopLeft + resultBottomRight),
+                                        0.5f * (resultTopLeft - resultBottomRight),
+                                        resultTopRight.X,
+                                        resultTopRight.Y} *
+                          inversePower;
+    inoutState.AxisWorld = axisWorld;
+    return power;
 }
 } // namespace ludus::graphics::renderer::internal

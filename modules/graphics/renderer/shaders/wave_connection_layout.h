@@ -63,6 +63,10 @@
 #define LUDUS_WAVE_UTD_FLAT_EDGE_COSINE 0.000001
 // Most faces that meet at a UTD edge: one for a thin half-plane, two for a wedge.
 #define LUDUS_WAVE_UTD_MAX_EDGE_FACES 2
+// A conducting edge weights each reflection shadow-boundary term by 1 - exp(-X / this), where X = k L a is the term's
+// transition-function argument: zero on its reflection boundary, where the connection lacks the faces' reflected wave,
+// and above 0.993 five units away (wave_edge_diffraction.cpp, "Conducting edges").
+#define LUDUS_WAVE_UTD_REFLECTION_TAPER_ARGUMENT 1.0
 
 // Fraunhofer edge operator (wave_fraunhofer_diffraction.cpp and .slang).
 // Shortest segment as a fraction of 1/sqrt(|beta|), the Gaussian-beam kernel's length scale: about 0.5% power

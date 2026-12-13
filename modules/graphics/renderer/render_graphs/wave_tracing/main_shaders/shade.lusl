@@ -39,6 +39,11 @@
 // linear analyzer in front of the camera, and WT_LIGHT_POLARIZER an ideal linear polarizer in front of every light
 // (render-graph-authoring.md, "Polarimetric wave tracing"). WT_POLARIZATION 0 is the scalar transport, which ignores
 // both polarizers.
+// WT_EDGE_BOUNDARY 1 makes the edges of the UTD operators (WT_OPTICAL_CONNECTION 1 and 3) conducting where every face
+// is a conductor: such an edge diffracts the polarizations along and across it by Kouyoumjian and Pathak's soft and
+// hard coefficients (wave_edge_diffraction.cpp owns the attribution), so a polarimetric optical path measures each
+// light after its connection's Jones matrix. 0 keeps every edge absorbing, and the other operators stay scalar and
+// reject 1 (render-graph-authoring.md, "Conducting edges").
 static const float32 WAVE_METRES_PER_NANOMETRE = 0.000000001;
 static const float32 WAVE_MAXIMUM_TRACE_DISTANCE_WORLD = 2000000;
 static const uint32 WAVE_VERTEX_LIMIT = 8;
@@ -89,6 +94,8 @@ static const float32 WAVE_LIGHT_DISK_DEPTH_RADII = 2;
 /// WT_POLARIZATION 1: polarimetric transport; WT_CAMERA_POLARIZER and WT_LIGHT_POLARIZER 1: an ideal linear polarizer.
 static const uint32 WAVE_POLARIZATION = 1;
 static const uint32 WAVE_POLARIZER = 1;
+/// WT_EDGE_BOUNDARY 1: conducting edges.
+static const uint32 WAVE_CONDUCTING_EDGES = 1;
 static const float32 WAVE_RADIANS_PER_DEGREE = PI / 180;
 /// Smallest cosine that recovers a continuation's BSDF value from its weight and density.
 static const float32 WAVE_MINIMUM_CONTINUATION_COSINE = 1e-6;
@@ -173,9 +180,14 @@ WaveQuery EvaluateTemplateWaveChain(in SceneContext scene,
                                     in float32 wavelengthWorld,
                                     in bool isRecordingTerms,
                                     inout WaveSamplingTerms inoutTerms,
+                                    inout WaveJonesAnisotropy inoutAnisotropy,
                                     inout float32x2 inoutField)
 {
     WaveConnectionOperator connection = WaveConnectionOperator(WT_OPTICAL_CONNECTION);
+    bool isConducting = WT_EDGE_BOUNDARY == WAVE_CONDUCTING_EDGES;
+    if (isConducting == true && connection != WaveConnectionOperator::UtdEdgeDiffraction &&
+        connection != WaveConnectionOperator::UtdMultipleEdgeDiffraction)
+        return WaveQuery::Unsupported;
     // WT_WAVE_SAMPLING 1 records a light segment's single-edge UTD terms through the edge walk of every operator but
     // the angular-spectrum lattice, which keeps its own solver and adds the edge walk only for the terms. Test the
     // setting first: without it, the flag must be a constant, or the kernels keep the walk's recording paths (the
@@ -183,31 +195,37 @@ WaveQuery EvaluateTemplateWaveChain(in SceneContext scene,
     bool isRecording = WT_WAVE_SAMPLING == WAVE_SAMPLING && isRecordingTerms == true;
     if (connection == WaveConnectionOperator::UtdEdgeDiffraction ||
         (connection == WaveConnectionOperator::AngularSpectrum && isRecording == true))
-        return EvaluateWaveEdgeChain(scene,
-                                     chain,
-                                     wavelengthWorld,
-                                     WaveConnectionOperator::UtdEdgeDiffraction,
-                                     isRecording,
-                                     inout inoutTerms,
-                                     inout inoutField);
+        return EvaluateWaveEdgeBoundaryChain(scene,
+                                             chain,
+                                             wavelengthWorld,
+                                             WaveConnectionOperator::UtdEdgeDiffraction,
+                                             isRecording,
+                                             inout inoutTerms,
+                                             isConducting,
+                                             inout inoutAnisotropy,
+                                             inout inoutField);
     if (connection == WaveConnectionOperator::FraunhoferEdgeDiffraction)
-        return EvaluateWaveEdgeChain(scene,
-                                     chain,
-                                     wavelengthWorld,
-                                     WaveConnectionOperator::FraunhoferEdgeDiffraction,
-                                     isRecording,
-                                     inout inoutTerms,
-                                     inout inoutField);
+        return EvaluateWaveEdgeBoundaryChain(scene,
+                                             chain,
+                                             wavelengthWorld,
+                                             WaveConnectionOperator::FraunhoferEdgeDiffraction,
+                                             isRecording,
+                                             inout inoutTerms,
+                                             isConducting,
+                                             inout inoutAnisotropy,
+                                             inout inoutField);
     // Multiple-edge UTD with WT_BIDIRECTIONAL 1 fits because the manifest links one ray kernel per program
     // (scene_interface.kernel_linking PerProgram): merged, it exceeded the runtime package's 2 MiB artifact limit.
     if (connection == WaveConnectionOperator::UtdMultipleEdgeDiffraction)
-        return EvaluateWaveEdgeChain(scene,
-                                     chain,
-                                     wavelengthWorld,
-                                     WaveConnectionOperator::UtdMultipleEdgeDiffraction,
-                                     isRecording,
-                                     inout inoutTerms,
-                                     inout inoutField);
+        return EvaluateWaveEdgeBoundaryChain(scene,
+                                             chain,
+                                             wavelengthWorld,
+                                             WaveConnectionOperator::UtdMultipleEdgeDiffraction,
+                                             isRecording,
+                                             inout inoutTerms,
+                                             isConducting,
+                                             inout inoutAnisotropy,
+                                             inout inoutField);
     return EvaluateWaveChainConnection(scene, chain, wavelengthWorld, inout inoutField);
 }
 /// One plane wave of a distant source's Gaussian Schell-model ensemble for its declared coherence width, tilted by the
@@ -489,6 +507,8 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
 /// light connection at y1. A directional light or the environment starts y0 on its disk across the direction that
 /// SampleLight drew, which next-event estimation at y1 draws from the same dimensions. Returns the spectral
 /// contribution before path throughput and optical power, with its charged, prepared optical chain.
+/// inoutLitPolarization enters as the path's measurement and leaves scattered through both vertices; it is measured
+/// here unless WT_EDGE_BOUNDARY 1 defers the measurement past the light segment's connection.
 /// Keep light-vertex preparation out of the Metal kernel body to reduce peak pipeline compiler memory. Separate
 /// query input and output keep Slang from inlining this call and carry all query charges back to the caller.
 [noinline] float32x3 PrepareWaveLightVertex(in SceneContext scene,
@@ -500,7 +520,7 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
                                             in uint32 depth,
                                             in float32 wavelengthNanometers,
                                             in float32 wavelengthWorld,
-                                            in WavePolarization polarization,
+                                            inout WavePolarization inoutLitPolarization,
                                             in RayQueryContext queries,
                                             out RayQueryContext outQueries,
                                             out WaveConnectionChain outChain,
@@ -617,13 +637,15 @@ float32 ComputeWaveNextEventWeight(in SceneContext scene,
     if (WT_POLARIZATION == WAVE_POLARIZATION)
     {
         // The light reaches y1 along light.DirectionWorld's reverse and the receiver along connectionWorld's.
-        ScatterStandardBsdfPolarization(inout polarization, material, viewWorld, connectionWorld, receiverValue);
-        ScatterStandardBsdfPolarization(inout polarization,
+        ScatterStandardBsdfPolarization(inout inoutLitPolarization, material, viewWorld, connectionWorld, receiverValue);
+        ScatterStandardBsdfPolarization(inout inoutLitPolarization,
                                         vertexMaterial,
                                         vertexViewWorld,
                                         light.DirectionWorld,
                                         vertexValue);
-        scale *= MeasureWaveEmission(polarization);
+        // Conducting edges: the light segment's connection may polarize, so the caller measures after it.
+        if (WT_EDGE_BOUNDARY != WAVE_CONDUCTING_EDGES)
+            scale *= MeasureWaveEmission(inoutLitPolarization);
     }
     float32x3 contribution = ProjectWaveSpectrum(wavelengthNanometers, receiverValue) *
         ProjectWaveSpectrum(wavelengthNanometers, vertexValue) *
@@ -659,6 +681,39 @@ enum class WaveSurfaceOutput : uint32
     Geometric,
     Transmission,
 };
+/// Whether a path measures its light after the connection's Jones matrix: polarimetric optical output with
+/// WT_EDGE_BOUNDARY 1. The other outputs, and every path without conducting edges, measure at the event.
+bool IsWaveMeasurementDeferred(in WaveSurfaceOutput output)
+{
+    return WT_POLARIZATION == WAVE_POLARIZATION && WT_EDGE_BOUNDARY == WAVE_CONDUCTING_EDGES &&
+        output == WaveSurfaceOutput::Optical;
+}
+/// The relative power of unpolarized light through a conducting-edge connection's Jones matrix (isotropic field plus
+/// anisotropy in the frame of the chain's first leg). A pending measurement scatters through the matrix and measures
+/// the light; inoutContribution takes that measurement, and zero when the matrix transmits nothing.
+float32 MeasureWaveJonesConnection(in WaveConnectionChain chain,
+                                   in float32x2 field,
+                                   in WaveJonesAnisotropy anisotropy,
+                                   in bool isMeasurementPending,
+                                   in WavePolarization pendingPolarization,
+                                   inout float32x3 inoutContribution)
+{
+    float32 power = dot(field, field) + dot(anisotropy.Linear, anisotropy.Linear) +
+        dot(anisotropy.Diagonal, anisotropy.Diagonal) + dot(anisotropy.Rotation, anisotropy.Rotation);
+    if (isMeasurementPending == true)
+    {
+        WaveJonesMatrix jones = 0;
+        jones.Isotropic = field;
+        jones.Linear = anisotropy.Linear;
+        jones.Diagonal = anisotropy.Diagonal;
+        jones.Rotation = anisotropy.Rotation;
+        WavePolarization connected = pendingPolarization;
+        bool isTransmitted =
+            ScatterWaveJonesPolarization(inout connected, jones, MakeWaveConnectionAxis(chain.DirectionWorld[0])) > 0;
+        inoutContribution *= isTransmitted == true ? MeasureWaveEmission(connected) : 0;
+    }
+    return power;
+}
 float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                                   in RayLaunch launch,
                                   inout RayQueryContext inoutQueries,
@@ -755,6 +810,10 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
             float32 probability = 1;
             float32 cosine = 0;
             float32 transmission = 0;
+            // Conducting edges: the measurement that the connection's Jones matrix scatters before it measures the
+            // light (WT_EDGE_BOUNDARY 1, polarimetric optical output).
+            WavePolarization pendingPolarization = polarization;
+            bool isMeasurementPending = false;
             if (isModelStage == true)
             {
                 waveLight = SampleLight(scene,
@@ -818,7 +877,11 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                         {
                             WavePolarization lit = polarization;
                             ScatterStandardBsdfPolarization(inout lit, material, viewWorld, light.DirectionWorld, value);
-                            contribution *= MeasureWaveEmission(lit);
+                            isMeasurementPending = IsWaveMeasurementDeferred(output);
+                            if (isMeasurementPending == true)
+                                pendingPolarization = lit;
+                            else
+                                contribution *= MeasureWaveEmission(lit);
                         }
                         shouldAccumulate = true;
                         if (output == WaveSurfaceOutput::Geometric)
@@ -859,11 +922,12 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                                                               depth,
                                                               wavelengthNanometers,
                                                               wavelengthWorld,
-                                                              polarization,
+                                                              inout pendingPolarization,
                                                               inoutQueries,
                                                               out lightVertexQueries,
                                                               out chain,
                                                               out shouldEvaluateConnection);
+                        isMeasurementPending = IsWaveMeasurementDeferred(output);
                         inoutQueries = lightVertexQueries;
                         shouldAccumulate = true;
                     }
@@ -940,7 +1004,10 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                         if (any(emission > float32x3(0.0)) == true)
                         {
                             shouldAccumulate = true;
-                            contribution = throughput * emission * MeasureWaveEmission(polarization);
+                            contribution = throughput * emission;
+                            isMeasurementPending = IsWaveMeasurementDeferred(output);
+                            if (isMeasurementPending == false)
+                                contribution *= MeasureWaveEmission(polarization);
                             if (output == WaveSurfaceOutput::Geometric)
                                 transmission = 1;
                             else
@@ -963,8 +1030,10 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
             if (shouldEvaluateConnection == true)
             {
                 float32x2 field = float32x2(0);
+                WaveJonesAnisotropy anisotropy = 0;
                 WaveSamplingTerms terms = BeginWaveSamplingTerms();
-                WaveQuery status = EvaluateTemplateWaveChain(scene, chain, wavelengthWorld, isModelStage, inout terms, inout field);
+                WaveQuery status = EvaluateTemplateWaveChain(
+                    scene, chain, wavelengthWorld, isModelStage, inout terms, inout anisotropy, inout field);
                 // The model stage keeps the classical proposal when its terms fail; next-event estimation then
                 // reports its own connection.
                 if (isModelStage == true)
@@ -977,6 +1046,9 @@ float32x3 TraceOpticalSurfacePath(in SceneContext scene,
                 }
                 else if (status != WaveQuery::Ready)
                     FailWaveConnection(inout inoutQueries, status);
+                else if (WT_EDGE_BOUNDARY == WAVE_CONDUCTING_EDGES)
+                    transmission = MeasureWaveJonesConnection(
+                        chain, field, anisotropy, isMeasurementPending, pendingPolarization, inout contribution);
                 else
                     transmission = dot(field, field);
             }

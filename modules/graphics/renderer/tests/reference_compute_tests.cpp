@@ -687,6 +687,8 @@ struct ReferenceRawAovCase final
     /// unnormalized world axes.
     bool HasOpticalAnalyzer = false;
     bool HasOpticalLightPolarizer = false;
+    /// Conducting: the UTD operators diffract each polarization at edges between conductor faces (issue #2956).
+    rr::ReferenceOpticalEdgeBoundary OpticalEdgeBoundary = rr::ReferenceOpticalEdgeBoundary::Absorbing;
     bool IsFarConventional = false;
     rr::ReferenceLightSampling LightSampling = rr::ReferenceLightSampling::UniformArea;
     bool HasSecondDirectionalLight = false;
@@ -899,6 +901,7 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
     capture.OpticalPolarization = test.OpticalPolarization;
     capture.HasOpticalAnalyzer = test.HasOpticalAnalyzer;
     capture.HasOpticalLightPolarizer = test.HasOpticalLightPolarizer;
+    capture.OpticalEdgeBoundary = test.OpticalEdgeBoundary;
     capture.OpticalAnalyzerAxisWorld = {1, 2, 0};
     capture.OpticalLightPolarizerAxisWorld = {0, 1, 1};
     capture.RouletteDepth = test.RouletteDepth;
@@ -1250,6 +1253,57 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: polarimetric bidirectional
         .OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric,
         .HasOpticalAnalyzer = true,
         .HasOpticalLightPolarizer = true,
+        .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: polarimetric conducting UTD edges through polarizers",
+          "[renderer][gpu][reference-compute][wave-polarization][wave-utd][wave-conducting]")
+{
+    // Issue #2956: edges between the scene's conductor faces diffract each polarization by Kouyoumjian and Pathak's
+    // soft and hard coefficients, so next-event estimation measures each light after the connection's Jones matrix.
+    CheckReferenceRawAovs(
+    {
+        .Name = "polarimetric conducting UTD edges through polarizers",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2956,
+        .LightCount = 4,
+        .HasEnvironmentMap = false,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction,
+        .OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric,
+        .HasOpticalAnalyzer = true,
+        .HasOpticalLightPolarizer = true,
+        .OpticalEdgeBoundary = rr::ReferenceOpticalEdgeBoundary::Conducting,
+        .IsFarConventional = false,
+        .HasBoundaryOutlier = true,
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: polarimetric conducting multiple-edge UTD, bidirectional",
+          "[renderer][gpu][reference-compute][wave-polarization][wave-utd][wave-conducting][wave-bidirectional]")
+{
+    // Conducting edge chains, light-vertex connections measured after their light segment and relays through glass
+    // whose anisotropy applies at the light end.
+    CheckReferenceRawAovs(
+    {
+        .Name = "polarimetric conducting multiple-edge UTD, bidirectional",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2957,
+        .LightCount = 4,
+        .HasEnvironmentMap = true,
+        .OpticalWavelengthWorld = 0.001F,
+        .OpticalConnection = rr::ReferenceOpticalConnection::UtdMultipleEdgeDiffraction,
+        .OpticalPathSampling = rr::ReferenceOpticalPathSampling::Bidirectional,
+        .OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric,
+        .HasOpticalAnalyzer = true,
+        .HasOpticalLightPolarizer = true,
+        .OpticalEdgeBoundary = rr::ReferenceOpticalEdgeBoundary::Conducting,
         .IsFarConventional = false,
         .HasBoundaryOutlier = true,
     });
@@ -3120,6 +3174,19 @@ TEST_CASE("GPU-compute light-sampling mode is part of the integral and the raw c
     constexpr uint8 INVALID_LIGHT_SAMPLING = 255;
     invalid.LightSampling = static_cast<rr::ReferenceLightSampling>(INVALID_LIGHT_SAMPLING);
     rr::ReferenceCapture rejected;
+    CHECK(gpu.Renderer.BeginReferenceCapture(gpu.Snapshot, invalid, rejected) == S::InvalidDescription);
+    // Issue #2956: conducting edges need a UTD operator, which needs an optical wavelength; values outside the
+    // enumeration are rejected too.
+    invalid = capture;
+    invalid.OpticalEdgeBoundary = rr::ReferenceOpticalEdgeBoundary::Conducting;
+    CHECK(gpu.Renderer.BeginReferenceCapture(gpu.Snapshot, invalid, rejected) == S::InvalidDescription);
+    invalid.OpticalWavelengthWorld = 0.001F;
+    CHECK(gpu.Renderer.BeginReferenceCapture(gpu.Snapshot, invalid, rejected) == S::InvalidDescription);
+    invalid.OpticalConnection = rr::ReferenceOpticalConnection::FraunhoferEdgeDiffraction;
+    CHECK(gpu.Renderer.BeginReferenceCapture(gpu.Snapshot, invalid, rejected) == S::InvalidDescription);
+    constexpr uint8 INVALID_EDGE_BOUNDARY = 2;
+    invalid.OpticalConnection = rr::ReferenceOpticalConnection::UtdEdgeDiffraction;
+    invalid.OpticalEdgeBoundary = static_cast<rr::ReferenceOpticalEdgeBoundary>(INVALID_EDGE_BOUNDARY);
     CHECK(gpu.Renderer.BeginReferenceCapture(gpu.Snapshot, invalid, rejected) == S::InvalidDescription);
     rr::ReferenceCapture handle;
     const S begun = gpu.Renderer.BeginReferenceCapture(gpu.Snapshot, capture, handle);

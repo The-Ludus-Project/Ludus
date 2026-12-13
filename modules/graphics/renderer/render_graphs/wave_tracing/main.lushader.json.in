@@ -219,6 +219,7 @@
     {"id": "WT_CAMERA_POLARIZER", "label": "Camera polarizer: 0 none, 1 ideal linear analyzer", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
     {"id": "WT_CAMERA_POLARIZER_DEGREES", "label": "Camera analyzer axis (degrees from image right toward up)", "type": "Float32", "value": 0, "minimum": -360, "maximum": 360},
     {"id": "WT_LIGHT_POLARIZER", "label": "Light polarizer: 0 none, 1 ideal linear polarizer on every light", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1},
-    {"id": "WT_LIGHT_POLARIZER_DEGREES", "label": "Light polarizer axis (degrees from world +X toward +Y)", "type": "Float32", "value": 0, "minimum": -360, "maximum": 360}
+    {"id": "WT_LIGHT_POLARIZER_DEGREES", "label": "Light polarizer axis (degrees from world +X toward +Y)", "type": "Float32", "value": 0, "minimum": -360, "maximum": 360},
+    {"id": "WT_EDGE_BOUNDARY", "label": "Edge boundary: 0 absorbing, 1 conducting where every face is a conductor (UTD connections)", "type": "UInt32", "value": 0, "minimum": 0, "maximum": 1}
   ]
 }
