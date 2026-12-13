@@ -21,8 +21,9 @@ LUDUS_DEFINE_LOG_CATEGORY(LOG_WORLD, "GameHostWorld");
 constexpr uint64 PRIMARY_SURFACE_GENERATION = 1;
 /// Longest Stop waits for submitted GPU work before leaving its storage owned until process exit.
 constexpr uint64 STOP_DRAIN_SECONDS = 5;
+} // namespace
 
-const char* GetLimitName(RenderFrameLimitKind limit) noexcept
+const char* GetRenderFrameLimitName(RenderFrameLimitKind limit) noexcept
 {
     switch (limit)
     {
@@ -41,7 +42,22 @@ const char* GetLimitName(RenderFrameLimitKind limit) noexcept
     }
     return "unknown";
 }
-} // namespace
+
+const char* GetRenderFrameDeferralName(RenderFrameDeferral deferral) noexcept
+{
+    switch (deferral)
+    {
+        case RenderFrameDeferral::None:
+            return "none";
+        case RenderFrameDeferral::ReadyOccupied:
+            return "ready occupied";
+        case RenderFrameDeferral::SlotsOccupied:
+            return "slots occupied";
+        case RenderFrameDeferral::AdmissionOpen:
+            return "admission open";
+    }
+    return "unknown";
+}
 
 WorldPresentation::~WorldPresentation() noexcept
 {
@@ -123,11 +139,19 @@ WorldExtraction WorldPresentation::Extract(const game_api::GameApiTable& table,
     {
         ++mCounters.Rejected;
         const RenderFrameRejection& rejection = mPool.GetLastRejection();
+        mLastRejection =
+        {
+            .Source = WorldRejectionSource::Writer,
+            .Identity = rejection.Identity,
+            .Limit = rejection.Limit,
+            .Requested = rejection.Requested,
+            .Allowed = rejection.Allowed,
+        };
         LUDUS_LOG_WARN(LOG_WORLD,
                        "snapshot {} rejected by the writer: status {}, {} requested {} of {}",
                        rejection.Identity.Sequence,
                        static_cast<uint32>(rejection.Status),
-                       GetLimitName(rejection.Limit),
+                       GetRenderFrameLimitName(rejection.Limit),
                        rejection.Requested,
                        rejection.Allowed);
         return WorldExtraction::Rejected;
@@ -136,6 +160,14 @@ WorldExtraction WorldPresentation::Extract(const game_api::GameApiTable& table,
     if (mLastAdmission.Status != FrameAdmissionStatus::Ready)
     {
         ++mCounters.Rejected;
+        mLastRejection =
+        {
+            .Source = WorldRejectionSource::Admission,
+            .Identity = frame.Identity,
+            .Reason = mLastAdmission.Reason,
+            .ResourceKey = mLastAdmission.ResourceKey,
+            .ResourceKind = mLastAdmission.ResourceKind,
+        };
         static_cast<void>(mPool.DiscardSealed(frame.Ticket));
         LUDUS_LOG_WARN(LOG_WORLD,
                        "snapshot {} rejected by Renderer admission: {} at record {}, resource key {} kind {}",
@@ -373,5 +405,10 @@ const FrameAdmissionResult& WorldPresentation::GetLastAdmission() const noexcept
 const WorldPresentationCounters& WorldPresentation::GetCounters() const noexcept
 {
     return mCounters;
+}
+
+const WorldRejection& WorldPresentation::GetLastRejection() const noexcept
+{
+    return mLastRejection;
 }
 } // namespace ludus::runtime::game_host

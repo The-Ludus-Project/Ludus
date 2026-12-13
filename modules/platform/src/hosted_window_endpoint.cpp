@@ -374,10 +374,12 @@ bool HostedWindowEndpoint::TryTakeSurfaceEvent(HostedSurfaceEvent& outEvent) noe
     return mState.Get() != nullptr && mState->Session.TryTakeSurfaceEvent(outEvent) == true;
 }
 
-HostedEndpointStatus HostedWindowEndpoint::SendRelease(foundation::uint32 generation, foundation::uint32 image) noexcept
+HostedEndpointStatus HostedWindowEndpoint::SendRelease(foundation::uint32 generation,
+                                                       foundation::uint32 image,
+                                                       foundation::uint64 sequence) noexcept
 {
     return mState.Get() == nullptr ? HostedEndpointStatus::InvalidState
-                                   : mState->Session.SendRelease(generation, image);
+                                   : mState->Session.SendRelease(generation, image, sequence);
 }
 
 HostedEndpointStatus HostedWindowEndpoint::SendPresented(foundation::uint32 generation,
@@ -484,7 +486,8 @@ bool HostedWindowEndpoint::TryTakeSurfaceEvent([[maybe_unused]] HostedSurfaceEve
 {
     return false;
 }
-HostedEndpointStatus HostedWindowEndpoint::SendRelease(foundation::uint32, foundation::uint32) noexcept
+HostedEndpointStatus
+HostedWindowEndpoint::SendRelease(foundation::uint32, foundation::uint32, foundation::uint64) noexcept
 {
     return HostedEndpointStatus::InvalidState;
 }
