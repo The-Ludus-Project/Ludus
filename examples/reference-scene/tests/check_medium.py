@@ -38,8 +38,8 @@ UNAVAILABLE_STEPS = (4, 6)
 DEFAULT_CAPTURE_TIMEOUT_SECONDS = 180
 
 
-def material(name, emission, flags, area_source, model, reflectance, k):
-    record = struct.pack("<2I2f3fIQfIf2If", NO_TEXTURE, 0, 0, 1, *emission, flags, area_source, 0, 0, 0,
+def material(name, emission, flags, area_source, model, reflectance, k, *, roughness=1):
+    record = struct.pack("<2I2f3fIQfIf2If", NO_TEXTURE, 0, 0, roughness, *emission, flags, area_source, 0, 0, 0,
                          NO_TEXTURE, NO_TEXTURE, 0)
     encoded = name.encode("utf-8")
     record += struct.pack("<2I", 0, len(encoded)) + encoded.ljust(NAME_BYTES, b"\0")

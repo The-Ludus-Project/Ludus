@@ -7528,6 +7528,120 @@ for [CPU skin](../assets/renderer/reference-skin-bust/front-skin-cpu.png),
 [Metal skin](../assets/renderer/reference-skin-bust/front-skin-gpu.png), and the
 [Metal control](../assets/renderer/reference-skin-bust/front-control-gpu.png).
 
+#### Separating skin reflectance and diffusion
+
+[Study #2545](https://github.com/The-Ludus-Project/Ludus/issues/2545) asks whether
+a broader highlight or a different diffuse colour could be mistaken for a longer
+scattering distance. On the tested bust, changing distance widened the diffuse
+response in all three channels while the highlight stayed fixed. The reciprocal
+roughness edit changed only the highlight. Two curved patches recovered the
+authored distances to within 3.54% in this controlled run. Small radiance errors
+can make that estimate much less precise.
+
+**Inputs and protocol.** The [Infinite head](scene-source-format.md#character-bust)
+by Lee Perry-Smith (CC BY 3.0, via three.js) supplies geometry, metre scale and
+normals. The scan lacks separately estimated reflectance and scattering maps.
+The [SDK fixture](https://github.com/The-Ludus-Project/Ludus/tree/develop/tests/sdk_consumer/skin_study)
+replaces both maps and lights in memory. Its synthetic inputs and procedural
+patches are Ludus work under MIT. Unitless linear Rec. 709 base colour is
+(0.7, 0.5, 0.4), perceptual roughness 0.23, dielectric F0 0.04 and RGB
+distance (0.0016, 0.00125, 0.001) m. Each control changes one quantity.
+A black-albedo pass retains the surface lobe and the same random addresses.
+Subtracting it isolates diffuse transport at depth one. The separation follows
+[Weyrich et al., SIGGRAPH 2006, pp. 1013–1024](https://www.merl.com/publications/TR2006-071).
+
+The two marks are glTF vertex indices 4300 (forehead) and 8404 (cheek).
+Each camera looks along the negative vertex normal from 200 mm away, with
+a 20 mm square field at the mark. A white 0.001 cd spot sits 20 mm above
+the mark on that same axis, range 1 m, inner and outer cone cosines 0.995
+and 0.980. Light and camera stay fixed across material edits. All measurements
+use raw LUHDR01 radiance at unit exposure, 40 × 40 pixel centres, 48 samples
+each and seed 2545. No filtering or display transform enters the measurements.
+The original Editor front/back replay above remains separate.
+
+Diffuse spread is the radiance-weighted RMS projected radius about the mark
+within the inscribed 10 mm disk. Highlight width is the diameter of a circle
+with the same area as the pixels at or above half the surface peak. The spot
+is white, so one surface channel suffices. Width has a 0.5 mm pixel pitch.
+Each cell lists CPU oracle / Metal compute. Distances and widths below are mm.
+
+| Mark and edit | RGB diffuse spread | Width | Surface peak, linear |
+| --- | --- | ---: | ---: |
+| Forehead, base | 4.187, 3.903, 3.625 / 4.187, 3.903, 3.625 | 2.646 / 2.646 | 3.695805 / 3.695806 |
+| Forehead, distances × 1.5 | 4.623, 4.379, 4.132 / 4.623, 4.379, 4.132 | 2.646 / 2.646 | 3.695805 / 3.695806 |
+| Forehead, roughness 0.46 | 4.187, 3.903, 3.625 / 4.187, 3.903, 3.625 | 4.478 / 4.478 | 0.236516 / 0.236516 |
+| Cheek, base | 3.987, 3.710, 3.444 / 3.987, 3.710, 3.444 | 1.128 / 1.128 | 2.027724 / 2.027682 |
+| Cheek, distances × 1.5 | 4.397, 4.151, 3.914 / 4.397, 4.151, 3.914 | 1.128 / 1.128 | 2.027724 / 2.027682 |
+| Cheek, roughness 0.46 | 3.987, 3.710, 3.444 / 3.987, 3.710, 3.444 | 2.459 / 2.459 | 0.226092 / 0.226092 |
+
+**Distance fit.** Following the illumination comparison in
+[Zhu et al., IEEE CG&A 33(3), pp. 35–40, Fig. 2](https://www.cs.wm.edu/~ppeers/publications/Zhu2013EDP/Zhu_CGA2013.pdf),
+use open hemispheres of radius 6 and 12 mm and a flat disk of radius 100 mm.
+The field spans 0.4 mm at the pole. Both 128 × 64 spherical maps have mean
+incident radiance 1. The constant map is 1 everywhere and the gradient is
+`1 + dot(poleNormal, incomingDirection)`. The synthetic subtraction replaces
+polarized acquisition. The inferred quantity is Ludus's profile distance in
+metres, independent of the paper's dipole calibration.
+
+For a pole and chord length r, the area element is 2πr dr and the local
+normal's axial component is 1 − r²/(2R²). The independent evaluator integrates
+the two exponential moments out to min(20d, √2 R), including the open rim.
+It multiplies the mean axial component by the first angular moment of the
+Fresnel-transmitted cosine lobe and adds one. Minimize squared residuals
+of gradient / constant diffuse means across both radii per channel over
+0.05–10 mm. Only the two sky captures on each curved patch enter this fit.
+
+| Edit | Authored RGB | CPU fit | Metal fit |
+| --- | --- | --- | --- |
+| Base | 1.600, 1.250, 1.000 | 1.657, 1.281, 1.016 | 1.656, 1.280, 1.016 |
+| Albedo × 0.5 | 1.600, 1.250, 1.000 | 1.657, 1.281, 1.016 | 1.656, 1.280, 1.016 |
+| Distances × 1.5 | 2.400, 1.875, 1.500 | 2.452, 1.901, 1.511 | 2.452, 1.901, 1.511 |
+
+Halving colour halved both diffuse signals. The flat ratios stayed at
+(1.6664, 1.6660, 1.6661) for both distances, so the plane alone cannot
+identify d. Blue at 12 mm radius gave 1.6359, close enough to the flat
+limit that ±1% gradient gain moved the blue fit from 1.015 to 0.680–1.342 mm.
+At 6 mm radius the corresponding range was 0.814–1.268 mm. Increasing both
+assumed curvatures by 5% lowered all fitted distances by 4.76%. Across all
+16 independent ±0.5% multiplicative perturbations of the four diffuse means,
+the base CPU fit shifted by 11.7%, 12.0%, 12.9% RMS. This tests conditioning
+with synthetic noise. One matched seed cannot establish estimator bias.
+
+**Held-out prediction.** With the fit fixed, convolve the flat spot's cosine,
+range falloff and cone response with the profile in radial rings, clipping each
+ring to the measurement disk. The prediction assumes an axial view and neglects
+the negligible range window over the spot. Neither localized light nor either
+bust view contributes to fitting. Base CPU predictions were (4.268, 3.972, 3.680)
+versus (4.230, 3.938, 3.652) measured on both paths. With longer distances
+the prediction was (4.654, 4.412, 4.166) versus (4.633, 4.391, 4.144).
+The largest discrepancy was below 1%. The model idealizes the finite camera
+footprint, tessellated cap normals and sampled sky. The cheek's narrower
+response under identical inputs also shows why a flat prediction cannot be
+applied directly to arbitrary facial geometry.
+
+**Replay and scope.** The [paired measurements and hashes](../assets/renderer/reference-skin-bust/input-study.json)
+use installed SDK `792fc671a`, Apple M5 Metal, macOS 26.6 (25G72).
+Across 40 pairs the maximum per-channel sum of absolute pixel differences
+divided by summed CPU radiance was 0.0111% or less (limit 1%). The replay
+allows 10% fit error and 5% held-out spread error for finite sampling, checks
+unchanged quantities within 0.5% and requires the expected direction of each
+edit. Use the installed SDK's matching compiler and shader tools.
+
+```sh
+study=tests/sdk_consumer/skin_study
+cmake -S "$study" -B out/study -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_PREFIX_PATH="$LUDUS_SDK" -DLUDUS_WARNINGS_AS_ERRORS=ON
+cmake --build out/study
+python3 -O "$study/test_study.py"
+python3 "$study/verify.py" --binary out/study/skin_study --output out
+```
+
+Pass `--replay <printed-run-directory>` in place of `--binary` to verify the
+saved raw images. This tests the reference renderer available to SDK apps.
+It leaves the World inspector's independent inputs and the raster path unchanged.
+A measured asset or an automatic fitting tool would need calibrated lighting,
+known local geometry and an uncertainty check before publishing any material edits.
+
 #### Narrow-spot reflection study
 
 [#2542](https://github.com/The-Ludus-Project/Ludus/issues/2542) uses the
