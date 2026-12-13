@@ -88,6 +88,7 @@ struct PacingRecord final
     foundation::time::Timestamp CpuStart{};
     graphics::rhi::PresentationFeedback Display{};
     bool IsFinal = false;
+    bool HasSkippedIterations = false;
 };
 /// Nearest-rank percentiles of one interval series, in nanoseconds.
 struct IntervalDistribution final
@@ -127,8 +128,9 @@ class PacingReport final
 {
 public:
     /// Reserve storage for `frames` records and drop earlier records.
-    /// @return false when frames is zero, exceeds MAXIMUM_PACING_RECORDS or cannot be allocated.
-    [[nodiscard]] bool Reserve(usize frames) noexcept;
+    /// Hold reservedSubmissions slots for frames that submit, even during prolonged preparation.
+    /// @return false for invalid counts or if the bounded allocation fails.
+    [[nodiscard]] bool Reserve(usize frames, usize reservedSubmissions = 0) noexcept;
     /// Append one record; records beyond the reserved capacity are counted as dropped.
     void Record(const PacingRecord& record) noexcept;
     /// Revisit recent pending observations, retaining the CPU readings at their original indices.
@@ -150,6 +152,8 @@ private:
     foundation::StaticArray<usize, graphics::rhi::PRESENTATION_HISTORY_SIZE> mPending{};
     usize mPendingCount = 0;
     usize mLimit = 0;
+    usize mReservedSubmissions = 0;
+    bool mHasSkippedIterations = false;
     usize mDropped = 0;
 };
 } // namespace ludus::world_demo

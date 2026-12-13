@@ -631,7 +631,8 @@ int main(int argc, char** argv)
     }
     if (isPacingReported == true &&
         (frameLimit > MAXIMUM_PACING_RECORDS - PACING_REPORT_EXTRA_RECORDS ||
-         pacingReport.Reserve(static_cast<usize>(frameLimit) + PACING_REPORT_EXTRA_RECORDS) == false))
+         pacingReport.Reserve(static_cast<usize>(frameLimit) + PACING_REPORT_EXTRA_RECORDS,
+                              headless == true ? 0 : static_cast<usize>(frameLimit)) == false))
     {
         LUDUS_LOG_ERROR(
             ludus::foundation::logging::LOG_CORE,
