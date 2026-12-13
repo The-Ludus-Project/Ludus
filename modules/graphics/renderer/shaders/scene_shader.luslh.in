@@ -293,6 +293,7 @@ static const uint32 PROJECTED_POLYGON_VERTEX_CAPACITY = 8;
 @declare MakeWaveEllipticalStokes ApplyWaveQuarterWaveRetarder ApplyWaveQuarterWaveRetarderToCovector
 @declare MakeWaveEllipticalSensorPolarization MeasureWaveEllipticalPolarizer
 @declare ScatterSmoothConductorPolarization
+@declare ComputeWavePlateRetardance ApplyWaveBirefringentPlate
 @declare WaveConnectionOperator
     struct WaveRelay
     {

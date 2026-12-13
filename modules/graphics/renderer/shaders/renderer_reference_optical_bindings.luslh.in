@@ -30,4 +30,5 @@
 @declare MeasureWaveLinearPolarizer MakeWaveConductorMueller MakeWaveDielectricMueller ConvertWaveReflectanceToIndex
 @declare ScatterWaveJonesPolarization
 @declare MakeWaveEllipticalSensorPolarization MeasureWaveEllipticalPolarizer
+@declare ApplyWaveBirefringentPlate
 @end

@@ -80,10 +80,10 @@ math::Vector4 GpuVector(math::Vector3 value, float32 w = 0) noexcept
 }
 // AreSceneCapturesEqual and WriteGpuPreviewCaptureUniform together name every field; classify a new
 // ReferenceCaptureDescription field in one of them. The description holds borrowed pointers and counts, so its size
-// follows the pointer width: 248 bytes on 64-bit targets and 216 bytes on 32-bit targets such as wasm32 (eight-byte
-// aligned).
-constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT = 248;
-constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_32_BIT = 216;
+// follows the pointer width: 288 bytes on 64-bit targets and 248 bytes on 32-bit targets such as wasm32
+// (eight-byte aligned).
+constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT = 288;
+constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_32_BIT = 248;
 constexpr usize POINTER_BYTES_64_BIT = 8;
 constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES = sizeof(void*) == POINTER_BYTES_64_BIT
                                                          ? EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT
@@ -116,8 +116,13 @@ bool AreSceneCapturesEqual(const ReferenceCaptureDescription& left, const Refere
            left.OpticalLightPolarizerAxisWorld == right.OpticalLightPolarizerAxisWorld &&
            left.OpticalAnalyzerEllipticity == right.OpticalAnalyzerEllipticity &&
            left.OpticalLightPolarizerEllipticity == right.OpticalLightPolarizerEllipticity &&
-           left.OpticalEdgeBoundary == right.OpticalEdgeBoundary && left.MediumOrNull == right.MediumOrNull &&
-           left.StrandsOrNull == right.StrandsOrNull &&
+           left.OpticalEdgeBoundary == right.OpticalEdgeBoundary && left.HasOpticalPlate == right.HasOpticalPlate &&
+           left.OpticalPlateNormalWorld == right.OpticalPlateNormalWorld &&
+           left.OpticalPlateAxisWorld == right.OpticalPlateAxisWorld &&
+           left.OpticalPlateOrdinaryIndex == right.OpticalPlateOrdinaryIndex &&
+           left.OpticalPlateExtraordinaryIndex == right.OpticalPlateExtraordinaryIndex &&
+           left.OpticalPlateThicknessWorld == right.OpticalPlateThicknessWorld &&
+           left.MediumOrNull == right.MediumOrNull && left.StrandsOrNull == right.StrandsOrNull &&
            left.AtmosphereBackgroundOrNull == right.AtmosphereBackgroundOrNull &&
            left.ProbeRays.GetDataOrNull() == right.ProbeRays.GetDataOrNull() &&
            left.ProbeRays.GetSize() == right.ProbeRays.GetSize();

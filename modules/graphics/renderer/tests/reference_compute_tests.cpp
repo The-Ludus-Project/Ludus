@@ -8,6 +8,7 @@
 #include "baseline_renderer_reference_reduce.h"
 #include "baseline_renderer_reference_repeat_closest.h"
 #include "baseline_renderer_reference_repeat_visibility.h"
+#include "birefringent_plate_reference.h"
 #include "dispersive_prism_fixture.h"
 #include "fresnel_reference.h"
 #include "l6_scene.h"
@@ -6423,6 +6424,255 @@ TEST_CASE("A measured copper spectrum polarizes visible-spectrum captures alike 
         CAPTURE(cpuDifference, gpuDifference);
         CHECK(cpuDifference > SPECTRUM_DIFFERENCE);
         CHECK(gpuDifference > SPECTRUM_DIFFERENCE);
+    }
+}
+
+TEST_CASE("A birefringent plate between polarizers matches the Jones polariscope on CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-polarization][birefringent-plate]")
+{
+    // Issue #2960's controls (render-graph-authoring.md, "Birefringent plate"). An orthographic camera looks along +z
+    // at a white panel through a light polarizer along world x, a birefringent plate and an analyzer. Monochromatic:
+    // every pixel keeps the Jones polariscope's fraction (birefringent_plate_reference.h, with the bisected normal
+    // modes) of the scalar capture, for plates tilted against the rays, tilted optic axes, equal indices and a rotated
+    // analyzer. Visible: CPU and GPU follow the same wavelengths, and the image converges to the sensor-weighted
+    // spectral integral of the polariscope's interference colour.
+    namespace format = ludus::content::scene_format;
+    namespace plate = birefringent_plate_test;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session gpu;
+    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    if (enabled == S::Unsupported)
+    {
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
+    }
+    REQUIRE(enabled == S::Ready);
+    Session cpu;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
+    constexpr float32 PANEL_HALF_EXTENT_WORLD = 2;
+    constexpr uint32 WIDTH = 8;
+    constexpr uint32 HEIGHT = 4;
+    constexpr uint32 SAMPLES = 64;
+    constexpr float32 HALF_EXTENT_WORLD = 0.05F;
+    constexpr float32 CAMERA_DEPTH_WORLD = -0.5F;
+    constexpr float64 WAVELENGTH_WORLD = 550e-9;
+    // Binary32 retardance at up to about 400 radians of wavenumber thickness, and the analyzer's projection.
+    constexpr float64 RATIO_TOLERANCE = 5e-5;
+    // Calcite and quartz at 589 nm.
+    constexpr float32 CALCITE_ORDINARY = 1.658F;
+    constexpr float32 CALCITE_EXTRAORDINARY = 1.486F;
+    constexpr float32 QUARTZ_ORDINARY = 1.544F;
+    constexpr float32 QUARTZ_EXTRAORDINARY = 1.553F;
+    StaticArray<QuadItem, 1> panel{};
+    panel[0].CornersWorld = {{{-PANEL_HALF_EXTENT_WORLD, -PANEL_HALF_EXTENT_WORLD, 0},
+                              {PANEL_HALF_EXTENT_WORLD, -PANEL_HALF_EXTENT_WORLD, 0},
+                              {PANEL_HALF_EXTENT_WORLD, PANEL_HALF_EXTENT_WORLD, 0},
+                              {-PANEL_HALF_EXTENT_WORLD, PANEL_HALF_EXTENT_WORLD, 0}}};
+    panel[0].Emission = {1, 1, 1};
+    panel[0].IsEmissionTwoSided = true;
+    panel[0].BaseColor = {};
+    panel[0].Model = format::MaterialModel::Diffuse;
+    for (Session* session : {&cpu, &gpu})
+    {
+        REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
+        REQUIRE(BuildQuadSnapshot(session->Renderer,
+                                  session->Program,
+                                  panel.GetData(),
+                                  panel.GetSize(),
+                                  session->Snapshot) == S::Ready);
+    }
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = WIDTH;
+    capture.Height = HEIGHT;
+    capture.TargetSamples = SAMPLES;
+    capture.MaxDepth = 2;
+    capture.RouletteDepth = 64;
+    capture.Seed = 2960;
+    capture.CenterRays = true;
+    capture.Environment = {};
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[0].X = 1 / HALF_EXTENT_WORLD;
+    capture.WorldToClip.Columns[1].Y = 1 / HALF_EXTENT_WORLD;
+    capture.WorldToClip.Columns[3].Z = -CAMERA_DEPTH_WORLD;
+    capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
+    capture.OpticalWavelengthWorld = static_cast<float32>(WAVELENGTH_WORLD);
+    capture.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+    capture.HasOpticalLightPolarizer = true;
+    capture.OpticalLightPolarizerAxisWorld = {1, 0, 0};
+    capture.HasOpticalPlate = true;
+    const auto toDouble = [](math::Vector3 value) {
+        return math::Vector3d{static_cast<float64>(value.X),
+                              static_cast<float64>(value.Y),
+                              static_cast<float64>(value.Z)};
+    };
+    const auto normalize = [](math::Vector3d value) { return value * (1 / math::Length(value)); };
+    // The Jones fraction of unpolarized light through the polarizer, the plate and the analyzer (or none).
+    const auto computeExpectedRatio = [&](const rr::ReferenceCaptureDescription& description, float64 wavelengthWorld) {
+        // Light reaching the camera travels along -z.
+        const math::Vector3d propagation{0, 0, -1};
+        const math::Vector3d normal = normalize(toDouble(description.OpticalPlateNormalWorld));
+        const math::Vector3d axis = normalize(toDouble(description.OpticalPlateAxisWorld));
+        const plate::NormalModes modes =
+            plate::ComputeReferenceNormalModes(propagation,
+                                               normal,
+                                               axis,
+                                               static_cast<float64>(description.OpticalPlateOrdinaryIndex),
+                                               static_cast<float64>(description.OpticalPlateExtraordinaryIndex));
+        const float64 retardance = math::kTau * static_cast<float64>(description.OpticalPlateThicknessWorld) /
+                                   wavelengthWorld * (modes.Extraordinary - modes.Ordinary);
+        if (description.HasOpticalAnalyzer == false)
+        {
+            // The plate does not change intensity: the polarizer alone halves the light.
+            return 0.5;
+        }
+        // Unpolarized unit light behind the polarizer and analyzer, relative to the scalar capture.
+        return plate::MeasureReferencePolariscope(propagation,
+                                                  toDouble(description.OpticalLightPolarizerAxisWorld),
+                                                  toDouble(description.OpticalAnalyzerAxisWorld),
+                                                  axis,
+                                                  retardance);
+    };
+    const auto captureRatio = [&](const rr::ReferenceCaptureDescription& polarimetric, const char* name) {
+        const float64 expectedRatio = computeExpectedRatio(polarimetric, WAVELENGTH_WORLD);
+        CAPTURE(name, expectedRatio);
+        rr::ReferenceCaptureDescription scalar = polarimetric;
+        scalar.OpticalPolarization = rr::ReferenceOpticalPolarization::Scalar;
+        scalar.HasOpticalAnalyzer = false;
+        scalar.HasOpticalLightPolarizer = false;
+        scalar.HasOpticalPlate = false;
+        for (Session* session : {&cpu, &gpu})
+        {
+            CAPTURE(session == &gpu);
+            Array<rr::ReferencePixel> reference;
+            Array<rr::ReferencePixel> measured;
+            rr::ReferenceCaptureInfo referenceInfo;
+            rr::ReferenceCaptureInfo measuredInfo;
+            Capture(*session, scalar, surface, reference, referenceInfo);
+            Capture(*session, polarimetric, surface, measured, measuredInfo);
+            CHECK(referenceInfo.InvalidContributions == 0);
+            CHECK(measuredInfo.InvalidContributions == 0);
+            REQUIRE(reference.GetSize() == measured.GetSize());
+            for (usize pixel = 0; pixel < reference.GetSize(); ++pixel)
+            {
+                const float64 referenceRadiance = static_cast<float64>(reference[pixel].Radiance.X);
+                const float64 measuredRadiance = static_cast<float64>(measured[pixel].Radiance.X);
+                CAPTURE(pixel, referenceRadiance, measuredRadiance);
+                CHECK(referenceRadiance > 0.01);
+                CHECK(math::Abs(measuredRadiance - referenceRadiance * expectedRatio) <=
+                      RATIO_TOLERANCE * math::Max(referenceRadiance, 1.0));
+            }
+        }
+    };
+
+    // A calcite half-wave plate at 45 degrees between crossed polarizers passes all of the polarizer's light.
+    rr::ReferenceCaptureDescription crossed = capture;
+    crossed.HasOpticalAnalyzer = true;
+    crossed.OpticalAnalyzerAxisWorld = {0, 1, 0};
+    crossed.OpticalPlateNormalWorld = {0, 0, 1};
+    crossed.OpticalPlateAxisWorld = {1, 1, 0};
+    crossed.OpticalPlateOrdinaryIndex = CALCITE_ORDINARY;
+    crossed.OpticalPlateExtraordinaryIndex = CALCITE_EXTRAORDINARY;
+    crossed.OpticalPlateThicknessWorld =
+        static_cast<float32>(WAVELENGTH_WORLD / (2 * static_cast<float64>(CALCITE_ORDINARY - CALCITE_EXTRAORDINARY)));
+    REQUIRE(math::Abs(computeExpectedRatio(crossed, WAVELENGTH_WORLD) - 0.5) <= 1e-6);
+    captureRatio(crossed, "half-wave plate between crossed polarizers");
+    // The same plate without an analyzer leaves the polarizer's half.
+    rr::ReferenceCaptureDescription unanalyzed = crossed;
+    unanalyzed.HasOpticalAnalyzer = false;
+    captureRatio(unanalyzed, "plate without an analyzer");
+    // Equal indices: crossed polarizers extinguish the light.
+    rr::ReferenceCaptureDescription isotropic = crossed;
+    isotropic.OpticalPlateExtraordinaryIndex = CALCITE_ORDINARY;
+    captureRatio(isotropic, "equal indices between crossed polarizers");
+    // Oblique incidence through a tilted quartz plate with a tilted axis, crossed and rotated analyzers.
+    rr::ReferenceCaptureDescription oblique = crossed;
+    oblique.OpticalPlateNormalWorld = {0.4F, -0.3F, 1};
+    oblique.OpticalPlateAxisWorld = {0.8F, 0.45F, 0.3F};
+    oblique.OpticalPlateOrdinaryIndex = QUARTZ_ORDINARY;
+    oblique.OpticalPlateExtraordinaryIndex = QUARTZ_EXTRAORDINARY;
+    oblique.OpticalPlateThicknessWorld = 30e-6F;
+    captureRatio(oblique, "oblique quartz plate, crossed analyzer");
+    oblique.OpticalAnalyzerAxisWorld = {0.5F, 0.8660254F, 0};
+    captureRatio(oblique, "oblique quartz plate, analyzer at 60 degrees");
+    oblique.OpticalPlateNormalWorld = {-0.2F, 0.6F, -1};
+    oblique.OpticalPlateAxisWorld = {0.2F, -0.9F, 0.1F};
+    captureRatio(oblique, "plate facing the camera, axis across the image");
+
+    // Visible: a 20 um quartz plate at 45 degrees between crossed polarizers shows its interference colour.
+    rr::ReferenceCaptureDescription visible = crossed;
+    visible.OpticalSpectrum = rr::ReferenceOpticalSpectrum::Visible;
+    visible.OpticalPlateOrdinaryIndex = QUARTZ_ORDINARY;
+    visible.OpticalPlateExtraordinaryIndex = QUARTZ_EXTRAORDINARY;
+    visible.OpticalPlateThicknessWorld = 20e-6F;
+    constexpr uint32 VISIBLE_SAMPLES = 1024;
+    visible.TargetSamples = VISIBLE_SAMPLES;
+    Array<rr::ReferencePixel> oracle;
+    Array<rr::ReferencePixel> compute;
+    rr::ReferenceCaptureInfo oracleInfo;
+    rr::ReferenceCaptureInfo computeInfo;
+    Capture(cpu, visible, surface, oracle, oracleInfo);
+    Capture(gpu, visible, surface, compute, computeInfo);
+    CHECK(oracleInfo.InvalidContributions == 0);
+    CHECK(computeInfo.InvalidContributions == 0);
+    // CPU and GPU draw the same wavelengths; the retardance differs by binary32 rounding only.
+    constexpr float32 PARITY_TOLERANCE = 1e-4F;
+    const Comparison comparison = Compare(oracle, compute, visible.TargetSamples);
+    CAPTURE(comparison.MaximumRadiance);
+    CHECK(comparison.MaximumRadiance <= PARITY_TOLERANCE);
+    // Analytic image mean: midpoint quadrature of the sensor times the uplifted white emission and the polariscope's
+    // fraction at each wavelength. Every pixel estimates it; the bound is four standard errors of the one-wavelength
+    // estimates.
+    constexpr usize SPECTRUM_STEPS = 4000;
+    constexpr float64 STANDARD_ERRORS = 4;
+    const float64 range = static_cast<float64>(rr::internal::SPECTRUM_WAVELENGTH_RANGE_NANOMETERS);
+    const float64 step = range / static_cast<float64>(SPECTRUM_STEPS);
+    math::Vector3d expected{};
+    math::Vector3d meanSquares{};
+    for (usize index = 0; index < SPECTRUM_STEPS; ++index)
+    {
+        const float64 nanometers = static_cast<float64>(rr::internal::SPECTRUM_WAVELENGTH_MINIMUM_NANOMETERS) +
+                                   (static_cast<float64>(index) + 0.5) * step;
+        const float32 wavelength = static_cast<float32>(nanometers);
+        const math::Vector3 sensitivity = rr::internal::EvaluateSensorSensitivity(wavelength);
+        const float64 radiance =
+            static_cast<float64>(rr::internal::EvaluateUpliftedSpectrum(panel[0].Emission, wavelength)) *
+            computeExpectedRatio(visible,
+                                 WAVELENGTH_WORLD * nanometers / LUDUS_WAVE_SPECTRAL_REFERENCE_WAVELENGTH_NANOMETERS);
+        const math::Vector3d weight = toDouble(sensitivity) * radiance;
+        expected = expected + weight * step;
+        meanSquares = meanSquares +
+                      math::Vector3d{weight.X * weight.X, weight.Y * weight.Y, weight.Z * weight.Z} * (range * step);
+    }
+    for (const Array<rr::ReferencePixel>* pixels : {&oracle, &compute})
+    {
+        math::Vector3d actual{};
+        for (const rr::ReferencePixel& pixel : *pixels)
+        {
+            actual = actual + toDouble(pixel.Radiance) * (1.0 / static_cast<float64>(pixels->GetSize()));
+        }
+        const float64 scale = STANDARD_ERRORS / math::Sqrt(static_cast<float64>(VISIBLE_SAMPLES) *
+                                                           static_cast<float64>(pixels->GetSize()));
+        const math::Vector3d bound{math::Sqrt(math::Max(meanSquares.X - expected.X * expected.X, 0.0)) * scale,
+                                   math::Sqrt(math::Max(meanSquares.Y - expected.Y * expected.Y, 0.0)) * scale,
+                                   math::Sqrt(math::Max(meanSquares.Z - expected.Z * expected.Z, 0.0)) * scale};
+        INFO((pixels == &compute ? "GPU" : "CPU")
+             << " analytic " << expected.X << "," << expected.Y << "," << expected.Z << " estimated " << actual.X << ","
+             << actual.Y << "," << actual.Z << " bound " << bound.X << "," << bound.Y << "," << bound.Z);
+        CHECK(math::Abs(actual.X - expected.X) <= bound.X);
+        CHECK(math::Abs(actual.Y - expected.Y) <= bound.Y);
+        CHECK(math::Abs(actual.Z - expected.Z) <= bound.Z);
     }
 }
 

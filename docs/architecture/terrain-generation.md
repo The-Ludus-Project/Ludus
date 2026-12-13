@@ -20,6 +20,12 @@ A pure pointwise profile supports bounded runtime generation when a game needs
 it. The recipe, its domain and output revision define the result; scheduling,
 camera movement and temporary preview quality do not.
 
+For a generated outdoor World, the
+[environment recipe](environment-generation.md#inputs-and-ownership)
+consumes the final terrain fields. An imported elevation source and a
+procedural source share that boundary. Keep geographic mapping and source
+credits with the [project inputs](open-world.md#creation-and-content).
+
 ## Source model and author controls
 
 Use a small ordered recipe with stable stage IDs, tagged operation types and
@@ -42,6 +48,12 @@ those constraints. Treat DEM/DCC imports, hand sculpting and procedural output
 as equally valid inputs. Preserve source provenance, scale, axis orientation,
 NoData policy and vertical datum when importing geographic data. A sea-level
 number cannot silently reconcile incompatible elevation datums.
+
+Importing a georeferenced surface does not select a planetary model.
+For a [curved region](planetary-terrain.md#the-canonical-surface), derive
+local grade and flow from the declared vertical reference and physical
+spacing. Store relief separately from the embedding so a change of view
+origin cannot drain a level lake or invalidate a biome rule.
 
 ## Ordered pipeline
 

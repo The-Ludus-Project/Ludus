@@ -1358,7 +1358,10 @@ Status WavefrontReader::readLine(std::string_view line, uint32 lineNumber) noexc
     }
     if (keyword == "l" || keyword == "p")
     {
-        warn(codes::PRIMITIVE_SKIPPED, lineNumber, "OBJ line and point elements skipped");
+        warn(codes::PRIMITIVE_SKIPPED,
+             lineNumber,
+             "OBJ line or point element skipped. To keep its shape, create mesh faces in the source tool "
+             "and re-export the OBJ with f records.");
         return Status::Ok;
     }
     if (keyword == "vp" || keyword == "cstype" || keyword == "deg" || keyword == "bmat" || keyword == "step" ||
@@ -1556,7 +1559,9 @@ Status WavefrontReader::Finish() noexcept
     }
     if (mScene.Shapes.IsEmpty() == true && mLog.HasErrors() == false)
     {
-        fail(codes::LIMIT_EXCEEDED, 0, "the OBJ file has no triangle faces");
+        fail(codes::LIMIT_EXCEEDED,
+             0,
+             "the OBJ file has no triangle faces. In the source tool, export a mesh with triangle faces (f records).");
     }
     return mHasOverflowed == true ? Status::OutOfMemory : Status::Ok;
 }
