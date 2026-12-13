@@ -107,7 +107,8 @@ template <typename ScalarType>
 }
 
 template <typename ScalarType>
-[[nodiscard]] MathStatus TrySmoothStepImpl(ScalarType edge0, ScalarType edge1, ScalarType x, ScalarType& out) noexcept
+[[nodiscard]] MathStatus
+TrySmoothStepImpl(ScalarType edge0, ScalarType edge1, ScalarType x, ScalarType& outResult) noexcept
 {
     if (std::isfinite(edge0) == false || std::isfinite(edge1) == false || std::isfinite(x) == false)
     {
@@ -117,10 +118,28 @@ template <typename ScalarType>
     {
         return MathStatus::InvalidArgument;
     }
-    const ScalarType span = edge1 - edge0;
-    ScalarType u = (x - edge0) / span;
-    u = u < ScalarType{0} ? ScalarType{0} : (u > ScalarType{1} ? ScalarType{1} : u);
-    out = u * u * (ScalarType{3} - ScalarType{2} * u);
+    if (x <= edge0)
+    {
+        outResult = ScalarType{0};
+        return MathStatus::Success;
+    }
+    if (x >= edge1)
+    {
+        outResult = ScalarType{1};
+        return MathStatus::Success;
+    }
+
+    // With opposite signs the span can overflow even when all three values are finite.
+    // Scale only wide intervals so a narrow interval retains its full precision.
+    constexpr ScalarType HALF = ScalarType{0.5};
+    constexpr ScalarType HALF_MAXIMUM = std::numeric_limits<ScalarType>::max() * HALF;
+    if (edge0 < ScalarType{0} && edge1 > ScalarType{0} && (edge0 < -HALF_MAXIMUM || edge1 > HALF_MAXIMUM))
+    {
+        edge0 *= HALF;
+        edge1 *= HALF;
+        x *= HALF;
+    }
+    outResult = SmoothStep01Impl((x - edge0) / (edge1 - edge0));
     return MathStatus::Success;
 }
 
@@ -174,13 +193,13 @@ float64 SmoothStep01(float64 t) noexcept
 {
     return SmoothStep01Impl(t);
 }
-MathStatus TrySmoothStep(float32 edge0, float32 edge1, float32 x, float32& out) noexcept
+MathStatus TrySmoothStep(float32 edge0, float32 edge1, float32 x, float32& outResult) noexcept
 {
-    return TrySmoothStepImpl(edge0, edge1, x, out);
+    return TrySmoothStepImpl(edge0, edge1, x, outResult);
 }
-MathStatus TrySmoothStep(float64 edge0, float64 edge1, float64 x, float64& out) noexcept
+MathStatus TrySmoothStep(float64 edge0, float64 edge1, float64 x, float64& outResult) noexcept
 {
-    return TrySmoothStepImpl(edge0, edge1, x, out);
+    return TrySmoothStepImpl(edge0, edge1, x, outResult);
 }
 bool NearlyEqual(float32 a, float32 b, float32 absTol, float32 relTol) noexcept
 {
