@@ -3,7 +3,6 @@
 #include "editor_default_graph.h"
 #include "hybrid_diffuse_scene.h"
 #include "internal/graph_display_frames.h"
-#include "internal/level.h"
 #include "internal/level_workspace.h"
 #include "internal/preview_gpu_generation.h"
 #include "internal/preview_lighting.h"
@@ -21,6 +20,10 @@
 #include "probe_qualification.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
+
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
+#    include "internal/level.h"
+#endif
 #include <QQuickWindow>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -2578,6 +2581,7 @@ TEST_CASE("Native Lit viewport accepts zero-area triangles without baking", "[.r
     CHECK(viewport.PresentedFrames() > 0);
     preview.Stop();
 }
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("Native World-demo World renders its game extraction in the shared viewport and follows edits",
           "[.render-native]")
 {
@@ -2724,6 +2728,7 @@ TEST_CASE("Native World-demo World renders its game extraction in the shared vie
     CHECK(playerPixels >= MINIMUM_PLAYER_PIXELS);
     workspace.StopPreview();
 }
+#endif
 
 TEST_CASE("The Metal World viewport restarts diffuse bounce history after an emitter edit",
           "[.render-native][world-graph][hybrid-indirect-diffuse]")

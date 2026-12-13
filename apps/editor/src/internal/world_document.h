@@ -24,8 +24,8 @@
 namespace ludus::editor
 {
 inline constexpr QLatin1StringView WORLD_RASTER_SHADOWS{"rasterShadows"};
-/// World member that saves a World-demo room's scatter overrides and accepted placements; its layout is the game's
-/// (world_demo::RoomScatterGeneration).
+/// World member that saves a World-demo room's scatter overrides and accepted placements; its layout is the sample
+/// game's, and the registered WorldDemoSupport validates it.
 inline constexpr QLatin1StringView WORLD_SCATTER_GENERATION{"scatter_generation"};
 // Private, declarative authoring boundary. IDs persist as strings; runtime
 // EntityId handles and component layout remain owned by each game's adapter.
@@ -251,8 +251,9 @@ public:
     /// @brief Replace or remove a World-demo World's saved scatter generation (WORLD_SCATTER_GENERATION) in one
     ///        undoable "Edit Scatter" step.
     ///
-    /// The member is validated by the game's world_demo::ReadScatterGenerationRecord, so a committed record always
-    /// reads in the game. See docs/architecture/procedural-content-generation.md#p1-staged-scatter-generation.
+    /// The registered WorldDemoSupport validates the member with the sample game's own reader, so a committed record
+    /// always reads in the game; without the sample the edit is refused. See
+    /// docs/architecture/procedural-content-generation.md#p1-staged-scatter-generation.
     /// @param member The new member, or an undefined value to remove it.
     /// @param outError Why the edit was refused and how to repair it. Failure preserves the draft and history; an
     /// unchanged member adds no history.

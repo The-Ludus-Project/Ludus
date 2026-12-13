@@ -68,7 +68,7 @@ class WorldLightFlickerEditor;
 class WorldMaterialDocument;
 class WorldMaterialsPanel;
 class WorldEnvironmentPanel;
-class WorldScatterPanel;
+class WorldDemoScatterTab;
 class WorldTerrainPanel;
 struct WorldLightChange;
 struct WorldLightRow;
@@ -597,10 +597,8 @@ private:
     [[nodiscard]] foundation::int32 worldListsPreferredHeight() const;
     WorldMaterialsPanel* mMaterialsPanel;
     WorldEnvironmentPanel* mEnvironmentPanel;
-    WorldScatterPanel* mScatterPanel;
-    /// The World whose sibling rooms the Scatter tab holds, and the draft it last generated from.
-    QString mScatterRoomsPath;
-    QJsonObject mScatterDraft;
+    /// The World Demo sample's Scatter tab; nullptr when the Editor was built without the sample.
+    WorldDemoScatterTab* mScatterTabOrNull = nullptr;
     QPointer<WorldMaterialDocument> mMaterialDocumentOrNull;
     /// Splitter sizes captured when the chrome was hidden, restored when it is shown.
     QByteArray mSplitterStateBeforeChromeHidden;
