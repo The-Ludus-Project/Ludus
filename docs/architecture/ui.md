@@ -356,8 +356,11 @@ Route keyboard and controller commands before gameplay. Set Control to a
 stable nonzero physical identity, including the device, and supply Press,
 Repeat and Release phases. Presses consumed by Ui retain ownership across
 successful document replacement, modal closure and input-device changes. This
-also suppresses repeated activation. Focus loss resets the ownership table.
-Adapters drop held inputs at that boundary and resume on fresh presses.
+also suppresses repeated activation. Focus loss resets the ownership table
+and pointer capture but keeps the focused control, including inside an active
+modal, so input resumes there when the window regains focus. `CancelInput`
+also clears focus. Adapters drop held inputs at that boundary and resume on
+fresh presses.
 Route UI pointer ownership before dispatching pointer events to the game.
 
 A vertical scroll panel declares ScrollMaximum and ScrollOffset in logical

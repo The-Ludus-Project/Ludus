@@ -137,6 +137,30 @@ TEST_CASE("Modal input switches device and consumes each closing release", "[ui]
     }
 }
 
+TEST_CASE("Modal focus survives the host losing focus and the held key does not leak", "[ui][u2]")
+{
+    Context context;
+    Journey fixture;
+    REQUIRE(context.TryInitialize(ELEMENT_COUNT) == Status::Ok);
+    REQUIRE(context.TrySetDocument(fixture.Elements, VIEWPORT) == Status::Ok);
+    REQUIRE(context.TryFocus(OPENER));
+    CHECK(context.Route(MakeControl(EventKind::Activate, ENTER_KEY)).Activated == OPENER);
+    REQUIRE(fixture.Open(context) == Status::Ok);
+    REQUIRE(context.GetFocused() == FIELD);
+    // Another application takes key focus while the opening key is still held.
+    CHECK(context.Route({EventKind::FocusLost}).Focused == FIELD);
+    CHECK(context.GetFocused() == FIELD);
+    // The held key's ownership ended with the focus loss, so its repeat is not routed as a new owned press.
+    CHECK(context.Route(MakeControl(EventKind::Activate, ENTER_KEY, ControlPhase::Repeat)).Activated == 0);
+    // Back in the game window, keyboard navigation continues inside the modal from the same control.
+    CHECK(context.Route({EventKind::FocusNext}).Focused == CANCEL);
+    CHECK_FALSE(context.TryFocus(OPENER));
+    const InputResult cancel = context.Route(MakeControl(EventKind::Cancel, ENTER_KEY));
+    CHECK(cancel.Activated == CANCEL);
+    REQUIRE(fixture.Close(context) == Status::Ok);
+    CHECK(context.GetFocused() == OPENER);
+}
+
 TEST_CASE("Modal semantics omit hidden content and decorative wrappers and retain focus on failure", "[ui][u2]")
 {
     Context context;

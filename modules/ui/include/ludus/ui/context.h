@@ -156,6 +156,8 @@ enum class EventKind : uint8
     FocusNext,
     FocusPrevious,
     Activate,
+    /// The host stopped receiving input, for example because its window lost key focus. Held controls and pointer
+    /// capture end without release edges; the focused control is kept so input resumes there when focus returns.
     FocusLost,
     FocusLeft,              ///< Move in the indicated screen-space direction.
     FocusRight,             ///< Move in the indicated screen-space direction.
@@ -240,6 +242,8 @@ public:
     [[nodiscard]] Stats GetStats() const noexcept;
     [[nodiscard]] InputResult Route(Event event) noexcept;
     [[nodiscard]] bool TryFocus(WidgetId id) noexcept;
+    /// End all input: clear focus, pointer capture and every held control. Use FocusLost instead when the host only
+    /// stops receiving input for a while and the player should return to the same control.
     void CancelInput() noexcept;
 
 private:
