@@ -36,32 +36,50 @@ editor art direction.
 ## Preview locally
 
 No native build or Qt installation is needed. From the repository root, install
-the pinned documentation tools in a dedicated venv once:
+the pinned documentation tools once per checkout (Linux or macOS):
 
 ```bash
 python3 -m venv out/wiki-venv
 out/wiki-venv/bin/python -m pip install -r docs/wiki-requirements.txt
-out/wiki-venv/bin/python -m mkdocs serve
 ```
 
-Open the local URL printed by MkDocs. The preview reuses generated API pages
-when they exist; regenerate them after changing headers/comments.
+The commands below use the venv directly. For an optional live preview, run
+`out/wiki-venv/bin/python -m mkdocs serve`, open the printed URL and stop the
+server with Ctrl+C before building. Preview reuses existing API pages.
 
 ## Build and check
 
+After [setup](#preview-locally), run this from the repository root after each
+saved Markdown edit, including review fixes:
+
 ```bash
-out/wiki-venv/bin/python scripts/check-docs --fix-index
 out/wiki-venv/bin/python scripts/check-docs
+```
+
+Expect exit code 0 and `Canonical index, Markdown links, README owners and setup
+examples passed.` For a missing target, check the path relative to the named
+source file. For a missing anchor, check the destination heading or explicit ID.
+Fix the link and repeat the command. If the index is stale, [regenerate and
+review it](#author-once).
+
+Before review, also check the rendered site and run both regression suites:
+
+```bash
 out/wiki-venv/bin/python -m mkdocs build --strict
 out/wiki-venv/bin/python scripts/build-api --bootstrap
 out/wiki-venv/bin/python scripts/check-wiki --documentation-only
-out/wiki-venv/bin/python scripts/package-docs
+out/wiki-venv/bin/python -m unittest discover -s scripts/python -p test_docs.py -v
+out/wiki-venv/bin/python -m unittest discover -s scripts/python -p test_wiki.py -v
 ```
 
-Run Doxygen after the initial MkDocs build. `--bootstrap` explicitly downloads
-its pinned Linux x64 executable. On another host supply the pinned version with
-`--doxygen /path/to/doxygen`; see [API documentation](api-reference.md).
-The documentation check validates the site without the separate editor application.
+`--documentation-only` omits the browser editor. The site still links to the
+generated API reference. If `../api/index.html` is missing, run `build-api`
+after MkDocs and repeat the site check. See [API documentation](api-reference.md)
+for supported bootstrap hosts and the pinned `--doxygen` alternative.
+Expect the wiki check to report source parity and search destinations passed,
+and both suites to report `OK`. [Package the checked site](#offline-reading)
+when you need an offline bundle.
+
 For the complete application/site artifact, follow [the browser editor build](browser-editor.md)
 and run `scripts/check-wiki` after adding its validated payload. Publication does
 that full check in CI.
@@ -133,9 +151,9 @@ anchors are not crawled.
 Browser acceptance should cover navigation, a useful search, keyboard focus,
 light/dark modes and a narrow viewport under the project-site base path.
 
-For a local documentation build without the separate browser editor payload,
-run `python scripts/check-wiki --documentation-only`. The publication workflow
-uses the full check after downloading the validated editor artifact.
+For a local documentation build without the browser editor, follow
+[Build and check](#build-and-check) to generate the API pages and run the
+site check with the documentation venv.
 
 The build writes `documentation-sources.json`, mapping every authored document
 to its rendered page with SHA-256 hashes of both files. The checker rejects
