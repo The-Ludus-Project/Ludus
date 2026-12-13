@@ -204,9 +204,8 @@ bool IsFaceAdmitted(TriangleFacePolicy policy, float64 alignment) noexcept
     }
     return true;
 }
-} // namespace
 
-Status internal::ValidateRaycast(const RaycastInput& input) noexcept
+Status ValidateRaycastInput(const RaycastInput& input, bool canBePoint) noexcept
 {
     if (math::IsFinite(input.OriginMesh) == false || math::IsFinite(input.DirectionMesh) == false ||
         math::IsFinite(input.MaxDistanceMeters) == false)
@@ -218,7 +217,8 @@ Status internal::ValidateRaycast(const RaycastInput& input) noexcept
                                    input.FacePolicy == TriangleFacePolicy::BackFacesOnly;
     const bool isKnownTraversal =
         input.Traversal == QueryTraversal::Hierarchy || input.Traversal == QueryTraversal::AllTriangles;
-    if (isKnownFacePolicy == false || isKnownTraversal == false || input.MaxDistanceMeters <= 0 ||
+    const bool isInvalidLimit = input.MaxDistanceMeters < 0 || (input.MaxDistanceMeters == 0 && canBePoint == false);
+    if (isKnownFacePolicy == false || isKnownTraversal == false || isInvalidLimit == true ||
         math::Abs(math::LengthSquared(input.DirectionMesh) - 1) > UNIT_DIRECTION_SQUARED_TOLERANCE)
     {
         return Status::InvalidArgument;
@@ -231,14 +231,26 @@ Status internal::ValidateRaycast(const RaycastInput& input) noexcept
     return Status::Success;
 }
 
-/// Closest raycast traversal for TriangleMesh::RaycastClosest.
+} // namespace
+
+Status internal::ValidateRaycast(const RaycastInput& input) noexcept
+{
+    return ValidateRaycastInput(input, false);
+}
+
+/// Mesh and collider raycasts share the same closed-interval intersection test.
 class TriangleMeshRaycaster final
 {
 public:
-    static Status Cast(const TriangleMesh& mesh,
-                       const RaycastInput& input,
-                       bool shouldStopAtFirstHit,
-                       RaycastResult& outResult) noexcept;
+    enum class Mode
+    {
+        MeshClosest,
+        ColliderClosest,
+        ColliderAny,
+    };
+
+    static Status
+    Cast(const TriangleMesh& mesh, const RaycastInput& input, Mode mode, RaycastResult& outResult) noexcept;
 
 private:
     struct PendingNode final
@@ -376,18 +388,19 @@ TriangleMeshRaycaster::makeResult(const TriangleMesh& mesh, const RayContext& ra
 
 Status TriangleMeshRaycaster::Cast(const TriangleMesh& mesh,
                                    const RaycastInput& input,
-                                   bool shouldStopAtFirstHit,
+                                   Mode mode,
                                    RaycastResult& outResult) noexcept
 {
     if (mesh.IsCooked() == false)
     {
         return Status::NoGeometry;
     }
-    const Status validation = internal::ValidateRaycast(input);
+    const Status validation = ValidateRaycastInput(input, mode != Mode::MeshClosest);
     if (validation != Status::Success)
     {
         return validation;
     }
+    const bool shouldStopAtFirstHit = mode == Mode::ColliderAny;
     const RayContext ray = MakeRayContext(input, mesh.GetBoundsMesh());
     RayCandidate best;
     if (input.Traversal == QueryTraversal::AllTriangles)
@@ -412,11 +425,16 @@ Status TriangleMeshRaycaster::Cast(const TriangleMesh& mesh,
 
 Status TriangleMesh::RaycastClosest(const RaycastInput& input, RaycastResult& outResult) const noexcept
 {
-    return TriangleMeshRaycaster::Cast(*this, input, false, outResult);
+    return TriangleMeshRaycaster::Cast(*this, input, TriangleMeshRaycaster::Mode::MeshClosest, outResult);
 }
 
-Status internal::RaycastAnyHit(const TriangleMesh& mesh, const RaycastInput& input, RaycastResult& outResult) noexcept
+Status internal::RaycastColliderMesh(const TriangleMesh& mesh,
+                                     const RaycastInput& input,
+                                     bool shouldStopAtFirstHit,
+                                     RaycastResult& outResult) noexcept
 {
-    return TriangleMeshRaycaster::Cast(mesh, input, true, outResult);
+    using Mode = TriangleMeshRaycaster::Mode;
+    const Mode mode = shouldStopAtFirstHit == true ? Mode::ColliderAny : Mode::ColliderClosest;
+    return TriangleMeshRaycaster::Cast(mesh, input, mode, outResult);
 }
 } // namespace ludus::physics::collision
