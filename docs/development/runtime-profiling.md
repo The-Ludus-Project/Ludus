@@ -825,8 +825,8 @@ and capability requirements before setting a budget.
 Record meaningful changes, measurement gaps, and the selected action in the
 weekly review. When all monitored metrics lack an actionable signal, carry
 forward existing work or advance the next coverage item. Leave timing checks
-advisory until the [controlled-device calibration](#toward-a-timing-gate) is
-complete.
+advisory. For the [analytic-light viewport pilot](#analytic-light-viewport-pilot),
+use the [controlled-device calibration](#toward-a-timing-gate).
 
 ## Controlled device lane
 
@@ -1421,6 +1421,110 @@ after these steps:
    acceptance for declared devices
    ([section 4](../architecture/engineering-quality.md#4-validation-lanes-and-scheduling)).
    It never runs on pull-request code on device runners.
+
+### Analytic-light viewport pilot
+
+Use this [weekly review](#weekly-performance-review) exercise for one question.
+Did a change increase the analytic-light orbit-to-presentation-and-GPU-observation
+p95 on the calibrated physical Metal device? Only
+`EDVIEW/workload=analytic-lights/latency_p95_ns` contributes to the decision.
+The runner still checks the mesh-light workload. Keep the result report-only.
+
+**Before collecting.** Follow the [device trust boundary](#trust-boundary).
+Use this procedure after the tools and fixture have reached trusted main.
+On a dedicated Mac with an exposed desktop, prepare separate clean, locked
+`macos-clang-profile` builds of two reviewed main commits. Build each from its
+own sources with the Editor, preview, tests and pinned shader tools. Verify
+the binaries belong to those commits and inspect scene and endpoint changes.
+The collector checks ancestry against the local `origin/main` and compares the
+scenario and fixture sources. Neither check establishes trust in a checkout
+or a prebuilt executable. Never point it at a PR.
+
+Set mains power, disable Low Power Mode, keep clocks fixed where supported,
+close unrelated work and establish an idle load ceiling before measuring.
+The operator verifies the frequency policy and absence of foreground work for
+each job. Record OS build and Metal driver in the device declaration because
+Metal can leave the raw driver version empty. Have the Editor owner set the
+minimum worthwhile increase. Substitute real values for **all** placeholders
+in `out/orbit/plan.json`. The two numeric fields must be positive numbers.
+
+```json
+{
+  "lane": "physical machine identifier",
+  "device": "adapter, Metal, OS build and driver",
+  "gpu_class": "gpu-apple-m5",
+  "frequency_policy": "CPU and GPU policy or OS-managed limitations",
+  "maximum_load": null,
+  "minimum_percent": null,
+  "base": "full trusted calibration commit",
+  "head": "full trusted candidate commit"
+}
+```
+
+Run the first command **once per separate job**, preserving the same directory.
+Supply absolute paths to the two builds' source roots. Recheck the quiet state
+between jobs. The second command audits existing evidence offline.
+
+```bash
+python3 scripts/python/viewport_pilot.py out/orbit --capture --base "$BASE" --head "$HEAD"
+python3 scripts/python/viewport_pilot.py out/orbit
+```
+
+Keep the directory together. Each `job-*` contains its plan, elapsed seconds
+and numbered runner directories with the original reports, logs and traces.
+`pilot.json` lists accepted sessions in acquisition order, run p95s, session
+medians, device, conditions, fixture, raw log paths, exclusions and the next job.
+A failed job contributes no samples. Fix its recorded cause and repeat that
+whole job. Start a fresh directory after any change to the declaration, machine,
+OS, driver, compiler, route or fixture. Check both load readings on every report.
+
+1. Alternate ordinary-first and long-first across four unchanged jobs.
+   Each regimen retains one process warmup and three measured processes.
+   The long lead-in adds ten orbits and waits for the initial pose to be
+   restored before the ordinary five warmup orbits and 30 measured steps.
+   The pilot records the measured navigation hash and per-step frame serial
+   and drawable size after sampling. If the nearest-rank median absolute
+   session shift reaches the declared minimum, collect ten fresh long-warmup
+   sessions. Otherwise retain the ordinary four and collect six more.
+2. Take the nearest-rank p99 of all unordered pairs of session medians,
+   using 100 × (larger − smaller) / smaller. With ten sessions this is the
+   largest observed difference. The 45 pairs share sessions. This descriptive
+   bound cannot establish a population tail or an effect interval.
+3. Review the bound, time and minimum before spending another job. If the
+   threshold would hide changes worth investigating, record that limitation
+   and stop. Otherwise run three blocks with base, head and a second base
+   control, reversing order and alternating which logical size goes first
+   (640×480 and 800×600). Compare actual drawable sizes separately. Inspect
+   per-step latency and GPU times for a possible extra refresh only when
+   display pacing supports that explanation. Never transfer the baseline
+   threshold to the exploratory extent.
+4. Report the signed change between the head and base medians. An increase
+   strictly above the larger of the minimum and bound with separated ranges
+   calls for a repeat job. Investigate only if that job reproduces it.
+   Check unchanged control spread and record the time, variation, revisions,
+   evidence links and whether another comparison is worthwhile in weekly
+   triage. An incomplete or incompatible job has no timing verdict.
+
+**Offline reviewer exercise.** Supply a trusted complete runner report with
+its adjacent logs. A hosted capture is suitable as the missing-data answer
+key only. Add `--pilot out/orbit` to use an audited calibration and include
+its measured comparison when available.
+
+```bash
+python3 scripts/python/viewport_review.py out/trusted/report.json out/review.html
+```
+
+Open the local file. Record a prediction before seeing the evidence, read
+the effect and choose an action, then check the runs and revise the answer.
+The tight and centered views use identical values. The constructed interval
+uses the range of six independent paired block effects, with 96.875% coverage
+for a continuous population median under that assumption. The three real
+blocks do not support that interval. Neither a bound nor an interval confirms
+an effect. The missing-data exercises remove observations from copies of the
+first complete orbit. Check the signed change, action, uncertainty errors,
+cue and recapture instructions separately in the downloaded record. Compare
+chart-hidden answers with the numeric evidence. Revise wording or prefer a
+scale only on repeatable errors. Keep reviewer notes local.
 
 ## Limits
 

@@ -1,5 +1,6 @@
 // The production editor viewport, graph service and Qt presentation, rather than
 // a renderer-only/offscreen substitute. Timings are report-only; coverage is required.
+#include "internal/graph_display_frames.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
@@ -14,18 +15,23 @@
 #include <ludus/graphics/rhi/rhi.h>
 
 #include <QByteArray>
+#include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QObject>
 #include <QQuickWindow>
+#include <QSize>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextStream>
 #include <QWindow>
+#include <QtEnvironmentVariables>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -40,6 +46,10 @@ namespace
 constexpr int32 WIDTH = 640;
 constexpr int32 HEIGHT = 480;
 constexpr int32 WARMUP_FRAMES = 5;
+constexpr int32 EXTRA_ORBITS = 2 * WARMUP_FRAMES;
+constexpr int32 LARGE_WIDTH = 800;
+constexpr int32 LARGE_HEIGHT = 600;
+static_assert(LARGE_WIDTH * HEIGHT == LARGE_HEIGHT * WIDTH);
 constexpr int32 MEASURED_FRAMES = 30;
 constexpr int32 DEADLINE_MILLISECONDS = 60'000;
 constexpr int32 IDLE_MILLISECONDS = 250;
@@ -142,7 +152,13 @@ TEST_CASE("Editor viewport reports navigation CPU GPU and presentation latency",
     REQUIRE(workspace.PreviewRuntime() == true);
     RenderScene scene;
     MakeViewportScene(project.path(), hasMeshLights, scene);
-    viewport.resize(WIDTH, HEIGHT);
+    const QString regimen = qEnvironmentVariable("LUDUS_VIEWPORT_PILOT");
+    const bool isPilotEnabled = regimen.isEmpty() == false && regimen != QStringLiteral("standard");
+    const bool isPilot = isPilotEnabled == true && hasMeshLights == false;
+    const bool isLarge = isPilot == true && regimen.endsWith(QStringLiteral("-large"));
+    const bool hasExtraWarmup = isPilot == true && regimen.startsWith(QStringLiteral("long"));
+    const int32 warmupOrbits = WARMUP_FRAMES + (hasExtraWarmup == true ? EXTRA_ORBITS : 0);
+    viewport.resize(isLarge == true ? LARGE_WIDTH : WIDTH, isLarge == true ? LARGE_HEIGHT : HEIGHT);
     viewport.show();
     REQUIRE(QTest::qWaitForWindowExposed(&viewport) == true);
     QTextStream output(stdout);
@@ -174,10 +190,14 @@ TEST_CASE("Editor viewport reports navigation CPU GPU and presentation latency",
                 gpuNanoseconds = durationNanoseconds;
             }
         });
+    // A longer lead-in must not advance the measured route. Wait for the restored
+    // pose just like an orbit, then execute the same five warmup orbits.
+    const QJsonObject initialNavigation = hasExtraWarmup == true ? source.Navigation() : QJsonObject{};
+    const int32 firstSample = -warmupOrbits - (hasExtraWarmup == true ? 1 : 0);
     // Per-pass samples come from the same armed batches as the editor's GPU recording. Each completed
     // pass carries its outermost scope and its ordinal within that scope. A batch may skip frames while
     // pending, so a row's sample is the orbit in progress when its batch completed, not a frame identity.
-    int32 currentSample = -WARMUP_FRAMES;
+    int32 currentSample = firstSample;
     uint64 passBatches = 0;
     const QMetaObject::Connection passConnection = QObject::connect(
         &source,
@@ -205,7 +225,8 @@ TEST_CASE("Editor viewport reports navigation CPU GPU and presentation latency",
                        << ',' << batch.DroppedPasses << '\n';
             }
         });
-    for (int32 sample = -WARMUP_FRAMES; sample < MEASURED_FRAMES; ++sample)
+    QCryptographicHash route(QCryptographicHash::Sha256);
+    for (int32 sample = firstSample; sample < MEASURED_FRAMES; ++sample)
     {
         const uint64 previousFrame = viewport.PresentedFrames();
         const uint64 previousRevision = graph.GetPresentedRevision();
@@ -213,7 +234,14 @@ TEST_CASE("Editor viewport reports navigation CPU GPU and presentation latency",
         QElapsedTimer latency;
         latency.start();
         currentSample = sample;
-        source.Orbit(ORBIT_DELTA_PIXEL, 0);
+        if (sample == -WARMUP_FRAMES - 1)
+        {
+            source.RestoreNavigation(initialNavigation);
+        }
+        else
+        {
+            source.Orbit(ORBIT_DELTA_PIXEL, 0);
+        }
         while ((viewport.PresentedFrames() <= previousFrame || graph.GetPresentedRevision() <= previousRevision ||
                 gpuSamples <= previousGpuSamples) &&
                latency.elapsed() < DEADLINE_MILLISECONDS)
@@ -235,13 +263,23 @@ TEST_CASE("Editor viewport reports navigation CPU GPU and presentation latency",
             output << "EDVIEW," << workload << ',' << sample << ','
                    << graph.GetStatistics().GetCpuMilliseconds().GetLatest() * NANOSECONDS_PER_MILLISECOND << ','
                    << gpuNanoseconds << ',' << latency.nsecsElapsed() << '\n';
+            if (isPilot == true)
+            {
+                const QSize drawable = graph.GetDisplayFrames().GetShownSize();
+                output << "EDVIEWSTEP," << sample << ',' << viewport.GetPresentedGraphFrameSerial() << ','
+                       << drawable.width() << ',' << drawable.height() << '\n';
+                route.addData(QJsonDocument(source.Navigation()).toJson(QJsonDocument::Compact));
+            }
         }
+    }
+    if (isPilot == true)
+    {
+        output << "EDVIEWROUTE," << warmupOrbits << ',' << MEASURED_FRAMES << ',' << route.result().toHex() << '\n';
     }
     rhi::MeasurementAdapter adapter;
     REQUIRE(rhi::GetMeasurementAdapter(source.GetDevice(), adapter) == rhi::RasterStatus::Ready);
-    // Both generated workloads use the same default adapter selection. The report
-    // accepts exactly one adapter observation for this process.
-    if (hasMeshLights == true)
+    // Keep exactly one R7ADAPTER per process. The pilot must identify the measured analytic workload.
+    if (hasMeshLights != isPilotEnabled)
     {
         const rhi::AdapterDriverInfo& driver = adapter.Driver;
         const rhi::DriverConformanceVersion& version = driver.ConformanceVersion;
