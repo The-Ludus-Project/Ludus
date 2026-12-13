@@ -35,6 +35,12 @@ structs). CPU results are numerically equivalent within documented bounds, **not
 bit-exact across libm/Wasm/GPU/compiler versions. The PCG integer sequence and
 saved state are the one bit-exact contract.
 
+`TrySmoothStep` accepts any two finite, strictly increasing edges. For example,
+the midpoint of the interval from the most negative to the most positive finite
+value maps to 0.5, even though the width overflows the input type. Finite values
+outside the interval clamp to 0 or 1. Reversed or equal edges and non-finite
+inputs leave the output unchanged.
+
 ## Quick examples
 
 ### 2D affine transform
