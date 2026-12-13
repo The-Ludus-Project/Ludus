@@ -1375,6 +1375,15 @@ chained operator. Its largest kernel now keeps 388,856 bytes of headroom. The co
 draws add about 9 KB to `MeasureTransmission` and 20–29 KB to `ShadeWave`; no
 out-of-line helper was added.
 
+[Deeper light subpaths](#deeper-light-subpaths) (`WT_BIDIRECTIONAL` `2`) estimate scalar
+transport, so they were measured against the scalar `WT_BIDIRECTIONAL` `1` cook, both with
+`WT_POLARIZATION` `0` and the lattice operator: `ShadeWave` grows from 1,464,088 to
+1,765,408 bytes, keeping 331,744 bytes of headroom, and the other three kernels keep their
+sizes. A first version was 2,325,320 bytes. Light subpaths therefore trace every vertex
+through one closest-hit site and evaluate a vertex's five BSDF values in one loop, since
+each inlined `TraceClosest` or `EvaluateStandardBsdf` adds its whole traversal or material
+model to the kernel. No out-of-line helper was added.
+
 To measure a kernel's SPIR-V size on a Mac, copy the staged graph inputs
 (`<build>/modules/graphics/renderer/rg2-inputs/<graph>`) and set
 `"profiles": ["spirv"]` in the copied manifest. Cook the copy with
@@ -15228,10 +15237,10 @@ for example in a diffracted shadow that only the optical connection lights, the 
 strategy keeps weight one. The weights ignore Russian roulette, which both strategies
 compensate on their own. They need not see it to sum to one.
 
-**Scope.** Light subpaths have one rough vertex, and they connect only to rough camera
-vertices, not to the camera: light tracing to the camera would splat into other pixels.
-Deeper light subpaths, relays through glass on the light side and connections at glass
-vertices are not implemented. Directional lights and the environment start their light
+**Scope.** `Bidirectional` light subpaths have one rough vertex, and they connect only
+to rough camera vertices, not to the camera: light tracing to the camera would splat into
+other pixels. [Deeper light subpaths](#deeper-light-subpaths) add more rough vertices and
+relays through glass on the light side. Directional lights and the environment start their light
 subpaths on a light disk across the sampled direction
 ([distant emission](#distant-and-environment-emission)). The first rough vertex's
 next-event estimate (the Direct output of captures) is unchanged. The strategy adds up
@@ -15288,6 +15297,107 @@ Evidence for bidirectional connections, on an Apple M5 with Metal:
   have zero mean within four standard errors: 0.0020 ± 0.0032 of a mean of 1.33 over
   16 by 16 pixels at 64 samples. With next-event estimation's weight taken as one, the
   difference is 0.118, 49 standard errors.
+
+### Deeper light subpaths
+
+`ReferenceOpticalPathSampling::BidirectionalLightSubpaths` extends the light-vertex
+strategy of [bidirectional optical connections](#bidirectional-optical-connections) to
+the full family of bidirectional strategies under the same declared integral. The
+`wave-tracing` template selects it with `WT_BIDIRECTIONAL` `2`, for scalar transport and at
+most four `WT_PATH_VERTICES`, so that every query of a sample fits the template's 24 surface
+and 16 visibility queries; other settings report their limit in the graph's diagnostics.
+The template's camera traces no continuation from its last surface vertex, so it finds
+emission by a hit one vertex before next-event estimation's last vertex. A relayed light
+segment has only that camera strategy, so a template light subpath that relays its light
+segment stops one surface vertex earlier than one with a direct light segment; otherwise it
+would add relayed paths that the camera's integral does not contain. The reference transport
+traces the camera's last continuation and keeps both at `MaxDepth`.
+
+**Strategies.** At every rough camera vertex `r_c` (camera depth `d`), one light subpath
+starts from `y_0` with the light-vertex strategy's light selection and direction. It
+scatters from rough vertex to rough vertex, through glass between them, until the path
+has the capture's `MaxDepth` surface vertices, and connects each of its rough vertices
+`u_m` to `r_c` by a binary visibility segment. Glass on the light subpath before its first
+rough vertex `u_1` *relays* the light segment, but only from an emissive triangle, whose
+light ray then reaches `u_1` through the glass as the camera's emission-through-glass
+strategy does: the relay replays the glass events in the camera's order and evaluates the
+selected operator's relayed connection, exactly as the camera's relay evaluates it. Glass
+between later rough vertices takes binary visibility like every other link. A glass vertex
+has no BSDF density, so it never ends a strategy: connections at glass vertices are the
+connections of the rough vertices on either side of the glass, and the strategies that
+split a path at a glass vertex are exactly those that split it at the nearest rough vertex.
+A [smooth conductor](#smooth-conductors) is a mirror on the light subpath as on the camera's:
+it relays like a pane's reflection, with air on both legs, and weighs the subpath by its
+reciprocal Fresnel reflectance.
+
+**Weights.** Every strategy samples the same paths, the camera from one end, the light from
+the other. The power heuristic compares their area densities at each rough vertex, and the
+weights use the recursions of Veach Chapter 10 and pbrt-v3 Section 16.3.4 so that each
+strategy evaluates the same pseudo-densities. A link through glass carries no squared
+distance and no cosine at the glass; its density is the BSDF density times the cosine at
+its rough end. The camera keeps
+
+```text
+G_k = rho_k^2 * G_(k-1) + [link into r_k is direct]
+```
+
+for the light strategies that split the path before `r_k`, where `rho_k` is the ratio of
+the light subpath's to the camera's density of `r_(k-1)`. Next-event estimation at `r_k`
+takes `1 / (1 + (p_light(r_k) / p_camera(r_k))^2 * G_k)`, and like the light-vertex weight
+counts the light strategies only when the light ray from the endpoint lands on `r_k`.
+Emission that the camera finds through glass after `r_k` weighs itself against the light
+strategies whose light segment reaches `r_k` through the same glass, with the emitter's area
+density in place of the light ray's. A connection `u_m -> r_c` weighs
+`1 / (1 + A_m + C_c)`, where `A_m` is the light subpath's own recursion,
+`A_m = (p_camera(u_m) / p_light(u_m))^2 * ([link into u_(m-1) is direct] + ...)`, and `C_c`
+the camera's `G` at `r_c` scaled by its density ratio there. Russian roulette stays outside
+the weights, as for the light vertex.
+
+**Scope.** Light subpaths estimate scalar transport; `Polarimetric` with
+`BidirectionalLightSubpaths` is rejected, as is a capture without an optical wavelength.
+Light subpaths from analytic and distant lights do not relay through glass: their glass
+events end the light subpath, and those paths keep the camera strategies. Wave-aware light
+points stay with next-event estimation where no light strategy competes (the first rough
+vertex, or after only glass links). Each subpath vertex draws three random dimensions after
+the light vertices', addressed by camera depth and light vertex, so camera subpaths and
+their samples are unchanged. The strategy adds a closest-hit query per light-subpath vertex
+and a visibility query per connection. Raw `LUHDR01` exports set flag 262144 for it.
+
+Evidence, on an Apple M5 with Metal:
+
+- `reference_compute_tests.cpp` (`[wave-light-subpaths]`) renders a white wall, floor and
+  ceiling that a small two-sided area light lights beside and through a thin glass sheet,
+  with the UTD operator at the 5 mm design wavelength. Camera subpaths, light vertices and
+  light subpaths share their camera subpaths, so the per-pixel differences of their Indirect
+  outputs carry only the strategies and their weights. On the GPU's 16 x 64 pixels at 256
+  samples, light subpaths differ from camera subpaths by -0.030 +- 0.030 and from light
+  vertices by -0.032 +- 0.030 over an image Indirect mean of 1.60, and lie within four
+  standard errors in every column. The CPU oracle's 16 x 8 pixels at 64 samples meet the image
+  bound; the camera strategies find the caustic through the sheet too rarely there for a
+  column's standard error to mean much, so the CPU's columns rest on its parity with the GPU.
+  The Direct outputs are bit-identical, and the CPU oracle and GPU compute captures agree
+  within the raw AOV bounds.
+- Variance on that caustic-through-glass scene, per pixel over 8 seeds of 32 samples: the
+  Indirect variance is 7.03 with camera subpaths, 6.94 with light vertices and 0.053 with
+  light subpaths on the GPU (5.78, 5.70 and 0.055 on the CPU oracle), about 130 times less.
+- The raw-AOV scene (`[wave-light-subpaths]`) runs light subpaths with every light kind and
+  with wave-aware light points; the glass-sphere relays (`[wave-relay][wave-light-subpaths]`)
+  run light subpaths whose light rays meet glass, and a variant replaces the solid glass
+  sphere with a smooth copper mirror. CPU oracle and GPU compute meet the bounds of the
+  camera-subpath cases, except that the CPU oracle may count up to `MaxDepth - 1` more
+  closest queries than the GPU on the UTD case, with the same radiance. The LUSL kernels
+  match their Slang original bit for bit.
+- The template's corner scene (`wave_scene_graph_tests.cpp`, `[wave-light-subpaths]`) cooks
+  `WT_BIDIRECTIONAL` `2` and compares it with the scalar `0` and `1` cooks over 16 x 16 pixels
+  at 64 samples. With the lamp, light subpaths differ by 0.0017 +- 0.0032 and -0.0003 +-
+  0.0003 over a mean of 1.33; with a directional light by 0.0002 +- 0.0011 and 0.0002 +-
+  0.0004 over 0.77; with the lamp under a smooth copper ceiling, which relays it, by 0.0016
+  +- 0.0031 and -0.0003 +- 0.0003 over 1.73. Before relayed light subpaths stopped one
+  vertex earlier, that scene showed +0.095 +- 0.004.
+
+The implementation is original; it follows the sources cited for
+[bidirectional optical connections](#bidirectional-optical-connections) and Steinberg and
+Pharr's Section 6.1. Thank you to the authors.
 
 ### Wave-aware light sampling
 

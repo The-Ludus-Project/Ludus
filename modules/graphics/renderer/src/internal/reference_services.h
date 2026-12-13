@@ -157,6 +157,9 @@ constexpr uint32 HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG = 32768;
 constexpr uint32 HDR_WAVE_LIGHT_SAMPLING_FLAG = 65536;
 /// LUHDR01 flags bit identifying ReferenceOpticalPolarization::Polarimetric; always set with HDR_OPTICAL_FLAG.
 constexpr uint32 HDR_POLARIMETRIC_FLAG = 131072;
+/// LUHDR01 flags bit identifying ReferenceOpticalPathSampling::BidirectionalLightSubpaths; always set with
+/// HDR_OPTICAL_FLAG.
+constexpr uint32 HDR_LIGHT_SUBPATHS_FLAG = 262144;
 constexpr usize HDR_SCENE_FINGERPRINT_OFFSET = 64;
 constexpr usize HDR_OPTICAL_WAVELENGTH_OFFSET = 92;
 
@@ -209,6 +212,10 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     if (inoutJob.Description.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional)
     {
         uniform.Sampling[2] |= LUDUS_REFERENCE_BIDIRECTIONAL_FLAG;
+    }
+    if (inoutJob.Description.OpticalPathSampling == ReferenceOpticalPathSampling::BidirectionalLightSubpaths)
+    {
+        uniform.Sampling[2] |= LUDUS_REFERENCE_LIGHT_SUBPATHS_FLAG;
     }
     if (inoutJob.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms)
     {
@@ -576,9 +583,11 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
     {
         return Status::InvalidDescription;
     }
+    const bool hasLightSubpaths = d.OpticalPathSampling == ReferenceOpticalPathSampling::BidirectionalLightSubpaths;
     if ((d.OpticalPathSampling != ReferenceOpticalPathSampling::CameraSubpaths &&
-         d.OpticalPathSampling != ReferenceOpticalPathSampling::Bidirectional) ||
-        (d.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional && d.OpticalWavelengthWorld == 0))
+         d.OpticalPathSampling != ReferenceOpticalPathSampling::Bidirectional && hasLightSubpaths == false) ||
+        (d.OpticalPathSampling != ReferenceOpticalPathSampling::CameraSubpaths && d.OpticalWavelengthWorld == 0) ||
+        (hasLightSubpaths == true && d.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric))
     {
         return Status::InvalidDescription;
     }
@@ -2606,6 +2615,9 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
         (job.Description.OpticalSpectrum == ReferenceOpticalSpectrum::Visible ? HDR_VISIBLE_SPECTRUM_FLAG : 0U) |
         (job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional ? HDR_BIDIRECTIONAL_FLAG
                                                                                             : 0U) |
+        (job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::BidirectionalLightSubpaths
+             ? HDR_LIGHT_SUBPATHS_FLAG
+             : 0U) |
         (job.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms ? HDR_WAVE_LIGHT_SAMPLING_FLAG
                                                                                           : 0U) |
         (job.Description.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric ? HDR_POLARIMETRIC_FLAG
