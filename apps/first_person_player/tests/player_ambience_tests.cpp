@@ -137,7 +137,7 @@ TEST_CASE("Each presented World fades up one stereo stream and loops across rest
         REQUIRE(player.GetState() == State::Playing);
         audio::AudioSystem* systemOrNull = player.GetSystemOrNull();
         REQUIRE(systemOrNull != nullptr);
-        StaticArray<float32, BLOCK_FRAMES * 2> output{};
+        StaticArray<float32, static_cast<usize>(BLOCK_FRAMES) * 2> output{};
         for (uint32 frame = 0; frame < LOOP_FRAMES * 3; frame += BLOCK_FRAMES)
         {
             REQUIRE(systemOrNull->RenderOffline({output.GetData(), output.GetSize()},
@@ -191,8 +191,9 @@ TEST_CASE("Native ambience renders a stereo tone across multiple loops", "[world
         audio::SystemSnapshot snapshot;
         systemOrNull->GetSystemSnapshot(snapshot);
         audio::BusMeter meter;
-        if (snapshot.RenderFrame > LOOP_FRAMES * 2 && systemOrNull->GetBusMeter(0, meter) == audio::Status::Ok &&
-            meter.PostPeakL > 0.01F && meter.PostPeakR > 0.01F)
+        if (snapshot.RenderFrame > static_cast<uint64>(LOOP_FRAMES) * 2 &&
+            systemOrNull->GetBusMeter(0, meter) == audio::Status::Ok && meter.PostPeakL > 0.01F &&
+            meter.PostPeakR > 0.01F)
         {
             hasStereoAfterLoop = true;
         }

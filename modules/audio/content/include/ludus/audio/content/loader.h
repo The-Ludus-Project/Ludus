@@ -22,6 +22,16 @@ struct Lease final
     /// Compare token identity; equality does not establish validity.
     [[nodiscard]] bool operator==(const Lease&) const noexcept = default;
 };
+/// Independent music stream and the playback metadata resolved from its leased revision.
+struct PreparedMusicStream final
+{
+    /// Caller-owned stream. Retire it exactly once on the loader's audio system.
+    StreamHandle Handle;
+    /// Index of the music definition's resolved mixer bus.
+    uint32 Bus = 0;
+    /// Channel count of the encoded source before output conversion.
+    uint32 Channels = 0;
+};
 /// Acquire sound/music revisions on a Linux/macOS background worker.
 /// Exactly one control owner calls all methods; at most one acquisition is pending.
 /// Background work owns inputs/results, and Poll installs a whole revision.
@@ -94,9 +104,8 @@ public:
     PrepareMusicLayer(Lease lease, usize sectionIndex, usize layerIndex, StreamHandle& outStream) noexcept;
     /// Prepare an independent version-one music stream on the control owner for custom gain ramps.
     /// On success the caller owns the stream until RetireStream and may release the lease immediately.
-    /// Returns InvalidHandle for stale or non-music leases. Failure preserves all outputs.
-    [[nodiscard]] Status
-    PrepareMusicStream(Lease lease, StreamHandle& outStream, uint32& outBus, uint32& outChannels) noexcept;
+    /// Returns InvalidHandle for stale or non-music leases. Failure preserves outStream.
+    [[nodiscard]] Status PrepareMusicStream(Lease lease, PreparedMusicStream& outStream) noexcept;
     /// Start an independent stream from a valid music lease. Playback retains its
     /// own source reader and survives lease release; voice is assigned on success.
     /// Stream preparation is cold work. Invalid leases return InvalidHandle.

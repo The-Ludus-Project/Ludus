@@ -24,7 +24,7 @@ struct PlayerAmbience::Session final
 {
     audio::AudioSystem System;
     audio::content::Loader Loader{System};
-    audio::StreamHandle Stream;
+    audio::content::PreparedMusicStream Stream;
     audio::VoiceHandle Voice;
 
     Session() noexcept = default;
@@ -39,9 +39,9 @@ struct PlayerAmbience::Session final
         {
             static_cast<void>(System.Stop(Voice));
         }
-        if (Stream.IsValid() == true)
+        if (Stream.Handle.IsValid() == true)
         {
-            static_cast<void>(System.RetireStream(Stream));
+            static_cast<void>(System.RetireStream(Stream.Handle));
         }
         static_cast<void>(System.BeginShutdown());
     }
@@ -78,16 +78,15 @@ struct PlayerAmbience::Session final
     bool Start(audio::content::Lease lease, const PlayerAmbienceBinding& binding) noexcept
     {
         audio::content::Music music;
-        uint32 bus = 0;
-        uint32 channels = 0;
         if (Loader.GetMusic(lease, music) != content::Status::Ok || music.Region.Enabled == false ||
-            Loader.PrepareMusicStream(lease, Stream, bus, channels) != audio::Status::Ok || channels != 2)
+            Loader.PrepareMusicStream(lease, Stream) != audio::Status::Ok || Stream.Channels != 2)
         {
             return false;
         }
         const float32 target = music.Gain * binding.Gain;
         const float32 initial = binding.FadeMilliseconds == 0 ? target : 0;
-        if (System.PlayStreamGroup({&Stream, 1}, {&initial, 1}, bus, music.Priority, Voice) != audio::Status::Ok)
+        if (System.PlayStreamGroup({&Stream.Handle, 1}, {&initial, 1}, Stream.Bus, music.Priority, Voice) !=
+            audio::Status::Ok)
         {
             return false;
         }

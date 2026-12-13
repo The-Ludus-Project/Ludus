@@ -719,7 +719,7 @@ Status Loader::PrepareMusicLayer(Lease lease, usize sectionIndex, usize layerInd
     return result;
 }
 
-Status Loader::PrepareMusicStream(Lease lease, StreamHandle& outStream, uint32& outBus, uint32& outChannels) noexcept
+Status Loader::PrepareMusicStream(Lease lease, PreparedMusicStream& outStream) noexcept
 {
     Music definition;
     if (GetMusic(lease, definition) != ContentStatus::Ok)
@@ -742,9 +742,9 @@ Status Loader::PrepareMusicStream(Lease lease, StreamHandle& outStream, uint32& 
     const Status status = mImpl->Audio.PrepareStream(foundation::Move(input), config, stream);
     if (status == Status::Ok)
     {
-        outStream = stream;
-        outBus = revision.MusicBus;
-        outChannels = revision.MusicChannels;
+        outStream.Handle = stream;
+        outStream.Bus = revision.MusicBus;
+        outStream.Channels = revision.MusicChannels;
     }
     return status;
 }
@@ -769,22 +769,20 @@ Status Loader::PlayMusic(Lease lease, VoiceHandle& voice) noexcept
     {
         return Status::StreamCapacity;
     }
-    StreamHandle stream;
-    uint32 bus = 0;
-    uint32 channels = 0;
-    Status status = PrepareMusicStream(lease, stream, bus, channels);
+    PreparedMusicStream stream;
+    Status status = PrepareMusicStream(lease, stream);
     if (status != Status::Ok)
     {
         return status;
     }
-    status = mImpl->Audio.PlayStream(stream, bus, definition.Priority, definition.Gain, voice);
+    status = mImpl->Audio.PlayStream(stream.Handle, stream.Bus, definition.Priority, definition.Gain, voice);
     if (status != Status::Ok)
     {
-        (void)mImpl->Audio.RetireStream(stream);
+        (void)mImpl->Audio.RetireStream(stream.Handle);
         return status;
     }
     freeOrNull->InUse = true;
-    freeOrNull->Stream = stream;
+    freeOrNull->Stream = stream.Handle;
     freeOrNull->Voice = voice;
     return Status::Ok;
 }
