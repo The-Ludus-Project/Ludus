@@ -5934,7 +5934,7 @@ and [tiled vbuffer NEE](../../modules/graphics/renderer/render_graphs/tiled_vbuf
 Existing graph folders are never overwritten; cancelling creation writes nothing.
 
 The secondary-ray starter calls `LoadVisibilitySurface` in
-`main_shaders/generate.slang`, evaluates the resolved material, and traces one
+[`main_shaders/generate.lusl`](../../modules/graphics/renderer/render_graphs/visibility_secondary_rays/main_shaders/generate.lusl), evaluates the resolved material, and traces one
 base-color-tinted ideal reflection with `SpawnSurfaceRay` and `TraceAndShade`.
 Its closest-hit callback returns authored surface emission; its miss callback
 returns the authored environment. Primary surface emission is added separately.
@@ -5947,7 +5947,7 @@ lighting produces black. These are editable transport choices, not engine lights
 
 The **Hybrid shadows** starter is the first RT2 effect: raster primary visibility
 with ray-traced visibility for the World's directional, point and spot lights.
-`main_shaders/shade.slang` calls `LoadVisibilitySurface`, evaluates the resolved
+[`main_shaders/shade.lusl`](../../modules/graphics/renderer/render_graphs/hybrid_shadows/main_shaders/shade.lusl) calls `LoadVisibilitySurface`, evaluates the resolved
 material and emission, and visits the analytic lights in scene catalog order.
 Each light that can reach the receiver adds the standard BSDF times its
 incident coefficient and receiver cosine, and `TestVisibility` traces one shadow
@@ -6302,7 +6302,7 @@ See the [light sampling architecture](../architecture/renderer-systems.md#unifie
 
 The **Hybrid reflections** starter is the second RT2 effect: raster primary
 visibility, ray-shadowed analytic light and one reflection ray per pixel whose
-spread follows the surface roughness. `main_shaders/shade.slang` calls
+spread follows the surface roughness. [`main_shaders/shade.lusl`](../../modules/graphics/renderer/render_graphs/hybrid_reflections/main_shaders/shade.lusl) calls
 `LoadVisibilitySurface` and lights the first surface with the World's directional,
 point and spot lights as [Hybrid shadows](#shadow-analytic-lights-with-rays) does,
 with the standard BSDF and one `TestVisibility` shadow ray per light. It then draws
