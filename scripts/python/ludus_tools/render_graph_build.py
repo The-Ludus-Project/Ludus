@@ -159,6 +159,8 @@ class Snapshot:
         self.language_reports = {}
         self.language_configurations = {}
         self.language_resource_headers = {}
+        # LUSL source -> native record types its callbacks address; lowered again for byte-address storage.
+        self.language_native_records = {}
         self.buffer_record_layouts = {}
         self.buffer_layout_sources = {}
         self.buffer_layout_dependencies = {}
@@ -455,7 +457,7 @@ def validate_manifest(value, *, check_ray_targets=True):
             require(is_scene or (declared_stages and
                                  tuple(programs[technique[stage]]['output'] for stage in ray.STAGES) == ('Ray', 'Color', 'Color')),
                     'ShaderInterface', ray.TECHNIQUE, 'callback signatures must match the selected scene/legacy profile')
-            ray_profiles = ('metal', 'spirv', 'wgsl') if is_scene else ('metal', 'spirv')
+            ray_profiles = ('metal', 'spirv', 'wgsl', 'dxil') if is_scene else ('metal', 'spirv')
             require(ray.TECHNIQUE not in techniques and (not check_ray_targets or
                     any(target in ray_profiles for target in value['profiles'])),
                     'Capability', ray.TECHNIQUE,
@@ -1027,6 +1029,9 @@ def compile_program(program, schemas, closure, snapshot, work, helper, tools, ta
         command += ['--native-ray-queries']
     if program.get('software_ray_queries'):
         command += ['--graph-software-rays']
+    if program.get('native_graph_layouts'):
+        command += ['--graph-native-records', json.dumps({str(binding): shape for binding, ((_, shape), _)
+                                                          in program['native_graph_layouts'].items()})]
     if program.get('fragment_storage'):
         command += ['--fragment-storage']
     if program.get('storage_texture') or program.get('named_texture_count'):
@@ -1253,8 +1258,9 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
     if ray.TECHNIQUE in techniques:
         # A build can report an unsupported invocation at its graph node rather than its manifest.
         ray.validate_native_invocations(plans, value['profiles'], techniques[ray.TECHNIQUE], sys.modules[__name__])
-        require(any(target in ('metal', 'spirv', 'wgsl') for target in value['profiles']), 'Capability', 'profiles',
-                'Scene compute requires Metal, Vulkan or WebGPU; select an authored raster configuration on unsupported APIs')
+        require(any(target in ('metal', 'spirv', 'wgsl', 'dxil') for target in value['profiles']), 'Capability', 'profiles',
+                'Scene compute requires Metal, Vulkan, WebGPU or Direct3D 12; '
+                'select an authored raster configuration on unsupported APIs')
     manifest_label = Path(manifest).resolve().relative_to(snapshot.root).as_posix()
     # LUSL payload and programs name their generated Slang modules from here on.
     payload_language_tool = language.lower_payload(
@@ -1428,10 +1434,10 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                     list(profile['native_slots']), profile['persistent'], schemas, profile['native_compute'],
                     True, ray_path_capture, native_slots=profile['native_slots'], workgroup=profile['workgroup'],
                     named_resources=named_resources, luslc=luslc, lusl_style=lusl_style))
-        require(any(target in ('metal', 'spirv') for target in value['profiles']) or
-                ('wgsl' in value['profiles'] and any(ray.supports_webgpu_records(profile) for profile in ray_profiles)),
+        require(any(ray.supports_records(target, profile) for target in value['profiles'] for profile in ray_profiles),
                 'Capability', 'profiles',
-                'WebGPU scene compute requires an ordered native structured Buffer and software traversal. '
+                'WebGPU and Direct3D 12 scene compute require an ordered native structured Buffer and software '
+                'traversal; Direct3D 12 also excludes shader textures and the visibility buffer. '
                 'Set every scene pass to ComputeBvh or select a raster configuration.')
         programs = linked_programs
         for program_identity in programs:
@@ -1558,6 +1564,7 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                     program['ray_wrapper'] = buffers.define_record_views(
                         program, record_layouts, sys.modules[__name__], lusl_record_layouts=snapshot.buffer_record_layouts)
                 if program.get('native_graph_records'):
+                    program['ray_wrapper'] = buffers.define_record_storage(program, record_layouts, sys.modules[__name__])
                     program['native_graph_layouts'] = {
                         buffers.FIRST_SLOT + slot: (record_layouts[(source, kind)], is_writable)
                         for slot, (source, kind, is_writable) in program['native_graph_records'].items()}
@@ -1568,15 +1575,18 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             metal_record_programs = {profile[field] for profile in ray_profiles
                                      if profile['native_graph_records'] and profile['native_slots']
                                      for field in ('compute', 'record_read_compute') if field in profile}
-            webgpu_record_programs = {profile[field] for profile in ray_profiles if ray.supports_webgpu_records(profile)
-                                      for field in ('compute', 'record_read_compute')}
+            # Software-traversal targets cook the ordered record kernels of the profiles they support.
+            target_record_programs = {target: {profile[field] for profile in ray_profiles if supports(profile)
+                                               for field in ('compute', 'record_read_compute') if field in profile}
+                                      for target, supports in ray.RECORD_TARGETS.items()}
             # A per-program kernel is cooked for exactly the targets of its profile's first kernel.
             for profile in ray_profiles:
-                for program_set in (metal_record_programs, webgpu_record_programs):
+                for program_set in (metal_record_programs, *target_record_programs.values()):
                     if profile['compute'] in program_set:
                         program_set.update(profile.get('program_computes', {}).values())
-            if webgpu_record_programs:
-                webgpu_record_programs.update((ray.IMAGE_VERTEX_ID, ray.IMAGE_FRAGMENT_ID))
+            for program_set in target_record_programs.values():
+                if program_set:
+                    program_set.update((ray.IMAGE_VERTEX_ID, ray.IMAGE_FRAGMENT_ID))
             for pid, program in sorted(programs.items()):
                 if shader_debug:
                     # The program descriptor contributes to every stage cache key.
@@ -1587,7 +1597,7 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                     if (program.get('native_ray_pipeline') or pid in metal_record_programs) and target != 'metal':
                         continue
                     if program.get('native_ray_profile') and target not in ('metal', 'spirv') and (
-                            target != 'wgsl' or pid not in webgpu_record_programs):
+                            pid not in target_record_programs.get(target, ())):
                         continue
                     checkpoint(cancel)
                     used = {program['input'], *(b['schema'] for b in program['bindings'])}
@@ -1655,10 +1665,10 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             for tid, technique in sorted(techniques.items()):
                 for target in sorted(value['profiles']):
                     if tid == ray.TECHNIQUE:
-                        if target not in ('metal', 'spirv', 'wgsl'):
+                        if target not in ('metal', 'spirv', *ray.RECORD_TARGETS):
                             continue
                         for profile in ray_profiles:
-                            if target == 'wgsl' and not ray.supports_webgpu_records(profile):
+                            if not ray.supports_records(target, profile):
                                 continue
                             if profile['native_graph_records'] and profile['native_slots'] and target != 'metal':
                                 continue

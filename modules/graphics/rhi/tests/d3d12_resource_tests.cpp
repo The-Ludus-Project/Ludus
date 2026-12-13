@@ -1,4 +1,5 @@
 #include "internal/d3d12_device.h"
+#include "internal/dxil_container.h"
 #include "internal/raster.h"
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -167,6 +168,115 @@ TEST_CASE("D6c fragment stages read structured storage buffers and R12b admits f
     REQUIRE(rhi::Destroy(device, set) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::Destroy(device, layout) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::Destroy(device, buffer) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
+}
+
+TEST_CASE("D4b structured strides reach the DXIL limit and larger records bind raw views", "[rhi][windows][d4b]")
+{
+    // Issue 2222: a structured view encodes its record stride, which DXIL bounds; a larger
+    // record is declared byte-addressed and bound through raw R32 typeless views instead.
+    rhi::Shutdown();
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    description.Required.Compute = true;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    REQUIRE(rhi::CreateDevice({},
+                              {
+                                  .Width = 8,
+                                  .Height = 8,
+                              },
+                              description,
+                              device,
+                              surface) == rhi::DeviceStatus::Ready);
+    constexpr uint32 STORAGE_BINDING = 0;
+    rhi::RasterBinding structured
+    {
+        .Binding = STORAGE_BINDING,
+        .Kind = rhi::RasterBindingKind::StorageReadWrite,
+        .Visibility = rhi::RasterVisibility::Compute,
+        .MinSize = rhi::MAX_DXIL_STRUCTURED_STRIDE_BYTES,
+    };
+    rhi::BindingLayoutHandle structuredLayout;
+    REQUIRE(rhi::CreateBindingLayout(device, {&structured, 1}, structuredLayout) == rhi::RasterStatus::Ready);
+    // One buffer of two limit-sized records serves a structured writer and reader.
+    constexpr usize STRUCTURED_RECORD_COUNT = 2;
+    Array<uint8> structuredBytes;
+    REQUIRE(structuredBytes.TryResize(rhi::MAX_DXIL_STRUCTURED_STRIDE_BYTES * STRUCTURED_RECORD_COUNT) == true);
+    rhi::BufferHandle structuredBuffer;
+    REQUIRE(rhi::CreateBuffer(device,
+                              { .Role = rhi::BufferRole::Storage, .Size = structuredBytes.GetSize() },
+                              {structuredBytes.GetData(), structuredBytes.GetSize()},
+                              structuredBuffer) == rhi::RasterStatus::Ready);
+    const rhi::RasterBindingResource structuredResource
+    {
+        .Binding = STORAGE_BINDING,
+        .Buffer = structuredBuffer,
+        .Size = structuredBytes.GetSize(),
+    };
+    rhi::BindingSetHandle structuredWriteSet;
+    REQUIRE(rhi::CreateBindingSet(device, structuredLayout, {&structuredResource, 1}, structuredWriteSet) ==
+            rhi::RasterStatus::Ready);
+    structured.Kind = rhi::RasterBindingKind::StorageRead;
+    rhi::BindingLayoutHandle structuredReadLayout;
+    REQUIRE(rhi::CreateBindingLayout(device, {&structured, 1}, structuredReadLayout) == rhi::RasterStatus::Ready);
+    rhi::BindingSetHandle structuredReadSet;
+    REQUIRE(rhi::CreateBindingSet(device, structuredReadLayout, {&structuredResource, 1}, structuredReadSet) ==
+            rhi::RasterStatus::Ready);
+    // A range that splits a record has no structured element count.
+    rhi::RasterBindingResource partial = structuredResource;
+    partial.Size = structuredBytes.GetSize() - sizeof(uint32);
+    rhi::BindingSetHandle rejectedSet;
+    CHECK(rhi::CreateBindingSet(device, structuredReadLayout, {&partial, 1}, rejectedSet) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(rhi::GetStatus(device, rejectedSet) == rhi::RasterStatus::InvalidHandle);
+
+    structured.MinSize = rhi::MAX_DXIL_STRUCTURED_STRIDE_BYTES + sizeof(uint32);
+    rhi::BindingLayoutHandle rejectedLayout;
+    CHECK(rhi::CreateBindingLayout(device, {&structured, 1}, rejectedLayout) == rhi::RasterStatus::Unsupported);
+    structured.Kind = rhi::RasterBindingKind::StorageReadWrite;
+    CHECK(rhi::CreateBindingLayout(device, {&structured, 1}, rejectedLayout) == rhi::RasterStatus::Unsupported);
+    CHECK(rhi::GetStatus(device, rejectedLayout) == rhi::RasterStatus::InvalidHandle);
+
+    constexpr usize OVERSIZED_RECORD_BYTES = 9232;
+    rhi::RasterBinding write
+    {
+        .Binding = STORAGE_BINDING,
+        .Kind = rhi::RasterBindingKind::StorageReadWrite,
+        .Visibility = rhi::RasterVisibility::Compute,
+        .MinSize = OVERSIZED_RECORD_BYTES,
+        .IsByteAddressed = true,
+    };
+    rhi::RasterBinding read = write;
+    read.Kind = rhi::RasterBindingKind::StorageRead;
+    rhi::BindingLayoutHandle writeLayout;
+    rhi::BindingLayoutHandle readLayout;
+    REQUIRE(rhi::CreateBindingLayout(device, {&write, 1}, writeLayout) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::CreateBindingLayout(device, {&read, 1}, readLayout) == rhi::RasterStatus::Ready);
+    StaticArray<uint8, OVERSIZED_RECORD_BYTES> bytes{};
+    rhi::BufferHandle buffer;
+    REQUIRE(rhi::CreateBuffer(device,
+                              { .Role = rhi::BufferRole::Storage, .Size = bytes.GetSize() },
+                              {bytes.GetData(), bytes.GetSize()},
+                              buffer) == rhi::RasterStatus::Ready);
+    const rhi::RasterBindingResource resource{ .Binding = STORAGE_BINDING, .Buffer = buffer, .Size = bytes.GetSize() };
+    rhi::BindingSetHandle writeSet;
+    rhi::BindingSetHandle readSet;
+    REQUIRE(rhi::CreateBindingSet(device, writeLayout, {&resource, 1}, writeSet) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::CreateBindingSet(device, readLayout, {&resource, 1}, readSet) == rhi::RasterStatus::Ready);
+    CHECK(rhi::GetStatus(device, writeSet) == rhi::RasterStatus::Ready);
+    CHECK(rhi::GetStatus(device, readSet) == rhi::RasterStatus::Ready);
+
+    REQUIRE(rhi::Destroy(device, readSet) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, writeSet) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, readLayout) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, writeLayout) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, buffer) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, structuredReadSet) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, structuredWriteSet) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, structuredReadLayout) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, structuredLayout) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, structuredBuffer) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
 }
 TEST_CASE("D3a binding snapshots retain native buffers and descriptors within configured limits", "[rhi][windows][d3a]")

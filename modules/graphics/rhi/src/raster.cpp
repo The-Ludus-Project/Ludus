@@ -668,6 +668,12 @@ bool ValidBinding(const RasterBinding& binding) noexcept
     {
         return false;
     }
+    // Byte addressing describes how a shader reads a storage buffer; no other kind has that choice.
+    if (binding.IsByteAddressed == true && binding.Kind != RasterBindingKind::StorageRead &&
+        binding.Kind != RasterBindingKind::StorageReadWrite)
+    {
+        return false;
+    }
     if (binding.Kind == RasterBindingKind::RayScene)
     {
         return binding.Visibility == RasterVisibility::Compute && binding.Count == 1 && binding.MinSize == 0 &&
@@ -1081,7 +1087,8 @@ bool ShaderFits(const RasterShaderInfo& shader, const RasterLayout& layout) noex
     for (usize i = 0; i < shader.Layout.Count; ++i)
     {
         const auto& need = shader.Layout.Entries[i];
-        // D3D12 encodes the structured element stride in the descriptor.
+        // D3D12 encodes the structured element stride in the descriptor. A raw view has no
+        // stride, but both sides still name the same record so ranges stay whole records.
         const bool hasExactStride =
             backend::Kind() == Backend::Direct3D12 &&
             (need.Kind == RasterBindingKind::StorageRead || need.Kind == RasterBindingKind::StorageReadWrite);
@@ -1091,6 +1098,7 @@ bool ShaderFits(const RasterShaderInfo& shader, const RasterLayout& layout) noex
         {
             const auto& entry = layout.Entries[j];
             if (entry.Binding == need.Binding && entry.Kind == need.Kind && entry.RayProfile == need.RayProfile &&
+                entry.IsByteAddressed == need.IsByteAddressed &&
                 (StorageTextureBinding(need.Kind) == false || entry.StorageFormat == need.StorageFormat) &&
                 (hasExactStride == true ? entry.MinSize == need.MinSize : entry.MinSize >= need.MinSize) &&
                 entry.IsRuntimeSized == need.IsRuntimeSized &&

@@ -1574,8 +1574,24 @@ configuration to **Compute BVH**. The WebGPU package binds the same structured
 allocation as read/write storage in the writer and read-only storage in the
 reader. Metal also supports a hardware ray reader.
 
-Direct3D 12 currently lacks this ordered scene shader profile. WebGL 2 has no
-compute or writable shader storage, so it needs an authored raster configuration.
+Direct3D 12 runs the same ordered writer and reader. List the `dxil` profile,
+which builds on a Windows host with the pinned DXC, and set traversal on every
+scene pass in the configuration to **Compute BVH**, as for WebGPU. These passes
+cannot write shader textures or read the visibility buffer on Direct3D 12.
+A record of at most 2,048 bytes binds as a structured buffer there too. DXIL
+limits a structured element to 2,048 bytes, so a larger record, such as the
+9,232-byte `EdgesData` below, is held in byte-address storage: the writer binds
+the graph allocation as `RWByteAddressBuffer` and the reader binds the same
+allocation as `ByteAddressBuffer`. Your LUSL callbacks keep their record types,
+fields and arrays; the build turns each access into a byte offset taken from
+the reflected layout (see
+[byte-address records](../modules/tooling/shader-language.md#byte-address-records)).
+Write the callbacks that use such a record in LUSL. A Slang callback that uses
+it stops the build and asks you to port it to LUSL or to choose **Packed
+words**. `Interlocked` operations on the record are a LUSL build error.
+
+WebGL 2 has no compute or writable shader storage, so it needs an authored
+raster configuration.
 
 In the LUSL reader, include `graph_resources.luslh` and
 `scene_shader.luslh`. For an `EdgesData` table with capacity one, read the
@@ -10112,8 +10128,11 @@ What each fixture establishes:
   DXIL stage's cache identity only, so changing them recompiles DXIL alone. DXIL
   stages accept the bindings the Direct3D 12 raster profile allows: one resource
   per binding, uniform buffers, sampled color or depth textures and structured
-  buffer reads in raster stages, and storage writes only in compute. Ray traversal
-  programs are refused for `dxil`. On the Windows lane,
+  buffer reads in raster stages, and storage writes only in compute. Hardware ray
+  traversal is refused for `dxil`; ordered scene compute with a shared native
+  record and **Compute BVH** traversal builds for it, with a record past 2,048
+  bytes in byte-address storage (see "Use **Compute** invocation" above). On the
+  Windows lane,
   `ludus_render_graph_dxil_tests` builds the rg2 pixel fixtures for `dxil`
   alone, cooks them, and checks that each `surface` and `bound` color stage decodes
   to a signed DXIL container with its entry. The same executable runs the portable
@@ -10123,8 +10142,12 @@ What each fixture establishes:
   headlessly on Direct3D 12 (WARP in CI); depth exports are read through
   depth-aspect views, and the deferred lighting resolve reads its light tables as
   fragment-stage structured SRVs. On Windows the default graph's manifest lists
-  `dxil` alone. Graphs whose stages need ray traversal, descriptor arrays or
-  storage writes outside compute do not build for `dxil`.
+  `dxil` alone. It also renders the `native_edge_table` fixture: two ordered
+  scene compute passes share a 9,232-byte record through writable and read-only
+  byte-address views of one allocation, and the test compares the record's bytes
+  with a CPU oracle laid out from the fixture's declaration. Graphs whose stages
+  need hardware ray traversal, descriptor arrays or storage writes outside compute
+  do not build for `dxil`.
 - The cooked-fixture `[render-graph][activation]` test decodes the CMake-cooked
   `rg2_surface.lurgrt` and compares it with its compiled header: plan records,
   CPU interface identity and every stage artifact (SPIR-V words, DXIL bytes,

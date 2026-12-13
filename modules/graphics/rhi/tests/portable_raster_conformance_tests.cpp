@@ -990,6 +990,53 @@ TEST_CASE("Portable ordered compute dispatches feed indirect raster and transfer
 // CPU readback of the arguments. The image must match the direct-draw oracle: green left
 // half, blue right half. A wrong stride, ignored offset or executed empty command shows red
 // or black pixels; a wrong dispatch count shows in the marks.
+TEST_CASE("Portable byte-addressed storage layouts bind one buffer for a writer and a reader",
+          "[rhi][gpu][ordered-compute]")
+{
+    // A record above the Direct3D 12 structured stride limit is declared byte-addressed. Direct3D 12
+    // creates raw views for it; Vulkan and Metal bind the same buffer range as for a structured record.
+    DeviceOwner owner(true);
+    const rhi::DeviceHandle device = owner.Device;
+    constexpr usize OVERSIZED_RECORD_BYTES = 9232;
+    constexpr uint32 STORAGE_BINDING = 0;
+    rhi::RasterBinding write
+    {
+        .Binding = STORAGE_BINDING,
+        .Kind = rhi::RasterBindingKind::StorageReadWrite,
+        .Visibility = rhi::RasterVisibility::Compute,
+        .MinSize = OVERSIZED_RECORD_BYTES,
+        .IsByteAddressed = true,
+    };
+    rhi::RasterBinding read = write;
+    read.Kind = rhi::RasterBindingKind::StorageRead;
+    rhi::BindingLayoutHandle writeLayout;
+    rhi::BindingLayoutHandle readLayout;
+    REQUIRE(rhi::CreateBindingLayout(device, {&write, 1}, writeLayout) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::CreateBindingLayout(device, {&read, 1}, readLayout) == rhi::RasterStatus::Ready);
+    const StaticArray<uint8, OVERSIZED_RECORD_BYTES> bytes{};
+    rhi::BufferHandle buffer;
+    REQUIRE(rhi::CreateBuffer(device, {rhi::BufferRole::Storage, bytes.GetSize()}, GetBytes(bytes), buffer) ==
+            rhi::RasterStatus::Ready);
+    const rhi::RasterBindingResource resource{STORAGE_BINDING, buffer, 0, bytes.GetSize()};
+    rhi::BindingSetHandle writeSet;
+    rhi::BindingSetHandle readSet;
+    REQUIRE(rhi::CreateBindingSet(device, writeLayout, {&resource, 1}, writeSet) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::CreateBindingSet(device, readLayout, {&resource, 1}, readSet) == rhi::RasterStatus::Ready);
+    CHECK(rhi::GetStatus(device, writeSet) == rhi::RasterStatus::Ready);
+    CHECK(rhi::GetStatus(device, readSet) == rhi::RasterStatus::Ready);
+    // Only storage buffers have a byte-addressed declaration.
+    write.Kind = rhi::RasterBindingKind::UniformBuffer;
+    rhi::BindingLayoutHandle rejected;
+    CHECK(rhi::CreateBindingLayout(device, {&write, 1}, rejected) == rhi::RasterStatus::InvalidDescription);
+    CHECK(rhi::GetStatus(device, rejected) == rhi::RasterStatus::InvalidHandle);
+    REQUIRE(rhi::Destroy(device, readSet) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, writeSet) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, readLayout) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, writeLayout) == rhi::RasterStatus::Ready);
+    REQUIRE(rhi::Destroy(device, buffer) == rhi::RasterStatus::Ready);
+    owner.CheckDebugMessages();
+}
+
 TEST_CASE("Portable R12a indirect commands honor offsets, counts, strides and dispatch arguments",
           "[rhi][gpu][indirect]")
 {

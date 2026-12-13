@@ -436,9 +436,14 @@ Windows hardware or the production MSVC toolchain.
 - **Bindings.** Compute layouts support scalar uniform buffers, unfiltered
   `Texture2D` color views, and structured SRV/UAV buffers in register space zero.
   Use the generated compute reflection for the layout. A storage binding's
-  reflected `MinSize` supplies the native element stride (4, 8, or 16 bytes).
+  reflected `MinSize` supplies the native element stride: a multiple of four
+  bytes up to DXIL's 2,048-byte structured stride limit. A larger record sets
+  `RasterBinding::IsByteAddressed`; its shader declares `ByteAddressBuffer` or
+  `RWByteAddressBuffer`, and the backend binds a raw R32 typeless view counted
+  in 32-bit words. A structured shader resource never matches a byte-addressed
+  binding, nor a raw one a structured binding.
   Use a 256-byte-aligned offset and a range that contains a whole number of
-  elements. Storage buffers can also serve as vertex or indexed indirect inputs
+  elements (records, for a byte-addressed binding). Storage buffers can also serve as vertex or indexed indirect inputs
   when created with the corresponding role. A fragment stage may read a
   structured buffer through the same `StorageRead` binding (D6c); raster draws
   transition it to a shader-readable state before binding the set, as the

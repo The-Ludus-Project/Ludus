@@ -12,6 +12,8 @@ LUSLC = None
 REPOSITORY = None
 # Paths one luslc call accepts: shader_compiler::MAX_SOURCE_FILES, the snapshot file limit.
 MAX_FORMAT_FILES = 256
+# Names one luslc call accepts for --byte-address-record: shader_language::MAX_BYTE_ADDRESS_RECORDS.
+MAX_BYTE_ADDRESS_RECORDS = 64
 
 
 def run(*arguments, root):
@@ -132,6 +134,47 @@ class LuslcTests(unittest.TestCase):
                 "vertex-input\tcomposite.lusl:9\tpositionUv\t0",
             ],
         )
+
+    def test_byte_address_record_lowers_named_structs(self):
+        """--byte-address-record changes the generated Slang of the named struct's buffers, not the report."""
+        self.write(
+            "records.lusl",
+            "struct Hit\n{\n    float32x4 Color;\n    uint32 Count;\n};\n"
+            "RWStructuredBuffer<Hit> hits;\n"
+            "[stage(compute), threads(1, 1, 1)]\nvoid Main(in uint32x3 dispatchThread : DispatchThreadId)\n{\n"
+            "    hits[dispatchThread.x].Count = hits.GetDimensions();\n}\n",
+        )
+        plain = run("lower", "records.lusl", root=self.root)
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertIn("RWStructuredBuffer<Hit> hits : register(u0);", plain.stdout)
+        unmatched = run("lower", "records.lusl", "--byte-address-record", "Absent", root=self.root)
+        self.assertEqual((unmatched.returncode, unmatched.stdout), (0, plain.stdout))
+        report = self.root / "report.txt"
+        lowered = run("lower", "records.lusl", "--byte-address-record", "Absent", "--byte-address-record", "Hit",
+                      "--report", str(report), root=self.root)
+        self.assertEqual(lowered.returncode, 0, lowered.stderr)
+        self.assertIn("RWByteAddressBuffer hits : register(u0);", lowered.stdout)
+        self.assertIn(
+            "_luslRecordReference<uint>(hits, min(uint(dispatchThread.x), Hit._luslRecordLimit) * Hit._luslStride"
+            " + Hit._luslOffset_Count).Value = ",
+            lowered.stdout,
+        )
+        self.assertIn("return bytes / Hit._luslStride;", lowered.stdout)
+        self.assertEqual(report.read_text(encoding="utf-8"), "binding\trecords.lusl:6\thits\tRWStructuredBuffer\t0\n")
+
+    def test_byte_address_record_validates_names(self):
+        self.write("records.lusl", "static const uint32 COUNT = 4;\n")
+        for name in ("not-a-name", "9Lives", ""):
+            invalid = run("lower", "records.lusl", "--byte-address-record", name, root=self.root)
+            self.assertEqual(invalid.returncode, 2)
+            self.assertIn("--byte-address-record takes a struct name", invalid.stderr)
+        names = [argument for index in range(MAX_BYTE_ADDRESS_RECORDS + 1)
+                 for argument in ("--byte-address-record", f"Record{index}")]
+        accepted = run("lower", "records.lusl", *names[:2 * MAX_BYTE_ADDRESS_RECORDS], root=self.root)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        over = run("lower", "records.lusl", *names, root=self.root)
+        self.assertEqual(over.returncode, 2)
+        self.assertIn(f"at most {MAX_BYTE_ADDRESS_RECORDS} --byte-address-record names", over.stderr)
 
     def test_format_check_and_write(self):
         self.write("format.lusl", "static const uint32 COUNT=4;\n")
