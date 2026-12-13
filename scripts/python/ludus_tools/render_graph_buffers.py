@@ -15,6 +15,18 @@ WRITABLE_TEXTURE_VIEW = 'GraphWritableTextureView'
 MAX_STRIDE = 4096
 MAX_ELEMENTS = 16 * 1024 * 1024
 NATIVE_LAYOUT_ERROR = re.compile(r'^Ludus shader build: Native structured buffer binding ([0-9]+): (.+)$', re.M)
+# Largest structured-buffer element per target, in bytes, with the macro that the target's stage compiler defines. DXIL limits a structured element to 2,048 bytes
+# (DirectXShaderCompiler, include/dxc/DXIL/DxilConstants.h, kMaxStructBufferStride); a larger native record is lowered
+# to byte-address storage on that target. Matches rhi::MAX_DXIL_STRUCTURED_STRIDE_BYTES in rhi/raster.h.
+STRUCTURED_STRIDE_LIMITS = {'dxil': ('LUDUS_DXIL', 2048)}
+# Defined in a linked ray kernel that reads and writes its native record through byte-address storage.
+BYTE_ADDRESS_MACRO = 'LUDUS_GRAPH_BYTE_ADDRESS_RECORDS'
+# Replaced by the byte-address record definitions once the record layouts are reflected.
+RECORD_STORAGE_MARKER = '// LUDUS_GRAPH_RECORD_STORAGE\n'
+RECORD_SCALARS = {'float32': ('float', 'asfloat'), 'int32': ('int', 'asint'), 'uint32': ('uint', '')}
+WORD_BYTES = 4
+VECTOR3_STRIDE = 16
+LOAD_SUFFIXES = ('', '2', '3', '4')
 
 
 def is_native_record(record):
@@ -251,6 +263,167 @@ def collect_native_records(contracts, build):
     return records
 
 
+def byte_address_condition(stride):
+    """The preprocessor condition under which a native record of `stride` bytes uses byte-address storage.
+
+    None when every target keeps the record as a structured buffer element.
+    """
+    macros = [macro for macro, limit in STRUCTURED_STRIDE_LIMITS.values() if stride > limit]
+    return ' || '.join(f'defined({macro})' for macro in sorted(macros)) or None
+
+
+def native_record_declaration(type_name, is_writable, name, suffix=''):
+    """A native record buffer: structured, or byte-address storage where BYTE_ADDRESS_MACRO is defined."""
+    access = 'RW' if is_writable else ''
+    return (f'#if defined({BYTE_ADDRESS_MACRO})\n{access}ByteAddressBuffer {name}{suffix};\n'
+            f'#else\n{access}StructuredBuffer<{type_name}> {name}{suffix};\n#endif\n')
+
+
+def _record_value_type(shape):
+    kind = shape.get('kind')
+    if kind == 'struct':
+        return shape['name']
+    if kind == 'array':
+        return f"Array<{_record_value_type(shape['elementType'])}, {shape['elementCount']}>"
+    scalar = RECORD_SCALARS[(shape['elementType'] if kind == 'vector' else shape)['scalarType']][0]
+    return scalar if kind == 'scalar' else f"{scalar}{shape['elementCount']}"
+
+
+def _record_value_stride(shape, structs):
+    kind = shape.get('kind')
+    if kind == 'struct':
+        return structs[shape['name']][0]
+    if kind == 'array':
+        return shape['elementCount'] * _record_value_stride(shape['elementType'], structs)
+    width = shape['elementCount'] if kind == 'vector' else 1
+    return VECTOR3_STRIDE if width == 3 else WORD_BYTES * width
+
+
+def _collect_record_structs(shape, stride, structs, build, where):
+    """Map each struct name in `shape` to (stride, shape), checking each fixed array's element stride."""
+    kind = shape.get('kind')
+    if kind == 'struct':
+        name = shape.get('name')
+        build.require(type(name) is str and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name) is not None and
+                      structs.setdefault(name, (stride, shape))[0] == stride, 'ShaderInterface', where,
+                      'byte-address record structs need one global name and one size; '
+                      'declare each nested struct once at file scope')
+        for field in shape['fields']:
+            size = field.get('binding', {}).get('size')
+            offset = field.get('binding', {}).get('offset')
+            build.require(type(offset) is int and offset % WORD_BYTES == 0 and
+                          re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', field.get('name', '')) is not None,
+                          'ShaderInterface', where, 'byte-address record fields need word-aligned offsets')
+            _collect_record_structs(field['type'], size, structs, build, where)
+        return
+    if kind == 'array':
+        element = shape.get('elementType', {})
+        element_stride = shape.get('uniformStride')
+        _collect_record_structs(element, element_stride, structs, build, where)
+        build.require(type(shape.get('elementCount')) is int and shape['elementCount'] > 0 and
+                      element_stride == _record_value_stride(element, structs), 'ShaderInterface', where,
+                      f'a fixed array of {_record_value_type(element)} has a {element_stride}-byte element stride; '
+                      'byte-address records need the element size rounded to its alignment')
+        return
+    scalar = (shape.get('elementType', {}) if kind == 'vector' else shape).get('scalarType')
+    build.require(kind in ('scalar', 'vector') and scalar in RECORD_SCALARS and
+                  (kind == 'scalar' or shape.get('elementCount') in (2, 3, 4)), 'ShaderInterface', where,
+                  'byte-address record fields must use 32-bit float, int, uint, vectors, structs or fixed arrays')
+
+
+def _record_value_extension(type_name, stride, loads, store):
+    return (f'extension {type_name} : _luslIRecordValue\n{{\n'
+            f'    static const uint _luslStride = {stride};\n' + loads +
+            f'    static void _luslStore(RWByteAddressBuffer bytes, uint address, {type_name} value) {{ {store} }}\n'
+            '}\n')
+
+
+def byte_address_record_definitions(type_name, stride, shape, build):
+    """Slang definitions behind the `_lusl` record references that luslc's byte-address lowering emits.
+
+    The offsets and strides come from the authoritative (SPIR-V std430) record layout, so a record written
+    through byte-address storage on one target holds the same bytes as the structured record on another.
+    Scalars and vectors load and store whole 32-bit words (`Load` to `Load4`), which every DXIL shader
+    model accepts. See "Byte-address records" in docs/modules/tooling/shader-language.md.
+    """
+    structs = {}
+    _collect_record_structs(shape, stride, structs, build, type_name)
+    build.require(shape.get('name') == type_name, 'ShaderInterface', type_name,
+                  'the reflected native record differs from the selected Buffer type')
+    text = ('interface _luslIRecordValue\n{\n    static const uint _luslStride;\n'
+            '    static This _luslLoad(ByteAddressBuffer bytes, uint address);\n'
+            '    static This _luslLoad(RWByteAddressBuffer bytes, uint address);\n'
+            '    static void _luslStore(RWByteAddressBuffer bytes, uint address, This value);\n}\n')
+    for scalar, cast in RECORD_SCALARS.values():
+        for width, suffix in enumerate(LOAD_SUFFIXES, 1):
+            value = scalar if width == 1 else f'{scalar}{width}'
+            loads = ''.join(f'    static {value} _luslLoad({access}ByteAddressBuffer bytes, uint address) '
+                            f'{{ return {cast}(bytes.Load{suffix}(address)); }}\n' for access in ('', 'RW'))
+            text += _record_value_extension(value, VECTOR3_STRIDE if width == 3 else WORD_BYTES * width, loads,
+                                            f'bytes.Store{suffix}(address, asuint(value));')
+    text += ('extension<T : _luslIRecordValue, let N : int> Array<T, N> : _luslIRecordValue\n{\n'
+             '    static const uint _luslStride = uint(N) * T._luslStride;\n')
+    for access in ('', 'RW'):
+        text += (f'    static Array<T, N> _luslLoad({access}ByteAddressBuffer bytes, uint address)\n    {{\n'
+                 '        T values[N];\n'
+                 '        for (int i = 0; i < N; ++i) { values[i] = T._luslLoad(bytes, address + uint(i) * T._luslStride); }\n'
+                 '        return values;\n    }\n')
+    text += ('    static void _luslStore(RWByteAddressBuffer bytes, uint address, Array<T, N> value)\n    {\n'
+             '        for (int i = 0; i < N; ++i) { T._luslStore(bytes, address + uint(i) * T._luslStride, value[i]); }\n'
+             '    }\n}\n')
+    # Nested structs first: an extension names the extensions of its field types.
+    for name, (struct_stride, struct_shape) in reversed(list(structs.items())):
+        fields = [(field['name'], field['binding']['offset'], _record_value_type(field['type']))
+                  for field in struct_shape['fields']]
+        constants = ''.join(f'    static const uint _luslOffset_{field} = {offset};\n' for field, offset, _ in fields)
+        if name == type_name:
+            # An index past the largest allocation clamps to it before multiplying, so the address cannot wrap.
+            constants += f'    static const uint _luslRecordLimit = {build.ray.MAX_BUFFER_BYTES // struct_stride};\n'
+        loads = constants + ''.join(
+            f'    static {name} _luslLoad({access}ByteAddressBuffer bytes, uint address)\n    {{\n'
+            f'        {name} value;\n' +
+            ''.join(f'        value.{field} = {value}._luslLoad(bytes, address + {offset});\n'
+                    for field, offset, value in fields) +
+            '        return value;\n    }\n' for access in ('', 'RW'))
+        store = ' '.join(f'{value}._luslStore(bytes, address + {offset}, value.{field});'
+                         for field, offset, value in fields)
+        text += _record_value_extension(name, struct_stride, loads, store)
+    for access, setter in (('RW', '        [nonmutating] set { T._luslStore(Bytes, Address, newValue); }\n'),
+                           ('', '')):
+        reference = '_luslRecordReference' if access else '_luslReadOnlyRecordReference'
+        text += (f'struct {reference}<T : _luslIRecordValue>\n{{\n    {access}ByteAddressBuffer Bytes;\n'
+                 '    uint Address;\n'
+                 f'    __init({access}ByteAddressBuffer bytes, uint address) {{ Bytes = bytes; Address = address; }}\n'
+                 '    property T Value\n    {\n        get { return T._luslLoad(Bytes, Address); }\n' + setter +
+                 '    }\n}\n')
+    return text
+
+
+def define_record_storage(program, layouts, build):
+    """Select byte-address storage for each native record that a target cannot hold as a structured element."""
+    wrapper = program['ray_wrapper']
+    build.require(wrapper.count(RECORD_STORAGE_MARKER) == 1, 'ShaderInterface', program['id'],
+                  'linked shader is missing its native record storage declarations')
+    block = ''
+    records = {}
+    for (source, type_name, _) in program['native_graph_records'].values():
+        records[type_name] = layouts[(source, type_name)]
+    conditions = {byte_address_condition(stride) for stride, _ in records.values()} - {None}
+    if conditions:
+        build.require(len(records) == 1 and len(conditions) == 1, 'Capability', program['id'],
+                      'byte-address storage holds one native record type per linked shader')
+        slang_sources = program.get('native_record_slang_sources', [])
+        build.require(not slang_sources, 'Capability', slang_sources[0] if slang_sources else program['id'],
+                      'Direct3D 12 holds a native record larger than 2,048 bytes in byte-address storage, '
+                      'which only LUSL callbacks can address. Write the callbacks that use it in LUSL, or set the '
+                      "Buffer's access to Packed words.")
+        (type_name, (stride, shape)), = records.items()
+        block = (f'#if {conditions.pop()}\n#define {BYTE_ADDRESS_MACRO} 1\n#endif\n'
+                 f'#if defined({BYTE_ADDRESS_MACRO})\n' +
+                 byte_address_record_definitions(type_name, stride, shape, build) + '#endif\n')
+    return wrapper.replace(RECORD_STORAGE_MARKER, block, 1)
+
+
 def map_native_layout_error(output, program, target, snapshot):
     """Resolve the rejected shader binding to its authored Buffer declaration."""
     match = NATIVE_LAYOUT_ERROR.search(output)
@@ -265,7 +438,7 @@ def map_native_layout_error(output, program, target, snapshot):
     code = re.sub(r'/\*.*?\*/|//[^\n]*', lambda comment: ' ' + '\n' * comment[0].count('\n'), text, flags=re.S)
     declarations = list(re.finditer(rf'\bstruct\s+{re.escape(type_name)}\s*\{{', code))
     line = code.count('\n', 0, declarations[0].start()) + 1 if len(declarations) == 1 else 1
-    target_name = {'metal': 'Metal', 'spirv': 'Vulkan', 'wgsl': 'WebGPU'}.get(target, target)
+    target_name = {'metal': 'Metal', 'spirv': 'Vulkan', 'wgsl': 'WebGPU', 'dxil': 'Direct3D 12'}.get(target, target)
     return {'severity': 'error', 'message': f'{target_name} native structured buffer. {match[2]}',
             'program': program['id'], 'target': target, 'location': {'source': source, 'line': line}}
 

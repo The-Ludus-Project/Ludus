@@ -221,7 +221,7 @@
       "executable": "apps/editor/ludus_editor_tests",
       "arguments": ["[.editor-viewport-benchmark]"],
       "cmake_options": {"LUDUS_BUILD_EDITOR": "ON", "LUDUS_EDITOR_RENDER_PREVIEW": "ON"},
-      "environment": {},
+      "environment": {"LUDUS_VIEWPORT_PILOT": "standard"},
       "requires": ["editor", "shader-tools", "presentation", "gpu"],
       "trace": true,
       "parser": {"kind": "tagged-rows", "tables": [{"tag": "EDVIEW", "columns": ["workload", "sample", "cpu_ns", "gpu_ns", "latency_ns"], "key": ["workload"], "metrics": ["cpu_ns", "gpu_ns", "latency_ns"], "where": {}, "rows": 60}], "observe": ["R7ADAPTER"]},

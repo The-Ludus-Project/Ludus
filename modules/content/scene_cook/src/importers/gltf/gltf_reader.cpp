@@ -1338,8 +1338,13 @@ Status GltfReader::getTexture(JsonValue textureInfo,
     if (GetUnsigned(texture, "source", source) != Field::Ok)
     {
         // KHR_texture_basisu, EXT_texture_webp and similar name their source in an extension.
-        warn(codes::TEXTURE_UNREADABLE,
-             "texture has no core image source (compressed-texture extensions are unsupported)");
+        MessageBuilder message;
+        (void)message.Append("textures[")
+            .AppendUnsigned(index)
+            .Append("].source is missing or invalid. Skipped the ")
+            .Append(role)
+            .Append(" texture. Re-export with a core PNG or JPEG image source.");
+        warn(codes::TEXTURE_UNREADABLE, message.GetView());
         return Status::Ok;
     }
     bool isUsable = false;

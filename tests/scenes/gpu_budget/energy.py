@@ -51,6 +51,9 @@ def validate_plan(plan):
         if name == "stationary":
             require(is_count(window["duration_ns"]) and window["duration_ns"] > 0,
                     "Freeze stationary duration")
+            tolerance = window.get("tolerance_ns", 0)
+            require(is_count(tolerance) and tolerance <= plan["uncertainty_ns"],
+                    "Stationary tolerance cannot exceed clock uncertainty")
         elif plan["scope"] != "fixture":
             require(window["ticks"] > 0, "Active gameplay requires simulation progress")
         if plan["scope"] == "fixture":
@@ -127,7 +130,9 @@ def measure(plan, name, capture):
     ticks = capture["ticks"]
     require(is_count(ticks) and ticks == expected["ticks"], f"Completed {ticks} ticks, expected {expected['ticks']}")
     if name == "stationary":
-        require(end - start == expected["duration_ns"] and capture["resumed"] is True,
+        # Keep the observed time. Compare equal nominal durations only
+        # within the predeclared clock uncertainty and never rescale joules.
+        require(abs(end - start - expected["duration_ns"]) <= expected.get("tolerance_ns", 0) and capture["resumed"] is True,
                 "Stationary duration or resumed endpoint mismatch")
     margin = plan["uncertainty_ns"]
     first, last = capture["coverage_ns"]
@@ -173,7 +178,9 @@ def read_run(plan, run):
         require(capture["range_ns"][0] >= previous_end, "Overlapping or unordered windows")
         windows[name] = measure(plan, name, capture)
         previous_end = capture["range_ns"][1]
-    windows["route"] = combine([s for name, s in windows.items() if name != "stationary"])
+    active = [s for name, s in windows.items() if name != "stationary"]
+    if active:
+        windows["route"] = combine(active)
     return windows
 
 
@@ -252,7 +259,7 @@ def report_header(plan, idle):
     lines = [
         {"controlled": "CONTROLLED EXAMPLE ONLY. No device finding.",
          "fixture": "MetalBudget completion-polled fixture ONLY. Frozen scene, no gameplay claim.",
-         "standalone": "Qualified standalone Metal Release replay."}[plan["scope"]],
+         "standalone": "Standalone Metal Release replay. Only complete pairs enter the comparison."}[plan["scope"]],
         f"First room, #1510 {plan['package']}. {plan['device']}. {plan['conditions']}.",
         f"Replay {plan['replay']}. Image test {plan['quality']}.",
         f"{plan['instrument']} ({plan['domain']}). Resolution {plan['resolution_j']} J, "
@@ -264,29 +271,40 @@ def report_header(plan, idle):
         "Route sums active windows only. Misses count observed gaps over one target period.",
     ]
     if plan["scope"] == "standalone":
+        lines.append("The #1510 hash identifies the reference only. The measured package follows.")
         lines.append(f"Standalone SHA-256 {plan['standalone_sha256']}. Qualification {plan['qualification']}.")
     for name, window in plan["windows"].items():
         lines.append(f"{name} from {window['start']} to {window['end']}, {window['ticks']} expected ticks.")
     return lines, idle_w
 
 
-def report(data):
+def report(data, *, stationary_only=False):
     plan = data["plan"]
     validate_plan(plan)
+    if stationary_only:
+        plan = dict(plan, windows={"stationary": plan["windows"]["stationary"]})
     lines, idle_w = report_header(plan, data["idle"])
+    if stationary_only:
+        stop = plan["windows"]["stationary"]
+        lines = ["Stationary trial with the same qualification and endpoint checks",
+                 f"Stationary from {stop['start']} to {stop['end']}, {stop['ticks']} expected ticks, "
+                 f"{stop['duration_ns']} ±{stop.get('tolerance_ns', 0)} ns."]
     header = ("Block | Window | Setting | s | J | W | W above idle | Ticks | Frames | Hz | J/frame | "
               "nJ/output pixel | GPU p95 ms | Gap p95 ms | Gap p99 ms | Misses/gaps | Image | Budget failures or pass")
     lines.extend(["", header, " | ".join("---" for _ in header.split("|"))])
     pairs = []
     comparisons = ["Block | Window | Order | Full J / frames / verdict | Half J / frames / verdict | Half − full J/frame",
                    "--- | --- | --- | --- | --- | ---"]
-    names = [*plan["windows"], "route"]
+    names = ["stationary"] if stationary_only else [*plan["windows"], "route"]
     for index, block in enumerate(data["blocks"], 1):
         pair = {}
         reasons = []
         order = " then ".join(run["setting"] for run in block)
         for run in block:
             size = run["setting"]
+            if "excluded" in run:
+                reasons.append(f"{size} {run['excluded']}")
+                continue
             try:
                 require(size in SETTINGS and size not in pair, "Unexpected setting or repeated run")
                 pair[size] = read_run(plan, run)
@@ -311,7 +329,8 @@ def report(data):
     else:
         for name in names:
             lines.append(compare(plan, name, pairs))
-        lines.extend(window_candidates(plan, pairs))
+        if not stationary_only:
+            lines.extend(window_candidates(plan, pairs))
     return "\n".join(lines)
 
 

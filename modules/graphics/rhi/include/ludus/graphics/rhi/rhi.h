@@ -28,8 +28,9 @@ enum class Backend : ludus::foundation::uint8
     Metal,
     /// @brief Native Windows renderer using Direct3D 12 for Win32 and headless targets.
     ///
-    /// The current bring-up starts a device, clears and presents frames; shader, draw,
-    /// compute and resource operations report Unsupported or InvalidDescription.
+    /// After startup reaches Ready, use GetDeviceInfo to check whether the device
+    /// enabled portable raster and compute. Use GetFormatCapabilities for each
+    /// resource format and GetRayCapabilities for native ray tracing support.
     /// See docs/architecture/windows-direct3d12.md.
     Direct3D12
 };

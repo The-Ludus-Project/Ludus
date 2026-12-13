@@ -44,6 +44,13 @@ enum class SavedScatterState : foundation::uint8
     Unloadable,
 };
 
+/// A generated room's layer: the room ordinal and the layer ID within it.
+struct ScatterLayerKey final
+{
+    foundation::uint16 Room = 0;
+    foundation::uint8 Layer = 0;
+};
+
 /// @brief Staged generation of World-demo room scatter with author overrides, for one Editor World workspace.
 ///
 /// The accepted manifest changes only through Publish, RetryWithAuthoredValues or restoring the rooms' saved
@@ -80,8 +87,7 @@ public:
     /// The `index`th room's level; index below GetRoomCount.
     [[nodiscard]] const world_demo::Level& GetLevel(foundation::usize index) const noexcept;
     /// The layer of a generated room, or null when the session has no such room or layer.
-    [[nodiscard]] const content::procedural::ScatterLayer* FindLayerOrNull(foundation::uint16 room,
-                                                                           foundation::uint8 layer) const noexcept;
+    [[nodiscard]] const content::procedural::ScatterLayer* FindLayerOrNull(ScatterLayerKey key) const noexcept;
 
     /// @brief Lock a placement at the given values, replacing an existing override of the same identity.
     /// @return False, with the overrides unchanged, when the identity's room is not generated, the room already has

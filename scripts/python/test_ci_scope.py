@@ -582,7 +582,9 @@ class RequiredGateTests(unittest.TestCase):
         self.assertTrue(steps)
         compile_only = ("Configure the shader worker with verified authoring tools", "Check that each source compiles once",
                         "Build every default target with the Editor and shader worker",
-                        "Analyze document interactions and regressions", "Report compiler cache")
+                        "Analyze document interactions and regressions", "Report compiler cache",
+                        # Reads the configured build graph and depfiles; runs no tests (ADR 0028 build boundary).
+                        "Check the World Demo build boundary")
         # The one test step integration runs: quick generated-file comparisons on the built tree
         # (docs/development/continuous-integration.md#generated-sources).
         generated_sources = "Check checked-in generated sources"

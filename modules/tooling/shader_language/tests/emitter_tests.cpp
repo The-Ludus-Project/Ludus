@@ -1,11 +1,14 @@
 #include "preprocessor_test_support.hpp"
 
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/tooling/shader_language/limits.hpp>
 #include <ludus/tooling/shader_language/pipeline.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <string_view>
 
 namespace
 {
@@ -70,6 +73,76 @@ language::LoweringOptions WithBoundsChecks()
     language::LoweringOptions options;
     options.Emit.ShouldCheckBounds = true;
     return options;
+}
+
+constexpr std::string_view EDGES_DATA_NAME = "EdgesData";
+constexpr std::string_view ABSENT_NAME = "Absent";
+
+/// Lowering options that name `name` as a byte-address record.
+language::LoweringOptions WithByteAddressRecord(std::string_view name = EDGES_DATA_NAME, bool shouldCheckBounds = false)
+{
+    static const foundation::StaticArray<foundation::BorrowedView<const char>, 2> NAMES = {{
+        {EDGES_DATA_NAME.data(), EDGES_DATA_NAME.size()},
+        {ABSENT_NAME.data(), ABSENT_NAME.size()},
+    }};
+    language::LoweringOptions options;
+    options.Emit.ShouldCheckBounds = shouldCheckBounds;
+    options.Emit.ByteAddressRecords = foundation::BorrowedView<const foundation::BorrowedView<const char>>(
+        NAMES.GetData() + (name == EDGES_DATA_NAME ? 0 : 1),
+        1);
+    return options;
+}
+
+/// Records as a render-graph header declares them: `extern slang` structs and a struct of buffers.
+constexpr std::string_view RECORD_DECLARATIONS = R"(static const uint32 EDGE_COUNT = 256;
+static const uint32 WEIGHT_COUNT = 64;
+static const uint32 ROW_COUNT = 4;
+static const uint32 COLUMN_COUNT = 8;
+extern slang
+{
+    struct Edge
+    {
+        float32x4 Begin;
+        float32x4 End;
+    };
+    struct EdgesData
+    {
+        Edge Edges[EDGE_COUNT];
+        float32 Weights[WEIGHT_COUNT];
+        float32 Grid[ROW_COUNT][COLUMN_COUNT];
+        float32x4x4 Transform;
+        uint32 Count;
+        int32 Balance;
+    };
+    struct Marker
+    {
+        float32x4 Color;
+    };
+    struct Resources
+    {
+        RWStructuredBuffer<EdgesData> Hits;
+        StructuredBuffer<EdgesData> Source;
+        RWStructuredBuffer<Marker> Markers;
+    };
+    RWStructuredBuffer<EdgesData> shared;
+};
+)";
+
+/// RECORD_DECLARATIONS followed by `body`.
+std::string WithRecords(std::string_view body)
+{
+    std::string text(RECORD_DECLARATIONS);
+    text += body;
+    return text;
+}
+
+/// The address of record `index` of an EdgesData buffer, as the generated Slang spells it.
+std::string RecordAddress(std::string_view index)
+{
+    std::string text = "min(uint(";
+    text += index;
+    text += "), EdgesData._luslRecordLimit) * EdgesData._luslStride";
+    return text;
 }
 } // namespace
 
@@ -603,4 +676,294 @@ TEST_CASE("LUSL include directories serve #include and extern slang", "[shader-l
     request.IncludeDirectories =
         foundation::BorrowedView<const foundation::BorrowedView<const char>>(invalidDirectories.GetData(), 1);
     CHECK(language::LowerToSlang(request, language::LoweringOptions{}, result) == language::Status::InvalidRequest);
+}
+
+TEST_CASE("LUSL lowering spells byte-address record paths", "[shader-language][emitter][byte-address-records]")
+{
+    const Lowered lowered = Lower(WithRecords(R"(void Accumulate(inout float32 inoutWeight, in float32 amount)
+{
+    inoutWeight += amount;
+}
+void Write(in Resources resources, in uint32 record, in uint32 edge)
+{
+    resources.Hits[0].Edges[0].Begin = float32x4(0.0, 1.0, 0.0, 0.0);
+    resources.Hits[0].Weights[42] = 1.0;
+    EdgesData edges = resources.Source[0];
+    resources.Hits[record].Edges[edge].End = edges.Edges[edge].Begin;
+    resources.Hits[record].Grid[edge][record] *= 2.0;
+    Accumulate(inout resources.Hits[record].Weights[edge], 0.5);
+    resources.Hits[record].Edges[edge].Begin.xy = float32x2(1.0, 2.0);
+    resources.Hits[record].Edges[edge].End[record] = resources.Source[record].Edges[edge].End.w;
+    resources.Hits[record].Count++;
+    resources.Hits[record].Balance -= 3;
+    resources.Hits[record + 1] = edges;
+    float32x4 row = resources.Source[record].Transform[1];
+    resources.Markers[record].Color = row;
+}
+)"),
+                                  WithByteAddressRecord());
+    INFO(lowered.Diagnostics);
+    INFO(lowered.Text);
+    REQUIRE(lowered.Outcome == language::Status::Ready);
+    // A writer's field store: one reference whose address adds each step's offset.
+    CHECK(Contains(lowered.Text,
+                   "    _luslRecordReference<float4>(resources.Hits, " + RecordAddress("0u") +
+                       " + EdgesData._luslOffset_Edges + uint(0u) * Edge._luslStride + Edge._luslOffset_Begin).Value"
+                       " = float4(0.0f, 1.0f, 0.0f, 0.0f);\n"));
+    CHECK(Contains(lowered.Text,
+                   "    _luslRecordReference<float>(resources.Hits, " + RecordAddress("0u") +
+                       " + EdgesData._luslOffset_Weights + uint(42u) * float._luslStride).Value = 1.0f;\n"));
+    // A reader's whole-record load from a read-only buffer.
+    CHECK(Contains(lowered.Text,
+                   "    EdgesData edges = _luslReadOnlyRecordReference<EdgesData>(resources.Source, " +
+                       RecordAddress("0u") + ").Value;\n"));
+    // Runtime indices; the local copy keeps ordinary member access.
+    CHECK(Contains(lowered.Text,
+                   "    _luslRecordReference<float4>(resources.Hits, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Edges + uint(edge) * Edge._luslStride + Edge._luslOffset_End).Value"
+                       " = edges.Edges[edge].Begin;\n"));
+    // A two-dimensional array: the row's stride is that of its element array.
+    CHECK(Contains(lowered.Text,
+                   "    _luslRecordReference<float>(resources.Hits, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Grid + uint(edge) * Array<float, 8>._luslStride"
+                       " + uint(record) * float._luslStride).Value *= 2.0f;\n"));
+    // An inout argument binds the same spelling.
+    CHECK(Contains(lowered.Text,
+                   "    Accumulate(_luslRecordReference<float>(resources.Hits, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Weights + uint(edge) * float._luslStride).Value, 0.5f);\n"));
+    // A swizzle applies to the vector's value; a component index is a step of its own.
+    CHECK(Contains(lowered.Text,
+                   "    _luslRecordReference<float4>(resources.Hits, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Edges + uint(edge) * Edge._luslStride + Edge._luslOffset_Begin).Value"
+                       ".xy = float2(1.0f, 2.0f);\n"));
+    CHECK(Contains(lowered.Text,
+                   "    _luslRecordReference<float>(resources.Hits, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Edges + uint(edge) * Edge._luslStride + Edge._luslOffset_End"
+                       " + uint(record) * float._luslStride).Value = _luslReadOnlyRecordReference<float4>("
+                       "resources.Source, " +
+                       RecordAddress("record") +
+                       " + EdgesData._luslOffset_Edges + uint(edge) * Edge._luslStride + Edge._luslOffset_End).Value"
+                       ".w;\n"));
+    CHECK(Contains(lowered.Text,
+                   "    _luslRecordReference<uint>(resources.Hits, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Count).Value++;\n"));
+    // Signed updates wrap through their helper, which takes the reference as its inout target.
+    CHECK(Contains(lowered.Text,
+                   "(_luslRecordReference<int>(resources.Hits, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Balance).Value, 3);\n"));
+    CHECK(Contains(lowered.Text,
+                   "    _luslRecordReference<EdgesData>(resources.Hits, " + RecordAddress("record + 1u") +
+                       ").Value = edges;\n"));
+    // A matrix row is read from the matrix's value.
+    CHECK(Contains(lowered.Text,
+                   "    float4 row = _luslReadOnlyRecordReference<float4x4>(resources.Source, " +
+                       RecordAddress("record") + " + EdgesData._luslOffset_Transform).Value[1u];\n"));
+    // A struct the option does not name stays a native structured buffer in the same module.
+    CHECK(Contains(lowered.Text, "    resources.Markers[record].Color = row;\n"));
+    CHECK(Contains(lowered.Text, "resources.Hits[") == false);
+    CHECK(Contains(lowered.Text, "resources.Source[") == false);
+}
+
+TEST_CASE("LUSL lowering keeps bounds checks on byte-address record steps",
+          "[shader-language][emitter][byte-address-records]")
+{
+    const std::string source = WithRecords(
+        R"(float32 Read(in Resources resources, in float32 weights[WEIGHT_COUNT], in uint32 record, in uint32 edge)
+{
+    return resources.Source[record].Edges[edge].End[record] + resources.Source[record].Grid[edge][record] +
+           weights[edge];
+}
+)");
+    const Lowered lowered = Lower(source, WithByteAddressRecord(EDGES_DATA_NAME, true));
+    INFO(lowered.Diagnostics);
+    INFO(lowered.Text);
+    REQUIRE(lowered.Outcome == language::Status::Ready);
+    // The array and component steps keep their clamped index and failure code; the record index is
+    // only clamped to the last addressable record, as buffer indices are not bounds-checked.
+    CHECK(Contains(lowered.Text,
+                   "_luslReadOnlyRecordReference<float>(resources.Source, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Edges + uint(_luslCheckIndex0(uint(edge), 256u, 2u)) * "
+                       "Edge._luslStride + Edge._luslOffset_End + uint(_luslCheckIndex0(uint(record), 4u, 1u)) * "
+                       "float._luslStride).Value"));
+    CHECK(Contains(lowered.Text,
+                   "_luslReadOnlyRecordReference<float>(resources.Source, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Grid + uint(_luslCheckIndex0(uint(edge), 4u, 4u)) * "
+                       "Array<float, 8>._luslStride + uint(_luslCheckIndex0(uint(record), 8u, 3u)) * "
+                       "float._luslStride).Value"));
+    CHECK(Contains(lowered.Text, "weights[_luslCheckIndex0(uint(edge), 64u, 5u)]"));
+    CHECK(lowered.Result.BoundsChecks.GetSize() == 5);
+
+    const Lowered unchecked = Lower(source, WithByteAddressRecord());
+    REQUIRE(unchecked.Outcome == language::Status::Ready);
+    CHECK(Contains(unchecked.Text,
+                   "_luslReadOnlyRecordReference<float>(resources.Source, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Grid + uint(edge) * Array<float, 8>._luslStride"
+                       " + uint(record) * float._luslStride).Value"));
+    CHECK(Contains(unchecked.Text, "_luslCheckIndex") == false);
+}
+
+TEST_CASE("LUSL lowering spells byte-address buffer types and element counts",
+          "[shader-language][emitter][byte-address-records]")
+{
+    const std::string source = R"(struct EdgesData
+{
+    float32x4 Begin;
+    uint32 Count;
+};
+struct Marker
+{
+    float32x4 Color;
+};
+RWStructuredBuffer<EdgesData> hits;
+StructuredBuffer<EdgesData> source;
+StructuredBuffer<Marker> markers;
+float32x4 ReadBegin(in StructuredBuffer<EdgesData> records, in uint32 record)
+{
+    return records[record].Begin;
+}
+void StoreCount(in RWStructuredBuffer<EdgesData> records)
+{
+    records[0].Count = records.GetDimensions();
+}
+[stage(compute), threads(1, 1, 1)]
+void Main(in uint32x3 dispatchThread : DispatchThreadId)
+{
+    StoreCount(hits);
+    hits[1].Begin = ReadBegin(source, dispatchThread.x) + markers[0].Color;
+    hits[2].Count = source.GetDimensions() + markers.GetDimensions();
+}
+)";
+    const Lowered lowered = Lower(source, WithByteAddressRecord());
+    INFO(lowered.Diagnostics);
+    INFO(lowered.Text);
+    REQUIRE(lowered.Outcome == language::Status::Ready);
+    // Bindings keep their slots and registers; only the declared type changes.
+    CHECK(Contains(lowered.Text, "[[vk::binding(0, 0)]] RWByteAddressBuffer hits : register(u0);\n"));
+    CHECK(Contains(lowered.Text, "[[vk::binding(1, 0)]] ByteAddressBuffer source : register(t1);\n"));
+    CHECK(Contains(lowered.Text, "[[vk::binding(2, 0)]] StructuredBuffer<Marker> markers : register(t2);\n"));
+    // Parameters and whole-buffer arguments.
+    CHECK(Contains(lowered.Text, "float4 ReadBegin(ByteAddressBuffer records, uint record)\n"));
+    CHECK(Contains(lowered.Text,
+                   "    return _luslReadOnlyRecordReference<float4>(records, " + RecordAddress("record") +
+                       " + EdgesData._luslOffset_Begin).Value;\n"));
+    CHECK(Contains(lowered.Text, "void StoreCount(RWByteAddressBuffer records)\n"));
+    CHECK(Contains(lowered.Text, "    StoreCount(hits);\n"));
+    CHECK(Contains(lowered.Text, "ReadBegin(source, dispatchThread.x) + markers[0u].Color;\n"));
+    // The element count of a lowered buffer is its byte count over the record stride.
+    CHECK(Contains(lowered.Text,
+                   "(RWByteAddressBuffer resource)\n{\n    uint bytes;\n    resource.GetDimensions(bytes);\n"
+                   "    return bytes / EdgesData._luslStride;\n}\n"));
+    CHECK(Contains(lowered.Text,
+                   "(ByteAddressBuffer resource)\n{\n    uint bytes;\n    resource.GetDimensions(bytes);\n"
+                   "    return bytes / EdgesData._luslStride;\n}\n"));
+    CHECK(Contains(lowered.Text,
+                   "(StructuredBuffer<Marker> resource)\n{\n    uint count;\n    uint stride;\n"
+                   "    resource.GetDimensions(count, stride);\n    return count;\n}\n"));
+    // The slot table still reports the kinds LUSL declares.
+    REQUIRE(lowered.Result.Bindings.GetSize() == 3);
+    CHECK(lowered.Result.Bindings[0].Kind == language::ResourceKind::RWStructuredBuffer);
+    CHECK(lowered.Result.Bindings[1].Kind == language::ResourceKind::StructuredBuffer);
+
+    // Without a matching name the module is the one lowered without the option.
+    const Lowered plain = Lower(source);
+    const Lowered unmatched = Lower(source, WithByteAddressRecord(ABSENT_NAME));
+    REQUIRE(plain.Outcome == language::Status::Ready);
+    REQUIRE(unmatched.Outcome == language::Status::Ready);
+    CHECK(plain.Text == unmatched.Text);
+    CHECK(plain.Text != lowered.Text);
+    CHECK(Contains(plain.Text, "ByteAddressBuffer") == false);
+    CHECK(Contains(plain.Text, "_luslRecord") == false);
+    CHECK(Contains(plain.Text, "RWStructuredBuffer<EdgesData> hits : register(u0);\n"));
+}
+
+TEST_CASE("LUSL byte-address records keep the checker's read-only rule",
+          "[shader-language][emitter][byte-address-records]")
+{
+    const Lowered lowered = Lower(WithRecords(R"(void Write(in Resources resources)
+{
+    resources.Source[0].Weights[1] = 1.0;
+}
+)"),
+                                  WithByteAddressRecord());
+    CHECK(lowered.Outcome == language::Status::Failed);
+    CHECK(Contains(lowered.Diagnostics, "is read-only; declare it as RWStructuredBuffer"));
+    CHECK(lowered.Text.empty() == true);
+}
+
+TEST_CASE("LUSL lowering rejects byte-address record accesses it cannot spell",
+          "[shader-language][emitter][byte-address-records]")
+{
+    const std::string atomic = WithRecords(R"(void Bump(in uint32 record)
+{
+    InterlockedAdd(shared[record].Count, 1);
+}
+)");
+    const Lowered rejected = Lower(atomic, WithByteAddressRecord());
+    INFO(rejected.Diagnostics);
+    CHECK(rejected.Outcome == language::Status::Failed);
+    CHECK(HasCode(rejected, language::DiagnosticCode::ByteAddressRecordAccess) == true);
+    CHECK(Contains(rejected.Diagnostics, "byte-address-record-access: 'InterlockedAdd' cannot update a record"));
+    CHECK(rejected.Text.empty() == true);
+    // The same source lowers to Slang's InterlockedAdd while the buffer stays structured.
+    const Lowered native = Lower(atomic);
+    INFO(native.Diagnostics);
+    REQUIRE(native.Outcome == language::Status::Ready);
+    CHECK(Contains(native.Text, "InterlockedAdd(shared[record].Count, 1u)"));
+
+    // Slang cannot assign through a subscript of the reference's value, so a matrix row is not writable.
+    for (const std::string_view statement : {"resources.Hits[0].Transform[1] = float32x4(0.0);",
+                                             "resources.Hits[0].Transform[1][2] += 1.0;",
+                                             "Fill(out resources.Hits[0].Transform[1]);"})
+    {
+        std::string body = "void Fill(out float32x4 outRow)\n{\n    outRow = float32x4(1.0);\n}\n"
+                           "void Write(in Resources resources)\n{\n    ";
+        body += statement;
+        body += "\n}\n";
+        const Lowered row = Lower(WithRecords(body), WithByteAddressRecord());
+        INFO(statement);
+        INFO(row.Diagnostics);
+        CHECK(row.Outcome == language::Status::Failed);
+        CHECK(HasCode(row, language::DiagnosticCode::ByteAddressRecordAccess) == true);
+        CHECK(Lower(WithRecords(body)).Outcome == language::Status::Ready);
+    }
+    // The whole matrix is.
+    const Lowered whole = Lower(WithRecords(R"(void Write(in Resources resources, in float32x4x4 transform)
+{
+    resources.Hits[0].Transform = transform;
+}
+)"),
+                                WithByteAddressRecord());
+    INFO(whole.Diagnostics);
+    REQUIRE(whole.Outcome == language::Status::Ready);
+    CHECK(Contains(whole.Text,
+                   "_luslRecordReference<float4x4>(resources.Hits, " + RecordAddress("0u") +
+                       " + EdgesData._luslOffset_Transform).Value = transform;\n"));
+}
+
+TEST_CASE("LUSL EmitSlang bounds the byte-address record names", "[shader-language][emitter][byte-address-records]")
+{
+    Snapshot snapshot;
+    snapshot.AddFile("main.lusl", "void Use()\n{\n}\n");
+    REQUIRE(snapshot.Run() == language::Status::Ready);
+    language::SyntaxTree tree;
+    REQUIRE(language::Parse(snapshot.GetRequest(), snapshot.GetResult(), tree) == language::Status::Ready);
+    language::SemanticModel model;
+    REQUIRE(language::Check(snapshot.GetRequest(), snapshot.GetResult(), tree, model) == language::Status::Ready);
+    foundation::StaticArray<foundation::BorrowedView<const char>, language::MAX_BYTE_ADDRESS_RECORDS + 1> names{};
+    for (foundation::BorrowedView<const char>& name : names)
+    {
+        name = foundation::BorrowedView<const char>(EDGES_DATA_NAME.data(), EDGES_DATA_NAME.size());
+    }
+    language::EmitOptions options;
+    options.ByteAddressRecords =
+        foundation::BorrowedView<const foundation::BorrowedView<const char>>(names.GetData(),
+                                                                             language::MAX_BYTE_ADDRESS_RECORDS);
+    language::EmitResult result;
+    CHECK(language::EmitSlang(snapshot.GetRequest(), snapshot.GetResult(), tree, model, options, result) ==
+          language::Status::Ready);
+    options.ByteAddressRecords =
+        foundation::BorrowedView<const foundation::BorrowedView<const char>>(names.GetData(), names.GetSize());
+    CHECK(language::EmitSlang(snapshot.GetRequest(), snapshot.GetResult(), tree, model, options, result) ==
+          language::Status::InvalidRequest);
+    CHECK(result.Text.IsEmpty() == true);
 }

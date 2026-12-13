@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.29)
+project(LudusSkinStudy LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+find_package(Ludus CONFIG REQUIRED COMPONENTS GraphicsRenderer Resources Content FoundationFilesystem FoundationTime FoundationThreading)
+add_executable(skin_study capture.cpp)
+target_link_libraries(skin_study PRIVATE Ludus::GraphicsRenderer Ludus::Resources Ludus::Content
+    Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationThreading)
+ludus_apply_app_policy(skin_study)
+ludus_compile_renderer_shaders(TARGET skin_study SHADERS renderer_flat renderer_composite renderer_lit
+    renderer_lit_shadow renderer_shadow renderer_output renderer_reference renderer_reference_reduce)
+ludus_compile_ray_queries(TARGET skin_study NAME ray_query)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(skin_study PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+endif()

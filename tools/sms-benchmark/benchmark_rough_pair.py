@@ -321,66 +321,133 @@ def make_receivers(grid_width):
     return np.stack(np.meshgrid(axis, axis), axis=-1).reshape(-1, 2)
 
 
+def capture(output, compute, report, settings, schedule):
+    """Checkpoint complete images and account for every scheduled run, even on failure."""
+    receivers = make_receivers(settings['extent'])
+    arrays = dict(receivers=receivers)
+    runs = [dict(id=name, method=name.rsplit('-', 1)[0], seed=seed, status='excluded',
+                 reason='Earlier failure prevented capture.') for name, seed in schedule]
+    report.update(settings=settings, runs=runs)
+
+    def save():
+        np.savez(output / 'linear.npz', **arrays)
+        report['linear_sha256'] = hashlib.sha256((output / 'linear.npz').read_bytes()).hexdigest()
+        (output / 'report.json').write_text(json.dumps(report, indent=2, allow_nan=False)+'\n')
+
+    try:
+        if report.get('plan', {}).get('exploratory'):
+            from rough_pair_analysis import PRIMARY, read_study
+            original, frames = read_study(PRIMARY)
+            report['reference_archive_sha256'] = original['linear_sha256']
+            for key in ('coarse', 'reference'):
+                arrays[key] = frames[key].ravel()
+        else:
+            for order, key in ((30, 'coarse'), (34, 'reference')):
+                arrays[key] = rough_pair.quadrature(receivers, LIGHT, WIDTH, CURVATURE, HALF_EXTENT, order)
+        reference = arrays['reference']
+        report['quadrature_max_absolute_difference'] = float(np.max(np.abs(arrays['coarse']-reference)))
+        np.testing.assert_allclose(arrays['coarse'], reference, rtol=0, atol=1e-7)
+    except Exception as error:
+        for run in runs:
+            run['reason'] = f'Quadrature failed: {error}'
+        save()
+        raise
+
+    for run in runs:
+        method = run['method']
+        name = run['id']
+        del run['reason']
+        try:
+            image, result = compute.render(method, receivers, settings['extent'], settings['seconds'],
+                                           settings['budget'], settings['batch'], run['seed'])
+            standard_error = result.pop('standard_error')
+            arrays[name] = image
+            arrays[f"{method}-standard-error-{name.rsplit('-', 1)[1]}"] = standard_error
+            error = image-reference
+            run.update(result, rmse=float(np.sqrt(np.mean(error**2))), mean_error=float(np.mean(error)),
+                       max_standardized_error=float(np.max(np.abs(error) / np.maximum(standard_error, 1e-9))))
+            if np.any(np.abs(error) > 6 * standard_error + 0.00001):
+                raise RuntimeError(f'{name} disagrees with independent quadrature.')
+            run.update(status='completed')
+        except Exception as failure:
+            run.update(status='failed', reason=str(failure))
+            raise
+        finally:
+            if 'plan' in report or run['status'] != 'completed':
+                save()
+        print(json.dumps(run), flush=True)
+    if len(runs) > len(settings['methods']):
+        report['mean_variance_across_seeds'] = {
+            method: float(np.var([arrays[r['id']] for r in runs if r['method'] == method],
+                                 axis=0, ddof=1).mean()) for method in settings['methods']}
+    save()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--luslc', type=Path, help='luslc that lowers the shaders (default: ./scripts/bootstrap-luslc)')
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--seconds', type=float, default=0.25, help='Seconds per estimator per seed.')
-    parser.add_argument('--budget', choices=('gpu', 'wall'), default='gpu')
-    parser.add_argument('--extent', type=int, default=8)
-    parser.add_argument('--batch', type=int, default=128)
-    parser.add_argument('--runs', type=int, default=3)
-    parser.add_argument('--methods', choices=METHODS, nargs='+', default=DIRECT_METHODS)
+    parser.add_argument('--study', choices=('primary', 'exploratory'), help='Use a fixed RT1 schedule.')
+    parser.add_argument('--seconds', type=float, help='Seconds per estimator per seed (default 0.25).')
+    parser.add_argument('--budget', choices=('gpu', 'wall'))
+    parser.add_argument('--extent', type=int)
+    parser.add_argument('--batch', type=int)
+    parser.add_argument('--runs', type=int)
+    parser.add_argument('--methods', choices=METHODS, nargs='+')
     parser.add_argument('--probe-only', action='store_true')
     arguments = parser.parse_args()
-    if (not np.isfinite(arguments.seconds) or min(arguments.seconds, arguments.extent, arguments.runs) <= 0
-            or not 2 <= arguments.batch <= MAX_SAMPLES_PER_LANE):
+    report = {}
+    if arguments.study:
+        if arguments.probe_only or any(value is not None for value in (
+                arguments.seconds, arguments.budget, arguments.extent, arguments.batch, arguments.runs,
+                arguments.methods)):
+            parser.error('Use --study without probe or sampling overrides to preserve the plan.')
+        from rough_pair_analysis import PLAN, EXPLORATORY
+        plan = PLAN if arguments.study == 'primary' else EXPLORATORY
+        report['plan'] = plan
+        settings = dict(extent=plan['extent'], batch=plan['batch'], seconds=plan['wall_seconds'],
+                        budget='wall', methods=plan['methods'])
+        schedule = plan['runs']
+    else:
+        settings = dict(extent=8, batch=128, seconds=0.25, budget='gpu', methods=DIRECT_METHODS)
+        settings.update({key: vars(arguments)[key] for key in settings if vars(arguments)[key] is not None})
+        methods = settings['methods']
+        trials = 3 if arguments.runs is None else arguments.runs
+        schedule = []
+        for trial in range(trials):
+            first = trial % len(methods)
+            schedule.extend((f'{method}-{trial}', 1000+trial) for method in methods[first:] + methods[:first])
+    if (not np.isfinite(settings['seconds']) or min(settings['seconds'], settings['extent']) <= 0
+            or not schedule or not 2 <= settings['batch'] <= MAX_SAMPLES_PER_LANE):
         parser.error('Use positive benchmark parameters and a batch of at least two samples.')
+    settings.update(connection_pool_size=CONNECTION_POOL_SIZE, width=WIDTH, curvature=CURVATURE,
+                    half_extent=HALF_EXTENT, light=LIGHT.tolist())
     arguments.output.mkdir(parents=True, exist_ok=False)
-    discrete = connections.check_discrete()
+    try:
+        compute = prepare(arguments, report)
+    except Exception as failure:
+        if arguments.study:
+            report.update(settings=settings, runs=[
+                dict(id=name, method=name.rsplit('-', 1)[0], seed=seed, status='excluded',
+                     reason=f'Preparation failed: {failure}') for name, seed in schedule])
+            (arguments.output / 'report.json').write_text(json.dumps(report, indent=2)+'\n')
+        raise
+    print(json.dumps(report), flush=True)
+    if arguments.probe_only:
+        (arguments.output / 'report.json').write_text(json.dumps(report, indent=2)+'\n')
+    else:
+        capture(arguments.output, compute, report, settings, schedule)
+
+
+def prepare(arguments, report):
+    report['discrete'] = connections.check_discrete()
     compute = Compute(arguments.output, arguments.compiler, arguments.luslc)
-    report = dict(discrete=discrete, adapter=compute.adapter, shader_sha256=compute.hashes,
-                  pipeline_setup_seconds=compute.setup_seconds, probe=compute.probe(9137))
+    report.update(pipeline_setup_seconds=compute.setup_seconds,
+                  adapter=compute.adapter, shader_sha256=compute.hashes, probe=compute.probe(9137))
     report['probe']['cached-neighbors'] = compute.probe_cache(9137)
     report['probe'].update(compute.probe_connections(9137))
-    print(json.dumps(report), flush=True)
-    if not arguments.probe_only:
-        receivers = make_receivers(arguments.extent)
-        reference = rough_pair.quadrature(receivers, LIGHT, WIDTH, CURVATURE, HALF_EXTENT, 30)
-        refined = rough_pair.quadrature(receivers, LIGHT, WIDTH, CURVATURE, HALF_EXTENT, 34)
-        report['quadrature_max_absolute_difference'] = float(np.max(np.abs(reference-refined)))
-        np.testing.assert_allclose(reference, refined, rtol=0, atol=1e-7)
-        results = []
-        arrays = dict(receivers=receivers, reference=refined)
-        for trial in range(arguments.runs):
-            first = trial % len(arguments.methods)
-            methods = arguments.methods[first:] + arguments.methods[:first]
-            for method in methods:
-                image, result = compute.render(method, receivers, arguments.extent, arguments.seconds,
-                                               arguments.budget, arguments.batch, 1000+trial)
-                error = image-refined
-                standard_error = result.pop('standard_error')
-                result.update(method=method, rmse=float(np.sqrt(np.mean(error**2))),
-                              mean_error=float(np.mean(error)),
-                              max_standardized_error=float(np.max(np.abs(error) / np.maximum(standard_error, 1e-9))))
-                if np.any(np.abs(error) > 6 * standard_error + 0.00001):
-                    raise RuntimeError(f'{method} seed {1000+trial} disagrees with independent quadrature.')
-                arrays[f'{method}-{trial}'] = image
-                arrays[f'{method}-standard-error-{trial}'] = standard_error
-                results.append(result)
-                print(json.dumps(result), flush=True)
-        report['runs'] = results
-        if arguments.runs > 1:
-            report['mean_variance_across_seeds'] = {
-                method: float(np.var([arrays[f'{method}-{trial}'] for trial in range(arguments.runs)],
-                                     axis=0, ddof=1).mean()) for method in arguments.methods}
-        report['settings'] = dict(connection_pool_size=CONNECTION_POOL_SIZE, extent=arguments.extent,
-                                  batch=arguments.batch, seconds=arguments.seconds, budget=arguments.budget,
-                                  methods=arguments.methods, width=WIDTH, curvature=CURVATURE,
-                                  half_extent=HALF_EXTENT, light=LIGHT.tolist())
-        np.savez(arguments.output / 'linear.npz', **arrays)
-    (arguments.output / 'report.json').write_text(json.dumps(report, indent=2)+'\n')
+    return compute
 
 
 if __name__ == '__main__':

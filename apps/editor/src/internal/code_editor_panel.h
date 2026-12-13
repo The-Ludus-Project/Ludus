@@ -1,7 +1,5 @@
 #pragma once
 
-#include <ludus/foundation/base/types.h>
-
 #include <QWidget>
 
 namespace ludus::editor
@@ -22,8 +20,5 @@ public:
     explicit CodeEditorPanel(CodeEditor* editor,
                              CodeDocumentController* controllerOrNull = nullptr,
                              QWidget* parentOrNull = nullptr);
-
-private:
-    CodeEditor* mEditor;
 };
 } // namespace ludus::editor

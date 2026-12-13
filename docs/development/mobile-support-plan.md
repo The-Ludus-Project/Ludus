@@ -392,7 +392,7 @@ swapchain generations. The table describes their four numeric fields.
 | Android `driver` | Driver version | Vulkan API version | Vendor ID | Device ID |
 | Android `retirement-capability` | Extension advertised | Feature bit | — | — |
 | Android `swapchain` | Minimum images | Maximum images, zero for unbounded | Requested images | Returned images |
-| `geometry` | Width in pixels | Height in pixels | Android pre-transform | Android desired image count |
+| `geometry` | Width in pixels | Height in pixels | Android surface [`currentTransform`](../architecture/mobile-application-lifecycle.md#surfaces-and-generations) | Android desired image count |
 
 Check `retirement-enabled` for the enabled Android path, `command` for
 GameActivity delivery, `retire-begin` for the old generation and pending work,

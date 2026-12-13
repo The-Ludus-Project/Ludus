@@ -1,0 +1,26 @@
+// Pass 0 writes known values into the shared native record: its header, the first and last valid edges and one
+// enabled weight. Every other byte keeps the graph's zeroed initial storage.
+#include "scene_shader.luslh"
+#include "graph_resources.luslh"
+
+// The edge capacity of EdgesData in edges.luslh; the generated graph_resources.luslh declares the record
+// types but not that header's constants.
+static const uint32 MAX_EDGE_COUNT = 256;
+
+// The one weight the writer enables; the reader must sample exactly this index.
+static const uint32 SELECTED_WEIGHT = 42;
+
+float32x3 TracePrimary(in SceneContext scene, in RayLaunch launch, inout RayQueryContext inoutQueries,
+                       in TracePrimaryResources resources)
+{
+    if (launch.PositionPixel.x == 0 && launch.PositionPixel.y == 0)
+    {
+        resources.Hits[0].EdgesCount = MAX_EDGE_COUNT;
+        resources.Hits[0].TotalWeight = 1.0;
+        resources.Hits[0].Padding = uint32x2(7, 9);
+        resources.Hits[0].Edges[0].Begin = float32x4(0.0, 1.0, 0.0, 0.0);
+        resources.Hits[0].Edges[MAX_EDGE_COUNT - 1].End = float32x4(0.25, 0.5, 0.75, 1.0);
+        resources.Hits[0].Weights[SELECTED_WEIGHT] = 1.0;
+    }
+    return float32x3(0.0);
+}

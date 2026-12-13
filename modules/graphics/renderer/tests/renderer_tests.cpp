@@ -1,3 +1,5 @@
+#include "../src/internal/environment_data.h"
+#include "../src/internal/half_float.h"
 #include "../src/internal/reference_data.h"
 #include "internal/lifecycle.h"
 #include "internal/resources.h"
@@ -2569,6 +2571,26 @@ TEST_CASE("Pending viewport replacements retain the drawable view through failur
     REQUIRE(session.Renderer.Release(other) == rhi::RasterStatus::Ready);
 }
 
+// Thanks to Matias, "The road to 16-bit floats GPU is paved with our blood", Yosoygames (2022),
+// https://www.yosoygames.com.ar/wp/2022/01/the-road-to-16-bit-floats-gpu-is-paved-with-our-blood/
+// for prompting a precision check. Here we test the stored channel bits before shader arithmetic.
+TEST_CASE("HDR environment upload rounds half channels to nearest with even ties", "[renderer][authored]")
+{
+    using rr::internal::EncodeHalf;
+    CHECK(EncodeHalf(0.0F) == 0);
+    CHECK(EncodeHalf(0x1.fffffep-26F) == 0);
+    CHECK(EncodeHalf(0x1p-25F) == 0);
+    CHECK(EncodeHalf(0x1.000002p-25F) == 1);
+    CHECK(EncodeHalf(0x1.8p-25F) == 1);
+    CHECK(EncodeHalf(0x1p-24F) == 1);
+    CHECK(EncodeHalf(0x1.8p-24F) == 2);
+    CHECK(EncodeHalf(0x1.4p-23F) == 2);
+    CHECK(EncodeHalf(0x1.ffcp-15F) == 0x0400);
+    CHECK(EncodeHalf(0x1p-14F) == 0x0400);
+    CHECK(EncodeHalf(0x1.ffep-1F) == 0x3c00);
+    CHECK(EncodeHalf(65504.0F) == 0x7bff);
+}
+
 TEST_CASE("HDR environment preparation rejects invalid input and preserves empty ownership", "[renderer][authored]")
 {
     Session session;
@@ -2619,6 +2641,71 @@ TEST_CASE("Authored tangent frame overrides the UV fallback and preserves mirror
     surface.AreAuthoredInputsEnabled = false;
     CHECK(reference::ApplyReferenceNormal(triangle, surface, normalWorld, {1, 0, 0}, .2F, .3F) ==
           math::Vector3{1, 0, 0});
+}
+
+// Thanks to Eric Arnebäck, "How to Sanity Check your Spherical Harmonics Projection Code",
+// https://erkaman.github.io/posts/sh_sanity_check.html. Irradiance includes the extra cosine integral of pi.
+TEST_CASE("Uniform HDR radiance contributes only to the constant diffuse band", "[renderer][authored]")
+{
+    constexpr float32 COEFFICIENT_TOLERANCE = 1e-5F;
+    static constexpr uint32 MAP_WIDTH = 4;
+    const uint32 width = GENERATE(1U, MAP_WIDTH);
+    rr::internal::EnvironmentData environment;
+    environment.IsCpuOnly = true;
+    environment.Width = width;
+    environment.Height = width == 1 ? 1 : width / 2;
+    REQUIRE(environment.Pixels.TryResize(static_cast<usize>(width) * environment.Height));
+    for (math::Vector4& pixel : environment.Pixels)
+    {
+        pixel = {1, 2, 0.5F, 1};
+    }
+    rr::internal::ProjectEnvironmentIrradiance(environment);
+    const float64 constant = 2 * math::Sqrt(math::kPi) * math::kPi;
+    CHECK(environment.Irradiance[0].X == Catch::Approx(constant).margin(COEFFICIENT_TOLERANCE));
+    CHECK(environment.Irradiance[0].Y == Catch::Approx(2 * constant).margin(COEFFICIENT_TOLERANCE));
+    CHECK(environment.Irradiance[0].Z == Catch::Approx(constant * 0.5).margin(COEFFICIENT_TOLERANCE));
+    for (usize i = 1; i < rr::internal::ENVIRONMENT_SH_COUNT; ++i)
+    {
+        CAPTURE(width, i);
+        CHECK(math::Abs(environment.Irradiance[i].X) < COEFFICIENT_TOLERANCE);
+        CHECK(math::Abs(environment.Irradiance[i].Y) < COEFFICIENT_TOLERANCE);
+        CHECK(math::Abs(environment.Irradiance[i].Z) < COEFFICIENT_TOLERANCE);
+    }
+}
+
+TEST_CASE("Adding a uniform HDR background preserves directional diffuse lighting", "[renderer][authored]")
+{
+    constexpr uint32 WIDTH = 4;
+    constexpr uint32 HEIGHT = 2;
+    constexpr float32 BRIGHT_RADIANCE = 8;
+    constexpr float32 TOLERANCE = 1e-5F;
+    rr::internal::EnvironmentData emitter;
+    emitter.IsCpuOnly = true;
+    emitter.Width = WIDTH;
+    emitter.Height = HEIGHT;
+    REQUIRE(emitter.Pixels.TryResize(static_cast<usize>(WIDTH) * HEIGHT));
+    emitter.Pixels[0].X = BRIGHT_RADIANCE;
+    rr::internal::ProjectEnvironmentIrradiance(emitter);
+    rr::internal::EnvironmentData sky;
+    sky.IsCpuOnly = true;
+    sky.Width = WIDTH;
+    sky.Height = HEIGHT;
+    REQUIRE(sky.Pixels.TryResize(static_cast<usize>(WIDTH) * HEIGHT));
+    for (math::Vector4& pixel : sky.Pixels)
+    {
+        pixel = {1, 2, 0, 1};
+    }
+    sky.Pixels[0].X += BRIGHT_RADIANCE;
+    rr::internal::ProjectEnvironmentIrradiance(sky);
+    REQUIRE(emitter.Irradiance[1].X > 0);
+    CHECK(sky.Irradiance[0].X > emitter.Irradiance[0].X);
+    for (usize i = 1; i < rr::internal::ENVIRONMENT_SH_COUNT; ++i)
+    {
+        CAPTURE(i);
+        CHECK(sky.Irradiance[i].X == Catch::Approx(emitter.Irradiance[i].X).margin(TOLERANCE));
+        CHECK(math::Abs(sky.Irradiance[i].Y) < TOLERANCE);
+        CHECK(sky.Irradiance[i].Z == 0);
+    }
 }
 
 TEST_CASE("HDR importance sampling uses exact solid angles and leaves dark cells unselected", "[renderer][authored]")

@@ -121,6 +121,67 @@ TEST_CASE("Ray/sphere: hit, tangent, miss, inside start, negative radius", "[mat
             MathStatus::InvalidArgument);
 }
 
+TEST_CASE("Ray/sphere preserves small chords at large distances", "[math][queries]")
+{
+    // At this distance even a double cannot represent distance squared plus one.
+    constexpr float DISTANCE = 0x1p30F;
+    constexpr double CENTER = static_cast<double>(DISTANCE);
+    constexpr Sphere UNIT{{0, 0, 0}, 1};
+    constexpr RayInterval FORWARD{0, kInf};
+    RayHit hit{};
+    Ray3 ray{{-DISTANCE, 0, 0}, {1, 0, 0}};
+
+    SECTION("The full diameter survives, including a query restricted to the entrance")
+    {
+        REQUIRE(TryRaySphere(ray, UNIT, FORWARD, hit) == MathStatus::Success);
+        REQUIRE(hit.Result == HitResult::Hit);
+        CHECK(hit.EntryT == CENTER - 1);
+        CHECK(hit.ExitT == CENTER + 1);
+        REQUIRE(TryRaySphere(ray, UNIT, {0, CENTER - 1}, hit) == MathStatus::Success);
+        REQUIRE(hit.Result == HitResult::Hit);
+        CHECK(hit.EntryT == CENTER - 1);
+        CHECK(hit.ExitT == hit.EntryT);
+    }
+    SECTION("The tangent separates adjacent representable offsets")
+    {
+        ray.Origin.Y = 1;
+        REQUIRE(TryRaySphere(ray, UNIT, FORWARD, hit) == MathStatus::Success);
+        REQUIRE(hit.Result == HitResult::Hit);
+        CHECK(hit.EntryT == CENTER);
+        CHECK(hit.ExitT == CENTER);
+
+        ray.Origin.Y = std::nextafter(1.0F, 0.0F);
+        const double height = static_cast<double>(ray.Origin.Y);
+        const double halfChord = std::sqrt(1 - height * height);
+        constexpr double ENDPOINT_TOLERANCE = 2 * CENTER * std::numeric_limits<double>::epsilon();
+        REQUIRE(TryRaySphere(ray, UNIT, FORWARD, hit) == MathStatus::Success);
+        REQUIRE(hit.Result == HitResult::Hit);
+        CHECK(Close(hit.EntryT, CENTER - halfChord, ENDPOINT_TOLERANCE));
+        CHECK(Close(hit.ExitT, CENTER + halfChord, ENDPOINT_TOLERANCE));
+
+        ray.Origin.Y = std::nextafter(1.0F, 2.0F);
+        REQUIRE(TryRaySphere(ray, UNIT, FORWARD, hit) == MathStatus::Success);
+        CHECK(hit.Result == HitResult::Miss);
+        ray.Origin.Y = 2;
+        REQUIRE(TryRaySphere(ray, UNIT, FORWARD, hit) == MathStatus::Success);
+        CHECK(hit.Result == HitResult::Miss);
+    }
+    SECTION("A non-unit oblique ray reports parameters in the original direction scale")
+    {
+        constexpr Sphere SPHERE{{0, 0, 0}, 5};
+        ray = {{-3 * DISTANCE, -4 * DISTANCE, 0}, {3, 4, 0}};
+        REQUIRE(TryRaySphere(ray, SPHERE, FORWARD, hit) == MathStatus::Success);
+        REQUIRE(hit.Result == HitResult::Hit);
+        CHECK(hit.EntryT == CENTER - 1);
+        CHECK(hit.ExitT == CENTER + 1);
+        ray.Origin.Z = 5;
+        REQUIRE(TryRaySphere(ray, SPHERE, FORWARD, hit) == MathStatus::Success);
+        REQUIRE(hit.Result == HitResult::Hit);
+        CHECK(hit.EntryT == CENTER);
+        CHECK(hit.ExitT == CENTER);
+    }
+}
+
 TEST_CASE("Closest points between segments: skew, parallel, degenerate", "[math][queries]")
 {
     SegmentClosest sc{};

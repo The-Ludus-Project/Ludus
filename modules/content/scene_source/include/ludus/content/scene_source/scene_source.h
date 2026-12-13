@@ -176,6 +176,10 @@ struct SourceRoughConductor final
     foundation::math::Vector3d Eta{1, 1, 1};
     /// Nonnegative, bounded imaginary part of the index of refraction.
     foundation::math::Vector3d Extinction{};
+    /// Measured index spectrum named by `"index_spectrum"` (a Mix conductor only), or ConductorSpectrum::None.
+    /// When it names a metal, Eta and Extinction hold that metal's index at the RGB read wavelengths
+    /// (scene_format::SetConductorSpectrumRgbIndex) and spectral transport reads the table itself.
+    scene_format::ConductorSpectrum IndexSpectrum = scene_format::ConductorSpectrum::None;
 };
 
 /// Rough dielectric coat of a source CoatedConductor, with a non-scattering absorbing medium beneath it.

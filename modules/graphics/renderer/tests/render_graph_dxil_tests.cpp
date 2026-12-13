@@ -20,6 +20,7 @@
 #include <ludus/runtime/shader_development/reload.hpp>
 
 #include "render_graph_gpu_fixture.h"
+#include "render_graph_native_edge_table_check.h"
 #include "renderer_composite.h"
 #include "rg2_bound.h"
 #include "rg2_surface.h"
@@ -100,6 +101,20 @@ TEST_CASE("Render graphs built for the dxil profile cook signed DXIL stages", "[
     // The compiled headers carry the same plans; their programs need the composite stages.
     CHECK(packages::rg2_surface::MakePlan().Passes.GetSize() != 0);
     CHECK(packages::rg2_bound::MakePlan().Passes.GetSize() != 0);
+}
+
+TEST_CASE("Direct3D 12 ordered scene compute shares an oversized native record through byte-address views",
+          "[render-graph][dxil][compute-ray-tracing][native-edge-table]")
+{
+    // Issue 2222: the 9,232-byte EdgesData record exceeds DXIL's 2,048-byte structured element limit, so the writer
+    // and the reader address one graph allocation through writable and read-only raw views.
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_NATIVE_EDGE_TABLE_DIRECTORY, "rg2_native_edge_table.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    CHECK(IsSignedDxil(programs.RayCompute.Artifact.Dxil) == true);
+    CHECK(IsSignedDxil(programs.RecordReadCompute.Artifact.Dxil) == true);
+    CheckNativeEdgeTable<GraphGpuFixture>(package->GetPlan(), programs, WIDTH, HEIGHT);
 }
 
 TEST_CASE("The Windows shader worker reloads a running Direct3D 12 graph", "[.native-dxil-reload]")

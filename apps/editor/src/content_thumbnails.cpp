@@ -39,8 +39,7 @@ namespace format = content::scene_format;
 
 /// Bytes of the width, height and byte count header in front of a cooked texture's texels.
 constexpr qint64 TEXTURE_HEADER_BYTES = sizeof(format::TextureRecord);
-/// Source rows averaged into one thumbnail row. Each is one contiguous read; two hide most aliasing on
-/// downsampled textures while keeping a 4096 texel tall texture to a few hundred small reads.
+/// At most one pair of source rows per thumbnail row keeps a 4096-texel image to a few hundred small reads.
 constexpr int VERTICAL_SAMPLES = 2;
 /// Checkerboard cells across a translucent thumbnail.
 constexpr int CHECKER_CELLS = 4;
@@ -190,11 +189,14 @@ struct SrgbTable final
         const uint32 endRow = qMax(firstRow + 1, static_cast<uint32>(static_cast<uint64>(y + 1) * height / outHeight));
         const uint32 span = endRow - firstRow;
         const int samples = qMin(VERTICAL_SAMPLES, static_cast<int>(span));
+        // Mirror the first quarter-point about the footprint centre. Rounding both quarter-points up
+        // selects the same stripe colour twice whenever the row span is a multiple of four.
+        const uint32 inset = span / (2 * VERTICAL_SAMPLES);
         sums.fill(0);
         counts.fill(0);
         for (int sample = 0; sample < samples; ++sample)
         {
-            const uint32 sourceRow = firstRow + static_cast<uint32>((2 * sample + 1) * span / (2 * samples));
+            const uint32 sourceRow = sample == 0 ? firstRow + inset : endRow - 1 - inset;
             if (file.seek(TEXTURE_HEADER_BYTES + static_cast<qint64>(sourceRow) * rowBytes) == false ||
                 file.read(row.data(), rowBytes) != rowBytes)
             {

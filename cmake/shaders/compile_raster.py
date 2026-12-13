@@ -237,7 +237,13 @@ class DuplicateRasterBinding(RuntimeError):
         self.binding = binding
 
 
-def raster_interface(document, stage, metal=False, native_arrays=False, runtime_arrays=False, structured_records=False, dxil=False, raster_storage=False, storage_slots=None, graph_storage_texture=False):
+def raster_interface(document, stage, metal=False, native_arrays=False, runtime_arrays=False, structured_records=False, dxil=False, raster_storage=False, storage_slots=None, graph_storage_texture=False, byte_address_records=None):
+    """The bounded binding interface of one reflected stage.
+
+    byte_address_records maps a compute binding to the reflected std430 record that a byte-address
+    buffer there holds (a native record lowered for a target's structured stride limit); the entry
+    then has the record's stride and fields, as a structured binding of that record would.
+    """
     points = [x for x in document['entryPoints'] if x['stage'] == stage]
     if len(points) != 1:
         raise RuntimeError('Expected one entry per raster stage')
@@ -300,6 +306,7 @@ def raster_interface(document, stage, metal=False, native_arrays=False, runtime_
         kind = resource_type['kind']
         size = 0
         record_fields = None
+        is_byte_address = False
         if kind == 'constantBuffer':
             kind = 'UniformBuffer'
             size = resource_type['elementVarLayout']['binding']['size']
@@ -323,6 +330,17 @@ def raster_interface(document, stage, metal=False, native_arrays=False, runtime_
             if resource_type.get('access', 'read') not in ('read', 'readWrite'):
                 raise RuntimeError('Unsupported compute storage access')
             kind = 'StorageReadWrite' if resource_type.get('access') == 'readWrite' else 'StorageRead'
+        elif stage == 'compute' and kind == 'resource' and resource_type.get('baseShape') == 'byteAddressBuffer':
+            if structured_records is False or index not in (byte_address_records or {}):
+                raise RuntimeError('Byte-address buffers hold only lowered native records')
+            try:
+                size, record_fields = storage_record_layout(byte_address_records[index])
+            except RuntimeError as error:
+                raise RuntimeError(f'Native structured buffer binding {index}: {error}') from error
+            if resource_type.get('access', 'read') not in ('read', 'readWrite'):
+                raise RuntimeError('Unsupported compute storage access')
+            kind = 'StorageReadWrite' if resource_type.get('access') == 'readWrite' else 'StorageRead'
+            is_byte_address = True
         elif stage == 'compute' and kind == 'resource' and resource_type.get('baseShape') == 'accelerationStructure':
             if count != 1 or is_runtime:
                 raise RuntimeError('Native ray scenes require scalar bindings')
@@ -404,6 +422,8 @@ def raster_interface(document, stage, metal=False, native_arrays=False, runtime_
         if kind in ('StorageRead', 'StorageReadWrite'):
             if record_fields is not None:
                 value['fields'] = record_fields
+                if is_byte_address:
+                    value['byte_address'] = True
             else:
                 value['scalar'] = scalar['scalarType']
                 value['width'] = width
@@ -639,6 +659,12 @@ def verify_wgsl_compute_storage(code, interface):
         access = 'read' if binding['kind'] == 'StorageRead' else 'read_write'
         declaration = (r'@binding\(' + str(binding['binding']) + r'\)\s+@group\(0\)\s+var<storage,\s*' +
                        access + r'>\s+\w+\s*:\s*array<')
+        if binding.get('byte_address'):
+            # A byte-address record is a word array; its field offsets come from the cooker's generated
+            # definitions (render_graph_buffers.byte_address_record_definitions), not a WGSL struct.
+            if re.search(declaration + r'u32>\s*;', code) is None:
+                raise RuntimeError('WGSL emitted byte-address storage binding is missing or has the wrong access')
+            continue
         if 'fields' in binding:
             record = re.search(declaration + r'(\w+)>\s*;', code)
             if record is None:

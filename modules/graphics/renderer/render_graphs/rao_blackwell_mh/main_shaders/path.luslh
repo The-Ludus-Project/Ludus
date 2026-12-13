@@ -9,7 +9,6 @@
 // analytic lights and stochastic layered BSDFs are explicitly outside this profile.
 static const uint32 MH_PRIMARY_DIMENSIONS = MH_CAMERA_DIMENSIONS + MH_MAXIMUM_SCATTERING_DEPTH * MH_BSDF_DIMENSIONS;
 static const float32 MH_MAXIMUM_DISTANCE_WORLD = 3.402823466e38;
-static const float32x3 MH_LUMINANCE_WEIGHTS = float32x3(0.2126, 0.7152, 0.0722);
 
 struct PrimarySamples
 {
@@ -128,5 +127,5 @@ float32 ComputeMetropolisTarget(in float32x3 radiance)
 {
     // Positive support includes black paths. The self-normalized numerator and
     // denominator estimate E_pi[L/p] / E_pi[1/p], avoiding a bootstrap brightness estimate.
-    return MH_TARGET_FLOOR + dot(radiance, MH_LUMINANCE_WEIGHTS);
+    return MH_TARGET_FLOOR + ComputeSceneLinearLuminance(radiance);
 }

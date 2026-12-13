@@ -310,9 +310,10 @@ that are validated but never rendered
 `FramePresenter::Present` clears and presents a window on its own explicit
 device and surface ([ADR 0028](../decisions/0028-hosted-world-presentation.md#implementation-status)).
 World Demo runs its own
-World extraction and Renderer, and the Editor links the sample's codec and
-draw conversion through
-[world_demo_adapter.h](../../apps/editor/src/internal/world_demo_adapter.h).
+World extraction and Renderer. The Editor reaches the sample's codec and draw
+conversion only through its optional editor library
+([world_demo_adapter.h](../../apps/world_demo/editor/internal/world_demo_adapter.h)),
+linked when `LUDUS_EDITOR_WORLD_DEMO` is ON.
 Built-in Starting World Play also has a dedicated first-person player that
 consumes prepared World content. The reloadable GameHost path still lacks
 a World draw contract.
