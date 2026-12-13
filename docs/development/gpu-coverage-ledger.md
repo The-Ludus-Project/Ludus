@@ -129,6 +129,16 @@ not. Logs recorded before the tag existed are read through the script's
 `LEGACY_MESSAGES`. The script exits with 1 for a failed or inconsistent row and
 2 for invalid input.
 
+## Standalone benchmark evidence
+
+These runs exercise the named capabilities through wgpu directly. They
+do not qualify Ludus RHI admission or timing APIs.
+
+| Backend | Capability | Adapter | Driver and OS | Commit | Date | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| Metal | `compute-storage` | Physical Apple M5 | Metal 25G72, macOS 26.6 | `634670294` | 2026-12-13 | [Rough-pair CPU/GPU parity and quadrature](benchmark-scenes.md#probabilistic-connections-on-the-rough-pair) |
+| Metal | `timestamp-queries` | Physical Apple M5 | Metal 25G72, macOS 26.6 | `634670294` | 2026-12-13 | [Rough-pair connection timings](benchmark-scenes.md#probabilistic-connections-on-the-rough-pair) |
+
 ## Ledger
 
 One row per backend, capability and adapter kind, with the latest evidence.
@@ -184,7 +194,7 @@ missing evidence.
 | Vulkan | `portable-raster` | Passed | physical | Intel UHD Graphics 620 (WHL GT2, 8086:3ea0), packaged World Spawn dust and Painter readback | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1, Wayland | manual | `c5f3e25ae` + #1427 | 2026-12-11 | [World demo Spawn dust evidence](../examples/world-demo.md#native-vulkan-evidence) | |
 | Vulkan | `compute-storage` | Passed | physical | Intel UHD Graphics 620 (WHL GT2); prepared emitter SDK selector | Mesa 26.0.8-1ubuntu0.3 | Ubuntu 26.04.1 LTS | manual | `83e10965c` | 2026-12-11 | [#2118 installed SDK selector](https://github.com/The-Ludus-Project/Ludus/issues/2118#issuecomment-7614253932) |  |
 | Vulkan | `compute-storage` | Passed | software | lavapipe (llvmpipe, LLVM 21.1.8); prepared emitter SDK selector | Mesa 26.0.8-1ubuntu0.3 (LLVM 21.1.8) | Ubuntu 26.04.1 LTS | manual | `83e10965c` | 2026-12-11 | [#2118 installed SDK selector](https://github.com/The-Ludus-Project/Ludus/issues/2118#issuecomment-7614253932) |  |
-| Vulkan | `timestamp-queries` | Gap | physical | Intel UHD Graphics 620; GGX trial pending access to the #2970 device lane | — | — | manual | `fe017a044` (trial) | 2026-12-11 | [#1365 device evidence](https://github.com/The-Ludus-Project/Ludus/issues/1365#issuecomment-7415603718) | [#3122](https://github.com/The-Ludus-Project/Ludus/issues/3122) |
+| Vulkan | `timestamp-queries` | Passed | physical | Intel UHD Graphics 620 (8086:3ea0) | Mesa 26.2.4-1ubuntu1~26.04.1 | Ubuntu 26.04.1 LTS | manual | `0a37f6f39` | 2026-12-13 | [#3122 frame and pass timestamps](https://github.com/The-Ludus-Project/Ludus/issues/3122) | |
 | Vulkan | `surface-presentation` | Passed | physical | Intel UHD Graphics 620 | Mesa 26.0.8 | Ubuntu, Wayland | manual | `b25e4e62a` | 2026-12-02 | [#1236 Wayland presentation and recovery control](https://github.com/The-Ludus-Project/Ludus/issues/1236#issuecomment-7347259951) | |
 | Vulkan | `surface-presentation` | Passed | physical | Qualcomm Adreno 740, Galaxy Z Flip5 (SM-F731N), M3 portrait and landscape | Vulkan 1.3.128, driver version 2150252545 | Android 17 (F731NKSU6HZIJ) | manual | `6d4683590` | 2026-12-11 | [#3189 oriented M3 presentation and touch](https://github.com/The-Ludus-Project/Ludus/pull/3189) | |
 | Metal | `gpu-fault-diagnostics` | Gap | physical | Apple silicon, dedicated fault host pending | — | — | manual | — | 2026-12-11 | [#2926 workflow](../architecture/graphics-debugging.md#device-loss-diagnostics-on-metal-and-vulkan) | [#3193](https://github.com/The-Ludus-Project/Ludus/issues/3193) |
@@ -291,7 +301,7 @@ The linked issues carry the evidence and scope for each decision.
 | [#1298](https://github.com/The-Ludus-Project/Ludus/issues/1298) Randomness parity | No | Physical WebGPU adapters are available (Intel UHD 620, Apple M5 in a browser). The dispatch-partition control is also still to be written. The gap row records the missing physical run. |
 | [#1219](https://github.com/The-Ludus-Project/Ludus/issues/1219) U1 UI rendering and text | Yes for agents: the only physical Vulkan device is the maintainer's Intel UHD 620, whose [#2970](https://github.com/The-Ludus-Project/Ludus/issues/2970) device lane is not yet set up | Closed against hosted Metal (Apple Paravirtual device), lavapipe Vulkan, and SwiftShader WebGPU and WebGL 2 for the gutter geometry and phase sweeps. Vulkan × `portable-raster` already has a physical Passed row, but its UiText run predates both. The rerun moved to [#3048](https://github.com/The-Ludus-Project/Ludus/issues/3048). No gap row. |
 | [#1255](https://github.com/The-Ludus-Project/Ludus/issues/1255) G0 resource names and nested GPU scopes (checked 2026-12-10) | No: Wayland capture compatibility and browser inspection also remain | Already completed/Done against physical Metal/Xcode and headless Vulkan/RenderDoc inspection. The annotation capture-route rows record the proven coverage and remaining gaps: [#3100](https://github.com/The-Ludus-Project/Ludus/issues/3100), [#2192](https://github.com/The-Ludus-Project/Ludus/issues/2192) and [#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194). |
-| [#1365](https://github.com/The-Ludus-Project/Ludus/issues/1365) Raster GGX trial (checked 2026-12-11) | Yes: access to a second physical adapter | Physical Apple M5 Metal supplied both frame and pass timings. The hosted Apple Paravirtual adapter passed the pixel checks and had no pass timestamps. One blinded review found mixed preferences across lighting conditions. The second-device timing run moved to [#3122](https://github.com/The-Ludus-Project/Ludus/issues/3122). |
+| [#1365](https://github.com/The-Ludus-Project/Ludus/issues/1365) Raster GGX trial (checked 2026-12-13) | No | Physical Apple M5 Metal supplied both frame and pass timings. The hosted Apple Paravirtual adapter passed the pixel checks and had no pass timestamps. One blinded review found mixed preferences across lighting conditions. Intel UHD 620 Vulkan returned both timestamps in three runs. The trial exceeded the [frame budget](../architecture/renderer-systems.md#raster-ggx-compensation-trial) in each run. See [#3122](https://github.com/The-Ludus-Project/Ludus/issues/3122). |
 | [#1260](https://github.com/The-Ludus-Project/Ludus/issues/1260) G5 detached SDK capture (checked 2026-12-10) | No: independent review and Metal debugger qualification remain | Physical Metal/Xcode and headless Vulkan/RenderDoc replay have passing rows. [#3116](https://github.com/The-Ludus-Project/Ludus/issues/3116) and [#3117](https://github.com/The-Ludus-Project/Ludus/issues/3117) own the D3D12 and Vulkan Editor gaps. |
 | [#2119](https://github.com/The-Ludus-Project/Ludus/issues/2119) ReSTIR DI initial candidate proposals (checked 2026-12-12) | Yes: a Vulkan adapter with inline ray queries | Closed against physical Apple M5 Metal for the installed-SDK replay and equal-time benchmark. The Vulkan run moved to [#3319](https://github.com/The-Ludus-Project/Ludus/issues/3319). |
 

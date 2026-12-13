@@ -581,6 +581,122 @@ stable documentation explicitly, select **Actions → Ludus Wiki → Run workflo
 and choose **main**. That workflow revalidates the wiki and browser payload before
 deployment; it does not promote a new source commit.
 
+### Trace a repair across batches
+
+Start with the failed run ID and attempt. Take the frozen `develop` SHA from the
+[batch outcome report](#read-the-batch-outcome-report) or the **Capture develop
+candidate** log. The coordinator's `head_sha` identifies the workflow on `main`.
+Search PR descriptions for the run ID and the failed job's `Batch-Fix:` line.
+Compare the time each job finished on the exact PR head with the PR's merge
+event. Check the review record separately.
+
+Walk subsequent coordinator attempts in order. For each candidate with passing
+required suites, verify that it contains the merge and that the repair still
+applies. Set the variables below to the four recorded SHAs. For a merge PR,
+each ancestry check should exit zero. Inspect the log for later reversals.
+
+```bash
+git merge-base --is-ancestor "$failed_candidate" "$repair_head"
+git merge-base --is-ancestor "$repair_head" "$repair_merge"
+git merge-base --is-ancestor "$repair_merge" "$validated_candidate"
+git log --oneline --ancestry-path "$repair_merge..$validated_candidate"
+```
+
+#### Two decisions from the macOS failure
+
+For a blind replay, give a second maintainer the
+[recovery guide before this exercise](https://github.com/The-Ludus-Project/Ludus/blob/725b70064e57bcbc0818d2238da69ce315807f61/docs/development/continuous-integration.md#recover-a-failed-batch)
+and the first snapshot below. Reveal the second only after recording their
+answer. Then reveal the timeline and compare their decisions with the records.
+Record a missing link only if it changed a decision or required later evidence.
+Use the IDs as citations because live pages show later results. At each
+cutoff ask which action is permitted next, which record supports it and what
+remains unknown. Keep the exercise read-only. All times are UTC.
+
+1. **2026-11-12 00:34:06.** In run 43111873218, capture job 130829720834
+   froze `253c2f61accc8dad505dd28e11c49d450f17f0e5` at 22:27:59 the previous
+   day. Job 130855817230, **native / macOS native backends and diagnostics**,
+   just failed. CTest reported a compute pipeline creation failure in
+   `ludus_renderer_metropolis_parity`, a 120-second `ludus_compile_policy`
+   timeout and a Properties layout failure in `ludus_editor_tests_0`.
+2. **2026-11-12 03:13:25.** The Ubuntu Clang aggregate reported the failed
+   macOS dependency at 00:34:16. Promotion was skipped. PR #1312's Develop
+   health job 130905139158 failed at 01:23:06. The PR merged at 01:25:33.
+   Run 43134442495, job 130906257602, captured that merge,
+   `3b2e4f8c12e5b3eb3c7d19530ef5068d3827fb38`, at 01:26:02.
+   On PR head `4abf6f40832308e39820df9c1ad88421388bc775`, native dispatch
+   43132691162 just finished. Its macOS job 130917799501 passed at 03:13:16
+   and Ubuntu Clang job 130946112245 passed at 03:13:24.
+
+#### Compare the decisions with the records
+
+**First decision.** Reject the [captured candidate](https://github.com/The-Ludus-Project/Ludus/actions/runs/43111873218/job/130829720834)
+and investigate the [first failed suite](https://github.com/The-Ludus-Project/Ludus/actions/runs/43111873218/job/130855817230)
+before choosing a fix or revert. The job conclusion establishes failure even
+while other jobs are running. The responsible change and any repair are still
+unknown. The later [aggregate](https://github.com/The-Ludus-Project/Ludus/actions/runs/43111873218/job/130885612025)
+reported `macos-compile: expected success, received failure`.
+[Promotion](https://github.com/The-Ludus-Project/Ludus/actions/runs/43111873218/job/130898405950) was skipped.
+
+**Second decision.** The [macOS](https://github.com/The-Ludus-Project/Ludus/actions/runs/43132691162/job/130917799501)
+and [Ubuntu Clang](https://github.com/The-Ludus-Project/Ludus/actions/runs/43132691162/job/130946112245)
+results support the repair on the branch. For an open PR the next step would
+be to recheck [Develop health](#develop-health). Here
+[PR #1312](https://github.com/The-Ludus-Project/Ludus/pull/1312) had already
+merged. Wait for the captured batch. Qualification and promotion remain unknown.
+The [gate log](https://github.com/The-Ludus-Project/Ludus/actions/runs/43134106628/job/130905139158)
+links the failed run to the exact head and records missing macOS evidence.
+The later passes cannot justify the earlier merge. The PR describes reusing
+the Metal pipeline and compiler probes and waiting for the Properties layout
+to settle. Its local results have no independent completion timestamps.
+
+**Outcome.** [Run 150](https://github.com/The-Ludus-Project/Ludus/actions/runs/43111873218)
+and [run 151](https://github.com/The-Ludus-Project/Ludus/actions/runs/43134442495)
+were consecutive first attempts with the same workflow base `ad1af0206`.
+The failed candidate is an ancestor of the PR head, the second parent of the
+merge. [Run 151 captured that exact merge](https://github.com/The-Ludus-Project/Ludus/actions/runs/43134442495/job/130906257602).
+Its [macOS suite](https://github.com/The-Ludus-Project/Ludus/actions/runs/43134442495/job/130923399512)
+passed at 03:32:02 and [aggregate](https://github.com/The-Ludus-Project/Ludus/actions/runs/43134442495/job/130952970874)
+at 03:32:10. The [promotion step](https://github.com/The-Ludus-Project/Ludus/actions/runs/43134442495/job/130964140266)
+advanced `main` to `3b2e4f8c1` at 04:04:13, confirming the
+[#1316 recovery](https://github.com/The-Ludus-Project/Ludus/issues/1316).
+
+| Interval on November 12 | Elapsed | Evidence boundary |
+| --- | --- | --- |
+| First failed job to recorded merge | 51m 27s | Job completion 00:34:06 to PR `merged_at` 01:25:33. [Submitted reviews](https://api.github.com/repos/The-Ludus-Project/Ludus/pulls/1312/reviews) are empty. Time to a confirmed **reviewed** merge is unknown. |
+| Merge to first qualifying batch completion | 2h 38m 59s | 01:25:33 to 04:04:32. [Run start](https://api.github.com/repos/The-Ludus-Project/Ludus/actions/runs/43134442495) 01:25:44 plus [run duration](https://api.github.com/repos/The-Ludus-Project/Ludus/actions/runs/43134442495/timing) 9,528 seconds includes publication. |
+
+**Control.** [Run 152](https://github.com/The-Ludus-Project/Ludus/actions/runs/43142025613)
+queued during validation. Its [capture log](https://github.com/The-Ludus-Project/Ludus/actions/runs/43142025613/job/130964339093)
+says `main` had advanced. It captured nothing, ran no suites and
+[skipped promotion](https://github.com/The-Ludus-Project/Ludus/actions/runs/43142025613/job/130964412896).
+The existing [stale-run fixture](https://github.com/The-Ludus-Project/Ludus/actions/runs/43303086030/job/131506719541)
+shows the same notice and [skipped promotion](https://github.com/The-Ludus-Project/Ludus/actions/runs/43303086030/job/131506846487).
+Neither cancellation provides recovery evidence.
+
+#### Check whether a revert survived
+
+On November 19, 2026, [batch 44561031375](https://github.com/The-Ludus-Project/Ludus/actions/runs/44561031375/job/135690088939)
+captured `edd57793e35ae1d53d3df3265576c892316983a9`.
+[Sanitizer shard 3/4](https://github.com/The-Ludus-Project/Ludus/actions/runs/44561031375/job/135690624081)
+failed first at 16:07:48 on a shader tool download. [Playable web samples](https://github.com/The-Ludus-Project/Ludus/actions/runs/44561031375/job/135695894639)
+finished at 16:14:12 after a timeout in `editor_world_edit.mjs`.
+[PR #2009](https://github.com/The-Ludus-Project/Ludus/pull/2009) targeted only
+the latter by reverting [#1989](https://github.com/The-Ludus-Project/Ludus/pull/1989).
+The PR merged at 21:05:45, 4h 57m 57s after the first failure. Its [head job](https://github.com/The-Ludus-Project/Ludus/actions/runs/44593429989/job/135812289998)
+failed a different folder-save assertion. The [merge candidate](https://github.com/The-Ludus-Project/Ludus/actions/runs/44615321098/job/135882330848)
+`f9a5d8e39` passed [web samples](https://github.com/The-Ludus-Project/Ludus/actions/runs/44615321098/job/135887918318)
+but [failed macOS](https://github.com/The-Ludus-Project/Ludus/actions/runs/44615321098/job/135903401946).
+
+The first later [candidate](https://github.com/The-Ludus-Project/Ludus/actions/runs/44871868793/job/136747967220)
+to [reach main](https://github.com/The-Ludus-Project/Ludus/actions/runs/44871868793/job/136785313266)
+on November 21 was `81886bd7d27e1bf26712c7fc0e92d44c0ab34760`.
+Its history contains #2009 **and** [the reversal](https://github.com/The-Ludus-Project/Ludus/commit/115acfbb75d5c15247044871741371379a013502)
+in [#2050](https://github.com/The-Ludus-Project/Ludus/pull/2050), which restored
+the test with a fix. The [passing job](https://github.com/The-Ludus-Project/Ludus/actions/runs/44871868793/job/136748142097)
+therefore cannot establish qualification of the revert. Exclude it from recovery
+timings.
+
 ## Change routing
 
 The shared change-scope action tests routing before classifying the complete

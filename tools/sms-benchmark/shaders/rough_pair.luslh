@@ -1,52 +1,7 @@
-// Bindings and samplers of the rough-pair transport experiment (benchmark_rough_pair.py). The
-// transport itself is rough_pair_transport.slang of the rough_pair_slice render-graph template,
-// which stays Slang until the template migrates (LUSL L5d wave 3); the driver copies it beside these
-// sources. Each declaration below mirrors the Slang one.
+// Share the rough_pair_slice template's transport with the standalone benchmark.
 #pragma once
 
-#include "math.luslh"
-
-extern slang "rough_pair_transport.slang"
-{
-    /// One sampled two-reflection path.
-    struct PairResult
-    {
-        float32x2 FirstPositionWorld;
-        float32x2 SecondPositionWorld;
-        float32 Density;
-        float32 Radiance;
-        float32 HasFailed;
-        float32 ShiftJacobian;
-    };
-
-    /// A fresh path combined with its neighbor's shifted path.
-    struct CachedPairSample
-    {
-        PairResult Fresh;
-        PairResult Shifted;
-        float32 FreshWeight;
-        float32 Radiance;
-        float32 HasFailed;
-    };
-
-    float32 ComputeRoughPairOpenUniform(in uint32 word);
-    PairResult SamplePair(in bool isSlice, in float32x4 uniforms, in float32 split, in float32x2 receiverWorld);
-    bool MapPair(in float32x2 firstWorld,
-                 in float32x2 secondWorld,
-                 in float32x2 sourceWorld,
-                 in float32x2 targetWorld,
-                 out float32x2 outFirstWorld,
-                 out float32x2 outSecondWorld);
-    PairResult ShiftPairSample(in PairResult source, in float32x2 sourceWorld, in float32x2 targetWorld);
-    float32 ComputeFreshMisWeight(in PairResult fresh,
-                                  in float32x2 targetWorld,
-                                  in float32x2 sourceWorld,
-                                  out bool outHasFailed);
-    CachedPairSample CombineCachedRoughPair(in PairResult fresh,
-                                            in PairResult source,
-                                            in float32x2 receiverWorld,
-                                            in float32x2 sourceWorld);
-};
+#include "rough_pair_transport.luslh"
 
 static const uint32 GROUP_SIZE = 32;
 static const uint32 RANDOM_KEY = 0x834095bc;

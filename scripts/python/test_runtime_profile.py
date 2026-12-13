@@ -568,7 +568,25 @@ class Parsers(unittest.TestCase):
             mark["ts"] += 10  # one 20 us interval: a missed refresh
         metrics = runtime_profile.parse_perfetto_scopes(document)
         self.assertEqual(metrics["frames/long_interval_fraction"], 1 / 20)
+        self.assertEqual(metrics["frames/long_interval_time_fraction"], 20 / 210)
         self.assertEqual(metrics["frames/interval_median_ns"], 10000.0)
+
+    def test_perfetto_rare_hitch_occupies_half_the_measured_time(self):
+        # 99 intervals of 1 ms followed by one 101 ms interval.
+        marks = [{"ph": "i", "name": "FrameMark", "ts": index * 1000} for index in range(100)]
+        marks.append({"ph": "i", "name": "FrameMark", "ts": 200000})
+        metrics = runtime_profile.parse_perfetto_scopes(marks)
+        self.assertEqual(metrics["frames/interval_p95_ns"], 1000000)
+        self.assertEqual(metrics["frames/long_interval_fraction"], 1 / 100)
+        self.assertEqual(metrics["frames/long_interval_time_fraction"], 101 / 200)
+
+    def test_perfetto_long_frame_shares_exclude_exact_threshold_and_coincident_marks(self):
+        for timestamps in ([0, 10, 20, 35], [42, 42, 42]):
+            with self.subTest(timestamps=timestamps):
+                marks = [{"ph": "i", "name": "FrameMark", "ts": value} for value in timestamps]
+                metrics = runtime_profile.parse_perfetto_scopes(marks)
+                self.assertEqual(metrics["frames/long_interval_fraction"], 0.0)
+                self.assertEqual(metrics["frames/long_interval_time_fraction"], 0.0)
 
     def test_perfetto_excludes_synthesized_scope_duration(self):
         trace = [
@@ -584,6 +602,7 @@ class Parsers(unittest.TestCase):
         metrics = runtime_profile.parse_perfetto_scopes(trace_document(frame_count=1))
         self.assertEqual(metrics["frames/count"], 1.0)
         self.assertNotIn("frames/interval_max_ns", metrics)
+        self.assertNotIn("frames/long_interval_time_fraction", metrics)
 
     def test_perfetto_rejects_misnested_or_empty_traces(self):
         document = trace_document()

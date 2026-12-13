@@ -877,6 +877,146 @@ metering and reflections use the existing sky and lighting inputs.
 [#1932](https://github.com/The-Ludus-Project/Ludus/issues/1932)
 tracks the sampling and target-resolution qualification.
 
+### Voxel cloud prototype
+
+`AtmosphereDescription::VoxelCloud` is an opt-in prototype of one bounded,
+authored 3D cloud for close-up and fly-through views
+([#3064](https://github.com/The-Ludus-Project/Ludus/issues/3064)). It follows
+the voxel method of Andrew Schneider's *Nubis³* (SIGGRAPH 2023 Advances):
+a precomputed voxel density field, ray-marched with a distance field that
+steps over empty space. The regional layer above remains the World's cloud
+system and the fallback on every other profile.
+
+**Field.** A `VoxelCloudFixture` names a deterministic field, so the same
+cloud replays in the World viewport, Play and the tests.
+`VoxelCloudFixture::Cumulus` is a tower of seven overlapping puffs on a flat
+base, eroded by two octaves of hashed value noise, with a one-voxel-thick
+shelf near its top as the thin feature. The grid has 64 × 32 × 64 voxels.
+At the default 40 m voxel the box is 2.56 × 1.28 × 2.56 km, centred on
+`CenterLocal` in the Atmosphere's tangent frame, the cloud layer's frame.
+Density is a dimensionless multiplier of `ExtinctionPerMetre` (inverse
+metres; default 0.02 m⁻¹, a 50 m mean free path in the core), quantized to
+multiples of 1/1024. The distance field stores, for every voxel centre, the
+Euclidean distance in voxels to the nearest occupied centre. An exact
+separable transform (Felzenszwalb and Huttenlocher) computes it, rounded down
+to multiples of 1/16 and capped at 64 voxels. Both quantizations are exact
+in half precision, so `BuildVoxelCloudField` gives a CPU reference the
+values the GPU reads.
+
+**Storage.** The field is an RGBA16F atlas of 512 × 256 texels: one X–Z
+slice per voxel layer, eight slices per row, density in red and distance in
+green. The deferred resolve has no free binding, so the atlas lives in the
+transmittance table's texture below the cloud shadow map, rows 576–831.
+The texture grows from 512 × 576 to 512 × 832. The program uploads the
+fixture once into a separate source texture, and each view with a voxel
+cloud copies it into those rows before the sky draw and the resolve
+(`renderer_atmosphere_voxel_cloud_copy`), because the transmittance table's
+first draw clears the whole texture. The cloud costs 2 MiB of resident
+texture storage: 1 MiB of atlas rows and 1 MiB of source. *Nubis³* reports
+25 MB for its 512 × 512 × 64 field.
+
+**March.** The view ray is clipped to the box, to the first opaque surface
+and to the ground or the top of the shell. It is then divided into equal
+steps no longer than `StepMetres` (default 20 m), at most 256. Every sample
+sits at the same hashed fraction of its step. Density is the trilinear
+interpolation of the eight surrounding voxel centres, computed from `Load`s
+in float32, and is zero outside the grid. At a sample with density, a
+six-step march toward the Sun, with steps doubling from half a voxel,
+gives the optical depth to the Sun. Three octaves of Henyey–Greenstein
+single scattering then give the multiple-scattering approximation of
+Wrenninge, Kulla and Lundqvist: each octave halves the weight, the optical
+depth and the asymmetry. The clear sky's zenith radiance is added as
+isotropic, unattenuated skylight. Sunlight reaches the box through the air
+at the box centre's altitude and is zero below the horizon. Each step
+applies `T_step = exp(−σΔ)` and adds `T · S · (1 − T_step)`. The march
+has no early exit.
+
+**Empty-space skipping.** `VoxelCloudMarch::DistanceField` reads the stored
+distance `s` at the voxel centre nearest a sample. Trilinear density is
+nonzero only within √3 voxels of an occupied centre. Every sample within
+`s − |p − c| − √3` voxels of the current one is therefore provably empty, so
+the march resumes at the first sample beyond that radius. A 0.001-voxel
+margin covers float32 rounding of the positions. Skipped samples contribute
+exactly zero, and the remaining samples keep their positions and
+accumulation order. The accelerated and full-step marches therefore give the
+same image. `VoxelCloudMarch::FullStep` is the comparison path.
+
+**Composition.** The sky display and the clustered deferred resolve compose
+the voxel cloud after the regional layer. They use the layer's rule: the
+air in front of the cloud's entry, the cloud, then the rest of the segment.
+The voxel cloud is therefore always in front of the layer. Perspective
+cameras inside the shell draw it from outside or inside the box.
+Orthographic and orbital views, forward and ray graphs, reference captures
+and the skin resolves omit it. Its march is too large for the Metal
+compiler service on the skin recipe, like the cloud shadow map's lookup.
+The box is flat in the tangent frame. The cloud casts no shadow on surfaces
+or on the layer, and its skylight ignores occlusion by the cloud itself.
+
+**Declared targets.** These were set before comparing candidates, for the
+fixture at 40 m voxels, 1920 × 1080 on Apple M5 Metal:
+
+| Quantity | Target |
+| --- | --- |
+| Incremental p95 GPU time over the clear frame (`Deferred/Lighting`) | ≤ 2.5 ms, the environment budget under [Delivery and qualification](#delivery-and-qualification) |
+| Resident storage, voxel field and distance field | ≤ 4 MiB |
+| Distance-field march against the full-step march | Byte-identical images, including grazing rays at the shelf and cameras inside |
+| Transmittance against a binary64 march of the same quantized field | Within two 8-bit readback steps |
+
+The native regressions `[voxel-cloud]` check the fixture's determinism,
+quantization, exact distance field and atlas encoding, and the description's
+validation. On the GPU they compare the marches byte for byte. The views
+are a ray through the tower, a ray along the shelf's plane, a ray grazing
+the shelf, a camera inside the box, an opaque ridge in front of the cloud
+and a ray above the box, each with a high and a low Sun. The disabled and
+extinction-free cloud must draw the clear frame. A pure absorber's
+transmittance is compared with the binary64 reference through the tower,
+along and across the shelf, behind a ridge inside the cloud and from
+inside.
+
+The opt-in benchmark `Measure the voxel cloud route*` moves the camera along
+a route from far, through the approach, the boundary and the inside, to after
+the exit. The camera looks along −Z, 3° up, with a 1-radian vertical field of
+view at 1920 × 1080. At each stop it times the clear frame, the regional layer
+with the Dolomites trail's Clear preset, and both voxel marches. It reports
+the median and p95 of twenty device-clock samples for the frame and
+`Deferred/Lighting`, which holds the sky draw and the resolve where both kinds
+of cloud are composed.
+
+**Measurements.** These are from Apple M5 Metal, debug build, on 2026-12-13.
+Other build jobs kept the machine's load average between 50 and 170, so the
+absolute times are inflated and noisy. The ratios held across two runs.
+`Deferred/Lighting` GPU time in milliseconds, median / p95:
+
+| Stop | Clear | Regional layer | Voxel, full step | Voxel, distance field |
+| --- | ---: | ---: | ---: | ---: |
+| Far (12 km) | 1.7 / 6.5 | 44.3 / 54.8 | 3.3 / 7.0 | 2.9 / 7.5 |
+| Approach (4 km) | 1.9 / 6.2 | 18.0 / 22.3 | 19.4 / 23.2 | 12.0 / 16.3 |
+| Boundary | 2.4 / 8.8 | 24.0 / 30.4 | 149.1 / 164.2 | 84.9 / 93.6 |
+| Inside | 3.6 / 6.8 | 24.1 / 30.1 | 182.8 / 202.9 | 154.8 / 170.3 |
+| After the exit | 1.7 / 6.2 | 16.7 / 24.2 | 3.2 / 6.9 | 3.1 / 6.2 |
+
+Total frame time tracks `Deferred/Lighting` within 2 ms at every stop.
+The voxel cloud's resident storage is 2 MiB, inside its target. The
+distance-field march produced the full-step image at every regression view,
+and its transmittance stayed within the declared readback tolerance.
+
+**Decision.** Do not carry the voxel profile forward as a World cloud profile
+in this form. Where the cloud fills the view, both marches miss the 2.5 ms
+target by more than an order of magnitude. The distance field saves 38 % at
+the approach, 43 % at the boundary and 15 % inside, where few samples are
+empty. At the boundary and inside, even the accelerated march costs 3.5 to
+6.4 times the regional layer. Every sample with density runs a 6-step light march of 8
+`Load`s each at full resolution. *Nubis³* reports 2.2–4 ms at 960 × 540 with
+reduced-resolution rendering and temporal reprojection, which this prototype
+does not have. A next candidate needs these, before more field detail:
+
+- a reduced-resolution march with temporal reprojection;
+- hardware-filtered 3D textures in a binding of their own;
+- a cached light-transmittance volume in place of the per-sample light march.
+
+The regional layer remains the World's cloud system, and the prototype stays
+opt-in for comparisons.
+
 ## Rain, wetness and authoring
 
 Sample a bounded world-space shelter mask at receivers. The initial fixture
@@ -958,6 +1098,26 @@ weather, cloud density authoring, coupled lighting and procedural winds.
   indoor/window example motivates position-based weather and shelter queries
   instead of globally fading effects when the camera moves indoors.
   [Talk slides](https://media.gdcvault.com/GDC%2B2022/Speaker%2BSlides/SimulatingTropicalWeather_Weick_Colin_Zhou_Emily.pdf)
+- Thanks to **Andrew Schneider**, *Nubis³: Methods (and Madness) to Model
+  and Render Immersive Real-Time Voxel-Based Clouds*, SIGGRAPH 2023 Advances
+  in Real-Time Rendering in Games, the voxel modelling, signed distance field
+  and ray-march sections. The [voxel cloud prototype](#voxel-cloud-prototype)
+  keeps a voxel density field and a distance field that skips empty space. It
+  does not adopt the up-res noise, adaptive inner steps or jitter, and it skips
+  only samples the field proves empty.
+  [Course](https://advances.realtimerendering.com/s2023/index.html)
+- Thanks to **John C. Hart**, *Sphere Tracing: A Geometric Method for the
+  Antialiased Ray Tracing of Implicit Surfaces*, The Visual Computer 12(10),
+  1996, for stepping a ray by a conservative distance bound.
+  [DOI](https://doi.org/10.1007/s003710050084)
+- Thanks to **Pedro F. Felzenszwalb and Daniel P. Huttenlocher**, *Distance
+  Transforms of Sampled Functions*, Theory of Computing 8(19), 2012, for the
+  exact separable squared Euclidean distance transform of the voxel field.
+  [DOI](https://doi.org/10.4086/toc.2012.v008a019)
+- Thanks to **Magnus Wrenninge, Chris Kulla and Viktor Lundqvist**, *Oz: The
+  Great and Volumetric*, SIGGRAPH 2013 Talks, for approximating multiple
+  scattering by octaves of single scattering with reduced optical depth and
+  asymmetry. [DOI](https://doi.org/10.1145/2504459.2504518)
 - Thanks to **Andrew Schneider and Nathan Vos**, *Nubis: Authoring Real-Time
   Volumetric Cloudscapes with the Decima Engine*, SIGGRAPH 2017, density and
   authoring sections. Separate horizontal coverage/type, vertical shape and

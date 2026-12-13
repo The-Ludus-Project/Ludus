@@ -1,0 +1,181 @@
+// Thanks to Popov, Ramamoorthi, Durand and Drettakis, "Probabilistic Connections
+// for Bidirectional Path Tracing", EGSR 2015, sections 4–5, doi:10.1111/cgf.12680.
+// Here only the middle split reuses paths. Rank two draws instead of caching a PMF.
+#include "rough_pair.luslh"
+#include "connection_pool.luslh"
+
+static const uint32 SPLIT_COUNT = 3;
+static const uint32 ORDERED_PAIRS = CONNECTION_POOL_SIZE * CONNECTION_POOL_SIZE;
+static const uint32 SPLIT_DIMENSION = 4;
+static const uint32 SELECTION_DIMENSION = SPLIT_DIMENSION + 1;
+static const uint32 POOL_DIMENSION = SELECTION_DIMENSION + 1;
+
+struct LightPool
+{
+    float32x2 PositionWorld[CONNECTION_POOL_SIZE];
+};
+
+float32 ComputeMismatch(in float32x2 firstWorld, in float32x2 secondWorld)
+{
+    // Unwarped second-lobe residual. A small residual can still miss the first lobe.
+    float32x2 residual = (secondWorld - ROUGH_PAIR_LIGHT_WORLD) - (firstWorld - secondWorld);
+    return dot(residual, residual);
+}
+
+uint32 SelectConnection(in LightPool pool, in float32x2 firstWorld, in float32 selector, in bool isGuided)
+{
+    uint32 pairIndex = uint32(selector * float32(ORDERED_PAIRS));
+    uint32 left = pairIndex / CONNECTION_POOL_SIZE;
+    uint32 right = pairIndex % CONNECTION_POOL_SIZE;
+    if (isGuided == true && ComputeMismatch(firstWorld, pool.PositionWorld[right]) <
+        ComputeMismatch(firstWorld, pool.PositionWorld[left]))
+    {
+        return right;
+    }
+    return left;
+}
+
+float32 ComputeConnectionMass(in LightPool pool, in PairResult path, in uint32 slot, in bool isGuided)
+{
+    if (isGuided == false)
+    {
+        return 1.0 / float32(CONNECTION_POOL_SIZE);
+    }
+    // Count both orders against worse candidates, only left wins against ties.
+    // For the two fresh splits insert the actual light vertex in place of slot zero.
+    float32 chosen = ComputeMismatch(path.FirstPositionWorld, path.SecondPositionWorld);
+    uint32 wins = 1;
+    for (uint32 index = 0; index < CONNECTION_POOL_SIZE; ++index)
+    {
+        if (index != slot)
+        {
+            float32 other = ComputeMismatch(path.FirstPositionWorld, pool.PositionWorld[index]);
+            wins += chosen < other ? 2 : (chosen == other ? 1 : 0);
+        }
+    }
+    return float32(wins) / float32(ORDERED_PAIRS);
+}
+
+PairResult SampleConnection(in LightPool pool,
+                            in float32x2 receiverWorld,
+                            in float32x4 uniforms,
+                            in float32 split,
+                            in float32 selector,
+                            in bool isGuided,
+                            out uint32 outSlot,
+                            out float32 outMass)
+{
+    PairResult path = 0;
+    outSlot = 0;
+    if (split < 1.0 / float32(SPLIT_COUNT))
+    {
+        path.FirstPositionWorld = receiverWorld + DrawCosineSlope(uniforms.xy);
+        outSlot = SelectConnection(pool, path.FirstPositionWorld, selector, isGuided);
+        path.SecondPositionWorld = pool.PositionWorld[outSlot];
+        if (IsOnPatch(path.FirstPositionWorld) == true && IsOnPatch(path.SecondPositionWorld) == true)
+        {
+            float32x3 values = EvaluatePair(path.FirstPositionWorld, path.SecondPositionWorld, receiverWorld);
+            path.Density = values.z;
+            path.Radiance = values.x / values.z;
+        }
+    }
+    else
+    {
+        path = SamplePair(false, uniforms, split, receiverWorld);
+    }
+    outMass = ComputeConnectionMass(pool, path, outSlot, isGuided);
+    if (path.Density > 0 && isGuided == true)
+    {
+        // Balance on (path, remaining candidates). Cancel their common IID density.
+        // Only the middle component changes, even when a fresh split was sampled.
+        float32 middle = ComputeProjectedDensity(path.FirstPositionWorld - receiverWorld) *
+            ComputeProjectedDensity(path.SecondPositionWorld - ROUGH_PAIR_LIGHT_WORLD);
+        float32 density = path.Density + (float32(CONNECTION_POOL_SIZE) * outMass - 1) * middle / float32(SPLIT_COUNT);
+        path.Radiance *= path.Density / density;
+        path.Density = density;
+    }
+    return path;
+}
+
+float32x2 MakeLightVertex(in float32x2 uniforms)
+{
+    return ROUGH_PAIR_LIGHT_WORLD + DrawCosineSlope(uniforms);
+}
+
+void AccumulateConnections(in uint32 lane, in bool isGuided)
+{
+    if (lane >= parameters.Count)
+    {
+        return;
+    }
+    float32x2 receiverWorld = receivers[lane / parameters.ReplicasPerReceiver];
+    LightPool pool = 0;
+    for (uint32 index = 0; index < CONNECTION_POOL_SIZE; ++index)
+    {
+        uint32 dimension = POOL_DIMENSION + 2 * index;
+        pool.PositionWorld[index] = MakeLightVertex(float32x2(DrawUniform(lane, parameters.Offset, dimension),
+                                                              DrawUniform(lane, parameters.Offset, dimension + 1)));
+    }
+    float32 sum = 0;
+    float32 nulls = 0;
+    for (uint32 index = 0; index < parameters.Batch; ++index)
+    {
+        uint32 sampleIndex = parameters.Offset + index;
+        float32x4 uniforms = float32x4(DrawUniform(lane, sampleIndex, 0),
+                                       DrawUniform(lane, sampleIndex, 1),
+                                       DrawUniform(lane, sampleIndex, 2),
+                                       DrawUniform(lane, sampleIndex, 3));
+        uint32 slot;
+        float32 mass;
+        PairResult path = SampleConnection(pool,
+                                           receiverWorld,
+                                           uniforms,
+                                           DrawUniform(lane, sampleIndex, SPLIT_DIMENSION),
+                                           DrawUniform(lane, sampleIndex, SELECTION_DIMENSION),
+                                           isGuided,
+                                           out slot,
+                                           out mass);
+        sum += path.Radiance;
+        nulls += path.Density > 0 ? 0.0 : 1.0;
+    }
+    // The whole pool is one independent observation.
+    float32 mean = sum / float32(parameters.Batch);
+    accumulation[lane] += float32x4(mean, mean * mean, nulls, 0);
+}
+
+[stage(compute), threads(GROUP_SIZE, 1, 1)]
+void RenderUniformConnections(in uint32x3 invocation : DispatchThreadId)
+{
+    AccumulateConnections(invocation.x, false);
+}
+
+[stage(compute), threads(GROUP_SIZE, 1, 1)]
+void RenderGuidedConnections(in uint32x3 invocation : DispatchThreadId)
+{
+    AccumulateConnections(invocation.x, true);
+}
+
+[stage(compute), threads(GROUP_SIZE, 1, 1)]
+void ProbeConnections(in uint32x3 invocation : DispatchThreadId)
+{
+    uint32 lane = invocation.x;
+    if (lane >= parameters.Count)
+    {
+        return;
+    }
+    uint32 start = lane * (2 + CONNECTION_POOL_SIZE / 2);
+    LightPool pool = 0;
+    for (uint32 index = 0; index < CONNECTION_POOL_SIZE; index += 2)
+    {
+        float32x4 draws = probeDraws[start + 2 + index / 2];
+        pool.PositionWorld[index] = MakeLightVertex(draws.xy);
+        pool.PositionWorld[index + 1] = MakeLightVertex(draws.zw);
+    }
+    float32x4 control = probeDraws[start + 1];
+    uint32 slot;
+    float32 mass;
+    PairResult path = SampleConnection(pool, receivers[lane], probeDraws[start], control.x, control.y,
+                                       control.z > 0, out slot, out mass);
+    probes[2 * lane] = float32x4(path.FirstPositionWorld, path.SecondPositionWorld);
+    probes[2 * lane + 1] = float32x4(path.Density, path.Radiance, mass, float32(slot));
+}

@@ -194,17 +194,18 @@ Restore `12.0`.
 
 ## 8. Understand what creates shadows
 
-Inside the light-sampling loop in `shade`, temporarily comment out just this
-call:
+In `shaders/cornell.lusl`, find the light-sampling loop in `Shade`. Temporarily
+comment out the call that tests the ray from the surface to the light.
 
 ```cpp
-// blocks(point, toLight, shadow);
+// IntersectBlocks(point, toLight, inout shadow);
 ```
 
-Save, then **Launch**. **Checkpoint:** the blocks still render, but their
-cast shadows disappear. Surface-facing light still shades their faces. You have
-removed the visibility test between each surface and each ceiling-light sample;
-you have not removed the blocks from the camera's scene query.
+Keep `IntersectBlocks(origin, direction, inout hit)` in `IntersectScene` so the
+camera rays still hit both blocks.
+
+Save, then **Launch**. Check that both blocks remain visible and their cast
+shadows disappear. Each face still receives light according to its orientation.
 
 ![The visibility exercise: blocks render without cast shadows](images/cornell-box-no-shadows.png)
 
