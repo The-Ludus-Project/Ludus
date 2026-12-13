@@ -35,6 +35,8 @@ constexpr uint32 MAX_SET_DESCRIPTORS = RASTER_COMPUTE_BINDING_COUNT;
 constexpr usize CBV_ALIGNMENT = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 constexpr usize MAX_TEXTURE_SUBRESOURCES = usize{D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION} * MAX_MIP_LEVELS;
 constexpr usize DESCRIPTOR_TABLE_COUNT = RASTER_COMPUTE_BINDING_COUNT;
+/// Element size of a raw (byte-address) buffer view, and the unit every storage stride is a multiple of.
+constexpr usize RAW_BUFFER_WORD_BYTES = sizeof(uint32);
 
 struct Buffer final
 {
@@ -923,10 +925,12 @@ RasterStatus RasterCreateLayout(usize slot, const RasterLayout& layout, uint32) 
             binding.Kind == RasterBindingKind::StorageRead || binding.Kind == RasterBindingKind::StorageReadWrite;
         // Structured reads serve every stage as SRVs; R12b structured writes and storage
         // textures are UAVs in compute or pixel shaders only (common admission enforces this).
-        constexpr usize MAX_PORTABLE_STORAGE_STRIDE = sizeof(uint32) * 4;
+        // A structured view encodes the reflected record stride, bounded by DXIL; a
+        // byte-addressed binding becomes a raw view, whose record stride is unbounded.
         if (binding.Count != 1 || binding.HasDynamicOffset == true ||
             (isStorage == true &&
-             (binding.MinSize > MAX_PORTABLE_STORAGE_STRIDE || (MAX_PORTABLE_STORAGE_STRIDE % binding.MinSize) != 0)) ||
+             (binding.MinSize == 0 || binding.MinSize % RAW_BUFFER_WORD_BYTES != 0 ||
+              (binding.IsByteAddressed == false && binding.MinSize > MAX_DXIL_STRUCTURED_STRIDE_BYTES))) ||
             (binding.Kind != RasterBindingKind::UniformBuffer && binding.Kind != RasterBindingKind::Sampler &&
              ViewBinding(binding.Kind) == false && isStorage == false))
         {
@@ -1051,26 +1055,39 @@ RasterStatus RasterCreateSet(usize slot, const RasterLayout& layout, const Raste
             const usize size = snapshot.Sizes[entry];
             ID3D12Resource* resource = GetRasterD3D12().Buffers[resourceSlot].Resource.Get();
             candidate.BufferSlots[entry] = resourceSlot;
-            const uint64 firstElement = offset / stride;
-            const uint32 elementCount = static_cast<uint32>(size / stride);
-            const uint32 elementStride = static_cast<uint32>(stride);
+            // Thanks to Microsoft, "D3D12_BUFFER_SRV structure" and "D3D12_BUFFER_UAV structure"
+            // (Direct3D 12 reference): a raw view requires DXGI_FORMAT_R32_TYPELESS, a zero
+            // StructureByteStride and the RAW flag, and counts FirstElement and NumElements
+            // in 32-bit words; a structured view keeps DXGI_FORMAT_UNKNOWN and its stride.
+            // https://learn.microsoft.com/windows/win32/api/d3d12/ns-d3d12-d3d12_buffer_srv
+            // https://learn.microsoft.com/windows/win32/api/d3d12/ns-d3d12-d3d12_buffer_uav
+            const bool isRaw = binding.IsByteAddressed;
+            const usize elementBytes = isRaw == true ? RAW_BUFFER_WORD_BYTES : stride;
+            const uint64 firstElement = offset / elementBytes;
+            const uint32 elementCount = static_cast<uint32>(size / elementBytes);
+            const uint32 elementStride = isRaw == true ? 0U : static_cast<uint32>(stride);
+            const DXGI_FORMAT format = isRaw == true ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_UNKNOWN;
             if (binding.Kind == RasterBindingKind::StorageReadWrite)
             {
                 D3D12_UNORDERED_ACCESS_VIEW_DESC storage{};
+                storage.Format = format;
                 storage.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
                 storage.Buffer.FirstElement = firstElement;
                 storage.Buffer.NumElements = elementCount;
                 storage.Buffer.StructureByteStride = elementStride;
+                storage.Buffer.Flags = isRaw == true ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
                 GetDeviceOrNull()->CreateUnorderedAccessView(resource, nullptr, &storage, descriptor);
             }
             else
             {
                 D3D12_SHADER_RESOURCE_VIEW_DESC storage{};
+                storage.Format = format;
                 storage.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
                 storage.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
                 storage.Buffer.FirstElement = firstElement;
                 storage.Buffer.NumElements = elementCount;
                 storage.Buffer.StructureByteStride = elementStride;
+                storage.Buffer.Flags = isRaw == true ? D3D12_BUFFER_SRV_FLAG_RAW : D3D12_BUFFER_SRV_FLAG_NONE;
                 GetDeviceOrNull()->CreateShaderResourceView(resource, &storage, descriptor);
             }
         }

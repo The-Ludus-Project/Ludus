@@ -1,0 +1,18 @@
+// The ordered scene compute record of the Sample UTD graph: one 9,232-byte element, over DXIL's 2,048-byte
+// structured element limit, so Direct3D 12 holds it in byte-address storage (render-graph-authoring.md). The
+// callbacks see it through the generated graph_resources.luslh.
+#pragma once
+static const uint32 MAX_EDGE_COUNT = 256;
+struct Edge
+{
+    float32x4 Begin;
+    float32x4 End;
+};
+struct EdgesData
+{
+    uint32 EdgesCount;
+    float32 TotalWeight;
+    uint32x2 Padding;
+    Edge Edges[MAX_EDGE_COUNT];
+    float32 Weights[MAX_EDGE_COUNT];
+};

@@ -31,13 +31,14 @@ inline constexpr foundation::float64 MAX_CAMERA_BOOM_COMPONENT = 1.0e4;
 /// Recovery candidates one update may try before the held pose: the desired shot, the alternate shoulder and the
 /// centered boom.
 inline constexpr foundation::usize MAX_CAMERA_COLLISION_CANDIDATES = 3;
-/// Most queries one candidate spends: boom sweep, movement sweep, reachability sweep of a stopped eye and the
-/// endpoint overlap.
+/// One detour can sweep both legs and check the waypoint's reach from the anchor.
+inline constexpr foundation::usize CAMERA_DETOUR_QUERIES = 3;
+/// Mandatory allowance for boom, movement, stopped-eye reach and endpoint overlap per candidate.
 inline constexpr foundation::usize CAMERA_QUERIES_PER_CANDIDATE = 4;
-/// Upper bound on the queries of one solve: every candidate plus the held pose's overlap. The bound is fixed by
-/// construction, so candidate search can never starve the mandatory checks.
+/// Upper bound for every candidate, one detour on the desired shot and the held pose's overlap.
+/// Optional work never consumes the mandatory allowance.
 inline constexpr foundation::usize MAX_CAMERA_COLLISION_QUERIES =
-    MAX_CAMERA_COLLISION_CANDIDATES * CAMERA_QUERIES_PER_CANDIDATE + 1;
+    MAX_CAMERA_COLLISION_CANDIDATES * CAMERA_QUERIES_PER_CANDIDATE + CAMERA_DETOUR_QUERIES + 1;
 
 /// Completion of one adapter query. Anything other than Success makes the camera solve fail with
 /// CameraStatus::QueryUnavailable; an incomplete or truncated query is never a clear result.
@@ -193,6 +194,9 @@ struct CameraCollisionParameters final
     bool ShouldTryCenteredBoom = false;
     /// Optional eye region used by the collision solve and by the director's translation effects.
     CameraRegionBounds RegionBounds{};
+    /// Probe one two-segment route on a movement hit for the desired shot before using the local stop or cut.
+    /// Disable for the original local response with no lateral waypoint or additional sweeps.
+    bool ShouldTryDetour = true;
     /// Exact memberwise comparison.
     [[nodiscard]] friend constexpr bool operator==(const CameraCollisionParameters&,
                                                    const CameraCollisionParameters&) = default;
@@ -235,10 +239,29 @@ struct CameraCollisionState final
     bool IsPrimed = false;
     /// Last accepted eye, in world units; revalidated before it is reused.
     foundation::math::Vector3d SafeEyeWorld{};
-    /// Accepted fraction of the candidate's desired boom, in [0, 1].
+    /// Damped boom fraction in [0, 1] before the movement response, retained for outward recovery.
     foundation::float64 BoomScale = 1.0;
     /// Candidate accepted last; recovery damping continues only on the same candidate.
     CameraCollisionCandidate Candidate = CameraCollisionCandidate::Desired;
+};
+
+/// Outcome of the optional detour on the desired shot.
+enum class CameraDetourOutcome : foundation::uint8
+{
+    /// No movement hit on the desired shot or detours disabled.
+    NotTried,
+    /// Both legs and the waypoint boom cleared. Only the waypoint is published this update.
+    Waypoint,
+    /// The waypoint or target is outside the permitted region or the waypoint violates the boom minimum.
+    OutsideLimits,
+    /// The guard cannot travel from the previous eye to the waypoint.
+    FirstLegBlocked,
+    /// The guard cannot travel from the waypoint to the proposed eye.
+    SecondLegBlocked,
+    /// The waypoint has no clear path from the anchor.
+    AnchorPathBlocked,
+    /// The final overlap check rejected the waypoint.
+    WaypointOverlapping,
 };
 
 /// Accepted result and checkpoint of one solve.
@@ -256,11 +279,11 @@ struct CameraCollisionResult final
     CameraCollisionCandidate Candidate = CameraCollisionCandidate::Desired;
     /// Safe fraction of the accepted candidate's boom from the boom sweep, in [0, 1].
     foundation::float64 SafeBoomScale = 1.0;
-    /// Accepted fraction of the candidate's boom after recovery damping, in [0, SafeBoomScale].
+    /// Damped boom target in [0, SafeBoomScale]. A movement stop or waypoint can put the eye off this boom.
     foundation::float64 BoomScale = 1.0;
     /// The boom sweep hit a blocker before the desired eye.
     bool IsBoomCompressed = false;
-    /// The movement sweep from the last safe eye stopped short of the proposed eye.
+    /// A movement hit resulted in a stop or a waypoint short of the proposed eye.
     bool IsMovementBlocked = false;
     /// The boom root itself overlapped a blocker for at least one tried candidate.
     bool IsAnchorObstructed = false;
@@ -271,6 +294,8 @@ struct CameraCollisionResult final
     foundation::uint64 BlockerId = 0;
     /// Queries spent, at most MAX_CAMERA_COLLISION_QUERIES.
     foundation::usize QueryCount = 0;
+    /// Whether this update reached a waypoint or exhausted its detour attempt.
+    CameraDetourOutcome Detour = CameraDetourOutcome::NotTried;
 };
 
 /// Check collision parameters: finite positive body radius and finite nonnegative margin, minimum boom,
@@ -301,8 +326,10 @@ struct CameraCollisionResult final
 /// 1. sweeps the guard sphere from the anchor to its eye; a starting overlap rejects it, a hit shortens the boom
 ///    immediately (stopping CAMERA_COLLISION_SKIN short), and a boom shorter than MinimumBoomLength rejects it;
 /// 2. recovers outward toward the freshly queried safe length with half-life damping and hysteresis;
-/// 3. sweeps from the last safe eye to the proposed eye. A hit stops the eye there when the anchor still reaches it
-///    with a clear sweep; otherwise, or when the last safe eye is now obstructed, the boom eye is taken as a cut;
+/// 3. sweeps from the last safe eye to the proposed eye. On a hit the desired shot may try one lateral waypoint.
+///    Both legs and the anchor-to-waypoint sweep must clear the same guard. Only the waypoint is published,
+///    so the next solve checks movement anew. Without a usable detour, stop before contact if the anchor can
+///    reach that stop. Otherwise, or when the last eye is now obstructed, take the boom eye as a cut.
 /// 4. checks the resulting eye against the region bounds and validates its overlap. For a primed solve, the last
 ///    safe eye must also be in the region: both ends inside a convex box prove containment of the straight path.
 ///    The boom anchor and guard sphere may extend outside the eye region.

@@ -1574,8 +1574,24 @@ configuration to **Compute BVH**. The WebGPU package binds the same structured
 allocation as read/write storage in the writer and read-only storage in the
 reader. Metal also supports a hardware ray reader.
 
-Direct3D 12 currently lacks this ordered scene shader profile. WebGL 2 has no
-compute or writable shader storage, so it needs an authored raster configuration.
+Direct3D 12 runs the same ordered writer and reader. List the `dxil` profile,
+which builds on a Windows host with the pinned DXC, and set traversal on every
+scene pass in the configuration to **Compute BVH**, as for WebGPU. These passes
+cannot write shader textures or read the visibility buffer on Direct3D 12.
+A record of at most 2,048 bytes binds as a structured buffer there too. DXIL
+limits a structured element to 2,048 bytes, so a larger record, such as the
+9,232-byte `EdgesData` below, is held in byte-address storage: the writer binds
+the graph allocation as `RWByteAddressBuffer` and the reader binds the same
+allocation as `ByteAddressBuffer`. Your LUSL callbacks keep their record types,
+fields and arrays; the build turns each access into a byte offset taken from
+the reflected layout (see
+[byte-address records](../modules/tooling/shader-language.md#byte-address-records)).
+Write the callbacks that use such a record in LUSL. A Slang callback that uses
+it stops the build and asks you to port it to LUSL or to choose **Packed
+words**. `Interlocked` operations on the record are a LUSL build error.
+
+WebGL 2 has no compute or writable shader storage, so it needs an authored
+raster configuration.
 
 In the LUSL reader, include `graph_resources.luslh` and
 `scene_shader.luslh`. For an `EdgesData` table with capacity one, read the
@@ -5563,6 +5579,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SpawnSurfaceRay | Error-bound origin offset for a unit world direction and explicit maximum distance |
 | SampleUniformFloat01 | Uniform float in `[0, 1)` at an explicit pixel sample dimension or from the invocation stream |
 | SampleUniformUInt | Uniform unsigned integer in a half-open range from the invocation stream |
+| ComputeSceneLinearLuminance | Relative luminance of linear RGB with Rec. 709 primaries, preserving negative and HDR values |
 | SampleSceneWeightedIndex | Categorical index from caller-provided weights using the invocation stream |
 | MakeCameraRay | Camera ray through a chosen subpixel position |
 | RequireSceneBsdf | Check the assigned scene materials against a pass’s transport or fixed-dimension reflection requirements and report a repairable failure. The renderer decides from each material's declared capabilities, not its model name |
@@ -5695,6 +5712,13 @@ the [emitter chords](#sample-lights-along-lines) of line sampling and the defaul
 Search them, and the [Shader API panel](#author-scene-compute-passes), before
 writing a helper. A ray pipeline whose callbacks need only `float3 Radiance` omits
 the manifest's `payload` and uses the default.
+
+Use `ComputeSceneLinearLuminance(linearRgb)` in scene shaders to reduce a linear
+RGB contribution to a scalar sampling target. It returns the dot product with
+`(0.2126, 0.7152, 0.0722)`. Decode encoded colors before calling it and keep any
+clamp or support floor in your estimator. For example, ReSTIR DI applies
+`max(ComputeSceneLinearLuminance(contribution), MINIMUM_TARGET_RADIANCE_PER_AREA)`
+so a sample can retain support at a different receiver.
 
 When you write a template or engine shader:
 
@@ -5934,7 +5958,7 @@ and [tiled vbuffer NEE](../../modules/graphics/renderer/render_graphs/tiled_vbuf
 Existing graph folders are never overwritten; cancelling creation writes nothing.
 
 The secondary-ray starter calls `LoadVisibilitySurface` in
-`main_shaders/generate.slang`, evaluates the resolved material, and traces one
+[`main_shaders/generate.lusl`](../../modules/graphics/renderer/render_graphs/visibility_secondary_rays/main_shaders/generate.lusl), evaluates the resolved material, and traces one
 base-color-tinted ideal reflection with `SpawnSurfaceRay` and `TraceAndShade`.
 Its closest-hit callback returns authored surface emission; its miss callback
 returns the authored environment. Primary surface emission is added separately.
@@ -5947,7 +5971,7 @@ lighting produces black. These are editable transport choices, not engine lights
 
 The **Hybrid shadows** starter is the first RT2 effect: raster primary visibility
 with ray-traced visibility for the World's directional, point and spot lights.
-`main_shaders/shade.slang` calls `LoadVisibilitySurface`, evaluates the resolved
+[`main_shaders/shade.lusl`](../../modules/graphics/renderer/render_graphs/hybrid_shadows/main_shaders/shade.lusl) calls `LoadVisibilitySurface`, evaluates the resolved
 material and emission, and visits the analytic lights in scene catalog order.
 Each light that can reach the receiver adds the standard BSDF times its
 incident coefficient and receiver cosine, and `TestVisibility` traces one shadow
@@ -6302,7 +6326,7 @@ See the [light sampling architecture](../architecture/renderer-systems.md#unifie
 
 The **Hybrid reflections** starter is the second RT2 effect: raster primary
 visibility, ray-shadowed analytic light and one reflection ray per pixel whose
-spread follows the surface roughness. `main_shaders/shade.slang` calls
+spread follows the surface roughness. [`main_shaders/shade.lusl`](../../modules/graphics/renderer/render_graphs/hybrid_reflections/main_shaders/shade.lusl) calls
 `LoadVisibilitySurface` and lights the first surface with the World's directional,
 point and spot lights as [Hybrid shadows](#shadow-analytic-lights-with-rays) does,
 with the standard BSDF and one `TestVisibility` shadow ray per light. It then draws
@@ -10421,8 +10445,11 @@ What each fixture establishes:
   DXIL stage's cache identity only, so changing them recompiles DXIL alone. DXIL
   stages accept the bindings the Direct3D 12 raster profile allows: one resource
   per binding, uniform buffers, sampled color or depth textures and structured
-  buffer reads in raster stages, and storage writes only in compute. Ray traversal
-  programs are refused for `dxil`. On the Windows lane,
+  buffer reads in raster stages, and storage writes only in compute. Hardware ray
+  traversal is refused for `dxil`; ordered scene compute with a shared native
+  record and **Compute BVH** traversal builds for it, with a record past 2,048
+  bytes in byte-address storage (see "Use **Compute** invocation" above). On the
+  Windows lane,
   `ludus_render_graph_dxil_tests` builds the rg2 pixel fixtures for `dxil`
   alone, cooks them, and checks that each `surface` and `bound` color stage decodes
   to a signed DXIL container with its entry. The same executable runs the portable
@@ -10432,8 +10459,12 @@ What each fixture establishes:
   headlessly on Direct3D 12 (WARP in CI); depth exports are read through
   depth-aspect views, and the deferred lighting resolve reads its light tables as
   fragment-stage structured SRVs. On Windows the default graph's manifest lists
-  `dxil` alone. Graphs whose stages need ray traversal, descriptor arrays or
-  storage writes outside compute do not build for `dxil`.
+  `dxil` alone. It also renders the `native_edge_table` fixture: two ordered
+  scene compute passes share a 9,232-byte record through writable and read-only
+  byte-address views of one allocation, and the test compares the record's bytes
+  with a CPU oracle laid out from the fixture's declaration. Graphs whose stages
+  need hardware ray traversal, descriptor arrays or storage writes outside compute
+  do not build for `dxil`.
 - The cooked-fixture `[render-graph][activation]` test decodes the CMake-cooked
   `rg2_surface.lurgrt` and compares it with its compiled header: plan records,
   CPU interface identity and every stage artifact (SPIR-V words, DXIL bytes,

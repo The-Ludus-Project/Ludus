@@ -197,11 +197,11 @@ template <typename ScalarType>
 
 /// @brief TrySmoothStep maps x through the Hermite smoothstep over [edge0, edge1], clamping to [0,1].
 ///
-/// Rejects non-finite inputs (NonFiniteInput) and equal or reversed bounds (InvalidArgument). On failure *out is
-/// unchanged.
-[[nodiscard]] MathStatus TrySmoothStep(float32 edge0, float32 edge1, float32 x, float32& out) noexcept;
+/// A finite ordered interval is valid even when its width exceeds the largest finite value.
+/// Non-finite inputs (NonFiniteInput) and equal or reversed bounds (InvalidArgument) leave outResult unchanged.
+[[nodiscard]] MathStatus TrySmoothStep(float32 edge0, float32 edge1, float32 x, float32& outResult) noexcept;
 /// @copydoc ludus::foundation::math::TrySmoothStep(float32, float32, float32, float32&)
-[[nodiscard]] MathStatus TrySmoothStep(float64 edge0, float64 edge1, float64 x, float64& out) noexcept;
+[[nodiscard]] MathStatus TrySmoothStep(float64 edge0, float64 edge1, float64 x, float64& outResult) noexcept;
 
 /// @brief NearlyEqual: abs(a-b) <= max(absTol, relTol*max(abs(a),abs(b))).
 ///

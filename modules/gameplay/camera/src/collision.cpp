@@ -123,6 +123,7 @@ struct CandidatePlacement final
     bool IsMovementBlocked = false;
     bool IsCut = false;
     uint64 BlockerId = 0;
+    CameraDetourOutcome Detour = CameraDetourOutcome::NotTried;
 };
 
 [[nodiscard]] bool IsUnitOrientation(const math::Quaternion& orientation) noexcept
@@ -185,6 +186,126 @@ struct BoomLengths final
     return CameraStatus::Success;
 }
 
+// Thanks to Marc Christie and Patrick Olivier, "Camera Control in Computer Graphics", Eurographics 2006
+// STAR, pp. 96-98 (https://doi.org/10.2312/egst.20061054), for distinguishing path planning from viewpoint
+// selection. Ludus tests one local waypoint in the current snapshot, without a roadmap or a cached path.
+[[nodiscard]] CameraStatus TryProbeDetour(const CameraCollisionInput& input,
+                                          const CameraSphereSweep& movement,
+                                          float64 movementLength,
+                                          QueryCounter& inoutQueries,
+                                          math::Vector3d& inoutEyeWorld,
+                                          CameraDetourOutcome& outDetour) noexcept
+{
+    // Step across the shoulder by one guard diameter (at most the original travel) and leave up to one
+    // radius of travel for the second leg. A centered shot breaks the tie toward camera right.
+    const math::Vector3d right = Widen(math::Rotate(input.Desired.Orientation, {1, 0, 0}));
+    const float64 side = math::Dot(inoutEyeWorld - input.AnchorWorld, right) > 0 ? -1.0 : 1.0;
+    const float64 lateral = math::Min(2 * movement.Radius, movementLength);
+    const float64 remaining = math::Min(0.5, movement.Radius / movementLength);
+    const math::Vector3d waypoint = inoutEyeWorld + right * (side * lateral) - movement.TranslationWorld * remaining;
+
+    const CameraRegionBounds& bounds = input.Parameters.RegionBounds;
+    if (math::IsFinite(waypoint) == false || bounds.IsEyeAllowed(waypoint) == false ||
+        bounds.IsEyeAllowed(inoutEyeWorld) == false ||
+        math::Distance(input.AnchorWorld, waypoint) < static_cast<float64>(input.Parameters.MinimumBoomLength))
+    {
+        outDetour = CameraDetourOutcome::OutsideLimits;
+        return CameraStatus::Success;
+    }
+    struct Probe final
+    {
+        math::Vector3d StartWorld;
+        math::Vector3d EndWorld;
+        CameraDetourOutcome Failure;
+    };
+    const foundation::StaticArray<Probe, CAMERA_DETOUR_QUERIES> probes{{
+        {movement.StartWorld, waypoint, CameraDetourOutcome::FirstLegBlocked},
+        {waypoint, inoutEyeWorld, CameraDetourOutcome::SecondLegBlocked},
+        {input.AnchorWorld, waypoint, CameraDetourOutcome::AnchorPathBlocked},
+    }};
+    for (const Probe& probe : probes)
+    {
+        CameraSweepResult result;
+        const CameraStatus status = inoutQueries.TrySweep(
+            {
+                .StartWorld = probe.StartWorld,
+                .TranslationWorld = probe.EndWorld - probe.StartWorld,
+                .Radius = movement.Radius,
+            },
+            result);
+        if (status != CameraStatus::Success || result.Outcome != CameraSweepOutcome::Clear)
+        {
+            outDetour = probe.Failure;
+            return status;
+        }
+    }
+    inoutEyeWorld = waypoint;
+    outDetour = CameraDetourOutcome::Waypoint;
+    return CameraStatus::Success;
+}
+
+/// Validate this tick's actual displacement. A covered start cannot be the first leg of any continuous path.
+[[nodiscard]] CameraStatus TryResolveMovement(const CameraCollisionInput& input,
+                                              const CameraSphereSweep& movement,
+                                              bool shouldTryDetour,
+                                              QueryCounter& inoutQueries,
+                                              CandidatePlacement& inoutPlacement) noexcept
+{
+    const float64 length = math::Length(movement.TranslationWorld);
+    if (length <= MIN_SWEEP_LENGTH)
+    {
+        return CameraStatus::Success;
+    }
+    CameraSweepResult travel;
+    const CameraStatus status = inoutQueries.TrySweep(movement, travel);
+    if (status != CameraStatus::Success || travel.Outcome == CameraSweepOutcome::Clear)
+    {
+        return status;
+    }
+    if (travel.Outcome == CameraSweepOutcome::StartedOverlapping)
+    {
+        inoutPlacement.IsCut = true;
+        return CameraStatus::Success;
+    }
+
+    if (shouldTryDetour == true)
+    {
+        const CameraStatus detourStatus =
+            TryProbeDetour(input, movement, length, inoutQueries, inoutPlacement.EyeWorld, inoutPlacement.Detour);
+        if (detourStatus != CameraStatus::Success)
+        {
+            return detourStatus;
+        }
+    }
+    if (inoutPlacement.Detour != CameraDetourOutcome::Waypoint)
+    {
+        const float64 fraction = math::Max(0.0, travel.Fraction - CAMERA_COLLISION_SKIN / length);
+        const math::Vector3d stopped = movement.StartWorld + movement.TranslationWorld * fraction;
+        CameraSweepResult reach;
+        const CameraStatus reachStatus = inoutQueries.TrySweep(
+            {
+                .StartWorld = input.AnchorWorld,
+                .TranslationWorld = stopped - input.AnchorWorld,
+                .Radius = movement.Radius,
+            },
+            reach);
+        if (reachStatus != CameraStatus::Success)
+        {
+            return reachStatus;
+        }
+        if (reach.Outcome != CameraSweepOutcome::Clear)
+        {
+            // The stop lost its reach to the anchor. The validated boom eye requires a cut.
+            inoutPlacement.IsCut = true;
+            return CameraStatus::Success;
+        }
+        inoutPlacement.EyeWorld = stopped;
+    }
+    inoutPlacement.IsMovementBlocked = true;
+    inoutPlacement.BlockerId = travel.BlockerId;
+    return CameraStatus::Success;
+}
+
 /// Run the four checks of one candidate. Query failures propagate; infeasibility is a Rejected outcome.
 [[nodiscard]] CameraStatus TryPlaceCandidate(const CameraCollisionInput& input,
                                              const Candidate& candidate,
@@ -198,7 +319,7 @@ struct BoomLengths final
     const CameraCollisionParameters& parameters = input.Parameters;
     const math::Vector3d anchor = input.AnchorWorld;
     const float64 fullLength = math::Length(candidate.OffsetWorld);
-    CandidatePlacement placement;
+    outPlacement = {};
 
     // 1. Boom: the anchor must start clear, and a hit shortens the boom at once.
     float64 safeLength = fullLength;
@@ -221,8 +342,8 @@ struct BoomLengths final
         if (boom.Outcome == CameraSweepOutcome::Hit)
         {
             safeLength = math::Max(0.0, boom.Fraction * fullLength - CAMERA_COLLISION_SKIN);
-            placement.IsBoomCompressed = true;
-            placement.BlockerId = boom.BlockerId;
+            outPlacement.IsBoomCompressed = true;
+            outPlacement.BlockerId = boom.BlockerId;
         }
     }
     const float64 minimumLength = math::Min(static_cast<float64>(parameters.MinimumBoomLength), fullLength);
@@ -249,64 +370,38 @@ struct BoomLengths final
         }
     }
     const float64 boomScale = fullLength > MIN_SWEEP_LENGTH ? length / fullLength : 1.0;
-    placement.SafeBoomScale = fullLength > MIN_SWEEP_LENGTH ? safeLength / fullLength : 1.0;
-    placement.BoomScale = boomScale;
-    const math::Vector3d proposed = anchor + candidate.OffsetWorld * boomScale;
-    math::Vector3d eye = proposed;
+    outPlacement.SafeBoomScale = fullLength > MIN_SWEEP_LENGTH ? safeLength / fullLength : 1.0;
+    outPlacement.BoomScale = boomScale;
+    outPlacement.EyeWorld = anchor + candidate.OffsetWorld * boomScale;
 
-    // 3. Movement: the eye must travel from the last safe eye without crossing a blocker.
+    const CameraRegionBounds& bounds = parameters.RegionBounds;
+    if (state.IsPrimed == true && bounds.IsEyeAllowed(state.SafeEyeWorld) == false)
+    {
+        outOutcome = CandidateOutcome::Rejected;
+        return CameraStatus::Success;
+    }
+
+    // 3. Only the desired shot may spend the solve's single detour allowance.
     if (state.IsPrimed == true)
     {
-        const math::Vector3d movement = proposed - state.SafeEyeWorld;
-        const float64 movementLength = math::Length(movement);
-        if (movementLength > MIN_SWEEP_LENGTH)
+        const CameraSphereSweep movement
         {
-            CameraSweepResult travel;
-            const CameraStatus status = inoutQueries.TrySweep(
-                { .StartWorld = state.SafeEyeWorld, .TranslationWorld = movement, .Radius = guardRadius },
-                travel);
-            if (status != CameraStatus::Success)
-            {
-                return status;
-            }
-            if (travel.Outcome == CameraSweepOutcome::StartedOverlapping)
-            {
-                // A moving blocker took the retained eye: it is no longer a valid start, so the boom eye (reached
-                // from the anchor by a clear sweep) is taken as a cut.
-                placement.IsCut = true;
-            }
-            else if (travel.Outcome == CameraSweepOutcome::Hit)
-            {
-                const float64 fraction = math::Max(0.0, travel.Fraction - CAMERA_COLLISION_SKIN / movementLength);
-                const math::Vector3d stopped = state.SafeEyeWorld + movement * fraction;
-                CameraSweepResult reach;
-                const CameraStatus reachStatus = inoutQueries.TrySweep(
-                    { .StartWorld = anchor, .TranslationWorld = stopped - anchor, .Radius = guardRadius },
-                    reach);
-                if (reachStatus != CameraStatus::Success)
-                {
-                    return reachStatus;
-                }
-                if (reach.Outcome == CameraSweepOutcome::Clear)
-                {
-                    eye = stopped;
-                    placement.IsMovementBlocked = true;
-                    placement.BlockerId = travel.BlockerId;
-                }
-                else
-                {
-                    // The stopped eye lost its reach to the anchor (for example behind a pillar while orbiting);
-                    // holding it would hide the target, so take the boom eye as a cut.
-                    placement.IsCut = true;
-                }
-            }
+            .StartWorld = state.SafeEyeWorld,
+            .TranslationWorld = outPlacement.EyeWorld - state.SafeEyeWorld,
+            .Radius = guardRadius,
+        };
+        const bool shouldTryDetour =
+            parameters.ShouldTryDetour == true && candidate.Kind == CameraCollisionCandidate::Desired;
+        const CameraStatus status = TryResolveMovement(input, movement, shouldTryDetour, inoutQueries, outPlacement);
+        if (status != CameraStatus::Success)
+        {
+            return status;
         }
     }
 
+    const math::Vector3d eye = outPlacement.EyeWorld;
     // 4. A straight eye movement stays inside the box when both endpoints are inside.
-    const CameraRegionBounds& bounds = parameters.RegionBounds;
-    if (bounds.IsEyeAllowed(eye) == false ||
-        (state.IsPrimed == true && bounds.IsEyeAllowed(state.SafeEyeWorld) == false))
+    if (bounds.IsEyeAllowed(eye) == false)
     {
         outOutcome = CandidateOutcome::Rejected;
         return CameraStatus::Success;
@@ -319,11 +414,13 @@ struct BoomLengths final
     }
     if (endpoint.IsOverlapping == true || math::IsFinite(eye) == false)
     {
+        if (outPlacement.Detour == CameraDetourOutcome::Waypoint)
+        {
+            outPlacement.Detour = CameraDetourOutcome::WaypointOverlapping;
+        }
         outOutcome = CandidateOutcome::Rejected;
         return CameraStatus::Success;
     }
-    placement.EyeWorld = eye;
-    outPlacement = placement;
     outOutcome = CandidateOutcome::Accepted;
     return CameraStatus::Success;
 }
@@ -483,6 +580,10 @@ CameraStatus TrySolveCameraCollision(const CameraCollisionInput& input,
         if (status != CameraStatus::Success)
         {
             return status;
+        }
+        if (placement.Detour != CameraDetourOutcome::NotTried)
+        {
+            result.Detour = placement.Detour;
         }
         if (outcome == CandidateOutcome::Accepted)
         {

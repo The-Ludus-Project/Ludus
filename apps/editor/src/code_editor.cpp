@@ -31,6 +31,7 @@
 #include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QHelpEvent>
+#include <QInputDialog>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -438,9 +439,7 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     };
     addShortcut(QStringLiteral("Find"), QKeySequence::Find, [this]() { Q_EMIT FindRequested(); });
     addShortcut(QStringLiteral("Replace"), QKeySequence::Replace, [this]() { Q_EMIT ReplaceRequested(); });
-    addShortcut(QStringLiteral("Go to Line"), QKeySequence(Qt::CTRL | Qt::Key_G), [this]() {
-        Q_EMIT GoToLineRequested();
-    });
+    addShortcut(QStringLiteral("Go to Line"), QKeySequence(Qt::CTRL | Qt::Key_G), &CodeEditor::ShowGoToLineDialog);
     addShortcut(QStringLiteral("Toggle Line Comment"), QKeySequence(Qt::CTRL | Qt::Key_Slash), [this]() {
         ToggleLineComment();
     });
@@ -2650,6 +2649,23 @@ void CodeEditor::DeleteLines()
     lines.removeSelectedText();
     lines.endEditBlock();
     RevealTextCursor(lines);
+}
+
+void CodeEditor::ShowGoToLineDialog()
+{
+    bool isAccepted = false;
+    const int32 line = QInputDialog::getInt(this,
+                                            QStringLiteral("Go to Line"),
+                                            QStringLiteral("Line"),
+                                            textCursor().blockNumber() + 1,
+                                            1,
+                                            blockCount(),
+                                            1,
+                                            &isAccepted);
+    if (isAccepted == true)
+    {
+        GoToLine(line);
+    }
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): line then column is the universal order.

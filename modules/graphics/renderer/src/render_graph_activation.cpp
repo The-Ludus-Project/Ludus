@@ -885,6 +885,9 @@ RenderGraphPackageStatus RenderGraphPackage::State::AppendSceneResourceBindings(
                 if (NativeRecordStride != 0 && entry.Binding == LUDUS_GRAPH_BUFFER1_BINDING)
                 {
                     entry.MinSize = NativeRecordStride;
+                    // The DXIL artifacts address a record past the structured element limit as byte-address
+                    // storage; the other backends bind the same range and keep their structured records.
+                    entry.IsByteAddressed = NativeRecordStride > rhi::MAX_DXIL_STRUCTURED_STRIDE_BYTES;
                     if (isNativeStages == true || isRecordReader == true)
                     {
                         entry.Kind = rhi::RasterBindingKind::StorageRead;
