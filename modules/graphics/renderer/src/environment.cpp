@@ -63,29 +63,6 @@ math::Vector3 ReadColor(math::Vector4 value) noexcept
 {
     return {value.X, value.Y, value.Z};
 }
-// Finite nonnegative binary32 -> binary16, round-to-nearest/ties-to-even.
-// This private upload codec never receives infinities, NaNs or values above 65504.
-uint16 EncodeHalf(float32 value) noexcept
-{
-    uint32 bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    const uint32 exponent = (bits >> 23U) & 255U;
-    const uint32 mantissa = bits & 0x7fffffU;
-    if (exponent < 103U)
-    {
-        return 0;
-    }
-    if (exponent < 113U)
-    {
-        const uint32 shift = 126U - exponent;
-        const uint32 significand = mantissa | 0x800000U;
-        const uint32 halfway = uint32{1} << (shift - 1U);
-        const uint32 rounded = (significand + halfway - 1U + ((significand >> shift) & 1U)) >> shift;
-        return static_cast<uint16>(rounded);
-    }
-    const uint32 rounded = mantissa + 0xfffU + ((mantissa >> 13U) & 1U);
-    return static_cast<uint16>(((exponent - 112U) << 10U) + (rounded >> 13U));
-}
 float32 ComputeRadicalInverse(uint32 bits) noexcept
 {
     bits = (bits << 16U) | (bits >> 16U);
@@ -126,6 +103,39 @@ Filter(const internal::EnvironmentData& data, float32 roughness, math::Vector3 n
 } // namespace
 namespace internal
 {
+uint16 EncodeEnvironmentHalf(float32 value) noexcept
+{
+    constexpr uint32 FLOAT32_FRACTION_BITS = 23;
+    constexpr uint32 FLOAT16_FRACTION_BITS = 10;
+    constexpr uint32 FLOAT32_EXPONENT_MASK = 0xffU;
+    constexpr uint32 FLOAT32_EXPONENT_BIAS = 127;
+    constexpr uint32 FLOAT16_EXPONENT_BIAS = 15;
+    constexpr uint32 EXPONENT_OFFSET = FLOAT32_EXPONENT_BIAS - FLOAT16_EXPONENT_BIAS;
+    constexpr uint32 HIDDEN_BIT = uint32{1} << FLOAT32_FRACTION_BITS;
+    constexpr uint32 FRACTION_SHIFT = FLOAT32_FRACTION_BITS - FLOAT16_FRACTION_BITS;
+    constexpr uint32 FIRST_HALF_NORMAL_EXPONENT = EXPONENT_OFFSET + 1;
+    constexpr uint32 ZERO_TIE_EXPONENT = FIRST_HALF_NORMAL_EXPONENT - FLOAT16_FRACTION_BITS - 1;
+
+    uint32 bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const uint32 exponent = (bits >> FLOAT32_FRACTION_BITS) & FLOAT32_EXPONENT_MASK;
+    if (exponent < ZERO_TIE_EXPONENT)
+    {
+        return 0;
+    }
+
+    // At 2^-25 the hidden bit is exactly halfway to the first half subnormal.
+    // Keep the full significand here so only the tie rounds down to zero.
+    const bool isSubnormal = exponent < FIRST_HALF_NORMAL_EXPONENT;
+    const uint32 fraction = bits & (HIDDEN_BIT - 1);
+    const uint32 significand = isSubnormal == true ? fraction | HIDDEN_BIT : fraction;
+    const uint32 shift = FRACTION_SHIFT + (isSubnormal == true ? FIRST_HALF_NORMAL_EXPONENT - exponent : 0);
+    const uint32 halfway = uint32{1} << (shift - 1);
+    const uint32 rounded = (significand + halfway - 1 + ((significand >> shift) & 1U)) >> shift;
+    const uint32 encodedExponent = isSubnormal == true ? 0 : exponent - EXPONENT_OFFSET;
+    return static_cast<uint16>((encodedExponent << FLOAT16_FRACTION_BITS) + rounded);
+}
+
 EnvironmentData::~EnvironmentData() noexcept
 {
     if (IsCpuOnly == false)
@@ -427,8 +437,9 @@ rhi::RasterStatus EnvironmentMap::Initialize(rhi::DeviceHandle device,
                 const float32 channels[]{radiance.X, radiance.Y, radiance.Z, 1};
                 for (usize channel = 0; channel < 4; ++channel)
                 {
-                    static_cast<void>(TryWriteLittleEndian(EncodeHalf(math::Min(channels[channel], HALF_MAXIMUM)),
-                                                           {bytes.GetData() + offset, sizeof(uint16)}));
+                    static_cast<void>(TryWriteLittleEndian(
+                        internal::EncodeEnvironmentHalf(math::Min(channels[channel], HALF_MAXIMUM)),
+                        {bytes.GetData() + offset, sizeof(uint16)}));
                     offset += sizeof(uint16);
                 }
             }
