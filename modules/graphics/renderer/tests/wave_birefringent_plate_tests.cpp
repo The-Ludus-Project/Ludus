@@ -52,6 +52,7 @@ math::Vector2 NarrowIndices(float64 ordinaryIndex, float64 extraordinaryIndex) n
     return {static_cast<float32>(ordinaryIndex), static_cast<float32>(extraordinaryIndex)};
 }
 /// An optic axis at azimuth `degrees` from x in the plate's xy plane, tilted by `tiltDegrees` toward its normal +z.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): azimuth, then tilt.
 math::Vector3d MakeOpticAxis(float64 degrees, float64 tiltDegrees) noexcept
 {
     const float64 azimuth = degrees * RADIANS_PER_DEGREE;
@@ -66,12 +67,14 @@ math::Vector3d MakePolarizerAxis(float64 degrees) noexcept
 }
 /// The binary32 polariscope: the analyzer's measurement scattered backward through the plate, then measured against
 /// light that passed the polarizer.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): light passes the polarizer, then the analyzer.
 float64 MeasurePolariscope(math::Vector3d propagation,
                            math::Vector3d polarizerAxis,
                            math::Vector3d analyzerAxis,
                            math::Vector3d opticAxis,
                            math::Vector2 indices,
                            float64 wavenumberThickness) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     internal::WavePolarization state =
         internal::MakeWaveSensorPolarization(Narrow(propagation), Narrow(analyzerAxis), true);

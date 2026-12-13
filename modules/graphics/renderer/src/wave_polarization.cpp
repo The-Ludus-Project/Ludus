@@ -286,11 +286,13 @@ void ScatterWavePolarization(WavePolarization& inoutState,
     inoutState.PropagationWorld = incidentWorld;
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): the direction, normal and axis mirror the Slang signature.
 float32 ComputeWavePlateRetardance(math::Vector3 propagationWorld,
                                    math::Vector3 normalWorld,
                                    math::Vector3 opticAxisWorld,
                                    math::Vector2 indices,
                                    float32 wavenumberThickness) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     const float32 cosine = math::Dot(propagationWorld, normalWorld);
     const math::Vector3 forwardWorld = cosine < 0 ? -normalWorld : normalWorld;

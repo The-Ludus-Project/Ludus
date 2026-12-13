@@ -298,11 +298,13 @@ struct NormalModes final
     float64 Extraordinary = 0;
 };
 inline constexpr usize BISECTION_STEPS = 200;
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): the direction, normal and axis follow the plate model.
 inline NormalModes ComputeReferenceNormalModes(math::Vector3d propagation,
                                                math::Vector3d normal,
                                                math::Vector3d axis,
                                                float64 ordinaryIndex,
                                                float64 extraordinaryIndex) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     const math::Vector3d forward = math::Dot(propagation, normal) < 0 ? -normal : normal;
     const math::Vector3d tangential = propagation - forward * math::Dot(propagation, forward);
@@ -342,10 +344,12 @@ struct PolariscopeResponse final
     float64 Constant = 0;
     float64 Interference = 0;
 };
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): light passes the polarizer, then the analyzer.
 inline PolariscopeResponse MakeReferencePolariscope(math::Vector3d propagation,
                                                     math::Vector3d polarizerAxis,
                                                     math::Vector3d analyzerAxis,
                                                     math::Vector3d opticAxis) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     const math::Vector3d polarizer = ProjectReferenceAxis(propagation, polarizerAxis);
     const math::Vector3d analyzer = ProjectReferenceAxis(propagation, analyzerAxis);
@@ -358,11 +362,13 @@ inline PolariscopeResponse MakeReferencePolariscope(math::Vector3d propagation,
             ordinaryPath * extraordinaryPath};
 }
 /// The polariscope's Jones intensity at one retardance, from the amplitudes rather than the expanded response.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): light passes the polarizer, then the analyzer.
 inline float64 MeasureReferencePolariscope(math::Vector3d propagation,
                                            math::Vector3d polarizerAxis,
                                            math::Vector3d analyzerAxis,
                                            math::Vector3d opticAxis,
                                            float64 retardance) noexcept
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
     const math::Vector3d polarizer = ProjectReferenceAxis(propagation, polarizerAxis);
     const math::Vector3d analyzer = ProjectReferenceAxis(propagation, analyzerAxis);
