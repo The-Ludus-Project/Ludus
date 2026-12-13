@@ -130,7 +130,7 @@ private:
     /// Whether the open World may override a placement of this room: only its own room's overrides are saved.
     [[nodiscard]] bool canOverrideRoom(foundation::uint16 room) const;
     [[nodiscard]] QString describeRoom(foundation::uint16 room) const;
-    [[nodiscard]] QString describeLayer(foundation::uint16 room, foundation::uint8 layer) const;
+    [[nodiscard]] QString describeLayer(ScatterLayerKey key) const;
     /// How the candidate differs at a placement and the stage and rule responsible, for the quality list.
     [[nodiscard]] QString describeChange(const content::procedural::ScatterChange& change) const;
     [[nodiscard]] bool getSelectedIdentity(content::procedural::ScatterIdentity& outIdentity) const;

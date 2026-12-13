@@ -2,13 +2,13 @@
 
 #include "internal/builtin_world.h"
 #include "internal/editor_identity.h"
-#include "internal/level.h"
 #include "internal/material_inspection.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_aperture.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_coverage.h"
+#include "internal/world_demo_support.h"
 #include "internal/world_light_flicker.h"
 #include "internal/world_material_creation.h"
 #include "internal/world_probe_volume.h"
@@ -1150,16 +1150,18 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
     {
         // The game owns the member's layout; the Editor checks it with the game's own reader.
         const QByteArray member = QJsonDocument(scatterGeneration.toObject()).toJson(QJsonDocument::Compact);
-        world_demo::RoomScatterGeneration record;
-        if (Schema_.value(QStringLiteral("id")) != QJsonValue(QStringLiteral("ludus.world-demo.v1")))
+        if (Schema_.value(QStringLiteral("id")) != QJsonValue(GetWorldDemoSchemaId()))
         {
             return Fail(error,
                         QStringLiteral("Saved scatter generation needs the World-demo schema. Remove the "
                                        "scatter_generation member or open the World in a World-demo project."));
         }
-        if (scatterGeneration.isObject() == false ||
-            world_demo::ReadScatterGenerationRecord({member.constData(), static_cast<foundation::usize>(member.size())},
-                                                    record) == false)
+        const WorldDemoSupport* supportOrNull = GetWorldDemoSupportOrNull();
+        if (supportOrNull == nullptr)
+        {
+            return Fail(error, DescribeWorldDemoUnavailable());
+        }
+        if (scatterGeneration.isObject() == false || supportOrNull->IsScatterGenerationValid(member) == false)
         {
             return Fail(error,
                         QStringLiteral("The World's saved scatter generation is invalid. Publish the room's scatter "
@@ -1957,7 +1959,7 @@ bool WorldDocument::CreateEntity(const foundation::identity::EntropySource& entr
                                  const char* commandName)
 {
     const bool hasUuidRecords = HasUuidRecords();
-    const bool isWorldDemo = Schema_.value(QStringLiteral("id")) == QJsonValue(QStringLiteral("ludus.world-demo.v1"));
+    const bool isWorldDemo = Schema_.value(QStringLiteral("id")) == QJsonValue(GetWorldDemoSchemaId());
     QString fresh;
     if (hasUuidRecords == true)
     {
@@ -2012,7 +2014,7 @@ bool WorldDocument::DuplicateEntity(const foundation::identity::EntropySource& e
         return Fail(outError, QStringLiteral("Select an entity to duplicate."));
     }
     const bool hasUuidRecords = HasUuidRecords();
-    const bool isWorldDemo = Schema_.value(QStringLiteral("id")) == QJsonValue(QStringLiteral("ludus.world-demo.v1"));
+    const bool isWorldDemo = Schema_.value(QStringLiteral("id")) == QJsonValue(GetWorldDemoSchemaId());
     QString fresh;
     if (hasUuidRecords == true)
     {

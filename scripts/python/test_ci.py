@@ -1060,6 +1060,32 @@ class AnalysisTests(unittest.TestCase):
                     engine.run_tidy_sources(self.root, "linux-clang-development", listed)
                 runner.assert_not_called()
 
+    def test_moved_listed_sources_are_analyzed_at_their_new_path(self):
+        build, sources = self.listed_source_fixture()
+        moved = "apps/sample/editor/controller.cpp"
+        (self.root / moved).parent.mkdir(parents=True)
+        (self.root / sources[0]).rename(self.root / moved)
+        compile_database = build / "compile_commands.json"
+        compile_database.write_text(json.dumps([
+            {"directory": str(build), "file": str(self.root / name), "arguments": ["clang++", "-c", name]}
+            for name in (moved, sources[1])]))
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config/analysis_source_moves.json").write_text(json.dumps({"moves": {sources[0]: moved}}))
+        output = io.StringIO()
+        with patch.object(engine, "run_analysis_commands") as runner, contextlib.redirect_stdout(output):
+            engine.run_tidy_sources(self.root, "linux-clang-development", sources)
+        _, commands = runner.call_args.args
+        self.assertEqual([command[-1] for command in commands],
+                         [str((self.root / name).resolve()) for name in (moved, sources[1])])
+        self.assertIn(f"Analysis source moved: {sources[0]} -> {moved}", output.getvalue())
+        # Listing both paths is still a duplicate, and an unrecorded missing source still fails.
+        for message, listed in {"listed twice": [sources[0], moved],
+                                "not compiled": ["apps/editor/src/missing.cpp"]}.items():
+            with self.subTest(message=message), patch.object(engine, "run_analysis_commands"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(engine.EngineError, message):
+                    engine.run_tidy_sources(self.root, "linux-clang-development", listed)
+
     def test_listed_sources_require_built_analysis_inputs(self):
         self.listed_source_fixture()
         with patch.object(engine, "run_analysis_commands") as runner:

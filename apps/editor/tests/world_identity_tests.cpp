@@ -4,9 +4,13 @@
 #include "entropy_fixture.h"
 #include "internal/editor_identity.h"
 #include "internal/render_scene.h"
-#include "internal/world_demo_adapter.h"
 #include "internal/world_document.h"
 #include "internal/world_workspace.h"
+
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
+#    include "internal/world_demo_adapter.h"
+#    include "internal/world_demo_support.h"
+#endif
 
 #include <ludus/content/identity_records/migration_manifest.h>
 #include <ludus/content/identity_records/world_records.h>
@@ -60,8 +64,10 @@ constexpr std::string_view STARTER_MANIFEST = R"json({
     }
   ]
 })json";
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 /// Path of the world-demo room in the committed world-demo manifest.
 constexpr std::string_view FIRST_ROOM_PATH = "levels/first-room.world.json";
+#endif
 
 QByteArray Read(const QString& path)
 {
@@ -115,6 +121,7 @@ QByteArray StarterVersion2()
     const QByteArray world = StarterVersion1();
     return Migrate(STARTER_MANIFEST, { .Path = STARTER_PATH, .WorldJson = View(world) }, StarterSchema());
 }
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 QByteArray FirstRoomVersion2()
 {
     const QByteArray manifest = ReadSource("apps/world_demo/levels/identity-migration.json");
@@ -137,6 +144,7 @@ QString FirstRoomUuid(const QString& label)
     FAIL("Missing first-room label");
     return {};
 }
+#endif
 WorldDocument OpenStarter(const QByteArray& world)
 {
     WorldDocument document;
@@ -400,6 +408,7 @@ TEST_CASE("World workspace saves version-2 and version-1 documents in their own 
         CHECK(reopened.Document().Draft() == view.Document().Draft());
     }
 }
+#if defined(LUDUS_EDITOR_WORLD_DEMO)
 TEST_CASE("World demo opens, edits and saves the committed manifest's version-2 room",
           "[editor][world][world-demo][identity]")
 {
@@ -413,7 +422,7 @@ TEST_CASE("World demo opens, edits and saves the committed manifest's version-2 
     fixture::SequentialEntropy sequence;
     view.SetEntropySource(fixture::MakeSequentialEntropySource(sequence));
     REQUIRE(view.Open(path));
-    REQUIRE(IsWorldDemo(view.Document()));
+    REQUIRE(HasWorldDemoSchema(view.Document()));
     REQUIRE(view.Document().HasUuidRecords());
     // A playable World shows Play saved World together with its Play mode box.
     CHECK(view.findChild<QPushButton*>(QStringLiteral("worldPlay"))->isHidden() == false);
@@ -473,6 +482,7 @@ TEST_CASE("World demo opens, edits and saves the committed manifest's version-2 
     CHECK(runtime.EntityCount == version1.EntityCount + 1);
     CHECK(runtime.Entities[0].Position.X == .5F);
 }
+#endif
 
 TEST_CASE("Schema display hints name one sibling enum and list its choices", "[editor][world]")
 {

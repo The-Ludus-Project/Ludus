@@ -38,13 +38,12 @@
 #include "internal/state_view.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_climate.h"
-#include "internal/world_demo_adapter.h"
+#include "internal/world_demo_support.h"
 #include "internal/world_environment_panel.h"
 #include "internal/world_lights_panel.h"
 #include "internal/world_material_creation.h"
 #include "internal/world_material_document.h"
 #include "internal/world_materials_panel.h"
-#include "internal/world_scatter_panel.h"
 #include "internal/world_terrain.h"
 #include "internal/world_visibility.h"
 
@@ -1316,13 +1315,17 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mWorldLists->addTab(mMaterialsPanel, QStringLiteral("Materials"));
     mEnvironmentPanel = new WorldEnvironmentPanel(mWorldLists);
     mWorldLists->addTab(mEnvironmentPanel, QStringLiteral("Environment"));
-    // Staged room scatter with author overrides; only World-demo Worlds generate scatter.
-    mScatterPanel = new WorldScatterPanel(mWorldLists);
-    mWorldLists->addTab(mScatterPanel, QStringLiteral("Scatter"));
-    mWorldLists->setTabVisible(mWorldLists->indexOf(mScatterPanel), false);
+    // Staged room scatter with author overrides; only World-demo Worlds generate scatter, and only an Editor built with
+    // the World Demo sample has the tab.
+    if (const WorldDemoSupport* supportOrNull = GetWorldDemoSupportOrNull(); supportOrNull != nullptr)
+    {
+        mScatterTabOrNull = supportOrNull->CreateScatterTab(mWorldLists);
+        mWorldLists->addTab(mScatterTabOrNull, QStringLiteral("Scatter"));
+        mWorldLists->setTabVisible(mWorldLists->indexOf(mScatterTabOrNull), false);
+        connect(mScatterTabOrNull, &WorldDemoScatterTab::RecordChanged, this, &WorldWorkspace::applyScatterRecord);
+    }
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::ApplyRequested, this, &WorldWorkspace::applyClimateChange);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::AmbienceRequested, this, &WorldWorkspace::editAmbience);
-    connect(mScatterPanel, &WorldScatterPanel::SavedRecordChanged, this, &WorldWorkspace::applyScatterRecord);
     connect(mEnvironmentPanel, &WorldEnvironmentPanel::DraftChanged, this, &WorldWorkspace::updateClimateOverlay);
     connect(mWorldLists, &QTabWidget::currentChanged, this, &WorldWorkspace::updateClimateOverlay);
     sections->setStretchFactor(0, ENTITY_SECTION_STRETCH);
@@ -1765,13 +1768,16 @@ bool WorldWorkspace::loadProjectSchema(WorldDocument& inoutCandidate,
     {
         if (isWorldDemo == true)
         {
-            QFile builtin(QStringLiteral(":/world-demo/world.schema.json"));
-            if (builtin.open(QIODevice::ReadOnly) == false)
+            const WorldDemoSupport* supportOrNull = GetWorldDemoSupportOrNull();
+            if (supportOrNull == nullptr)
             {
-                outError = QStringLiteral("The World demo schema is unavailable. Reinstall the Editor and retry.");
+                outError = DescribeWorldDemoUnavailable();
                 return false;
             }
-            outSchema = builtin.readAll();
+            if (supportOrNull->ReadSchema(outSchema, outError) == false)
+            {
+                return false;
+            }
         }
         else if (ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), outSchema, outError) == false)
         {
@@ -1929,9 +1935,16 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
     }
     const QJsonObject incoming = QJsonDocument::fromJson(bytes).object();
     const bool isLegacy =
-        incoming.contains(QStringLiteral("schema")) == false && incoming.contains(QStringLiteral("settings"));
-    const bool isDemo = isLegacy == true ||
-                        incoming.value(QStringLiteral("schema")) == QJsonValue(QStringLiteral("ludus.world-demo.v1"));
+        incoming.contains(QStringLiteral("schema")) == false && incoming.contains(QStringLiteral("settings")) == true;
+    const bool isDemo =
+        isLegacy == true || incoming.value(QStringLiteral("schema")) == QJsonValue(GetWorldDemoSchemaId());
+    const WorldDemoSupport* demoSupportOrNull = GetWorldDemoSupportOrNull();
+    if (isDemo == true && demoSupportOrNull == nullptr)
+    {
+        return reportOpenFailure(
+            path,
+            { .Reason = DescribeWorldDemoUnavailableReason(), .NextStep = DescribeWorldDemoRepair() });
+    }
     if (loadProjectSchema(candidate, schema, error, isDemo) == false)
     {
         return reportOpenFailure(path, { .Reason = error });
@@ -1951,9 +1964,17 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
                                            "legacy document to a new name inside the project and retry."),
             });
     }
-    if ((isLegacy == true ? ImportWorldDemo(candidate, mEntropy, bytes, error) : candidate.Load(bytes, error)) == false)
+    if ((isLegacy == true ? demoSupportOrNull->ImportLegacy(candidate, mEntropy, bytes, error)
+                          : candidate.Load(bytes, error)) == false)
     {
         return reportOpenFailure(path, { .Reason = error });
+    }
+    if (HasWorldDemoSchema(candidate) == true && demoSupportOrNull == nullptr)
+    {
+        // A World without a schema member takes the project's schema, which can be the sample's.
+        return reportOpenFailure(
+            path,
+            { .Reason = DescribeWorldDemoUnavailableReason(), .NextStep = DescribeWorldDemoRepair() });
     }
     const WorldCloseDecision decision =
         hasConfirmedDiscard == true ? WorldCloseDecision::Discard : requestCloseDecision();
@@ -1977,7 +1998,8 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
                 .NextStep = QStringLiteral("Wait for the file to finish updating, then retry."),
             });
     }
-    if ((isLegacy == true ? ImportWorldDemo(candidate, mEntropy, bytes, error) : candidate.Load(bytes, error)) == false)
+    if ((isLegacy == true ? demoSupportOrNull->ImportLegacy(candidate, mEntropy, bytes, error)
+                          : candidate.Load(bytes, error)) == false)
     {
         return reportOpenFailure(path, { .Reason = error });
     }
@@ -2025,7 +2047,8 @@ bool WorldWorkspace::Create(const QString& path)
     WorldDocument candidate;
     QByteArray schema;
     QString error;
-    if (loadProjectSchema(candidate, schema, error, IsWorldDemo(Document_)) == false || candidate.New(error) == false)
+    if (loadProjectSchema(candidate, schema, error, HasWorldDemoSchema(Document_)) == false ||
+        candidate.New(error) == false)
     {
         Changed(error);
         return false;
@@ -2549,7 +2572,7 @@ void WorldWorkspace::Render()
     // World-demo Worlds render in the same bound viewport as every other scene-less World.
     BoundViewport_->setVisible(scene == false);
     Render_->setVisible(scene == false);
-    const bool isPlayable = IsWorldDemo(Document_);
+    const bool isPlayable = HasWorldDemoSchema(Document_);
     bool canPlayBuiltIn = false;
 #if defined(Q_OS_MACOS)
     canPlayBuiltIn = Document_.Loaded() == true && Document_.HasBuiltInSchema() == true;
@@ -2563,63 +2586,16 @@ void WorldWorkspace::Render()
 
 void WorldWorkspace::renderScatter()
 {
-    const bool isWorldDemo = Document_.Loaded() == true && IsWorldDemo(Document_) == true;
-    mWorldLists->setTabVisible(mWorldLists->indexOf(mScatterPanel), isWorldDemo == true);
-    if (isWorldDemo == false)
+    if (mScatterTabOrNull == nullptr)
     {
         return;
     }
-    bool isChanged = Document_.Draft() != mScatterDraft;
-    if (Path_ != mScatterRoomsPath)
+    const bool isWorldDemo = Document_.Loaded() == true && HasWorldDemoSchema(Document_) == true;
+    mWorldLists->setTabVisible(mWorldLists->indexOf(mScatterTabOrNull), isWorldDemo == true);
+    if (isWorldDemo == true)
     {
-        // The other World-demo rooms beside the open World share its generation session, so a retry can reuse their
-        // cached layers. They are read once per opened World; the open room always comes from the draft.
-        mScatterRoomsPath = Path_;
-        isChanged = true;
-        QVector<world_demo::Level> siblings;
-        QStringList sources;
-        const QFileInfo open(Path_);
-        const QDir directory = open.absoluteDir();
-        for (const QFileInfo& file : directory.entryInfoList({QStringLiteral("*.world.json")}, QDir::Files, QDir::Name))
-        {
-            if (file.canonicalFilePath() == open.canonicalFilePath())
-            {
-                continue;
-            }
-            QFile source(file.filePath());
-            if (source.size() > static_cast<qint64>(world_demo::LEVEL_TEXT_CAPACITY_BYTES) ||
-                source.open(QIODevice::ReadOnly) == false)
-            {
-                continue;
-            }
-            const QByteArray bytes = source.readAll();
-            world_demo::Level level;
-            // A sibling that is not a valid World-demo room is not part of the session; it never blocks the open one.
-            if (world_demo::ReadLevel({bytes.constData(), static_cast<foundation::usize>(bytes.size())}, level).Error ==
-                    world_demo::LevelError::None &&
-                level.HasScatter == true)
-            {
-                siblings.append(level);
-                sources.append(file.fileName());
-            }
-        }
-        mScatterPanel->SetSiblingRooms(foundation::Move(siblings), foundation::Move(sources));
+        mScatterTabOrNull->ShowWorld(Document_, Path_);
     }
-    if (isChanged == false)
-    {
-        return;
-    }
-    mScatterDraft = Document_.Draft();
-    world_demo::Level level;
-    QString error;
-    if (ProjectWorldDemo(Document_, level, error) == false)
-    {
-        mScatterPanel->ShowRoomsUnavailable(
-            QStringLiteral("The open World's scatter cannot be generated: %1 The previous rooms are still shown.")
-                .arg(error));
-        return;
-    }
-    mScatterPanel->SetOpenRoom(level, QFileInfo(Path_).fileName());
 }
 
 void WorldWorkspace::resizeEvent(QResizeEvent* event)
@@ -2751,20 +2727,19 @@ void WorldWorkspace::applyLightChange(const WorldLightChange& change, const QStr
 }
 void WorldWorkspace::applyScatterRecord(const QString& message)
 {
-    world_demo::RoomScatterGeneration record;
+    if (mScatterTabOrNull == nullptr)
+    {
+        return;
+    }
+    QJsonValue member;
     QString error;
     if (SceneBusy() == true || Pending_ == true)
     {
         error = QStringLiteral("Apply or discard the pending World edits and wait for the scene to finish, then make "
                                "the scatter edit again.");
     }
-    else if (mScatterPanel->TryGetOpenRoomRecord(record) == false)
-    {
-        error = QStringLiteral("The open room's scatter cannot be saved: it has more overrides or accepted placements "
-                               "than a World-demo room holds. Remove overrides or lower the layers' candidates, then "
-                               "publish again.");
-    }
-    else if (Document_.SetScatterGeneration(MakeScatterGenerationJson(record), error) == true)
+    else if (mScatterTabOrNull->TryGetRecord(member, error) == true &&
+             Document_.SetScatterGeneration(member, error) == true)
     {
         Render();
         Snapshot();
@@ -2772,9 +2747,9 @@ void WorldWorkspace::applyScatterRecord(const QString& message)
         return;
     }
     // The World is unchanged, so the tab goes back to the World's saved overrides and accepted placements.
-    mScatterDraft = QJsonObject{};
+    mScatterTabOrNull->ForgetShownDraft();
     renderScatter();
-    mScatterPanel->ShowRecordRefused(error);
+    mScatterTabOrNull->ShowRecordRefused(error);
 }
 
 void WorldWorkspace::editAmbience()
@@ -5713,7 +5688,7 @@ void WorldWorkspace::Changed(const QString& message)
     mMaterialsPanel->setEnabled(Pending_ == false && isBusy == false);
     mEnvironmentPanel->setEnabled(Pending_ == false && isBusy == false);
     const bool isWorkerActive = isSceneWorkerActive();
-    Import_->setEnabled(Document_.Loaded() && IsWorldDemo(Document_) == false && Pending_ == false &&
+    Import_->setEnabled(Document_.Loaded() && HasWorldDemoSchema(Document_) == false && Pending_ == false &&
                         isWorkerActive == false);
     PlayButton_->setEnabled(Document_.Loaded() && isBusy == false);
     CancelScene_->setVisible(isBusy);
@@ -6826,11 +6801,11 @@ bool WorldWorkspace::Save()
     {
         return false;
     }
-    if (IsWorldDemo(Document_))
+    if (HasWorldDemoSchema(Document_) == true)
     {
-        world_demo::Level projection;
-        QString error;
-        if (ProjectWorldDemo(Document_, projection, error) == false)
+        const WorldDemoSupport* supportOrNull = GetWorldDemoSupportOrNull();
+        QString error = DescribeWorldDemoUnavailable();
+        if (supportOrNull == nullptr || supportOrNull->CheckWorld(Document_, error) == false)
         {
             Changed(error);
             return false;
@@ -6860,7 +6835,8 @@ bool WorldWorkspace::Save()
     QByteArray schema;
     WorldDocument definition;
     QString schemaError;
-    if (loadProjectSchema(definition, schema, schemaError, IsWorldDemo(Document_)) == false || schema != SchemaDisk_)
+    if (loadProjectSchema(definition, schema, schemaError, HasWorldDemoSchema(Document_)) == false ||
+        schema != SchemaDisk_)
     {
         Changed(QStringLiteral("The project schema changed. Save was refused; keep this world open and reconcile the "
                                "schema before retrying."));
@@ -7035,7 +7011,8 @@ bool WorldWorkspace::Recover()
     QString schemaError;
     if (isSceneWorkerActive() || Dirty() || Unsaved_ || Inside(Path_, true) == false ||
         Read(Path_, current, WorldDocument::MAX_BYTES) == false || current != Disk_ ||
-        loadProjectSchema(definition, schema, schemaError, IsWorldDemo(Document_)) == false || schema != SchemaDisk_ ||
+        loadProjectSchema(definition, schema, schemaError, HasWorldDemoSchema(Document_)) == false ||
+        schema != SchemaDisk_ ||
         Read(Path_ + QStringLiteral(".ludus-recovery"),
              envelope,
              WorldDocument::MAX_BYTES + MAX_RECOVERY_HEADER_BYTES) == false ||

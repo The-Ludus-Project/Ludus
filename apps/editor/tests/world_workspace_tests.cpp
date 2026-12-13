@@ -26,6 +26,7 @@
 #include "internal/viewport_gizmo_readout.h"
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_celestial_light.h"
+#include "internal/world_demo_support.h"
 #include "internal/world_document.h"
 #include "internal/world_earth_location.h"
 #include "internal/world_earth_time_field.h"
@@ -10833,4 +10834,55 @@ TEST_CASE("World conflict identifies two independently valid parent edits that f
         CHECK(DescribeWorldParentConflict(draft, disk.Encode()).contains(QStringLiteral("pass World validation")) ==
               true);
     }
+}
+
+namespace
+{
+/// Restores the World Demo registration of the test run when a case that cleared it ends.
+class WorldDemoSupportRestore final
+{
+public:
+    WorldDemoSupportRestore() noexcept : mRegisteredOrNull(GetWorldDemoSupportOrNull()) {}
+    WorldDemoSupportRestore(const WorldDemoSupportRestore&) = delete;
+    WorldDemoSupportRestore& operator=(const WorldDemoSupportRestore&) = delete;
+    ~WorldDemoSupportRestore()
+    {
+        SetWorldDemoSupport(mRegisteredOrNull);
+    }
+
+private:
+    const WorldDemoSupport* mRegisteredOrNull = nullptr;
+};
+} // namespace
+
+TEST_CASE("An Editor without the World Demo sample refuses World-demo Worlds and names the option that adds it",
+          "[editor][world][world-demo-boundary]")
+{
+    // Every configuration exercises the refusal: an Editor built with LUDUS_EDITOR_WORLD_DEMO=OFF has no registration.
+    const WorldDemoSupportRestore restore;
+    SetWorldDemoSupport(nullptr);
+    QTemporaryDir directory;
+    const QString ordinary = Fixture(directory);
+    const QDir root(QFileInfo(directory.path()).canonicalFilePath());
+    const QString world = root.filePath(QStringLiteral("room.world.json"));
+    Write(world, QByteArrayLiteral(R"({"version":1,"schema":"ludus.world-demo.v1","entities":[]})"));
+    const QString legacy = root.filePath(QStringLiteral("legacy-room.json"));
+    Write(legacy, QByteArrayLiteral(R"({"settings":{"min_x":-1,"min_y":-1,"max_x":1,"max_y":1}})"));
+    WorldWorkspace view;
+    view.SetProject(root.path(), 1);
+    QLabel* problemOrNull = view.findChild<QLabel*>(QStringLiteral("worldOpenProblemText"));
+    REQUIRE(problemOrNull != nullptr);
+    for (const QString& path : {world, legacy})
+    {
+        INFO(path.toStdString());
+        CHECK(view.Open(path) == false);
+        CHECK(view.Document().Loaded() == false);
+        CHECK(problemOrNull->text().contains(DescribeWorldDemoUnavailableReason()) == true);
+        CHECK(problemOrNull->text().contains(QStringLiteral("-DLUDUS_EDITOR_WORLD_DEMO=ON")) == true);
+    }
+    // The legacy conversion never wrote its sibling World.
+    CHECK(QFileInfo::exists(root.filePath(QStringLiteral("legacy-room.world.json"))) == false);
+    // An ordinary World of the project still opens.
+    CHECK(view.Open(ordinary) == true);
+    CHECK(HasWorldDemoSchema(view.Document()) == false);
 }

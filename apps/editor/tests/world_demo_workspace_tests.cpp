@@ -5,6 +5,7 @@
 #include "internal/render_panel.h"
 #include "internal/render_scene.h"
 #include "internal/world_demo_adapter.h"
+#include "internal/world_demo_support.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/profiling/profiling.hpp>
@@ -85,7 +86,7 @@ TEST_CASE("World demo uses World fields history save recovery and runtime data",
     WorldWorkspace view;
     view.SetProject(directory.path(), 1);
     REQUIRE(view.Open(path));
-    REQUIRE(IsWorldDemo(view.Document()));
+    REQUIRE(HasWorldDemoSchema(view.Document()));
     // World-demo Worlds render in the same bound viewport as every scene-less World.
     auto* boundViewport = view.findChild<QWidget*>(QStringLiteral("worldViewport"));
     REQUIRE(boundViewport != nullptr);
@@ -293,7 +294,7 @@ TEST_CASE("World demo entity IDs keep the legacy prefix and fail without entropy
     WorldWorkspace view;
     view.SetProject(directory.path(), 1);
     REQUIRE(view.Open(path));
-    REQUIRE(IsWorldDemo(view.Document()));
+    REQUIRE(HasWorldDemoSchema(view.Document()));
     WorldDocument candidate = view.Document();
     const QJsonObject before = candidate.Draft();
     QString error;
