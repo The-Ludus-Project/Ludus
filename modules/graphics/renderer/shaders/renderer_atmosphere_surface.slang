@@ -200,20 +200,30 @@ float3 ComposeVisibleAtmosphereIrradiance(in float3 normalWorld, in float3 visib
     return visibleRadiance +
            SampleAtmosphereEnvironment(-upWorld) * (ground * PI * saturate(0.5 - 0.5 * dot(normalWorld, upWorld)));
 }
-void EvaluateVisibleAtmosphereEnvironment(in float3 normalWorld,
-                                          in float3 viewDirectionWorld,
-                                          float roughness,
-                                          in float3 f0,
-                                          float cosineView,
-                                          in float3 visibleRadiance,
-                                          float ground,
-                                          float specularVisibility,
-                                          out float3 outIrradiance,
-                                          out float3 outSpecular)
+
+// At maximum roughness the GGX distribution is constant. Use the cosine-weighted mean of the visible
+// hemisphere for that broad lobe. Scaling a separate sky lookup by scalar visibility lets an open patch
+// overhead tint a rough wall with a blocked horizon. The irradiance already includes directional visibility
+// and ground, so only the narrower reflection needs the lobe visibility. Blend by squared GGX alpha to
+// retain the directional reflection for polished surfaces.
+float3 EvaluateVisibleAtmosphereSpecular(in float3 normalWorld,
+                                         in float3 viewDirectionWorld,
+                                         float roughness,
+                                         in float3 f0,
+                                         float cosineView,
+                                         in float3 visibleIrradiance,
+                                         float specularVisibility)
 {
-    outIrradiance = ComposeVisibleAtmosphereIrradiance(normalWorld, visibleRadiance, ground);
-    outSpecular =
+    float2 dfg = EvaluateEnvironmentDfg(roughness, cosineView);
+    float3 broad = (visibleIrradiance / PI) * (f0 * dfg.x + dfg.y);
+    if (roughness >= 1)
+    {
+        return broad;
+    }
+    float3 directional =
         EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, cosineView) * specularVisibility;
+    float alpha = roughness * roughness;
+    return lerp(directional, broad, alpha * alpha);
 }
 
 // Reduced-resolution sky lighting (render-graph-authoring.md, "Sky visibility"). An Atmosphere-lit view evaluates its

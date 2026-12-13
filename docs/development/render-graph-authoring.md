@@ -1595,9 +1595,10 @@ allocation as `ByteAddressBuffer`. Your LUSL callbacks keep their record types,
 fields and arrays; the build turns each access into a byte offset taken from
 the reflected layout (see
 [byte-address records](../modules/tooling/shader-language.md#byte-address-records)).
-Write the callbacks that use such a record in LUSL. A Slang callback that uses
-it stops the build and asks you to port it to LUSL or to choose **Packed
-words**. `Interlocked` operations on the record are a LUSL build error.
+Write callbacks that access an oversized record on Direct3D 12 in LUSL. For
+those stages the build asks you to port Slang callbacks to LUSL or choose
+**Packed words**. Metal, Vulkan and WebGPU keep the structured record and
+accept Slang callbacks. `Interlocked` operations on the record are a LUSL build error.
 
 WebGL 2 has no compute or writable shader storage, so it needs an authored
 raster configuration.
@@ -8340,11 +8341,17 @@ irradiance, from above and below the horizon alike; a surface facing straight do
 sees no sky direction and receives none. A cosine-power lobe about the reflection
 vector, narrowing with smoothness up to an exponent of 8, weights the visibility
 that scales the specular environment. With an Atmosphere, each direction's weight
-also carries the sky's luminance there, so hiding a bright part of the sky removes
-its share of the reflection: under an arcade, walls no longer reflect the glowing
-sunset horizon that the opposite building hides just because the dim sky overhead
-is open. With an Atmosphere, the visible directions
-also replace the quadrature about the normal for diffuse sky light: each one adds
+also carries the sky's luminance there. This attenuates glossy reflections when
+the brightest part of the sky is hidden. For a fully rough surface the resolve
+uses the visible irradiance divided by π as the specular environment radiance,
+then applies the material's split-sum response. This keeps an opening overhead
+from bringing the colour of a hidden sunset horizon onto a rough wall. At
+intermediate roughness the resolve blends toward this broad response by squared
+GGX alpha (roughness to the fourth power). The directional part still uses an
+approximate scalar visibility.
+
+For diffuse Atmosphere lighting the visible directions replace the quadrature
+about the normal. Each one adds
 its sky radiance times its cosine and solid angle, and the sky table's ground half
 adds one radiance over the projected solid angle below the horizon, scaled by the
 same visibility. The quadrature about the normal took 12 samples that crossed the
