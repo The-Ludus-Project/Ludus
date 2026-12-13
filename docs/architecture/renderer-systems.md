@@ -4231,6 +4231,100 @@ PFM rows are flipped to its bottom-up convention; JSON retains counts, settings,
 digest and capture SHA-256. Partial files remain visibly marked. Invalid headers,
 counts and negative/nonfinite pixels are rejected.
 
+#### Advisory RT1 receiver bias trial
+
+Use the unobstructed [area-light receiver](#partial-area-light-shadows) to ask
+whether GPU compute and the CPU oracle estimate the same direct light. This
+opt-in experiment leaves the deterministic parity and visibility checks in
+place. It adds no CI threshold. On a native test build with compute storage,
+run the following from the repository root, substituting your preset and
+executable path. The capture directory must be new.
+
+```sh
+cmake --build --preset macos-clang-development --target ludus_renderer_render_tests
+python3 -m venv out/bias-env
+out/bias-env/bin/python -m pip install numpy==2.2.6 scipy==1.15.3
+out/bias-env/bin/python scripts/python/test_rt1_bias.py
+out/bias-env/bin/python scripts/python/rt1_bias.py out/bias --capture \
+  out/build/macos-clang-development/modules/graphics/renderer/ludus_renderer_render_tests
+out/bias-env/bin/python scripts/python/rt1_bias.py out/bias --review
+```
+
+The native `[.rt1-bias]` case keeps the identity orthographic centre rays,
+96 × 64 extent, one bounce, UniformArea sampler, production Philox addresses
+and eight samples per pixel fixed. Each of `cpu.luhdrs` and `gpu.luhdrs`
+contains 320 consecutive 98,560-byte LUHDR01 captures in seed order. Extract
+record *i* at byte offset *i* × 98,560 for `scripts/reference-hdr`. The producer
+checks every committed pixel for zero emission and indirect light and exact
+agreement of direct and total RGB before export. The report reads scene-linear
+red before clamping, reconstruction or display conversion.
+
+`plan.json` precedes capture. Sixteen repetitions each take ten discovery and
+ten confirmation runs per path, with CPU seeds 2437000–2437319 and GPU seeds
+2437320–2437639. One 16 × 16 crop mean per complete seeded run is one
+observation. The nine overlapping crops start at x = 32, 40, 48 and
+y = 16, 24, 32, measured from the top left. Discovery chooses the largest
+absolute GPU minus CPU mean, retaining its sign. `frozen.json` fixes that crop,
+two flanks at (8, 24) and (72, 24), and all tests before the report reads
+confirmation pixels. The same selection and tests on discovery data are
+exploratory. Zooms and synthetic controls reuse captures and never increase
+the run count.
+
+Each control and repetition has its own family of nine two-sided tests.
+At each of the three regions a Welch test compares independent paths and two
+one-sample t tests compare each path to independent emitter quadrature.
+The latter can detect a shared error. Tensor Gauss–Legendre integration
+evaluates the two cosines divided by squared distance at pixel centres.
+Orders 8 and 16 must agree within 1e-9. Holm controls family-wise error at
+0.05 even for dependent regions. The report also gives simultaneous 95%
+Bonferroni t intervals. Investigate an adjusted alert whose entire interval
+lies beyond ±0.005 scene-linear red. An interval strictly inside those bounds
+supports a within-margin call. Other results, including missing uncertainty,
+need more evidence. A statistical alert alone does not establish practical size.
+
+The unchanged capture supplies the null control. Doubling GPU residuals
+around quadrature preserves the null mean and quadruples variance. A separate
+copy multiplies direct red by 1.02 only inside (40, 24). Recovery requires
+the exact region, a positive confirmed effect within 0.005 of the predicted
+increase, corroborating GPU error against quadrature and a CPU interval
+inside the margin. Fewer than 80% recoveries leaves sensitivity inconclusive.
+The observed proportions describe these repetitions only.
+
+`native-report.json` retains the camera, profile, scene fingerprint, adapter,
+binary digest, wall times, seeds, per-capture hashes, regional means, signed
+differences, intervals and adjusted results. Before inspecting it, have a
+reviewer run `--review`. The first view presents signed estimates and adjusted
+p-values. The second adds intervals, run counts and the margin. Both ask for
+one decision per row. The matched cases include a detected injection, a
+narrow control and two- and one-run subsets of that control. Subsets are
+illustrations selected after inference. `review.json` records elapsed seconds,
+false reassurance and spurious escalation against the criteria and quadrature
+evidence. A single fixed-order review cannot separate learning from display
+effects.
+
+**Qualification on Apple M5, Metal, profile 8.** A focused build of the
+fixture used local Development renderer libraries and shaders from the
+`792fc671a` checkout. The original quadrature and RT1 parity cases passed.
+The 640 captures took 428.6 s and analysis took 38.7 s under concurrent build
+load. The largest absolute horizontal or vertical correlation between
+adjacent residuals against quadrature, pooled over each path, was 0.0013.
+There was no indication of a dominant adjacent-pixel pattern.
+
+| Control | Discovery families with a GPU–CPU alert | Confirmation families with a GPU–CPU alert | Confirmation families with any alert, including quadrature |
+| --- | ---: | ---: | ---: |
+| Unchanged | 0/16 | 1/16 | 2/16 |
+| Fourfold variance | 0/16 | 1/16 | 2/16 |
+| Direct red scaled | 16/16 | 16/16 | 16/16 |
+
+All 16 confirmations recovered the injected location and positive sign.
+The change predicted by quadrature was +0.009736. Confirmed estimates ranged
+from +0.008599 to +0.011162. The left flank produced a false GPU–CPU alert
+in one repetition across all three controls, which share that data.
+Neither null control produced a pairwise investigation call. At least one
+pairwise interval was inconclusive in 6/16 unchanged and 16/16 higher-variance
+confirmations. These few trials cannot establish a false-positive rate
+advantage for either view.
+
 ### Evidence and departures
 
 Unit tests cover deterministic replay, progressive target continuation,
