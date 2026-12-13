@@ -106,6 +106,37 @@ bool LookUpConductorColour(std::string_view spectrumName, float64 (&outColour)[3
     return FindConductor(metal, outColour);
 }
 
+bool LookUpConductorSpectrum(std::string_view spectrumName, scene_format::ConductorSpectrum& outSpectrum) noexcept
+{
+    struct NamedConductorSpectrum final
+    {
+        std::string_view Metal;
+        scene_format::ConductorSpectrum Spectrum;
+    };
+    static constexpr NamedConductorSpectrum SPECTRA[] = {
+        {"Ag", scene_format::ConductorSpectrum::Silver},
+        {"Al", scene_format::ConductorSpectrum::Aluminium},
+        {"Au", scene_format::ConductorSpectrum::Gold},
+        {"Cu", scene_format::ConductorSpectrum::Copper},
+    };
+    constexpr std::string_view PREFIX = "metal-";
+    if (spectrumName.starts_with(PREFIX) == false)
+    {
+        return false;
+    }
+    const std::string_view rest = spectrumName.substr(PREFIX.size());
+    for (const NamedConductorSpectrum& entry : SPECTRA)
+    {
+        if (rest.starts_with(entry.Metal) == true &&
+            (rest.substr(entry.Metal.size()) == "-eta" || rest.substr(entry.Metal.size()) == "-k"))
+        {
+            outSpectrum = entry.Spectrum;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool LookUpNamedSpectrum(std::string_view spectrumName, float64 (&outColour)[3]) noexcept
 {
     if (spectrumName.substr(0, 9) == "stdillum-")

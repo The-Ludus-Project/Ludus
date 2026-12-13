@@ -164,8 +164,10 @@ struct ReferenceBsdf final
     /// Dielectric only: the view direction lies inside the medium, behind the surface's
     /// oriented front side, so refraction uses the inverse relative index. Thin slabs ignore it.
     bool IsViewerInside = false;
-    /// Dielectric only: vacuum wavelength in nanometres of a spectral path, at which a dispersive index is
-    /// evaluated; zero for RGB transport, which explicitly uses the index n_d. Other models ignore it.
+    /// Vacuum wavelength in nanometres of a spectral path; zero for RGB transport. A dielectric evaluates its
+    /// dispersive index there (RGB transport explicitly uses n_d), and polarimetric wave tracing reads a rough
+    /// conductor's measured Scattering.IndexSpectrum there (RGB transport uses the channel means of Eta and K).
+    /// Other models ignore it.
     ludus::foundation::float32 WavelengthNanometers = 0;
     /// Declared reflection integral of the GGX lobes; values outside the enumeration are invalid input.
     ReferenceMaterialProfile Profile = ReferenceMaterialProfile::SingleScattering;

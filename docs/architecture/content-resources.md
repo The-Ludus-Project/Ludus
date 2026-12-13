@@ -591,6 +591,18 @@ conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
 
+LUSCN v19 adds a measured complex index spectrum to rough conductor lobes
+(`MaterialModel::Conductor` and `DiffuseConductorMix`, issue #2955). A 4-byte
+little-endian `ConductorSpectrumRecord` follows each such material's v7 extension,
+and its program record when it has one. The record holds one
+`ConductorSpectrum` tag (`conductor_spectrum.h`): `None` (0), `Silver`,
+`Aluminium`, `Gold` or `Copper`. Every other model writes no record.
+`GetMaterialScatteringBundleVersion` selects v19 only for a material that names
+a spectrum, so RGB-authored Worlds keep their earlier version and bytes. The
+record's `Eta` and `K` hold the table's RGB index at 630, 532 and 465 nm, which
+RGB transport uses. See
+[spectral conductor indices](../development/render-graph-authoring.md#spectral-conductor-indices).
+
 LUSCN v16 admits the `Eye` material (tag 14) using the v7 record width. Its first
 `Eta` channel holds the relative cornea index. The three `K` channels hold the
 inner iris radius, outer limbus radius and iris depth in globe-radius units.

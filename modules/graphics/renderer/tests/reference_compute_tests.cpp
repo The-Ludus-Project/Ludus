@@ -30,6 +30,8 @@
 #endif
 #include <catch2/generators/catch_generators.hpp>
 
+#include <ludus/content/scene_format/conductor_spectrum.h>
+#include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/containers/array.hpp>
@@ -608,6 +610,7 @@ void Capture(Session& inoutSession,
     const uint64 startedTicks = time::NowTicks();
     rr::ReferenceCapture capture;
     const S begun = inoutSession.Renderer.BeginReferenceCapture(inoutSession.Snapshot, description, capture);
+    CAPTURE(static_cast<int32>(begun));
     REQUIRE((begun == S::Ready || begun == S::Pending));
     const S completed = Run(inoutSession.Renderer, capture, surface);
     REQUIRE(inoutSession.Renderer.GetReferenceCaptureInfo(capture, outInfo) == S::Ready);
@@ -2250,6 +2253,9 @@ struct QuadItem final
     StaticArray<float32, 3> ConductorEta{{1, 1, 1}};
     StaticArray<float32, 3> ConductorK{};
     float32 ConductorAlpha = 1;
+    /// Conductor model only: a measured complex index spectrum for paths with a physical wavelength.
+    ludus::content::scene_format::ConductorSpectrum IndexSpectrum =
+        ludus::content::scene_format::ConductorSpectrum::None;
     /// A positive override supplies the conductor's bitangent width; zero uses ConductorAlpha.
     float32 BitangentAlpha = 0;
     math::Vector4 TangentWorld{};
@@ -2291,6 +2297,7 @@ void CreateQuadMaterial(rr::Renderer& inoutRenderer,
         material.Scattering.K = quad.ConductorK;
         material.Scattering.AlphaU = quad.ConductorAlpha;
         material.Scattering.AlphaV = quad.BitangentAlpha > 0 ? quad.BitangentAlpha : quad.ConductorAlpha;
+        material.Scattering.IndexSpectrum = quad.IndexSpectrum;
     }
     if (quad.Model == ludus::content::scene_format::MaterialModel::AnisotropicMetal)
     {
@@ -5676,6 +5683,209 @@ TEST_CASE("A smooth copper mirror reflects the amplitude ratio and relative phas
     };
     checkReflection(45);
     checkReflection(70);
+}
+
+TEST_CASE("A measured copper spectrum polarizes visible-spectrum captures alike on CPU and GPU",
+          "[renderer][gpu][reference-compute][wave-polarization][conductor-spectrum]")
+{
+    // Issue #2955 (render-graph-authoring.md, "Spectral conductor indices"): a Conductor that names the measured copper
+    // spectrum reflects each visible-spectrum path with Johnson and Christy's index at that path's wavelength. The
+    // copper control's geometry above: an orthographic camera looks along +z at a copper plate tilted about y by 70
+    // degrees, which reflects its rays towards a white panel, with a light polarizer at 45 degrees between p and s and
+    // an analyzer at 45 degrees on the reflected side. Both the smooth mirror (alpha 1e-4) and a rough GGX lobe are
+    // captured. The CPU oracle and GPU kernel trace the same paths, so their raw radiance must agree pixel by pixel;
+    // the same plate with the spectrum's RGB index and no spectrum must differ from it, which shows that both read the
+    // table; and the polarimetric capture without polarizers reproduces the scalar one, whose throughput stays RGB.
+    namespace format = ludus::content::scene_format;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session gpu;
+    const S enabled = Prepare(device, rr::ReferenceTraversal::GpuCompute, gpu, false, TraceKernels::WithOptical);
+    if (enabled == S::Unsupported)
+    {
+        SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
+    }
+    REQUIRE(enabled == S::Ready);
+    Session cpu;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu) == S::Ready);
+    constexpr float32 PLATE_HALF_EXTENT_WORLD = 2;
+    constexpr float32 PANEL_HALF_EXTENT_WORLD = 0.5F;
+    constexpr float32 PANEL_DISTANCE_WORLD = 2;
+    constexpr uint32 WIDTH = 8;
+    constexpr uint32 HEIGHT = 4;
+    constexpr uint32 SAMPLES = 32;
+    constexpr float32 HALF_EXTENT_WORLD = 0.05F;
+    constexpr float32 CAMERA_DEPTH_WORLD = -0.5F;
+    constexpr float32 OPTICAL_WAVELENGTH_WORLD = 550e-9F;
+    constexpr float64 INCIDENT_DEGREES = 70;
+    constexpr float32 ROUGH_ALPHA = 0.2F;
+    // CPU-oracle and GPU raw radiance of the same pixel, relative to max(radiance, 1): binary32 arithmetic in
+    // different operation orders, as the copper control's parity.
+    constexpr float64 PARITY_TOLERANCE = 2e-5;
+    // The rough lobe samples and evaluates GGX in binary32 on both sides.
+    constexpr float64 ROUGH_PARITY_TOLERANCE = 1e-4;
+    // The measured and RGB index give analyzer readings that differ by far more than the parity tolerance.
+    constexpr float64 SPECTRUM_DIFFERENCE = 1e-3;
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = WIDTH;
+    capture.Height = HEIGHT;
+    capture.TargetSamples = SAMPLES;
+    capture.MaxDepth = 2;
+    capture.RouletteDepth = 64;
+    capture.Seed = 2955;
+    capture.CenterRays = true;
+    capture.Environment = {};
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[0].X = 1 / HALF_EXTENT_WORLD;
+    capture.WorldToClip.Columns[1].Y = 1 / HALF_EXTENT_WORLD;
+    capture.WorldToClip.Columns[3].Z = -CAMERA_DEPTH_WORLD;
+    capture.CameraPosition = {0, 0, CAMERA_DEPTH_WORLD};
+    capture.OpticalWavelengthWorld = OPTICAL_WAVELENGTH_WORLD;
+    capture.OpticalSpectrum = rr::ReferenceOpticalSpectrum::Visible;
+
+    const float64 incident = math::DegreesToRadians(INCIDENT_DEGREES);
+    const float32 sine = static_cast<float32>(math::Sin(incident));
+    const float32 cosine = static_cast<float32>(math::Cos(incident));
+    const math::Vector3 tangentWorld{cosine, 0, -sine};
+    const math::Vector3 bitangentWorld{0, 1, 0};
+    const float64 doubleSine = math::Sin(2 * incident);
+    const float64 doubleCosine = math::Cos(2 * incident);
+    const math::Vector3 reflectedWorld{static_cast<float32>(-doubleSine), 0, static_cast<float32>(-doubleCosine)};
+    const math::Vector3 panelCenterWorld = reflectedWorld * PANEL_DISTANCE_WORLD;
+    const math::Vector3 panelUWorld{static_cast<float32>(doubleCosine), 0, static_cast<float32>(-doubleSine)};
+    const math::Vector3 incidentPWorld{static_cast<float32>(doubleCosine), 0, static_cast<float32>(-doubleSine)};
+    const math::Vector3 reflectedPWorld{-1, 0, 0};
+    const auto corner =
+        [](math::Vector3 centerWorld, math::Vector3 u, math::Vector3 v, float32 a, float32 b, float32 extent) {
+            return centerWorld + u * (a * extent) + v * (b * extent);
+        };
+    format::MaterialScattering measuredCopper;
+    measuredCopper.Model = format::MaterialModel::Conductor;
+    format::SetConductorSpectrumRgbIndex(format::ConductorSpectrum::Copper, measuredCopper);
+    const auto setPlate = [&](format::ConductorSpectrum spectrum, float32 alpha) {
+        StaticArray<QuadItem, 2> quads{};
+        // Wound so that cross(c1 - c0, c3 - c0) = cross(v, u) points along the normal, which faces the camera.
+        quads[0].CornersWorld = {{corner({}, tangentWorld, bitangentWorld, -1, -1, PLATE_HALF_EXTENT_WORLD),
+                                  corner({}, tangentWorld, bitangentWorld, -1, 1, PLATE_HALF_EXTENT_WORLD),
+                                  corner({}, tangentWorld, bitangentWorld, 1, 1, PLATE_HALF_EXTENT_WORLD),
+                                  corner({}, tangentWorld, bitangentWorld, 1, -1, PLATE_HALF_EXTENT_WORLD)}};
+        quads[0].Model = format::MaterialModel::Conductor;
+        quads[0].ConductorEta = measuredCopper.Eta;
+        quads[0].ConductorK = measuredCopper.K;
+        quads[0].ConductorAlpha = alpha;
+        quads[0].IndexSpectrum = spectrum;
+        quads[1].CornersWorld = {
+            {corner(panelCenterWorld, panelUWorld, bitangentWorld, -1, -1, PANEL_HALF_EXTENT_WORLD),
+             corner(panelCenterWorld, panelUWorld, bitangentWorld, 1, -1, PANEL_HALF_EXTENT_WORLD),
+             corner(panelCenterWorld, panelUWorld, bitangentWorld, 1, 1, PANEL_HALF_EXTENT_WORLD),
+             corner(panelCenterWorld, panelUWorld, bitangentWorld, -1, 1, PANEL_HALF_EXTENT_WORLD)}};
+        quads[1].Emission = {1, 1, 1};
+        quads[1].IsEmissionTwoSided = true;
+        quads[1].BaseColor = {};
+        quads[1].Model = format::MaterialModel::Diffuse;
+        for (Session* session : {&cpu, &gpu})
+        {
+            REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
+            REQUIRE(BuildQuadSnapshot(session->Renderer,
+                                      session->Program,
+                                      quads.GetData(),
+                                      quads.GetSize(),
+                                      session->Snapshot) == S::Ready);
+        }
+    };
+    // Each implementation's raw linear radiance (all three channels) of one capture, after checking their parity.
+    struct Radiance final
+    {
+        Array<math::Vector3> Cpu;
+        Array<math::Vector3> Gpu;
+    };
+    const auto captureBoth =
+        [&](const rr::ReferenceCaptureDescription& description, float64 tolerance, Radiance& outRadiance) {
+            for (Session* session : {&cpu, &gpu})
+            {
+                Array<rr::ReferencePixel> pixels;
+                rr::ReferenceCaptureInfo info;
+                Capture(*session, description, surface, pixels, info);
+                CHECK(info.InvalidContributions == 0);
+                Array<math::Vector3>& values = session == &cpu ? outRadiance.Cpu : outRadiance.Gpu;
+                values.Clear();
+                for (const rr::ReferencePixel& pixel : pixels)
+                {
+                    REQUIRE(values.TryAdd(pixel.Radiance) == true);
+                }
+            }
+            REQUIRE(outRadiance.Cpu.GetSize() == outRadiance.Gpu.GetSize());
+            float64 sum = 0;
+            for (usize pixel = 0; pixel < outRadiance.Cpu.GetSize(); ++pixel)
+            {
+                const float64 distance =
+                    static_cast<float64>(math::Distance(outRadiance.Cpu[pixel], outRadiance.Gpu[pixel]));
+                const float64 magnitude = static_cast<float64>(math::Length(outRadiance.Cpu[pixel]));
+                CAPTURE(pixel, magnitude, distance);
+                CHECK(distance <= tolerance * math::Max(magnitude, 1.0));
+                sum += magnitude;
+            }
+            // The camera sees the panel through the plate.
+            CHECK(sum > 0);
+        };
+    // The largest per-pixel radiance distance between two captures of one implementation.
+    const auto measureDifference = [](const Array<math::Vector3>& left, const Array<math::Vector3>& right) {
+        float64 largest = 0;
+        for (usize pixel = 0; pixel < left.GetSize(); ++pixel)
+        {
+            largest = math::Max(largest, static_cast<float64>(math::Distance(left[pixel], right[pixel])));
+        }
+        return largest;
+    };
+    for (const float32 alpha : {format::MIN_MATERIAL_ALPHA, ROUGH_ALPHA})
+    {
+        CAPTURE(alpha);
+        const float64 tolerance = alpha < ROUGH_ALPHA ? PARITY_TOLERANCE : ROUGH_PARITY_TOLERANCE;
+        rr::ReferenceCaptureDescription scalarDescription = capture;
+        scalarDescription.OpticalPolarization = rr::ReferenceOpticalPolarization::Scalar;
+        rr::ReferenceCaptureDescription unpolarizedDescription = capture;
+        unpolarizedDescription.OpticalPolarization = rr::ReferenceOpticalPolarization::Polarimetric;
+        rr::ReferenceCaptureDescription analyzedDescription = unpolarizedDescription;
+        analyzedDescription.HasOpticalLightPolarizer = true;
+        REQUIRE(math::TryNormalize(incidentPWorld + bitangentWorld,
+                                   analyzedDescription.OpticalLightPolarizerAxisWorld) == math::MathStatus::Success);
+        analyzedDescription.HasOpticalAnalyzer = true;
+        REQUIRE(math::TryNormalize(reflectedPWorld + bitangentWorld, analyzedDescription.OpticalAnalyzerAxisWorld) ==
+                math::MathStatus::Success);
+
+        setPlate(format::ConductorSpectrum::Copper, alpha);
+        Radiance scalar;
+        Radiance unpolarized;
+        Radiance measured;
+        captureBoth(scalarDescription, tolerance, scalar);
+        captureBoth(unpolarizedDescription, tolerance, unpolarized);
+        captureBoth(analyzedDescription, tolerance, measured);
+        // Without polarizers the normalized Mueller matrices leave the scalar throughput unchanged.
+        CHECK(measureDifference(scalar.Cpu, unpolarized.Cpu) <= PARITY_TOLERANCE);
+        CHECK(measureDifference(scalar.Gpu, unpolarized.Gpu) <= PARITY_TOLERANCE);
+
+        // The declared fallback: the same RGB index without the spectrum.
+        setPlate(format::ConductorSpectrum::None, alpha);
+        Radiance fallback;
+        captureBoth(analyzedDescription, tolerance, fallback);
+        const float64 cpuDifference = measureDifference(measured.Cpu, fallback.Cpu);
+        const float64 gpuDifference = measureDifference(measured.Gpu, fallback.Gpu);
+        CAPTURE(cpuDifference, gpuDifference);
+        CHECK(cpuDifference > SPECTRUM_DIFFERENCE);
+        CHECK(gpuDifference > SPECTRUM_DIFFERENCE);
+    }
 }
 
 TEST_CASE("A grain-masked closure program matches between CPU and GPU reference transport",

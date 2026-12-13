@@ -126,6 +126,14 @@ extern slang
         MeshPower = 1,
         NonMesh = 2,
     };
+    enum class ConductorSpectrum : uint32
+    {
+        None = 0,
+        Silver = 1,
+        Aluminium = 2,
+        Gold = 3,
+        Copper = 4,
+    };
 
     /// A ray segment; distances are along DirectionWorld.
     struct Ray
@@ -206,6 +214,7 @@ extern slang
         float32 AlphaV;
         float32 CoatingEta;
         float32 CoatingThickness;
+        ConductorSpectrum IndexSpectrum;
         float32x3 BaseColor;
         float32 Metallic;
         float32 Roughness;
@@ -993,10 +1002,17 @@ extern slang
                                        in float32x3 viewDirectionWorld,
                                        in float32x3 sampledDirectionWorld,
                                        in float32 wavelengthNanometers);
+    void ScatterStandardBsdfSpectralPolarization(inout WavePolarization inoutState,
+                                                 in MaterialSample material,
+                                                 in float32x3 viewDirectionWorld,
+                                                 in float32x3 lightDirectionWorld,
+                                                 in float32x3 value,
+                                                 in float32 wavelengthNanometers);
     void ScatterSmoothConductorPolarization(inout WavePolarization inoutState,
                                             in MaterialSample material,
                                             in float32x3 viewDirectionWorld,
-                                            in float32x3 sampledDirectionWorld);
+                                            in float32x3 sampledDirectionWorld,
+                                            in float32 wavelengthNanometers);
     enum class WaveConnectionOperator : uint32
     {
         AngularSpectrum = 0,

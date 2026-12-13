@@ -1473,10 +1473,10 @@ void ResolveCamera(const SceneIr& scene,
     uint32 version = format::VERSION_7;
     for (const PlannedMaterial& material : plan.Materials)
     {
-        version = math::Max(version, format::GetMaterialModelBundleVersion(material.Scattering.Model));
+        version = math::Max(version, format::GetMaterialScatteringBundleVersion(material.Scattering));
         if (material.IsEmissionDisplayOnly == true)
         {
-            version = format::VERSION_18;
+            version = math::Max(version, format::VERSION_18);
         }
     }
     return version;
@@ -1498,8 +1498,9 @@ void PackBundle(const SceneIr& scene,
                 const CookedLighting& lighting,
                 detail::ByteWriter& inoutBlob) noexcept
 {
+    const uint32 version = GetCookedSceneVersion(plan);
     inoutBlob.Append(format::MAGIC);
-    inoutBlob.AppendUint32(GetCookedSceneVersion(plan));
+    inoutBlob.AppendUint32(version);
     const uint32 count = static_cast<uint32>(plan.Materials.GetSize());
     inoutBlob.AppendUint32(count); // Meshes.
     inoutBlob.AppendUint32(count); // Materials.
@@ -1574,6 +1575,10 @@ void PackBundle(const SceneIr& scene,
             // The planner copies Scattering from the representative, so it exists.
             LUDUS_ASSERT(planned.Representative != IR_NONE);
             AppendMaterialProgram(scene.Materials[planned.Representative].Program, inoutBlob);
+        }
+        if (format::HasConductorSpectrumRecord(version, scattering.Model) == true)
+        {
+            inoutBlob.AppendUint32(static_cast<uint32>(scattering.IndexSpectrum));
         }
     }
     for (const CookedMesh& mesh : meshes)
@@ -2215,7 +2220,7 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
         plan.Materials.GetSize() *
             (MAX_TEXTURES_PER_SLOT * sizeof(format::TextureRecord) + sizeof(format::MaterialRecordV6) +
              format::MATERIAL_EXTENSION_V7_BYTES + sizeof(format::ObjectRecordV3)) +
-        CountMaterialProgramBytes(plan);
+        CountMaterialTrailingRecordBytes(plan);
     const usize bundleLimit = format::IMPORT_LIMITS.BundleBytes;
     const usize fixedBytes = geometryBytes + recordBytes + lightingRecords;
     const usize lightingBudget = bundleLimit > fixedBytes ? bundleLimit - fixedBytes : 0;
