@@ -190,9 +190,9 @@ void PlayProgressNotice::ShowStage(PlayProgressStage stage,
     show();
 }
 
-QString PlayProgressNotice::BeginSkyControls()
+QString PlayProgressNotice::BeginSessionControls(bool hasSky)
 {
-    return mSkyControls->Begin();
+    return mSkyControls->Begin(hasSky);
 }
 
 void PlayProgressNotice::SetNote(const QString& note)

@@ -1,5 +1,7 @@
+#include "../../../modules/audio/tests/wav_fixture.h"
 #include "internal/builtin_world.h"
 #include "internal/cooked_world_lighting.h"
+#include "internal/play_sky_controls.h"
 #include "internal/playable_world.h"
 #include "internal/qt_numeric_stream.h"
 #include "internal/render_graph_preview.h"
@@ -58,6 +60,95 @@ first_person::PlayableSnapshotDiagnostic DecodeDiagnostic(const QByteArray& byte
     return diagnostic;
 }
 } // namespace
+TEST_CASE("Hosted Play confirms only a visible frame in its own control directory", "[world][ambience]")
+{
+    PlaySkyControls controls(nullptr);
+    const QString first = controls.Begin(false);
+    REQUIRE(first.isEmpty() == false);
+    const QString receipt = QDir(first).filePath(QString::fromLatin1(first_person::sky_control::VISIBLE_FILE));
+    controls.SetControllable(false);
+    CHECK(QFile::exists(receipt) == false);
+    controls.SetControllable(true);
+    CHECK(QFile::exists(receipt) == true);
+    controls.End();
+    CHECK(QFile::exists(receipt) == false);
+    const QString second = controls.Begin(false);
+    REQUIRE(second.isEmpty() == false);
+    CHECK(QFile::exists(QDir(second).filePath(QString::fromLatin1(first_person::sky_control::VISIBLE_FILE))) == false);
+}
+
+TEST_CASE("Saved World preserves ambience through preparation and refuses a missing source",
+          "[world][playable-world][ambience]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QString root = temporary.path();
+    const QString relative = QStringLiteral("room.world.json");
+    const QString output = temporary.filePath("room.luplay"_L1);
+    const auto save = [&](const QString& path, const QByteArray& bytes) {
+        QFile file(temporary.filePath(path));
+        REQUIRE(file.open(QIODevice::WriteOnly) == true);
+        REQUIRE(file.write(bytes) == bytes.size());
+    };
+    save(relative,
+         ReadBytes(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/first-play.world.json")));
+    WorldDocument world;
+    QString error;
+    REQUIRE(LoadSavedProjectWorld(root, relative, world, error) == true);
+    QJsonObject draft = world.Draft();
+    QJsonObject binding{{"cue"_L1, "music/room"_L1}, {"gain"_L1, 0.5}, {"fadeMilliseconds"_L1, 120}};
+    draft.insert("ambience"_L1, binding);
+    REQUIRE(world.Restore(draft, error, "Edit Ambience") == true);
+    REQUIRE(world.Undo() == true);
+    CHECK(world.Draft().contains("ambience"_L1) == false);
+    REQUIRE(world.Redo() == true);
+    save(relative, world.Encode());
+    WorldDocument reopened;
+    REQUIRE(LoadSavedProjectWorld(root, relative, reopened, error) == true);
+    CHECK(reopened.Draft().value("ambience"_L1) == binding);
+    binding.insert("gain"_L1, 2);
+    draft.insert("ambience"_L1, binding);
+    CHECK(reopened.Restore(draft, error, "Edit Ambience") == false);
+    CHECK(reopened.Encode() == world.Encode());
+
+    const auto prepare = [&]() { return PrepareSavedPlayableWorld(root, relative, "raster"_L1, output, error); };
+    CHECK(prepare() == false);
+    CHECK(error.contains("music/room"_L1) == true);
+    REQUIRE(QDir(root).mkdir("content"_L1) == true);
+    save("content/catalog.json"_L1, R"({"version":1,"resources":[
+        {"id":"music/room","kind":"music","path":"bed.json"},
+        {"id":"source/bed","kind":"audio-source","path":"bed.wav"}]})");
+    save("content/bed.json"_L1, R"({"version":1,"id":"music/room","bus":"music","source":"source/bed",
+        "priority":6,"gain":0.5,"loop":{"enabled":true,"begin_frame":0,"end_frame":1024}})");
+    const foundation::Array<foundation::uint8> wav = audio::test::MakeLrWav(48000, 1024, 16384, -8192);
+    const QByteArray encoded(reinterpret_cast<const char*>(wav.GetData()), static_cast<qsizetype>(wav.GetSize()));
+    save("content/bed.wav"_L1, encoded);
+    const bool isPrepared = prepare();
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    const QByteArray accepted = ReadBytes(output);
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(Decode(accepted, snapshot) == true);
+    CHECK(snapshot.Ambience.Cue == "music/room");
+    CHECK(snapshot.Ambience.Gain == 0.5F);
+    CHECK(snapshot.Ambience.FadeMilliseconds == 120);
+    REQUIRE(prepare() == true);
+    CHECK(ReadBytes(output) == accepted);
+    REQUIRE(QFile::remove(temporary.filePath("content/bed.wav"_L1)) == true);
+    CHECK(prepare() == false);
+    CHECK(error.contains("source/bed"_L1) == true);
+    CHECK(ReadBytes(output) == accepted);
+    const QString staged =
+        temporary.filePath(QStringLiteral("ambience-%1/loop.wav")
+                               .arg(QString::fromLatin1(snapshot.Ambience.Revision.data(),
+                                                        static_cast<qsizetype>(snapshot.Ambience.Revision.size()))));
+    CHECK(ReadBytes(staged) == encoded);
+    QByteArray corrupt = accepted;
+    corrupt.replace("\"fadeMilliseconds\":120", "\"fadeMilliseconds\":-1");
+    CHECK(Decode(corrupt, snapshot) == false);
+    CHECK(snapshot.Ambience.Cue == "music/room");
+}
+
 TEST_CASE("Native Play keeps one stable draw and collider per mesh in a mixed World",
           "[world][playable-world][shared-renderable]")
 {

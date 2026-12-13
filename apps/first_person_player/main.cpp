@@ -5,6 +5,7 @@
 #include "player_renderer.h"
 #include "player_route.h"
 #include "player_sky_control.h"
+#include "player_sky_protocol.h"
 #include "player_world.h"
 #include "route_hitch.h"
 #if defined(LUDUS_ROUTE_DRAWABLE_TEST)
@@ -427,6 +428,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     uint32 height = 0;
     uint32 frames = 0;
     bool hasPresented = false;
+    bool hasVisibleFrame = false;
     uint64 previous = time::NowTicks();
     uint64 trialFocusStart = 0;
     uint32 firstWorldFrame = 0;
@@ -888,6 +890,22 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 LUDUS_LOG_INFO(LOG_PLAYER, "Press Enter for mouse look and Escape to release the pointer.");
             }
+        }
+        if (world.Snapshot.Ambience.Cue.empty() == false && gShouldStop == 0)
+        {
+            if (native.System != platform::WindowSystem::Hosted)
+            {
+                hasVisibleFrame = true;
+            }
+            else if (hasVisibleFrame == false && gSkyControlDirectory.empty() == false)
+            {
+                // Successful producer submission can precede the Editor showing the frame.
+                filesystem::Directory channel;
+                filesystem::File receipt;
+                hasVisibleFrame = channel.Open(gSkyControlDirectory).Succeeded() == true &&
+                                  channel.OpenRead(sky_control::VISIBLE_FILE, receipt).Succeeded() == true;
+            }
+            world.Ambience.Service(world.Snapshot.Ambience, hasVisibleFrame);
         }
         skyControl.Publish(time::NowTicks(),
                            {
