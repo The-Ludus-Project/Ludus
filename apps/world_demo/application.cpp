@@ -193,6 +193,12 @@ void Application::requestFlow(FlowRequestKind kind) noexcept
     {
         return;
     }
+#if defined(LUDUS_WORLD_ROOM_CUES)
+    if (kind == FlowRequestKind::Load && mRoomCuesOrNull != nullptr)
+    {
+        request.Level = { .Source = LevelSource::Provided };
+    }
+#endif
     uint64 token = 0;
     if (mSession.RequestFlow(request, token) != Status::Success)
     {
@@ -214,11 +220,18 @@ void Application::processFlowBoundary() noexcept
         return;
     }
     const FlowChange& change = mSession.GetFlow().GetLastChange();
+#if defined(LUDUS_WORLD_ROOM_CUES)
+    if (mRoomCuesOrNull != nullptr &&
+        (change.To == FlowState::Preparing || change.Cause == FlowRequestKind::CandidateReady))
+    {
+        mRoomCuesOrNull->Reset();
+    }
+#endif
     // Activation restarts pacing: a slow activation frame is not judged against the loading schedule.
     if (change.Cause == FlowRequestKind::CandidateReady)
     {
         mSpawnDust.Reset();
-        mSpawnDustDrawCount = 0;
+        mOverlayDrawCount = 0;
         if (mFirstWorldActivation.Nanoseconds == 0)
         {
             mFirstWorldActivation = foundation::time::Now();
@@ -234,8 +247,14 @@ void Application::processFlowBoundary() noexcept
 }
 void Application::Shutdown() noexcept
 {
+#if defined(LUDUS_WORLD_ROOM_CUES)
+    if (mRoomCuesOrNull != nullptr)
+    {
+        mRoomCuesOrNull->Reset();
+    }
+#endif
     mSpawnDust.Reset();
-    mSpawnDustDrawCount = 0;
+    mOverlayDrawCount = 0;
     // A recording in progress ends without a Stop acknowledgement; the editor marks it incomplete.
     mRecorder.Detach();
     // An active capture is cancelled before the device it records is destroyed.
@@ -332,7 +351,7 @@ bool Application::render(const platform::browser::WindowState& window) noexcept
                                                             window.FramebufferWidth,
                                                             window.FramebufferHeight,
                                                             nullptr,
-                                                            {mSpawnDustDraws.GetData(), mSpawnDustDrawCount});
+                                                            {mOverlayDraws.GetData(), mOverlayDrawCount});
     if (updated != rhi::RasterStatus::Ready && updated != rhi::RasterStatus::NotReady)
     {
         // This is a presentation failure, never an authoritative simulation fault.
@@ -554,9 +573,27 @@ Application::playFrame(const rhi::StartupInfo& startup, bool isWindowVisible, fo
         }
         else if (mSpawnDustFixture != SpawnDustFixture::Baseline)
         {
-            mSpawnDustDrawCount = mSpawnDust.WriteDraws(mSpawnDustDraws);
+            mOverlayDrawCount = mSpawnDust.WriteDraws(mOverlayDraws);
         }
     }
+#if defined(LUDUS_WORLD_ROOM_CUES)
+    if (mRoomCuesOrNull != nullptr)
+    {
+        RoomCues& cues = *mRoomCuesOrNull;
+        const input::KeyboardSnapshot& keyboard = mInput.GetKeyboardSnapshot();
+        if (mSession.GetFlowState() == FlowState::Preparing || world.GetNextLevel().View().empty() == false ||
+            keyboard.Focused == false || window.Visible == false)
+        {
+            cues.Reset();
+        }
+        else
+        {
+            cues.Update(world, ReadCueRequest(keyboard));
+        }
+        // The fixed-shot pilot and Spawn fixture are mutually exclusive.
+        mOverlayDrawCount = WriteCompanion(cues.GetAnswer(), cues.GetOptions().Companion, mOverlayDraws);
+    }
+#endif
     for ([[maybe_unused]] const PresentationEvent& event : world.GetOutbox())
     {
         LUDUS_LOG_INFO(logging::LOG_CORE,

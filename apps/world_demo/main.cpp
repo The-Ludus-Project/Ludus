@@ -48,7 +48,8 @@ struct LevelSourcePaths
 bool ReadLevelSource(const LevelSourcePaths& paths,
                      LevelBytes& outBytes,
                      usize& outSize,
-                     LevelReadTiming& outTiming) noexcept
+                     LevelReadTiming& outTiming,
+                     filesystem::ProviderHandle& outStorage) noexcept
 {
     const std::string_view nativePath = paths.NativePath;
     const std::string_view packedPath = paths.PackedPath;
@@ -96,6 +97,7 @@ bool ReadLevelSource(const LevelSourcePaths& paths,
     {
         return false;
     }
+    outStorage = ludus::foundation::Move(storage);
     outSize = byteCount;
     return true;
 }
@@ -151,11 +153,28 @@ constexpr ludus::foundation::usize MAX_TRACE_PATH_BYTES = 4096;
 constexpr std::string_view PLAYER_OPTIONS =
     "Use --headless, --follow-camera, --frames N, --frame-rate N, --pacing-report, --pacing-trace, "
     "--pacing-slowdown, --startup-report, "
+#if defined(LUDUS_WORLD_ROOM_CUES)
+    "--room-cues scan|list|both, --cue-companion static|active|visual, --empty-tone, --cue-sound overlap|short|long, "
+#endif
     "--trace-output PATH, --level FILE, --level-pack PACK ENTRY, --spawn-dust-fixture or --spawn-dust-baseline.";
 
 // The accepted form of an option that takes values, or empty for a flag or an unknown argument.
 [[nodiscard]] std::string_view GetOptionValueForm(std::string_view option) noexcept
 {
+#if defined(LUDUS_WORLD_ROOM_CUES)
+    if (option == "--room-cues")
+    {
+        return "--room-cues scan|list|both";
+    }
+    if (option == "--cue-companion")
+    {
+        return "--cue-companion static|active|visual";
+    }
+    if (option == "--cue-sound")
+    {
+        return "--cue-sound overlap|short|long";
+    }
+#endif
     if (option == "--frames")
     {
         return "--frames N";
@@ -412,6 +431,10 @@ int main(int argc, char** argv)
     static LevelBytes levelBytes;
     usize levelSize = 0;
     LevelReadTiming levelReadTiming;
+    filesystem::ProviderHandle levelStorage;
+#if defined(LUDUS_WORLD_ROOM_CUES)
+    CueOptions cueOptions;
+#endif
     std::string_view startupPackEntry;
     bool isStartupReported = false;
     SpawnDustFixture spawnDustFixture = SpawnDustFixture::Off;
@@ -436,6 +459,57 @@ int main(int argc, char** argv)
         {
             headless = true;
         }
+#if defined(LUDUS_WORLD_ROOM_CUES)
+        else if (flag == "--empty-tone")
+        {
+            cueOptions.HasEmptyTone = true;
+        }
+        else if (flag == "--room-cues" || flag == "--cue-companion" || flag == "--cue-sound")
+        {
+            const std::string_view choice(argv[++argument]);
+            if (flag == "--room-cues" && choice == "scan")
+            {
+                cueOptions.Mode = CueMode::Scan;
+            }
+            else if (flag == "--room-cues" && choice == "list")
+            {
+                cueOptions.Mode = CueMode::List;
+            }
+            else if (flag == "--room-cues" && choice == "both")
+            {
+                cueOptions.Mode = CueMode::Both;
+            }
+            else if (flag == "--cue-companion" && choice == "static")
+            {
+                cueOptions.Companion = CueCompanion::Static;
+            }
+            else if (flag == "--cue-companion" && choice == "active")
+            {
+                cueOptions.Companion = CueCompanion::Active;
+            }
+            else if (flag == "--cue-companion" && choice == "visual")
+            {
+                cueOptions.Companion = CueCompanion::VisualOnly;
+            }
+            else if (flag == "--cue-sound" && choice == "overlap")
+            {
+                cueOptions.Sound = RoomSound::Overlap;
+            }
+            else if (flag == "--cue-sound" && choice == "short")
+            {
+                cueOptions.Sound = RoomSound::ShortGap;
+            }
+            else if (flag == "--cue-sound" && choice == "long")
+            {
+                cueOptions.Sound = RoomSound::LongGap;
+            }
+            else
+            {
+                LUDUS_LOG_ERROR(logging::LOG_CORE, "Invalid choice '{}'. Use {}.", choice, valueForm);
+                return 1;
+            }
+        }
+#endif
         else if (flag == "--follow-camera")
         {
             follow = true;
@@ -541,7 +615,8 @@ int main(int argc, char** argv)
             if (ReadLevelSource({ .NativePath = path, .PackedPath = packedPath },
                                 levelBytes,
                                 levelSize,
-                                levelReadTiming) == false)
+                                levelReadTiming,
+                                levelStorage) == false)
             {
                 LUDUS_LOG_ERROR(ludus::foundation::logging::LOG_CORE,
                                 "Cannot read level '{}' from '{}'. Check the path or rebuild the level pack.",
@@ -565,6 +640,29 @@ int main(int argc, char** argv)
             return 1;
         }
     }
+#if defined(LUDUS_WORLD_ROOM_CUES)
+    if (cueOptions.Mode == CueMode::Off &&
+        (cueOptions.HasEmptyTone == true || cueOptions.Companion != CueCompanion::Off ||
+         cueOptions.Sound != RoomSound::Quiet))
+    {
+        LUDUS_LOG_ERROR(logging::LOG_CORE, "Select --room-cues scan or --room-cues list before adding cue options.");
+        return 1;
+    }
+    if (cueOptions.Mode != CueMode::Off && (headless == true || follow == true || startupPackEntry.empty() == true ||
+                                            spawnDustFixture != SpawnDustFixture::Off))
+    {
+        LUDUS_LOG_ERROR(
+            logging::LOG_CORE,
+            "Run --room-cues in a fixed native window with --level-pack PACK room.world.json and no Spawn fixture.");
+        return 1;
+    }
+    if (cueOptions.Companion == CueCompanion::VisualOnly &&
+        (cueOptions.Sound != RoomSound::Quiet || cueOptions.HasEmptyTone == true))
+    {
+        LUDUS_LOG_ERROR(logging::LOG_CORE, "Remove --empty-tone and --cue-sound for the visual-only comparison.");
+        return 1;
+    }
+#endif
     if (isStartupReported == true &&
         (headless == true || startupPackEntry.empty() == true || frameLimit != 1 || LUDUS_TARGET_OS == LUDUS_OS_WEB))
     {
@@ -725,6 +823,36 @@ int main(int argc, char** argv)
     emscripten_set_main_loop(Frame, 0, true);
 #else
     Application application;
+#    if defined(LUDUS_WORLD_ROOM_CUES)
+    // No device or mixer storage until Initialize. The owner outlives every frame and Shutdown.
+    ludus::audio::AudioSystem audioSystem;
+    RoomCues cues(audioSystem, cueOptions);
+    if (cueOptions.Mode != CueMode::Off)
+    {
+        ludus::audio::SystemConfig deviceConfig;
+        deviceConfig.SystemMode = ludus::audio::Mode::Device;
+        const bool isVisual = cueOptions.Companion == CueCompanion::VisualOnly;
+        if (isVisual == false && audioSystem.Initialize(deviceConfig) != ludus::audio::Status::Ok)
+        {
+            LUDUS_LOG_ERROR(
+                logging::LOG_CORE,
+                "Room audio unavailable. Check the output device and relaunch to retry. Movement remains available.");
+        }
+        else if (cues.Prepare(*levelStorage.Get()) == true)
+        {
+            [[maybe_unused]] const std::string_view controls =
+                cueOptions.Mode == CueMode::Both   ? "Scan with arrows or press L for the room list."
+                : cueOptions.Mode == CueMode::Scan ? "Scan with arrows (up north, right east, down south, left west)."
+                                                   : "Press L for the room list.";
+            LUDUS_LOG_INFO(logging::LOG_CORE,
+                           "Room cues {}. {} C repeats from here, X stops, WASD moves, R restarts the packed room.",
+                           isVisual == true ? "visual only" : "spoken",
+                           controls);
+        }
+        application.SetRoomCues(cues);
+    }
+#    endif
+    levelStorage = {};
     application.SetCameraFollow(follow);
     application.SetSpawnDustFixture(spawnDustFixture);
     if (application.SetFrameRateLimit(static_cast<uint32>(frameRateLimit)) == false)
@@ -795,6 +923,12 @@ int main(int argc, char** argv)
         (void)ludus::foundation::profiling::RecordMemoryGauges();
     }
     application.Shutdown();
+#    if defined(LUDUS_WORLD_ROOM_CUES)
+    if (audioSystem.GetMode() == ludus::audio::Mode::Device)
+    {
+        (void)audioSystem.BeginShutdown();
+    }
+#    endif
     const bool isReportWritten = isPacingReported == false || LogPacingReport(pacingReport, shouldTracePacing) == true;
     const bool isTraceWritten = WriteRequestedTrace(traceOutput);
     return state == AppState::Failed || hasStartupReport == false || isTraceWritten == false || isReportWritten == false

@@ -39,8 +39,6 @@ struct EnvironmentData final
     usize CpuBytes = 0;
     ~EnvironmentData() noexcept;
 };
-/// Round a finite, nonnegative scaled environment channel up to 65504 to binary16, ties to even.
-[[nodiscard]] uint16 EncodeEnvironmentHalf(float32 value) noexcept;
 [[nodiscard]] rhi::RasterStatus BuildEnvironmentDistribution(EnvironmentData& inoutData) noexcept;
 void RetainEnvironment(EnvironmentData* dataOrNull) noexcept;
 void ReleaseEnvironment(EnvironmentData* dataOrNull) noexcept;

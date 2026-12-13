@@ -523,6 +523,11 @@
     "vertex": "DeferredVertexMain",
     "fragment": "AtmosphereCloudShadowMain"
   },
+  "renderer_atmosphere_voxel_cloud_copy": {
+    "source": "renderer_atmosphere.lusl",
+    "vertex": "DeferredVertexMain",
+    "fragment": "AtmosphereVoxelCloudCopyMain"
+  },
   "renderer_skin_deferred": {
     "source": "renderer_deferred_lighting.lusl",
     "vertex": "DeferredVertexMain",
