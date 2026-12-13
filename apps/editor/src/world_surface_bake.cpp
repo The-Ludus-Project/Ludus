@@ -358,16 +358,16 @@ QString WorldSurfaceBakeState::DescribeRejectedProbes(const RenderScene& scene) 
         .IrradianceScale = atlas.IrradianceScale,
         .Pixels = {reinterpret_cast<const uint8*>(atlas.Pixels.constData()), static_cast<usize>(atlas.Pixels.size())},
     };
-    uint32 rejected = 0;
-    uint32 total = 0;
-    if (view.TryGetProbeCounts(rejected, total) == false || rejected == 0)
+    renderer::StaticGiProbeCounts counts;
+    if (view.TryGetProbeCounts(counts) == false || counts.Rejected == 0)
     {
         return {};
     }
     const QString problem =
-        rejected == total
-            ? QStringLiteral("All %1 probes are too close to geometry. Receivers get no baked bounce.").arg(total)
-            : QStringLiteral("%1 of %2 probes are too close to geometry.").arg(rejected).arg(total);
+        counts.Rejected == counts.Total
+            ? QStringLiteral("All %1 probes are too close to geometry. Receivers get no baked bounce.")
+                  .arg(counts.Total)
+            : QStringLiteral("%1 of %2 probes are too close to geometry.").arg(counts.Rejected).arg(counts.Total);
     return problem + QStringLiteral(" Move the volume or adjust Probe spacing to keep probes clear of surfaces.");
 }
 

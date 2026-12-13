@@ -46,7 +46,7 @@ bool HasGiProbeAtlasExtent(const GiProbeGrid& grid, uint32 width, uint32 height)
            height == internal::ComputeGiProbeAtlasHeight(grid);
 }
 
-bool StaticGiProbeAtlas::TryGetProbeCounts(uint32& outRejected, uint32& outTotal) const noexcept
+bool StaticGiProbeAtlas::TryGetProbeCounts(StaticGiProbeCounts& outCounts) const noexcept
 {
     constexpr usize TEXEL_BYTES = content::scene_format::TEXEL_BYTES;
     if (HasGiProbeAtlasExtent(Grid, Width, Height) == false || Pixels.IsValid() == false ||
@@ -67,8 +67,7 @@ bool StaticGiProbeAtlas::TryGetProbeCounts(uint32& outRejected, uint32& outTotal
             ++rejected;
         }
     }
-    outRejected = rejected;
-    outTotal = total;
+    outCounts = { .Rejected = rejected, .Total = total };
     return true;
 }
 } // namespace ludus::graphics::renderer

@@ -214,35 +214,34 @@ TEST_CASE("Probe validity ignores darkness and padding and requires a complete a
     Array<uint8> pixels;
     REQUIRE(pixels.TryResize(usize{atlas.Width} * atlas.Height * TEXEL_BYTES, 0) == true);
     atlas.Pixels = pixels.AsView();
-    uint32 rejected = 0;
-    uint32 total = 0;
-    REQUIRE(atlas.TryGetProbeCounts(rejected, total) == true);
-    CHECK(rejected == PROBE_COUNT);
-    CHECK(total == PROBE_COUNT);
+    rr::StaticGiProbeCounts counts;
+    REQUIRE(atlas.TryGetProbeCounts(counts) == true);
+    CHECK(counts.Rejected == PROBE_COUNT);
+    CHECK(counts.Total == PROBE_COUNT);
 
     // Give each dark probe a valid flag, leaving all padding zero.
     for (uint32 probe = 0; probe < PROBE_COUNT; ++probe)
     {
         for (usize face = 0; face < LUDUS_GI_PROBE_FACES; ++face)
         {
-            pixels[(probe * LUDUS_GI_PROBE_TEXELS + face) * TEXEL_BYTES + ALPHA_CHANNEL] = 255;
+            pixels[(usize{probe} * LUDUS_GI_PROBE_TEXELS + face) * TEXEL_BYTES + ALPHA_CHANNEL] = 255;
         }
-        REQUIRE(atlas.TryGetProbeCounts(rejected, total) == true);
-        CHECK(rejected == PROBE_COUNT - probe - 1);
-        CHECK(total == PROBE_COUNT);
+        REQUIRE(atlas.TryGetProbeCounts(counts) == true);
+        CHECK(counts.Rejected == PROBE_COUNT - probe - 1);
+        CHECK(counts.Total == PROBE_COUNT);
     }
 
-    rejected = 1;
-    total = 2;
+    counts.Rejected = 1;
+    counts.Total = 2;
     atlas.Pixels = {pixels.GetData(), pixels.GetSize() - 1};
-    CHECK(atlas.TryGetProbeCounts(rejected, total) == false);
+    CHECK(atlas.TryGetProbeCounts(counts) == false);
     atlas.Pixels = {nullptr, pixels.GetSize()};
-    CHECK(atlas.TryGetProbeCounts(rejected, total) == false);
+    CHECK(atlas.TryGetProbeCounts(counts) == false);
     atlas.Pixels = pixels.AsView();
     ++atlas.Height;
-    CHECK(atlas.TryGetProbeCounts(rejected, total) == false);
-    CHECK(rejected == 1);
-    CHECK(total == 2);
+    CHECK(atlas.TryGetProbeCounts(counts) == false);
+    CHECK(counts.Rejected == 1);
+    CHECK(counts.Total == 2);
 }
 
 TEST_CASE("Static GI probes capture colored bounce and the wall between two rooms", "[static-lighting][probe-gi]")
