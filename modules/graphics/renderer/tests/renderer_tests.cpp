@@ -2632,7 +2632,7 @@ TEST_CASE("Uniform HDR radiance contributes only to the constant diffuse band", 
     environment.IsCpuOnly = true;
     environment.Width = width;
     environment.Height = width == 1 ? 1 : width / 2;
-    REQUIRE(environment.Pixels.TryResize(width * environment.Height));
+    REQUIRE(environment.Pixels.TryResize(static_cast<usize>(width) * environment.Height));
     for (math::Vector4& pixel : environment.Pixels)
     {
         pixel = {1, 2, 0.5F, 1};
@@ -2661,14 +2661,14 @@ TEST_CASE("Adding a uniform HDR background preserves directional diffuse lightin
     emitter.IsCpuOnly = true;
     emitter.Width = WIDTH;
     emitter.Height = HEIGHT;
-    REQUIRE(emitter.Pixels.TryResize(WIDTH * HEIGHT));
+    REQUIRE(emitter.Pixels.TryResize(static_cast<usize>(WIDTH) * HEIGHT));
     emitter.Pixels[0].X = BRIGHT_RADIANCE;
     rr::internal::ProjectEnvironmentIrradiance(emitter);
     rr::internal::EnvironmentData sky;
     sky.IsCpuOnly = true;
     sky.Width = WIDTH;
     sky.Height = HEIGHT;
-    REQUIRE(sky.Pixels.TryResize(WIDTH * HEIGHT));
+    REQUIRE(sky.Pixels.TryResize(static_cast<usize>(WIDTH) * HEIGHT));
     for (math::Vector4& pixel : sky.Pixels)
     {
         pixel = {1, 2, 0, 1};
