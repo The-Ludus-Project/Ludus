@@ -54,8 +54,9 @@ void ScatterWavePolarization(WavePolarization& inoutState,
                              math::Vector4 mueller,
                              float32 polarizingWeight) noexcept;
 /// The declared phase model of a volume (medium or subsurface) scattering event; WavePhaseModel in
-/// wave_polarization.slang, with the values of wave_polarization_layout.h.
-enum class WavePhaseModel : uint32
+/// wave_polarization.slang, with the values of wave_polarization_layout.h. GPU records carry the value as a uint32
+/// word.
+enum class WavePhaseModel : uint8
 {
     /// The isotropic phase function and an ideal depolarizer.
     Depolarizing = LUDUS_WAVE_PHASE_MODEL_DEPOLARIZING,

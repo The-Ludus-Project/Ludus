@@ -27,6 +27,8 @@ using ludus::renderer_tests::WrapPhase;
 
 constexpr float64 RADIANS_PER_DEGREE = math::kPi / 180;
 constexpr float32 MEASUREMENT_TOLERANCE = 2e-6F;
+/// MEASUREMENT_TOLERANCE for comparisons of binary64 readings with the Rayleigh references.
+constexpr float64 RAYLEIGH_MEASUREMENT_TOLERANCE = 2e-6;
 constexpr float64 FRESNEL_TOLERANCE = 2e-5;
 constexpr float64 PHASE_TOLERANCE_RADIANS = 1e-4;
 constexpr float64 GLASS_INDEX = 1.5;
@@ -468,17 +470,18 @@ TEST_CASE("Rayleigh single scattering has the analytic degree of polarization", 
         const float64 perpendicular = measure({0, 1, 0}, true);
         const float64 diagonal = measure(MakeDirection(cosine, 1, -sine), true);
         const float64 cosineSquared = cosine * cosine;
-        CHECK(math::Abs(parallel - cosineSquared / (1 + cosineSquared)) <= MEASUREMENT_TOLERANCE);
-        CHECK(math::Abs(perpendicular - 1 / (1 + cosineSquared)) <= MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(parallel - cosineSquared / (1 + cosineSquared)) <= RAYLEIGH_MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(perpendicular - 1 / (1 + cosineSquared)) <= RAYLEIGH_MEASUREMENT_TOLERANCE);
         // Rayleigh scattering of natural light is linearly polarized along the s or p axis: S2 = 0.
-        CHECK(math::Abs(diagonal - 0.5) <= MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(diagonal - 0.5) <= RAYLEIGH_MEASUREMENT_TOLERANCE);
         // The unpolarized sensor reads one: the scalar throughput carries the phase function.
-        CHECK(math::Abs(measure({0, 1, 0}, false) - 1) <= MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(measure({0, 1, 0}, false) - 1) <= RAYLEIGH_MEASUREMENT_TOLERANCE);
         const float64 degreeOfPolarization = (perpendicular - parallel) / (perpendicular + parallel);
-        CHECK(math::Abs(degreeOfPolarization - sine * sine / (1 + cosineSquared)) <= 2 * MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(degreeOfPolarization - sine * sine / (1 + cosineSquared)) <=
+              2 * RAYLEIGH_MEASUREMENT_TOLERANCE);
         const float32 phase = internal::EvaluateWavePhase(WavePhaseModel::Rayleigh, static_cast<float32>(cosine));
         CHECK(math::Abs(Widen(phase) - RAYLEIGH_PHASE_SCALE * (1 + cosineSquared)) <=
-              MEASUREMENT_TOLERANCE * RAYLEIGH_PHASE_SCALE);
+              RAYLEIGH_MEASUREMENT_TOLERANCE * RAYLEIGH_PHASE_SCALE);
     }
     // At 90 degrees the light is completely polarized.
     const internal::WavePolarization fullyPolarized = [&] {
@@ -497,10 +500,10 @@ TEST_CASE("Rayleigh scattering matches the induced dipole in any frame", "[rende
         CAPTURE(index);
         const testing::RayleighReadings expected = testing::MeasureRayleighDipole(cases[index]);
         const testing::RayleighReadings actual = MeasureRayleighTransport(cases[index]);
-        CHECK(math::Abs(actual.Unpolarized - expected.Unpolarized) <= 2 * MEASUREMENT_TOLERANCE);
-        CHECK(math::Abs(actual.LightPolarizer - expected.LightPolarizer) <= 2 * MEASUREMENT_TOLERANCE);
-        CHECK(math::Abs(actual.Analyzer - expected.Analyzer) <= 2 * MEASUREMENT_TOLERANCE);
-        CHECK(math::Abs(actual.Both - expected.Both) <= 2 * MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(actual.Unpolarized - expected.Unpolarized) <= 2 * RAYLEIGH_MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(actual.LightPolarizer - expected.LightPolarizer) <= 2 * RAYLEIGH_MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(actual.Analyzer - expected.Analyzer) <= 2 * RAYLEIGH_MEASUREMENT_TOLERANCE);
+        CHECK(math::Abs(actual.Both - expected.Both) <= 2 * RAYLEIGH_MEASUREMENT_TOLERANCE);
     }
 }
 
@@ -545,7 +548,7 @@ TEST_CASE("Two Rayleigh events match the induced dipoles' chain", "[renderer][wa
             internal::ScatterWavePhasePolarization(state, first.IncidentWorld, WavePhaseModel::Rayleigh);
             const float64 measured = Widen(internal::MeasureWaveLinearPolarizer(state, first.LightAxisWorld));
             CHECK(math::Abs(measured - (hasAnalyzer == true ? expectedBoth : expectedPolarized)) <=
-                  4 * MEASUREMENT_TOLERANCE);
+                  4 * RAYLEIGH_MEASUREMENT_TOLERANCE);
         }
     }
     CHECK(checked > testing::RAYLEIGH_RANDOM_CASE_COUNT / 2);
