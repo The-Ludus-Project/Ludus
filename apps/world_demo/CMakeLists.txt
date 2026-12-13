@@ -107,6 +107,25 @@ if(LUDUS_BUILD_TESTS)
     endif()
 endif()
 
+# The room pilot is a native presentation consumer, separate from World and the editor model.
+if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$" AND (LUDUS_BUILD_WORLD_DEMO OR LUDUS_BUILD_TESTS))
+    add_library(ludus_world_room_cues STATIC room_query.cpp room_cues.cpp room_companion.cpp)
+    target_link_libraries(ludus_world_room_cues PUBLIC ludus_world_demo_model Ludus::Audio
+        Ludus::FoundationFilesystem Ludus::Input PRIVATE Ludus::FoundationLogging)
+    target_compile_definitions(ludus_world_room_cues PUBLIC LUDUS_WORLD_ROOM_CUES=1)
+    ludus_apply_project_defaults(ludus_world_room_cues)
+    if(LUDUS_BUILD_TESTS)
+        add_executable(ludus_world_room_cue_tests tests/room_cue_tests.cpp)
+        target_link_libraries(ludus_world_room_cue_tests PRIVATE ludus_world_room_cues Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_world_room_cue_tests)
+        ludus_enable_test_exceptions(ludus_world_room_cue_tests)
+        add_test(NAME ludus_world_room_cue_tests COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/packed_cues.py" "$<TARGET_FILE:ludus_world_room_cue_tests>"
+            "${PROJECT_SOURCE_DIR}/scripts/pack" "${CMAKE_CURRENT_SOURCE_DIR}/room-cues")
+        set_tests_properties(ludus_world_room_cue_tests PROPERTIES LABELS "unit;world-demo;audio" TIMEOUT 60)
+    endif()
+endif()
+
 if(LUDUS_BUILD_WORLD_DEMO)
     # The player's Renderer setup and per-frame view replacement on one explicit device.
     # Its renderer shaders need the shader tools this option already requires.
@@ -138,6 +157,9 @@ if(LUDUS_BUILD_WORLD_DEMO)
         set_tests_properties(ludus_world_frame_renderer_pixels PROPERTIES LABELS "world-demo;renderer;gpu" TIMEOUT 60)
     endif()
     add_executable(ludus_world_demo application.cpp main.cpp)
+    if(TARGET ludus_world_room_cues)
+        target_link_libraries(ludus_world_demo PRIVATE ludus_world_room_cues)
+    endif()
     target_link_libraries(ludus_world_demo PRIVATE ludus_world_demo_model ludus_world_demo_pacing ludus_world_frame_renderer Ludus::FoundationFilesystem Ludus::FoundationMemory Ludus::Input Ludus::Platform Ludus::GraphicsRhi Ludus::FoundationLogging Ludus::FoundationProfiling)
     if(WIN32)
         ludus_attach_d3d12_agility(ludus_world_demo "${LUDUS_D3D12_AGILITY_SDK_VERSION}"

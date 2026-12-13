@@ -3,6 +3,9 @@
 #include "frame_renderer.h"
 #include "spawn_dust.h"
 #include "world.h"
+#if defined(LUDUS_WORLD_ROOM_CUES)
+#    include "room_cues.h"
+#endif
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/graphics/rhi/device.h>
@@ -43,6 +46,13 @@ public:
                              const char* levelBytes = nullptr,
                              usize levelSize = 0,
                              bool shouldCollectPresentationFeedback = false) noexcept;
+#if defined(LUDUS_WORLD_ROOM_CUES)
+    /// Borrow for this run. The caller keeps the pilot and its audio device alive through Shutdown.
+    LUDUS_INLINE void SetRoomCues(RoomCues& inoutCues) noexcept
+    {
+        mRoomCuesOrNull = &inoutCues;
+    }
+#endif
     void RecordPacing(PacingReport& inoutReport, PacingRecord record) const noexcept;
     [[nodiscard]] AppState Frame() noexcept;
     void Shutdown() noexcept;
@@ -120,10 +130,13 @@ private:
     input::InputSystem mInput;
     foundation::UniquePtr<platform::Window> mWindow;
     Session mSession;
+#if defined(LUDUS_WORLD_ROOM_CUES)
+    RoomCues* mRoomCuesOrNull = nullptr;
+#endif
     RenderFrame mFrame;
     SpawnDust mSpawnDust;
-    SpawnDustDraws mSpawnDustDraws;
-    usize mSpawnDustDrawCount = 0;
+    SpawnDustDraws mOverlayDraws;
+    usize mOverlayDrawCount = 0;
     SpawnDustFixture mSpawnDustFixture = SpawnDustFixture::Off;
     graphics::rhi::DeviceHandle mDevice;
     graphics::rhi::SurfaceHandle mSurface;
