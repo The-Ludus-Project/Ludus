@@ -1,6 +1,7 @@
 #include "internal/adapter.h"
 #include "internal/device.h"
 #include "internal/lifecycle.h"
+#include "internal/presentation.h"
 #include "internal/resources.h"
 #include "internal/surface.h"
 
@@ -995,4 +996,94 @@ TEST_CASE("R14c single-owner backends keep refusing a second device", "[rhi][dev
     REQUIRE(DestroyDevice(first) == DeviceStatus::Ready);
     REQUIRE(CreateReadyOwner(second, secondSurface, token) == DeviceStatus::Ready);
     REQUIRE(DestroyDevice(second) == DeviceStatus::Ready);
+}
+
+TEST_CASE("Presentation observations are scoped to a submission and a surface lifetime", "[rhi][device][presentation]")
+{
+    Reset();
+    backend::AdditionalSurfaces = 1;
+    DeviceHandle device;
+    SurfaceHandle primary;
+    DeviceDescription description;
+    description.ShouldCollectPresentationFeedback = true;
+    REQUIRE(CreateDevice({}, {}, description, device, primary) == DeviceStatus::Pending);
+    Ready();
+    SurfaceHandle surface;
+    REQUIRE(CreateSurface(device, { .Width = 2, .Height = 2 }, surface) == DeviceStatus::Ready);
+    PresentationFeedback sample;
+    REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
+    CHECK(sample.Submission == 0);
+    CHECK(sample.State == PresentationState::Unavailable);
+    const ludus::foundation::uint64 firstSequence = sample.Sequence;
+    REQUIRE(BeginFrame(device, surface) == DeviceStatus::Ready);
+    REQUIRE(EndFrame(device) == DeviceStatus::Ready);
+    REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
+    CHECK(sample.Submission == 1);
+    CHECK(sample.State == PresentationState::Unavailable);
+    CHECK(sample.PresentedTime.Nanoseconds == 0);
+    internal::PresentationHistory& history = internal::GetPresentationHistory(1);
+    history.Begin(1);
+    REQUIRE(GetPresentationFeedback(device, surface, 1, sample) == DeviceStatus::Ready);
+    CHECK(sample.State == PresentationState::Pending);
+    CHECK(sample.PresentedTime.Nanoseconds == 0);
+    history.Resolve(1, 0, PresentationState::Dropped);
+    history.Resolve(1, 100, PresentationState::Failed);
+    REQUIRE(GetPresentationFeedback(device, surface, 1, sample) == DeviceStatus::Ready);
+    CHECK(sample.State == PresentationState::Dropped);
+    CHECK(sample.PresentedTime.Nanoseconds == 0);
+    REQUIRE(BeginFrame(device, surface) == DeviceStatus::Ready);
+    REQUIRE(EndFrame(device) == DeviceStatus::Ready);
+    history.Begin(2).RefreshInterval = {12};
+    history.Resolve(2, 101, PresentationState::Failed);
+    REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
+    CHECK(sample.State == PresentationState::Available);
+    CHECK(sample.PresentedTime.Nanoseconds == 101);
+    CHECK(sample.RefreshInterval.Nanoseconds == 12);
+    REQUIRE(SetFrameTarget(device, surface, { .Width = 2, .Height = 2 }) == DeviceStatus::Ready);
+    CHECK(history.Read(2).State == PresentationState::Available);
+    REQUIRE(SetFrameTarget(device, surface, { .Width = 0, .Height = 0 }) == DeviceStatus::Ready);
+    backend::NextFrame = FrameStatus::Skipped;
+    REQUIRE(BeginFrame(device, surface) == DeviceStatus::Skipped);
+    backend::NextFrame = FrameStatus::Ready;
+    REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
+    CHECK(sample.Sequence != firstSequence);
+    CHECK(sample.Submission == 2);
+    CHECK(sample.State == PresentationState::Unavailable);
+    CHECK(sample.PresentedTime.Nanoseconds == 0);
+    const SurfaceHandle stale = surface;
+    const ludus::foundation::uint64 resized = sample.Sequence;
+    REQUIRE(DestroySurface(device, surface) == DeviceStatus::Ready);
+    REQUIRE(CreateSurface(device, { .Width = 2, .Height = 2 }, surface) == DeviceStatus::Ready);
+    CHECK(GetPresentationFeedback(device, stale, 1, sample) == DeviceStatus::InvalidHandle);
+    CHECK(sample.Sequence == resized);
+    REQUIRE(GetPresentationFeedback(device, surface, 0, sample) == DeviceStatus::Ready);
+    CHECK(sample.Sequence != resized);
+    CHECK(sample.Submission == 0);
+    CHECK(sample.State == PresentationState::Unavailable);
+    REQUIRE(DestroyDevice(device) == DeviceStatus::Ready);
+}
+TEST_CASE("Late display results cannot overwrite recycled observations", "[rhi][presentation]")
+{
+    internal::PresentationHistory history;
+    history.Reset();
+    history.Begin(1);
+    constexpr ludus::foundation::uint64 NEXT = PRESENTATION_HISTORY_SIZE + 1;
+    history.Begin(NEXT);
+    history.Resolve(1, 20, PresentationState::Failed);
+    CHECK(history.Read(1).State == PresentationState::Unavailable);
+    CHECK(history.Read(NEXT).State == PresentationState::Pending);
+    history.FinishPending(PresentationState::Failed);
+    CHECK(history.Read(NEXT).State == PresentationState::Failed);
+    CHECK(history.Read(NEXT).PresentedTime.Nanoseconds == 0);
+}
+
+TEST_CASE("Display clock calibration preserves elapsed host time across different epochs", "[rhi][presentation]")
+{
+    CHECK(internal::MapPresentationTime(1000, 50, 1004, 70) == 1022);
+    CHECK(internal::MapPresentationTime(1000, 50, 1004, 0) == 0);
+    CHECK(internal::MapPresentationTime(1000, 50, 1004, 49) == 0);
+    CHECK(internal::MapPresentationTime(1000, 50, 999, 70) == 0);
+    CHECK(internal::MapPresentationTime(1000, 50, 1000000, 70) == 0);
+    constexpr ludus::foundation::uint64 MAXIMUM = ~ludus::foundation::uint64{0};
+    CHECK(internal::MapPresentationTime(MAXIMUM, 1, MAXIMUM, 2) == 0);
 }

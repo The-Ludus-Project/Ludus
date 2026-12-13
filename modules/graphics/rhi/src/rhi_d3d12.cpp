@@ -10,6 +10,7 @@
 #include "internal/measurement.h"
 #include "internal/native_interop.h"
 #include "internal/owner.h"
+#include "internal/presentation.h"
 #include "internal/resources.h"
 #include "internal/surface.h"
 #if defined(LUDUS_RHI_TEST_READBACK)
@@ -23,6 +24,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
+#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/platform/native_window.h>
 
@@ -146,6 +148,7 @@ struct Direct3D12Surface final
 {
     HWND WindowOrNull = nullptr;
     ComOwner<IDXGISwapChain3> SwapChain;
+    StaticArray<UINT, PRESENTATION_HISTORY_SIZE> PresentCounts{};
     StaticArray<ComOwner<ID3D12Resource>, FRAME_COUNT> BackBuffers{};
     uint32 SwapWidth = 0;
     uint32 SwapHeight = 0;
@@ -1517,6 +1520,89 @@ void SelectSurface(usize slot) noexcept
 {
     GetDirect3D12().ActiveSurface = slot < GetDirect3D12().Surfaces.GetSize() ? slot : 0;
 }
+// Thanks to Microsoft, DXGI_FRAME_STATISTICS, "Members" and "Remarks"
+// https://learn.microsoft.com/windows/win32/api/dxgi/ns-dxgi-dxgi_frame_statistics
+// A sync sample identifies the display instant only for the same refresh. Never
+// extrapolate across refreshes or interpret a gap between polls as a dropped frame.
+void PollPresentation(usize slot) noexcept
+{
+    Direct3D12Surface& surface = GetDirect3D12().Surfaces[slot];
+    if (surface.SwapChain.Get() == nullptr)
+    {
+        return;
+    }
+    internal::PresentationHistory& history = internal::GetPresentationHistory(slot);
+    DXGI_FRAME_STATISTICS statistics{};
+    const HRESULT result = surface.SwapChain->GetFrameStatistics(&statistics);
+    if (FAILED(result) == true)
+    {
+        history.FinishPending(result == DXGI_ERROR_FRAME_STATISTICS_DISJOINT || result == DXGI_ERROR_UNSUPPORTED ||
+                                      result == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE
+                                  ? PresentationState::Unavailable
+                                  : PresentationState::Failed);
+        return;
+    }
+    for (PresentationFeedback& record : history.Records)
+    {
+        if (record.State != PresentationState::Pending ||
+            surface.PresentCounts[record.Submission % PRESENTATION_HISTORY_SIZE] != statistics.PresentCount)
+        {
+            continue;
+        }
+        if (statistics.SyncRefreshCount != statistics.PresentRefreshCount || statistics.SyncQPCTime.QuadPart <= 0)
+        {
+            record.State = PresentationState::Unavailable;
+            continue;
+        }
+        // MSVC steady_clock uses QPC since boot. Convert the reported counter only.
+        LARGE_INTEGER frequency{};
+        if (QueryPerformanceFrequency(&frequency) == FALSE || frequency.QuadPart <= 0)
+        {
+            record.State = PresentationState::Failed;
+            continue;
+        }
+        const uint64 rate = static_cast<uint64>(frequency.QuadPart);
+        const uint64 ticks = static_cast<uint64>(statistics.SyncQPCTime.QuadPart);
+        constexpr uint64 SECOND = time::NANOSECONDS_PER_SECOND;
+        if (rate > ~uint64{0} / SECOND || ticks / rate >= ~uint64{0} / SECOND)
+        {
+            record.State = PresentationState::Failed;
+            continue;
+        }
+        history.Resolve(record.Submission,
+                        ticks / rate * SECOND + ticks % rate * SECOND / rate,
+                        PresentationState::Failed);
+        for (PresentationFeedback& previous : history.Records)
+        {
+            if (previous.State == PresentationState::Pending && previous.Submission < record.Submission)
+            {
+                previous.State = PresentationState::Unavailable;
+            }
+        }
+        break;
+    }
+}
+static void TrackFlip(Direct3D12Surface& inoutSurface, usize slot) noexcept
+{
+    const uint64 submission = internal::GetSurfaceSubmittedFrames(slot) + 1;
+    PresentationFeedback& record = internal::GetPresentationHistory(slot).Begin(submission);
+    if (FAILED(inoutSurface.SwapChain->GetLastPresentCount(
+            &inoutSurface.PresentCounts[submission % PRESENTATION_HISTORY_SIZE])) == true)
+    {
+        record.State = PresentationState::Failed;
+        return;
+    }
+    // Windowed flip chains have no refresh rational in GetDesc1. Query the containing monitor's mode.
+    MONITORINFOEXW monitor{};
+    monitor.cbSize = sizeof(monitor);
+    DEVMODEW mode{};
+    mode.dmSize = static_cast<WORD>(sizeof(mode));
+    if (GetMonitorInfoW(MonitorFromWindow(inoutSurface.WindowOrNull, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE &&
+        EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode) != FALSE && mode.dmDisplayFrequency > 1)
+    {
+        record.RefreshInterval.Nanoseconds = time::NANOSECONDS_PER_SECOND / mode.dmDisplayFrequency;
+    }
+}
 SurfaceCompletion GetSurfaceCompletion(usize slot) noexcept
 {
     if (slot >= GetDirect3D12().Surfaces.GetSize())
@@ -1699,6 +1785,10 @@ FrameStatus End() noexcept
             return FailFrame("IDXGISwapChain::Present", result);
         }
         isPresented = FAILED(result) == false;
+        if (result == S_OK && internal::IsPresentationRequested() == true)
+        {
+            TrackFlip(GetActiveSurface(), GetDirect3D12().ActiveSurface);
+        }
     }
     uint64 value = 0;
     if (SignalFence(value) == false)

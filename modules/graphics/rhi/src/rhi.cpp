@@ -425,6 +425,7 @@ FrameStatus SetSurfaceFrameTarget(ludus::foundation::usize slot, const FrameTarg
     const FrameStatus result = backend::SetTarget(target);
     if (result == FrameStatus::Ready)
     {
+        RecordSurfaceExtent(slot, target);
         GetSession().SurfaceFrames[slot].IsTargetEmpty = target.Width == 0 || target.Height == 0;
         GetSession().SurfaceFrames[slot].IsTargetOffscreen = target.ShouldPresentToSurface == false;
     }
@@ -517,7 +518,7 @@ void internal::Shutdown() noexcept
     GetSession().SurfaceFrames.Fill({});
     GetSession().FrameSurface = 0;
     GetSession().DeviceOwner = 0;
-    internal::SetGpuTimingRequest(false);
+    internal::SetTimingRequests(false, false);
     GetSession().IsRayProfileRequested = false;
     internal::SetBindlessRequest(false);
     internal::SetRuntimeTextureArrayRequest(false);

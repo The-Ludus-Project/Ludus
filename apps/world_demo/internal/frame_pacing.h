@@ -2,7 +2,9 @@
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/rhi/measurement.h>
 #include <ludus/platform/frame_pacing.h>
 namespace ludus::world_demo
 {
@@ -83,6 +85,9 @@ struct PacingRecord final
     /// Reading taken when EndFrame returned for this iteration's frame; meaningful when HasPresented.
     foundation::time::Timestamp PresentReturn;
     bool HasPresented = false;
+    foundation::time::Timestamp CpuStart{};
+    graphics::rhi::PresentationFeedback Display{};
+    bool IsFinal = false;
 };
 /// Nearest-rank percentiles of one interval series, in nanoseconds.
 struct IntervalDistribution final
@@ -112,6 +117,10 @@ struct PacingSummary final
     IntervalDistribution FrameStart;
     /// EndFrame-return intervals between consecutive presented frames (CPU side, not scanout).
     IntervalDistribution PresentReturn;
+    /// Only adjacent, observed submissions from the same surface sequence.
+    IntervalDistribution Presented;
+    IntervalDistribution Refresh;
+    usize VariableRefresh = 0;
 };
 /// Bounded per-frame pacing measurements for the world reference --pacing-report option.
 class PacingReport final
@@ -122,6 +131,12 @@ public:
     [[nodiscard]] bool Reserve(usize frames) noexcept;
     /// Append one record; records beyond the reserved capacity are counted as dropped.
     void Record(const PacingRecord& record) noexcept;
+    /// Revisit recent pending observations, retaining the CPU readings at their original indices.
+    void Poll(graphics::rhi::DeviceHandle device, graphics::rhi::SurfaceHandle surface) noexcept;
+    [[nodiscard]] LUDUS_INLINE const foundation::Array<PacingRecord>& GetRecords() const noexcept
+    {
+        return mRecords;
+    }
     /// Compute the summary. Allocates scratch storage proportional to the record count.
     /// @return false when scratch storage cannot be allocated; outSummary is then unchanged.
     [[nodiscard]] bool Summarize(PacingSummary& outSummary) const noexcept;
@@ -132,6 +147,9 @@ public:
 
 private:
     foundation::Array<PacingRecord> mRecords;
+    foundation::StaticArray<usize, graphics::rhi::PRESENTATION_HISTORY_SIZE> mPending{};
+    usize mPendingCount = 0;
+    usize mLimit = 0;
     usize mDropped = 0;
 };
 } // namespace ludus::world_demo

@@ -9,6 +9,7 @@
 #include "internal/measurement.h"
 #include "internal/native_interop.h"
 #include "internal/owner.h"
+#include "internal/presentation.h"
 #include "internal/profile.h"
 #include "internal/raster.h"
 #include "internal/ray_backend.h"
@@ -62,7 +63,7 @@ struct SurfaceRecord final
     const void* TargetOrNull = nullptr;
     foundation::uint32 Width = 0;
     foundation::uint32 Height = 0;
-    foundation::uint64 SubmittedFrames = 0;
+    internal::PresentationHistory History;
     bool IsLost = false;
 };
 /// Copied description and surface registry of one owner slot (R14c).
@@ -71,6 +72,7 @@ struct OwnerRecord final
     DeviceDescription Description;
     foundation::StaticArray<SurfaceRecord, MAX_DEVICE_SURFACES> Surfaces{};
     bool IsGpuTimingRequested = false;
+    bool ShouldCollectPresentationFeedback = false;
 };
 foundation::StaticArray<OwnerRecord, MAX_DEVICE_OWNERS> gOwnerRecords{};
 /// Surface identities are process-wide, so no owner resolves another owner's surface.
@@ -209,6 +211,7 @@ void PublishSurface(foundation::usize slot,
         .Width = window.Width,
         .Height = window.Height,
     };
+    internal::GetPresentationHistory(slot).Reset();
     DeviceAccess::Set(outSurface, owner);
     DeviceAccess::SetIdentity(outSurface, identity);
 }
@@ -393,7 +396,7 @@ DeviceStatus CreateBoundDevice(const ApplicationInfo& application,
         ReportAdapterUnavailable(failureOrNull);
         return DeviceStatus::Failed;
     }
-    internal::SetGpuTimingRequest(description.EnableGpuTiming);
+    internal::SetTimingRequests(description.EnableGpuTiming, description.ShouldCollectPresentationFeedback);
     internal::SetAdapterRequest(description.Adapter);
     internal::SetBindlessRequest(description.Required.BindlessTextureIndexing == true ||
                                      description.Preferred.BindlessTextureIndexing == true,
@@ -665,9 +668,18 @@ RasterStatus ValidateDeviceReadiness(DeviceHandle device) noexcept
             return RasterStatus::NotReady;
     }
 }
-void SetGpuTimingRequest(bool requested) noexcept
+bool IsPresentationRequested() noexcept
 {
-    GetOwnerRecord().IsGpuTimingRequested = requested;
+    return GetOwnerRecord().ShouldCollectPresentationFeedback;
+}
+PresentationHistory& GetPresentationHistory(foundation::usize slot) noexcept
+{
+    return GetOwnerRecord().Surfaces[slot].History;
+}
+void SetTimingRequests(bool shouldTimeGpu, bool shouldCollectPresentationFeedback) noexcept
+{
+    GetOwnerRecord().IsGpuTimingRequested = shouldTimeGpu;
+    GetOwnerRecord().ShouldCollectPresentationFeedback = shouldCollectPresentationFeedback;
 }
 bool GpuTimingRequested() noexcept
 {
@@ -686,6 +698,16 @@ DeviceStatus DestroyDevice(DeviceHandle& device) noexcept
 }
 namespace internal
 {
+void RecordSurfaceExtent(foundation::usize slot, const FrameTarget& target) noexcept
+{
+    SurfaceRecord& record = GetOwnerRecord().Surfaces[slot];
+    if (record.Width != target.Width || record.Height != target.Height)
+    {
+        record.History.Reset();
+        record.Width = target.Width;
+        record.Height = target.Height;
+    }
+}
 void LoseSurface(foundation::usize slot) noexcept
 {
     if (slot != 0 && slot < MAX_DEVICE_SURFACES && IsLive(GetOwnerRecord().Surfaces[slot]) == true)
@@ -723,13 +745,7 @@ DeviceStatus SetFrameTarget(DeviceHandle device, SurfaceHandle surface, const Fr
     {
         return DeviceStatus::SurfaceLost;
     }
-    const FrameStatus result = internal::SetSurfaceFrameTarget(slot, target);
-    if (result == FrameStatus::Ready)
-    {
-        GetOwnerRecord().Surfaces[slot].Width = target.Width;
-        GetOwnerRecord().Surfaces[slot].Height = target.Height;
-    }
-    return FrameResult(result);
+    return FrameResult(internal::SetSurfaceFrameTarget(slot, target));
 }
 DeviceStatus BeginFrame(DeviceHandle device, SurfaceHandle surface) noexcept
 {
@@ -853,6 +869,43 @@ DeviceStatus DestroySurface(DeviceHandle device, SurfaceHandle& inoutSurface) no
     backend::DestroySurface(slot);
     GetOwnerRecord().Surfaces[slot] = {};
     inoutSurface = {};
+    return DeviceStatus::Ready;
+}
+DeviceStatus GetPresentationFeedback(DeviceHandle device,
+                                     SurfaceHandle surface,
+                                     foundation::uint64 submission,
+                                     PresentationFeedback& outFeedback) noexcept
+{
+    const foundation::usize slot = FindSurface(device, surface);
+    if (slot == MAX_DEVICE_SURFACES)
+    {
+        return DeviceStatus::InvalidHandle;
+    }
+    if (State() != DeviceStatus::Ready)
+    {
+        return State();
+    }
+    if (internal::IsSurfaceLost(slot) == true)
+    {
+        return DeviceStatus::SurfaceLost;
+    }
+    const foundation::uint64 latest = internal::GetSurfaceSubmittedFrames(slot);
+    if (submission > latest)
+    {
+        return DeviceStatus::InvalidState;
+    }
+    const foundation::uint64 requested = submission == 0 ? latest : submission;
+    internal::PresentationHistory& history = internal::GetPresentationHistory(slot);
+    if (latest - requested >= PRESENTATION_HISTORY_SIZE)
+    {
+        outFeedback = { .Submission = requested, .Sequence = history.Sequence };
+        return DeviceStatus::Ready;
+    }
+    if (internal::IsPresentationRequested() == true)
+    {
+        backend::PollPresentation(slot);
+    }
+    outFeedback = history.Read(requested);
     return DeviceStatus::Ready;
 }
 DeviceStatus GetSurfaceInfo(DeviceHandle device, SurfaceHandle surface, SurfaceInfo& outInfo) noexcept

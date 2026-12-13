@@ -2,10 +2,53 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/raster.h>
 
 namespace ludus::graphics::rhi
 {
+/// State of one surface submission's display observation.
+enum class PresentationState : foundation::uint8
+{
+    /// The presentation engine has not returned this observation yet.
+    Pending,
+    /// PresentedTime is a backend observation in the FoundationTime clock domain.
+    Available,
+    /// Disabled, unsupported, skipped, expired, or missing an attributable display time.
+    Unavailable,
+    /// The presentation engine explicitly skipped the image.
+    Dropped,
+    /// Feedback acquisition or conversion failed. Rendering can still succeed.
+    Failed,
+};
+/// Maximum number of recent submissions retained per surface for nonblocking queries.
+inline constexpr foundation::usize PRESENTATION_HISTORY_SIZE = 32;
+/// Copied display observation. GPU completion and CPU submission times never supply PresentedTime.
+struct PresentationFeedback final
+{
+    /// SurfaceInfo::SubmittedFrames ordinal, starting at one. Zero means no submission yet.
+    foundation::uint64 Submission = 0;
+    /// Opaque sequence identity. Resize and surface replacement invalidate earlier observations.
+    foundation::uint64 Sequence = 0;
+    /// Only Available carries a nonzero display timestamp.
+    PresentationState State = PresentationState::Unavailable;
+    /// Monotonic display time in nanoseconds, comparable to foundation::time::Now().
+    foundation::time::Timestamp PresentedTime{};
+    /// Backend refresh period in nanoseconds, minimum for variable refresh, zero if unknown.
+    foundation::time::Duration RefreshInterval{};
+    /// True only when the backend explicitly reports variable refresh.
+    bool IsVariableRefresh = false;
+};
+/// Poll one surface submission on the owner thread without waiting. Pass zero for the latest.
+/// Enable DeviceDescription::ShouldCollectPresentationFeedback before startup. Ready copies the
+/// current observation, including Unavailable for expired records, browser and hosted targets.
+/// Any other status preserves outFeedback. A stale surface handle returns InvalidHandle.
+/// Compare Sequence before combining samples. A skipped acquisition creates no new submission.
+[[nodiscard]] DeviceStatus GetPresentationFeedback(DeviceHandle device,
+                                                   SurfaceHandle surface,
+                                                   foundation::uint64 submission,
+                                                   PresentationFeedback& outFeedback) noexcept;
+
 /// State of an optional GPU measurement; sampling never waits for the GPU.
 enum class GpuTimingState : foundation::uint8
 {

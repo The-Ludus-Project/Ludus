@@ -62,9 +62,13 @@ occluded, every frame waits at 10 Hz (or a lower cap) and the simulation pauses;
 showing the window restarts pacing at once. `--frame-rate N`
 caps every native frame at `N` per second (1 to 1000); with `--headless` it paces
 each tick iteration without changing the ticks run or the replay hash.
-`--pacing-report` logs wake lateness, frame-start intervals and EndFrame-return
-intervals at exit; it requires `--frames`. The browser build rejects both
-options, because its presentation callbacks already pace the page.
+Use `--frames 300 --pacing-report` in a Development build to log wake lateness,
+frame starts, CPU EndFrame returns, adjacent display intervals and the reported
+refresh period. A zero sample count means that measurement was unavailable.
+Use `--pacing-trace` for the ordered rows or `--pacing-slowdown` to add
+repeatable delays and recovery. Both trace options require a native window.
+See the [measurement procedure](../architecture/high-resolution-time.md#native-frame-pacing).
+Browser builds use presentation callbacks and reject native pacing options.
 
 To investigate uneven motion, run the native player with `--follow-camera` and
 hold a movement key in an open part of the room. The player should stay centered

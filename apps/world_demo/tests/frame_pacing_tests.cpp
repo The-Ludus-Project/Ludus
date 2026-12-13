@@ -370,3 +370,46 @@ TEST_CASE("The pacing report summarizes wake lateness and intervals", "[world-de
     CHECK(summary.PresentReturn.Count == 3);
     CHECK(summary.PresentReturn.Percentile99 == 15 * MILLISECOND);
 }
+
+TEST_CASE("Pacing retains holes and measures only adjacent display observations", "[world-demo][pacing]")
+{
+    using ludus::graphics::rhi::PresentationState;
+    PacingReport report;
+    REQUIRE(report.Reserve(8));
+    const auto append = [&report](uint64 sequence, uint64 submission, PresentationState state, uint64 display) {
+        PacingRecord record;
+        record.HasPresented = true;
+        record.CpuStart = {EPOCH + submission};
+        record.PresentReturn = {EPOCH + submission + 1};
+        record.Display =
+        {
+            .Submission = submission,
+            .Sequence = sequence,
+            .State = state,
+            .PresentedTime = {display},
+            .RefreshInterval = {IDLE_INTERVAL},
+            .IsVariableRefresh = sequence == 2,
+        };
+        report.Record(record);
+    };
+    append(1, 1, PresentationState::Available, IDLE_INTERVAL);
+    append(1, 2, PresentationState::Available, 2 * IDLE_INTERVAL);
+    append(1, 3, PresentationState::Dropped, 0);
+    append(1, 4, PresentationState::Available, 5 * IDLE_INTERVAL);
+    append(2, 5, PresentationState::Available, 9 * IDLE_INTERVAL);
+    append(2, 6, PresentationState::Available, 11 * IDLE_INTERVAL);
+    append(2, 8, PresentationState::Available, 15 * IDLE_INTERVAL);
+    append(2, 9, PresentationState::Pending, 0);
+    PacingSummary summary;
+    REQUIRE(report.Summarize(summary));
+    CHECK(summary.Presented.Count == 2);
+    CHECK(summary.Presented.Median == IDLE_INTERVAL);
+    CHECK(summary.Presented.Percentile99 == 2 * IDLE_INTERVAL);
+    CHECK(summary.Refresh.Count == 8);
+    CHECK(summary.Refresh.Median == IDLE_INTERVAL);
+    CHECK(summary.VariableRefresh == 4);
+    CHECK(report.GetRecords()[2].Display.State == PresentationState::Dropped);
+    CHECK(report.GetRecords()[2].Display.Submission == 3);
+    CHECK(report.GetRecords()[2].CpuStart.Nanoseconds == EPOCH + 3);
+    CHECK(report.GetRecords()[7].Display.State == PresentationState::Pending);
+}

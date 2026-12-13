@@ -176,6 +176,33 @@ every frame on its pacing target, and resuming drops only the driver baseline.
 Activation after a slow load resets to a baseline. The bounded `--pacing-report`
 summary has exact nearest-rank percentiles and counts dropped records.
 
+### Display observations
+
+On December 11, 2026, the #3016 Development build on an Apple M5 running
+macOS 26.6 (25G72) recorded [two ordered traces](evidence/metal-presentation-3016.csv).
+The screen reported fixed 60 Hz, with equal minimum and maximum intervals
+and no variable refresh (ProMotion inactive). Both runs used the default room
+and the existing fixed simulation step. The session was locked. World Demo
+paused simulation and paced the hidden window at 10 Hz.
+
+| 90 submissions per run | CPU return p50 / p90 / p99 (ms) | Refresh p50 / p90 / p99 (ms) | Display intervals |
+| --- | --- | --- | --- |
+| `--pacing-trace` | 100.002 / 100.104 / 100.372 | 16.666 / 16.666 / 16.666 | 0 samples |
+| `--pacing-slowdown` | 100.008 / 150.711 / 151.311 | 16.666 / 16.666 / 16.666 | 0 samples |
+
+The slowdown trace shows a 150.702 ms CPU start interval into submission
+21, followed by 49.301 ms as the pacer returned to its schedule. Intervals
+into 41–50 stayed between 150.683 and 151.314 ms. After 91.772 ms into 51,
+the interval into 52 was 100.052 ms. The steady run kept the same range of
+submissions near 100 ms. Each trace includes four startup iterations without
+a submission. Metal reported submissions 1–89 dropped and 90 was pending
+at exit. Zero display times preserve those missing observations.
+
+The traces establish drop handling and producer timing only.
+[Metal qualification #3203](https://github.com/The-Ludus-Project/Ludus/issues/3203)
+tracks visible refresh-limited and GPU-limited runs and the display cadence
+through [slowdown and recovery](../architecture/high-resolution-time.md#native-frame-pacing).
+
 ### Host measurements
 
 These measurements used the original `nanosleep(2)` wait; the

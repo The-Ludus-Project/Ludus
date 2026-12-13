@@ -15,6 +15,7 @@ target_sources(ludus_graphics_rhi
         src/rhi.cpp
         src/adapter.cpp
         src/device.cpp
+        src/presentation.cpp
         src/dxil_container.cpp
         src/frame_producer.cpp
         src/gpu_scope.cpp
@@ -35,8 +36,9 @@ target_sources(ludus_graphics_rhi
 )
 
 target_link_libraries(ludus_graphics_rhi
-    PRIVATE Ludus::FoundationMath Ludus::FoundationTime Ludus::FoundationFilesystem
+    PRIVATE Ludus::FoundationMath Ludus::FoundationFilesystem
     PUBLIC
+        Ludus::FoundationTime
         Ludus::FoundationBase
         Ludus::FoundationContainers
         # adapter.h stores bounded AdapterName text in the public catalog.
@@ -87,7 +89,7 @@ elseif(WIN32)
     ludus_configure_win32_target(ludus_graphics_rhi)
     target_link_libraries(ludus_graphics_rhi PRIVATE d3d12 dxgi dxguid user32)
 else()
-    target_sources(ludus_graphics_rhi PRIVATE src/rhi_vulkan.cpp src/surface_formats_vulkan.cpp src/volk_impl.cpp src/vma.cpp src/hosted_vulkan.cpp src/hosted_consumer_vulkan.cpp)
+    target_sources(ludus_graphics_rhi PRIVATE src/rhi_vulkan.cpp src/presentation_vulkan.cpp src/surface_formats_vulkan.cpp src/volk_impl.cpp src/vma.cpp src/hosted_vulkan.cpp src/hosted_consumer_vulkan.cpp)
     target_link_libraries(ludus_graphics_rhi PRIVATE volk::volk_headers ${CMAKE_DL_LIBS})
     file(READ "${PROJECT_SOURCE_DIR}/config/vulkan_memory_allocator.json" vma_pin)
     string(JSON vma_header_sha GET "${vma_pin}" sha256 "vk_mem_alloc.h")

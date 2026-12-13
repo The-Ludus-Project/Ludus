@@ -28,6 +28,9 @@
     "timestamp-queries": {
       "gate": "rhi::ArmGpuPassTimings returns Ready"
     },
+    "presentation-feedback": {
+      "gate": "Surface submission identity, backend display timestamp and refresh interval, or explicit Unavailable on browser surfaces"
+    },
     "surface-presentation": {
       "gate": "A native surface presents to a window system"
     },

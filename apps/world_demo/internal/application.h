@@ -32,7 +32,9 @@ class Application final
 public:
     [[nodiscard]] bool Start(graphics::rhi::BackendSelection selection = graphics::rhi::BackendSelection::Auto,
                              const char* levelBytes = nullptr,
-                             usize levelSize = 0) noexcept;
+                             usize levelSize = 0,
+                             bool shouldCollectPresentationFeedback = false) noexcept;
+    void RecordPacing(PacingReport& inoutReport, PacingRecord record) const noexcept;
     [[nodiscard]] AppState Frame() noexcept;
     void Shutdown() noexcept;
     /// Opt in to immediate planar player follow; default retains authored fixed camera.

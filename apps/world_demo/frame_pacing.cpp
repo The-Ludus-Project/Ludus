@@ -5,6 +5,7 @@ namespace ludus::world_demo
 {
 namespace
 {
+namespace rhi = graphics::rhi;
 using platform::PaceOutcome;
 /// Nearest-rank percentile of an ascending series: the smallest value with at least `percent`% at or below it.
 [[nodiscard]] uint64 GetPercentile(const uint64* sorted, usize count, usize percent) noexcept
@@ -97,22 +98,65 @@ bool PacingReport::Reserve(usize frames) noexcept
 {
     mRecords.Clear();
     mDropped = 0;
-    return frames != 0 && frames <= MAXIMUM_PACING_RECORDS && mRecords.TryEnsureCapacity(frames) == true;
+    mPendingCount = 0;
+    mLimit = 0;
+    if (frames == 0 || frames > MAXIMUM_PACING_RECORDS || mRecords.TryEnsureCapacity(frames) == false)
+    {
+        return false;
+    }
+    mLimit = frames;
+    return true;
 }
 void PacingReport::Record(const PacingRecord& record) noexcept
 {
-    if (mRecords.GetSize() >= mRecords.GetCapacity() || mRecords.TryAdd(record) == false)
+    const usize index = mRecords.GetSize();
+    if (index >= mLimit || mRecords.TryAdd(record) == false)
     {
         ++mDropped;
+        return;
     }
+    if (record.Display.State == rhi::PresentationState::Pending)
+    {
+        if (mPendingCount == mPending.GetSize())
+        {
+            mRecords[mPending[0]].Display.State = rhi::PresentationState::Unavailable;
+            mPending[0] = mPending[--mPendingCount];
+        }
+        mPending[mPendingCount++] = index;
+    }
+}
+void PacingReport::Poll(rhi::DeviceHandle device, rhi::SurfaceHandle surface) noexcept
+{
+    usize retained = 0;
+    for (usize index = 0; index < mPendingCount; ++index)
+    {
+        PacingRecord& record = mRecords[mPending[index]];
+        rhi::PresentationFeedback sample;
+        if (rhi::GetPresentationFeedback(device, surface, record.Display.Submission, sample) !=
+                rhi::DeviceStatus::Ready ||
+            sample.Sequence != record.Display.Sequence)
+        {
+            record.Display.State = rhi::PresentationState::Unavailable;
+            continue;
+        }
+        record.Display = sample;
+        if (sample.State == rhi::PresentationState::Pending)
+        {
+            mPending[retained++] = mPending[index];
+        }
+    }
+    mPendingCount = retained;
 }
 bool PacingReport::Summarize(PacingSummary& outSummary) const noexcept
 {
     const usize count = mRecords.GetSize();
     foundation::Array<uint64> lateness;
     foundation::Array<uint64> frameStart;
+    foundation::Array<uint64> presented;
+    foundation::Array<uint64> refresh;
     foundation::Array<uint64> presentReturn;
     if (lateness.TryEnsureCapacity(count) == false || frameStart.TryEnsureCapacity(count) == false ||
+        presented.TryEnsureCapacity(count) == false || refresh.TryEnsureCapacity(count) == false ||
         presentReturn.TryEnsureCapacity(count) == false)
     {
         return false;
@@ -124,30 +168,47 @@ bool PacingReport::Summarize(PacingSummary& outSummary) const noexcept
         const PacingRecord& record = mRecords[index];
         const PaceOutcome outcome = record.Pace.Outcome;
         summary.EarlyWakes += record.Pace.EarlyWakeCount;
-        switch (outcome)
+        if (record.Display.RefreshInterval.Nanoseconds != 0)
         {
-            case PaceOutcome::Waited:
-                ++summary.Waited;
-                (void)lateness.TryAdd(record.Pace.Lateness.Nanoseconds);
-                break;
-            case PaceOutcome::Late:
-                ++summary.Late;
-                break;
-            case PaceOutcome::Rescheduled:
-                ++summary.Rescheduled;
-                break;
-            case PaceOutcome::Disabled:
-                ++summary.PresentationPaced;
-                break;
-            default:
-                ++summary.Other;
-                break;
+            (void)refresh.TryAdd(record.Display.RefreshInterval.Nanoseconds);
+            summary.VariableRefresh += record.Display.IsVariableRefresh == true ? 1 : 0;
+        }
+        if (record.IsFinal == false)
+        {
+            switch (outcome)
+            {
+                case PaceOutcome::Waited:
+                    ++summary.Waited;
+                    (void)lateness.TryAdd(record.Pace.Lateness.Nanoseconds);
+                    break;
+                case PaceOutcome::Late:
+                    ++summary.Late;
+                    break;
+                case PaceOutcome::Rescheduled:
+                    ++summary.Rescheduled;
+                    break;
+                case PaceOutcome::Disabled:
+                    ++summary.PresentationPaced;
+                    break;
+                default:
+                    ++summary.Other;
+                    break;
+            }
         }
         if (index == 0)
         {
             continue;
         }
         const PacingRecord& previous = mRecords[index - 1];
+        if (record.Display.State == rhi::PresentationState::Available &&
+            previous.Display.State == rhi::PresentationState::Available &&
+            record.Display.Sequence == previous.Display.Sequence &&
+            record.Display.Submission == previous.Display.Submission + 1 &&
+            record.Display.PresentedTime.Nanoseconds > previous.Display.PresentedTime.Nanoseconds)
+        {
+            (void)presented.TryAdd(record.Display.PresentedTime.Nanoseconds -
+                                   previous.Display.PresentedTime.Nanoseconds);
+        }
         const bool isPaced = outcome != PaceOutcome::Disabled && previous.Pace.Outcome != PaceOutcome::Disabled;
         if (isPaced == true && record.Pace.Wake.Nanoseconds >= previous.Pace.Wake.Nanoseconds)
         {
@@ -162,6 +223,8 @@ bool PacingReport::Summarize(PacingSummary& outSummary) const noexcept
     summary.WakeLateness = ComputeDistribution(lateness);
     summary.FrameStart = ComputeDistribution(frameStart);
     summary.PresentReturn = ComputeDistribution(presentReturn);
+    summary.Presented = ComputeDistribution(presented);
+    summary.Refresh = ComputeDistribution(refresh);
     outSummary = summary;
     return true;
 }
