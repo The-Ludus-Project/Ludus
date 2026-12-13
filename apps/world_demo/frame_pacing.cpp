@@ -1,12 +1,13 @@
 #include "internal/frame_pacing.h"
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/sort.hpp>
+#include <ludus/platform/frame_pacing.h>
 namespace ludus::world_demo
 {
 namespace
 {
 namespace rhi = graphics::rhi;
-using platform::PaceOutcome;
+using platform::PaceCategory;
 /// Nearest-rank percentile of an ascending series: the smallest value with at least `percent`% at or below it.
 [[nodiscard]] uint64 GetPercentile(const uint64* sorted, usize count, usize percent) noexcept
 {
@@ -41,59 +42,6 @@ using platform::PaceOutcome;
     return distribution;
 }
 } // namespace
-bool LoopPacing::Configure(uint32 framesPerSecondLimit) noexcept
-{
-    if (framesPerSecondLimit > MAXIMUM_FRAMES_PER_SECOND || applyPolicy(framesPerSecondLimit, mIsVisible) == false)
-    {
-        return false;
-    }
-    mFramesPerSecondLimit = framesPerSecondLimit;
-    return true;
-}
-void LoopPacing::SetVisible(bool isVisible) noexcept
-{
-    if (isVisible == mIsVisible)
-    {
-        return;
-    }
-    // The active limit was validated by Configure() and the hidden rate is a valid constant, so this cannot fail.
-    const bool isApplied = applyPolicy(mFramesPerSecondLimit, isVisible);
-    LUDUS_ASSERT(isApplied == true, "A validated pacing policy must apply");
-    (void)isApplied;
-    mIsVisible = isVisible;
-}
-bool LoopPacing::applyPolicy(uint32 framesPerSecondLimit, bool isVisible) noexcept
-{
-    uint32 framesPerSecond = framesPerSecondLimit != 0 ? framesPerSecondLimit : IDLE_FRAMES_PER_SECOND;
-    if (isVisible == false && framesPerSecond > HIDDEN_FRAMES_PER_SECOND)
-    {
-        framesPerSecond = HIDDEN_FRAMES_PER_SECOND;
-    }
-    // Rounded to the nearest nanosecond: a 60 Hz cap is 16,666,667 ns, about 20 ns/s slower than exact.
-    const uint64 interval = (foundation::time::NANOSECONDS_PER_SECOND + framesPerSecond / 2) / framesPerSecond;
-    // Configure() drops the schedule, so a policy change never inherits the previous phase.
-    return mPacer.Configure(
-    {
-        .Interval = {interval},
-        .MaximumLateness = {interval * MAXIMUM_LATE_INTERVALS},
-    }) == platform::PacingStatus::Ok;
-}
-void LoopPacing::Reset() noexcept
-{
-    mPacer.Reset();
-}
-platform::PaceResult LoopPacing::EndFrame(bool hasPresented, const platform::PacingClock& clock) noexcept
-{
-    if (mFramesPerSecondLimit == 0 && mIsVisible == true && hasPresented == true)
-    {
-        // The FIFO swapchain paced this frame. Drop the idle schedule so the next
-        // idle frame anchors afresh instead of inheriting a stale phase. A hidden
-        // window is never left to presentation pacing: its presents need not block.
-        mPacer.Reset();
-        return {};
-    }
-    return mPacer.Pace(clock);
-}
 bool PacingReport::Reserve(usize frames, usize reservedSubmissions) noexcept
 {
     mRecords.Clear();
@@ -179,7 +127,7 @@ bool PacingReport::Summarize(PacingSummary& outSummary) const noexcept
     for (usize index = 0; index < count; ++index)
     {
         const PacingRecord& record = mRecords[index];
-        const PaceOutcome outcome = record.Pace.Outcome;
+        const PaceCategory category = platform::ClassifyPaceOutcome(record.Pace.Outcome);
         summary.EarlyWakes += record.Pace.EarlyWakeCount;
         if (record.Display.RefreshInterval.Nanoseconds != 0)
         {
@@ -188,22 +136,23 @@ bool PacingReport::Summarize(PacingSummary& outSummary) const noexcept
         }
         if (record.IsFinal == false)
         {
-            switch (outcome)
+            switch (category)
             {
-                case PaceOutcome::Waited:
+                case PaceCategory::Waited:
                     ++summary.Waited;
                     (void)lateness.TryAdd(record.Pace.Lateness.Nanoseconds);
                     break;
-                case PaceOutcome::Late:
+                case PaceCategory::Late:
                     ++summary.Late;
                     break;
-                case PaceOutcome::Rescheduled:
+                case PaceCategory::Rescheduled:
                     ++summary.Rescheduled;
                     break;
-                case PaceOutcome::Disabled:
+                case PaceCategory::Disabled:
                     ++summary.PresentationPaced;
                     break;
-                default:
+                case PaceCategory::IncompleteWait:
+                case PaceCategory::Other:
                     ++summary.Other;
                     break;
             }
@@ -235,7 +184,8 @@ bool PacingReport::Summarize(PacingSummary& outSummary) const noexcept
             continue;
         }
         const PacingRecord& previous = mRecords[index - 1];
-        const bool isPaced = outcome != PaceOutcome::Disabled && previous.Pace.Outcome != PaceOutcome::Disabled;
+        const bool isPaced = category != PaceCategory::Disabled &&
+                             platform::ClassifyPaceOutcome(previous.Pace.Outcome) != PaceCategory::Disabled;
         if (isPaced == true && record.Pace.Wake.Nanoseconds >= previous.Pace.Wake.Nanoseconds)
         {
             (void)frameStart.TryAdd(record.Pace.Wake.Nanoseconds - previous.Pace.Wake.Nanoseconds);

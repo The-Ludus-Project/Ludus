@@ -7,6 +7,7 @@
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/input/actions.h>
+#include <ludus/platform/frame_pacing.h>
 #include <ludus/platform/keyboard_sink.h>
 
 #include <string_view>
@@ -382,7 +383,7 @@ platform::PaceResult Application::Pace(const platform::PacingClock& clock) noexc
     {
         return {};
     }
-    return mPacing.EndFrame(hasPresented, clock);
+    return mPacing.Pace(clock, hasPresented);
 #endif
 }
 AppState Application::Frame() noexcept

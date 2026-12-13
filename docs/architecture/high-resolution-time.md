@@ -242,7 +242,14 @@ presentation pacing; frames keep their schedule while ticks stop. Without an
 explicit reset, the lateness bound re-anchors after any long stall, so a missed
 lifecycle signal costs one unpaced frame, never a catch-up burst.
 
-The world reference loop owns a `LoopPacing` policy. Without a cap, the FIFO
+Platform's `LoopPacing` wraps a `FramePacer` for each native loop. Calling
+`SetVisible` with a changed value drops the schedule even when a low cap makes
+both intervals equal. Repeating the same visibility preserves the deadline.
+`Configure` validates both rates and the optional cap before replacing the
+schedule. A rejected configuration leaves the current deadline intact.
+
+World selects `LoopPacingMode::Presentation` and passes the completed frame's
+presentation result to `Pace(clock, hasPresented)`. Without a cap, the FIFO
 swapchain paces presented frames, and frames that present nothing wait at 60 Hz.
 Those frames include startup, pending pipelines and loading, which the native
 loop previously polled at full speed. A presented frame drops the idle schedule.
@@ -314,8 +321,7 @@ itself. The editor never subtracts its own clock readings from runtime readings,
 and no absolute runtime timestamp appears in the protocol.
 
 **Owner.** The GameHost play session owns the measurement. `HostSession::RunLoop`
-paces each frame start with the private, owner-local `HostPacing` policy
-(`modules/runtime/game_host/src/internal/host_pacing.h`), a `FramePacer` at
+paces each frame start with `platform::LoopPacing` in `FixedInterval` mode at
 60 Hz (16,666,667 ns, with a four-interval lateness bound) while the host's window
 can be seen or it runs headless, then reads `time::Now()` once and samples a
 `FrameClock` with the frame-update 250 ms clamp. This replaces the loop's
