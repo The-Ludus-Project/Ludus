@@ -143,12 +143,13 @@ class Manifest(unittest.TestCase):
                 self.assertIn(f"add_executable({scenario.target}", cmake_text)
         device = [scenario for scenario in scenarios if runtime_profile.GPU_CAPABILITY in scenario.requires]
         self.assertTrue(device, "device lanes need GPU scenarios")
-        read = set(subprocess.run(["git", "grep", "-h", "-o", "-E", 'getenv\\("LUDUS_[A-Z0-9_]+"\\)', "--", "modules"],
+        read = set(subprocess.run(["git", "grep", "-h", "-o", "-E", '(getenv|qEnvironmentVariable)\\("LUDUS_[A-Z0-9_]+"\\)', "--", "modules", "apps"],
                                   cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout.split())
         for scenario in scenarios:
             with self.subTest(scenario=scenario.id):
                 for name, _ in scenario.environment:
-                    self.assertIn(f'getenv("{name}")', read, f"{name} is not read by any module")
+                    self.assertTrue(any(f'{function}("{name}")' in read for function in ("getenv", "qEnvironmentVariable")),
+                                    f"{name} is not read by any module or app")
         for scenario in device:
             with self.subTest(scenario=scenario.id):
                 self.assertEqual(scenario.parser["kind"], "tagged-rows")
