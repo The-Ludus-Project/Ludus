@@ -7,7 +7,6 @@
 
 #include <QCheckBox>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
@@ -24,7 +23,7 @@ namespace ludus::editor
 using namespace foundation;
 
 CodeEditorPanel::CodeEditorPanel(CodeEditor* editor, CodeDocumentController* controllerOrNull, QWidget* parentOrNull)
-    : QWidget(parentOrNull), mEditor(editor)
+    : QWidget(parentOrNull)
 {
     LUDUS_ASSERT(editor != nullptr);
     QVBoxLayout* layout = new QVBoxLayout(this);
@@ -114,21 +113,5 @@ CodeEditorPanel::CodeEditorPanel(CodeEditor* editor, CodeDocumentController* con
     // viewport, is owned by it, and never steals layout space. Find (Ctrl+F) and
     // Replace reveal it through the editor's FindRequested/ReplaceRequested.
     static_cast<void>(new CodeFindOverlay(editor, controllerOrNull, editor));
-
-    connect(editor, &CodeEditor::GoToLineRequested, this, [this]() {
-        bool isAccepted = false;
-        const int32 line = QInputDialog::getInt(this,
-                                                QStringLiteral("Go to Line"),
-                                                QStringLiteral("Line"),
-                                                mEditor->textCursor().blockNumber() + 1,
-                                                1,
-                                                mEditor->blockCount(),
-                                                1,
-                                                &isAccepted);
-        if (isAccepted == true)
-        {
-            mEditor->GoToLine(line);
-        }
-    });
 }
 } // namespace ludus::editor
