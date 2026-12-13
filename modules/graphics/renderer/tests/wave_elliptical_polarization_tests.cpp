@@ -170,10 +170,11 @@ TEST_CASE("A quarter-wave retarder converts linear polarization to circular", "[
     const Complex64 delay{0, 1};
     constexpr int32 STEP_DEGREES = 30;
     constexpr int32 HALF_TURN_DEGREES = 180;
+    constexpr float64 ELLIPTICITY_OFFSET_DEGREES = 45;
     for (int32 degrees = 0; degrees < HALF_TURN_DEGREES; degrees += STEP_DEGREES)
     {
         CAPTURE(degrees);
-        const float64 chi = (degrees - HALF_TURN_DEGREES / 4) * RADIANS_PER_DEGREE / 2;
+        const float64 chi = (static_cast<float64>(degrees) - ELLIPTICITY_OFFSET_DEGREES) * RADIANS_PER_DEGREE / 2;
         const float64 psi = degrees * RADIANS_PER_DEGREE;
         const Jones64 incident = MakeEllipseJones(psi, chi);
         const Jones64 retarded{incident.X, Multiply(delay, incident.Y)};
