@@ -7669,14 +7669,23 @@ deferred packages are rejected and must be cooked again. Version 31 appends the
 `DeferredOpaqueGBufferFragment` role described below; version 30 packages remain
 accepted and draw every material through the coverage-testing G-buffer fragment.
 
-Select **ZPrepass** in the preview configuration
-selector to enable a separate depth-only pass. That pass clears and stores depth;
-a GPU-only fullscreen transfer copies it into the G-buffer depth owner, and the
-material pass loads it with `LessEqual`. RHI currently associates private depth with
+### Check masked coverage with ZPrepass
+
+In the preview configuration selector, switch from **Default** to **ZPrepass**
+with the same camera and an alpha-masked surface in front of an opaque one.
+Check that the rear surface stays visible through a hole and the front surface
+still wins at a solid texel. A sample at the cutoff counts as solid.
+The [G3 cutout fixture](../architecture/graphics-debugging.md#delivered-g3-renderdoc-contract-and-replay)
+gives exact sample positions and expected depths.
+
+**ZPrepass** adds a depth-only pass that clears and stores depth.
+A GPU-only fullscreen transfer copies it into the G-buffer depth owner. The
+material pass tests against it with `LessEqual` for conventional depth or
+`GreaterEqual` for reverse-Z. RHI currently associates private depth with
 the first color attachment, so the transfer avoids sampling a bound allocation.
 The resolve exports the resulting depth back to the logical output. Both geometry passes use the same
 geometry transforms, camera and viewport-relative extent. The prepass uses the same authored vertex stage and writes
-no color. Opaque packets use the editable `main_shaders/depth.slang` void function without material evaluation.
+no color. Opaque packets use `DepthMain` in `main_shaders/depth.lusl` without material evaluation.
 Masked packets run afterward through the existing `ForwardShadow` coverage fragment, with color writes disabled;
 its encoded shadow color is ignored and fixed-function raster depth is stored. Both retain the color pass's vertex
 stage, instances, material uniforms, base texture and sampler. The shared `SampleBaseTexel` helper applies UV0/UV1
@@ -7711,6 +7720,8 @@ ctest --test-dir out/sdk-masked-prepass --output-on-failure
 The native renderer SDK configuration also builds this consumer and registers its CTest. The source-tree G3 fixture adds native depth samples,
 vertex-alpha threshold checks, rejected-update preservation, LUSL/Slang parity and
 [real RenderDoc replay inspection](../architecture/graphics-debugging.md#g3-measured-headless-replay-evidence).
+
+### Clustered light assignment
 
 Light assignment reuses the [portable L5 clustered profile](../architecture/renderer-systems.md#l5-opt-in-portable-scaling).
 The CPU builds conservative 8×8×8 world-space cells over the scene's transformed
