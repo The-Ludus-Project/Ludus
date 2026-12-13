@@ -608,7 +608,7 @@ TEST_CASE("Playable World freezes an applied glTF placement and admits only a co
     CHECK(ReadBytes(output) == acceptedBytes);
 }
 TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable project",
-          "[world][playable-world][fluid-surface]")
+          "[world][playable-world][fluid-surface][shared-renderable]")
 {
     QTemporaryDir temporary;
     REQUIRE(temporary.isValid() == true);
@@ -684,6 +684,47 @@ TEST_CASE("Saved World prepares an Editor-authored Fluid Surface from a portable
         REQUIRE(material < extraction.ShaderInputs.Materials.GetSize());
         CHECK(extraction.ShaderInputs.Materials[material].IsRasterWater == true);
         CHECK(extraction.ShaderInputs.Materials[scene.Objects[0].Surface].IsRasterWater == false);
+
+        SECTION("A linked Atmosphere conflicts with water optics but still admits the simulated surface")
+        {
+            const QByteArray accepted = ReadBytes(output);
+            QString sun;
+            QString sky;
+            REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Directional Light"), sun, error) == true);
+            REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Atmosphere"), sky, error) == true);
+            const QJsonObject skyEntity = world.Entity(sky);
+            QJsonObject skyComponents = skyEntity.value("components"_L1).toObject();
+            QJsonObject atmosphere = skyComponents.value("atmosphere"_L1).toObject();
+            atmosphere.insert("sun"_L1, sun);
+            skyComponents.insert("atmosphere"_L1, atmosphere);
+            REQUIRE(world.Edit(sky, skyComponents, skyEntity.value("name"_L1).toString(), error) == true);
+
+            const QString path = temporary.filePath(relative);
+            const auto saveWorld = [&]() {
+                const QByteArray bytes = world.Encode();
+                QFile file(path);
+                REQUIRE(file.open(QIODevice::WriteOnly) == true);
+                REQUIRE(file.write(bytes) == bytes.size());
+            };
+            saveWorld();
+            CHECK(PrepareSavedPlayableWorld(root, relative, "raster"_L1, output, error) == false);
+            CHECK(error.contains(pool) == true);
+            CHECK(error.contains("Atmosphere"_L1) == true);
+            CHECK(error.contains("Turn off Procedural Water"_L1) == true);
+            CHECK(ReadBytes(output) == accepted);
+            CHECK(ReadBytes(path) == world.Encode());
+
+            settings.insert("proceduralWater"_L1, false);
+            components.insert(component, settings);
+            REQUIRE(world.Edit(pool, components, entity.value("name"_L1).toString(), error) == true);
+            saveWorld();
+            REQUIRE(PrepareSavedPlayableWorld(root, relative, "raster"_L1, output, error) == true);
+            first_person::PlayableSnapshot repaired;
+            REQUIRE(Decode(ReadBytes(output), repaired) == true);
+            CHECK(repaired.Atmosphere.IsEnabled == true);
+            REQUIRE(repaired.FluidSurfaces.GetSize() == 1);
+            CHECK(repaired.FluidSurfaces[0].ShouldUseProceduralWater == false);
+        }
     }
     SECTION("Reject a stale portable import and preserve the previous snapshot")
     {
